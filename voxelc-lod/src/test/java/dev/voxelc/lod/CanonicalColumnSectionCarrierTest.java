@@ -1,12 +1,11 @@
 package dev.voxelc.lod;
 
+import dev.voxelc.lod.ir.SectionVisualIR;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
 import dev.voxelc.schema.world.BlockStateDescriptorTable;
 import dev.voxelc.schema.world.BlockStateFlagBit;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -19,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Contract tests for {@link CanonicalColumnSectionCarrier}: verifies real {@code octantFullOpaque8},
  * bottom-up {@code 24 m} {@link CanonicalColumnSectionCarrier.ColumnOpticalState}, mandatory air
- * {@code TOMBSTONE} emission, and single-pass {@link HorizonColumnSample} hooks.
+ * {@code TOMBSTONE} emission, and unified {@link SectionVisualIR} ingestion.
  */
 final class CanonicalColumnSectionCarrierTest {
 
@@ -86,35 +85,27 @@ final class CanonicalColumnSectionCarrierTest {
     }
 
     @Test
-    void extractsRealOctantFullOpaque8AndSinglePassHorizonSampleHook() {
+    void extractsRealOctantFullOpaque8ViaUnifiedSectionVisualIr() {
         BlockStateDescriptorTable desc = descriptors();
         VoxelSectionSnapshot octantSnap = singleOctantStoneSnapshot(2, 3, 4);
         long key = PackedNodeKey.packLod0(2, 3, 4);
-        List<HorizonColumnSample> samples = new ArrayList<>();
+        SectionVisualIR ir = new SectionVisualIR();
+        ir.copyFromVoxelSectionView(key, octantSnap, 0xFF79C05A, 0xFF59AE30, 0xFF3F76E4);
 
         CanonicalColumnSectionCarrier.ExtractedSection out = CanonicalColumnSectionCarrier.extractLod1Section(
-                key, 3, octantSnap, desc, 0xFF79C05A, 0xFF59AE30, 0xFF3F76E4,
-                new CanonicalColumnSectionCarrier.ColumnOpticalState(), -1, null, false, samples::add);
+                ir, desc, new CanonicalColumnSectionCarrier.ColumnOpticalState(), false, false);
         assertNotNull(out);
         assertFalse(out.tombstone());
         byte expectedMask = (byte) ((1 << 0) | (1 << 7));
         assertEquals(expectedMask, out.regionEntry().octantFullOpaque8());
         assertEquals(expectedMask, out.pageNodeEntry().nodeFullOpaque8());
-        assertEquals(1, samples.size());
-        HorizonColumnSample s = samples.getFirst();
-        assertEquals(key, s.sectionKey());
-        assertEquals(expectedMask, s.octantFullOpaque8());
-        assertEquals(48, s.minBlockY());
-        assertEquals(63, s.maxBlockY());
-        assertTrue(s.hasGeometry());
-        assertFalse(s.tombstone());
 
         // Exposed 16x16x16 all-opaque stone cube (air neighbor at +Y so quadCount > 0) preserves octantFullOpaque8 == 0xFF,
         // whereas 100%-buried 0-quad interiors skip spurious disk writes on read-only flight (emitTombstoneIfEmpty = false).
         VoxelSectionSnapshot exposedAllOpaque = sectionSnapshotFromCoreStates(2, 1, 4, allStoneCore());
         CanonicalColumnSectionCarrier.ExtractedSection exposedOpaqueOut = CanonicalColumnSectionCarrier.extractLod1Section(
                 PackedNodeKey.packLod0(2, 1, 4), 1, exposedAllOpaque, desc, 0xFF79C05A, 0xFF59AE30, 0xFF3F76E4,
-                null, 0xFF, null, false, null);
+                null, 0xFF, null, false);
         assertNotNull(exposedOpaqueOut);
         assertEquals((byte) 0xFF, exposedOpaqueOut.regionEntry().octantFullOpaque8());
         assertEquals((byte) 0xFF, exposedOpaqueOut.pageNodeEntry().nodeFullOpaque8());
@@ -126,7 +117,7 @@ final class CanonicalColumnSectionCarrierTest {
         VoxelSectionSnapshot buried = allOpaqueBuriedSnapshot(2, 0, 4);
         CanonicalColumnSectionCarrier.ExtractedSection buriedOut = CanonicalColumnSectionCarrier.extractLod1Section(
                 PackedNodeKey.packLod0(2, 0, 4), 0, buried, desc, 0xFF79C05A, 0xFF59AE30, 0xFF3F76E4,
-                null, 0xFF, null, false, null);
+                null, 0xFF, null, false);
         assertNotNull(buriedOut, "Buried 0xFF solid section must emit lean 0-quad opaque stub for LOD 2 rollup");
         assertEquals((byte) 0xFF, buriedOut.regionEntry().octantFullOpaque8());
         assertEquals((byte) 0xFF, buriedOut.pageNodeEntry().nodeFullOpaque8());
@@ -179,16 +170,16 @@ final class CanonicalColumnSectionCarrierTest {
                 new CanonicalColumnSectionCarrier.ColumnOpticalState();
         CanonicalColumnSectionCarrier.extractLod1Section(
                 PackedNodeKey.packLod0(0, 2, 0), 2, snap2, desc, 0xFF79C05A, 0xFF59AE30, 0xFF3F76E4,
-                liveCarry, -1, sy2Core, false, null);
+                liveCarry, -1, sy2Core, false);
         CanonicalColumnSectionCarrier.ExtractedSection withCarry =
                 CanonicalColumnSectionCarrier.extractLod1Section(
                         key3, 3, snap3, desc, 0xFF79C05A, 0xFF59AE30, 0xFF3F76E4,
-                        liveCarry.copy(), -1, sy3Core, false, null);
+                        liveCarry.copy(), -1, sy3Core, false);
 
         CanonicalColumnSectionCarrier.ExtractedSection withoutCarry =
                 CanonicalColumnSectionCarrier.extractLod1Section(
                         key3, 3, snap3, desc, 0xFF79C05A, 0xFF59AE30, 0xFF3F76E4,
-                        new CanonicalColumnSectionCarrier.ColumnOpticalState(), -1, sy3Core, false, null);
+                        new CanonicalColumnSectionCarrier.ColumnOpticalState(), -1, sy3Core, false);
 
         assertNotNull(withCarry);
         assertNotNull(withoutCarry);
@@ -201,11 +192,11 @@ final class CanonicalColumnSectionCarrierTest {
                 new CanonicalColumnSectionCarrier.ColumnOpticalState();
         CanonicalColumnSectionCarrier.extractLod1Section(
                 PackedNodeKey.packLod0(0, 0, 0), 0, snap2, desc, 0xFF79C05A, 0xFF59AE30, 0xFF3F76E4,
-                gappedCarry, -1, sy2Core, false, null);
+                gappedCarry, -1, sy2Core, false);
         CanonicalColumnSectionCarrier.ExtractedSection afterGap =
                 CanonicalColumnSectionCarrier.extractLod1Section(
                         key3, 3, snap3, desc, 0xFF79C05A, 0xFF59AE30, 0xFF3F76E4,
-                        gappedCarry, -1, sy3Core, false, null);
+                        gappedCarry, -1, sy3Core, false);
         assertArrayEquals(withoutCarry.regionEntry().packedVoxelQuads(), afterGap.regionEntry().packedVoxelQuads(),
                 "Skipped air sections must reset ColumnOpticalState instead of leaking deep floor across caverns");
     }
@@ -214,14 +205,13 @@ final class CanonicalColumnSectionCarrierTest {
     void emitsMandatoryTombstoneOnAirEditWhenRequested() {
         BlockStateDescriptorTable desc = descriptors();
         long key = PackedNodeKey.packLod0(5, 4, -2);
-        List<HorizonColumnSample> samples = new ArrayList<>();
 
         CanonicalColumnSectionCarrier.ExtractedSection suppressed = CanonicalColumnSectionCarrier.extractLod1Section(
-                key, 4, null, desc, 0, 0, 0, null, -1, null, false, null);
+                key, 4, null, desc, 0, 0, 0, null, -1, null, false);
         assertNull(suppressed);
 
         CanonicalColumnSectionCarrier.ExtractedSection tombstone = CanonicalColumnSectionCarrier.extractLod1Section(
-                key, 4, null, desc, 0, 0, 0, null, -1, null, true, samples::add);
+                key, 4, null, desc, 0, 0, 0, null, -1, null, true);
         assertNotNull(tombstone);
         assertTrue(tombstone.tombstone());
         assertTrue(tombstone.regionEntry().isTombstone());
@@ -229,8 +219,5 @@ final class CanonicalColumnSectionCarrierTest {
         assertTrue(CanonicalColumnSectionCarrier.isTombstone(tombstone.pageNodeEntry()));
         assertEquals(0, tombstone.regionEntry().packedVoxelQuads().length);
         assertEquals(0, tombstone.regionEntry().macroCards16().length);
-        assertEquals(1, samples.size());
-        assertTrue(samples.getFirst().tombstone());
-        assertFalse(samples.getFirst().hasGeometry());
     }
 }

@@ -1,6 +1,7 @@
 package dev.voxelc.lod;
 
 import dev.voxelc.schema.world.BlockStateDescriptorTable;
+import dev.voxelc.schema.world.DecoArchetype;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -33,8 +34,10 @@ public final class BakeDictionaryCodec {
 
     /** 4-byte ASCII magic header {@code "VBDT"}. */
     public static final int MAGIC = 0x56424454;
-    /** Current binary dictionary schema version (U3.1 v2: 64-bit flags, 6-cardinal faceMat6/tintMask6, modelMask4x4x4). */
-    public static final int FORMAT_VERSION = 2;
+    /** Current binary dictionary schema version (Track L-2 v3: DecoArchetype in flags64[63:36] + connMask parity, 0 B/state bloat). */
+    public static final int FORMAT_VERSION = 3;
+    /** Policy version salt folded into {@link VclodCodec#MACRO_GEOMETRY_ABI_SALT} for v3 soft-serve rebake. */
+    public static final int OPTICAL_POLICY_VERSION = 3;
     /** Biome blend modifier flag: vanilla swamp per-position dual-tone grass/foliage tint. */
     public static final int BIOME_FLAG_SWAMP = 1 << 0;
     /** Biome blend modifier flag: vanilla dark-forest grass darkening {@code ((rgb & 0xFEFEFE) + 0x28340A) >> 1}. */
@@ -102,7 +105,12 @@ public final class BakeDictionaryCodec {
     public static boolean specLattice(long spec) { return ((spec >>> 48) & 1L) != 0L; }
     public static int specTintMode(long spec) { return (int) ((spec >>> 49) & 3L); }
 
-    /** Single block-state entry in {@code BakeDictionary.bin} v2. */
+    /** Returns the {@link DecoArchetype} encoded inside {@code flags64[63:36]}. */
+    public static DecoArchetype stateDecoArchetype(long flags64) {
+        return DecoArchetype.fromFlags(flags64);
+    }
+
+    /** Single block-state entry in {@code BakeDictionary.bin} v3. */
     public record StateEntry(
             String canonicalKey,
             long flags64,
@@ -213,6 +221,9 @@ public final class BakeDictionaryCodec {
                 builder.set(denseId, e.flags64(), e.lightEmission(), e.lodProfileId(), opaqueRatio,
                         e.faceMat6(), e.faceTintMask6(), e.overlayMaterialId(),
                         e.proxyArgb(), floraH, floraRough, e.modelMask4x4x4());
+                if (e.macroCardSpec() != 0L && specHasCard(e.macroCardSpec())) {
+                    builder.setConnectionMask(denseId, specConnectionMask(e.macroCardSpec()));
+                }
             }
             this.descriptorTable = builder.build();
 

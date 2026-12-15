@@ -28,10 +28,10 @@ public final class VclodCodec {
     public static final int FORMAT_VERSION = 4;
 
     /**
-     * Geometry/optical ABI salt folded into the runtime cache hash so pre-4.4 {@code .vclod} v3
-     * archives automatically invalidate on upgrade without breaking the v3 binary wire format.
+     * Geometry/optical ABI salt folded into the runtime cache hash so pre-L-2 {@code .vclod5}
+     * archives soft-serve {@code STALE_OPTICAL_POLICY} and rebake cleanly onto {@code BakeDictionary} v3.
      */
-    public static final long MACRO_GEOMETRY_ABI_SALT = 0x56434C44_3434_000AL;
+    public static final long MACRO_GEOMETRY_ABI_SALT = 0x56434C44_3434_000BL;
 
     /** Header byte size: magic(4) + version(4) + packHash(8) + entryCount(4) + rawLen(4) + crc32(4) = 28 bytes. */
     public static final int HEADER_BYTES = 28;

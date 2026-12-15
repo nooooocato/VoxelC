@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.baker;
 
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
+import dev.voxelc.adapter.world.DecoArchetypeClassifier;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.schema.layout.QuadDirection;
@@ -10,6 +11,7 @@ import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.lod.VclodV5Codec;
 import dev.voxelc.schema.world.BlockStateDescriptorTable;
 import dev.voxelc.schema.world.BlockStateFlagBit;
+import dev.voxelc.schema.world.DecoArchetype;
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -130,6 +132,17 @@ public final class BakeDictionaryExporter {
 
     private static long buildMacroCardSpec(
             long flags, int topMat, int sideMat, int floraH4, BlockState bs) {
+        DecoArchetype archetype = DecoArchetype.fromFlags(flags);
+        if (archetype == DecoArchetype.SURFACE_COVER || archetype == DecoArchetype.MICRO_ABSORB) {
+            return 0L;
+        }
+        if (archetype == DecoArchetype.LINEAR_INFRASTRUCTURE) {
+            int connMask = extractHorizontalConnMask(bs);
+            return BakeDictionaryCodec.packMacroCardSpec(
+                    true, MacroCard16.PRIO_P1_FENCE_GRATE, topMat > 0 ? topMat : sideMat, 16, connMask,
+                    false, true, GeneralQuadLayout.ALPHA_CUTOFF_0_5, MacroCard16.BIAS_CROP_LIFT,
+                    0, 0, 0, false, false, 0);
+        }
         if (BlockStateFlagBit.GLASS_SHELL.isSet(flags) || BlockStateFlagBit.PORTAL_EMISSIVE.isSet(flags)) {
             boolean portal = BlockStateFlagBit.PORTAL_EMISSIVE.isSet(flags);
             return BakeDictionaryCodec.packMacroCardSpec(
@@ -137,7 +150,9 @@ public final class BakeDictionaryExporter {
                     portal, portal, GeneralQuadLayout.ALPHA_CUTOFF_NONE, MacroCard16.BIAS_HULL_OUTSET,
                     0, 0, 0, portal, false, 0);
         }
-        if (BlockStateFlagBit.WOODEN_FENCE.isSet(flags) || BlockStateFlagBit.STRUCTURAL_LATTICE.isSet(flags)
+        if (archetype == DecoArchetype.CONNECTED_PROP
+                || BlockStateFlagBit.WOODEN_FENCE.isSet(flags)
+                || BlockStateFlagBit.STRUCTURAL_LATTICE.isSet(flags)
                 || (BlockStateFlagBit.PERFORATED_SOLID.isSet(flags)
                         && !BlockStateFlagBit.FOLIAGE_CANOPY.isSet(flags))) {
             int connMask = extractHorizontalConnMask(bs);
@@ -163,21 +178,8 @@ public final class BakeDictionaryExporter {
         return 0L;
     }
 
-    private static int extractHorizontalConnMask(BlockState bs) {
-        int mask = 0;
-        for (Property<?> p : bs.getProperties()) {
-            String n = p.getName();
-            if ("true".equals(String.valueOf(bs.getValue(p)))) {
-                switch (n) {
-                    case "north" -> mask |= 1 << 0;
-                    case "south" -> mask |= 1 << 1;
-                    case "east" -> mask |= 1 << 2;
-                    case "west" -> mask |= 1 << 3;
-                    default -> { }
-                }
-            }
-        }
-        return mask;
+    static int extractHorizontalConnMask(BlockState bs) {
+        return DecoArchetypeClassifier.extractHorizontalConnMask(bs);
     }
 
     private static int internMaterial(

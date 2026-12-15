@@ -1,11 +1,14 @@
 package dev.voxelc.lod;
 
+import dev.voxelc.lod.deco.DecoRoutingPolicy;
+import dev.voxelc.lod.deco.LinearChainMerger;
 import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
 import dev.voxelc.schema.streaming.VoxelSectionView;
 import dev.voxelc.schema.world.BlockStateDescriptorTable;
 import dev.voxelc.schema.world.BlockStateFlagBit;
+import dev.voxelc.schema.world.DecoArchetype;
 import java.util.Arrays;
 
 /**
@@ -124,6 +127,9 @@ public final class MacroStream1ProxyExtractor {
         }
         if ((presentMask & MacroCellAggregator.PROXY_P1) != 0) {
             extractP1FencesBarsAndGrates(lodLevel, snapshot, halo, resolvedHull, descriptors, focalLengthY, col);
+            if (lodLevel == 1) {
+                extractG1LinearInfrastructure(snapshot, halo, resolvedHull, descriptors, col);
+            }
         }
         if ((presentMask & MacroCellAggregator.PROXY_P2) != 0) {
             extractP2BambooSugarcaneAndVines(lodLevel, snapshot, halo, resolvedHull, descriptors, foliageTintArgb, col);
@@ -225,6 +231,11 @@ public final class MacroStream1ProxyExtractor {
                         continue;
                     }
                     long flags = desc.flags(sid);
+                    if (DecoRoutingPolicy.isLinearInfrastructure(flags)
+                            || DecoArchetype.fromFlags(flags) == DecoArchetype.MICRO_ABSORB
+                            || DecoArchetype.fromFlags(flags) == DecoArchetype.SURFACE_COVER) {
+                        continue;
+                    }
                     boolean isWoodFence = BlockStateFlagBit.WOODEN_FENCE.isSet(flags);
                     boolean isLatticeOrGrate = !isWoodFence
                             && (BlockStateFlagBit.STRUCTURAL_LATTICE.isSet(flags)
@@ -241,10 +252,18 @@ public final class MacroStream1ProxyExtractor {
                     if (isBuriedInsideResolvedSolidHull(hull, x, y, z)) {
                         continue;
                     }
-                    boolean connX = hasNeighborP1(snapshot, halo, x - 1, y, z, isWoodFence, desc)
-                            || hasNeighborP1(snapshot, halo, x + 1, y, z, isWoodFence, desc);
-                    boolean connZ = hasNeighborP1(snapshot, halo, x, y, z - 1, isWoodFence, desc)
-                            || hasNeighborP1(snapshot, halo, x, y, z + 1, isWoodFence, desc);
+                    boolean connX;
+                    boolean connZ;
+                    if (desc.hasBakedConnectionMask(sid)) {
+                        int connMask = desc.connectionMask(sid);
+                        connX = (connMask & 0b1100) != 0;
+                        connZ = (connMask & 0b0011) != 0;
+                    } else {
+                        connX = hasNeighborP1(snapshot, halo, x - 1, y, z, isWoodFence, desc)
+                                || hasNeighborP1(snapshot, halo, x + 1, y, z, isWoodFence, desc);
+                        connZ = hasNeighborP1(snapshot, halo, x, y, z - 1, isWoodFence, desc)
+                                || hasNeighborP1(snapshot, halo, x, y, z + 1, isWoodFence, desc);
+                    }
                     if (isWoodFence && !connX && !connZ) {
                         continue; // Connected runs only for wooden fences!
                     }
@@ -287,6 +306,40 @@ public final class MacroStream1ProxyExtractor {
                 }
             }
         }
+    }
+
+    private static void extractG1LinearInfrastructure(
+            VoxelSectionView snapshot, int[] halo, MacroCellAggregator.MacroCellGridSoa hull,
+            BlockStateDescriptorTable desc, CardCollector out) {
+        int dSurv8 = MacroCard16.encodeSurvivalDistMeters(240.0f);
+        LinearChainMerger.mergeOpenSkyChains(snapshot, halo, desc, (x, y, z, spanX, spanZ, sid, sky4, blk4) -> {
+            if (isBuriedInsideResolvedSolidHull(hull, x, y, z)) {
+                return;
+            }
+            int matId = desc.lodProxyMaterialId(sid) != 0
+                    ? desc.lodProxyMaterialId(sid)
+                    : desc.sideProxyMaterialId(sid);
+            if (matId <= 0) {
+                return;
+            }
+            boolean isRedstone = DecoArchetype.isLinearRedstone(desc.flags(sid));
+            int rawProxy = desc.proxyArgb(sid) & 0x00FFFFFF;
+            int tint = (isRedstone && rawProxy != 0) ? rawProxy : 0xFFFFFF;
+            int oxQ = x * MacroCard16.UNITS_PER_METER;
+            int oyQ = y * MacroCard16.UNITS_PER_METER;
+            int ozQ = z * MacroCard16.UNITS_PER_METER;
+            int w0 = MacroCard16.packW0(oxQ, oyQ, ozQ, QuadDirection.UP.dir(), MacroCard16.BIAS_CROP_LIFT);
+            int w1 = MacroCard16.packW1(
+                    spanX * MacroCard16.UNITS_PER_METER,
+                    spanZ * MacroCard16.UNITS_PER_METER,
+                    matId, GeneralQuadLayout.LAYER_CUTOUT, false, true);
+            int w2 = MacroCard16.packW2(tint, dSurv8);
+            int w3 = MacroCard16.packRuntimeMatHi4(
+                    MacroCard16.packW3(sky4, blk4, 0, 0, 0, MacroCard16.PRIO_P1_FENCE_GRATE,
+                            0, false, false, GeneralQuadLayout.ALPHA_CUTOFF_0_5),
+                    matId);
+            out.add(w0, w1, w2, w3);
+        });
     }
 
     private static void extractP2BambooSugarcaneAndVines(
@@ -416,9 +469,7 @@ public final class MacroStream1ProxyExtractor {
                     continue;
                 }
                 long f = desc.flags(sid);
-                if (!BlockStateFlagBit.SURFACE_FLORA.isSet(f)
-                        || BlockStateFlagBit.EMISSIVE_FIXTURE.isSet(f)
-                        || BlockStateFlagBit.BEACON_EMITTER.isSet(f)) {
+                if (!DecoRoutingPolicy.allowsP3Flora(f)) {
                     continue;
                 }
                 boolean isDoubleUpper = BlockStateFlagBit.DOUBLE_PLANT_UPPER.isSet(f);
@@ -433,7 +484,7 @@ public final class MacroStream1ProxyExtractor {
                         continue;
                     }
                     long bf = desc.flags(belowSid);
-                    if (!BlockStateFlagBit.SURFACE_FLORA.isSet(bf) || BlockStateFlagBit.DOUBLE_PLANT_UPPER.isSet(bf)) {
+                    if (!DecoRoutingPolicy.allowsP3Flora(bf) || BlockStateFlagBit.DOUBLE_PLANT_UPPER.isSet(bf)) {
                         continue;
                     }
                 } else if (requireSolidBelow) {
@@ -481,7 +532,7 @@ public final class MacroStream1ProxyExtractor {
             if (upperSid > 0) {
                 long uf = desc.flags(upperSid);
                 if (BlockStateFlagBit.DOUBLE_PLANT_UPPER.isSet(uf)
-                        || (BlockStateFlagBit.SURFACE_FLORA.isSet(uf)
+                        || (DecoRoutingPolicy.allowsP3Flora(uf)
                                 && BlockStateFlagBit.MACRO_VERTICAL_RIBBON.isSet(uf))) {
                     emitCrossCardPair(snapshot, fx, floraY + 1, fz, upperSid, desc, grassTintArgb, dSurv8, out);
                 }

@@ -217,6 +217,7 @@ public final class BlockStateDescriptorBaker {
         if (isThinShellCandidate(state, block, blockId, flags, emission)) {
             flags |= BlockStateFlagBit.THIN_SHELL_CANDIDATE.mask();
         }
+        flags = DecoArchetypeClassifier.classifyAndPack(state, block, blockId, flags, emission);
         int[] faceMat6 = new int[6];
         int faceTintMask6 = BlockStateFlagBit.BIOME_TINTED.isSet(flags)
                 ? (BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(flags) ? (1 << QuadDirection.UP.dir()) : 0x3F)
@@ -277,6 +278,9 @@ public final class BlockStateDescriptorBaker {
 
         builder.set(stateId, flags, emission, 0, opaqueRatio,
                 faceMat6, faceTintMask6, overlayMatId, fallbackArgb, avgH, 0.7f, modelMask4x4x4);
+        if (DecoArchetypeClassifier.usesConnectionMask(flags)) {
+            builder.setConnectionMask(stateId, DecoArchetypeClassifier.extractHorizontalConnMask(state));
+        }
     }
 
     /**
@@ -523,7 +527,9 @@ public final class BlockStateDescriptorBaker {
         BlockState queryState = BlockStateFlagBit.FLUID.isSet(flags) && !(block instanceof LiquidBlock)
                 ? state.getFluidState().createLegacyBlock()
                 : normalizeNonFluidQueryState(state, block);
-        boolean singleFaceProxy = BlockStateFlagBit.SURFACE_FLORA.isSet(flags);
+        boolean singleFaceProxy = BlockStateFlagBit.SURFACE_FLORA.isSet(flags)
+                || dev.voxelc.schema.world.DecoArchetype.fromFlags(flags)
+                        == dev.voxelc.schema.world.DecoArchetype.LINEAR_INFRASTRUCTURE;
         int[] faceMat6 = new int[6];
         int faceTintMask6 = 0;
         if (singleFaceProxy) {

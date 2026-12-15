@@ -4,11 +4,11 @@ import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.lod.CanonicalColumnSectionCarrier;
-import dev.voxelc.lod.HorizonColumnSample;
 import dev.voxelc.lod.PackedSectionPayload;
 import dev.voxelc.lod.SectionPayloadPacker;
 import dev.voxelc.lod.Stream1QuadList;
 import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.lod.ir.SectionVisualIR;
 import dev.voxelc.schema.streaming.VoxelSectionView;
 import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.schema.meshing.SectionSnapshot;
@@ -100,8 +100,9 @@ public final class CowSectionStreamDriver {
 
     private volatile VclodRegionDiskCache vclodDiskCache;
     private volatile ResidentSectionPredicate residentSectionPredicate;
-    private volatile HorizonColumnSample.Consumer horizonSampleConsumer;
     private final Set<Long> unlitLoadedColumns = ConcurrentHashMap.newKeySet();
+    private static final ThreadLocal<SectionVisualIR> ARCHIVE_IR_SCRATCH =
+            ThreadLocal.withInitial(SectionVisualIR::new);
 
     public CowSectionStreamDriver() {
         this(new WorldStreamingScheduler());
@@ -114,11 +115,6 @@ public final class CowSectionStreamDriver {
     /** Attaches the {@code .vclod} LZ4 region disk cache for warm {@code LOD >= 1} hits and write-behind persistence. */
     public void setVclodDiskCache(VclodRegionDiskCache cache) {
         this.vclodDiskCache = cache;
-    }
-
-    /** Attaches an optional {@code 16 m} {@link HorizonColumnSample} consumer notified during archival. */
-    public void setHorizonSampleConsumer(HorizonColumnSample.Consumer consumer) {
-        this.horizonSampleConsumer = consumer;
     }
 
     /** Attaches a GPU-residency predicate so air sections can evict prior {@code .vclod} proxy slots. */
@@ -482,7 +478,7 @@ public final class CowSectionStreamDriver {
                     scheduler.residency().publishOctantFullOpaque8(key, epoch, gen, (byte) 0);
                 }
                 if (diskCache != null && (syncEdit || diskCache.findSectionInRam(vclodKey, (byte) 1) != null)) {
-                    archiveAirTombstone(vclodKey, sy, diskCache, this.horizonSampleConsumer);
+                    archiveAirTombstone(vclodKey, sy, diskCache);
                 }
                 var gpuPred = this.residentSectionPredicate;
                 boolean hasGpuSlot = scheduler.residency().hasGpuSlot(key)
@@ -530,7 +526,6 @@ public final class CowSectionStreamDriver {
             boolean syncEdit = (flags & WorldSectionResidencyTable.DIRTY_SYNC_EDIT) != 0;
             boolean editOrBiome = syncEdit || (flags & (WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY
                     | WorldSectionResidencyTable.DIRTY_BIOME)) != 0;
-            HorizonColumnSample.Consumer sampleConsumer = this.horizonSampleConsumer;
             if (targetLod > 0) {
                 if (diskCache != null) {
                     int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
@@ -544,7 +539,7 @@ public final class CowSectionStreamDriver {
                             if (!snapLod1.centerOnlyAir() || syncEdit) {
                                 scheduleLiveLod1Archive(
                                         coordinator, epoch, vclodKey, true, syncEdit,
-                                        snapLod1, assetContext.blockStateDescriptors(), diskCache, sampleConsumer);
+                                        snapLod1, assetContext.blockStateDescriptors(), diskCache);
                             }
                             snapLod1.release();
                             dispatched++;
@@ -591,7 +586,7 @@ public final class CowSectionStreamDriver {
                                 archiveOrLoadPersistedLod1(
                                         coordinator, coordinator.worldEpoch(), diskCache, vclodKey, sx, sz,
                                         editOrBiome, syncEdit, true,
-                                        s, assetContext.blockStateDescriptors(), sampleConsumer);
+                                        s, assetContext.blockStateDescriptors());
                             }
                             return lod0Packed;
                         });
@@ -611,7 +606,7 @@ public final class CowSectionStreamDriver {
                             archiveOrLoadPersistedLod1(
                                     coordinator, coordinator.worldEpoch(), diskCache, vclodKey, sx, sz,
                                     editOrBiome, syncEdit, false,
-                                    s, assetContext.blockStateDescriptors(), sampleConsumer);
+                                    s, assetContext.blockStateDescriptors());
                         }
                         return SectionPayloadPacker.emptyAirPayload(liveLod);
                     }
@@ -623,7 +618,7 @@ public final class CowSectionStreamDriver {
                         archiveOrLoadPersistedLod1(
                                 coordinator, coordinator.worldEpoch(), diskCache, vclodKey, sx, sz,
                                 editOrBiome, syncEdit, true,
-                                s, assetContext.blockStateDescriptors(), sampleConsumer);
+                                s, assetContext.blockStateDescriptors());
                     }
                     return lod0Packed;
                 }));
@@ -734,8 +729,7 @@ public final class CowSectionStreamDriver {
             boolean syncEdit,
             boolean asyncSchedule,
             CowSectionSnapshot snapshot,
-            BlockStateDescriptorTable descriptors,
-            HorizonColumnSample.Consumer sampleConsumer) {
+            BlockStateDescriptorTable descriptors) {
         int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
         int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
         if (shouldLoadPersistedRegionInsteadOfRebake(diskCache, rx, rz, editOrBiome)) {
@@ -748,11 +742,11 @@ public final class CowSectionStreamDriver {
         if (asyncSchedule) {
             scheduleLiveLod1Archive(
                     coordinator, coordinatorEpoch, vclodKey, true, syncEdit,
-                    snapshot, descriptors, diskCache, sampleConsumer);
+                    snapshot, descriptors, diskCache);
         } else {
             archiveLod1Section(
                     vclodKey, true, syncEdit,
-                    snapshot, descriptors, diskCache, null, sampleConsumer);
+                    snapshot, descriptors, diskCache, null);
         }
     }
 
@@ -766,7 +760,7 @@ public final class CowSectionStreamDriver {
             VclodRegionDiskCache diskCache) {
         scheduleLiveLod1Archive(
                 coordinator, coordinatorEpoch, sectionKey, forceRefreshCache, false,
-                snapshot, descriptors, diskCache, null);
+                snapshot, descriptors, diskCache);
     }
 
     static void scheduleLiveLod1Archive(
@@ -777,8 +771,7 @@ public final class CowSectionStreamDriver {
             boolean allowTombstoneOnAir,
             CowSectionSnapshot snapshot,
             BlockStateDescriptorTable descriptors,
-            VclodRegionDiskCache diskCache,
-            HorizonColumnSample.Consumer sampleConsumer) {
+            VclodRegionDiskCache diskCache) {
         if (coordinator == null || snapshot == null || descriptors == null || diskCache == null) {
             return;
         }
@@ -791,7 +784,7 @@ public final class CowSectionStreamDriver {
                     try {
                         archiveLod1Section(
                                 sectionKey, forceRefreshCache, allowTombstoneOnAir,
-                                snapshot, descriptors, diskCache, null, sampleConsumer);
+                                snapshot, descriptors, diskCache, null);
                     } finally {
                         snapshot.release();
                     }
@@ -799,10 +792,26 @@ public final class CowSectionStreamDriver {
                 snapshot::release);
     }
 
+    /** Overload accepting trailing {@code null} from {@code LiveChunkUnloadRescuer} (Wave 2 cleanup). */
+    static void scheduleLiveLod1Archive(
+            TerrainCoordinator coordinator,
+            long coordinatorEpoch,
+            long sectionKey,
+            boolean forceRefreshCache,
+            boolean allowTombstoneOnAir,
+            CowSectionSnapshot snapshot,
+            BlockStateDescriptorTable descriptors,
+            VclodRegionDiskCache diskCache,
+            Void unused) {
+        scheduleLiveLod1Archive(
+                coordinator, coordinatorEpoch, sectionKey, forceRefreshCache, allowTombstoneOnAir,
+                snapshot, descriptors, diskCache);
+    }
+
     /**
      * Archives canonical {@code LOD 1} geometry, real {@code octantFullOpaque8}, bottom-up
      * {@link CanonicalColumnSectionCarrier.ColumnOpticalState}, and mandatory {@code TOMBSTONE}
-     * updates directly into {@link VclodRegionDiskCache} via {@link CanonicalColumnSectionCarrier}.
+     * updates directly into {@link VclodRegionDiskCache} via unified {@link SectionVisualIR}.
      */
     static void archiveLod1Section(
             long sectionKey,
@@ -811,7 +820,7 @@ public final class CowSectionStreamDriver {
             BlockStateDescriptorTable descriptors,
             VclodRegionDiskCache diskCache) {
         archiveLod1Section(
-                sectionKey, forceRefreshCache, false, snapshot, descriptors, diskCache, null, null);
+                sectionKey, forceRefreshCache, false, snapshot, descriptors, diskCache, null);
     }
 
     static void archiveLod1Section(
@@ -821,15 +830,14 @@ public final class CowSectionStreamDriver {
             CowSectionSnapshot snapshot,
             BlockStateDescriptorTable descriptors,
             VclodRegionDiskCache diskCache,
-            CanonicalColumnSectionCarrier.ColumnOpticalState prebuiltOpticalState,
-            HorizonColumnSample.Consumer sampleConsumer) {
+            CanonicalColumnSectionCarrier.ColumnOpticalState prebuiltOpticalState) {
         if (snapshot == null || descriptors == null || diskCache == null) {
             return;
         }
         int sy = PackedNodeKey.ny(sectionKey);
         if (snapshot.centerOnlyAir()) {
             if (allowTombstoneOnAir || diskCache.findSectionInRam(sectionKey, (byte) 1) != null) {
-                archiveAirTombstone(sectionKey, sy, diskCache, sampleConsumer);
+                archiveAirTombstone(sectionKey, sy, diskCache);
             }
             return;
         }
@@ -847,21 +855,11 @@ public final class CowSectionStreamDriver {
         CanonicalColumnSectionCarrier.ColumnOpticalState opticalState = prebuiltOpticalState != null
                 ? prebuiltOpticalState
                 : buildOpticalStateFromSnapshot(snapshot, sy, descriptors);
+        SectionVisualIR ir = ARCHIVE_IR_SCRATCH.get();
+        snapshot.populateSectionVisualIR(ir, sectionKey, grassTintArgb, foliageTintArgb, waterTintArgb);
         CanonicalColumnSectionCarrier.ExtractedSection extracted =
                 CanonicalColumnSectionCarrier.extractLod1Section(
-                        sectionKey,
-                        sy,
-                        snapshot,
-                        descriptors,
-                        grassTintArgb,
-                        foliageTintArgb,
-                        waterTintArgb,
-                        opticalState,
-                        snapshot.octantFullOpaque8OrUncomputed(),
-                        null,
-                        allowTombstoneOnAir,
-                        sampleConsumer,
-                        true);
+                        ir, descriptors, opticalState, allowTombstoneOnAir, true);
         if (extracted != null) {
             VclodCodec.RegionEntry nextEntry = extracted.regionEntry();
             VclodCodec.RegionEntry existing = diskCache.findSectionInRam(sectionKey, (byte) 1);
@@ -892,12 +890,11 @@ public final class CowSectionStreamDriver {
     private static void archiveAirTombstone(
             long sectionKey,
             int sy,
-            VclodRegionDiskCache diskCache,
-            HorizonColumnSample.Consumer sampleConsumer) {
+            VclodRegionDiskCache diskCache) {
         CanonicalColumnSectionCarrier.ExtractedSection tombstone =
                 CanonicalColumnSectionCarrier.extractLod1Section(
                         sectionKey, sy, null, BlockStateDescriptorTable.EMPTY,
-                        0, 0, 0, null, -1, null, true, sampleConsumer);
+                        0, 0, 0, null, -1, null, true);
         if (tombstone != null) {
             VclodCodec.RegionEntry existing = diskCache.findSectionInRam(sectionKey, (byte) 1);
             if (existing == null || !existing.contentEquals(tombstone.regionEntry())) {

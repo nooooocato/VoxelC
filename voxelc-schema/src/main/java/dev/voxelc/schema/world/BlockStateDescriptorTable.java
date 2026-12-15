@@ -16,6 +16,8 @@ public final class BlockStateDescriptorTable {
     /** Empty immutable table returned before the first resource-pack bake. */
     public static final BlockStateDescriptorTable EMPTY = new Builder(0).build();
 
+    private static final int BAKED_CONN_MASK_PRESENT = 0x40;
+
     private final int size;
     private final long[] flags64;
     private final byte[] lightEmission;
@@ -27,6 +29,7 @@ public final class BlockStateDescriptorTable {
     private final int[] proxyArgb;
     private final byte[] floraHeightAndRough;
     private final long[] modelMask4x4x4;
+    private final byte[] connectionMask6;
 
     private BlockStateDescriptorTable(
             int size,
@@ -39,7 +42,8 @@ public final class BlockStateDescriptorTable {
             int[] overlayMaterialId,
             int[] proxyArgb,
             byte[] floraHeightAndRough,
-            long[] modelMask4x4x4) {
+            long[] modelMask4x4x4,
+            byte[] connectionMask6) {
         this.size = size;
         this.flags64 = flags64;
         this.lightEmission = lightEmission;
@@ -51,6 +55,7 @@ public final class BlockStateDescriptorTable {
         this.proxyArgb = proxyArgb;
         this.floraHeightAndRough = floraHeightAndRough;
         this.modelMask4x4x4 = modelMask4x4x4;
+        this.connectionMask6 = connectionMask6;
     }
 
     /** @return number of dense {@code blockStateId} entries in this table. */
@@ -71,6 +76,21 @@ public final class BlockStateDescriptorTable {
     /** @return {@code true} when {@code bit} is set on {@code stateId}. */
     public boolean hasFlag(int stateId, BlockStateFlagBit bit) {
         return (flags(stateId) & bit.mask()) != 0L;
+    }
+
+    /** @return {@link DecoArchetype} packed inside {@code flags64[63:36]} for {@code stateId}. */
+    public DecoArchetype decoArchetype(int stateId) {
+        return DecoArchetype.fromFlags(flags(stateId));
+    }
+
+    /** @return canonical 6-bit cardinal connection mask ({@code N=1, S=2, E=4, W=8}) baked for {@code stateId}. */
+    public int connectionMask(int stateId) {
+        return (stateId >= 0 && stateId < size) ? (connectionMask6[stateId] & 0x3F) : 0;
+    }
+
+    /** @return {@code true} when {@code stateId} carries an explicit property-baked connection mask. */
+    public boolean hasBakedConnectionMask(int stateId) {
+        return stateId >= 0 && stateId < size && (connectionMask6[stateId] & BAKED_CONN_MASK_PRESENT) != 0;
     }
 
     /** O(1) reload-baked gate for P3.5 FRAPI / Continuity CTM custom model emission. */
@@ -213,6 +233,7 @@ public final class BlockStateDescriptorTable {
         private int[] proxyArgb;
         private byte[] floraHeightAndRough;
         private long[] modelMask4x4x4;
+        private byte[] connectionMask6;
 
         public Builder(int initialCapacity) {
             int cap = Math.max(0, initialCapacity);
@@ -226,6 +247,7 @@ public final class BlockStateDescriptorTable {
             this.proxyArgb = new int[cap];
             this.floraHeightAndRough = new byte[cap];
             this.modelMask4x4x4 = new long[cap];
+            this.connectionMask6 = new byte[cap];
         }
 
         public Builder set(
@@ -305,6 +327,19 @@ public final class BlockStateDescriptorTable {
             return this;
         }
 
+        /** Records an explicit property-baked 6-bit horizontal connection mask for {@code stateId}. */
+        public Builder setConnectionMask(int stateId, int connMask6) {
+            if (stateId < 0) {
+                throw new IllegalArgumentException("stateId must be >= 0, got " + stateId);
+            }
+            ensureCapacity(stateId + 1);
+            if (stateId >= size) {
+                size = stateId + 1;
+            }
+            connectionMask6[stateId] = (byte) ((connMask6 & 0x3F) | BAKED_CONN_MASK_PRESENT);
+            return this;
+        }
+
         private void ensureCapacity(int required) {
             if (required <= flags64.length) {
                 return;
@@ -320,6 +355,7 @@ public final class BlockStateDescriptorTable {
             proxyArgb = Arrays.copyOf(proxyArgb, next);
             floraHeightAndRough = Arrays.copyOf(floraHeightAndRough, next);
             modelMask4x4x4 = Arrays.copyOf(modelMask4x4x4, next);
+            connectionMask6 = Arrays.copyOf(connectionMask6, next);
         }
 
         public BlockStateDescriptorTable build() {
@@ -334,7 +370,8 @@ public final class BlockStateDescriptorTable {
                     Arrays.copyOf(overlayMaterialId, size),
                     Arrays.copyOf(proxyArgb, size),
                     Arrays.copyOf(floraHeightAndRough, size),
-                    Arrays.copyOf(modelMask4x4x4, size));
+                    Arrays.copyOf(modelMask4x4x4, size),
+                    Arrays.copyOf(connectionMask6, size));
         }
     }
 }

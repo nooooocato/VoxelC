@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.lod.ir.SectionVisualIR;
 import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
 import dev.voxelc.schema.streaming.VoxelSectionView;
 import java.util.Arrays;
@@ -1084,6 +1085,25 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
         fillCoreArrays(stateIds, biomeIds, false);
         return new VoxelSectionSnapshot(sectionX, sectionY, sectionZ, worldEpoch, generation, centerOnlyAir,
                 residentCardinalMask, dimensionHasSkyLight, stateIds, packedLightHalo.clone(), biomeIds);
+    }
+
+    /**
+     * Populates a reusable {@link SectionVisualIR} directly from this COW snapshot for unified
+     * {@code LOD 1} extraction across online and offline bakers (Track {@code L-2} {@code FR-1}).
+     */
+    public void populateSectionVisualIR(
+            SectionVisualIR out,
+            long sectionKey,
+            int grassTintArgb,
+            int foliageTintArgb,
+            int waterTintArgb) {
+        Objects.requireNonNull(out, "out");
+        out.copyFromVoxelSectionView(sectionKey, this, grassTintArgb, foliageTintArgb, waterTintArgb);
+        out.setCenterOnlyAir(centerOnlyAir);
+        int octHint = octantFullOpaque8OrUncomputed();
+        if (octHint >= 0) {
+            out.setOctantFullOpaque8Hint(octHint);
+        }
     }
 
     private void fillCoreArrays(int[] stateIds, int[] biomeIds, boolean cardinalOnly) {

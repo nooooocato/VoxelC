@@ -1,5 +1,6 @@
 package dev.voxelc.lod;
 
+import dev.voxelc.lod.deco.DecoRoutingPolicy;
 import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
 import dev.voxelc.schema.streaming.VoxelSectionView;
@@ -961,27 +962,7 @@ public final class MacroCellAggregator {
     }
 
     private static int proxyCategoryBits(long flags) {
-        if (BlockStateFlagBit.BEACON_EMITTER.isSet(flags)) {
-            return 0;
-        }
-        int bits = 0;
-        if (BlockStateFlagBit.GLASS_SHELL.isSet(flags) || BlockStateFlagBit.PORTAL_EMISSIVE.isSet(flags)) {
-            bits |= PROXY_P0;
-        }
-        if (BlockStateFlagBit.WOODEN_FENCE.isSet(flags)
-                || BlockStateFlagBit.STRUCTURAL_LATTICE.isSet(flags)
-                || BlockStateFlagBit.EMISSIVE_FIXTURE.isSet(flags)
-                || (BlockStateFlagBit.PERFORATED_SOLID.isSet(flags) && !BlockStateFlagBit.FOLIAGE_CANOPY.isSet(flags))) {
-            bits |= PROXY_P1;
-        }
-        if (BlockStateFlagBit.VERTICAL_COLUMN.isSet(flags)
-                || (BlockStateFlagBit.FOLIAGE_CANOPY.isSet(flags) && BlockStateFlagBit.MACRO_VERTICAL_RIBBON.isSet(flags))) {
-            bits |= PROXY_P2;
-        }
-        if (BlockStateFlagBit.SURFACE_FLORA.isSet(flags) && !BlockStateFlagBit.EMISSIVE_FIXTURE.isSet(flags)) {
-            bits |= PROXY_P3;
-        }
-        return bits;
+        return DecoRoutingPolicy.proxyCategoryBits(flags);
     }
 
     private static void classifyVoxel(
@@ -1029,9 +1010,7 @@ public final class MacroCellAggregator {
             acc.fluid.recordAllDirs(descriptors, sid, flags, tinted, false, translucent, topLayer ? 2 : 1,
                     tinted ? MacroVoxelDownsampler.multiplyArgb(rawArgb, waterTintArgb) : rawArgb,
                     rawArgb, y, topLayer);
-        } else if (BlockStateFlagBit.SURFACE_FLORA.isSet(flags)
-                || BlockStateFlagBit.THIN_OVERLAY.isSet(flags)
-                || BlockStateFlagBit.MACRO_VERTICAL_RIBBON.isSet(flags)) {
+        } else if (DecoRoutingPolicy.splatsIntoStream0Surface(flags)) {
             float avgH = descriptors.floraAvgHeightBlocks(sid);
             if (BlockStateFlagBit.MACRO_VERTICAL_RIBBON.isSet(flags)) {
                 avgH = Math.max(avgH, 1.0f);
@@ -1041,6 +1020,7 @@ public final class MacroCellAggregator {
                     descriptors.floraTopCoverage(sid), avgH);
         } else if (!BlockStateFlagBit.EMISSIVE_FIXTURE.isSet(flags)
                 && !BlockStateFlagBit.BEACON_EMITTER.isSet(flags)
+                && !DecoRoutingPolicy.isLinearInfrastructure(flags)
                 && (BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags) || descriptors.opaqueRatio(sid) >= 0.45f)) {
             boolean isStructure = BlockStateFlagBit.STRUCTURE.isSet(flags);
             boolean isVerticalLog = BlockStateFlagBit.VERTICAL_LOG.isSet(flags);
@@ -1138,9 +1118,7 @@ public final class MacroCellAggregator {
                 }
             }
             anyFluidAbove |= BlockStateFlagBit.FLUID.isSet(flags);
-            if (BlockStateFlagBit.SURFACE_FLORA.isSet(flags)
-                    || BlockStateFlagBit.THIN_OVERLAY.isSet(flags)
-                    || BlockStateFlagBit.MACRO_VERTICAL_RIBBON.isSet(flags)) {
+            if (DecoRoutingPolicy.splatsIntoStream0Surface(flags)) {
                 int argb = descriptors.proxyArgb(sid);
                 // 2-block tall flora carry: upper half sitting on the cell top carries full ribbon height.
                 float carryH = BlockStateFlagBit.MACRO_VERTICAL_RIBBON.isSet(flags)

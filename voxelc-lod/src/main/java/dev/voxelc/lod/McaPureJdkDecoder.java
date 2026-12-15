@@ -1,8 +1,8 @@
 package dev.voxelc.lod;
 
+import dev.voxelc.lod.ir.SectionVisualIR;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
-import dev.voxelc.schema.streaming.VoxelSectionView;
 import dev.voxelc.schema.world.BlockStateDescriptorTable;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -133,19 +133,6 @@ public final class McaPureJdkDecoder {
         boolean allowFine1m(int chunkX, int chunkZ);
     }
 
-    /** Decodes a raw {@code .mca} byte array while streaming {@link HorizonColumnSample} hooks per section. */
-    public static RegionBakeResult decodeRegionToLod1Pages(
-            int regionX,
-            int regionZ,
-            byte[] mcaBytes,
-            BakeDictionaryCodec.BakedDictionary dictionary,
-            boolean hasSkyLight,
-            int minDataVersion,
-            HorizonColumnSample.Consumer sampleConsumer) {
-        return decodeRegionToLod1Pages(
-                regionX, regionZ, mcaBytes, dictionary, hasSkyLight, minDataVersion, sampleConsumer, null);
-    }
-
     /** Decodes a raw {@code .mca} byte array with optional bounded {@code fine1m} chunk eligibility predicate. */
     public static RegionBakeResult decodeRegionToLod1Pages(
             int regionX,
@@ -154,7 +141,6 @@ public final class McaPureJdkDecoder {
             BakeDictionaryCodec.BakedDictionary dictionary,
             boolean hasSkyLight,
             int minDataVersion,
-            HorizonColumnSample.Consumer sampleConsumer,
             Fine1mChunkPredicate fine1mPredicate) {
         Objects.requireNonNull(dictionary, "dictionary");
         if (mcaBytes == null || mcaBytes.length < HEADER_BYTES) {
@@ -167,6 +153,7 @@ public final class McaPureJdkDecoder {
         Map<Long, List<VclodV5Codec.PageBeacon>> beaconsByPage = new LinkedHashMap<>();
         CanonicalColumnSectionCarrier.ColumnOpticalState opticalState =
                 new CanonicalColumnSectionCarrier.ColumnOpticalState();
+        SectionVisualIR irScratch = new SectionVisualIR();
         BlockStateDescriptorTable descriptors = dictionary.toDescriptorTable();
         int[] biomeTint3 = new int[3];
 
@@ -192,7 +179,7 @@ public final class McaPureJdkDecoder {
                 boolean allowFine1m = fine1mPredicate != null && fine1mPredicate.allowFine1m(cur.cx(), cur.cz());
                 emittedLod1 += bakeChunkSections(
                         cur, east, west, south, north, dictionary, descriptors,
-                        opticalState, biomeTint3, hasSkyLight, sampleConsumer, pages, beaconsByPage, allowFine1m);
+                        opticalState, irScratch, biomeTint3, hasSkyLight, pages, beaconsByPage, allowFine1m);
             }
             prevRow = currRow;
             currRow = nextRow;
@@ -377,9 +364,9 @@ public final class McaPureJdkDecoder {
             BakeDictionaryCodec.BakedDictionary dictionary,
             BlockStateDescriptorTable descriptors,
             CanonicalColumnSectionCarrier.ColumnOpticalState opticalState,
+            SectionVisualIR irScratch,
             int[] biomeTint3,
             boolean hasSkyLight,
-            HorizonColumnSample.Consumer sampleConsumer,
             Map<Long, List<VclodV5Codec.PageNodeEntry>> pagesOut,
             Map<Long, List<VclodV5Codec.PageBeacon>> beaconsOut,
             boolean allowFine1m) {
@@ -404,25 +391,17 @@ public final class McaPureJdkDecoder {
             DecodedSection below = (i > 0 && decoded.get(i - 1).sy() == cur.sy() - 1) ? decoded.get(i - 1) : null;
             DecodedSection above = (i + 1 < decoded.size() && decoded.get(i + 1).sy() == cur.sy() + 1)
                     ? decoded.get(i + 1) : null;
-            SectionViewAdapter view = new SectionViewAdapter(
-                    cur, below, above, eastChunk, westChunk, southChunk, northChunk, hasSkyLight);
             dictionary.resolveBiomeColors(cur.primaryBiome(), (cx << 4) + 8, (cz << 4) + 8, biomeTint3);
             long nodeKey = PackedNodeKey.fromSection(0, cx, cur.sy(), cz);
+            populateSectionVisualIr(
+                    irScratch, nodeKey, chunk, cur, below, above,
+                    eastChunk, westChunk, southChunk, northChunk,
+                    hasSkyLight, biomeTint3[0], biomeTint3[1], biomeTint3[2]);
+            irScratch.setOctantFullOpaque8Hint(
+                    CanonicalColumnSectionCarrier.computeSectionOctantOpaque8(cur.states(), descriptors) & 0xFF);
             CanonicalColumnSectionCarrier.ExtractedSection extracted =
                     CanonicalColumnSectionCarrier.extractLod1Section(
-                            nodeKey,
-                            cur.sy(),
-                            view,
-                            descriptors,
-                            biomeTint3[0],
-                            biomeTint3[1],
-                            biomeTint3[2],
-                            opticalState,
-                            -1,
-                            cur.states(),
-                            false,
-                            sampleConsumer,
-                            allowFine1m);
+                            irScratch, descriptors, opticalState, false, allowFine1m);
             if (extracted == null) {
                 continue;
             }
@@ -714,238 +693,146 @@ public final class McaPureJdkDecoder {
     ) {
     }
 
-    /** Zero-allocation {@link VoxelSectionView} adapter over decoded {@code 16×16×16} Anvil sections with 6-way halos. */
-    private static final class SectionViewAdapter implements VoxelSectionView {
-        private final DecodedSection cur;
-        private final DecodedSection below;
-        private final DecodedSection above;
-        private final DecodedChunk eastChunk;
-        private final DecodedChunk westChunk;
-        private final DecodedChunk southChunk;
-        private final DecodedChunk northChunk;
-        private final DecodedSection eastSec;
-        private final DecodedSection westSec;
-        private final DecodedSection southSec;
-        private final DecodedSection northSec;
-        private final boolean hasSkyLight;
-        private final int maxSky;
-        private final int residentMask;
+    /** Populates a reusable {@link SectionVisualIR} directly from decoded {@code 16×16×16} Anvil sections and 6-way halos. */
+    private static void populateSectionVisualIr(
+            SectionVisualIR ir,
+            long nodeKey,
+            DecodedChunk centerChunk,
+            DecodedSection cur,
+            DecodedSection below,
+            DecodedSection above,
+            DecodedChunk eastChunk,
+            DecodedChunk westChunk,
+            DecodedChunk southChunk,
+            DecodedChunk northChunk,
+            boolean hasSkyLight,
+            int grassTint,
+            int foliageTint,
+            int waterTint) {
+        ir.reset(nodeKey, grassTint, foliageTint, waterTint);
+        int sy = cur.sy();
+        DecodedSection eastSec = eastChunk != null ? eastChunk.sectionAt(sy) : null;
+        DecodedSection westSec = westChunk != null ? westChunk.sectionAt(sy) : null;
+        DecodedSection southSec = southChunk != null ? southChunk.sectionAt(sy) : null;
+        DecodedSection northSec = northChunk != null ? northChunk.sectionAt(sy) : null;
 
-        SectionViewAdapter(
-                DecodedSection cur,
-                DecodedSection below,
-                DecodedSection above,
-                DecodedChunk eastChunk,
-                DecodedChunk westChunk,
-                DecodedChunk southChunk,
-                DecodedChunk northChunk,
-                boolean hasSkyLight) {
-            this.cur = cur;
-            this.below = below;
-            this.above = above;
-            this.eastChunk = eastChunk;
-            this.westChunk = westChunk;
-            this.southChunk = southChunk;
-            this.northChunk = northChunk;
-            int sy = cur.sy();
-            this.eastSec = eastChunk != null ? eastChunk.sectionAt(sy) : null;
-            this.westSec = westChunk != null ? westChunk.sectionAt(sy) : null;
-            this.southSec = southChunk != null ? southChunk.sectionAt(sy) : null;
-            this.northSec = northChunk != null ? northChunk.sectionAt(sy) : null;
-            this.hasSkyLight = hasSkyLight;
-            int mask = 0;
-            if (eastChunk != null) mask |= (1 << 0);
-            if (westChunk != null) mask |= (1 << 1);
-            if (above != null) mask |= (1 << 2);
-            if (below != null) mask |= (1 << 3);
-            if (southChunk != null) mask |= (1 << 4);
-            if (northChunk != null) mask |= (1 << 5);
-            this.residentMask = mask;
-            int ms = 0;
-            if (hasSkyLight) {
-                if (cur.skyLight() != null) {
-                    for (byte b : cur.skyLight()) {
-                        ms = Math.max(ms, Math.max(b & 0xF, (b >>> 4) & 0xF));
-                    }
-                } else {
-                    ms = cur.nullSkyDefault();
-                }
-                if (ms < 15 && above != null) {
-                    if (above.skyLight() != null) {
-                        for (int i = 0; i < 128; i++) {
-                            byte b = above.skyLight()[i];
-                            ms = Math.max(ms, Math.max(b & 0xF, (b >>> 4) & 0xF));
-                        }
-                    } else {
-                        ms = Math.max(ms, above.nullSkyDefault());
-                    }
-                }
-            }
-            this.maxSky = ms;
-        }
+        int residentMask = (1 << 2) | (1 << 3);
+        if (eastChunk != null) residentMask |= (1 << 0);
+        if (westChunk != null) residentMask |= (1 << 1);
+        if (southChunk != null) residentMask |= (1 << 4);
+        if (northChunk != null) residentMask |= (1 << 5);
+        ir.setResidentCardinalMask(residentMask);
+        ir.setAuthoritativeSkyLight(hasSkyLight);
 
-        @Override
-        public int blockStateId(int lx, int ly, int lz) {
-            if (ly >= 0 && ly <= 15) {
-                if (lx >= 0 && lx <= 15 && lz >= 0 && lz <= 15) {
-                    return cur.states() != null ? cur.states()[(ly << 8) | (lz << 4) | lx] : 0;
-                }
-                if (lx == 16 && lz >= 0 && lz <= 15) {
-                    return (eastSec != null && eastSec.states() != null)
-                            ? eastSec.states()[(ly << 8) | (lz << 4)] : 0;
-                }
-                if (lx == -1 && lz >= 0 && lz <= 15) {
-                    return (westSec != null && westSec.states() != null)
-                            ? westSec.states()[(ly << 8) | (lz << 4) | 15] : 0;
-                }
-                if (lz == 16 && lx >= 0 && lx <= 15) {
-                    return (southSec != null && southSec.states() != null)
-                            ? southSec.states()[(ly << 8) | lx] : 0;
-                }
-                if (lz == -1 && lx >= 0 && lx <= 15) {
-                    return (northSec != null && northSec.states() != null)
-                            ? northSec.states()[(ly << 8) | (15 << 4) | lx] : 0;
-                }
-                return 0;
-            }
-            if (lx < 0 || lx > 15 || lz < 0 || lz > 15) {
-                return 0;
-            }
-            if (ly == -1 && below != null && below.states() != null) {
-                return below.states()[(15 << 8) | (lz << 4) | lx];
-            }
-            if (ly == 16 && above != null && above.states() != null) {
-                return above.states()[(lz << 4) | lx];
-            }
-            return 0;
-        }
-
-        @Override
-        public void copyCoreAndCardinalBlockStateIds(int[] outHalo5832) {
-            int[] curStates = cur.states();
-            int dY = VoxelSectionSnapshot.HALO_SLICE;
-            int dZ = VoxelSectionSnapshot.HALO_DIM;
-            if (curStates != null) {
-                for (int y = 0; y < 16; y++) {
-                    int dstY = (y + 1) * dY;
-                    int srcY = y << 8;
-                    for (int z = 0; z < 16; z++) {
-                        System.arraycopy(curStates, srcY | (z << 4), outHalo5832, dstY + (z + 1) * dZ + 1, 16);
-                    }
-                }
-            } else {
-                for (int y = 0; y < 16; y++) {
-                    int dstY = (y + 1) * dY;
-                    for (int z = 0; z < 16; z++) {
-                        Arrays.fill(outHalo5832, dstY + (z + 1) * dZ + 1, dstY + (z + 1) * dZ + 17, 0);
-                    }
-                }
-            }
-            int[] east = eastSec != null ? eastSec.states() : null;
-            int[] west = westSec != null ? westSec.states() : null;
-            int[] south = southSec != null ? southSec.states() : null;
-            int[] north = northSec != null ? northSec.states() : null;
-            int[] down = below != null ? below.states() : null;
-            int[] up = above != null ? above.states() : null;
+        int[] outStates = ir.haloBlockStatesArray();
+        int[] curStates = cur.states();
+        int dY = VoxelSectionSnapshot.HALO_SLICE;
+        int dZ = VoxelSectionSnapshot.HALO_DIM;
+        if (curStates != null) {
             for (int y = 0; y < 16; y++) {
                 int dstY = (y + 1) * dY;
                 int srcY = y << 8;
                 for (int z = 0; z < 16; z++) {
-                    int row = dstY + (z + 1) * dZ;
-                    outHalo5832[row] = west != null ? west[srcY | (z << 4) | 15] : 0;
-                    outHalo5832[row + 17] = east != null ? east[srcY | (z << 4)] : 0;
-                }
-                if (north != null) {
-                    System.arraycopy(north, srcY | (15 << 4), outHalo5832, dstY + 1, 16);
-                } else {
-                    Arrays.fill(outHalo5832, dstY + 1, dstY + 17, 0);
-                }
-                if (south != null) {
-                    System.arraycopy(south, srcY, outHalo5832, dstY + 17 * dZ + 1, 16);
-                } else {
-                    Arrays.fill(outHalo5832, dstY + 17 * dZ + 1, dstY + 17 * dZ + 17, 0);
+                    System.arraycopy(curStates, srcY | (z << 4), outStates, dstY + (z + 1) * dZ + 1, 16);
                 }
             }
+        }
+        int[] east = eastSec != null ? eastSec.states() : null;
+        int[] west = westSec != null ? westSec.states() : null;
+        int[] south = southSec != null ? southSec.states() : null;
+        int[] north = northSec != null ? northSec.states() : null;
+        int[] down = below != null ? below.states() : null;
+        int[] up = above != null ? above.states() : null;
+        for (int y = 0; y < 16; y++) {
+            int dstY = (y + 1) * dY;
+            int srcY = y << 8;
             for (int z = 0; z < 16; z++) {
-                int dstRow = (z + 1) * dZ + 1;
-                if (down != null) {
-                    System.arraycopy(down, (15 << 8) | (z << 4), outHalo5832, dstRow, 16);
-                } else {
-                    Arrays.fill(outHalo5832, dstRow, dstRow + 16, 0);
-                }
-                if (up != null) {
-                    System.arraycopy(up, z << 4, outHalo5832, 17 * dY + dstRow, 16);
-                } else {
-                    Arrays.fill(outHalo5832, 17 * dY + dstRow, 17 * dY + dstRow + 16, 0);
-                }
+                int row = dstY + (z + 1) * dZ;
+                outStates[row] = west != null ? west[srcY | (z << 4) | 15] : 0;
+                outStates[row + 17] = east != null ? east[srcY | (z << 4)] : 0;
+            }
+            if (north != null) {
+                System.arraycopy(north, srcY | (15 << 4), outStates, dstY + 1, 16);
+            }
+            if (south != null) {
+                System.arraycopy(south, srcY, outStates, dstY + 17 * dZ + 1, 16);
+            }
+        }
+        for (int z = 0; z < 16; z++) {
+            int dstRow = (z + 1) * dZ + 1;
+            if (down != null) {
+                System.arraycopy(down, (15 << 8) | (z << 4), outStates, dstRow, 16);
+            }
+            if (up != null) {
+                System.arraycopy(up, z << 4, outStates, 17 * dY + dstRow, 16);
             }
         }
 
-        @Override
-        public int packedLight(int lx, int ly, int lz) {
-            int cx = Math.clamp(lx, 0, 15);
-            int cy = Math.clamp(ly, 0, 15);
-            int cz = Math.clamp(lz, 0, 15);
-            if (ly >= 0 && ly <= 15) {
-                if (lx > 15 && eastChunk != null) {
-                    return sampleNeighborLight(eastChunk, eastSec, 0, cy, cz);
-                }
-                if (lx < 0 && westChunk != null) {
-                    return sampleNeighborLight(westChunk, westSec, 15, cy, cz);
-                }
-                if (lz > 15 && southChunk != null) {
-                    return sampleNeighborLight(southChunk, southSec, cx, cy, 0);
-                }
-                if (lz < 0 && northChunk != null) {
-                    return sampleNeighborLight(northChunk, northSec, cx, cy, 15);
+        byte[] outLight = ir.haloPackedLightArray();
+        byte[] curSky = cur.skyLight();
+        byte[] curBlk = cur.blockLight();
+        int curNullSky = cur.nullSkyDefault();
+        for (int y = 0; y < 16; y++) {
+            int dstY = (y + 1) * dY;
+            int srcY = y << 8;
+            for (int z = 0; z < 16; z++) {
+                int dstRow = dstY + (z + 1) * dZ + 1;
+                int srcZ = srcY | (z << 4);
+                for (int x = 0; x < 16; x++) {
+                    int idx = srcZ | x;
+                    int sky = hasSkyLight ? readNibble(curSky, idx, curNullSky) : 0;
+                    int blk = readNibble(curBlk, idx, 0);
+                    outLight[dstRow + x] = (byte) ((sky << 4) | blk);
                 }
             }
-            DecodedSection target = cur;
-            if (ly < 0 && below != null) {
-                target = below;
-                cy = 15;
-            } else if (ly > 15 && above != null) {
-                target = above;
-                cy = 0;
+        }
+        for (int y = 0; y < 16; y++) {
+            int dstY = (y + 1) * dY;
+            for (int z = 0; z < 16; z++) {
+                int row = dstY + (z + 1) * dZ;
+                if (westChunk != null) {
+                    outLight[row] = (byte) sampleNeighborLight(westChunk, westSec, 15, y, z, sy, hasSkyLight);
+                }
+                if (eastChunk != null) {
+                    outLight[row + 17] = (byte) sampleNeighborLight(eastChunk, eastSec, 0, y, z, sy, hasSkyLight);
+                }
             }
-            int idx = (cy << 8) | (cz << 4) | cx;
-            int sky = hasSkyLight ? readNibble(target.skyLight(), idx, target.nullSkyDefault()) : 0;
-            int blk = readNibble(target.blockLight(), idx, 0);
-            return ((sky & 0xF) << 4) | (blk & 0xF);
-        }
-
-        private int sampleNeighborLight(DecodedChunk chunk, DecodedSection sec, int nx, int ny, int nz) {
-            if (sec == null) {
-                int sky = chunk.missingSectionSkyDefault(cur.sy(), hasSkyLight);
-                return (sky & 0xF) << 4;
+            for (int x = 0; x < 16; x++) {
+                if (northChunk != null) {
+                    outLight[dstY + 1 + x] = (byte) sampleNeighborLight(northChunk, northSec, x, y, 15, sy, hasSkyLight);
+                }
+                if (southChunk != null) {
+                    outLight[dstY + 17 * dZ + 1 + x] = (byte) sampleNeighborLight(southChunk, southSec, x, y, 0, sy, hasSkyLight);
+                }
             }
-            int idx = (ny << 8) | (nz << 4) | nx;
-            int sky = hasSkyLight ? readNibble(sec.skyLight(), idx, sec.nullSkyDefault()) : 0;
-            int blk = readNibble(sec.blockLight(), idx, 0);
-            return ((sky & 0xF) << 4) | (blk & 0xF);
         }
-
-        @Override
-        public int residentCardinalMask() {
-            return residentMask;
-        }
-
-        @Override
-        public boolean hasAuthoritativeSkyLight() {
-            return hasSkyLight;
-        }
-
-        @Override
-        public int maxSkyLightWithTopHalo() {
-            return maxSky;
-        }
-
-        private static int readNibble(byte[] nibble2048, int idx, int defaultVal) {
-            if (nibble2048 == null) {
-                return defaultVal;
+        for (int z = 0; z < 16; z++) {
+            int dstRow = (z + 1) * dZ + 1;
+            for (int x = 0; x < 16; x++) {
+                outLight[dstRow + x] = (byte) sampleNeighborLight(centerChunk, below, x, 15, z, sy - 1, hasSkyLight);
+                outLight[17 * dY + dstRow + x] = (byte) sampleNeighborLight(centerChunk, above, x, 0, z, sy + 1, hasSkyLight);
             }
-            int b = nibble2048[idx >>> 1] & 0xFF;
-            return (idx & 1) == 0 ? (b & 0xF) : ((b >>> 4) & 0xF);
         }
+        ir.recomputeDerivedFlags();
+    }
+
+    private static int sampleNeighborLight(
+            DecodedChunk chunk, DecodedSection sec, int nx, int ny, int nz, int targetSy, boolean hasSkyLight) {
+        if (sec == null) {
+            int sky = chunk.missingSectionSkyDefault(targetSy, hasSkyLight);
+            return (sky & 0xF) << 4;
+        }
+        int idx = (ny << 8) | (nz << 4) | nx;
+        int sky = hasSkyLight ? readNibble(sec.skyLight(), idx, sec.nullSkyDefault()) : 0;
+        int blk = readNibble(sec.blockLight(), idx, 0);
+        return ((sky & 0xF) << 4) | (blk & 0xF);
+    }
+
+    private static int readNibble(byte[] nibble2048, int idx, int defaultVal) {
+        if (nibble2048 == null) {
+            return defaultVal;
+        }
+        int b = nibble2048[idx >>> 1] & 0xFF;
+        return (idx & 1) == 0 ? (b & 0xF) : ((b >>> 4) & 0xF);
     }
 }

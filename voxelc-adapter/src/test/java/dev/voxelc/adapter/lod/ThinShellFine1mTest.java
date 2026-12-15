@@ -141,7 +141,7 @@ final class ThinShellFine1mTest {
         CanonicalColumnSectionCarrier.ExtractedSection extracted =
                 CanonicalColumnSectionCarrier.extractLod1Section(
                         nk, 4, house, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB,
-                        new CanonicalColumnSectionCarrier.ColumnOpticalState(), -1, null, false, null, true);
+                        new CanonicalColumnSectionCarrier.ColumnOpticalState(), -1, null, false, true);
         assertNotNull(extracted);
         assertTrue(extracted.regionEntry().fine1m(), "Extracted thin-shell entry must carry fine1m flag");
         assertEquals((byte) 1, extracted.regionEntry().lodLevel());

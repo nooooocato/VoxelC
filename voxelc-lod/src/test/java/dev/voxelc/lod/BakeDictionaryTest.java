@@ -3,6 +3,7 @@ package dev.voxelc.lod;
 import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.schema.world.BlockStateDescriptorTable;
 import dev.voxelc.schema.world.BlockStateFlagBit;
+import dev.voxelc.schema.world.DecoArchetype;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;
@@ -52,7 +53,9 @@ final class BakeDictionaryTest {
                         0, 0, 255, new int[]{2, 2, 1, 1, 2, 2}, 0, 0, 0xFF6B5132, 0x00, -1L, 0L),
                 new BakeDictionaryCodec.StateEntry(
                         "minecraft:oak_fence[east=false,north=true,south=true,west=false]",
-                        BlockStateFlagBit.WOODEN_FENCE.mask() | BlockStateFlagBit.CUTOUT.mask(),
+                        DecoArchetype.packIntoFlags(
+                                BlockStateFlagBit.WOODEN_FENCE.mask() | BlockStateFlagBit.CUTOUT.mask(),
+                                DecoArchetype.CONNECTED_PROP),
                         0, 2, 90, new int[]{3, 3, 3, 3, 3, 3}, 0, 0, 0xFFA2824E, 0x0F, 0x0660_0660_0660_0660L, fenceSpec),
                 new BakeDictionaryCodec.StateEntry(
                         "minecraft:glass",
@@ -71,10 +74,27 @@ final class BakeDictionaryTest {
                         "minecraft:dark_forest", 0xFF79C05A, 0xFF59AE30, 0xFF3F76E4,
                         BakeDictionaryCodec.BIOME_FLAG_DARK_FOREST));
 
-        assertEquals(2, BakeDictionaryCodec.FORMAT_VERSION, "BakeDictionary.bin must bump to v2");
+        assertEquals(3, BakeDictionaryCodec.FORMAT_VERSION, "BakeDictionary.bin must bump to v3");
+        assertNotEquals(0x56434C44_3434_000AL, VclodCodec.MACRO_GEOMETRY_ABI_SALT,
+                "Track L-2 must bump optical policy salt for soft-serve STALE_OPTICAL_POLICY rebake");
         BakeDictionaryCodec.BakedDictionary original = new BakeDictionaryCodec.BakedDictionary(
                 VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0xCAFE_BABE_1234L, 0x9988_7766L, mats, states, biomes);
         byte[] encoded = BakeDictionaryCodec.encode(original);
+
+        // Verify 0 B/state overhead when packing DecoArchetype in flags64[63:36] vs zeroed upper flags.
+        List<BakeDictionaryCodec.StateEntry> unannotatedStates = states.stream()
+                .map(s -> new BakeDictionaryCodec.StateEntry(
+                        s.canonicalKey(),
+                        s.flags64() & ~BlockStateFlagBit.DECO_ARCHETYPE_RESERVED_MASK,
+                        s.lightEmission(), s.lodProfileId(), s.opaqueRatioU8(), s.faceMat6(),
+                        s.faceTintMask6(), s.overlayMaterialId(), s.proxyArgb(),
+                        s.floraHeightAndRough(), s.modelMask4x4x4(), s.macroCardSpec()))
+                .toList();
+        byte[] unannotatedBytes = BakeDictionaryCodec.encode(new BakeDictionaryCodec.BakedDictionary(
+                VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0xCAFE_BABE_1234L, 0x9988_7766L,
+                mats, unannotatedStates, biomes));
+        assertEquals(unannotatedBytes.length, encoded.length,
+                "BakeDictionary v3 DecoArchetype packing in flags64[63:36] must add 0 B/state");
 
         BakeDictionaryCodec.BakedDictionary decoded = BakeDictionaryCodec.decode(encoded, 0xCAFE_BABE_1234L);
         assertEquals(VclodV5Codec.CURRENT_GEOMETRY_EPOCH, decoded.geometryEpoch());
@@ -94,6 +114,9 @@ final class BakeDictionaryTest {
         assertTrue(desc.hasFlag(logId, BlockStateFlagBit.VERTICAL_LOG));
         assertTrue(desc.hasFlag(logId, BlockStateFlagBit.THIN_SHELL_CANDIDATE));
         assertTrue(desc.hasFlag(fenceId, BlockStateFlagBit.WOODEN_FENCE));
+        assertEquals(DecoArchetype.CONNECTED_PROP, desc.decoArchetype(fenceId));
+        assertTrue(desc.hasBakedConnectionMask(fenceId));
+        assertEquals(0x05, desc.connectionMask(fenceId));
         assertTrue(desc.hasFlag(lanternId, BlockStateFlagBit.EMISSIVE_FIXTURE));
         assertEquals(1, desc.faceMat(lanternId, 0));
         assertEquals(3, desc.faceMat(lanternId, 2));
@@ -104,11 +127,15 @@ final class BakeDictionaryTest {
         assertEquals("minecraft:block/oak_planks#fence_lod1",
                 decoded.toMaterialKeyLookup().keyForMaterialId(3).spriteKey());
 
-        // Legacy v1 header version must be rejected cleanly
+        // Legacy v1/v2 header versions must be rejected cleanly
         byte[] legacyV1 = encoded.clone();
         legacyV1[4] = 0;
         legacyV1[5] = 1;
         assertThrows(IllegalArgumentException.class, () -> BakeDictionaryCodec.decode(legacyV1, null));
+        byte[] legacyV2 = encoded.clone();
+        legacyV2[4] = 0;
+        legacyV2[5] = 2;
+        assertThrows(IllegalArgumentException.class, () -> BakeDictionaryCodec.decode(legacyV2, null));
 
         long decFenceSpec = decoded.macroCardSpec(fenceId);
         assertTrue(BakeDictionaryCodec.specHasCard(decFenceSpec));

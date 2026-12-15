@@ -319,7 +319,7 @@ public final class HeadlessMcaBakerMain {
         };
         McaPureJdkDecoder.RegionBakeResult res = McaPureJdkDecoder.decodeRegionToLod1Pages(
                 ref.regionX(), ref.regionZ(), mcaBytes, dict, cfg.hasSkyLight(),
-                McaPureJdkDecoder.DEFAULT_MIN_DATA_VERSION, null, fine1mPred);
+                McaPureJdkDecoder.DEFAULT_MIN_DATA_VERSION, fine1mPred);
         decodedChunks.addAndGet(res.stats().decodedChunks());
         skippedLegacy.addAndGet(res.stats().skippedLegacyChunks());
         skippedCorrupt.addAndGet(res.stats().skippedCorruptChunks());

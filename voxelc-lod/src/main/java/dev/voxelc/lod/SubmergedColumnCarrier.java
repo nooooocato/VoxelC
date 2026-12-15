@@ -56,6 +56,22 @@ public final class SubmergedColumnCarrier {
         System.arraycopy(source.kelpRgb565, 0, this.kelpRgb565, 0, COLUMN_COUNT);
     }
 
+    /** Loads all 256 column arrays from raw primitive buffers with zero heap allocation. */
+    public void loadFromArrays(short[] srcSeabedY, int[] srcSeabedRgb, short[] srcKelpTopY, short[] srcKelpRgb565) {
+        System.arraycopy(srcSeabedY, 0, this.seabedY, 0, COLUMN_COUNT);
+        System.arraycopy(srcSeabedRgb, 0, this.seabedRgb, 0, COLUMN_COUNT);
+        System.arraycopy(srcKelpTopY, 0, this.kelpTopY, 0, COLUMN_COUNT);
+        System.arraycopy(srcKelpRgb565, 0, this.kelpRgb565, 0, COLUMN_COUNT);
+    }
+
+    /** Copies all 256 column arrays out to raw primitive buffers with zero heap allocation. */
+    public void copyToArrays(short[] dstSeabedY, int[] dstSeabedRgb, short[] dstKelpTopY, short[] dstKelpRgb565) {
+        System.arraycopy(this.seabedY, 0, dstSeabedY, 0, COLUMN_COUNT);
+        System.arraycopy(this.seabedRgb, 0, dstSeabedRgb, 0, COLUMN_COUNT);
+        System.arraycopy(this.kelpTopY, 0, dstKelpTopY, 0, COLUMN_COUNT);
+        System.arraycopy(this.kelpRgb565, 0, dstKelpRgb565, 0, COLUMN_COUNT);
+    }
+
     /** Returns an independent {@code 2.5 KB} snapshot of all 256 columns. */
     public SubmergedColumnCarrier copy() {
         SubmergedColumnCarrier cloned = new SubmergedColumnCarrier();

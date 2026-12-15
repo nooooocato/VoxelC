@@ -7,7 +7,6 @@ import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.lod.CanonicalColumnSectionCarrier;
-import dev.voxelc.lod.HorizonColumnSample;
 import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
@@ -389,18 +388,16 @@ final class CowSnapshotAndStreamingBridgeTest {
             // 1. Live water archival WITHOUT vs WITH below1 ColumnOpticalState + octantFullOpaque8.
             long waterKey = PackedNodeKey.packLod0(2, 3, 2);
             CowSectionSnapshot waterOnly = singleContainerSnapshot(2, 3, 2, centerWater, false);
-            List<HorizonColumnSample> samples = new ArrayList<>();
             CowSectionStreamDriver.archiveLod1Section(
-                    waterKey, true, false, waterOnly, desc, diskCache, null, samples::add);
+                    waterKey, true, false, waterOnly, desc, diskCache, null);
             VclodCodec.RegionEntry flatWater = diskCache.findSectionInRam(waterKey, (byte) 1);
             assertNotNull(flatWater);
-            assertEquals(1, samples.size());
-            assertTrue(samples.getFirst().hasGeometry());
+            assertTrue(flatWater.packedVoxelQuads().length > 0);
 
             CowSectionSnapshot waterWithSeabed = singleContainerSnapshot(2, 3, 2, centerWater, false);
             waterWithSeabed.attachBelowOpticalContainers(below1, null);
             CowSectionStreamDriver.archiveLod1Section(
-                    waterKey, true, false, waterWithSeabed, desc, diskCache, null, samples::add);
+                    waterKey, true, false, waterWithSeabed, desc, diskCache, null);
             VclodCodec.RegionEntry opticalWater = diskCache.findSectionInRam(waterKey, (byte) 1);
             assertNotNull(opticalWater);
             assertFalse(Arrays.equals(flatWater.packedVoxelQuads(), opticalWater.packedVoxelQuads()),
@@ -410,7 +407,7 @@ final class CowSnapshotAndStreamingBridgeTest {
             long octKey = PackedNodeKey.packLod0(2, 4, 2);
             CowSectionSnapshot octSnap = singleContainerSnapshot(2, 4, 2, octantStone, false);
             CowSectionStreamDriver.archiveLod1Section(
-                    octKey, true, false, octSnap, desc, diskCache, null, samples::add);
+                    octKey, true, false, octSnap, desc, diskCache, null);
             VclodCodec.RegionEntry octEntry = diskCache.findSectionInRam(octKey, (byte) 1);
             assertNotNull(octEntry);
             assertEquals((byte) 0x01, octEntry.octantFullOpaque8());
@@ -418,12 +415,11 @@ final class CowSnapshotAndStreamingBridgeTest {
             // 3. Mandatory TOMBSTONE when centerOnlyAir() after DIRTY_SYNC_EDIT.
             CowSectionSnapshot demolishedAir = singleContainerSnapshot(2, 4, 2, new PalettedContainer<>(air, strategy), true);
             CowSectionStreamDriver.archiveLod1Section(
-                    octKey, true, true, demolishedAir, desc, diskCache, null, samples::add);
+                    octKey, true, true, demolishedAir, desc, diskCache, null);
             VclodCodec.RegionEntry tombEntry = diskCache.findSectionInRam(octKey, (byte) 1);
             assertNotNull(tombEntry);
             assertTrue(CanonicalColumnSectionCarrier.isTombstone(tombEntry),
                     "Demolished air section must write canonical TOMBSTONE into live LOD 1 cache");
-            assertTrue(samples.getLast().tombstone());
         }
     }
 

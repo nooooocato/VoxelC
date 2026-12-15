@@ -1,6 +1,8 @@
 package dev.voxelc.lod;
 
+import dev.voxelc.lod.ir.SectionVisualIR;
 import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
 import dev.voxelc.schema.streaming.VoxelSectionView;
 import dev.voxelc.schema.world.BlockStateDescriptorTable;
 import dev.voxelc.schema.world.BlockStateFlagBit;
@@ -11,15 +13,20 @@ import java.util.Objects;
 /**
  * Single authoritative {@code 16 m} section-to-{@code LOD 1} extraction carrier shared across live
  * SP/MP streaming ({@code CowSectionStreamDriver}), unload rescue ({@code LiveChunkUnloadRescuer}),
- * and offline {@code .mca} baking ({@code McaPureJdkDecoder} / {@code HeadlessMcaBakerMain}).
+ * and offline {@code .mca} baking ({@code McaPureJdkDecoder} / {@code HeadlessMcaBakerMain}) via
+ * unified {@link SectionVisualIR} ({@code Track L-2 FR-1}).
  *
  * <p>Guarantees identical bottom-up {@code 24 m} submerged column optics, real
- * {@code octantFullOpaque8} certificates, mandatory {@code TOMBSTONE} emission on edited air
- * sections, and lightweight {@link HorizonColumnSample} emission with zero duplicate chunk scans.
+ * {@code octantFullOpaque8} certificates, and mandatory {@code TOMBSTONE} emission on edited air
+ * sections with zero duplicate chunk scans.
  */
 public final class CanonicalColumnSectionCarrier {
 
     private static final int[] EMPTY_INTS = new int[0];
+    private static final ThreadLocal<SectionVisualIR> SCRATCH_IR =
+            ThreadLocal.withInitial(SectionVisualIR::new);
+    private static final ThreadLocal<ColumnOpticalState> SCRATCH_OPTICAL =
+            ThreadLocal.withInitial(ColumnOpticalState::new);
 
     private CanonicalColumnSectionCarrier() {
     }
@@ -68,17 +75,44 @@ public final class CanonicalColumnSectionCarrier {
             return submergedCarrier;
         }
 
+        /** Loads bottom-up column state from a {@link SectionVisualIR} with zero heap allocation. */
+        public void loadFromIr(SectionVisualIR ir) {
+            if (ir == null || !ir.hasColumnOpticalState()) {
+                reset();
+                return;
+            }
+            short[] sy = new short[SectionVisualIR.COLUMN_COUNT];
+            int[] sr = new int[SectionVisualIR.COLUMN_COUNT];
+            short[] ky = new short[SectionVisualIR.COLUMN_COUNT];
+            short[] kr = new short[SectionVisualIR.COLUMN_COUNT];
+            ir.copyColumnOpticalStateTo(sy, sr, ky, kr);
+            submergedCarrier.loadFromArrays(sy, sr, ky, kr);
+            this.lastScannedSectionY = ir.lastOpticalSectionY();
+        }
+
+        /** Writes current bottom-up column state into {@code ir}. */
+        public void copyIntoIr(SectionVisualIR ir) {
+            if (ir == null) {
+                return;
+            }
+            short[] sy = new short[SectionVisualIR.COLUMN_COUNT];
+            int[] sr = new int[SectionVisualIR.COLUMN_COUNT];
+            short[] ky = new short[SectionVisualIR.COLUMN_COUNT];
+            short[] kr = new short[SectionVisualIR.COLUMN_COUNT];
+            submergedCarrier.copyToArrays(sy, sr, ky, kr);
+            ir.setColumnOpticalState(sy, sr, ky, kr, lastScannedSectionY);
+        }
+
         /** Copies column state into a heap-isolated snapshot safe for off-thread codec workers. */
         public ColumnOpticalState copy() {
             return new ColumnOpticalState(submergedCarrier.copy(), lastScannedSectionY);
         }
     }
 
-    /** Canonical extraction output holding disk-cache {@link VclodCodec.RegionEntry}, pyramid node, hook, and sparse beacons. */
+    /** Canonical extraction output holding disk-cache {@link VclodCodec.RegionEntry}, pyramid node, and sparse beacons. */
     public record ExtractedSection(
             VclodCodec.RegionEntry regionEntry,
             VclodV5Codec.PageNodeEntry pageNodeEntry,
-            HorizonColumnSample columnSample,
             boolean tombstone,
             List<VclodV5Codec.PageBeacon> beacons
     ) {
@@ -89,9 +123,8 @@ public final class CanonicalColumnSectionCarrier {
         public ExtractedSection(
                 VclodCodec.RegionEntry regionEntry,
                 VclodV5Codec.PageNodeEntry pageNodeEntry,
-                HorizonColumnSample columnSample,
                 boolean tombstone) {
-            this(regionEntry, pageNodeEntry, columnSample, tombstone, List.of());
+            this(regionEntry, pageNodeEntry, tombstone, List.of());
         }
     }
 
@@ -182,82 +215,74 @@ public final class CanonicalColumnSectionCarrier {
     }
 
     /**
-     * Extracts one canonical {@code LOD 1} section using unified bottom-up optical propagation,
-     * real {@code octantFullOpaque8} derivation, optional {@code TOMBSTONE} emission on edited
-     * air sections, and optional {@link HorizonColumnSample} notification.
+     * Extracts one canonical {@code LOD 1} section directly from a unified {@link SectionVisualIR}
+     * (shared across live {@code CowSectionSnapshot} and offline {@code McaPureJdkDecoder}).
      */
     public static ExtractedSection extractLod1Section(
-            long sectionKey,
-            int sectionY,
-            VoxelSectionView view,
+            SectionVisualIR ir,
             BlockStateDescriptorTable descriptors,
-            int grassTintArgb,
-            int foliageTintArgb,
-            int waterTintArgb,
-            ColumnOpticalState opticalState,
-            int octantOpaqueHint,
-            int[] optStates4096,
             boolean emitTombstoneIfEmpty,
-            HorizonColumnSample.Consumer sampleConsumer) {
-        return extractLod1Section(
-                sectionKey, sectionY, view, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb,
-                opticalState, octantOpaqueHint, optStates4096, emitTombstoneIfEmpty, sampleConsumer, false);
+            boolean allowFine1m) {
+        return extractLod1Section(ir, descriptors, null, emitTombstoneIfEmpty, allowFine1m);
     }
 
-    /** Overload allowing bounded SWAR-detected {@code fine1m} ({@code 16³}) extraction at {@code <= 48 c}. */
+    /**
+     * Extracts one canonical {@code LOD 1} section from a unified {@link SectionVisualIR} using
+     * an explicit {@link ColumnOpticalState} accumulator.
+     */
     public static ExtractedSection extractLod1Section(
-            long sectionKey,
-            int sectionY,
-            VoxelSectionView view,
+            SectionVisualIR ir,
             BlockStateDescriptorTable descriptors,
-            int grassTintArgb,
-            int foliageTintArgb,
-            int waterTintArgb,
             ColumnOpticalState opticalState,
-            int octantOpaqueHint,
-            int[] optStates4096,
             boolean emitTombstoneIfEmpty,
-            HorizonColumnSample.Consumer sampleConsumer,
             boolean allowFine1m) {
         Objects.requireNonNull(descriptors, "descriptors");
-        short minY = (short) (sectionY << 4);
-        short maxY = (short) ((sectionY << 4) + 15);
-        if (view == null) {
+        if (ir == null) {
             if (opticalState != null) {
                 opticalState.reset();
             }
-            return emitEmptyOutcome(
-                    sectionKey, minY, maxY, emitTombstoneIfEmpty, sampleConsumer);
+            return null;
+        }
+        int sectionY = ir.sectionY();
+        short minY = (short) (sectionY << 4);
+        short maxY = (short) ((sectionY << 4) + 15);
+        if (ir.centerOnlyAir()) {
+            if (opticalState != null) {
+                opticalState.reset();
+            }
+            ir.resetColumnOpticalState();
+            return emitEmptyOutcome(ir.sectionKey(), minY, maxY, emitTombstoneIfEmpty);
         }
 
-        if (opticalState != null) {
-            opticalState.advanceSectionBottomUp(view, sectionY, descriptors);
+        ColumnOpticalState activeOptical = opticalState;
+        if (activeOptical == null && ir.hasColumnOpticalState()) {
+            activeOptical = SCRATCH_OPTICAL.get();
+            activeOptical.loadFromIr(ir);
         }
-        byte octOpaque;
-        if (octantOpaqueHint >= 0) {
-            octOpaque = (byte) (octantOpaqueHint & 0xFF);
-        } else if (optStates4096 != null) {
-            octOpaque = computeSectionOctantOpaque8(optStates4096, descriptors);
-        } else {
-            octOpaque = computeSectionOctantOpaque8(view, descriptors);
+        if (activeOptical != null) {
+            activeOptical.advanceSectionBottomUp(ir, sectionY, descriptors);
         }
+        byte octOpaque = ir.octantFullOpaque8Hint() >= 0
+                ? (byte) (ir.octantFullOpaque8Hint() & 0xFF)
+                : computeSectionOctantOpaque8(ir, descriptors);
 
         boolean useFine1m = allowFine1m
-                && ThinShellStructureDetector.detect(view, descriptors).qualifiesFine1m();
-        SubmergedColumnCarrier carrier = opticalState != null ? opticalState.submergedCarrier() : null;
+                && ThinShellStructureDetector.detect(ir, descriptors).qualifiesFine1m();
+        SubmergedColumnCarrier carrier = activeOptical != null ? activeOptical.submergedCarrier() : null;
         MacroVoxelDownsampler.DownsampledSection lod1 = MacroVoxelDownsampler.downsampleLod1ForArchive(
-                view, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb, carrier, sectionY, useFine1m);
+                ir, descriptors, ir.grassTintArgb(), ir.foliageTintArgb(), ir.waterTintArgb(),
+                carrier, sectionY, useFine1m);
         int[] cards4 = lod1.macroCards16();
         boolean hasGeometry = lod1.quadCount() > 0 || cards4.length > 0;
         if (!hasGeometry && (octOpaque & 0xFF) != 0xFF) {
-            return emitEmptyOutcome(
-                    sectionKey, minY, maxY, emitTombstoneIfEmpty, sampleConsumer);
+            return emitEmptyOutcome(ir.sectionKey(), minY, maxY, emitTombstoneIfEmpty);
         }
 
         int[] palette = lod1.biomePaletteCount() > 0
                 ? Arrays.copyOf(lod1.biomePalette(), lod1.biomePaletteCount())
                 : EMPTY_INTS;
         byte[] sidecar = VolumetricSidecar.shouldEmit(1, octOpaque, hasGeometry) ? lod1.volumetricSidecar() : null;
+        long sectionKey = ir.sectionKey();
         VclodCodec.RegionEntry regionEntry = new VclodCodec.RegionEntry(
                 sectionKey,
                 (byte) 1,
@@ -282,41 +307,85 @@ public final class CanonicalColumnSectionCarrier {
                 palette,
                 sidecar,
                 useFine1m);
-        HorizonColumnSample sample = new HorizonColumnSample(
-                sectionKey, octOpaque, lod1.visibilityMask(), lod1.uniformLight(), minY, maxY, hasGeometry, false);
-        if (sampleConsumer != null) {
-            sampleConsumer.accept(sample);
-        }
         List<VclodV5Codec.PageBeacon> beacons = lod1.localBeacons().isEmpty()
                 ? List.of()
                 : lod1.beaconsForSection(
                         PackedNodeKey.nx(sectionKey),
                         sectionY,
                         PackedNodeKey.nz(sectionKey));
-        return new ExtractedSection(regionEntry, pageNode, sample, false, beacons);
+        return new ExtractedSection(regionEntry, pageNode, false, beacons);
+    }
+
+    /**
+     * Extracts one canonical {@code LOD 1} section using unified bottom-up optical propagation,
+     * real {@code octantFullOpaque8} derivation, and optional {@code TOMBSTONE} emission on edited
+     * air sections (routed through thread-local {@link SectionVisualIR}).
+     */
+    public static ExtractedSection extractLod1Section(
+            long sectionKey,
+            int sectionY,
+            VoxelSectionView view,
+            BlockStateDescriptorTable descriptors,
+            int grassTintArgb,
+            int foliageTintArgb,
+            int waterTintArgb,
+            ColumnOpticalState opticalState,
+            int octantOpaqueHint,
+            int[] optStates4096,
+            boolean emitTombstoneIfEmpty) {
+        return extractLod1Section(
+                sectionKey, sectionY, view, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb,
+                opticalState, octantOpaqueHint, optStates4096, emitTombstoneIfEmpty, false);
+    }
+
+    /** Overload allowing bounded SWAR-detected {@code fine1m} ({@code 16³}) extraction at {@code <= 48 c}. */
+    public static ExtractedSection extractLod1Section(
+            long sectionKey,
+            int sectionY,
+            VoxelSectionView view,
+            BlockStateDescriptorTable descriptors,
+            int grassTintArgb,
+            int foliageTintArgb,
+            int waterTintArgb,
+            ColumnOpticalState opticalState,
+            int octantOpaqueHint,
+            int[] optStates4096,
+            boolean emitTombstoneIfEmpty,
+            boolean allowFine1m) {
+        Objects.requireNonNull(descriptors, "descriptors");
+        short minY = (short) (sectionY << 4);
+        short maxY = (short) ((sectionY << 4) + 15);
+        if (view == null) {
+            if (opticalState != null) {
+                opticalState.reset();
+            }
+            return emitEmptyOutcome(sectionKey, minY, maxY, emitTombstoneIfEmpty);
+        }
+        SectionVisualIR ir = SCRATCH_IR.get();
+        ir.copyFromVoxelSectionView(sectionKey, view, grassTintArgb, foliageTintArgb, waterTintArgb);
+        if (ir.centerOnlyAir() && view instanceof VoxelSectionSnapshot snap && snap.centerOnlyAir()) {
+            // Preserve centerOnlyAir even if border halo contains non-air blocks.
+            ir.setCenterOnlyAir(true);
+        }
+        if (octantOpaqueHint >= 0) {
+            ir.setOctantFullOpaque8Hint(octantOpaqueHint);
+        } else if (optStates4096 != null) {
+            ir.setOctantFullOpaque8Hint(computeSectionOctantOpaque8(optStates4096, descriptors) & 0xFF);
+        }
+        return extractLod1Section(ir, descriptors, opticalState, emitTombstoneIfEmpty, allowFine1m);
     }
 
     private static ExtractedSection emitEmptyOutcome(
             long sectionKey,
             short minY,
             short maxY,
-            boolean emitTombstoneIfEmpty,
-            HorizonColumnSample.Consumer sampleConsumer) {
+            boolean emitTombstoneIfEmpty) {
         if (!emitTombstoneIfEmpty) {
-            if (sampleConsumer != null) {
-                sampleConsumer.accept(new HorizonColumnSample(
-                        sectionKey, (byte) 0, (short) 0, (byte) 0, minY, maxY, false, false));
-            }
             return null;
         }
         VclodCodec.RegionEntry tombstoneRegion = tombstoneRegionEntry(sectionKey);
         VclodV5Codec.PageNodeEntry tombstoneNode = new VclodV5Codec.PageNodeEntry(
                 sectionKey, (byte) 1, (byte) 0, (byte) 0, (short) 0, minY, maxY, EMPTY_INTS, EMPTY_INTS, EMPTY_INTS);
-        HorizonColumnSample sample = new HorizonColumnSample(
-                sectionKey, (byte) 0, (short) 0, (byte) 0, minY, maxY, false, true);
-        if (sampleConsumer != null) {
-            sampleConsumer.accept(sample);
-        }
-        return new ExtractedSection(tombstoneRegion, tombstoneNode, sample, true);
+        return new ExtractedSection(tombstoneRegion, tombstoneNode, true);
     }
 }

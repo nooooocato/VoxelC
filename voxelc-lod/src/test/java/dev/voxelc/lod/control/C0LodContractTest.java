@@ -145,8 +145,8 @@ final class C0LodContractTest {
     }
 
     @Test
-    void bakeDictionaryCodecFormatVersionRemainsV2DuringL0() {
-        assertEquals(2, BakeDictionaryCodec.FORMAT_VERSION,
-                "Track L-0 must keep BakeDictionaryCodec.FORMAT_VERSION = 2 unchanged until Track L-2 activates v3");
+    void bakeDictionaryCodecFormatVersionIsV3ForTrackL2() {
+        assertEquals(3, BakeDictionaryCodec.FORMAT_VERSION,
+                "Track L-2 upgrades BakeDictionaryCodec.FORMAT_VERSION from 2 to 3");
     }
 }

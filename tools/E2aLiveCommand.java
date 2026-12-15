@@ -256,17 +256,10 @@ public final class E2aLiveCommand {
 
                     CliSupport.awaitPoseDrain(http, livePort, settleMs);
                     CliSupport.pollMetricsInto(http, livePort, seg2Samples, seg2SkipUpTo);
-
-                    // Leg D: Post-FPS high-speed sprint (default 90 m/s) + mid-flight forward audit + immediate & settled
-                    // 180-degree turnaround audits (runs strictly AFTER seg1/seg2 FPS lock so readbacks never skew perf).
-                    if (!skipFlightAudit) {
-                        double fastStartZ = "cold".equals(flightMode) ? (z + 32.0) : (0.5 + zOffset);
-                        fastFlightAudit = runFastFlightAndTurnaroundAudit(
-                                http, livePort, x, 132.0, fastStartZ, fastSpeedMps, fastSeconds,
-                                stepMs, settleMs, peakMidPendingNear, peakMidOverdueLod1, err);
-                    }
                 }
 
+                // Lock steady-state perf/GC/VCLOD status strictly BEFORE Leg D so 90 m/s sprint & GPU readbacks
+                // never skew seg1/seg2 gcAllocMBps, vclodWriteAmp, or settled horizonHoleCount.
                 statusEnd = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 15).body();
                 if (strictArena) {
                     long lod0EvictEnd = VoxelCDebugCli.extractLong(statusEnd, "lod0PressureEvictionCount", lod0EvictStart);
@@ -278,6 +271,17 @@ public final class E2aLiveCommand {
                 maxHotVgpr = E2aLiveEvaluator.extractMaxHotVgpr(isaBody);
                 maxLocalMemBytes = CliSupport.maxLocalMem(isaBody);
                 vvlErrors = VoxelCDebugCli.extractInt(statusEnd, "vvlVoxelCErrorCount", 0);
+
+                // Leg D: Post-FPS high-speed sprint (default 90 m/s) + mid-flight forward audit + immediate & settled
+                // 180-degree turnaround audits (runs strictly AFTER seg1/seg2 FPS and statusEnd lock).
+                if (!midFlightAborted && !skipFlightAudit) {
+                    double fastStartZ = "cold".equals(flightMode) ? (z + 32.0) : (0.5 + zOffset);
+                    fastFlightAudit = runFastFlightAndTurnaroundAudit(
+                            http, livePort, x, 132.0, fastStartZ, fastSpeedMps, fastSeconds,
+                            stepMs, settleMs, peakMidPendingNear, peakMidOverdueLod1, err);
+                    String postLegDStatus = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 15).body();
+                    vvlErrors = Math.max(vvlErrors, VoxelCDebugCli.extractInt(postLegDStatus, "vvlVoxelCErrorCount", 0));
+                }
 
                 if (!jfrOutArg.isBlank() && clientPid > 0L) {
                     Path jfrPath = Path.of(jfrOutArg).toAbsolutePath().normalize();

@@ -69,6 +69,11 @@ public final class RadialHorizonQuadtreeStreamer {
     private final LongCoordSet lod0Block8Set = new LongCoordSet(256);
     private final LongCoordSet lod0Block4Set = new LongCoordSet(1024);
     private final LongCoordSet lod0ColsSet = new LongCoordSet(512);
+    private final LongCoordSet dirtyUndergroundTileScratch = new LongCoordSet(64);
+    private long[] lod0ColMaxSyKeys = new long[1024];
+    private int[] lod0ColMaxSyVals = new int[1024];
+    private boolean[] lod0ColMaxSyUsed = new boolean[1024];
+    private int lod0ColMaxSyCount;
     private final QuadtreeSectionPayloadBuilder payloadBuilder = new QuadtreeSectionPayloadBuilder();
     private final List<TileCandidate> phaseACandidates = new ArrayList<>(128);
     private final List<TileCandidate> phaseBCandidates = new ArrayList<>(256);
@@ -1212,11 +1217,68 @@ public final class RadialHorizonQuadtreeStreamer {
         }
     }
 
+    private void clearLod0ColMaxSy() {
+        if (lod0ColMaxSyCount > 0) {
+            java.util.Arrays.fill(lod0ColMaxSyUsed, false);
+            lod0ColMaxSyCount = 0;
+        }
+    }
+
+    private void recordLod0ColMaxSy(long colKey, int sy) {
+        if ((lod0ColMaxSyCount + 1) * 2 >= lod0ColMaxSyKeys.length) {
+            growLod0ColMaxSy();
+        }
+        int mask = lod0ColMaxSyKeys.length - 1;
+        int slot = ((int) (colKey ^ (colKey >>> 32)) * 0x9E3779B9) & mask;
+        while (lod0ColMaxSyUsed[slot]) {
+            if (lod0ColMaxSyKeys[slot] == colKey) {
+                if (sy > lod0ColMaxSyVals[slot]) {
+                    lod0ColMaxSyVals[slot] = sy;
+                }
+                return;
+            }
+            slot = (slot + 1) & mask;
+        }
+        lod0ColMaxSyUsed[slot] = true;
+        lod0ColMaxSyKeys[slot] = colKey;
+        lod0ColMaxSyVals[slot] = sy;
+        lod0ColMaxSyCount++;
+    }
+
+    private void growLod0ColMaxSy() {
+        long[] oldK = lod0ColMaxSyKeys;
+        int[] oldV = lod0ColMaxSyVals;
+        boolean[] oldU = lod0ColMaxSyUsed;
+        int nextCap = oldK.length << 1;
+        lod0ColMaxSyKeys = new long[nextCap];
+        lod0ColMaxSyVals = new int[nextCap];
+        lod0ColMaxSyUsed = new boolean[nextCap];
+        lod0ColMaxSyCount = 0;
+        for (int i = 0; i < oldK.length; i++) {
+            if (oldU[i]) {
+                recordLod0ColMaxSy(oldK[i], oldV[i]);
+            }
+        }
+    }
+
+    private int lookupLod0ColMaxSy(long colKey) {
+        int mask = lod0ColMaxSyKeys.length - 1;
+        int slot = ((int) (colKey ^ (colKey >>> 32)) * 0x9E3779B9) & mask;
+        while (lod0ColMaxSyUsed[slot]) {
+            if (lod0ColMaxSyKeys[slot] == colKey) {
+                return lod0ColMaxSyVals[slot];
+            }
+            slot = (slot + 1) & mask;
+        }
+        return Integer.MIN_VALUE;
+    }
+
     private void refreshLod0OccupancySets(VmaRegionArena arena, LiveChunkLoadedPredicate liveChunkPredicate) {
         lod0Page16Set.clear();
         lod0Block8Set.clear();
         lod0Block4Set.clear();
         lod0ColsSet.clear();
+        clearLod0ColMaxSy();
         int bucketCount = arena.regionBucketCount();
         ArenaRegionBuckets.RegionBucket[] buckets = arena.regionBucketsArray();
         for (int b = 0; b < bucketCount; b++) {
@@ -1230,18 +1292,21 @@ public final class RadialHorizonQuadtreeStreamer {
                 long packed = packedArr[i];
                 if (VmaRegionArena.unpackPackedLod(packed) == 0) {
                     int sx = VmaRegionArena.unpackPackedX(packed);
+                    int sy = VmaRegionArena.unpackPackedY(packed);
                     int sz = VmaRegionArena.unpackPackedZ(packed);
+                    long colKey = VclodRegionDiskCache.packRegionKey(sx, sz);
                     lod0Block4Set.add(VclodRegionDiskCache.packRegionKey(sx >> 2, sz >> 2));
                     lod0Block8Set.add(VclodRegionDiskCache.packRegionKey(sx >> 3, sz >> 3));
                     lod0Page16Set.add(VclodRegionDiskCache.packRegionKey(sx >> 4, sz >> 4));
-                    lod0ColsSet.add(VclodRegionDiskCache.packRegionKey(sx, sz));
+                    lod0ColsSet.add(colKey);
+                    recordLod0ColMaxSy(colKey, sy);
                 }
             }
         }
-        if (lod0ColsSet.size() == 0 || liveChunkPredicate == null) {
+        if (lod0ColMaxSyCount == 0 || liveChunkPredicate == null) {
             return;
         }
-        int maxY = arena.maxResidentY();
+        dirtyUndergroundTileScratch.clear();
         for (int b = 0; b < bucketCount; b++) {
             ArenaRegionBuckets.RegionBucket bucket = buckets[b];
             int count = bucket.count;
@@ -1256,17 +1321,20 @@ public final class RadialHorizonQuadtreeStreamer {
                 }
                 int sx = VmaRegionArena.unpackPackedX(packed);
                 int sz = VmaRegionArena.unpackPackedZ(packed);
-                if (!lod0ColsSet.contains(VclodRegionDiskCache.packRegionKey(sx, sz))
-                        || !liveChunkPredicate.isLiveChunkLoaded(sx, sz)) {
+                long colKey = VclodRegionDiskCache.packRegionKey(sx, sz);
+                int maxLod0Sy = lookupLod0ColMaxSy(colKey);
+                if (maxLod0Sy == Integer.MIN_VALUE) {
                     continue;
                 }
                 int sy = VmaRegionArena.unpackPackedY(packed);
-                for (int cy = maxY; cy >= sy; cy--) {
-                    int slot = arena.findSectionSlot(sx, cy, sz);
-                    if (slot >= 0 && arena.sectionLodAtSlot(slot) == 0) {
-                        markBlock4TileForLod1Refresh(VclodRegionDiskCache.packRegionKey(sx >> 2, sz >> 2));
-                        break;
-                    }
+                if (sy > maxLod0Sy) {
+                    continue;
+                }
+                long tile4Key = VclodRegionDiskCache.packRegionKey(sx >> 2, sz >> 2);
+                if (!dirtyUndergroundTileScratch.contains(tile4Key)
+                        && liveChunkPredicate.isLiveChunkLoaded(sx, sz)) {
+                    dirtyUndergroundTileScratch.add(tile4Key);
+                    markBlock4TileForLod1Refresh(tile4Key);
                 }
             }
         }

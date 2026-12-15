@@ -111,6 +111,21 @@ final class SectionUploadController {
             TerrainCoordinator coordinator,
             int maxUploads,
             FrameContext ctx) {
+        long stagingCapacityBytes = runtime != null ? runtime.stagingSlabCapacityBytes() : 0L;
+        long stagingWatermarkBytes = (long) (stagingCapacityBytes * DEFAULT_STAGING_WATERMARK_RATIO);
+        return drainAndUploadSections(
+                arena, runtime, coordinator, maxUploads, ctx,
+                DEFAULT_UPLOAD_TIME_BUDGET_NANOS, stagingWatermarkBytes);
+    }
+
+    boolean drainAndUploadSections(
+            VmaRegionArena arena,
+            VmaVulkanRuntime runtime,
+            TerrainCoordinator coordinator,
+            int maxUploads,
+            FrameContext ctx,
+            long uploadTimeBudgetNanos,
+            long lod0StagingWatermarkBytes) {
         if (arena == null || runtime == null || ctx == null) {
             return false;
         }
@@ -123,8 +138,13 @@ final class SectionUploadController {
         int camSecX = camFrame != null ? Math.floorDiv((int) Math.floor(camX), 16) : 0;
         int camSecZ = camFrame != null ? Math.floorDiv((int) Math.floor(camZ), 16) : 0;
         long frameIndex = ctx.frameIndex();
-        long stagingWatermarkBytes = (long) (runtime.stagingSlabCapacityBytes() * DEFAULT_STAGING_WATERMARK_RATIO);
         long stagingCapacityBytes = runtime.stagingSlabCapacityBytes();
+        long effectiveTimeBudgetNanos = uploadTimeBudgetNanos > 0L
+                ? uploadTimeBudgetNanos
+                : DEFAULT_UPLOAD_TIME_BUDGET_NANOS;
+        long stagingWatermarkBytes = lod0StagingWatermarkBytes > 0L
+                ? Math.min(lod0StagingWatermarkBytes, stagingCapacityBytes)
+                : (long) (stagingCapacityBytes * DEFAULT_STAGING_WATERMARK_RATIO);
 
         boolean[] anyAdmitted = {false};
         // Even while Schmidt-trigger admission pause is active, keep draining a bounded slice so
@@ -134,7 +154,7 @@ final class SectionUploadController {
         int uploadedCount = drainWithDualBudget(
                 coordinator,
                 bgBudget,
-                DEFAULT_UPLOAD_TIME_BUDGET_NANOS,
+                effectiveTimeBudgetNanos,
                 stagingWatermarkBytes,
                 stagingCapacityBytes,
                 runtime::stagingSlabUsedBytes,

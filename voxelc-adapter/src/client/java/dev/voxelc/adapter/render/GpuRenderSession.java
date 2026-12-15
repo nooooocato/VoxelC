@@ -42,6 +42,7 @@ import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.runtime.BackendStrategyBundle;
 import dev.voxelc.core.vulkan.runtime.FrameDispatchRequest;
 import dev.voxelc.core.vulkan.runtime.HandSubFrameRequest;
+import dev.voxelc.core.vulkan.runtime.RingStagingBelt;
 import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.core.vulkan.runtime.VulkanComputePipelineSet;
@@ -490,6 +491,14 @@ public final class GpuRenderSession implements AutoCloseable {
         }
     }
 
+    int lastStagingOverflowCount() {
+        return runtime != null && !closed ? runtime.lastStagingOverflowCount() : 0;
+    }
+
+    long stagingSlabCapacityBytes() {
+        return runtime != null && !closed ? runtime.stagingSlabCapacityBytes() : RingStagingBelt.DEFAULT_SLAB_BYTES;
+    }
+
     /**
      * Drains up to {@code maxUploads} completed section extractions from {@code coordinator} using
      * current-frame frustum planes from {@code ctx} and uploads them into {@link VmaRegionArena}.
@@ -502,6 +511,19 @@ public final class GpuRenderSession implements AutoCloseable {
             return false;
         }
         return sectionResidency.drainAndUploadSections(runtime, coordinator, maxUploads, ctx);
+    }
+
+    boolean drainAndUploadSections(
+            TerrainCoordinator coordinator,
+            int maxUploads,
+            FrameContext ctx,
+            long uploadTimeBudgetNanos,
+            long lod0StagingWatermarkBytes) {
+        if (runtime == null || closed) {
+            return false;
+        }
+        return sectionResidency.drainAndUploadSections(
+                runtime, coordinator, maxUploads, ctx, uploadTimeBudgetNanos, lod0StagingWatermarkBytes);
     }
 
     void setRadialHorizonFrustum(float[] frustumPlanes, double camY) {
@@ -534,6 +556,38 @@ public final class GpuRenderSession implements AutoCloseable {
                 camX, camZ, liveRdChunks, maxHorizonRadiusChunks, maxActiveLod,
                 frameIndex, maxSwapsPerFrame, zoomScheduler,
                 velDirX, velDirZ, speedBlocksPerSec, prefetchLookAheadChunks);
+    }
+
+    int pumpRadialHorizon(
+            VclodRegionDiskCache diskCache,
+            float[] clipmapRingRadiiBlocks,
+            RadialHorizonQuadtreeStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
+            double camX,
+            double camZ,
+            int liveRdChunks,
+            int maxHorizonRadiusChunks,
+            int maxActiveLod,
+            long frameIndex,
+            int maxSwapsPerFrame,
+            FocalZoomConeScheduler zoomScheduler,
+            double velDirX,
+            double velDirZ,
+            double speedBlocksPerSec,
+            int prefetchLookAheadChunks,
+            long horizonTimeBudgetNanos,
+            long horizonStagingWatermarkBytes,
+            int maxAsyncLoadsPerFrame,
+            boolean concentricBacklogActive) {
+        if (runtime == null || closed) {
+            return 0;
+        }
+        return sectionResidency.pumpRadialHorizon(
+                runtime, diskCache, clipmapRingRadiiBlocks, liveChunkPredicate,
+                camX, camZ, liveRdChunks, maxHorizonRadiusChunks, maxActiveLod,
+                frameIndex, maxSwapsPerFrame, zoomScheduler,
+                velDirX, velDirZ, speedBlocksPerSec, prefetchLookAheadChunks,
+                horizonTimeBudgetNanos, horizonStagingWatermarkBytes,
+                maxAsyncLoadsPerFrame, concentricBacklogActive);
     }
 
     void onRadialLiveChunkUnloaded(int chunkX, int chunkZ) {

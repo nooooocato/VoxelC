@@ -36,6 +36,7 @@ import dev.voxelc.core.lod.HorizonBeaconStream2Emitter;
 import dev.voxelc.core.lod.LodParameterSolver;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
+import dev.voxelc.core.streaming.AdaptiveStreamingBudgetController;
 import dev.voxelc.core.streaming.StreamingFreezeState;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.runtime.VulkanHostGraphicsPort;
@@ -112,6 +113,7 @@ public final class ClientFramePipeline implements AutoCloseable {
     private final FrameContext frameContext = new FrameContext();
     private final CowSectionStreamDriver streamDriver = new CowSectionStreamDriver();
     private final LiveChunkUnloadRescuer unloadRescuer = new LiveChunkUnloadRescuer();
+    private final AdaptiveStreamingBudgetController streamingBudget = new AdaptiveStreamingBudgetController();
     private final float[] clipmapRingRadiiScratch = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
     private final SpyglassZoomTracker spyglassZoomTracker = new SpyglassZoomTracker();
     private final BlockPos.MutableBlockPos roofProbePos = new BlockPos.MutableBlockPos();
@@ -142,6 +144,8 @@ public final class ClientFramePipeline implements AutoCloseable {
     private volatile int lastViewportHeight;
 
     private long frameIndex;
+    private long lastStage1TotalRtNanos;
+    private long lastFrameStreamingRtNanos;
     private long lastObservedUploadFailCount;
     private int readmitCooldownFrames;
     private int uploadFailBackoffShift;
@@ -347,7 +351,6 @@ public final class ClientFramePipeline implements AutoCloseable {
         return Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= radiusChunks;
     }
 
-    static final double HORIZON_BACKFILL_360_LIMIT = 0.72;
     static final double HORIZON_NEAR_SEAM_LIMIT = 0.82;
 
     /**
@@ -446,6 +449,8 @@ public final class ClientFramePipeline implements AutoCloseable {
         if (closed) {
             return;
         }
+        long stage1StartNanos = nanoTimeSupplier.getAsLong();
+        try {
         // Stage 0: Frame Boundary Guard — atlas handle diff check ONLY here, NEVER mid-frame.
         checkBlockAtlasAtFrameBoundary();
 
@@ -528,6 +533,9 @@ public final class ClientFramePipeline implements AutoCloseable {
                 gpuSession.registrySync(), frameIndex, suppressVanilla,
                 takeoverReady, modeEnabled, windowIconified);
         emitHorizonBeaconBeams(camFrame, clipmapRingRadiiScratch[0]);
+        } finally {
+            lastStage1TotalRtNanos = Math.max(0L, nanoTimeSupplier.getAsLong() - stage1StartNanos);
+        }
     }
 
     private final List<VclodV5Codec.PageBeacon> horizonBeaconsScratch =
@@ -949,6 +957,15 @@ public final class ClientFramePipeline implements AutoCloseable {
     public void onEndWorldRender() {
         if (!closed && frameContext.isStage2Executed()) {
             DebugViewMode activeMode = frameContext.activeMode();
+            if (activeMode.isEnabled()) {
+                double stage2Ms = frameContext.cpuTotalMs();
+                long stage2Nanos = (Double.isFinite(stage2Ms) && stage2Ms > 0.0)
+                        ? Math.round(stage2Ms * 1_000_000.0) : 0L;
+                streamingBudget.recordFrameTiming(lastStage1TotalRtNanos + stage2Nanos, lastFrameStreamingRtNanos);
+                streamingBudget.recordStagingFlush(gpuSession.lastStagingOverflowCount());
+            }
+            lastStage1TotalRtNanos = 0L;
+            lastFrameStreamingRtNanos = 0L;
             int viewportWidth = frameContext.viewportWidth();
             int viewportHeight = frameContext.viewportHeight();
             int dispatchedSlotBound = activeMode.isEnabled()
@@ -1159,6 +1176,9 @@ public final class ClientFramePipeline implements AutoCloseable {
             vclodDiskCache.flushAllAsync();
         }
         spyglassZoomTracker.reset();
+        streamingBudget.reset();
+        lastStage1TotalRtNanos = 0L;
+        lastFrameStreamingRtNanos = 0L;
         streamDriver.onWorldReset();
         gpuSession.resetWorld();
         sectionCompileHooks.clearShortCircuitedSections();
@@ -1337,57 +1357,69 @@ public final class ClientFramePipeline implements AutoCloseable {
                 spyglassZoomTracker.stage1ConeCosThreshold(),
                 spyglassZoomTracker.stage2ConeCosThreshold());
         vclodDiskCache.onRenderFrameEpoch(frameIndex);
+        long unloadRescueConsumedNanos = unloadRescuer.budgetConsumedNanos();
         unloadRescuer.beginFrame(frameIndex);
-        int camCx = Math.floorDiv((int) Math.floor(ringCamX), 16);
-        int camCz = Math.floorDiv((int) Math.floor(ringCamZ), 16);
-        vclodDiskCache.updateCameraBounds(camCx, camCz, liveRdChunks);
+        vclodDiskCache.updateCameraBounds(
+                Math.floorDiv((int) Math.floor(ringCamX), 16),
+                Math.floorDiv((int) Math.floor(ringCamZ), 16), liveRdChunks);
         boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
-        double horizonPoolUtil = gpuSession.maxHorizonArenaPoolUtilization();
         int horizonMaxDist = Math.max(
-                liveRdChunks,
-                LodParameterSolver.effectiveHorizonDistanceChunks(controller.config()));
-        if (!streamingFrozen
-                && (!admissionPaused || streamDriver.scheduler().residency().hasHighPriorityDirty())) {
+                liveRdChunks, LodParameterSolver.effectiveHorizonDistanceChunks(controller.config()));
+        var velPred = streamDriver.scheduler().velocityPredictor();
+        double hSpeed = velPred.horizontalSpeedBlocksPerSec();
+        int lookAheadChunks = controller.config().getInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS);
+        boolean hasHighPrioDirty = streamDriver.scheduler().residency().hasHighPriorityDirty();
+        var budget = streamingBudget.planFrame(
+                gpuSession.stagingSlabCapacityBytes(), unloadRescueConsumedNanos,
+                streamDriver.scheduler().inRangeDirtyCount(), hasHighPrioDirty,
+                terrainCoordinator.pendingUploadCount(),
+                gpuSession.radialHorizonPendingNearOnlyCount(),
+                gpuSession.radialHorizonOverdueLod1OnlyCount(),
+                gpuSession.isHorizonArenaAdmissionPaused(), gpuSession.maxHorizonArenaPoolUtilization(),
+                hSpeed, camFrame.camPosX(), camFrame.camPosZ(), frameNowNanos,
+                lookAheadChunks, terrainCoordinator.queuedCodecTaskCount(),
+                TerrainCoordinator.MAX_QUEUED_CODEC_TASKS, initialTakeoverReady);
+        unloadRescuer.configureAdaptiveCaps(
+                budget.unloadRescueDeepBudgetNanos(), budget.unloadRescueMaxSectionsPerColumn());
+        long streamingStartNanos = nanoTimeSupplier.getAsLong();
+        if (!streamingFrozen && (!admissionPaused || hasHighPrioDirty)) {
             streamDriver.pumpMainThreadSnapshots(
                     mc.level, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(), dtSec,
-                    horizonMaxDist,
-                    clipmapRingRadiiScratch, terrainCoordinator,
+                    horizonMaxDist, clipmapRingRadiiScratch, terrainCoordinator,
                     gpuSession.registrySync().macroMaskRegistry(), assetContext,
-                    CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME);
+                    CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME, budget.snapshotTimeBudgetNanos());
         }
         boolean uploaded = false;
         if (gpuSession.isArenaReady() && !streamingFrozen) {
             gpuSession.pollGpuVisibilityFeedback(frameIndex);
+            long elapsedAfterSnap = Math.max(0L, nanoTimeSupplier.getAsLong() - streamingStartNanos);
             uploaded = gpuSession.drainAndUploadSections(
-                    terrainCoordinator, currentUploadBudget(), frameContext);
+                    terrainCoordinator, currentUploadBudget(), frameContext,
+                    budget.remainingUploadBudgetNanos(elapsedAfterSnap), budget.lod0StagingWatermarkBytes());
         }
         int radialTransitions = 0;
         if (gpuSession.isArenaReady() && !diffCompare && !streamingFrozen
                 && vclodDiskCache.hasAnyKnownHorizonData()) {
             int maxActiveLod = gpuSession.clipmapLodManager().policyTable().clampActiveLod(
                     controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD));
-            var velPred = streamDriver.scheduler().velocityPredictor();
-            double hSpeed = velPred.horizontalSpeedBlocksPerSec();
-            int lookAheadChunks = controller.config().getInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS);
-            int maxRadialSwaps = gpuSession.isHorizonArenaAdmissionPaused()
-                    ? 8
-                    : (horizonPoolUtil < HORIZON_BACKFILL_360_LIMIT
-                            ? (((hSpeed > 50.0 && lookAheadChunks > 0)
-                                    || gpuSession.radialHorizonPendingNearOnlyCount() >= 16) ? 24 : 16)
-                            : 8);
+            long horizonStartNanos = nanoTimeSupplier.getAsLong();
+            long horizonBudgetNanos = budget.remainingHorizonBudgetNanos(
+                    Math.max(0L, horizonStartNanos - streamingStartNanos));
             gpuSession.setRadialHorizonFrustum(
-                    frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
-                    camFrame.camPosY());
+                    frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null, camFrame.camPosY());
             radialTransitions = gpuSession.pumpRadialHorizon(
-                    vclodDiskCache,
-                    clipmapRingRadiiScratch,
-                    (cx, cz) -> mc.level.getChunkSource().getChunk(
-                            cx, cz, ChunkStatus.FULL, false) != null,
-                    camFrame.camPosX(), camFrame.camPosZ(),
-                    liveRdChunks, horizonMaxDist, maxActiveLod, frameIndex, maxRadialSwaps,
+                    vclodDiskCache, clipmapRingRadiiScratch,
+                    (cx, cz) -> mc.level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false) != null,
+                    camFrame.camPosX(), camFrame.camPosZ(), liveRdChunks, horizonMaxDist, maxActiveLod,
+                    frameIndex, budget.effectiveMaxRadialSwaps(horizonBudgetNanos),
                     streamDriver.scheduler().focalZoomConeScheduler(),
-                    velPred.horizontalDirX(), velPred.horizontalDirZ(), hSpeed, lookAheadChunks);
+                    velPred.horizontalDirX(), velPred.horizontalDirZ(), hSpeed, lookAheadChunks,
+                    horizonBudgetNanos, budget.horizonStagingWatermarkBytes(),
+                    budget.maxAsyncLoadsPerFrame(), budget.concentricBacklogActive());
+            streamingBudget.recordRadialHorizonOutcome(
+                    Math.max(0L, nanoTimeSupplier.getAsLong() - horizonStartNanos), radialTransitions);
         }
+        lastFrameStreamingRtNanos = Math.max(0L, nanoTimeSupplier.getAsLong() - streamingStartNanos);
         if (gpuSession.isArenaReady()) {
             if (!streamingFrozen) {
                 gpuSession.evictRetentionSectionsIfDue(

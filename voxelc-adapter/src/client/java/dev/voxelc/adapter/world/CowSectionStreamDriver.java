@@ -355,6 +355,29 @@ public final class CowSectionStreamDriver {
             ResourcePackAssetContext assetContext,
             int maxSnapshotsPerFrame
     ) {
+        return pumpMainThreadSnapshots(
+                level, camX, camY, camZ, dtSeconds, seedRadiusChunks, clipmapRingRadiiBlocks,
+                coordinator, cutoutAlphaMaskRegistry, assetContext, maxSnapshotsPerFrame, -1L);
+    }
+
+    /**
+     * Adaptive-budget overload accepting an explicit closed-loop main-thread COW snapshot capture
+     * time budget ({@code <= 0} falls back to the built-in steady/burst budget).
+     */
+    public int pumpMainThreadSnapshots(
+            ClientLevel level,
+            double camX,
+            double camY,
+            double camZ,
+            double dtSeconds,
+            int seedRadiusChunks,
+            float[] clipmapRingRadiiBlocks,
+            TerrainCoordinator coordinator,
+            MacroMaskRegistry cutoutAlphaMaskRegistry,
+            ResourcePackAssetContext assetContext,
+            int maxSnapshotsPerFrame,
+            long captureBudgetNanosOverride
+    ) {
         if (level == null || coordinator == null || assetContext == null) {
             return 0;
         }
@@ -377,9 +400,9 @@ public final class CowSectionStreamDriver {
         }
         boolean burstBacklog = scheduler.inRangeDirtyCount() > BURST_DIRTY_BACKLOG_THRESHOLD;
         int minSnapshots = burstBacklog ? MIN_BURST_SNAPSHOTS_PER_FRAME : MIN_SNAPSHOTS_PER_FRAME;
-        long captureBudgetNanos = burstBacklog
-                ? BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS
-                : MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS;
+        long captureBudgetNanos = captureBudgetNanosOverride > 0L
+                ? captureBudgetNanosOverride
+                : (burstBacklog ? BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS : MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS);
         int queueHeadroom = Math.max(0, workerPacedCap - queued);
         int pendingHeadroom = Math.max(0, TerrainCoordinator.MAX_PENDING_UPLOADS - coordinator.pendingUploadCount());
         int cappedBudget = Math.min(Math.min(maxSnapshotsPerFrame, WorldStreamingScheduler.MAX_POLL_BATCH),

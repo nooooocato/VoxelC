@@ -77,5 +77,14 @@ final class SectionResidencyAndBindlessStateTest {
         assertTrue(horizonBudget >= (1L << 20),
                 "Expected >= 1 MiB reserved horizon staging headroom when LOD 0 reaches 75% watermark, got " + horizonBudget);
         assertEquals(0L, SectionResidencyCoordinator.computeHorizonStagingBudgetBytes(slabCap, slabCap));
+
+        // Adaptive watermark helper preserves closed-loop reserved headroom and caps at 4 MiB.
+        long adaptiveHorizonWatermark = (long) (slabCap * 0.86);
+        long adaptiveLod0Watermark = (long) (slabCap * 0.56);
+        long adaptiveBudget = SectionResidencyCoordinator.computeHorizonStagingBudgetFromWatermark(
+                adaptiveHorizonWatermark, adaptiveLod0Watermark);
+        assertEquals(adaptiveHorizonWatermark - adaptiveLod0Watermark, adaptiveBudget);
+        assertEquals(0L, SectionResidencyCoordinator.computeHorizonStagingBudgetFromWatermark(
+                adaptiveHorizonWatermark, adaptiveHorizonWatermark + 64L));
     }
 }

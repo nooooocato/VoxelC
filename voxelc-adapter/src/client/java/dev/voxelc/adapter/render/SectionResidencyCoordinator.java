@@ -296,17 +296,53 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             double velDirZ,
             double speedBlocksPerSec,
             int prefetchLookAheadChunks) {
+        long defaultWatermark = runtime != null
+                ? (long) (Math.max(0L, runtime.stagingSlabCapacityBytes()) * HORIZON_STAGING_WATERMARK_RATIO)
+                : 0L;
+        return pumpRadialHorizon(
+                runtime, diskCache, clipmapRingRadiiBlocks, liveChunkPredicate,
+                camX, camZ, liveRdChunks, maxHorizonRadiusChunks, maxActiveLod,
+                frameIndex, maxSwapsPerFrame, zoomScheduler,
+                velDirX, velDirZ, speedBlocksPerSec, prefetchLookAheadChunks,
+                0L, defaultWatermark, 0, speedBlocksPerSec >= 16.0);
+    }
+
+    int pumpRadialHorizon(
+            VmaVulkanRuntime runtime,
+            VclodRegionDiskCache diskCache,
+            float[] clipmapRingRadiiBlocks,
+            RadialHorizonQuadtreeStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
+            double camX,
+            double camZ,
+            int liveRdChunks,
+            int maxHorizonRadiusChunks,
+            int maxActiveLod,
+            long frameIndex,
+            int maxSwapsPerFrame,
+            FocalZoomConeScheduler zoomScheduler,
+            double velDirX,
+            double velDirZ,
+            double speedBlocksPerSec,
+            int prefetchLookAheadChunks,
+            long horizonTimeBudgetNanos,
+            long horizonStagingWatermarkBytes,
+            int maxAsyncLoadsPerFrame,
+            boolean concentricBacklogActive) {
         if (arena == null || runtime == null || closed || diskCache == null) {
             return 0;
         }
         arena.drainDeferredFrees(frameIndex);
-        long stagingBudget = computeHorizonStagingBudgetBytes(
-                runtime.stagingSlabCapacityBytes(), runtime.stagingSlabUsedBytes());
+        long stagingBudget = horizonStagingWatermarkBytes > 0L
+                ? computeHorizonStagingBudgetFromWatermark(
+                        horizonStagingWatermarkBytes, runtime.stagingSlabUsedBytes())
+                : computeHorizonStagingBudgetBytes(
+                        runtime.stagingSlabCapacityBytes(), runtime.stagingSlabUsedBytes());
         int transitions = radialHorizonStreamer.pump(
                 arena, diskCache, clipmapRingRadiiBlocks, liveChunkPredicate,
                 camX, camZ, liveRdChunks, maxHorizonRadiusChunks, maxActiveLod,
                 frameIndex, maxSwapsPerFrame, stagingBudget, zoomScheduler,
-                velDirX, velDirZ, speedBlocksPerSec, prefetchLookAheadChunks);
+                velDirX, velDirZ, speedBlocksPerSec, prefetchLookAheadChunks,
+                horizonTimeBudgetNanos, maxAsyncLoadsPerFrame, concentricBacklogActive);
         if (transitions > 0) {
             allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
             sectionSortDirty = true;
@@ -316,7 +352,13 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
 
     static long computeHorizonStagingBudgetBytes(long stagingCapacityBytes, long stagingUsedBytes) {
         long stagingWatermark = (long) (Math.max(0L, stagingCapacityBytes) * HORIZON_STAGING_WATERMARK_RATIO);
-        return Math.min(MAX_HORIZON_STAGING_BUDGET_BYTES, Math.max(0L, stagingWatermark - Math.max(0L, stagingUsedBytes)));
+        return computeHorizonStagingBudgetFromWatermark(stagingWatermark, stagingUsedBytes);
+    }
+
+    static long computeHorizonStagingBudgetFromWatermark(long horizonStagingWatermarkBytes, long stagingUsedBytes) {
+        return Math.min(
+                MAX_HORIZON_STAGING_BUDGET_BYTES,
+                Math.max(0L, Math.max(0L, horizonStagingWatermarkBytes) - Math.max(0L, stagingUsedBytes)));
     }
 
     void onRadialLiveChunkUnloaded(int chunkX, int chunkZ) {
@@ -360,12 +402,23 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             TerrainCoordinator coordinator,
             int maxUploads,
             FrameContext ctx) {
+        return drainAndUploadSections(runtime, coordinator, maxUploads, ctx, 0L, 0L);
+    }
+
+    boolean drainAndUploadSections(
+            VmaVulkanRuntime runtime,
+            TerrainCoordinator coordinator,
+            int maxUploads,
+            FrameContext ctx,
+            long uploadTimeBudgetNanos,
+            long lod0StagingWatermarkBytes) {
         if (arena == null || runtime == null || closed || (ctx != null && ctx.streamingFrozen())) {
             return false;
         }
         arena.drainDeferredFrees(ctx != null ? ctx.frameIndex() : 0L);
         boolean uploaded = sectionUploadController.drainAndUploadSections(
-                arena, runtime, coordinator, maxUploads, ctx);
+                arena, runtime, coordinator, maxUploads, ctx,
+                uploadTimeBudgetNanos, lod0StagingWatermarkBytes);
         if (uploaded) {
             allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
             sectionSortDirty = true;

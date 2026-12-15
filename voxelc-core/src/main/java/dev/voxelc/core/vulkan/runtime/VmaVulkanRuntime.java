@@ -740,6 +740,11 @@ public final class VmaVulkanRuntime
         return stagingBelt != null ? stagingBelt.slabCapacityBytes() : RingStagingBelt.DEFAULT_SLAB_BYTES;
     }
 
+    /** @return number of elastic overflow staging buffers flushed on the most recent upload flush. */
+    public int lastStagingOverflowCount() {
+        return stagingBelt != null ? stagingBelt.lastFlushedOverflowCount() : 0;
+    }
+
     void destroyBuffer(GpuBuffer buf) {
         if (buf != null) {
             Vma.vmaDestroyBuffer(allocator, buf.buffer(), buf.allocation());

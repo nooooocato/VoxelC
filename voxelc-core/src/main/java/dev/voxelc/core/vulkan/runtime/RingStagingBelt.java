@@ -76,6 +76,7 @@ public final class RingStagingBelt implements AutoCloseable {
     private long headOffset;
     private long pendingBytes;
     private long lastFlushedBytes;
+    private int lastFlushedOverflowCount;
     private boolean closed;
 
     /**
@@ -151,6 +152,7 @@ public final class RingStagingBelt implements AutoCloseable {
         ensureOpen();
         retiredOverflow.drainExpired(frameIndex);
         lastFlushedBytes = pendingBytes;
+        lastFlushedOverflowCount = activeOverflowBuffers.size();
         if (slabCopiesByDst.isEmpty() && overflowCopies.isEmpty() && activeOverflowBuffers.isEmpty()) {
             pendingBytes = 0L;
             return 0;
@@ -192,6 +194,11 @@ public final class RingStagingBelt implements AutoCloseable {
     /** Returns the total bytes flushed in the most recent {@link #flush(long)} call. */
     public long lastFlushedBytes() {
         return lastFlushedBytes;
+    }
+
+    /** Returns the number of elastic overflow buffers flushed in the most recent {@link #flush(long)} call. */
+    public int lastFlushedOverflowCount() {
+        return lastFlushedOverflowCount;
     }
 
     private void addCoalescedRegion(long dstBuffer, long srcOffset, long dstOffset, long len) {

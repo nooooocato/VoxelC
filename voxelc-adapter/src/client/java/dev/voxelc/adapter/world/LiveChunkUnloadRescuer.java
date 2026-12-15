@@ -67,6 +67,9 @@ public final class LiveChunkUnloadRescuer {
 
     private long budgetFrameIndex = Long.MIN_VALUE;
     private long budgetConsumedNanos;
+    private long adaptiveDeepBudgetNanos = UNLOAD_CAPTURE_BUDGET_NANOS;
+    private int adaptiveMaxSectionsPerColumn = Integer.MAX_VALUE;
+    private boolean adaptiveCapsConfigured;
 
     /** Resets the per-frame Render-Thread unload capture budget once per frame. */
     public void beginFrame(long frameIndex) {
@@ -76,8 +79,20 @@ public final class LiveChunkUnloadRescuer {
         }
     }
 
+    /** Returns Render-Thread unload rescue capture time consumed so far on the active frame. */
+    public long budgetConsumedNanos() {
+        return budgetConsumedNanos;
+    }
+
+    /** Configures closed-loop deep-strata budget and per-column section cap for the upcoming frame. */
+    public void configureAdaptiveCaps(long deepBudgetNanos, int maxSectionsPerColumn) {
+        this.adaptiveDeepBudgetNanos = Math.clamp(deepBudgetNanos, 0L, UNLOAD_CAPTURE_BUDGET_NANOS);
+        this.adaptiveMaxSectionsPerColumn = Math.max(GUARANTEED_SURFACE_SECTIONS, maxSectionsPerColumn);
+        this.adaptiveCapsConfigured = true;
+    }
+
     boolean hasBudgetRemaining() {
-        return budgetConsumedNanos < UNLOAD_CAPTURE_BUDGET_NANOS;
+        return budgetConsumedNanos < adaptiveDeepBudgetNanos;
     }
 
     boolean hasSurfaceBudgetRemaining() {
@@ -207,9 +222,11 @@ public final class LiveChunkUnloadRescuer {
             if (descriptors == null) {
                 return 0;
             }
-            int maxSectionsForColumn = queuedCodec >= CODEC_BACKPRESSURE_THRESHOLD
-                    ? MAX_SURFACE_SECTIONS_UNDER_BACKPRESSURE
-                    : Integer.MAX_VALUE;
+            int maxSectionsForColumn = adaptiveCapsConfigured
+                    ? adaptiveMaxSectionsPerColumn
+                    : (queuedCodec >= CODEC_BACKPRESSURE_THRESHOLD
+                            ? MAX_SURFACE_SECTIONS_UNDER_BACKPRESSURE
+                            : Integer.MAX_VALUE);
             long epoch = coordinator.worldEpoch();
             boolean hasCamY = camSecY != Integer.MIN_VALUE;
             return rescueUnloadingChunk(

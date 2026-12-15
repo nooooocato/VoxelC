@@ -1862,6 +1862,36 @@ final class RadialHorizonQuadtreeStreamerTest {
         }
     }
 
+    @Test
+    void adaptiveOverloadHonorsExplicitConcentricBacklogEvenAtZeroVelocity(@TempDir Path tempDir) throws Exception {
+        seedPyramidGrid(tempDir, "adaptive_post_brake_backlog", -2, 2);
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            cache.switchWorldScope("adaptive_post_brake_backlog");
+            for (int pz = -2; pz <= 2; pz++) {
+                for (int px = -2; px <= 2; px++) {
+                    for (int lod = 2; lod <= 4; lod++) {
+                        cache.loadSuperNodePageSync(lod, px, pz);
+                    }
+                }
+            }
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {64.0f, 192.0f, 384.0f, 700.0f, 1280.0f};
+            long frame = 1L;
+            // Pump with speed == 0.0 (post-braking) but concentricBacklogActive == true -> must refine concentric rings immediately!
+            for (int step = 0; step < 6; step++) {
+                streamer.pump(arena, cache, radii, null,
+                        8.0, 8.0, 4, 64, 4, frame++, 16, 4L * 1024L * 1024L,
+                        null, 0.0, 0.0, 0.0, 0,
+                        800_000L, 32, true);
+                waitForAsyncLoads(cache);
+            }
+            assertTrue(countNodesAtShift(arena, 2) > 0 || countNodesAtShift(arena, 3) > 0,
+                    "Adaptive overload with concentricBacklogActive=true must refine concentric rings at 0 m/s");
+        }
+    }
+
     private static int countLodSectionsAtLod(VmaRegionArena arena, int lod) {
         int count = 0;
         for (int s = 0; s < arena.activeSectionSlotBound(); s++) {

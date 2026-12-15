@@ -242,4 +242,38 @@ final class LiveChunkUnloadRescuerTest {
                     "Persisted column already containing topNonAirSy=5 must skip redundant rescue at O(1)");
         }
     }
+
+    @Test
+    void adaptiveCapsTightenDeepRescueWhilePreservingGuaranteedSurfaceEnvelopeAndTrackingConsumedNanos(
+            @TempDir Path tempDir) {
+        LiveChunkUnloadRescuer rescuer = new LiveChunkUnloadRescuer();
+        rescuer.beginFrame(1L);
+        assertEquals(0L, rescuer.budgetConsumedNanos());
+        rescuer.configureAdaptiveCaps(250_000L, 6);
+        rescuer.recordCaptureNanos(300_000L);
+        assertEquals(300_000L, rescuer.budgetConsumedNanos());
+        assertFalse(rescuer.hasBudgetRemaining(),
+                "Adaptive 0.25 ms deep cap must halt deep rescue once consumed exceeds adaptive cap");
+        assertTrue(rescuer.hasSurfaceBudgetRemaining(),
+                "Surface safety budget must stay open when adaptive deep cap is exhausted");
+
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            List<Integer> rescuedYs = new ArrayList<>();
+            int submitted = rescuer.rescueUnloadingChunk(
+                    7, 7, -4, 16, 6, 4, true,
+                    _ -> false,
+                    (k, sy) -> {
+                        rescuedYs.add(sy);
+                        return true;
+                    },
+                    cache);
+            assertEquals(LiveChunkUnloadRescuer.GUARANTEED_SURFACE_SECTIONS, submitted,
+                    "Guaranteed top-3 surface strata must survive adaptive deep-budget tightening");
+            assertEquals(List.of(11, 10, 9), rescuedYs);
+        }
+
+        rescuer.beginFrame(2L);
+        assertEquals(0L, rescuer.budgetConsumedNanos());
+        assertTrue(rescuer.hasBudgetRemaining());
+    }
 }

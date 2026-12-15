@@ -115,12 +115,20 @@ final class RingStagingBeltTest {
             // 512B write exceeds 256B slab -> elastic overflow buffer.
             belt.stage(0xAAL, 0L, ByteBuffer.allocate(512));
             assertEquals(1, belt.flush(10L));
+            assertEquals(1, belt.lastFlushedOverflowCount(),
+                    "flush must report overflow buffer count for closed-loop AIMD telemetry");
             assertEquals(1, tempCreated.get());
             assertEquals(0, tempDestroyed.get());
 
-            // Still in-flight at frames 11 and 12.
-            belt.flush(11L);
+            // Clean slab-only flush resets lastFlushedOverflowCount back to 0.
+            belt.stage(0xAAL, 0L, ByteBuffer.allocate(64));
+            assertEquals(1, belt.flush(11L));
+            assertEquals(0, belt.lastFlushedOverflowCount(),
+                    "clean slab flush must reset lastFlushedOverflowCount to 0");
+
+            // Empty flush also keeps lastFlushedOverflowCount at 0; overflow still survives 3 frames.
             belt.flush(12L);
+            assertEquals(0, belt.lastFlushedOverflowCount());
             assertEquals(0, tempDestroyed.get(), "overflow buffer must survive 3 frames");
 
             // Destroyed once frame 13 arrives.

@@ -52,6 +52,11 @@ public final class LiveChunkUnloadRescuer {
         void submit(long vclodSectionKey, CowSectionSnapshot snapshot);
     }
 
+    @FunctionalInterface
+    interface RescueSectionAttempt {
+        boolean tryCaptureAndSubmit(long vclodSectionKey, int sy);
+    }
+
     private long budgetFrameIndex = Long.MIN_VALUE;
     private long budgetConsumedNanos;
 
@@ -100,12 +105,25 @@ public final class LiveChunkUnloadRescuer {
     /**
      * Rescues missing {@code LOD 1} sections for an unloading live chunk into {@code diskCache}
      * via bounded {@code LANE_CODEC} tasks, respecting the {@code 1.50 ms/f} Render-Thread cap.
-     *
-     * @return number of section archive tasks submitted
      */
     public int rescueUnloadingChunk(
             ClientLevel level,
             LevelChunk chunk,
+            TerrainCoordinator coordinator,
+            ResourcePackAssetContext assetContext,
+            VclodRegionDiskCache diskCache) {
+        return rescueUnloadingChunk(
+                level, chunk, Integer.MIN_VALUE, coordinator, assetContext, diskCache);
+    }
+
+    /**
+     * Camera-aware overload prioritizing {@code top-2} surface sections and {@code camSecY +/- 3}
+     * cavern horizon sections under {@code LANE_CODEC >= 75%} backpressure ({@code <= 1.50 ms/f}).
+     */
+    public int rescueUnloadingChunk(
+            ClientLevel level,
+            LevelChunk chunk,
+            int camSecY,
             TerrainCoordinator coordinator,
             ResourcePackAssetContext assetContext,
             VclodRegionDiskCache diskCache) {
@@ -141,8 +159,9 @@ public final class LiveChunkUnloadRescuer {
             LevelChunkSection[] sections = chunk.getSections();
             int levelMinSecY = level.getMinSectionY();
             long epoch = coordinator.worldEpoch();
+            boolean hasCamY = camSecY != Integer.MIN_VALUE;
             return rescueUnloadingChunk(
-                    cx, cz, levelMinSecY, sections.length, maxSectionsForColumn,
+                    cx, cz, levelMinSecY, sections.length, maxSectionsForColumn, camSecY, hasCamY,
                     idx -> sections[idx] == null || sections[idx].hasOnlyAir(),
                     sy -> CowSectionSnapshot.captureForLod(level, chunk, cx, sy, cz, (byte) 1, epoch, 0L),
                     (vclodKey, snap) -> {
@@ -208,32 +227,133 @@ public final class LiveChunkUnloadRescuer {
             SectionSnapshotCapturer snapshotCapturer,
             Lod1ArchiveSubmitter archiveSubmitter,
             VclodRegionDiskCache diskCache) {
+        return rescueUnloadingChunk(
+                cx, cz, levelMinSecY, sectionCount, maxSectionsForColumn, Integer.MIN_VALUE, false,
+                isSectionAir, snapshotCapturer, archiveSubmitter, diskCache);
+    }
+
+    int rescueUnloadingChunk(
+            int cx,
+            int cz,
+            int levelMinSecY,
+            int sectionCount,
+            int maxSectionsForColumn,
+            int camSecY,
+            boolean hasCamSecY,
+            SectionAirPredicate isSectionAir,
+            SectionSnapshotCapturer snapshotCapturer,
+            Lod1ArchiveSubmitter archiveSubmitter,
+            VclodRegionDiskCache diskCache) {
+        return rescueUnloadingChunk(
+                cx, cz, levelMinSecY, sectionCount, maxSectionsForColumn, camSecY, hasCamSecY, isSectionAir,
+                (vclodKey, sy) -> {
+                    CowSectionSnapshot snapshot = snapshotCapturer.capture(sy);
+                    if (snapshot != null && !snapshot.centerOnlyAir()) {
+                        archiveSubmitter.submit(vclodKey, snapshot);
+                        return true;
+                    }
+                    if (snapshot != null) {
+                        snapshot.release();
+                    }
+                    return false;
+                },
+                diskCache);
+    }
+
+    int rescueUnloadingChunk(
+            int cx,
+            int cz,
+            int levelMinSecY,
+            int sectionCount,
+            int maxSectionsForColumn,
+            int camSecY,
+            boolean hasCamSecY,
+            SectionAirPredicate isSectionAir,
+            RescueSectionAttempt attemptFn,
+            VclodRegionDiskCache diskCache) {
         if (!needsArchiveRescue(diskCache, cx, cz) || !hasBudgetRemaining() || maxSectionsForColumn <= 0) {
             return 0;
         }
+        if (!hasCamSecY) {
+            int submitted = 0;
+            for (int i = sectionCount - 1; i >= 0 && submitted < maxSectionsForColumn; i--) {
+                if (!hasBudgetRemaining()) {
+                    break;
+                }
+                if (tryRescueSingleSection(cx, cz, levelMinSecY + i, i, isSectionAir, attemptFn, diskCache)) {
+                    submitted++;
+                }
+            }
+            return submitted;
+        }
+
         int submitted = 0;
+        long visitedLo = 0L;
+        int topSurfaceCap = Math.min(2, maxSectionsForColumn);
+        int topSurfaceCaptured = 0;
+        // Pass 1: rescue top-2 surface non-air sections so skyline horizons stay gap-free.
+        for (int i = sectionCount - 1; i >= 0 && topSurfaceCaptured < topSurfaceCap && submitted < maxSectionsForColumn; i--) {
+            if (!hasBudgetRemaining()) {
+                return submitted;
+            }
+            if (i < 64) {
+                visitedLo |= (1L << i);
+            }
+            if (tryRescueSingleSection(cx, cz, levelMinSecY + i, i, isSectionAir, attemptFn, diskCache)) {
+                submitted++;
+                topSurfaceCaptured++;
+            }
+        }
+        // Pass 2: prioritize eye-level camSecY +/- 3 cavern/horizon sections center-outward.
+        int[] camOffsets = {0, 1, -1, 2, -2, 3, -3};
+        for (int off : camOffsets) {
+            if (submitted >= maxSectionsForColumn || !hasBudgetRemaining()) {
+                return submitted;
+            }
+            int i = (camSecY + off) - levelMinSecY;
+            if (i < 0 || i >= sectionCount || (i < 64 && ((visitedLo >>> i) & 1L) != 0L)) {
+                continue;
+            }
+            if (i < 64) {
+                visitedLo |= (1L << i);
+            }
+            if (tryRescueSingleSection(cx, cz, levelMinSecY + i, i, isSectionAir, attemptFn, diskCache)) {
+                submitted++;
+            }
+        }
+        // Pass 3: rescue remaining non-air strata top-down while budget/cap allow.
         for (int i = sectionCount - 1; i >= 0 && submitted < maxSectionsForColumn; i--) {
-            if (isSectionAir.isAir(i)) {
-                continue;
-            }
-            int sy = levelMinSecY + i;
-            long vclodKey = PackedNodeKey.packLod0(cx, sy, cz);
-            if (diskCache.findSectionInRam(vclodKey, (byte) 1) != null) {
-                continue;
-            }
             if (!hasBudgetRemaining()) {
                 break;
             }
-            long capStart = System.nanoTime();
-            CowSectionSnapshot snapshot = snapshotCapturer.capture(sy);
-            recordCaptureNanos(System.nanoTime() - capStart);
-            if (snapshot != null && !snapshot.centerOnlyAir()) {
-                archiveSubmitter.submit(vclodKey, snapshot);
+            if (i < 64 && ((visitedLo >>> i) & 1L) != 0L) {
+                continue;
+            }
+            if (tryRescueSingleSection(cx, cz, levelMinSecY + i, i, isSectionAir, attemptFn, diskCache)) {
                 submitted++;
-            } else if (snapshot != null) {
-                snapshot.release();
             }
         }
         return submitted;
+    }
+
+    private boolean tryRescueSingleSection(
+            int cx,
+            int cz,
+            int sy,
+            int idx,
+            SectionAirPredicate isSectionAir,
+            RescueSectionAttempt attemptFn,
+            VclodRegionDiskCache diskCache) {
+        if (isSectionAir.isAir(idx)) {
+            return false;
+        }
+        long vclodKey = PackedNodeKey.packLod0(cx, sy, cz);
+        if (diskCache.findSectionInRam(vclodKey, (byte) 1) != null) {
+            return false;
+        }
+        long capStart = System.nanoTime();
+        boolean rescued = attemptFn.tryCaptureAndSubmit(vclodKey, sy);
+        recordCaptureNanos(System.nanoTime() - capStart);
+        return rescued;
     }
 }

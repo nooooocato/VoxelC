@@ -208,11 +208,11 @@ final class PyramidPageLifecycleFuzzTest {
                 int swaps = streamer.pump(arena, cache, radii, (_, _) -> false,
                         8.0, 8.0, 0, 64, 4, frame++, 16, 4L * 1024L * 1024L);
                 long dl = System.nanoTime() + 2_000_000_000L;
-                while (cache.hasPendingAsyncLoads() && System.nanoTime() < dl) {
+                while ((cache.hasPendingAsyncLoads() || hasAnyRollupPending(cache)) && System.nanoTime() < dl) {
                     Thread.onSpinWait();
                 }
                 assertZeroCrossShiftXzOverlap(arena, "Settle step " + step);
-                if (swaps == 0 && !cache.hasPendingAsyncLoads() && step > 10) {
+                if (swaps == 0 && !cache.hasPendingAsyncLoads() && !hasAnyRollupPending(cache) && step > 10) {
                     break;
                 }
             }
@@ -282,5 +282,16 @@ final class PyramidPageLifecycleFuzzTest {
                 }
             }
         }
+    }
+
+    private static boolean hasAnyRollupPending(VclodRegionDiskCache cache) {
+        for (int pz = -1; pz <= 1; pz++) {
+            for (int px = -1; px <= 1; px++) {
+                if (cache.isPageRollupPending(px, pz)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 }

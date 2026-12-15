@@ -31,6 +31,7 @@ public final class ClipmapLodManager {
     private float maxHorizontalRadiusBlocks = 128.0f * 16.0f;
     private int terrainMinY = -64;
     private int terrainMaxY = 320;
+    private volatile boolean subterraneanMode;
 
     public ClipmapLodManager() {
         LodParameterSolver.solveClipmapRingRadiiBlocks(
@@ -128,6 +129,27 @@ public final class ClipmapLodManager {
         return terrainMaxY;
     }
 
+    /** Enables or disables subterranean 3D Euclidean Clipmap ring evaluation ({@code U3.1 Task 5.4}). */
+    public void setSubterraneanMode(boolean subterraneanMode) {
+        this.subterraneanMode = subterraneanMode;
+    }
+
+    /** Returns {@code true} when subterranean 3D Euclidean Clipmap ring selection is active. */
+    public boolean isSubterraneanMode() {
+        return subterraneanMode;
+    }
+
+    /**
+     * Returns {@code true} when the camera has no direct sky access and lies at least {@code 16 m}
+     * beneath the column's solid roof heightmap (preventing false triggers under open canopies/awnings).
+     */
+    public static boolean isCameraUnderSolidRoof(
+            boolean hasDirectSkyAbove, int camBlockY, int solidRoofTopY) {
+        return !hasDirectSkyAbove
+                && solidRoofTopY != Integer.MIN_VALUE
+                && solidRoofTopY >= camBlockY + 16;
+    }
+
     /**
      * Returns {@code true} if section {@code (sx, sy, sz)} lies inside the 2D XZ cylindrical
      * full-height coverage volume {@code [minSecY..maxSecY]} regardless of {@code camY} altitude.
@@ -157,12 +179,21 @@ public final class ClipmapLodManager {
      * </ul>
      */
     public int selectLodWithHysteresis(double horizDistBlocks, double dist3dBlocks, int currentLod) {
+        return selectLodWithHysteresis(horizDistBlocks, dist3dBlocks, currentLod, subterraneanMode);
+    }
+
+    /**
+     * Selects target Clipmap LOD with {@code >= 32m} hysteresis using 3D Euclidean distance when
+     * {@code subterranean} is {@code true}, or 2D XZ cylindrical distance on/above the surface.
+     */
+    public int selectLodWithHysteresis(
+            double horizDistBlocks, double dist3dBlocks, int currentLod, boolean subterranean) {
         int activeMaxLod = effectiveActiveMaxLod();
         if (activeMaxLod <= 0) {
             return 0;
         }
         double r0 = ringRadiiBlocks[0];
-        double ringDist = horizDistBlocks;
+        double ringDist = subterranean ? Math.max(0.0, dist3dBlocks) : horizDistBlocks;
         int clampedCurrent = currentLod >= 0 ? Math.clamp(currentLod, 0, activeMaxLod) : -1;
         if (clampedCurrent < 0) {
             if (ringDist <= r0) {

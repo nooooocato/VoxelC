@@ -264,6 +264,11 @@ public final class WorldStreamingScheduler {
         return angularVelocityDegPerSec;
     }
 
+    /** Returns {@code true} when the camera sits beneath the solid surface column top. */
+    public boolean isCameraSubterranean() {
+        return cameraSubterranean;
+    }
+
     /** Readmits up to {@code maxCount} pressure-evicted sections once arena pressure falls below 75%. */
     public int readmitPressureEvicted(int maxCount) {
         return residency.readmitPressureEvicted(null, maxCount);

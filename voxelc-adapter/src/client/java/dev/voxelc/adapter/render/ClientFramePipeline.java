@@ -44,8 +44,10 @@ import net.minecraft.client.renderer.Projection;
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.levelgen.Heightmap;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -102,6 +104,7 @@ public final class ClientFramePipeline implements AutoCloseable {
     private final LiveChunkUnloadRescuer unloadRescuer = new LiveChunkUnloadRescuer();
     private final float[] clipmapRingRadiiScratch = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
     private final SpyglassZoomTracker spyglassZoomTracker = new SpyglassZoomTracker();
+    private final BlockPos.MutableBlockPos roofProbePos = new BlockPos.MutableBlockPos();
     private final ClipmapViewportDebouncer viewportDebouncer = new ClipmapViewportDebouncer();
     private final BackendCapabilityState capabilityState;
     private final VclodRegionDiskCache vclodDiskCache;
@@ -579,6 +582,16 @@ public final class ClientFramePipeline implements AutoCloseable {
                         Math.max(1, viewportHeight), frameNowNanos);
                 frameContext.setClipmapViewportHeight(stableClipmapH);
                 frameContext.setClipmapRingAbsProjM11(ringAbsProjM11);
+                int camBx = (int) Math.floor(camFrame.camPosX());
+                int camBy = (int) Math.floor(camFrame.camPosY());
+                int camBz = (int) Math.floor(camFrame.camPosZ());
+                roofProbePos.set(camBx, camBy, camBz);
+                boolean skyVisible = mc.level.canSeeSky(roofProbePos);
+                int solidRoofTopY = mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, camBx, camBz);
+                boolean underSolidRoof = dev.voxelc.core.lod.ClipmapLodManager.isCameraUnderSolidRoof(
+                        skyVisible, camBy, solidRoofTopY)
+                        || (!skyVisible && streamDriver.scheduler().isCameraSubterranean());
+                gpuSession.clipmapLodManager().setSubterraneanMode(underSolidRoof);
                 gpuSession.clipmapLodManager().updateFrame(
                         controller.config(),
                         stableClipmapH,
@@ -1255,8 +1268,11 @@ public final class ClientFramePipeline implements AutoCloseable {
         RenderpearlCameraExtractor.CapturedCameraFrame cam = frameContext.cameraFrame();
         double camX = (mc != null && mc.player != null) ? mc.player.getX()
                 : (cam != null ? cam.camPosX() : (cx * 16.0));
+        double camY = (mc != null && mc.player != null) ? mc.player.getY()
+                : (cam != null ? cam.camPosY() : 64.0);
         double camZ = (mc != null && mc.player != null) ? mc.player.getZ()
                 : (cam != null ? cam.camPosZ() : (cz * 16.0));
+        int camSecY = Math.floorDiv((int) Math.floor(camY), 16);
         boolean horizonEnabled = controller.viewMode().isEnabled()
                 && !FrameContext.isDiffCompareActive(controller.viewMode(), controller.config());
         int activeMaxLod = gpuSession.clipmapLodManager().policyTable().clampActiveLod(
@@ -1274,7 +1290,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         terrainCoordinator.onChunkUnload(cx, cz);
         sectionCompileHooks.onChunkColumnUnload(cx, cz);
         streamDriver.onChunkUnload(cx, cz);
-        unloadRescuer.rescueUnloadingChunk(level, chunk, terrainCoordinator, assetContext, vclodDiskCache);
+        unloadRescuer.rescueUnloadingChunk(level, chunk, camSecY, terrainCoordinator, assetContext, vclodDiskCache);
         gpuSession.onRadialLiveChunkUnloaded(cx, cz);
         residentSections = gpuSession.residentSections();
     }

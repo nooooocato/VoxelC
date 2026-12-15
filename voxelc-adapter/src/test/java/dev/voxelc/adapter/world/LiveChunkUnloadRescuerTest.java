@@ -128,4 +128,26 @@ final class LiveChunkUnloadRescuerTest {
             assertEquals(16, capturedYs.size());
         }
     }
+
+    @Test
+    void backpressurePrioritizesTop2SurfaceAndCamSecYPlusMinus3WithinBudget(@TempDir Path tempDir) {
+        LiveChunkUnloadRescuer rescuer = new LiveChunkUnloadRescuer();
+        rescuer.beginFrame(1L);
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            List<Long> submitted = new ArrayList<>();
+            int submittedCount = rescuer.rescueUnloadingChunk(
+                    3, 2, -4, 16, LiveChunkUnloadRescuer.MAX_SURFACE_SECTIONS_UNDER_BACKPRESSURE,
+                    -2, true,
+                    _ -> false,
+                    (k, sy) -> {
+                        submitted.add(k);
+                        return true;
+                    },
+                    cache);
+            assertEquals(4, submittedCount);
+            List<Integer> rescuedYs = submitted.stream().map(PackedNodeKey::originSectionY).toList();
+            assertEquals(List.of(11, 10, -2, -1), rescuedYs,
+                    "Backpressure must rescue top-2 surface sections (11, 10) AND camSecY +/- 3 (-2, -1) before barren rock");
+        }
+    }
 }

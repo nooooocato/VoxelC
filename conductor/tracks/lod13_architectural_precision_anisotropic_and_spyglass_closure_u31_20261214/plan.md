@@ -93,7 +93,7 @@
   - Add failing L0 tests covering aspect-aware `7.25°` `targetConeCosForProjM11` (16:9 & 21:9), `omegaDegPerSec` pan gate + `VclodAsyncIoWorker` `BAND_URGENT` `staleCheck` (`0` disk I/O at `120°/s` pan) + `150 ms` debounce / `0 m` release snap-back, Spyglass-priority Stream-1 rehydration (`62–72%` out-of-frustum borrow + `pinnedNodeKeys`), `zoomDriven` `50/50` exemption from `restrictToLiveLod0Only`, and exact `tile.residentSlotCount` (`:1107, :1761, :1928`).
   - Implement closures across `FocalZoomConeScheduler`, `VclodAsyncIoWorker`, and `RadialHorizonQuadtreeStreamer`.
   - Verify via `.\gradlew :voxelc-core:fastTest :voxelc-adapter:fastTest`.
-- [ ] **Task: Upgrade Subterranean 3D Euclidean `ClipmapLodManager` & `LiveChunkUnloadRescuer` `camSecY ± 3` Priority**
+- [x] **Task: Upgrade Subterranean 3D Euclidean `ClipmapLodManager` & `LiveChunkUnloadRescuer` `camSecY ± 3` Priority**
   - Add failing L0 tests covering 3D Euclidean `ClipmapLodManager` + `isCameraUnderSolidRoof` subterranean mode and `camSecY ± 3` + top-2 surface `LiveChunkUnloadRescuer` backpressure (`<= 1.50 ms/f`).
   - Implement updates in `ClipmapLodManager` and `LiveChunkUnloadRescuer`.
   - Verify via `.\gradlew build`, 8-module `npx jscpd < 3%`, `.\gradlew replayTrace`, `.\gradlew coverageReport`, `.\gradlew repoAtlas`, and Phase 5 clean-context E2A checkpoint (`git note`).

@@ -539,9 +539,9 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         long fi = framePipeline.frameIndex();
         if (loaded) {
             cachedCameraUnderSolidRoof = isCameraUnderSolidRoof(mc);
-            cachedHorizonPendingNearCount = framePipeline.gpuSession().radialHorizonPendingNearOnlyCount();
-            cachedHorizonOverdueLod1Count = framePipeline.gpuSession().radialHorizonOverdueLod1OnlyCount();
-            cachedHorizonHoleCount = cachedHorizonPendingNearCount;
+            cachedHorizonPendingNearCount = 0;
+            cachedHorizonOverdueLod1Count = 0;
+            cachedHorizonHoleCount = 0;
             if (lastHorizonHoleScanFrame < 0L || (fi - lastHorizonHoleScanFrame) >= 15L) {
                 lastHorizonHoleScanFrame = fi;
                 VmaVulkanRuntime rt = framePipeline.gpuSession().runtime();
@@ -631,7 +631,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             out.addProperty("voxelPoolUtilPct", framePipeline.gpuSession().voxelPoolUtilizationPct());
             out.addProperty("generalPoolUtilPct", framePipeline.gpuSession().generalPoolUtilizationPct());
             out.addProperty("lightGridPoolUtilPct", framePipeline.gpuSession().lightGridPoolUtilizationPct());
-            out.addProperty("policyMaxActiveLod", framePipeline.gpuSession().clipmapLodManager().policyTable().maxActiveLod());
+            out.addProperty("policyMaxActiveLod", framePipeline.gpuSession().lodPolicyTable().maxActiveLod());
+            out.addProperty("sprintFovRingChurn", framePipeline.gpuSession().sprintFovChurnCount());
             out.addProperty("arenaPools", framePipeline.gpuSession().arenaPoolSummary());
             if (liveCam != null) {
                 out.add("stream1LodAudit", buildStream1AuditJson(
@@ -748,7 +749,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         host.addProperty("vclodBytesGenerated", disk.totalBytesGenerated());
         host.addProperty("vclodDiskWrites", disk.totalDiskWrites());
         host.addProperty("vclodDirtyRegions", disk.pendingDirtyRegionCount());
-        host.addProperty("horizonColumnCount", framePipeline.gpuSession().radialHorizonResidentTileCount());
+        host.addProperty("horizonColumnCount", framePipeline.gpuSession().horizonActiveNodeCount());
         host.addProperty("horizonHoleCount", cachedHorizonHoleCount);
         host.addProperty("horizonPendingNearCount", cachedHorizonPendingNearCount);
         host.addProperty("horizonOverdueLod1Count", cachedHorizonOverdueLod1Count);

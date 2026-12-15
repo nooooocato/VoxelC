@@ -1,11 +1,15 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.adapter.lod.RadialHorizonQuadtreeStreamer;
+import dev.voxelc.adapter.lod.AdapterHorizonArenaPort;
+import dev.voxelc.adapter.lod.VclodPyramidDataSource;
+import dev.voxelc.lod.control.ColumnEmptyMaskView;
+import dev.voxelc.lod.control.LodDesiredField;
+import dev.voxelc.lod.control.NestedMonotoneResidencyController;
 import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.schema.layout.PackedNodeKey;
-import dev.voxelc.lod.ClipmapLodManager;
+import dev.voxelc.schema.layout.ResidencyTier;
 import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.schema.world.BlockStateDescriptorTable;
 import dev.voxelc.schema.world.BlockStateFlagBit;
@@ -101,39 +105,30 @@ final class Phase2Task2FlagsAndOpticalContinuityTest {
     @Test
     void vclodHorizonPermitsLod1ForPureStream0LandAndDrivesOpticalTransitionAtFixedR1(@TempDir Path tempDir)
             throws Exception {
-        ClipmapLodManager clipmap = new ClipmapLodManager();
-        clipmap.updateFrame(ConfigTable.defaults(), 1440, 1.428148f, 0.0, 68.0, 0.0, -64, 384);
-        float r0 = clipmap.ringOuterRadiusBlocks(0);
-        float r1 = clipmap.ringOuterRadiusBlocks(1);
-        assertTrue(r1 > r0, "R_1 must strictly exceed R_0");
-        assertTrue(clipmap.isWithinTranslucentOpticalRadius(r1 - 1.0));
-        assertFalse(clipmap.isWithinTranslucentOpticalRadius(r1 + 1.0));
+        LodDesiredField.CameraFieldInput cam = LodDesiredField.CameraFieldInput.standard(
+                0.0, 68.0, 0.0, 0.0, 0.0, 1.0, 70.0f, 70.0f, 1440, 4, 32, false, 1.0f, 1);
+        LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(cam);
+        assertTrue(radii.r1Blocks() > radii.r0Blocks(), "R_1 must strictly exceed R_0");
 
-        // Choose a chunk strictly inside R_1 (e.g. just beyond R_0 so Clipmap selects LOD 1).
-        int lod1Cx = Math.max(2, (int) Math.floor((r0 + 24.0) / 16.0));
-        assertEquals(1, clipmap.selectLodWithHysteresis(lod1Cx * 16.0 + 8.0, lod1Cx * 16.0 + 8.0, -1));
-
-        RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+        int lod1Cx = Math.max(2, (int) Math.floor((radii.r0Blocks() + 24.0) / 16.0));
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
-             VmaRegionArena arena =
-                     new VmaRegionArena(backend, 16_384, 1024)) {
+             VmaRegionArena arena = new VmaRegionArena(backend, 16_384, 1024)) {
             long landKey = PackedNodeKey.packLod0(lod1Cx, 4, 0);
             int[] quads = new int[]{0x00AA0001, 0x00AA0002};
             int[] pal = new int[]{0xFFFFFFFF};
             diskCache.putEntry(new VclodCodec.RegionEntry(landKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
-            float[] radii = {
-                    r0, r1, clipmap.ringOuterRadiusBlocks(2), clipmap.ringOuterRadiusBlocks(3),
-                    clipmap.ringOuterRadiusBlocks(4)
-            };
-            for (int f = 1; f <= 12; f++) {
-                streamer.pump(arena, diskCache, radii, (_, _) -> false,
-                        0.0, 0.0, 4, lod1Cx + 16, 4, f, 16, 4L * 1024L * 1024L);
+
+            VclodPyramidDataSource source = new VclodPyramidDataSource(diskCache);
+            AdapterHorizonArenaPort port = new AdapterHorizonArenaPort(arena, source);
+            NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(port);
+            for (int f = 1; f <= 4; f++) {
+                controller.stepFrame(f, cam, ColumnEmptyMaskView.EMPTY, source);
             }
-            int slot = arena.findSectionSlot(lod1Cx, 4, 0);
-            assertTrue(slot >= 0, "Quadtree streamer must install pure-RAM .vclod LOD 1 inside R_1");
-            assertEquals(1, arena.sectionLodAtSlot(slot),
-                    "Quadtree streamer inside R_1 must serve .vclod LOD 1 for pure Stream-0 land instead of forcing LOD 2");
+            long tieredL1 = PackedNodeKey.withTier(landKey, ResidencyTier.L1_2M);
+            int slot = arena.findNodeSlot(tieredL1);
+            assertTrue(slot >= 0, "NestedMonotoneResidencyController must install pure-RAM .vclod LOD 1 inside R_1");
+            assertEquals(1, arena.sectionLodAtSlot(slot));
         }
     }
 }

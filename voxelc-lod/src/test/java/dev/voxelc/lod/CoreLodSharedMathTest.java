@@ -24,16 +24,16 @@ final class CoreLodSharedMathTest {
     @Test
     void selectBaseLodMatchesRingBoundariesAndHandlesDegenerateInputs() {
         float[] rings = {144.0f, 320.0f, 700.0f, 1500.0f, 2048.0f};
-        assertEquals(0, ClipmapLodManager.selectBaseLod(0.0, rings, 4));
-        assertEquals(0, ClipmapLodManager.selectBaseLod(144.0, rings, 4));
-        assertEquals(1, ClipmapLodManager.selectBaseLod(144.1, rings, 4));
-        assertEquals(1, ClipmapLodManager.selectBaseLod(320.0, rings, 4));
-        assertEquals(2, ClipmapLodManager.selectBaseLod(321.0, rings, 4));
-        assertEquals(3, ClipmapLodManager.selectBaseLod(1000.0, rings, 4));
-        assertEquals(4, ClipmapLodManager.selectBaseLod(1800.0, rings, 4));
-        assertEquals(2, ClipmapLodManager.selectBaseLod(1800.0, rings, 2));
-        assertEquals(0, ClipmapLodManager.selectBaseLod(500.0, null, 4));
-        assertEquals(0, ClipmapLodManager.selectBaseLod(500.0, rings, 0));
-        assertEquals(2, ClipmapLodManager.selectBaseLod(500.0, new float[]{100.0f, 200.0f}, 4));
+        assertEquals(0, LodParameterSolver.selectBaseLod(0.0, rings, 4));
+        assertEquals(0, LodParameterSolver.selectBaseLod(144.0, rings, 4));
+        assertEquals(1, LodParameterSolver.selectBaseLod(144.1, rings, 4));
+        assertEquals(1, LodParameterSolver.selectBaseLod(320.0, rings, 4));
+        assertEquals(2, LodParameterSolver.selectBaseLod(321.0, rings, 4));
+        assertEquals(3, LodParameterSolver.selectBaseLod(1000.0, rings, 4));
+        assertEquals(4, LodParameterSolver.selectBaseLod(1800.0, rings, 4));
+        assertEquals(2, LodParameterSolver.selectBaseLod(1800.0, rings, 2));
+        assertEquals(0, LodParameterSolver.selectBaseLod(500.0, null, 4));
+        assertEquals(0, LodParameterSolver.selectBaseLod(500.0, rings, 0));
+        assertEquals(2, LodParameterSolver.selectBaseLod(500.0, new float[]{100.0f, 200.0f}, 4));
     }
 }

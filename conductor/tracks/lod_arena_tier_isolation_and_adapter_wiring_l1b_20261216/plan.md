@@ -9,31 +9,31 @@
 
 ## Phase 1: `:voxelc-core` Arena Tier Isolation & Active-Only `uSectionOrder` *(Wave 1-C — Parallel-Safe)*
 
-- [ ] Task: Implement runtime `PackedNodeKey[56:55]` `ResidencyTier` isolation in `VmaRegionArena` & `ArenaResidentTracker` (pre-extracting stateless helpers from `>= 1,000 L` controllers).
+- [x] Task: Implement runtime `PackedNodeKey[56:55]` `ResidencyTier` isolation in `VmaRegionArena` & `ArenaResidentTracker` (pre-extracting stateless helpers from `>= 1,000 L` controllers).
   - Write red-first `:voxelc-core:fastTest` cases proving `L0_LIVE`, `L1_1M`, `L1_2M`, and `SUPER` coexist without key collision while `slotWindow`, `mutationDelta`, `evictChunkColumn`, `findSectionSlot`, and `DetailedEvictionListener` callbacks stay strictly gated on `tier == L0_LIVE` (zero `L1` wiping `L0` cave BFS) and `STATIC_GENERAL_QUAD = 640 MiB` / `VOXEL_QUADS = 192 MiB` remain unchanged.
   - Extract pure stateless tier-filter and quarantine-ordering helpers before modifying `VmaRegionArena` / `ArenaResidentTracker`, and wire runtime `PackedNodeKey[56:55]` `ResidencyTier` isolation across residency lookup, window deltas, column eviction, and callbacks.
   - Verify `.\gradlew :voxelc-core:fastTest` and `.\gradlew contractTest`.
 
-- [ ] Task: Implement idempotent `ArenaRegionBuckets` hide/unhide + `mutationVersion` bump, dormant parent pinning, under-roof `bfsRadius` `L1` suppression & ascending-`ownerSlot` sorted `N+3` quarantine writes.
+- [x] Task: Implement idempotent `ArenaRegionBuckets` hide/unhide + `mutationVersion` bump, dormant parent pinning, under-roof `bfsRadius` `L1` suppression & ascending-`ownerSlot` sorted `N+3` quarantine writes.
   - Write red-first `:voxelc-core:fastTest` cases locking: idempotent hide/unhide removes dormant nested parents from active buckets and bumps `mutationVersion` iff state changes (producing compacted active-only `uSectionOrder` with `0` dead workgroups); dormant parents stay pinned against 4-frame GPU-occlusion and 180-frame cold eviction; `SectionVisibilityTraverser` suppresses unhidden `L1` within under-roof `bfsRadius` when `cameraUnderSolidRoof == true`; and `N+3` quarantine `FLAG_ACTIVE = 0` writes sort by ascending `ownerSlot` through `ArenaSectionPoolWriter`, triggering `0` `RingStagingBelt` `O(K^2)` overlap scans.
   - Implement bucket hide/unhide & parent pinning in `ArenaRegionBuckets` / `ArenaResidentTracker` / `VmaRegionArena`, add under-roof `bfsRadius` `L1` suppression in `SectionVisibilityTraverser`, and sort quarantine `FLAG_ACTIVE = 0` writes before `ArenaSectionPoolWriter` staging.
   - Verify `.\gradlew :voxelc-core:fastTest`, `.\gradlew :voxelc-core:integrationTest`, and `.\gradlew replayTrace`.
 
-- [ ] Task: Phase 1 Verification & Checkpoint (Refer to `conductor/workflow.md` — run `.\gradlew build`, `.\gradlew replayTrace`, `.\gradlew gpuSmoke`, 10-module `npx jscpd < 3%`, execute clean-context E2A on Lane 1 + core invariants, and record checkpoint `git note`).
+- [x] Task: Phase 1 Verification & Checkpoint (Refer to `conductor/workflow.md` — run `.\gradlew build`, `.\gradlew replayTrace`, `.\gradlew gpuSmoke`, 10-module `npx jscpd < 3%`, execute clean-context E2A on Lane 1 + core invariants, and record checkpoint `git note`).
 
 ## Phase 2: `:voxelc-adapter` Thin Cut-Over, `64b+` `l0CpuEmptyMask` & 7-Controller Retirement *(Wave 2-A — After `L-1a` + Phase 1)*
 
-- [ ] Task: Wire `L-1a` control/storage engine through `HorizonArenaPort`, inject `lz4-java` `BlockCompressor` SPI at adapter/baker edge, and implement `64b+` per-column `l0CpuEmptyMask` (with `minSecY`).
+- [x] Task: Wire `L-1a` control/storage engine through `HorizonArenaPort`, inject `lz4-java` `BlockCompressor` SPI at adapter/baker edge, and implement `64b+` per-column `l0CpuEmptyMask` (with `minSecY`).
   - Write red-first `:voxelc-adapter:fastTest` cases locking `HorizonArenaPort` delta execution against `VmaRegionArena` (active-only `uSectionOrder` via `VanillaVisibilityBridge` `mutationVersion`), `lz4-java` `BlockCompressor` edge round-trip, and `64b+` per-column `l0CpuEmptyMask` (anchored at `minSecY`, handling `> 64`-section worlds, seeded on `lightReady` chunk load, and updated on 0-quad compile/demolish for both `ALL_VISIBLE` and `NONE_VISIBLE` sections with `0` ghost buildings on mined air).
   - Implement the thin `HorizonArenaPort` bridge in `SectionResidencyCoordinator` / `ClientFramePipeline`, inject the `lz4-java` `BlockCompressor` impl into `:voxelc-lod` storage/baker entrypoints, and wire `64b+` `l0CpuEmptyMask` in `CowSectionStreamDriver` feeding `PyramidResidencyCache`.
   - Verify `.\gradlew :voxelc-adapter:fastTest`, `.\gradlew contractTest`, and `.\gradlew replayTrace`.
 
-- [ ] Task: Atomically retire `RadialHorizonQuadtreeStreamer`, `LiveChunkUnloadRescuer` coverage hacks, `fine1m` bitflag spaghetti, and the 7 scattered open-loop controllers/shims.
+- [x] Task: Atomically retire `RadialHorizonQuadtreeStreamer`, `LiveChunkUnloadRescuer` coverage hacks, `fine1m` bitflag spaghetti, and the 7 scattered open-loop controllers/shims.
   - Audit all production and `D1` debug callers (`QuadtreeTelemetrySnapshotter`, `StreamingFreezeState`, `RenderDebugFilter`), migrating read-only inspection hooks cleanly to `PyramidResidencyCache` before deletion.
   - Delete `RadialHorizonQuadtreeStreamer` (+ obsolete `QuadtreeSectionPayloadBuilder`, `LongTileNodeMap`, `LongCoordSet`, `QuadtreeCutSetSolver`, `QuadtreeTileNode`), `LiveChunkUnloadRescuer` coverage hacks, `fine1m` pause-flag spaghetti, and the open-loop controller logic across `ClipmapLodManager`, `FocalZoomConeScheduler`, `AdaptiveStreamingBudgetController`, and `SectionUploadController`/`VmaArenaCoarsenPolicy` shims in one cohesive cut-over commit (Zero Architectural Bonsai).
   - Verify `.\gradlew build`, `.\gradlew replayTrace`, and 10-module `npx jscpd < 3%`.
 
-- [ ] Task: Phase 2 Verification & Checkpoint (Refer to `conductor/workflow.md` — run `.\gradlew build`, `.\gradlew replayTrace`, `.\gradlew repoAtlas`, `.\gradlew coverageReport`, 10-module `npx jscpd < 3%`, execute clean-context E2A, and record checkpoint `git note`).
+- [x] Task: Phase 2 Verification & Checkpoint (Refer to `conductor/workflow.md` — run `.\gradlew build`, `.\gradlew replayTrace`, `.\gradlew repoAtlas`, `.\gradlew coverageReport`, 10-module `npx jscpd < 3%`, execute clean-context E2A, and record checkpoint `git note`).
 
 ## Phase 3: 4-Lane Real-GPU E2A Gate, Amplified `(delta_xz, delta_y)` Capture & Final Human E2E Sign-Off *(Wave 2-B)*
 

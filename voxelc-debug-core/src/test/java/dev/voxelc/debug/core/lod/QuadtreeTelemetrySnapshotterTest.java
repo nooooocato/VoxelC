@@ -3,18 +3,17 @@ package dev.voxelc.debug.core.lod;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.lod.control.PyramidResidencyCache;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.schema.layout.QuadDirection;
-import dev.voxelc.lod.QuadtreeTileNode;
-import dev.voxelc.lod.QuadtreeTileNode.TileState;
-import dev.voxelc.lod.VclodCodec;
-import org.junit.jupiter.api.Test;
-
+import dev.voxelc.schema.layout.ResidencyTier;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Consumer;
+import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -22,8 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * L0 unit tests for {@link QuadtreeTelemetrySnapshotter}: L4->L2 quadtree path tracing,
- * 4-layer column profile assembly, SKY-ray DDA failure pinpointing, and compact {@code lod-map} JSON.
+ * L0 unit tests for {@link QuadtreeTelemetrySnapshotter} migrated onto {@link PyramidResidencyCache}:
+ * nested-monotone path tracing, 4-layer column profile assembly, SKY-ray DDA failure pinpointing,
+ * and compact {@code lod-map} JSON.
  */
 final class QuadtreeTelemetrySnapshotterTest {
 
@@ -32,39 +32,32 @@ final class QuadtreeTelemetrySnapshotterTest {
         return new float[]{192.0f, 512.0f, 1024.0f, 2048.0f, 4096.0f};
     }
 
-    private static QuadtreeTileNode buildTestQuadtree(int targetCx, int targetCz) {
-        int pageX = Math.floorDiv(targetCx, 16);
-        int pageZ = Math.floorDiv(targetCz, 16);
-        QuadtreeTileNode root = new QuadtreeTileNode(pageX, pageZ, 4, pageX, pageZ);
-        root.subdivide(false);
-        int l3Tx = Math.floorDiv(targetCx, 8);
-        int l3Tz = Math.floorDiv(targetCz, 8);
-        for (QuadtreeTileNode c3 : root.children) {
-            if (c3.tx == l3Tx && c3.tz == l3Tz) {
-                c3.subdivide(true);
-                int l2Tx = Math.floorDiv(targetCx, 4);
-                int l2Tz = Math.floorDiv(targetCz, 4);
-                for (QuadtreeTileNode c2 : c3.children) {
-                    if (c2.tx == l2Tx && c2.tz == l2Tz) {
-                        c2.state = TileState.RESIDENT_LOD1;
-                        c2.residentSlotCount = 6;
-                        c2.needsLod1Reconcile = true;
-                        c2.usedTierBCardUv = true;
-                    } else {
-                        c2.state = TileState.RESIDENT_SUPER;
-                        c2.residentSlotCount = 2;
-                    }
-                }
-            } else {
-                c3.state = TileState.RESIDENT_SUPER;
-                c3.residentSlotCount = 1;
-            }
-        }
-        return root;
+    private static List<PyramidResidencyCache.NodeSnapshot> buildTestResidencyPath(int targetCx, int targetCz) {
+        long rootCanon = PackedNodeKey.fromSection(4, targetCx, 4, targetCz);
+        long rootTiered = PackedNodeKey.withTier(rootCanon, ResidencyTier.SUPER);
+        long midCanon = PackedNodeKey.fromSection(2, targetCx, 4, targetCz);
+        long midTiered = PackedNodeKey.withTier(midCanon, ResidencyTier.SUPER);
+        long leafCanon = PackedNodeKey.packLod0(targetCx, 4, targetCz);
+        long leafTiered = PackedNodeKey.withTier(leafCanon, ResidencyTier.L1_1M);
+        return List.of(
+                new PyramidResidencyCache.NodeSnapshot(
+                        rootTiered, rootCanon, ResidencyTier.SUPER, 4, 4,
+                        PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                        false, false, false, PyramidResidencyCache.NO_PARENT, 1, 64, 0),
+                new PyramidResidencyCache.NodeSnapshot(
+                        midTiered, midCanon, ResidencyTier.SUPER, 2, 2,
+                        PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                        false, false, false, rootTiered, 1, 96, 4),
+                new PyramidResidencyCache.NodeSnapshot(
+                        leafTiered, leafCanon, ResidencyTier.L1_1M, 1, 0,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false, true, false, midTiered, 0, 128, 12)
+        );
     }
 
     private static final class FakeWorldView implements QuadtreeTelemetrySnapshotter.TelemetryWorldView {
-        final Map<Long, QuadtreeTileNode> roots = new HashMap<>();
+        final List<PyramidResidencyCache.NodeSnapshot> allNodes = new ArrayList<>();
+        final Map<Long, List<PyramidResidencyCache.NodeSnapshot>> pathByCol = new HashMap<>();
         final Map<Long, List<QuadtreeTelemetrySnapshotter.VramSectionEntry>> vramByCol = new HashMap<>();
         final Map<Long, QuadtreeTelemetrySnapshotter.RamDiskLayerState> ramDiskByCol = new HashMap<>();
         final Map<Long, QuadtreeTelemetrySnapshotter.VanillaLayerState> vanillaByCol = new HashMap<>();
@@ -75,24 +68,19 @@ final class QuadtreeTelemetrySnapshotterTest {
             return (((long) cx) << 32) ^ (cz & 0xFFFF_FFFFL);
         }
 
-        private static long pageKey(int px, int pz) {
-            return (((long) px) << 32) ^ (pz & 0xFFFF_FFFFL);
-        }
-
-        void putRoot(QuadtreeTileNode root) {
-            roots.put(pageKey(root.pageX, root.pageZ), root);
+        void putPath(int cx, int cz, List<PyramidResidencyCache.NodeSnapshot> path) {
+            pathByCol.put(colKey(cx, cz), path);
+            allNodes.addAll(path);
         }
 
         @Override
-        public QuadtreeTileNode rootTileAtPage(int pageX, int pageZ) {
-            return roots.get(pageKey(pageX, pageZ));
+        public List<PyramidResidencyCache.NodeSnapshot> collectColumnResidencyPath(int cx, int cz) {
+            return pathByCol.getOrDefault(colKey(cx, cz), List.of());
         }
 
         @Override
-        public void forEachRootTile(Consumer<QuadtreeTileNode> consumer) {
-            for (QuadtreeTileNode root : roots.values()) {
-                consumer.accept(root);
-            }
+        public List<PyramidResidencyCache.NodeSnapshot> collectAllResidentNodes() {
+            return allNodes;
         }
 
         @Override
@@ -128,7 +116,7 @@ final class QuadtreeTelemetrySnapshotterTest {
         int cx = 18;
         int cz = -5;
         FakeWorldView world = new FakeWorldView();
-        world.putRoot(buildTestQuadtree(cx, cz));
+        world.putPath(cx, cz, buildTestResidencyPath(cx, cz));
         world.lod0Overlaps.put(FakeWorldView.colKey(cx, cz), true);
         world.vramByCol.put(FakeWorldView.colKey(cx, cz), List.of(
                 new QuadtreeTelemetrySnapshotter.VramSectionEntry(42, 1, 0, cx, 4, cz, true, true, 128, 12, true, 15, 0),
@@ -147,9 +135,8 @@ final class QuadtreeTelemetrySnapshotterTest {
         QuadtreeTelemetrySnapshotter.ColumnProfile profile = QuadtreeTelemetrySnapshotter.assembleColumnProfile(
                 cx, cz, 0.0, 0.0, defaultRingRadii(), world);
 
-        assertEquals(3, profile.quadtreePath().size(), "Expect L4 -> L3 -> L2 path");
-        assertEquals("RESIDENT_LOD1", profile.leafTileState());
-        assertTrue(profile.needsLod1Reconcile());
+        assertEquals(3, profile.quadtreePath().size(), "Expect L4 -> L2 -> L1_1M nested-monotone path");
+        assertEquals("ACTIVE_L1_1M", profile.leafTileState());
         assertTrue(profile.overlapsLod0());
         assertTrue(profile.dirty());
         assertEquals(1, profile.desiredLod(), "Distance ~300m lies inside R1=512m (>R0=192m)");
@@ -159,8 +146,8 @@ final class QuadtreeTelemetrySnapshotterTest {
         String json = QuadtreeTelemetrySnapshotter.toColumnProfileJson(profile);
         JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
         assertTrue(obj.get("ok").getAsBoolean());
-        assertEquals("RESIDENT_LOD1", obj.get("leafTileState").getAsString());
-        assertTrue(obj.getAsJsonArray("quadtreePath").size() == 3);
+        assertEquals("ACTIVE_L1_1M", obj.get("leafTileState").getAsString());
+        assertEquals(3, obj.getAsJsonArray("quadtreePath").size());
         assertTrue(obj.getAsJsonArray("verticalStack").size() >= 2);
 
         String chatSummary = QuadtreeTelemetrySnapshotter.formatCrosshairXRaySummary(profile, 4);
@@ -171,15 +158,7 @@ final class QuadtreeTelemetrySnapshotterTest {
     @Test
     void skyRayDiagnosisPinpointsMissingLayerInTraversedColumn() {
         FakeWorldView world = new FakeWorldView();
-        // Column at cx=2, cz=0 is inside R0 (dist ~32m) and missing both Vanilla and VRAM
-        // Column at cx=14, cz=0 (dist ~224m, inside R1) has an EMPTY quadtree leaf
-        int pX = Math.floorDiv(14, 16);
-        int pZ = Math.floorDiv(0, 16);
-        QuadtreeTileNode root = new QuadtreeTileNode(pX, pZ, 4, pX, pZ);
-        root.state = TileState.EMPTY;
-        world.putRoot(root);
 
-        // Vanilla loaded near camera (cx=0,1), missing at cx=2
         for (int cx = 0; cx <= 1; cx++) {
             world.vanillaByCol.put(FakeWorldView.colKey(cx, 0), new QuadtreeTelemetrySnapshotter.VanillaLayerState(
                     true, true, -4, 19, List.of()));
@@ -194,7 +173,6 @@ final class QuadtreeTelemetrySnapshotterTest {
         assertEquals("MISSING_VANILLA_LIVE", diag.diagnosis());
         assertFalse(diag.traversedColumns().isEmpty());
 
-        // Populate cx=2..12 (dist <= R0=192m) so ray advances cleanly to cx=13 (dist=208m > R0), where tile is EMPTY
         for (int cx = 2; cx <= 12; cx++) {
             world.vanillaByCol.put(FakeWorldView.colKey(cx, 0), new QuadtreeTelemetrySnapshotter.VanillaLayerState(
                     true, true, -4, 19, List.of()));
@@ -204,13 +182,13 @@ final class QuadtreeTelemetrySnapshotterTest {
         QuadtreeTelemetrySnapshotter.SkyRayColumnDiagnostic horizonDiag = QuadtreeTelemetrySnapshotter.diagnoseSkyRay(
                 8.0, 72.0, 8.0, 1.0, 0.0, 0.0, 320.0, defaultRingRadii(), world);
         assertEquals(13, horizonDiag.firstFailingCx(), "Should pinpoint first post-R0 column cx=13: " + horizonDiag);
-        assertEquals("TILE_EMPTY", horizonDiag.diagnosis());
+        assertEquals("MISSING_DISK_AND_TILE", horizonDiag.diagnosis());
     }
 
     @Test
     void compactLodMapJsonIncludesRingsTilesAndColumns() {
         FakeWorldView world = new FakeWorldView();
-        world.putRoot(buildTestQuadtree(18, -5));
+        world.putPath(18, -5, buildTestResidencyPath(18, -5));
         world.vramByCol.put(FakeWorldView.colKey(18, -5), List.of(
                 new QuadtreeTelemetrySnapshotter.VramSectionEntry(77, 1, 0, 18, 4, -5, true, true, 90, 4, false, 15, 0)));
 
@@ -246,7 +224,6 @@ final class QuadtreeTelemetrySnapshotterTest {
         long key = PackedNodeKey.packLod0(4, 3, -2); // worldY base = 48.0
         int terrainW0 = QuadData.packWord0Raw(0, 7, 0, 1, 1, QuadDirection.UP.dir(), 0, false);
         int terrainW1 = QuadData.packWord1Raw(1, false, false, 0, 0);
-        // LOD 1-2m: cellScale = 2.0, qy=7 -> (7+1)*2 = 16 -> topY = 48 + 16 - 0.1121111 = 63.887889
         int waterW0 = QuadData.packWord0Raw(1, 7, 1, 1, 1, QuadDirection.UP.dir(), 0, false);
         int waterW1 = QuadData.packWord1Raw(2, true, false, 0, 0);
         VclodCodec.RegionEntry entry = new VclodCodec.RegionEntry(

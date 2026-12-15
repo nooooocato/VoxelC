@@ -10,16 +10,15 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.control.VoxelCControlController;
-import dev.voxelc.adapter.lod.RadialHorizonQuadtreeStreamer;
 import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.FrameContext;
 import dev.voxelc.adapter.render.GpuRenderSession;
+import dev.voxelc.lod.LodParameterSolver;
+import dev.voxelc.lod.control.PyramidResidencyCache;
 import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.SectionMetaLayout;
-import dev.voxelc.lod.ClipmapLodManager;
-import dev.voxelc.lod.QuadtreeTileNode;
 import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.core.streaming.StreamingFreezeState;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
@@ -43,7 +42,6 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
-import java.util.function.Consumer;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -334,9 +332,8 @@ public final class ClientLodInspectService {
         double ringCenterZ = frozen ? freezeState.originZ() : camZ;
 
         GpuRenderSession gpuSession = framePipeline.gpuSession();
-        ClipmapLodManager lodMgr = gpuSession.clipmapLodManager();
-        float[] ringRadii = new float[ClipmapLodManager.CASCADE_COUNT];
-        lodMgr.copyRingRadiiBlocks(ringRadii);
+        float[] ringRadii = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
+        gpuSession.copyBaselineRingRadiiBlocks(ringRadii);
         int rdChunks = (mc != null && mc.options != null) ? Math.max(2, mc.options.getEffectiveRenderDistance()) : 12;
         double r0Xz = rdChunks * 16.0 + 16.0;
 
@@ -345,7 +342,7 @@ public final class ClientLodInspectService {
                 gpuSession,
                 framePipeline.vclodDiskCache(),
                 framePipeline.streamDriver().scheduler().residency(),
-                lodMgr.policyTable().maxActiveLod(),
+                gpuSession.activeMaxLod(),
                 indexAllVramSlots);
         return new SnapshotState(camX, camY, camZ, ringCenterX, ringCenterZ, frozen, ringRadii, r0Xz, worldView);
     }
@@ -353,7 +350,7 @@ public final class ClientLodInspectService {
     private static final class LiveTelemetryWorldView implements TelemetryWorldView {
         private final ClientLevel level;
         private final GpuRenderSession gpuSession;
-        private final RadialHorizonQuadtreeStreamer streamer;
+        private final PyramidResidencyCache residencyCache;
         private final VclodRegionDiskCache diskCache;
         private final WorldSectionResidencyTable residency;
         private final int maxActiveLod;
@@ -369,7 +366,7 @@ public final class ClientLodInspectService {
                 boolean indexAllVramSlots) {
             this.level = level;
             this.gpuSession = gpuSession;
-            this.streamer = gpuSession.radialHorizonStreamer();
+            this.residencyCache = gpuSession.horizonResidencyCache();
             this.diskCache = diskCache;
             this.residency = residency;
             this.maxActiveLod = maxActiveLod;
@@ -419,15 +416,16 @@ public final class ClientLodInspectService {
         }
 
         @Override
-        public QuadtreeTileNode rootTileAtPage(int pageX, int pageZ) {
-            return streamer != null ? streamer.rootTileAtPage(pageX, pageZ) : null;
+        public List<PyramidResidencyCache.NodeSnapshot> collectColumnResidencyPath(int cx, int cz) {
+            if (residencyCache == null) {
+                return List.of();
+            }
+            return residencyCache.inspectActiveNodesInColumn(cx, cz);
         }
 
         @Override
-        public void forEachRootTile(Consumer<QuadtreeTileNode> consumer) {
-            if (streamer != null) {
-                streamer.forEachRootTile(consumer);
-            }
+        public List<PyramidResidencyCache.NodeSnapshot> collectAllResidentNodes() {
+            return residencyCache != null ? residencyCache.inspectAllResidentNodes() : List.of();
         }
 
         @Override
@@ -518,7 +516,19 @@ public final class ClientLodInspectService {
 
         @Override
         public boolean overlapsLod0(int cx, int cz) {
-            return streamer != null && streamer.overlapsLod0Column(cx, cz);
+            boolean hasLod0 = false;
+            boolean hasHorizon = false;
+            for (VramSectionEntry v : collectColumnVramSections(cx, cz)) {
+                if (!v.active()) {
+                    continue;
+                }
+                if (v.lod() == 0) {
+                    hasLod0 = true;
+                } else {
+                    hasHorizon = true;
+                }
+            }
+            return hasLod0 && hasHorizon;
         }
 
         @Override

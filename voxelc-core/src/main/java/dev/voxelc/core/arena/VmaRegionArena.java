@@ -339,12 +339,10 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         }
 
         long[] pinnedKeys = buildPinnedSwapKeys(retires, installs, extraPinnedKeys, extraPinnedCount);
-        boolean allowCoarsenReserve =
-                VmaArenaCoarsenPolicy.evaluateSwapDelta(tracker, retires, installs).netReducing();
         SwapReservation[] reservations = new SwapReservation[installs.length];
         for (int i = 0; i < installs.length; i++) {
             SwapReservation r = reservePayload(
-                    installs[i], pinnedKeys, pinnedKeys.length, allowCoarsenReserve, allowOutOfFrustumBorrow);
+                    installs[i], pinnedKeys, pinnedKeys.length, true, allowOutOfFrustumBorrow);
             if (r == null) {
                 rollbackReservations(reservations, i, installs);
                 return new SwapResult(SwapStatus.FAILED_CAPACITY, 0, 0, 0L, EMPTY_RESIDENT_SECTIONS);
@@ -1414,16 +1412,6 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return maxResidentSections;
     }
 
-    /** Returns the reserved section-slot count protected exclusively for net-reducing coarsen swaps. */
-    public int coarsenReserveSectionSlots() {
-        return VmaArenaCoarsenPolicy.reservedSlotsForPool(EvictionPoolKind.SECTION_SLOT, maxResidentSections);
-    }
-
-    /** Returns the reserved Stream-0 quad count protected exclusively for net-reducing coarsen swaps. */
-    public int coarsenReserveVoxelQuads() {
-        return VmaArenaCoarsenPolicy.reservedSlotsForPool(EvictionPoolKind.VOXEL_QUADS, voxelQuadAllocator.capacity());
-    }
-
     private int allocatePoolWithEviction(
             EvictionPoolKind poolKind,
             int requestedCount,
@@ -1436,7 +1424,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             boolean allowCoarsenReserve
     ) {
         int poolCap = poolCapacity(poolKind);
-        int reservedSlots = allowCoarsenReserve ? 0 : VmaArenaCoarsenPolicy.reservedSlotsForPool(poolKind, poolCap);
+        int reservedSlots = 0;
         int offset = tryAllocateWithinReserve(poolKind, requestedCount, reservedSlots);
         if (offset >= 0 || requestedCount > poolCap) {
             return offset;

@@ -37,7 +37,6 @@ public final class WorldStreamingScheduler {
 
     private final WorldSectionResidencyTable residency;
     private final VelocityPredictor velocityPredictor;
-    private final FocalZoomConeScheduler focalZoomConeScheduler = new FocalZoomConeScheduler();
     private LodRingSelector lodRingSelector;
 
     private volatile double camX;
@@ -107,50 +106,7 @@ public final class WorldStreamingScheduler {
         return velocityPredictor;
     }
 
-    /** Returns the Band-2 Spyglass focal zoom cone scheduler owned by this streaming scheduler. */
-    public FocalZoomConeScheduler focalZoomConeScheduler() {
-        return focalZoomConeScheduler;
-    }
-
-    /** Updates optical Spyglass zoom cone parameters for Band-2 front-to-back refinement. */
-    public void updateZoomViewState(
-            int viewportHeightPx, float absProjM11, float lodFocalGain, double liveLod0RadiusBlocks) {
-        updateZoomViewState(viewportHeightPx, absProjM11, lodFocalGain, liveLod0RadiusBlocks,
-                true, FocalZoomConeScheduler.STAGE1_DEFAULT_CONE_COS_THRESHOLD);
-    }
-
-    /** Updates optical Spyglass zoom cone parameters with explicit zoom-release gate and target-cone angle. */
-    public void updateZoomViewState(
-            int viewportHeightPx,
-            float absProjM11,
-            float lodFocalGain,
-            double liveLod0RadiusBlocks,
-            boolean zoomAllowed,
-            double stage1ConeCosThreshold) {
-        updateZoomViewState(
-                viewportHeightPx, absProjM11, lodFocalGain, liveLod0RadiusBlocks,
-                zoomAllowed, true, stage1ConeCosThreshold, FocalZoomConeScheduler.CROSSHAIR_COS_THRESHOLD);
-    }
-
-    /** Updates optical Spyglass zoom cone parameters with Stage-1/Stage-2 pan gates and aspect-aware cones. */
-    public void updateZoomViewState(
-            int viewportHeightPx,
-            float absProjM11,
-            float lodFocalGain,
-            double liveLod0RadiusBlocks,
-            boolean zoomAllowed,
-            boolean stage2Allowed,
-            double stage1ConeCosThreshold,
-            double stage2ConeCosThreshold) {
-        focalZoomConeScheduler.updateZoomView(
-                camX, camY, camZ,
-                camFwdX, camFwdY, camFwdZ,
-                hasFrustumPlanes ? frustumPlanes : null,
-                viewportHeightPx, absProjM11, lodFocalGain, liveLod0RadiusBlocks,
-                zoomAllowed, stage2Allowed, stage1ConeCosThreshold, stage2ConeCosThreshold);
-    }
-
-    /** Binds an authoritative hysteresis-guarded Clipmap LOD selector (e.g. {@code ClipmapLodManager::selectLodWithHysteresis}). */
+    /** Binds an authoritative hysteresis-guarded LOD ring selector. */
     public void setLodRingSelector(LodRingSelector selector) {
         this.lodRingSelector = selector;
     }
@@ -398,7 +354,6 @@ public final class WorldStreamingScheduler {
     /** Resets residency and flight velocity predictor on world/dimension switch. */
     public long onWorldReset() {
         velocityPredictor.reset();
-        focalZoomConeScheduler.reset();
         hasFrustumPlanes = false;
         hasCamForward = false;
         cameraSubterranean = false;

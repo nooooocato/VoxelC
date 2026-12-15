@@ -63,6 +63,7 @@ public final class FrameContext {
     private int microMaxPixels = RenderpearlCameraExtractor.DEFAULT_MICRO_MAX_PIXELS;
     private int microCutoutMaxPixels = RenderpearlCameraExtractor.DEFAULT_MICRO_CUTOUT_MAX_PIXELS;
     private float angularVelocityDegPerSec;
+    private boolean cameraUnderSolidRoof;
 
     /**
      * Returns whether the real-time Vanilla pixel-diff heatmap is active:
@@ -356,6 +357,7 @@ public final class FrameContext {
         this.hasHudProjection = false;
         this.hasFrustumPlanes = false;
         this.angularVelocityDegPerSec = 0.0f;
+        this.cameraUnderSolidRoof = false;
         Arrays.fill(this.frustumPlanes, 0.0f);
     }
 
@@ -454,4 +456,12 @@ public final class FrameContext {
 
     /** Returns instantaneous camera angular velocity ({@code deg/s}) sampled in Stage 1. */
     public float angularVelocityDegPerSec() { return angularVelocityDegPerSec; }
+
+    /** Records whether the camera sits beneath a solid cave roof for under-roof {@code L1} suppression. */
+    public void setCameraUnderSolidRoof(boolean underSolidRoof) {
+        this.cameraUnderSolidRoof = underSolidRoof;
+    }
+
+    /** Returns {@code true} when the camera sits beneath a solid roof ({@code bfsRadius} {@code L1} suppression). */
+    public boolean cameraUnderSolidRoof() { return cameraUnderSolidRoof; }
 }

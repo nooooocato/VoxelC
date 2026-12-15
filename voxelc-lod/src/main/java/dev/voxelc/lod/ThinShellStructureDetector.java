@@ -24,20 +24,8 @@ public final class ThinShellStructureDetector {
     public static final int MIN_EXPOSED_STRUCTURE_FACES = 24;
     /** Maximum Chebyshev chunk radius for SP/Baker {@code fine1m} baking ({@code 768 m}). */
     public static final int BAKE_FINE_1M_RADIUS_CHUNKS = 48;
-    /** Stateless cumulative write-time disk gate for {@code fine1m} sections ({@code 256 MiB}). */
+    /** Bounded {@code 1 m} static {@code L1} disk LRU ceiling ({@code 256 MiB}). */
     public static final long MAX_FINE_1M_DISK_BYTES = 256L * 1024L * 1024L;
-    /** Hard VRAM slot ceiling for simultaneously resident {@code fine1m} GPU sections. */
-    public static final int MAX_RESIDENT_FINE_1M_SLOTS = 2_048;
-    /** Inner {@code fine1m} buffer margin beyond live {@code R_live} ({@code 96 m}, kept {@code < R_1}). */
-    public static final double FINE_1M_BUFFER_ABOVE_LIVE_METERS = 96.0;
-    /** Maximum Spyglass {@code 7.25 deg} focal admission distance for {@code fine1m} ({@code 640 m}). */
-    public static final double FINE_1M_SPYGLASS_MAX_METERS = 640.0;
-    /** Cosine half-angle threshold for {@code 7.25 deg} Spyglass cone ({@code cos(3.625°) ≈ 0.9980}, tile cone {@code 7.25°}). */
-    public static final double FINE_1M_SPYGLASS_COS_THRESHOLD = 0.9920;
-    /** Stream-0 {@code VOXEL_QUADS} occupancy ratio pausing new {@code fine1m} admission ({@code 65%}). */
-    public static final double VOXEL_QUAD_PAUSE_RATIO = 0.65;
-    /** Stream-0 {@code VOXEL_QUADS} occupancy ratio resuming {@code fine1m} admission ({@code 58%}). */
-    public static final double VOXEL_QUAD_RESUME_RATIO = 0.58;
 
     private static final int HALO_DIM = SectionExtractScratch.HALO_DIM;
     private static final int HALO_SLICE = SectionExtractScratch.HALO_SLICE;

@@ -6,7 +6,11 @@ import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlResolveBridge;
-import dev.voxelc.adapter.lod.RadialHorizonQuadtreeStreamer;
+import dev.voxelc.lod.CompiledLodPolicyTable;
+import dev.voxelc.lod.control.ColumnEmptyMaskView;
+import dev.voxelc.lod.control.LodDesiredField;
+import dev.voxelc.lod.control.NestedMonotoneResidencyController;
+import dev.voxelc.lod.control.PyramidResidencyCache;
 import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.adapter.texture.TierATextureCoordinator;
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
@@ -32,12 +36,10 @@ import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.schema.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
-import dev.voxelc.lod.ClipmapLodManager;
 import dev.voxelc.lod.LodParameterSolver;
 import dev.voxelc.core.material.GpuTextureFormatNegotiator;
 import dev.voxelc.core.rendergraph.DeferredCloseQueue;
 import dev.voxelc.core.rendergraph.HandTileRoi;
-import dev.voxelc.core.streaming.FocalZoomConeScheduler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.runtime.BackendStrategyBundle;
 import dev.voxelc.core.vulkan.runtime.FrameDispatchRequest;
@@ -102,7 +104,13 @@ public final class GpuRenderSession implements AutoCloseable {
     private final VoxelCGpuTelemetry gpuTelemetry = new VoxelCGpuTelemetry();
     private final DeferredCloseQueue<VulkanComputePipelineSet> retiredPipelines =
             new DeferredCloseQueue<>(3);
-    private final ClipmapLodManager clipmapLodManager = new ClipmapLodManager();
+    private final CompiledLodPolicyTable lodPolicyTable = CompiledLodPolicyTable.u3Default();
+    private volatile LodDesiredField.BaselineRingRadii baselineRingRadii =
+            LodDesiredField.solveBaselineRingRadii(LodDesiredField.CameraFieldInput.standard(
+                    0.0, 64.0, 0.0, 0.0, 0.0, 1.0,
+                    LodDesiredField.DEFAULT_BASELINE_FOV_DEG, LodDesiredField.DEFAULT_BASELINE_FOV_DEG,
+                    1440, 12, 128, false, 1.0f, 3));
+    private volatile int activeMaxLod = 3;
 
     private VmaVulkanRuntime runtime;
     private VulkanComputePipelineSet pipelines;
@@ -162,9 +170,55 @@ public final class GpuRenderSession implements AutoCloseable {
         return runtime;
     }
 
-    /** Returns the per-session 2D XZ cylindrical {@link ClipmapLodManager} (FR-5). */
-    public ClipmapLodManager clipmapLodManager() {
-        return clipmapLodManager;
+    /** Returns the compiled Track {@code U1} LOD policy table. */
+    public CompiledLodPolicyTable lodPolicyTable() {
+        return lodPolicyTable;
+    }
+
+    /** Returns the active maximum horizon LOD level ({@code 1..4}). */
+    public int activeMaxLod() {
+        return activeMaxLod;
+    }
+
+    /** Updates cached baseline-FOV ring radii and active max LOD for telemetry/uniforms. */
+    void updateBaselineRingRadii(LodDesiredField.BaselineRingRadii radii, int maxActiveLod) {
+        if (radii != null) {
+            this.baselineRingRadii = radii;
+        }
+        this.activeMaxLod = Math.clamp(maxActiveLod, 0, LodParameterSolver.CLIPMAP_CASCADE_COUNT - 1);
+    }
+
+    /** Copies the current baseline-FOV ring radii into {@code out6} without allocating. */
+    public void copyBaselineRingRadiiBlocks(float[] out6) {
+        if (out6 == null || out6.length < 4) {
+            return;
+        }
+        LodDesiredField.BaselineRingRadii r = this.baselineRingRadii;
+        out6[0] = (float) r.r0Blocks();
+        out6[1] = (float) r.r1Blocks();
+        out6[2] = (float) r.r2Blocks();
+        out6[3] = (float) r.r3Blocks();
+        if (out6.length >= 5) {
+            out6[4] = (float) r.rMaxBlocks();
+        }
+        if (out6.length >= 6) {
+            out6[5] = (float) r.rMaxBlocks();
+        }
+    }
+
+    /** Returns the authoritative {@code L-1a} nested-monotone horizon controller. */
+    public NestedMonotoneResidencyController horizonController() {
+        return sectionResidency.horizonController();
+    }
+
+    /** Returns the authoritative {@code L-1a} read-only horizon residency cache for {@code D1} inspection. */
+    public PyramidResidencyCache horizonResidencyCache() {
+        return sectionResidency.horizonResidencyCache();
+    }
+
+    /** Returns sprint-FOV ring-tile churn counter (must stay strictly {@code 0}). */
+    public long sprintFovChurnCount() {
+        return sectionResidency.sprintFovChurnCount();
     }
 
     /** Returns the active resident {@code ownerSlot} for section {@code (sx, sy, sz)}, or {@code -1}. */
@@ -185,11 +239,6 @@ public final class GpuRenderSession implements AutoCloseable {
     /** Iterates active primary VRAM section slots for read-only diagnostics. */
     public void forEachActivePrimarySlot(IntConsumer consumer) {
         sectionResidency.forEachActivePrimarySlot(consumer);
-    }
-
-    /** Returns the active quadtree streamer instance for read-only live inspection. */
-    public RadialHorizonQuadtreeStreamer radialHorizonStreamer() {
-        return sectionResidency.radialHorizonStreamer();
     }
 
     /** Returns the GPU-resident LOD level {@code [0..3]} for {@code (sx, sy, sz)}, or {@code -1} if absent. */
@@ -526,96 +575,28 @@ public final class GpuRenderSession implements AutoCloseable {
                 runtime, coordinator, maxUploads, ctx, uploadTimeBudgetNanos, lod0StagingWatermarkBytes);
     }
 
-    void setRadialHorizonFrustum(float[] frustumPlanes, double camY) {
-        if (!closed) {
-            sectionResidency.setRadialHorizonFrustum(frustumPlanes, camY);
-        }
-    }
-
-    int pumpRadialHorizon(
+    NestedMonotoneResidencyController.StepResult stepHorizonResidency(
             VclodRegionDiskCache diskCache,
-            float[] clipmapRingRadiiBlocks,
-            RadialHorizonQuadtreeStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
-            double camX,
-            double camZ,
-            int liveRdChunks,
-            int maxHorizonRadiusChunks,
-            int maxActiveLod,
             long frameIndex,
-            int maxSwapsPerFrame,
-            FocalZoomConeScheduler zoomScheduler,
-            double velDirX,
-            double velDirZ,
-            double speedBlocksPerSec,
-            int prefetchLookAheadChunks) {
+            LodDesiredField.CameraFieldInput camera,
+            ColumnEmptyMaskView l0Mask,
+            boolean streamingFrozen) {
         if (runtime == null || closed) {
-            return 0;
+            return null;
         }
-        return sectionResidency.pumpRadialHorizon(
-                runtime, diskCache, clipmapRingRadiiBlocks, liveChunkPredicate,
-                camX, camZ, liveRdChunks, maxHorizonRadiusChunks, maxActiveLod,
-                frameIndex, maxSwapsPerFrame, zoomScheduler,
-                velDirX, velDirZ, speedBlocksPerSec, prefetchLookAheadChunks);
+        return sectionResidency.stepHorizonResidency(diskCache, frameIndex, camera, l0Mask, streamingFrozen);
     }
 
-    int pumpRadialHorizon(
-            VclodRegionDiskCache diskCache,
-            float[] clipmapRingRadiiBlocks,
-            RadialHorizonQuadtreeStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
-            double camX,
-            double camZ,
-            int liveRdChunks,
-            int maxHorizonRadiusChunks,
-            int maxActiveLod,
-            long frameIndex,
-            int maxSwapsPerFrame,
-            FocalZoomConeScheduler zoomScheduler,
-            double velDirX,
-            double velDirZ,
-            double speedBlocksPerSec,
-            int prefetchLookAheadChunks,
-            long horizonTimeBudgetNanos,
-            long horizonStagingWatermarkBytes,
-            int maxAsyncLoadsPerFrame,
-            boolean concentricBacklogActive) {
-        if (runtime == null || closed) {
-            return 0;
-        }
-        return sectionResidency.pumpRadialHorizon(
-                runtime, diskCache, clipmapRingRadiiBlocks, liveChunkPredicate,
-                camX, camZ, liveRdChunks, maxHorizonRadiusChunks, maxActiveLod,
-                frameIndex, maxSwapsPerFrame, zoomScheduler,
-                velDirX, velDirZ, speedBlocksPerSec, prefetchLookAheadChunks,
-                horizonTimeBudgetNanos, horizonStagingWatermarkBytes,
-                maxAsyncLoadsPerFrame, concentricBacklogActive);
+    public int horizonActiveNodeCount() {
+        return closed ? 0 : sectionResidency.horizonActiveNodeCount();
     }
 
-    void onRadialLiveChunkUnloaded(int chunkX, int chunkZ) {
-        sectionResidency.onRadialLiveChunkUnloaded(chunkX, chunkZ);
+    public int horizonDormantParentCount() {
+        return closed ? 0 : sectionResidency.horizonDormantParentCount();
     }
 
-    void onTierAMaterialsPromoted() {
-        sectionResidency.onTierAMaterialsPromoted();
-    }
-
-    public boolean isRadialHorizonNearPending() {
-        return !closed && sectionResidency.isRadialHorizonNearPending();
-    }
-
-    public int radialHorizonResidentTileCount() {
-        return closed ? 0 : sectionResidency.radialHorizonResidentTileCount();
-    }
-
-    public int radialHorizonPendingNearTileCount() {
-        return closed ? 0 : sectionResidency.radialHorizonPendingNearTileCount();
-    }
-
-    public int radialHorizonPendingNearOnlyCount() {
-        return closed ? 0 : sectionResidency.radialHorizonPendingNearOnlyCount();
-    }
-
-    public int radialHorizonOverdueLod1OnlyCount() {
-        return closed ? 0 : sectionResidency.radialHorizonOverdueLod1OnlyCount();
+    public boolean isHorizonAdmissionPaused() {
+        return !closed && sectionResidency.isHorizonAdmissionPaused();
     }
 
     /**
@@ -706,21 +687,9 @@ public final class GpuRenderSession implements AutoCloseable {
         int liveRdChunks = (mc != null && mc.options != null) ? mc.options.getEffectiveRenderDistance() : 12;
         sectionResidency.evictRetentionSectionsIfDue(
                 frameIndex, config, liveRdChunks, frustumPlanes, camX, camY, camZ, streamingFrozen);
-        float stage1RingAbsProjM11 = ctx.clipmapRingAbsProjM11();
-        float ringAbsProjM11 = stage1RingAbsProjM11 > 0.0f
-                ? stage1RingAbsProjM11
-                : LodParameterSolver.absProjM11FromFocalGain(Math.min(1.5f, camFrame.lodFocalGain()));
-        int minY = (mc != null && mc.level != null) ? mc.level.getMinY() : -64;
-        int maxY = (mc != null && mc.level != null) ? (mc.level.getMinY() + mc.level.getHeight()) : 320;
-        double ringCenterX = streamingFrozen ? ctx.freezeOriginX() : camX;
-        double ringCenterY = streamingFrozen ? ctx.freezeOriginY() : camY;
-        double ringCenterZ = streamingFrozen ? ctx.freezeOriginZ() : camZ;
-        clipmapLodManager.updateFrame(
-                config, ctx.clipmapViewportHeight(), ringAbsProjM11,
-                ringCenterX, ringCenterY, ringCenterZ, minY, maxY, liveRdChunks);
         final int dispatchedSections = sectionResidency.prepareSectionDispatch(
                 mc, config, frustumPlanes, camX, camY, camZ, frameIndex, ctx.renderDebugFilter(),
-                ctx.angularVelocityDegPerSec(), streamingFrozen);
+                ctx.angularVelocityDegPerSec(), streamingFrozen, ctx.cameraUnderSolidRoof());
         writeFrameAndShadingUniformBuffers(
                 camFrame, prevHiZReprojScratch, config, dispatchedSections, effectiveShaderModeId, frameFlags,
                 ctx.elapsedSeconds(), maxWorkItems, effectiveHiZMode,

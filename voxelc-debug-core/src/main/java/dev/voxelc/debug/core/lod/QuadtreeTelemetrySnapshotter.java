@@ -2,9 +2,9 @@ package dev.voxelc.debug.core.lod;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import dev.voxelc.lod.ClipmapLodManager;
-import dev.voxelc.lod.QuadtreeTileNode;
-import dev.voxelc.lod.QuadtreeTileNode.TileState;
+import dev.voxelc.lod.LodParameterSolver;
+import dev.voxelc.lod.control.PyramidResidencyCache;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -14,7 +14,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.function.Consumer;
 
 /**
  * Pure read-only 4-layer LOD / Quadtree / VRAM / RAM+Disk / Vanilla column profiler,
@@ -189,9 +188,9 @@ public final class QuadtreeTelemetrySnapshotter {
 
     /** Read-only telemetry source decoupling live MC/Vulkan state from unit-testable snapshots. */
     public interface TelemetryWorldView {
-        QuadtreeTileNode rootTileAtPage(int pageX, int pageZ);
+        List<PyramidResidencyCache.NodeSnapshot> collectColumnResidencyPath(int cx, int cz);
 
-        void forEachRootTile(Consumer<QuadtreeTileNode> consumer);
+        List<PyramidResidencyCache.NodeSnapshot> collectAllResidentNodes();
 
         List<VramSectionEntry> collectColumnVramSections(int cx, int cz);
 
@@ -204,41 +203,25 @@ public final class QuadtreeTelemetrySnapshotter {
         int maxActiveLod();
     }
 
-    /** Computes desired clipmap LOD {@code [0..maxActiveLod]} from horizontal distance and {@code R0..R4}. */
+    /** Computes desired baseline-FOV LOD {@code [0..maxActiveLod]} from horizontal distance and {@code R0..R4}. */
     public static int computeDesiredLod(
             double camX, double camZ, int cx, int cz, float[] ringRadiiBlocks, int maxActiveLod) {
         double colCenterX = (cx * 16.0) + 8.0;
         double colCenterZ = (cz * 16.0) + 8.0;
         double horizDist = Math.hypot(colCenterX - camX, colCenterZ - camZ);
-        return ClipmapLodManager.selectBaseLod(horizDist, ringRadiiBlocks, Math.clamp(maxActiveLod, 0, 4));
+        return LodParameterSolver.selectBaseLod(horizDist, ringRadiiBlocks, Math.clamp(maxActiveLod, 0, 4));
     }
 
-    /** Walks {@code L4 -> L3 -> L2} quadtree tiles covering chunk column {@code (cx, cz)}. */
+    /** Traces the nested-monotone residency path covering chunk column {@code (cx, cz)}. */
     public static List<QuadtreeNodeStep> traceQuadtreePath(TelemetryWorldView world, int cx, int cz) {
         Objects.requireNonNull(world, "world");
-        int pageX = Math.floorDiv(cx, 16);
-        int pageZ = Math.floorDiv(cz, 16);
-        QuadtreeTileNode cur = world.rootTileAtPage(pageX, pageZ);
-        if (cur == null) {
+        List<PyramidResidencyCache.NodeSnapshot> nodes = world.collectColumnResidencyPath(cx, cz);
+        if (nodes == null || nodes.isEmpty()) {
             return List.of();
         }
-        List<QuadtreeNodeStep> path = new ArrayList<>(3);
-        while (cur != null) {
-            path.add(toNodeStep(cur));
-            if (cur.state != TileState.SPLIT || cur.children == null || cur.children.length < 4) {
-                break;
-            }
-            int childLevel = cur.level - 1;
-            int childTx = Math.floorDiv(cx, 1 << childLevel);
-            int childTz = Math.floorDiv(cz, 1 << childLevel);
-            QuadtreeTileNode next = null;
-            for (QuadtreeTileNode c : cur.children) {
-                if (c != null && c.tx == childTx && c.tz == childTz) {
-                    next = c;
-                    break;
-                }
-            }
-            cur = next;
+        List<QuadtreeNodeStep> path = new ArrayList<>(nodes.size());
+        for (PyramidResidencyCache.NodeSnapshot snap : nodes) {
+            path.add(toNodeStep(snap));
         }
         return path;
     }
@@ -455,7 +438,7 @@ public final class QuadtreeTelemetrySnapshotter {
         int minCz = centerCz - radius;
         int maxCz = centerCz + radius;
         JsonArray tilesArr = new JsonArray();
-        world.forEachRootTile(tileRoot -> collectIntersectingLeaves(tileRoot, minCx, maxCx, minCz, maxCz, tilesArr));
+        collectIntersectingActiveNodes(world.collectAllResidentNodes(), minCx, maxCx, minCz, maxCz, tilesArr);
         root.add("tiles", tilesArr);
 
         JsonArray colsArr = new JsonArray();
@@ -626,34 +609,36 @@ public final class QuadtreeTelemetrySnapshotter {
         return out;
     }
 
-    private static void collectIntersectingLeaves(
-            QuadtreeTileNode tile, int minCx, int maxCx, int minCz, int maxCz, JsonArray out) {
-        if (tile == null) {
+    private static void collectIntersectingActiveNodes(
+            List<PyramidResidencyCache.NodeSnapshot> nodes,
+            int minCx, int maxCx, int minCz, int maxCz, JsonArray out) {
+        if (nodes == null || nodes.isEmpty()) {
             return;
         }
-        int spanChunks = 1 << tile.level;
-        int tileMinCx = tile.tx << tile.level;
-        int tileMinCz = tile.tz << tile.level;
-        int tileMaxCx = tileMinCx + spanChunks - 1;
-        int tileMaxCz = tileMinCz + spanChunks - 1;
-        if (tileMaxCx < minCx || tileMinCx > maxCx || tileMaxCz < minCz || tileMinCz > maxCz) {
-            return;
-        }
-        if (tile.state == TileState.SPLIT && tile.children != null) {
-            for (QuadtreeTileNode c : tile.children) {
-                collectIntersectingLeaves(c, minCx, maxCx, minCz, maxCz, out);
+        for (PyramidResidencyCache.NodeSnapshot snap : nodes) {
+            if (snap.state() != PyramidResidencyCache.NodeResidencyState.ACTIVE) {
+                continue;
             }
-            return;
+            long key = snap.canonicalSpatialKey();
+            int shift = snap.nodeShift();
+            int spanChunks = 1 << shift;
+            int ox = PackedNodeKey.originSectionX(key);
+            int oz = PackedNodeKey.originSectionZ(key);
+            if (ox + spanChunks - 1 < minCx || ox > maxCx || oz + spanChunks - 1 < minCz || oz > maxCz) {
+                continue;
+            }
+            JsonObject t = new JsonObject();
+            t.addProperty("level", snap.lodLevel());
+            t.addProperty("tx", Math.floorDiv(ox, spanChunks));
+            t.addProperty("tz", Math.floorDiv(oz, spanChunks));
+            t.addProperty("state", mapNodeStateName(snap));
+            t.addProperty("slots", 1);
+            t.addProperty("needsLod1Reconcile", false);
+            t.addProperty("usedTierBCardUv", false);
+            t.addProperty("derivedChild", snap.derivedChild());
+            t.addProperty("tier", snap.tier().name());
+            out.add(t);
         }
-        JsonObject t = new JsonObject();
-        t.addProperty("level", tile.level);
-        t.addProperty("tx", tile.tx);
-        t.addProperty("tz", tile.tz);
-        t.addProperty("state", tile.state.name());
-        t.addProperty("slots", tile.residentSlotCount);
-        t.addProperty("needsLod1Reconcile", tile.needsLod1Reconcile);
-        t.addProperty("usedTierBCardUv", tile.usedTierBCardUv);
-        out.add(t);
     }
 
     private static List<VerticalSectionRow> joinVerticalRows(
@@ -734,8 +719,8 @@ public final class QuadtreeTelemetrySnapshotter {
             return -1;
         }
         return switch (leaf.state()) {
-            case "RESIDENT_LOD1" -> 1;
-            case "RESIDENT_SUPER" -> leaf.level();
+            case "RESIDENT_LOD1", "ACTIVE_L1_1M", "ACTIVE_L1_2M" -> 1;
+            case "RESIDENT_SUPER", "ACTIVE_SUPER" -> leaf.level();
             default -> -1;
         };
     }
@@ -802,11 +787,31 @@ public final class QuadtreeTelemetrySnapshotter {
         };
     }
 
-    private static QuadtreeNodeStep toNodeStep(QuadtreeTileNode tile) {
+    private static QuadtreeNodeStep toNodeStep(PyramidResidencyCache.NodeSnapshot snap) {
+        long key = snap.canonicalSpatialKey();
+        int shift = snap.nodeShift();
+        int span = 1 << shift;
+        int tx = Math.floorDiv(PackedNodeKey.originSectionX(key), span);
+        int tz = Math.floorDiv(PackedNodeKey.originSectionZ(key), span);
         return new QuadtreeNodeStep(
-                tile.level, tile.tx, tile.tz, tile.state.name(), tile.residentSlotCount,
-                tile.needsLod1Reconcile, tile.needsSuperNodeRefresh, tile.needsStream1Rehydrate,
-                tile.usedTierBCardUv, tile.zoomBoosted);
+                snap.lodLevel(), tx, tz, mapNodeStateName(snap),
+                snap.state() == PyramidResidencyCache.NodeResidencyState.ACTIVE ? 1 : 0,
+                false, false, false, false, snap.zoomBoosted());
+    }
+
+    private static String mapNodeStateName(PyramidResidencyCache.NodeSnapshot snap) {
+        if (snap.state() == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
+            return snap.hiddenByL0() ? "DORMANT_HIDDEN_L0" : "DORMANT_HIDDEN";
+        }
+        if (snap.state() == PyramidResidencyCache.NodeResidencyState.RETIRING_QUARANTINE) {
+            return "RETIRING_QUARANTINE";
+        }
+        return switch (snap.tier()) {
+            case L1_1M -> "ACTIVE_L1_1M";
+            case L1_2M -> "ACTIVE_L1_2M";
+            case SUPER -> "ACTIVE_SUPER";
+            case L0_LIVE -> "ACTIVE_L0";
+        };
     }
 
     private static double round2(double v) {

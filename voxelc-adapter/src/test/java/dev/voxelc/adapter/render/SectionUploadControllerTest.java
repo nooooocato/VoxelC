@@ -411,7 +411,9 @@ final class SectionUploadControllerTest {
                     "Live-loaded LOD 0 chunk must never be overwritten by VCLOD_CACHE");
             assertEquals(0, arena.sectionLodAtSlot(arena.findSectionSlot(8, 16, 0)));
 
-            // Once chunk unloads from ClientChunkCache, VCLOD_CACHE MUST overwrite stale LOD 0 with LOD 1!
+            // Once chunk unloads from ClientChunkCache, SectionUploadController (strictly L0_LIVE pipe)
+            // still rejects LOD > 0 (horizon nodes are exclusively owned by NestedMonotoneResidencyController
+            // via AdapterHorizonArenaPort), and rejects late-arriving LOD 0 uploads after L0 column eviction.
             liveLoaded.set(false);
             coordinator.enqueuePackedSection(
                     8, 16, 0, true, 0L, SectionSourceKind.VCLOD_CACHE, () -> lod1Payload);
@@ -420,16 +422,17 @@ final class SectionUploadControllerTest {
                 unloadSec = coordinator.pollPriorityUpload();
                 if (unloadSec == null) Thread.sleep(5);
             }
-            assertTrue(controller.uploadCompletedSectionForTest(arena, unloadSec, 8, -20, 3L),
-                    "Unloaded chunk's VCLOD_CACHE downgrade must overwrite stale LOD 0 to reclaim GENERAL_QUADS/LightGrid");
-            assertEquals(1, arena.sectionLodAtSlot(arena.findSectionSlot(8, 16, 0)));
+            assertFalse(controller.uploadCompletedSectionForTest(arena, unloadSec, 8, -20, 3L),
+                    "SectionUploadController must reject all LOD > 0 uploads (owned exclusively by AdapterHorizonArenaPort)");
+            arena.evictChunkColumn(8, 0);
+            assertEquals(-1, arena.findSectionSlot(8, 16, 0));
 
             // Late-arriving in-flight LOD 0 for an already-unloaded chunk must be dropped (never re-install stale LOD 0!).
             coordinator.enqueueSectionSync(8, 16, 0, 0L, () -> SubchunkExtractor.extract(solidSource, palette));
             assertFalse(controller.uploadCompletedSectionForTest(arena, coordinator.pollSyncUpload(), 8, -20, 4L),
                     "Late LOD 0 upload for an already-unloaded chunk must be rejected");
-            assertEquals(1, arena.sectionLodAtSlot(arena.findSectionSlot(8, 16, 0)),
-                    "Rejected late LOD 0 upload must preserve resident LOD 1 proxy");
+            assertEquals(-1, arena.findSectionSlot(8, 16, 0),
+                    "Rejected late LOD 0 upload must leave evicted L0_LIVE slot absent");
         }
     }
 }

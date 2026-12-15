@@ -6,10 +6,10 @@ import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.schema.layout.ResidencyTier;
 import dev.voxelc.schema.layout.SectionMetaLayout;
 import dev.voxelc.lod.PackedSectionPayload;
 import dev.voxelc.lod.SectionPayloadPacker;
-import dev.voxelc.core.streaming.SectionSourceKind;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import java.nio.ByteBuffer;
@@ -304,28 +304,16 @@ final class SectionUploadController {
         long sectionNode = SectionPos.asLong(sec.sectionX(), sec.sectionY(), sec.sectionZ());
         long compileStartNanos = sec.compileStartNanos();
         // Never commit a late-arriving in-flight LOD 0 upload for a chunk that has already unloaded
-        // from ClientChunkCache (prevents stale LOD 0 slots stranding past RD+2 and overwriting LOD 1).
+        // from ClientChunkCache (prevents stale LOD 0 slots stranding past RD+2).
         if (packed.lodLevel() == 0 && !liveChunkLoadedChecker.isLiveChunkLoaded(sec.sectionX(), sec.sectionZ())) {
             notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) 0, false, false);
             return false;
         }
-        // Single GPU writer per LOD tier: live-world streaming NEVER uploads LOD >= 1 directly into
-        // VmaRegionArena (RadialHorizonQuadtreeStreamer owns 100% of GPU LOD 1..4 residency so dual-writer
-        // cross-LOD Z-fighting is impossible). Archive-only short-circuit tasks finish here cleanly.
-        if (packed.lodLevel() > 0 && sec.sourceKind() == SectionSourceKind.LIVE_WORLD) {
+        // Single GPU writer per tier: SectionUploadController uploads strictly L0_LIVE sections;
+        // NestedMonotoneResidencyController owns 100% of horizon (L1_1M / L1_2M / SUPER) residency.
+        if (packed.lodLevel() > 0) {
             notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) packed.lodLevel(), false, true);
             return false;
-        }
-        // Never allow a VCLOD_CACHE horizon proxy to overwrite a currently live-loaded LOD 0 chunk,
-        // while allowing unloaded-chunk downgrades (LOD 0 -> LOD >= 1) to replace stale LOD 0 slots
-        // and immediately reclaim Stream 1 GENERAL_QUADS and LightGrid memory.
-        if (packed.lodLevel() > 0 && sec.sourceKind() == SectionSourceKind.VCLOD_CACHE) {
-            int existingSlot = arena.findSectionSlot(sec.sectionX(), sec.sectionY(), sec.sectionZ());
-            if (existingSlot >= 0 && arena.sectionLodAtSlot(existingSlot) == 0
-                    && liveChunkLoadedChecker.isLiveChunkLoaded(sec.sectionX(), sec.sectionZ())) {
-                notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) 0, true, false);
-                return false;
-            }
         }
         if (packed.lightOnly()) {
             SectionMetaLayout.LightUniformity uniformity =
@@ -363,6 +351,7 @@ final class SectionUploadController {
                 .stream1Bounds(packed.stream1Bounds())
                 .stream0Hints(packed.stream0Hints())
                 .lodLevel(packed.lodLevel())
+                .residencyTier(ResidencyTier.L0_LIVE)
                 .build()) != null;
         notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) packed.lodLevel(), uploaded, false);
         if (!uploaded) {

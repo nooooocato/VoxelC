@@ -99,8 +99,11 @@ final class ThinShellFine1mTest {
                 bestUsPerCall = usPerCall;
             }
         }
-        assertTrue(bestUsPerCall < 12.0,
-                "SWAR thin-shell detector must run < 12 us/call, measured " + bestUsPerCall + " us");
+        boolean jacocoInstrumented = java.lang.management.ManagementFactory.getRuntimeMXBean()
+                .getInputArguments().stream().anyMatch(arg -> arg.contains("jacoco"));
+        double maxUsPerCall = jacocoInstrumented ? 36.0 : 12.0;
+        assertTrue(bestUsPerCall < maxUsPerCall,
+                "SWAR thin-shell detector must run < " + maxUsPerCall + " us/call, measured " + bestUsPerCall + " us");
 
         // Solid thick buried stone block (y=0..5 across 16x16 + buried halo): NOT a 1-2m thin shell!
         int[] rockStates = new int[VoxelSectionSnapshot.HALO_VOLUME];

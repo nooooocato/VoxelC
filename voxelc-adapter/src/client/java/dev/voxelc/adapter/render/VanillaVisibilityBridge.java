@@ -33,6 +33,7 @@ final class VanillaVisibilityBridge {
     private int lastCleanMaxDist = -1;
     private long lastCleanArenaVersion = -1L;
     private boolean lastCleanBypassCaveCulling;
+    private boolean lastCleanUnderSolidRoof;
     private RenderDebugFilter lastCleanRenderFilter = RenderDebugFilter.ALL;
     private int lastDispatchedCount = -1;
     private boolean lastDispatchWasClean;
@@ -60,6 +61,7 @@ final class VanillaVisibilityBridge {
         lastCleanMaxDist = -1;
         lastCleanArenaVersion = -1L;
         lastCleanBypassCaveCulling = false;
+        lastCleanUnderSolidRoof = false;
         lastCleanRenderFilter = RenderDebugFilter.ALL;
         lastDispatchedCount = -1;
         lastDispatchWasClean = false;
@@ -173,6 +175,26 @@ final class VanillaVisibilityBridge {
             RenderDebugFilter renderFilter,
             float angularVelocityDegPerSec
     ) {
+        return preparePrimaryCameraDispatch(
+                arena, maxBfsRadiusCap, maxFrustumDistance, frustumPlanes,
+                camX, camY, camZ, outSlots, bypassCaveCulling, renderFilter,
+                angularVelocityDegPerSec, false);
+    }
+
+    int preparePrimaryCameraDispatch(
+            VmaRegionArena arena,
+            int maxBfsRadiusCap,
+            int maxFrustumDistance,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ,
+            int[] outSlots,
+            boolean bypassCaveCulling,
+            RenderDebugFilter renderFilter,
+            float angularVelocityDegPerSec,
+            boolean cameraUnderSolidRoof
+    ) {
         Objects.requireNonNull(arena, "arena");
         Objects.requireNonNull(frustumPlanes, "frustumPlanes");
         Objects.requireNonNull(outSlots, "outSlots");
@@ -182,6 +204,7 @@ final class VanillaVisibilityBridge {
         RenderDebugFilter effectiveFilter = renderFilter != null ? renderFilter : RenderDebugFilter.ALL;
         long arenaVer = arena.mutationVersion();
         if (lastCleanBypassCaveCulling == bypassCaveCulling
+                && lastCleanUnderSolidRoof == cameraUnderSolidRoof
                 && lastCleanRenderFilter.equals(effectiveFilter)
                 && !isDispatchDirty(frustumPlanes, maxFrustumDistance, camX, camY, camZ, arenaVer)
                 && lastDispatchedCount >= 0) {
@@ -190,6 +213,7 @@ final class VanillaVisibilityBridge {
         }
         lastDispatchWasClean = false;
         lastCleanBypassCaveCulling = bypassCaveCulling;
+        lastCleanUnderSolidRoof = cameraUnderSolidRoof;
         lastCleanRenderFilter = effectiveFilter;
 
         int safeMaxDist = Math.max(1, maxFrustumDistance);
@@ -197,7 +221,7 @@ final class VanillaVisibilityBridge {
         int bfsMaxDist = Math.min(safeMaxDist, bfsCap);
         CameraView view = CameraView.of(
                 camX, camY, camZ, frustumPlanes, bfsMaxDist, safeMaxDist,
-                bypassCaveCulling, effectiveFilter, angularVelocityDegPerSec);
+                bypassCaveCulling, effectiveFilter, angularVelocityDegPerSec, cameraUnderSolidRoof);
         int count = traverser.traverse(arena, view, outSlots);
         markDispatchClean(frustumPlanes, maxFrustumDistance, camX, camY, camZ, arenaVer);
         lastDispatchedCount = count;

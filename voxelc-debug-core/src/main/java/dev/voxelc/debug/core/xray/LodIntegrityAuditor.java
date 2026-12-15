@@ -1,7 +1,7 @@
 package dev.voxelc.debug.core.xray;
 
 import dev.voxelc.schema.layout.PackedNodeKey;
-import dev.voxelc.lod.ClipmapLodManager;
+import dev.voxelc.lod.LodParameterSolver;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -22,7 +22,7 @@ import java.util.Map;
  */
 final class LodIntegrityAuditor {
 
-    private static final float RING_HYSTERESIS_MARGIN_BLOCKS = ClipmapLodManager.HYSTERESIS_BLOCKS + 16.0f;
+    private static final float RING_HYSTERESIS_MARGIN_BLOCKS = LodParameterSolver.HYSTERESIS_BLOCKS + 16.0f;
     private static final int MAX_SAMPLES = 16;
 
     private LodIntegrityAuditor() {

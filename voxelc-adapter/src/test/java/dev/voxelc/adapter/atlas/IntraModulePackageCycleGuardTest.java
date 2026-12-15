@@ -76,10 +76,16 @@ final class IntraModulePackageCycleGuardTest {
 
         assertTrue(lodClasses.contain("dev.voxelc.lod.PyramidPageRecord"),
                 "Pure-Java PyramidPageRecord must reside in dev.voxelc.lod");
-        assertTrue(lodClasses.contain("dev.voxelc.lod.QuadtreeTileNode"),
-                "Pure-Java QuadtreeTileNode must reside in dev.voxelc.lod");
-        assertTrue(lodClasses.contain("dev.voxelc.lod.QuadtreeCutSetSolver"),
-                "Pure-Java QuadtreeCutSetSolver must reside in dev.voxelc.lod");
+        assertTrue(lodClasses.contain("dev.voxelc.lod.control.NestedMonotoneResidencyController"),
+                "Pure-Java NestedMonotoneResidencyController must reside in dev.voxelc.lod.control");
+        assertTrue(lodClasses.contain("dev.voxelc.lod.control.CutSetMaskSolver"),
+                "Pure-Java CutSetMaskSolver must reside in dev.voxelc.lod.control");
+        assertFalse(lodClasses.contain("dev.voxelc.lod.QuadtreeTileNode"),
+                "Retired QuadtreeTileNode must remain deleted");
+        assertFalse(lodClasses.contain("dev.voxelc.lod.QuadtreeCutSetSolver"),
+                "Retired QuadtreeCutSetSolver must remain deleted");
+        assertFalse(lodClasses.contain("dev.voxelc.lod.ClipmapLodManager"),
+                "Retired ClipmapLodManager must remain deleted");
         assertTrue(lodClasses.contain("dev.voxelc.lod.storage.BlockCompressor"),
                 "Pure-Java BlockCompressor SPI must reside in dev.voxelc.lod.storage");
         assertTrue(lodClasses.contain("dev.voxelc.lod.control.HorizonArenaPort"),
@@ -88,6 +94,12 @@ final class IntraModulePackageCycleGuardTest {
                 "Pure-Java HeadlessMcaBakerMain must reside in dev.voxelc.lod.baker");
         assertFalse(coreClasses.contain("dev.voxelc.core.streaming.NodeKey"),
                 "Duplicate NodeKey must be retired in favor of PackedNodeKey");
+        assertFalse(coreClasses.contain("dev.voxelc.core.streaming.FocalZoomConeScheduler"),
+                "Retired FocalZoomConeScheduler must remain deleted");
+        assertFalse(coreClasses.contain("dev.voxelc.core.streaming.AdaptiveStreamingBudgetController"),
+                "Retired AdaptiveStreamingBudgetController must remain deleted");
+        assertFalse(coreClasses.contain("dev.voxelc.core.arena.VmaArenaCoarsenPolicy"),
+                "Retired VmaArenaCoarsenPolicy must remain deleted");
 
         EvaluationResult lodControlDag = ArchRuleDefinition.noClasses()
                 .that().resideInAPackage("dev.voxelc.lod.control..")

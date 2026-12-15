@@ -1,0 +1,213 @@
+package dev.voxelc.adapter.lod;
+
+import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.lod.VclodV5Codec;
+import dev.voxelc.lod.control.PyramidDataSource;
+import dev.voxelc.lod.storage.VclodRegionDiskCache;
+import dev.voxelc.lod.storage.VclodSuperNodePageCache;
+import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.ResidencyTier;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * Pure {@code :voxelc-adapter} {@link PyramidDataSource} backed by {@link VclodRegionDiskCache}.
+ *
+ * <p>Strictly strips runtime {@code PackedNodeKey[56:55]} tier bits before every RAM/disk cache
+ * lookup, exposes {@code 1B}'s 2-byte {@code (delta_xz, delta_y)} geometric error directly from
+ * {@link VclodV5Codec.PageNodeEntry} headers, and schedules non-blocking async disk loads when
+ * persisted pages are not yet RAM-resident.
+ */
+public final class VclodPyramidDataSource implements PyramidDataSource {
+
+    private final VclodRegionDiskCache diskCache;
+
+    public VclodPyramidDataSource(VclodRegionDiskCache diskCache) {
+        this.diskCache = Objects.requireNonNull(diskCache, "diskCache");
+    }
+
+    public VclodRegionDiskCache diskCache() {
+        return diskCache;
+    }
+
+    @Override
+    public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+        long canonical = PackedNodeKey.stripTier(canonicalNodeKey);
+        int shift = PackedNodeKey.nodeShift(canonical);
+        int sx = PackedNodeKey.originSectionX(canonical);
+        int sz = PackedNodeKey.originSectionZ(canonical);
+        if (shift == 0) {
+            int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
+            int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
+            if (!diskCache.isRegionLoadedInRam(rx, rz)) {
+                if (diskCache.hasPersistedRegion(rx, rz)) {
+                    diskCache.requestAsyncLod1RegionLoad(rx, rz);
+                }
+                return false;
+            }
+            VclodCodec.RegionEntry entry = diskCache.findSectionInRam(canonical, (byte) 1);
+            if (entry == null || !hasRenderableQuads(entry)) {
+                return false;
+            }
+            if (tier == ResidencyTier.L1_1M) {
+                return entry.fine1m();
+            }
+            return true;
+        }
+        VclodV5Codec.PageNodeEntry entry = findSuperNodeEntry(canonical, true);
+        return entry != null && hasRenderableQuads(entry);
+    }
+
+    @Override
+    public int deltaXzU8(long canonicalNodeKey) {
+        long canonical = PackedNodeKey.stripTier(canonicalNodeKey);
+        VclodV5Codec.PageNodeEntry entry = findSuperNodeEntry(canonical, false);
+        return (entry != null && entry.hasDeltaFields()) ? entry.deltaXzU8() : 0;
+    }
+
+    @Override
+    public int deltaYU8(long canonicalNodeKey) {
+        long canonical = PackedNodeKey.stripTier(canonicalNodeKey);
+        VclodV5Codec.PageNodeEntry entry = findSuperNodeEntry(canonical, false);
+        return (entry != null && entry.hasDeltaFields()) ? entry.deltaYU8() : 0;
+    }
+
+    @Override
+    public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) {
+        long canonical = PackedNodeKey.stripTier(canonicalNodeKey);
+        int shift = PackedNodeKey.nodeShift(canonical);
+        if (shift == 0) {
+            VclodCodec.RegionEntry entry = diskCache.findSectionInRam(canonical, (byte) 1);
+            return entry != null ? (entry.packedVoxelQuads().length >>> 1) : 0;
+        }
+        VclodV5Codec.PageNodeEntry entry = findSuperNodeEntry(canonical, false);
+        return entry != null ? (entry.packedVoxelQuads().length >>> 1) : 0;
+    }
+
+    @Override
+    public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) {
+        long canonical = PackedNodeKey.stripTier(canonicalNodeKey);
+        int shift = PackedNodeKey.nodeShift(canonical);
+        if (shift == 0) {
+            VclodCodec.RegionEntry entry = diskCache.findSectionInRam(canonical, (byte) 1);
+            return entry != null ? entry.macroCards16().length : 0;
+        }
+        VclodV5Codec.PageNodeEntry entry = findSuperNodeEntry(canonical, false);
+        return entry != null ? entry.macroCards16().length : 0;
+    }
+
+    @Override
+    public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
+        long canonical = PackedNodeKey.stripTier(canonicalParentKey);
+        return findSuperNodeEntry(canonical, false);
+    }
+
+    @Override
+    public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+        long canonical = PackedNodeKey.stripTier(canonicalNodeKey);
+        int shift = PackedNodeKey.nodeShift(canonical);
+        int sx = PackedNodeKey.originSectionX(canonical);
+        int sz = PackedNodeKey.originSectionZ(canonical);
+        if (shift == 0) {
+            int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
+            int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
+            if (!diskCache.isRegionLoadedInRam(rx, rz)) {
+                return diskCache.hasPersistedRegion(rx, rz) || diskCache.hasLod1RegionData(rx, rz);
+            }
+            VclodCodec.RegionEntry entry = diskCache.findSectionInRam(canonical, (byte) 1);
+            return entry != null && hasRenderableQuads(entry);
+        }
+        int px = sx >> 4;
+        int pz = sz >> 4;
+        if (!diskCache.isSuperNodePageLoaded(shift, px, pz)) {
+            if (diskCache.hasPyramidPage(shift, px, pz)) {
+                diskCache.requestAsyncSuperNodePageLoad(shift, px, pz);
+                return true;
+            }
+            return false;
+        }
+        VclodV5Codec.PageNodeEntry entry = findSuperNodeEntry(canonical, false);
+        return entry != null && hasRenderableQuads(entry);
+    }
+
+    /** Looks up a RAM-resident {@code L1} section entry using strictly canonical (tier-stripped) keys. */
+    public VclodCodec.RegionEntry findLod1EntryInRam(long canonicalOrTieredKey) {
+        long canonical = PackedNodeKey.stripTier(canonicalOrTieredKey);
+        return diskCache.findSectionInRam(canonical, (byte) 1);
+    }
+
+    /** Looks up a RAM-resident super-node page entry using strictly canonical (tier-stripped) keys. */
+    public VclodV5Codec.PageNodeEntry findSuperNodeEntry(long canonicalOrTieredKey, boolean triggerAsyncLoad) {
+        long canonical = PackedNodeKey.stripTier(canonicalOrTieredKey);
+        int shift = PackedNodeKey.nodeShift(canonical);
+        if (shift <= 0) {
+            return null;
+        }
+        int px = PackedNodeKey.originSectionX(canonical) >> 4;
+        int pz = PackedNodeKey.originSectionZ(canonical) >> 4;
+        VclodSuperNodePageCache.CachedSuperNodePage page = diskCache.getCachedSuperNodePage(shift, px, pz);
+        if (page == null) {
+            if (triggerAsyncLoad && diskCache.hasPyramidPage(shift, px, pz)) {
+                diskCache.requestAsyncSuperNodePageLoad(shift, px, pz);
+            }
+            return null;
+        }
+        List<VclodV5Codec.PageNodeEntry> entries = page.entries();
+        for (int i = 0; i < entries.size(); i++) {
+            VclodV5Codec.PageNodeEntry e = entries.get(i);
+            if (PackedNodeKey.stripTier(e.nodeKey()) == canonical) {
+                return e;
+            }
+        }
+        return null;
+    }
+
+    /** Walks coarser ancestors in RAM to locate a parent {@link VclodV5Codec.PageNodeEntry} for Clip-Derived synthesis. */
+    public VclodV5Codec.PageNodeEntry findNearestCachedAncestorEntry(long childKey) {
+        long canonical = PackedNodeKey.stripTier(childKey);
+        int childShift = PackedNodeKey.nodeShift(canonical);
+        int ox = PackedNodeKey.originSectionX(canonical);
+        int oy = PackedNodeKey.originSectionY(canonical);
+        int oz = PackedNodeKey.originSectionZ(canonical);
+        int startShift = childShift == 0 ? 2 : (childShift + 1);
+        for (int pShift = startShift; pShift <= PackedNodeKey.MAX_NODE_SHIFT; pShift++) {
+            long parentCanonical = PackedNodeKey.fromSection(pShift, ox, oy, oz);
+            VclodV5Codec.PageNodeEntry entry = findSuperNodeEntry(parentCanonical, false);
+            if (entry != null) {
+                return entry;
+            }
+        }
+        return null;
+    }
+
+    /** Returns the pre-packed super-node entry when the UV epoch is still current, else {@code null}. */
+    public VclodSuperNodePageCache.PrepackedSuperNode findPrepackedSuperNode(long canonicalOrTieredKey) {
+        long canonical = PackedNodeKey.stripTier(canonicalOrTieredKey);
+        int shift = PackedNodeKey.nodeShift(canonical);
+        if (shift <= 0) {
+            return null;
+        }
+        int px = PackedNodeKey.originSectionX(canonical) >> 4;
+        int pz = PackedNodeKey.originSectionZ(canonical) >> 4;
+        VclodSuperNodePageCache.CachedSuperNodePage page = diskCache.getCachedSuperNodePage(shift, px, pz);
+        if (page == null || page.uvEpoch() != diskCache.materialUvEpoch()) {
+            return null;
+        }
+        List<VclodSuperNodePageCache.PrepackedSuperNode> prepacked = page.prepacked();
+        for (int i = 0; i < prepacked.size(); i++) {
+            VclodSuperNodePageCache.PrepackedSuperNode p = prepacked.get(i);
+            if (PackedNodeKey.stripTier(p.entry().nodeKey()) == canonical) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasRenderableQuads(VclodCodec.RegionEntry entry) {
+        return entry.packedVoxelQuads().length > 0 || entry.macroCards16().length > 0;
+    }
+
+    private static boolean hasRenderableQuads(VclodV5Codec.PageNodeEntry entry) {
+        return entry.packedVoxelQuads().length > 0 || entry.macroCards16().length > 0;
+    }
+}

@@ -32,14 +32,11 @@ final class ClipmapAndVclodT0InvariantTest {
                 "ConfigKey.CLIPMAP_MAX_LOD max bound must be 4 (LOD 0..4 super-node pyramid)");
         assertEquals(5, LodParameterSolver.CLIPMAP_CASCADE_COUNT,
                 "LodParameterSolver must model exactly 5 Clipmap cascades (LOD 0..4)");
-        assertEquals(5, ClipmapLodManager.CASCADE_COUNT,
-                "ClipmapLodManager must match single-source 5 Clipmap cascades (LOD 0..4)");
 
-        ClipmapLodManager mgr = new ClipmapLodManager();
         ConfigTable cfg = ConfigTable.defaults();
-        mgr.updateFrame(cfg, 1440, 1.428148f, 0.0, 64.0, 0.0, -64, 320);
-        assertEquals(4, mgr.maxLod(), "ClipmapLodManager.maxLod() must default to 4");
-        assertTrue(mgr.selectLodWithHysteresis(10_000.0, -1) <= 4,
+        float[] rings = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
+        LodParameterSolver.solveClipmapRingRadiiBlocks(cfg, 1440, 1.428148f, rings);
+        assertTrue(LodParameterSolver.selectBaseLod(10_000.0, rings, 4) <= 4,
                 "Far horizon selection must never exceed LOD 4");
     }
 

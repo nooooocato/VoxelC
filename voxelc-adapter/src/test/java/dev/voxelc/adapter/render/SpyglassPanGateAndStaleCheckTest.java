@@ -1,7 +1,6 @@
 package dev.voxelc.adapter.render;
 
 import dev.voxelc.core.layout.FrameUniformsLayout;
-import dev.voxelc.core.streaming.FocalZoomConeScheduler;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -66,6 +65,6 @@ final class SpyglassPanGateAndStaleCheckTest {
         tracker.update(false, base70P11, 7.0f, 1920, 1080, 0.0f, settle + 131 * MS);
         assertFalse(tracker.zoomAllowed(), "Release must snap back in 0 ms with zero debounce");
         assertFalse(tracker.stage2Allowed());
-        assertTrue(tracker.stage1ConeCosThreshold() == FocalZoomConeScheduler.STAGE1_DEFAULT_CONE_COS_THRESHOLD);
+        assertTrue(tracker.stage1ConeCosThreshold() == SpyglassZoomTracker.STAGE1_DEFAULT_CONE_COS_THRESHOLD);
     }
 }

@@ -5,7 +5,7 @@ import dev.voxelc.lod.storage.VclodPyramidDiskStore;
 import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.lod.storage.VclodSuperNodePageCache;
 
-import dev.voxelc.adapter.lod.QuadtreeSectionPayloadBuilder;
+import dev.voxelc.adapter.lod.VclodPyramidDataSource;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
@@ -15,7 +15,6 @@ import dev.voxelc.schema.layout.SectionMetaLayout;
 import dev.voxelc.lod.MacroCard16;
 import dev.voxelc.lod.MacroVoxelDownsampler;
 import dev.voxelc.lod.PackedSectionPayload;
-import dev.voxelc.lod.QuadtreeTileNode;
 import dev.voxelc.lod.SectionPayloadPacker;
 import dev.voxelc.lod.Stream1QuadList;
 import dev.voxelc.lod.VclodCodec;
@@ -1169,19 +1168,18 @@ final class VclodRegionDiskCacheTest {
             assertTrue(uvCallsAfterBgLoad > 0, "Background pre-pack must resolve MacroCard16 UVs off the Render Thread");
 
             // Render Thread consumption at matching uvEpoch must reuse pre-packed payloads with ZERO UV calls!
-            QuadtreeTileNode tile = new QuadtreeTileNode(0, 0, 2, 0, 0);
-            var payloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(cached, tile, cache, 0, 0, 1L);
-            assertFalse(payloads.isEmpty());
+            VclodPyramidDataSource source = new VclodPyramidDataSource(cache);
+            long sampleKey = cached.entries().getFirst().nodeKey();
+            var pre = source.findPrepackedSuperNode(sampleKey);
+            assertNotNull(pre);
             assertEquals(uvCallsAfterBgLoad, uvCalls.get(),
                     "Matching uvEpoch must reuse background pre-packed super-node payloads with 0 RT re-packing");
-            assertTrue(tile.usedTierBCardUv, "Pre-packed Tier-B UV flag must propagate to QuadtreeTileNode");
+            assertTrue(pre.usedTierBCardUv(), "Pre-packed Tier-B UV flag must propagate on PrepackedSuperNode");
 
-            // Invalidating uvEpoch (e.g. after Tier-A promotion) must transparently re-pack on next build!
+            // Invalidating uvEpoch (e.g. after Tier-A promotion) must invalidate cached pre-pack cleanly!
             cache.invalidateMaterialUvEpoch();
-            var repackedPayloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(cached, tile, cache, 0, 0, 2L);
-            assertFalse(repackedPayloads.isEmpty());
-            assertTrue(uvCalls.get() > uvCallsAfterBgLoad,
-                    "Advancing uvEpoch must trigger fresh re-packing with the updated material UV lookup");
+            assertNull(source.findPrepackedSuperNode(sampleKey),
+                    "Advancing uvEpoch must bypass stale pre-packed super-node payloads");
         }
     }
 

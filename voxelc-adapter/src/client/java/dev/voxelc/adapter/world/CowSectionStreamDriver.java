@@ -603,30 +603,44 @@ public final class CowSectionStreamDriver {
             boolean editOrBiome = syncEdit || (flags & (WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY
                     | WorldSectionResidencyTable.DIRTY_BIOME)) != 0;
             if (targetLod > 0) {
+                boolean backedByLod1 = false;
                 if (diskCache != null) {
                     int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
                     int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
                     if (shouldLoadPersistedRegionInsteadOfRebake(diskCache, rx, rz, editOrBiome)) {
                         diskCache.requestAsyncLod1RegionLoad(rx, rz);
-                    } else if (editOrBiome && diskCache.hasLoadedColumnLod1Data(sx, sz)
-                            && needsLod1DiskRefresh(diskCache, vclodKey, true)) {
-                        CowSectionSnapshot snapLod1 = CowSectionSnapshot.captureForLod(
-                                level, centerChunk, sx, sy, sz, (byte) 1, epoch, gen);
-                        if (snapLod1 != null) {
-                            if (!snapLod1.centerOnlyAir() || syncEdit) {
-                                scheduleLiveLod1Archive(
-                                        coordinator, epoch, vclodKey, true, syncEdit,
-                                        snapLod1, assetContext.blockStateDescriptors(), diskCache);
+                        backedByLod1 = true;
+                    } else if (diskCache.hasLoadedColumnLod1Data(sx, sz)) {
+                        backedByLod1 = true;
+                        if (editOrBiome && needsLod1DiskRefresh(diskCache, vclodKey, true)) {
+                            CowSectionSnapshot snapLod1 = CowSectionSnapshot.captureForLod(
+                                    level, centerChunk, sx, sy, sz, (byte) 1, epoch, gen);
+                            if (snapLod1 != null) {
+                                if (!snapLod1.centerOnlyAir() || syncEdit) {
+                                    scheduleLiveLod1Archive(
+                                            coordinator, epoch, vclodKey, true, syncEdit,
+                                            snapLod1, assetContext.blockStateDescriptors(), diskCache);
+                                }
+                                snapLod1.release();
+                                dispatched++;
                             }
-                            snapLod1.release();
-                            dispatched++;
                         }
                     }
                 }
-                // Single GPU writer invariant: never upload LOD >= 1 from live stream (NestedMonotoneResidencyController
-                // owns 100% of LOD 1..4 GPU residency); settle as non-GPU EMPTY at targetLod so moving closer still re-dirties.
-                scheduler.onSectionCompleted(key, epoch, gen, targetLod, true);
-                continue;
+                int maxCornerCheb = (clipmapRingRadiiBlocks != null && clipmapRingRadiiBlocks.length > 0
+                        && clipmapRingRadiiBlocks[0] > 0.0f)
+                        ? ((int) Math.ceil(clipmapRingRadiiBlocks[0] / 16.0) + 1)
+                        : 13;
+                int chebXz = Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
+                if (backedByLod1 || chebXz > maxCornerCheb) {
+                    // Single GPU writer invariant: never upload LOD >= 1 from live stream (NestedMonotoneResidencyController
+                    // owns 100% of LOD 1..4 GPU residency); settle as non-GPU EMPTY at targetLod so moving closer still re-dirties.
+                    scheduler.onSectionCompleted(key, epoch, gen, targetLod, true);
+                    continue;
+                }
+                // Live-loaded outer-RD corner column (cheb <= RD + 1, dist > R_0) has no archived L1 yet:
+                // render live L0 instead of leaving a NO_ROOT_TILE corner hole (0 extra disk writes!).
+                targetLod = 0;
             }
 
             CowSectionSnapshot snapshot = CowSectionSnapshot.captureForLod(
@@ -680,10 +694,8 @@ public final class CowSectionStreamDriver {
                 coordinator.enqueuePackedSection(sx, sy, sz, false, compileStartNanos,
                         CowSectionSnapshot.wrapReleaseTask(snapshot, s -> {
                     byte liveLod = scheduler.currentTargetLodForSection(sx, sy, sz, 0);
-                    if (liveLod > 0) {
-                        if (diskCache != null && editOrBiome
-                                && diskCache.hasLoadedColumnLod1Data(sx, sz)
-                                && (!s.centerOnlyAir() || syncEdit)) {
+                    if (liveLod > 0 && diskCache != null && diskCache.hasLoadedColumnLod1Data(sx, sz)) {
+                        if (editOrBiome && (!s.centerOnlyAir() || syncEdit)) {
                             archiveOrLoadPersistedLod1(
                                     coordinator, coordinator.worldEpoch(), diskCache, vclodKey, sx, sz,
                                     true, syncEdit, false,

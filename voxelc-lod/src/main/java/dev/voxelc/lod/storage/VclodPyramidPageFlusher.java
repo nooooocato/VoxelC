@@ -693,7 +693,8 @@ final class VclodPyramidPageFlusher {
             return false;
         }
         maxPrevDiskBytes = resolveExistingDiskBytes(scope, page, maxPrevDiskBytes);
-        long minWarmDirty = Math.max(WARM_QUIESCENT_MIN_DIRTY_BYTES, maxPrevDiskBytes);
+        // totalDirtyBytes is uncompressed raw bytes while maxPrevDiskBytes is LZ4-compressed on disk (~3-4x smaller).
+        long minWarmDirty = Math.max(WARM_QUIESCENT_MIN_DIRTY_BYTES, maxPrevDiskBytes * 3L);
         return maxPrevDiskBytes >= WARM_QUIESCENT_MIN_DIRTY_BYTES && totalDirtyBytes < minWarmDirty;
     }
 
@@ -756,7 +757,7 @@ final class VclodPyramidPageFlusher {
         long minWarmDirty = WARM_QUIESCENT_MIN_DIRTY_BYTES;
         if (anyPreExisting) {
             maxPrevDiskBytes = resolveExistingDiskBytes(scope, page, maxPrevDiskBytes);
-            minWarmDirty = Math.max(WARM_QUIESCENT_MIN_DIRTY_BYTES, maxPrevDiskBytes);
+            minWarmDirty = Math.max(WARM_QUIESCENT_MIN_DIRTY_BYTES, maxPrevDiskBytes * 3L);
         }
         boolean partialSettled = asyncPartialQuietSettleNanos <= 0L
                 || dirtyQuadCount >= 4
@@ -770,7 +771,7 @@ final class VclodPyramidPageFlusher {
         boolean quiescentOutsideRd = dirtyOutsideRd
                 && partialSettled
                 && (!anyPreExisting || totalDirtyBytes >= minWarmDirty || warmSmallArchiveOutsideRd);
-        // Flush non-preexisting pages (or substantial warm deltas >= existing disk archive size) that
+        // Flush non-preexisting pages (or substantial warm deltas >= 3x compressed disk size) that
         // touch RD+2 after 2x quiet-settle (3.0s) so outer quadrants do not wait 60s; defer tiny
         // warm deltas on >=128 KiB pre-existing pages so 256m rewrites never blow up vclodWriteAmp.
         boolean inRdAsyncQuietSettled = asyncPartialQuietSettleNanos > 0L
@@ -782,9 +783,26 @@ final class VclodPyramidPageFlusher {
                 && !page.hasSyncEdit
                 && maxPrevDiskBytes >= WARM_QUIESCENT_MIN_DIRTY_BYTES
                 && totalDirtyBytes < minWarmDirty;
-        boolean ageDue = earliestDirtyNanos != Long.MAX_VALUE
-                && !warmDeltaDeferred
-                && (nowNanos - earliestDirtyNanos) >= flushAgeNanos;
+        // During live flight (liveRenderDistanceChunks >= 0), coalesce active 256m page streaming by
+        // flushing at flushAgeNanos (3s) of *quiet* (latestDirtyNanos) or after a bounded max-age
+        // ceiling (4x flushAgeNanos = 12s on earliestDirtyNanos), avoiding 3-4x mid-page rewrites
+        // while a player crosses one 16-chunk page at 30 m/s (~8.5s). Headless/camera-less mode
+        // preserves exact earliestDirtyNanos >= flushAgeNanos semantics.
+        boolean ageDue;
+        if (liveRenderDistanceChunks >= 0) {
+            long maxAgeNanos = Math.max(flushAgeNanos, flushAgeNanos * 4L);
+            boolean quietAgeDue = latestDirtyNanos != Long.MIN_VALUE
+                    && !warmDeltaDeferred
+                    && (nowNanos - latestDirtyNanos) >= flushAgeNanos;
+            boolean maxAgeDue = earliestDirtyNanos != Long.MAX_VALUE
+                    && !warmDeltaDeferred
+                    && (nowNanos - earliestDirtyNanos) >= maxAgeNanos;
+            ageDue = quietAgeDue || maxAgeDue;
+        } else {
+            ageDue = earliestDirtyNanos != Long.MAX_VALUE
+                    && !warmDeltaDeferred
+                    && (nowNanos - earliestDirtyNanos) >= flushAgeNanos;
+        }
         boolean sizeDue = liveRenderDistanceChunks < 0 && totalDirtyBytes >= flushThresholdBytes;
         return quiescentOutsideRd || inRdAsyncQuietSettled || ageDue || sizeDue;
     }

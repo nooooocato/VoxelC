@@ -669,6 +669,14 @@ public final class VclodOfflineAnalyzer {
             int lod = n.lodLevel() & 0x7F;
             boolean emptyPayload = n.voxelQuadCount() == 0 && n.macroCardCount() == 0;
             if (emptyPayload) {
+                // An airtight buried solid stone section (nodeFullOpaque8 == 0xFF, 0 exposed faces)
+                // is a continuous solid stratum under hills/mountains — record it in lod1SyList so
+                // sunlit rivers in neighboring columns never trigger false VERTICAL_STRATA_BREAKs
+                // (while missing sections & 0x00 air tombstones remain strictly detected).
+                if (lod == 1 && (n.nodeFullOpaque8() & 0xFF) == 0xFF) {
+                    ColData col = columns.computeIfAbsent(packCoord2(ox, oz), _ -> new ColData(ox, oz));
+                    col.lod1SyList.add(new SyInfo(oy, (n.uniformLight() >> 4) & 0xF, 0, 0xFF));
+                }
                 continue;
             }
             if (lod >= 2) {

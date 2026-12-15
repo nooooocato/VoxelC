@@ -254,6 +254,29 @@ final class ZeroAllocHotPathAndMaskParityTest {
         }
     }
 
+    @Test
+    void activelyStreamedPageCoalescesAcross3sEarliestAgeAndFlushesAfter3sQuiet(@TempDir Path tmpDir)
+            throws Exception {
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tmpDir)) {
+            cache.updateCameraBounds(0, 0, 12);
+            long t = 1_000_000_000L;
+            // Stream 6 columns into the same 256m page at 1s intervals (total span 5s > 3s earliest age):
+            // quiet-age coalescing must NOT prematurely flush mid-page while columns keep arriving!
+            for (int step = 0; step < 6; step++) {
+                long sec = PackedNodeKey.packLod0(step, 4, 0);
+                cache.putColumnAtomic(step, 0, 0, 7, List.of(new VclodCodec.RegionEntry(
+                        sec, (byte) 1, (short) 0x7FFF, (byte) 0xF0,
+                        new int[]{packW0(0, 0, 0, 2, 2, 2), 1}, new int[]{0xFFFF_FFFF})),
+                        t + step * 1_000_000_000L, false);
+                assertEquals(0, cache.flushDueRegions(t + step * 1_000_000_000L + 500_000_000L),
+                        "Actively streamed 256m page must coalesce rather than flushing every 3s mid-flight");
+            }
+            // Once quiet for >= 3s after the latest write (step 5 at t+5s -> check at t+8.5s), it flushes once!
+            assertTrue(cache.flushDueRegions(t + 8_500_000_000L) > 0,
+                    "Page must flush cleanly after 3s of quiet following active streaming");
+        }
+    }
+
     private static int packW0(int x, int y, int z, int w, int h, int dir) {
         return (x & 0xF)
                 | ((y & 0xF) << 4)

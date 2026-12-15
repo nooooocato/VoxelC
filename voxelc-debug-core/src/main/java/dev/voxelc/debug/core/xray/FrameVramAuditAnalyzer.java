@@ -780,9 +780,10 @@ public final class FrameVramAuditAnalyzer {
             byte[] pixelClass, boolean[] exteriorSky, int w, int h,
             int minX, int minY, int maxX, int maxY, int perimLod0, int perimMacro) {
         int linScale = Math.max(1, (int) Math.round(h / 720.0));
-        int maxBoxPx = 16 * linScale;
+        int cw = maxX - minX + 1;
+        int ch = maxY - minY + 1;
         if (perimLod0 > 0 || perimMacro <= 0 || minY >= (h / 2)
-                || (maxX - minX + 1) > maxBoxPx || (maxY - minY + 1) > maxBoxPx) {
+                || Math.min(cw, ch) > 16 * linScale || Math.max(cw, ch) > 28 * linScale) {
             return false;
         }
         int upMacro = 24 * linScale;

@@ -286,6 +286,40 @@ final class VclodOfflineAnalyzerTest {
     }
 
     @Test
+    void auditTreatsAirtightBuriedSolidStubAsContinuousStratumWhileStillFlaggingAirGap(@TempDir Path dir)
+            throws Exception {
+        Path pyramid = dir.resolve("pyramid_v5");
+        // Column (22, 20): solid hill at sy=4 (sky=15), airtight 0xFF buried solid stone stub at sy=3 (vq=0),
+        // cave at sy=2, adjacent to sunlit river column (21, 20) at sy=3 (sky=15).
+        VclodV5Codec.PageNodeEntry buriedSolidSy3 = new VclodV5Codec.PageNodeEntry(
+                PackedNodeKey.packLod0(22, 3, 20), (byte) 1, (byte) 0xFF, (byte) 0x00, (short) 0x0000,
+                (short) 48, (short) 63, new int[0], new int[0], new int[]{0}, new byte[0], false);
+        // Column (24, 20): same layout EXCEPT sy=3 is a 0x00 air tombstone (must STILL flag VERTICAL_STRATA_BREAK!).
+        VclodV5Codec.PageNodeEntry airTombstoneSy3 = new VclodV5Codec.PageNodeEntry(
+                PackedNodeKey.packLod0(24, 3, 20), (byte) 1, (byte) 0x00, (byte) 0x00, (short) 0x7FFF,
+                (short) 48, (short) 63, new int[0], new int[0], new int[]{0}, new byte[0], false);
+        List<VclodV5Codec.PageNodeEntry> l1Nodes = List.of(
+                makeSectionNode(1, 0, 21, 3, 20, (byte) 0xF0, false, true, 14),
+                makeSectionNode(1, 0, 22, 2, 20, (byte) 0x00, false, false, 7),
+                buriedSolidSy3,
+                makeSectionNode(1, 0, 22, 4, 20, (byte) 0xF0, false, true, 7),
+                makeSectionNode(1, 0, 23, 3, 20, (byte) 0xF0, false, true, 14),
+                makeSectionNode(1, 0, 24, 2, 20, (byte) 0x00, false, false, 7),
+                airTombstoneSy3,
+                makeSectionNode(1, 0, 24, 4, 20, (byte) 0xF0, false, true, 7));
+        List<VclodV5Codec.PageNodeEntry> l2Nodes = List.of(
+                makeSectionNode(2, 2, 20, 0, 20, (byte) 0xF0, false, true, 15));
+
+        writePackFile(pyramid, "pack_0000.vclod5", List.of(
+                encodeSegmentRecord(1, 1, 1, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, l1Nodes),
+                encodeSegmentRecord(2, 1, 1, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, l2Nodes)));
+
+        VclodOfflineAnalyzer.AuditReport audit = VclodOfflineAnalyzer.audit(VclodPackReader.readDirectory(dir), 1L);
+        assertEquals(1, audit.verticalStrataBreakCount(),
+                "Airtight 0xFF buried stone stub at (22,3,20) must pass while 0x00 air gap at (24,3,20) must fail");
+    }
+
+    @Test
     void deltaHistogramComputesBinsAndEvaluatesL3GoNoGoAndLegacyGracefully(@TempDir Path dir) throws Exception {
         // 1. Go case: >= 30% of L3/L4 non-empty nodes satisfy delta_y >= 2 * delta_xz
         Path goDir = dir.resolve("go_cache");

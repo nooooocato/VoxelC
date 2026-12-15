@@ -2,6 +2,7 @@ package dev.voxelc.debug.core.lod;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import dev.voxelc.core.lod.ClipmapLodManager;
 import dev.voxelc.core.lod.QuadtreeTileNode;
 import dev.voxelc.core.lod.QuadtreeTileNode.TileState;
 import java.util.ArrayList;
@@ -208,20 +209,8 @@ public final class QuadtreeTelemetrySnapshotter {
             double camX, double camZ, int cx, int cz, float[] ringRadiiBlocks, int maxActiveLod) {
         double colCenterX = (cx * 16.0) + 8.0;
         double colCenterZ = (cz * 16.0) + 8.0;
-        double dx = colCenterX - camX;
-        double dz = colCenterZ - camZ;
-        double horizDist = Math.hypot(dx, dz);
-        int cap = Math.clamp(maxActiveLod, 0, 4);
-        if (ringRadiiBlocks == null || ringRadiiBlocks.length == 0) {
-            return 0;
-        }
-        int limit = Math.min(cap, ringRadiiBlocks.length);
-        for (int lod = 0; lod < limit; lod++) {
-            if (horizDist <= ringRadiiBlocks[lod]) {
-                return lod;
-            }
-        }
-        return cap;
+        double horizDist = Math.hypot(colCenterX - camX, colCenterZ - camZ);
+        return ClipmapLodManager.selectBaseLod(horizDist, ringRadiiBlocks, Math.clamp(maxActiveLod, 0, 4));
     }
 
     /** Walks {@code L4 -> L3 -> L2} quadtree tiles covering chunk column {@code (cx, cz)}. */

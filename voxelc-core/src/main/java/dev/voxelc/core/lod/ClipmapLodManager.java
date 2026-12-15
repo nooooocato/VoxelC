@@ -196,15 +196,7 @@ public final class ClipmapLodManager {
         double ringDist = subterranean ? Math.max(0.0, dist3dBlocks) : horizDistBlocks;
         int clampedCurrent = currentLod >= 0 ? Math.clamp(currentLod, 0, activeMaxLod) : -1;
         if (clampedCurrent < 0) {
-            if (ringDist <= r0) {
-                return 0;
-            }
-            for (int lod = 1; lod < activeMaxLod; lod++) {
-                if (ringDist <= ringRadiiBlocks[lod]) {
-                    return lod;
-                }
-            }
-            return activeMaxLod;
+            return selectBaseLod(ringDist, ringRadiiBlocks, activeMaxLod);
         }
 
         if (ringDist <= r0) {
@@ -234,6 +226,24 @@ public final class ClipmapLodManager {
 
     public int selectLodWithHysteresis(double dist3dBlocks, int currentLod) {
         return selectLodWithHysteresis(dist3dBlocks, dist3dBlocks, currentLod);
+    }
+
+    /**
+     * Stateless base Clipmap ring selection ({@code [0..maxActiveLod]}) without hysteresis.
+     * Shared SSOT between {@link #selectLodWithHysteresis} and debug telemetry snapshotters.
+     */
+    public static int selectBaseLod(double ringDist, float[] ringRadiiBlocks, int maxActiveLod) {
+        int cap = Math.clamp(maxActiveLod, 0, CASCADE_COUNT - 1);
+        if (cap <= 0 || ringRadiiBlocks == null || ringRadiiBlocks.length == 0) {
+            return 0;
+        }
+        int limit = Math.min(cap, ringRadiiBlocks.length);
+        for (int lod = 0; lod < limit; lod++) {
+            if (ringDist <= ringRadiiBlocks[lod]) {
+                return lod;
+            }
+        }
+        return cap;
     }
 
     /** Returns the highest distinct Clipmap ring before {@code ringRadiiBlocks} saturates at {@code rMax}. */

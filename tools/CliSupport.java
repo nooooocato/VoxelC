@@ -499,51 +499,125 @@ public final class CliSupport {
         }
     }
 
+    /** Safely parses a JSON object into a map, returning an empty map when blank or malformed. */
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> parseJsonObject(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Map.of();
+        }
+        try {
+            Object parsed = MiniJson.parse(raw);
+            return parsed instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
+        } catch (RuntimeException _) {
+            return Map.of();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> jsonObj(Map<String, Object> m, String key) {
+        if (m == null) {
+            return Map.of();
+        }
+        Object v = m.get(key);
+        return v instanceof Map<?, ?> nested ? (Map<String, Object>) nested : Map.of();
+    }
+
+    @SuppressWarnings("unchecked")
+    public static List<Object> jsonList(Map<String, Object> m, String key) {
+        if (m == null) {
+            return List.of();
+        }
+        Object v = m.get(key);
+        return v instanceof List<?> list ? (List<Object>) list : List.of();
+    }
+
+    public static int jsonInt(Map<String, Object> m, String key, int def) {
+        if (m == null) {
+            return def;
+        }
+        Object v = m.get(key);
+        return v instanceof Number n ? n.intValue() : def;
+    }
+
+    public static long jsonLong(Map<String, Object> m, String key, long def) {
+        if (m == null) {
+            return def;
+        }
+        Object v = m.get(key);
+        return v instanceof Number n ? n.longValue() : def;
+    }
+
+    public static double jsonDouble(Map<String, Object> m, String key, double def) {
+        if (m == null) {
+            return def;
+        }
+        Object v = m.get(key);
+        return v instanceof Number n && Double.isFinite(n.doubleValue()) ? n.doubleValue() : def;
+    }
+
+    public static String jsonStr(Map<String, Object> m, String key, String def) {
+        if (m == null) {
+            return def;
+        }
+        Object v = m.get(key);
+        return v instanceof String s ? s : def;
+    }
+
     /** Captures 4-layer pixel X-Ray ({@code lodContext} + SKY ray DDA) and failing column profile into {@code err}. */
+    @SuppressWarnings("unchecked")
     public static void captureFourLayerForensics(
             HttpClient http, int port, String tag, String auditJson, PrintStream err) {
         if (http == null || port <= 0 || err == null) {
             return;
         }
         try {
-            int holeX = extractFirstClusterCoord(auditJson, "centerX", "centroidX");
-            int holeY = extractFirstClusterCoord(auditJson, "centerY", "centroidY");
+            Map<String, Object> auditObj = parseJsonObject(auditJson);
+            List<Object> clusters = jsonList(auditObj, "holeClusters");
+            int holeX = -1;
+            int holeY = -1;
+            if (!clusters.isEmpty() && clusters.get(0) instanceof Map<?, ?> rawCluster) {
+                Map<String, Object> firstCluster = (Map<String, Object>) rawCluster;
+                holeX = jsonInt(firstCluster, "centerX", jsonInt(firstCluster, "centroidX", -1));
+                holeY = jsonInt(firstCluster, "centerY", jsonInt(firstCluster, "centroidY", -1));
+            }
             String pixelReq = (holeX >= 0 && holeY >= 0)
                     ? String.format(Locale.ROOT, "{\"x\":%d,\"y\":%d}", holeX, holeY)
                     : "{\"center\":true}";
             String pixelJson = VoxelCDebugCli.post(http, port, "/api/inspect/pixel", pixelReq, 25).body();
-            int pxCx = VoxelCDebugCli.extractInt(pixelJson, "cx", 0);
-            int pxCz = VoxelCDebugCli.extractInt(pixelJson, "cz", 0);
-            int failCx = (holeX >= 0) ? pxCx : VoxelCDebugCli.extractInt(auditJson, "cx", pxCx);
-            int failCz = (holeY >= 0) ? pxCz : VoxelCDebugCli.extractInt(auditJson, "cz", pxCz);
+            Map<String, Object> pixelObj = parseJsonObject(pixelJson);
+            Map<String, Object> lodCtx = jsonObj(pixelObj, "lodContext");
+            Map<String, Object> skyDiagObj = jsonObj(lodCtx, "skyRayDiagnosis");
+
+            int pxCx = jsonInt(lodCtx, "cx", jsonInt(pixelObj, "cx", 0));
+            int pxCz = jsonInt(lodCtx, "cz", jsonInt(pixelObj, "cz", 0));
+            int defectCx = pxCx;
+            int defectCz = pxCz;
+            if (holeX < 0) {
+                List<Object> defects = jsonList(jsonObj(auditObj, "transitionBand"), "defects");
+                if (defects.isEmpty()) {
+                    defects = jsonList(auditObj, "defects");
+                }
+                if (!defects.isEmpty() && defects.get(0) instanceof Map<?, ?> rawDef) {
+                    Map<String, Object> firstDef = (Map<String, Object>) rawDef;
+                    defectCx = jsonInt(firstDef, "cx", pxCx);
+                    defectCz = jsonInt(firstDef, "cz", pxCz);
+                }
+            }
+            int failCx = (holeX >= 0) ? jsonInt(skyDiagObj, "firstFailingCx", pxCx) : defectCx;
+            int failCz = (holeY >= 0) ? jsonInt(skyDiagObj, "firstFailingCz", pxCz) : defectCz;
             String colJson = VoxelCDebugCli.get(
                     http, port, "/api/inspect/column?cx=" + failCx + "&cz=" + failCz, 20).body();
-            String diag = extractStr(pixelJson, "diagnosis", "n/a");
-            String layer = extractStr(pixelJson, "failingLayer", "NONE");
-            String leaf = extractStr(colJson, "leafTileState", "n/a");
-            int desired = VoxelCDebugCli.extractInt(colJson, "desiredLod", -1);
-            int actual = VoxelCDebugCli.extractInt(colJson, "actualLod", -1);
+            Map<String, Object> colObj = parseJsonObject(colJson);
+            String diag = jsonStr(skyDiagObj, "diagnosis", jsonStr(pixelObj, "diagnosis", "n/a"));
+            String layer = jsonStr(skyDiagObj, "failingLayer", jsonStr(pixelObj, "failingLayer", "NONE"));
+            String leaf = jsonStr(colObj, "leafTileState", "n/a");
+            int desired = jsonInt(colObj, "desiredLod", -1);
+            int actual = jsonInt(colObj, "actualLod", -1);
             err.printf(Locale.ROOT,
                     "[4L_FORENSICS] tag=%s px=(%d,%d) col=(%d,%d) desired=L%d actual=L%d tile=%s skyDiag=%s layer=%s%n",
                     tag, holeX, holeY, failCx, failCz, desired, actual, leaf, diag, layer);
         } catch (Exception ex) {
             err.printf(Locale.ROOT, "[4L_FORENSICS_WARN] tag=%s %s%n", tag, ex.getMessage());
         }
-    }
-
-    private static int extractFirstClusterCoord(String auditJson, String primaryKey, String fallbackKey) {
-        if (auditJson == null || auditJson.isEmpty()) {
-            return -1;
-        }
-        int clustersIdx = auditJson.indexOf("\"holeClusters\":[{");
-        if (clustersIdx < 0) {
-            return -1;
-        }
-        int endIdx = auditJson.indexOf('}', clustersIdx);
-        String firstCluster = endIdx > clustersIdx
-                ? auditJson.substring(clustersIdx, endIdx + 1)
-                : auditJson.substring(clustersIdx);
-        int val = VoxelCDebugCli.extractInt(firstCluster, primaryKey, -1);
-        return val >= 0 ? val : VoxelCDebugCli.extractInt(firstCluster, fallbackKey, -1);
     }
 }

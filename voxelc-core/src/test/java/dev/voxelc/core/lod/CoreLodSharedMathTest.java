@@ -1,0 +1,37 @@
+package dev.voxelc.core.lod;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import dev.voxelc.core.layout.QuadData;
+import org.junit.jupiter.api.Test;
+
+final class CoreLodSharedMathTest {
+
+    @Test
+    void macroTopDropMetersMatchesShaderScaleAndFluidInsetContracts() {
+        assertEquals(0.0, QuadData.macroTopDropMeters(0, false, 8, true), 1e-9);
+        assertEquals(QuadData.FLUID_SURFACE_INSET_METERS,
+                QuadData.macroTopDropMeters(1, true, 8, true), 1e-9);
+        assertEquals(0.0, QuadData.macroTopDropMeters(1, true, 8, false), 1e-9);
+        // LOD 1 (2m cell): topDrop4 = 8 => 8 * 2 * 0.0625 = 1.0 m
+        assertEquals(1.0, QuadData.macroTopDropMeters(1, false, 8, false), 1e-9);
+        // LOD 2 (4m cell): topDrop4 = 4 => 4 * 4 * 0.0625 = 1.0 m, plus fluid inset
+        assertEquals(1.0 + QuadData.FLUID_SURFACE_INSET_METERS,
+                QuadData.macroTopDropMeters(2, false, 4, true), 1e-9);
+    }
+
+    @Test
+    void selectBaseLodMatchesRingBoundariesAndHandlesDegenerateInputs() {
+        float[] rings = {144.0f, 320.0f, 700.0f, 1500.0f, 2048.0f};
+        assertEquals(0, ClipmapLodManager.selectBaseLod(0.0, rings, 4));
+        assertEquals(0, ClipmapLodManager.selectBaseLod(144.0, rings, 4));
+        assertEquals(1, ClipmapLodManager.selectBaseLod(144.1, rings, 4));
+        assertEquals(1, ClipmapLodManager.selectBaseLod(320.0, rings, 4));
+        assertEquals(2, ClipmapLodManager.selectBaseLod(321.0, rings, 4));
+        assertEquals(3, ClipmapLodManager.selectBaseLod(1000.0, rings, 4));
+        assertEquals(4, ClipmapLodManager.selectBaseLod(1800.0, rings, 4));
+        assertEquals(2, ClipmapLodManager.selectBaseLod(1800.0, rings, 2));
+        assertEquals(0, ClipmapLodManager.selectBaseLod(500.0, null, 4));
+        assertEquals(0, ClipmapLodManager.selectBaseLod(500.0, rings, 0));
+    }
+}

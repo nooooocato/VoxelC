@@ -125,10 +125,8 @@ public final class PixelXRayAnalyzer {
         float secOy = (meta.secY() - snap.camSecY()) * 16.0f - snap.camFracY();
         float secOz = (meta.secZ() - snap.camSecZ()) * 16.0f - snap.camFracZ();
 
-        float dropMeters = sectionLod > 0
-                ? ((fine1mCells ? 0.0f : (q.topDrop4() * lodScale * 0.0625f))
-                        + (q.centerOccluded() ? QuadData.FLUID_SURFACE_INSET_METERS : 0.0f))
-                : 0.0f;
+        float dropMeters = (float) QuadData.macroTopDropMeters(
+                sectionLod, fine1mCells, q.topDrop4(), q.centerOccluded());
         float qox = secOx + (q.x() + basis.ox()) * lodScale;
         float qoy = secOy + (q.y() + basis.oy()) * lodScale
                 - (q.direction() == QuadDirection.UP ? dropMeters : 0.0f);

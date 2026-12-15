@@ -5,6 +5,7 @@ import dev.voxelc.core.lod.PyramidPageRecord;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodQuadrantFraming;
 import dev.voxelc.core.lod.VclodV5Codec;
+import dev.voxelc.core.lod.VclodV5SegmentFormat;
 import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
@@ -48,9 +49,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
 
     /** Default fixed append segment size ({@code 16 MiB}, configurable smaller in tests). */
     public static final long DEFAULT_SEGMENT_BYTES = 16L * 1024L * 1024L;
-    /** Segment record framing: {@code u32 magic(0x56355243 "V5RC") | i64 pageKey | u32 compLen} + 28B header + compBytes. */
-    private static final int RECORD_MAGIC = 0x56355243;
-    private static final int RECORD_PREFIX_BYTES = 16;
+    private static final int RECORD_PREFIX_BYTES = VclodV5SegmentFormat.RECORD_PREFIX_BYTES;
 
     private static final LZ4Factory LZ4 = LZ4Factory.fastestInstance();
     /** Live interactive flushes use LZ4-fast (~9.8x faster than HC-6; identical block decode format). */
@@ -647,9 +646,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             long recOff = seg.writeCursor;
             ByteBuffer segView = seg.segment.asSlice(recOff, totalRecordBytes).asByteBuffer()
                     .order(ByteOrder.LITTLE_ENDIAN);
-            segView.putInt(0, RECORD_MAGIC);
-            segView.putLong(4, pageKey);
-            segView.putInt(12, compLen);
+            VclodV5SegmentFormat.writeRecordPrefix(segView, 0, pageKey, compLen);
             VclodV5Codec.writeHeader(
                     segView, RECORD_PREFIX_BYTES, geometryEpoch, opticalPolicyHash, effectiveNodes.size(), rawLen, crc32);
             ByteBuffer compSlice = compressedScratch.slice(0, compLen);
@@ -821,9 +818,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             long recOff = seg.writeCursor;
             ByteBuffer segView = seg.segment.asSlice(recOff, totalRecordBytes).asByteBuffer()
                     .order(ByteOrder.LITTLE_ENDIAN);
-            segView.putInt(0, RECORD_MAGIC);
-            segView.putLong(4, pageKey);
-            segView.putInt(12, compLen);
+            VclodV5SegmentFormat.writeRecordPrefix(segView, 0, pageKey, compLen);
             segView.position(RECORD_PREFIX_BYTES);
             segView.put(v5HeaderAndCompressedPayload);
             seg.writeCursor = recOff + totalRecordBytes;
@@ -1574,16 +1569,15 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     private void mountExistingSegments() throws IOException {
         try (var stream = Files.list(storeDir)) {
             List<Path> segFiles = stream
-                    .filter(p -> p.getFileName().toString().startsWith("pack_")
-                            && p.getFileName().toString().endsWith(".vclod5"))
+                    .filter(p -> VclodV5SegmentFormat.isPackFileName(p.getFileName().toString()))
                     .sorted(java.util.Comparator.comparingInt(
-                            p -> parseSegmentIdFromFileName(p.getFileName().toString(), Integer.MAX_VALUE)))
+                            p -> VclodV5SegmentFormat.parseSegmentId(p.getFileName().toString(), Integer.MAX_VALUE)))
                     .toList();
             for (Path p : segFiles) {
-                int parsedId = parseSegmentIdFromFileName(p.getFileName().toString(), nextSegmentId);
+                int parsedId = VclodV5SegmentFormat.parseSegmentId(p.getFileName().toString(), nextSegmentId);
                 nextSegmentId = Math.max(nextSegmentId, parsedId + 1);
                 long fileSize = Files.size(p);
-                if (fileSize < RECORD_PREFIX_BYTES + VclodV5Codec.HEADER_BYTES) {
+                if (fileSize < VclodV5SegmentFormat.RECORD_HEADER_TOTAL_BYTES) {
                     continue;
                 }
                 FileChannel ch = FileChannel.open(p, StandardOpenOption.READ, StandardOpenOption.WRITE);
@@ -1597,33 +1591,13 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         }
     }
 
-    private static int parseSegmentIdFromFileName(String fileName, int fallbackId) {
-        if (fileName.startsWith("pack_") && fileName.endsWith(".vclod5")) {
-            String digits = fileName.substring("pack_".length(), fileName.length() - ".vclod5".length());
-            try {
-                int parsed = Integer.parseInt(digits);
-                if (parsed >= 0) {
-                    return parsed;
-                }
-            } catch (NumberFormatException _) {
-                // Fall back cleanly on non-numeric suffix.
-            }
-        }
-        return fallbackId;
-    }
-
     private void rebuildDirectoryPointers(MappedSegment ms, long fileSize) {
         long off = 0L;
-        while (off + RECORD_PREFIX_BYTES + VclodV5Codec.HEADER_BYTES <= fileSize) {
-            ByteBuffer prefix = ms.segment.asSlice(off, RECORD_PREFIX_BYTES)
+        while (off + VclodV5SegmentFormat.RECORD_HEADER_TOTAL_BYTES <= fileSize) {
+            ByteBuffer prefixBuf = ms.segment.asSlice(off, RECORD_PREFIX_BYTES)
                     .asByteBuffer().order(ByteOrder.LITTLE_ENDIAN);
-            if (prefix.getInt(0) != RECORD_MAGIC) {
-                break;
-            }
-            long pageKey = prefix.getLong(4);
-            int compLen = prefix.getInt(12);
-            long recSize = RECORD_PREFIX_BYTES + VclodV5Codec.HEADER_BYTES + (long) compLen;
-            if (compLen <= 0 || off + recSize > fileSize) {
+            VclodV5SegmentFormat.RecordPrefix prefix = VclodV5SegmentFormat.readRecordPrefix(prefixBuf, 0);
+            if (prefix == null || off + prefix.totalRecordBytes() > fileSize) {
                 break;
             }
             ByteBuffer hdrView = ms.segment.asSlice(off + RECORD_PREFIX_BYTES, VclodV5Codec.HEADER_BYTES)
@@ -1631,17 +1605,17 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             VclodV5Codec.PageHeader parsed = VclodV5Codec.parseAndValidateHeader(
                     hdrView, 0, expectedGeometryEpoch, expectedOpticalPolicyHash);
             if (parsed.status() != VclodV5Codec.HeaderStatus.INVALID_HEADER) {
-                indexPut(pageKey, new PageLocation(
-                        ms, off, compLen, parsed.entryCount(), parsed.crc32(),
+                indexPut(prefix.pageKey(), new PageLocation(
+                        ms, off, prefix.compressedLen(), parsed.entryCount(), parsed.crc32(),
                         parsed.geometryEpoch(), parsed.opticalPolicyHash()));
             }
-            off += recSize;
+            off += prefix.totalRecordBytes();
         }
         ms.writeCursor = off;
     }
 
     private static long recordTotalBytes(int compLen) {
-        return RECORD_PREFIX_BYTES + VclodV5Codec.HEADER_BYTES + (long) compLen;
+        return VclodV5SegmentFormat.totalRecordBytes(compLen);
     }
 
     private void indexPut(long pageKey, PageLocation next) {
@@ -1669,7 +1643,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
 
     private void openFreshSegment(long sizeBytes) throws IOException {
         int id = nextSegmentId++;
-        Path segPath = storeDir.resolve(String.format("pack_%04d.vclod5", id));
+        Path segPath = storeDir.resolve(VclodV5SegmentFormat.packFileName(id));
         FileChannel ch = FileChannel.open(segPath,
                 StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
         Arena arena = Arena.ofShared();

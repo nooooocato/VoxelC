@@ -84,10 +84,7 @@ public final class MacroElevationExtractor {
             int w1 = quads[i + 1];
             boolean fluidInset = (w1 & QuadData.FLAG_MACRO_FLUID_INSET) != 0;
             int topDrop4 = (w1 >>> QuadData.TOP_DROP4_SHIFT) & QuadData.TOP_DROP4_MASK;
-            double dropMeters = lod > 0
-                    ? ((fine1m ? 0.0 : (topDrop4 * lodScale * 0.0625))
-                            + (fluidInset ? QuadData.FLUID_SURFACE_INSET_METERS : 0.0))
-                    : 0.0;
+            double dropMeters = QuadData.macroTopDropMeters(lod, fine1m, topDrop4, fluidInset);
             double topY = (oy * 16.0) + ((qy + 1) * lodScale) - dropMeters;
             if (fluidInset) {
                 anyFluid = true;

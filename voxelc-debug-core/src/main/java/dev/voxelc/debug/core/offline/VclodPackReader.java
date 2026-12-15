@@ -2,6 +2,7 @@ package dev.voxelc.debug.core.offline;
 
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
+import dev.voxelc.core.lod.VclodV5SegmentFormat;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -24,10 +25,10 @@ import net.jpountz.lz4.LZ4SafeDecompressor;
  */
 public final class VclodPackReader {
 
-    /** 4-byte segment record magic matching {@code VclodPyramidDiskStore.RECORD_MAGIC} ({@code "V5RC"}). */
-    public static final int RECORD_MAGIC = 0x56355243;
-    /** 16-byte record prefix: {@code u32 magic | i64 pageKey | u32 compLen}. */
-    public static final int RECORD_PREFIX_BYTES = 16;
+    /** 4-byte segment record magic delegated from {@link VclodV5SegmentFormat#RECORD_MAGIC}. */
+    public static final int RECORD_MAGIC = VclodV5SegmentFormat.RECORD_MAGIC;
+    /** 16-byte record prefix delegated from {@link VclodV5SegmentFormat#RECORD_PREFIX_BYTES}. */
+    public static final int RECORD_PREFIX_BYTES = VclodV5SegmentFormat.RECORD_PREFIX_BYTES;
 
     private static final ThreadLocal<LZ4SafeDecompressor> DECOMPRESSOR =
             ThreadLocal.withInitial(() -> LZ4Factory.fastestInstance().safeDecompressor());
@@ -117,15 +118,17 @@ public final class VclodPackReader {
         List<Path> segFiles;
         try (var stream = Files.list(packDir)) {
             segFiles = stream
-                    .filter(p -> Files.isRegularFile(p) && isPackFileName(p.getFileName().toString()))
-                    .sorted(Comparator.comparingInt(p -> parseSegmentId(p.getFileName().toString(), Integer.MAX_VALUE)))
+                    .filter(p -> Files.isRegularFile(p)
+                            && VclodV5SegmentFormat.isPackFileName(p.getFileName().toString()))
+                    .sorted(Comparator.comparingInt(
+                            p -> VclodV5SegmentFormat.parseSegmentId(p.getFileName().toString(), Integer.MAX_VALUE)))
                     .toList();
         }
         List<PageRecord> all = new ArrayList<>();
         Map<Long, PageRecord> latest = new LinkedHashMap<>();
         long totalFileBytes = 0L;
         for (Path seg : segFiles) {
-            int segId = parseSegmentId(seg.getFileName().toString(), -1);
+            int segId = VclodV5SegmentFormat.parseSegmentId(seg.getFileName().toString(), -1);
             totalFileBytes += Files.size(seg);
             scanSegmentRecords(seg, segId, all, latest);
         }
@@ -150,7 +153,7 @@ public final class VclodPackReader {
         }
         byte[] compBytes = new byte[rec.compressedLen()];
         ByteBuffer dst = ByteBuffer.wrap(compBytes);
-        long dataOffset = rec.fileOffset() + RECORD_PREFIX_BYTES + VclodV5Codec.HEADER_BYTES;
+        long dataOffset = rec.fileOffset() + VclodV5SegmentFormat.RECORD_HEADER_TOTAL_BYTES;
         try (FileChannel ch = FileChannel.open(rec.segmentFile(), StandardOpenOption.READ)) {
             readFully(ch, dst, dataOffset);
         }
@@ -191,44 +194,33 @@ public final class VclodPackReader {
         try (FileChannel ch = FileChannel.open(segFile, StandardOpenOption.READ)) {
             long fileSize = ch.size();
             long off = 0L;
-            ByteBuffer hdrScratch = ByteBuffer.allocate(RECORD_PREFIX_BYTES + VclodV5Codec.HEADER_BYTES)
+            ByteBuffer hdrScratch = ByteBuffer.allocate(VclodV5SegmentFormat.RECORD_HEADER_TOTAL_BYTES)
                     .order(ByteOrder.LITTLE_ENDIAN);
-            while (off + RECORD_PREFIX_BYTES + VclodV5Codec.HEADER_BYTES <= fileSize) {
+            while (off + VclodV5SegmentFormat.RECORD_HEADER_TOTAL_BYTES <= fileSize) {
                 hdrScratch.clear();
                 if (!readFully(ch, hdrScratch, off)) {
                     break;
                 }
                 hdrScratch.flip();
-                if (hdrScratch.getInt(0) != RECORD_MAGIC) {
+                VclodV5SegmentFormat.RecordPrefix prefix = VclodV5SegmentFormat.readRecordPrefix(hdrScratch, 0);
+                if (prefix == null || off + prefix.totalRecordBytes() > fileSize) {
                     break;
                 }
-                long pageKey = hdrScratch.getLong(4);
-                int compLen = hdrScratch.getInt(12);
-                long recTotal = RECORD_PREFIX_BYTES + VclodV5Codec.HEADER_BYTES + (long) compLen;
-                if (compLen <= 0 || off + recTotal > fileSize) {
-                    break;
-                }
-                int version = hdrScratch.getShort(RECORD_PREFIX_BYTES + 4) & 0xFFFF;
-                int epoch = hdrScratch.getShort(RECORD_PREFIX_BYTES + 6) & 0xFFFF;
-                long policyHash = hdrScratch.getLong(RECORD_PREFIX_BYTES + 8);
-                int entryCount = hdrScratch.getInt(RECORD_PREFIX_BYTES + 16);
-                int rawLen = hdrScratch.getInt(RECORD_PREFIX_BYTES + 20);
-                int crc32 = hdrScratch.getInt(RECORD_PREFIX_BYTES + 24);
-                boolean hdrValid = hdrScratch.getInt(RECORD_PREFIX_BYTES) == VclodV5Codec.MAGIC
-                        && version == VclodV5Codec.FORMAT_VERSION
-                        && rawLen > 0
-                        && entryCount >= 0;
-
+                VclodV5Codec.PageHeader parsed = VclodV5Codec.parseAndValidateHeader(
+                        hdrScratch, RECORD_PREFIX_BYTES, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L);
+                boolean hdrValid = parsed.status() != VclodV5Codec.HeaderStatus.INVALID_HEADER;
+                long pageKey = prefix.pageKey();
                 PageRecord rec = new PageRecord(
                         segFile, segId, off, pageKey,
                         VclodV5Codec.unpackLodLevel(pageKey),
                         VclodV5Codec.unpackPageX(pageKey),
                         VclodV5Codec.unpackPageZ(pageKey),
-                        compLen, recTotal,
-                        version, epoch, policyHash, entryCount, rawLen, crc32, hdrValid);
+                        prefix.compressedLen(), prefix.totalRecordBytes(),
+                        parsed.formatVersion(), parsed.geometryEpoch(), parsed.opticalPolicyHash(),
+                        parsed.entryCount(), parsed.rawLen(), parsed.crc32(), hdrValid);
                 all.add(rec);
                 latest.put(pageKey, rec);
-                off += recTotal;
+                off += prefix.totalRecordBytes();
             }
         }
     }
@@ -247,22 +239,8 @@ public final class VclodPackReader {
 
     private static boolean hasAnyPackFile(Path dir) throws IOException {
         try (var stream = Files.list(dir)) {
-            return stream.anyMatch(p -> Files.isRegularFile(p) && isPackFileName(p.getFileName().toString()));
-        }
-    }
-
-    private static boolean isPackFileName(String name) {
-        return name.startsWith("pack_") && name.endsWith(".vclod5");
-    }
-
-    private static int parseSegmentId(String name, int fallback) {
-        if (!isPackFileName(name)) {
-            return fallback;
-        }
-        try {
-            return Integer.parseInt(name.substring("pack_".length(), name.length() - ".vclod5".length()));
-        } catch (NumberFormatException _) {
-            return fallback;
+            return stream.anyMatch(p -> Files.isRegularFile(p)
+                    && VclodV5SegmentFormat.isPackFileName(p.getFileName().toString()));
         }
     }
 }

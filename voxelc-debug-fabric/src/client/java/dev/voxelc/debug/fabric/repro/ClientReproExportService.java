@@ -22,6 +22,7 @@ import dev.voxelc.debug.core.capture.CaptureSnapshot;
 import dev.voxelc.debug.core.capture.FrameCaptureCoordinator;
 import dev.voxelc.debug.core.repro.ReproBundle;
 import dev.voxelc.debug.core.repro.ReproBundleCodec;
+import dev.voxelc.debug.fabric.support.DebugFabricServiceSupport;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -40,7 +41,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 
@@ -406,27 +406,15 @@ public final class ClientReproExportService {
     }
 
     private static <T> CompletableFuture<T> runOnRenderThreadAsync(Supplier<T> task) {
-        Minecraft mc = safeMinecraft();
-        if (mc == null || mc.isSameThread()) {
-            return CompletableFuture.completedFuture(task.get());
-        }
-        return mc.submit(task);
+        return DebugFabricServiceSupport.runOnRenderThreadAsync(task);
     }
 
     private static Minecraft safeMinecraft() {
-        try {
-            return Minecraft.getInstance();
-        } catch (Throwable _) {
-            return null;
-        }
+        return DebugFabricServiceSupport.safeMinecraft();
     }
 
     private static String unwrapMessage(Throwable ex) {
-        Throwable cur = ex;
-        while (cur instanceof CompletionException && cur.getCause() != null) {
-            cur = cur.getCause();
-        }
-        return cur != null && cur.getMessage() != null ? cur.getMessage() : String.valueOf(cur);
+        return DebugFabricServiceSupport.unwrapMessage(ex);
     }
 
     private static ReproBundle.TextureMode parseTextureMode(JsonObject req) {
@@ -455,10 +443,6 @@ public final class ClientReproExportService {
     }
 
     private static String errorJson(String code, String msg) {
-        JsonObject out = new JsonObject();
-        out.addProperty("ok", false);
-        out.addProperty("errorCode", code);
-        out.addProperty("error", msg != null ? msg : code);
-        return out.toString();
+        return DebugFabricServiceSupport.errorJson(code, msg != null ? msg : code);
     }
 }

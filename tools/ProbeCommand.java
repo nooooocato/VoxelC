@@ -494,12 +494,12 @@ public final class ProbeCommand {
             double liveR1 = r1Xz;
             try {
                 HttpResponse<String> mapRes = VoxelCDebugCli.get(http, port, "/api/inspect/lod-map?radius=2", 10);
-                if (mapRes.statusCode() == 200 && mapRes.body() != null && mapRes.body().contains("\"ringRadii\"")) {
-                    @SuppressWarnings("unchecked")
-                    java.util.Map<String, Object> parsed = (java.util.Map<String, Object>) CliSupport.MiniJson.parse(mapRes.body());
-                    if (parsed.get("ringCenterX") instanceof Number n) anchorX = n.doubleValue();
-                    if (parsed.get("ringCenterZ") instanceof Number n) anchorZ = n.doubleValue();
-                    if (parsed.get("ringRadii") instanceof List<?> radii && radii.size() >= 2) {
+                if (mapRes.statusCode() == 200) {
+                    java.util.Map<String, Object> parsed = CliSupport.parseJsonObject(mapRes.body());
+                    anchorX = CliSupport.jsonDouble(parsed, "ringCenterX", anchorX);
+                    anchorZ = CliSupport.jsonDouble(parsed, "ringCenterZ", anchorZ);
+                    List<Object> radii = CliSupport.jsonList(parsed, "ringRadii");
+                    if (radii.size() >= 2) {
                         if (radii.get(0) instanceof Number n && n.doubleValue() >= 32.0) liveR0 = n.doubleValue();
                         if (radii.get(1) instanceof Number n && n.doubleValue() > liveR0 + 16.0) liveR1 = n.doubleValue();
                     }

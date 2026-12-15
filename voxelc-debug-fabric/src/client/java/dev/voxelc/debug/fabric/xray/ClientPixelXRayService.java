@@ -22,6 +22,7 @@ import dev.voxelc.debug.core.xray.MissingGeometryTracer;
 import dev.voxelc.debug.core.xray.PixelXRayAnalyzer;
 import dev.voxelc.debug.core.xray.PixelXRayReport;
 import dev.voxelc.debug.core.xray.PixelXRaySnapshot;
+import dev.voxelc.debug.fabric.support.DebugFabricServiceSupport;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Path;
@@ -34,7 +35,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;
@@ -530,19 +530,11 @@ public final class ClientPixelXRayService {
     }
 
     private static <T> CompletableFuture<T> runOnRenderThreadAsync(Supplier<T> task) {
-        Minecraft mc = safeMinecraft();
-        if (mc == null || mc.isSameThread()) {
-            return CompletableFuture.completedFuture(task.get());
-        }
-        return mc.submit(task);
+        return DebugFabricServiceSupport.runOnRenderThreadAsync(task);
     }
 
     private static String unwrapMessage(Throwable ex) {
-        Throwable cur = ex;
-        while (cur instanceof CompletionException && cur.getCause() != null) {
-            cur = cur.getCause();
-        }
-        return cur != null && cur.getMessage() != null ? cur.getMessage() : String.valueOf(cur);
+        return DebugFabricServiceSupport.unwrapMessage(ex);
     }
 
     private static int parseRenderLayer(String layer) {
@@ -573,18 +565,10 @@ public final class ClientPixelXRayService {
     }
 
     static String errorJson(String code, String message) {
-        JsonObject out = new JsonObject();
-        out.addProperty("ok", false);
-        out.addProperty("errorCode", code);
-        out.addProperty("error", Objects.requireNonNullElse(message, ""));
-        return out.toString();
+        return DebugFabricServiceSupport.errorJson(code, message);
     }
 
     private static Minecraft safeMinecraft() {
-        try {
-            return Minecraft.getInstance();
-        } catch (Throwable _) {
-            return null;
-        }
+        return DebugFabricServiceSupport.safeMinecraft();
     }
 }

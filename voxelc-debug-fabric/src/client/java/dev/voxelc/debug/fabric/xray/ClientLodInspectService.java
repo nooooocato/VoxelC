@@ -28,6 +28,7 @@ import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter.VanillaLayerState;
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter.VanillaSectionEntry;
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter.VramSectionEntry;
 import dev.voxelc.debug.core.xray.GpuScreenHomographyMath;
+import dev.voxelc.debug.fabric.support.DebugFabricServiceSupport;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -35,7 +36,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -449,34 +449,18 @@ public final class ClientLodInspectService {
     }
 
     private static <T> CompletableFuture<T> runOnRenderThreadAsync(Supplier<T> task) {
-        Minecraft mc = safeMinecraft();
-        if (mc == null || mc.isSameThread()) {
-            return CompletableFuture.completedFuture(task.get());
-        }
-        return mc.submit(task);
+        return DebugFabricServiceSupport.runOnRenderThreadAsync(task);
     }
 
     private static String unwrapMessage(Throwable ex) {
-        Throwable cur = ex;
-        while (cur instanceof CompletionException && cur.getCause() != null) {
-            cur = cur.getCause();
-        }
-        return cur != null && cur.getMessage() != null ? cur.getMessage() : String.valueOf(cur);
+        return DebugFabricServiceSupport.unwrapMessage(ex);
     }
 
     private static String errorJson(String code, String msg) {
-        JsonObject out = new JsonObject();
-        out.addProperty("ok", false);
-        out.addProperty("errorCode", code);
-        out.addProperty("error", Objects.requireNonNullElse(msg, ""));
-        return out.toString();
+        return DebugFabricServiceSupport.errorJson(code, msg);
     }
 
     private static Minecraft safeMinecraft() {
-        try {
-            return Minecraft.getInstance();
-        } catch (Throwable _) {
-            return null;
-        }
+        return DebugFabricServiceSupport.safeMinecraft();
     }
 }

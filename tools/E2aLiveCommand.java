@@ -102,6 +102,8 @@ public final class E2aLiveCommand {
         long maxLocalMemBytes = 0L;
         int vvlErrors = 0;
         boolean semanticOk = true;
+        int sprintFovRingChurn = -1;
+        int underRoofLod1LeakCount = -1;
         boolean teardownVerified = false;
         boolean strictArenaBreached = false;
         double exitFlushMs = -1.0;
@@ -295,9 +297,13 @@ public final class E2aLiveCommand {
                 if (runSemantic && !midFlightAborted) {
                     ByteArrayOutputStream semOut = new ByteArrayOutputStream();
                     int semRc = ProbeCommand.handleSemanticProbe(
-                            http, livePort, List.of("--oracles", "B1,B2,B3"),
+                            http, livePort,
+                            List.of("--oracles", "B1,B2,B3,SPRINT_FOV,CAVE_BFS"),
                             new PrintStream(semOut, true, StandardCharsets.UTF_8), err);
                     semanticOk = (semRc == 0);
+                    String semBody = semOut.toString(StandardCharsets.UTF_8);
+                    sprintFovRingChurn = VoxelCDebugCli.extractInt(semBody, "ringTileChurnCount", 0);
+                    underRoofLod1LeakCount = VoxelCDebugCli.extractInt(semBody, "underRoofLod1LeakCount", 0);
                 }
             }
         } finally {
@@ -418,7 +424,8 @@ public final class E2aLiveCommand {
                 voxelcAttributedSpikesOver50, rtP99Ms, rtMaxMs, gcAllocMBps, jvmTotalAllocMBps,
                 deltaGcCount, deltaGcTimeMs, deltaWritten, deltaGen, vclodWriteAmp, exitFlushMs,
                 vramUsedMiB, horizonHoleCount, vvlErrors, maxHotVgpr, maxLocalMemBytes,
-                runSemantic, semanticOk, teardownVerified, fastFlightAudit, offlineCacheAudit);
+                runSemantic, semanticOk, teardownVerified, fastFlightAudit, offlineCacheAudit,
+                sprintFovRingChurn, underRoofLod1LeakCount);
         E2aLiveEvaluator.Verdict verdict = E2aLiveEvaluator.evaluate(
                 metrics, thresholds, nonce, gitHead, dirtyDiffSha);
         if (strictArenaBreached) {

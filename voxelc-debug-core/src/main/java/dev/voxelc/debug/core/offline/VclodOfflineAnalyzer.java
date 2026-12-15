@@ -36,6 +36,13 @@ public final class VclodOfflineAnalyzer {
 
     /** SSOT cross-LOD water elevation tolerance ({@code 0.15 m}) from Track D1 spec. */
     public static final double CROSS_LOD_WATER_STEP_THRESHOLD_METERS = 0.15;
+    /** Minimum {@code L3/L4} anisotropic eligibility ratio ({@code delta_y >= 2 * delta_xz}) for {@code L-3} Go. */
+    public static final double L3_ANISO_ELIGIBLE_GO_THRESHOLD = 0.30;
+    private static final double PROJECTED_ANISO_STREAM0_SAVINGS_FACTOR = 0.50;
+    private static final int DELTA_BUCKET_COUNT = 8;
+    private static final String[] DELTA_BUCKET_LABELS = {
+            "0m", "(0,0.25m]", "(0.25,0.5m]", "(0.5,1m]", "(1,2m]", "(2,4m]", "(4,8m]", ">8m"
+    };
     private static final int MAX_SAMPLES_PER_KIND = 10;
     private static final int MAX_TOTAL_SAMPLE_DEFECTS = 64;
 
@@ -137,6 +144,272 @@ public final class VclodOfflineAnalyzer {
             o.add("sampleDefects", arr);
             return o.toString();
         }
+    }
+
+    /** Sparse 2D {@code (delta_xz, delta_y)} bucket count inside {@link LodDeltaStats}. */
+    public record DeltaBin2D(int xzBucket, int yBucket, String xzLabel, String yLabel, int nodeCount) {
+    }
+
+    /** Per-LOD {@code (delta_xz, delta_y)} terrain roughness statistics. */
+    public record LodDeltaStats(
+            int lodLevel,
+            int totalNodes,
+            int nonEmptyNodes,
+            int deltaFieldNodes,
+            int anisoEligibleNodes,
+            double anisoEligibleRatio,
+            long stream0VoxelQuads,
+            long anisoEligibleStream0VoxelQuads,
+            double avgDeltaXzMeters,
+            double avgDeltaYMeters,
+            double maxDeltaXzMeters,
+            double maxDeltaYMeters,
+            List<DeltaBin2D> histogram2d
+    ) {
+    }
+
+    /** Automated {@code L-3} anisotropic slab Go/No-Go decision emitted by {@link #analyzeDeltaHistogram}. */
+    public record L3GoNoGoDecision(
+            boolean go,
+            double thresholdRatio,
+            double l3l4AnisoEligibleRatio,
+            long projectedStream0QuadSavings,
+            String reason
+    ) {
+    }
+
+    /** Full D1 {@code (delta_xz, delta_y)} histogram &amp; {@code L-3} Go/No-Go verdict. */
+    public record DeltaHistogramReport(
+            String resolvedPackDir,
+            boolean schemaHasDeltaFields,
+            int totalPagesAnalyzed,
+            int totalNodesAnalyzed,
+            int deltaFieldNodeCount,
+            int legacyNodeCount,
+            int l3l4NonEmptyNodeCount,
+            int l3l4AnisoEligibleCount,
+            double l3l4AnisoEligibleRatio,
+            long totalStream0VoxelQuads,
+            long projectedStream0QuadSavings,
+            double projectedStream0QuadSavingsRatio,
+            long estimatedSectionMetaBytes,
+            long estimatedBiomePaletteBytes,
+            Map<Integer, LodDeltaStats> byLod,
+            L3GoNoGoDecision l3GoNoGo,
+            long durationMs
+    ) {
+        public String toJson() {
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("resolvedPackDir", resolvedPackDir);
+            o.addProperty("schemaHasDeltaFields", schemaHasDeltaFields);
+            o.addProperty("totalPagesAnalyzed", totalPagesAnalyzed);
+            o.addProperty("totalNodesAnalyzed", totalNodesAnalyzed);
+            o.addProperty("deltaFieldNodeCount", deltaFieldNodeCount);
+            o.addProperty("legacyNodeCount", legacyNodeCount);
+            o.addProperty("l3l4NonEmptyNodeCount", l3l4NonEmptyNodeCount);
+            o.addProperty("l3l4AnisoEligibleCount", l3l4AnisoEligibleCount);
+            o.addProperty("l3l4AnisoEligibleRatio", round4(l3l4AnisoEligibleRatio));
+            o.addProperty("totalStream0VoxelQuads", totalStream0VoxelQuads);
+            o.addProperty("projectedStream0QuadSavings", projectedStream0QuadSavings);
+            o.addProperty("projectedStream0QuadSavingsRatio", round4(projectedStream0QuadSavingsRatio));
+            o.addProperty("estimatedSectionMetaBytes", estimatedSectionMetaBytes);
+            o.addProperty("estimatedBiomePaletteBytes", estimatedBiomePaletteBytes);
+
+            JsonObject lodObj = new JsonObject();
+            for (Map.Entry<Integer, LodDeltaStats> e : byLod.entrySet()) {
+                LodDeltaStats st = e.getValue();
+                JsonObject lo = new JsonObject();
+                lo.addProperty("lod", st.lodLevel());
+                lo.addProperty("totalNodes", st.totalNodes());
+                lo.addProperty("nonEmptyNodes", st.nonEmptyNodes());
+                lo.addProperty("deltaFieldNodes", st.deltaFieldNodes());
+                lo.addProperty("anisoEligibleNodes", st.anisoEligibleNodes());
+                lo.addProperty("anisoEligibleRatio", round4(st.anisoEligibleRatio()));
+                lo.addProperty("stream0VoxelQuads", st.stream0VoxelQuads());
+                lo.addProperty("anisoEligibleStream0VoxelQuads", st.anisoEligibleStream0VoxelQuads());
+                lo.addProperty("avgDeltaXzMeters", round3(st.avgDeltaXzMeters()));
+                lo.addProperty("avgDeltaYMeters", round3(st.avgDeltaYMeters()));
+                lo.addProperty("maxDeltaXzMeters", round3(st.maxDeltaXzMeters()));
+                lo.addProperty("maxDeltaYMeters", round3(st.maxDeltaYMeters()));
+                JsonArray bins = new JsonArray();
+                for (DeltaBin2D b : st.histogram2d()) {
+                    JsonObject bo = new JsonObject();
+                    bo.addProperty("xzBucket", b.xzBucket());
+                    bo.addProperty("yBucket", b.yBucket());
+                    bo.addProperty("xzLabel", b.xzLabel());
+                    bo.addProperty("yLabel", b.yLabel());
+                    bo.addProperty("count", b.nodeCount());
+                    bins.add(bo);
+                }
+                lo.add("histogram2d", bins);
+                lodObj.add("L" + e.getKey(), lo);
+            }
+            o.add("byLod", lodObj);
+
+            JsonObject goObj = new JsonObject();
+            goObj.addProperty("go", l3GoNoGo.go());
+            goObj.addProperty("thresholdRatio", round4(l3GoNoGo.thresholdRatio()));
+            goObj.addProperty("l3l4AnisoEligibleRatio", round4(l3GoNoGo.l3l4AnisoEligibleRatio()));
+            goObj.addProperty("projectedStream0QuadSavings", l3GoNoGo.projectedStream0QuadSavings());
+            goObj.addProperty("reason", l3GoNoGo.reason());
+            o.add("l3GoNoGo", goObj);
+            o.addProperty("durationMs", durationMs);
+            return o.toString();
+        }
+    }
+
+    /**
+     * Analyzes per-LOD {@code (delta_xz, delta_y)} terrain roughness histograms and computes the
+     * automated {@code L-3} anisotropic slab Go/No-Go report ({@code T-1 FR-3}).
+     * Gracefully reads legacy pre-{@code L-1a} caches ({@code schemaHasDeltaFields = false}).
+     */
+    public static DeltaHistogramReport analyzeDeltaHistogram(PackIndex index) throws IOException {
+        Objects.requireNonNull(index, "index");
+        long t0 = System.nanoTime();
+        Map<Integer, DeltaAcc> accByLod = new TreeMap<>();
+        int pagesAnalyzed = 0;
+        int totalNodes = 0;
+        int deltaNodes = 0;
+        int legacyNodes = 0;
+        int nonEmptyTotalNodes = 0;
+        int nodesWithPalette = 0;
+
+        for (PageRecord rec : index.latestPages().values()) {
+            if (!rec.headerValid() || rec.rawLen() <= 0 || rec.compressedLen() <= 0) {
+                continue;
+            }
+            DecodedPackPage dec = VclodPackReader.decodePage(rec);
+            pagesAnalyzed++;
+            for (VclodV5Codec.PageNodeEntry node : dec.page().nodes()) {
+                totalNodes++;
+                int lod = Math.clamp(node.lodLevel() & 0x7F, 1, 4);
+                DeltaAcc acc = accByLod.computeIfAbsent(lod, DeltaAcc::new);
+                acc.totalNodes++;
+                int vqCount = node.voxelQuadCount();
+                boolean nonEmpty = vqCount > 0 || node.macroCardCount() > 0;
+                if (nonEmpty) {
+                    nonEmptyTotalNodes++;
+                    acc.nonEmptyNodes++;
+                    acc.stream0VoxelQuads += vqCount;
+                    if (node.localBiomePalette().length > 0) {
+                        nodesWithPalette++;
+                    }
+                }
+                if (node.hasDeltaFields()) {
+                    deltaNodes++;
+                    acc.deltaFieldNodes++;
+                    int dxz = node.deltaXzU8();
+                    int dy = node.deltaYU8();
+                    float mxz = VclodV5Codec.decodeDeltaMeters(dxz);
+                    float my = VclodV5Codec.decodeDeltaMeters(dy);
+                    acc.sumDeltaXz += mxz;
+                    acc.sumDeltaY += my;
+                    acc.maxDeltaXz = Math.max(acc.maxDeltaXz, mxz);
+                    acc.maxDeltaY = Math.max(acc.maxDeltaY, my);
+                    acc.bins[quantizeDeltaBucket(dxz)][quantizeDeltaBucket(dy)]++;
+                    if (nonEmpty && dy >= 2 * dxz) {
+                        acc.anisoEligibleNodes++;
+                        acc.anisoEligibleQuads += vqCount;
+                    }
+                } else {
+                    legacyNodes++;
+                }
+            }
+        }
+
+        boolean schemaHasDeltaFields = deltaNodes > 0;
+        Map<Integer, LodDeltaStats> byLod = new TreeMap<>();
+        int l3l4NonEmpty = 0;
+        int l3l4Eligible = 0;
+        long totalStream0Quads = 0L;
+        long eligibleL3L4Quads = 0L;
+        for (Map.Entry<Integer, DeltaAcc> e : accByLod.entrySet()) {
+            DeltaAcc acc = e.getValue();
+            LodDeltaStats stats = acc.toStats();
+            byLod.put(e.getKey(), stats);
+            totalStream0Quads += stats.stream0VoxelQuads();
+            if (e.getKey() >= 3) {
+                l3l4NonEmpty += stats.nonEmptyNodes();
+                l3l4Eligible += stats.anisoEligibleNodes();
+                eligibleL3L4Quads += stats.anisoEligibleStream0VoxelQuads();
+            }
+        }
+
+        double l3l4Ratio = l3l4NonEmpty > 0 ? ((double) l3l4Eligible / l3l4NonEmpty) : 0.0;
+        long projectedSavings = schemaHasDeltaFields
+                ? Math.round(eligibleL3L4Quads * PROJECTED_ANISO_STREAM0_SAVINGS_FACTOR)
+                : 0L;
+        double savingsRatio = totalStream0Quads > 0L
+                ? ((double) projectedSavings / totalStream0Quads)
+                : 0.0;
+
+        boolean go = schemaHasDeltaFields
+                && l3l4NonEmpty > 0
+                && l3l4Ratio >= L3_ANISO_ELIGIBLE_GO_THRESHOLD
+                && projectedSavings > 0L;
+        String reason;
+        if (!schemaHasDeltaFields) {
+            reason = "NO_GO: cache lacks Epoch-5 (delta_xz, delta_y) fields (schemaHasDeltaFields=false)";
+        } else if (l3l4NonEmpty == 0) {
+            reason = "NO_GO: no non-empty L3/L4 super-nodes present in cache";
+        } else if (l3l4Ratio < L3_ANISO_ELIGIBLE_GO_THRESHOLD) {
+            reason = String.format(Locale.ROOT,
+                    "NO_GO: l3l4AnisoEligibleRatio=%.4f < %.2f threshold", l3l4Ratio, L3_ANISO_ELIGIBLE_GO_THRESHOLD);
+        } else if (projectedSavings <= 0L) {
+            reason = "NO_GO: projected Stream-0 quad savings <= 0";
+        } else {
+            reason = String.format(Locale.ROOT,
+                    "GO: l3l4AnisoEligibleRatio=%.4f >= %.2f with %d projected Stream-0 quad savings",
+                    l3l4Ratio, L3_ANISO_ELIGIBLE_GO_THRESHOLD, projectedSavings);
+        }
+
+        long sectionMetaBytes = (long) nonEmptyTotalNodes * 64L;
+        long biomePaletteBytes = (long) nodesWithPalette * 1024L;
+        long ms = (System.nanoTime() - t0) / 1_000_000L;
+        return new DeltaHistogramReport(
+                index.resolvedPackDir().toString(),
+                schemaHasDeltaFields,
+                pagesAnalyzed,
+                totalNodes,
+                deltaNodes,
+                legacyNodes,
+                l3l4NonEmpty,
+                l3l4Eligible,
+                l3l4Ratio,
+                totalStream0Quads,
+                projectedSavings,
+                savingsRatio,
+                sectionMetaBytes,
+                biomePaletteBytes,
+                Map.copyOf(byLod),
+                new L3GoNoGoDecision(go, L3_ANISO_ELIGIBLE_GO_THRESHOLD, l3l4Ratio, projectedSavings, reason),
+                ms);
+    }
+
+    private static int quantizeDeltaBucket(int u8) {
+        if (u8 <= 0) {
+            return 0;
+        }
+        if (u8 <= 2) {
+            return 1;
+        }
+        if (u8 <= 4) {
+            return 2;
+        }
+        if (u8 <= 8) {
+            return 3;
+        }
+        if (u8 <= 16) {
+            return 4;
+        }
+        if (u8 <= 32) {
+            return 5;
+        }
+        if (u8 <= 64) {
+            return 6;
+        }
+        return 7;
     }
 
     /** Computes fragmentation, epoch, fine1m, and sidecar statistics over {@code index}. */
@@ -729,6 +1002,45 @@ public final class VclodOfflineAnalyzer {
                 max = Math.max(max, wy);
             }
             return (openSkySamples >= 2 && min <= max) ? (max - min) : 0.0;
+        }
+    }
+
+    private static final class DeltaAcc {
+        final int lodLevel;
+        int totalNodes;
+        int nonEmptyNodes;
+        int deltaFieldNodes;
+        int anisoEligibleNodes;
+        long stream0VoxelQuads;
+        long anisoEligibleQuads;
+        double sumDeltaXz;
+        double sumDeltaY;
+        double maxDeltaXz;
+        double maxDeltaY;
+        final int[][] bins = new int[DELTA_BUCKET_COUNT][DELTA_BUCKET_COUNT];
+
+        DeltaAcc(int lodLevel) {
+            this.lodLevel = lodLevel;
+        }
+
+        LodDeltaStats toStats() {
+            double ratio = nonEmptyNodes > 0 ? ((double) anisoEligibleNodes / nonEmptyNodes) : 0.0;
+            double avgXz = deltaFieldNodes > 0 ? (sumDeltaXz / deltaFieldNodes) : 0.0;
+            double avgY = deltaFieldNodes > 0 ? (sumDeltaY / deltaFieldNodes) : 0.0;
+            List<DeltaBin2D> sparse = new ArrayList<>();
+            for (int bx = 0; bx < DELTA_BUCKET_COUNT; bx++) {
+                for (int by = 0; by < DELTA_BUCKET_COUNT; by++) {
+                    int cnt = bins[bx][by];
+                    if (cnt > 0) {
+                        sparse.add(new DeltaBin2D(
+                                bx, by, DELTA_BUCKET_LABELS[bx], DELTA_BUCKET_LABELS[by], cnt));
+                    }
+                }
+            }
+            return new LodDeltaStats(
+                    lodLevel, totalNodes, nonEmptyNodes, deltaFieldNodes, anisoEligibleNodes, ratio,
+                    stream0VoxelQuads, anisoEligibleQuads, avgXz, avgY, maxDeltaXz, maxDeltaY,
+                    List.copyOf(sparse));
         }
     }
 

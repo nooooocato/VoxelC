@@ -74,7 +74,9 @@ final class VclodOfflineAnalyzerTest {
         int crc32 = VclodV5Codec.computeCrc32(rawWrap, 0, rawLen);
         LZ4Compressor comp = LZ4Factory.fastestInstance().fastCompressor();
         byte[] compBytes = comp.compress(raw.array(), 0, rawLen);
-        int totalLen = (int) VclodV5SegmentFormat.totalRecordBytes(compBytes.length);
+        int totalLen = geometryEpoch >= VclodV5Codec.CURRENT_GEOMETRY_EPOCH
+                ? (int) VclodV5SegmentFormat.totalRecordBytes(compBytes.length)
+                : (VclodV5SegmentFormat.RECORD_HEADER_TOTAL_BYTES + compBytes.length);
         ByteBuffer out = ByteBuffer.allocate(totalLen).order(ByteOrder.LITTLE_ENDIAN);
         VclodV5SegmentFormat.writeRecordPrefix(
                 out, 0, VclodV5Codec.packPageKey(lodLevel, pageX, pageZ), compBytes.length);
@@ -83,6 +85,10 @@ final class VclodOfflineAnalyzerTest {
                 nodes.size(), rawLen, crc32);
         out.position(VclodV5SegmentFormat.RECORD_HEADER_TOTAL_BYTES);
         out.put(compBytes);
+        if (geometryEpoch >= VclodV5Codec.CURRENT_GEOMETRY_EPOCH) {
+            int trailerCrc = VclodV5SegmentFormat.computeRecordTrailerCrc32(out, 0, compBytes.length);
+            VclodV5SegmentFormat.writeRecordTrailerCrc32(out, 0, compBytes.length, trailerCrc);
+        }
         return out.array();
     }
 
@@ -246,5 +252,93 @@ final class VclodOfflineAnalyzerTest {
         VclodOfflineAnalyzer.AuditReport audit = VclodOfflineAnalyzer.audit(index, 1L);
         assertEquals(0, audit.crossLodWaterElevationStepCount(),
                 "Buried cave water under sunlit super-node solid roof must not be flagged as open-sky water step");
+    }
+
+    @Test
+    void deltaHistogramComputesBinsAndEvaluatesL3GoNoGoAndLegacyGracefully(@TempDir Path dir) throws Exception {
+        // 1. Go case: >= 30% of L3/L4 non-empty nodes satisfy delta_y >= 2 * delta_xz
+        Path goDir = dir.resolve("go_cache");
+        List<VclodV5Codec.PageNodeEntry> goL3Nodes = List.of(
+                makeSectionNodeWithDelta(3, 3, 0, 0, 0, 2, 6, true),
+                makeSectionNodeWithDelta(3, 3, 8, 0, 0, 1, 4, true),
+                makeSectionNodeWithDelta(3, 3, 0, 0, 8, 4, 2, true),
+                makeSectionNodeWithDelta(3, 3, 8, 0, 8, 8, 4, true)
+        );
+        List<VclodV5Codec.PageNodeEntry> goL4Nodes = List.of(
+                makeSectionNodeWithDelta(4, 4, 0, 0, 0, 2, 8, true)
+        );
+        writePackFile(goDir.resolve("pyramid_v5"), "pack_0000.vclod5", List.of(
+                encodeSegmentRecord(3, 0, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, goL3Nodes),
+                encodeSegmentRecord(4, 0, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, goL4Nodes)));
+
+        VclodPackReader.PackIndex goIdx = VclodPackReader.readDirectory(goDir);
+        VclodOfflineAnalyzer.DeltaHistogramReport goRep = VclodOfflineAnalyzer.analyzeDeltaHistogram(goIdx);
+        assertTrue(goRep.schemaHasDeltaFields());
+        assertEquals(5, goRep.l3l4NonEmptyNodeCount());
+        assertEquals(3, goRep.l3l4AnisoEligibleCount());
+        assertEquals(0.60, goRep.l3l4AnisoEligibleRatio(), 1e-6);
+        assertTrue(goRep.projectedStream0QuadSavings() > 0L);
+        assertTrue(goRep.l3GoNoGo().go(), "60% eligible L3/L4 nodes must trigger L-3 GO: " + goRep.toJson());
+        assertTrue(goRep.byLod().containsKey(3) && goRep.byLod().containsKey(4));
+        assertFalse(goRep.byLod().get(3).histogram2d().isEmpty());
+
+        // CLI delta-histogram --out test
+        Path outReport = dir.resolve("delta_hist_report.json");
+        ByteArrayOutputStream cliOut = new ByteArrayOutputStream();
+        ByteArrayOutputStream cliErr = new ByteArrayOutputStream();
+        int rc = VclodInspectCli.run(
+                new String[]{"delta-histogram", goDir.toString(), "--out", outReport.toString()},
+                new PrintStream(cliOut, true, StandardCharsets.UTF_8),
+                new PrintStream(cliErr, true, StandardCharsets.UTF_8));
+        assertEquals(0, rc, "CLI delta-histogram must exit 0: " + cliErr.toString(StandardCharsets.UTF_8));
+        assertTrue(Files.isRegularFile(outReport));
+        assertTrue(JsonParser.parseString(Files.readString(outReport)).getAsJsonObject()
+                .getAsJsonObject("l3GoNoGo").get("go").getAsBoolean());
+
+        // HTTP router /api/offline/delta-histogram parity
+        String httpJson = VclodOfflineHttpRouter.handleOfflineRequest("delta-histogram", new JsonObject(), goDir);
+        assertTrue(JsonParser.parseString(httpJson).getAsJsonObject()
+                .getAsJsonObject("l3GoNoGo").get("go").getAsBoolean());
+
+        // 2. No-Go case: < 30% of L3/L4 non-empty nodes satisfy delta_y >= 2 * delta_xz
+        Path noGoDir = dir.resolve("nogo_cache");
+        List<VclodV5Codec.PageNodeEntry> noGoL3Nodes = List.of(
+                makeSectionNodeWithDelta(3, 3, 0, 0, 0, 2, 6, true),
+                makeSectionNodeWithDelta(3, 3, 8, 0, 0, 6, 2, true),
+                makeSectionNodeWithDelta(3, 3, 0, 0, 8, 8, 2, true),
+                makeSectionNodeWithDelta(3, 3, 8, 0, 8, 10, 4, true)
+        );
+        writePackFile(noGoDir.resolve("pyramid_v5"), "pack_0000.vclod5", List.of(
+                encodeSegmentRecord(3, 0, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, noGoL3Nodes)));
+        VclodOfflineAnalyzer.DeltaHistogramReport noGoRep =
+                VclodOfflineAnalyzer.analyzeDeltaHistogram(VclodPackReader.readDirectory(noGoDir));
+        assertTrue(noGoRep.schemaHasDeltaFields());
+        assertEquals(0.25, noGoRep.l3l4AnisoEligibleRatio(), 1e-6);
+        assertFalse(noGoRep.l3GoNoGo().go(), "25% < 30% must trigger L-3 NO-GO");
+
+        // 3. Legacy pre-Epoch-5 cache without delta fields or 4B trailer CRC
+        Path legacyDir = dir.resolve("legacy_cache");
+        List<VclodV5Codec.PageNodeEntry> legacyNodes = List.of(
+                makeSectionNodeWithDelta(3, 3, 0, 0, 0, 0, 0, false));
+        writePackFile(legacyDir.resolve("pyramid_v5"), "pack_0000.vclod5", List.of(
+                encodeSegmentRecord(3, 0, 0, 4, 1L, legacyNodes)));
+        VclodOfflineAnalyzer.DeltaHistogramReport legacyRep =
+                VclodOfflineAnalyzer.analyzeDeltaHistogram(VclodPackReader.readDirectory(legacyDir));
+        assertFalse(legacyRep.schemaHasDeltaFields(), "Legacy Epoch-4 cache must report schemaHasDeltaFields=false");
+        assertEquals(1, legacyRep.legacyNodeCount());
+        assertFalse(legacyRep.l3GoNoGo().go());
+    }
+
+    private static VclodV5Codec.PageNodeEntry makeSectionNodeWithDelta(
+            int lodLevel, int nodeShift, int ox, int oy, int oz,
+            int deltaXzU8, int deltaYU8, boolean hasDeltaFields) {
+        long nk = PackedNodeKey.pack(nodeShift, ox >> nodeShift, oz >> nodeShift, oy >> nodeShift);
+        int w0 = QuadData.packWord0Raw(0, 7, 0, 16, 16, QuadDirection.UP.dir(), 0, false);
+        int w1 = QuadData.packWord1Raw(1, false, false, 0, 0);
+        return new VclodV5Codec.PageNodeEntry(
+                nk, (byte) lodLevel, (byte) 0xFF, (byte) 0xF0, (short) 0x7FFF,
+                (short) (oy * 16), (short) (oy * 16 + (16 << nodeShift) - 1),
+                new int[]{w0, w1}, new int[0], new int[]{0, 0xFF4F8F32},
+                new byte[0], false, deltaXzU8, deltaYU8, hasDeltaFields);
     }
 }

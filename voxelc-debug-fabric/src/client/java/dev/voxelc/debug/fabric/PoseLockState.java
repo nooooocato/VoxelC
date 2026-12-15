@@ -40,11 +40,35 @@ public final class PoseLockState {
             String biome,
             String immersion,
             List<String> statusEffects,
-            Float zoomFactor
+            Float zoomFactor,
+            Float fovModifier
     ) {
         /** Normalizes {@code statusEffects} to an immutable list. */
         public PoseSpec {
             statusEffects = statusEffects != null ? List.copyOf(statusEffects) : List.of();
+        }
+
+        /** Backwards-compatible 16-arg constructor without explicit sprint/custom {@code fovModifier}. */
+        public PoseSpec(
+                double x,
+                double y,
+                double z,
+                float yaw,
+                float pitch,
+                Integer fov,
+                String cameraType,
+                Long timeOfDay,
+                String weather,
+                Boolean tickFreeze,
+                Float frozenElapsedSeconds,
+                String dimension,
+                String biome,
+                String immersion,
+                List<String> statusEffects,
+                Float zoomFactor
+        ) {
+            this(x, y, z, yaw, pitch, fov, cameraType, timeOfDay, weather, tickFreeze,
+                    frozenElapsedSeconds, dimension, biome, immersion, statusEffects, zoomFactor, null);
         }
 
         /** Backwards-compatible 15-arg constructor without optical {@code zoomFactor}. */
@@ -97,11 +121,14 @@ public final class PoseLockState {
          * optical zoom ({@code zoomFactor = 10 -> 0.1f}, identical to vanilla spyglass scoping).
          */
         public float effectiveFovModifier() {
-            if (zoomFactor == null || !Float.isFinite(zoomFactor) || zoomFactor <= 1.0f) {
-                return 1.0f;
+            if (zoomFactor != null && Float.isFinite(zoomFactor) && zoomFactor > 1.0f) {
+                float clamped = Math.clamp(zoomFactor, 1.0f, 20.0f);
+                return 1.0f / clamped;
             }
-            float clamped = Math.clamp(zoomFactor, 1.0f, 20.0f);
-            return 1.0f / clamped;
+            if (fovModifier != null && Float.isFinite(fovModifier) && fovModifier > 0.0f) {
+                return Math.clamp(fovModifier, 0.05f, 2.0f);
+            }
+            return 1.0f;
         }
 
         /** @return {@code true} when this pose specifies underwater fluid immersion. */
@@ -183,7 +210,7 @@ public final class PoseLockState {
                 b.x() + k * motionDx, b.y() + k * motionDy, b.z() + k * motionDz,
                 b.yaw() + k * motionYawStep, pitch,
                 b.fov(), b.cameraType(), b.timeOfDay(), b.weather(), b.tickFreeze(), k / 60.0f,
-                b.dimension(), b.biome(), b.immersion(), b.statusEffects(), b.zoomFactor());
+                b.dimension(), b.biome(), b.immersion(), b.statusEffects(), b.zoomFactor(), b.fovModifier());
         this.activePose = stepped;
         this.frozenElapsedSeconds = k / 60.0f;
         return stepped;

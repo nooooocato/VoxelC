@@ -3,6 +3,8 @@ package dev.voxelc.debug.core.offline;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -92,6 +94,16 @@ public final class VclodInspectCli {
                     }
                 }
                 case "map" -> out.println(VclodOfflineAnalyzer.exportMapJsonAndPng(index, pngOut));
+                case "delta-histogram", "delta_histogram" -> {
+                    String json = VclodOfflineAnalyzer.analyzeDeltaHistogram(index).toJson();
+                    if (pngOut != null) {
+                        if (pngOut.getParent() != null) {
+                            Files.createDirectories(pngOut.getParent());
+                        }
+                        Files.writeString(pngOut, json + "\n", StandardCharsets.UTF_8);
+                    }
+                    out.println(json);
+                }
                 default -> {
                     err.println("Unknown vclod-inspect subcommand: " + sub);
                     printUsage(err);
@@ -123,11 +135,12 @@ public final class VclodInspectCli {
 
     private static void printUsage(PrintStream out) {
         out.println("""
-                Usage: vclod-inspect <summary|audit|column|page|map> <cacheDir> [options]
-                  summary <cacheDir>
-                  audit   <cacheDir> [--policy-hash HEX] [--strict]
-                  column  <cacheDir> [--cx X --cz Z | X Z]
-                  page    <cacheDir> [--lod L --px X --pz Z | L X Z]
-                  map     <cacheDir> [--out lod_map.png]""");
+                Usage: vclod-inspect <summary|audit|column|page|map|delta-histogram> <cacheDir> [options]
+                  summary         <cacheDir>
+                  audit           <cacheDir> [--policy-hash HEX] [--strict]
+                  column          <cacheDir> [--cx X --cz Z | X Z]
+                  page            <cacheDir> [--lod L --px X --pz Z | L X Z]
+                  map             <cacheDir> [--out lod_map.png]
+                  delta-histogram <cacheDir> [--out report.json]""");
     }
 }

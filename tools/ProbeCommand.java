@@ -169,13 +169,24 @@ public final class ProbeCommand {
     static int handleSemanticProbe(
             HttpClient http, int port, List<String> args, PrintStream out, PrintStream err) throws Exception {
         String which = VoxelCDebugCli.parseStrOpt(args, "--oracles", "B1,B2,B3").toUpperCase(Locale.ROOT);
-        boolean runB1 = which.contains("B1");
-        boolean runB2 = which.contains("B2");
-        boolean runB3 = which.contains("B3");
+        boolean reportOnly = args.contains("--report-only");
+        boolean all = which.contains("ALL");
+        boolean runB1 = all || which.contains("B1");
+        boolean runB2 = all || which.contains("B2");
+        boolean runB3 = all || which.contains("B3");
+        boolean runSprintFov = all || which.contains("SPRINT_FOV") || which.contains("SPRINTFOV");
+        boolean runCaveBfs = all || which.contains("CAVE_BFS") || which.contains("UNDER_ROOF");
+        boolean runBaseAlbedo = all || which.contains("BASE_ALBEDO") || which.contains("BASEALBEDO");
+        boolean runSteepSlope = all || which.contains("STEEP_SLOPE") || which.contains("STEEPSLOPE");
         String b1Json = "{\"id\":\"B1\",\"skipped\":true,\"passed\":true}";
         String b2Json = "{\"id\":\"B2\",\"skipped\":true,\"passed\":true}";
         String b3Json = "{\"id\":\"B3\",\"skipped\":true,\"passed\":true}";
+        String sprintJson = "{\"id\":\"SPRINT_FOV\",\"skipped\":true,\"passed\":true}";
+        String caveJson = "{\"id\":\"CAVE_BFS\",\"skipped\":true,\"passed\":true}";
+        String albedoJson = "{\"id\":\"BASE_ALBEDO\",\"skipped\":true,\"passed\":true}";
+        String slopeJson = "{\"id\":\"STEEP_SLOPE\",\"skipped\":true,\"passed\":true}";
         boolean b1Ok = true, b2Ok = true, b3Ok = true;
+        boolean sprintOk = true, caveOk = true, albedoOk = true, slopeOk = true;
         String initStatus = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
         int liveW = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportWidth", 1280));
         int liveH = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportHeight", 720));
@@ -192,7 +203,7 @@ public final class ProbeCommand {
             // Keep policyMaxLod / 128 defaults
         }
         try {
-            if (runB1 || runB2) {
+            if (runB1 || runB2 || runBaseAlbedo) {
                 VoxelCDebugCli.post(http, port, "/api/config",
                         "{\"clipmapMaxLod\":" + policyMaxLod
                                 + ",\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
@@ -213,6 +224,28 @@ public final class ProbeCommand {
                 b3Ok = r.passed();
                 b3Json = r.json();
             }
+            if (runSprintFov) {
+                SemanticOutcome r = VisualOracleProbes.runSprintFovChurnProbe(http, port, liveW, liveH, reportOnly);
+                sprintOk = r.passed();
+                sprintJson = r.json();
+            }
+            if (runCaveBfs) {
+                SemanticOutcome r = VisualOracleProbes.runUnderRoofCaveBfsLeakProbe(http, port, liveW, liveH, reportOnly);
+                caveOk = r.passed();
+                caveJson = r.json();
+            }
+            if (runBaseAlbedo) {
+                SemanticOutcome r = VisualOracleProbes.runCleanBaseAlbedoSeamProbe(
+                        http, port, liveW, liveH, r0Xz, reportOnly);
+                albedoOk = r.passed();
+                albedoJson = r.json();
+            }
+            if (runSteepSlope) {
+                SemanticOutcome r = VisualOracleProbes.runSteepSlopeCrossLodSeamProbe(
+                        http, port, liveW, liveH, r0Xz, reportOnly);
+                slopeOk = r.passed();
+                slopeJson = r.json();
+            }
         } finally {
             VisualOracleProbes.safeCommand(http, port, "fill 110 259 -2 146 263 18 air");
             VisualOracleProbes.safeCommand(http, port, "fill 0 259 0 11 270 11 air");
@@ -225,12 +258,14 @@ public final class ProbeCommand {
                 // Best effort config restoration
             }
         }
-        boolean passed = b1Ok && b2Ok && b3Ok;
-        String resp = "{\"ok\":" + passed + ",\"passed\":" + passed
-                + ",\"B1\":" + b1Json + ",\"B2\":" + b2Json + ",\"B3\":" + b3Json + "}";
+        boolean passed = b1Ok && b2Ok && b3Ok && sprintOk && caveOk && albedoOk && slopeOk;
+        String resp = "{\"ok\":" + passed + ",\"passed\":" + passed + ",\"reportOnly\":" + reportOnly
+                + ",\"B1\":" + b1Json + ",\"B2\":" + b2Json + ",\"B3\":" + b3Json
+                + ",\"SPRINT_FOV\":" + sprintJson + ",\"CAVE_BFS\":" + caveJson
+                + ",\"BASE_ALBEDO\":" + albedoJson + ",\"STEEP_SLOPE\":" + slopeJson + "}";
         out.println(resp);
         if (!passed) {
-            err.println("[SEMANTIC_PROBE_FAILED] One or more B1-B3 semantic visual oracles failed");
+            err.println("[SEMANTIC_PROBE_FAILED] One or more semantic visual oracles failed");
             return 1;
         }
         return 0;

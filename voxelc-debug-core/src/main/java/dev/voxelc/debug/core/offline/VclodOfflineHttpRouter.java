@@ -53,6 +53,8 @@ public final class VclodOfflineHttpRouter {
                     Path pngOut = outRaw.isEmpty() ? null : Path.of(outRaw);
                     yield VclodOfflineAnalyzer.exportMapJsonAndPng(index, pngOut);
                 }
+                case "delta-histogram", "delta_histogram" ->
+                        VclodOfflineAnalyzer.analyzeDeltaHistogram(index).toJson();
                 default -> errorJson("UNSUPPORTED_OFFLINE_OP", "Unknown offline inspect op: " + safeOp);
             };
         } catch (IllegalArgumentException ex) {

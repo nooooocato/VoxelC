@@ -514,5 +514,17 @@ final class E2aLiveEvaluatorTest {
                 "offlineAuditStaleEpoch",
                 "offlineAuditVerticalStrataBreak",
                 "offlineAuditWaterElevationStep")), "Unexpected failedGates: " + failed);
+
+        Method failedFactory = oaClass.getMethod("failed", String.class, String.class);
+        Object errOa = failedFactory.invoke(null, "cache/pyramid_v5", "cli_rc=1");
+        Object errMetrics = fullMetricsCtor.newInstance(
+                "n-oa-err", 4242L, "h1", "d1", false, "warm", 10, false,
+                false, false, false, false, 260, "G1", 2560, 1440, 12, 128, 900, 0, 18,
+                72.0, 74.0, 30.0, 0, 0, 1.1, 2.0, 80.0, 200.0, 10L, 80L,
+                1024L, 2048L, 1.2, 12.0, 780.0, 0, 0, 64, 0L, false, true, true, ffSkipped, errOa);
+        Object errVerdict = evaluate.invoke(null, errMetrics, defaultThresholds, "n-oa-err", "h1", "d1");
+        assertFalse((boolean) errVerdict.getClass().getMethod("passed").invoke(errVerdict));
+        List<String> errFailed = (List<String>) errVerdict.getClass().getMethod("failedGates").invoke(errVerdict);
+        assertTrue(errFailed.contains("offlineAuditExecutionError"), "Must fail closed on audit CLI error: " + errFailed);
     }
 }

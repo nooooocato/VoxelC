@@ -220,4 +220,33 @@ final class VclodOfflineAnalyzerTest {
         String cliSummaryJson = VclodOfflineHttpRouter.handleOfflineRequest("summary", new JsonObject(), dir);
         assertTrue(JsonParser.parseString(cliSummaryJson).getAsJsonObject().get("ok").getAsBoolean());
     }
+
+    @Test
+    void auditIgnoresSubterraneanCaveWaterBuriedUnderSolidSuperNodeSurface(@TempDir Path dir) throws Exception {
+        Path pyramid = dir.resolve("pyramid_v5");
+        // L1 column (0,0) has open-sky surface water at sy=3, qy=7 (topY=63.888m)
+        List<VclodV5Codec.PageNodeEntry> l1Page0 = List.of(
+                makeSectionNode(1, 0, 0, 3, 0, (byte) 0xF0, false, true, 7));
+        // L2 super-node (originSy=0, nodeShift=2, span 64m) has sunlit solid surface at qy=15 (y=64.0m)
+        // AND buried cave water at qy=5 (y=23.888m) — must NOT trigger a 40m cross-LOD water step.
+        long nkL2 = PackedNodeKey.pack(2, 0, 0, 0);
+        int surfW0 = QuadData.packWord0Raw(0, 15, 0, 16, 16, QuadDirection.UP.dir(), 0, false);
+        int surfW1 = QuadData.packWord1Raw(1, false, false, 0, 0);
+        int caveWaterW0 = QuadData.packWord0Raw(0, 5, 0, 16, 16, QuadDirection.UP.dir(), 0, true);
+        int caveWaterW1 = QuadData.packWord1Raw(2, true, false, 0, 0);
+        VclodV5Codec.PageNodeEntry l2Super = new VclodV5Codec.PageNodeEntry(
+                nkL2, (byte) 2, (byte) 0xFF, (byte) 0xF0, (short) 0x7FFF,
+                (short) 0, (short) 63,
+                new int[]{surfW0, surfW1, caveWaterW0, caveWaterW1},
+                new int[0], new int[]{0, 0xFF4F8F32, 0x803F76E4}, new byte[0], false);
+
+        writePackFile(pyramid, "pack_0000.vclod5", List.of(
+                encodeSegmentRecord(1, 0, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, l1Page0),
+                encodeSegmentRecord(2, 0, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, List.of(l2Super))));
+
+        VclodPackReader.PackIndex index = VclodPackReader.readDirectory(dir);
+        VclodOfflineAnalyzer.AuditReport audit = VclodOfflineAnalyzer.audit(index, 1L);
+        assertEquals(0, audit.crossLodWaterElevationStepCount(),
+                "Buried cave water under sunlit super-node solid roof must not be flagged as open-sky water step");
+    }
 }

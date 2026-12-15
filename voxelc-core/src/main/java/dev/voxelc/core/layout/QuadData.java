@@ -159,7 +159,8 @@ public record QuadData(
 
     /**
      * Computes exact GPU-matching macro quad top-surface drop in meters (shared SSOT across
-     * {@code PixelXRayAnalyzer} and {@code MacroElevationExtractor}, matching {@code raster_voxel.slang}).
+     * {@code PixelXRayAnalyzer} and {@code MacroElevationExtractor}, matching
+     * {@code v2_types.slang#evalQuadTopDropMeters} used by {@code quad_setup}/{@code blit_voxel}/{@code debug_blit}).
      */
     public static double macroTopDropMeters(
             int sectionLod, boolean fine1mCells, int topDrop4, boolean macroFluidInset) {
@@ -168,7 +169,7 @@ public record QuadData(
         }
         int cellShift = fine1mCells ? 0 : sectionLod;
         double lodScale = 1 << cellShift;
-        return (fine1mCells ? 0.0 : ((topDrop4 & TOP_DROP4_MASK) * lodScale * 0.0625))
+        return ((topDrop4 & TOP_DROP4_MASK) * lodScale * 0.0625)
                 + (macroFluidInset ? FLUID_SURFACE_INSET_METERS : 0.0);
     }
 

@@ -46,5 +46,9 @@ final class VclodV5SegmentFormatTest {
         VclodV5SegmentFormat.writeRecordPrefix(buf, 4, pageKey, 64);
         buf.order(ByteOrder.LITTLE_ENDIAN).putInt(16, 0);
         assertNull(VclodV5SegmentFormat.readRecordPrefix(buf, 4));
+
+        VclodV5SegmentFormat.writeRecordPrefix(buf, 4, pageKey, 64);
+        buf.limit(12);
+        assertNull(VclodV5SegmentFormat.readRecordPrefix(buf, 4), "Must respect ByteBuffer.limit()");
     }
 }

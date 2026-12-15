@@ -90,7 +90,7 @@ public final class VclodV5SegmentFormat {
      * Returns {@code null} when magic mismatches, {@code compressedLen <= 0}, or buffer is truncated.
      */
     public static RecordPrefix readRecordPrefix(ByteBuffer src, int offset) {
-        if (src == null || offset < 0 || src.capacity() - offset < RECORD_PREFIX_BYTES) {
+        if (src == null || offset < 0 || src.limit() - offset < RECORD_PREFIX_BYTES) {
             return null;
         }
         ByteOrder prev = src.order();

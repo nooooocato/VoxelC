@@ -1,5 +1,10 @@
 package dev.voxelc.debug.fabric.xray;
 
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.errorJson;
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.runOnRenderThreadAsync;
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.safeMinecraft;
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.unwrapMessage;
+
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
@@ -17,7 +22,6 @@ import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.debug.core.capture.CaptureRequest;
 import dev.voxelc.debug.core.capture.FrameCaptureCoordinator;
 import dev.voxelc.debug.core.xray.FrameVramAuditAnalyzer;
-import dev.voxelc.debug.fabric.support.DebugFabricServiceSupport;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -342,18 +346,6 @@ public final class ClientFrameVramAuditService {
         return Math.round(v * 10_000.0) / 10_000.0;
     }
 
-    private static <T> CompletableFuture<T> runOnRenderThreadAsync(Supplier<T> task) {
-        return DebugFabricServiceSupport.runOnRenderThreadAsync(task);
-    }
-
-    private static String unwrapMessage(Throwable ex) {
-        return DebugFabricServiceSupport.unwrapMessage(ex);
-    }
-
-    private static String errorJson(String code, String message) {
-        return DebugFabricServiceSupport.errorJson(code, message);
-    }
-
     private static boolean parseStrict360(JsonObject req) {
         return optionalBoolean(req, "strict360") || optionalBoolean(req, "strict360Eviction");
     }
@@ -367,9 +359,5 @@ public final class ClientFrameVramAuditService {
             throw new IllegalArgumentException("Field '" + key + "' must be a boolean");
         }
         return el.getAsBoolean();
-    }
-
-    private static Minecraft safeMinecraft() {
-        return DebugFabricServiceSupport.safeMinecraft();
     }
 }

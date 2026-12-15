@@ -748,44 +748,51 @@ public final class E2aLiveCommand {
             if (!Files.isDirectory(worldPy)) {
                 return E2aLiveEvaluator.OfflineCacheAudit.SKIPPED;
             }
-            ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
-            ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
-            int rc = VoxelCDebugCli.runDebugCoreMain(
-                    repoRoot, "dev.voxelc.debug.core.offline.VclodInspectCli",
-                    List.of("audit", worldPy.toString()),
-                    new PrintStream(outBuf, true, StandardCharsets.UTF_8),
-                    new PrintStream(errBuf, true, StandardCharsets.UTF_8), false);
-            String json = outBuf.toString(StandardCharsets.UTF_8).trim();
-            Map<String, Object> parsed = CliSupport.parseJsonObject(json);
-            if (rc != 0 || !Boolean.TRUE.equals(parsed.get("ok"))) {
-                err.println("[E2A_LIVE_OFFLINE_AUDIT_WARN] rc=" + rc + " err=" + errBuf.toString(StandardCharsets.UTF_8));
-                return E2aLiveEvaluator.OfflineCacheAudit.SKIPPED;
-            }
-            int staleEpoch = CliSupport.jsonInt(parsed, "staleEpochCount", 0);
-            int strataBreak = CliSupport.jsonInt(parsed, "verticalStrataBreakCount", 0);
-            int waterStep = CliSupport.jsonInt(parsed, "crossLodWaterElevationStepCount", 0);
-            int orphans = CliSupport.jsonInt(parsed, "rollupOrphanCount", 0);
-            int zeroLight = CliSupport.jsonInt(parsed, "zeroLightSurfaceCount", 0);
-            long durMs = CliSupport.jsonLong(parsed, "durationMs", 0L);
-            List<String> samples = new ArrayList<>();
-            for (Object rawItem : CliSupport.jsonList(parsed, "sampleDefects")) {
-                if (samples.size() >= 8) {
-                    break;
+            try {
+                ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+                ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+                int rc = VoxelCDebugCli.runDebugCoreMain(
+                        repoRoot, "dev.voxelc.debug.core.offline.VclodInspectCli",
+                        List.of("audit", worldPy.toString()),
+                        new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+                        new PrintStream(errBuf, true, StandardCharsets.UTF_8), false);
+                String json = outBuf.toString(StandardCharsets.UTF_8).trim();
+                Map<String, Object> parsed = CliSupport.parseJsonObject(json);
+                if (rc != 0 || !Boolean.TRUE.equals(parsed.get("ok"))) {
+                    String errText = errBuf.toString(StandardCharsets.UTF_8).trim();
+                    err.println("[E2A_LIVE_OFFLINE_AUDIT_FAIL] rc=" + rc + " err=" + errText);
+                    return E2aLiveEvaluator.OfflineCacheAudit.failed(
+                            worldPy.toString(), "cli_rc=" + rc + (errText.isEmpty() ? "" : ":" + errText));
                 }
-                if (rawItem instanceof Map<?, ?> itemMap) {
-                    @SuppressWarnings("unchecked")
-                    Map<String, Object> d = (Map<String, Object>) itemMap;
-                    samples.add(CliSupport.jsonStr(d, "kind", "DEFECT")
-                            + "@" + CliSupport.jsonInt(d, "cx", 0)
-                            + "," + CliSupport.jsonInt(d, "sy", 0)
-                            + "," + CliSupport.jsonInt(d, "cz", 0));
+                int staleEpoch = CliSupport.jsonInt(parsed, "staleEpochCount", 0);
+                int strataBreak = CliSupport.jsonInt(parsed, "verticalStrataBreakCount", 0);
+                int waterStep = CliSupport.jsonInt(parsed, "crossLodWaterElevationStepCount", 0);
+                int orphans = CliSupport.jsonInt(parsed, "rollupOrphanCount", 0);
+                int zeroLight = CliSupport.jsonInt(parsed, "zeroLightSurfaceCount", 0);
+                long durMs = CliSupport.jsonLong(parsed, "durationMs", 0L);
+                List<String> samples = new ArrayList<>();
+                for (Object rawItem : CliSupport.jsonList(parsed, "sampleDefects")) {
+                    if (samples.size() >= 8) {
+                        break;
+                    }
+                    if (rawItem instanceof Map<?, ?> itemMap) {
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> d = (Map<String, Object>) itemMap;
+                        samples.add(CliSupport.jsonStr(d, "kind", "DEFECT")
+                                + "@" + CliSupport.jsonInt(d, "cx", 0)
+                                + "," + CliSupport.jsonInt(d, "sy", 0)
+                                + "," + CliSupport.jsonInt(d, "cz", 0));
+                    }
                 }
+                return new E2aLiveEvaluator.OfflineCacheAudit(
+                        true, worldPy.toString(), staleEpoch, strataBreak, waterStep, orphans, zeroLight, durMs, samples);
+            } catch (Exception ex) {
+                err.println("[E2A_LIVE_OFFLINE_AUDIT_FAIL] " + ex.getMessage());
+                return E2aLiveEvaluator.OfflineCacheAudit.failed(worldPy.toString(), ex.getMessage());
             }
-            return new E2aLiveEvaluator.OfflineCacheAudit(
-                    true, worldPy.toString(), staleEpoch, strataBreak, waterStep, orphans, zeroLight, durMs, samples);
         } catch (Exception ex) {
-            err.println("[E2A_LIVE_OFFLINE_AUDIT_WARN] " + ex.getMessage());
-            return E2aLiveEvaluator.OfflineCacheAudit.SKIPPED;
+            err.println("[E2A_LIVE_OFFLINE_AUDIT_FAIL] " + ex.getMessage());
+            return E2aLiveEvaluator.OfflineCacheAudit.failed("", ex.getMessage());
         }
     }
 

@@ -536,8 +536,12 @@ public final class ProbeCommand {
                         http, port, "/api/inspect/pixel", "{\"center\":true}", 20).body();
                 int holes = VoxelCDebugCli.extractInt(audit, "interiorSkyHolePixelCount", 1);
                 int moats = VoxelCDebugCli.extractInt(audit, "seamMoatSkyPixelCount", 1);
-                boolean centerSky = centerXray != null && centerXray.contains("\"isSky\":true");
-                boolean ok = audit != null && audit.contains("\"ok\":true")
+                java.util.Map<String, Object> centerObj = CliSupport.parseJsonObject(centerXray);
+                java.util.Map<String, Object> gpuObj = CliSupport.jsonObj(centerObj, "gpu");
+                boolean centerSky = gpuObj.isEmpty()
+                        ? Boolean.TRUE.equals(centerObj.get("isSky"))
+                        : Boolean.TRUE.equals(gpuObj.get("isSky"));
+                boolean ok = Boolean.TRUE.equals(CliSupport.parseJsonObject(audit).get("ok"))
                         && holes == 0 && moats == 0 && !centerSky;
                 if (!ok) {
                     allOk = false;

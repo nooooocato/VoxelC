@@ -1,5 +1,10 @@
 package dev.voxelc.debug.fabric.xray;
 
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.errorJson;
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.runOnRenderThreadAsync;
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.safeMinecraft;
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.unwrapMessage;
+
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -28,7 +33,6 @@ import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter.VanillaLayerState;
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter.VanillaSectionEntry;
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter.VramSectionEntry;
 import dev.voxelc.debug.core.xray.GpuScreenHomographyMath;
-import dev.voxelc.debug.fabric.support.DebugFabricServiceSupport;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -446,21 +450,5 @@ public final class ClientLodInspectService {
         } catch (NumberFormatException _) {
             throw new IllegalArgumentException(String.format(Locale.ROOT, "Invalid integer field '%s': %s", key, el));
         }
-    }
-
-    private static <T> CompletableFuture<T> runOnRenderThreadAsync(Supplier<T> task) {
-        return DebugFabricServiceSupport.runOnRenderThreadAsync(task);
-    }
-
-    private static String unwrapMessage(Throwable ex) {
-        return DebugFabricServiceSupport.unwrapMessage(ex);
-    }
-
-    private static String errorJson(String code, String msg) {
-        return DebugFabricServiceSupport.errorJson(code, msg);
-    }
-
-    private static Minecraft safeMinecraft() {
-        return DebugFabricServiceSupport.safeMinecraft();
     }
 }

@@ -28,7 +28,11 @@ public final class DebugFabricServiceSupport {
     public static <T> CompletableFuture<T> runOnRenderThreadAsync(Supplier<T> task) {
         Minecraft mc = safeMinecraft();
         if (mc == null || mc.isSameThread()) {
-            return CompletableFuture.completedFuture(task.get());
+            try {
+                return CompletableFuture.completedFuture(task.get());
+            } catch (Throwable ex) {
+                return CompletableFuture.failedFuture(ex);
+            }
         }
         return mc.submit(task);
     }

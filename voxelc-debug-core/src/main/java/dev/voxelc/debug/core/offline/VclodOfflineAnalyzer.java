@@ -706,11 +706,22 @@ public final class VclodOfflineAnalyzer {
             }
             double min = Double.POSITIVE_INFINITY;
             double max = Double.NEGATIVE_INFINITY;
-            for (double y : waterTopYByLod.values()) {
-                min = Math.min(min, y);
-                max = Math.max(max, y);
+            int openSkySamples = 0;
+            for (Map.Entry<Integer, Double> entry : waterTopYByLod.entrySet()) {
+                int lod = entry.getKey();
+                double wy = entry.getValue();
+                if (lod >= 2) {
+                    Double lodSurf = surfaceTopYByLod.get(lod);
+                    // Exclude subterranean cave water buried under solid opaque surface inside a 64..256m super-node.
+                    if (lodSurf != null && lodSurf > wy + 1.5) {
+                        continue;
+                    }
+                }
+                openSkySamples++;
+                min = Math.min(min, wy);
+                max = Math.max(max, wy);
             }
-            return (min <= max) ? (max - min) : 0.0;
+            return (openSkySamples >= 2 && min <= max) ? (max - min) : 0.0;
         }
     }
 

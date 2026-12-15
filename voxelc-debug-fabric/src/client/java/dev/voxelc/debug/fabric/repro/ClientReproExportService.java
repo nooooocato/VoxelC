@@ -409,10 +409,6 @@ public final class ClientReproExportService {
         return DebugFabricServiceSupport.runOnRenderThreadAsync(task);
     }
 
-    private static Minecraft safeMinecraft() {
-        return DebugFabricServiceSupport.safeMinecraft();
-    }
-
     private static String unwrapMessage(Throwable ex) {
         return DebugFabricServiceSupport.unwrapMessage(ex);
     }

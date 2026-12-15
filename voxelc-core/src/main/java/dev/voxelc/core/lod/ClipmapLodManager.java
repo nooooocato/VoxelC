@@ -243,7 +243,7 @@ public final class ClipmapLodManager {
                 return lod;
             }
         }
-        return cap;
+        return limit;
     }
 
     /** Returns the highest distinct Clipmap ring before {@code ringRadiiBlocks} saturates at {@code rMax}. */

@@ -53,6 +53,7 @@ public final class NestedMonotoneResidencyController {
     private long worldEpoch;
     private int lastFailedCapacityCount;
     private boolean streamingFrozen;
+    private long lastObservedDataRevision;
 
     public NestedMonotoneResidencyController(HorizonArenaPort arenaPort) {
         this(arenaPort, DualWatermarkPressureController.ControlConfig.DEFAULT);
@@ -111,6 +112,8 @@ public final class NestedMonotoneResidencyController {
         }
 
         int physicalHeadroom = Math.max(0, pressure.sectionSlotHeadroom());
+        long currentDataRev = dataSource.dataRevision();
+        boolean dataRevisionChanged = currentDataRev != lastObservedDataRevision;
         CutSetMaskSolver.SolvePlan plan = CutSetMaskSolver.solve(
                 frameIndex,
                 worldEpoch,
@@ -121,11 +124,15 @@ public final class NestedMonotoneResidencyController {
                 directive,
                 physicalHeadroom,
                 pressureController.config().quarantineFrames(),
-                cowReplacementTickets);
+                cowReplacementTickets,
+                dataRevisionChanged);
 
         CutSetDelta delta = plan.delta();
         if (delta.isEmpty()) {
             lastFailedCapacityCount = 0;
+            if (!plan.hasPendingWork()) {
+                lastObservedDataRevision = currentDataRev;
+            }
             return new StepResult(
                     frameIndex, delta, HorizonArenaPort.ApplyResult.EMPTY,
                     pressure, directive, cache.telemetrySnapshot(), false,
@@ -137,6 +144,9 @@ public final class NestedMonotoneResidencyController {
         if (applyResult.failedCapacityCount() == 0) {
             commitPlanToCache(plan);
             lastFailedCapacityCount = 0;
+            if (!plan.hasPendingWork()) {
+                lastObservedDataRevision = currentDataRev;
+            }
         } else {
             rollbackExecuted = executeZeroByteCapacityRollback(frameIndex, plan);
             lastFailedCapacityCount = applyResult.failedCapacityCount();
@@ -160,6 +170,7 @@ public final class NestedMonotoneResidencyController {
     public void resetForEpoch(long newWorldEpoch) {
         this.worldEpoch = newWorldEpoch;
         this.lastFailedCapacityCount = 0;
+        this.lastObservedDataRevision = 0L;
         cache.resetForEpoch(newWorldEpoch);
         pressureController.reset();
         arenaPort.resetForEpoch(newWorldEpoch);

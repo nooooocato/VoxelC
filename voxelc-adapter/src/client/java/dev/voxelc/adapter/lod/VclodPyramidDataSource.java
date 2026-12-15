@@ -162,6 +162,11 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
     }
 
     @Override
+    public long dataRevision() {
+        return diskCache.pyramidDataGeneration();
+    }
+
+    @Override
     public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
         long canonical = PackedNodeKey.stripTier(canonicalNodeKey);
         int shift = PackedNodeKey.nodeShift(canonical);

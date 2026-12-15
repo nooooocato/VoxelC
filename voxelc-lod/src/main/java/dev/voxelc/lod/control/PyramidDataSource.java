@@ -50,4 +50,12 @@ public interface PyramidDataSource {
     default boolean isDataLoadPending(long canonicalNodeKey, ResidencyTier tier) {
         return false;
     }
+
+    /**
+     * Monotonic revision counter incremented whenever new RAM or disk pyramid data arrives
+     * (e.g., freshly baked {@code L1} on chunk unload or completed async page load).
+     */
+    default long dataRevision() {
+        return 0L;
+    }
 }

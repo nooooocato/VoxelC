@@ -603,6 +603,72 @@ final class NestedMonotoneControlPlaneTest {
                 "After pruning stale L0 past RD+2, far L2 must coarsen cleanly (0 stranded L1 ringMismatch)");
     }
 
+    @Test
+    void freshlyBakedRamLod1UnderAlreadySplitParentBackfillsImmediatelyOnDataRevisionBump() {
+        TestArenaPort arena = new TestArenaPort(4096);
+        NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(arena);
+
+        // Reproduce cliffRims (11, -11) / (10, -12): L2 (8..11, 4..7, -12..-9) splits into L1 while
+        // (11, 4, -11) has NOT been baked yet (hadL0SkippedChild == false!). Later (11, 4, -11) gets
+        // baked into RAM L1 and dataRevision() increments -> MUST backfill immediately (0 missingCols)!
+        long l2 = PackedNodeKey.fromSection(2, 8, 4, -12);
+        long initialL1 = PackedNodeKey.packLod0(9, 4, -11);
+        long lateBakedL1 = PackedNodeKey.packLod0(11, 4, -11);
+        boolean[] lateBakedPresent = {false};
+        long[] dataRev = {1L};
+
+        PyramidDataSource evolvingData = new PyramidDataSource() {
+            @Override
+            public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                long c = PackedNodeKey.stripTier(canonicalNodeKey);
+                if (c == l2 && tier == ResidencyTier.SUPER) {
+                    return true;
+                }
+                if (c == initialL1 && tier == ResidencyTier.L1_2M) {
+                    return true;
+                }
+                return lateBakedPresent[0] && c == lateBakedL1 && tier == ResidencyTier.L1_2M;
+            }
+
+            @Override public int deltaXzU8(long canonicalNodeKey) { return 0; }
+            @Override public int deltaYU8(long canonicalNodeKey) { return 0; }
+            @Override public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) { return 16; }
+            @Override public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) { return 0; }
+            @Override public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) { return null; }
+            @Override public long dataRevision() { return dataRev[0]; }
+
+            @Override
+            public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+                long c = PackedNodeKey.stripTier(canonicalNodeKey);
+                return hasNodeData(c, PackedNodeKey.nodeShift(c) == 0 ? ResidencyTier.L1_2M : ResidencyTier.SUPER);
+            }
+        };
+
+        LodDesiredField.CameraFieldInput cam = new LodDesiredField.CameraFieldInput(
+                0.5, 175.0, 0.5, 0.0, 0.0, -1.0,
+                70.0f, 70.0f, 720, 1.5f, 12, 32, false, 1.0f, 12.0f, 2, 4, 7, false);
+        ColumnEmptyMaskTable emptyL0 = new ColumnEmptyMaskTable();
+
+        // Phase 1: L2 admits and refines to initialL1 (hadL0SkippedChild == false!).
+        for (long f = 1; f <= 6; f++) {
+            controller.stepFrame(f, cam, emptyL0, evolvingData);
+        }
+        assertTrue(controller.cache().isResident(PackedNodeKey.withTier(initialL1, ResidencyTier.L1_2M)));
+        assertFalse(controller.cache().isResident(PackedNodeKey.withTier(lateBakedL1, ResidencyTier.L1_2M)));
+
+        // Phase 2: (11, 4, -11) is freshly baked into RAM L1 and dataRevision increments.
+        lateBakedPresent[0] = true;
+        dataRev[0] = 2L;
+        for (long f = 7; f <= 10; f++) {
+            controller.stepFrame(f, cam, emptyL0, evolvingData);
+        }
+        long lateTiered = PackedNodeKey.withTier(lateBakedL1, ResidencyTier.L1_2M);
+        assertTrue(controller.cache().isResident(lateTiered),
+                "Freshly baked RAM L1 under already-split L2 must backfill immediately on dataRevision bump");
+        assertEquals(PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                controller.cache().entry(lateTiered).state);
+    }
+
     private static void assertZeroMixedMacroColumns(PyramidResidencyCache cache, String context) {
         Map<Long, Integer> lodByCol = new HashMap<>();
         for (PyramidResidencyCache.NodeSnapshot sn : cache.inspectAllResidentNodes()) {

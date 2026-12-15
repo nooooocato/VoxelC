@@ -88,6 +88,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private volatile int cachedVanillaChunksCompiling;
     private volatile String cachedActiveWorldName = "";
     private volatile int cachedHorizonHoleCount;
+    private volatile int cachedHorizonPendingNearCount;
+    private volatile int cachedHorizonOverdueLod1Count;
     private volatile long cachedVmaAllocatedBytes;
     private volatile boolean cachedEnableVsync;
     private volatile int cachedMaxFps;
@@ -479,7 +481,9 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
         long fi = framePipeline.frameIndex();
         if (loaded) {
-            cachedHorizonHoleCount = framePipeline.gpuSession().radialHorizonPendingNearTileCount();
+            cachedHorizonPendingNearCount = framePipeline.gpuSession().radialHorizonPendingNearOnlyCount();
+            cachedHorizonOverdueLod1Count = framePipeline.gpuSession().radialHorizonOverdueLod1OnlyCount();
+            cachedHorizonHoleCount = cachedHorizonPendingNearCount;
             if (lastHorizonHoleScanFrame < 0L || (fi - lastHorizonHoleScanFrame) >= 15L) {
                 lastHorizonHoleScanFrame = fi;
                 VmaVulkanRuntime rt = framePipeline.gpuSession().runtime();
@@ -495,6 +499,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             }
         } else {
             cachedHorizonHoleCount = 0;
+            cachedHorizonPendingNearCount = 0;
+            cachedHorizonOverdueLod1Count = 0;
         }
     }
 
@@ -684,6 +690,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         host.addProperty("vclodDirtyRegions", disk.pendingDirtyRegionCount());
         host.addProperty("horizonColumnCount", framePipeline.gpuSession().radialHorizonResidentTileCount());
         host.addProperty("horizonHoleCount", cachedHorizonHoleCount);
+        host.addProperty("horizonPendingNearCount", cachedHorizonPendingNearCount);
+        host.addProperty("horizonOverdueLod1Count", cachedHorizonOverdueLod1Count);
         host.addProperty("residentSections", framePipeline.residentSections());
         return host;
     }

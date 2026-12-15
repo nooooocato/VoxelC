@@ -358,6 +358,15 @@ public final class E2aLiveCommand {
         long vramUsedBytes = Math.max(0L, VoxelCDebugCli.extractLong(statusEnd, "vramUsedBytes", 0L));
         double vramUsedMiB = vramUsedBytes / (1024.0 * 1024.0);
         int horizonHoleCount = VoxelCDebugCli.extractInt(statusEnd, "horizonHoleCount", 0);
+        if (horizonHoleCount > 0) {
+            err.printf(Locale.ROOT,
+                    "[HORIZON_HOLE_DETAIL] total=%d pendingNear=%d overdueLod1=%d dirtyRegions=%d terrainPending=%d%n",
+                    horizonHoleCount,
+                    VoxelCDebugCli.extractInt(statusEnd, "horizonPendingNearCount", -1),
+                    VoxelCDebugCli.extractInt(statusEnd, "horizonOverdueLod1Count", -1),
+                    VoxelCDebugCli.extractInt(statusEnd, "vclodDirtyRegions", -1),
+                    VoxelCDebugCli.extractInt(statusEnd, "terrainPendingCount", -1));
+        }
         int liveThreads = VoxelCDebugCli.extractInt(statusEnd, "liveThreadCount", 0);
         int vpW = VoxelCDebugCli.extractInt(statusEnd, "viewportWidth", 2560);
         int vpH = VoxelCDebugCli.extractInt(statusEnd, "viewportHeight", 1440);

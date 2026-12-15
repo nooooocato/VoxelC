@@ -306,6 +306,14 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         return radialHorizonStreamer.pendingNearTileCount();
     }
 
+    int radialHorizonPendingNearOnlyCount() {
+        return radialHorizonStreamer.pendingNearOnlyCount();
+    }
+
+    int radialHorizonOverdueLod1OnlyCount() {
+        return radialHorizonStreamer.overdueLod1OnlyCount();
+    }
+
     boolean drainAndUploadSections(
             VmaVulkanRuntime runtime,
             TerrainCoordinator coordinator,

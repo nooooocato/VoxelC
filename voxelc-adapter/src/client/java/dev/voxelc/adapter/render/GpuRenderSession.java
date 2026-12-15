@@ -516,6 +516,14 @@ public final class GpuRenderSession implements AutoCloseable {
         return closed ? 0 : sectionResidency.radialHorizonPendingNearTileCount();
     }
 
+    public int radialHorizonPendingNearOnlyCount() {
+        return closed ? 0 : sectionResidency.radialHorizonPendingNearOnlyCount();
+    }
+
+    public int radialHorizonOverdueLod1OnlyCount() {
+        return closed ? 0 : sectionResidency.radialHorizonOverdueLod1OnlyCount();
+    }
+
     /**
      * Executes the full 11-pass compute pipeline, copies {@code overlayColor}/{@code overlayDepth}
      * into Renderpearl's resolve targets if needed, and draws the fullscreen resolve pass onto

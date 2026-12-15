@@ -208,6 +208,87 @@ public uint unpackQuadMacroPorosityAo2(QuadData q)
     return (q.word1 >> 22u) & 0x3u;
 }
 
+// --- Track L-2 / Stage-3 Clean CanvasSurface & Post-TMU macroOpticalAux Contract ---
+// Bit-aligned 1:1 with U3.5 uHorizonReliefShadow[31:16] so Stream 0 (LOD 0..4) and
+// Stream 3 (LOD 5..7) share identical downstream optical decoders with zero bit-shuffling:
+//   [19:16] canopyDensity4   (on WATER: waterDepth4)
+//   [23:20] macroAo4         (on WATER: seabedLuma4)
+//   [27:24] canopyThickness4 (on WATER: seabedHue2)
+//   [31:28] skyLight4
+public static const uint MACRO_AUX_DENSITY_OR_DEPTH_SHIFT = 16u;
+public static const uint MACRO_AUX_AO_OR_SEABED_LUMA_SHIFT = 20u;
+public static const uint MACRO_AUX_THICKNESS_OR_HUE_SHIFT = 24u;
+public static const uint MACRO_AUX_SKYLIGHT_SHIFT = 28u;
+
+public struct CanvasSurface
+{
+    public float3 baseAlbedo;      // Strictly tex * biomeTint (0% floraSplat / water Beer-Lambert / porosityAo2)
+    public float  ao;              // Smooth corner AO (LOD 0) or porosityAo2-derived AO (LOD >= 1)
+    public float  blockLight;      // Smooth blockLight (LOD 0) or macro blk4 (LOD >= 1), strictly [0..15]
+    public float  skyLight;        // Smooth skyLight (LOD 0) or macro sky4 (LOD >= 1), strictly [0..15]
+    public float  emissive;        // Strictly MaterialEntry.lightEmission / isMaterialEmissive (never macro blk4)
+    public uint   macroOpticalAux; // Post-TMU branchless U3.5-aligned [31:16] macro optical metadata
+};
+
+// Post-TMU branchless ARGB8-in-place packer for macroOpticalAux (bit-aligned with U3.5 uHorizonReliefShadow[31:16]).
+[ForceInline]
+public uint packMacroOpticalAux(
+    uint rawPaletteArgb,
+    QuadData q,
+    bool isMacro,
+    bool isMacroWater,
+    bool isFloraSplat)
+{
+    let porAo2 = unpackQuadMacroPorosityAo2(q);
+    let densityOrDepth = select(isMacroWater | isFloraSplat, (rawPaletteArgb >> 12u) & 0x000F0000u, 0u);
+    let aoOrSeabedLuma = select(isMacroWater, (rawPaletteArgb >> 4u) & 0x00F00000u, (porAo2 * 5u) << 20u);
+    let thickOrHue = select(isMacroWater, porAo2 << 24u, 0u);
+    let sky4 = (q.word0 << 1u) & 0xF0000000u;
+    return select(isMacro, densityOrDepth | aoOrSeabedLuma | thickOrHue | sky4, 0u);
+}
+
+[ForceInline]
+public uint unpackMacroAuxCanopyDensity4(uint macroOpticalAux)
+{
+    return (macroOpticalAux >> MACRO_AUX_DENSITY_OR_DEPTH_SHIFT) & 0xFu;
+}
+
+[ForceInline]
+public uint unpackMacroAuxWaterDepth4(uint macroOpticalAux)
+{
+    return unpackMacroAuxCanopyDensity4(macroOpticalAux);
+}
+
+[ForceInline]
+public uint unpackMacroAuxMacroAo4(uint macroOpticalAux)
+{
+    return (macroOpticalAux >> MACRO_AUX_AO_OR_SEABED_LUMA_SHIFT) & 0xFu;
+}
+
+[ForceInline]
+public uint unpackMacroAuxSeabedLuma4(uint macroOpticalAux)
+{
+    return unpackMacroAuxMacroAo4(macroOpticalAux);
+}
+
+[ForceInline]
+public uint unpackMacroAuxCanopyThickness4(uint macroOpticalAux)
+{
+    return (macroOpticalAux >> MACRO_AUX_THICKNESS_OR_HUE_SHIFT) & 0xFu;
+}
+
+[ForceInline]
+public uint unpackMacroAuxSeabedHue2(uint macroOpticalAux)
+{
+    return (macroOpticalAux >> MACRO_AUX_THICKNESS_OR_HUE_SHIFT) & 0x3u;
+}
+
+[ForceInline]
+public uint unpackMacroAuxSkyLight4(uint macroOpticalAux)
+{
+    return (macroOpticalAux >> MACRO_AUX_SKYLIGHT_SHIFT) & 0xFu;
+}
+
 // --- 2.5 TileWorkItem (16 Bytes, std430 ArrayStride = 16) ---
 public struct TileWorkItem
 {

@@ -1790,6 +1790,45 @@ final class RadialHorizonQuadtreeStreamerTest {
         }
     }
 
+    @Test
+    void fastFlightRefinesApproachingConcentricRingsEvenWhilePhaseAInstallsNewSkeletons(@TempDir Path tempDir)
+            throws Exception {
+        seedPyramidGrid(tempDir, "fast_flight_rings", -2, 3);
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            cache.switchWorldScope("fast_flight_rings");
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {64.0f, 192.0f, 384.0f, 700.0f, 1280.0f};
+            long frame = 1L;
+            // Warm initial position so pages around (0, 0) are cached in RAM.
+            for (int i = 0; i < 12; i++) {
+                streamer.pump(arena, cache, radii, null, 8.0, 8.0, 4, 64, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            // Preload page super-nodes so flight ticks test pure scheduling without disk I/O wait.
+            for (int pz = -2; pz <= 3; pz++) {
+                for (int px = -2; px <= 3; px++) {
+                    for (int lod = 2; lod <= 4; lod++) {
+                        cache.loadSuperNodePageSync(lod, px, pz);
+                    }
+                }
+            }
+            // Advance camera at 90 m/s (+Z) across 6 frames while new far LOD 4 roots enter the horizon.
+            double camZ = 8.0;
+            for (int step = 0; step < 6; step++) {
+                camZ += 32.0;
+                streamer.pump(arena, cache, radii, null,
+                        8.0, camZ, 4, 64, 4, frame++, 16, 4L * 1024L * 1024L,
+                        null, 0.0, 1.0, 90.0, 32);
+                waitForAsyncLoads(cache);
+            }
+            assertTrue(countNodesAtShift(arena, 2) > 0 && countNodesAtShift(arena, 3) > 0,
+                    "Fast flight must continuously refine approaching LOD 2/3 concentric rings without waiting to stop"
+                            + " (lod2=" + countNodesAtShift(arena, 2) + ", lod3=" + countNodesAtShift(arena, 3) + ")");
+        }
+    }
+
     private static int countLodSectionsAtLod(VmaRegionArena arena, int lod) {
         int count = 0;
         for (int s = 0; s < arena.activeSectionSlotBound(); s++) {

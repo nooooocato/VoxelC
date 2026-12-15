@@ -631,7 +631,7 @@ public final class E2aLiveCommand {
         int fwdSeamMoatPx = VoxelCDebugCli.extractInt(fwdAudit, "seamMoatSkyPixelCount", 0);
         int fwdRingMis = VoxelCDebugCli.extractInt(fwdAudit, "lodRingMismatchSlotCount", 0);
         int fwdMissingCols = VoxelCDebugCli.extractInt(fwdAudit, "missingColumns", 0);
-        if (fwdHolePx > 0 || fwdRingMis > E2aLiveEvaluator.Thresholds.MAX_FAST_FLIGHT_FWD_RING_MIS) {
+        if (fwdHolePx > 0 || fwdSeamMoatPx > 0 || fwdRingMis > E2aLiveEvaluator.Thresholds.MAX_FAST_FLIGHT_FWD_RING_MIS) {
             logHoleClusterDiagnostic(http, port, "e2a_live_fast_fwd", fwdAudit, err);
         }
 

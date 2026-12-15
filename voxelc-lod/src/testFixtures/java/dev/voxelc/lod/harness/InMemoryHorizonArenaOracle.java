@@ -134,20 +134,24 @@ public final class InMemoryHorizonArenaOracle implements HorizonArenaPort {
         int retired = 0;
         int failedCap = 0;
 
-        for (long key : delta.hideKeys()) {
-            ResidentSlot slot = residentByTieredKey.get(key);
-            if (slot != null && !slot.hidden) {
-                slot.hidden = true;
-                updateColumnCoverage(slot, -1);
-                hidden++;
-            }
-        }
+        // Canonical L-1a CutSetDelta order: unhideKeys -> retireKeys -> uploads -> hideKeys
+        // so Frame-1 bootstrap deltas that upload and immediately hide a straddling root stay atomic.
         for (long key : delta.unhideKeys()) {
             ResidentSlot slot = residentByTieredKey.get(key);
             if (slot != null && slot.hidden) {
                 slot.hidden = false;
                 updateColumnCoverage(slot, +1);
                 unhidden++;
+            }
+        }
+        for (long key : delta.retireKeys()) {
+            ResidentSlot removed = residentByTieredKey.remove(key);
+            if (removed != null) {
+                if (!removed.hidden) {
+                    updateColumnCoverage(removed, -1);
+                }
+                quarantineQueue.addLast(new QuarantinedSlot(delta.frameIndex(), removed));
+                retired++;
             }
         }
         for (UploadTicket ticket : delta.uploads()) {
@@ -199,14 +203,12 @@ public final class InMemoryHorizonArenaOracle implements HorizonArenaPort {
                 uploaded++;
             }
         }
-        for (long key : delta.retireKeys()) {
-            ResidentSlot removed = residentByTieredKey.remove(key);
-            if (removed != null) {
-                if (!removed.hidden) {
-                    updateColumnCoverage(removed, -1);
-                }
-                quarantineQueue.addLast(new QuarantinedSlot(delta.frameIndex(), removed));
-                retired++;
+        for (long key : delta.hideKeys()) {
+            ResidentSlot slot = residentByTieredKey.get(key);
+            if (slot != null && !slot.hidden) {
+                slot.hidden = true;
+                updateColumnCoverage(slot, -1);
+                hidden++;
             }
         }
         return new ApplyResult(uploaded, hidden, unhidden, retired, failedCap);

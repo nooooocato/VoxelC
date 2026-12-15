@@ -1,6 +1,10 @@
 package dev.voxelc.lod.control;
 
 import dev.voxelc.lod.VclodV5Codec;
+import dev.voxelc.lod.harness.ResidencyControllerDriver;
+import dev.voxelc.lod.harness.ResidencyFuzzOracle;
+import dev.voxelc.lod.harness.ResidencyFuzzVerdict;
+import dev.voxelc.lod.harness.TimelineFrame;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.schema.layout.QuadDirection;
@@ -9,8 +13,10 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.SplittableRandom;
 import org.junit.jupiter.api.Test;
 
@@ -436,7 +442,154 @@ final class PyramidResidencyFuzzTest {
         assertTrue(totalCoarsenEvents > 0, "Fuzz must exercise 0-B coarsening transitions");
         assertTrue(totalRollbacks > 0 || arena.totalForcedCapacityInjections >= 0,
                 "Fuzz exercised forced FAILED_CAPACITY paths cleanly");
-        assertTrue(elapsedMs < 2_000L,
-                "10,000-frame fuzz must complete in < 2.0 s, took " + elapsedMs + " ms");
+        boolean jacocoInstrumented = java.lang.management.ManagementFactory.getRuntimeMXBean()
+                .getInputArguments().stream().anyMatch(arg -> arg.contains("jacoco"));
+        long maxElapsedMs = jacocoInstrumented ? 10_000L : 2_000L;
+        assertTrue(elapsedMs < maxElapsedMs,
+                "10,000-frame fuzz must complete in < " + maxElapsedMs + " ms, took " + elapsedMs + " ms");
+    }
+
+    /**
+     * Bridges real {@code 1A} {@link NestedMonotoneResidencyController} directly into independent
+     * {@code T-1} {@link ResidencyFuzzOracle#runStandardSoak(long, ResidencyControllerDriver)}.
+     */
+    private static final class RealControllerOracleDriver implements ResidencyControllerDriver {
+        private static final int SURFACE_SEC_Y = FuzzPyramidDataSource.SURFACE_SEC_Y;
+        private static final int L0_QUADS = 120;
+
+        private final FuzzPyramidDataSource dataSource = new FuzzPyramidDataSource();
+        private final ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
+        private final Set<Long> demolishedCols = new HashSet<>();
+        private final Set<Long> liveL0Keys = new HashSet<>();
+        private HorizonArenaPort boundArena;
+        private NestedMonotoneResidencyController controller;
+        private long worldEpoch;
+
+        private void ensureBound(HorizonArenaPort arena) {
+            if (controller == null || boundArena != arena) {
+                boundArena = arena;
+                controller = new NestedMonotoneResidencyController(arena);
+            }
+        }
+
+        @Override
+        public void onDimensionReset(long newWorldEpoch, HorizonArenaPort arena) {
+            ensureBound(arena);
+            this.worldEpoch = newWorldEpoch;
+            this.demolishedCols.clear();
+            this.liveL0Keys.clear();
+            this.l0Mask.clear();
+            this.controller.resetForEpoch(newWorldEpoch);
+        }
+
+        @Override
+        public StepOutcome stepFrame(TimelineFrame frame, HorizonArenaPort arena) {
+            ensureBound(arena);
+            List<Long> l0Retires = new ArrayList<>();
+            List<UploadTicket> l0Uploads = new ArrayList<>();
+
+            // 1. Apply L0 unloads (retiring live L0 slots; non-demolished sections revert to unknown so L1 unhides).
+            for (long rawKey : frame.unloadedL0Sections()) {
+                int cx = PackedNodeKey.originSectionX(rawKey);
+                int sy = PackedNodeKey.originSectionY(rawKey);
+                int cz = PackedNodeKey.originSectionZ(rawKey);
+                long tieredL0 = PackedNodeKey.withTier(PackedNodeKey.packLod0(cx, sy, cz), ResidencyTier.L0_LIVE);
+                if (liveL0Keys.remove(tieredL0)) {
+                    l0Retires.add(tieredL0);
+                }
+                long colKey = TimelineFrame.packColumnKey(cx, cz);
+                if (!demolishedCols.contains(colKey)) {
+                    l0Mask.setSectionState(cx, sy, cz, false, false);
+                }
+            }
+
+            // 2. Apply L0 arrivals (uploading live L0 slots and marking l0Known=true, empty=false).
+            for (long rawKey : frame.arrivedL0Sections()) {
+                int cx = PackedNodeKey.originSectionX(rawKey);
+                int sy = PackedNodeKey.originSectionY(rawKey);
+                int cz = PackedNodeKey.originSectionZ(rawKey);
+                long colKey = TimelineFrame.packColumnKey(cx, cz);
+                if (demolishedCols.contains(colKey)) {
+                    continue;
+                }
+                long tieredL0 = PackedNodeKey.withTier(PackedNodeKey.packLod0(cx, sy, cz), ResidencyTier.L0_LIVE);
+                if (liveL0Keys.add(tieredL0)) {
+                    l0Uploads.add(new UploadTicket(
+                            tieredL0, 0, 0, false, false, false, L0_QUADS, 0, frame.frameIndex()));
+                }
+                l0Mask.setSectionState(cx, sy, cz, true, false);
+            }
+
+            // 3. Apply EMPTY_RESIDENT demolitions (retiring any L0 slot and locking l0Known=true, empty=true).
+            for (long demCol : frame.demolishedEmptyColumns()) {
+                demolishedCols.add(demCol);
+                int cx = TimelineFrame.unpackColumnX(demCol);
+                int cz = TimelineFrame.unpackColumnZ(demCol);
+                long tieredL0 = PackedNodeKey.withTier(
+                        PackedNodeKey.packLod0(cx, SURFACE_SEC_Y, cz), ResidencyTier.L0_LIVE);
+                if (liveL0Keys.remove(tieredL0)) {
+                    l0Retires.add(tieredL0);
+                }
+                l0Mask.setSectionState(cx, SURFACE_SEC_Y, cz, true, true);
+            }
+
+            if (!l0Retires.isEmpty() || !l0Uploads.isEmpty()) {
+                long[] retireArr = new long[l0Retires.size()];
+                for (int i = 0; i < l0Retires.size(); i++) {
+                    retireArr[i] = l0Retires.get(i);
+                }
+                arena.applyDelta(new CutSetDelta(
+                        frame.frameIndex(), worldEpoch, l0Uploads, new long[0], new long[0], retireArr));
+            }
+
+            double yawRad = Math.toRadians(frame.yawDeg());
+            double pitchRad = Math.toRadians(frame.pitchDeg());
+            double lookX = -Math.sin(yawRad) * Math.cos(pitchRad);
+            double lookY = -Math.sin(pitchRad);
+            double lookZ = Math.cos(yawRad) * Math.cos(pitchRad);
+
+            LodDesiredField.CameraFieldInput camera = new LodDesiredField.CameraFieldInput(
+                    frame.camX(), frame.camY(), frame.camZ(),
+                    lookX, lookY, lookZ,
+                    70.0f, 70.0f, 720, 2.5f,
+                    frame.renderDistanceChunks(), 24,
+                    false, 1.0f, 12.0f,
+                    3, SURFACE_SEC_Y, SURFACE_SEC_Y, true);
+
+            NestedMonotoneResidencyController.StepResult step =
+                    controller.stepFrame(frame.frameIndex(), camera, l0Mask, dataSource);
+
+            List<UploadTicket> horizonUploads = step.emittedDelta().uploads();
+            List<Long> diskBound = new ArrayList<>(horizonUploads.size());
+            for (UploadTicket ticket : horizonUploads) {
+                if (!ticket.derivedChild()) {
+                    diskBound.add(PackedNodeKey.stripTier(ticket.tieredNodeKey()));
+                }
+            }
+            long[] diskKeys = new long[diskBound.size()];
+            for (int i = 0; i < diskBound.size(); i++) {
+                diskKeys[i] = diskBound.get(i);
+            }
+            return new StepOutcome(step.directive().admissionPaused(), diskKeys);
+        }
+    }
+
+    @Test
+    void realNestedMonotoneControllerPassesIndependentT1TenThousandFrameResidencyFuzzOracle() {
+        RealControllerOracleDriver driver = new RealControllerOracleDriver();
+        ResidencyFuzzVerdict verdict = ResidencyFuzzOracle.runStandardSoak(0x2026_1216_A1L, driver);
+
+        assertTrue(verdict.passed(),
+                "Real 1A NestedMonotoneResidencyController must pass T-1 ResidencyFuzzOracle: " + verdict.toJson());
+        assertEquals(10_000, verdict.totalFrames());
+        assertEquals(0, verdict.holeCount(), "0 holes");
+        assertEquals(0, verdict.overlapCount(), "0 overlaps");
+        assertEquals(0, verdict.oomCount(), "0 OOM");
+        assertTrue(verdict.pausedFrameRatio() <= ResidencyFuzzVerdict.MAX_PAUSED_FRAME_RATIO,
+                "pausedFrameRatio <= 10%, got " + verdict.pausedFrameRatio());
+        assertEquals(0, verdict.pEvictBangBangCycles(), "0 bang-bang cycles");
+        assertEquals(0, verdict.unstrippedTierKeyViolations(), "0 unstripped disk keys");
+        assertEquals(0, verdict.ghostEmptyResurrectionCount(), "0 ghost empty resurrections");
+        assertEquals(0, driver.dataSource.unstrippedKeyQueries, "0 unstripped data-source queries");
     }
 }

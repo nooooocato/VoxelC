@@ -1276,6 +1276,13 @@ public final class CutSetMaskSolver {
                     continue;
                 }
                 for (int sy = y0; sy < y0 + ext; sy++) {
+                    if (colLive && mask.isL0Occupied(sx, sy, sz)) {
+                        sawL0 = true;
+                        if (sawNonL0) {
+                            return L0Coverage.PARTIAL;
+                        }
+                        continue;
+                    }
                     if (!dataSource.hasNonEmptyTerrainInBounds(PackedNodeKey.packLod0(sx, sy, sz))) {
                         continue;
                     }

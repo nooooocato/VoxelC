@@ -28,14 +28,23 @@ public record CameraView(
         int maxFrustumDistance,
         boolean bypassCaveCulling,
         RenderDebugFilter renderFilter,
-        float angularVelocityDegPerSec
+        float angularVelocityDegPerSec,
+        boolean cameraUnderSolidRoofHint
 ) {
+    public CameraView(
+            double camX, double camY, double camZ, float[] frustumPlanes,
+            int bfsMaxDistance, int maxFrustumDistance,
+            boolean bypassCaveCulling, RenderDebugFilter renderFilter, float angularVelocityDegPerSec) {
+        this(camX, camY, camZ, frustumPlanes, bfsMaxDistance, maxFrustumDistance,
+                bypassCaveCulling, renderFilter, angularVelocityDegPerSec, false);
+    }
+
     public CameraView(
             double camX, double camY, double camZ, float[] frustumPlanes,
             int bfsMaxDistance, int maxFrustumDistance,
             boolean bypassCaveCulling, boolean maskFarLodRings) {
         this(camX, camY, camZ, frustumPlanes, bfsMaxDistance, maxFrustumDistance,
-                bypassCaveCulling, RenderDebugFilter.forDiffCompare(maskFarLodRings), 0.0f);
+                bypassCaveCulling, RenderDebugFilter.forDiffCompare(maskFarLodRings), 0.0f, false);
     }
 
     public CameraView {
@@ -111,6 +120,25 @@ public record CameraView(
     ) {
         return new CameraView(
                 camX, camY, camZ, frustumPlanes,
-                bfsMaxDistance, maxFrustumDistance, bypassCaveCulling, renderFilter, angularVelocityDegPerSec);
+                bfsMaxDistance, maxFrustumDistance, bypassCaveCulling, renderFilter, angularVelocityDegPerSec, false);
+    }
+
+    /** Convenience factory accepting an explicit {@code cameraUnderSolidRoofHint} for cave-BFS {@code L1} suppression. */
+    public static CameraView of(
+            double camX,
+            double camY,
+            double camZ,
+            float[] frustumPlanes,
+            int bfsMaxDistance,
+            int maxFrustumDistance,
+            boolean bypassCaveCulling,
+            RenderDebugFilter renderFilter,
+            float angularVelocityDegPerSec,
+            boolean cameraUnderSolidRoofHint
+    ) {
+        return new CameraView(
+                camX, camY, camZ, frustumPlanes,
+                bfsMaxDistance, maxFrustumDistance, bypassCaveCulling, renderFilter,
+                angularVelocityDegPerSec, cameraUnderSolidRoofHint);
     }
 }

@@ -255,6 +255,23 @@ public final class SectionPayloadPacker {
     }
 
     /**
+     * Packs raw macro Stream-0 voxel quads (e.g. from {@code ClipDerivedChildBuilder}) with exact
+     * direction-bucket {@code dirEnds} and {@code uniformLight} hints.
+     */
+    public static PackedSectionPayload packMacroVoxelQuads(
+            int lodLevel,
+            int[] packedVoxelQuads,
+            int[] rawPalette,
+            short visibilityMask,
+            byte uniformLight,
+            boolean fine1mCells) {
+        int palLen = rawPalette != null ? rawPalette.length : 0;
+        return packMacroWordsPreExpanded(
+                lodLevel, packedVoxelQuads, EMPTY_BYTES, 0, 0, false,
+                rawPalette, palLen, visibilityMask, uniformLight, fine1mCells);
+    }
+
+    /**
      * Packs a canonical {@code nodeShift = 2..4} super-node with pack-time {@code dSurv <= 650 m}-filtered
      * {@code LOD 2 P3 <= 48} gating ({@code skipped} when {@code STATIC_GENERAL_QUAD >= 64%}).
      */

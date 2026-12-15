@@ -158,7 +158,7 @@ public final class SectionVisibilityTraverser {
 
         int camLy = camSecY - winMinY;
         boolean cameraUnderSolidRoof = camLy >= 0 && camLy < WINDOW_DIM_Y
-                && isCameraUnderSolidRoof(arena, camLy);
+                && (view.cameraUnderSolidRoofHint() || isCameraUnderSolidRoof(arena, camLy));
 
         if (!cameraUnderSolidRoof) {
             if (camLy >= 0 && camLy < WINDOW_DIM_Y) {

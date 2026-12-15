@@ -176,23 +176,20 @@ public final class DualWatermarkPressureController {
             pausedFrames++;
         }
 
-        // N+3 quarantine-aware retirement sizing: subtract already-retiring slots so we do not over-evict during N+3 lag.
-        int cap = Math.max(1, snapshot.sectionSlotsCapacity());
+        // N+3 quarantine-aware retirement sizing across ALL 5 GPU arena pools (section, light, biome, voxel, general):
+        // subtract already-retiring slots so we neither over-evict during N+3 lag nor stall on a tighter non-slot pool.
         int projectedResident = Math.max(0, snapshot.sectionSlotsResident() - snapshot.quarantinePendingSlots());
         int targetRetireSlots = 0;
         if (admissionPaused) {
-            int targetResident = (int) Math.floor(cap * config.pausedTargetEvictRatio());
-            if (projectedResident > targetResident) {
-                targetRetireSlots = projectedResident - targetResident;
-            }
+            targetRetireSlots = computeRetireSlotsForTargetRatio(
+                    snapshot, projectedResident, pEvict, config.pausedTargetEvictRatio());
         } else if (pEvict > config.proactiveCoarsenEvictThreshold()) {
-            int gentleTarget = (int) Math.floor(cap * config.unlatchEvictThreshold());
-            if (projectedResident > gentleTarget) {
-                targetRetireSlots = Math.min(config.maxCoarsenOperationsPerFrame(), projectedResident - gentleTarget);
-            }
+            int needed = computeRetireSlotsForTargetRatio(
+                    snapshot, projectedResident, pEvict, config.unlatchEvictThreshold());
+            targetRetireSlots = Math.min(config.maxCoarsenOperationsPerFrame(), needed);
         }
 
-        // Paced readmission: headroom / T_compile bounded to stay strictly below P_admit = 0.85.
+        // Paced readmission: headroom / T_compile bounded across ALL 5 pools to stay strictly below P_admit = 0.85.
         // Never speculatively admit net-new slots on a frame that is proactively coarsening (prevents self-fighting).
         int maxNewAdmissionSlots = 0;
         long framesSinceUnlatch = sawUnlatchWithRecentRelatchWindow
@@ -204,10 +201,7 @@ public final class DualWatermarkPressureController {
             double rampCeiling = Math.min(config.pauseAdmitThreshold(),
                     (config.unlatchEvictThreshold() + config.pauseAdmitThreshold()) * 0.5);
             double ceilingRatio = inPostUnlatchRamp ? rampCeiling : config.pauseAdmitThreshold();
-            int admitCeilingSlots = (int) Math.floor(cap * ceilingRatio) - 1;
-            int usedSlots = snapshot.sectionSlotsResident() + snapshot.netNewInflightSectionSlots();
-            int headroomToWatermark = Math.max(0, admitCeilingSlots - usedSlots);
-            headroomToWatermark = Math.min(headroomToWatermark, snapshot.sectionSlotHeadroom());
+            int headroomToWatermark = computeMultiPoolAdmissionHeadroom(snapshot, ceilingRatio, pAdmit);
             if (headroomToWatermark > 0) {
                 double tCompile = Math.max(config.minCompileTimeMs(), snapshot.compileTimeEmaMs());
                 // Damp post-unlatch readmission across the N+3 settle window to prevent rebound above 0.85.
@@ -243,6 +237,69 @@ public final class DualWatermarkPressureController {
                 pAdmit,
                 pEvict,
                 snapshot.compileTimeEmaMs());
+    }
+
+    private static int computeRetireSlotsForTargetRatio(
+            ArenaPressureSnapshot snapshot,
+            int projectedResidentSlots,
+            double pEvict,
+            double targetRatio) {
+        int needed = 0;
+        int secCap = snapshot.sectionSlotsCapacity();
+        if (secCap > 0) {
+            int secTarget = (int) Math.floor(secCap * targetRatio);
+            needed = Math.max(needed, projectedResidentSlots - secTarget);
+        }
+        int lightCap = snapshot.lightGridCapacity();
+        if (lightCap > 0) {
+            int projectedLight = Math.max(0, snapshot.lightGridResident() - snapshot.quarantinePendingSlots());
+            int lightTarget = (int) Math.floor(lightCap * targetRatio);
+            needed = Math.max(needed, projectedLight - lightTarget);
+        }
+        int biomeCap = snapshot.biomePaletteCapacity();
+        if (biomeCap > 0) {
+            int projectedBiome = Math.max(0, snapshot.biomePaletteResident() - snapshot.quarantinePendingSlots());
+            int biomeTarget = (int) Math.floor(biomeCap * targetRatio);
+            needed = Math.max(needed, projectedBiome - biomeTarget);
+        }
+        int curResident = snapshot.sectionSlotsResident();
+        if (curResident > 0 && projectedResidentSlots > 0 && pEvict > targetRatio) {
+            double keepFraction = (double) projectedResidentSlots / (double) curResident;
+            double projectedPEvict = pEvict * keepFraction;
+            if (projectedPEvict > targetRatio) {
+                int proportional = (int) Math.ceil(projectedResidentSlots * (1.0 - (targetRatio / projectedPEvict)));
+                needed = Math.max(needed, proportional);
+            }
+        }
+        return Math.max(0, needed);
+    }
+
+    private static int computeMultiPoolAdmissionHeadroom(
+            ArenaPressureSnapshot snapshot,
+            double ceilingRatio,
+            double pAdmit) {
+        if (pAdmit >= ceilingRatio) {
+            return 0;
+        }
+        int secCap = Math.max(1, snapshot.sectionSlotsCapacity());
+        int secCeiling = (int) Math.floor(secCap * ceilingRatio) - 1;
+        int secUsed = snapshot.sectionSlotsResident() + snapshot.netNewInflightSectionSlots();
+        int headroom = Math.max(0, secCeiling - secUsed);
+        headroom = Math.min(headroom, snapshot.sectionSlotHeadroom());
+
+        int lightCap = snapshot.lightGridCapacity();
+        if (lightCap > 0) {
+            int lightCeiling = (int) Math.floor(lightCap * ceilingRatio) - 1;
+            int lightUsed = snapshot.lightGridResident() + snapshot.netNewInflightSectionSlots();
+            headroom = Math.min(headroom, Math.max(0, lightCeiling - lightUsed));
+        }
+        int biomeCap = snapshot.biomePaletteCapacity();
+        if (biomeCap > 0) {
+            int biomeCeiling = (int) Math.floor(biomeCap * ceilingRatio) - 1;
+            int biomeUsed = snapshot.biomePaletteResident() + snapshot.netNewInflightSectionSlots();
+            headroom = Math.min(headroom, Math.max(0, biomeCeiling - biomeUsed));
+        }
+        return Math.max(0, headroom);
     }
 
     /** Counts strictly net-new upload tickets (excluding {@code replacesExistingSlot == true} COW re-bakes). */

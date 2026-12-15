@@ -185,4 +185,33 @@ public final class LodParameterSolver {
             }
         }
     }
+
+    /** Minimum hysteresis band in blocks ({@code 2} chunks = {@code 32} blocks) preventing ring thrashing. */
+    public static final float HYSTERESIS_BLOCKS = 32.0f;
+
+    /**
+     * Returns {@code true} when the camera has no direct sky access and lies at least {@code 16 m}
+     * beneath the column's solid roof heightmap (preventing false triggers under open canopies/awnings).
+     */
+    public static boolean isCameraUnderSolidRoof(
+            boolean hasDirectSkyAbove, int camBlockY, int solidRoofTopY) {
+        return !hasDirectSkyAbove
+                && solidRoofTopY != Integer.MIN_VALUE
+                && solidRoofTopY >= camBlockY + 16;
+    }
+
+    /** Stateless base Clipmap ring selection ({@code [0..maxActiveLod]}) without hysteresis. */
+    public static int selectBaseLod(double ringDist, float[] ringRadiiBlocks, int maxActiveLod) {
+        int cap = Math.clamp(maxActiveLod, 0, CLIPMAP_CASCADE_COUNT - 1);
+        if (cap <= 0 || ringRadiiBlocks == null || ringRadiiBlocks.length == 0) {
+            return 0;
+        }
+        int limit = Math.min(cap, ringRadiiBlocks.length);
+        for (int lod = 0; lod < limit; lod++) {
+            if (ringDist <= ringRadiiBlocks[lod]) {
+                return lod;
+            }
+        }
+        return limit;
+    }
 }

@@ -1145,4 +1145,92 @@ final class VclodV5CodecTest {
         assertEquals(62.8879f, maxUpWorldY(fineOceanLod2, 2), 1e-3f,
                 "fine1m ocean sidecar cells without dir==2 quads must inherit fine1m water topDrop4 (62.888m), not 63.888m");
     }
+
+    @Test
+    void geometryEpoch5DeltaXzYQuantizationRoundTripsAndStripsTierBits() {
+        assertEquals(5, VclodV5Codec.CURRENT_GEOMETRY_EPOCH,
+                "Adding 2B (delta_xz, delta_y) page header fields must bump CURRENT_GEOMETRY_EPOCH to 5");
+        ByteBuffer legacyHdr = ByteBuffer.allocate(VclodV5Codec.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        VclodV5Codec.writeHeader(legacyHdr, 0, 4, 0x1111L, 1, 64, 0x2222);
+        assertEquals(VclodV5Codec.HeaderStatus.HARD_DROP_GEOMETRY_EPOCH,
+                VclodV5Codec.parseAndValidateHeader(legacyHdr, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0x1111L).status());
+
+        assertEquals(0, VclodV5Codec.encodeDeltaMeters(-1.0f));
+        assertEquals(0, VclodV5Codec.encodeDeltaMeters(0.0f));
+        assertEquals(1, VclodV5Codec.encodeDeltaMeters(0.125f));
+        assertEquals(0.125f, VclodV5Codec.decodeDeltaMeters(1), 1e-5f);
+        assertEquals(255, VclodV5Codec.encodeDeltaMeters(100.0f));
+
+        long baseKey = PackedNodeKey.fromSection(0, 2, 4, 6);
+        long dirtyTierKey = PackedNodeKey.withTier(baseKey, 2);
+        int[] vq = {
+                QuadData.packWord0Raw(0, 0, 0, 4, 4, 2, 0xF0, true),
+                QuadData.packWord1Raw(1, false, false, 0, 3, 0)
+        };
+        VclodV5Codec.PageNodeEntry withDelta = new VclodV5Codec.PageNodeEntry(
+                dirtyTierKey, (byte) 1, (byte) 0, (byte) 0xF0, SectionVisibilityBuilder.ALL_VISIBLE,
+                (short) 64, (short) 79, vq, new int[0], new int[]{0xFFFFFFFF}, new byte[0],
+                false, 7, 19, true);
+        VclodV5Codec.PageNodeEntry withoutDelta = new VclodV5Codec.PageNodeEntry(
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(0, 3, 4, 6), 3),
+                (byte) 1, (byte) 0, (byte) 0xF0, SectionVisibilityBuilder.ALL_VISIBLE,
+                (short) 64, (short) 79, vq, new int[0], new int[]{0xFFFFFFFF}, new byte[0], false);
+
+        VclodCodec.ReusableByteBuffer out = new VclodCodec.ReusableByteBuffer(4096);
+        int rawLen = VclodV5Codec.encodeRawPage(List.of(withDelta, withoutDelta), VclodCodec.IDENTITY_KEY_LOOKUP, out);
+        ByteBuffer rawDirect = ByteBuffer.allocateDirect(rawLen).order(ByteOrder.LITTLE_ENDIAN);
+        rawDirect.put(out.array(), 0, rawLen).flip();
+
+        VclodV5Codec.DecodedPage decoded = VclodV5Codec.decodeRawPage(
+                rawDirect, 0, rawLen, 2, VclodCodec.IDENTITY_ID_RESOLVER);
+        VclodV5Codec.PageNodeEntry d0 = decoded.nodes().get(0);
+        VclodV5Codec.PageNodeEntry d1 = decoded.nodes().get(1);
+        assertEquals(PackedNodeKey.stripTier(dirtyTierKey), d0.nodeKey(),
+                "Encoded/decoded .vclod5 node keys must strip [56:55] tier bits");
+        assertEquals(0L, d0.nodeKey() & PackedNodeKey.TIER_MASK);
+        assertEquals(0L, d1.nodeKey() & PackedNodeKey.TIER_MASK);
+        assertTrue(d0.hasDeltaFields());
+        assertEquals(7, d0.deltaXzU8());
+        assertEquals(19, d0.deltaYU8());
+        assertFalse(d1.hasDeltaFields());
+        assertEquals(0, d1.deltaXzU8());
+        assertEquals(0, d1.deltaYU8());
+
+        VclodV5Codec.OffHeapPageDecodeScratch scratch = new VclodV5Codec.OffHeapPageDecodeScratch(4096, 4096);
+        VclodV5Codec.decodeRawPageIntoOffHeap(
+                rawDirect, 0, rawLen, 2, VclodCodec.IDENTITY_ID_RESOLVER, (_, _) -> false, scratch, false);
+        assertEquals(2, scratch.decodedEntryCount());
+        assertTrue(scratch.entryHasDeltaFields(0));
+        assertEquals(7, scratch.entryDeltaXzU8(0));
+        assertEquals(19, scratch.entryDeltaYU8(0));
+        assertFalse(scratch.entryHasDeltaFields(1));
+        assertEquals(0L, scratch.entryNodeKey(0) & PackedNodeKey.TIER_MASK);
+    }
+
+    @Test
+    void rollupBakesNonZeroDeltaYAndDeltaXzOnSteppedCliffVsZeroOnFlatPlane() {
+        int[] pal = {0xFFFFFFFF, 0xFF79C05A};
+        QuadData flatUp = new QuadData(
+                0, 0, 0, 8, 8, QuadDirection.UP, 0, 0, 0, 0, false, 12, false, 1, false, 0);
+        VclodV5Codec.PageNodeEntry flatChild = new VclodV5Codec.PageNodeEntry(
+                PackedNodeKey.fromSection(0, 0, 4, 0), (byte) 1, (byte) 0, (byte) 0xF0,
+                SectionVisibilityBuilder.ALL_VISIBLE, (short) 64, (short) 79,
+                new int[]{flatUp.packWord0(), flatUp.packWord1()}, new int[0], pal);
+        VclodV5Codec.PageNodeEntry rolledFlat = VclodV5Codec.rollupLodLevel(List.of(flatChild), 2).getFirst();
+        assertTrue(rolledFlat.hasDeltaFields());
+        assertEquals(0, rolledFlat.deltaYU8());
+
+        QuadData cliffLow = new QuadData(
+                0, 1, 0, 4, 8, QuadDirection.UP, 0, 0, 0, 0, false, 12, false, 1, false, 0);
+        QuadData cliffHigh = new QuadData(
+                4, 5, 0, 8, 8, QuadDirection.UP, 0, 0, 0, 0, false, 12, false, 1, false, 0);
+        VclodV5Codec.PageNodeEntry cliffChild = new VclodV5Codec.PageNodeEntry(
+                PackedNodeKey.fromSection(0, 0, 4, 0), (byte) 1, (byte) 0, (byte) 0xF0,
+                SectionVisibilityBuilder.ALL_VISIBLE, (short) 64, (short) 79,
+                new int[]{cliffLow.packWord0(), cliffLow.packWord1(), cliffHigh.packWord0(), cliffHigh.packWord1()},
+                new int[0], pal);
+        VclodV5Codec.PageNodeEntry rolledCliff = VclodV5Codec.rollupLodLevel(List.of(cliffChild), 2).getFirst();
+        assertTrue(rolledCliff.hasDeltaFields());
+        assertTrue(rolledCliff.deltaYU8() > 0, "Cliff step must bake positive quantized delta_y into header");
+    }
 }

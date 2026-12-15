@@ -38,6 +38,16 @@ public final class PorterDuffPyramidRollup {
      */
     public static MacroCellAggregator.MacroCellGridSoa rollup2x2x2(
             MacroCellAggregator.MacroCellGridSoa child, int targetLod) {
+        return rollup2x2x2(child, targetLod, null);
+    }
+
+    /**
+     * Rolls up an {@code N^3} child {@link MacroCellAggregator.MacroCellGridSoa} ({@code N >= 2}, even)
+     * into an {@code (N/2)^3} parent grid at {@code targetLod ∈ [2..4]}, optionally accumulating
+     * maximum geometric error {@code (delta_xz, delta_y)} in meters into {@code outDeltaXzY2[0..1]}.
+     */
+    public static MacroCellAggregator.MacroCellGridSoa rollup2x2x2(
+            MacroCellAggregator.MacroCellGridSoa child, int targetLod, float[] outDeltaXzY2) {
         Objects.requireNonNull(child, "child");
         int cn = child.cellsPerAxis;
         if (cn < 2 || (cn & 1) != 0) {
@@ -61,7 +71,7 @@ public final class PorterDuffPyramidRollup {
                         childIndices[oct] = child.index(cx, cy, cz);
                     }
                     int dstIdx = out.index(px, py, pz);
-                    foldOctantChildren(child, childIndices, clampedLod, parentCellDim, out, dstIdx);
+                    foldOctantChildren(child, childIndices, clampedLod, parentCellDim, out, dstIdx, outDeltaXzY2);
                     if (isOpaqueMacroCell(out, dstIdx)) {
                         opaqueCells[dstIdx] = true;
                     }
@@ -91,6 +101,24 @@ public final class PorterDuffPyramidRollup {
             int dstOffY,
             int dstOffZ,
             boolean[] outOpaqueCells) {
+        rollupIntoParentSubGrid(child, targetLod, out, dstOffX, dstOffY, dstOffZ, outOpaqueCells, null);
+    }
+
+    /**
+     * Rolls up an {@code N^3} child {@link MacroCellAggregator.MacroCellGridSoa} ({@code N ∈ {8, 16}})
+     * by {@code 2×2×2} into a pre-allocated {@code 16^3} parent {@code out} at offset
+     * {@code (dstOffX, dstOffY, dstOffZ)}, accumulating maximum geometric error {@code (delta_xz, delta_y)}
+     * in meters into optional {@code outDeltaXzY2[0..1]}.
+     */
+    public static void rollupIntoParentSubGrid(
+            MacroCellAggregator.MacroCellGridSoa child,
+            int targetLod,
+            MacroCellAggregator.MacroCellGridSoa out,
+            int dstOffX,
+            int dstOffY,
+            int dstOffZ,
+            boolean[] outOpaqueCells,
+            float[] outDeltaXzY2) {
         int cn = child.cellsPerAxis;
         int half = cn >>> 1;
         int clampedLod = Math.clamp(targetLod, 1, 4);
@@ -104,7 +132,7 @@ public final class PorterDuffPyramidRollup {
                                 (pz << 1) | ((oct >>> 1) & 1));
                     }
                     int dstIdx = out.index(dstOffX + px, dstOffY + py, dstOffZ + pz);
-                    foldOctantChildren(child, idx8, clampedLod, parentCellDim, out, dstIdx);
+                    foldOctantChildren(child, idx8, clampedLod, parentCellDim, out, dstIdx, outDeltaXzY2);
                     if (outOpaqueCells != null && isOpaqueMacroCell(out, dstIdx)) {
                         outOpaqueCells[dstIdx] = true;
                     }
@@ -157,7 +185,7 @@ public final class PorterDuffPyramidRollup {
                             idx8[c] = src.index((lx << 1) | (c & 1), (ly << 1) | ((c >>> 2) & 1), (lz << 1) | ((c >>> 1) & 1));
                         }
                         int dstIdx = out.index(baseX + lx, baseY + ly, baseZ + lz);
-                        foldOctantChildren(src, idx8, clampedLod, parentCellDim, out, dstIdx);
+                        foldOctantChildren(src, idx8, clampedLod, parentCellDim, out, dstIdx, null);
                         if (isOpaqueMacroCell(out, dstIdx)) {
                             opaqueCells[dstIdx] = true;
                         }
@@ -182,7 +210,8 @@ public final class PorterDuffPyramidRollup {
             int targetLod,
             int parentCellDim,
             MacroCellAggregator.MacroCellGridSoa out,
-            int dstIdx) {
+            int dstIdx,
+            float[] outDeltaXzY2) {
         int childDim = src.cellDim;
         float alphaX = computeAxisPorterDuff(src, idx8, 0);
         float alphaY = computeAxisPorterDuff(src, idx8, 1);
@@ -195,10 +224,11 @@ public final class PorterDuffPyramidRollup {
         int haloSum = 0;
         int litOrOccupiedCount = 0;
         int maxHalo = 0;
-        int maxSkylineY = -1;
-        int solidMaxTopY = -1;
-        int fluidMaxTopY = -1;
-        int exposedFluidMaxTopY = -1;
+        int maxSkylineY16 = -1;
+        int minOccupiedY16 = Integer.MAX_VALUE;
+        int solidMaxTopY16 = -1;
+        int fluidMaxTopY16 = -1;
+        int exposedFluidMaxTopY16 = -1;
         int solidChildren = 0;
         int structureChildren = 0;
         int glassChildren = 0;
@@ -207,6 +237,10 @@ public final class PorterDuffPyramidRollup {
         int exposedFluidChildren = 0;
         int boundaryAnchored = 0;
         int maxWaterTopSky = 0;
+        int occupiedColumnsMask4 = 0;
+        boolean hasFloatingUpperWithoutLower = false;
+        float minChildAlphaXZ = 1.0f;
+        float minChildAlphaY = 1.0f;
         float volFillSum = 0.0f;
         double canopySigmaSum = 0.0;
 
@@ -233,12 +267,21 @@ public final class PorterDuffPyramidRollup {
                 continue;
             }
             solidChildren++;
-            volFillSum += Math.max(0.0f, src.volumeFill[ci]);
+            int colBit = 1 << (oct & 3);
+            occupiedColumnsMask4 |= colBit;
             int cy = (oct >>> 2) & 1;
-            int childDrop = (src.topDrop4(ci) * childDim) >>> 4;
-            int childTopY = cy * childDim + Math.max(0, childDim - 1 - childDrop);
-            if (childTopY > maxSkylineY) {
-                maxSkylineY = childTopY;
+            if (cy == 1 && !src.isSolid(idx8[oct & 3]) && !src.isFluid(idx8[oct & 3])) {
+                hasFloatingUpperWithoutLower = true;
+            }
+            minChildAlphaXZ = Math.min(minChildAlphaXZ, Math.min(src.alphaX[ci], src.alphaZ[ci]));
+            minChildAlphaY = Math.min(minChildAlphaY, src.alphaY[ci]);
+            volFillSum += Math.max(0.0f, src.volumeFill[ci]);
+            int childTopY16 = ((cy + 1) * childDim << 4) - (src.topDrop4(ci) * childDim);
+            if (childTopY16 > maxSkylineY16) {
+                maxSkylineY16 = childTopY16;
+            }
+            if (childTopY16 < minOccupiedY16) {
+                minOccupiedY16 = childTopY16;
             }
             if (src.isStructure(ci)) {
                 structureChildren++;
@@ -252,18 +295,18 @@ public final class PorterDuffPyramidRollup {
             }
             if (src.isFluid(ci)) {
                 fluidChildren++;
-                if (childTopY > fluidMaxTopY) {
-                    fluidMaxTopY = childTopY;
+                if (childTopY16 > fluidMaxTopY16) {
+                    fluidMaxTopY16 = childTopY16;
                 }
                 if (src.hasExposedWaterTop(ci) || src.isFluidInset(ci)) {
                     exposedFluidChildren++;
-                    if (childTopY > exposedFluidMaxTopY) {
-                        exposedFluidMaxTopY = childTopY;
+                    if (childTopY16 > exposedFluidMaxTopY16) {
+                        exposedFluidMaxTopY16 = childTopY16;
                     }
                 }
                 maxWaterTopSky = Math.max(maxWaterTopSky, src.exposedWaterTopSky(ci));
-            } else if (childTopY > solidMaxTopY) {
-                solidMaxTopY = childTopY;
+            } else if (childTopY16 > solidMaxTopY16) {
+                solidMaxTopY16 = childTopY16;
             }
             if (src.hasBoundarySolidAnchor(ci)) {
                 boundaryAnchored++;
@@ -310,9 +353,9 @@ public final class PorterDuffPyramidRollup {
         }
         if (!hasStructure && !hasCanopy && !hasFluid && !hasTerrain) {
             if (isEmissiveOnly) {
-                int bestEmissiveIdx = pickBestChild(src, idx8, false, false, false, true);
+                int bestEmissiveIdx = pickBestChild(src, idx8, childDim, false, false, false, true);
                 if (bestEmissiveIdx >= 0) {
-                    writeRolledCell(src, idx8, bestEmissiveIdx, parentCellDim, maxSkylineY,
+                    writeRolledCell(src, idx8, bestEmissiveIdx, parentCellDim, maxSkylineY16,
                             rolledSelfEmit, rolledHalo, clampedCluster, maxWaterTopSky,
                             alphaX, alphaY, alphaZ, avgVolFill, (float) (canopySigmaSum * 0.25),
                             false, false, false, false, groundedAnchor, out, dstIdx);
@@ -321,10 +364,11 @@ public final class PorterDuffPyramidRollup {
             return;
         }
 
-        boolean preferFluid = hasFluid && fluidMaxTopY >= solidMaxTopY
-                && (exposedFluidChildren > 0 || fluidChildren >= solidChildren - fluidChildren);
-        int winnerIdx = pickBestChild(src, idx8, hasStructure, hasCanopy && !hasStructure && !hasTerrain,
-                preferFluid, false);
+        boolean preferFluid = MacroVoxelDownsampler.shouldFluidWinSurface(
+                hasFluid, fluidMaxTopY16, solidMaxTopY16, exposedFluidChildren,
+                fluidChildren, solidChildren - fluidChildren);
+        int winnerIdx = pickBestChild(src, idx8, childDim, hasStructure,
+                hasCanopy && !hasStructure && !hasTerrain, preferFluid, false);
         if (winnerIdx < 0) {
             return;
         }
@@ -332,14 +376,38 @@ public final class PorterDuffPyramidRollup {
         boolean winnerStructure = src.isStructure(winnerIdx) || src.isGlass(winnerIdx);
         boolean winnerGlass = src.isGlass(winnerIdx);
         boolean winnerFluid = src.isFluid(winnerIdx);
-        boolean fluidInset = winnerFluid && exposedFluidChildren > 0 && exposedFluidMaxTopY >= fluidMaxTopY;
-        int effectiveSkylineY = winnerFluid
-                ? (exposedFluidMaxTopY >= 0 ? exposedFluidMaxTopY : (fluidMaxTopY >= 0 ? fluidMaxTopY : maxSkylineY))
-                : (solidMaxTopY >= 0 ? solidMaxTopY : maxSkylineY);
-        writeRolledCell(src, idx8, winnerIdx, parentCellDim, effectiveSkylineY,
+        boolean fluidInset = winnerFluid && exposedFluidChildren > 0 && exposedFluidMaxTopY16 >= fluidMaxTopY16;
+        int effectiveSkylineY16 = winnerFluid
+                ? (exposedFluidMaxTopY16 >= 0 ? exposedFluidMaxTopY16
+                        : (fluidMaxTopY16 >= 0 ? fluidMaxTopY16 : maxSkylineY16))
+                : (solidMaxTopY16 >= 0 ? solidMaxTopY16 : maxSkylineY16);
+        writeRolledCell(src, idx8, winnerIdx, parentCellDim, effectiveSkylineY16,
                 rolledSelfEmit, rolledHalo, clampedCluster, maxWaterTopSky,
                 alphaX, alphaY, alphaZ, avgVolFill, (float) (canopySigmaSum * 0.25),
                 winnerCanopy, winnerStructure, winnerGlass, fluidInset, groundedAnchor, out, dstIdx);
+
+        if (outDeltaXzY2 != null && outDeltaXzY2.length >= 2) {
+            int colCount = Integer.bitCount(occupiedColumnsMask4);
+            float colDeltaXz = (colCount > 0 && colCount < 4)
+                    ? childDim * (4 - colCount) * 0.5f
+                    : 0.0f;
+            float alphaDeltaXz = (1.0f - Math.min(Math.min(alphaX, alphaZ), minChildAlphaXZ)) * childDim;
+            float localDeltaXz = Math.min((float) parentCellDim, Math.max(colDeltaXz, alphaDeltaXz));
+
+            float reliefY = (maxSkylineY16 > minOccupiedY16 && minOccupiedY16 != Integer.MAX_VALUE)
+                    ? ((maxSkylineY16 - minOccupiedY16) / 16.0f)
+                    : 0.0f;
+            float overhangY = hasFloatingUpperWithoutLower ? (float) childDim : 0.0f;
+            float slabY = (1.0f - Math.min(alphaY, minChildAlphaY)) * childDim;
+            float localDeltaY = Math.min((float) parentCellDim, Math.max(reliefY, Math.max(overhangY, slabY)));
+
+            if (localDeltaXz > outDeltaXzY2[0]) {
+                outDeltaXzY2[0] = localDeltaXz;
+            }
+            if (localDeltaY > outDeltaXzY2[1]) {
+                outDeltaXzY2[1] = localDeltaY;
+            }
+        }
     }
 
     private static float computeAxisPorterDuff(
@@ -370,13 +438,14 @@ public final class PorterDuffPyramidRollup {
     private static int pickBestChild(
             MacroCellAggregator.MacroCellGridSoa src,
             int[] idx8,
+            int childDim,
             boolean boostStructures,
             boolean preferCanopy,
             boolean preferFluid,
             boolean emissiveFallback) {
         int bestIdx = -1;
         int bestScore = -1;
-        int bestSurfaceTier = -1;
+        long bestTieKey = Long.MIN_VALUE;
         for (int oct = 0; oct < 8; oct++) {
             int ci = idx8[oct];
             if (!src.isSolid(ci) && !(emissiveFallback && src.emittedLight(ci) >= MacroVoxelDownsampler.NIGHT_EMISSIVE_MAX_THRESHOLD)) {
@@ -403,11 +472,20 @@ public final class PorterDuffPyramidRollup {
                 score += src.emittedLight(ci) * 4;
             }
             int oy = (oct >>> 2) & 1;
-            boolean exposedFluid = src.isFluid(ci) && (src.hasExposedWaterTop(ci) || src.isFluidInset(ci));
-            int surfaceTier = (oy << 1) | (preferFluid ? (exposedFluid ? 1 : 0) : (!src.isFluid(ci) ? 1 : 0));
-            if (score > bestScore || (score == bestScore && surfaceTier > bestSurfaceTier)) {
-                bestScore = score;
-                bestSurfaceTier = surfaceTier;
+            boolean isFluid = src.isFluid(ci);
+            boolean exposedFluid = isFluid && (src.hasExposedWaterTop(ci) || src.isFluidInset(ci));
+            int childTopY16 = ((oy + 1) * childDim << 4) - (src.topDrop4(ci) * childDim);
+            // When fluid wins the surface tie-break (fluidMaxTopY16 >= solidMaxTopY16), never let
+            // submerged riverbed solid cells outvote exposed surface fluid cells by count.
+            int effectiveScore = (preferFluid && !emissiveFallback)
+                    ? (exposedFluid ? (1000 + score) : (isFluid ? (500 + score) : score))
+                    : score;
+            long tieKey = (((long) (preferFluid ? (exposedFluid ? 2 : (isFluid ? 1 : 0)) : (!isFluid ? 1 : 0))) << 20)
+                    | (((long) Math.max(0, childTopY16) & 0xFFFFL) << 4)
+                    | (oy & 1L);
+            if (effectiveScore > bestScore || (effectiveScore == bestScore && tieKey > bestTieKey)) {
+                bestScore = effectiveScore;
+                bestTieKey = tieKey;
                 bestIdx = ci;
             }
         }
@@ -428,7 +506,7 @@ public final class PorterDuffPyramidRollup {
             int[] idx8,
             int winnerIdx,
             int parentCellDim,
-            int maxSkylineY,
+            int maxSkylineY16,
             int rolledSelfEmit,
             int rolledHaloBlk,
             int clusterCount,
@@ -454,9 +532,10 @@ public final class PorterDuffPyramidRollup {
                 | (isGlass ? MacroCellAggregator.FLAG_GLASS : 0)
                 | (fluidInset ? MacroCellAggregator.FLAG_FLUID_INSET : 0)
                 | (boundaryAnchored ? MacroCellAggregator.FLAG_BOUNDARY_SOLID_ANCHOR : 0);
-        int clampedMax = maxSkylineY >= 0 ? Math.min(maxSkylineY, parentCellDim - 1) : (parentCellDim - 1);
-        int dropBlocks = (parentCellDim - 1) - clampedMax;
-        int drop4 = QuadData.packScaledTopDrop4(dropBlocks, parentCellDim);
+        int parentTopY16 = parentCellDim << 4;
+        int clampedMaxY16 = maxSkylineY16 >= 0 ? Math.min(maxSkylineY16, parentTopY16) : parentTopY16;
+        int drop16 = Math.max(0, parentTopY16 - clampedMaxY16);
+        int drop4 = Math.clamp((drop16 + (parentCellDim >>> 1)) / Math.max(1, parentCellDim), 0, QuadData.TOP_DROP4_MASK);
         float op = Math.clamp(Math.max(Math.max(alphaX, alphaZ), alphaY), 0.15f, 1.0f);
         out.copyMaterialsFrom(src, winnerIdx, dstIdx);
         electOuterCardinalMaterials(src, idx8, src.isFluid(winnerIdx), out, dstIdx);

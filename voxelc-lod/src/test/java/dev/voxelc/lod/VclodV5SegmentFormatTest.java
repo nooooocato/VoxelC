@@ -37,8 +37,30 @@ final class VclodV5SegmentFormatTest {
         assertNotNull(parsed);
         assertEquals(pageKey, parsed.pageKey());
         assertEquals(1024, parsed.compressedLen());
-        assertEquals(VclodV5SegmentFormat.RECORD_PREFIX_BYTES + VclodV5Codec.HEADER_BYTES + 1024L,
+        assertEquals(
+                VclodV5SegmentFormat.RECORD_HEADER_TOTAL_BYTES
+                        + VclodV5SegmentFormat.RECORD_TRAILER_BYTES
+                        + 1024L,
                 parsed.totalRecordBytes());
+
+        // Verify magic-last commit + trailing CRC32 checksum verification/corruption rejection.
+        int recLen = (int) VclodV5SegmentFormat.totalRecordBytes(16);
+        ByteBuffer rec = ByteBuffer.allocate(recLen).order(ByteOrder.LITTLE_ENDIAN);
+        VclodV5SegmentFormat.writeDeferredPrefixMetadata(rec, 0, pageKey, 16);
+        assertNull(VclodV5SegmentFormat.readRecordPrefix(rec, 0),
+                "Record must stay invisible until trailing CRC32 and RECORD_MAGIC are committed last");
+        for (int i = 0; i < VclodV5Codec.HEADER_BYTES + 16; i++) {
+            rec.put(VclodV5SegmentFormat.RECORD_PREFIX_BYTES + i, (byte) (i + 3));
+        }
+        int crc = VclodV5SegmentFormat.computeRecordTrailerCrc32(rec, 0, 16, null);
+        VclodV5SegmentFormat.writeRecordTrailerCrc32(rec, 0, 16, crc);
+        VclodV5SegmentFormat.commitRecordMagic(rec, 0);
+        assertNotNull(VclodV5SegmentFormat.readRecordPrefix(rec, 0));
+        assertTrue(VclodV5SegmentFormat.verifyRecordTrailerCrc32(rec, 0, 16, null));
+
+        // Flip a payload byte -> CRC32 must detect partial/corrupt record.
+        rec.put(VclodV5SegmentFormat.RECORD_HEADER_TOTAL_BYTES + 2, (byte) 0x7F);
+        assertFalse(VclodV5SegmentFormat.verifyRecordTrailerCrc32(rec, 0, 16, null));
 
         buf.order(ByteOrder.LITTLE_ENDIAN).putInt(4, 0xDEADBEEF);
         assertNull(VclodV5SegmentFormat.readRecordPrefix(buf, 4));

@@ -1,8 +1,11 @@
 package dev.voxelc.lod;
 
+import dev.voxelc.schema.layout.PackedNodeKey;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -16,6 +19,9 @@ public final class PyramidPageRecord {
     public static final int QUADRANT_COUNT = 4;
 
     public record SectionLodKey(long sectionKey, byte lodLevel) {
+        public SectionLodKey {
+            sectionKey = PackedNodeKey.stripTier(sectionKey);
+        }
     }
 
     /** In-memory {@code 8×8}-chunk quadrant storage inside a {@link PyramidPageRecord}. */
@@ -95,6 +101,7 @@ public final class PyramidPageRecord {
     public volatile boolean hasSyncEdit;
     public volatile long ramMutationSeq;
     public volatile long flushedSeq;
+    public volatile long lastAccessSeq;
 
     public PyramidPageRecord(int pageX, int pageZ, long pageCoordKey) {
         this.pageX = pageX;
@@ -134,6 +141,16 @@ public final class PyramidPageRecord {
 
     public QuadrantData quadrantForRegion(int regionX, int regionZ) {
         return quadrants[quadrantIndex(regionX, regionZ)];
+    }
+
+    /** Wait-free LRU recency stamp updated on RAM cache hits and mutations. */
+    public void touchAccess(long accessSeq) {
+        this.lastAccessSeq = accessSeq;
+    }
+
+    /** Returns the latest RAM access sequence used for deterministic LRU eviction. */
+    public long lastAccessSeq() {
+        return this.lastAccessSeq;
     }
 
     public boolean hasAnyPersistedPage() {
@@ -233,21 +250,31 @@ public final class PyramidPageRecord {
             int q, long colKey, SectionLodKey subKey, VclodCodec.RegionEntry entry, long nowNanos, boolean syncEdit) {
         QuadrantData qd = quadrants[q];
         int bit = 1 << q;
+        long canonicalColKey = PackedNodeKey.stripTier(colKey);
+        long canonicalSecKey = PackedNodeKey.stripTier(entry.sectionKey());
+        VclodCodec.RegionEntry canonicalEntry = canonicalSecKey == entry.sectionKey()
+                ? entry
+                : new VclodCodec.RegionEntry(
+                        canonicalSecKey, entry.lodLevel(), entry.visibilityMask(), entry.uniformLight(),
+                        entry.packedVoxelQuads(), entry.biomePalette(), entry.macroCards16(),
+                        entry.octantFullOpaque8(), entry.volumetricSidecar(), entry.fine1m());
+        SectionLodKey canonicalSubKey = new SectionLodKey(canonicalSecKey, subKey.lodLevel());
         synchronized (stateLock) {
             boolean persisted = (persistedLodMask != 0) && ((persistedQuadrantMask & bit) != 0);
             if (!persisted) {
-                if ((entry.lodLevel() & 0xFF) == 1 && (persistedLodMask & (1 << 1)) == 0) {
+                if ((canonicalEntry.lodLevel() & 0xFF) == 1 && (persistedLodMask & (1 << 1)) == 0) {
                     lod1LoadedFromDisk = true;
                 }
-                if ((entry.lodLevel() & 0xFF) == 1) {
+                if ((canonicalEntry.lodLevel() & 0xFF) == 1) {
                     qd.fullLod1InRam = true;
                 }
             } else {
                 qd.hasPreExistingDiskData = true;
             }
-            VclodCodec.RegionEntry prev = qd.byKey.put(subKey, entry);
-            qd.byColumn.computeIfAbsent(colKey, _ -> new ConcurrentHashMap<>()).put(subKey, entry);
-            int delta = entry.rawByteEstimate() - (prev != null ? prev.rawByteEstimate() : 0);
+            VclodCodec.RegionEntry prev = qd.byKey.put(canonicalSubKey, canonicalEntry);
+            qd.byColumn.computeIfAbsent(canonicalColKey, _ -> new ConcurrentHashMap<>())
+                    .put(canonicalSubKey, canonicalEntry);
+            int delta = canonicalEntry.rawByteEstimate() - (prev != null ? prev.rawByteEstimate() : 0);
             qd.estimatedDirtyBytes = Math.max(0, qd.estimatedDirtyBytes + delta);
             if (!qd.dirty) {
                 qd.firstDirtyNanos = nowNanos;
@@ -258,7 +285,99 @@ public final class PyramidPageRecord {
                 this.hasSyncEdit = true;
             }
             qd.lastDirtyNanos = nowNanos;
-            qd.dirtyLodMask |= 1 << Math.clamp(entry.lodLevel() & 0xFF, 1, 4);
+            qd.dirtyLodMask |= 1 << Math.clamp(canonicalEntry.lodLevel() & 0xFF, 1, 4);
+            ramQuadrantMask |= bit;
+            dirtyQuadrantMask |= bit;
+            rollupBackfillAttempted = false;
+            ramMutationSeq++;
+            return Integer.bitCount(dirtyQuadrantMask);
+        }
+    }
+
+    /**
+     * Atomically stages an entire chunk column {@code (chunkX, chunkZ)} over {@code [minSecY..maxSecY]}
+     * under {@link #stateLock}, emitting explicit empty-section tombstones for absent/demolished strata
+     * inside the span and for any prior stale {@code LOD 1} strata in the column.
+     */
+    public int putColumnAtomic(
+            int q,
+            int chunkX,
+            int chunkZ,
+            int minSecY,
+            int maxSecY,
+            List<VclodCodec.RegionEntry> occupiedEntries,
+            long nowNanos,
+            boolean syncEdit) {
+        if (minSecY > maxSecY) {
+            throw new IllegalArgumentException("minSecY (" + minSecY + ") > maxSecY (" + maxSecY + ")");
+        }
+        QuadrantData qd = quadrants[q];
+        int bit = 1 << q;
+        long canonicalColKey = PackedNodeKey.columnKey(0, chunkX, chunkZ);
+        Map<Integer, VclodCodec.RegionEntry> bySy = new HashMap<>();
+        if (occupiedEntries != null) {
+            for (VclodCodec.RegionEntry e : occupiedEntries) {
+                if (e == null || e.isTombstone()) {
+                    continue;
+                }
+                long secKey = PackedNodeKey.stripTier(e.sectionKey());
+                VclodCodec.RegionEntry canonical = secKey == e.sectionKey()
+                        ? e
+                        : new VclodCodec.RegionEntry(
+                                secKey, e.lodLevel(), e.visibilityMask(), e.uniformLight(),
+                                e.packedVoxelQuads(), e.biomePalette(), e.macroCards16(),
+                                e.octantFullOpaque8(), e.volumetricSidecar(), e.fine1m());
+                bySy.put(PackedNodeKey.ny(secKey), canonical);
+            }
+        }
+        synchronized (stateLock) {
+            boolean persisted = (persistedLodMask != 0) && ((persistedQuadrantMask & bit) != 0);
+            if (!persisted) {
+                if ((persistedLodMask & (1 << 1)) == 0) {
+                    lod1LoadedFromDisk = true;
+                }
+                qd.fullLod1InRam = true;
+            } else {
+                qd.hasPreExistingDiskData = true;
+            }
+            ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> colMap =
+                    qd.byColumn.computeIfAbsent(canonicalColKey, _ -> new ConcurrentHashMap<>());
+            // Demolish any previously cached LOD 1 strata outside the newly committed span or missing from bySy.
+            for (SectionLodKey existingKey : List.copyOf(colMap.keySet())) {
+                if ((existingKey.lodLevel() & 0xFF) == 1) {
+                    int sy = PackedNodeKey.ny(existingKey.sectionKey());
+                    if (sy < minSecY || sy > maxSecY) {
+                        VclodCodec.RegionEntry tomb = CanonicalColumnSectionCarrier.tombstoneRegionEntry(
+                                existingKey.sectionKey());
+                        VclodCodec.RegionEntry prev = qd.byKey.put(existingKey, tomb);
+                        colMap.put(existingKey, tomb);
+                        int delta = tomb.rawByteEstimate() - (prev != null ? prev.rawByteEstimate() : 0);
+                        qd.estimatedDirtyBytes = Math.max(0, qd.estimatedDirtyBytes + delta);
+                    }
+                }
+            }
+            for (int sy = minSecY; sy <= maxSecY; sy++) {
+                long secKey = PackedNodeKey.packLod0(chunkX, sy, chunkZ);
+                SectionLodKey subKey = new SectionLodKey(secKey, (byte) 1);
+                VclodCodec.RegionEntry target = bySy.get(sy);
+                if (target == null) {
+                    target = CanonicalColumnSectionCarrier.tombstoneRegionEntry(secKey);
+                }
+                VclodCodec.RegionEntry prev = qd.byKey.put(subKey, target);
+                colMap.put(subKey, target);
+                int delta = target.rawByteEstimate() - (prev != null ? prev.rawByteEstimate() : 0);
+                qd.estimatedDirtyBytes = Math.max(0, qd.estimatedDirtyBytes + delta);
+            }
+            if (!qd.dirty) {
+                qd.firstDirtyNanos = nowNanos;
+                qd.dirty = true;
+            }
+            if (syncEdit) {
+                qd.hasSyncEdit = true;
+                this.hasSyncEdit = true;
+            }
+            qd.lastDirtyNanos = nowNanos;
+            qd.dirtyLodMask |= (1 << 1);
             ramQuadrantMask |= bit;
             dirtyQuadrantMask |= bit;
             rollupBackfillAttempted = false;
@@ -439,10 +558,11 @@ public final class PyramidPageRecord {
 
     /** Updates live section-local sparse sky-unobstructed beacons inside this page record. */
     public void setSectionBeacons(long sectionKey, List<VclodV5Codec.PageBeacon> beacons) {
+        long canonicalKey = PackedNodeKey.stripTier(sectionKey);
         if (beacons == null || beacons.isEmpty()) {
-            sectionBeacons.remove(sectionKey);
+            sectionBeacons.remove(canonicalKey);
         } else {
-            sectionBeacons.put(sectionKey, beacons);
+            sectionBeacons.put(canonicalKey, beacons);
         }
     }
 

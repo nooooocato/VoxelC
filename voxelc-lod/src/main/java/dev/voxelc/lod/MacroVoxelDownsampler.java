@@ -256,6 +256,23 @@ public final class MacroVoxelDownsampler {
         return MacroSectionMesher.emitMacroQuads(lodLevel, cells16x16x16);
     }
 
+    /**
+     * Authoritative fluid-winner surface elevation tie-break predicate used across {@code L1 -> L4}
+     * pyramid rollups: fluid wins whenever exposed surface fluid sits at or above solid terrain
+     * (preventing submerged riverbed solids from dragging water surfaces down across LOD transitions).
+     */
+    public static boolean shouldFluidWinSurface(
+            boolean hasFluid,
+            int fluidMaxTopY16,
+            int solidMaxTopY16,
+            int exposedFluidChildren,
+            int fluidChildren,
+            int nonFluidSolidChildren) {
+        return hasFluid
+                && fluidMaxTopY16 >= solidMaxTopY16
+                && (exposedFluidChildren > 0 || fluidChildren >= nonFluidSolidChildren);
+    }
+
     static int multiplyArgb(int baseArgb, int tintArgb) {
         int a = (baseArgb >>> 24) & 0xFF;
         int r = (((baseArgb >>> 16) & 0xFF) * ((tintArgb >>> 16) & 0xFF)) / 255;

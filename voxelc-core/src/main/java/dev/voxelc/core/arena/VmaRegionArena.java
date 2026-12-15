@@ -1956,6 +1956,9 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     }
 
     public void touchSectionSlots(int[] slots, int count, long frameIndex) { tracker.touchSectionSlots(slots, count, frameIndex); }
+    public void touchSectionSlotsStrided(int[] slots, int count, long frameIndex, int stride, int phase) {
+        tracker.touchSectionSlotsStrided(slots, count, frameIndex, stride, phase);
+    }
     public long slotLastUsedFrame(int slot) { return tracker.slotLastUsedFrame(slot); }
     public long mutationVersion() { return tracker.mutationVersion(); }
     /** Monotonic counter incremented ONLY when a {@code nodeShift > 0} super-node is evicted. */

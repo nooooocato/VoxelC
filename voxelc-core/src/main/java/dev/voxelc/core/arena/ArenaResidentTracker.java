@@ -729,14 +729,20 @@ final class ArenaResidentTracker {
     }
 
     void touchSectionSlots(int[] slots, int count, long frameIndex) {
+        touchSectionSlotsStrided(slots, count, frameIndex, 1, 0);
+    }
+
+    void touchSectionSlotsStrided(int[] slots, int count, long frameIndex, int stride, int phase) {
         Objects.requireNonNull(slots, "slots");
         int limit = Math.min(count, slots.length);
+        int step = Math.max(1, stride);
+        int start = Math.floorMod(phase, step);
         int f32 = (int) frameIndex;
         int maxSlots = slotToDenseIdx.length;
         int[] denseLookup = slotToDenseIdx;
         int[] lastUsed = activeLastUsedFrame;
         if (continuationOwnerCount == 0) {
-            for (int i = 0; i < limit; i++) {
+            for (int i = start; i < limit; i += step) {
                 int slot = slots[i];
                 if (slot >= 0 && slot < maxSlots) {
                     int dense = denseLookup[slot];
@@ -748,7 +754,7 @@ final class ArenaResidentTracker {
             return;
         }
         int[] owners = slotPrimaryOwner;
-        for (int i = 0; i < limit; i++) {
+        for (int i = start; i < limit; i += step) {
             int slot = slots[i];
             if (slot < 0 || slot >= maxSlots) {
                 continue;

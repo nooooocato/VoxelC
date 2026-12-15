@@ -59,6 +59,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private boolean pendingPrevSortDirty;
     private int lastRetentionCamSecX = Integer.MIN_VALUE;
     private int lastRetentionCamSecZ = Integer.MIN_VALUE;
+    private long lastRetentionCheckFrame = Long.MIN_VALUE;
     private boolean closed;
 
     public SectionResidencyCoordinator(SectionCompileHooks sectionCompileHooks) {
@@ -363,9 +364,10 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             double camX,
             double camY,
             double camZ) {
-        if (arena == null || closed) {
+        if (arena == null || closed || lastRetentionCheckFrame == frameIndex) {
             return;
         }
+        lastRetentionCheckFrame = frameIndex;
         int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
         int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
         boolean teleported = lastRetentionCamSecX == Integer.MIN_VALUE
@@ -429,7 +431,13 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         pendingUploadFallbackSort = !useHybridSlots;
         pendingPrevSortDirty = sectionSortDirty;
         if (useHybridSlots) {
-            arena.touchSectionSlots(compactDispatchSlots, dispatchedSections, frameIndex);
+            if (dispatchedSections > 256) {
+                // HOT_SECTION_PROTECTION_FRAMES is 180 frames; 4-phase rolling stripe keeps every
+                // visible slot refreshed within 4 frames at 1/4 the Stage-2 L3 cache-miss cost.
+                arena.touchSectionSlotsStrided(compactDispatchSlots, dispatchedSections, frameIndex, 4, (int) (frameIndex & 3L));
+            } else {
+                arena.touchSectionSlots(compactDispatchSlots, dispatchedSections, frameIndex);
+            }
         } else {
             dispatchedSections = arena.activeSectionSlotBound();
         }
@@ -492,6 +500,9 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         gpuVisibilityFeedback.reset();
         allocatedQuadSlots = 0;
         lastDispatchedSectionSlots = 0;
+        lastRetentionCamSecX = Integer.MIN_VALUE;
+        lastRetentionCamSecZ = Integer.MIN_VALUE;
+        lastRetentionCheckFrame = Long.MIN_VALUE;
         sectionUploadController.resetFirstUploadLog();
     }
 

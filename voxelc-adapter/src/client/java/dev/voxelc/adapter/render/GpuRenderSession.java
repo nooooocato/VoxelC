@@ -243,6 +243,17 @@ public final class GpuRenderSession implements AutoCloseable {
                 GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED);
     }
 
+    boolean isReadyForBundle(CompiledPipelineBundle bundle) {
+        return !closed && runtime != null && pipelines != null && activeBundle == bundle;
+    }
+
+    void evictRetentionSectionsIfDue(
+            long frameIndex, ConfigTable config, int liveRdChunks,
+            float[] frustumPlanes, double camX, double camY, double camZ) {
+        sectionResidency.evictRetentionSectionsIfDue(
+                frameIndex, config, liveRdChunks, frustumPlanes, camX, camY, camZ);
+    }
+
     void ensureReady(
             VkDevice device,
             CompiledPipelineBundle bundle,

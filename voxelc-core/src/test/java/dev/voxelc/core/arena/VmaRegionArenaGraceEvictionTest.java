@@ -48,6 +48,26 @@ class VmaRegionArenaGraceEvictionTest {
     }
 
     @Test
+    void touchSectionSlotsStridedCoversAllSlotsAcrossStridePhases() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = createArena(backend)) {
+            int[] slots = new int[8];
+            for (int i = 0; i < slots.length; i++) {
+                SectionKey k = new SectionKey(i, 0, 0);
+                uploadDummySection(arena, k, 1L);
+                slots[i] = arena.findSection(k).orElseThrow().sectionSlot();
+            }
+            for (int phase = 0; phase < 4; phase++) {
+                arena.touchSectionSlotsStrided(slots, slots.length, 100L + phase, 4, phase);
+            }
+            for (int i = 0; i < slots.length; i++) {
+                assertEquals(100L + (i & 3), arena.slotLastUsedFrame(slots[i]),
+                        "Every slot must be refreshed within one 4-frame stride cycle");
+            }
+        }
+    }
+
+    @Test
     void evictOutOfRetentionWithGraceEnforcesTwoTierDistanceAndFloor() {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         try (VmaRegionArena arena = createArena(backend)) {

@@ -646,6 +646,10 @@ public final class ClientFramePipeline implements AutoCloseable {
                 }
                 boolean uploaded = false;
                 if (gpuSession.isArenaReady()) {
+                    gpuSession.evictRetentionSectionsIfDue(
+                            frameIndex, controller.config(), liveRdChunks,
+                            frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
+                            camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ());
                     uploaded = gpuSession.drainAndUploadSections(
                             terrainCoordinator, currentUploadBudget(), frameContext);
                 }
@@ -993,6 +997,9 @@ public final class ClientFramePipeline implements AutoCloseable {
     }
 
     private void ensureGpuSessionReadyForFrame(VkDevice vkDevice, CompiledPipelineBundle bundle) {
+        if (gpuSession.isReadyForBundle(bundle)) {
+            return;
+        }
         CapabilityEvaluator.CapabilityDecision decision = capabilityState.lastDecision();
         boolean subgroupControl = decision != null && decision.subgroupSizeControl();
         boolean bindlessTextures = decision != null && decision.bindlessTextures();

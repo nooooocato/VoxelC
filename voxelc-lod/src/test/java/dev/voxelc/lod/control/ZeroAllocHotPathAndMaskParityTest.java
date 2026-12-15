@@ -212,6 +212,48 @@ final class ZeroAllocHotPathAndMaskParityTest {
         }
     }
 
+    @Test
+    void tinyNonSyncWarmDeltaOnLargePersistedPageDefersPast3sAgeDueWhileSyncEditFlushes(@TempDir Path tmpDir)
+            throws Exception {
+        // Seed a >128 KiB persisted L1 page so warm rewrite deferral engages (preventing 6.7x writeAmp).
+        try (VclodRegionDiskCache seeder = new VclodRegionDiskCache(tmpDir)) {
+            int[] heavyQuads = new int[4096];
+            for (int i = 0; i < 2048; i++) {
+                heavyQuads[i * 2] = packW0(i & 15, (i >>> 4) & 15, (i >>> 8) & 15, 1, 1, i % 6);
+                heavyQuads[i * 2 + 1] = 1 + (i % 7);
+            }
+            for (int cx = 0; cx < 8; cx++) {
+                for (int cz = 0; cz < 8; cz++) {
+                    long sec = PackedNodeKey.packLod0(cx, 4, cz);
+                    seeder.putColumnAtomic(cx, cz, 0, 7, List.of(new VclodCodec.RegionEntry(
+                            sec, (byte) 1, (short) 0x7FFF, (byte) 0xF0, heavyQuads, new int[]{0xFFFF_FFFF})),
+                            1_000L, true);
+                }
+            }
+            seeder.flushAllSync();
+        }
+
+        try (VclodRegionDiskCache warm = new VclodRegionDiskCache(tmpDir)) {
+            long writesAtOpen = warm.totalDiskWrites();
+            long t0 = 10_000_000_000L;
+            // Stage a tiny 1-quad non-syncEdit delta in the pre-existing >128 KiB page:
+            // must be deferred even after 10s (> 3s DEFAULT_FLUSH_AGE_NANOS)!
+            warm.putEntry(new VclodCodec.RegionEntry(
+                    PackedNodeKey.packLod0(0, 5, 0), (byte) 1, (short) 0x7FFF, (byte) 0xF0,
+                    new int[]{packW0(0, 0, 0, 1, 1, 2), 1}, new int[]{0xFFFF_FFFF}), t0, false);
+            assertEquals(0, warm.flushDueRegions(t0 + 10_000_000_000L),
+                    "Tiny non-syncEdit warm delta on >=128 KiB persisted page must not trigger 3s ageDue rewrite");
+            assertEquals(writesAtOpen, warm.totalDiskWrites());
+
+            // Now mark a real player syncEdit on the same page: must flush promptly after 3s ageDue!
+            warm.putEntry(new VclodCodec.RegionEntry(
+                    PackedNodeKey.packLod0(0, 5, 0), (byte) 1, (short) 0x7FFF, (byte) 0xF0,
+                    new int[]{packW0(1, 0, 0, 1, 1, 2), 1}, new int[]{0xFFFF_FFFF}), t0, true);
+            assertTrue(warm.flushDueRegions(t0 + 4_000_000_000L) > 0,
+                    "Player syncEdit must flush promptly at 3s ageDue");
+        }
+    }
+
     private static int packW0(int x, int y, int z, int w, int h, int dir) {
         return (x & 0xF)
                 | ((y & 0xF) << 4)

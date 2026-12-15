@@ -538,7 +538,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
         long fi = framePipeline.frameIndex();
         if (loaded) {
-            cachedCameraUnderSolidRoof = isCameraUnderSolidRoof(mc);
+            cachedCameraUnderSolidRoof = (framePipeline != null && framePipeline.frameContext().cameraUnderSolidRoof())
+                    || isCameraUnderSolidRoof(mc);
             cachedHorizonPendingNearCount = 0;
             cachedHorizonOverdueLod1Count = 0;
             cachedHorizonHoleCount = 0;

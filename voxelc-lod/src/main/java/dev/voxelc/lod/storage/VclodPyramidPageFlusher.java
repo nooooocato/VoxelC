@@ -30,6 +30,7 @@ final class VclodPyramidPageFlusher {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("voxelc");
     private static final int WARM_QUIESCENT_MIN_DIRTY_BYTES = 128 * 1024;
+    private static final long MIN_COMPACTION_INTERVAL_NANOS = 15_000_000_000L;
     static final Comparator<VclodCodec.RegionEntry> DETERMINISTIC_ENTRY_ORDER =
             Comparator.comparingLong(VclodCodec.RegionEntry::sectionKey)
                     .thenComparingInt(e -> e.lodLevel() & 0xFF);
@@ -56,6 +57,7 @@ final class VclodPyramidPageFlusher {
     private volatile int camChunkX;
     private volatile int camChunkZ;
     private volatile int liveRenderDistanceChunks = -1;
+    private volatile long lastCompactionNanos;
 
     VclodPyramidPageFlusher(
             long flushAgeNanos,
@@ -209,9 +211,15 @@ final class VclodPyramidPageFlusher {
         if (store == null || closing.get() || ioWorker.hasQueuedLoads() || pendingAsyncLoads.get() > 0) {
             return;
         }
+        long now = System.nanoTime();
+        long prev = lastCompactionNanos;
+        if (prev != 0L && (now - prev) < MIN_COMPACTION_INTERVAL_NANOS) {
+            return;
+        }
         try {
             int retired = store.compactIfFragmented();
             if (retired > 0) {
+                lastCompactionNanos = System.nanoTime();
                 LOGGER.info("VoxelC compacted {} fragmented pyramid_v5 segment(s) (live={} KiB).",
                         retired, store.liveIndexedRecordBytes() / 1024L);
             }
@@ -770,7 +778,13 @@ final class VclodPyramidPageFlusher {
                 && latestDirtyNanos != Long.MIN_VALUE
                 && (!anyPreExisting || totalDirtyBytes >= minWarmDirty)
                 && (nowNanos - latestDirtyNanos) >= (asyncPartialQuietSettleNanos * 2L);
-        boolean ageDue = earliestDirtyNanos != Long.MAX_VALUE && (nowNanos - earliestDirtyNanos) >= flushAgeNanos;
+        boolean warmDeltaDeferred = anyPreExisting
+                && !page.hasSyncEdit
+                && maxPrevDiskBytes >= WARM_QUIESCENT_MIN_DIRTY_BYTES
+                && totalDirtyBytes < minWarmDirty;
+        boolean ageDue = earliestDirtyNanos != Long.MAX_VALUE
+                && !warmDeltaDeferred
+                && (nowNanos - earliestDirtyNanos) >= flushAgeNanos;
         boolean sizeDue = liveRenderDistanceChunks < 0 && totalDirtyBytes >= flushThresholdBytes;
         return quiescentOutsideRd || inRdAsyncQuietSettled || ageDue || sizeDue;
     }

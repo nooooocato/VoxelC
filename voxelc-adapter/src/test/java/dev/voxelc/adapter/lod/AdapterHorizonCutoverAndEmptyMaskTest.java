@@ -367,6 +367,18 @@ final class AdapterHorizonCutoverAndEmptyMaskTest {
                             + ", lastUploads=" + (last != null ? last.emittedDelta().uploads().size() : -1) + "]");
             assertFalse(arena.isNodeHidden(missingCornerTiered));
             assertTrue(controller.cache().isDerivedChild(missingCornerTiered));
+            assertEquals(0, last != null ? last.applyResult().failedCapacityCount() : 0,
+                    "Empty or satisfied DERIVED tickets must never trigger false FAILED_CAPACITY rollbacks");
+
+            // Explicit regression check: a 0-quad DERIVED ticket for an empty sky cell must report failedCapacityCount == 0.
+            long emptySkyDerivedTiered = PackedNodeKey.withTier(
+                    PackedNodeKey.packLod0(10, 7, -11), ResidencyTier.L1_2M);
+            UploadTicket emptyDerivedTicket = new UploadTicket(
+                    emptySkyDerivedTiered, 2, 0, false, true, false, 1, 0, 9L);
+            HorizonArenaPort.ApplyResult emptyDerivedRes = port.applyDelta(new CutSetDelta(
+                    9L, 0L, List.of(emptyDerivedTicket), new long[0], new long[0], new long[0]));
+            assertEquals(0, emptyDerivedRes.failedCapacityCount(),
+                    "0-quad DERIVED clip must not increment failedCapacityCount or trigger owning-root rollback");
 
             assertTrue(arena.findNodeSlot(neighborTiered) >= 0,
                     "Neighbor (9,4,-11) must upgrade to resident native L1");

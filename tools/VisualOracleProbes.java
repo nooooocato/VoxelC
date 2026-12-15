@@ -766,8 +766,17 @@ final class VisualOracleProbes {
             safeCommand(http, port, "fill 197 261 197 203 264 203 minecraft:air");
             ProbeCommand.lockPoseAndSteady(http, port, 200.5, 262.0, 200.5, 0.0, 0.0, true);
             ProbeCommand.waitForPendingZero(http, port, 12_000L);
-            String st = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
-            cameraUnderSolidRoof = st != null && st.contains("\"cameraUnderSolidRoof\":true");
+            long roofDeadline = System.currentTimeMillis() + 3_000L;
+            String st = null;
+            while (System.currentTimeMillis() < roofDeadline) {
+                st = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
+                cameraUnderSolidRoof = st != null && st.contains("\"cameraUnderSolidRoof\":true");
+                if (cameraUnderSolidRoof) {
+                    break;
+                }
+                Thread.sleep(100L);
+            }
+            ProbeCommand.waitForPendingZero(http, port, 6_000L);
             List<int[]> interiorCoords = new ArrayList<>(15);
             for (int py : new int[]{240, 360, 480}) {
                 for (int px : new int[]{320, 480, 640, 800, 960}) {

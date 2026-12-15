@@ -99,7 +99,7 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
         for (UploadTicket ticket : delta.uploads()) {
             SectionUploadPayload payload = buildPayloadForTicket(targetArena, ticket, delta.frameIndex());
             if (payload == null) {
-                if (!ticket.replacesExistingSlot()) {
+                if (!ticket.derivedChild() && !ticket.replacesExistingSlot()) {
                     failedCap++;
                 }
                 continue;
@@ -235,18 +235,24 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
             int sy,
             int sz,
             long frameIndex) {
-        VclodV5Codec.PageNodeEntry parentEntry = source.findNearestCachedAncestorEntry(canonicalChildKey);
-        if (parentEntry == null) {
-            return null;
+        int childShift = PackedNodeKey.nodeShift(canonicalChildKey);
+        int startShift = childShift == 0 ? 2 : (childShift + 1);
+        for (int pShift = startShift; pShift <= PackedNodeKey.MAX_NODE_SHIFT; pShift++) {
+            long parentCanonical = PackedNodeKey.fromSection(pShift, sx, sy, sz);
+            VclodV5Codec.PageNodeEntry parentEntry = source.findSuperNodeEntry(parentCanonical, false);
+            if (parentEntry == null) {
+                continue;
+            }
+            ClipDerivedChildBuilder.ClipDerivedChild child = ClipDerivedChildBuilder.buildFromParent(
+                    parentEntry, canonicalChildKey, ALL_HORIZONTAL_FACES_MASK);
+            if (child.voxelQuadCount() > 0) {
+                PackedSectionPayload packed = packClipDerivedChild(child);
+                return toUploadPayload(
+                        sx, sy, sz, child.childNodeShift(), child.retainedLodLevel(), tier, packed,
+                        camCx, camCz, frameIndex);
+            }
         }
-        ClipDerivedChildBuilder.ClipDerivedChild child = ClipDerivedChildBuilder.buildFromParent(
-                parentEntry, canonicalChildKey, ALL_HORIZONTAL_FACES_MASK);
-        if (child.voxelQuadCount() <= 0) {
-            return null;
-        }
-        PackedSectionPayload packed = packClipDerivedChild(child);
-        return toUploadPayload(
-                sx, sy, sz, child.childNodeShift(), child.retainedLodLevel(), tier, packed, camCx, camCz, frameIndex);
+        return null;
     }
 
     /** Packs a memory-only {@link ClipDerivedChildBuilder.ClipDerivedChild} preserving parent {@code cellShift}. */

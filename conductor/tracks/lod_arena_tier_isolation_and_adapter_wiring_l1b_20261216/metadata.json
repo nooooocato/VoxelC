@@ -1,0 +1,13 @@
+{
+  "track_id": "lod_arena_tier_isolation_and_adapter_wiring_l1b_20261216",
+  "type": "architecture_refactor",
+  "status": "new",
+  "governing_decisions": [
+    "DEC-20261207-01",
+    "DEC-20261210-02",
+    "DEC-20261216-01"
+  ],
+  "created_at": "2026-12-16T01:30:00+08:00",
+  "updated_at": "2026-12-16T01:30:00+08:00",
+  "description": "Track L-1b ([DEC-20261207-01], [DEC-20261210-02], [DEC-20261216-01]): :voxelc-core Arena Tier Isolation & Active-Only uSectionOrder (runtime PackedNodeKey[56:55] ResidencyTier gating slotWindow/mutationDelta/evictChunkColumn/findSectionSlot/eviction callbacks strictly on L0_LIVE, idempotent ArenaRegionBuckets hide/unhide + mutationVersion + dormant parent pinning, under-roof bfsRadius L1 suppression, ascending ownerSlot N+3 quarantine writes eliminating RingStagingBelt O(K^2) scans, STATIC_GENERAL_QUAD=640 MiB & VOXEL_QUADS=192 MiB preserved), :voxelc-adapter Thin Cut-Over (HorizonArenaPort wiring to L-1a, 64b+ per-column l0CpuEmptyMask with minSecY, LZ4 BlockCompressor edge injection, atomic retirement of RadialHorizonQuadtreeStreamer / LiveChunkUnloadRescuer coverage hacks / fine1m bitflag spaghetti / 7 open-loop controllers), and 4-Lane Real-GPU E2A Gate + Amplified D1 (delta_xz, delta_y) histogram export for L-3."
+}

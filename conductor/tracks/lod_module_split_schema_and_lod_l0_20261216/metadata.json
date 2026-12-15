@@ -1,0 +1,12 @@
+{
+  "track_id": "lod_module_split_schema_and_lod_l0_20261216",
+  "type": "refactor",
+  "status": "new",
+  "governing_decisions": [
+    "DEC-20261210-02",
+    "DEC-20261216-01"
+  ],
+  "created_at": "2026-12-16T01:30:00+08:00",
+  "updated_at": "2026-12-16T01:30:00+08:00",
+  "description": "Track L-0 ([DEC-20261210-02], [DEC-20261216-01]): Pure mechanical 8->10 Gradle module split extracting zero-dependency pure-JDK :voxelc-schema (NOT on -Xbootclasspath/a) and pure-JDK :voxelc-lod (zero Vulkan/LWJGL/MC/Fabric/LZ4, zero core->lod, BlockCompressor SPI for LZ4, BakerClasspathExtractor dropping voxelc.jar from baker -cp) with strictly zero runtime behavior change, followed by Cross-Wave Contract Freeze (C-0: PackedNodeKey[56:55] ResidencyTier + stripTier, SectionMeta.lodAndFlags[13:8] reserved anisotropic scale constants, BlockCompressor SPI, HorizonArenaPort/CutSetDelta DTOs, and BakeDictionary v3 flags64[63:36] bit reservations) unlocking parallel Wave 1 execution of T-1, L-1a, L-1b, and L-2."
+}

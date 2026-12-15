@@ -1,0 +1,12 @@
+{
+  "track_id": "lod_nested_monotone_control_and_storage_l1a_20261216",
+  "type": "architecture_refactor",
+  "status": "new",
+  "governing_decisions": [
+    "DEC-20261210-02",
+    "DEC-20261216-01"
+  ],
+  "created_at": "2026-12-16T01:30:00+08:00",
+  "updated_at": "2026-12-16T01:30:00+08:00",
+  "description": "Track L-1a ([DEC-20261210-02], [DEC-20261216-01]): Pure-JDK :voxelc-lod 1-Slice Nested Monotone Control Plane (PyramidResidencyCache, CutSetMaskSolver, LodDesiredField, parent-cellShift Clip-Derived Child, L0 > L1f(1m) > L1(2m) ownership, baseline-FOV concave-clamped (delta_xz, delta_y) SSE + narrow view-cone zoom, dual P_admit/P_evict N+3 control law) and Safe <= 100 ms Storage / Rollup Engine (PackedNodeKey[56:55] tier-bit stripping, <= 256 MiB bounded async disk LRU for 1m static L1, magic-last/tail-CRC torn-tail crash fix, fsync-free/interrupt-free exit flush, 2-5 s flush age, column-atomic tombstone bake, fluid-winner rollup fix, 2B (delta_xz, delta_y) page header)."
+}

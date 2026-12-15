@@ -1,0 +1,14 @@
+{
+  "track_id": "lod_decoration_ir_and_clean_canvas_surface_l2_20261216",
+  "type": "feature",
+  "status": "new",
+  "governing_decisions": [
+    "DEC-20261207-01",
+    "DEC-20261207-04",
+    "DEC-20261210-02",
+    "DEC-20261216-01"
+  ],
+  "created_at": "2026-12-16T01:30:00+08:00",
+  "updated_at": "2026-12-16T01:30:00+08:00",
+  "description": "Track L-2 ([DEC-20261207-01], [DEC-20261207-04], [DEC-20261210-02], [DEC-20261216-01]): Unified SectionVisualIR & D0..D7 Decoration Bakery + Clean Stage-3 CanvasSurface.baseAlbedo & Post-TMU macroOpticalAux. Unifies online (CowSectionSnapshot) and offline (McaPureJdkDecoder) ingestion into SectionVisualIR (retiring dead HorizonColumnSample allocations), upgrades BakeDictionary.bin v2->v3 with 6 DecoArchetypes in free flags64[63:36] (0 B/state bloat), fixes BakeDictionaryExporter.extractHorizontalConnMask (walls low/tall & redstone side/up) wired to MacroStream1ProxyExtractor for MP RD-edge parity, enforces D0..D7 budget-safe routing (crops/carpets/snow/moss -> Stream 0 at 0 B in STATIC_GENERAL_QUAD; 1D chain-merged maxSpan=16 rails/redstone on G1 P1 <= 24 cards/chunk; D3..D7 zero extra geometry), and separates 100% unbaked CanvasSurface.baseAlbedo (tex * biomeTint) with post-TMU branchless ARGB8 macroOpticalAux (BLIT_VOXEL <= 3,500 inst / <= 162 br / 68 PTX regs +0 / 0/0 spills / 0 B LocalMem / <= 48 live GP104 VGPR)."
+}

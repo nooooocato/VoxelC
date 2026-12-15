@@ -1,0 +1,14 @@
+{
+  "track_id": "lod_anisotropic_column_slabs_and_rim_closure_l3_20261216",
+  "type": "feature",
+  "status": "new",
+  "governing_decisions": [
+    "DEC-20261207-01",
+    "DEC-20261207-04",
+    "DEC-20261210-02",
+    "DEC-20261216-01"
+  ],
+  "created_at": "2026-12-16T01:30:00+08:00",
+  "updated_at": "2026-12-16T01:30:00+08:00",
+  "description": "Track L-3 ([DEC-20261207-01], [DEC-20261207-04], [DEC-20261210-02], [DEC-20261216-01]) [Queued — Strictly Data-Gated After L-1b/L-2]: Anisotropic G2(2x1)..G5(16x4) Column-Slab Mesher, 3-Shader Anisotropic Upgrade, GPU Skirt Deletion & Bake-Time Outer-Rim Closure. Strictly gated on L-1b + T-1 D1 (delta_xz, delta_y) Amplified histogram (>= 30% L3/L4 nodes with delta_y >= 2*delta_xz and live captures proving isotropic+delta still fails overhang/strata quality within slot/quad budgets). Encodes (scaleXZShift, scaleYShift) in SectionMeta.lodAndFlags[13:8] (deleting FLAG_FINE_1M_CELLS & GPU floorSkirtMeters), fixes quad_setup_general AABB to (extentXZ, extentY, extentXZ) and quad_setup minEdge, implements G2(2x1)/G3(4x1)/G4(8x2)/G5(16x4) slabs without dropping 16 m pre-U3.5, shares 1 BIOME_PALETTE slot per 2D (tx,tz) tile (<= 15% of 65,536 cap), replaces GPU skirts with bake-time outer-rim closure (K=4 G1 top rim + y_surface-1 cliff rim faces closing 320->0 45-deg T-junction cracks at +0.62%..+4.92% quads) + .vclod5 v7 bump, and allows strictly conditional Arena V3 VOXEL_QUADS 192->256 MiB spare-headroom expansion while keeping STATIC_GENERAL_QUAD=640 MiB untouched and U3.5 reserve >= 149.3 MiB intact."
+}

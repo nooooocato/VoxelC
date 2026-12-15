@@ -35,9 +35,16 @@ public final class WorldStreamingScheduler {
         int selectLodWithHysteresis(double horizDistBlocks, double dist3dBlocks, int currentLod);
     }
 
+    /** Predicate checking whether chunk column {@code (chunkX, chunkZ)} already has archived {@code LOD 1} backing. */
+    @FunctionalInterface
+    public interface ColumnLod1BackedPredicate {
+        boolean isColumnBackedByLod1(int chunkX, int chunkZ);
+    }
+
     private final WorldSectionResidencyTable residency;
     private final VelocityPredictor velocityPredictor;
     private LodRingSelector lodRingSelector;
+    private volatile ColumnLod1BackedPredicate columnLod1BackedPredicate;
 
     private volatile double camX;
     private volatile double camY;
@@ -109,6 +116,15 @@ public final class WorldStreamingScheduler {
     /** Binds an authoritative hysteresis-guarded LOD ring selector. */
     public void setLodRingSelector(LodRingSelector selector) {
         this.lodRingSelector = selector;
+    }
+
+    /**
+     * Binds a wait-free predicate reporting whether {@code (chunkX, chunkZ)} already has archived
+     * {@code LOD 1} backing so live-loaded outer-RD square corners ({@code cheb <= RD + 1, dist > R_0})
+     * cleanly schedule at {@code LOD 0} instead of leaving unbacked {@code NO_ROOT_TILE} holes.
+     */
+    public void setColumnLod1BackedPredicate(ColumnLod1BackedPredicate predicate) {
+        this.columnLod1BackedPredicate = predicate;
     }
 
     public long worldEpoch() {
@@ -297,7 +313,21 @@ public final class WorldStreamingScheduler {
         }
         int refSy = (colTopSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y && sy <= colTopSy) ? colTopSy : sy;
         double dy = (refSy << 4) + 8.0 - camY;
-        return selectTargetLod(horizDist, Math.sqrt(dx * dx + dy * dy + dz * dz), currentLod);
+        byte lod = selectTargetLod(horizDist, Math.sqrt(dx * dx + dy * dy + dz * dz), currentLod);
+        if (lod > 0) {
+            ColumnLod1BackedPredicate backedPred = this.columnLod1BackedPredicate;
+            if (backedPred != null) {
+                float[] radii = this.lodRingRadiiBlocks;
+                int maxCornerCheb = (radii != null && radii.length > 0 && radii[0] > 0.0f)
+                        ? ((int) Math.ceil(radii[0] / 16.0) + 1)
+                        : 13;
+                int chebXz = Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
+                if (chebXz <= maxCornerCheb && !backedPred.isColumnBackedByLod1(sx, sz)) {
+                    return 0;
+                }
+            }
+        }
+        return lod;
     }
 
     /** Thread-safe live target LOD evaluation for section {@code (sx, sy, sz)} relative to current camera. */

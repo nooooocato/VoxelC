@@ -228,6 +228,13 @@ public final class ClientFramePipeline implements AutoCloseable {
             }
             return this.gpuSession.lodPolicyTable().clampActiveLod(base);
         });
+        this.streamDriver.scheduler().setColumnLod1BackedPredicate((cx, cz) -> {
+            int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
+            int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
+            return this.vclodDiskCache.hasLoadedColumnLod1Data(cx, cz)
+                    || (this.vclodDiskCache.hasPersistedRegion(rx, rz)
+                            && !this.vclodDiskCache.isRegionLoadedInRam(rx, rz));
+        });
         this.streamDriver.setVclodDiskCache(this.vclodDiskCache);
         this.streamDriver.setResidentSectionPredicate((sx, sy, sz) -> gpuSession.findResidentSectionSlot(sx, sy, sz) >= 0);
         this.gpuSession.setPipelineSwapObserver(this.shaderManager::notifyGpuPipelineSwapped);

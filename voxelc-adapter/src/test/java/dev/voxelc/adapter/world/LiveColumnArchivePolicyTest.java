@@ -5,6 +5,8 @@ import dev.voxelc.adapter.lod.VclodPyramidDataSource;
 import dev.voxelc.adapter.storage.Lz4BlockCompressor;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.core.streaming.WorldSectionResidencyTable;
+import dev.voxelc.core.streaming.WorldStreamingScheduler;
 import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.lod.control.ColumnEmptyMaskTable;
 import dev.voxelc.lod.control.LodDesiredField;
@@ -159,5 +161,49 @@ final class LiveColumnArchivePolicyTest {
             assertTrue(arena.findNodeSlot(tieredL1) >= 0,
                     "Retention-archived (-18, 4, -16) must become resident in L1 VRAM without NO_ROOT_TILE");
         }
+    }
+
+    @Test
+    void unbackedOuterRdCornerSchedulesAtLod0AndDrainsSurfaceCapCleanlyWithoutInFlightDeadlock() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        float[] rings = {192.0f, 512.0f, 1024.0f, 2048.0f};
+        boolean[] backed = {false};
+        scheduler.setColumnLod1BackedPredicate((cx, cz) -> backed[0]);
+        scheduler.updateCamera(8.0, 132.0, 8.0, 0.016, rings);
+
+        // Corner column (-7, 12): cheb=12 <= RD+1 (13), dist=222m > R_0=192m.
+        int cx = -7;
+        int cz = 12;
+        scheduler.setColumnTopSectionY(cx, cz, 5);
+        scheduler.onSectionDirty(cx, 5, cz, WorldSectionResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(cx, 4, cz, WorldSectionResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(cx, 2, cz, WorldSectionResidencyTable.DIRTY_GEO); // subsurface gated by surface cap
+
+        long[] keys = new long[8];
+        byte[] lods = new byte[8];
+        int[] flags = new int[8];
+        long[] gens = new long[8];
+
+        // 1) Unbacked corner: surface cap polls at targetLod == 0 (inFlightLod == 0), so empty lod=0 upload
+        //    outcome settles cleanly without wedging Surface-Before-Cave Gate!
+        int polled1 = scheduler.pollNextBatch(8, keys, lods, flags, gens);
+        assertEquals(2, polled1, "Surface cap (sy=5,4) must poll first while sy=2 awaits cap");
+        for (int i = 0; i < polled1; i++) {
+            assertEquals(0, lods[i], "Unbacked RD corner must poll at targetLod=0 matching inFlightLod=0");
+            int sy = PackedNodeKey.originSectionY(keys[i]);
+            assertTrue(scheduler.onSectionUploadOutcome(cx, sy, cz, (byte) 0, false, true),
+                    "Empty lod=0 outcome must settle IN_FLIGHT surface cap cleanly (never deadlock)");
+        }
+        assertFalse(scheduler.residency().isColumnSurfaceCapPending(cx, cz, 5));
+
+        int polled2 = scheduler.pollNextBatch(8, keys, lods, flags, gens);
+        assertEquals(1, polled2, "Subsurface sy=2 must immediately unblock once surface cap settles");
+        assertEquals(0, lods[0]);
+        assertTrue(scheduler.onSectionUploadOutcome(cx, 2, cz, (byte) 0, true, false));
+        assertEquals(0, scheduler.inRangeDirtyCount(), "All corner sections must drain cleanly to 0 dirty");
+
+        // 2) Once backed by L1 in .vclod5, the exact same corner column schedules at targetLod == 1.
+        backed[0] = true;
+        assertEquals(1, scheduler.currentTargetLodForSection(cx, 5, cz, -1));
     }
 }

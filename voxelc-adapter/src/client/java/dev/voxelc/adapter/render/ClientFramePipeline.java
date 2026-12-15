@@ -647,10 +647,6 @@ public final class ClientFramePipeline implements AutoCloseable {
                 boolean uploaded = false;
                 if (gpuSession.isArenaReady()) {
                     gpuSession.pollGpuVisibilityFeedback(frameIndex);
-                    gpuSession.evictRetentionSectionsIfDue(
-                            frameIndex, controller.config(), liveRdChunks,
-                            frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
-                            camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ());
                     uploaded = gpuSession.drainAndUploadSections(
                             terrainCoordinator, currentUploadBudget(), frameContext);
                 }
@@ -681,6 +677,10 @@ public final class ClientFramePipeline implements AutoCloseable {
                             velPred.horizontalDirX(), velPred.horizontalDirZ(), hSpeed, lookAheadChunks);
                 }
                 if (gpuSession.isArenaReady()) {
+                    gpuSession.evictRetentionSectionsIfDue(
+                            frameIndex, controller.config(), liveRdChunks,
+                            frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
+                            camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ());
                     frameContext.markSectionsUploaded(uploaded || radialTransitions > 0);
                     frameContext.markSectionsDrained();
                     residentSections = gpuSession.residentSections();

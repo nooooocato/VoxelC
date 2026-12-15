@@ -569,7 +569,7 @@ public final class SectionVisibilityTraverser {
             int farthestDx = Math.max(Math.abs(regMinSx - camSecX), Math.abs(regMaxSx - camSecX));
             int farthestDz = Math.max(Math.abs(regMinSz - camSecZ), Math.abs(regMaxSz - camSecZ));
             boolean regFullyInRange = Math.max(farthestDx, farthestDz) <= maxInclusiveChebXz;
-            if (fullyInside && regOutsideBfs && regFullyInRange && !maskFarLod && bucket.continuationOwnerCount == 0) {
+            if (bucket.maxNodeShift == 0 && fullyInside && regOutsideBfs && regFullyInRange && !maskFarLod && bucket.continuationOwnerCount == 0) {
                 int copyLen = Math.min(count, outLimit - outCount);
                 System.arraycopy(bSlots, 0, outSlots, outCount, copyLen);
                 outCount += copyLen;

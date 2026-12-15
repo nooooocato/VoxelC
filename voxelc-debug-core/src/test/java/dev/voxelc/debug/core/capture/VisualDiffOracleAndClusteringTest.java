@@ -4,6 +4,7 @@ import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.Map;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -79,7 +80,7 @@ final class VisualDiffOracleAndClusteringTest {
 
         // Write 2x2 composite PNG + signed diff + <=1280px LLM overview + Top-3 triplet 8x zoomed crops + JSON report
         VisualDiffOracle.DiffArtifactFiles files = VisualDiffOracle.writeArtifacts(
-                input, report, tempDir, java.util.Map.of(1, "{\"blockState\":\"minecraft:stone\"}"));
+                input, report, tempDir, Map.of(1, "{\"blockState\":\"minecraft:stone\"}"));
         BufferedImage composite = ImageIO.read(files.composite2x2Path().toFile());
         assertEquals(w * 2, composite.getWidth(), "2x2 composite width must be 2*w");
         assertEquals(h * 2, composite.getHeight(), "2x2 composite height must be 2*h");

@@ -14,6 +14,7 @@ import dev.voxelc.testutil.SharedTestShaderCompiler;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -142,7 +143,7 @@ final class ColdPathCaptureGpuSmokeTest {
 
             assertEquals(allocsBeforeCapture, ctx.vmaAllocationCount(),
                     "Capture staging pool must leak 0 VMA allocations after coordinator close");
-            assertEquals(java.util.List.of(), ctx.vvlErrors(),
+            assertEquals(List.of(), ctx.vvlErrors(),
                     "Cold-path World+Hand capture must produce 0 VK_LAYER_KHRONOS_validation errors");
         }
     }

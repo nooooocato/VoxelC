@@ -27,6 +27,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import org.lwjgl.util.vma.Vma;
@@ -114,7 +115,7 @@ public final class HeadlessReproRunner {
                 atlasTex = ctx.uploadRgba8TextureGeneral(
                         bundle.atlasRgbaBytes(), bundle.manifest().atlasWidth(), bundle.manifest().atlasHeight());
                 byte[] whiteLightmap = new byte[16 * 16 * 4];
-                java.util.Arrays.fill(whiteLightmap, (byte) 0xFF);
+                Arrays.fill(whiteLightmap, (byte) 0xFF);
                 lightmapTex = ctx.uploadRgba8TextureGeneral(whiteLightmap, 16, 16);
 
                 if (dynCount > 0) {

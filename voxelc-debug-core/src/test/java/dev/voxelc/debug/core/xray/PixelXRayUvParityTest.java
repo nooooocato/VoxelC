@@ -3,6 +3,7 @@ package dev.voxelc.debug.core.xray;
 import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.QuadDirection;
+import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -129,7 +130,7 @@ final class PixelXRayUvParityTest {
         // MacroMaskHeader: cx = floor(frac(u) * gridW), cy = floor(frac(v) * gridH), 2-bit state
         // 16x16 grid (256 cells -> 16 uint32 words): fill all cells with STATE_MIXED (2), set (11, 3) to STATE_EMPTY (0)
         int[] words = new int[MacroMaskHeaderLayout.wordCountForGrid(16, 16)];
-        java.util.Arrays.fill(words, 0xAAAAAAAA); // all STATE_MIXED (0b10)
+        Arrays.fill(words, 0xAAAAAAAA); // all STATE_MIXED (0b10)
         int emptyCell = 3 * 16 + 11;
         words[emptyCell >>> 4] &= ~(0x3 << ((emptyCell & 0xF) * 2)); // STATE_EMPTY (0b00)
         MacroMaskHeaderLayout.MacroMaskEntry mask = new MacroMaskHeaderLayout.MacroMaskEntry(

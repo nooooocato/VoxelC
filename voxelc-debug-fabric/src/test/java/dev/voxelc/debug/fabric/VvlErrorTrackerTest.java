@@ -1,6 +1,9 @@
 package dev.voxelc.debug.fabric;
 
 import dev.voxelc.adapter.render.GpuFrameLifecycleHook;
+import dev.voxelc.core.rendergraph.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.resource.ViewportSizing;
+import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -8,6 +11,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.lwjgl.vulkan.VkCommandBuffer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -110,17 +114,17 @@ class VvlErrorTrackerTest {
 
         GpuFrameLifecycleHook hook = new GpuFrameLifecycleHook() {
             @Override
-            public void onGpuInitialized(dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime runtime) {
+            public void onGpuInitialized(VmaVulkanRuntime runtime) {
                 attachCallOrder.set(seq.incrementAndGet());
             }
 
             @Override
             public void onBeforeWorldFrame(
                     long frameIndex,
-                    org.lwjgl.vulkan.VkCommandBuffer cmd,
-                    dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime runtime,
-                    dev.voxelc.core.rendergraph.resource.ViewportSizing sizing,
-                    dev.voxelc.core.rendergraph.ComputeOutputTarget target) {
+                    VkCommandBuffer cmd,
+                    VmaVulkanRuntime runtime,
+                    ViewportSizing sizing,
+                    ComputeOutputTarget target) {
                 worldFrameCallOrder.set(seq.incrementAndGet());
             }
         };

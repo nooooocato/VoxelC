@@ -26,6 +26,7 @@ import org.lwjgl.vulkan.VK13;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -219,7 +220,7 @@ final class FrameCaptureCommandSinkTest {
             session.acquireExtraSliceStaging("k3", 32L, pool);
             assertEquals(4, throwingOps.allocatedCount);
 
-            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            assertThrows(IllegalStateException.class,
                     () -> session.extractAndRetire(pool, 4L, Map.of(), Map.of()));
             pool.drainExpired(10L);
             assertEquals(4, throwingOps.destroyedCount,

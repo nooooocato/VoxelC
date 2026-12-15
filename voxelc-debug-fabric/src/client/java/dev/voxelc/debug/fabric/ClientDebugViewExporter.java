@@ -1,5 +1,9 @@
 package dev.voxelc.debug.fabric;
 
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.errorJson;
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.safeMinecraft;
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.unwrapMessage;
+
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.voxelc.adapter.control.VoxelCControlController;
@@ -146,7 +150,7 @@ final class ClientDebugViewExporter {
                 .thenApplyAsync(_ -> writeViewArtifacts(
                         label, includeHand, roi, zoom, withRuler, modes, captured, vvlCheckpoint),
                         ClientCaptureService.IO_EXECUTOR)
-                .exceptionally(ex -> errorJson("VIEW_EXPORT_FAILED", ClientCaptureService.unwrapMessage(ex)));
+                .exceptionally(ex -> errorJson("VIEW_EXPORT_FAILED", unwrapMessage(ex)));
     }
 
     private CompletableFuture<Void> switchModeAndSettleAsync(DebugViewMode mode) {
@@ -277,21 +281,5 @@ final class ClientDebugViewExporter {
         } catch (IOException ex) {
             return errorJson("VIEW_EXPORT_IO_ERROR", ex.getMessage());
         }
-    }
-
-    private static Minecraft safeMinecraft() {
-        try {
-            return Minecraft.getInstance();
-        } catch (Throwable _) {
-            return null;
-        }
-    }
-
-    private static String errorJson(String code, String msg) {
-        JsonObject out = new JsonObject();
-        out.addProperty("ok", false);
-        out.addProperty("errorCode", code);
-        out.addProperty("error", msg == null ? "" : msg);
-        return out.toString();
     }
 }

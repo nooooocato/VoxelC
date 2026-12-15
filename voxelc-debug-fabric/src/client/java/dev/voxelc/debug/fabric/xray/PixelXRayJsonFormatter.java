@@ -91,6 +91,18 @@ public final class PixelXRayJsonFormatter {
             String note,
             Path patchPath,
             JsonObject lodContext) {
+        return buildResponseObject(x, screenY, gpuY, w, h, gpu, cpu, trace, note, patchPath, lodContext).toString();
+    }
+
+    /** Builds the full JSON object for {@code /api/inspect/pixel} without serializing to a string. */
+    public static JsonObject buildResponseObject(
+            int x, int screenY, int gpuY, int w, int h,
+            PixelXRayReport gpu,
+            CpuPixelRaycastReconciler.CpuRaycastHit cpu,
+            MissingGeometryTracer.CausalTraceReport trace,
+            String note,
+            Path patchPath,
+            JsonObject lodContext) {
         JsonObject out = new JsonObject();
         out.addProperty("ok", true);
         out.addProperty("pixelX", x);
@@ -126,7 +138,7 @@ public final class PixelXRayJsonFormatter {
             md.append('\n').append(trace.markdownSummary());
         }
         out.addProperty("markdownSummary", md.toString());
-        return out.toString();
+        return out;
     }
 
     /**
@@ -135,6 +147,12 @@ public final class PixelXRayJsonFormatter {
      * {@code diagnose} reports.
      */
     public static String extractCompactSummaryJson(String fullXRayJson) {
+        JsonObject sum = extractCompactSummary(fullXRayJson);
+        return sum != null ? sum.toString() : null;
+    }
+
+    /** Distills a full {@code /api/inspect/pixel} JSON payload into a compact summary {@link JsonObject}. */
+    public static JsonObject extractCompactSummary(String fullXRayJson) {
         if (fullXRayJson == null || fullXRayJson.isBlank()) {
             return null;
         }
@@ -188,7 +206,7 @@ public final class PixelXRayJsonFormatter {
                     sum.addProperty("rootCause", t.get("cause").getAsString());
                 }
             }
-            return sum.toString();
+            return sum;
         } catch (RuntimeException _) {
             return null;
         }

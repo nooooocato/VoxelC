@@ -1,6 +1,7 @@
 package dev.voxelc.debug.fabric;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
+import dev.voxelc.debug.fabric.support.DebugFabricServiceSupport;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
@@ -8,6 +9,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -93,22 +96,22 @@ public final class VoxelCClientCommands {
             FabricClientCommandSource source,
             ClientAutomationController ctrl,
             String actionName,
-            java.util.function.Function<ClientAutomationController, String> action) {
-        return runSerializedAsync(source, ctrl, actionName, c -> java.util.concurrent.CompletableFuture.completedFuture(action.apply(c)));
+            Function<ClientAutomationController, String> action) {
+        return runSerializedAsync(source, ctrl, actionName, c -> CompletableFuture.completedFuture(action.apply(c)));
     }
 
     private static int runSerializedAsync(
             FabricClientCommandSource source,
             ClientAutomationController ctrl,
             String actionName,
-            java.util.function.Function<ClientAutomationController, java.util.concurrent.CompletableFuture<String>> action) {
+            Function<ClientAutomationController, CompletableFuture<String>> action) {
         if (ctrl == null) {
             return reply(source, "VoxelC automation unavailable");
         }
         Minecraft mc = source.getClient();
         ctrl.runCommandMutationAsync(actionName, () -> action.apply(ctrl)).whenComplete((msg, err) -> {
             String feedback = err != null
-                    ? "Action '" + actionName + "' failed: " + ClientCaptureService.unwrapMessage(err)
+                    ? "Action '" + actionName + "' failed: " + DebugFabricServiceSupport.unwrapMessage(err)
                     : Objects.requireNonNullElse(msg, "Done");
             Runnable send = () -> source.sendFeedback(Component.literal("[VoxelC] " + feedback));
             if (mc != null && !mc.isSameThread()) {

@@ -1,5 +1,7 @@
 package dev.voxelc.debug.fabric;
 
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.safeMinecraft;
+
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.ConfigKey;
@@ -129,7 +131,7 @@ final class MinecraftRollbackApplier implements UndoSnapshotJournal.RollbackAppl
             }
             return null;
         });
-        Minecraft mc = MinecraftWorldAuthorityAdapter.safeMinecraft();
+        Minecraft mc = safeMinecraft();
         if (mc != null) {
             mc.execute(() -> {
                 mc.options.fov().set(p.fov());
@@ -162,7 +164,7 @@ final class MinecraftRollbackApplier implements UndoSnapshotJournal.RollbackAppl
             weather.setRaining(env.raining());
             weather.setThundering(env.thundering());
             MinecraftScenarioHelper.syncWeatherLevelsImmediately(
-                    level, MinecraftWorldAuthorityAdapter.safeMinecraft(), env.raining(), env.thundering());
+                    level, safeMinecraft(), env.raining(), env.thundering());
             GameRules rules = server.getGameRules();
             rules.set(GameRules.ADVANCE_TIME, env.advanceTimeRule(), server);
             rules.set(GameRules.ADVANCE_WEATHER, env.advanceWeatherRule(), server);
@@ -220,7 +222,7 @@ final class MinecraftRollbackApplier implements UndoSnapshotJournal.RollbackAppl
                     server, biome.dimension(),
                     biome.minX(), biome.minY(), biome.minZ(),
                     biome.maxX(), biome.maxY(), biome.maxZ(),
-                    biome.originalBiomeId(), MinecraftWorldAuthorityAdapter.safeMinecraft());
+                    biome.originalBiomeId(), safeMinecraft());
             return null;
         });
     }

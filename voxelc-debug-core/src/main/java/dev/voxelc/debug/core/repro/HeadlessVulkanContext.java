@@ -31,6 +31,7 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.util.vma.Vma;
 import org.lwjgl.util.vma.VmaAllocationCreateInfo;
+import org.lwjgl.util.vma.VmaAllocationInfo;
 import org.lwjgl.util.vma.VmaTotalStatistics;
 import org.lwjgl.vulkan.EXTDebugUtils;
 import org.lwjgl.vulkan.EXTValidationFeatures;
@@ -354,7 +355,7 @@ public final class HeadlessVulkanContext implements AutoCloseable {
         if (device != null) {
             try {
                 VK10.vkDeviceWaitIdle(device);
-            } catch (Throwable _) {
+            } catch (RuntimeException _) {
                 // Best-effort idle before rollback destroy.
             }
         }
@@ -703,7 +704,7 @@ public final class HeadlessVulkanContext implements AutoCloseable {
                             | Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
             LongBuffer pBuf = stack.mallocLong(1);
             PointerBuffer pAlloc = stack.mallocPointer(1);
-            var info = org.lwjgl.util.vma.VmaAllocationInfo.calloc(stack);
+            var info = VmaAllocationInfo.calloc(stack);
             checkVk(Vma.vmaCreateBuffer(runtime.allocatorHandle(), bufInfo, allocInfo, pBuf, pAlloc, info),
                     "vmaCreateBuffer(staging)");
             return new VmaVulkanRuntime.GpuBuffer(pBuf.get(0), pAlloc.get(0), byteSize, info.pMappedData());

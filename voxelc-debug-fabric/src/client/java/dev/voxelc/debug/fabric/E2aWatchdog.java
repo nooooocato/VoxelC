@@ -77,7 +77,7 @@ public final class E2aWatchdog implements AutoCloseable {
                 } catch (InterruptedException _) {
                     Thread.currentThread().interrupt();
                     return;
-                } catch (Throwable _) {
+                } catch (RuntimeException _) {
                     // Keep armed watchdog alive across transient exceptions
                 }
             }

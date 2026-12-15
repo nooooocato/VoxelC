@@ -21,6 +21,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
@@ -307,7 +308,7 @@ public final class TemporalBurstRecorder implements AutoCloseable {
                     dst[dstRow + x] = TemporalOscilloscope.rgb8At(s, srcRow + x);
                 }
             }
-            Path p = outDir.resolve(String.format(java.util.Locale.ROOT, "anomaly_frame_%03d.png", idx));
+            Path p = outDir.resolve(String.format(Locale.ROOT, "anomaly_frame_%03d.png", idx));
             ImageIO.write(img, "png", p.toFile());
             written.add(p);
         }

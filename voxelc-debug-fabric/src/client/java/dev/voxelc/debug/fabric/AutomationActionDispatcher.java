@@ -1,5 +1,8 @@
 package dev.voxelc.debug.fabric;
 
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.errorJson;
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.safeMinecraft;
+
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -56,7 +59,7 @@ final class AutomationActionDispatcher {
         try {
             req = parseJsonOrThrow(requestJson);
         } catch (IllegalArgumentException ex) {
-            return CompletableFuture.completedFuture(errorResponse("INVALID_REQUEST", ex.getMessage()));
+            return CompletableFuture.completedFuture(errorJson("INVALID_REQUEST", ex.getMessage()));
         }
         String key = action == null ? "" : action;
         return switch (key) {
@@ -68,13 +71,13 @@ final class AutomationActionDispatcher {
                 try {
                     failIfBusy = optionalBoolean(req, "failIfBusy", false);
                 } catch (IllegalArgumentException ex) {
-                    yield CompletableFuture.completedFuture(errorResponse("INVALID_REQUEST", ex.getMessage()));
+                    yield CompletableFuture.completedFuture(errorJson("INVALID_REQUEST", ex.getMessage()));
                 }
                 yield actionMutex.submit(
                         key,
                         failIfBusy,
                         timeoutMs,
-                        () -> errorResponse("BUSY", "Another stateful action is running: " + actionMutex.activeActionName()),
+                        () -> errorJson("BUSY", "Another stateful action is running: " + actionMutex.activeActionName()),
                         () -> dispatchStatefulSafe(key, req));
             }
         };
@@ -84,7 +87,7 @@ final class AutomationActionDispatcher {
         try {
             return dispatchStateful(action, req);
         } catch (IllegalArgumentException ex) {
-            return CompletableFuture.completedFuture(errorResponse("INVALID_REQUEST", ex.getMessage()));
+            return CompletableFuture.completedFuture(errorJson("INVALID_REQUEST", ex.getMessage()));
         }
     }
 
@@ -115,7 +118,7 @@ final class AutomationActionDispatcher {
                     CompletableFuture.completedFuture(host.freeCamController().handleControlRenderFilter(req));
             case AutomationHostBridge.ACTION_OFFLINE_INSPECT -> host.handleOfflineInspectAsync(req);
             default -> CompletableFuture.completedFuture(
-                    errorResponse("UNSUPPORTED_ACTION", "Unknown automation action: " + action));
+                    errorJson("UNSUPPORTED_ACTION", "Unknown automation action: " + action));
         };
     }
 
@@ -124,7 +127,7 @@ final class AutomationActionDispatcher {
                 ? req.get("action").getAsString().trim() : "restore";
         Minecraft mc = safeMinecraft();
         if (mc == null || mc.getWindow() == null) {
-            return CompletableFuture.completedFuture(errorResponse("WINDOW_UNAVAILABLE", "Minecraft Window is unavailable"));
+            return CompletableFuture.completedFuture(errorJson("WINDOW_UNAVAILABLE", "Minecraft Window is unavailable"));
         }
         CompletableFuture<String> future = new CompletableFuture<>();
         mc.execute(() -> {
@@ -137,7 +140,7 @@ final class AutomationActionDispatcher {
                 } else if ("raise".equalsIgnoreCase(op)) {
                     SDLVideo.SDL_RaiseWindow(handle);
                 } else {
-                    future.complete(errorResponse("UNKNOWN_WINDOW_ACTION", "Unsupported window action: " + op));
+                    future.complete(errorJson("UNKNOWN_WINDOW_ACTION", "Unsupported window action: " + op));
                     return;
                 }
                 JsonObject out = new JsonObject();
@@ -146,8 +149,8 @@ final class AutomationActionDispatcher {
                 out.addProperty("wasIconified", wasIconified);
                 out.addProperty("windowIconified", mc.getWindow().isIconified());
                 future.complete(out.toString());
-            } catch (Throwable t) {
-                future.complete(errorResponse("WINDOW_RESTORE_FAILED", t.getMessage()));
+            } catch (RuntimeException t) {
+                future.complete(errorJson("WINDOW_RESTORE_FAILED", t.getMessage()));
             }
         });
         return future;
@@ -172,7 +175,7 @@ final class AutomationActionDispatcher {
 
         String blocking = host.buildReloadPrecheck().blockingReason();
         if (blocking != null) {
-            return CompletableFuture.completedFuture(errorResponse("CLIENT_NOT_RENDERING_WORLD", blocking));
+            return CompletableFuture.completedFuture(errorJson("CLIENT_NOT_RENDERING_WORLD", blocking));
         }
 
         return host.steadyCoordinator().awaitSteadyFrame(minFrames, requireVanilla).thenApply(outcome -> {
@@ -287,7 +290,7 @@ final class AutomationActionDispatcher {
         }
         var found = ScenarioPresetCatalog.get(presetId);
         if (found.isEmpty()) {
-            return CompletableFuture.completedFuture(errorResponse(
+            return CompletableFuture.completedFuture(errorJson(
                     "UNKNOWN_SCENARIO", "Unknown scenario preset: " + presetId));
         }
         ScenarioPresetCatalog.ScenarioPreset preset = found.get();
@@ -419,7 +422,7 @@ final class AutomationActionDispatcher {
             return CompletableFuture.completedFuture(out.toString());
         }
         if (!"build".equalsIgnoreCase(subAction)) {
-            return CompletableFuture.completedFuture(errorResponse(
+            return CompletableFuture.completedFuture(errorJson(
                     "UNKNOWN_TESTBENCH_ACTION",
                     "Unsupported testbench action: " + subAction + " (expected build|teardown|rollback|status)"));
         }
@@ -638,21 +641,5 @@ final class AutomationActionDispatcher {
             throw new IllegalArgumentException("Field '" + key + "' must be a string");
         }
         return el.getAsString();
-    }
-
-    private static String errorResponse(String code, String message) {
-        JsonObject out = new JsonObject();
-        out.addProperty("ok", false);
-        out.addProperty("errorCode", code);
-        out.addProperty("error", Objects.requireNonNullElse(message, ""));
-        return out.toString();
-    }
-
-    private static Minecraft safeMinecraft() {
-        try {
-            return Minecraft.getInstance();
-        } catch (Throwable _) {
-            return null;
-        }
     }
 }

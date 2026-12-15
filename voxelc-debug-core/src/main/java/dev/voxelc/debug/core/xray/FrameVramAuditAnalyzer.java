@@ -8,6 +8,7 @@ import dev.voxelc.core.layout.VisBuffer64;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
+import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.debug.core.capture.CaptureSnapshot;
 import dev.voxelc.debug.core.capture.CaptureStage;
 import java.nio.ByteBuffer;
@@ -877,7 +878,7 @@ public final class FrameVramAuditAnalyzer {
                 continue;
             }
             boolean surfaceInFrustum = !frustumScopedEviction || !hasSurface
-                    || dev.voxelc.core.vulkan.compute.SectionFrustumCuller.intersectsSection(
+                    || SectionFrustumCuller.intersectsSection(
                             frustumPlanes, col.chunkX(), col.topNonAirSy(), col.chunkZ(), camX, camY, camZ);
 
             long colKey = PackedNodeKey.columnKey(0, col.chunkX(), col.chunkZ());

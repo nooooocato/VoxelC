@@ -1,5 +1,8 @@
 package dev.voxelc.debug.fabric;
 
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.errorJson;
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.unwrapMessage;
+
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.voxelc.debug.core.capture.CaptureRequest;
@@ -39,7 +42,7 @@ final class ClientPassProfiler {
         boolean includeHand = !req.has("includeHand") || req.get("includeHand").getAsBoolean();
         return collectProfileSamples(samples, includeHand)
                 .thenApply(res -> formatProfileJson(res.snapshots(), res.vvlCheckpoint()))
-                .exceptionally(ex -> errorJson("PROFILE_FAILED", ClientCaptureService.unwrapMessage(ex)));
+                .exceptionally(ex -> errorJson("PROFILE_FAILED", unwrapMessage(ex)));
     }
 
     record SampleBatch(List<CaptureSnapshot> snapshots, int vvlCheckpoint) {
@@ -125,13 +128,5 @@ final class ClientPassProfiler {
             obj.add(e.getKey(), item);
         }
         return obj;
-    }
-
-    private static String errorJson(String code, String msg) {
-        JsonObject out = new JsonObject();
-        out.addProperty("ok", false);
-        out.addProperty("errorCode", code);
-        out.addProperty("error", msg == null ? "" : msg);
-        return out.toString();
     }
 }

@@ -1,5 +1,7 @@
 package dev.voxelc.debug.fabric;
 
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.safeMinecraft;
+
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.voxelc.adapter.control.VoxelCControlController;
@@ -17,7 +19,6 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.debug.core.offline.VclodOfflineHttpRouter;
 import dev.voxelc.debug.fabric.repro.ClientReproExportService;
-import dev.voxelc.debug.fabric.support.DebugFabricServiceSupport;
 import dev.voxelc.debug.fabric.xray.ClientFrameVramAuditService;
 import dev.voxelc.debug.fabric.xray.ClientLodInspectService;
 import dev.voxelc.debug.fabric.xray.ClientPixelXRayService;
@@ -964,10 +965,6 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             return server.getWorldData().getLevelName();
         }
         return mc.level.dimension().identifier().toString();
-    }
-
-    private static Minecraft safeMinecraft() {
-        return DebugFabricServiceSupport.safeMinecraft();
     }
 
     @Override

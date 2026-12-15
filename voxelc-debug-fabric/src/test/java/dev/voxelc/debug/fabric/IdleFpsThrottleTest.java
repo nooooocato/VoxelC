@@ -19,6 +19,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -558,7 +559,7 @@ class IdleFpsThrottleTest {
                 assertTrue(throttle.isThrottled());
 
                 String cmdOut = controller.runCommandMutationAsync(
-                        "testWake", () -> java.util.concurrent.CompletableFuture.completedFuture("ok"))
+                        "testWake", () -> CompletableFuture.completedFuture("ok"))
                         .get(2, TimeUnit.SECONDS);
                 assertEquals("ok", cmdOut);
                 assertFalse(throttle.isThrottled());

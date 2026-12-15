@@ -11,18 +11,29 @@ import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -118,7 +129,7 @@ final class ReproBundlePackagerAndScrubberTest {
 
         // Verify SCRUBBED_CI 100% erases proprietary RGB while preserving exact alpha channel
         assertTrue(ProprietaryTextureScrubber.verifyExactAlphaPreserved(proprietaryAtlas, compacted.atlasRgbaBytes()));
-        assertFalse(java.util.Arrays.equals(proprietaryAtlas, compacted.atlasRgbaBytes()),
+        assertFalse(Arrays.equals(proprietaryAtlas, compacted.atlasRgbaBytes()),
                 "SCRUBBED_CI must erase proprietary RGB texels");
 
         // Round-trip write & read .voxelc-repro ZIP archive
@@ -141,38 +152,38 @@ final class ReproBundlePackagerAndScrubberTest {
     void rejectsTraversalUnknownEntriesTruncatedCountsAndNegativeDimensions(@TempDir Path tempDir) throws Exception {
         // 1. Disallowed entry path traversal in ZIP
         Path badEntryZip = tempDir.resolve("bad_entry.voxelc-repro");
-        try (java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(Files.newOutputStream(badEntryZip))) {
-            zos.putNextEntry(new java.util.zip.ZipEntry("../evil.txt"));
-            zos.write("x".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(badEntryZip))) {
+            zos.putNextEntry(new ZipEntry("../evil.txt"));
+            zos.write("x".getBytes(StandardCharsets.UTF_8));
             zos.closeEntry();
         }
-        org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+        assertThrows(IOException.class,
                 () -> ReproBundleCodec.readArchive(badEntryZip));
 
         // 2. Negative / absurd binary element count in materials.bin
         Path badCountZip = tempDir.resolve("bad_count.voxelc-repro");
-        try (java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(Files.newOutputStream(badCountZip))) {
+        try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(badCountZip))) {
             String manifest = """
                     {"formatVersion":1,"label":"bad","textureMode":"SCRUBBED_CI","hiZInitMode":"SINGLE_FRAME_HIZ0",
                     "viewportWidth":16,"viewportHeight":16,"sectionCount":0,"materialCount":1,"variantCount":0,
                     "cutoutMaskCount":0,"dynamicQuadCount":0,"atlasWidth":16,"atlasHeight":16}
                     """;
-            writeZip(zos, "manifest.json", manifest.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            writeZip(zos, "manifest.json", manifest.getBytes(StandardCharsets.UTF_8));
             writeZip(zos, "u_frame.bin", new byte[FrameUniformsLayout.BYTE_SIZE]);
             writeZip(zos, "u_shading.bin", new byte[ShadingUniformsLayout.BYTE_SIZE]);
             writeZip(zos, "sections.bin", new byte[]{0, 0, 0, 0});
             // Claim 500_000 materials in a 4-byte entry
-            byte[] bogus = java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(500_000).array();
+            byte[] bogus = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(500_000).array();
             writeZip(zos, "materials.bin", bogus);
             writeZip(zos, "variants.bin", new byte[]{0, 0, 0, 0});
             writeZip(zos, "cutout_masks.bin", new byte[]{0, 0, 0, 0});
             writeZip(zos, "dynamic_quads.bin", new byte[]{0, 0, 0, 0});
         }
-        org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+        assertThrows(IOException.class,
                 () -> ReproBundleCodec.readArchive(badCountZip));
 
         // 3. Negative dimensions in ProprietaryTextureScrubber
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+        assertThrows(IllegalArgumentException.class,
                 () -> ProprietaryTextureScrubber.scrubRgba8(new byte[0], -4, 4, 1));
     }
 
@@ -226,36 +237,35 @@ final class ReproBundlePackagerAndScrubberTest {
 
     @Test
     void exhaustiveEngineGraphResourceArchiveMappingCoversAllSet0AndMapsSet1ToNull() {
-        java.util.Set<String> nonNullEntries = new java.util.LinkedHashSet<>();
-        for (dev.voxelc.core.rendergraph.resource.EngineGraphResource res :
-                dev.voxelc.core.rendergraph.resource.EngineGraphResource.values()) {
+        Set<String> nonNullEntries = new LinkedHashSet<>();
+        for (EngineGraphResource res : EngineGraphResource.values()) {
             String entry = ReproBundleCodec.archiveEntryFor(res);
             if (!res.isSet0Global()) {
-                org.junit.jupiter.api.Assertions.assertNull(
+                assertNull(
                         entry, "Set 1 transient resource must map to null archive entry: " + res);
-            } else if (res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.LIGHTMAP
-                    || res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.DYNAMIC_ANIM_FRAMES
-                    || res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.CLIPMAP_VOLUME_3D
-                    || res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.CLIPMAP_VOLUME_3D_MAX
-                    || res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.SECTION_VISIBLE_BITS) {
-                org.junit.jupiter.api.Assertions.assertNull(
+            } else if (res == EngineGraphResource.LIGHTMAP
+                    || res == EngineGraphResource.DYNAMIC_ANIM_FRAMES
+                    || res == EngineGraphResource.CLIPMAP_VOLUME_3D
+                    || res == EngineGraphResource.CLIPMAP_VOLUME_3D_MAX
+                    || res == EngineGraphResource.SECTION_VISIBLE_BITS) {
+                assertNull(
                         entry, "Replay-synthesized Set 0 resource must map to null archive entry: " + res);
             } else {
-                org.junit.jupiter.api.Assertions.assertNotNull(
+                assertNotNull(
                         entry, "Persisted Set 0 resource must map to a ZIP entry: " + res);
                 nonNullEntries.add(entry);
             }
         }
         assertEquals(
-                java.util.Set.of(
+                Set.of(
                         "u_frame.bin", "u_shading.bin", "u_sky.bin", "sections.bin",
                         "materials.bin", "variants.bin", "cutout_masks.bin",
                         "dynamic_quads.bin", "atlas_rgba8.bin"),
                 nonNullEntries);
     }
 
-    private static void writeZip(java.util.zip.ZipOutputStream zos, String name, byte[] data) throws Exception {
-        zos.putNextEntry(new java.util.zip.ZipEntry(name));
+    private static void writeZip(ZipOutputStream zos, String name, byte[] data) throws Exception {
+        zos.putNextEntry(new ZipEntry(name));
         zos.write(data);
         zos.closeEntry();
     }

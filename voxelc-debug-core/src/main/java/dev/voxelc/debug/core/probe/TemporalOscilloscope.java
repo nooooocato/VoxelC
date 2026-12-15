@@ -3,6 +3,7 @@ package dev.voxelc.debug.core.probe;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.TreeSet;
 
@@ -98,7 +99,7 @@ public final class TemporalOscilloscope {
         boolean passed = flagged.isEmpty() && aba == 0 && rot == 0 && flash == 0;
         String hash = computeStatsHash(frames);
         String summary = "passed=" + passed + " aba=" + aba + " rotHole=" + rot
-                + " flash=" + flash + " steadyMae=" + String.format(java.util.Locale.ROOT, "%.4f", steadyRes[0])
+                + " flash=" + flash + " steadyMae=" + String.format(Locale.ROOT, "%.4f", steadyRes[0])
                 + " convergeFrame=" + (int) steadyRes[1]
                 + (abaDiag.isEmpty() ? "" : " " + abaDiag)
                 + (rotDiag.isEmpty() ? "" : " " + rotDiag);
@@ -133,7 +134,7 @@ public final class TemporalOscilloscope {
                 total += hits;
                 flagged.add(k);
                 if (diag != null && diag.isEmpty()) {
-                    diag.append(String.format(java.util.Locale.ROOT,
+                    diag.append(String.format(Locale.ROOT,
                             "firstAba[%s,k=%d,px=%d,x=%d..%d,y=%d..%d,yaw=%.2f->%.2f->%.2f,pos=(%.2f,%.2f,%.2f)->(%.2f,%.2f,%.2f)]",
                             mode, k, hits, bbox[0], bbox[1], bbox[2], bbox[3],
                             prev.meta().yawDeg(), cur.meta().yawDeg(), next.meta().yawDeg(),
@@ -261,7 +262,7 @@ public final class TemporalOscilloscope {
                 total += holes;
                 flagged.add(k);
                 if (diag != null && diag.isEmpty()) {
-                    diag.append(String.format(java.util.Locale.ROOT,
+                    diag.append(String.format(Locale.ROOT,
                             "firstHole[k=%d,px=%d,x=%d..%d,y=%d..%d,yaw=%.2f->%.2f,pitch=%.2f,fov=%.2f,pos=(%.2f,%.2f,%.2f)->(%.2f,%.2f,%.2f),pend=%d->%d]",
                             k, holes, bbox[0], bbox[1], bbox[2], bbox[3],
                             cur.meta().yawDeg(), next1.meta().yawDeg(), cur.meta().pitchDeg(), cur.meta().fovDeg(),
@@ -553,7 +554,7 @@ public final class TemporalOscilloscope {
             h = fnvMix(h, lumaSum);
             h = fnvMix(h, nonZeroZ);
         }
-        return String.format(java.util.Locale.ROOT, "%016x", h);
+        return String.format(Locale.ROOT, "%016x", h);
     }
 
     private static long fnvMix(long h, long v) {

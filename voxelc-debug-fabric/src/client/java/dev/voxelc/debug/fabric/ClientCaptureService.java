@@ -1,5 +1,8 @@
 package dev.voxelc.debug.fabric;
 
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.errorJson;
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.unwrapMessage;
+
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.voxelc.adapter.backend.vulkan.VanillaDepthTransferBridge;
@@ -39,7 +42,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.function.Supplier;
@@ -768,28 +770,12 @@ public final class ClientCaptureService {
         return normalized.resolve("build").resolve("reports").resolve("agent-captures");
     }
 
-    private static String errorJson(String code, String message) {
-        JsonObject out = new JsonObject();
-        out.addProperty("ok", false);
-        out.addProperty("errorCode", code);
-        out.addProperty("error", message == null ? "" : message);
-        return out.toString();
-    }
-
     private static JsonArray toJsonArray(List<String> items) {
         JsonArray arr = new JsonArray();
         for (String item : items) {
             arr.add(item);
         }
         return arr;
-    }
-
-    static String unwrapMessage(Throwable ex) {
-        Throwable cur = ex;
-        while (cur.getCause() != null && cur instanceof CompletionException) {
-            cur = cur.getCause();
-        }
-        return cur.getMessage() != null ? cur.getMessage() : cur.toString();
     }
 
     /** Returns the active {@link DebugViewMode} from {@link VoxelCControlController}. */

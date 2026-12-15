@@ -13,6 +13,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class InstanceDiscoveryAndVvlCaptureTest {
@@ -125,7 +126,7 @@ class InstanceDiscoveryAndVvlCaptureTest {
         try (AutomationInstanceLock lock1 = AutomationInstanceLock.acquireOrThrow(gameDir)) {
             assertTrue(Files.isRegularFile(AutomationInstanceLock.lockFilePath(gameDir)));
 
-            IllegalStateException dup = org.junit.jupiter.api.Assertions.assertThrows(
+            IllegalStateException dup = assertThrows(
                     IllegalStateException.class,
                     () -> AutomationInstanceLock.acquireOrThrow(gameDir));
             assertTrue(dup.getMessage().contains("26300") || dup.getMessage().contains("already running"),

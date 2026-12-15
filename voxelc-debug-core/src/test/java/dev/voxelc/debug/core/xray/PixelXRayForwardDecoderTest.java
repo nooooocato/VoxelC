@@ -10,6 +10,7 @@ import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.VisBuffer64;
+import java.util.Arrays;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -155,7 +156,7 @@ final class PixelXRayForwardDecoderTest {
         int localIdx = 0;
         long centerVis = VisBuffer64.pack(0.01f, PrimId.packStaticVoxel40(ownerSlot, localIdx));
         long[] vis3x3 = new long[9];
-        java.util.Arrays.fill(vis3x3, centerVis);
+        Arrays.fill(vis3x3, centerVis);
 
         int macroLightByte = QuadData.packMacroFaceLight(5, 11);
         int w0 = QuadData.packWord0Raw(0, 0, 0, 1, 1, QuadDirection.UP.dir(), macroLightByte, false);
@@ -207,7 +208,7 @@ final class PixelXRayForwardDecoderTest {
 
         // 16x16 MacroMaskHeader: pixel (640, 360) center (640.5, 360.5) maps to u > 0.5 (cx=8), v < 0.5 (cy=7)
         int[] maskWords = new int[MacroMaskHeaderLayout.wordCountForGrid(16, 16)];
-        java.util.Arrays.fill(maskWords, 0xAAAAAAAA); // STATE_MIXED
+        Arrays.fill(maskWords, 0xAAAAAAAA); // STATE_MIXED
         int centerCell = 7 * 16 + 8;
         int shift = (centerCell & 0xF) * 2;
         maskWords[centerCell >>> 4] = (maskWords[centerCell >>> 4] & ~(0x3 << shift))

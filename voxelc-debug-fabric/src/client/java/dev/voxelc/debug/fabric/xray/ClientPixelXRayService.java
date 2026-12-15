@@ -255,8 +255,8 @@ public final class ClientPixelXRayService {
                     atlasDims = new PixelXRaySnapshot.TextureDims(
                             gpuTex.getWidth(0), gpuTex.getHeight(0), gpuTex.getMipLevels());
                 }
-            } catch (Throwable _) {
-                // Keep null atlasDims if texture manager is mid-reload
+            } catch (RuntimeException ex) {
+                LOGGER.debug("Ignoring block atlas lookup during texture reload: {}", ex.getMessage());
             }
         }
         Map<Integer, PixelXRaySnapshot.TextureDims> pools = new LinkedHashMap<>();

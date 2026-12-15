@@ -7,7 +7,9 @@ import dev.voxelc.core.rendergraph.RuntimeResourceStateTracker;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.rendergraph.resource.ResourceKind;
 import dev.voxelc.core.rendergraph.resource.ViewportSizing;
+import java.util.List;
 import java.util.Objects;
+import java.util.function.Supplier;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VkBufferCopy;
@@ -450,7 +452,7 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
     }
 
     private void captureExtraSlices(
-            java.util.List<CaptureRequest.BufferSliceSpec> slices,
+            List<CaptureRequest.BufferSliceSpec> slices,
             RuntimeResourceStateTracker tracker,
             RenderGraphCommandSink sink
     ) {
@@ -488,7 +490,7 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
             int mipLevels,
             int bytesPerTexel,
             long totalBytes,
-            java.util.function.Supplier<CaptureStagingPool.StagingBuffer> stagingSupplier,
+            Supplier<CaptureStagingPool.StagingBuffer> stagingSupplier,
             RuntimeResourceStateTracker tracker,
             RenderGraphCommandSink sink
     ) {

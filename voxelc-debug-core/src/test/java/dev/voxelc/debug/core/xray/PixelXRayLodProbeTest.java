@@ -227,7 +227,7 @@ final class PixelXRayLodProbeTest {
         // Stream 1 Static General quad at Clipmap LOD 3 reports clipmapLod = 3
         PixelXRaySnapshot.SectionMetaInfo metaLod3 = new PixelXRaySnapshot.SectionMetaInfo(
                 0, 0, -5, 0, 0, 0, 1,
-                dev.voxelc.core.layout.SectionMetaLayout.packLodAndFlags(3, true, false, false, false),
+                SectionMetaLayout.packLodAndFlags(3, true, false, false, false),
                 -1, 0xFF);
         PixelXRaySnapshot snapLod3 = new PixelXRaySnapshot.Builder(width, height, vp)
                 .visCenterOnly(vis1)

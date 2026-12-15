@@ -13,6 +13,7 @@ import dev.voxelc.testutil.SharedTestShaderCompiler;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
@@ -80,11 +81,11 @@ final class HeadlessReproRunnerGpuTest {
                 0f, 0f, 1f, 1f, 0, PackedTextureHandle.blockAtlas());
 
         byte[] lightGrid = new byte[SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION];
-        java.util.Arrays.fill(lightGrid, (byte) 0xFF);
+        Arrays.fill(lightGrid, (byte) 0xFF);
         int[] biomePalette = new int[256];
-        java.util.Arrays.fill(biomePalette, 0xFFFFFFFF);
+        Arrays.fill(biomePalette, 0xFFFFFFFF);
         byte[] atlas = new byte[16 * 16 * 4];
-        java.util.Arrays.fill(atlas, (byte) 0xFF);
+        Arrays.fill(atlas, (byte) 0xFF);
 
         ReproBundle.ReproBundleData bundle = ReproBundleCodec.compactAndBuild(new ReproBundleCodec.RawCaptureInput(
                 "gpu_smoke_repro",

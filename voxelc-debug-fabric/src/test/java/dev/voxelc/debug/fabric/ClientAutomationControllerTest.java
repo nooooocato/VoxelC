@@ -3,10 +3,12 @@ package dev.voxelc.debug.fabric;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.voxelc.adapter.VoxelCClientRuntime;
+import dev.voxelc.adapter.world.TerrainCoordinator;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.automation.AutomationHostBridge;
 import dev.voxelc.api.host.HostGraphicsPort;
-import dev.voxelc.api.ConfigTable;
+import dev.voxelc.debug.fabric.repro.ClientReproExportService;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -16,12 +18,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ClientAutomationControllerTest {
@@ -48,7 +52,7 @@ class ClientAutomationControllerTest {
             @Override public long physicalDeviceHandle() { return 0x100L; }
             @Override public long deviceHandle() { return 0x200L; }
             @Override public long currentCommandBufferHandle() { return 0L; }
-            @Override public java.util.Set<String> enabledFeatures() { return java.util.Set.of("bufferInt64Atomics"); }
+            @Override public Set<String> enabledFeatures() { return Set.of("bufferInt64Atomics"); }
             @Override public boolean isBufferInt64AtomicsEnabled() { return true; }
             @Override public boolean isSharedInt64AtomicsEnabled() { return false; }
             @Override public boolean isBindlessTexturesEnabled() { return false; }
@@ -65,7 +69,7 @@ class ClientAutomationControllerTest {
                     bootCfg,
                     gameDir,
                     runtime.controller(),
-                    new dev.voxelc.adapter.world.TerrainCoordinator(runtime.config()),
+                    new TerrainCoordinator(runtime.config()),
                     runtime.framePipeline().shaderPipelineManager(),
                     runtime.framePipeline(),
                     runtime.hostClientPort());
@@ -119,14 +123,14 @@ class ClientAutomationControllerTest {
 
             // Repro outputPath confinement rejects traversal and non-.voxelc-repro files
             Path allowedReproDir = gameDir.resolve("build/repro-bundles").toAbsolutePath().normalize();
-            Path validOut = dev.voxelc.debug.fabric.repro.ClientReproExportService.resolveSafeOutputPath(
+            Path validOut = ClientReproExportService.resolveSafeOutputPath(
                     allowedReproDir, "sub/case1.voxelc-repro", "case1");
             assertTrue(validOut.startsWith(allowedReproDir));
-            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () ->
-                    dev.voxelc.debug.fabric.repro.ClientReproExportService.resolveSafeOutputPath(
+            assertThrows(IllegalArgumentException.class, () ->
+                    ClientReproExportService.resolveSafeOutputPath(
                             allowedReproDir, "../escape.voxelc-repro", "escape"));
-            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () ->
-                    dev.voxelc.debug.fabric.repro.ClientReproExportService.resolveSafeOutputPath(
+            assertThrows(IllegalArgumentException.class, () ->
+                    ClientReproExportService.resolveSafeOutputPath(
                             allowedReproDir, "bad.txt", "bad"));
 
             // AutoTestWorldCreator returns false safely on null Minecraft instance

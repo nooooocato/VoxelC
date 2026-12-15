@@ -1,7 +1,9 @@
 package dev.voxelc.debug.core.probe;
 
+import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
@@ -87,8 +89,8 @@ final class HotEvalCommandTest {
         return server;
     }
 
-    private static void replyJson(com.sun.net.httpserver.HttpExchange ex, int status, String body)
-            throws java.io.IOException {
+    private static void replyJson(HttpExchange ex, int status, String body)
+            throws IOException {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         ex.getResponseHeaders().set("Content-Type", "application/json");
         ex.sendResponseHeaders(status, bytes.length);

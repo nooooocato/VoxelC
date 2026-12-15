@@ -1,5 +1,8 @@
 package dev.voxelc.debug.fabric;
 
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.errorJson;
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.unwrapMessage;
+
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -82,7 +85,7 @@ final class ClientDiagnosticBundleService {
                                         ClientCaptureService.IO_EXECUTOR),
                                 ClientCaptureService.IO_EXECUTOR),
                         ClientCaptureService.IO_EXECUTOR)
-                .exceptionally(ex -> errorJson("DIAGNOSE_FAILED", ClientCaptureService.unwrapMessage(ex)));
+                .exceptionally(ex -> errorJson("DIAGNOSE_FAILED", unwrapMessage(ex)));
     }
 
     private CompletableFuture<String> runCenterXRayAsync() {
@@ -151,9 +154,9 @@ final class ClientDiagnosticBundleService {
             }
             out.add("alerts", alerts);
 
-            String compactXRay = PixelXRayJsonFormatter.extractCompactSummaryJson(centerXRayJson);
+            JsonObject compactXRay = PixelXRayJsonFormatter.extractCompactSummary(centerXRayJson);
             if (compactXRay != null) {
-                out.add("centerPixelXRay", JsonParser.parseString(compactXRay));
+                out.add("centerPixelXRay", compactXRay);
             }
             JsonArray vvlArr = new JsonArray();
             for (String err : newVvl) {
@@ -203,13 +206,5 @@ final class ClientDiagnosticBundleService {
         if (c.binIndexOverflows() > 0) {
             alerts.add(phase + ": binIndexOverflows=" + c.binIndexOverflows());
         }
-    }
-
-    private static String errorJson(String code, String msg) {
-        JsonObject out = new JsonObject();
-        out.addProperty("ok", false);
-        out.addProperty("errorCode", code);
-        out.addProperty("error", msg == null ? "" : msg);
-        return out.toString();
     }
 }

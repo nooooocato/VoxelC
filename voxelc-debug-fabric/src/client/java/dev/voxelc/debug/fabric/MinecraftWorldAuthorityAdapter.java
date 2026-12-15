@@ -1,5 +1,7 @@
 package dev.voxelc.debug.fabric;
 
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.safeMinecraft;
+
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import net.minecraft.client.CameraType;
@@ -631,14 +633,6 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
             return future.get(SERVER_DISPATCH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } catch (Exception e) {
             throw new IllegalStateException("Server-thread puppet task failed", e);
-        }
-    }
-
-    static Minecraft safeMinecraft() {
-        try {
-            return Minecraft.getInstance();
-        } catch (Throwable _) {
-            return null;
         }
     }
 }

@@ -11,6 +11,7 @@ import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -24,6 +25,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -490,7 +492,7 @@ public final class ReproBundleCodec {
     }
 
     private static List<ReproBundle.SectionSlice> readSections(byte[] bytes) throws IOException {
-        java.io.ByteArrayInputStream bais = new java.io.ByteArrayInputStream(bytes);
+        ByteArrayInputStream bais = new ByteArrayInputStream(bytes);
         DataInputStream dis = new DataInputStream(bais);
         int count = validateCount(dis.readInt(), MAX_SECTION_COUNT, bais.available(), 48L, "sections");
         List<ReproBundle.SectionSlice> out = new ArrayList<>(count);
@@ -771,7 +773,7 @@ public final class ReproBundleCodec {
                 case '\t' -> sb.append("\\t");
                 default -> {
                     if (c < 0x20) {
-                        sb.append(String.format(java.util.Locale.ROOT, "\\u%04x", (int) c));
+                        sb.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
                     } else {
                         sb.append(c);
                     }

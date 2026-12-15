@@ -3,7 +3,6 @@ package dev.voxelc.debug.fabric.xray;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.core.arena.VmaRegionArena;
@@ -460,10 +459,9 @@ final class PixelXRayBatchHelper {
             }
             PixelXRayReport gpuReport = PixelXRayAnalyzer.analyze(
                     sb.build(), c.x(), gpuY, expectedVp[0], expectedVp[1]);
-            String itemJson = PixelXRayJsonFormatter.buildResponseJson(
+            results.add(PixelXRayJsonFormatter.buildResponseObject(
                     c.x(), c.y(), gpuY, snapA.width(), snapA.height(),
-                    gpuReport, null, null, "", null);
-            results.add(JsonParser.parseString(itemJson));
+                    gpuReport, null, null, "", null, null));
         }
         root.add("results", results);
         return root.toString();

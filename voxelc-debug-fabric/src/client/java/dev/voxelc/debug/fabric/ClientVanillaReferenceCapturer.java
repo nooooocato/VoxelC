@@ -1,5 +1,7 @@
 package dev.voxelc.debug.fabric;
 
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.safeMinecraft;
+
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.NativeImage;
 import dev.voxelc.adapter.backend.vulkan.VanillaDepthTransferBridge;
@@ -139,13 +141,5 @@ final class ClientVanillaReferenceCapturer {
             }
         }
         return out;
-    }
-
-    private static Minecraft safeMinecraft() {
-        try {
-            return Minecraft.getInstance();
-        } catch (Throwable _) {
-            return null;
-        }
     }
 }

@@ -45,11 +45,12 @@ final class LiveColumnArchivePolicyTest {
         int storageRadius = LiveColumnArchivePolicy.calculateClientStorageRadius(12);
         assertEquals(15, storageRadius);
 
-        // Normal 1-chunk walk does not trigger teleport sweep.
+        // Normal 1..4-chunk walk/flight server catch-ups do not trigger teleport sweep.
         assertFalse(LiveColumnArchivePolicy.shouldArchiveOnViewCenterShift(0, 0, 1, 0));
+        assertFalse(LiveColumnArchivePolicy.shouldArchiveOnViewCenterShift(0, 0, 4, 0));
         Set<Long> walkCols = new HashSet<>();
         LiveColumnArchivePolicy.forEachOutOfRangeColumnOnViewCenterShift(
-                0, 0, 1, 0, storageRadius, (cx, cz) -> walkCols.add(PackedNodeKey.columnKey(0, cx, cz)));
+                0, 0, 4, 0, storageRadius, (cx, cz) -> walkCols.add(PackedNodeKey.columnKey(0, cx, cz)));
         assertTrue(walkCols.isEmpty());
 
         // Teleport from Leg C (0, 56) back to Leg D (0, 0) visits every column in the (0, 56) +/- 15 square.

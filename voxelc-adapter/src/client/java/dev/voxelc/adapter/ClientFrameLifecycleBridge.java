@@ -180,6 +180,17 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
+    /**
+     * Read-only pre-teleport archive hook invoked before {@code ClientChunkCache.updateViewCenter}
+     * shifts {@code viewCenterX/Z} (never evicts {@code L0} slots prematurely).
+     */
+    public static void onChunkPreTeleportArchive(ClientLevel level, LevelChunk chunk) {
+        VoxelCClientRuntime rt = activeRuntime;
+        if (rt != null && chunk != null) {
+            rt.onChunkPreTeleportArchive(level, chunk);
+        }
+    }
+
     /** Marks the section (and boundary neighbors) containing an edited block dirty for COW streaming. */
     public static void onBlockDirty(BlockPos pos) {
         VoxelCClientRuntime rt = activeRuntime;

@@ -24,12 +24,18 @@ public final class LiveColumnArchivePolicy {
     }
 
     /**
-     * Returns {@code true} when a {@code ClientChunkCache.updateViewCenter} jump can push previously
-     * loaded chunks outside {@code storage.inRange(cx, cz)} before {@code ClientChunkCache.drop()}
-     * and {@code queueLightRemoval()} run.
+     * Minimum Chebyshev chunk jump in {@code ClientChunkCache.updateViewCenter} treated as a true
+     * teleport (ignoring normal 1..4-chunk server catch-up steps during 90 m/s continuous flight).
+     */
+    public static final int VIEW_CENTER_TELEPORT_MIN_CHEB = 8;
+
+    /**
+     * Returns {@code true} when a {@code ClientChunkCache.updateViewCenter} jump represents a true
+     * teleport that will push loaded chunks outside {@code storage.inRange(cx, cz)} before
+     * {@code ClientChunkCache.drop()} and {@code queueLightRemoval()} run.
      */
     public static boolean shouldArchiveOnViewCenterShift(int prevX, int prevZ, int newX, int newZ) {
-        return Math.max(Math.abs(newX - prevX), Math.abs(newZ - prevZ)) >= 2;
+        return Math.max(Math.abs(newX - prevX), Math.abs(newZ - prevZ)) >= VIEW_CENTER_TELEPORT_MIN_CHEB;
     }
 
     /**

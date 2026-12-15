@@ -1133,8 +1133,29 @@ public final class ClientFramePipeline implements AutoCloseable {
         LevelChunk chunk = mc.level.getChunkSource().getChunk(sx, sz, ChunkStatus.FULL, false);
         if (chunk != null) {
             streamDriver.archiveColumnAtomicIfMissing(
-                    mc.level, chunk, terrainCoordinator, assetContext, vclodDiskCache);
+                    mc.level, chunk, terrainCoordinator, assetContext, vclodDiskCache, true);
         }
+    }
+
+    /**
+     * Read-only pre-teleport archive hook: archives still-lit interior columns (with all 4 cardinal
+     * neighbors loaded) before {@code ClientChunkCache.updateViewCenter} hides them from {@code drop()}
+     * and {@code queueLightRemoval()} strips lighting. Never evicts live {@code L0} slots prematurely.
+     */
+    public void onLiveChunkPreTeleportArchive(ClientLevel level, LevelChunk chunk) {
+        if (chunk == null || controller.streamingFreezeState().isFrozen()) {
+            return;
+        }
+        boolean horizonEnabled = controller.viewMode().isEnabled()
+                && !FrameContext.isDiffCompareActive(controller.viewMode(), controller.config());
+        int activeMaxLod = gpuSession.lodPolicyTable().clampActiveLod(
+                controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD));
+        if (vclodDiskCache == null
+                || !LiveColumnArchivePolicy.shouldArchiveUnloadingColumn(horizonEnabled, activeMaxLod)) {
+            return;
+        }
+        streamDriver.archiveColumnAtomicIfMissing(
+                level, chunk, terrainCoordinator, assetContext, vclodDiskCache, true);
     }
 
     /** Transitions an unloading live chunk into the single-owner radial quadtree horizon or delegates to {@code hardEvictor}. */
@@ -1162,7 +1183,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         terrainCoordinator.onChunkUnload(cx, cz);
         sectionCompileHooks.onChunkColumnUnload(cx, cz);
         streamDriver.archiveColumnAtomicIfMissing(
-                level, chunk, terrainCoordinator, assetContext, vclodDiskCache);
+                level, chunk, terrainCoordinator, assetContext, vclodDiskCache, false);
         streamDriver.onChunkUnload(cx, cz);
         // 1C ResidencyTier isolation: evictChunkColumn evicts strictly L0_LIVE slots without touching L1.
         gpuSession.evictChunkColumn(cx, cz);

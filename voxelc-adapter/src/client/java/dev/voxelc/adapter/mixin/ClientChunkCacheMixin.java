@@ -67,7 +67,7 @@ public abstract class ClientChunkCacheMixin {
                 prevX, prevZ, newX, newZ, this.voxelc$storageRadius, (cx, cz) -> {
                     LevelChunk chunk = self.getChunk(cx, cz, ChunkStatus.FULL, false);
                     if (chunk != null) {
-                        ClientFrameLifecycleBridge.onChunkUnload(this.level, chunk);
+                        ClientFrameLifecycleBridge.onChunkPreTeleportArchive(this.level, chunk);
                     }
                 });
     }

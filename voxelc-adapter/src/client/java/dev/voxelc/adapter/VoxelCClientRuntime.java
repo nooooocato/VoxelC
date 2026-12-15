@@ -723,6 +723,13 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         }
     }
 
+    /** Read-only pre-teleport column-atomic {@code L1} archive hook (never evicts live {@code L0} slots). */
+    public void onChunkPreTeleportArchive(ClientLevel level, LevelChunk chunk) {
+        if (!closed && chunk != null) {
+            framePipeline.onLiveChunkPreTeleportArchive(level, chunk);
+        }
+    }
+
     /** Tears down per-world GPU/sky/camera state idempotently via {@link ClientLifecycleBus}. */
     public void onWorldUnload() {
         if (!closed) {

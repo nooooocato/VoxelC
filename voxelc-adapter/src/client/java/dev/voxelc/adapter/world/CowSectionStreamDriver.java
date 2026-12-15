@@ -608,11 +608,8 @@ public final class CowSectionStreamDriver {
                     int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
                     if (shouldLoadPersistedRegionInsteadOfRebake(diskCache, rx, rz, editOrBiome)) {
                         diskCache.requestAsyncLod1RegionLoad(rx, rz);
-                    } else if (!diskCache.hasLoadedColumnLod1Data(sx, sz)) {
-                        // Outer corner of Vanilla's live RD square (dist > R_0): L0 is skipped while
-                        // NestedMonotoneResidencyController already desires L1 — archive column-atomically ONCE.
-                        archiveColumnAtomicIfMissing(level, centerChunk, coordinator, assetContext, diskCache);
-                    } else if (editOrBiome && needsLod1DiskRefresh(diskCache, vclodKey, true)) {
+                    } else if (editOrBiome && diskCache.hasLoadedColumnLod1Data(sx, sz)
+                            && needsLod1DiskRefresh(diskCache, vclodKey, true)) {
                         CowSectionSnapshot snapLod1 = CowSectionSnapshot.captureForLod(
                                 level, centerChunk, sx, sy, sz, (byte) 1, epoch, gen);
                         if (snapLod1 != null) {
@@ -880,8 +877,11 @@ public final class CowSectionStreamDriver {
 
     /**
      * Deduplicated column-atomic {@code LOD 1} archive entrypoint shared across unload, pre-teleport
-     * view-center shift, retention eviction, and outer-RD corner ({@code targetLod > 0}) columns.
+     * view-center shift, and retention eviction.
      *
+     * @param requireAllFourNeighbors when {@code true} (pre-teleport / retention paths), requires all 4
+     *                                cardinal neighbor chunks to be loaded so outer-rim cliff faces are
+     *                                never culled to 0 quads (preventing {@code VERTICAL_STRATA_BREAK})
      * @return {@code true} if a new column-atomic archive job was scheduled
      */
     public boolean archiveColumnAtomicIfMissing(
@@ -889,9 +889,10 @@ public final class CowSectionStreamDriver {
             LevelChunk chunk,
             TerrainCoordinator coordinator,
             ResourcePackAssetContext assetContext,
-            VclodRegionDiskCache diskCache) {
+            VclodRegionDiskCache diskCache,
+            boolean requireAllFourNeighbors) {
         return archiveColumnAtomicInternal(
-                level, chunk, coordinator, assetContext, diskCache, inFlightArchiveColumns);
+                level, chunk, coordinator, assetContext, diskCache, inFlightArchiveColumns, requireAllFourNeighbors);
     }
 
     /**
@@ -905,7 +906,15 @@ public final class CowSectionStreamDriver {
             TerrainCoordinator coordinator,
             ResourcePackAssetContext assetContext,
             VclodRegionDiskCache diskCache) {
-        archiveColumnAtomicInternal(level, chunk, coordinator, assetContext, diskCache, null);
+        archiveColumnAtomicInternal(level, chunk, coordinator, assetContext, diskCache, null, false);
+    }
+
+    private static boolean hasAllFourCardinalNeighborsLoaded(ClientLevel level, int cx, int cz) {
+        var source = level.getChunkSource();
+        return source.getChunk(cx + 1, cz, ChunkStatus.FULL, false) != null
+                && source.getChunk(cx - 1, cz, ChunkStatus.FULL, false) != null
+                && source.getChunk(cx, cz + 1, ChunkStatus.FULL, false) != null
+                && source.getChunk(cx, cz - 1, ChunkStatus.FULL, false) != null;
     }
 
     private static boolean archiveColumnAtomicInternal(
@@ -914,12 +923,16 @@ public final class CowSectionStreamDriver {
             TerrainCoordinator coordinator,
             ResourcePackAssetContext assetContext,
             VclodRegionDiskCache diskCache,
-            Set<Long> inFlightColumns) {
+            Set<Long> inFlightColumns,
+            boolean requireAllFourNeighbors) {
         if (level == null || chunk == null || coordinator == null || assetContext == null || diskCache == null) {
             return false;
         }
         int cx = chunk.getPos().x();
         int cz = chunk.getPos().z();
+        if (requireAllFourNeighbors && !hasAllFourCardinalNeighborsLoaded(level, cx, cz)) {
+            return false;
+        }
         int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
         int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
         if (diskCache.hasPersistedRegion(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {

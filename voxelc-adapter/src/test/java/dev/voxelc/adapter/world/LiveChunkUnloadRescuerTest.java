@@ -174,10 +174,17 @@ final class LiveChunkUnloadRescuerTest {
             assertEquals(3, submitted, "Must rescue missing sections sy=4,3,2 while skipping already-archived sy=5");
             assertEquals(List.of(4, 3, 2), rescuedYs);
 
-            // Once flushed clean to disk, pre-baked persisted column skips redundant capture cleanly.
+            // Once flushed to disk, persisted populated columns skip redundant capture even if a sibling edit
+            // dirties the region (preventing warm fly-by write amplification), while missing columns still rescue.
             cache.flushAllSync();
             assertFalse(LiveChunkUnloadRescuer.needsSectionLevelRescue(cache, 2, 2),
                     "Clean persisted column must skip unload capture on warm fly-bys");
+            cache.putEntry(lod1Entry(3, 4, 2), 2_000L);
+            assertTrue(cache.isRegionDirty(0, 0));
+            assertFalse(LiveChunkUnloadRescuer.needsSectionLevelRescue(cache, 2, 2),
+                    "Already-persisted populated column must not re-rescue buried strata when a sibling dirties the region");
+            assertTrue(LiveChunkUnloadRescuer.needsSectionLevelRescue(cache, 4, 2),
+                    "Truly missing column in a persisted region must still trigger rescue");
         }
     }
 }

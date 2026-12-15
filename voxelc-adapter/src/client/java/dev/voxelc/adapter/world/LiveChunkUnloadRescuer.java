@@ -104,10 +104,10 @@ public final class LiveChunkUnloadRescuer {
 
     /**
      * Returns {@code true} iff unloading live chunk {@code (chunkX, chunkZ)} may still have
-     * unarchived vertical sections requiring section-level rescue. Clean persisted pre-baked
-     * regions still skip capture at O(1) cost, whereas dirty/unpersisted regions always run
-     * section-level rescue so partially archived columns (e.g., top canopy archived before fast
-     * flight unloaded the chunk) never abandon lower cliff/terrain strata into fragmented L1 holes.
+     * unarchived vertical sections requiring section-level rescue. Already-persisted regions
+     * skip capture at O(1) cost for any populated column (even when a live sibling edit dirties the
+     * region, preventing warm fly-by write amplification), whereas unpersisted cold regions always
+     * run section-level rescue so partially archived columns never abandon lower strata into holes.
      */
     public static boolean needsSectionLevelRescue(VclodRegionDiskCache diskCache, int chunkX, int chunkZ) {
         if (diskCache == null) {
@@ -115,7 +115,7 @@ public final class LiveChunkUnloadRescuer {
         }
         int rx = chunkX >> VclodRegionDiskCache.REGION_SHIFT;
         int rz = chunkZ >> VclodRegionDiskCache.REGION_SHIFT;
-        if (diskCache.hasPersistedRegion(rx, rz) && !diskCache.isRegionDirty(rx, rz)) {
+        if (diskCache.hasPersistedRegion(rx, rz)) {
             if (!diskCache.isRegionLoadedInRam(rx, rz)) {
                 return false;
             }

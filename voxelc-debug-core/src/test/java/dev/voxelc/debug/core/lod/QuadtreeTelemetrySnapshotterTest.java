@@ -6,9 +6,9 @@ import com.google.gson.JsonParser;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.schema.layout.QuadDirection;
-import dev.voxelc.core.lod.QuadtreeTileNode;
-import dev.voxelc.core.lod.QuadtreeTileNode.TileState;
-import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.lod.QuadtreeTileNode;
+import dev.voxelc.lod.QuadtreeTileNode.TileState;
+import dev.voxelc.lod.VclodCodec;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;

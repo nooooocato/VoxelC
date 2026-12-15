@@ -16,15 +16,16 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * L1 hard CI gate enforcing zero intra-module package cycles across all 6 VoxelC modules
- * ({@code voxelc-api}, {@code voxelc-texture}, {@code voxelc-shader-compiler},
- * {@code voxelc-core}, {@code voxelc-adapter}, {@code voxelc-agent}).
+ * L1 hard CI gate enforcing zero intra-module package cycles across all 10 VoxelC modules
+ * ({@code voxelc-api}, {@code voxelc-schema}, {@code voxelc-lod}, {@code voxelc-texture},
+ * {@code voxelc-shader-compiler}, {@code voxelc-core}, {@code voxelc-adapter}, {@code voxelc-agent},
+ * {@code voxelc-debug-core}, {@code voxelc-debug-fabric}).
  */
 @Tag("contract")
 final class IntraModulePackageCycleGuardTest {
 
     @Test
-    void enforceZeroIntraModulePackageCyclesAcrossAllSixModules() {
+    void enforceZeroIntraModulePackageCyclesAcrossAllTenModules() {
         Path repoRoot = IntraModuleCycleScanner.findRepoRoot();
         List<IntraModuleCycleScanner.ModuleCycleReport> results = IntraModuleCycleScanner.scanAllModules(repoRoot);
 
@@ -69,14 +70,40 @@ final class IntraModulePackageCycleGuardTest {
                 "schema.world must import zero core/lod/streaming/visibility packages:\n"
                         + worldDag.getFailureReport());
 
-        assertTrue(coreClasses.contain("dev.voxelc.core.lod.PyramidPageRecord"),
-                "Pure-Java PyramidPageRecord must reside in dev.voxelc.core.lod");
-        assertTrue(coreClasses.contain("dev.voxelc.core.lod.QuadtreeTileNode"),
-                "Pure-Java QuadtreeTileNode must reside in dev.voxelc.core.lod");
-        assertTrue(coreClasses.contain("dev.voxelc.core.lod.QuadtreeCutSetSolver"),
-                "Pure-Java QuadtreeCutSetSolver must reside in dev.voxelc.core.lod");
+        JavaClasses lodClasses = new ClassFileImporter()
+                .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                .importPath(repoRoot.resolve("voxelc-lod/build/classes/java/main"));
+
+        assertTrue(lodClasses.contain("dev.voxelc.lod.PyramidPageRecord"),
+                "Pure-Java PyramidPageRecord must reside in dev.voxelc.lod");
+        assertTrue(lodClasses.contain("dev.voxelc.lod.QuadtreeTileNode"),
+                "Pure-Java QuadtreeTileNode must reside in dev.voxelc.lod");
+        assertTrue(lodClasses.contain("dev.voxelc.lod.QuadtreeCutSetSolver"),
+                "Pure-Java QuadtreeCutSetSolver must reside in dev.voxelc.lod");
+        assertTrue(lodClasses.contain("dev.voxelc.lod.storage.BlockCompressor"),
+                "Pure-Java BlockCompressor SPI must reside in dev.voxelc.lod.storage");
+        assertTrue(lodClasses.contain("dev.voxelc.lod.baker.HeadlessMcaBakerMain"),
+                "Pure-Java HeadlessMcaBakerMain must reside in dev.voxelc.lod.baker");
         assertFalse(coreClasses.contain("dev.voxelc.core.streaming.NodeKey"),
                 "Duplicate NodeKey must be retired in favor of PackedNodeKey");
+
+        EvaluationResult lodCoreDag = ArchRuleDefinition.noClasses()
+                .that().resideInAPackage("dev.voxelc.lod")
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "dev.voxelc.lod.storage..",
+                        "dev.voxelc.lod.baker..")
+                .evaluate(lodClasses);
+        assertFalse(lodCoreDag.hasViolation(),
+                "dev.voxelc.lod core package must not depend on lod.storage or lod.baker:\n"
+                        + lodCoreDag.getFailureReport());
+
+        EvaluationResult lodStorageDag = ArchRuleDefinition.noClasses()
+                .that().resideInAPackage("dev.voxelc.lod.storage..")
+                .should().dependOnClassesThat().resideInAPackage("dev.voxelc.lod.baker..")
+                .evaluate(lodClasses);
+        assertFalse(lodStorageDag.hasViolation(),
+                "dev.voxelc.lod.storage must not depend on lod.baker:\n"
+                        + lodStorageDag.getFailureReport());
 
         JavaClasses adapterClasses = new ClassFileImporter()
                 .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)

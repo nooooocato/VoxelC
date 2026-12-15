@@ -8,7 +8,7 @@ import dev.voxelc.core.config.ConfigResolver;
 import dev.voxelc.core.layout.FrameFlagBit;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
-import dev.voxelc.core.lod.LodParameterSolver;
+import dev.voxelc.lod.LodParameterSolver;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Objects;
@@ -487,6 +487,9 @@ public final class RenderpearlCameraExtractor {
 
         float microFocalScale = LodParameterSolver.solveMicroFocalScale(
                 config, h, LodParameterSolver.absProjM11FromFocalGain(frame.lodFocalGain()));
+        int liveRadiusBlocks = liveRdChunks > 0
+                ? LodParameterSolver.solveEffectiveLiveLod0RadiusBlocks(config, liveRdChunks)
+                : 0;
 
         writeFrameUniformsDirect(
                 dst, byteOffset,
@@ -502,7 +505,7 @@ public final class RenderpearlCameraExtractor {
                 hiZMode, hiZMipCount,
                 microMaxPixels, microCutoutMaxPixels,
                 FrameUniformsLayout.packMicroFocalScale(microFocalScale),
-                ConfigResolver.packCutoutLodParams(config, liveRdChunks, solidifyFarMeters),
+                ConfigResolver.packCutoutLodParams(config, liveRadiusBlocks, solidifyFarMeters),
                 maxResidentSections);
     }
 

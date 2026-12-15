@@ -2,7 +2,7 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
-import dev.voxelc.core.lod.PackedSectionPayload;
+import dev.voxelc.lod.PackedSectionPayload;
 import dev.voxelc.core.streaming.SectionSourceKind;
 
 import java.util.ArrayList;

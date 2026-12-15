@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Automated CI architectural fitness functions enforcing VoxelC's 8-module boundaries,
+ * Automated CI architectural fitness functions enforcing VoxelC's 10-module boundaries,
  * Renderpearl Vulkan package confinement (SpongePowered Mixin aware), and unified
  * {@code VulkanSync2} barrier ownership across all source sets.
  */
@@ -33,6 +33,7 @@ class ArchitectureBoundaryGuardTest {
     private static final List<String> ALL_MODULES = List.of(
             "voxelc-api",
             "voxelc-schema",
+            "voxelc-lod",
             "voxelc-texture",
             "voxelc-shader-compiler",
             "voxelc-core",
@@ -94,7 +95,9 @@ class ArchitectureBoundaryGuardTest {
                 "org.lwjgl.",
                 "org.joml.",
                 "org.slf4j.",
+                "net.jpountz.",
                 "dev.voxelc.schema.",
+                "dev.voxelc.lod.",
                 "dev.voxelc.core.",
                 "dev.voxelc.compiler.",
                 "dev.voxelc.texture.",
@@ -121,6 +124,21 @@ class ArchitectureBoundaryGuardTest {
                 "dev.voxelc.debug.",
                 REFUX_SLANG_PREFIX
         ));
+        rules.put("voxelc-lod", List.of(
+                "net.minecraft.",
+                "com.mojang.",
+                "net.fabricmc.",
+                "org.lwjgl.",
+                "org.joml.",
+                "net.jpountz.",
+                "dev.voxelc.core.",
+                "dev.voxelc.adapter.",
+                "dev.voxelc.texture.",
+                "dev.voxelc.compiler.",
+                "dev.voxelc.agent.",
+                "dev.voxelc.debug.",
+                REFUX_SLANG_PREFIX
+        ));
         rules.put("voxelc-texture", List.of(
                 "org.lwjgl.vulkan.",
                 "org.lwjgl.util.vma.",
@@ -130,6 +148,7 @@ class ArchitectureBoundaryGuardTest {
                 "com.mojang.",
                 "net.fabricmc.",
                 "dev.voxelc.schema.",
+                "dev.voxelc.lod.",
                 "dev.voxelc.core.",
                 "dev.voxelc.compiler.",
                 "dev.voxelc.adapter.",
@@ -145,6 +164,7 @@ class ArchitectureBoundaryGuardTest {
                 "net.fabricmc.",
                 "dev.voxelc.api.",
                 "dev.voxelc.schema.",
+                "dev.voxelc.lod.",
                 "dev.voxelc.core.",
                 "dev.voxelc.texture.",
                 "dev.voxelc.adapter.",
@@ -156,6 +176,8 @@ class ArchitectureBoundaryGuardTest {
                 "net.minecraft.",
                 "com.mojang.",
                 "net.fabricmc.",
+                "net.jpountz.",
+                "dev.voxelc.lod.",
                 "dev.voxelc.adapter.",
                 "dev.voxelc.texture.",
                 "dev.voxelc.agent.",
@@ -179,6 +201,7 @@ class ArchitectureBoundaryGuardTest {
                 "com.mojang.",
                 "net.fabricmc.",
                 "dev.voxelc.schema.",
+                "dev.voxelc.lod.",
                 "dev.voxelc.core.",
                 "dev.voxelc.compiler.",
                 "dev.voxelc.texture.",
@@ -449,7 +472,8 @@ class ArchitectureBoundaryGuardTest {
         // 1. Deleted unwired bonsai must remain physically absent ([DEC-20261207-01], [DEC-20261208-03]).
         for (String retiredRel : List.of(
                 "voxelc-core/src/main/java/dev/voxelc/core/vulkan/runtime/AsyncTransferUploadDispatcher.java",
-                "voxelc-core/src/main/java/dev/voxelc/core/lod/ClipmapVolume3DManager.java")) {
+                "voxelc-core/src/main/java/dev/voxelc/core/lod/ClipmapVolume3DManager.java",
+                "voxelc-lod/src/main/java/dev/voxelc/lod/ClipmapVolume3DManager.java")) {
             if (Files.exists(repoRoot.resolve(retiredRel))) {
                 violations.add(retiredRel + " is a retired ceremonial bonsai and must stay physically deleted");
             }
@@ -459,7 +483,7 @@ class ArchitectureBoundaryGuardTest {
         //    must have at least one non-lifecycle public data-plane method called in production code
         //    (catches new()/close()/reset()/fence()-only ceremonial mounts).
         Map<String, String> allProdSources = new LinkedHashMap<>();
-        for (String module : List.of("voxelc-core", "voxelc-adapter")) {
+        for (String module : List.of("voxelc-schema", "voxelc-lod", "voxelc-core", "voxelc-adapter")) {
             for (Path file : listProductionJavaFiles(repoRoot, module)) {
                 allProdSources.put(toUnixRelative(repoRoot, file), stripCommentsAndLiterals(Files.readString(file)));
             }
@@ -546,12 +570,12 @@ class ArchitectureBoundaryGuardTest {
                 violations.add("VmaVulkanRuntime.clipmapVolume3D() must bind a 1x1x1 dummy image for Set 0 [18..19]");
             }
             String mesherSrc = allProdSources.get(
-                    "voxelc-core/src/main/java/dev/voxelc/core/lod/MacroSectionMesher.java");
+                    "voxelc-lod/src/main/java/dev/voxelc/lod/MacroSectionMesher.java");
             if (mesherSrc.contains("volTexels") || mesherSrc.contains("toVolume3DTexelRgba8")) {
                 violations.add("MacroSectionMesher must not allocate dead 16 KB volTexels while uClipmapVolume3D has 0 shader readers");
             }
             String downsamplerSrc = allProdSources.get(
-                    "voxelc-core/src/main/java/dev/voxelc/core/lod/MacroVoxelDownsampler.java");
+                    "voxelc-lod/src/main/java/dev/voxelc/lod/MacroVoxelDownsampler.java");
             if (downsamplerSrc.contains("volume3DTexels") || downsamplerSrc.contains("toVolume3DTexelRgba8")) {
                 violations.add("MacroVoxelDownsampler must not retain dead volume3DTexels / toVolume3DTexelRgba8");
             }

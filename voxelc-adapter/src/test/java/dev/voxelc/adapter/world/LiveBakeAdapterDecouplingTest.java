@@ -1,9 +1,9 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.adapter.storage.VclodRegionDiskCache;
+import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.schema.layout.PackedNodeKey;
-import dev.voxelc.core.lod.SectionPayloadPacker;
-import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.lod.SectionPayloadPacker;
+import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
 import dev.voxelc.schema.world.BlockStateDescriptorTable;
 import dev.voxelc.schema.world.BlockStateFlagBit;

@@ -1,18 +1,18 @@
 package dev.voxelc.adapter.lod;
 
-import dev.voxelc.adapter.storage.VclodRegionDiskCache;
-import dev.voxelc.adapter.storage.VclodSuperNodePageCache;
+import dev.voxelc.lod.storage.VclodRegionDiskCache;
+import dev.voxelc.lod.storage.VclodSuperNodePageCache;
 import dev.voxelc.core.arena.ArenaRegionBuckets;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.schema.layout.PackedNodeKey;
-import dev.voxelc.core.lod.PyramidPageRecord;
-import dev.voxelc.core.lod.QuadtreeCutSetSolver;
-import dev.voxelc.core.lod.QuadtreeTileNode;
-import dev.voxelc.core.lod.QuadtreeTileNode.TileCandidate;
-import dev.voxelc.core.lod.QuadtreeTileNode.TileState;
-import dev.voxelc.core.lod.ThinShellStructureDetector;
-import dev.voxelc.core.lod.VclodV5Codec;
+import dev.voxelc.lod.PyramidPageRecord;
+import dev.voxelc.lod.QuadtreeCutSetSolver;
+import dev.voxelc.lod.QuadtreeTileNode;
+import dev.voxelc.lod.QuadtreeTileNode.TileCandidate;
+import dev.voxelc.lod.QuadtreeTileNode.TileState;
+import dev.voxelc.lod.ThinShellStructureDetector;
+import dev.voxelc.lod.VclodV5Codec;
 import dev.voxelc.core.streaming.FocalZoomConeScheduler;
 import java.util.ArrayList;
 import java.util.Comparator;

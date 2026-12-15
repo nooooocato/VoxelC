@@ -3,7 +3,7 @@ package dev.voxelc.debug.core.offline;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import dev.voxelc.core.lod.VclodV5SegmentFormat;
+import dev.voxelc.lod.VclodV5SegmentFormat;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;

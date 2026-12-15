@@ -1,10 +1,10 @@
 package dev.voxelc.debug.core.trace;
 
 import dev.voxelc.schema.layout.PackedNodeKey;
-import dev.voxelc.core.lod.MacroVoxelDownsampler;
-import dev.voxelc.core.lod.VclodCodec;
-import dev.voxelc.core.lod.VclodV5Codec;
-import dev.voxelc.core.lod.VolumetricSidecar;
+import dev.voxelc.lod.MacroVoxelDownsampler;
+import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.lod.VclodV5Codec;
+import dev.voxelc.lod.VolumetricSidecar;
 import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
 import dev.voxelc.schema.world.BlockStateDescriptorTable;
 import dev.voxelc.schema.world.BlockStateFlagBit;

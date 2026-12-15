@@ -1,14 +1,14 @@
 package dev.voxelc.adapter.lod;
 
-import dev.voxelc.adapter.storage.VclodPyramidDiskStore;
-import dev.voxelc.adapter.storage.VclodRegionDiskCache;
+import dev.voxelc.lod.storage.VclodPyramidDiskStore;
+import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.QuadData;
-import dev.voxelc.core.lod.QuadtreeCutSetSolver;
-import dev.voxelc.core.lod.QuadtreeTileNode;
-import dev.voxelc.core.lod.VclodCodec;
-import dev.voxelc.core.lod.VclodV5Codec;
+import dev.voxelc.lod.QuadtreeCutSetSolver;
+import dev.voxelc.lod.QuadtreeTileNode;
+import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.lod.VclodV5Codec;
 import dev.voxelc.core.streaming.FocalZoomConeScheduler;
 import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;

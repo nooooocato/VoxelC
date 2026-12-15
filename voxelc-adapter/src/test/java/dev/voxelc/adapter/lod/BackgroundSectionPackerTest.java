@@ -2,8 +2,8 @@ package dev.voxelc.adapter.lod;
 
 import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.schema.layout.SectionMetaLayout;
-import dev.voxelc.core.lod.PackedSectionPayload;
-import dev.voxelc.core.lod.SectionPayloadPacker;
+import dev.voxelc.lod.PackedSectionPayload;
+import dev.voxelc.lod.SectionPayloadPacker;
 import dev.voxelc.schema.meshing.SectionSnapshot;
 import dev.voxelc.schema.meshing.VoxelCoords;
 import dev.voxelc.schema.visibility.SectionVisibilityBuilder;

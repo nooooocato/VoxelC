@@ -1,12 +1,12 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.adapter.lod.RadialHorizonQuadtreeStreamer;
-import dev.voxelc.adapter.storage.VclodRegionDiskCache;
+import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.schema.layout.PackedNodeKey;
-import dev.voxelc.core.lod.ClipmapLodManager;
-import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.lod.ClipmapLodManager;
+import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.schema.world.BlockStateDescriptorTable;
 import dev.voxelc.schema.world.BlockStateFlagBit;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;

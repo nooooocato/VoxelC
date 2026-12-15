@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.render;
 
 import dev.voxelc.core.layout.FrameUniformsLayout;
-import dev.voxelc.core.lod.LodParameterSolver;
+import dev.voxelc.lod.LodParameterSolver;
 import dev.voxelc.core.streaming.FocalZoomConeScheduler;
 
 /**

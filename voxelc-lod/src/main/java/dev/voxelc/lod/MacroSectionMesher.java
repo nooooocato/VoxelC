@@ -1,0 +1,669 @@
+package dev.voxelc.lod;
+
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.QuadDirection;
+import dev.voxelc.schema.meshing.PlanarGreedyMergeKernel;
+import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
+import dev.voxelc.schema.streaming.VoxelSectionView;
+import dev.voxelc.schema.world.BlockStateDescriptorTable;
+import dev.voxelc.schema.world.BlockStateFlagBit;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * Full-level {@code LOD 1..3} greedy macro-section mesher operating directly on flat primitive
+ * {@link MacroCellAggregator.MacroCellGridSoa} with thread-local scratch buffers (zero per-cell
+ * boxing, canonical 6-direction Stream-0 {@link QuadData} quads + {@code LOD 1} Stream-1 translucent
+ * water/glass sheets).
+ */
+public final class MacroSectionMesher {
+
+    private static final int[] DIR_DX = {1, -1, 0, 0, 0, 0};
+    private static final int[] DIR_DY = {0, 0, 1, -1, 0, 0};
+    private static final int[] DIR_DZ = {0, 0, 0, 0, 1, -1};
+    private static final QuadDirection[] ALL_DIRS = QuadDirection.values();
+
+    private static final long KEY_FLOOR_SKIRT_DOWN = 1L << 27;
+    private static final long KEY_MACRO_FLUID_INSET = 1L << 41;
+    private static final long DROP4_NO_VERTICAL_MASK = (0xFL << 28) | KEY_MACRO_FLUID_INSET;
+    private static final ThreadLocal<MesherScratch> SCRATCH = ThreadLocal.withInitial(MesherScratch::new);
+
+    private static final class MesherScratch {
+        final long[] s0Mask = new long[256];
+        final BiomePaletteInterner paletteInterner = new BiomePaletteInterner();
+        int[] quads = new int[512];
+    }
+
+    private MacroSectionMesher() {
+    }
+
+    /** Emits greedy Stream-0 quads from a pre-populated {@code 16×16×16} macro grid (unit tests). */
+    public static MacroVoxelDownsampler.DownsampledSection emitMacroQuads(
+            int lodLevel, MacroVoxelDownsampler.MacroCell[] cells16x16x16) {
+        Objects.requireNonNull(cells16x16x16, "cells16x16x16");
+        if (cells16x16x16.length != 4096) {
+            throw new IllegalArgumentException("Expected 4096 macro cells, got " + cells16x16x16.length);
+        }
+        int lod = Math.clamp(lodLevel, 1, 4);
+        MacroCellAggregator.MacroCellGridSoa soa = new MacroCellAggregator.MacroCellGridSoa(4096);
+        soa.reset(lod, 16, 1 << lod);
+        for (int y = 0; y < 16; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    MacroVoxelDownsampler.MacroCell c = cells16x16x16[(y << 8) | (z << 4) | x];
+                    if (c == null) {
+                        continue;
+                    }
+                    int f = (c.solid() ? MacroCellAggregator.FLAG_SOLID : 0)
+                            | (c.floraSplatted() ? MacroCellAggregator.FLAG_FLORA_SPLATTED : 0)
+                            | (c.isFluid() ? MacroCellAggregator.FLAG_FLUID : 0)
+                            | (c.isTranslucentFluid() ? MacroCellAggregator.FLAG_TRANSLUCENT_FLUID : 0)
+                            | (c.isGlass() ? MacroCellAggregator.FLAG_GLASS : 0)
+                            | (c.isFluid() ? MacroCellAggregator.FLAG_FLUID_INSET : 0);
+                    int tintMask6 = (c.topBiomeTinted() ? (1 << 2) : 0)
+                            | (c.sideBiomeTinted() ? 0b110011 : 0);
+                    soa.setCell(soa.index(x, y, z), f, c.materialId(), c.sideMaterialId(), tintMask6,
+                            c.topArgb(), c.sideArgb(), c.volumeAlbedoArgb(), c.porosityAo(), c.emittedLight(),
+                            QuadData.packScaledTopDrop4(c.topDrop4() & 7, soa.cellDim), 0, c.opacity(), c.skyVis(), 0f, 0f);
+                }
+            }
+        }
+        return emitMacroSectionSoa(lod, soa, null, null, null);
+    }
+
+    static MacroVoxelDownsampler.DownsampledSection emitMacroSectionSoa(
+            int lodLevel, MacroCellAggregator.MacroCellGridSoa grid,
+            VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup) {
+        return emitMacroSectionSoa(lodLevel, grid, snapshot, descriptors, uvLookup, 0xFF79C05A, 0xFF59AE30);
+    }
+
+    static MacroVoxelDownsampler.DownsampledSection emitMacroSectionSoa(
+            int lodLevel, MacroCellAggregator.MacroCellGridSoa grid,
+            VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            int grassTintArgb, int foliageTintArgb) {
+        return emitMacroSectionSoa(
+                lodLevel, grid, snapshot, descriptors, uvLookup, grassTintArgb, foliageTintArgb, true);
+    }
+
+    @FunctionalInterface
+    interface CrossNodeBoundaryOracle {
+        boolean isOuterFluidFaceOccluded(int dir, int x, int y, int z, int selfDrop4);
+    }
+
+    static MacroVoxelDownsampler.DownsampledSection emitMacroSectionSoa(
+            int lodLevel, MacroCellAggregator.MacroCellGridSoa grid,
+            VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            int grassTintArgb, int foliageTintArgb, boolean expandGeneralQuads) {
+        return emitMacroSectionSoa(
+                lodLevel, grid, snapshot, descriptors, uvLookup, grassTintArgb, foliageTintArgb, expandGeneralQuads, null);
+    }
+
+    static MacroVoxelDownsampler.DownsampledSection emitMacroSectionSoa(
+            int lodLevel, MacroCellAggregator.MacroCellGridSoa grid,
+            VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            int grassTintArgb, int foliageTintArgb, boolean expandGeneralQuads,
+            CrossNodeBoundaryOracle boundaryOracle) {
+        Objects.requireNonNull(grid, "grid");
+        if (grid.allOpaqueBuried && grid.presentProxyMask == 0 && !grid.hasBeaconEmitter) {
+            return new MacroVoxelDownsampler.DownsampledSection(
+                    lodLevel, new int[0], 0, new int[]{0xFFFFFFFF}, 1,
+                    grid.maxEmittedLight, (byte) (Math.max(grid.maxEmittedLight, grid.maxHaloBlkLight) & 0xF),
+                    (short) 0, Stream1QuadList.EMPTY, new int[0], null, List.of());
+        }
+        int maxEmit = grid.maxEmittedLight;
+        int maxHalo = grid.maxHaloBlkLight;
+
+        MesherScratch scratch = SCRATCH.get();
+        BiomePaletteInterner interner = scratch.paletteInterner;
+        interner.reset();
+        EmitState state = new EmitState(
+                lodLevel, grid.cellsPerAxis, grid.cellDim, snapshot, grid.haloStates, descriptors, scratch, boundaryOracle);
+        MacroStream1ProxyExtractor.ExtractionResult proxyCards = MacroStream1ProxyExtractor.ExtractionResult.EMPTY;
+        if ((lodLevel == 1 || lodLevel == 2) && snapshot != null && descriptors != null && grid.presentProxyMask != 0) {
+            proxyCards = MacroStream1ProxyExtractor.extract(
+                    lodLevel, snapshot, grid, descriptors, grassTintArgb, foliageTintArgb);
+        }
+        boolean offloadP0GlassToStream1 = (lodLevel == 1 || lodLevel == 2)
+                && proxyCards.p0Count() > 0 && proxyCards.p0Stream0FallbackCount() == 0;
+        long[] s0Mask = scratch.s0Mask;
+        for (int d = 0; d < 6; d++) {
+            emitDirectionSlices(state, grid, d, interner, s0Mask, offloadP0GlassToStream1);
+        }
+
+        byte uniformLight = state.resolveUniformLight(maxEmit, maxHalo);
+        Stream1QuadList generalQuads = (expandGeneralQuads && proxyCards.cardCount() > 0)
+                ? proxyCards.toStream1QuadList(uvLookup)
+                : Stream1QuadList.EMPTY;
+        int[] cardsCopy = proxyCards.cardCount() > 0
+                ? Arrays.copyOf(proxyCards.cards4(), proxyCards.cardCount() * MacroCard16.INT_STRIDE)
+                : new int[0];
+        boolean hasGeo = state.quadCount > 0 || cardsCopy.length > 0;
+        byte[] sidecar = (!expandGeneralQuads && lodLevel == 1 && hasGeo)
+                ? VolumetricSidecar.extractFromLod1Grid(grid, true, false)
+                : new byte[0];
+        List<MacroVoxelDownsampler.LocalBeacon> localBeacons =
+                (grid.hasBeaconEmitter && snapshot != null && descriptors != null && lodLevel == 1)
+                        ? HorizonBeaconStream2Emitter.extractLocalBeacons(
+                                snapshot, grid.haloStates, descriptors, VclodV5Codec.MAX_PAGE_BEACONS)
+                        : List.of();
+        return new MacroVoxelDownsampler.DownsampledSection(
+                lodLevel, Arrays.copyOf(scratch.quads, state.quadCount * 2), state.quadCount,
+                interner.copyFullPalette(), interner.count(), maxEmit, uniformLight,
+                grid.visibilityMask, generalQuads, cardsCopy, sidecar, localBeacons);
+    }
+
+    private static void emitDirectionSlices(
+            EmitState st, MacroCellAggregator.MacroCellGridSoa grid, int d,
+            BiomePaletteInterner interner, long[] s0Mask, boolean offloadP0GlassToStream1) {
+        QuadDirection dir = ALL_DIRS[d];
+        boolean isTop = dir == QuadDirection.UP;
+        boolean isSideFace = d == 0 || d == 1 || d == 4 || d == 5;
+        int dim = st.activeDim, sliceLen = dim * dim, dx = DIR_DX[d], dy = DIR_DY[d], dz = DIR_DZ[d];
+        for (int slice = 0; slice < dim; slice++) {
+            Arrays.fill(s0Mask, 0, sliceLen, 0L);
+            boolean anyS0 = false;
+            for (int v = 0; v < dim; v++) {
+                for (int u = 0; u < dim; u++) {
+                    int x = coordX(d, slice, u, v), y = coordY(d, slice, u, v), z = coordZ(d, slice, u, v);
+                    int idx = grid.index(x, y, z);
+                    if (!grid.isSolid(idx) || (offloadP0GlassToStream1 && grid.isGlass(idx))
+                            || isFaceOccluded(st, grid, idx, d, x, y, z, dx, dy, dz)) {
+                        continue;
+                    }
+                    int sampledLight = st.accumulateLight(grid, idx, d, x, y, z, dx, dy, dz, isTop);
+                    int matId = grid.faceMat(idx, d);
+                    int faceArgb = isTop ? grid.topArgb[idx] : grid.sideArgb[idx];
+                    int drop4 = grid.topDrop4(idx);
+                    boolean biomeTint = grid.isFaceTinted(idx, d);
+                    boolean isWater = grid.isFluid(idx) && grid.isTranslucentFluid(idx);
+                    int biomeIdx = biomeTint ? interner.intern(faceArgb, isWater) : 0;
+                    int facePorosityAo = resolveFacePorosityAo(grid, idx, d, x, y, z, dim);
+                    s0Mask[v * dim + u] = packS0Key(matId, biomeIdx, facePorosityAo,
+                            biomeTint, isTop && grid.isFloraSplatted(idx), drop4, grid.isFluidInset(idx), sampledLight);
+                    anyS0 = true;
+                }
+            }
+            if (anyS0) {
+                if ((dx != 0 || dz != 0) && isOuterBoundarySlice(d, slice, dim)) {
+                    emitCliffAndShoreSkirts(st, grid, d, slice, dx, dz, s0Mask);
+                }
+                greedyEmitStream0(st, dir, d, slice, isSideFace, s0Mask);
+            }
+        }
+    }
+
+    private static int resolveFacePorosityAo(
+            MacroCellAggregator.MacroCellGridSoa grid, int idx, int dir, int x, int y, int z, int dim) {
+        if (!grid.isCanopy(idx)) {
+            return grid.porosityAo(idx);
+        }
+        if (dir == QuadDirection.DOWN.dir()) {
+            return 0; // Dark underside
+        }
+        if (dir == QuadDirection.UP.dir()) {
+            return 3; // Sunlit crown top
+        }
+        // Horizontal sides: shaded lower crown if canopy extends above, lit upper crown otherwise.
+        boolean hasCanopyAbove = (y + 1 < dim) && grid.isCanopy(grid.index(x, y + 1, z));
+        return hasCanopyAbove ? 1 : 2;
+    }
+
+    private static void greedyEmitStream0(
+            EmitState st, QuadDirection dir, int d, int slice, boolean isSideFace, long[] mask) {
+        st.activeEmitDir = dir;
+        st.activeEmitD = d;
+        st.activeEmitSlice = slice;
+        PlanarGreedyMergeKernel.mergeLongGrid(
+                mask, st.activeDim, isSideFace ? DROP4_NO_VERTICAL_MASK : 0L, st);
+    }
+
+    private static int integerDropBlocks(MacroCellAggregator.MacroCellGridSoa grid, int idx) {
+        return (grid.topDrop4(idx) * grid.cellDim) >>> 4;
+    }
+
+    private static boolean isFaceOccluded(
+            EmitState st, MacroCellAggregator.MacroCellGridSoa grid, int selfIdx,
+            int dir, int x, int y, int z, int dx, int dy, int dz) {
+        int selfDrop4 = grid.topDrop4(selfIdx);
+        int selfDrop = integerDropBlocks(grid, selfIdx);
+        if (dy > 0 && (selfDrop4 > 0 || selfDrop > 0)) {
+            return false;
+        }
+        int nx = x + dx, ny = y + dy, nz = z + dz;
+        boolean selfFluid = grid.isFluid(selfIdx);
+        boolean selfTransFluid = grid.isTranslucentFluid(selfIdx);
+        boolean selfGlass = grid.isGlass(selfIdx);
+        boolean selfTrans = selfTransFluid || selfGlass;
+        if (nx >= 0 && nx < st.activeDim && ny >= 0 && ny < st.activeDim && nz >= 0 && nz < st.activeDim) {
+            int nbIdx = grid.index(nx, ny, nz);
+            if (!grid.isSolid(nbIdx)) {
+                return false;
+            }
+            int nbDrop4 = grid.topDrop4(nbIdx);
+            int nbDrop = integerDropBlocks(grid, nbIdx);
+            if (dy == 0 && (nbDrop4 > selfDrop4 || nbDrop > selfDrop)) {
+                return false;
+            }
+            if (dy < 0 && nbDrop4 > 0) {
+                return false;
+            }
+            boolean nbTransFluid = grid.isTranslucentFluid(nbIdx);
+            boolean nbGlass = grid.isGlass(nbIdx);
+            boolean nbTrans = nbTransFluid || nbGlass;
+            return selfTrans
+                    ? (!nbTrans || (selfTransFluid == nbTransFluid && selfGlass == nbGlass))
+                    : !nbTrans;
+        }
+        if (st.snapshot == null) {
+            if (selfFluid && dy == 0) {
+                return st.boundaryOracle == null || st.boundaryOracle.isOuterFluidFaceOccluded(dir, x, y, z, selfDrop4);
+            }
+            return false;
+        }
+        if (selfFluid && dy == 0 && !st.isNeighborResident(dir)) {
+            return true;
+        }
+        int nbOct = st.snapshot.neighborOctantFullOpaque8(dir);
+        if (nbOct >= 0) {
+            if (isNeighborOctantOpaque(nbOct, dir, x, y, z, st.cellDim)) {
+                return true;
+            }
+            if (!selfFluid && !selfGlass) {
+                return false;
+            }
+            return st.isNeighborResident(dir) && st.descriptors != null
+                    && isHaloOccluded(st.snapshot, st.haloStates, st.descriptors, selfFluid, selfGlass,
+                            selfDrop, x, y, z, dx, dy, dz, st.cellDim);
+        }
+        if (st.descriptors == null) {
+            return false;
+        }
+        return isHaloOccluded(st.snapshot, st.haloStates, st.descriptors, selfFluid, selfGlass,
+                selfDrop, x, y, z, dx, dy, dz, st.cellDim);
+    }
+
+    private static boolean isNeighborOctantOpaque(int octMask, int dir, int mx, int my, int mz, int cellDim) {
+        int ox = dir == 0 ? 0 : (dir == 1 ? 1 : ((mx * cellDim) >>> 3) & 1);
+        int oy = dir == 2 ? 0 : (dir == 3 ? 1 : ((my * cellDim) >>> 3) & 1);
+        int oz = dir == 4 ? 0 : (dir == 5 ? 1 : ((mz * cellDim) >>> 3) & 1);
+        return ((octMask >>> ((oy << 2) | (oz << 1) | ox)) & 1) != 0;
+    }
+
+    private static boolean isOuterSolidOccluded(EmitState st, int d, int x, int y, int z) {
+        if (st.snapshot == null) {
+            return false;
+        }
+        int nbOct = st.snapshot.neighborOctantFullOpaque8(d);
+        if (nbOct >= 0) {
+            return isNeighborOctantOpaque(nbOct, d, x, y, z, st.cellDim);
+        }
+        return st.isNeighborResident(d) && st.descriptors != null
+                && isHaloOccluded(st.snapshot, st.haloStates, st.descriptors, false, false, 0,
+                        x, y, z, DIR_DX[d], DIR_DY[d], DIR_DZ[d], st.cellDim);
+    }
+
+    private static boolean isFloorBelowOpaque(EmitState st, int x, int z) {
+        if (st.snapshot == null) {
+            return false;
+        }
+        int downOct = st.snapshot.neighborOctantFullOpaque8(QuadDirection.DOWN.dir());
+        if (downOct >= 0) {
+            return isNeighborOctantOpaque(downOct, QuadDirection.DOWN.dir(), x, 0, z, st.cellDim);
+        }
+        return st.isNeighborResident(QuadDirection.DOWN.dir()) && st.descriptors != null
+                && isHaloOccluded(st.snapshot, st.haloStates, st.descriptors, false, false, 0,
+                        x, 0, z, 0, -1, 0, st.cellDim);
+    }
+
+    private static boolean isOuterBoundarySlice(int d, int slice, int dim) {
+        return switch (d) {
+            case 0, 4 -> slice == dim - 1;
+            case 1, 5 -> slice == 0;
+            default -> false;
+        };
+    }
+
+    private static boolean hasHaloSolidBelow(EmitState st, int x, int z) {
+        if (st.snapshot == null) {
+            return false;
+        }
+        int x0 = x * st.cellDim;
+        int z0 = z * st.cellDim;
+        for (int lz = z0; lz < z0 + st.cellDim; lz++) {
+            int rowBase = (lz + 1) * VoxelSectionSnapshot.HALO_DIM + 1;
+            for (int lx = x0; lx < x0 + st.cellDim; lx++) {
+                int sid = st.haloStates != null ? st.haloStates[rowBase + lx] : st.snapshot.blockStateId(lx, -1, lz);
+                if (sid > 0 && st.descriptors != null
+                        && !BlockStateFlagBit.AIR.isSet(st.descriptors.flags(sid))
+                        && !BlockStateFlagBit.FLUID.isSet(st.descriptors.flags(sid))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean isLowerSectionFaceCulledOrCollapsed(EmitState st, int x, int z) {
+        if (isFloorBelowOpaque(st, x, z)) {
+            return false;
+        }
+        return st.snapshot == null
+                || !st.isNeighborResident(QuadDirection.DOWN.dir())
+                || hasHaloSolidBelow(st, x, z);
+    }
+
+    private static void emitCliffAndShoreSkirts(
+            EmitState st, MacroCellAggregator.MacroCellGridSoa grid, int d, int slice,
+            int dx, int dz, long[] s0Mask) {
+        int dim = st.activeDim;
+        for (int v = 0; v < dim; v++) {
+            for (int u = 0; u < dim; u++) {
+                long key = s0Mask[v * dim + u];
+                if (key == 0L) {
+                    continue;
+                }
+                int x = coordX(d, slice, u, v), z = coordZ(d, slice, u, v);
+                int topIdx = grid.index(x, v, z);
+                boolean selfFloorSolid = grid.isTerrainSolid(topIdx) || grid.hasBoundarySolidAnchor(topIdx);
+                if (!selfFloorSolid) {
+                    continue;
+                }
+                if (v == 0) {
+                    if (!isOuterSolidOccluded(st, d, x, 0, z) && isLowerSectionFaceCulledOrCollapsed(st, x, z)) {
+                        s0Mask[u] = key | KEY_FLOOR_SKIRT_DOWN;
+                    }
+                    continue;
+                }
+                if (s0Mask[(v - 1) * dim + u] != 0L) {
+                    continue;
+                }
+                boolean topExposed = (v == dim - 1);
+                if (!topExposed) {
+                    int aboveIdx = grid.index(x, v + 1, z);
+                    topExposed = !grid.isSolid(aboveIdx) || grid.isFluid(aboveIdx) || grid.topDrop4(topIdx) > 0;
+                }
+                if (!topExposed) {
+                    continue;
+                }
+                int ix = x - dx, iz = z - dz;
+                int selfDrop = integerDropBlocks(grid, topIdx);
+                for (int step = 1; step <= 2; step++) {
+                    int tv = v - step;
+                    if (tv < 0) {
+                        break;
+                    }
+                    int belowIdx = grid.index(x, tv, z);
+                    if (grid.isTerrainSolid(belowIdx) || isOuterSolidOccluded(st, d, x, tv, z)) {
+                        break;
+                    }
+                    boolean hasInteriorSupport = ix >= 0 && ix < dim && iz >= 0 && iz < dim
+                            && grid.isSolid(grid.index(ix, tv, iz));
+                    if (!hasInteriorSupport && !grid.isFluid(belowIdx) && !(step == 1 && selfDrop > 0)) {
+                        break;
+                    }
+                    if (s0Mask[tv * dim + u] == 0L) {
+                        long skirtKey = key & ~0x0000_0000_F800_0000L;
+                        if (tv == 0 && isLowerSectionFaceCulledOrCollapsed(st, x, z)) {
+                            skirtKey |= KEY_FLOOR_SKIRT_DOWN;
+                        }
+                        s0Mask[tv * dim + u] = skirtKey;
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean isHaloOccluded(
+            VoxelSectionView snap, int[] halo, BlockStateDescriptorTable desc, boolean selfFluid, boolean selfGlass,
+            int topDrop3, int mx, int my, int mz, int dx, int dy, int dz, int cellDim) {
+        int x0 = dx > 0 ? 16 : (dx < 0 ? -1 : mx * cellDim), x1 = dx != 0 ? x0 : mx * cellDim + cellDim - 1;
+        int y0 = dy > 0 ? 16 : (dy < 0 ? -1 : my * cellDim);
+        int y1 = dy != 0 ? y0 : Math.max(y0, my * cellDim + cellDim - 1 - topDrop3);
+        int z0 = dz > 0 ? 16 : (dz < 0 ? -1 : mz * cellDim), z1 = dz != 0 ? z0 : mz * cellDim + cellDim - 1;
+        boolean sawFluid = false;
+        boolean allOpaqueOrMatch = true;
+        for (int ly = y0; ly <= y1; ly++) {
+            int yBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE;
+            for (int lz = z0; lz <= z1; lz++) {
+                int rowBase = yBase + (lz + 1) * VoxelSectionSnapshot.HALO_DIM;
+                for (int lx = x0; lx <= x1; lx++) {
+                    int sid = halo != null ? halo[rowBase + lx + 1] : snap.blockStateId(lx, ly, lz);
+                    if (sid <= 0) {
+                        allOpaqueOrMatch = false;
+                        continue;
+                    }
+                    long flags = desc.flags(sid);
+                    boolean isFluid = BlockStateFlagBit.FLUID.isSet(flags);
+                    if (isFluid) {
+                        sawFluid = true;
+                    }
+                    boolean occ = BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags)
+                            || (selfFluid && isFluid)
+                            || (selfGlass && BlockStateFlagBit.GLASS_SHELL.isSet(flags));
+                    if (!occ) {
+                        allOpaqueOrMatch = false;
+                    }
+                }
+            }
+        }
+        return allOpaqueOrMatch || (selfFluid && dy == 0 && sawFluid);
+    }
+
+    private static final class EmitState implements PlanarGreedyMergeKernel.LongRectConsumer {
+        final int lodLevel, activeDim, cellDim;
+        final VoxelSectionView snapshot;
+        final int[] haloStates;
+        final BlockStateDescriptorTable descriptors;
+        final MesherScratch scratch;
+        final CrossNodeBoundaryOracle boundaryOracle;
+        int quadCount;
+        QuadDirection activeEmitDir;
+        int activeEmitD;
+        int activeEmitSlice;
+        final int residentCardinalMask;
+        final boolean hasAuthoritativeSkyLight;
+        int cachedSectionMaxSky = -1;
+        long skySum, skyWeight, blkSum, blkWeight;
+        boolean hasExposedWaterTop;
+        int maxWaterTopSky;
+
+        EmitState(int lodLevel, int activeDim, int cellDim, VoxelSectionView snapshot, int[] haloStates,
+                  BlockStateDescriptorTable descriptors, MesherScratch scratch,
+                  CrossNodeBoundaryOracle boundaryOracle) {
+            this.lodLevel = lodLevel;
+            this.activeDim = activeDim;
+            this.cellDim = cellDim;
+            this.snapshot = snapshot;
+            this.haloStates = haloStates;
+            this.descriptors = descriptors;
+            this.scratch = scratch;
+            this.boundaryOracle = boundaryOracle;
+            this.residentCardinalMask = snapshot != null ? snapshot.residentCardinalMask() : 0x3F;
+            this.hasAuthoritativeSkyLight = snapshot != null && snapshot.hasAuthoritativeSkyLight();
+        }
+
+        @Override
+        public void accept(int u, int v, int w, int h, long key) {
+            int d = activeEmitD;
+            int slice = activeEmitSlice;
+            int porosityAo2 = (int) ((key >>> 24) & 3L);
+            int sampledLight = (int) ((key >>> 32) & 0xFFL);
+            int word0 = QuadData.packWord0Raw(
+                    coordX(d, slice, u, v), coordY(d, slice, u, v), coordZ(d, slice, u, v),
+                    w, h, activeEmitDir.dir(), sampledLight, ((key >>> 26) & 1L) != 0L);
+            int word1 = QuadData.packWord1Raw(
+                    (int) (key & 0xFFFFL), ((key >>> 41) & 1L) != 0L, ((key >>> 27) & 1L) != 0L,
+                    (int) ((key >>> 28) & 0xFL), porosityAo2, (int) ((key >>> 16) & 0xFFL));
+            emitS0(word0, word1);
+        }
+
+        boolean isNeighborResident(int d) {
+            return (residentCardinalMask & (1 << d)) != 0;
+        }
+
+        int sectionMaxSky() {
+            if (cachedSectionMaxSky < 0) {
+                cachedSectionMaxSky = (snapshot != null && hasAuthoritativeSkyLight)
+                        ? snapshot.maxSkyLightWithTopHalo() : 0;
+            }
+            return cachedSectionMaxSky;
+        }
+
+        void emitS0(int word0, int word1) {
+            if ((quadCount + 1) * 2 > scratch.quads.length) {
+                scratch.quads = Arrays.copyOf(scratch.quads, scratch.quads.length * 2);
+            }
+            scratch.quads[quadCount * 2] = word0;
+            scratch.quads[quadCount * 2 + 1] = word1;
+            quadCount++;
+        }
+
+        int accumulateLight(MacroCellAggregator.MacroCellGridSoa grid, int idx, int d,
+                            int mx, int my, int mz, int dx, int dy, int dz, boolean isTop) {
+            if (snapshot == null) {
+                int sky = Math.clamp(Math.round(grid.skyVis[idx] * 15.0f), 0, 15);
+                int blk = Math.max(grid.emittedLight(idx) & 0xF, grid.haloBlkLight(idx) & 0xF);
+                return (sky << 4) | blk;
+            }
+            int dropBlocks = integerDropBlocks(grid, idx);
+            int x0 = dx > 0 ? Math.min(16, (mx + 1) * cellDim) : (dx < 0 ? Math.max(-1, mx * cellDim - 1) : mx * cellDim);
+            int x1 = dx != 0 ? x0 : mx * cellDim + cellDim - 1;
+            int y0 = dy > 0 ? Math.clamp((my + 1) * cellDim - dropBlocks, -1, 16)
+                    : (dy < 0 ? Math.max(-1, my * cellDim - 1) : my * cellDim);
+            int y1 = dy != 0 ? y0 : Math.max(y0, my * cellDim + Math.max(0, cellDim - 1 - dropBlocks));
+            int z0 = dz > 0 ? Math.min(16, (mz + 1) * cellDim) : (dz < 0 ? Math.max(-1, mz * cellDim - 1) : mz * cellDim);
+            int z1 = dz != 0 ? z0 : mz * cellDim + cellDim - 1;
+            boolean exteriorHorizontal = (dx > 0 && (mx + 1) * cellDim > 15)
+                    || (dx < 0 && mx * cellDim - 1 < 0)
+                    || (dz > 0 && (mz + 1) * cellDim > 15)
+                    || (dz < 0 && mz * cellDim - 1 < 0);
+            boolean unloadedNeighbor = exteriorHorizontal && !isNeighborResident(d);
+            int sL = 0, bL = 0;
+            if (!unloadedNeighbor) {
+                int sampled = sampleFaceSliceLight(x0, x1, y0, y1, z0, z1);
+                if (sampled < 0 && dy > 0 && y0 < 16) {
+                    sampled = sampleFaceSliceLight(x0, x1, y0 + 1, y0 + 1, z0, z1);
+                }
+                if (sampled >= 0) {
+                    sL = (sampled >>> 4) & 0xF;
+                    bL = sampled & 0xF;
+                } else if (dy == 0 && grid.isFluid(idx)) {
+                    sL = Math.max(sL, grid.exposedWaterTopSky(idx));
+                }
+            }
+            // Unloaded neighbor halos hold block=0 and packedLight=0x00, turning outer rim walls pitch black.
+            // Fall back to the interior boundary column and sunlit section ceiling while keeping closed dark caves dark.
+            if (unloadedNeighbor || (dy == 0 && exteriorHorizontal && sL == 0 && bL == 0 && sectionMaxSky() > 0)) {
+                int sxMid = dx > 0 ? (mx + 1) * cellDim : (dx < 0 ? mx * cellDim - 1 : mx * cellDim + (cellDim >> 1));
+                int syMid = my * cellDim + (cellDim >> 1);
+                int szMid = dz > 0 ? (mz + 1) * cellDim : (dz < 0 ? mz * cellDim - 1 : mz * cellDim + (cellDim >> 1));
+                int inX = Math.clamp(sxMid, 0, 15);
+                int inZ = Math.clamp(szMid, 0, 15);
+                int maxProbeY = Math.min(16, (my + 1) * cellDim);
+                for (int iy = Math.max(0, syMid); iy <= maxProbeY; iy++) {
+                    int colL = snapshot.packedLight(inX, iy, inZ);
+                    sL = Math.max(sL, (colL >>> 4) & 0xF);
+                    bL = Math.max(bL, colL & 0xF);
+                }
+                if (grid.isFluid(idx)) {
+                    sL = Math.max(sL, grid.exposedWaterTopSky(idx));
+                }
+                if (sL == 0 && unloadedNeighbor && hasAuthoritativeSkyLight) {
+                    int maxSky = sectionMaxSky();
+                    if (maxSky > 0) {
+                        sL = Math.max(10, maxSky - 1);
+                    }
+                }
+            }
+            bL = Math.max(bL, Math.max(grid.emittedLight(idx) & 0xF, grid.haloBlkLight(idx) & 0xF));
+            if (isTop && grid.isFluid(idx)) {
+                int clx = Math.clamp(mx * cellDim + (cellDim >> 1), -1, 16);
+                int clz = Math.clamp(mz * cellDim + (cellDim >> 1), -1, 16);
+                int aboveSky = (snapshot.packedLight(
+                        clx, Math.clamp(y0 + 1, -1, 16), clz) >>> 4) & 0xF;
+                sL = Math.max(sL, Math.max(aboveSky, grid.exposedWaterTopSky(idx)));
+                hasExposedWaterTop = true;
+                maxWaterTopSky = Math.max(maxWaterTopSky, sL);
+            }
+            if (!(lodLevel == 1 && grid.isGlass(idx))) {
+                int w = isTop ? 2 : 1;
+                if (sL > 0) {
+                    skySum += (long) sL * w;
+                    skyWeight += w;
+                }
+                if (bL > 0) {
+                    blkSum += (long) bL * w;
+                    blkWeight += w;
+                }
+            }
+            return (sL << 4) | bL;
+        }
+
+        private int sampleFaceSliceLight(int x0, int x1, int y0, int y1, int z0, int z1) {
+            int sSum = 0;
+            int bSum = 0;
+            int count = 0;
+            int[] halo = this.haloStates;
+            for (int ly = y0; ly <= y1; ly++) {
+                int yBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE;
+                for (int lz = z0; lz <= z1; lz++) {
+                    int rowBase = yBase + (lz + 1) * VoxelSectionSnapshot.HALO_DIM;
+                    for (int lx = x0; lx <= x1; lx++) {
+                        int sid = halo != null ? halo[rowBase + lx + 1] : snapshot.blockStateId(lx, ly, lz);
+                        if (sid > 0 && descriptors != null
+                                && BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(descriptors.flags(sid))) {
+                            continue;
+                        }
+                        int packedL = snapshot.packedLight(lx, ly, lz);
+                        if (descriptors == null && packedL == 0) {
+                            continue;
+                        }
+                        sSum += (packedL >>> 4) & 0xF;
+                        bSum += packedL & 0xF;
+                        count++;
+                    }
+                }
+            }
+            if (count == 0) {
+                return -1;
+            }
+            int sL = Math.clamp((sSum + (count >> 1)) / count, 0, 15);
+            int bL = Math.clamp((bSum + (count >> 1)) / count, 0, 15);
+            return (sL << 4) | bL;
+        }
+
+        byte resolveUniformLight(int maxEmit, int maxHalo) {
+            int maxBlkFloor = Math.max(maxEmit & 0xF, maxHalo & 0xF);
+            if (snapshot == null) {
+                int blk = blkWeight > 0L ? Math.clamp((int) Math.round((double) blkSum / blkWeight), 0, 15) : maxBlkFloor;
+                return (byte) (0xF0 | (Math.max(blk, maxBlkFloor) & 0xF));
+            }
+            int sky = skyWeight > 0L ? Math.clamp((int) Math.round((double) skySum / skyWeight), 1, 15) : 0;
+            if ((lodLevel >= 1 || skyWeight == 0L) && hasExposedWaterTop) {
+                sky = Math.max(sky, maxWaterTopSky);
+            }
+            if (sky == 0 && skyWeight == 0L && hasAuthoritativeSkyLight) {
+                sky = sectionMaxSky();
+            }
+            int blk = blkWeight > 0L ? Math.clamp((int) Math.round((double) blkSum / blkWeight), 0, 15) : 0;
+            return (byte) ((sky << 4) | (Math.max(blk, maxBlkFloor) & 0xF));
+        }
+    }
+
+    private static int coordX(int d, int s, int u, int v) { return d < 2 ? s : u; }
+    private static int coordY(int d, int s, int u, int v) { return (d == 2 || d == 3) ? s : v; }
+    private static int coordZ(int d, int s, int u, int v) { return d < 2 ? u : ((d == 2 || d == 3) ? v : s); }
+
+    private static long packS0Key(
+            int matId, int biomeIdx, int ao, boolean tint, boolean flora, int drop4, boolean fluidInset, int sampledLight) {
+        return (1L << 40) | (fluidInset ? KEY_MACRO_FLUID_INSET : 0L)
+                | (matId & 0xFFFFL) | ((biomeIdx & 0xFFL) << 16) | ((ao & 3L) << 24)
+                | (tint ? (1L << 26) : 0L) | (flora ? (1L << 27) : 0L) | ((drop4 & 0xFL) << 28)
+                | ((sampledLight & 0xFFL) << 32);
+    }
+}

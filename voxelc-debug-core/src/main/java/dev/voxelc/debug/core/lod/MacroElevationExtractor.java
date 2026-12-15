@@ -3,7 +3,7 @@ package dev.voxelc.debug.core.lod;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.schema.layout.QuadDirection;
-import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.lod.VclodCodec;
 
 /**
  * Pure read-only decoder extracting exact GPU-matching surface/water {@code +Y} elevations and

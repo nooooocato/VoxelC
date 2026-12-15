@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.render;
 
 import dev.voxelc.adapter.lod.RadialHorizonQuadtreeStreamer;
-import dev.voxelc.adapter.storage.VclodRegionDiskCache;
+import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.ConfigTable;
@@ -10,7 +10,7 @@ import dev.voxelc.core.arena.VmaBufferFactory;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.schema.layout.SectionMetaLayout;
-import dev.voxelc.core.lod.LodParameterSolver;
+import dev.voxelc.lod.LodParameterSolver;
 import dev.voxelc.core.streaming.FocalZoomConeScheduler;
 import dev.voxelc.core.visibility.RenderDebugFilter;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;

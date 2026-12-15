@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.schema.layout.PackedNodeKey;
-import dev.voxelc.core.lod.PackedSectionPayload;
+import dev.voxelc.lod.PackedSectionPayload;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;

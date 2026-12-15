@@ -42,7 +42,7 @@ import java.util.stream.Stream;
 final class RenderGraphAtlasExporterTest {
 
     private static final List<String> MODULES = List.of(
-            "voxelc-api", "voxelc-schema", "voxelc-texture", "voxelc-shader-compiler",
+            "voxelc-api", "voxelc-schema", "voxelc-lod", "voxelc-texture", "voxelc-shader-compiler",
             "voxelc-core", "voxelc-adapter", "voxelc-agent", "voxelc-debug-core", "voxelc-debug-fabric");
 
     private static final Map<String, String> JAVA_LAYOUT_BY_SLANG = Map.ofEntries(

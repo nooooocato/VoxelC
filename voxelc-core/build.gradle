@@ -24,6 +24,7 @@ dependencies {
     runtimeOnly "org.lwjgl:lwjgl:${libs.versions.lwjgl.get()}:${lwjglNatives}"
     runtimeOnly "org.lwjgl:lwjgl-vma:${libs.versions.lwjgl.get()}:${lwjglNatives}"
 
+    testFixturesApi testFixtures(project(':voxelc-schema'))
     testFixturesApi libs.junit.jupiter
     testImplementation libs.junit.jupiter
     testRuntimeOnly libs.junit.platform.launcher
@@ -47,7 +48,7 @@ tasks.withType(Test).configureEach {
 
 tasks.named('exportAtlas').configure {
     def atlasModules = [
-            'voxelc-api', 'voxelc-schema', 'voxelc-texture', 'voxelc-shader-compiler',
+            'voxelc-api', 'voxelc-schema', 'voxelc-lod', 'voxelc-texture', 'voxelc-shader-compiler',
             'voxelc-core', 'voxelc-adapter', 'voxelc-agent', 'voxelc-debug-core', 'voxelc-debug-fabric'
     ]
     for (String mod : atlasModules) {

@@ -4,7 +4,6 @@ import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.layout.FrameUniformsLayout;
-import dev.voxelc.core.lod.LodParameterSolver;
 import java.util.Objects;
 
 /**
@@ -68,17 +67,17 @@ public final class ConfigResolver {
     }
 
     /** Packs {@code liveLod0RadiusBlocks[15:0] | solidifyFarM[23:16] | cutoutLodFlags[31:24]}. */
-    public static int packCutoutLodParams(ConfigTable config, int liveRdChunks) {
-        return packCutoutLodParams(config, liveRdChunks, FrameUniformsLayout.DEFAULT_SOLIDIFY_FAR_METERS);
+    public static int packCutoutLodParams(ConfigTable config, int liveLod0RadiusBlocks) {
+        return packCutoutLodParams(config, liveLod0RadiusBlocks, FrameUniformsLayout.DEFAULT_SOLIDIFY_FAR_METERS);
     }
 
     /** Packs {@code liveLod0RadiusBlocks[15:0] | solidifyFarM[23:16] | cutoutLodFlags[31:24]}. */
-    public static int packCutoutLodParams(ConfigTable config, int liveRdChunks, int solidifyFarMeters) {
+    public static int packCutoutLodParams(ConfigTable config, int liveLod0RadiusBlocks, int solidifyFarMeters) {
         Objects.requireNonNull(config, "config");
         int flags = config.getBool(ConfigKey.CUTOUT_LOD_ENABLED)
                 ? FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL : 0;
-        int liveRadiusBlocks = liveRdChunks > 0
-                ? Math.clamp(LodParameterSolver.solveEffectiveLiveLod0RadiusBlocks(config, liveRdChunks), 1, 0xFFFF)
+        int liveRadiusBlocks = liveLod0RadiusBlocks > 0
+                ? Math.clamp(liveLod0RadiusBlocks, 1, 0xFFFF)
                 : 0;
         int clampedSolidifyFar = Math.clamp(solidifyFarMeters, 16, 255);
         return (liveRadiusBlocks & 0xFFFF)

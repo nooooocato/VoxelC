@@ -12,6 +12,7 @@ def lwjglNatives = currentOs.isWindows() ? 'natives-windows'
 dependencies {
     api project(':voxelc-api')
     api project(':voxelc-schema')
+    api project(':voxelc-lod')
     api project(':voxelc-core')
 
     implementation libs.lwjgl.core

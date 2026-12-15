@@ -2,8 +2,8 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.schema.layout.QuadDirection;
-import dev.voxelc.core.lod.Stream1LodConfig;
-import dev.voxelc.core.lod.Stream1QuadList;
+import dev.voxelc.lod.Stream1LodConfig;
+import dev.voxelc.lod.Stream1QuadList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;

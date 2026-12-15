@@ -12,7 +12,8 @@ import dev.voxelc.adapter.dynamic.DynamicCollectionController;
 import dev.voxelc.adapter.dynamic.DynamicFrameCaptureSession;
 import dev.voxelc.adapter.dynamic.Stream2ConsumerPool;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
-import dev.voxelc.adapter.storage.VclodRegionDiskCache;
+import dev.voxelc.adapter.storage.Lz4BlockCompressor;
+import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.adapter.texture.TierATextureCoordinator;
 import dev.voxelc.adapter.world.CowSectionStreamDriver;
 import dev.voxelc.adapter.world.LiveChunkUnloadRescuer;
@@ -31,11 +32,11 @@ import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.schema.layout.PackedNodeKey;
-import dev.voxelc.core.lod.ClipmapLodManager;
-import dev.voxelc.core.lod.HorizonBeaconStream2Emitter;
-import dev.voxelc.core.lod.LodParameterSolver;
-import dev.voxelc.core.lod.VclodCodec;
-import dev.voxelc.core.lod.VclodV5Codec;
+import dev.voxelc.lod.ClipmapLodManager;
+import dev.voxelc.lod.HorizonBeaconStream2Emitter;
+import dev.voxelc.lod.LodParameterSolver;
+import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.lod.VclodV5Codec;
 import dev.voxelc.core.streaming.AdaptiveStreamingBudgetController;
 import dev.voxelc.core.streaming.StreamingFreezeState;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
@@ -214,7 +215,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier");
         this.blockAtlasSupplier = Objects.requireNonNull(blockAtlasSupplier, "blockAtlasSupplier");
         this.startNanos = nanoTimeSupplier.getAsLong();
-        this.vclodDiskCache = new VclodRegionDiskCache(resolveVclodCacheDir());
+        this.vclodDiskCache = new VclodRegionDiskCache(resolveVclodCacheDir(), Lz4BlockCompressor.fast());
         syncVclodMaterialPalette();
         this.streamDriver.scheduler().setLodRingSelector((horizDist, dist3d, curLod) ->
                 this.gpuSession.clipmapLodManager().policyTable().clampActiveLod(
@@ -570,12 +571,13 @@ public final class ClientFramePipeline implements AutoCloseable {
         double horizonMeters = Math.max(
                 liveRadiusBlocks,
                 LodParameterSolver.effectiveHorizonDistanceChunks(controller.config()) * 16.0);
+        var dynamicQuadRing = gpuSession.registrySync().dynamicQuadRing();
         HorizonBeaconStream2Emitter.emitCameraFacingBeams(
                 horizonBeaconsScratch,
                 camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(),
                 liveRadiusBlocks, horizonMeters,
                 whiteU, whiteV,
-                gpuSession.registrySync().dynamicQuadRing());
+                dynamicQuadRing != null ? dynamicQuadRing::appendQuadRaw : null);
     }
 
     /** Computes static baseline {@code |P_11| = 1 / tan(fov / 2)} from player's configured FOV (immune to Spyglass). */

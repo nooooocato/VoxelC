@@ -28,7 +28,7 @@
    - **Escalation Boundary**: Debug autonomously through real evidence. Escalate only when viable approaches are exhausted or measured data invalidates the spec/premise.
 3. **Gate & Commit Cleanly (No Ceremonial Double Commits)**:
    - During rapid iteration inside a milestone, use `2–5s` scoped checks (`.\gradlew :<module>:fastTest`, `replayTrace`, `hot-eval`).
-   - Once the milestone is complete, run the matching full gate (`.\gradlew build` + 8-module `npx jscpd < 3%`, plus `gpuSmoke` / live lanes if GPU/shader code changed).
+   - Once the milestone is complete, run the matching full gate (`.\gradlew build` + 10-module `npx jscpd < 3%`, plus `gpuSmoke` / live lanes if GPU/shader code changed).
    - If implementation must diverge from `tech-stack.md`, update `tech-stack.md` with a dated note before continuing.
    - Mark the task `[x]` in `plan.md` and commit the code + `plan.md` update together in **one** clean Conventional Commit (`<type>(<scope>): <description>` — `feat`, `fix`, `refactor`, `test`, `docs`, `chore`), avoiding noisy per-task `conductor(plan)` micro-commits.
    - Attach a concise audit summary via `git notes` on milestone/phase commits (read by future review agents):
@@ -83,7 +83,7 @@ Runs immediately after completing the final milestone of a phase in `plan.md`.
 
 | Gate | Required Checks |
 | :--- | :--- |
-| **Per Milestone** | Matching `L0`/`L1`/`L1.5`/`L2` checks pass; `.\gradlew build` + 8-module `jscpd < 3%` clean; public APIs/shaders documented; binary GPU ABI & `ThreadMXBean` `0 B` / `DebugAllocator` invariants intact; committed cleanly with `plan.md` updated and `git notes` attached. |
+| **Per Milestone** | Matching `L0`/`L1`/`L1.5`/`L2` checks pass; `.\gradlew build` + 10-module `jscpd < 3%` clean; public APIs/shaders documented; binary GPU ABI & `ThreadMXBean` `0 B` / `DebugAllocator` invariants intact; committed cleanly with `plan.md` updated and `git notes` attached. |
 | **Per Phase** | Tier-1 coverage & changed-file branches reviewed (`coverageReport`); `repoAtlas` reviewed (`>= 800` soft warning, cycles, PMD); independent E2A green across triggered lanes; checkpoint `git note` + `[checkpoint: <sha>]` recorded. |
 | **Track End / Release** | Final-phase human E2E checklist approved; for hotfixes or tagging a release, follow [conductor/release-checklist.md](release-checklist.md). |
 
@@ -134,7 +134,7 @@ java tools/VoxelCDebugCli.java verify-verdict build/reports/e2a/e2a_live_verdict
 ./gradlew coverageReport
 ./gradlew coverageReport -PcoverageBase=<git-sha>
 
-# Pre-Commit Gate: 8-module duplication (< 3%) + full GPU-free build (L0+L1+L2+pmdBlocking, no double-run)
-npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent voxelc-debug-core voxelc-debug-fabric --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3 --reporters console,json --output build/reports/jscpd
+# Pre-Commit Gate: 10-module duplication (< 3%) + full GPU-free build (L0+L1+L2+pmdBlocking, no double-run)
+npx jscpd voxelc-api voxelc-schema voxelc-lod voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent voxelc-debug-core voxelc-debug-fabric --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3 --reporters console,json --output build/reports/jscpd
 ./gradlew build
 ~~~

@@ -31,6 +31,7 @@ dependencies {
 
     implementation project(':voxelc-api')
     implementation project(':voxelc-schema')
+    implementation project(':voxelc-lod')
     implementation project(':voxelc-shader-compiler')
     implementation project(':voxelc-core')
     implementation project(':voxelc-debug-core')

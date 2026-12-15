@@ -8,7 +8,7 @@ import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
-import dev.voxelc.core.lod.LodParameterSolver;
+import dev.voxelc.lod.LodParameterSolver;
 import dev.voxelc.core.material.GpuTextureFormatNegotiator;
 import dev.voxelc.core.material.TierATextureArrayPoolManager;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;

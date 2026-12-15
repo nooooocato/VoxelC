@@ -1,8 +1,8 @@
 package dev.voxelc.debug.core.offline;
 
-import dev.voxelc.core.lod.VclodCodec;
-import dev.voxelc.core.lod.VclodV5Codec;
-import dev.voxelc.core.lod.VclodV5SegmentFormat;
+import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.lod.VclodV5Codec;
+import dev.voxelc.lod.VclodV5SegmentFormat;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;

@@ -1,8 +1,11 @@
 package dev.voxelc.adapter.storage;
 
+import dev.voxelc.lod.storage.VclodPyramidDiskStore;
+import dev.voxelc.lod.storage.VclodRegionDiskCache;
+
 import dev.voxelc.schema.layout.PackedNodeKey;
-import dev.voxelc.core.lod.VclodCodec;
-import dev.voxelc.core.lod.VclodV5Codec;
+import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.lod.VclodV5Codec;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Path;

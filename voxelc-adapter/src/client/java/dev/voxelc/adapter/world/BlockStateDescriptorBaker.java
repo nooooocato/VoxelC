@@ -8,7 +8,7 @@ import dev.voxelc.adapter.registry.BlockRenderProfile;
 import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.schema.layout.QuadDirection;
-import dev.voxelc.core.lod.Stream1LodConfig;
+import dev.voxelc.lod.Stream1LodConfig;
 import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.schema.world.BlockStateDescriptorTable;
 import dev.voxelc.schema.world.BlockStateFlagBit;

@@ -6,7 +6,7 @@ import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.schema.layout.SectionMetaLayout;
-import dev.voxelc.core.lod.ModelPrototype;
+import dev.voxelc.lod.ModelPrototype;
 import dev.voxelc.schema.meshing.SectionSnapshot;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.testutil.SharedTestShaderCompiler;

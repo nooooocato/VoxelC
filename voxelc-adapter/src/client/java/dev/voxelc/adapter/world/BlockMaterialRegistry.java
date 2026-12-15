@@ -10,7 +10,7 @@ import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.schema.layout.QuadDirection;
-import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.core.material.MaterialTable;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;

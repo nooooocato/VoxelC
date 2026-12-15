@@ -1,8 +1,10 @@
 plugins {
     id 'java-library'
+    id 'java-test-fixtures'
 }
 
 dependencies {
+    testFixturesApi libs.junit.jupiter
     testImplementation libs.junit.jupiter
     testRuntimeOnly libs.junit.platform.launcher
 }

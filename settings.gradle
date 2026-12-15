@@ -17,6 +17,7 @@ rootProject.name = 'voxelc'
 
 include 'voxelc-api'
 include 'voxelc-schema'
+include 'voxelc-lod'
 include 'voxelc-texture'
 include 'voxelc-shader-compiler'
 include 'voxelc-core'

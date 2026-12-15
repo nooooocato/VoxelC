@@ -31,12 +31,14 @@ Mechanically enforced by `ArchitectureBoundaryGuardTest`, `ShaderStructLayoutPar
 
 | Module | Allowed Dependencies & Strict Boundaries |
 | :--- | :--- |
-| **`voxelc-api`** | JDK 25 stdlib only (`dev.voxelc.api`, `HostGraphicsPort`/`HostClientPort`, immutable contracts). Zero MC, Fabric, LWJGL, JOML, SLF4J, or internal module deps. |
-| **`voxelc-texture`** | `voxelc-api`, `lwjgl-ktx`/`lwjgl-core`, SLF4J only. Zero Vulkan/VMA/JOML/MC/Fabric/core/compiler/adapter/agent deps. |
+| **`voxelc-api`** | JDK 25 stdlib only (`dev.voxelc.api`, `HostGraphicsPort`/`HostClientPort`, immutable contracts; sole module on `-Xbootclasspath/a`). Zero MC, Fabric, LWJGL, JOML, SLF4J, LZ4, or internal module deps. |
+| **`voxelc-schema`** | Zero-dependency pure JDK 25 shared binary layout, world-flag, meshing, section-view, and visibility primitives (`dev.voxelc.schema.*`). Strictly **never** placed on `-Xbootclasspath/a`. Zero external or internal module deps (not even `voxelc-api` or SLF4J). |
+| **`voxelc-lod`** | Pure JDK 25 LOD downsampling, `.vclod5` codecs/storage (behind 2-method `BlockCompressor` SPI), and `HeadlessMcaBakerMain` (`dev.voxelc.lod.*`). Depends strictly on `voxelc-api`, `voxelc-schema`, and `slf4j-api` ONLY. Zero Vulkan, LWJGL, JOML, MC, Fabric, LZ4, `voxelc-core`, or `voxelc-adapter` deps. |
+| **`voxelc-texture`** | `voxelc-api`, `lwjgl-ktx`/`lwjgl-core`, SLF4J only. Zero Vulkan/VMA/JOML/MC/Fabric/schema/lod/core/compiler/adapter/agent deps. |
 | **`voxelc-shader-compiler`** | Standalone compiler module. Zero Vulkan/LWJGL/JOML/MC/Fabric/other VoxelC module deps. Confine `io.github.refux.slang` to `dev.voxelc.compiler.backend.refux`. |
-| **`voxelc-core`** | `voxelc-api` + `voxelc-shader-compiler` only. Zero MC/Mojang/Fabric/OpenCL/adapter/texture/agent/Refux imports; all host data crosses ports/DTOs. No direct `vkCmdPipelineBarrier*` outside `VulkanSync2` (and `Sync2BarrierEmitter`). |
-| **`voxelc-adapter`** | Thin Mixin & host I/O edge behind `ClientFrameLifecycleBridge` and host ports. Confine `com.mojang.renderpearl.backend.vulkan.*` to `dev.voxelc.adapter.backend.vulkan` and `@Mixin`/`@Accessor` in `dev.voxelc.adapter.mixin`. No OpenCL/agent/Refux deps. |
-| **`voxelc-agent`** | Standalone `-javaagent`: `voxelc-api` + JDK 25 APIs only (no JFR, LWJGL, JOML, SLF4J, core, or adapter). |
+| **`voxelc-core`** | `voxelc-api` + `voxelc-schema` + `voxelc-shader-compiler` only. Zero MC/Mojang/Fabric/OpenCL/LZ4/`voxelc-lod`/adapter/texture/agent/Refux imports; all host data crosses ports/DTOs. No direct `vkCmdPipelineBarrier*` outside `VulkanSync2` (and `Sync2BarrierEmitter`). |
+| **`voxelc-adapter`** | Thin Mixin & host I/O edge behind `ClientFrameLifecycleBridge` and host ports (injects `Lz4BlockCompressor` into `voxelc-lod`). Confine `com.mojang.renderpearl.backend.vulkan.*` to `dev.voxelc.adapter.backend.vulkan` and `@Mixin`/`@Accessor` in `dev.voxelc.adapter.mixin`. No OpenCL/agent/Refux deps. |
+| **`voxelc-agent`** | Standalone `-javaagent`: `voxelc-api` + JDK 25 APIs only (no JFR, LWJGL, JOML, SLF4J, schema, lod, core, or adapter). |
 | **`voxelc-debug-core` / `voxelc-debug-fabric`** | Dev-only harness (**`0 B` in release `voxelc.jar`**). `debug-core` has zero MC/Fabric deps; `debug-fabric` has zero direct `com.mojang.renderpearl.backend.vulkan.*` imports. |
 
 - **Frozen GPU Binary Contracts**: Never alter `std430`/`std140` layouts (`shaders/common/v2_types.slang` and Java counterparts) or shared `shaders/common/` helpers without updating matching SPIR-V `ArrayStride` and serialization parity tests. Reuse `shaders/common/` helpers and `voxelc-core` `testFixtures` (`dev.voxelc.testutil.*`).
@@ -44,6 +46,6 @@ Mechanically enforced by `ArchitectureBoundaryGuardTest`, `ShaderStructLayoutPar
 
 ## Verification Cadence (Summary — Full Commands in `conductor/workflow.md`)
 - **Fast inner loops (`< 1s`–`5s`)**: `./gradlew :<module>:fastTest` (`L0`), `./gradlew replayTrace` or direct `@argfile` (`L1.5` headless streaming/arena trace), and `java tools/VoxelCDebugCli.java hot-eval` (warm-client `.slang` loop).
-- **Pre-commit GPU-free gate**: `./gradlew build` (`L0 fastTest` + `L1 contractTest` + `L2 integrationTest` + `pmdBlocking`) + 8-module `npx jscpd < 3%`.
+- **Pre-commit GPU-free gate**: `./gradlew build` (`L0 fastTest` + `L1 contractTest` + `L2 integrationTest` + `pmdBlocking`) + 10-module `npx jscpd < 3%`.
 - **Real-GPU (`L3`, 4 physically isolated lanes)**: `gpuSmoke` (Lane 1), `runClientVvl` + `e2a-run` / `liveGpuCheck` (Lane 2), `runClientSyncVal` (Lane 3), and VVL-free `runClientWithAgent` + `e2a-live` (Lane 4, **sole valid lane for FPS / host-RT performance**).
 - **Atlas & Coverage (`L4`, on-demand)**: `./gradlew repoAtlas` before new tracks, major refactors, or reviews; `./gradlew coverageReport` at phase/review checkpoints (`>80%` radar on Tier-1 pure logic; JaCoCo stays OFF during daily `fastTest`/`integrationTest`).

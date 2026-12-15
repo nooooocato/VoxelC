@@ -11,7 +11,6 @@ import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.core.config.ConfigResolver;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.schema.layout.GeneralQuadLayout;
-import dev.voxelc.core.lod.LodParameterSolver;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import java.io.IOException;
@@ -56,7 +55,7 @@ final class Band1OpticalConvergenceContractTest {
         int[] rds = {2, 5, 12, 32};
         for (int rd : rds) {
             int rLiveBlocks = rd * 16;
-            int packedParams = ConfigResolver.packCutoutLodParams(cfg, rd);
+            int packedParams = ConfigResolver.packCutoutLodParams(cfg, rLiveBlocks);
             assertEquals(rLiveBlocks, packedParams & 0xFFFF,
                     "tuningParams.w[15:0] must carry liveLod0RadiusBlocks without ABI expansion");
             assertEquals(1.0f, FrameUniformsLayout.decodeLodFocalGain(
@@ -73,7 +72,7 @@ final class Band1OpticalConvergenceContractTest {
                 .cameraFrac(0.0f, 0.0f, 0.0f, 2048.0f)
                 .viewport(1920, 1080)
                 .lodTuning(16, 8, FrameUniformsLayout.packLodFocalGain(10.0f),
-                        ConfigResolver.packCutoutLodParams(cfg, 12))
+                        ConfigResolver.packCutoutLodParams(cfg, 12 * 16))
                 .build();
         ByteBuffer buf = ByteBuffer.allocate(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         FrameUniformsLayout.writeTo(zoomFrame, buf, 0);
@@ -160,23 +159,12 @@ final class Band1OpticalConvergenceContractTest {
     void k3cGatesLod0FloraSplatAndBlitVoxelWTopAndRestricts16cCapToPerformancePreset() throws IOException {
         ConfigTable balanced = ConfigTable.defaults();
         assertEquals(LodPreset.BALANCED_256.ordinal(), balanced.getInt(ConfigKey.LOD_PRESET));
-        assertEquals(32, LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(balanced, 32),
+        assertEquals(0, LodPreset.BALANCED_256.liveLod0MaxRadiusChunks(),
                 "K3c: liveLod0MaxRadius (16c) must be OFF by default on BALANCED_256");
-
-        ConfigTable epic = balanced.copy();
-        epic.setInt(ConfigKey.LOD_PRESET, LodPreset.EPIC_1024.ordinal(), ConfigKey.LAYER_SESSION);
-        assertEquals(32, LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(epic, 32));
-
-        ConfigTable vista = balanced.copy();
-        vista.setInt(ConfigKey.LOD_PRESET, LodPreset.VISTA_2048.ordinal(), ConfigKey.LAYER_SESSION);
-        assertEquals(32, LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(vista, 32));
-
-        ConfigTable perf = balanced.copy();
-        perf.setInt(ConfigKey.LOD_PRESET, LodPreset.PERFORMANCE.ordinal(), ConfigKey.LAYER_SESSION);
-        assertEquals(16, LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(perf, 32),
+        assertEquals(0, LodPreset.EPIC_1024.liveLod0MaxRadiusChunks());
+        assertEquals(0, LodPreset.VISTA_2048.liveLod0MaxRadiusChunks());
+        assertEquals(16, LodPreset.PERFORMANCE.liveLod0MaxRadiusChunks(),
                 "K3c: PERFORMANCE preset opts into R_live = 16c cap");
-        assertEquals(12, LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(perf, 12),
-                "K3c: PERFORMANCE cap never widens RD below 16c");
 
         String blitVoxel = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_voxel.slang"),

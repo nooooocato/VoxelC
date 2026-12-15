@@ -2,16 +2,16 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.schema.layout.QuadDirection;
-import dev.voxelc.core.lod.BskSurvivalCodec;
-import dev.voxelc.core.lod.DynamicModelTopologyCache;
-import dev.voxelc.core.lod.ModelPrototype;
-import dev.voxelc.core.lod.Stream1BskRules;
-import dev.voxelc.core.lod.Stream1InputQuadBuffer;
-import dev.voxelc.core.lod.Stream1LodConfig;
-import dev.voxelc.core.lod.Stream1QuadEncoder;
-import dev.voxelc.core.lod.Stream1QuadList;
-import dev.voxelc.core.lod.Stream1SectionScratch;
-import dev.voxelc.core.lod.TopologicalQuadClassifier;
+import dev.voxelc.lod.BskSurvivalCodec;
+import dev.voxelc.lod.DynamicModelTopologyCache;
+import dev.voxelc.lod.ModelPrototype;
+import dev.voxelc.lod.Stream1BskRules;
+import dev.voxelc.lod.Stream1InputQuadBuffer;
+import dev.voxelc.lod.Stream1LodConfig;
+import dev.voxelc.lod.Stream1QuadEncoder;
+import dev.voxelc.lod.Stream1QuadList;
+import dev.voxelc.lod.Stream1SectionScratch;
+import dev.voxelc.lod.TopologicalQuadClassifier;
 import dev.voxelc.schema.meshing.SectionExtractScratch;
 import dev.voxelc.schema.meshing.VoxelCoords;
 

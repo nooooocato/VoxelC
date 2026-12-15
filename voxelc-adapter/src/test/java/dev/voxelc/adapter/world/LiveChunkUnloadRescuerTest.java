@@ -1,10 +1,10 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.adapter.lod.RadialHorizonQuadtreeStreamer;
-import dev.voxelc.adapter.storage.VclodRegionDiskCache;
+import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.QuadData;
-import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.lod.VclodCodec;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;

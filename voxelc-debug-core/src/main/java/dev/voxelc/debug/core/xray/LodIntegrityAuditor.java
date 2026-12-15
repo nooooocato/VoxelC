@@ -1,7 +1,7 @@
 package dev.voxelc.debug.core.xray;
 
 import dev.voxelc.schema.layout.PackedNodeKey;
-import dev.voxelc.core.lod.ClipmapLodManager;
+import dev.voxelc.lod.ClipmapLodManager;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;

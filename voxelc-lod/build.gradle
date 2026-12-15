@@ -1,0 +1,20 @@
+plugins {
+    id 'java-library'
+    id 'java-test-fixtures'
+}
+
+dependencies {
+    api project(':voxelc-api')
+    api project(':voxelc-schema')
+    implementation libs.slf4j.api
+
+    testFixturesApi project(':voxelc-api')
+    testFixturesApi project(':voxelc-schema')
+    testFixturesApi testFixtures(project(':voxelc-schema'))
+    testFixturesApi libs.junit.jupiter
+
+    testImplementation testFixtures(project(':voxelc-schema'))
+    testImplementation libs.junit.jupiter
+    testRuntimeOnly libs.junit.platform.launcher
+    testRuntimeOnly libs.slf4j.simple
+}

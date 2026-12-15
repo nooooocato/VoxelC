@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.lod;
 
-import dev.voxelc.core.lod.PyramidPageRecord;
-import dev.voxelc.core.lod.QuadtreeTileNode;
+import dev.voxelc.lod.PyramidPageRecord;
+import dev.voxelc.lod.QuadtreeTileNode;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;

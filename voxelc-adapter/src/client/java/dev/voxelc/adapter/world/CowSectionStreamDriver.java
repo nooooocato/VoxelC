@@ -1,14 +1,14 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.adapter.storage.VclodRegionDiskCache;
+import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.schema.layout.PackedNodeKey;
-import dev.voxelc.core.lod.CanonicalColumnSectionCarrier;
-import dev.voxelc.core.lod.HorizonColumnSample;
-import dev.voxelc.core.lod.PackedSectionPayload;
-import dev.voxelc.core.lod.SectionPayloadPacker;
-import dev.voxelc.core.lod.Stream1QuadList;
-import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.lod.CanonicalColumnSectionCarrier;
+import dev.voxelc.lod.HorizonColumnSample;
+import dev.voxelc.lod.PackedSectionPayload;
+import dev.voxelc.lod.SectionPayloadPacker;
+import dev.voxelc.lod.Stream1QuadList;
+import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.schema.streaming.VoxelSectionView;
 import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.schema.meshing.SectionSnapshot;

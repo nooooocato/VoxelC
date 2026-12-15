@@ -1,15 +1,17 @@
 package dev.voxelc.adapter.baker;
 
+import dev.voxelc.lod.baker.HeadlessMcaBakerMain;
+
 import dev.voxelc.adapter.VoxelCClientRuntime;
-import dev.voxelc.adapter.storage.VclodInboxAdopter;
-import dev.voxelc.adapter.storage.VclodPyramidDiskStore;
-import dev.voxelc.adapter.storage.VclodRegionDiskCache;
+import dev.voxelc.lod.storage.VclodInboxAdopter;
+import dev.voxelc.lod.storage.VclodPyramidDiskStore;
+import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.schema.layout.GeneralQuadLayout;
-import dev.voxelc.core.lod.BakeDictionaryCodec;
-import dev.voxelc.core.lod.MacroCard16;
-import dev.voxelc.core.lod.VclodCodec;
-import dev.voxelc.core.lod.VclodInboxBatchCodec;
-import dev.voxelc.core.lod.VclodV5Codec;
+import dev.voxelc.lod.BakeDictionaryCodec;
+import dev.voxelc.lod.MacroCard16;
+import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.lod.VclodInboxBatchCodec;
+import dev.voxelc.lod.VclodV5Codec;
 import dev.voxelc.schema.world.BlockStateFlagBit;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -45,15 +47,21 @@ final class ChildJvmBakerHarnessTest {
 
     @Test
     void extractsFabricJarInJarHashNamedArtifactsExcludingMcAndFabric(@TempDir Path tempDir) throws Exception {
-        Path syntheticModJar = tempDir.resolve("voxelc-test-mod.jar");
+        Path syntheticModJar = tempDir.resolve("voxelc-0.1.0-SNAPSHOT.jar");
         try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(syntheticModJar))) {
-            jos.putNextEntry(new JarEntry("META-INF/jars/voxelc-core-0.1.0.jar"));
-            jos.write("fake-core-jar-payload".getBytes(StandardCharsets.UTF_8));
+            jos.putNextEntry(new JarEntry("META-INF/jars/voxelc-lod-0.1.0.jar"));
+            jos.write("fake-lod-jar-payload".getBytes(StandardCharsets.UTF_8));
+            jos.closeEntry();
+            jos.putNextEntry(new JarEntry("META-INF/jars/voxelc-schema-0.1.0.jar"));
+            jos.write("fake-schema-jar-payload".getBytes(StandardCharsets.UTF_8));
             jos.closeEntry();
             jos.putNextEntry(new JarEntry("META-INF/jars/voxelc-api-0.1.0.jar"));
             jos.write("fake-api-jar-payload".getBytes(StandardCharsets.UTF_8));
             jos.closeEntry();
-            // Must be ignored if any forbidden host jar appeared.
+            // voxelc-core and fabric-loader must NEVER be extracted onto the child-JVM baker classpath.
+            jos.putNextEntry(new JarEntry("META-INF/jars/voxelc-core-0.1.0.jar"));
+            jos.write("should-never-extract-core".getBytes(StandardCharsets.UTF_8));
+            jos.closeEntry();
             jos.putNextEntry(new JarEntry("META-INF/jars/fabric-loader-0.20.1.jar"));
             jos.write("should-never-extract".getBytes(StandardCharsets.UTF_8));
             jos.closeEntry();
@@ -65,12 +73,27 @@ final class ChildJvmBakerHarnessTest {
         BakerClasspathExtractor.ResolvedClasspath cp = BakerClasspathExtractor.extractFromModJar(
                 syntheticModJar, bakerDir, List.of(fakeLz4));
 
-        assertEquals(4, cp.entries().size(), "Expected mod JAR + voxelc-core + voxelc-api + lz4");
+        assertEquals(4, cp.entries().size(),
+                "Expected strictly voxelc-lod + voxelc-schema + voxelc-api + lz4 (NO voxelc.jar, NO voxelc-core.jar)");
         for (Path entry : cp.entries()) {
             assertTrue(Files.isRegularFile(entry), "Extracted entry must exist: " + entry);
             assertFalse(BakerClasspathExtractor.isForbiddenHostJar(entry), "Forbidden host JAR leaked: " + entry);
             assertTrue(entry.getParent().equals(bakerDir.toAbsolutePath().normalize()),
                     "All extracted JARs must live under <gameDir>/voxelc/baker/");
+        }
+        assertFalse(cp.classpathString().contains("voxelc-core"),
+                "Baker classpath must exclude voxelc-core.jar: " + cp.classpathString());
+        assertFalse(cp.classpathString().contains("voxelc-0.1.0-SNAPSHOT"),
+                "Baker classpath must exclude outer voxelc.jar: " + cp.classpathString());
+
+        BakerClasspathExtractor.ResolvedClasspath liveCp =
+                BakerClasspathExtractor.resolveStandaloneClasspath(tempDir.resolve("live_baker"));
+        for (Path entry : liveCp.entries()) {
+            assertFalse(BakerClasspathExtractor.isForbiddenHostJar(entry),
+                    "Standalone baker CP must exclude host/core/adapter entries: " + entry);
+            String norm = entry.toString().replace('\\', '/').toLowerCase();
+            assertFalse(norm.contains("voxelc-core"), "Standalone baker CP must exclude voxelc-core: " + entry);
+            assertFalse(norm.contains("voxelc-adapter"), "Standalone baker CP must exclude voxelc-adapter: " + entry);
         }
     }
 
@@ -391,7 +414,7 @@ final class ChildJvmBakerHarnessTest {
             jos.putNextEntry(new JarEntry("META-INF/jars/..\\escape.jar"));
             jos.write("bad".getBytes(StandardCharsets.UTF_8));
             jos.closeEntry();
-            jos.putNextEntry(new JarEntry("META-INF/jars/voxelc-core-test.jar"));
+            jos.putNextEntry(new JarEntry("META-INF/jars/voxelc-lod-test.jar"));
             jos.write("ok".getBytes(StandardCharsets.UTF_8));
             jos.closeEntry();
         }

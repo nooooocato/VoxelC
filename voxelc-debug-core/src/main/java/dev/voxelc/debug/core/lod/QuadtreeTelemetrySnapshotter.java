@@ -2,9 +2,9 @@ package dev.voxelc.debug.core.lod;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import dev.voxelc.core.lod.ClipmapLodManager;
-import dev.voxelc.core.lod.QuadtreeTileNode;
-import dev.voxelc.core.lod.QuadtreeTileNode.TileState;
+import dev.voxelc.lod.ClipmapLodManager;
+import dev.voxelc.lod.QuadtreeTileNode;
+import dev.voxelc.lod.QuadtreeTileNode.TileState;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;

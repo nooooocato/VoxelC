@@ -1,6 +1,6 @@
 package dev.voxelc.adapter.lod;
 
-import dev.voxelc.core.lod.QuadtreeTileNode;
+import dev.voxelc.lod.QuadtreeTileNode;
 
 import java.util.Arrays;
 import java.util.Objects;

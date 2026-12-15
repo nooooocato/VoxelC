@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.baker;
 
 import dev.voxelc.api.VoxelCApi;
-import dev.voxelc.core.VoxelCCore;
+import dev.voxelc.lod.baker.HeadlessMcaBakerMain;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import java.io.File;
 import java.io.IOException;
@@ -34,9 +34,9 @@ import net.jpountz.lz4.LZ4Factory;
  *
  * <p>Extracts hash-named nested {@code META-INF/jars/*.jar} artifacts into
  * {@code <gameDir>/voxelc/baker/} and constructs an explicit {@code -cp} containing strictly
- * pure-core + runtime libraries ({@code voxelc-core}, {@code voxelc-api}, {@code lz4-java},
- * {@code slf4j}, {@code joml}, and the pure-JDK baker class root) with zero {@code minecraft} or
- * {@code fabric-loader} JARs.
+ * pure-JDK baker libraries ({@code voxelc-lod}, {@code voxelc-schema}, {@code voxelc-api},
+ * {@code lz4-java}, {@code slf4j}) with zero {@code voxelc.jar}, {@code voxelc-core.jar},
+ * {@code minecraft}, {@code fabric-loader}, or {@code renderpearl} JARs.
  */
 public final class BakerClasspathExtractor {
 
@@ -61,25 +61,22 @@ public final class BakerClasspathExtractor {
         Files.createDirectories(bakerDir);
         Set<Path> cp = new LinkedHashSet<>();
 
-        Path adapterLoc = codeSourcePath(HeadlessMcaBakerMain.class);
-        Path coreLoc = codeSourcePath(VoxelCCore.class);
+        Path modJarLoc = codeSourcePath(BakerClasspathExtractor.class);
+        Path lodLoc = codeSourcePath(HeadlessMcaBakerMain.class);
         Path schemaLoc = codeSourcePath(PackedNodeKey.class);
         Path apiLoc = codeSourcePath(VoxelCApi.class);
         Path lz4Loc = codeSourcePath(LZ4Factory.class);
 
-        if (adapterLoc != null && Files.isRegularFile(adapterLoc) && isJarPath(adapterLoc)) {
-            extractNestedJarsInto(adapterLoc, bakerDir, cp);
-        } else if (adapterLoc != null) {
-            cp.add(adapterLoc);
+        if (modJarLoc != null && Files.isRegularFile(modJarLoc) && isJarPath(modJarLoc)) {
+            extractNestedJarsInto(modJarLoc, bakerDir, cp);
         }
-        addIfPureEntry(coreLoc, bakerDir, cp);
+        addIfPureEntry(lodLoc, bakerDir, cp);
         addIfPureEntry(schemaLoc, bakerDir, cp);
         addIfPureEntry(apiLoc, bakerDir, cp);
         addIfPureEntry(lz4Loc, bakerDir, cp);
 
-        // Optional runtime companions if present on the current JVM (never MC / Fabric Loader).
+        // Optional runtime logging companion if present on the current JVM (never MC / Fabric / core / adapter).
         addOptionalClassCodeSource("org.slf4j.Logger", bakerDir, cp);
-        addOptionalClassCodeSource("org.joml.Vector3f", bakerDir, cp);
 
         pruneStaleExtractedJars(bakerDir, cp);
         return buildResult(cp);
@@ -109,7 +106,12 @@ public final class BakerClasspathExtractor {
         return buildResult(cp);
     }
 
-    /** Returns {@code true} if {@code path} appears to be a Minecraft or Fabric Loader artifact. */
+    /**
+     * Returns {@code true} if {@code path} is a forbidden host/GPU/mod artifact
+     * ({@code minecraft-*}, {@code fabric-*}, {@code renderpearl*}, {@code voxelc-core*},
+     * {@code voxelc-texture*}, {@code voxelc-shader-compiler*}, {@code voxelc-agent*},
+     * {@code voxelc-debug-*}, or the outer {@code voxelc.jar} / {@code voxelc-<ver>.jar} mod JAR).
+     */
     public static boolean isForbiddenHostJar(Path path) {
         if (path == null) {
             return true;
@@ -117,18 +119,32 @@ public final class BakerClasspathExtractor {
         String name = path.getFileName() != null
                 ? path.getFileName().toString().toLowerCase(Locale.ROOT)
                 : "";
-        return name.contains("minecraft-")
+        if (name.contains("minecraft-")
                 || name.contains("fabric-loader")
                 || name.contains("fabric-api")
                 || name.contains("intermediary")
-                || name.contains("renderpearl");
+                || name.contains("renderpearl")
+                || name.contains("voxelc-core")
+                || name.contains("voxelc-adapter")
+                || name.contains("voxelc-texture")
+                || name.contains("voxelc-shader-compiler")
+                || name.contains("voxelc-agent")
+                || name.contains("voxelc-debug-")) {
+            return true;
+        }
+        if (name.equals("voxelc.jar")) {
+            return true;
+        }
+        if (name.startsWith("voxelc-")
+                && !name.startsWith("voxelc-lod")
+                && !name.startsWith("voxelc-schema")
+                && !name.startsWith("voxelc-api")) {
+            return true;
+        }
+        return false;
     }
 
     private static void extractNestedJarsInto(Path modJar, Path bakerDir, Set<Path> cp) throws IOException {
-        if (!isForbiddenHostJar(modJar)) {
-            Path copiedMod = copyHashNamed(modJar, bakerDir);
-            cp.add(copiedMod);
-        }
         try (JarFile jf = new JarFile(modJar.toFile())) {
             Enumeration<JarEntry> entries = jf.entries();
             while (entries.hasMoreElements()) {

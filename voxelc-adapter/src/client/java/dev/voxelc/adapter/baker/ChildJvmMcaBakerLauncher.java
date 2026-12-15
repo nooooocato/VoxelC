@@ -1,6 +1,9 @@
 package dev.voxelc.adapter.baker;
 
-import dev.voxelc.core.lod.VclodV5Codec;
+import dev.voxelc.adapter.storage.Lz4BlockCompressor;
+import dev.voxelc.lod.baker.HeadlessMcaBakerMain;
+
+import dev.voxelc.lod.VclodV5Codec;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -552,7 +555,8 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
         Thread worker = new Thread(() -> {
             try {
                 HeadlessMcaBakerMain.BakeProgressSnapshot end =
-                        HeadlessMcaBakerMain.bakeRegions(cfg, pauseOrCancel, fallbackSnapshot::set);
+                        HeadlessMcaBakerMain.bakeRegions(
+                                cfg, Lz4BlockCompressor.hc6(), pauseOrCancel, fallbackSnapshot::set);
                 fallbackSnapshot.set(end);
             } catch (IOException ex) {
                 this.lastError = "Pause-fallback baker failed: " + ex.getMessage();

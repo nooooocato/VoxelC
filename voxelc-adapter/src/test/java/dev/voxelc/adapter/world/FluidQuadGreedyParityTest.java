@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.schema.layout.GeneralQuadLayout;
-import dev.voxelc.core.lod.Stream1SoaBuilder;
+import dev.voxelc.lod.Stream1SoaBuilder;
 import dev.voxelc.testutil.AllocationAssertions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;

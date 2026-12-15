@@ -11,7 +11,7 @@ import dev.voxelc.core.config.ConfigResolver;
 import dev.voxelc.core.config.VulkanCapabilityClamp;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
-import dev.voxelc.core.lod.LodPresetSolver;
+import dev.voxelc.lod.LodPresetSolver;
 import dev.voxelc.core.streaming.StreamingFreezeState;
 import dev.voxelc.core.visibility.RenderDebugFilter;
 import java.util.Objects;

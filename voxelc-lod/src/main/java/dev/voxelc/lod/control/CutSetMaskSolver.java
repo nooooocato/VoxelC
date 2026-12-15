@@ -247,7 +247,7 @@ public final class CutSetMaskSolver {
                         stats[2]++;
                     }
                 } else if (cov == L0Coverage.NONE) {
-                    if (e.state == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN && e.hiddenByL0) {
+                    if (e.state == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
                         unhideSet.add(e.tieredKey);
                         stats[3]++;
                     }
@@ -335,7 +335,7 @@ public final class CutSetMaskSolver {
                 cache, camera, radii, mask, dataSource, directive, descScratch, retireSet, unhideSet);
 
         int zoomExtraCount = cache.activeZoomExtraSlots();
-        int maxCoarsenOps = Math.max(16, pressureRetireNeeded + 16);
+        int maxCoarsenOps = Math.max(64, pressureRetireNeeded + 64);
         int coarsenOps = 0;
         for (CoarsenCandidate cand : coarsenCandidates) {
             if (retireSet.contains(cand.parent().tieredKey) || !hasNonRetiredChild(cand.parent(), retireSet)) {
@@ -530,9 +530,10 @@ public final class CutSetMaskSolver {
                     if (coarsenParent(parent, cache, retireSet, unhideSet, hideSet, plannedHides) > 0) {
                         stats[0]++;
                     }
-                } else {
-                    retireOwningRootSubtree(parent, cache, retireSet, unhideSet, hideSet, plannedHides);
                 }
+                // If parent is still DORMANT_HIDDEN and straddling L0 while a vacated sibling waits on
+                // N+3 quarantine or async disk load, keep existing siblings visible and retry next frame
+                // rather than nuking the entire 256 m owning root subtree.
             } else {
                 remaining = Math.max(0, remaining - used);
                 totalUsed += used;
@@ -639,11 +640,19 @@ public final class CutSetMaskSolver {
                     if (dist > horizonMeters) {
                         continue;
                     }
-                    if (rootShift > 0 && cache.hasAnyResidentInBounds(canonical)) {
-                        continue;
-                    }
                     if (!dataSource.hasNonEmptyTerrainInBounds(canonical)) {
                         if (rootShift > 0 && dist <= radii.r1Blocks()) {
+                            if (missingRootBlocksForL1Fallback == null) {
+                                missingRootBlocksForL1Fallback = new ArrayList<>(8);
+                            }
+                            missingRootBlocksForL1Fallback.add(canonical);
+                        }
+                        continue;
+                    }
+                    if (rootShift > 0 && cache.hasAnyResidentInBounds(canonical)) {
+                        // Already partially covered by fallback L1 roots in this block; continue admitting
+                        // any newly unloaded L1 sections in this block without double-uploading rootShift.
+                        if (dist <= radii.r1Blocks()) {
                             if (missingRootBlocksForL1Fallback == null) {
                                 missingRootBlocksForL1Fallback = new ArrayList<>(8);
                             }
@@ -863,10 +872,11 @@ public final class CutSetMaskSolver {
                 List<UploadTicket> childTickets = new ArrayList<>();
                 List<PlannedUpload> childPlanned = new ArrayList<>();
                 int[] localDerived = {0};
+                boolean[] skippedAnyL0 = {false};
                 boolean ready = buildDirectChildrenForRefine(
                         parent.tieredKey, parent.canonicalKey, parent.nodeShift, parent.lodLevel,
                         zoomDriven, frameIndex, cache, mask, dataSource,
-                        childTickets, childPlanned, uploadedKeySet, localDerived);
+                        childTickets, childPlanned, uploadedKeySet, localDerived, skippedAnyL0);
                 int maxAtomicRefine = uploads.isEmpty() ? Math.min(remPhysical, Math.max(remaining, 256)) : remaining;
                 if (!ready || childTickets.isEmpty() || childTickets.size() > maxAtomicRefine) {
                     continue;
@@ -879,7 +889,11 @@ public final class CutSetMaskSolver {
                     uploadedKeySet.add(ut.tieredNodeKey());
                 }
                 plannedUploads.addAll(childPlanned);
-                recordHide(parent, false, true, hideSet, plannedHides);
+                hideSet.add(parent.tieredKey);
+                plannedHides.add(new PlannedHide(
+                        parent.tieredKey, false, true,
+                        parent.state == PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false, skippedAnyL0[0]));
                 stats[1] += localDerived[0];
                 remaining = Math.max(0, remaining - childTickets.size());
                 remPhysical = Math.max(0, remPhysical - childTickets.size());
@@ -903,7 +917,8 @@ public final class CutSetMaskSolver {
             List<UploadTicket> outUploads,
             List<PlannedUpload> outPlanned,
             Set<Long> uploadedKeySet,
-            int[] outDerivedCount) {
+            int[] outDerivedCount,
+            boolean[] outSkippedAnyL0) {
         int childShift = parentShift == 2 ? 0 : (parentShift - 1);
         int childLod = childShift == 0 ? 1 : childShift;
         ResidencyTier childTier = childShift == 0 ? ResidencyTier.L1_2M : ResidencyTier.SUPER;
@@ -922,6 +937,7 @@ public final class CutSetMaskSolver {
                     }
                     L0Coverage cov = classifyL0Coverage(childCanonical, mask, dataSource);
                     if (cov == L0Coverage.ALL_L0) {
+                        outSkippedAnyL0[0] = true;
                         continue;
                     }
                     if (cov == L0Coverage.PARTIAL && childShift > 0) {

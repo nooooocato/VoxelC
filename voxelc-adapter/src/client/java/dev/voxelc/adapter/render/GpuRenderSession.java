@@ -604,6 +604,10 @@ public final class GpuRenderSession implements AutoCloseable {
         return !closed && sectionResidency.isHorizonAdmissionPaused();
     }
 
+    public boolean isHorizonSettling() {
+        return !closed && sectionResidency.isHorizonSettling();
+    }
+
     /**
      * Executes the full 11-pass compute pipeline, copies {@code overlayColor}/{@code overlayDepth}
      * into Renderpearl's resolve targets if needed, and draws the fullscreen resolve pass onto

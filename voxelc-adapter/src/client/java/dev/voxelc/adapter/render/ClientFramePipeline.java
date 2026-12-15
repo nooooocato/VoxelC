@@ -321,7 +321,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                 horizonPoolUtil,
                 dirtyCount,
                 pressureEvictedCount,
-                false);
+                gpuSession.isHorizonSettling());
     }
 
     static boolean isHorizonNearPending(

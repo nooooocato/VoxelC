@@ -57,6 +57,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private volatile long sprintFovChurnCount;
     private float lastObservedBaselineFovDeg = Float.NaN;
     private float lastObservedLiveFovDeg = Float.NaN;
+    private volatile int horizonConsecutiveQuietFrames = 3;
 
     private VmaRegionArena arena;
     private int allocatedQuadSlots;
@@ -319,6 +320,9 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         if (!step.emittedDelta().isEmpty()) {
             allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
             sectionSortDirty = true;
+            horizonConsecutiveQuietFrames = 0;
+        } else if (horizonConsecutiveQuietFrames < 16) {
+            horizonConsecutiveQuietFrames++;
         }
         boolean sprintOnlyFovToggle = !camera.zoomActive()
                 && Float.isFinite(lastObservedBaselineFovDeg)
@@ -355,6 +359,11 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
 
     boolean isHorizonAdmissionPaused() {
         return horizonController.pressureController().isAdmissionPaused();
+    }
+
+    /** Returns {@code true} while {@link NestedMonotoneResidencyController} is still converging after motion/teleport. */
+    boolean isHorizonSettling() {
+        return arena != null && !closed && !horizonController.isStreamingFrozen() && horizonConsecutiveQuietFrames < 3;
     }
 
     void onUnfreezeReconcile() {

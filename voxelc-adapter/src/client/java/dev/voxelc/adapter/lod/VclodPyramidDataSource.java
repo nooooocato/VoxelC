@@ -60,16 +60,49 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
 
     @Override
     public int deltaXzU8(long canonicalNodeKey) {
-        long canonical = PackedNodeKey.stripTier(canonicalNodeKey);
-        VclodV5Codec.PageNodeEntry entry = findSuperNodeEntry(canonical, false);
-        return (entry != null && entry.hasDeltaFields()) ? entry.deltaXzU8() : 0;
+        return maxColumnDeltaInPage(canonicalNodeKey, true);
     }
 
     @Override
     public int deltaYU8(long canonicalNodeKey) {
+        return maxColumnDeltaInPage(canonicalNodeKey, false);
+    }
+
+    /**
+     * Returns the maximum quantized geometric error across all vertical {@code ny} slices sharing
+     * the same {@code (shift, nx, nz)} column in the cached super-node page so stacked vertical
+     * nodes refine and coarsen in lockstep (preventing single-column vertical LOD patchwork).
+     */
+    private int maxColumnDeltaInPage(long canonicalNodeKey, boolean horizontal) {
         long canonical = PackedNodeKey.stripTier(canonicalNodeKey);
-        VclodV5Codec.PageNodeEntry entry = findSuperNodeEntry(canonical, false);
-        return (entry != null && entry.hasDeltaFields()) ? entry.deltaYU8() : 0;
+        int shift = PackedNodeKey.nodeShift(canonical);
+        if (shift <= 0) {
+            return 0;
+        }
+        int px = PackedNodeKey.originSectionX(canonical) >> 4;
+        int pz = PackedNodeKey.originSectionZ(canonical) >> 4;
+        VclodSuperNodePageCache.CachedSuperNodePage page = diskCache.getCachedSuperNodePage(shift, px, pz);
+        if (page == null) {
+            return 0;
+        }
+        int targetNx = PackedNodeKey.nx(canonical);
+        int targetNz = PackedNodeKey.nz(canonical);
+        int maxDelta = 0;
+        List<VclodV5Codec.PageNodeEntry> entries = page.entries();
+        for (int i = 0; i < entries.size(); i++) {
+            VclodV5Codec.PageNodeEntry e = entries.get(i);
+            if (!e.hasDeltaFields()) {
+                continue;
+            }
+            long ek = PackedNodeKey.stripTier(e.nodeKey());
+            if (PackedNodeKey.nx(ek) == targetNx && PackedNodeKey.nz(ek) == targetNz) {
+                int d = horizontal ? e.deltaXzU8() : e.deltaYU8();
+                if (d > maxDelta) {
+                    maxDelta = d;
+                }
+            }
+        }
+        return maxDelta;
     }
 
     @Override

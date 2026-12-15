@@ -280,4 +280,81 @@ final class AdapterHorizonCutoverAndEmptyMaskTest {
         assertEquals(0, verdict.tornTailLostCommittedPages());
         assertEquals(0, verdict.hungOrInterruptedIoThreads());
     }
+
+    @Test
+    void loadedRegionMissingNativeLod1SynthesizesDerivedChildFromCachedAncestorSuperNode(@TempDir Path tempDir)
+            throws Exception {
+        // Reproduce Root Cause 1: region (1, -2) is already loaded in RAM with neighbor chunk (9, 4, -11),
+        // while RD-edge diagonal corner (10, 4, -11) lacks a native L1 entry in RAM yet IS covered by its
+        // cached parent LOD 2 super-node (8, 4, -12) covering [8..11, 4..7, -12..-9].
+        int[] pal = {0xFFFFFFFF};
+        // Full 16x16 +Y top quad inside the 4x4 chunk LOD 2 super-node (so clipping to (10, 4, -11) yields quads!).
+        int fullSuperTopW0 = (2 << 20) | (15 << 16) | (15 << 12);
+        int solidW1 = 1 | (3 << QuadData.POROSITY_AO2_SHIFT);
+        long parentLod2Key = PackedNodeKey.fromSection(2, 10, 4, -11); // origin (8, 4, -12)
+        long neighborLod1Key = PackedNodeKey.packLod0(9, 4, -11);
+        long missingCornerLod1Key = PackedNodeKey.packLod0(10, 4, -11);
+
+        try (VclodRegionDiskCache seeder = new VclodRegionDiskCache(tempDir, Lz4BlockCompressor.fast())) {
+            seeder.switchWorldScope("sp_derived_corner__minecraft:overworld");
+            // Seed ONLY neighbor (9, 4, -11) into L1 region (1, -2); leave corner (10, 4, -11) absent from native L1!
+            seeder.putEntry(new VclodCodec.RegionEntry(
+                    neighborLod1Key, (byte) 1, SectionVisibilityBuilder.ALL_VISIBLE, (byte) 0xF0,
+                    new int[]{(2 << 20) | (7 << 16) | (7 << 12), solidW1}, pal), 1L);
+            seeder.flushAllSync();
+            // Directly write a full-footprint LOD 2 super-node covering [8..11, 4..7, -12..-9].
+            seeder.pyramidStore().writePage(2, 0, -1, 0, 0, List.of(
+                    new dev.voxelc.lod.VclodV5Codec.PageNodeEntry(
+                            parentLod2Key, (byte) 2, (byte) 0x0F, (byte) 0xF0,
+                            SectionVisibilityBuilder.ALL_VISIBLE, (short) 64, (short) 79,
+                            new int[]{fullSuperTopW0, solidW1}, new int[0], pal)),
+                    VclodCodec.IDENTITY_KEY_LOOKUP);
+        }
+
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir, Lz4BlockCompressor.fast());
+             VmaRegionArena arena = new VmaRegionArena(backend, 16_384, 256)) {
+            cache.switchWorldScope("sp_derived_corner__minecraft:overworld");
+            // Warm both LOD 1 region (1, -2) AND LOD 2 page (0, -1) into RAM (exact live RD-edge condition!).
+            cache.requestAsyncLod1RegionLoad(1, -2);
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while (!cache.isRegionLoadedInRam(1, -2) && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            assertTrue(cache.isRegionLoadedInRam(1, -2), "Region (1,-2) must load into RAM");
+            cache.loadSuperNodePageSync(2, 0, -1);
+
+            VclodPyramidDataSource source = new VclodPyramidDataSource(cache);
+            assertFalse(source.hasNodeData(missingCornerLod1Key, ResidencyTier.L1_2M),
+                    "Corner (10,4,-11) must genuinely lack native L1 data in RAM");
+            assertFalse(source.isDataLoadPending(missingCornerLod1Key, ResidencyTier.L1_2M),
+                    "Region (1,-2) is already loaded in RAM so disk load must not be pending");
+            assertTrue(source.hasNonEmptyTerrainInBounds(missingCornerLod1Key),
+                    "Loaded region lacking native L1 at (10,4,-11) must report terrain via cached parent super-node");
+
+            AdapterHorizonArenaPort port = new AdapterHorizonArenaPort(arena, source);
+            NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(port);
+            ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
+            // Mark (8, 4, -11) inside the same shift=2 tile as live L0 so parent LOD 2 straddles RD edge.
+            l0Mask.setSectionState(8, 4, -11, true, false);
+
+            LodDesiredField.CameraFieldInput cam = new LodDesiredField.CameraFieldInput(
+                    8.0, 72.0, 8.0, 1.0, 0.0, 0.0,
+                    70.0f, 70.0f, 720, 1.5f, 12, 32, false, 1.0f, 12.0f, 2, 4, 7, false);
+            NestedMonotoneResidencyController.StepResult last = null;
+            for (long f = 1; f <= 6; f++) {
+                last = controller.stepFrame(f, cam, l0Mask, source);
+            }
+
+            long missingCornerTiered = PackedNodeKey.withTier(missingCornerLod1Key, ResidencyTier.L1_2M);
+            assertTrue(arena.findNodeSlot(missingCornerTiered) >= 0,
+                    "Corner (10,4,-11) lacking native L1 must synthesize a resident DERIVED child in VRAM (0 missingCols)"
+                            + " [telemetry=" + controller.cache().telemetrySnapshot()
+                            + ", lastRollback=" + (last != null && last.capacityRollbackExecuted())
+                            + ", lastFailedCap=" + (last != null ? last.applyResult().failedCapacityCount() : -1)
+                            + ", lastUploads=" + (last != null ? last.emittedDelta().uploads().size() : -1) + "]");
+            assertFalse(arena.isNodeHidden(missingCornerTiered));
+            assertTrue(controller.cache().isDerivedChild(missingCornerTiered));
+        }
+    }
 }

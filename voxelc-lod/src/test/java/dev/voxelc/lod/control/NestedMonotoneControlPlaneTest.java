@@ -311,4 +311,233 @@ final class NestedMonotoneControlPlaneTest {
         NestedMonotoneResidencyController.StepResult frozenStep = controller.stepFrame(32L, nearCam, l0Mask, data);
         assertTrue(frozenStep.emittedDelta().isEmpty(), "Frozen controller must emit empty CutSetDelta");
     }
+
+    @Test
+    void straddlingLod4RootExceeding256SubSectionsConvergesWithoutStarvation() {
+        TestArenaPort arena = new TestArenaPort(8192);
+        NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(arena);
+        // Two vertical terrain layers (sy=4 and sy=5) inside a single 16x16 L4 root [0..15, 0..15] -> 512 L1 sections!
+        PyramidDataSource multiLayerData = new PyramidDataSource() {
+            @Override
+            public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                int shift = PackedNodeKey.nodeShift(canonicalNodeKey);
+                int ox = PackedNodeKey.originSectionX(canonicalNodeKey);
+                int oy = PackedNodeKey.originSectionY(canonicalNodeKey);
+                int oz = PackedNodeKey.originSectionZ(canonicalNodeKey);
+                int ext = PackedNodeKey.extentSections(canonicalNodeKey);
+                if (ox < 0 || ox >= 16 || oz < 0 || oz >= 16) {
+                    return false;
+                }
+                if (oy > 5 || oy + ext <= 4) {
+                    return false;
+                }
+                return shift == 0 ? tier == ResidencyTier.L1_2M : tier == ResidencyTier.SUPER;
+            }
+
+            @Override public int deltaXzU8(long canonicalNodeKey) { return 0; }
+            @Override public int deltaYU8(long canonicalNodeKey) { return 0; }
+            @Override public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) { return 16; }
+            @Override public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) { return 0; }
+            @Override public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) { return null; }
+
+            @Override
+            public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+                return hasNodeData(canonicalNodeKey,
+                        PackedNodeKey.nodeShift(canonicalNodeKey) == 0 ? ResidencyTier.L1_2M : ResidencyTier.SUPER);
+            }
+        };
+
+        // Mark ONLY the inner 4x4 corner [0..3, 0..3] as live L0 (leaving 240*2 = 480 > 256 non-L0 sections in root4!)
+        // Wait: to force ALL 4x4 shift=2 tiles to straddle L0 so bootstrap emits > 256 subUploads, put 1 L0 column in each 4x4 tile!
+        ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
+        for (int tx = 0; tx < 16; tx += 4) {
+            for (int tz = 0; tz < 16; tz += 4) {
+                l0Mask.setSectionState(tx, 4, tz, true, false);
+                l0Mask.setSectionState(tx, 5, tz, true, false);
+            }
+        }
+        // 16 straddling shift=2 tiles * 15 non-L0 columns * 2 layers = 480 leaf uploads (> 256 cap!).
+        LodDesiredField.CameraFieldInput cam = new LodDesiredField.CameraFieldInput(
+                8.0, 72.0, 8.0, 1.0, 0.0, 0.0,
+                70.0f, 70.0f, 720, 1.5f, 4, 32, false, 1.0f, 12.0f, 4, 0, 15, false);
+
+        for (long f = 1; f <= 8; f++) {
+            controller.stepFrame(f, cam, l0Mask, multiLayerData);
+        }
+        assertFalse(controller.cache().inspectActiveNodesInColumn(1, 0).isEmpty(),
+                "Straddling L4 root with >256 sub-sections must bootstrap cleanly without permanent starvation");
+        assertFalse(controller.cache().inspectActiveNodesInColumn(15, 15).isEmpty(),
+                "Far corner of straddling L4 root must also be covered");
+    }
+
+    @Test
+    void fallbackNoParentLod1RespectsPerChunkRadiusRetiresOnTeleportAndHandsOffToReadyRoot4() {
+        TestArenaPort arena = new TestArenaPort(4096);
+        NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(arena);
+        final boolean[] root4Ready = {false};
+
+        // L1 exists in RAM at (16, 4, 0) [dist ~ 256m] and (31, 4, 0) [dist ~ 496m > r1Blocks=342m], both inside root4 [16..31, 0..15]!
+        long nearL1 = PackedNodeKey.packLod0(16, 4, 0);
+        long farL1 = PackedNodeKey.packLod0(31, 4, 0);
+        long root4 = PackedNodeKey.fromSection(4, 16, 4, 0);
+        PyramidDataSource data = new PyramidDataSource() {
+            @Override
+            public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                long c = PackedNodeKey.stripTier(canonicalNodeKey);
+                if (tier == ResidencyTier.L1_2M) {
+                    return c == nearL1 || c == farL1;
+                }
+                return root4Ready[0] && tier == ResidencyTier.SUPER && c == root4;
+            }
+
+            @Override public int deltaXzU8(long canonicalNodeKey) { return 0; }
+            @Override public int deltaYU8(long canonicalNodeKey) { return 0; }
+            @Override public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) { return 16; }
+            @Override public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) { return 0; }
+            @Override public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) { return null; }
+
+            @Override
+            public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+                long c = PackedNodeKey.stripTier(canonicalNodeKey);
+                if (PackedNodeKey.nodeShift(c) == 0) {
+                    return c == nearL1 || c == farL1;
+                }
+                return root4Ready[0] && c == root4;
+            }
+        };
+
+        // At 720p, 70 deg, errPx=1.5 -> r1Blocks ~ 342.7 m: nearL1 (~248m) <= r1, farL1 (~488m) > r1!
+        LodDesiredField.CameraFieldInput originCam = new LodDesiredField.CameraFieldInput(
+                8.0, 72.0, 8.0, 1.0, 0.0, 0.0,
+                70.0f, 70.0f, 720, 1.5f, 4, 48, false, 1.0f, 12.0f, 4, 0, 15, false);
+        ColumnEmptyMaskTable emptyL0 = new ColumnEmptyMaskTable();
+
+        for (long f = 1; f <= 4; f++) {
+            controller.stepFrame(f, originCam, emptyL0, data);
+        }
+        assertFalse(controller.cache().inspectActiveNodesInColumn(16, 0).isEmpty(),
+                "Near RAM-only fallback L1 inside r1Blocks must be admitted");
+        assertTrue(controller.cache().inspectActiveNodesInColumn(31, 0).isEmpty(),
+                "Far chunk (488m > r1Blocks=342m) inside same L4 block must NOT be admitted as fallback L1");
+
+        // 1. Teleport 450 m away (still inside 48c=768m horizon, but 450+248 = 698m > r1Blocks + hysteresis):
+        // stale NO_PARENT fallback L1 MUST retire so ringMismatch == 0!
+        LodDesiredField.CameraFieldInput teleportedCam = new LodDesiredField.CameraFieldInput(
+                -450.0, 72.0, 8.0, 1.0, 0.0, 0.0,
+                70.0f, 70.0f, 720, 1.5f, 4, 64, false, 1.0f, 12.0f, 4, 0, 15, false);
+        for (long f = 5; f <= 10; f++) {
+            controller.stepFrame(f, teleportedCam, emptyL0, data);
+        }
+        assertTrue(controller.cache().inspectActiveNodesInColumn(16, 0).isEmpty(),
+                "NO_PARENT fallback L1 must retire once camera teleports past r1Blocks + hysteresis (0 ringMismatch)");
+
+        // 2. Return to origin (fallback L1 re-admitted), then root4 becomes ready on disk -> root4 cleanly takes over!
+        for (long f = 11; f <= 14; f++) {
+            controller.stepFrame(f, originCam, emptyL0, data);
+        }
+        assertFalse(controller.cache().inspectActiveNodesInColumn(16, 0).isEmpty());
+        root4Ready[0] = true;
+        for (long f = 15; f <= 20; f++) {
+            controller.stepFrame(f, originCam, emptyL0, data);
+        }
+        long root4Tiered = PackedNodeKey.withTier(root4, ResidencyTier.SUPER);
+        assertTrue(controller.cache().isResident(root4Tiered),
+                "Once L4 super-node becomes ready, it must cleanly take over from NO_PARENT fallback L1");
+    }
+
+    @Test
+    void multiVerticalSliceColumnTransitionsAtomicallyInLockstepUnderTightBudget() {
+        TestArenaPort arena = new TestArenaPort(4096);
+        // Tight budget: 18 slots/frame — enough for ONE shift=2 slice (16 children) but NOT BOTH (32 children)!
+        // Atomic column-grouped refine must NEVER split only sy=0..3 while leaving sy=4..7 at L2!
+        DualWatermarkPressureController.ControlConfig tight = new DualWatermarkPressureController.ControlConfig(
+                0.85, 0.75, 0.85, 0.78, 0.72, 3, 18, 1, 1.0);
+        NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(arena, tight);
+
+        // Two stacked shift=2 nodes in column (nx=1, nz=0): ny=0 (sy=0..3, terrain at sy=2) & ny=1 (sy=4..7, terrain at sy=5)
+        long s2Low = PackedNodeKey.pack(2, 1, 0, 0);
+        long s2High = PackedNodeKey.pack(2, 1, 0, 1);
+        PyramidDataSource stackedData = new PyramidDataSource() {
+            @Override
+            public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                long c = PackedNodeKey.stripTier(canonicalNodeKey);
+                int shift = PackedNodeKey.nodeShift(c);
+                int ox = PackedNodeKey.originSectionX(c);
+                int oy = PackedNodeKey.originSectionY(c);
+                int oz = PackedNodeKey.originSectionZ(c);
+                if (shift == 2) {
+                    return tier == ResidencyTier.SUPER && (c == s2Low || c == s2High);
+                }
+                if (shift == 0) {
+                    return tier == ResidencyTier.L1_2M
+                            && ox >= 4 && ox < 8 && oz >= 0 && oz < 4
+                            && (oy == 2 || oy == 5);
+                }
+                return false;
+            }
+
+            @Override public int deltaXzU8(long canonicalNodeKey) { return 0; }
+            @Override public int deltaYU8(long canonicalNodeKey) { return 0; }
+            @Override public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) { return 16; }
+            @Override public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) { return 0; }
+            @Override public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) { return null; }
+
+            @Override
+            public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+                return hasNodeData(canonicalNodeKey,
+                        PackedNodeKey.nodeShift(canonicalNodeKey) == 0 ? ResidencyTier.L1_2M : ResidencyTier.SUPER);
+            }
+        };
+
+        LodDesiredField.CameraFieldInput nearCam = new LodDesiredField.CameraFieldInput(
+                8.0, 72.0, 8.0, 1.0, 0.0, 0.0,
+                70.0f, 70.0f, 720, 1.5f, 2, 32, false, 1.0f, 12.0f, 2, 0, 7, false);
+        ColumnEmptyMaskTable emptyL0 = new ColumnEmptyMaskTable();
+
+        // Refine both vertical slices under tight 18-slot budget: EVERY single frame must have 0 mixed-LOD columns!
+        for (long f = 1; f <= 10; f++) {
+            controller.stepFrame(f, nearCam, emptyL0, stackedData);
+            assertZeroMixedMacroColumns(controller.cache(), "Refine frame " + f);
+        }
+        List<PyramidResidencyCache.NodeSnapshot> activeAt40 = controller.cache().inspectActiveNodesInColumn(4, 0);
+        assertEquals(2, activeAt40.size(), "Both vertical slices (sy=2 and sy=5) must refine to active L1");
+        for (PyramidResidencyCache.NodeSnapshot sn : activeAt40) {
+            assertEquals(1, sn.lodLevel(), "Both slices must be at LOD 1");
+        }
+
+        // Now coarsen under tight maxCoarsenOperationsPerFrame=1: both slices MUST coarsen in lockstep!
+        LodDesiredField.CameraFieldInput farCam = new LodDesiredField.CameraFieldInput(
+                500.0, 72.0, 8.0, 1.0, 0.0, 0.0,
+                70.0f, 70.0f, 720, 1.5f, 2, 64, false, 1.0f, 12.0f, 2, 0, 7, false);
+        for (long f = 11; f <= 20; f++) {
+            controller.stepFrame(f, farCam, emptyL0, stackedData);
+            assertZeroMixedMacroColumns(controller.cache(), "Coarsen frame " + f);
+        }
+        List<PyramidResidencyCache.NodeSnapshot> coarsened = controller.cache().inspectActiveNodesInColumn(4, 0);
+        assertEquals(2, coarsened.size());
+        for (PyramidResidencyCache.NodeSnapshot sn : coarsened) {
+            assertEquals(2, sn.lodLevel(), "Both vertical slices must coarsen back to LOD 2 together");
+        }
+    }
+
+    private static void assertZeroMixedMacroColumns(PyramidResidencyCache cache, String context) {
+        Map<Long, Integer> lodByCol = new HashMap<>();
+        for (PyramidResidencyCache.NodeSnapshot sn : cache.inspectAllResidentNodes()) {
+            if (sn.state() != PyramidResidencyCache.NodeResidencyState.ACTIVE) {
+                continue;
+            }
+            int ox = PackedNodeKey.originSectionX(sn.canonicalSpatialKey());
+            int oz = PackedNodeKey.originSectionZ(sn.canonicalSpatialKey());
+            int span = 1 << sn.nodeShift();
+            for (int dz = 0; dz < span; dz++) {
+                for (int dx = 0; dx < span; dx++) {
+                    long col = (((long) (ox + dx)) << 32) | ((oz + dz) & 0xFFFF_FFFFL);
+                    Integer prev = lodByCol.putIfAbsent(col, sn.lodLevel());
+                    assertTrue(prev == null || prev == sn.lodLevel(),
+                            context + ": mixed macro LOD in column (" + (ox + dx) + "," + (oz + dz)
+                                    + "): " + prev + " vs " + sn.lodLevel());
+                }
+            }
+        }
+    }
 }

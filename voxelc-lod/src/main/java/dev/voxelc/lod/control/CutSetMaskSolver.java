@@ -7,8 +7,10 @@ import dev.voxelc.schema.layout.ResidencyTier;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -65,7 +67,8 @@ public final class CutSetMaskSolver {
             int coarsenCount,
             int derivedChildrenSynthesized,
             int l0SuppressedCount,
-            int l0UnhiddenCount
+            int l0UnhiddenCount,
+            boolean hasPendingWork
     ) {
     }
 
@@ -78,10 +81,26 @@ public final class CutSetMaskSolver {
     ) {
     }
 
+    private record CoarsenColumnGroup(
+            List<CoarsenCandidate> members,
+            boolean distanceEligible,
+            int nodeShift,
+            double maxDistMeters,
+            boolean anyZoomBoosted
+    ) {
+    }
+
     private record RefineCandidate(
             PyramidResidencyCache.NodeEntry node,
             LodDesiredField.DesiredNodeResult desired,
             boolean fine1mUpgrade
+    ) {
+    }
+
+    private record RefineColumnGroup(
+            List<RefineCandidate> members,
+            boolean anyZoomBoosted,
+            double minDistMeters
     ) {
     }
 
@@ -129,10 +148,13 @@ public final class CutSetMaskSolver {
         double horizonMeters = camera.horizonRadiusChunks() * 16.0;
         double evictHorizonMeters = horizonMeters + ROOT_EVICT_HYSTERESIS_METERS;
         int[] stats = new int[4]; // [coarsenCount, derivedCount, l0Suppressed, l0Unhidden]
+        boolean[] pendingWork = {false};
 
-        // Phase 1: Out-of-horizon root eviction (0 B allocation).
+        // Phase 1: Out-of-horizon root eviction & bounded fallback L1 retirement/handoff (0 B allocation).
         List<Long> descScratch = new ArrayList<>();
-        evictOutOfHorizonRoots(cache, camera, evictHorizonMeters, descScratch, retireSet);
+        evictOutOfHorizonRoots(
+                cache, camera, radii, mask, dataSource, directive, physicalSlotHeadroom,
+                evictHorizonMeters, descScratch, retireSet);
 
         // Phase 2: Immediate L0 & l0CpuEmptyMask precedence reconciliation (0 B hides/unhides)
         // plus discovery of partial-L0 straddling nodes and newly-vacated L0 siblings.
@@ -147,11 +169,11 @@ public final class CutSetMaskSolver {
         int zoomExtraCount = runZeroByteCoarsening(
                 cache, camera, radii, mask, dataSource, directive,
                 parentsWithVacatedL0, remainingVacatedParents, descScratch,
-                retireSet, unhideSet, hideSet, plannedHides, stats);
+                retireSet, unhideSet, hideSet, plannedHides, stats, pendingWork);
 
         // Phase 4: Pass-through COW halo re-bake & DERIVED->NATIVE in-place upgrades (0 net-new inflight, never paused).
         passThroughCowReplacements(cowReplacementTickets, cache, retireSet, uploads, plannedUploads);
-        upgradeDerivedNodesToNative(frameIndex, cache, dataSource, retireSet, uploads, plannedUploads);
+        upgradeDerivedNodesToNative(frameIndex, cache, dataSource, retireSet, uploads, plannedUploads, pendingWork);
 
         // Phase 5: Urgent RD-edge splits & missing-sibling fills (uses ClipDerivedChildBuilder when native L1 absent).
         int physicalBudget = Math.max(0, physicalSlotHeadroom);
@@ -159,7 +181,7 @@ public final class CutSetMaskSolver {
         int usedUrgent = processUrgentRdEdgeUpdates(
                 frameIndex, cache, mask, dataSource, physicalBudget,
                 remainingVacatedParents, urgentSplitNodes,
-                uploads, plannedUploads, uploadedKeySet, hideSet, unhideSet, plannedHides, retireSet, stats);
+                uploads, plannedUploads, uploadedKeySet, hideSet, unhideSet, plannedHides, retireSet, stats, pendingWork);
         pacedBudget = Math.max(0, pacedBudget - usedUrgent);
         int remainingPhysical = Math.max(0, physicalBudget - usedUrgent);
 
@@ -168,14 +190,14 @@ public final class CutSetMaskSolver {
             int beforeRoots = uploads.size();
             pacedBudget = admitNewInHorizonRoots(
                     frameIndex, camera, radii, mask, dataSource, cache, pacedBudget, remainingPhysical,
-                    uploads, plannedUploads, uploadedKeySet, hideSet, plannedHides, retireSet, stats);
+                    uploads, plannedUploads, uploadedKeySet, hideSet, plannedHides, retireSet, stats, pendingWork);
             remainingPhysical = Math.max(0, remainingPhysical - (uploads.size() - beforeRoots));
         }
 
         if (directive.allowRefinement() && pacedBudget > 0) {
             admitPacedRefinements(
                     frameIndex, camera, radii, mask, dataSource, cache, directive, pacedBudget, remainingPhysical, zoomExtraCount,
-                    uploads, plannedUploads, uploadedKeySet, hideSet, plannedHides, retireSet, stats);
+                    uploads, plannedUploads, uploadedKeySet, hideSet, plannedHides, retireSet, stats, pendingWork);
         }
 
         pruneUploadsUnderRetiredAncestors(uploads, plannedUploads, hideSet, plannedHides, retireSet);
@@ -198,20 +220,72 @@ public final class CutSetMaskSolver {
                 stats[0],
                 stats[1],
                 stats[2],
-                stats[3]);
+                stats[3],
+                pendingWork[0]);
     }
 
     private static void evictOutOfHorizonRoots(
             PyramidResidencyCache cache,
             LodDesiredField.CameraFieldInput camera,
+            LodDesiredField.BaselineRingRadii radii,
+            ColumnEmptyMaskView mask,
+            PyramidDataSource dataSource,
+            DualWatermarkPressureController.ControlDirective directive,
+            int physicalSlotHeadroom,
             double evictHorizonMeters,
             List<Long> descScratch,
             Set<Long> retireSet) {
+        int rootShift = camera.maxActiveLod() <= 1 ? 0 : camera.maxActiveLod();
+        double fallbackMaxDist = radii.r1Blocks() + COARSEN_DISTANCE_HYSTERESIS_METERS;
+        int maxHandoffRoots = directive.admissionPaused()
+                ? 0
+                : Math.min(directive.maxNewAdmissionSlots(), Math.max(0, physicalSlotHeadroom));
+        Set<Long> readyHandoffOwners = null;
+        Set<Long> checkedOwners = null;
         List<Long> evictRoots = new ArrayList<>();
         for (long rootKey : cache.rootTieredKeys()) {
             PyramidResidencyCache.NodeEntry root = cache.entry(rootKey);
-            if (root != null && nearestHorizDist(root.canonicalKey, camera) > evictHorizonMeters) {
+            if (root == null) {
+                continue;
+            }
+            double dist = nearestHorizDist(root.canonicalKey, camera);
+            if (dist > evictHorizonMeters) {
                 evictRoots.add(rootKey);
+                continue;
+            }
+            if (rootShift > 0 && root.nodeShift == 0 && root.tier == ResidencyTier.L1_2M) {
+                if (dist > fallbackMaxDist) {
+                    evictRoots.add(rootKey);
+                    continue;
+                }
+                if (maxHandoffRoots > 0) {
+                    long owningRoot = PackedNodeKey.fromSection(
+                            rootShift,
+                            PackedNodeKey.originSectionX(root.canonicalKey),
+                            PackedNodeKey.originSectionY(root.canonicalKey),
+                            PackedNodeKey.originSectionZ(root.canonicalKey));
+                    if (readyHandoffOwners != null && readyHandoffOwners.contains(owningRoot)) {
+                        evictRoots.add(rootKey);
+                        continue;
+                    }
+                    if ((checkedOwners == null || !checkedOwners.contains(owningRoot))
+                            && (readyHandoffOwners == null || readyHandoffOwners.size() < maxHandoffRoots)) {
+                        if (checkedOwners == null) {
+                            checkedOwners = new HashSet<>(8);
+                        }
+                        checkedOwners.add(owningRoot);
+                        long owningTiered = PackedNodeKey.withTier(owningRoot, ResidencyTier.SUPER);
+                        if (!cache.isInQuarantine(owningTiered)
+                                && dataSource.hasNodeData(owningRoot, ResidencyTier.SUPER)
+                                && classifyL0Coverage(owningRoot, mask, dataSource) == L0Coverage.NONE) {
+                            if (readyHandoffOwners == null) {
+                                readyHandoffOwners = new HashSet<>(8);
+                            }
+                            readyHandoffOwners.add(owningRoot);
+                            evictRoots.add(rootKey);
+                        }
+                    }
+                }
             }
         }
         for (long rootKey : evictRoots) {
@@ -308,7 +382,8 @@ public final class CutSetMaskSolver {
             Set<Long> unhideSet,
             Set<Long> hideSet,
             List<PlannedHide> plannedHides,
-            int[] stats) {
+            int[] stats,
+            boolean[] pendingWork) {
         int pressureRetireNeeded = directive.targetRetireSlots();
         int retiredByCoarsen = 0;
 
@@ -331,39 +406,81 @@ public final class CutSetMaskSolver {
             remainingVacatedParents.add(parent);
         }
 
-        List<CoarsenCandidate> coarsenCandidates = collectCoarsenCandidates(
-                cache, camera, radii, mask, dataSource, directive, descScratch, retireSet, unhideSet);
+        List<CoarsenColumnGroup> coarsenGroups = groupCoarsenCandidatesByColumn(collectCoarsenCandidates(
+                cache, camera, radii, mask, dataSource, directive, descScratch, retireSet, unhideSet));
 
         int zoomExtraCount = cache.activeZoomExtraSlots();
         int maxCoarsenOps = Math.max(64, pressureRetireNeeded + 64);
         int coarsenOps = 0;
-        for (CoarsenCandidate cand : coarsenCandidates) {
-            if (retireSet.contains(cand.parent().tieredKey) || !hasNonRetiredChild(cand.parent(), retireSet)) {
-                continue;
-            }
-            boolean overZoomCap = cand.zoomBoosted()
+        for (CoarsenColumnGroup group : coarsenGroups) {
+            boolean overZoomCap = group.anyZoomBoosted()
                     && (!camera.zoomActive() || zoomExtraCount > LodDesiredField.MAX_EXTRA_ZOOM_SLOTS);
             boolean needPressure = retiredByCoarsen < pressureRetireNeeded;
-            if (!cand.distanceEligible() && !overZoomCap && !needPressure) {
+            if (!group.distanceEligible() && !overZoomCap && !needPressure) {
                 continue;
             }
-            int freed = coarsenParent(cand.parent(), cache, retireSet, unhideSet, hideSet, plannedHides);
-            if (freed > 0) {
-                retiredByCoarsen += freed;
-                if (cand.zoomBoosted()) {
-                    zoomExtraCount = Math.max(0, zoomExtraCount - freed);
+            if (coarsenOps >= maxCoarsenOps && retiredByCoarsen >= pressureRetireNeeded) {
+                pendingWork[0] = true;
+                break;
+            }
+            int groupFreed = 0;
+            for (CoarsenCandidate cand : group.members()) {
+                if (retireSet.contains(cand.parent().tieredKey) || !hasNonRetiredChild(cand.parent(), retireSet)) {
+                    continue;
                 }
-                stats[0]++;
-                coarsenOps++;
-                if (!cand.distanceEligible() && !overZoomCap && retiredByCoarsen >= pressureRetireNeeded) {
-                    break;
+                int freed = coarsenParent(cand.parent(), cache, retireSet, unhideSet, hideSet, plannedHides);
+                if (freed > 0) {
+                    groupFreed += freed;
+                    retiredByCoarsen += freed;
+                    if (cand.zoomBoosted()) {
+                        zoomExtraCount = Math.max(0, zoomExtraCount - freed);
+                    }
+                    stats[0]++;
+                    coarsenOps++;
                 }
-                if (coarsenOps >= maxCoarsenOps && retiredByCoarsen >= pressureRetireNeeded) {
-                    break;
-                }
+            }
+            if (groupFreed > 0 && !group.distanceEligible() && !overZoomCap && retiredByCoarsen >= pressureRetireNeeded) {
+                break;
             }
         }
         return zoomExtraCount;
+    }
+
+    private static List<CoarsenColumnGroup> groupCoarsenCandidatesByColumn(List<CoarsenCandidate> candidates) {
+        if (candidates.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, List<CoarsenCandidate>> byCol = new LinkedHashMap<>();
+        for (CoarsenCandidate cand : candidates) {
+            long colKey = horizontalColumnGroupKey(cand.parent().canonicalKey, false);
+            byCol.computeIfAbsent(colKey, _ -> new ArrayList<>(4)).add(cand);
+        }
+        List<CoarsenColumnGroup> groups = new ArrayList<>(byCol.size());
+        for (List<CoarsenCandidate> members : byCol.values()) {
+            boolean anyDist = false;
+            boolean anyZoom = false;
+            double maxDist = Double.NEGATIVE_INFINITY;
+            int shift = members.get(0).parent().nodeShift;
+            for (CoarsenCandidate c : members) {
+                anyDist |= c.distanceEligible();
+                anyZoom |= c.zoomBoosted();
+                if (c.distMeters() > maxDist) {
+                    maxDist = c.distMeters();
+                }
+            }
+            groups.add(new CoarsenColumnGroup(members, anyDist, shift, maxDist, anyZoom));
+        }
+        groups.sort((a, b) -> {
+            if (a.distanceEligible() != b.distanceEligible()) {
+                return a.distanceEligible() ? -1 : 1;
+            }
+            int cmpShift = Integer.compare(a.nodeShift(), b.nodeShift());
+            if (cmpShift != 0) {
+                return cmpShift;
+            }
+            return Double.compare(b.maxDistMeters(), a.maxDistMeters());
+        });
+        return groups;
     }
 
     private static List<CoarsenCandidate> collectCoarsenCandidates(
@@ -377,6 +494,7 @@ public final class CutSetMaskSolver {
             Set<Long> retireSet,
             Set<Long> unhideSet) {
         List<CoarsenCandidate> candidates = new ArrayList<>();
+        Set<Long> blockedColumns = null;
         for (PyramidResidencyCache.NodeEntry e : cache.allEntries()) {
             if (e.state != PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN
                     || e.childCount == 0
@@ -386,6 +504,10 @@ public final class CutSetMaskSolver {
                 continue;
             }
             if (e.nodeShift > 0 && classifyL0Coverage(e.canonicalKey, mask, dataSource) != L0Coverage.NONE) {
+                if (blockedColumns == null) {
+                    blockedColumns = new HashSet<>(8);
+                }
+                blockedColumns.add(horizontalColumnGroupKey(e.canonicalKey, false));
                 continue;
             }
             if (e.nodeShift == 0 && mask.isL0Known(
@@ -426,16 +548,10 @@ public final class CutSetMaskSolver {
             boolean anyZoomChild = hasAnyZoomBoostedDescendant(descScratch, cache);
             candidates.add(new CoarsenCandidate(e, dist, descScratch.size(), anyZoomChild, distanceEligible));
         }
-        candidates.sort((a, b) -> {
-            if (a.distanceEligible() != b.distanceEligible()) {
-                return a.distanceEligible() ? -1 : 1;
-            }
-            int cmpShift = Integer.compare(a.parent().nodeShift, b.parent().nodeShift);
-            if (cmpShift != 0) {
-                return cmpShift;
-            }
-            return Double.compare(b.distMeters(), a.distMeters());
-        });
+        if (blockedColumns != null && !candidates.isEmpty()) {
+            Set<Long> blocked = blockedColumns;
+            candidates.removeIf(c -> blocked.contains(horizontalColumnGroupKey(c.parent().canonicalKey, false)));
+        }
         return candidates;
     }
 
@@ -469,17 +585,22 @@ public final class CutSetMaskSolver {
             PyramidDataSource dataSource,
             Set<Long> retireSet,
             List<UploadTicket> uploads,
-            List<PlannedUpload> plannedUploads) {
+            List<PlannedUpload> plannedUploads,
+            boolean[] pendingWork) {
         int upgraded = 0;
         for (PyramidResidencyCache.NodeEntry e : cache.allEntries()) {
-            if (upgraded >= 64) {
-                break;
-            }
             if (!e.derivedChild || containsKey(retireSet, e.tieredKey)) {
                 continue;
             }
             if (!dataSource.hasNodeData(e.canonicalKey, e.tier)) {
+                if (dataSource.isDataLoadPending(e.canonicalKey, e.tier)) {
+                    pendingWork[0] = true;
+                }
                 continue;
+            }
+            if (upgraded >= 64) {
+                pendingWork[0] = true;
+                break;
             }
             int nativeLod = e.nodeShift == 0 ? 1 : e.nodeShift;
             UploadTicket nativeReplace = new UploadTicket(
@@ -514,7 +635,8 @@ public final class CutSetMaskSolver {
             Set<Long> unhideSet,
             List<PlannedHide> plannedHides,
             Set<Long> retireSet,
-            int[] stats) {
+            int[] stats,
+            boolean[] pendingWork) {
         int remaining = physicalBudget;
         int totalUsed = 0;
         for (PyramidResidencyCache.NodeEntry parent : remainingVacatedParents) {
@@ -530,10 +652,10 @@ public final class CutSetMaskSolver {
                     if (coarsenParent(parent, cache, retireSet, unhideSet, hideSet, plannedHides) > 0) {
                         stats[0]++;
                     }
+                } else {
+                    // Straddling parent waiting on N+3 quarantine or async disk load; retry next frame.
+                    pendingWork[0] = true;
                 }
-                // If parent is still DORMANT_HIDDEN and straddling L0 while a vacated sibling waits on
-                // N+3 quarantine or async disk load, keep existing siblings visible and retry next frame
-                // rather than nuking the entire 256 m owning root subtree.
             } else {
                 remaining = Math.max(0, remaining - used);
                 totalUsed += used;
@@ -550,6 +672,7 @@ public final class CutSetMaskSolver {
                     uploads, plannedUploads, uploadedKeySet, hideSet, plannedHides, retireSet, stats);
             if (used < 0) {
                 retireOwningRootSubtree(straddler, cache, retireSet, unhideSet, hideSet, plannedHides);
+                pendingWork[0] = true;
             } else {
                 remaining = Math.max(0, remaining - used);
                 totalUsed += used;
@@ -608,7 +731,8 @@ public final class CutSetMaskSolver {
             Set<Long> hideSet,
             List<PlannedHide> plannedHides,
             Set<Long> retireSet,
-            int[] stats) {
+            int[] stats,
+            boolean[] pendingWork) {
         int rootShift = camera.maxActiveLod() <= 1 ? 0 : camera.maxActiveLod();
         ResidencyTier rootTier = rootShift == 0 ? ResidencyTier.L1_2M : ResidencyTier.SUPER;
         int rootExtSec = 1 << rootShift;
@@ -633,11 +757,17 @@ public final class CutSetMaskSolver {
                 for (int ny = minNy; ny <= maxNy; ny++) {
                     long canonical = PackedNodeKey.pack(rootShift, nx, nz, ny);
                     long tiered = PackedNodeKey.withTier(canonical, rootTier);
-                    if (cache.isResident(tiered) || cache.isInQuarantine(tiered) || containsKey(uploadedKeySet, tiered)) {
+                    if (cache.isResident(tiered) || containsKey(uploadedKeySet, tiered)) {
                         continue;
                     }
                     double dist = nearestHorizDist(canonical, camera);
                     if (dist > horizonMeters) {
+                        continue;
+                    }
+                    if (cache.isInQuarantine(tiered)) {
+                        if (dataSource.hasNonEmptyTerrainInBounds(canonical)) {
+                            pendingWork[0] = true;
+                        }
                         continue;
                     }
                     if (!dataSource.hasNonEmptyTerrainInBounds(canonical)) {
@@ -649,7 +779,7 @@ public final class CutSetMaskSolver {
                         }
                         continue;
                     }
-                    if (rootShift > 0 && cache.hasAnyResidentInBounds(canonical)) {
+                    if (rootShift > 0 && cache.hasAnyResidentInBounds(canonical, retireSet)) {
                         // Already partially covered by fallback L1 roots in this block; continue admitting
                         // any newly unloaded L1 sections in this block without double-uploading rootShift.
                         if (dist <= radii.r1Blocks()) {
@@ -661,6 +791,9 @@ public final class CutSetMaskSolver {
                         continue;
                     }
                     if (!dataSource.hasNodeData(canonical, rootTier)) {
+                        if (dataSource.isDataLoadPending(canonical, rootTier)) {
+                            pendingWork[0] = true;
+                        }
                         continue;
                     }
                     L0Coverage cov = classifyL0Coverage(canonical, mask, dataSource);
@@ -677,10 +810,12 @@ public final class CutSetMaskSolver {
         int remPhysical = physicalBudget;
         for (RootCand cand : candidates) {
             if (remaining <= 0 && remPhysical <= 0) {
+                pendingWork[0] = true;
                 break;
             }
             if (cand.cov() == L0Coverage.NONE) {
                 if (remaining <= 0) {
+                    pendingWork[0] = true;
                     continue;
                 }
                 UploadTicket ticket = buildNativeTicket(
@@ -694,10 +829,11 @@ public final class CutSetMaskSolver {
                 remPhysical--;
             } else {
                 // Partial L0 straddle on new root: bootstrap root (hidden) + non-L0 children atomically.
-                // Allow urgent RD-edge bootstrap up to min(remPhysical, max(remaining, 256)) so a straddling
-                // L4 root around RD never starves behind a smaller per-frame pacing cap.
-                int straddleCap = Math.min(remPhysical, Math.max(remaining, 256));
+                // Allow a single straddling bootstrap root to draw up to remPhysical so >256-subsection L4
+                // roots around live RD converge cleanly instead of starving behind an arbitrary 256 cap.
+                int straddleCap = remPhysical;
                 if (straddleCap <= 1) {
+                    pendingWork[0] = true;
                     continue;
                 }
                 List<UploadTicket> subUploads = new ArrayList<>();
@@ -729,45 +865,78 @@ public final class CutSetMaskSolver {
                     stats[1] += localDerived[0];
                     remaining = Math.max(0, remaining - subUploads.size());
                     remPhysical = Math.max(0, remPhysical - subUploads.size());
+                } else {
+                    pendingWork[0] = true;
                 }
             }
         }
 
         // Fallback for freshly warmed RAM-only L1 chunks whose coarse L4 parent has not rolled up yet.
-        if (missingRootBlocksForL1Fallback != null && remaining > 0) {
-            for (long missingRoot : missingRootBlocksForL1Fallback) {
-                if (remaining <= 0) {
-                    break;
-                }
-                int x0 = PackedNodeKey.originSectionX(missingRoot);
-                int y0 = Math.max(camera.minSecY(), PackedNodeKey.originSectionY(missingRoot));
-                int z0 = PackedNodeKey.originSectionZ(missingRoot);
-                int ext = PackedNodeKey.extentSections(missingRoot);
-                int y1 = Math.min(camera.maxSecY() + 1, PackedNodeKey.originSectionY(missingRoot) + ext);
-                for (int sx = x0; sx < x0 + ext && remaining > 0; sx++) {
-                    for (int sz = z0; sz < z0 + ext && remaining > 0; sz++) {
-                        for (int sy = y0; sy < y1 && remaining > 0; sy++) {
-                            if (mask.isL0Known(sx, sy, sz)) {
-                                continue;
-                            }
-                            long secCanonical = PackedNodeKey.packLod0(sx, sy, sz);
-                            long secTiered = PackedNodeKey.withTier(secCanonical, ResidencyTier.L1_2M);
-                            if (cache.isResident(secTiered) || cache.isInQuarantine(secTiered)
-                                    || containsKey(uploadedKeySet, secTiered)) {
-                                continue;
-                            }
-                            if (!dataSource.hasNodeData(secCanonical, ResidencyTier.L1_2M)) {
-                                continue;
-                            }
-                            UploadTicket ticket = buildNativeTicket(
-                                    secCanonical, ResidencyTier.L1_2M, 1, 0, false, frameIndex, dataSource);
-                            uploads.add(ticket);
-                            uploadedKeySet.add(secTiered);
-                            plannedUploads.add(new PlannedUpload(
-                                    ticket, PyramidResidencyCache.NO_PARENT,
-                                    PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false, false));
-                            remaining--;
+        // Strictly gate every individual fallback chunk by its own nearestHorizDist <= radii.r1Blocks().
+        if (missingRootBlocksForL1Fallback != null) {
+            remaining = admitBoundedFallbackLod1Roots(
+                    missingRootBlocksForL1Fallback, frameIndex, camera, radii, mask, dataSource, cache,
+                    remaining, uploads, plannedUploads, uploadedKeySet, pendingWork);
+        }
+        return remaining;
+    }
+
+    private static int admitBoundedFallbackLod1Roots(
+            List<Long> missingRootBlocksForL1Fallback,
+            long frameIndex,
+            LodDesiredField.CameraFieldInput camera,
+            LodDesiredField.BaselineRingRadii radii,
+            ColumnEmptyMaskView mask,
+            PyramidDataSource dataSource,
+            PyramidResidencyCache cache,
+            int remaining,
+            List<UploadTicket> uploads,
+            List<PlannedUpload> plannedUploads,
+            Set<Long> uploadedKeySet,
+            boolean[] pendingWork) {
+        double maxFallbackDist = radii.r1Blocks();
+        for (long missingRoot : missingRootBlocksForL1Fallback) {
+            int x0 = PackedNodeKey.originSectionX(missingRoot);
+            int y0 = Math.max(camera.minSecY(), PackedNodeKey.originSectionY(missingRoot));
+            int z0 = PackedNodeKey.originSectionZ(missingRoot);
+            int ext = PackedNodeKey.extentSections(missingRoot);
+            int y1 = Math.min(camera.maxSecY() + 1, PackedNodeKey.originSectionY(missingRoot) + ext);
+            for (int sx = x0; sx < x0 + ext; sx++) {
+                for (int sz = z0; sz < z0 + ext; sz++) {
+                    if (nearestHorizDist(PackedNodeKey.packLod0(sx, 0, sz), camera) > maxFallbackDist) {
+                        continue;
+                    }
+                    for (int sy = y0; sy < y1; sy++) {
+                        if (mask.isL0Known(sx, sy, sz)) {
+                            continue;
                         }
+                        long secCanonical = PackedNodeKey.packLod0(sx, sy, sz);
+                        long secTiered = PackedNodeKey.withTier(secCanonical, ResidencyTier.L1_2M);
+                        if (cache.isResident(secTiered) || containsKey(uploadedKeySet, secTiered)) {
+                            continue;
+                        }
+                        if (cache.isInQuarantine(secTiered)) {
+                            pendingWork[0] = true;
+                            continue;
+                        }
+                        if (!dataSource.hasNodeData(secCanonical, ResidencyTier.L1_2M)) {
+                            if (dataSource.isDataLoadPending(secCanonical, ResidencyTier.L1_2M)) {
+                                pendingWork[0] = true;
+                            }
+                            continue;
+                        }
+                        if (remaining <= 0) {
+                            pendingWork[0] = true;
+                            return 0;
+                        }
+                        UploadTicket ticket = buildNativeTicket(
+                                secCanonical, ResidencyTier.L1_2M, 1, 0, false, frameIndex, dataSource);
+                        uploads.add(ticket);
+                        uploadedKeySet.add(secTiered);
+                        plannedUploads.add(new PlannedUpload(
+                                ticket, PyramidResidencyCache.NO_PARENT,
+                                PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false, false));
+                        remaining--;
                     }
                 }
             }
@@ -792,7 +961,8 @@ public final class CutSetMaskSolver {
             Set<Long> hideSet,
             List<PlannedHide> plannedHides,
             Set<Long> retireSet,
-            int[] stats) {
+            int[] stats,
+            boolean[] pendingWork) {
         List<RefineCandidate> candidates = new ArrayList<>();
         for (PyramidResidencyCache.NodeEntry e : cache.allEntries()) {
             if (e.state != PyramidResidencyCache.NodeResidencyState.ACTIVE
@@ -826,82 +996,141 @@ public final class CutSetMaskSolver {
             }
         }
 
-        candidates.sort((a, b) -> {
-            if (a.desired().zoomBoosted() != b.desired().zoomBoosted()) {
-                return a.desired().zoomBoosted() ? -1 : 1;
-            }
-            return Double.compare(a.desired().nearestDistMeters(), b.desired().nearestDistMeters());
-        });
-
-        int remaining = budget;
-        int remPhysical = physicalBudget;
-        int zoomExtra = currentZoomExtra;
-        for (RefineCandidate cand : candidates) {
-            if (remaining <= 0) {
+        List<RefineColumnGroup> groups = groupRefineCandidatesByColumn(candidates);
+        int[] counters = {budget, physicalBudget, currentZoomExtra}; // [remaining, remPhysical, zoomExtra]
+        for (RefineColumnGroup group : groups) {
+            if (counters[0] <= 0) {
+                pendingWork[0] = true;
                 break;
             }
+            tryCommitRefineColumnGroup(
+                    group, frameIndex, radii, mask, dataSource, cache, directive, counters,
+                    uploads, plannedUploads, uploadedKeySet, hideSet, plannedHides, stats, pendingWork);
+        }
+    }
+
+    private static List<RefineColumnGroup> groupRefineCandidatesByColumn(List<RefineCandidate> candidates) {
+        if (candidates.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, List<RefineCandidate>> byCol = new LinkedHashMap<>();
+        for (RefineCandidate cand : candidates) {
+            long groupKey = horizontalColumnGroupKey(cand.node().canonicalKey, cand.fine1mUpgrade());
+            byCol.computeIfAbsent(groupKey, _ -> new ArrayList<>(4)).add(cand);
+        }
+        List<RefineColumnGroup> groups = new ArrayList<>(byCol.size());
+        for (List<RefineCandidate> members : byCol.values()) {
+            boolean anyZoom = false;
+            double minDist = Double.POSITIVE_INFINITY;
+            for (RefineCandidate c : members) {
+                anyZoom |= c.desired().zoomBoosted();
+                if (c.desired().nearestDistMeters() < minDist) {
+                    minDist = c.desired().nearestDistMeters();
+                }
+            }
+            groups.add(new RefineColumnGroup(members, anyZoom, minDist));
+        }
+        groups.sort((a, b) -> {
+            if (a.anyZoomBoosted() != b.anyZoomBoosted()) {
+                return a.anyZoomBoosted() ? -1 : 1;
+            }
+            return Double.compare(a.minDistMeters(), b.minDistMeters());
+        });
+        return groups;
+    }
+
+    private static void tryCommitRefineColumnGroup(
+            RefineColumnGroup group,
+            long frameIndex,
+            LodDesiredField.BaselineRingRadii radii,
+            ColumnEmptyMaskView mask,
+            PyramidDataSource dataSource,
+            PyramidResidencyCache cache,
+            DualWatermarkPressureController.ControlDirective directive,
+            int[] counters,
+            List<UploadTicket> uploads,
+            List<PlannedUpload> plannedUploads,
+            Set<Long> uploadedKeySet,
+            Set<Long> hideSet,
+            List<PlannedHide> plannedHides,
+            int[] stats,
+            boolean[] pendingWork) {
+        List<UploadTicket> groupUploads = new ArrayList<>();
+        List<PlannedUpload> groupPlanned = new ArrayList<>();
+        List<PlannedHide> groupHides = new ArrayList<>();
+        int[] localDerived = {0};
+        int groupZoomSlots = 0;
+
+        for (RefineCandidate cand : group.members()) {
             PyramidResidencyCache.NodeEntry parent = cand.node();
             boolean zoomDriven = cand.desired().zoomBoosted()
                     && (!cand.fine1mUpgrade() && cand.desired().nearestDistMeters() > ringRadiusForLod(parent.lodLevel - 1, radii));
             if (zoomDriven && !directive.allowZoomBoost()) {
-                continue;
+                return;
             }
-
+            int beforeSlice = groupUploads.size();
             if (cand.fine1mUpgrade()) {
                 long childTiered = PackedNodeKey.withTier(parent.canonicalKey, ResidencyTier.L1_1M);
-                if (cache.isResident(childTiered) || cache.isInQuarantine(childTiered) || uploadedKeySet.contains(childTiered)) {
-                    continue;
+                if (cache.isInQuarantine(childTiered)) {
+                    pendingWork[0] = true;
+                    return;
                 }
-                if (zoomDriven && zoomExtra + 1 > LodDesiredField.MAX_EXTRA_ZOOM_SLOTS) {
-                    continue;
+                if (cache.isResident(childTiered) || uploadedKeySet.contains(childTiered)) {
+                    return;
                 }
                 UploadTicket ticket = buildNativeTicket(
                         parent.canonicalKey, ResidencyTier.L1_1M, 1, 0, true, frameIndex, dataSource);
-                uploads.add(ticket);
-                uploadedKeySet.add(childTiered);
-                plannedUploads.add(new PlannedUpload(
+                groupUploads.add(ticket);
+                groupPlanned.add(new PlannedUpload(
                         ticket, parent.tieredKey, PyramidResidencyCache.NodeResidencyState.ACTIVE,
                         zoomDriven, false, false));
-                recordHide(parent, false, true, hideSet, plannedHides);
-                remaining--;
-                remPhysical--;
-                if (zoomDriven) {
-                    zoomExtra++;
-                }
+                groupHides.add(new PlannedHide(
+                        parent.tieredKey, false, true,
+                        parent.state == PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false));
             } else {
-                List<UploadTicket> childTickets = new ArrayList<>();
-                List<PlannedUpload> childPlanned = new ArrayList<>();
-                int[] localDerived = {0};
                 boolean[] skippedAnyL0 = {false};
                 boolean ready = buildDirectChildrenForRefine(
                         parent.tieredKey, parent.canonicalKey, parent.nodeShift, parent.lodLevel,
                         zoomDriven, frameIndex, cache, mask, dataSource,
-                        childTickets, childPlanned, uploadedKeySet, localDerived, skippedAnyL0);
-                int maxAtomicRefine = uploads.isEmpty() ? Math.min(remPhysical, Math.max(remaining, 256)) : remaining;
-                if (!ready || childTickets.isEmpty() || childTickets.size() > maxAtomicRefine) {
-                    continue;
+                        groupUploads, groupPlanned, uploadedKeySet, localDerived, skippedAnyL0, pendingWork);
+                if (!ready || groupUploads.size() == beforeSlice) {
+                    return;
                 }
-                if (zoomDriven && zoomExtra + childTickets.size() > LodDesiredField.MAX_EXTRA_ZOOM_SLOTS) {
-                    continue;
-                }
-                uploads.addAll(childTickets);
-                for (UploadTicket ut : childTickets) {
-                    uploadedKeySet.add(ut.tieredNodeKey());
-                }
-                plannedUploads.addAll(childPlanned);
-                hideSet.add(parent.tieredKey);
-                plannedHides.add(new PlannedHide(
+                groupHides.add(new PlannedHide(
                         parent.tieredKey, false, true,
                         parent.state == PyramidResidencyCache.NodeResidencyState.ACTIVE,
                         false, skippedAnyL0[0]));
-                stats[1] += localDerived[0];
-                remaining = Math.max(0, remaining - childTickets.size());
-                remPhysical = Math.max(0, remPhysical - childTickets.size());
-                if (zoomDriven) {
-                    zoomExtra += childTickets.size();
-                }
+            }
+            if (zoomDriven) {
+                groupZoomSlots += (groupUploads.size() - beforeSlice);
             }
         }
+
+        if (groupUploads.isEmpty()) {
+            return;
+        }
+        int maxAtomicRefine = uploads.isEmpty() ? counters[1] : counters[0];
+        if (groupUploads.size() > maxAtomicRefine) {
+            pendingWork[0] = true;
+            return;
+        }
+        if (groupZoomSlots > 0 && counters[2] + groupZoomSlots > LodDesiredField.MAX_EXTRA_ZOOM_SLOTS) {
+            return;
+        }
+        uploads.addAll(groupUploads);
+        for (UploadTicket ut : groupUploads) {
+            uploadedKeySet.add(ut.tieredNodeKey());
+        }
+        plannedUploads.addAll(groupPlanned);
+        for (PlannedHide ph : groupHides) {
+            if (hideSet.add(ph.tieredKey())) {
+                plannedHides.add(ph);
+            }
+        }
+        stats[1] += localDerived[0];
+        counters[0] = Math.max(0, counters[0] - groupUploads.size());
+        counters[1] = Math.max(0, counters[1] - groupUploads.size());
+        counters[2] += groupZoomSlots;
     }
 
     private static boolean buildDirectChildrenForRefine(
@@ -918,7 +1147,8 @@ public final class CutSetMaskSolver {
             List<PlannedUpload> outPlanned,
             Set<Long> uploadedKeySet,
             int[] outDerivedCount,
-            boolean[] outSkippedAnyL0) {
+            boolean[] outSkippedAnyL0,
+            boolean[] pendingWork) {
         int childShift = parentShift == 2 ? 0 : (parentShift - 1);
         int childLod = childShift == 0 ? 1 : childShift;
         ResidencyTier childTier = childShift == 0 ? ResidencyTier.L1_2M : ResidencyTier.SUPER;
@@ -945,20 +1175,42 @@ public final class CutSetMaskSolver {
                         return false;
                     }
                     long childTiered = PackedNodeKey.withTier(childCanonical, childTier);
-                    if (cache.isInQuarantine(childTiered) || cache.isResident(childTiered) || uploadedKeySet.contains(childTiered)) {
+                    if (cache.isInQuarantine(childTiered)) {
+                        pendingWork[0] = true;
                         return false;
                     }
-                    // For non-urgent paced refinement, require native data in RAM (hasNodeData schedules async disk load)
-                    // so the already-resident parent remains seamlessly visible for 1-2 frames instead of minting coarse derived proxies.
-                    if (!dataSource.hasNodeData(childCanonical, childTier)) {
+                    if (cache.isResident(childTiered) || uploadedKeySet.contains(childTiered)) {
                         return false;
                     }
-                    UploadTicket ticket = buildNativeTicket(
-                            childCanonical, childTier, childLod, childShift, false, frameIndex, dataSource);
-                    outUploads.add(ticket);
-                    outPlanned.add(new PlannedUpload(
-                            ticket, parentTieredKey, PyramidResidencyCache.NodeResidencyState.ACTIVE,
-                            zoomBoosted, false, false));
+                    if (dataSource.hasNodeData(childCanonical, childTier)) {
+                        UploadTicket ticket = buildNativeTicket(
+                                childCanonical, childTier, childLod, childShift, false, frameIndex, dataSource);
+                        outUploads.add(ticket);
+                        outPlanned.add(new PlannedUpload(
+                                ticket, parentTieredKey, PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                                zoomBoosted, false, false));
+                    } else if (dataSource.isDataLoadPending(childCanonical, childTier)) {
+                        // Async disk load in flight: keep parent seamlessly visible for 1-2 frames.
+                        pendingWork[0] = true;
+                        return false;
+                    } else {
+                        // Region is loaded in RAM without native L1 for this cell (e.g., RD-edge corner):
+                        // synthesize a memory-only DERIVED child from the cached ancestor or skip EMPTY_AIR.
+                        ChildTicketOutcome outcome = buildChildTicketOrDerived(
+                                parentCanonicalKey, parentLod, childCanonical, childTier, childLod, childShift,
+                                frameIndex, mask, dataSource, outDerivedCount);
+                        if (outcome.unavailable()) {
+                            return false;
+                        }
+                        if (outcome.emptyAirSkip()) {
+                            continue;
+                        }
+                        UploadTicket ticket = outcome.ticket();
+                        outUploads.add(ticket);
+                        outPlanned.add(new PlannedUpload(
+                                ticket, parentTieredKey, PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                                zoomBoosted, false, false));
+                    }
                 }
             }
         }
@@ -1498,6 +1750,10 @@ public final class CutSetMaskSolver {
                     e.tieredKey, hiddenByL0, forRefinement,
                     e.state == PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false));
         }
+    }
+
+    private static long horizontalColumnGroupKey(long canonicalKey, boolean fine1mUpgrade) {
+        return (PackedNodeKey.stripTier(canonicalKey) & ~0xFFL) | (fine1mUpgrade ? 1L : 0L);
     }
 
     private static long[] toLongArray(Set<Long> set) {

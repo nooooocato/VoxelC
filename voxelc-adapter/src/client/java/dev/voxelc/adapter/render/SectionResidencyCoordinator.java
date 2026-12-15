@@ -321,6 +321,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
             sectionSortDirty = true;
             horizonConsecutiveQuietFrames = 0;
+        } else if (step.hasPendingWork()) {
+            horizonConsecutiveQuietFrames = 0;
         } else if (horizonConsecutiveQuietFrames < 16) {
             horizonConsecutiveQuietFrames++;
         }

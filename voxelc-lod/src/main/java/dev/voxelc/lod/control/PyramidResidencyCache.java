@@ -236,8 +236,8 @@ public final class PyramidResidencyCache {
         return !quarantineExpiryByTieredKey.isEmpty() && quarantineExpiryByTieredKey.containsKey(tieredNodeKey);
     }
 
-    /** Returns {@code true} iff any currently resident node overlaps the 3D bounds of {@code canonicalKey}. */
-    boolean hasAnyResidentInBounds(long canonicalKey) {
+    /** Returns {@code true} iff any currently resident non-retired node overlaps the 3D bounds of {@code canonicalKey}. */
+    boolean hasAnyResidentInBounds(long canonicalKey, Set<Long> retireSet) {
         if (denseEntries.isEmpty()) {
             return false;
         }
@@ -251,6 +251,9 @@ public final class PyramidResidencyCache {
         int z1 = z0 + ext;
         for (int i = 0, n = denseEntries.size(); i < n; i++) {
             NodeEntry e = denseEntries.get(i);
+            if (retireSet != null && !retireSet.isEmpty() && retireSet.contains(e.tieredKey)) {
+                continue;
+            }
             int ex0 = PackedNodeKey.originSectionX(e.canonicalKey);
             int ey0 = PackedNodeKey.originSectionY(e.canonicalKey);
             int ez0 = PackedNodeKey.originSectionZ(e.canonicalKey);

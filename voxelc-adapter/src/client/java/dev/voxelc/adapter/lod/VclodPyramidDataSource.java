@@ -2,6 +2,7 @@ package dev.voxelc.adapter.lod;
 
 import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.lod.VclodV5Codec;
+import dev.voxelc.lod.control.ClipDerivedChildBuilder;
 import dev.voxelc.lod.control.PyramidDataSource;
 import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.lod.storage.VclodSuperNodePageCache;
@@ -137,6 +138,30 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
     }
 
     @Override
+    public boolean isDataLoadPending(long canonicalNodeKey, ResidencyTier tier) {
+        long canonical = PackedNodeKey.stripTier(canonicalNodeKey);
+        int shift = PackedNodeKey.nodeShift(canonical);
+        int sx = PackedNodeKey.originSectionX(canonical);
+        int sz = PackedNodeKey.originSectionZ(canonical);
+        if (shift == 0) {
+            int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
+            int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
+            if (!diskCache.isRegionLoadedInRam(rx, rz) && diskCache.hasPersistedRegion(rx, rz)) {
+                diskCache.requestAsyncLod1RegionLoad(rx, rz);
+                return true;
+            }
+            return false;
+        }
+        int px = sx >> 4;
+        int pz = sz >> 4;
+        if (!diskCache.isSuperNodePageLoaded(shift, px, pz) && diskCache.hasPyramidPage(shift, px, pz)) {
+            diskCache.requestAsyncSuperNodePageLoad(shift, px, pz);
+            return true;
+        }
+        return false;
+    }
+
+    @Override
     public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
         long canonical = PackedNodeKey.stripTier(canonicalNodeKey);
         int shift = PackedNodeKey.nodeShift(canonical);
@@ -153,7 +178,26 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
                 return diskCache.hasLod1RegionData(rx, rz);
             }
             VclodCodec.RegionEntry entry = diskCache.findSectionInRam(canonical, (byte) 1);
-            return entry != null && hasRenderableQuads(entry);
+            if (entry != null && hasRenderableQuads(entry)) {
+                return true;
+            }
+            // Region is loaded in RAM, yet this section has no native L1 entry (e.g., RD-edge corner
+            // outside live Euclidean radius): fall back to cached/persisted ancestor super-node so
+            // CutSetMaskSolver can synthesize a DERIVED child via ClipDerivedChildBuilder (while skipping
+            // empty sky/bedrock sections whose bounds contain zero ancestor quads).
+            VclodV5Codec.PageNodeEntry ancestor = findNearestCachedAncestorEntry(canonical);
+            if (ancestor != null) {
+                return ClipDerivedChildBuilder.hasClippedQuadsInChildBounds(ancestor, canonical);
+            }
+            int px = sx >> 4;
+            int pz = sz >> 4;
+            for (int pShift = 2; pShift <= PackedNodeKey.MAX_NODE_SHIFT; pShift++) {
+                if (!diskCache.isSuperNodePageLoaded(pShift, px, pz) && diskCache.hasPyramidPage(pShift, px, pz)) {
+                    diskCache.requestAsyncSuperNodePageLoad(pShift, px, pz);
+                    return true;
+                }
+            }
+            return false;
         }
         int px = sx >> 4;
         int pz = sz >> 4;

@@ -28,8 +28,23 @@ public final class NestedMonotoneResidencyController {
             PyramidResidencyCache.CacheTelemetrySnapshot telemetry,
             boolean capacityRollbackExecuted,
             int coarsenCount,
-            int derivedChildrenSynthesized
+            int derivedChildrenSynthesized,
+            boolean hasPendingWork
     ) {
+        /** Backwards-compatible 9-arg constructor defaulting {@code hasPendingWork = false}. */
+        public StepResult(
+                long frameIndex,
+                CutSetDelta emittedDelta,
+                HorizonArenaPort.ApplyResult applyResult,
+                ArenaPressureSnapshot pressureSnapshot,
+                DualWatermarkPressureController.ControlDirective directive,
+                PyramidResidencyCache.CacheTelemetrySnapshot telemetry,
+                boolean capacityRollbackExecuted,
+                int coarsenCount,
+                int derivedChildrenSynthesized) {
+            this(frameIndex, emittedDelta, applyResult, pressureSnapshot, directive, telemetry,
+                    capacityRollbackExecuted, coarsenCount, derivedChildrenSynthesized, false);
+        }
     }
 
     private final HorizonArenaPort arenaPort;
@@ -114,7 +129,7 @@ public final class NestedMonotoneResidencyController {
             return new StepResult(
                     frameIndex, delta, HorizonArenaPort.ApplyResult.EMPTY,
                     pressure, directive, cache.telemetrySnapshot(), false,
-                    plan.coarsenCount(), plan.derivedChildrenSynthesized());
+                    plan.coarsenCount(), plan.derivedChildrenSynthesized(), plan.hasPendingWork());
         }
 
         HorizonArenaPort.ApplyResult applyResult = arenaPort.applyDelta(delta);
@@ -137,7 +152,8 @@ public final class NestedMonotoneResidencyController {
                 cache.telemetrySnapshot(),
                 rollbackExecuted,
                 plan.coarsenCount(),
-                rollbackExecuted ? 0 : plan.derivedChildrenSynthesized());
+                rollbackExecuted ? 0 : plan.derivedChildrenSynthesized(),
+                plan.hasPendingWork() || rollbackExecuted);
     }
 
     /** Clears all horizon residency state and notifies {@link HorizonArenaPort} on world/dimension change. */

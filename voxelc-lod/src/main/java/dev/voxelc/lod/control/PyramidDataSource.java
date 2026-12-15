@@ -41,4 +41,13 @@ public interface PyramidDataSource {
     default boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
         return true;
     }
+
+    /**
+     * Returns {@code true} iff persisted data for {@code (canonicalNodeKey, tier)} exists on disk
+     * and is still loading asynchronously into RAM (scheduling the load if needed), so non-urgent
+     * refinement should wait rather than synthesizing a coarse derived proxy.
+     */
+    default boolean isDataLoadPending(long canonicalNodeKey, ResidencyTier tier) {
+        return false;
+    }
 }

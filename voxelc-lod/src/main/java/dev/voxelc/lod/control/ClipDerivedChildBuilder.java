@@ -288,6 +288,87 @@ public final class ClipDerivedChildBuilder {
                 emittedSkirts);
     }
 
+    /**
+     * Zero-allocation exact predicate matching {@link #buildFromParent} ({@code voxelQuadCount() > 0}):
+     * returns {@code true} iff at least one packed voxel quad in {@code parentEntry} clips into
+     * {@code targetChildKey}'s bounds.
+     */
+    public static boolean hasClippedQuadsInChildBounds(
+            VclodV5Codec.PageNodeEntry parentEntry,
+            long targetChildKey) {
+        if (parentEntry == null) {
+            return false;
+        }
+        int[] srcQuads = parentEntry.packedVoxelQuads();
+        int srcCount = srcQuads.length >>> 1;
+        if (srcCount == 0) {
+            return false;
+        }
+        long parentCanonical = PackedNodeKey.stripTier(parentEntry.nodeKey());
+        long childCanonical = PackedNodeKey.stripTier(targetChildKey);
+        int parentShift = PackedNodeKey.nodeShift(parentCanonical);
+        int childShift = PackedNodeKey.nodeShift(childCanonical);
+        if (childShift >= parentShift) {
+            return false;
+        }
+        int pSecX = PackedNodeKey.originSectionX(parentCanonical);
+        int pSecY = PackedNodeKey.originSectionY(parentCanonical);
+        int pSecZ = PackedNodeKey.originSectionZ(parentCanonical);
+        int pExtentSec = PackedNodeKey.extentSections(parentCanonical);
+        int cSecX = PackedNodeKey.originSectionX(childCanonical);
+        int cSecY = PackedNodeKey.originSectionY(childCanonical);
+        int cSecZ = PackedNodeKey.originSectionZ(childCanonical);
+        int cExtentSec = PackedNodeKey.extentSections(childCanonical);
+        if (cSecX < pSecX || cSecX + cExtentSec > pSecX + pExtentSec
+                || cSecY < pSecY || cSecY + cExtentSec > pSecY + pExtentSec
+                || cSecZ < pSecZ || cSecZ + cExtentSec > pSecZ + pExtentSec) {
+            return false;
+        }
+        int parentLod = Math.clamp(parentEntry.lodLevel() & 0x7F, 1, 4);
+        int retainedCellShift = parentEntry.fine1m() ? 0 : parentLod;
+        int minCellX = ((cSecX - pSecX) << 4) >> retainedCellShift;
+        int minCellY = ((cSecY - pSecY) << 4) >> retainedCellShift;
+        int minCellZ = ((cSecZ - pSecZ) << 4) >> retainedCellShift;
+        int spanCells = Math.max(1, (cExtentSec << 4) >> retainedCellShift);
+        int maxCellX = minCellX + spanCells;
+        int maxCellY = minCellY + spanCells;
+        int maxCellZ = minCellZ + spanCells;
+        for (int i = 0; i < srcCount; i++) {
+            if (quadOverlapsCellBox(srcQuads[i * 2], minCellX, maxCellX, minCellY, maxCellY, minCellZ, maxCellZ)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean quadOverlapsCellBox(
+            int w0,
+            int minCellX, int maxCellX,
+            int minCellY, int maxCellY,
+            int minCellZ, int maxCellZ) {
+        int dir = (w0 >>> 20) & 0x7;
+        if (dir > 5) {
+            return false;
+        }
+        int x = w0 & 0xF;
+        int y = (w0 >>> 4) & 0xF;
+        int z = (w0 >>> 8) & 0xF;
+        int w = ((w0 >>> 12) & 0xF) + 1;
+        int h = ((w0 >>> 16) & 0xF) + 1;
+        return switch (dir) {
+            case 0, 1 -> x >= minCellX && x < maxCellX
+                    && Math.max(z, minCellZ) < Math.min(z + w, maxCellZ)
+                    && Math.max(y, minCellY) < Math.min(y + h, maxCellY);
+            case 2, 3 -> y >= minCellY && y < maxCellY
+                    && Math.max(x, minCellX) < Math.min(x + w, maxCellX)
+                    && Math.max(z, minCellZ) < Math.min(z + h, maxCellZ);
+            case 4, 5 -> z >= minCellZ && z < maxCellZ
+                    && Math.max(x, minCellX) < Math.min(x + w, maxCellX)
+                    && Math.max(y, minCellY) < Math.min(y + h, maxCellY);
+            default -> false;
+        };
+    }
+
     private static int emitExposedUpEdgeSkirts(
             int[][] bucketQuads,
             int[] bucketCounts,

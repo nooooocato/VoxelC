@@ -1,0 +1,44 @@
+package dev.voxelc.lod.control;
+
+import dev.voxelc.lod.VclodV5Codec;
+import dev.voxelc.schema.layout.ResidencyTier;
+
+/**
+ * Pure-JDK read-only pyramid data oracle queried by {@link CutSetMaskSolver} and
+ * {@link NestedMonotoneResidencyController}.
+ *
+ * <p>Every {@code canonicalNodeKey} passed to this interface is strictly stripped of runtime
+ * {@code PackedNodeKey[56:55]} tier bits ({@code PackedNodeKey.stripTier(key)}).
+ */
+public interface PyramidDataSource {
+
+    /** Returns {@code true} iff native geometry data exists for {@code (canonicalNodeKey, tier)}. */
+    boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier);
+
+    /** Returns quantized horizontal error {@code delta_xz} ({@code 0..255}) for {@code canonicalNodeKey}. */
+    int deltaXzU8(long canonicalNodeKey);
+
+    /** Returns quantized vertical error {@code delta_y} ({@code 0..255}) for {@code canonicalNodeKey}. */
+    int deltaYU8(long canonicalNodeKey);
+
+    /** Returns estimated Stream-0 voxel quad count for admission headroom checks. */
+    int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier);
+
+    /** Returns estimated Stream-1 general quad count for admission headroom checks. */
+    int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier);
+
+    /**
+     * Returns RAM-cached {@link VclodV5Codec.PageNodeEntry} for a coarse parent node when
+     * synthesizing a memory-only {@link ClipDerivedChildBuilder.ClipDerivedChild}, or {@code null}
+     * if unavailable in RAM.
+     */
+    VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey);
+
+    /**
+     * Returns {@code true} iff the spatial volume of {@code canonicalNodeKey} contains non-empty
+     * terrain (false for pure-sky or buried-solid collapsed nodes).
+     */
+    default boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+        return true;
+    }
+}

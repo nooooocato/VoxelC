@@ -1,0 +1,353 @@
+package dev.voxelc.lod.control;
+
+import dev.voxelc.lod.VclodV5Codec;
+import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.QuadDirection;
+import dev.voxelc.schema.layout.ResidencyTier;
+import java.util.Arrays;
+import java.util.Objects;
+
+/**
+ * Pure stateless {@code DERIVED} Clip-Derived Child builder ({@code Track L-1a FR-1}):
+ * synthesizes an ephemeral memory-only child node clipped directly from a RAM-cached
+ * {@link VclodV5Codec.PageNodeEntry} parent when a coarse super-node straddles the live {@code L0}
+ * RD edge and non-{@code L0} siblings lack native {@code L1} data.
+ *
+ * <p>Hard invariants enforced:
+ * <ul>
+ *   <li><b>Bit-exact {@code topDrop4} preservation</b>: retains the parent's {@code cellShift} and
+ *       never rescales quantized {@code topDrop4} nibbles ({@code word1[21:18]}).</li>
+ *   <li><b>Exposed boundary {@code floorSkirtDown}</b>: stamps {@link QuadData#FLAG_FLOOR_SKIRT_DOWN}
+ *       on horizontal boundary side quads and synthesizes {@code floorSkirtDown} edge skirts along
+ *       exposed sibling edges under clipped {@code +Y} surfaces.</li>
+ *   <li><b>Strict memory-only lifecycle</b>: always flags {@code derivedChild = true}; never
+ *       persisted to {@code .vclod5} disk or folded into parent rollups.</li>
+ * </ul>
+ */
+public final class ClipDerivedChildBuilder {
+
+    private static final int[] EMPTY_INTS = new int[0];
+
+    private ClipDerivedChildBuilder() {
+    }
+
+    /** Immutable memory-only synthesized Clip-Derived Child payload. */
+    public record ClipDerivedChild(
+            long tieredNodeKey,
+            long canonicalSpatialKey,
+            long parentCanonicalKey,
+            int childNodeShift,
+            int retainedCellShift,
+            int retainedLodLevel,
+            boolean fine1m,
+            boolean derivedChild,
+            int exposedBoundaryFaceMask6,
+            int[] packedVoxelQuads,
+            int[] localBiomePalette,
+            byte uniformLight,
+            short minWorldY,
+            short maxWorldY,
+            int emittedSkirtQuadCount
+    ) {
+        public ClipDerivedChild {
+            if (!derivedChild) {
+                throw new IllegalArgumentException("ClipDerivedChild must strictly have derivedChild == true");
+            }
+            packedVoxelQuads = packedVoxelQuads != null ? packedVoxelQuads.clone() : EMPTY_INTS;
+            localBiomePalette = localBiomePalette != null ? localBiomePalette.clone() : EMPTY_INTS;
+        }
+
+        @Override
+        public int[] packedVoxelQuads() {
+            return packedVoxelQuads.length == 0 ? EMPTY_INTS : packedVoxelQuads.clone();
+        }
+
+        @Override
+        public int[] localBiomePalette() {
+            return localBiomePalette.length == 0 ? EMPTY_INTS : localBiomePalette.clone();
+        }
+
+        /** Returns the number of clipped + skirt Stream-0 voxel quads. */
+        public int voxelQuadCount() {
+            return packedVoxelQuads.length >>> 1;
+        }
+
+        /** Creates a frozen {@code C-0} {@link UploadTicket} strictly marked {@code derivedChild = true}. */
+        public UploadTicket toUploadTicket(long submissionFrame, boolean replacesExistingSlot) {
+            return new UploadTicket(
+                    tieredNodeKey,
+                    retainedLodLevel,
+                    childNodeShift,
+                    fine1m,
+                    true,
+                    replacesExistingSlot,
+                    voxelQuadCount(),
+                    0,
+                    submissionFrame);
+        }
+    }
+
+    /**
+     * Synthesizes a memory-only {@link ClipDerivedChild} for {@code targetChildKey} clipped from
+     * RAM-cached {@code parentEntry}, preserving parent {@code cellShift} and {@code topDrop4}
+     * bit-for-bit and emitting {@code floorSkirtDown} edge faces along {@code exposedSiblingFaceMask6}.
+     *
+     * @param parentEntry             RAM-cached coarse parent {@link VclodV5Codec.PageNodeEntry}
+     * @param targetChildKey          target child key (tier bits automatically stripped before geometry lookup)
+     * @param exposedSiblingFaceMask6 6-bit {@link QuadDirection#dir()} bitmask of exposed sibling boundaries
+     * @return synthesized memory-only {@link ClipDerivedChild}
+     */
+    public static ClipDerivedChild buildFromParent(
+            VclodV5Codec.PageNodeEntry parentEntry,
+            long targetChildKey,
+            int exposedSiblingFaceMask6) {
+        Objects.requireNonNull(parentEntry, "parentEntry");
+        long parentCanonical = PackedNodeKey.stripTier(parentEntry.nodeKey());
+        long childCanonical = PackedNodeKey.stripTier(targetChildKey);
+        int parentShift = PackedNodeKey.nodeShift(parentCanonical);
+        int childShift = PackedNodeKey.nodeShift(childCanonical);
+        if (childShift >= parentShift) {
+            throw new IllegalArgumentException(
+                    "Child nodeShift (" + childShift + ") must be strictly less than parent nodeShift (" + parentShift + ")");
+        }
+
+        int pSecX = PackedNodeKey.originSectionX(parentCanonical);
+        int pSecY = PackedNodeKey.originSectionY(parentCanonical);
+        int pSecZ = PackedNodeKey.originSectionZ(parentCanonical);
+        int pExtentSec = PackedNodeKey.extentSections(parentCanonical);
+
+        int cSecX = PackedNodeKey.originSectionX(childCanonical);
+        int cSecY = PackedNodeKey.originSectionY(childCanonical);
+        int cSecZ = PackedNodeKey.originSectionZ(childCanonical);
+        int cExtentSec = PackedNodeKey.extentSections(childCanonical);
+
+        if (cSecX < pSecX || cSecX + cExtentSec > pSecX + pExtentSec
+                || cSecY < pSecY || cSecY + cExtentSec > pSecY + pExtentSec
+                || cSecZ < pSecZ || cSecZ + cExtentSec > pSecZ + pExtentSec) {
+            throw new IllegalArgumentException("Target child lies outside parent node bounds");
+        }
+
+        int parentLod = Math.clamp(parentEntry.lodLevel() & 0x7F, 1, 4);
+        boolean parentFine1m = parentEntry.fine1m();
+        int retainedCellShift = parentFine1m ? 0 : parentLod;
+
+        int minCellX = ((cSecX - pSecX) << 4) >> retainedCellShift;
+        int minCellY = ((cSecY - pSecY) << 4) >> retainedCellShift;
+        int minCellZ = ((cSecZ - pSecZ) << 4) >> retainedCellShift;
+        int spanCells = Math.max(1, (cExtentSec << 4) >> retainedCellShift);
+        int maxCellX = minCellX + spanCells;
+        int maxCellY = minCellY + spanCells;
+        int maxCellZ = minCellZ + spanCells;
+
+        int[] srcQuads = parentEntry.packedVoxelQuads();
+        int srcCount = srcQuads.length >>> 1;
+        int[][] bucketQuads = new int[6][];
+        int[] bucketCounts = new int[6];
+        int initialCap = Math.max(8, srcCount);
+        for (int d = 0; d < 6; d++) {
+            bucketQuads[d] = new int[initialCap];
+        }
+
+        int emittedSkirts = 0;
+        for (int i = 0; i < srcCount; i++) {
+            int w0 = srcQuads[i * 2];
+            int w1 = srcQuads[i * 2 + 1];
+            int x = w0 & 0xF;
+            int y = (w0 >>> 4) & 0xF;
+            int z = (w0 >>> 8) & 0xF;
+            int w = ((w0 >>> 12) & 0xF) + 1;
+            int h = ((w0 >>> 16) & 0xF) + 1;
+            int dir = (w0 >>> 20) & 0x7;
+            if (dir > 5) {
+                continue;
+            }
+            int preservedUpper0 = w0 & 0xFF80_0000; // biomeTint [31] + cornerAo/macroLight [30:23]
+
+            switch (dir) {
+                case 0, 1 -> { // EAST (+X), WEST (-X): slice = x, U = +Z, V = +Y
+                    if (x < minCellX || x >= maxCellX) {
+                        continue;
+                    }
+                    int cz0 = Math.max(z, minCellZ);
+                    int cz1 = Math.min(z + w, maxCellZ);
+                    int cy0 = Math.max(y, minCellY);
+                    int cy1 = Math.min(y + h, maxCellY);
+                    if (cz0 >= cz1 || cy0 >= cy1) {
+                        continue;
+                    }
+                    int lx = x - minCellX;
+                    int ly = cy0 - minCellY;
+                    int lz = cz0 - minCellZ;
+                    int cw = cz1 - cz0;
+                    int ch = cy1 - cy0;
+                    int outW1 = w1;
+                    boolean onExposedEdge = ((exposedSiblingFaceMask6 & (1 << dir)) != 0)
+                            && ((dir == 0 && lx == spanCells - 1) || (dir == 1 && lx == 0));
+                    if (onExposedEdge && ly == 0) {
+                        outW1 |= QuadData.FLAG_FLOOR_SKIRT_DOWN;
+                        emittedSkirts++;
+                    }
+                    int outW0 = packClippedWord0(lx, ly, lz, cw, ch, dir, preservedUpper0);
+                    appendBucket(bucketQuads, bucketCounts, dir, outW0, outW1);
+                }
+                case 2, 3 -> { // UP (+Y), DOWN (-Y): slice = y, U = +X, V = +Z
+                    if (y < minCellY || y >= maxCellY) {
+                        continue;
+                    }
+                    int cx0 = Math.max(x, minCellX);
+                    int cx1 = Math.min(x + w, maxCellX);
+                    int cz0 = Math.max(z, minCellZ);
+                    int cz1 = Math.min(z + h, maxCellZ);
+                    if (cx0 >= cx1 || cz0 >= cz1) {
+                        continue;
+                    }
+                    int lx = cx0 - minCellX;
+                    int ly = y - minCellY;
+                    int lz = cz0 - minCellZ;
+                    int cw = cx1 - cx0;
+                    int ch = cz1 - cz0;
+                    int outW0 = packClippedWord0(lx, ly, lz, cw, ch, dir, preservedUpper0);
+                    appendBucket(bucketQuads, bucketCounts, dir, outW0, w1);
+                    if (dir == 2 && (exposedSiblingFaceMask6 & 0b110011) != 0) {
+                        emittedSkirts += emitExposedUpEdgeSkirts(
+                                bucketQuads, bucketCounts, exposedSiblingFaceMask6,
+                                lx, ly, lz, cw, ch, spanCells, preservedUpper0, w1);
+                    }
+                }
+                case 4, 5 -> { // SOUTH (+Z), NORTH (-Z): slice = z, U = +X, V = +Y
+                    if (z < minCellZ || z >= maxCellZ) {
+                        continue;
+                    }
+                    int cx0 = Math.max(x, minCellX);
+                    int cx1 = Math.min(x + w, maxCellX);
+                    int cy0 = Math.max(y, minCellY);
+                    int cy1 = Math.min(y + h, maxCellY);
+                    if (cx0 >= cx1 || cy0 >= cy1) {
+                        continue;
+                    }
+                    int lx = cx0 - minCellX;
+                    int ly = cy0 - minCellY;
+                    int lz = z - minCellZ;
+                    int cw = cx1 - cx0;
+                    int ch = cy1 - cy0;
+                    int outW1 = w1;
+                    boolean onExposedEdge = ((exposedSiblingFaceMask6 & (1 << dir)) != 0)
+                            && ((dir == 4 && lz == spanCells - 1) || (dir == 5 && lz == 0));
+                    if (onExposedEdge && ly == 0) {
+                        outW1 |= QuadData.FLAG_FLOOR_SKIRT_DOWN;
+                        emittedSkirts++;
+                    }
+                    int outW0 = packClippedWord0(lx, ly, lz, cw, ch, dir, preservedUpper0);
+                    appendBucket(bucketQuads, bucketCounts, dir, outW0, outW1);
+                }
+                default -> {
+                    // Unreachable (dir guarded <= 5)
+                }
+            }
+        }
+
+        int totalQuads = 0;
+        for (int d = 0; d < 6; d++) {
+            totalQuads += bucketCounts[d];
+        }
+        int[] packed = totalQuads == 0 ? EMPTY_INTS : new int[totalQuads * 2];
+        int writePos = 0;
+        for (int d = 0; d < 6; d++) {
+            int ints = bucketCounts[d] * 2;
+            if (ints > 0) {
+                System.arraycopy(bucketQuads[d], 0, packed, writePos, ints);
+                writePos += ints;
+            }
+        }
+
+        ResidencyTier childTier = childShift == 0 ? ResidencyTier.L1_2M : ResidencyTier.SUPER;
+        long tieredChildKey = PackedNodeKey.withTier(childCanonical, childTier);
+        short childMinY = (short) Math.max(parentEntry.minWorldY(), cSecY * 16);
+        short childMaxY = (short) Math.min(parentEntry.maxWorldY(), (cSecY + cExtentSec) * 16);
+        if (childMaxY < childMinY) {
+            childMinY = (short) (cSecY * 16);
+            childMaxY = (short) ((cSecY + cExtentSec) * 16);
+        }
+
+        return new ClipDerivedChild(
+                tieredChildKey,
+                childCanonical,
+                parentCanonical,
+                childShift,
+                retainedCellShift,
+                parentLod,
+                parentFine1m,
+                true,
+                exposedSiblingFaceMask6 & 0x3F,
+                packed,
+                parentEntry.localBiomePalette(),
+                parentEntry.uniformLight(),
+                childMinY,
+                childMaxY,
+                emittedSkirts);
+    }
+
+    private static int emitExposedUpEdgeSkirts(
+            int[][] bucketQuads,
+            int[] bucketCounts,
+            int exposedMask6,
+            int lx,
+            int ly,
+            int lz,
+            int cw,
+            int ch,
+            int spanCells,
+            int preservedUpper0,
+            int upWord1) {
+        // Retain topDrop4, fluidInset, porosityAo2, materialId, biomeColorIdx bit-for-bit; set FLAG_FLOOR_SKIRT_DOWN.
+        int skirtW1 = upWord1 | QuadData.FLAG_FLOOR_SKIRT_DOWN;
+        int emitted = 0;
+        // EAST (+X) exposed sibling boundary at lx + cw == spanCells
+        if ((exposedMask6 & (1 << QuadDirection.EAST.dir())) != 0 && lx + cw == spanCells) {
+            int w0 = packClippedWord0(spanCells - 1, ly, lz, ch, 1, QuadDirection.EAST.dir(), preservedUpper0);
+            appendBucket(bucketQuads, bucketCounts, QuadDirection.EAST.dir(), w0, skirtW1);
+            emitted++;
+        }
+        // WEST (-X) exposed sibling boundary at lx == 0
+        if ((exposedMask6 & (1 << QuadDirection.WEST.dir())) != 0 && lx == 0) {
+            int w0 = packClippedWord0(0, ly, lz, ch, 1, QuadDirection.WEST.dir(), preservedUpper0);
+            appendBucket(bucketQuads, bucketCounts, QuadDirection.WEST.dir(), w0, skirtW1);
+            emitted++;
+        }
+        // SOUTH (+Z) exposed sibling boundary at lz + ch == spanCells
+        if ((exposedMask6 & (1 << QuadDirection.SOUTH.dir())) != 0 && lz + ch == spanCells) {
+            int w0 = packClippedWord0(lx, ly, spanCells - 1, cw, 1, QuadDirection.SOUTH.dir(), preservedUpper0);
+            appendBucket(bucketQuads, bucketCounts, QuadDirection.SOUTH.dir(), w0, skirtW1);
+            emitted++;
+        }
+        // NORTH (-Z) exposed sibling boundary at lz == 0
+        if ((exposedMask6 & (1 << QuadDirection.NORTH.dir())) != 0 && lz == 0) {
+            int w0 = packClippedWord0(lx, ly, 0, cw, 1, QuadDirection.NORTH.dir(), preservedUpper0);
+            appendBucket(bucketQuads, bucketCounts, QuadDirection.NORTH.dir(), w0, skirtW1);
+            emitted++;
+        }
+        return emitted;
+    }
+
+    private static int packClippedWord0(int x, int y, int z, int w, int h, int dir, int preservedUpper0) {
+        return (x & 0xF)
+                | ((y & 0xF) << 4)
+                | ((z & 0xF) << 8)
+                | (((w - 1) & 0xF) << 12)
+                | (((h - 1) & 0xF) << 16)
+                | ((dir & 0x7) << 20)
+                | preservedUpper0;
+    }
+
+    private static void appendBucket(int[][] buckets, int[] counts, int dir, int w0, int w1) {
+        int c = counts[dir];
+        int needed = (c + 1) * 2;
+        if (needed > buckets[dir].length) {
+            buckets[dir] = Arrays.copyOf(buckets[dir], Math.max(needed, buckets[dir].length * 2));
+        }
+        buckets[dir][c * 2] = w0;
+        buckets[dir][c * 2 + 1] = w1;
+        counts[dir] = c + 1;
+    }
+}

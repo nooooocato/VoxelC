@@ -71,6 +71,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private final AutomationActionDispatcher actionDispatcher;
     private final E2aWatchdog e2aWatchdog;
     private final IdleFpsThrottle idleThrottle;
+    private final InspectionFreeCamController freeCamController;
     private final AtomicInteger pendingFramerateLimit = new AtomicInteger(-1);
 
     private IntegratedServer lastStabilizedAutoTestServer;
@@ -194,6 +195,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         this.reproExportService = new ClientReproExportService(
                 gameDir, this.framePipeline, this.captureService::captureCoordinator, resourcePackAssets);
         this.actionDispatcher = new AutomationActionDispatcher(this);
+        this.freeCamController = new InspectionFreeCamController(this.controlController, this.framePipeline);
         this.idleThrottle = IdleFpsThrottle.fromBootConfig(
                 bootConfig, Objects.requireNonNull(idleClockMs, "idleClockMs"), this::onIdleThrottleTargetChanged);
         this.e2aWatchdog = E2aWatchdog.fromBootConfig(bootConfig, this::requestGracefulShutdown);
@@ -243,6 +245,21 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     /** @return compact headless {@code .voxelc-repro} bundle export service. */
     public ClientReproExportService reproExportService() {
         return reproExportService;
+    }
+
+    /** @return detached FreeCam + Freeze + RenderDebugFilter controller. */
+    public InspectionFreeCamController freeCamController() {
+        return freeCamController;
+    }
+
+    /** Triggers 4-layer crosshair LOD X-Ray inspection (wired in Phase 2 Task 2). */
+    public void triggerCrosshairLodXRay(Minecraft mc) {
+        if (mc != null && mc.player != null) {
+            String summary = controlController.inspectCrosshair();
+            if (summary != null && !summary.isBlank()) {
+                mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal("[VoxelC X-Ray] " + summary));
+            }
+        }
     }
 
     /** @return persistent scene bookmark store. */
@@ -345,6 +362,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         if (closed) {
             return;
         }
+        freeCamController.onRenderFrame(safeMinecraft());
         PoseLockState poseState = puppetController.poseLockState();
         if (poseState.isMotionActive()) {
             poseState.stepRenderFrame();
@@ -936,6 +954,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     public void close() {
         if (!closed) {
             closed = true;
+            freeCamController.disable();
             idleThrottle.reset();
             pendingFramerateLimit.set(-1);
             Minecraft mc = safeMinecraft();

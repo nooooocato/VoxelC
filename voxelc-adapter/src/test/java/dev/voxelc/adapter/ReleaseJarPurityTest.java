@@ -75,7 +75,11 @@ final class ReleaseJarPurityTest {
                     .map(p -> root.relativize(p).toString().replace('\\', '/'))
                     .filter(rel -> rel.startsWith("dev/voxelc/debug/")
                             || rel.startsWith("dev/voxelc/adapter/automation/")
-                            || rel.contains("AutomationMixin"))
+                            || rel.contains("AutomationMixin")
+                            || rel.contains("InspectionFreeCam")
+                            || rel.contains("VclodOfflineAnalyzer")
+                            || rel.contains("VclodPackReader")
+                            || rel.contains("StandaloneInspectorServer"))
                     .forEach(forbidden::add);
         }
     }
@@ -88,6 +92,10 @@ final class ReleaseJarPurityTest {
                 String name = entry.getName();
                 if (name.startsWith("dev/voxelc/debug/")
                         || name.contains("AutomationMixin")
+                        || name.contains("InspectionFreeCam")
+                        || name.contains("VclodOfflineAnalyzer")
+                        || name.contains("VclodPackReader")
+                        || name.contains("StandaloneInspectorServer")
                         || name.contains("voxelc-debug-")
                         || name.endsWith("META-INF/services/dev.voxelc.adapter.debug.VoxelCDebugExtension")) {
                     violations.add(name);

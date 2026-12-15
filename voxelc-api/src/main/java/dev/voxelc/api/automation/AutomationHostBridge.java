@@ -46,6 +46,12 @@ public interface AutomationHostBridge {
     String ACTION_INSPECT_PIXEL = "inspectPixel";
     /** Action name for single-frame VRAM + full-screen VIS_BUFFER + transition-band audit. */
     String ACTION_INSPECT_FRAME_AUDIT = "inspectFrameAudit";
+    /** Action name for locking/unfreezing world &amp; LOD streaming ({@code /api/control/freeze}). */
+    String ACTION_CONTROL_FREEZE = "controlFreeze";
+    /** Action name for detached inspection FreeCam control ({@code /api/control/freecam}). */
+    String ACTION_CONTROL_FREECAM = "controlFreecam";
+    /** Action name for orthogonal 5-bit LOD/Stream render-debug filter ({@code /api/control/render-filter}). */
+    String ACTION_CONTROL_RENDER_FILTER = "controlRenderFilter";
 
     /** Constant JSON status returned when no automation host is registered. */
     String NO_OP_STATUS_JSON = "{\"available\":false,\"ready\":false}";

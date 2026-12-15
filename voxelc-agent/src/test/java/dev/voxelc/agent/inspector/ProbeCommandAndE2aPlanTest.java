@@ -149,7 +149,7 @@ final class ProbeCommandAndE2aPlanTest {
                         return CompletableFuture.completedFuture("{\"ok\":true,\"isSky\":false,"
                                 + "\"blockId\":\"" + blockId + "\","
                                 + "\"clipmapLod\":" + lod + ",\"streamType\":0,\"tintType\":4,"
-                                + "\"worldY\":62.875,\"skyLight\":15,\"biomeTintArgbHex\":\"0xFF4F8F32\","
+                                + "\"worldY\":62.888,\"skyLight\":15,\"biomeTintArgbHex\":\"0xFF4F8F32\","
                                 + "\"4_after_translucent\":" + rgb + "}");
                     }
                     return CompletableFuture.completedFuture("{\"ok\":true,\"newVvlErrors\":[]}");

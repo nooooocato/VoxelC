@@ -97,4 +97,68 @@ public final class DebugAutomationMixinBridge {
         AutomationBootConfig cfg = ctrl != null ? ctrl.bootConfig() : AutomationBootConfig.fromSystemProperties();
         return AutoTestWorldCreator.tryCreateIfMissing(mc, cfg, worldId);
     }
+
+    /** Returns {@code true} when Detached Inspection FreeCam is active. */
+    public static boolean isInspectionFreeCamActive() {
+        ClientAutomationController ctrl = activeController;
+        return ctrl != null && ctrl.freeCamController().isActive();
+    }
+
+    public static double freeCamX() {
+        ClientAutomationController ctrl = activeController;
+        return ctrl != null ? ctrl.freeCamController().state().x() : 0.0;
+    }
+
+    public static double freeCamY() {
+        ClientAutomationController ctrl = activeController;
+        return ctrl != null ? ctrl.freeCamController().state().y() : 64.0;
+    }
+
+    public static double freeCamZ() {
+        ClientAutomationController ctrl = activeController;
+        return ctrl != null ? ctrl.freeCamController().state().z() : 0.0;
+    }
+
+    public static float freeCamYaw() {
+        ClientAutomationController ctrl = activeController;
+        return ctrl != null ? ctrl.freeCamController().state().yaw() : 0.0f;
+    }
+
+    public static float freeCamPitch() {
+        ClientAutomationController ctrl = activeController;
+        return ctrl != null ? ctrl.freeCamController().state().pitch() : 0.0f;
+    }
+
+    public static double freeCamAnchorX() {
+        ClientAutomationController ctrl = activeController;
+        return ctrl != null ? ctrl.freeCamController().state().anchorX() : 0.0;
+    }
+
+    public static double freeCamAnchorY() {
+        ClientAutomationController ctrl = activeController;
+        return ctrl != null ? ctrl.freeCamController().state().anchorY() : 64.0;
+    }
+
+    public static double freeCamAnchorZ() {
+        ClientAutomationController ctrl = activeController;
+        return ctrl != null ? ctrl.freeCamController().state().anchorZ() : 0.0;
+    }
+
+    /** Applies mouse look deltas to the active Detached Inspection FreeCam. */
+    public static void onFreeCamLookDelta(float dYawDeg, float dPitchDeg) {
+        ClientAutomationController ctrl = activeController;
+        if (ctrl != null) {
+            ctrl.freeCamController().state().applyLookDelta(dYawDeg, dPitchDeg);
+        }
+    }
+
+    /** Adjusts FreeCam flight speed on scroll wheel; returns {@code true} when consumed. */
+    public static boolean onFreeCamMouseScroll(double scrollDeltaY) {
+        ClientAutomationController ctrl = activeController;
+        if (ctrl != null && ctrl.freeCamController().isActive()) {
+            ctrl.freeCamController().state().adjustSpeedByScroll(scrollDeltaY);
+            return true;
+        }
+        return false;
+    }
 }

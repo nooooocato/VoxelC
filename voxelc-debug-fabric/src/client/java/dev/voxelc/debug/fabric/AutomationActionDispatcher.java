@@ -104,6 +104,12 @@ final class AutomationActionDispatcher {
             case AutomationHostBridge.ACTION_CAPTURE_REPRO -> host.reproExportService().handleExportRepro(req);
             case AutomationHostBridge.ACTION_INSPECT_PIXEL -> host.pixelXRayService().handleInspectPixel(req);
             case AutomationHostBridge.ACTION_INSPECT_FRAME_AUDIT -> host.frameVramAuditService().handleFrameAudit(req);
+            case AutomationHostBridge.ACTION_CONTROL_FREEZE ->
+                    CompletableFuture.completedFuture(host.freeCamController().handleControlFreeze(req, safeMinecraft()));
+            case AutomationHostBridge.ACTION_CONTROL_FREECAM ->
+                    CompletableFuture.completedFuture(host.freeCamController().handleControlFreecam(req, safeMinecraft()));
+            case AutomationHostBridge.ACTION_CONTROL_RENDER_FILTER ->
+                    CompletableFuture.completedFuture(host.freeCamController().handleControlRenderFilter(req));
             default -> CompletableFuture.completedFuture(
                     errorResponse("UNSUPPORTED_ACTION", "Unknown automation action: " + action));
         };

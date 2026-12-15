@@ -105,6 +105,18 @@ public final class AutomationHttpRouter {
                 handleAsyncPost(ex, method, AutomationHostBridge.ACTION_INSPECT_FRAME_AUDIT, captureTimeout);
                 yield true;
             }
+            case "/api/control/freeze" -> {
+                handleAsyncGetOrPost(ex, method, AutomationHostBridge.ACTION_CONTROL_FREEZE, defaultTimeout);
+                yield true;
+            }
+            case "/api/control/freecam" -> {
+                handleAsyncGetOrPost(ex, method, AutomationHostBridge.ACTION_CONTROL_FREECAM, defaultTimeout);
+                yield true;
+            }
+            case "/api/control/render-filter" -> {
+                handleAsyncGetOrPost(ex, method, AutomationHostBridge.ACTION_CONTROL_RENDER_FILTER, defaultTimeout);
+                yield true;
+            }
             default -> false;
         };
     }
@@ -131,6 +143,22 @@ public final class AutomationHttpRouter {
         sendJson(ex, 200, json != null ? json : AutomationHostBridge.NO_OP_STATUS_JSON);
     }
 
+    private static void handleAsyncGetOrPost(
+            HttpExchange ex,
+            String method,
+            String action,
+            long timeoutMs) throws Exception {
+        if ("GET".equals(method)) {
+            dispatchBridgeAction(ex, action, "{}", timeoutMs);
+            return;
+        }
+        if ("POST".equals(method)) {
+            handleAsyncPost(ex, method, action, timeoutMs);
+            return;
+        }
+        sendJson(ex, 405, "{\"error\":\"method_not_allowed\",\"message\":\"Use GET or POST\"}");
+    }
+
     private static void handleAsyncPost(
             HttpExchange ex,
             String method,
@@ -140,16 +168,24 @@ public final class AutomationHttpRouter {
             sendJson(ex, 405, "{\"error\":\"method_not_allowed\",\"message\":\"Use POST\"}");
             return;
         }
+        String body = readBoundedBody(ex);
+        if (body == null) {
+            return;
+        }
+        dispatchBridgeAction(ex, action, body.isBlank() ? "{}" : body, timeoutMs);
+    }
+
+    private static void dispatchBridgeAction(
+            HttpExchange ex,
+            String action,
+            String requestJson,
+            long timeoutMs) throws Exception {
         AutomationHostBridge bridge = DiagnosticsSpi.automationHostBridge();
         if (!bridge.isAvailable()) {
             sendJson(ex, 503, "{\"ok\":false,\"error\":\"AUTOMATION_HOST_UNAVAILABLE\"}");
             return;
         }
-        String body = readBoundedBody(ex);
-        if (body == null) {
-            return;
-        }
-        CompletableFuture<String> future = bridge.executeAsync(action, body.isBlank() ? "{}" : body, timeoutMs);
+        CompletableFuture<String> future = bridge.executeAsync(action, requestJson, timeoutMs);
         if (future == null) {
             sendJson(ex, 503, "{\"ok\":false,\"error\":\"AUTOMATION_HOST_UNAVAILABLE\"}");
             return;

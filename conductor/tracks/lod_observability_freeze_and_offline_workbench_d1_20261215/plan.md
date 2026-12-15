@@ -19,11 +19,11 @@
 - [x] Task: Phase 1 Verification & Checkpoint (`build`, `gpuSmoke`, `jscpd`, clean-context E2A, checkpoint `git note`).
 
 ## Phase 2: Detached Inspection FreeCam, Dev Hotkeys & Live 4-Layer LOD/Quadtree/X-Ray APIs
-- [~] Task: Implement dev-only `InspectionFreeCamController` (player-anchored FreeCam Mixin in `voxelc-debug-fabric`, WASD/mouse/scroll speed, Hi-Z=0 & expanded frustum under freeze, `/api/control/freeze` & `/api/control/freecam` & `/api/control/render-filter`) + dev hotkeys in `VoxelCDebugKeybinds`.
+- [x] Task: Implement dev-only `InspectionFreeCamController` (player-anchored FreeCam Mixin in `voxelc-debug-fabric`, WASD/mouse/scroll speed, Hi-Z=0 & expanded frustum under freeze, `/api/control/freeze` & `/api/control/freecam` & `/api/control/render-filter`) + dev hotkeys in `VoxelCDebugKeybinds`.
   - Write failing L0 tests for FreeCam kinematics/bounds, control payload validation, and release-JAR boundary guard (`0 B` debug classes in `voxelc.jar`).
   - Implement `InspectionFreeCamController` and dev-only Mixin anchoring the player entity while detaching the render camera (mouse + WASD + scroll speed, automatic Hi-Z disable & frustum expansion under freeze), wire HTTP control routes via `AutomationHostBridge`, and register dev hotkeys in `VoxelCDebugKeybinds`.
   - Verify `build` + release `voxelc.jar` hygiene check.
-- [ ] Task: Extract `QuadtreeTelemetrySnapshotter` & implement live 4-layer inspection endpoints (`/api/inspect/column`, `/api/inspect/lod-map`) plus upgrade `/api/inspect/pixel` with `lodContext`, SKY ray column diagnosis, and in-game crosshair 4-layer X-Ray broadcast.
+- [~] Task: Extract `QuadtreeTelemetrySnapshotter` & implement live 4-layer inspection endpoints (`/api/inspect/column`, `/api/inspect/lod-map`) plus upgrade `/api/inspect/pixel` with `lodContext`, SKY ray column diagnosis, and in-game crosshair 4-layer X-Ray broadcast.
   - Write failing L0 tests for `QuadtreeTelemetrySnapshotter`, 4-layer column profile assembly, SKY ray traversal column diagnosis, and compact `lod-map` JSON serialization.
   - Implement read-only `QuadtreeTelemetrySnapshotter` + 4-layer lineage DTOs in `voxelc-debug-core`, wire `/api/inspect/column`, `/api/inspect/lod-map`, enriched `/api/inspect/pixel` `lodContext`, and crosshair X-Ray chat summary + Web Inspector broadcast in `voxelc-debug-fabric`.
   - Verify `build` and `jscpd < 3%`.

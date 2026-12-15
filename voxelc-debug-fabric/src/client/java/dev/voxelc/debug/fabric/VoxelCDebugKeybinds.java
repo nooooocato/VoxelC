@@ -5,28 +5,79 @@ import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
 
 /**
- * Registers and polls the dev-only {@code F6} quick-bookmark keybind inside {@code voxelc-debug-fabric}.
+ * Registers and polls dev-only hotkeys inside {@code voxelc-debug-fabric}:
+ * <ul>
+ *   <li>{@code F6}: Quick-save scene bookmark</li>
+ *   <li>{@code \}: Toggle Streaming Freeze + Detached Inspection FreeCam</li>
+ *   <li>{@code ]}: Cycle LOD Mask presets ({@code ALL, L0, L1, L0|L1, L1|L2, L2|L3}; {@code Shift+]} reverses)</li>
+ *   <li>{@code [}: Crosshair 4-layer LOD X-Ray</li>
+ * </ul>
  */
 public final class VoxelCDebugKeybinds {
 
     private final KeyMapping bookmarkKey;
+    private final KeyMapping toggleFreezeFreeCamKey;
+    private final KeyMapping cycleLodMaskKey;
+    private final KeyMapping crosshairLodXRayKey;
 
-    private VoxelCDebugKeybinds(KeyMapping bookmarkKey) {
+    private VoxelCDebugKeybinds(
+            KeyMapping bookmarkKey,
+            KeyMapping toggleFreezeFreeCamKey,
+            KeyMapping cycleLodMaskKey,
+            KeyMapping crosshairLodXRayKey) {
         this.bookmarkKey = bookmarkKey;
+        this.toggleFreezeFreeCamKey = toggleFreezeFreeCamKey;
+        this.cycleLodMaskKey = cycleLodMaskKey;
+        this.crosshairLodXRayKey = crosshairLodXRayKey;
     }
 
-    /** Registers {@code F6} with Fabric's {@link KeyMappingHelper}. */
+    /** Registers dev-only debug keybinds with Fabric's {@link KeyMappingHelper}. */
     public static VoxelCDebugKeybinds register() {
-        return new VoxelCDebugKeybinds(KeyMappingHelper.registerKeyMapping(new KeyMapping(
+        KeyMapping bookmark = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.voxelc.quick_bookmark", InputConstants.Type.KEYBOARD, InputConstants.KEY_F6,
-                KeyMapping.Category.DEBUG)));
+                KeyMapping.Category.DEBUG));
+        KeyMapping freezeCam = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+                "key.voxelc.toggle_freeze_freecam", InputConstants.Type.KEYBOARD, InputConstants.KEY_BACKSLASH,
+                KeyMapping.Category.DEBUG));
+        KeyMapping cycleMask = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+                "key.voxelc.cycle_lod_mask", InputConstants.Type.KEYBOARD, InputConstants.KEY_RBRACKET,
+                KeyMapping.Category.DEBUG));
+        KeyMapping xray = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+                "key.voxelc.crosshair_lod_xray", InputConstants.Type.KEYBOARD, InputConstants.KEY_LBRACKET,
+                KeyMapping.Category.DEBUG));
+        return new VoxelCDebugKeybinds(bookmark, freezeCam, cycleMask, xray);
     }
 
-    /** Polls {@code F6} clicks on the client tick. */
+    /** Polls {@code F6} clicks on the client tick (legacy 1-arg overload). */
     public void poll(Runnable onQuickBookmark) {
+        poll(onQuickBookmark, null, null, null, false);
+    }
+
+    /** Polls all dev-only debug hotkeys on the client tick. */
+    public void poll(
+            Runnable onQuickBookmark,
+            Runnable onToggleFreezeFreeCam,
+            java.util.function.Consumer<Boolean> onCycleLodMask,
+            Runnable onCrosshairLodXRay,
+            boolean shiftHeld) {
         while (bookmarkKey.consumeClick()) {
             if (onQuickBookmark != null) {
                 onQuickBookmark.run();
+            }
+        }
+        while (toggleFreezeFreeCamKey.consumeClick()) {
+            if (onToggleFreezeFreeCam != null) {
+                onToggleFreezeFreeCam.run();
+            }
+        }
+        while (cycleLodMaskKey.consumeClick()) {
+            if (onCycleLodMask != null) {
+                onCycleLodMask.accept(shiftHeld);
+            }
+        }
+        while (crosshairLodXRayKey.consumeClick()) {
+            if (onCrosshairLodXRay != null) {
+                onCrosshairLodXRay.run();
             }
         }
     }

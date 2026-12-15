@@ -59,7 +59,12 @@ public final class VoxelCDebugFabricExtension implements VoxelCDebugExtension {
             return;
         }
         if (debugKeybinds != null && client != null) {
-            debugKeybinds.poll(() -> ctrl.quickSaveBookmark(client));
+            debugKeybinds.poll(
+                    () -> ctrl.quickSaveBookmark(client),
+                    () -> ctrl.freeCamController().toggleFreezeAndFreeCam(client),
+                    reverse -> ctrl.freeCamController().cycleLodMaskPreset(client, reverse),
+                    () -> ctrl.triggerCrosshairLodXRay(client),
+                    shiftHeld);
         }
         ctrl.onClientTick(client);
     }

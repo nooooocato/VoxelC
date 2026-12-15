@@ -23,6 +23,47 @@ public abstract class CameraAutomationMixin {
     @Shadow
     private float oldFovModifier;
 
+    @Shadow
+    private boolean detached;
+
+    @Shadow
+    private float depthFar;
+
+    @Shadow
+    protected abstract void setRotation(float yRot, float xRot);
+
+    @Shadow
+    protected abstract void setPosition(double x, double y, double z);
+
+    @Inject(method = "tick", at = @At("HEAD"), cancellable = true)
+    private void voxelc$freezeEnvironmentProbeDuringFreeCam(CallbackInfo ci) {
+        if (DebugAutomationMixinBridge.isInspectionFreeCamActive()) {
+            ci.cancel();
+        }
+    }
+
+    @Inject(
+            method = "update",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/client/Camera;alignWithEntity(F)V",
+                    shift = At.Shift.AFTER
+            )
+    )
+    private void voxelc$applyDetachedInspectionFreeCam(CallbackInfo ci) {
+        if (DebugAutomationMixinBridge.isInspectionFreeCamActive()) {
+            this.setRotation(
+                    DebugAutomationMixinBridge.freeCamYaw(),
+                    DebugAutomationMixinBridge.freeCamPitch());
+            this.setPosition(
+                    DebugAutomationMixinBridge.freeCamX(),
+                    DebugAutomationMixinBridge.freeCamY(),
+                    DebugAutomationMixinBridge.freeCamZ());
+            this.detached = true;
+            this.depthFar = Math.max(this.depthFar, 16_384.0f);
+        }
+    }
+
     @Inject(method = "tickFov", at = @At("HEAD"), cancellable = true)
     private void voxelc$freezeFovModifierTickDuringPoseLock(CallbackInfo ci) {
         if (DebugAutomationMixinBridge.isPoseLockActive()) {

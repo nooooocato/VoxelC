@@ -8,11 +8,11 @@
 ---
 
 ## Phase 1: Core Orthogonal Render Filter, `GEOMETRY_LOD` `fine1m` Tint & Streaming Freeze Hooks
-- [ ] Task: Extract `RenderDebugFilter` & wire 5-bit LOD / `fine1m` / Stream-0/1 filtering across `SectionVisibilityTraverser`, `FramePassActivation`, and `debug_blit.slang` (`GEOMETRY_LOD` `fine1m` vs `2m` distinct tint), backed by L0 filter & zero-alloc tests.
-  - Write failing L0 tests for `RenderDebugFilter` mask combinations (`L0..L4` single/pairwise/subset, `fine1m` vs `2m`, `Stream 0/1`, `diffCompare` mapping to `only L0`) and `ALL` fast-path zero allocation.
-  - Implement immutable `RenderDebugFilter` in `voxelc-core`, widen `SectionVisibilityTraverser` (`maskFarLod` -> `RenderDebugFilter`), wire `FramePassActivation` Stream 0/1 pass gating, and add distinct `L1-fine1m` vs `L1-2m` tinting in `debug_blit.slang` (`DEBUG_MODE_GEOMETRY_LOD`).
-  - Verify `fastTest`, `contractTest` (`ShaderStaticMetricsReportTest` zero VGPR regression on production passes), and `integrationTest`.
-- [ ] Task: Extract `StreamingFreezeState` & wire zero-cost freeze gates in `ClientFramePipeline` / `ClipmapLodManager` / `SectionResidencyCoordinator` (freezing ring center, uploads, quadtree, retention eviction, and unload eviction cleanly with full unfreeze reconciliation), backed by L0 FSM tests.
+- [x] Task: Extract `RenderDebugFilter` & wire 5-bit LOD / `fine1m` / Stream-0/1 filtering across `SectionVisibilityTraverser`, `FramePassActivation`, and `debug_blit.slang` (`GEOMETRY_LOD` `fine1m` vs `2m` distinct tint), backed by L0 filter & zero-alloc tests.
+  - [x] Write failing L0 tests for `RenderDebugFilter` mask combinations (`L0..L4` single/pairwise/subset, `fine1m` vs `2m`, `Stream 0/1`, `diffCompare` mapping to `only L0`) and `ALL` fast-path zero allocation.
+  - [x] Implement immutable `RenderDebugFilter` in `voxelc-core`, widen `SectionVisibilityTraverser` (`maskFarLod` -> `RenderDebugFilter`), wire `FramePassActivation` Stream 0/1 pass gating, and add distinct `L1-fine1m` vs `L1-2m` tinting in `debug_blit.slang` (`DEBUG_MODE_GEOMETRY_LOD`).
+  - [x] Verify `fastTest`, `contractTest` (`ShaderStaticMetricsReportTest` zero VGPR regression on production passes), and `integrationTest`.
+- [~] Task: Extract `StreamingFreezeState` & wire zero-cost freeze gates in `ClientFramePipeline` / `ClipmapLodManager` / `SectionResidencyCoordinator` (freezing ring center, uploads, quadtree, retention eviction, and unload eviction cleanly with full unfreeze reconciliation), backed by L0 FSM tests.
   - Write failing L0 FSM tests for `StreamingFreezeState` (freeze origin lock, paused driver/uploader/quadtree/eviction gates, unfreeze transition and clean reconciliation without stale flags).
   - Implement standalone `StreamingFreezeState` (avoiding loose fields on `ClientFramePipeline` / `RadialHorizonQuadtreeStreamer`) and wire zero-cost default-off hooks across `ClipmapLodManager`, `CowSectionStreamDriver`, `SectionUploadController`, `RadialHorizonQuadtreeStreamer`, retention eviction, and `onLiveChunkUnloaded`.
   - Verify `fastTest` and `ArchitectureBoundaryGuardTest`.

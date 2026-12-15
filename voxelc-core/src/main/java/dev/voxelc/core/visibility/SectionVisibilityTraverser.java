@@ -2,8 +2,9 @@ package dev.voxelc.core.visibility;
 
 import dev.voxelc.core.arena.ArenaRegionBuckets;
 import dev.voxelc.core.arena.VmaRegionArena;
-import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.layout.PrimId;
+import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import java.util.Arrays;
 import java.util.Objects;
@@ -120,7 +121,7 @@ public final class SectionVisibilityTraverser {
         for (int s = 0; s <= PackedNodeKey.MAX_NODE_SHIFT; s++) {
             foldBoxExtentIntoPlanes(inflatedFrustumPlanes, foldedPlanesByShift[s], (float) (16 << s));
         }
-        boolean maskFarLod = view.maskFarLodRings();
+        RenderDebugFilter renderFilter = view.renderFilter();
 
         int stamp = nextStamp();
         int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
@@ -134,14 +135,14 @@ public final class SectionVisibilityTraverser {
         if (view.bypassCaveCulling()) {
             int camSlot = arena.findSectionSlot(camSecX, camSecY, camSecZ);
             if (camSlot >= 0 && camSlot < bound) {
-                outCount = emitSlotWithContinuations(arena, bound, camSlot, stamp, maskFarLod, outSlots, outCount);
+                outCount = emitSlotWithContinuations(arena, bound, camSlot, stamp, renderFilter, outSlots, outCount);
             }
             outCount = emitImmediateNeighbors(
-                    arena, bound, camSecX, camSecY, camSecZ, stamp, maskFarLod, outSlots, outCount);
+                    arena, bound, camSecX, camSecY, camSecZ, stamp, renderFilter, outSlots, outCount);
             return emitFrustumBatch(
                     arena, bound, inflatedFrustumPlanes, camX, camY, camZ,
                     camSecX, camSecY, camSecZ, -1, effectiveMaxFrustumDist,
-                    stamp, maskFarLod, outSlots, outCount);
+                    stamp, renderFilter, outSlots, outCount);
         }
 
         int resMinY = arena.minResidentY();
@@ -161,29 +162,29 @@ public final class SectionVisibilityTraverser {
                 int camIdx = camLy * WINDOW_SLICE_XZ + WINDOW_RADIUS_XZ * WINDOW_DIM_XZ + WINDOW_RADIUS_XZ;
                 int camSlot = slotWindow[camIdx];
                 if (camSlot >= 0 && camSlot < bound) {
-                    outCount = emitSlotWithContinuations(arena, bound, camSlot, stamp, maskFarLod, outSlots, outCount);
+                    outCount = emitSlotWithContinuations(arena, bound, camSlot, stamp, renderFilter, outSlots, outCount);
                 }
-                outCount = emitImmediateNeighborsWindow(arena, bound, camLy, stamp, maskFarLod, outSlots, outCount);
+                outCount = emitImmediateNeighborsWindow(arena, bound, camLy, stamp, renderFilter, outSlots, outCount);
             } else {
                 outCount = emitImmediateNeighbors(
-                        arena, bound, camSecX, camSecY, camSecZ, stamp, maskFarLod, outSlots, outCount);
+                        arena, bound, camSecX, camSecY, camSecZ, stamp, renderFilter, outSlots, outCount);
             }
             return emitFrustumBatch(
                     arena, bound, inflatedFrustumPlanes, camX, camY, camZ,
                     camSecX, camSecY, camSecZ, -1, effectiveMaxFrustumDist,
-                    stamp, maskFarLod, outSlots, outCount);
+                    stamp, renderFilter, outSlots, outCount);
         }
 
         int bfsRadius = Math.min(MAX_UNDER_ROOF_BFS_RADIUS, effectiveBfsDist);
         outCount = runUnderRoofPortalBfs(
                 arena, bound, winMinX, winMinY, winMinZ, winMaxY, camSecX, camSecY, camSecZ, camLy,
-                resMinY, resMaxY, bfsRadius, camX, camY, camZ, stamp, maskFarLod, outSlots, outCount);
+                resMinY, resMaxY, bfsRadius, camX, camY, camZ, stamp, renderFilter, outSlots, outCount);
 
         if (outCount < outSlots.length && effectiveMaxFrustumDist > bfsRadius) {
             outCount = emitFrustumBatch(
                     arena, bound, inflatedFrustumPlanes, camX, camY, camZ,
                     camSecX, camSecY, camSecZ, bfsRadius, effectiveMaxFrustumDist,
-                    stamp, maskFarLod, outSlots, outCount);
+                    stamp, renderFilter, outSlots, outCount);
         }
         return outCount;
     }
@@ -198,7 +199,7 @@ public final class SectionVisibilityTraverser {
             int camSecX, int camSecY, int camSecZ, int camLy,
             int resMinY, int resMaxY, int bfsRadius,
             double camX, double camY, double camZ,
-            int stamp, boolean maskFarLod, int[] outSlots, int outCount) {
+            int stamp, RenderDebugFilter renderFilter, int[] outSlots, int outCount) {
         int minLx = WINDOW_RADIUS_XZ - bfsRadius;
         int maxLx = WINDOW_RADIUS_XZ + bfsRadius;
         int minLz = WINDOW_RADIUS_XZ - bfsRadius;
@@ -217,9 +218,9 @@ public final class SectionVisibilityTraverser {
         int camIdx = camLy * WINDOW_SLICE_XZ + WINDOW_RADIUS_XZ * WINDOW_DIM_XZ + WINDOW_RADIUS_XZ;
         int camSlot = slotWindow[camIdx];
         if (camSlot >= 0 && camSlot < bound) {
-            outCount = emitSlotWithContinuations(arena, bound, camSlot, stamp, maskFarLod, outSlots, outCount);
+            outCount = emitSlotWithContinuations(arena, bound, camSlot, stamp, renderFilter, outSlots, outCount);
         }
-        outCount = emitImmediateNeighborsWindow(arena, bound, camLy, stamp, maskFarLod, outSlots, outCount);
+        outCount = emitImmediateNeighborsWindow(arena, bound, camLy, stamp, renderFilter, outSlots, outCount);
 
         int head = 0;
         int tail = 0;
@@ -287,7 +288,7 @@ public final class SectionVisibilityTraverser {
                 }
                 if (nSlot >= 0 && nSlot < bound) {
                     if (slotEmittedStamp[nSlot] != stamp && outCount < outSlots.length) {
-                        outCount = emitSlotWithContinuations(arena, bound, nSlot, stamp, maskFarLod, outSlots, outCount);
+                        outCount = emitSlotWithContinuations(arena, bound, nSlot, stamp, renderFilter, outSlots, outCount);
                     }
                     short nVis = visMasks[nSlot];
                     if (nVis == SectionVisibilityBuilder.NONE_VISIBLE) {
@@ -468,7 +469,7 @@ public final class SectionVisibilityTraverser {
     }
 
     private int emitImmediateNeighborsWindow(
-            VmaRegionArena arena, int bound, int camLy, int stamp, boolean maskFarLod, int[] outSlots, int outCount) {
+            VmaRegionArena arena, int bound, int camLy, int stamp, RenderDebugFilter renderFilter, int[] outSlots, int outCount) {
         for (int pass = 0; pass < 2 && outCount < outSlots.length; pass++) {
             for (int dy = -1; dy <= 1 && outCount < outSlots.length; dy++) {
                 int nly = camLy + dy;
@@ -479,7 +480,7 @@ public final class SectionVisibilityTraverser {
                         if ((pass == 0 && manh != 1) || (pass == 1 && manh <= 1)) continue;
                         int slot = slotWindow[nly * WINDOW_SLICE_XZ + (WINDOW_RADIUS_XZ + dz) * WINDOW_DIM_XZ + (WINDOW_RADIUS_XZ + dx)];
                         if (slot >= 0 && slot < bound && slotEmittedStamp[slot] != stamp) {
-                            outCount = emitSlotWithContinuations(arena, bound, slot, stamp, maskFarLod, outSlots, outCount);
+                            outCount = emitSlotWithContinuations(arena, bound, slot, stamp, renderFilter, outSlots, outCount);
                         }
                     }
                 }
@@ -490,7 +491,7 @@ public final class SectionVisibilityTraverser {
 
     private int emitImmediateNeighbors(
             VmaRegionArena arena, int bound, int camSecX, int camSecY, int camSecZ,
-            int stamp, boolean maskFarLod, int[] outSlots, int outCount) {
+            int stamp, RenderDebugFilter renderFilter, int[] outSlots, int outCount) {
         for (int pass = 0; pass < 2 && outCount < outSlots.length; pass++) {
             for (int dy = -1; dy <= 1 && outCount < outSlots.length; dy++) {
                 for (int dz = -1; dz <= 1 && outCount < outSlots.length; dz++) {
@@ -499,7 +500,7 @@ public final class SectionVisibilityTraverser {
                         if ((pass == 0 && manh != 1) || (pass == 1 && manh <= 1)) continue;
                         int slot = arena.findSectionSlot(camSecX + dx, camSecY + dy, camSecZ + dz);
                         if (slot >= 0 && slot < bound && slotEmittedStamp[slot] != stamp) {
-                            outCount = emitSlotWithContinuations(arena, bound, slot, stamp, maskFarLod, outSlots, outCount);
+                            outCount = emitSlotWithContinuations(arena, bound, slot, stamp, renderFilter, outSlots, outCount);
                         }
                     }
                 }
@@ -513,7 +514,8 @@ public final class SectionVisibilityTraverser {
             double camX, double camY, double camZ,
             int camSecX, int camSecY, int camSecZ,
             int minExclusiveChebXz, int maxInclusiveChebXz,
-            int stamp, boolean maskFarLod, int[] outSlots, int outCount) {
+            int stamp, RenderDebugFilter renderFilter, int[] outSlots, int outCount) {
+        boolean filterAll = renderFilter.isAll();
         boolean hasContinuations = arena.hasAnyContinuations();
         int regionCount = arena.regionBucketCount();
         ArenaRegionBuckets.RegionBucket[] regions = arena.regionBucketsArray();
@@ -569,7 +571,7 @@ public final class SectionVisibilityTraverser {
             int farthestDx = Math.max(Math.abs(regMinSx - camSecX), Math.abs(regMaxSx - camSecX));
             int farthestDz = Math.max(Math.abs(regMinSz - camSecZ), Math.abs(regMaxSz - camSecZ));
             boolean regFullyInRange = Math.max(farthestDx, farthestDz) <= maxInclusiveChebXz;
-            if (bucket.maxNodeShift == 0 && fullyInside && regOutsideBfs && regFullyInRange && !maskFarLod && bucket.continuationOwnerCount == 0) {
+            if (bucket.maxNodeShift == 0 && fullyInside && regOutsideBfs && regFullyInRange && filterAll && bucket.continuationOwnerCount == 0) {
                 int copyLen = Math.min(count, outLimit - outCount);
                 System.arraycopy(bSlots, 0, outSlots, outCount, copyLen);
                 outCount += copyLen;
@@ -579,7 +581,10 @@ public final class SectionVisibilityTraverser {
             for (int i = 0; i < count && outCount < outLimit; i++) {
                 long packed = bPacked[i];
                 int lod = VmaRegionArena.unpackPackedLod(packed);
-                if (maskFarLod && lod > 0) continue;
+                if (!filterAll) {
+                    boolean fine1m = (lod == 1) && SectionMetaLayout.isFine1mCells(arena.sectionLodAndFlagsAtSlot(bSlots[i]));
+                    if (!renderFilter.allowsSection(lod, fine1m)) continue;
+                }
                 int nodeShift = PackedNodeKey.nodeShift(bNodeKeys[i]);
                 int ox = VmaRegionArena.unpackPackedX(packed);
                 int oz = VmaRegionArena.unpackPackedZ(packed);
@@ -708,9 +713,16 @@ public final class SectionVisibilityTraverser {
     }
 
     private int emitSlotWithContinuations(
-            VmaRegionArena arena, int bound, int slot, int stamp, boolean maskFarLod, int[] outSlots, int outCount) {
-        if (outCount >= outSlots.length || (maskFarLod && arena.sectionLod(slot) > 0)) {
+            VmaRegionArena arena, int bound, int slot, int stamp, RenderDebugFilter renderFilter, int[] outSlots, int outCount) {
+        if (outCount >= outSlots.length) {
             return outCount;
+        }
+        if (!renderFilter.isAll()) {
+            int lod = arena.sectionLod(slot);
+            boolean fine1m = (lod == 1) && SectionMetaLayout.isFine1mCells(arena.sectionLodAndFlagsAtSlot(slot));
+            if (!renderFilter.allowsSection(lod, fine1m)) {
+                return outCount;
+            }
         }
         slotEmittedStamp[slot] = stamp;
         outSlots[outCount++] = slot;

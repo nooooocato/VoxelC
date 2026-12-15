@@ -5,6 +5,7 @@ import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.core.visibility.RenderDebugFilter;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import java.util.Arrays;
 import net.minecraft.client.renderer.Projection;
@@ -40,6 +41,7 @@ public final class FrameContext {
     private double cpuTotalMs = Double.NaN;
     private DebugViewMode activeMode = DebugViewMode.OFF;
     private boolean diffCompare;
+    private RenderDebugFilter renderDebugFilter = RenderDebugFilter.ALL;
 
     private RenderpearlCameraExtractor.CapturedCameraFrame cameraFrame;
     private SkyAndCloudExtractor.CapturedSkyCloudState skyCloudState;
@@ -124,6 +126,23 @@ public final class FrameContext {
             boolean diffCompare,
             float elapsedSeconds
     ) {
+        beginFrame(frameIndex, viewportWidth, viewportHeight, windowIconified,
+                activeMode, diffCompare, RenderDebugFilter.forDiffCompare(diffCompare), elapsedSeconds);
+    }
+
+    /**
+     * Initializes per-frame metadata and resets transient per-frame flags at the start of a frame.
+     */
+    public void beginFrame(
+            long frameIndex,
+            int viewportWidth,
+            int viewportHeight,
+            boolean windowIconified,
+            DebugViewMode activeMode,
+            boolean diffCompare,
+            RenderDebugFilter renderDebugFilter,
+            float elapsedSeconds
+    ) {
         this.frameIndex = frameIndex;
         this.viewportWidth = Math.max(0, viewportWidth);
         this.viewportHeight = Math.max(0, viewportHeight);
@@ -131,6 +150,9 @@ public final class FrameContext {
         this.windowIconified = windowIconified;
         this.activeMode = activeMode != null ? activeMode : DebugViewMode.OFF;
         this.diffCompare = diffCompare;
+        this.renderDebugFilter = renderDebugFilter != null
+                ? renderDebugFilter
+                : RenderDebugFilter.forDiffCompare(diffCompare);
         this.elapsedSeconds = elapsedSeconds;
         this.frameIntervalMs = 0.0;
         this.cpuTotalMs = Double.NaN;
@@ -152,11 +174,27 @@ public final class FrameContext {
             boolean diffCompare,
             float elapsedSeconds
     ) {
+        updateExecutionMetadata(viewportWidth, viewportHeight, activeMode, diffCompare,
+                RenderDebugFilter.forDiffCompare(diffCompare), elapsedSeconds);
+    }
+
+    /** Updates Stage 2 viewport/mode/filter/timing metadata without clearing Stage 1 drain status. */
+    public void updateExecutionMetadata(
+            int viewportWidth,
+            int viewportHeight,
+            DebugViewMode activeMode,
+            boolean diffCompare,
+            RenderDebugFilter renderDebugFilter,
+            float elapsedSeconds
+    ) {
         this.viewportWidth = Math.max(0, viewportWidth);
         this.viewportHeight = Math.max(0, viewportHeight);
         this.windowIconified = this.viewportWidth <= 0 || this.viewportHeight <= 0;
         this.activeMode = activeMode != null ? activeMode : DebugViewMode.OFF;
         this.diffCompare = diffCompare;
+        this.renderDebugFilter = renderDebugFilter != null
+                ? renderDebugFilter
+                : RenderDebugFilter.forDiffCompare(diffCompare);
         this.elapsedSeconds = elapsedSeconds;
     }
 
@@ -361,6 +399,9 @@ public final class FrameContext {
 
     /** Returns whether F10 Vanilla pixel-diff comparison is active this frame. */
     public boolean diffCompare() { return diffCompare; }
+
+    /** Returns the active orthogonal {@link RenderDebugFilter} for this frame. */
+    public RenderDebugFilter renderDebugFilter() { return renderDebugFilter; }
 
     /** Returns the current frame's {@link RenderpearlCameraExtractor.CapturedCameraFrame}, or {@code null}. */
     public RenderpearlCameraExtractor.CapturedCameraFrame cameraFrame() { return cameraFrame; }

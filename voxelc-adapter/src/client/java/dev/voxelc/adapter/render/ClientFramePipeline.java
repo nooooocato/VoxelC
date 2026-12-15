@@ -461,7 +461,7 @@ public final class ClientFramePipeline implements AutoCloseable {
 
         frameContext.beginFrame(
                 frameIndex, viewportWidth, viewportHeight, windowIconified,
-                activeMode, diffCompare, elapsedSeconds);
+                activeMode, diffCompare, controller.effectiveRenderDebugFilter(activeMode), elapsedSeconds);
         frameContext.markStage1Prepared();
 
         RenderpearlCameraExtractor.CapturedCameraFrame camFrame = cameraExtractor.extractFrameState(
@@ -822,11 +822,12 @@ public final class ClientFramePipeline implements AutoCloseable {
             frameContext.beginFrame(
                     frameIndex, viewportWidth, viewportHeight,
                     viewportWidth <= 0 || viewportHeight <= 0,
-                    activeMode, diffCompare, elapsedSeconds);
+                    activeMode, diffCompare, controller.effectiveRenderDebugFilter(activeMode), elapsedSeconds);
             gpuSession.beginTransferFrame();
         } else {
             frameContext.updateExecutionMetadata(
-                    viewportWidth, viewportHeight, activeMode, diffCompare, elapsedSeconds);
+                    viewportWidth, viewportHeight, activeMode, diffCompare,
+                    controller.effectiveRenderDebugFilter(activeMode), elapsedSeconds);
         }
 
         shaderManager.pollCompletedShaderSwap(frameIndex, controller::onFrameThrowable);
@@ -839,7 +840,8 @@ public final class ClientFramePipeline implements AutoCloseable {
         activeMode = controller.viewMode();
         diffCompare = FrameContext.isDiffCompareActive(activeMode, controller.config());
         frameContext.updateExecutionMetadata(
-                viewportWidth, viewportHeight, activeMode, diffCompare, elapsedSeconds);
+                viewportWidth, viewportHeight, activeMode, diffCompare,
+                controller.effectiveRenderDebugFilter(activeMode), elapsedSeconds);
 
         double cpuMs = activeMode.isEnabled()
                 ? executeActiveFrameStep(activeMode, viewportWidth, viewportHeight, preparedFrame, frameStartNanos)
@@ -1098,6 +1100,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         frameContext.updateExecutionMetadata(
                 width, height, mode,
                 FrameContext.isDiffCompareActive(mode, controller.config()),
+                controller.effectiveRenderDebugFilter(mode),
                 computeElapsedSeconds());
         frameContext.setAdaptiveParams(
                 AdaptiveParameterSolver.solveActiveHeavyTileChunkQuads(capabilityState.hardwareSnapshot(), width, height),

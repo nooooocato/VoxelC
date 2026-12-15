@@ -412,7 +412,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             double camY,
             double camZ,
             long frameIndex,
-            boolean maskFarLodRings,
+            dev.voxelc.core.visibility.RenderDebugFilter renderFilter,
             float angularVelocityDegPerSec) {
         if (arena == null || closed) {
             lastDispatchedSectionSlots = 0;
@@ -427,7 +427,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
                 liveRd, dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(config));
         int dispatchedSections = vanillaVisibilityBridge.preparePrimaryCameraDispatch(
                 arena, bfsCap, effectiveMaxFrustumDist, frustumPlanes, camX, camY, camZ,
-                compactDispatchSlots, bypassCaveCulling, maskFarLodRings, angularVelocityDegPerSec);
+                compactDispatchSlots, bypassCaveCulling, renderFilter, angularVelocityDegPerSec);
         boolean useHybridSlots = dispatchedSections >= 0;
         pendingUploadHybridSlots = useHybridSlots && (sectionSortDirty || !vanillaVisibilityBridge.wasLastDispatchClean());
         pendingUploadFallbackSort = !useHybridSlots;

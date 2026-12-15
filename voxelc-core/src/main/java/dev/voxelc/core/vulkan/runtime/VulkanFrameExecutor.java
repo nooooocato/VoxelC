@@ -163,7 +163,7 @@ public final class VulkanFrameExecutor {
                 vr.sizing().width(), vr.sizing().height(), false);
         long activePassMask = FramePassActivation.worldMask(
                 mode, req.hasStaticGeneralQuads(), req.dynamicQuadCount(),
-                runPhase2, dispatchSkyClouds, hasVanillaSolidSeed);
+                runPhase2, dispatchSkyClouds, hasVanillaSolidSeed, req.renderDebugFilter());
         boolean labeled = VulkanDebugUtils.beginLabel(req.cmd(), "World");
         try {
             executeWorldWithSink(executor, new RenderGraphExecutor.ExecutionParams(

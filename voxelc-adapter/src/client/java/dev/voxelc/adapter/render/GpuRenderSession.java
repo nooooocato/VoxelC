@@ -634,7 +634,7 @@ public final class GpuRenderSession implements AutoCloseable {
         clipmapLodManager.updateFrame(
                 config, ctx.clipmapViewportHeight(), ringAbsProjM11, camX, camY, camZ, minY, maxY, liveRdChunks);
         final int dispatchedSections = sectionResidency.prepareSectionDispatch(
-                mc, config, frustumPlanes, camX, camY, camZ, frameIndex, diffCompare,
+                mc, config, frustumPlanes, camX, camY, camZ, frameIndex, ctx.renderDebugFilter(),
                 ctx.angularVelocityDegPerSec());
         writeFrameAndShadingUniformBuffers(
                 camFrame, prevHiZReprojScratch, config, dispatchedSections, effectiveShaderModeId, frameFlags,
@@ -684,6 +684,7 @@ public final class GpuRenderSession implements AutoCloseable {
                             sectionResidency.hasActiveStaticGeneralQuads()))
                     .outputTarget(outputTarget)
                     .vanillaSolidSeed(vanillaSeed)
+                    .renderDebugFilter(ctx.renderDebugFilter())
                     .strategies(activeStrategies)
                     .preBarrierTransfers(() -> {
                         sectionResidency.flushSectionOrderTransfers(

@@ -1,6 +1,7 @@
 package dev.voxelc.core.rendergraph;
 
 import dev.voxelc.api.DebugViewMode;
+import dev.voxelc.core.visibility.RenderDebugFilter;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import org.junit.jupiter.api.Test;
 
@@ -85,5 +86,34 @@ class FramePassActivationTest {
         assertTrue(FramePassActivation.isActive(handDebug, ComputePassId.DEBUG_BLIT));
         assertFalse(FramePassActivation.isActive(handDebug, ComputePassId.BLIT_GENERAL));
         assertFalse(FramePassActivation.isActive(handDebug, ComputePassId.RASTER_TRANSLUCENT));
+    }
+
+    @Test
+    void worldMaskGatesStream0AndStream1PassesOrthogonallyToDebugViewMode() {
+        RenderDebugFilter onlyStream1 = RenderDebugFilter.ALL.withStreamFilters(false, true);
+        long maskS1 = FramePassActivation.worldMask(
+                DebugViewMode.SHADED, true, 0, true, false, false, onlyStream1);
+        assertFalse(FramePassActivation.isActive(maskS1, ComputePassId.QUAD_SETUP));
+        assertFalse(FramePassActivation.isActive(maskS1, ComputePassId.BLIT_VOXEL));
+        assertTrue(FramePassActivation.isActive(maskS1, ComputePassId.QUAD_SETUP_GENERAL));
+        assertTrue(FramePassActivation.isActive(maskS1, ComputePassId.RASTER_MICRO_CUTOUT));
+        assertTrue(FramePassActivation.isActive(maskS1, ComputePassId.BLIT_GENERAL));
+
+        RenderDebugFilter onlyStream0 = RenderDebugFilter.ALL.withStreamFilters(true, false);
+        long maskS0NoDyn = FramePassActivation.worldMask(
+                DebugViewMode.SHADED, true, 0, true, false, false, onlyStream0);
+        assertTrue(FramePassActivation.isActive(maskS0NoDyn, ComputePassId.QUAD_SETUP));
+        assertTrue(FramePassActivation.isActive(maskS0NoDyn, ComputePassId.BLIT_VOXEL));
+        assertFalse(FramePassActivation.isActive(maskS0NoDyn, ComputePassId.QUAD_SETUP_GENERAL));
+        assertFalse(FramePassActivation.isActive(maskS0NoDyn, ComputePassId.RASTER_MICRO_CUTOUT));
+        assertFalse(FramePassActivation.isActive(maskS0NoDyn, ComputePassId.BLIT_GENERAL));
+
+        // When Stream 1 is disabled but Stream 2 dynamic quads exist, BLIT_GENERAL stays active for Stream 2.
+        long maskS0WithDyn = FramePassActivation.worldMask(
+                DebugViewMode.SHADED, true, 5, true, false, false, onlyStream0);
+        assertFalse(FramePassActivation.isActive(maskS0WithDyn, ComputePassId.QUAD_SETUP_GENERAL));
+        assertFalse(FramePassActivation.isActive(maskS0WithDyn, ComputePassId.RASTER_MICRO_CUTOUT));
+        assertTrue(FramePassActivation.isActive(maskS0WithDyn, ComputePassId.QUAD_SETUP_DYNAMIC));
+        assertTrue(FramePassActivation.isActive(maskS0WithDyn, ComputePassId.BLIT_GENERAL));
     }
 }

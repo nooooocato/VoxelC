@@ -12,6 +12,7 @@ import dev.voxelc.core.config.VulkanCapabilityClamp;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.lod.LodPresetSolver;
+import dev.voxelc.core.visibility.RenderDebugFilter;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,6 +57,7 @@ public final class VoxelCControlController implements ControlHostBridge {
     private int lastClientRenderDistance;
     private volatile CapabilityEvaluator.BackendStatus backendStatus = CapabilityEvaluator.BackendStatus.ACTIVE;
     private volatile String failureReason = "";
+    private volatile RenderDebugFilter renderDebugFilter = RenderDebugFilter.ALL;
 
     /** Creates a control controller initialized from an existing {@link ConfigTable} (primarily for tests). */
     public VoxelCControlController(ConfigTable initialConfig, ClientRuntimeHooks hooks) {
@@ -97,6 +99,24 @@ public final class VoxelCControlController implements ControlHostBridge {
     private void reResolveIntoActive() {
         ConfigTable resolved = ConfigResolver.resolve(layers, hardwareLimits);
         activeConfig.copyFrom(resolved);
+    }
+
+    /** Returns the active orthogonal {@link RenderDebugFilter} (defaults to {@link RenderDebugFilter#ALL}). */
+    public RenderDebugFilter renderDebugFilter() {
+        return renderDebugFilter;
+    }
+
+    /** Updates the orthogonal {@link RenderDebugFilter} ({@code null} resets to {@link RenderDebugFilter#ALL}). */
+    public void setRenderDebugFilter(RenderDebugFilter filter) {
+        this.renderDebugFilter = filter != null ? filter : RenderDebugFilter.ALL;
+    }
+
+    /**
+     * Resolves the effective {@link RenderDebugFilter} for {@code mode}, mapping {@code F10}
+     * {@code diffCompare} cleanly onto {@link RenderDebugFilter#ONLY_LOD0}.
+     */
+    public RenderDebugFilter effectiveRenderDebugFilter(DebugViewMode mode) {
+        return isDiffCompareActive(mode, activeConfig) ? RenderDebugFilter.ONLY_LOD0 : renderDebugFilter;
     }
 
     /** Returns the resolved active {@link ConfigTable}. */

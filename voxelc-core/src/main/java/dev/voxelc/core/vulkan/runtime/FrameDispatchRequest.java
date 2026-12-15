@@ -2,6 +2,7 @@ package dev.voxelc.core.vulkan.runtime;
 
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
+import dev.voxelc.core.visibility.RenderDebugFilter;
 import java.nio.ByteBuffer;
 import java.util.Objects;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -37,7 +38,8 @@ public record FrameDispatchRequest(
         BackendStrategyBundle strategies,
         Runnable preBarrierTransfers,
         VulkanFrameExecutor.PassTimestampSink timestampSink,
-        VanillaSolidSeedInput vanillaSolidSeed
+        VanillaSolidSeedInput vanillaSolidSeed,
+        RenderDebugFilter renderDebugFilter
 ) {
 
     /**
@@ -129,6 +131,29 @@ public record FrameDispatchRequest(
         if (vanillaSolidSeed == null) {
             vanillaSolidSeed = VanillaSolidSeedInput.NONE;
         }
+        if (renderDebugFilter == null) {
+            renderDebugFilter = RenderDebugFilter.ALL;
+        }
+    }
+
+    public FrameDispatchRequest(
+            VkCommandBuffer cmd,
+            VulkanComputePipelineSet pipelines,
+            VmaVulkanRuntime runtime,
+            DebugViewMode mode,
+            int activeSectionSlots,
+            UniformPayloads uniforms,
+            ExternalTextures externalTextures,
+            DynamicStreamInput dynamicStream,
+            ComputeOutputTarget outputTarget,
+            BackendStrategyBundle strategies,
+            Runnable preBarrierTransfers,
+            VulkanFrameExecutor.PassTimestampSink timestampSink,
+            VanillaSolidSeedInput vanillaSolidSeed
+    ) {
+        this(cmd, pipelines, runtime, mode, activeSectionSlots, uniforms, externalTextures,
+                dynamicStream, outputTarget, strategies, preBarrierTransfers, timestampSink,
+                vanillaSolidSeed, RenderDebugFilter.ALL);
     }
 
     public FrameDispatchRequest(
@@ -147,7 +172,7 @@ public record FrameDispatchRequest(
     ) {
         this(cmd, pipelines, runtime, mode, activeSectionSlots, uniforms, externalTextures,
                 dynamicStream, outputTarget, strategies, preBarrierTransfers, timestampSink,
-                VanillaSolidSeedInput.NONE);
+                VanillaSolidSeedInput.NONE, RenderDebugFilter.ALL);
     }
 
     public ByteBuffer frameUniformsBytes() { return uniforms.frameUniformsBytes(); }
@@ -182,6 +207,7 @@ public record FrameDispatchRequest(
         private Runnable preBarrierTransfers;
         private VulkanFrameExecutor.PassTimestampSink timestampSink;
         private VanillaSolidSeedInput vanillaSolidSeed = VanillaSolidSeedInput.NONE;
+        private RenderDebugFilter renderDebugFilter = RenderDebugFilter.ALL;
 
         public Builder cmd(VkCommandBuffer cmd) { this.cmd = cmd; return this; }
         public Builder pipelines(VulkanComputePipelineSet pipelines) { this.pipelines = pipelines; return this; }
@@ -203,12 +229,16 @@ public record FrameDispatchRequest(
             this.vanillaSolidSeed = seed != null ? seed : VanillaSolidSeedInput.NONE;
             return this;
         }
+        public Builder renderDebugFilter(RenderDebugFilter filter) {
+            this.renderDebugFilter = filter != null ? filter : RenderDebugFilter.ALL;
+            return this;
+        }
 
         public FrameDispatchRequest build() {
             return new FrameDispatchRequest(
                     cmd, pipelines, runtime, mode, activeSectionSlots,
                     uniforms, externalTextures, dynamicStream, outputTarget,
-                    strategies, preBarrierTransfers, timestampSink, vanillaSolidSeed);
+                    strategies, preBarrierTransfers, timestampSink, vanillaSolidSeed, renderDebugFilter);
         }
     }
 }

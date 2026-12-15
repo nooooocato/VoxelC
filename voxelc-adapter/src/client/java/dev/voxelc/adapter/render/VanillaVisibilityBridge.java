@@ -4,6 +4,7 @@ import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.visibility.CameraView;
+import dev.voxelc.core.visibility.RenderDebugFilter;
 import dev.voxelc.core.visibility.SectionVisibilityTraverser;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import java.util.Arrays;
@@ -32,7 +33,7 @@ final class VanillaVisibilityBridge {
     private int lastCleanMaxDist = -1;
     private long lastCleanArenaVersion = -1L;
     private boolean lastCleanBypassCaveCulling;
-    private boolean lastCleanMaskFarLodRings;
+    private RenderDebugFilter lastCleanRenderFilter = RenderDebugFilter.ALL;
     private int lastDispatchedCount = -1;
     private boolean lastDispatchWasClean;
     private boolean nativeVisibilityEnabled = true;
@@ -59,7 +60,7 @@ final class VanillaVisibilityBridge {
         lastCleanMaxDist = -1;
         lastCleanArenaVersion = -1L;
         lastCleanBypassCaveCulling = false;
-        lastCleanMaskFarLodRings = false;
+        lastCleanRenderFilter = RenderDebugFilter.ALL;
         lastDispatchedCount = -1;
         lastDispatchWasClean = false;
     }
@@ -153,15 +154,35 @@ final class VanillaVisibilityBridge {
             boolean maskFarLodRings,
             float angularVelocityDegPerSec
     ) {
+        return preparePrimaryCameraDispatch(
+                arena, maxBfsRadiusCap, maxFrustumDistance, frustumPlanes,
+                camX, camY, camZ, outSlots, bypassCaveCulling,
+                RenderDebugFilter.forDiffCompare(maskFarLodRings), angularVelocityDegPerSec);
+    }
+
+    int preparePrimaryCameraDispatch(
+            VmaRegionArena arena,
+            int maxBfsRadiusCap,
+            int maxFrustumDistance,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ,
+            int[] outSlots,
+            boolean bypassCaveCulling,
+            RenderDebugFilter renderFilter,
+            float angularVelocityDegPerSec
+    ) {
         Objects.requireNonNull(arena, "arena");
         Objects.requireNonNull(frustumPlanes, "frustumPlanes");
         Objects.requireNonNull(outSlots, "outSlots");
         if (!nativeVisibilityEnabled) {
             return -1;
         }
+        RenderDebugFilter effectiveFilter = renderFilter != null ? renderFilter : RenderDebugFilter.ALL;
         long arenaVer = arena.mutationVersion();
         if (lastCleanBypassCaveCulling == bypassCaveCulling
-                && lastCleanMaskFarLodRings == maskFarLodRings
+                && lastCleanRenderFilter.equals(effectiveFilter)
                 && !isDispatchDirty(frustumPlanes, maxFrustumDistance, camX, camY, camZ, arenaVer)
                 && lastDispatchedCount >= 0) {
             lastDispatchWasClean = true;
@@ -169,14 +190,14 @@ final class VanillaVisibilityBridge {
         }
         lastDispatchWasClean = false;
         lastCleanBypassCaveCulling = bypassCaveCulling;
-        lastCleanMaskFarLodRings = maskFarLodRings;
+        lastCleanRenderFilter = effectiveFilter;
 
         int safeMaxDist = Math.max(1, maxFrustumDistance);
         int bfsCap = Math.clamp(maxBfsRadiusCap, 1, SectionVisibilityTraverser.MAX_BFS_DISTANCE);
         int bfsMaxDist = Math.min(safeMaxDist, bfsCap);
         CameraView view = CameraView.of(
                 camX, camY, camZ, frustumPlanes, bfsMaxDist, safeMaxDist,
-                bypassCaveCulling, maskFarLodRings, angularVelocityDegPerSec);
+                bypassCaveCulling, effectiveFilter, angularVelocityDegPerSec);
         int count = traverser.traverse(arena, view, outSlots);
         markDispatchClean(frustumPlanes, maxFrustumDistance, camX, camY, camZ, arenaVer);
         lastDispatchedCount = count;

@@ -246,7 +246,13 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
             let slot = unpackPayloadOwnerSlot(payload40.x, payload40.y);
             let meta = uSectionMetas[slot];
             let localIdx = unpackPayloadLocalIndex(payload40.x);
-            var ringCol = unpackRgba8(kClipmapRingRgba[min(getSectionLod(meta), 4u)]).rgb;
+            let sectionLod = getSectionLod(meta);
+            var ringCol = unpackRgba8(kClipmapRingRgba[min(sectionLod, 4u)]).rgb;
+            if (sectionLod == 1u && sectionHasFine1mCells(meta))
+            {
+                // Distinct electric-cyan tint for L1-fine1m (1m cells) vs lime-green for L1-2m (2m cells).
+                ringCol = float3(0.12, 0.92, 0.96);
+            }
             var dirHint = 2u;
             if (streamType == PRIM_STREAM_STATIC_VOXEL)
             {

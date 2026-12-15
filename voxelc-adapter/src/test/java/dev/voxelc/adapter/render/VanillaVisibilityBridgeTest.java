@@ -3,6 +3,7 @@ package dev.voxelc.adapter.render;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
+import dev.voxelc.core.visibility.RenderDebugFilter;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
 import java.nio.ByteBuffer;
@@ -112,6 +113,51 @@ class VanillaVisibilityBridgeTest {
         assertEquals(0, VanillaVisibilityBridge.resolveEffectiveHiZMode(true, false));
         assertEquals(1, VanillaVisibilityBridge.resolveEffectiveHiZMode(true, true));
         assertTrue(VanillaVisibilityBridge.shouldResetHiZPrimeOnToggle(false, true));
+    }
+
+    @Test
+    void renderDebugFilterIsolatesPairwiseLodAndLod1Fine1mSubModesWithCacheInvalidation() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 64)) {
+            int nearLod0 = uploadSection(arena, new SectionKey(0, 0, -2), SectionVisibilityBuilder.ALL_VISIBLE, 0);
+            int lod1Fine = arena.uploadSection(SectionUploadPayload.builder(
+                            new SectionKey(0, 0, -18), 1L, _ -> true, _ -> 18)
+                    .voxelQuads(ByteBuffer.allocate(0), 0)
+                    .generalQuads(ByteBuffer.allocate(0), 0)
+                    .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE)
+                    .lodLevel(1)
+                    .fine1mCells(true)
+                    .build()).sectionSlot();
+            int lod1Coarse = arena.uploadSection(SectionUploadPayload.builder(
+                            new SectionKey(1, 0, -18), 1L, _ -> true, _ -> 18)
+                    .voxelQuads(ByteBuffer.allocate(0), 0)
+                    .generalQuads(ByteBuffer.allocate(0), 0)
+                    .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE)
+                    .lodLevel(1)
+                    .fine1mCells(false)
+                    .build()).sectionSlot();
+            int ringLod2 = uploadSection(arena, new SectionKey(0, 0, -32), SectionVisibilityBuilder.ALL_VISIBLE, 2);
+
+            VanillaVisibilityBridge bridge = new VanillaVisibilityBridge();
+            int[] outSlots = new int[64];
+            float[] planes = wideForwardFrustumPlanes();
+
+            RenderDebugFilter pair12 = RenderDebugFilter.pairwiseLod(1, 2);
+            int c12 = bridge.preparePrimaryCameraDispatch(
+                    arena, 8, 64, planes, 8.0, 8.0, 8.0, outSlots, false, pair12, 0.0f);
+            assertFalse(contains(outSlots, c12, nearLod0));
+            assertTrue(contains(outSlots, c12, lod1Fine));
+            assertTrue(contains(outSlots, c12, lod1Coarse));
+            assertTrue(contains(outSlots, c12, ringLod2));
+
+            RenderDebugFilter fineOnly = RenderDebugFilter.onlyLod(1).withLod1SubFilters(true, false);
+            int cFine = bridge.preparePrimaryCameraDispatch(
+                    arena, 8, 64, planes, 8.0, 8.0, 8.0, outSlots, false, fineOnly, 0.0f);
+            assertFalse(bridge.wasLastDispatchClean());
+            assertTrue(contains(outSlots, cFine, lod1Fine));
+            assertFalse(contains(outSlots, cFine, lod1Coarse));
+            assertFalse(contains(outSlots, cFine, ringLod2));
+        }
     }
 
     private static boolean contains(int[] arr, int count, int target) {

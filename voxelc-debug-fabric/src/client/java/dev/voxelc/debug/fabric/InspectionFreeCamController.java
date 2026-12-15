@@ -53,6 +53,23 @@ public final class InspectionFreeCamController {
         return state.isActive();
     }
 
+    /**
+     * Resolves the current bookmark pose: uses the detached FreeCam eye position (converted to player
+     * feet Y) and look angles when FreeCam is active, otherwise falls back to {@code mc.player}.
+     */
+    PoseLockState.PoseSpec resolveBookmarkPose(Minecraft mc) {
+        LocalPlayer p = mc.player;
+        if (state.isActive()) {
+            double eyeOffset = p.getEyeY() - p.getY();
+            return PoseLockState.PoseSpec.simple(
+                    state.x(), state.y() - eyeOffset, state.z(),
+                    state.yaw(), state.pitch());
+        }
+        return PoseLockState.PoseSpec.simple(
+                p.getX(), p.getY(), p.getZ(),
+                p.getYRot(), p.getXRot());
+    }
+
     /** Advances FreeCam WASD + Space/Shift motion once per render frame using live keyboard state. */
     public void onRenderFrame(Minecraft mc) {
         long now = System.nanoTime();

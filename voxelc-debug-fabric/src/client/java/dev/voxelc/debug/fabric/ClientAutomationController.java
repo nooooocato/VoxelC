@@ -30,6 +30,7 @@ import net.minecraft.client.renderer.chunk.CompiledSectionMesh;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.item.ItemStack;
 import org.lwjgl.system.MemoryStack;
@@ -43,6 +44,7 @@ import java.lang.management.ThreadInfo;
 import java.lang.management.ThreadMXBean;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -311,21 +313,30 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         return actionDispatcher.submitClientCommandAsync(actionName, task);
     }
 
-    /** Saves the current player pose as a named bookmark. */
+    /** Saves the current camera pose (FreeCam when active, else player) as a named bookmark. */
     public String saveCurrentBookmark(Minecraft mc, String name) {
         if (mc == null || mc.player == null) {
             return "Cannot save bookmark: no player in world";
         }
-        PoseLockState.PoseSpec pose = PoseLockState.PoseSpec.simple(
-                mc.player.getX(), mc.player.getY(), mc.player.getZ(),
-                mc.player.getYRot(), mc.player.getXRot());
-        bookmarkStore.put(new BookmarkStore.SceneBookmark(name, "Saved in-game", pose, currentHeldItemId(mc)));
-        return "Saved bookmark '" + name + "'";
+        boolean fromFreeCam = freeCamController.isActive();
+        PoseLockState.PoseSpec pose = freeCamController.resolveBookmarkPose(mc);
+        String desc = fromFreeCam ? "Saved in-game (FreeCam)" : "Saved in-game";
+        bookmarkStore.put(new BookmarkStore.SceneBookmark(name, desc, pose, currentHeldItemId(mc)));
+        return String.format(
+                Locale.ROOT,
+                "Saved bookmark '%s' @ (%.1f, %.1f, %.1f) yaw=%.1f pitch=%.1f%s",
+                name, pose.x(), pose.y(), pose.z(), pose.yaw(), pose.pitch(),
+                fromFreeCam ? " [FreeCam]" : "");
     }
 
-    /** Quick-saves a timestamped bookmark on {@code F6}. */
+    /** Quick-saves a timestamped bookmark on {@code F6} and notifies the player in chat + actionbar. */
     public void quickSaveBookmark(Minecraft mc) {
-        saveCurrentBookmark(mc, "quick_" + (System.currentTimeMillis() / 1_000L));
+        String msg = saveCurrentBookmark(mc, "quick_" + (System.currentTimeMillis() / 1_000L));
+        if (mc != null && mc.player != null) {
+            Component text = Component.literal("[VoxelC] " + msg);
+            mc.player.sendSystemMessage(text);
+            mc.player.sendOverlayMessage(text);
+        }
     }
 
     /** Teleports and locks pose to a saved bookmark by {@code name}. */

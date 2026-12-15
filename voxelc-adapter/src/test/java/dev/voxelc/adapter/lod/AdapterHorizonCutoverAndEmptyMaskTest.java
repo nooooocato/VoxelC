@@ -288,11 +288,16 @@ final class AdapterHorizonCutoverAndEmptyMaskTest {
         // while RD-edge diagonal corner (10, 4, -11) lacks a native L1 entry in RAM yet IS covered by its
         // cached parent LOD 2 super-node (8, 4, -12) covering [8..11, 4..7, -12..-9].
         int[] pal = {0xFFFFFFFF};
-        // Full 16x16 +Y top quad inside the 4x4 chunk LOD 2 super-node (so clipping to (10, 4, -11) yields quads!).
-        int fullSuperTopW0 = (2 << 20) | (15 << 16) | (15 << 12);
+        // Full 16x16 +Y top quads at y=0 (sy=4) AND y=4 (sy=5) inside the 4x4 chunk LOD 2 super-node:
+        // - Unbaked corner (10, 4, -11) MUST synthesize a DERIVED child (0 missingCols);
+        // - Baked column (9, -11) already has native L1 at sy=4 and NO native L1 at sy=5, so sy=5 MUST NOT
+        //   mint (or retain after async region load) a bogus LOD 2 DERIVED child that causes mixed-LOD columns!
+        int fullSuperSy4W0 = (2 << 20) | (15 << 16) | (15 << 12);
+        int fullSuperSy5W0 = (2 << 20) | (15 << 16) | (15 << 12) | (4 << 4);
         int solidW1 = 1 | (3 << QuadData.POROSITY_AO2_SHIFT);
         long parentLod2Key = PackedNodeKey.fromSection(2, 10, 4, -11); // origin (8, 4, -12)
         long neighborLod1Key = PackedNodeKey.packLod0(9, 4, -11);
+        long bakedColEmptySliceKey = PackedNodeKey.packLod0(9, 5, -11);
         long missingCornerLod1Key = PackedNodeKey.packLod0(10, 4, -11);
 
         try (VclodRegionDiskCache seeder = new VclodRegionDiskCache(tempDir, Lz4BlockCompressor.fast())) {
@@ -302,12 +307,12 @@ final class AdapterHorizonCutoverAndEmptyMaskTest {
                     neighborLod1Key, (byte) 1, SectionVisibilityBuilder.ALL_VISIBLE, (byte) 0xF0,
                     new int[]{(2 << 20) | (7 << 16) | (7 << 12), solidW1}, pal), 1L);
             seeder.flushAllSync();
-            // Directly write a full-footprint LOD 2 super-node covering [8..11, 4..7, -12..-9].
+            // Directly write a full-footprint LOD 2 super-node covering [8..11, 4..7, -12..-9] at sy=4 and sy=5.
             seeder.pyramidStore().writePage(2, 0, -1, 0, 0, List.of(
                     new dev.voxelc.lod.VclodV5Codec.PageNodeEntry(
                             parentLod2Key, (byte) 2, (byte) 0x0F, (byte) 0xF0,
-                            SectionVisibilityBuilder.ALL_VISIBLE, (short) 64, (short) 79,
-                            new int[]{fullSuperTopW0, solidW1}, new int[0], pal)),
+                            SectionVisibilityBuilder.ALL_VISIBLE, (short) 64, (short) 95,
+                            new int[]{fullSuperSy4W0, solidW1, fullSuperSy5W0, solidW1}, new int[0], pal)),
                     VclodCodec.IDENTITY_KEY_LOOKUP);
         }
 
@@ -315,23 +320,11 @@ final class AdapterHorizonCutoverAndEmptyMaskTest {
         try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir, Lz4BlockCompressor.fast());
              VmaRegionArena arena = new VmaRegionArena(backend, 16_384, 256)) {
             cache.switchWorldScope("sp_derived_corner__minecraft:overworld");
-            // Warm both LOD 1 region (1, -2) AND LOD 2 page (0, -1) into RAM (exact live RD-edge condition!).
-            cache.requestAsyncLod1RegionLoad(1, -2);
-            long deadline = System.nanoTime() + 5_000_000_000L;
-            while (!cache.isRegionLoadedInRam(1, -2) && System.nanoTime() < deadline) {
-                Thread.onSpinWait();
-            }
-            assertTrue(cache.isRegionLoadedInRam(1, -2), "Region (1,-2) must load into RAM");
+            // Warm ONLY LOD 2 page (0, -1) first so frame 1 straddling bootstrap runs BEFORE L1 region (1, -2)
+            // finishes async loading — reproducing temporary DERIVED proxies on (9, 4, -11) and (9, 5, -11)!
             cache.loadSuperNodePageSync(2, 0, -1);
 
             VclodPyramidDataSource source = new VclodPyramidDataSource(cache);
-            assertFalse(source.hasNodeData(missingCornerLod1Key, ResidencyTier.L1_2M),
-                    "Corner (10,4,-11) must genuinely lack native L1 data in RAM");
-            assertFalse(source.isDataLoadPending(missingCornerLod1Key, ResidencyTier.L1_2M),
-                    "Region (1,-2) is already loaded in RAM so disk load must not be pending");
-            assertTrue(source.hasNonEmptyTerrainInBounds(missingCornerLod1Key),
-                    "Loaded region lacking native L1 at (10,4,-11) must report terrain via cached parent super-node");
-
             AdapterHorizonArenaPort port = new AdapterHorizonArenaPort(arena, source);
             NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(port);
             ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
@@ -341,12 +334,31 @@ final class AdapterHorizonCutoverAndEmptyMaskTest {
             LodDesiredField.CameraFieldInput cam = new LodDesiredField.CameraFieldInput(
                     8.0, 72.0, 8.0, 1.0, 0.0, 0.0,
                     70.0f, 70.0f, 720, 1.5f, 12, 32, false, 1.0f, 12.0f, 2, 4, 7, false);
+            // Frame 1 triggers async load of region (1, -2) while synthesizing temporary DERIVED children.
+            controller.stepFrame(1L, cam, l0Mask, source);
+
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while (!cache.isRegionLoadedInRam(1, -2) && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            assertTrue(cache.isRegionLoadedInRam(1, -2), "Region (1,-2) must finish async load into RAM");
+            assertFalse(source.hasNodeData(missingCornerLod1Key, ResidencyTier.L1_2M),
+                    "Corner (10,4,-11) must genuinely lack native L1 data in RAM");
+            assertFalse(source.isDataLoadPending(missingCornerLod1Key, ResidencyTier.L1_2M),
+                    "Region (1,-2) is already loaded in RAM so disk load must not be pending");
+            assertTrue(source.hasNonEmptyTerrainInBounds(missingCornerLod1Key),
+                    "Unbaked column (10,-11) must report terrain via cached parent super-node");
+            assertFalse(source.hasNonEmptyTerrainInBounds(bakedColEmptySliceKey),
+                    "Baked column (9,-11) already has native L1 at sy=4; empty slice sy=5 must NOT fall back to L2");
+
             NestedMonotoneResidencyController.StepResult last = null;
-            for (long f = 1; f <= 6; f++) {
+            for (long f = 2; f <= 8; f++) {
                 last = controller.stepFrame(f, cam, l0Mask, source);
             }
 
             long missingCornerTiered = PackedNodeKey.withTier(missingCornerLod1Key, ResidencyTier.L1_2M);
+            long neighborTiered = PackedNodeKey.withTier(neighborLod1Key, ResidencyTier.L1_2M);
+            long bakedEmptySliceTiered = PackedNodeKey.withTier(bakedColEmptySliceKey, ResidencyTier.L1_2M);
             assertTrue(arena.findNodeSlot(missingCornerTiered) >= 0,
                     "Corner (10,4,-11) lacking native L1 must synthesize a resident DERIVED child in VRAM (0 missingCols)"
                             + " [telemetry=" + controller.cache().telemetrySnapshot()
@@ -355,6 +367,13 @@ final class AdapterHorizonCutoverAndEmptyMaskTest {
                             + ", lastUploads=" + (last != null ? last.emittedDelta().uploads().size() : -1) + "]");
             assertFalse(arena.isNodeHidden(missingCornerTiered));
             assertTrue(controller.cache().isDerivedChild(missingCornerTiered));
+
+            assertTrue(arena.findNodeSlot(neighborTiered) >= 0,
+                    "Neighbor (9,4,-11) must upgrade to resident native L1");
+            assertFalse(controller.cache().isDerivedChild(neighborTiered),
+                    "Neighbor (9,4,-11) must have upgraded from DERIVED to native L1");
+            assertEquals(-1, arena.findNodeSlot(bakedEmptySliceTiered),
+                    "Obsolete temporary DERIVED proxy at (9,5,-11) in baked column (9,-11) must be retired (0 mixedCols)");
         }
     }
 }

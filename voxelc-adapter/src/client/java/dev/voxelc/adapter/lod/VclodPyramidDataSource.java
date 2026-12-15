@@ -181,8 +181,14 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
             if (entry != null && hasRenderableQuads(entry)) {
                 return true;
             }
-            // Region is loaded in RAM, yet this section has no native L1 entry (e.g., RD-edge corner
-            // outside live Euclidean radius): fall back to cached/persisted ancestor super-node so
+            if (diskCache.hasLoadedColumnData(sx, sz)) {
+                // Column (sx, sz) already has native L1 sections baked in RAM; this specific sy slice
+                // has 0 native L1 quads (e.g., enclosed underground rock or sky air) and must NOT
+                // synthesize a redundant LOD 2 DERIVED child that creates same-column mixed LOD patchwork.
+                return false;
+            }
+            // Region is loaded in RAM, yet column (sx, sz) has zero native L1 data (e.g., unbaked RD-edge
+            // corner outside live Euclidean radius): fall back to cached/persisted ancestor super-node so
             // CutSetMaskSolver can synthesize a DERIVED child via ClipDerivedChildBuilder (while skipping
             // empty sky/bedrock sections whose bounds contain zero ancestor quads).
             VclodV5Codec.PageNodeEntry ancestor = findNearestCachedAncestorEntry(canonical);

@@ -173,7 +173,9 @@ public final class CutSetMaskSolver {
 
         // Phase 4: Pass-through COW halo re-bake & DERIVED->NATIVE in-place upgrades (0 net-new inflight, never paused).
         passThroughCowReplacements(cowReplacementTickets, cache, retireSet, uploads, plannedUploads);
-        upgradeDerivedNodesToNative(frameIndex, cache, dataSource, retireSet, uploads, plannedUploads, pendingWork);
+        upgradeDerivedNodesToNative(
+                frameIndex, cache, dataSource, retireSet, unhideSet, hideSet, plannedHides,
+                uploads, plannedUploads, pendingWork);
 
         // Phase 5: Urgent RD-edge splits & missing-sibling fills (uses ClipDerivedChildBuilder when native L1 absent).
         int physicalBudget = Math.max(0, physicalSlotHeadroom);
@@ -584,10 +586,14 @@ public final class CutSetMaskSolver {
             PyramidResidencyCache cache,
             PyramidDataSource dataSource,
             Set<Long> retireSet,
+            Set<Long> unhideSet,
+            Set<Long> hideSet,
+            List<PlannedHide> plannedHides,
             List<UploadTicket> uploads,
             List<PlannedUpload> plannedUploads,
             boolean[] pendingWork) {
         int upgraded = 0;
+        boolean retiredObsolete = false;
         for (PyramidResidencyCache.NodeEntry e : cache.allEntries()) {
             if (!e.derivedChild || containsKey(retireSet, e.tieredKey)) {
                 continue;
@@ -595,6 +601,14 @@ public final class CutSetMaskSolver {
             if (!dataSource.hasNodeData(e.canonicalKey, e.tier)) {
                 if (dataSource.isDataLoadPending(e.canonicalKey, e.tier)) {
                     pendingWork[0] = true;
+                } else if (!dataSource.hasNonEmptyTerrainInBounds(e.canonicalKey)) {
+                    // Async native L1 region load finished and confirmed this vertical slice is empty/culled
+                    // in a baked L1 column (e.g., enclosed underground section): retire the temporary DERIVED
+                    // proxy (0 B) so it never lingers as a mixed-LOD/ringMismatch ghost beneath native L1.
+                    retireSet.add(e.tieredKey);
+                    unhideSet.remove(e.tieredKey);
+                    hideSet.remove(e.tieredKey);
+                    retiredObsolete = true;
                 }
                 continue;
             }
@@ -617,6 +631,9 @@ public final class CutSetMaskSolver {
             plannedUploads.add(new PlannedUpload(
                     nativeReplace, e.parentTieredKey, e.state, e.zoomBoosted, e.hiddenByL0, false));
             upgraded++;
+        }
+        if (retiredObsolete) {
+            plannedHides.removeIf(h -> retireSet.contains(h.tieredKey()));
         }
     }
 

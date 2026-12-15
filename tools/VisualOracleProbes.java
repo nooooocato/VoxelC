@@ -792,6 +792,12 @@ final class VisualOracleProbes {
             }
         } finally {
             safeCommand(http, port, "fill 196 260 196 204 266 204 minecraft:air");
+            try {
+                ProbeCommand.setPoseOnly(http, port, 0.5, 135.0, 0.5, 15.0, 12.0, true);
+                ProbeCommand.waitForPendingZero(http, port, 12_000L);
+            } catch (Exception _) {
+                // Best effort pose/settle restoration
+            }
         }
         boolean strictPassed = cameraUnderSolidRoof && sampledPixels > 0 && underRoofLod1LeakCount == 0;
         boolean passed = reportOnly ? sampledPixels > 0 : strictPassed;
@@ -935,6 +941,7 @@ final class VisualOracleProbes {
                 VoxelCDebugCli.post(http, port, "/api/control/render-filter", "{\"reset\":true}", 15);
                 VoxelCDebugCli.post(http, port, "/api/control/freeze",
                         "{\"action\":\"unfreeze\",\"withFreecam\":true}", 15);
+                ProbeCommand.waitForPendingZero(http, port, 8_000L);
             } catch (Exception _) {
                 // Best effort FreeCam/freeze cleanup
             }

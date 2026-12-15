@@ -2,14 +2,19 @@ package dev.voxelc.adapter.storage;
 
 import dev.voxelc.adapter.lod.QuadtreeSectionPayloadBuilder;
 import dev.voxelc.core.arena.ArenaPoolId;
+import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.lod.MacroCard16;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.PackedSectionPayload;
 import dev.voxelc.core.lod.QuadtreeTileNode;
 import dev.voxelc.core.lod.SectionPayloadPacker;
+import dev.voxelc.core.lod.Stream1QuadList;
 import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.core.lod.VclodV5Codec;
 import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
@@ -18,11 +23,16 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -94,11 +104,11 @@ final class VclodRegionDiskCacheTest {
             List<VclodCodec.RegionEntry> r0 = reopened.loadRegion(0, 0);
             List<VclodCodec.RegionEntry> r1 = reopened.loadRegion(1, 0);
             assertEquals(1, r0.size());
-            assertEquals(key0, r0.get(0).sectionKey());
-            assertArrayEquals(quads, r0.get(0).packedVoxelQuads());
+            assertEquals(key0, r0.getFirst().sectionKey());
+            assertArrayEquals(quads, r0.getFirst().packedVoxelQuads());
             assertEquals(1, r1.size());
-            assertEquals(key1, r1.get(0).sectionKey());
-            assertEquals(3, r1.get(0).lodLevel());
+            assertEquals(key1, r1.getFirst().sectionKey());
+            assertEquals(3, r1.getFirst().lodLevel());
             // findSection is strictly RAM-only until warmed via async load:
             assertNull(reopened.findSection(key0, (byte) 2));
             reopened.requestAsyncRegionLoad(0, 0);
@@ -201,7 +211,7 @@ final class VclodRegionDiskCacheTest {
             assertEquals(0xF2, packed.stream0Hints().uniformLightByte());
 
             VmaRegionArena.ResidentSection resident = arena.uploadSection(
-                    dev.voxelc.core.arena.SectionUploadPayload.builder(
+                    SectionUploadPayload.builder(
                                     new VmaRegionArena.SectionKey(2, 4, -3), 1L, _ -> true, _ -> 10)
                             .voxelQuads(ByteBuffer.wrap(packed.voxelQuads()).order(ByteOrder.LITTLE_ENDIAN),
                                     packed.voxelQuadCount())
@@ -245,7 +255,7 @@ final class VclodRegionDiskCacheTest {
             assertFalse(reopened.hasRegionData(99, -99));
 
             // Warm region from disk first, then verify RAM-only nearest-LOD lookup + top-down collection.
-            java.util.List<VclodCodec.RegionEntry> topDown = new java.util.ArrayList<>();
+            List<VclodCodec.RegionEntry> topDown = new ArrayList<>();
             assertEquals(3, reopened.collectColumnBestLodEntries(20, -18, (byte) 3, topDown));
             VclodCodec.RegionEntry nearestTop = reopened.findNearestLodSection(colTop, (byte) 2);
             assertNotNull(nearestTop);
@@ -553,7 +563,7 @@ final class VclodRegionDiskCacheTest {
             cache.putEntry(new VclodCodec.RegionEntry(k4, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
             cache.putEntry(new VclodCodec.RegionEntry(k5, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
 
-            java.util.List<VclodCodec.RegionEntry> out = new java.util.ArrayList<>();
+            List<VclodCodec.RegionEntry> out = new ArrayList<>();
             // Under Track U1 (maxAllowedLod = 1): LOD 2 entries must NEVER leak!
             assertEquals(1, cache.collectLoadedColumnBestLodEntries(10, 12, (byte) 1, 1, out));
             assertEquals(1, out.getFirst().lodLevel());
@@ -589,7 +599,7 @@ final class VclodRegionDiskCacheTest {
             }
             // If voxelc-vclod-io outlived close(), recursive deletion fails on Windows with AccessDenied/DirectoryNotEmpty.
             try (var walk = Files.walk(subDir)) {
-                for (Path p : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
                     Files.deleteIfExists(p);
                 }
             }
@@ -655,7 +665,7 @@ final class VclodRegionDiskCacheTest {
             long topK = PackedNodeKey.packLod0(10, 5, 10);
             cache.putEntry(new VclodCodec.RegionEntry(topK, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
 
-            java.util.List<VclodCodec.RegionEntry> out = new java.util.ArrayList<>();
+            List<VclodCodec.RegionEntry> out = new ArrayList<>();
             assertEquals(9, cache.collectLoadedColumnBestLodEntries(10, 10, (byte) 1, 4, out));
             for (VclodCodec.RegionEntry e : out) {
                 assertEquals(1, e.lodLevel(), "Complete 9/10 LOD 1 column must beat 10/10 LOD 2 when preferredLod==1");
@@ -664,7 +674,7 @@ final class VclodRegionDiskCacheTest {
             // Same-scope switchWorldScope must be a true no-op (never retiring active pyramidStore segments!).
             VclodPyramidDiskStore store = new VclodPyramidDiskStore(
                     tempDir.resolve("pyr"), 64L * 1024L,
-                    dev.voxelc.core.lod.VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L);
+                    VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L);
             cache.setPyramidStore(store);
             cache.switchWorldScope("sp_forest__minecraft:overworld");
             assertEquals(0, store.pendingRetiredSegmentCount(),
@@ -690,25 +700,25 @@ final class VclodRegionDiskCacheTest {
         // Top (+Y, dir=2) 4x4 macro quad at (0, 0, 0), materialId = 1.
         int[] sampleQuads = {
                 (2 << 20) | (3 << 16) | (3 << 12),
-                1 | (3 << dev.voxelc.core.layout.QuadData.POROSITY_AO2_SHIFT)
+                1 | (3 << QuadData.POROSITY_AO2_SHIFT)
         };
         int[] sampleCards = {
-                dev.voxelc.core.lod.MacroCard16.packW0(4, 4, 4, 0, 0),
-                dev.voxelc.core.lod.MacroCard16.packW1(4, 4, 2, 1, true, false),
-                dev.voxelc.core.lod.MacroCard16.packW2(0xFFFFFF, 0xFF),
-                dev.voxelc.core.lod.MacroCard16.packW3(15, 0, 0, 0, 0, 3, 0, false, false, 1)
+                MacroCard16.packW0(4, 4, 4, 0, 0),
+                MacroCard16.packW1(4, 4, 2, 1, true, false),
+                MacroCard16.packW2(0xFFFFFF, 0xFF),
+                MacroCard16.packW3(15, 0, 0, 0, 0, 3, 0, false, false, 1)
         };
         int[] pal = {0xFFFFFFFF};
 
         // 1. Seed a pre-baked 256 m page (0, 0) containing 4 chunks (0..3, 0) + rolled-up LOD 2..4.
         try (VclodPyramidDiskStore seedStore = new VclodPyramidDiskStore(
                 pyramidDir, 128L * 1024L,
-                dev.voxelc.core.lod.VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L)) {
-            java.util.List<dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry> nodes = new java.util.ArrayList<>();
+                VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L)) {
+            List<VclodV5Codec.PageNodeEntry> nodes = new ArrayList<>();
             for (int cx = 0; cx < 4; cx++) {
-                long nk = dev.voxelc.core.layout.PackedNodeKey.fromSection(0, cx, 4, 0);
+                long nk = PackedNodeKey.fromSection(0, cx, 4, 0);
                 int[] cards = (cx == 0) ? sampleCards : new int[0];
-                nodes.add(new dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry(
+                nodes.add(new VclodV5Codec.PageNodeEntry(
                         nk, (byte) 1, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
                         (short) 64, (short) 79, sampleQuads, cards, pal));
             }
@@ -720,10 +730,10 @@ final class VclodRegionDiskCacheTest {
         try (VclodRegionDiskCache live = new VclodRegionDiskCache(tempDir)) {
             live.switchWorldScope(scopeId);
             live.updateCameraBounds(0, 0, 12);
-            dev.voxelc.core.lod.MacroVoxelDownsampler.DownsampledSection deltaSec =
-                    new dev.voxelc.core.lod.MacroVoxelDownsampler.DownsampledSection(
+            MacroVoxelDownsampler.DownsampledSection deltaSec =
+                    new MacroVoxelDownsampler.DownsampledSection(
                             1, sampleQuads, 1, pal, 1, 0, (byte) 0xF0, (short) 0x7FFF,
-                            dev.voxelc.core.lod.Stream1QuadList.EMPTY, new int[0], null, java.util.List.of());
+                            Stream1QuadList.EMPTY, new int[0], null, List.of());
             live.putDownsampledSection(PackedNodeKey.packLod0(4, 4, 0), deltaSec, (short) 0x7FFF, (byte) 0xF0, 10L);
             live.scheduleDueFlushesAsync(System.nanoTime() + 10_000_000_000L);
             live.flushAllSync();
@@ -734,7 +744,7 @@ final class VclodRegionDiskCacheTest {
                 "Pure-v5 cache must never create legacy r.*.vclod files");
         try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
             reopened.switchWorldScope(scopeId);
-            java.util.List<VclodCodec.RegionEntry> out = new java.util.ArrayList<>();
+            List<VclodCodec.RegionEntry> out = new ArrayList<>();
             for (int cx = 0; cx <= 4; cx++) {
                 assertTrue(reopened.collectColumnBestLodEntries(cx, 0, (byte) 1, out) > 0,
                         "Chunk (" + cx + ", 0) must survive live partial unload RMW merge in pyramid_v5");
@@ -761,7 +771,7 @@ final class VclodRegionDiskCacheTest {
                 var sc = verifyStore.offHeapScratch();
                 assertTrue(sc.decodedEntryCount() > 0);
                 for (int i = 0; i < sc.decodedEntryCount(); i++) {
-                    assertTrue(dev.voxelc.core.layout.PackedNodeKey.nodeShift(sc.entryNodeKey(i)) > 0,
+                    assertTrue(PackedNodeKey.nodeShift(sc.entryNodeKey(i)) > 0,
                             "LOD " + lod + " page must contain strictly canonical shift>0 super-nodes after live LOD 1 flush");
                 }
             }
@@ -772,7 +782,7 @@ final class VclodRegionDiskCacheTest {
     void untintedMacroSectionSkipsBiomePaletteAndCoarsePreferredLodIsNeverHijacked(@TempDir Path tempDir) {
         // Untinted stone quad (FLAG_BIOME_TINT == 0, biomeIdx == 0) with non-white page palette must allocate 0 biome bytes!
         int[] untintedQuads = {(2 << 20), 1};
-        int[] tintedQuads = {(2 << 20) | dev.voxelc.core.layout.QuadData.FLAG_BIOME_TINT, (1 << 24) | 1};
+        int[] tintedQuads = {(2 << 20) | QuadData.FLAG_BIOME_TINT, (1 << 24) | 1};
         int[] nonWhitePagePal = {0xFFFFFFFF, 0xFF79C05A, 0xFF3F76E4};
 
         var untintedEntry = new VclodCodec.RegionEntry(
@@ -791,7 +801,7 @@ final class VclodRegionDiskCacheTest {
             }
             cache.putEntry(new VclodCodec.RegionEntry(
                     PackedNodeKey.packLod0(4, 5, 4), (byte) 4, (short) 0x7FFF, (byte) 0xF0, untintedQuads, nonWhitePagePal), 1L);
-            java.util.List<VclodCodec.RegionEntry> out = new java.util.ArrayList<>();
+            List<VclodCodec.RegionEntry> out = new ArrayList<>();
             assertEquals(1, cache.collectLoadedColumnBestLodEntries(4, 4, (byte) 4, 4, out));
             assertEquals(4, out.getFirst().lodLevel(),
                     "Requested coarse LOD 4 must NOT be hijacked to LOD 2 just because LOD 2 has more vertical sy slices");
@@ -807,24 +817,24 @@ final class VclodRegionDiskCacheTest {
 
         int[] sampleQuads = {
                 (2 << 20) | (3 << 16) | (3 << 12),
-                1 | (3 << dev.voxelc.core.layout.QuadData.POROSITY_AO2_SHIFT)
+                1 | (3 << QuadData.POROSITY_AO2_SHIFT)
         };
         int[] sampleCards = {
-                dev.voxelc.core.lod.MacroCard16.packW0(4, 4, 4, 0, 0),
-                dev.voxelc.core.lod.MacroCard16.packW1(8, 8, 2, 1, true, false),
-                dev.voxelc.core.lod.MacroCard16.packW2(0xFFFFFF, 0xFF),
-                dev.voxelc.core.lod.MacroCard16.packW3(15, 0, 0, 0, 0,
-                        dev.voxelc.core.lod.MacroCard16.PRIO_P1_FENCE_GRATE, 0, false, false, 1)
+                MacroCard16.packW0(4, 4, 4, 0, 0),
+                MacroCard16.packW1(8, 8, 2, 1, true, false),
+                MacroCard16.packW2(0xFFFFFF, 0xFF),
+                MacroCard16.packW3(15, 0, 0, 0, 0,
+                        MacroCard16.PRIO_P1_FENCE_GRATE, 0, false, false, 1)
         };
         int[] pal = {0xFFFFFFFF};
 
         try (VclodPyramidDiskStore seedStore = new VclodPyramidDiskStore(
                 pyramidDir, 128L * 1024L,
-                dev.voxelc.core.lod.VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L)) {
-            List<dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry> nodes = new java.util.ArrayList<>();
+                VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L)) {
+            List<VclodV5Codec.PageNodeEntry> nodes = new ArrayList<>();
             for (int cx = 0; cx < 4; cx++) {
-                long nk = dev.voxelc.core.layout.PackedNodeKey.fromSection(0, cx, 4, 0);
-                nodes.add(new dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry(
+                long nk = PackedNodeKey.fromSection(0, cx, 4, 0);
+                nodes.add(new VclodV5Codec.PageNodeEntry(
                         nk, (byte) 1, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
                         (short) 64, (short) 79, sampleQuads, cx == 0 ? sampleCards : new int[0], pal));
             }
@@ -852,24 +862,24 @@ final class VclodRegionDiskCacheTest {
             assertFalse(cache.isRegionLoadedInRam(0, 0),
                     "Loading LOD 4 super-node page must NOT trigger full LOD 1 region RAM decode");
 
-            List<Long> notified = new java.util.ArrayList<>();
+            List<Long> notified = new ArrayList<>();
             assertTrue(cache.drainRecentlyLoadedSuperNodePages(notified::add) >= 1);
-            assertTrue(notified.contains(dev.voxelc.core.lod.VclodV5Codec.packPageKey(4, 0, 0)));
+            assertTrue(notified.contains(VclodV5Codec.packPageKey(4, 0, 0)));
 
-            List<dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry> lod4Entries = cache.getSuperNodePageEntries(4, 0, 0);
+            List<VclodV5Codec.PageNodeEntry> lod4Entries = cache.getSuperNodePageEntries(4, 0, 0);
             assertNotNull(lod4Entries);
             assertFalse(lod4Entries.isEmpty());
             for (var e : lod4Entries) {
                 assertEquals(4, e.lodLevel());
-                assertEquals(4, dev.voxelc.core.layout.PackedNodeKey.nodeShift(e.nodeKey()));
+                assertEquals(4, PackedNodeKey.nodeShift(e.nodeKey()));
             }
 
-            List<dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry> lod2Entries = cache.loadSuperNodePageSync(2, 0, 0);
+            List<VclodV5Codec.PageNodeEntry> lod2Entries = cache.loadSuperNodePageSync(2, 0, 0);
             assertFalse(lod2Entries.isEmpty());
             boolean anyLod2CardPacked = false;
             for (var e : lod2Entries) {
                 assertEquals(2, e.lodLevel());
-                assertEquals(2, dev.voxelc.core.layout.PackedNodeKey.nodeShift(e.nodeKey()));
+                assertEquals(2, PackedNodeKey.nodeShift(e.nodeKey()));
                 var packed = SectionPayloadPacker.packSuperNodeEntry(e, null);
                 assertTrue(packed.voxelQuadCount() > 0 || packed.generalQuadCount() > 0);
                 if (packed.generalQuadCount() > 0) {
@@ -891,15 +901,15 @@ final class VclodRegionDiskCacheTest {
         int totalPages = (VclodRegionDiskCache.MAX_CLEAN_RAM_REGIONS / 2) + 20;
         try (VclodPyramidDiskStore seedStore = new VclodPyramidDiskStore(
                 pyramidDir, 256L * 1024L,
-                dev.voxelc.core.lod.VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L)) {
+                VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L)) {
             for (int px = 0; px < totalPages; px++) {
-                List<dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry> nodes = new java.util.ArrayList<>();
+                List<VclodV5Codec.PageNodeEntry> nodes = new ArrayList<>();
                 // Populate all 4 sibling 8x8 regions inside each 16x16 page (rx = 2*px, 2*px+1; rz = 0, 1).
                 for (int dz = 0; dz < 16; dz += 8) {
                     for (int dx = 0; dx < 16; dx += 8) {
                         int cx = (px << 4) + dx;
-                        long nk = dev.voxelc.core.layout.PackedNodeKey.fromSection(0, cx, 4, dz);
-                        nodes.add(new dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry(
+                        long nk = PackedNodeKey.fromSection(0, cx, 4, dz);
+                        nodes.add(new VclodV5Codec.PageNodeEntry(
                                 nk, (byte) 1, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
                                 (short) 64, (short) 79, sampleQuads, new int[0], pal));
                     }
@@ -939,22 +949,22 @@ final class VclodRegionDiskCacheTest {
         int[] pal = {0xFFFFFFFF};
         try (VclodPyramidDiskStore store = new VclodPyramidDiskStore(
                 pyramidDir, 64L * 1024L,
-                dev.voxelc.core.lod.VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L)) {
+                VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L)) {
             int pageCount = 8;
             for (int px = 0; px < pageCount; px++) {
                 int[] quads = {(2 << 20) | (3 << 16) | (3 << 12), 1 + px};
-                long nk = dev.voxelc.core.layout.PackedNodeKey.fromSection(0, px << 4, 4, 0);
-                var entry = new dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry(
+                long nk = PackedNodeKey.fromSection(0, px << 4, 4, 0);
+                var entry = new VclodV5Codec.PageNodeEntry(
                         nk, (byte) 1, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
                         (short) 64, (short) 79, quads, new int[0], pal);
                 assertTrue(store.seedLod1PageAndRollupParentsUnbounded(
                         px, 0, List.of(entry), VclodCodec.IDENTITY_KEY_LOOKUP, () -> false) >= 1);
             }
 
-            java.util.concurrent.atomic.AtomicBoolean running = new java.util.concurrent.atomic.AtomicBoolean(true);
-            java.util.concurrent.atomic.AtomicReference<Throwable> failure = new java.util.concurrent.atomic.AtomicReference<>();
-            java.util.concurrent.atomic.AtomicInteger totalReads = new java.util.concurrent.atomic.AtomicInteger(0);
-            java.util.concurrent.atomic.AtomicInteger successfulHits = new java.util.concurrent.atomic.AtomicInteger(0);
+            AtomicBoolean running = new AtomicBoolean(true);
+            AtomicReference<Throwable> failure = new AtomicReference<>();
+            AtomicInteger totalReads = new AtomicInteger(0);
+            AtomicInteger successfulHits = new AtomicInteger(0);
 
             Thread[] readers = new Thread[2];
             for (int r = 0; r < readers.length; r++) {
@@ -993,8 +1003,8 @@ final class VclodRegionDiskCacheTest {
             for (int round = 0; round < 16 && failure.get() == null; round++) {
                 int px = round % pageCount;
                 int[] updatedQuads = {(2 << 20) | (3 << 16) | (3 << 12), 100 + round};
-                long nk = dev.voxelc.core.layout.PackedNodeKey.fromSection(0, px << 4, 4, 0);
-                var entry = new dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry(
+                long nk = PackedNodeKey.fromSection(0, px << 4, 4, 0);
+                var entry = new VclodV5Codec.PageNodeEntry(
                         nk, (byte) 1, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
                         (short) 64, (short) 79, updatedQuads, new int[0], pal);
                 store.seedLod1PageAndRollupParentsUnbounded(
@@ -1113,25 +1123,25 @@ final class VclodRegionDiskCacheTest {
         Path pyramidDir = tempDir.resolve(VclodRegionDiskCache.sanitizeScopeId(scopeId)).resolve("pyramid_v5");
         int[] sampleQuads = {(2 << 20) | (3 << 16) | (3 << 12), 1};
         int[] sampleCards = {
-                dev.voxelc.core.lod.MacroCard16.packW0(4, 4, 4, 0, 0),
-                dev.voxelc.core.lod.MacroCard16.packW1(8, 8, 2, 1, true, false),
-                dev.voxelc.core.lod.MacroCard16.packW2(0xFFFFFF, 0xFF),
-                dev.voxelc.core.lod.MacroCard16.packW3(15, 0, 0, 0, 0,
-                        dev.voxelc.core.lod.MacroCard16.PRIO_P1_FENCE_GRATE, 0, false, false, 1)
+                MacroCard16.packW0(4, 4, 4, 0, 0),
+                MacroCard16.packW1(8, 8, 2, 1, true, false),
+                MacroCard16.packW2(0xFFFFFF, 0xFF),
+                MacroCard16.packW3(15, 0, 0, 0, 0,
+                        MacroCard16.PRIO_P1_FENCE_GRATE, 0, false, false, 1)
         };
         int[] pal = {0xFFFFFFFF};
         try (VclodPyramidDiskStore seedStore = new VclodPyramidDiskStore(
                 pyramidDir, 256L * 1024L,
-                dev.voxelc.core.lod.VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L)) {
-            long nk = dev.voxelc.core.layout.PackedNodeKey.fromSection(0, 0, 4, 0);
-            var entry = new dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry(
+                VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L)) {
+            long nk = PackedNodeKey.fromSection(0, 0, 4, 0);
+            var entry = new VclodV5Codec.PageNodeEntry(
                     nk, (byte) 1, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
                     (short) 64, (short) 79, sampleQuads, sampleCards, pal);
             seedStore.seedLod1PageAndRollupParentsUnbounded(
                     0, 0, List.of(entry), VclodCodec.IDENTITY_KEY_LOOKUP, () -> false);
         }
 
-        java.util.concurrent.atomic.AtomicInteger uvCalls = new java.util.concurrent.atomic.AtomicInteger(0);
+        AtomicInteger uvCalls = new AtomicInteger(0);
         try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
             cache.switchWorldScope(scopeId);
             cache.setMaterialUvLookup((matId, outUv4) -> {

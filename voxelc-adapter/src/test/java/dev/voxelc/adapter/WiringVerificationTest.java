@@ -10,7 +10,6 @@ import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.CompiledPipelineBundle;
 import dev.voxelc.adapter.render.ShaderPipelineManager;
-import dev.voxelc.adapter.world.FluidQuadExtractor;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.SubchunkExtractor;
 import dev.voxelc.adapter.world.TerrainCoordinator;
@@ -25,7 +24,6 @@ import dev.voxelc.api.TelemetrySink;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.meshing.GreedyMesher;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.shader.ShaderPackHotReloadBridge;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
@@ -41,9 +39,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -52,9 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * Non-mock integration verification suite locking down VoxelC's Composition Root wiring,

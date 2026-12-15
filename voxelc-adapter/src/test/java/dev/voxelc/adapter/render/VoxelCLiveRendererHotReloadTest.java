@@ -9,7 +9,6 @@ import dev.voxelc.api.ConfigTable;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import org.junit.jupiter.api.Test;
 
-import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;

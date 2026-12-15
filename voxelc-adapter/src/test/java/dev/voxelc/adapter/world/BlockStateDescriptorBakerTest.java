@@ -1,11 +1,26 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.adapter.registry.BlockRenderProfile;
+import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.BambooStalkBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.DoublePlantBlock;
+import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.RotatedPillarBlock;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.state.properties.BambooLeaves;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -74,24 +89,24 @@ final class BlockStateDescriptorBakerTest {
         assertTrue(table.hasFlag(leavesId, BlockStateFlagBit.FOLIAGE_CANOPY));
         assertTrue(table.hasFlag(leavesId, BlockStateFlagBit.CUTOUT));
         var leavesProfile = assets.blockProfiles().resolve(Blocks.OAK_LEAVES.defaultBlockState());
-        assertEquals(dev.voxelc.adapter.registry.BlockRenderProfile.StreamRoute.STREAM1_STATIC_MODEL,
+        assertEquals(BlockRenderProfile.StreamRoute.STREAM1_STATIC_MODEL,
                 leavesProfile.streamRoute(), "OAK_LEAVES must route to STREAM1_STATIC_MODEL");
-        assertEquals(dev.voxelc.core.layout.GeneralQuadLayout.LAYER_CUTOUT,
+        assertEquals(GeneralQuadLayout.LAYER_CUTOUT,
                 leavesProfile.renderLayer(),
                 "OAK_LEAVES BlockRenderProfile must resolve to LAYER_CUTOUT (canOcclude="
                         + Blocks.OAK_LEAVES.defaultBlockState().canOcclude() + ")");
         assertTrue(Blocks.OAK_LEAVES.defaultBlockState().isCollisionShapeFullBlock(
-                        net.minecraft.world.level.EmptyBlockGetter.INSTANCE,
-                        net.minecraft.core.BlockPos.ZERO),
+                        EmptyBlockGetter.INSTANCE,
+                        BlockPos.ZERO),
                 "OAK_LEAVES must have full collision cube");
         assertTrue(Blocks.SPRUCE_LEAVES.defaultBlockState().isCollisionShapeFullBlock(
-                        net.minecraft.world.level.EmptyBlockGetter.INSTANCE,
-                        net.minecraft.core.BlockPos.ZERO),
+                        EmptyBlockGetter.INSTANCE,
+                        BlockPos.ZERO),
                 "SPRUCE_LEAVES must have full collision cube");
         assertTrue(Block.shouldRenderFace(
                         Blocks.OAK_LEAVES.defaultBlockState(),
                         Blocks.OAK_LEAVES.defaultBlockState(),
-                        net.minecraft.core.Direction.EAST),
+                        Direction.EAST),
                 "OAK_LEAVES -> OAK_LEAVES shouldRenderFace");
 
         int portalId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.NETHER_PORTAL.defaultBlockState());
@@ -105,8 +120,8 @@ final class BlockStateDescriptorBakerTest {
 
         int leafyBambooId = Block.BLOCK_STATE_REGISTRY.getId(
                 Blocks.BAMBOO.defaultBlockState().setValue(
-                        net.minecraft.world.level.block.BambooStalkBlock.LEAVES,
-                        net.minecraft.world.level.block.state.properties.BambooLeaves.LARGE));
+                        BambooStalkBlock.LEAVES,
+                        BambooLeaves.LARGE));
         assertTrue(table.hasFlag(leafyBambooId, BlockStateFlagBit.VERTICAL_COLUMN));
         assertTrue(table.hasFlag(leafyBambooId, BlockStateFlagBit.FOLIAGE_CANOPY),
                 "Leafy BambooStalkBlock must also carry FOLIAGE_CANOPY");
@@ -123,10 +138,10 @@ final class BlockStateDescriptorBakerTest {
         // VERTICAL_LOG marks axis=Y logs, and VERTICAL_COLUMN is restricted to non-cube stalks.
         int naturalOakLeavesId = Block.BLOCK_STATE_REGISTRY.getId(
                 Blocks.OAK_LEAVES.defaultBlockState().setValue(
-                        net.minecraft.world.level.block.LeavesBlock.PERSISTENT, false));
+                        LeavesBlock.PERSISTENT, false));
         int persistentOakLeavesId = Block.BLOCK_STATE_REGISTRY.getId(
                 Blocks.OAK_LEAVES.defaultBlockState().setValue(
-                        net.minecraft.world.level.block.LeavesBlock.PERSISTENT, true));
+                        LeavesBlock.PERSISTENT, true));
         assertTrue(table.hasFlag(naturalOakLeavesId, BlockStateFlagBit.NATURAL_LEAVES),
                 "Natural (persistent=false) leaves must set NATURAL_LEAVES");
         assertFalse(table.hasFlag(persistentOakLeavesId, BlockStateFlagBit.NATURAL_LEAVES),
@@ -134,12 +149,12 @@ final class BlockStateDescriptorBakerTest {
 
         int verticalOakLogId = Block.BLOCK_STATE_REGISTRY.getId(
                 Blocks.OAK_LOG.defaultBlockState().setValue(
-                        net.minecraft.world.level.block.RotatedPillarBlock.AXIS,
-                        net.minecraft.core.Direction.Axis.Y));
+                        RotatedPillarBlock.AXIS,
+                        Direction.Axis.Y));
         int horizontalOakLogId = Block.BLOCK_STATE_REGISTRY.getId(
                 Blocks.OAK_LOG.defaultBlockState().setValue(
-                        net.minecraft.world.level.block.RotatedPillarBlock.AXIS,
-                        net.minecraft.core.Direction.Axis.X));
+                        RotatedPillarBlock.AXIS,
+                        Direction.Axis.X));
         assertTrue(table.hasFlag(verticalOakLogId, BlockStateFlagBit.VERTICAL_LOG),
                 "Vertical (axis=Y) log must set VERTICAL_LOG");
         assertFalse(table.hasFlag(verticalOakLogId, BlockStateFlagBit.VERTICAL_COLUMN),
@@ -153,8 +168,8 @@ final class BlockStateDescriptorBakerTest {
 
         int tallGrassUpperId = Block.BLOCK_STATE_REGISTRY.getId(
                 Blocks.TALL_GRASS.defaultBlockState().setValue(
-                        net.minecraft.world.level.block.DoublePlantBlock.HALF,
-                        net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER));
+                        DoublePlantBlock.HALF,
+                        DoubleBlockHalf.UPPER));
         assertTrue(table.hasFlag(tallGrassUpperId, BlockStateFlagBit.DOUBLE_PLANT_UPPER),
                 "Upper half of DoublePlantBlock must carry DOUBLE_PLANT_UPPER for single-column dedup");
     }
@@ -174,12 +189,12 @@ final class BlockStateDescriptorBakerTest {
 
         int tallLowerId = Block.BLOCK_STATE_REGISTRY.getId(
                 Blocks.TALL_GRASS.defaultBlockState().setValue(
-                        net.minecraft.world.level.block.DoublePlantBlock.HALF,
-                        net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER));
+                        DoublePlantBlock.HALF,
+                        DoubleBlockHalf.LOWER));
         int tallUpperId = Block.BLOCK_STATE_REGISTRY.getId(
                 Blocks.TALL_GRASS.defaultBlockState().setValue(
-                        net.minecraft.world.level.block.DoublePlantBlock.HALF,
-                        net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER));
+                        DoublePlantBlock.HALF,
+                        DoubleBlockHalf.UPPER));
         assertTrue(table.lodProxyMaterialId(tallLowerId) > 0, "TALL_GRASS[lower] must have non-zero matId");
         assertTrue(table.lodProxyMaterialId(tallUpperId) > 0, "TALL_GRASS[upper] must have non-zero matId");
         assertTrue(table.lodProxyMaterialId(tallLowerId) != table.lodProxyMaterialId(tallUpperId),
@@ -189,9 +204,9 @@ final class BlockStateDescriptorBakerTest {
         assertTrue(table.lodProxyMaterialId(poppyId) > 0, "POPPY must resolve a non-zero proxy material ID");
 
         int wheatAge0Id = Block.BLOCK_STATE_REGISTRY.getId(
-                Blocks.WHEAT.defaultBlockState().setValue(net.minecraft.world.level.block.CropBlock.AGE, 0));
+                Blocks.WHEAT.defaultBlockState().setValue(CropBlock.AGE, 0));
         int wheatAge7Id = Block.BLOCK_STATE_REGISTRY.getId(
-                Blocks.WHEAT.defaultBlockState().setValue(net.minecraft.world.level.block.CropBlock.AGE, 7));
+                Blocks.WHEAT.defaultBlockState().setValue(CropBlock.AGE, 7));
         assertTrue(table.lodProxyMaterialId(wheatAge0Id) > 0 && table.lodProxyMaterialId(wheatAge7Id) > 0,
                 "WHEAT stages must resolve non-zero proxy material IDs");
         assertTrue(table.lodProxyMaterialId(wheatAge0Id) != table.lodProxyMaterialId(wheatAge7Id),
@@ -217,12 +232,12 @@ final class BlockStateDescriptorBakerTest {
         int grassId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.GRASS_BLOCK.defaultBlockState());
         int bottomSlabId = Block.BLOCK_STATE_REGISTRY.getId(
                 Blocks.OAK_SLAB.defaultBlockState().setValue(
-                        net.minecraft.world.level.block.SlabBlock.TYPE,
-                        net.minecraft.world.level.block.state.properties.SlabType.BOTTOM));
+                        SlabBlock.TYPE,
+                        SlabType.BOTTOM));
         int topSlabId = Block.BLOCK_STATE_REGISTRY.getId(
                 Blocks.OAK_SLAB.defaultBlockState().setValue(
-                        net.minecraft.world.level.block.SlabBlock.TYPE,
-                        net.minecraft.world.level.block.state.properties.SlabType.TOP));
+                        SlabBlock.TYPE,
+                        SlabType.TOP));
         int snowLayerId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.SNOW.defaultBlockState());
         int lanternId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.LANTERN.defaultBlockState());
         int farmlandId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.FARMLAND.defaultBlockState());
@@ -241,9 +256,9 @@ final class BlockStateDescriptorBakerTest {
         for (int d = 0; d < 6; d++) {
             assertTrue(table.faceMat(grassId, d) > 0, "Grass faceMat[" + d + "] must be non-zero");
         }
-        assertTrue(table.isFaceTinted(grassId, dev.voxelc.core.layout.QuadDirection.UP),
+        assertTrue(table.isFaceTinted(grassId, QuadDirection.UP),
                 "Grass UP face must be tinted in faceTintMask6");
-        assertFalse(table.isFaceTinted(grassId, dev.voxelc.core.layout.QuadDirection.DOWN),
+        assertFalse(table.isFaceTinted(grassId, QuadDirection.DOWN),
                 "Grass DOWN face must NOT be tinted in faceTintMask6");
 
         // 4x4x4 modelMask4x4x4 occupancy

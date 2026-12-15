@@ -3,6 +3,7 @@ package dev.voxelc.adapter.world;
 import dev.voxelc.adapter.lod.RadialHorizonQuadtreeStreamer;
 import dev.voxelc.adapter.storage.VclodRegionDiskCache;
 import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.lod.VclodCodec;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -24,7 +25,7 @@ final class LiveChunkUnloadRescuerTest {
     private static VclodCodec.RegionEntry lod1Entry(int sx, int sy, int sz) {
         int[] quads = {
                 (2 << 20) | (3 << 16) | (3 << 12) | (sx & 7),
-                1 | (3 << dev.voxelc.core.layout.QuadData.POROSITY_AO2_SHIFT)
+                1 | (3 << QuadData.POROSITY_AO2_SHIFT)
         };
         return new VclodCodec.RegionEntry(
                 PackedNodeKey.packLod0(sx, sy, sz), (byte) 1, (short) 0x7FFF, (byte) 0xF0,

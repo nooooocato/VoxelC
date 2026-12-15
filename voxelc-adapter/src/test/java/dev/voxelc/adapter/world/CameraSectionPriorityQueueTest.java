@@ -38,7 +38,7 @@ final class CameraSectionPriorityQueueTest {
 
         List<TerrainCoordinator.QueuedSection> popped = queue.popBatch(3, 1L, () -> false, _ -> {});
         assertEquals(3, popped.size());
-        assertEquals(5, popped.get(0).sectionZ());
+        assertEquals(5, popped.getFirst().sectionZ());
         assertEquals(5, popped.get(1).sectionX());
         assertEquals(-5, popped.get(2).sectionZ());
     }
@@ -64,7 +64,7 @@ final class CameraSectionPriorityQueueTest {
 
         List<TerrainCoordinator.QueuedSection> popped = queue.popBatch(10, 1L, () -> false, _ -> removed.incrementAndGet());
         assertEquals(1, popped.size());
-        assertEquals(20L, popped.get(0).seq());
+        assertEquals(20L, popped.getFirst().seq());
         assertEquals(2, removed.get());
         assertEquals(0, queue.size());
     }
@@ -124,7 +124,7 @@ final class CameraSectionPriorityQueueTest {
 
         List<TerrainCoordinator.QueuedSection> popped = queue.popBatch(1, 1L, () -> false, _ -> removed.incrementAndGet());
         assertEquals(1, popped.size());
-        assertEquals(1, popped.get(0).sectionZ(), "Closest section must be popped first");
+        assertEquals(1, popped.getFirst().sectionZ(), "Closest section must be popped first");
         assertEquals(7, queue.size(), "Queue must trim excess farthest sections down to maxQueuedSections - popped");
         assertEquals(13, removed.get(), "1 popped + 12 trimmed sections must invoke onRemovedKey");
     }

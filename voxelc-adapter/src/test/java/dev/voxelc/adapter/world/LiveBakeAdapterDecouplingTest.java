@@ -2,7 +2,6 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.adapter.storage.VclodRegionDiskCache;
 import dev.voxelc.core.layout.PackedNodeKey;
-import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.SectionPayloadPacker;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.streaming.VoxelSectionSnapshot;
@@ -17,9 +16,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.SharedConstants;
-import net.minecraft.core.Holder;
 import net.minecraft.server.Bootstrap;
-import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -31,7 +28,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;

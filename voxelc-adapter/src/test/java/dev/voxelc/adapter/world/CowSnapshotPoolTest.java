@@ -1,10 +1,12 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.lod.SectionPayloadPacker;
-import dev.voxelc.core.lod.Stream1QuadList;
+import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.server.Bootstrap;
-import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -12,16 +14,22 @@ import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.PalettedContainerRO;
 import net.minecraft.world.level.chunk.Strategy;
+import net.minecraft.world.level.lighting.LayerLightEventListener;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Supplier;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -164,8 +172,8 @@ final class CowSnapshotPoolTest {
         CowSectionSnapshot asyncSnap = CowSectionSnapshot.fromContainers(
                 3, 4, 3, -64, 384, 1L, 2L, false, 0, states, biomes, sky, block);
 
-        java.util.concurrent.atomic.AtomicBoolean syncAliveDuringPack = new java.util.concurrent.atomic.AtomicBoolean();
-        java.util.concurrent.atomic.AtomicBoolean asyncAliveDuringPack = new java.util.concurrent.atomic.AtomicBoolean();
+        AtomicBoolean syncAliveDuringPack = new AtomicBoolean();
+        AtomicBoolean asyncAliveDuringPack = new AtomicBoolean();
         CountDownLatch asyncDone = new CountDownLatch(1);
 
         try (TerrainCoordinator coordinator = new TerrainCoordinator(1, 16L * 1024L * 1024L, 16)) {
@@ -178,7 +186,7 @@ final class CowSnapshotPoolTest {
                     "Sync high-priority packed task must run extract+pack before CowSectionSnapshot.release()");
             assertTrue(syncSnap.isReleased(),
                     "Sync high-priority packed task must release snapshot right after packing");
-            org.junit.jupiter.api.Assertions.assertNotNull(
+            assertNotNull(
                     coordinator.pollSyncUpload(), "Sync packed upload must be immediately available");
 
             coordinator.enqueuePackedSection(3, 4, 3, true, 0L,
@@ -215,9 +223,9 @@ final class CowSnapshotPoolTest {
                 4, 4, 4, -64, 384, 1L, 10L, false, 0, states, biomes, sky, block);
         CountDownLatch workerEntered = new CountDownLatch(1);
         CountDownLatch cancelDone = new CountDownLatch(1);
-        java.util.concurrent.atomic.AtomicBoolean retainSucceeded = new java.util.concurrent.atomic.AtomicBoolean();
-        java.util.concurrent.atomic.AtomicReference<Throwable> workerError =
-                new java.util.concurrent.atomic.AtomicReference<>();
+        AtomicBoolean retainSucceeded = new AtomicBoolean();
+        AtomicReference<Throwable> workerError =
+                new AtomicReference<>();
 
         var supplier = CowSectionSnapshot.wrapReleaseTask(snap, s -> {
             workerEntered.countDown();
@@ -242,7 +250,7 @@ final class CowSnapshotPoolTest {
         cancelDone.countDown();
         worker.join(3000);
 
-        org.junit.jupiter.api.Assertions.assertNull(workerError.get(),
+        assertNull(workerError.get(),
                 "Concurrent cancel must never cause IllegalStateException on snapshot.retain()");
         assertTrue(retainSucceeded.get(), "Snapshot must stay retainable while worker executes");
         assertTrue(snap.isReleased(), "Snapshot must release cleanly once worker exits");
@@ -252,31 +260,31 @@ final class CowSnapshotPoolTest {
                 5, 4, 5, -64, 384, 1L, 11L, false, 0, states, biomes, sky, block);
         var cancelledSupplier = CowSectionSnapshot.wrapReleaseTask(cancelledSnap, _ -> "should-not-run");
         CowSectionSnapshot.releaseIfAutoCloseable(cancelledSupplier);
-        org.junit.jupiter.api.Assertions.assertNull(cancelledSupplier.get(),
+        assertNull(cancelledSupplier.get(),
                 "Cancelled supplier must return null without executing on a released snapshot");
     }
 
     @Test
     void frameLightLayerCacheDeduplicatesQueriesWithinFrameAndClearsOnExit() {
-        java.util.concurrent.atomic.AtomicInteger skyCalls = new java.util.concurrent.atomic.AtomicInteger();
-        java.util.concurrent.atomic.AtomicInteger blkCalls = new java.util.concurrent.atomic.AtomicInteger();
+        AtomicInteger skyCalls = new AtomicInteger();
+        AtomicInteger blkCalls = new AtomicInteger();
         DataLayer skyLayer = new DataLayer(15);
         DataLayer blkLayer = new DataLayer(7);
-        net.minecraft.world.level.lighting.LayerLightEventListener skyListener =
-                new net.minecraft.world.level.lighting.LayerLightEventListener() {
+        LayerLightEventListener skyListener =
+                new LayerLightEventListener() {
                     @Override
-                    public DataLayer getDataLayerData(net.minecraft.core.SectionPos pos) {
+                    public DataLayer getDataLayerData(SectionPos pos) {
                         skyCalls.incrementAndGet();
                         return pos.y() == 4 ? skyLayer : null;
                     }
 
                     @Override
-                    public int getLightValue(net.minecraft.core.BlockPos pos) {
+                    public int getLightValue(BlockPos pos) {
                         return 0;
                     }
 
                     @Override
-                    public void checkBlock(net.minecraft.core.BlockPos pos) {
+                    public void checkBlock(BlockPos pos) {
                     }
 
                     @Override
@@ -290,32 +298,32 @@ final class CowSnapshotPoolTest {
                     }
 
                     @Override
-                    public void updateSectionStatus(net.minecraft.core.SectionPos pos, boolean isEmpty) {
+                    public void updateSectionStatus(SectionPos pos, boolean isEmpty) {
                     }
 
                     @Override
-                    public void setLightEnabled(net.minecraft.world.level.ChunkPos pos, boolean enabled) {
+                    public void setLightEnabled(ChunkPos pos, boolean enabled) {
                     }
 
                     @Override
-                    public void propagateLightSources(net.minecraft.world.level.ChunkPos pos) {
+                    public void propagateLightSources(ChunkPos pos) {
                     }
                 };
-        net.minecraft.world.level.lighting.LayerLightEventListener blkListener =
-                new net.minecraft.world.level.lighting.LayerLightEventListener() {
+        LayerLightEventListener blkListener =
+                new LayerLightEventListener() {
                     @Override
-                    public DataLayer getDataLayerData(net.minecraft.core.SectionPos pos) {
+                    public DataLayer getDataLayerData(SectionPos pos) {
                         blkCalls.incrementAndGet();
                         return blkLayer;
                     }
 
                     @Override
-                    public int getLightValue(net.minecraft.core.BlockPos pos) {
+                    public int getLightValue(BlockPos pos) {
                         return 0;
                     }
 
                     @Override
-                    public void checkBlock(net.minecraft.core.BlockPos pos) {
+                    public void checkBlock(BlockPos pos) {
                     }
 
                     @Override
@@ -329,26 +337,26 @@ final class CowSnapshotPoolTest {
                     }
 
                     @Override
-                    public void updateSectionStatus(net.minecraft.core.SectionPos pos, boolean isEmpty) {
+                    public void updateSectionStatus(SectionPos pos, boolean isEmpty) {
                     }
 
                     @Override
-                    public void setLightEnabled(net.minecraft.world.level.ChunkPos pos, boolean enabled) {
+                    public void setLightEnabled(ChunkPos pos, boolean enabled) {
                     }
 
                     @Override
-                    public void propagateLightSources(net.minecraft.world.level.ChunkPos pos) {
+                    public void propagateLightSources(ChunkPos pos) {
                     }
                 };
 
         FrameLightLayerCache.beginFrame();
         try {
             for (int i = 0; i < 16; i++) {
-                org.junit.jupiter.api.Assertions.assertSame(
+                assertSame(
                         skyLayer, FrameLightLayerCache.getSkyLayer(skyListener, 10, 4, -3));
-                org.junit.jupiter.api.Assertions.assertNull(
+                assertNull(
                         FrameLightLayerCache.getSkyLayer(skyListener, 10, 5, -3));
-                org.junit.jupiter.api.Assertions.assertSame(
+                assertSame(
                         blkLayer, FrameLightLayerCache.getBlockLayer(blkListener, 10, 4, -3));
             }
             assertEquals(2, skyCalls.get(), "Positive and null sky layers must each be queried once per frame");
@@ -360,7 +368,7 @@ final class CowSnapshotPoolTest {
         }
         assertEquals(-1, FrameLightLayerCache.getCachedColumnLightReady(10, -3),
                 "Column readiness cache must clear after endFrame()");
-        org.junit.jupiter.api.Assertions.assertSame(
+        assertSame(
                 skyLayer, FrameLightLayerCache.getSkyLayer(skyListener, 10, 4, -3));
         assertEquals(3, skyCalls.get(), "Calls outside beginFrame/endFrame must pass through directly");
     }
@@ -381,12 +389,12 @@ final class CowSnapshotPoolTest {
         CowSectionSnapshot snap = CowSectionSnapshot.fromContainers(
                 0, 0, 0, -64, 384, 1L, 1L, false, 0, states, biomes, sky, block);
         try {
-            int[] halo = new int[dev.voxelc.core.streaming.VoxelSectionSnapshot.HALO_VOLUME];
+            int[] halo = new int[VoxelSectionSnapshot.HALO_VOLUME];
             snap.copyCoreAndCardinalBlockStateIds(halo);
             int stoneId = Block.BLOCK_STATE_REGISTRY.getId(stone);
             int oakId = Block.BLOCK_STATE_REGISTRY.getId(oak);
-            int dY = dev.voxelc.core.streaming.VoxelSectionSnapshot.HALO_SLICE;
-            int dZ = dev.voxelc.core.streaming.VoxelSectionSnapshot.HALO_DIM;
+            int dY = VoxelSectionSnapshot.HALO_SLICE;
+            int dZ = VoxelSectionSnapshot.HALO_DIM;
             for (int y = 0; y < 16; y++) {
                 for (int z = 0; z < 16; z++) {
                     for (int x = 0; x < 16; x++) {

@@ -9,7 +9,6 @@ import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.QuadtreeTileNode;
 import dev.voxelc.core.lod.ThinShellStructureDetector;
 import dev.voxelc.core.lod.VclodCodec;

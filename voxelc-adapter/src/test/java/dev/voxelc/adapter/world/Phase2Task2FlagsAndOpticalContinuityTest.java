@@ -3,14 +3,15 @@ package dev.voxelc.adapter.world;
 import dev.voxelc.adapter.lod.RadialHorizonQuadtreeStreamer;
 import dev.voxelc.adapter.storage.VclodRegionDiskCache;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.lod.ClipmapLodManager;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
+import dev.voxelc.testutil.RecordingArenaPoolBackend;
 import java.nio.file.Path;
 import net.minecraft.SharedConstants;
-import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.Block;
@@ -113,10 +114,10 @@ final class Phase2Task2FlagsAndOpticalContinuityTest {
         assertEquals(1, clipmap.selectLodWithHysteresis(lod1Cx * 16.0 + 8.0, lod1Cx * 16.0 + 8.0, -1));
 
         RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
-        dev.voxelc.testutil.RecordingArenaPoolBackend backend = new dev.voxelc.testutil.RecordingArenaPoolBackend();
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
-             dev.voxelc.core.arena.VmaRegionArena arena =
-                     new dev.voxelc.core.arena.VmaRegionArena(backend, 16_384, 1024)) {
+             VmaRegionArena arena =
+                     new VmaRegionArena(backend, 16_384, 1024)) {
             long landKey = PackedNodeKey.packLod0(lod1Cx, 4, 0);
             int[] quads = new int[]{0x00AA0001, 0x00AA0002};
             int[] pal = new int[]{0xFFFFFFFF};

@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.storage;
 
 import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.lod.CanonicalColumnSectionCarrier;
 import dev.voxelc.core.lod.PyramidPageRecord;
 import dev.voxelc.core.lod.VclodCodec;
@@ -366,8 +367,8 @@ final class VclodPyramidPageRecordTest {
     @Test
     void fine1mRegionEntryPreservesFlagThroughFlushReopenAndLod2Rollup(@TempDir Path tempDir) {
         long secKey = PackedNodeKey.packLod0(1, 4, 1);
-        int w0 = dev.voxelc.core.layout.QuadData.packWord0Raw(10, 11, 12, 2, 2, 2, 0xF0, false);
-        int w1 = dev.voxelc.core.layout.QuadData.packWord1Raw(5, false, false, 0, 0, 0);
+        int w0 = QuadData.packWord0Raw(10, 11, 12, 2, 2, 2, 0xF0, false);
+        int w1 = QuadData.packWord1Raw(5, false, false, 0, 0, 0);
         VclodCodec.RegionEntry fineEntry = new VclodCodec.RegionEntry(
                 secKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, new int[]{w0, w1},
                 new int[]{0xFFFFFFFF}, new int[0], (byte) 0, new byte[0], true);

@@ -4,6 +4,7 @@ import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.meshing.SectionSnapshot;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -55,7 +56,7 @@ final class TerrainCoordinatorRaceAndUnloadTest {
             }
         };
         int[] palette = new int[256];
-        java.util.Arrays.fill(palette, 0xFFFFFFFF);
+        Arrays.fill(palette, 0xFFFFFFFF);
         return SubchunkExtractor.extract(source, palette);
     }
 

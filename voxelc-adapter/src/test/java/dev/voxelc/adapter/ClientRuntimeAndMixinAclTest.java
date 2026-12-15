@@ -9,7 +9,6 @@ import dev.voxelc.adapter.render.GpuRenderSession;
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
 import dev.voxelc.adapter.lod.CutoutSpriteMaskHelper;
 import dev.voxelc.adapter.world.MinecraftSubchunkSource;
-import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;

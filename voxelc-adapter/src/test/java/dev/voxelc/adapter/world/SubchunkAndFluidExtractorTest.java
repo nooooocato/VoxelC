@@ -2,7 +2,11 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.lod.BskSurvivalCodec;
+import dev.voxelc.core.lod.DynamicModelTopologyCache;
 import dev.voxelc.core.lod.ModelPrototype;
+import dev.voxelc.core.lod.Stream1LodConfig;
+import dev.voxelc.core.lod.Stream1QuadList;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
 import org.junit.jupiter.api.Test;
@@ -321,7 +325,7 @@ final class SubchunkAndFluidExtractorTest {
     @Test
     void vanillaFluidBridgeDeduplicatesBackToBackWaterTopPairsIntoDoubleSidedPrimitives() {
         VanillaFluidQuadBridge bridge = new VanillaFluidQuadBridge();
-        dev.voxelc.core.lod.Stream1QuadList.Builder out = dev.voxelc.core.lod.Stream1QuadList.builder();
+        Stream1QuadList.Builder out = Stream1QuadList.builder();
         bridge.beginTestCapture(out, 64, 0);
 
         // 1. Planar flat back-to-back pair: 2 submitted faces -> 1 doubleSided quad
@@ -347,7 +351,7 @@ final class SubchunkAndFluidExtractorTest {
         bridge.addVertex(0f, 0.4f, 1f, 0xFF3F76E4, 0f, 1f, 0, 0xF000F0, 0f, 1f, 0f);
 
         bridge.finishTestCapture();
-        dev.voxelc.core.lod.Stream1QuadList list = out.build();
+        Stream1QuadList list = out.build();
         assertEquals(3, list.size(), "Planar pair -> 1 quad + non-planar pair -> 2 triangles");
         for (int i = 0; i < list.size(); i++) {
             assertTrue(GeneralQuadLayout.isDoubleSided(list.quad(i).packedMeta()),
@@ -519,7 +523,7 @@ final class SubchunkAndFluidExtractorTest {
                         GeneralQuadLayout.LAYER_CUTOUT, true, null, 0xFFFFFFFF, 0,
                         0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xFFFFFFFF));
 
-        dev.voxelc.core.lod.DynamicModelTopologyCache topoCache = new dev.voxelc.core.lod.DynamicModelTopologyCache();
+        DynamicModelTopologyCache topoCache = new DynamicModelTopologyCache();
         SubchunkExtractor.SubchunkSource source = new SubchunkExtractor.SubchunkSource() {
             @Override
             public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
@@ -552,7 +556,7 @@ final class SubchunkAndFluidExtractorTest {
             }
 
             @Override
-            public dev.voxelc.core.lod.DynamicModelTopologyCache dynamicTopologyCache() {
+            public DynamicModelTopologyCache dynamicTopologyCache() {
                 return topoCache;
             }
 
@@ -566,17 +570,17 @@ final class SubchunkAndFluidExtractorTest {
         assertEquals(8, extracted.stream1().size());
         int primaryCount = 0;
         int secondaryCount = 0;
-        int primaryKey = dev.voxelc.core.lod.BskSurvivalCodec.KEY_PROMINENT_BRIDGE;
-        int secondaryKey = dev.voxelc.core.lod.BskSurvivalCodec.encodeMeters(
-                dev.voxelc.core.lod.Stream1LodConfig.DEFAULTS.crossSecondaryMeters());
+        int primaryKey = BskSurvivalCodec.KEY_PROMINENT_BRIDGE;
+        int secondaryKey = BskSurvivalCodec.encodeMeters(
+                Stream1LodConfig.DEFAULTS.crossSecondaryMeters());
         for (int i = 0; i < extracted.stream1().size(); i++) {
             GeneralQuadLayout.GeneralQuad q = extracted.stream1().quad(i);
             assertEquals(GeneralQuadLayout.ALPHA_CUTOFF_0_5, GeneralQuadLayout.alphaCutoffMode(q.packedMeta()),
                     "firefly_bush quads must use ALPHA_CUTOFF_0_5 so animated mipmaps do not turn opaque");
             assertFalse(GeneralQuadLayout.isEmissiveProtect(q.packedMeta()),
                     "firefly_bush must not set emissiveProtect");
-            int key = dev.voxelc.core.lod.BskSurvivalCodec.unpackKey(q);
-            assertTrue(key < dev.voxelc.core.lod.BskSurvivalCodec.KEY_ALWAYS_KEEP,
+            int key = BskSurvivalCodec.unpackKey(q);
+            assertTrue(key < BskSurvivalCodec.KEY_ALWAYS_KEEP,
                     "firefly_bush must receive finite grass CROSS survival keys, got " + key);
             if (key == primaryKey) {
                 primaryCount++;

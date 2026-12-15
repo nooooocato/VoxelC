@@ -3,20 +3,21 @@ package dev.voxelc.adapter.world;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.lod.Stream1LodConfig;
 import dev.voxelc.core.lod.Stream1QuadList;
 import dev.voxelc.core.meshing.SectionSnapshot;
+import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -81,7 +82,7 @@ final class SkyFluidAndStream1UnificationTest {
                                 FluidQuadExtractor.FluidKind.WATER, 1.0f, false, 0xCC3F76E4, 0f, 0f)
                         : FluidQuadExtractor.FluidCell.EMPTY;
         FluidQuadExtractor.extractCell(
-                singleWaterCell, (fx, fy, fz, dir) -> dir == dev.voxelc.core.layout.QuadDirection.UP,
+                singleWaterCell, (fx, fy, fz, dir) -> dir == QuadDirection.UP,
                 0, 0, 0,
                 0f, 0f, 1f, 1f,
                 0f, 0f, 1f, 1f,
@@ -97,7 +98,7 @@ final class SkyFluidAndStream1UnificationTest {
         VanillaFluidQuadBridge bridge = new VanillaFluidQuadBridge();
         Stream1QuadList.Builder twoQuads = Stream1QuadList.builder();
         bridge.beginTestCapture(twoQuads, 64, 0);
-        bridge.getBuilder(net.minecraft.client.renderer.chunk.ChunkSectionLayer.TRANSLUCENT);
+        bridge.getBuilder(ChunkSectionLayer.TRANSLUCENT);
         for (int x = 0; x < 2; x++) {
             bridge.addVertex(x, 0.875f, 0f, 0xCC3F76E4, 0f, 0f, 0, fullTorchLightCoords, 0f, 1f, 0f);
             bridge.addVertex(x, 0.875f, 1f, 0xCC3F76E4, 0f, 1f, 0, fullTorchLightCoords, 0f, 1f, 0f);
@@ -126,18 +127,18 @@ final class SkyFluidAndStream1UnificationTest {
             }
             @Override public int samplePackedLight(int x, int y, int z) { return 0xF0; }
             @Override public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
-                    int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+                    int x, int y, int z, QuadDirection dir) {
                 return new SectionSnapshot.FaceMaterial(1, 0, false);
             }
             @Override public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
                 return List.of();
             }
-            @Override public boolean shouldRenderFluidFace(int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+            @Override public boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir) {
                 return false;
             }
         };
         int[] palette = new int[256];
-        java.util.Arrays.fill(palette, 0xFFFFFFFF);
+        Arrays.fill(palette, 0xFFFFFFFF);
         SubchunkExtractor.ExtractedSection ext = SubchunkExtractor.extract(source, palette);
         Stream1QuadList stream1 = ext.stream1();
         assertSame(Stream1QuadList.EMPTY, stream1);

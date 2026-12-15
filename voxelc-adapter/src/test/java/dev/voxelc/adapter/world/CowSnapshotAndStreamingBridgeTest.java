@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.regex.Pattern;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
 import net.minecraft.core.BlockPos;
@@ -31,12 +32,14 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.DataLayer;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.PalettedContainerRO;
 import net.minecraft.world.level.chunk.Strategy;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -292,17 +295,17 @@ final class CowSnapshotAndStreamingBridgeTest {
 
     @Test
     void resolveTopNonAirSyFindsHighestSolidOrWaterSectionOrUnknown() {
-        assertEquals(dev.voxelc.core.streaming.WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y,
+        assertEquals(WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y,
                 CowSectionStreamDriver.resolveTopNonAirSy(null, -4));
-        assertEquals(dev.voxelc.core.streaming.WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y,
-                CowSectionStreamDriver.resolveTopNonAirSy(new net.minecraft.world.level.chunk.LevelChunkSection[0], -4));
+        assertEquals(WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y,
+                CowSectionStreamDriver.resolveTopNonAirSy(new LevelChunkSection[0], -4));
     }
 
     @Test
     void cowSectionStreamDriverPublishesOctantOpacityUsingNodeKeyNotVclodKey() throws Exception {
         String driverSrc = Files.readString(Path.of(
                 "src/client/java/dev/voxelc/adapter/world/CowSectionStreamDriver.java"));
-        assertFalse(java.util.regex.Pattern.compile("publishOctantFullOpaque8\\s*\\(\\s*vclodKey")
+        assertFalse(Pattern.compile("publishOctantFullOpaque8\\s*\\(\\s*vclodKey")
                         .matcher(driverSrc).find(),
                 "CowSectionStreamDriver must pass 55-bit NodeKey (never V4 vclodKey) to publishOctantFullOpaque8");
 
@@ -326,7 +329,7 @@ final class CowSnapshotAndStreamingBridgeTest {
     @Test
     @SuppressWarnings("unchecked")
     void liveArchiveLod1SectionUsesCanonicalCarrierForOctantsWaterCarryTombstonesAndHooks(
-            @org.junit.jupiter.api.io.TempDir Path tempDir) {
+            @TempDir Path tempDir) {
         Strategy<BlockState> strategy = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
         BlockState air = Blocks.AIR.defaultBlockState();
         BlockState stone = Blocks.STONE.defaultBlockState();

@@ -154,4 +154,22 @@ final class QuadtreeCutSetSolverTest {
         assertEquals(0, coarsenBlocked.size(),
                 "Coarsen must be blocked when merging 2->3 would expose 3-to-1 (delta=2) violation");
     }
+
+    @Test
+    void dirtyOrRollupPendingResidentLod1CountsTowardOverdueCoarsenSettleNotNearPendingHoles() {
+        QuadtreeTileNode tile = new QuadtreeTileNode(0, 0, 2, 2, 0);
+        tile.state = QuadtreeTileNode.TileState.RESIDENT_LOD1;
+        QuadtreeCutSetSolver.HorizonDiskState dirtyOnly = new QuadtreeCutSetSolver.HorizonDiskState() {
+            @Override public boolean hasPyramidPage(int level, int px, int pz) { return true; }
+            @Override public boolean hasLod1RegionData(int rx, int rz) { return true; }
+            @Override public boolean isQuadrantRolledUpOnDisk(int rx, int rz) { return false; }
+            @Override public boolean isPageRollupPending(int px, int pz) { return true; }
+            @Override public boolean hasDirtyRegionInPage(int px, int pz) { return true; }
+            @Override public boolean isRegionDirty(int rx, int rz) { return true; }
+        };
+        assertEquals(0, QuadtreeCutSetSolver.countPendingNearSubtree(
+                tile, 0.0, 0.0, 64.0 * 64.0, 4, dirtyOnly, (_, _, _) -> false));
+        assertEquals(1, QuadtreeCutSetSolver.countOverdueLod1Subtree(
+                tile, 0.0, 0.0, 64.0, 4, false, (_, _) -> false, dirtyOnly, null, (_, _, _) -> false));
+    }
 }

@@ -28,6 +28,46 @@ public final class QuadtreeSectionPayloadBuilder {
 
     private final List<VclodCodec.RegionEntry> columnScratch = new ArrayList<>(24);
 
+    boolean hasLod1ColumnData(VclodRegionDiskCache diskCache, int cx, int cz) {
+        return diskCache.collectLoadedColumnBestLodEntries(cx, cz, (byte) 1, 1, columnScratch) > 0;
+    }
+
+    static void collectStaleUnloadedLod0KeysOutsideRd(
+            VmaRegionArena arena,
+            QuadtreeTileNode tile,
+            int camCx,
+            int camCz,
+            int liveRdChunks,
+            RadialHorizonQuadtreeStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
+            List<Long> outKeys) {
+        if (liveChunkPredicate == null || outKeys == null) {
+            return;
+        }
+        int minY = arena.minResidentY();
+        int maxY = arena.maxResidentY();
+        if (maxY < minY) {
+            return;
+        }
+        int baseCx = tile.tx << 2;
+        int baseCz = tile.tz << 2;
+        for (int dz = 0; dz < 4; dz++) {
+            for (int dx = 0; dx < 4; dx++) {
+                int cx = baseCx + dx;
+                int cz = baseCz + dz;
+                int cheb = Math.max(Math.abs(cx - camCx), Math.abs(cz - camCz));
+                if (cheb < liveRdChunks + 3 || liveChunkPredicate.isLiveChunkLoaded(cx, cz)) {
+                    continue;
+                }
+                for (int sy = minY; sy <= maxY; sy++) {
+                    int slot = arena.findSectionSlot(cx, sy, cz);
+                    if (slot >= 0 && arena.sectionLodAtSlot(slot) == 0) {
+                        outKeys.add(PackedNodeKey.packLod0(cx, sy, cz));
+                    }
+                }
+            }
+        }
+    }
+
     void collectLod1PayloadsForTile(
             VmaRegionArena arena,
             VclodRegionDiskCache diskCache,
@@ -126,7 +166,14 @@ public final class QuadtreeSectionPayloadBuilder {
                         replacedSyMask |= (1L << (sy + 32));
                     }
                 }
-                if (count > 0 && outStaleUnloadedLod0Keys != null && !liveChunk && maxY >= minY) {
+                int liveRdChunks = Math.max(2, (int) Math.round(rLiveBlocks / 16.0));
+                int colCheb = Math.max(Math.abs(cx - camCx), Math.abs(cz - camCz));
+                boolean allowStalePastRdRetire = colCheb >= liveRdChunks + 3
+                        && (!diskCache.hasLod1RegionData(cx >> 3, cz >> 3)
+                                || (diskCache.isRegionLoadedInRam(cx >> 3, cz >> 3)
+                                        && !diskCache.isRegionDirty(cx >> 3, cz >> 3)));
+                if ((count > 0 || allowStalePastRdRetire)
+                        && outStaleUnloadedLod0Keys != null && !liveChunk && maxY >= minY) {
                     for (int sy = minY; sy <= maxY; sy++) {
                         if (sy >= -32 && sy < 32 && ((replacedSyMask >>> (sy + 32)) & 1L) != 0L) {
                             continue;

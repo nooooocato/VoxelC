@@ -1683,6 +1683,55 @@ final class RadialHorizonQuadtreeStreamerTest {
         }
     }
 
+    @Test
+    void unloadedStaleLod0BeyondRenderDistanceIsReconciledWithoutUnloadCallback(@TempDir Path tempDir)
+            throws Exception {
+        seedPyramidGrid(tempDir, "stale_lod0_teleport", -1, 1);
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            cache.switchWorldScope("stale_lod0_teleport");
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {128.0f, 320.0f, 700.0f, 1200.0f, 2048.0f};
+            long frame = 1L;
+            boolean[] chunk12Live = {true};
+            RadialHorizonQuadtreeStreamer.LiveChunkLoadedPredicate livePred =
+                    (cx, cz) -> chunk12Live[0] && cx == 12 && cz == 0;
+
+            arena.uploadSection(SectionUploadPayload.builder(
+                            new VmaRegionArena.SectionKey(12, 4, 0), frame, _ -> true, _ -> 0)
+                    .voxelQuads(java.nio.ByteBuffer.allocate(8), 1)
+                    .generalQuads(java.nio.ByteBuffer.allocate(0), 0)
+                    .lodLevel(0)
+                    .build());
+            arena.uploadSection(SectionUploadPayload.builder(
+                            new VmaRegionArena.SectionKey(12, 5, 0), frame, _ -> true, _ -> 0)
+                    .voxelQuads(java.nio.ByteBuffer.allocate(8), 1)
+                    .generalQuads(java.nio.ByteBuffer.allocate(0), 0)
+                    .lodLevel(0)
+                    .build());
+
+            for (int tick = 0; tick < 25; tick++) {
+                streamer.pump(arena, cache, radii, livePred,
+                        192.0, 8.0, 4, 48, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertEquals(0, arena.sectionLodAtSlot(arena.findSectionSlot(12, 4, 0)));
+
+            // Simulate teleport away: live chunk unloads WITHOUT calling onLiveChunkUnloaded().
+            chunk12Live[0] = false;
+            for (int tick = 0; tick < 40; tick++) {
+                streamer.pump(arena, cache, radii, livePred,
+                        -192.0, 8.0, 4, 48, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertEquals(0, countLodSectionsAtLod(arena, 0),
+                    "Unloaded stale LOD 0 sections beyond RD+2 must reconcile/retire cleanly without orphaned slots");
+            assertFalse(streamer.hasNearPendingWork(),
+                    "Reconciled horizon must report zero pending near tiles");
+        }
+    }
+
     private static int countLodSectionsAtLod(VmaRegionArena arena, int lod) {
         int count = 0;
         for (int s = 0; s < arena.activeSectionSlotBound(); s++) {

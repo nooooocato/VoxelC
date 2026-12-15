@@ -459,9 +459,13 @@ public final class ClientFramePipeline implements AutoCloseable {
             tierACoord.advanceAnimations(elapsedSeconds, gpuSession.registrySync().dynamicAnimRegistry());
         }
 
+        var freezeState = controller.streamingFreezeState();
+        boolean streamingFrozen = freezeState.isFrozen();
         frameContext.beginFrame(
                 frameIndex, viewportWidth, viewportHeight, windowIconified,
                 activeMode, diffCompare, controller.effectiveRenderDebugFilter(activeMode), elapsedSeconds);
+        frameContext.setStreamingFreeze(
+                streamingFrozen, freezeState.originX(), freezeState.originY(), freezeState.originZ());
         frameContext.markStage1Prepared();
 
         RenderpearlCameraExtractor.CapturedCameraFrame camFrame = cameraExtractor.extractFrameState(
@@ -476,217 +480,25 @@ public final class ClientFramePipeline implements AutoCloseable {
 
         if (activeMode.isEnabled()) {
             updateCoordinatorCameraState(camFrame);
+            if (!streamingFrozen && freezeState.consumeReconcilePending()) {
+                reconcileStreamingAfterUnfreeze(freezeState);
+            }
             double dtSec = Double.isFinite(lastFrameIntervalMs) && lastFrameIntervalMs > 0.0
                     ? (lastFrameIntervalMs * 0.001) : (1.0 / 60.0);
             float omegaDegPerSec = updateAngularVelocityDegPerSec(camFrame, dtSec);
             frameContext.setAngularVelocityDegPerSec(omegaDegPerSec);
-            boolean urgentPressureRecovery = false;
             if (gpuSession.isArenaReady()) {
                 gpuSession.drainDeferredArenaFrees(frameIndex);
-                long curFailCount = gpuSession.nonPausedAllocationFailureCount();
-                double curMaxUtil = gpuSession.maxArenaPoolUtilization();
-                if (curFailCount > lastObservedUploadFailCount) {
-                    lastObservedUploadFailCount = curFailCount;
-                    int shift = Math.min(3, uploadFailBackoffShift++);
-                    readmitCooldownFrames = computeReadmitCooldownFrames(shift);
-                } else {
-                    if (curMaxUtil < dev.voxelc.core.arena.VmaRegionArena.PRESSURE_LOW_WATER
-                            || streamDriver.scheduler().residency().pressureEvictedCount() == 0
-                            || (frameIndex % 120L == 0L && readmitCooldownFrames == 0)) {
-                        uploadFailBackoffShift = 0;
-                    }
-                    readmitCooldownFrames = decayReadmitCooldown(readmitCooldownFrames, omegaDegPerSec);
-                }
-                if (gpuSession.isArenaAdmissionPaused() && camFrame != null) {
-                    gpuSession.evictPressureIfPaused(
-                            frameIndex,
-                            frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
-                            camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ());
-                    urgentPressureRecovery = true;
-                } else if (!gpuSession.isArenaAdmissionPaused()
-                        && streamDriver.scheduler().residency().pressureEvictedCount() > 0
-                        && streamDriver.scheduler().inRangeDirtyCount() <= 512) {
-                    double maxUtil = gpuSession.maxArenaPoolUtilization();
-                    int inRangeDirty = streamDriver.scheduler().inRangeDirtyCount();
-                    int readmitted = 0;
-                    if (readmitCooldownFrames == 0
-                            && allowGeneralPressureReadmission(maxUtil)
-                            && frameContext.hasFrustumPlanes() && camFrame != null) {
-                        float[] planes = frameContext.frustumPlanes();
-                        double cx = camFrame.camPosX();
-                        double cy = camFrame.camPosY();
-                        double cz = camFrame.camPosZ();
-                        readmitted = streamDriver.scheduler().readmitPressureEvicted(
-                                key -> dev.voxelc.core.vulkan.compute.SectionFrustumCuller.intersectsSection(
-                                        planes,
-                                        dev.voxelc.core.layout.PackedNodeKey.originSectionX(key),
-                                        dev.voxelc.core.layout.PackedNodeKey.originSectionY(key),
-                                        dev.voxelc.core.layout.PackedNodeKey.originSectionZ(key),
-                                        cx, cy, cz),
-                                64);
-                    }
-                    int nearReadmitted = 0;
-                    if (readmitted == 0 && terrainCoordinator.queuedCount() <= 32 && camFrame != null
-                            && allowInFrustumLod0Readmit(readmitCooldownFrames, maxUtil, inRangeDirty)
-                            && (readmitCooldownFrames > 0 || uploadFailBackoffShift < 2 || maxUtil < 0.78)) {
-                        Minecraft mcRef = Minecraft.getInstance();
-                        int liveRd = (mcRef != null && mcRef.options != null)
-                                ? mcRef.options.getEffectiveRenderDistance() : 12;
-                        boolean generalOk = readmitCooldownFrames == 0 && allowGeneralPressureReadmission(maxUtil);
-                        int nearBudget = generalOk ? 32 : (maxUtil < 0.82 ? 16 : 8);
-                        int camCx = Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16);
-                        int camCz = Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16);
-                        // Always prioritize visible in-frustum live LOD 0 sections across full liveRd so
-                        // RD=32 chunks never stay stranded as EVICTED holes (exempted from readmit cooldown);
-                        // only readmit out-of-frustum sections once utilization clears below PRESSURE_LOW_WATER.
-                        if (frameContext.hasFrustumPlanes()) {
-                            float[] planes = frameContext.frustumPlanes();
-                            double cx = camFrame.camPosX();
-                            double cy = camFrame.camPosY();
-                            double cz = camFrame.camPosZ();
-                            nearReadmitted = streamDriver.scheduler().readmitPressureEvicted(
-                                    key -> dev.voxelc.core.layout.PackedNodeKey.nodeShift(key) == 0
-                                            && isNearLiveColumnKey(key, camCx, camCz, liveRd)
-                                            && dev.voxelc.core.vulkan.compute.SectionFrustumCuller.intersectsSection(
-                                                    planes,
-                                                    dev.voxelc.core.layout.PackedNodeKey.originSectionX(key),
-                                                    dev.voxelc.core.layout.PackedNodeKey.originSectionY(key),
-                                                    dev.voxelc.core.layout.PackedNodeKey.originSectionZ(key),
-                                                    cx, cy, cz),
-                                    nearBudget);
-                        }
-                        if (nearReadmitted == 0 && generalOk) {
-                            int guardRd = outOfFrustumGuardRadius(liveRd);
-                            nearReadmitted = streamDriver.scheduler().readmitPressureEvicted(
-                                    key -> isNearLiveColumnKey(key, camCx, camCz, guardRd),
-                                    nearBudget);
-                        }
-                        if (nearReadmitted == 0 && allowFarOutOfFrustumReadmit(maxUtil)) {
-                            streamDriver.scheduler().readmitPressureEvicted(16);
-                        }
-                    }
-                    urgentPressureRecovery = (readmitted > 0 || nearReadmitted > 0);
-                }
+            }
+            if (gpuSession.isArenaReady() && !streamingFrozen) {
+                handleArenaPressureRecovery(camFrame, omegaDegPerSec);
             }
             Minecraft mc = safeMinecraft();
             if (mc != null && mc.level != null && camFrame != null) {
-                streamDriver.scheduler().updateCameraViewState(
-                        frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
-                        camFrame.forwardX(), camFrame.forwardY(), camFrame.forwardZ(),
-                        omegaDegPerSec);
-                // Decouple 360-deg Clipmap rings completely from Spyglass/sprint/zoom dynamic FOV:
-                // always solve concentric rings from the player's static configured FOV, while Band-2
-                // FocalZoomConeScheduler refines strictly the narrow target Spyglass cone!
-                int configuredFovDeg = (mc.options != null && mc.options.fov() != null)
-                        ? mc.options.fov().get() : 70;
-                float ringAbsProjM11 = baselineRingAbsProjM11(configuredFovDeg);
-                int liveRdChunks = mc.options != null ? mc.options.getEffectiveRenderDistance() : 12;
-                long frameNowNanos = nanoTimeSupplier.getAsLong();
-                int stableClipmapH = stabilizeClipmapViewportHeight(
-                        Math.max(1, viewportHeight), frameNowNanos);
-                frameContext.setClipmapViewportHeight(stableClipmapH);
-                frameContext.setClipmapRingAbsProjM11(ringAbsProjM11);
-                int camBx = (int) Math.floor(camFrame.camPosX());
-                int camBy = (int) Math.floor(camFrame.camPosY());
-                int camBz = (int) Math.floor(camFrame.camPosZ());
-                if ((frameIndex & 3L) == 0L || Math.abs(camBx - lastRoofProbeBx) >= 2
-                        || Math.abs(camBy - lastRoofProbeBy) >= 2 || Math.abs(camBz - lastRoofProbeBz) >= 2) {
-                    lastRoofProbeBx = camBx;
-                    lastRoofProbeBy = camBy;
-                    lastRoofProbeBz = camBz;
-                    roofProbePos.set(camBx, camBy, camBz);
-                    boolean skyVisible = mc.level.canSeeSky(roofProbePos);
-                    int solidRoofTopY = mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, camBx, camBz);
-                    cachedUnderSolidRoof = dev.voxelc.core.lod.ClipmapLodManager.isCameraUnderSolidRoof(
-                            skyVisible, camBy, solidRoofTopY)
-                            || (!skyVisible && streamDriver.scheduler().isCameraSubterranean());
-                }
-                gpuSession.clipmapLodManager().setSubterraneanMode(cachedUnderSolidRoof);
-                gpuSession.clipmapLodManager().updateFrame(
-                        controller.config(),
-                        stableClipmapH,
-                        ringAbsProjM11,
-                        camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(),
-                        mc.level.getMinY(), mc.level.getMinY() + mc.level.getHeight(),
-                        liveRdChunks);
-                gpuSession.clipmapLodManager().copyRingRadiiBlocks(clipmapRingRadiiScratch);
-                boolean scoping = mc.player != null && mc.player.isScoping();
-                spyglassZoomTracker.update(
-                        scoping, ringAbsProjM11, camFrame.lodFocalGain(),
-                        Math.max(1, viewportWidth), Math.max(1, viewportHeight),
-                        omegaDegPerSec, frameNowNanos);
-                vclodDiskCache.updateSpyglassReadGate(
-                        spyglassZoomTracker.zoomAllowed(), spyglassZoomTracker.panSuppressionActive());
-                streamDriver.scheduler().updateZoomViewState(
-                        Math.max(1, viewportHeight),
-                        spyglassZoomTracker.targetAbsProjM11(),
-                        spyglassZoomTracker.effectiveZoomGain(),
-                        clipmapRingRadiiScratch[0],
-                        spyglassZoomTracker.zoomAllowed(),
-                        spyglassZoomTracker.stage2Allowed(),
-                        spyglassZoomTracker.stage1ConeCosThreshold(),
-                        spyglassZoomTracker.stage2ConeCosThreshold());
-                vclodDiskCache.onRenderFrameEpoch(frameIndex);
-                unloadRescuer.beginFrame(frameIndex);
-                int camCx = Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16);
-                int camCz = Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16);
-                vclodDiskCache.updateCameraBounds(camCx, camCz, liveRdChunks);
-                boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
-                double horizonPoolUtil = gpuSession.maxHorizonArenaPoolUtilization();
-                int horizonMaxDist = Math.max(
-                        liveRdChunks,
-                        dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(controller.config()));
-                if (!admissionPaused || streamDriver.scheduler().residency().hasHighPriorityDirty()) {
-                    streamDriver.pumpMainThreadSnapshots(
-                            mc.level, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(), dtSec,
-                            horizonMaxDist,
-                            clipmapRingRadiiScratch, terrainCoordinator,
-                            gpuSession.registrySync().macroMaskRegistry(), assetContext,
-                            CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME);
-                }
-                boolean uploaded = false;
-                if (gpuSession.isArenaReady()) {
-                    gpuSession.pollGpuVisibilityFeedback(frameIndex);
-                    uploaded = gpuSession.drainAndUploadSections(
-                            terrainCoordinator, currentUploadBudget(), frameContext);
-                }
-                int radialTransitions = 0;
-                if (gpuSession.isArenaReady() && !diffCompare && vclodDiskCache.hasAnyKnownHorizonData()) {
-                    int maxActiveLod = gpuSession.clipmapLodManager().policyTable().clampActiveLod(
-                            controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD));
-                    var velPred = streamDriver.scheduler().velocityPredictor();
-                    double hSpeed = velPred.horizontalSpeedBlocksPerSec();
-                    int lookAheadChunks = controller.config().getInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS);
-                    int maxRadialSwaps = gpuSession.isHorizonArenaAdmissionPaused()
-                            ? 8
-                            : (horizonPoolUtil < HORIZON_BACKFILL_360_LIMIT
-                                    ? (((hSpeed > 50.0 && lookAheadChunks > 0)
-                                            || gpuSession.radialHorizonPendingNearOnlyCount() >= 16) ? 24 : 16)
-                                    : 8);
-                    gpuSession.setRadialHorizonFrustum(
-                            frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
-                            camFrame.camPosY());
-                    radialTransitions = gpuSession.pumpRadialHorizon(
-                            vclodDiskCache,
-                            clipmapRingRadiiScratch,
-                            (cx, cz) -> mc.level.getChunkSource().getChunk(
-                                    cx, cz, net.minecraft.world.level.chunk.status.ChunkStatus.FULL, false) != null,
-                            camFrame.camPosX(), camFrame.camPosZ(),
-                            liveRdChunks, horizonMaxDist, maxActiveLod, frameIndex, maxRadialSwaps,
-                            streamDriver.scheduler().focalZoomConeScheduler(),
-                            velPred.horizontalDirX(), velPred.horizontalDirZ(), hSpeed, lookAheadChunks);
-                }
-                if (gpuSession.isArenaReady()) {
-                    gpuSession.evictRetentionSectionsIfDue(
-                            frameIndex, controller.config(), liveRdChunks,
-                            frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
-                            camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ());
-                    frameContext.markSectionsUploaded(uploaded || radialTransitions > 0);
-                    frameContext.markSectionsDrained();
-                    residentSections = gpuSession.residentSections();
-                    allocatedQuadSlots = gpuSession.allocatedQuadSlots();
-                }
-            } else if (gpuSession.isArenaReady()) {
+                pumpWorldStreamingStage1(
+                        mc, camFrame, dtSec, omegaDegPerSec,
+                        viewportWidth, viewportHeight, diffCompare, streamingFrozen, freezeState);
+            } else if (gpuSession.isArenaReady() && !streamingFrozen) {
                 boolean uploaded = gpuSession.drainAndUploadSections(
                         terrainCoordinator, currentUploadBudget(), frameContext);
                 frameContext.markSectionsUploaded(uploaded);
@@ -842,6 +654,9 @@ public final class ClientFramePipeline implements AutoCloseable {
         frameContext.updateExecutionMetadata(
                 viewportWidth, viewportHeight, activeMode, diffCompare,
                 controller.effectiveRenderDebugFilter(activeMode), elapsedSeconds);
+        var freezeState = controller.streamingFreezeState();
+        frameContext.setStreamingFreeze(
+                freezeState.isFrozen(), freezeState.originX(), freezeState.originY(), freezeState.originZ());
 
         double cpuMs = activeMode.isEnabled()
                 ? executeActiveFrameStep(activeMode, viewportWidth, viewportHeight, preparedFrame, frameStartNanos)
@@ -1271,6 +1086,10 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     /** Evicts GPU arena and compile-hook tracking for an unloaded chunk column. */
     public void onChunkColumnEvicted(int chunkX, int chunkZ) {
+        if (controller.streamingFreezeState().isFrozen()) {
+            controller.streamingFreezeState().recordDeferredUnload(chunkX, chunkZ);
+            return;
+        }
         streamDriver.onChunkUnload(chunkX, chunkZ);
         gpuSession.evictChunkColumn(chunkX, chunkZ);
         sectionCompileHooks.onChunkColumnUnload(chunkX, chunkZ);
@@ -1286,6 +1105,10 @@ public final class ClientFramePipeline implements AutoCloseable {
         }
         int cx = chunk.getPos().x();
         int cz = chunk.getPos().z();
+        if (controller.streamingFreezeState().isFrozen()) {
+            controller.streamingFreezeState().recordDeferredUnload(cx, cz);
+            return;
+        }
         Minecraft mc = safeMinecraft();
         RenderpearlCameraExtractor.CapturedCameraFrame cam = frameContext.cameraFrame();
         double camX = (mc != null && mc.player != null) ? mc.player.getX()
@@ -1332,6 +1155,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         residentSections = 0;
         allocatedQuadSlots = 0;
         if (worldUnloaded) {
+            controller.streamingFreezeState().reset();
             frameContext.resetWorld();
             hasPrevCamFwd = false;
             initialTakeoverReady = false;
@@ -1341,6 +1165,249 @@ public final class ClientFramePipeline implements AutoCloseable {
             syncVclodMaterialPalette();
             controller.rebuildSections();
         }
+    }
+
+    private void handleArenaPressureRecovery(
+            RenderpearlCameraExtractor.CapturedCameraFrame camFrame,
+            float omegaDegPerSec) {
+        long curFailCount = gpuSession.nonPausedAllocationFailureCount();
+        double curMaxUtil = gpuSession.maxArenaPoolUtilization();
+        if (curFailCount > lastObservedUploadFailCount) {
+            lastObservedUploadFailCount = curFailCount;
+            int shift = Math.min(3, uploadFailBackoffShift++);
+            readmitCooldownFrames = computeReadmitCooldownFrames(shift);
+        } else {
+            if (curMaxUtil < dev.voxelc.core.arena.VmaRegionArena.PRESSURE_LOW_WATER
+                    || streamDriver.scheduler().residency().pressureEvictedCount() == 0
+                    || (frameIndex % 120L == 0L && readmitCooldownFrames == 0)) {
+                uploadFailBackoffShift = 0;
+            }
+            readmitCooldownFrames = decayReadmitCooldown(readmitCooldownFrames, omegaDegPerSec);
+        }
+        if (gpuSession.isArenaAdmissionPaused() && camFrame != null) {
+            gpuSession.evictPressureIfPaused(
+                    frameIndex,
+                    frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
+                    camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ());
+            return;
+        }
+        if (gpuSession.isArenaAdmissionPaused()
+                || streamDriver.scheduler().residency().pressureEvictedCount() <= 0
+                || streamDriver.scheduler().inRangeDirtyCount() > 512) {
+            return;
+        }
+        double maxUtil = gpuSession.maxArenaPoolUtilization();
+        int inRangeDirty = streamDriver.scheduler().inRangeDirtyCount();
+        int readmitted = 0;
+        if (readmitCooldownFrames == 0
+                && allowGeneralPressureReadmission(maxUtil)
+                && frameContext.hasFrustumPlanes() && camFrame != null) {
+            float[] planes = frameContext.frustumPlanes();
+            double cx = camFrame.camPosX();
+            double cy = camFrame.camPosY();
+            double cz = camFrame.camPosZ();
+            readmitted = streamDriver.scheduler().readmitPressureEvicted(
+                    key -> dev.voxelc.core.vulkan.compute.SectionFrustumCuller.intersectsSection(
+                            planes,
+                            dev.voxelc.core.layout.PackedNodeKey.originSectionX(key),
+                            dev.voxelc.core.layout.PackedNodeKey.originSectionY(key),
+                            dev.voxelc.core.layout.PackedNodeKey.originSectionZ(key),
+                            cx, cy, cz),
+                    64);
+        }
+        if (readmitted == 0 && terrainCoordinator.queuedCount() <= 32 && camFrame != null
+                && allowInFrustumLod0Readmit(readmitCooldownFrames, maxUtil, inRangeDirty)
+                && (readmitCooldownFrames > 0 || uploadFailBackoffShift < 2 || maxUtil < 0.78)) {
+            readmitNearPressureEvicted(camFrame, maxUtil);
+        }
+    }
+
+    private void readmitNearPressureEvicted(
+            RenderpearlCameraExtractor.CapturedCameraFrame camFrame,
+            double maxUtil) {
+        Minecraft mcRef = Minecraft.getInstance();
+        int liveRd = (mcRef != null && mcRef.options != null)
+                ? mcRef.options.getEffectiveRenderDistance() : 12;
+        boolean generalOk = readmitCooldownFrames == 0 && allowGeneralPressureReadmission(maxUtil);
+        int nearBudget = generalOk ? 32 : (maxUtil < 0.82 ? 16 : 8);
+        int camCx = Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16);
+        int camCz = Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16);
+        int nearReadmitted = 0;
+        if (frameContext.hasFrustumPlanes()) {
+            float[] planes = frameContext.frustumPlanes();
+            double cx = camFrame.camPosX();
+            double cy = camFrame.camPosY();
+            double cz = camFrame.camPosZ();
+            nearReadmitted = streamDriver.scheduler().readmitPressureEvicted(
+                    key -> dev.voxelc.core.layout.PackedNodeKey.nodeShift(key) == 0
+                            && isNearLiveColumnKey(key, camCx, camCz, liveRd)
+                            && dev.voxelc.core.vulkan.compute.SectionFrustumCuller.intersectsSection(
+                                    planes,
+                                    dev.voxelc.core.layout.PackedNodeKey.originSectionX(key),
+                                    dev.voxelc.core.layout.PackedNodeKey.originSectionY(key),
+                                    dev.voxelc.core.layout.PackedNodeKey.originSectionZ(key),
+                                    cx, cy, cz),
+                    nearBudget);
+        }
+        if (nearReadmitted == 0 && generalOk) {
+            int guardRd = outOfFrustumGuardRadius(liveRd);
+            nearReadmitted = streamDriver.scheduler().readmitPressureEvicted(
+                    key -> isNearLiveColumnKey(key, camCx, camCz, guardRd),
+                    nearBudget);
+        }
+        if (nearReadmitted == 0 && allowFarOutOfFrustumReadmit(maxUtil)) {
+            streamDriver.scheduler().readmitPressureEvicted(16);
+        }
+    }
+
+    private void pumpWorldStreamingStage1(
+            Minecraft mc,
+            RenderpearlCameraExtractor.CapturedCameraFrame camFrame,
+            double dtSec,
+            float omegaDegPerSec,
+            int viewportWidth,
+            int viewportHeight,
+            boolean diffCompare,
+            boolean streamingFrozen,
+            dev.voxelc.core.streaming.StreamingFreezeState freezeState) {
+        streamDriver.scheduler().updateCameraViewState(
+                frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
+                camFrame.forwardX(), camFrame.forwardY(), camFrame.forwardZ(),
+                omegaDegPerSec);
+        int configuredFovDeg = (mc.options != null && mc.options.fov() != null)
+                ? mc.options.fov().get() : 70;
+        float ringAbsProjM11 = baselineRingAbsProjM11(configuredFovDeg);
+        int liveRdChunks = mc.options != null ? mc.options.getEffectiveRenderDistance() : 12;
+        long frameNowNanos = nanoTimeSupplier.getAsLong();
+        int stableClipmapH = stabilizeClipmapViewportHeight(
+                Math.max(1, viewportHeight), frameNowNanos);
+        frameContext.setClipmapViewportHeight(stableClipmapH);
+        frameContext.setClipmapRingAbsProjM11(ringAbsProjM11);
+        int camBx = (int) Math.floor(camFrame.camPosX());
+        int camBy = (int) Math.floor(camFrame.camPosY());
+        int camBz = (int) Math.floor(camFrame.camPosZ());
+        if ((frameIndex & 3L) == 0L || Math.abs(camBx - lastRoofProbeBx) >= 2
+                || Math.abs(camBy - lastRoofProbeBy) >= 2 || Math.abs(camBz - lastRoofProbeBz) >= 2) {
+            lastRoofProbeBx = camBx;
+            lastRoofProbeBy = camBy;
+            lastRoofProbeBz = camBz;
+            roofProbePos.set(camBx, camBy, camBz);
+            boolean skyVisible = mc.level.canSeeSky(roofProbePos);
+            int solidRoofTopY = mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, camBx, camBz);
+            cachedUnderSolidRoof = dev.voxelc.core.lod.ClipmapLodManager.isCameraUnderSolidRoof(
+                    skyVisible, camBy, solidRoofTopY)
+                    || (!skyVisible && streamDriver.scheduler().isCameraSubterranean());
+        }
+        double ringCamX = streamingFrozen ? freezeState.originX() : camFrame.camPosX();
+        double ringCamY = streamingFrozen ? freezeState.originY() : camFrame.camPosY();
+        double ringCamZ = streamingFrozen ? freezeState.originZ() : camFrame.camPosZ();
+        gpuSession.clipmapLodManager().setSubterraneanMode(cachedUnderSolidRoof);
+        gpuSession.clipmapLodManager().updateFrame(
+                controller.config(),
+                stableClipmapH,
+                ringAbsProjM11,
+                ringCamX, ringCamY, ringCamZ,
+                mc.level.getMinY(), mc.level.getMinY() + mc.level.getHeight(),
+                liveRdChunks);
+        gpuSession.clipmapLodManager().copyRingRadiiBlocks(clipmapRingRadiiScratch);
+        boolean scoping = mc.player != null && mc.player.isScoping();
+        spyglassZoomTracker.update(
+                scoping, ringAbsProjM11, camFrame.lodFocalGain(),
+                Math.max(1, viewportWidth), Math.max(1, viewportHeight),
+                omegaDegPerSec, frameNowNanos);
+        vclodDiskCache.updateSpyglassReadGate(
+                spyglassZoomTracker.zoomAllowed(), spyglassZoomTracker.panSuppressionActive());
+        streamDriver.scheduler().updateZoomViewState(
+                Math.max(1, viewportHeight),
+                spyglassZoomTracker.targetAbsProjM11(),
+                spyglassZoomTracker.effectiveZoomGain(),
+                clipmapRingRadiiScratch[0],
+                spyglassZoomTracker.zoomAllowed(),
+                spyglassZoomTracker.stage2Allowed(),
+                spyglassZoomTracker.stage1ConeCosThreshold(),
+                spyglassZoomTracker.stage2ConeCosThreshold());
+        vclodDiskCache.onRenderFrameEpoch(frameIndex);
+        unloadRescuer.beginFrame(frameIndex);
+        int camCx = Math.floorDiv((int) Math.floor(ringCamX), 16);
+        int camCz = Math.floorDiv((int) Math.floor(ringCamZ), 16);
+        vclodDiskCache.updateCameraBounds(camCx, camCz, liveRdChunks);
+        boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
+        double horizonPoolUtil = gpuSession.maxHorizonArenaPoolUtilization();
+        int horizonMaxDist = Math.max(
+                liveRdChunks,
+                dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(controller.config()));
+        if (!streamingFrozen
+                && (!admissionPaused || streamDriver.scheduler().residency().hasHighPriorityDirty())) {
+            streamDriver.pumpMainThreadSnapshots(
+                    mc.level, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(), dtSec,
+                    horizonMaxDist,
+                    clipmapRingRadiiScratch, terrainCoordinator,
+                    gpuSession.registrySync().macroMaskRegistry(), assetContext,
+                    CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME);
+        }
+        boolean uploaded = false;
+        if (gpuSession.isArenaReady() && !streamingFrozen) {
+            gpuSession.pollGpuVisibilityFeedback(frameIndex);
+            uploaded = gpuSession.drainAndUploadSections(
+                    terrainCoordinator, currentUploadBudget(), frameContext);
+        }
+        int radialTransitions = 0;
+        if (gpuSession.isArenaReady() && !diffCompare && !streamingFrozen
+                && vclodDiskCache.hasAnyKnownHorizonData()) {
+            int maxActiveLod = gpuSession.clipmapLodManager().policyTable().clampActiveLod(
+                    controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD));
+            var velPred = streamDriver.scheduler().velocityPredictor();
+            double hSpeed = velPred.horizontalSpeedBlocksPerSec();
+            int lookAheadChunks = controller.config().getInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS);
+            int maxRadialSwaps = gpuSession.isHorizonArenaAdmissionPaused()
+                    ? 8
+                    : (horizonPoolUtil < HORIZON_BACKFILL_360_LIMIT
+                            ? (((hSpeed > 50.0 && lookAheadChunks > 0)
+                                    || gpuSession.radialHorizonPendingNearOnlyCount() >= 16) ? 24 : 16)
+                            : 8);
+            gpuSession.setRadialHorizonFrustum(
+                    frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
+                    camFrame.camPosY());
+            radialTransitions = gpuSession.pumpRadialHorizon(
+                    vclodDiskCache,
+                    clipmapRingRadiiScratch,
+                    (cx, cz) -> mc.level.getChunkSource().getChunk(
+                            cx, cz, net.minecraft.world.level.chunk.status.ChunkStatus.FULL, false) != null,
+                    camFrame.camPosX(), camFrame.camPosZ(),
+                    liveRdChunks, horizonMaxDist, maxActiveLod, frameIndex, maxRadialSwaps,
+                    streamDriver.scheduler().focalZoomConeScheduler(),
+                    velPred.horizontalDirX(), velPred.horizontalDirZ(), hSpeed, lookAheadChunks);
+        }
+        if (gpuSession.isArenaReady()) {
+            if (!streamingFrozen) {
+                gpuSession.evictRetentionSectionsIfDue(
+                        frameIndex, controller.config(), liveRdChunks,
+                        frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
+                        camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ());
+            }
+            frameContext.markSectionsUploaded(uploaded || radialTransitions > 0);
+            frameContext.markSectionsDrained();
+            residentSections = gpuSession.residentSections();
+            allocatedQuadSlots = gpuSession.allocatedQuadSlots();
+        }
+    }
+
+    private void reconcileStreamingAfterUnfreeze(dev.voxelc.core.streaming.StreamingFreezeState freezeState) {
+        Minecraft mc = safeMinecraft();
+        freezeState.drainDeferredUnloads((cx, cz) -> {
+            boolean stillLoaded = mc != null && mc.level != null
+                    && mc.level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false) != null;
+            if (!stillLoaded) {
+                terrainCoordinator.onChunkUnload(cx, cz);
+                streamDriver.onChunkUnload(cx, cz);
+                sectionCompileHooks.onChunkColumnUnload(cx, cz);
+                gpuSession.evictChunkColumn(cx, cz);
+                gpuSession.onRadialLiveChunkUnloaded(cx, cz);
+            }
+        });
+        gpuSession.onUnfreezeReconcile();
+        residentSections = gpuSession.residentSections();
+        allocatedQuadSlots = gpuSession.allocatedQuadSlots();
     }
 
     private void syncVclodMaterialPalette() {

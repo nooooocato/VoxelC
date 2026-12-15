@@ -12,6 +12,7 @@ import dev.voxelc.core.config.VulkanCapabilityClamp;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.lod.LodPresetSolver;
+import dev.voxelc.core.streaming.StreamingFreezeState;
 import dev.voxelc.core.visibility.RenderDebugFilter;
 import java.util.Objects;
 import org.slf4j.Logger;
@@ -58,6 +59,7 @@ public final class VoxelCControlController implements ControlHostBridge {
     private volatile CapabilityEvaluator.BackendStatus backendStatus = CapabilityEvaluator.BackendStatus.ACTIVE;
     private volatile String failureReason = "";
     private volatile RenderDebugFilter renderDebugFilter = RenderDebugFilter.ALL;
+    private final StreamingFreezeState streamingFreezeState = new StreamingFreezeState();
 
     /** Creates a control controller initialized from an existing {@link ConfigTable} (primarily for tests). */
     public VoxelCControlController(ConfigTable initialConfig, ClientRuntimeHooks hooks) {
@@ -99,6 +101,11 @@ public final class VoxelCControlController implements ControlHostBridge {
     private void reResolveIntoActive() {
         ConfigTable resolved = ConfigResolver.resolve(layers, hardwareLimits);
         activeConfig.copyFrom(resolved);
+    }
+
+    /** Returns the standalone {@link StreamingFreezeState} FSM for dev streaming freeze &amp; unfreeze reconciliation. */
+    public StreamingFreezeState streamingFreezeState() {
+        return streamingFreezeState;
     }
 
     /** Returns the active orthogonal {@link RenderDebugFilter} (defaults to {@link RenderDebugFilter#ALL}). */

@@ -42,6 +42,10 @@ public final class FrameContext {
     private DebugViewMode activeMode = DebugViewMode.OFF;
     private boolean diffCompare;
     private RenderDebugFilter renderDebugFilter = RenderDebugFilter.ALL;
+    private boolean streamingFrozen;
+    private double freezeOriginX;
+    private double freezeOriginY;
+    private double freezeOriginZ;
 
     private RenderpearlCameraExtractor.CapturedCameraFrame cameraFrame;
     private SkyAndCloudExtractor.CapturedSkyCloudState skyCloudState;
@@ -316,6 +320,14 @@ public final class FrameContext {
         this.handQuadCount = Math.max(0, handQuadCount);
     }
 
+    /** Updates current-frame streaming freeze state and locked ring origin. */
+    public void setStreamingFreeze(boolean frozen, double originX, double originY, double originZ) {
+        this.streamingFrozen = frozen;
+        this.freezeOriginX = originX;
+        this.freezeOriginY = originY;
+        this.freezeOriginZ = originZ;
+    }
+
     /** Resets per-frame transient flags/counters at Stage 4 exit while retaining world camera/sky snapshots. */
     public void endFrame() {
         this.stage1Prepared = false;
@@ -323,6 +335,7 @@ public final class FrameContext {
         this.sectionsDrainedThisFrame = false;
         this.sectionsUploadedThisFrame = false;
         this.vanillaSolidPrepassed = false;
+        this.streamingFrozen = false;
         this.dynamicQuadCount = 0;
         this.handQuadOffset = 0;
         this.handQuadCount = 0;
@@ -402,6 +415,18 @@ public final class FrameContext {
 
     /** Returns the active orthogonal {@link RenderDebugFilter} for this frame. */
     public RenderDebugFilter renderDebugFilter() { return renderDebugFilter; }
+
+    /** Returns {@code true} when world/LOD streaming and arena evictions are frozen for this frame. */
+    public boolean streamingFrozen() { return streamingFrozen; }
+
+    /** Returns the locked freeze origin X coordinate (valid when {@link #streamingFrozen()} is {@code true}). */
+    public double freezeOriginX() { return freezeOriginX; }
+
+    /** Returns the locked freeze origin Y coordinate (valid when {@link #streamingFrozen()} is {@code true}). */
+    public double freezeOriginY() { return freezeOriginY; }
+
+    /** Returns the locked freeze origin Z coordinate (valid when {@link #streamingFrozen()} is {@code true}). */
+    public double freezeOriginZ() { return freezeOriginZ; }
 
     /** Returns the current frame's {@link RenderpearlCameraExtractor.CapturedCameraFrame}, or {@code null}. */
     public RenderpearlCameraExtractor.CapturedCameraFrame cameraFrame() { return cameraFrame; }

@@ -330,12 +330,20 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         return radialHorizonStreamer.overdueLod1OnlyCount();
     }
 
+    void onUnfreezeReconcile() {
+        lastRetentionCheckFrame = Long.MIN_VALUE;
+        lastRetentionCamSecX = Integer.MIN_VALUE;
+        lastRetentionCamSecZ = Integer.MIN_VALUE;
+        sectionSortDirty = true;
+        vanillaVisibilityBridge.reset();
+    }
+
     boolean drainAndUploadSections(
             VmaVulkanRuntime runtime,
             TerrainCoordinator coordinator,
             int maxUploads,
             FrameContext ctx) {
-        if (arena == null || runtime == null || closed) {
+        if (arena == null || runtime == null || closed || (ctx != null && ctx.streamingFrozen())) {
             return false;
         }
         arena.drainDeferredFrees(ctx != null ? ctx.frameIndex() : 0L);
@@ -366,7 +374,19 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             double camX,
             double camY,
             double camZ) {
-        if (arena == null || closed || lastRetentionCheckFrame == frameIndex) {
+        evictRetentionSectionsIfDue(frameIndex, config, liveRdChunks, frustumPlanes, camX, camY, camZ, false);
+    }
+
+    void evictRetentionSectionsIfDue(
+            long frameIndex,
+            ConfigTable config,
+            int liveRdChunks,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ,
+            boolean streamingFrozen) {
+        if (arena == null || closed || streamingFrozen || lastRetentionCheckFrame == frameIndex) {
             return;
         }
         lastRetentionCheckFrame = frameIndex;
@@ -414,17 +434,36 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             long frameIndex,
             dev.voxelc.core.visibility.RenderDebugFilter renderFilter,
             float angularVelocityDegPerSec) {
+        return prepareSectionDispatch(
+                mc, config, frustumPlanes, camX, camY, camZ, frameIndex,
+                renderFilter, angularVelocityDegPerSec, false);
+    }
+
+    int prepareSectionDispatch(
+            Minecraft mc,
+            ConfigTable config,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ,
+            long frameIndex,
+            dev.voxelc.core.visibility.RenderDebugFilter renderFilter,
+            float angularVelocityDegPerSec,
+            boolean streamingFrozen) {
         if (arena == null || closed) {
             lastDispatchedSectionSlots = 0;
             pendingUploadHybridSlots = false;
             pendingUploadFallbackSort = false;
             return 0;
         }
-        boolean bypassCaveCulling = shouldBypassCaveCulling(mc, camX, camY, camZ);
+        boolean bypassCaveCulling = streamingFrozen || shouldBypassCaveCulling(mc, camX, camY, camZ);
         int liveRd = (mc != null && mc.options != null) ? mc.options.getEffectiveRenderDistance() : 12;
         int bfsCap = Math.clamp(liveRd, 6, 8);
         int effectiveMaxFrustumDist = Math.max(
                 liveRd, dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(config));
+        if (streamingFrozen) {
+            effectiveMaxFrustumDist = Math.max(effectiveMaxFrustumDist * 2 + 32, 256);
+        }
         int dispatchedSections = vanillaVisibilityBridge.preparePrimaryCameraDispatch(
                 arena, bfsCap, effectiveMaxFrustumDist, frustumPlanes, camX, camY, camZ,
                 compactDispatchSlots, bypassCaveCulling, renderFilter, angularVelocityDegPerSec);

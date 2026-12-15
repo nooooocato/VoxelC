@@ -645,4 +645,34 @@ final class ClientFramePipelineAndContextTest {
         tracker.update(false, base70P11, 4.5f, 1920, 1080);
         assertFalse(tracker.zoomAllowed(), "Third-party FOV zoom mod releasing must suppress zoom-out tail");
     }
+
+    @Test
+    void streamingFreezeDefersChunkUnloadsAndResetsCleanlyOnWorldUnload() {
+        VoxelCControlController ctrl = new VoxelCControlController(
+                ConfigTable.defaults(), TestHostPorts.noopHooks());
+        try (ClientFramePipeline pipeline = new ClientFramePipeline(
+                ctrl,
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
+                new TerrainCoordinator(),
+                StubShaderCompilerBackend::new,
+                System::nanoTime)) {
+            assertFalse(ctrl.streamingFreezeState().isFrozen());
+            ctrl.streamingFreezeState().freeze(16.0, 80.0, -32.0, 10L);
+            assertTrue(ctrl.streamingFreezeState().isFrozen());
+
+            pipeline.onChunkColumnEvicted(5, -7);
+            pipeline.onChunkColumnEvicted(5, -7);
+            assertEquals(1, ctrl.streamingFreezeState().deferredUnloadCount());
+
+            pipeline.frameContext().setStreamingFreeze(true, 16.0, 80.0, -32.0);
+            assertTrue(pipeline.frameContext().streamingFrozen());
+            assertEquals(16.0, pipeline.frameContext().freezeOriginX());
+            pipeline.frameContext().endFrame();
+            assertFalse(pipeline.frameContext().streamingFrozen());
+
+            pipeline.resetGpuAndVisibility(true);
+            assertFalse(ctrl.streamingFreezeState().isFrozen());
+            assertEquals(0, ctrl.streamingFreezeState().deferredUnloadCount());
+        }
+    }
 }

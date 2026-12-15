@@ -253,6 +253,14 @@ public final class GpuRenderSession implements AutoCloseable {
         }
     }
 
+    void onUnfreezeReconcile() {
+        if (!closed) {
+            hiZPyramidPrimed = false;
+            hasPrevHiZCamera = false;
+            sectionResidency.onUnfreezeReconcile();
+        }
+    }
+
     void evictRetentionSectionsIfDue(
             long frameIndex, ConfigTable config, int liveRdChunks,
             float[] frustumPlanes, double camX, double camY, double camZ) {
@@ -613,8 +621,11 @@ public final class GpuRenderSession implements AutoCloseable {
         float fwdDot = (hasPrevHiZCamera && !teleported)
                 ? (currFwdX * prevHiZFwdX + currFwdY * prevHiZFwdY + currFwdZ * prevHiZFwdZ)
                 : -1.0f;
-        int effectiveHiZMode = VanillaVisibilityBridge.resolveEffectiveHiZMode(
-                twoPhaseHiZEnabled, hiZPyramidPrimed && hasPrevHiZCamera, fwdDot);
+        boolean streamingFrozen = ctx.streamingFrozen();
+        int effectiveHiZMode = streamingFrozen
+                ? 0
+                : VanillaVisibilityBridge.resolveEffectiveHiZMode(
+                        twoPhaseHiZEnabled, hiZPyramidPrimed && hasPrevHiZCamera, fwdDot);
         if (hasPrevHiZCamera && !teleported) {
             prevHiZCamRelViewProj.translate((float) dCamX, (float) dCamY, (float) dCamZ, prevHiZReprojScratch);
         } else {
@@ -624,18 +635,23 @@ public final class GpuRenderSession implements AutoCloseable {
         sectionResidency.drainDeferredFrees(frameIndex);
         sectionResidency.pollGpuVisibilityFeedback(frameIndex, runtime);
         int liveRdChunks = (mc != null && mc.options != null) ? mc.options.getEffectiveRenderDistance() : 12;
-        sectionResidency.evictRetentionSectionsIfDue(frameIndex, config, liveRdChunks, frustumPlanes, camX, camY, camZ);
+        sectionResidency.evictRetentionSectionsIfDue(
+                frameIndex, config, liveRdChunks, frustumPlanes, camX, camY, camZ, streamingFrozen);
         float stage1RingAbsProjM11 = ctx.clipmapRingAbsProjM11();
         float ringAbsProjM11 = stage1RingAbsProjM11 > 0.0f
                 ? stage1RingAbsProjM11
                 : LodParameterSolver.absProjM11FromFocalGain(Math.min(1.5f, camFrame.lodFocalGain()));
         int minY = (mc != null && mc.level != null) ? mc.level.getMinY() : -64;
         int maxY = (mc != null && mc.level != null) ? (mc.level.getMinY() + mc.level.getHeight()) : 320;
+        double ringCenterX = streamingFrozen ? ctx.freezeOriginX() : camX;
+        double ringCenterY = streamingFrozen ? ctx.freezeOriginY() : camY;
+        double ringCenterZ = streamingFrozen ? ctx.freezeOriginZ() : camZ;
         clipmapLodManager.updateFrame(
-                config, ctx.clipmapViewportHeight(), ringAbsProjM11, camX, camY, camZ, minY, maxY, liveRdChunks);
+                config, ctx.clipmapViewportHeight(), ringAbsProjM11,
+                ringCenterX, ringCenterY, ringCenterZ, minY, maxY, liveRdChunks);
         final int dispatchedSections = sectionResidency.prepareSectionDispatch(
                 mc, config, frustumPlanes, camX, camY, camZ, frameIndex, ctx.renderDebugFilter(),
-                ctx.angularVelocityDegPerSec());
+                ctx.angularVelocityDegPerSec(), streamingFrozen);
         writeFrameAndShadingUniformBuffers(
                 camFrame, prevHiZReprojScratch, config, dispatchedSections, effectiveShaderModeId, frameFlags,
                 ctx.elapsedSeconds(), maxWorkItems, effectiveHiZMode,

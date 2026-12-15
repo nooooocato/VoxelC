@@ -12,11 +12,11 @@
   - [x] Write failing L0 tests for `RenderDebugFilter` mask combinations (`L0..L4` single/pairwise/subset, `fine1m` vs `2m`, `Stream 0/1`, `diffCompare` mapping to `only L0`) and `ALL` fast-path zero allocation.
   - [x] Implement immutable `RenderDebugFilter` in `voxelc-core`, widen `SectionVisibilityTraverser` (`maskFarLod` -> `RenderDebugFilter`), wire `FramePassActivation` Stream 0/1 pass gating, and add distinct `L1-fine1m` vs `L1-2m` tinting in `debug_blit.slang` (`DEBUG_MODE_GEOMETRY_LOD`).
   - [x] Verify `fastTest`, `contractTest` (`ShaderStaticMetricsReportTest` zero VGPR regression on production passes), and `integrationTest`.
-- [~] Task: Extract `StreamingFreezeState` & wire zero-cost freeze gates in `ClientFramePipeline` / `ClipmapLodManager` / `SectionResidencyCoordinator` (freezing ring center, uploads, quadtree, retention eviction, and unload eviction cleanly with full unfreeze reconciliation), backed by L0 FSM tests.
-  - Write failing L0 FSM tests for `StreamingFreezeState` (freeze origin lock, paused driver/uploader/quadtree/eviction gates, unfreeze transition and clean reconciliation without stale flags).
-  - Implement standalone `StreamingFreezeState` (avoiding loose fields on `ClientFramePipeline` / `RadialHorizonQuadtreeStreamer`) and wire zero-cost default-off hooks across `ClipmapLodManager`, `CowSectionStreamDriver`, `SectionUploadController`, `RadialHorizonQuadtreeStreamer`, retention eviction, and `onLiveChunkUnloaded`.
-  - Verify `fastTest` and `ArchitectureBoundaryGuardTest`.
-- [ ] Task: Phase 1 Verification & Checkpoint (`build`, `gpuSmoke`, `jscpd`, clean-context E2A, checkpoint `git note`).
+- [x] Task: Extract `StreamingFreezeState` & wire zero-cost freeze gates in `ClientFramePipeline` / `ClipmapLodManager` / `SectionResidencyCoordinator` (freezing ring center, uploads, quadtree, retention eviction, and unload eviction cleanly with full unfreeze reconciliation), backed by L0 FSM tests.
+  - [x] Write failing L0 FSM tests for `StreamingFreezeState` (freeze origin lock, paused driver/uploader/quadtree/eviction gates, unfreeze transition and clean reconciliation without stale flags).
+  - [x] Implement standalone `StreamingFreezeState` (avoiding loose fields on `ClientFramePipeline` / `RadialHorizonQuadtreeStreamer`) and wire zero-cost default-off hooks across `ClipmapLodManager`, `CowSectionStreamDriver`, `SectionUploadController`, `RadialHorizonQuadtreeStreamer`, retention eviction, and `onLiveChunkUnloaded`.
+  - [x] Verify `fastTest` and `ArchitectureBoundaryGuardTest`.
+- [~] Task: Phase 1 Verification & Checkpoint (`build`, `gpuSmoke`, `jscpd`, clean-context E2A, checkpoint `git note`).
 
 ## Phase 2: Detached Inspection FreeCam, Dev Hotkeys & Live 4-Layer LOD/Quadtree/X-Ray APIs
 - [ ] Task: Implement dev-only `InspectionFreeCamController` (player-anchored FreeCam Mixin in `voxelc-debug-fabric`, WASD/mouse/scroll speed, Hi-Z=0 & expanded frustum under freeze, `/api/control/freeze` & `/api/control/freecam` & `/api/control/render-filter`) + dev hotkeys in `VoxelCDebugKeybinds`.

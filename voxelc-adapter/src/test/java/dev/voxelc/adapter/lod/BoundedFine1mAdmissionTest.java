@@ -158,6 +158,35 @@ final class BoundedFine1mAdmissionTest {
             // Verify HeadlessMcaBakerMain bake radius helper gate R_bake_1m <= 48c.
             assertTrue(HeadlessMcaBakerMain.isFine1mAllowedAtRadiusChunks(48));
             assertFalse(HeadlessMcaBakerMain.isFine1mAllowedAtRadiusChunks(49));
+
+            // Regression: live LOD 0 column with resident surface sy=4 must NOT upload underground LOD 1
+            // boxes (sy=-2, 0) and must retire any pre-existing underground LOD 1 slots at sy <= 4.
+            long undergroundKey = PackedNodeKey.packLod0(2, -2, 0);
+            cache.putEntry(new VclodCodec.RegionEntry(
+                    undergroundKey, (byte) 1, SectionVisibilityBuilder.ALL_VISIBLE, (byte) 0x00,
+                    FINE_1M_SAMPLE_QUADS, WHITE_PAL, new int[0], (byte) 0, new byte[0], false), System.nanoTime(), false);
+            SectionUploadPayload lod0Surface = SectionUploadPayload.builder(
+                            new VmaRegionArena.SectionKey(2, 4, 0), 1L, _ -> true, _ -> 0)
+                    .lodLevel(0)
+                    .voxelQuads(java.nio.ByteBuffer.allocate(8), 1)
+                    .build();
+            SectionUploadPayload staleUndergroundLod1 = SectionUploadPayload.builder(
+                            new VmaRegionArena.SectionKey(2, -2, 0), 1L, _ -> true, _ -> 0)
+                    .lodLevel(1)
+                    .voxelQuads(java.nio.ByteBuffer.allocate(8), 1)
+                    .build();
+            arena.commitNodeSwap(1L, new long[0], new SectionUploadPayload[]{lod0Surface, staleUndergroundLod1},
+                    VmaRegionArena.SwapBudget.UNLIMITED);
+            out.clear();
+            List<Long> retireKeys = new ArrayList<>();
+            builder.collectLod1PayloadsForTile(
+                    arena, cache, nearTile, 2, 0, 2L, true, false, false,
+                    (cx, cz) -> cx == 2 && cz == 0, usedTierB, out, retireKeys,
+                    32.0, 64.0, 8.0, 64.0, 256.0, null, true, false);
+            assertTrue(out.isEmpty(),
+                    "Live LOD 0 column with resident sy=4 must not upload underground LOD 1 sections (sy <= 4)");
+            assertTrue(retireKeys.contains(undergroundKey),
+                    "Reconciling live LOD 0 column must retire leftover underground LOD 1 box (sy=-2 <= 4)");
             arena.close();
         } finally {
             cache.close();

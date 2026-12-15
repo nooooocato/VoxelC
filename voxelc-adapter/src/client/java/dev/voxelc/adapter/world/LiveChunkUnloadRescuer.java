@@ -122,6 +122,17 @@ public final class LiveChunkUnloadRescuer {
      * run section-level rescue so partially archived columns never abandon lower strata into holes.
      */
     public static boolean needsSectionLevelRescue(VclodRegionDiskCache diskCache, int chunkX, int chunkZ) {
+        return needsSectionLevelRescue(
+                diskCache, chunkX, chunkZ, WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y, true);
+    }
+
+    /**
+     * Surface-aware overload checking whether the chunk's actual top non-air section ({@code topNonAirSy})
+     * is already cached in RAM, preventing underground-only {@code sy <= 0} sections (or buried {@code 0xFF}
+     * stubs) from tricking unload rescue into abandoning surface terrain into {@code ZERO_LIGHT_SURFACE} holes.
+     */
+    public static boolean needsSectionLevelRescue(
+            VclodRegionDiskCache diskCache, int chunkX, int chunkZ, int topNonAirSy, boolean hasSkyLight) {
         if (diskCache == null) {
             return false;
         }
@@ -131,7 +142,12 @@ public final class LiveChunkUnloadRescuer {
             if (!diskCache.isRegionLoadedInRam(rx, rz)) {
                 return false;
             }
-            return !diskCache.hasLoadedColumnLod1Data(chunkX, chunkZ);
+            if (topNonAirSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
+                return !diskCache.hasLoadedColumnSectionLod1(chunkX, topNonAirSy, chunkZ);
+            }
+            return hasSkyLight
+                    ? !diskCache.hasLoadedColumnSunlitLod1Data(chunkX, chunkZ)
+                    : !diskCache.hasLoadedColumnLod1Data(chunkX, chunkZ);
         }
         return true;
     }
@@ -166,7 +182,11 @@ public final class LiveChunkUnloadRescuer {
         }
         int cx = chunk.getPos().x();
         int cz = chunk.getPos().z();
-        if (!needsSectionLevelRescue(diskCache, cx, cz)) {
+        LevelChunkSection[] sections = chunk.getSections();
+        int levelMinSecY = level.getMinSectionY();
+        int topNonAirSy = CowSectionStreamDriver.resolveTopNonAirSy(sections, levelMinSecY);
+        boolean hasSkyLight = level.dimensionType().hasSkyLight();
+        if (!needsSectionLevelRescue(diskCache, cx, cz, topNonAirSy, hasSkyLight)) {
             int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
             int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
             if (diskCache.hasPersistedRegion(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
@@ -190,18 +210,25 @@ public final class LiveChunkUnloadRescuer {
             int maxSectionsForColumn = queuedCodec >= CODEC_BACKPRESSURE_THRESHOLD
                     ? MAX_SURFACE_SECTIONS_UNDER_BACKPRESSURE
                     : Integer.MAX_VALUE;
-            LevelChunkSection[] sections = chunk.getSections();
-            int levelMinSecY = level.getMinSectionY();
             long epoch = coordinator.worldEpoch();
             boolean hasCamY = camSecY != Integer.MIN_VALUE;
             return rescueUnloadingChunk(
                     cx, cz, levelMinSecY, sections.length, maxSectionsForColumn, camSecY, hasCamY,
+                    topNonAirSy, hasSkyLight,
                     idx -> sections[idx] == null || sections[idx].hasOnlyAir(),
-                    sy -> CowSectionSnapshot.captureForLod(level, chunk, cx, sy, cz, (byte) 1, epoch, 0L),
-                    (vclodKey, snap) -> {
-                        CowSectionStreamDriver.scheduleLiveLod1Archive(
-                                coordinator, epoch, vclodKey, false, false, snap, descriptors, diskCache, null);
-                        snap.release();
+                    (vclodKey, sy) -> {
+                        CowSectionSnapshot snapshot = CowSectionSnapshot.captureForLod(
+                                level, chunk, cx, sy, cz, (byte) 1, epoch, 0L);
+                        if (snapshot != null && !snapshot.centerOnlyAir()) {
+                            CowSectionStreamDriver.scheduleLiveLod1Archive(
+                                    coordinator, epoch, vclodKey, false, false, snapshot, descriptors, diskCache, null);
+                            snapshot.release();
+                            return true;
+                        }
+                        if (snapshot != null) {
+                            snapshot.release();
+                        }
+                        return false;
                     },
                     diskCache);
         } finally {
@@ -305,7 +332,26 @@ public final class LiveChunkUnloadRescuer {
             SectionAirPredicate isSectionAir,
             RescueSectionAttempt attemptFn,
             VclodRegionDiskCache diskCache) {
-        if (!needsSectionLevelRescue(diskCache, cx, cz) || !hasSurfaceBudgetRemaining() || maxSectionsForColumn <= 0) {
+        return rescueUnloadingChunk(
+                cx, cz, levelMinSecY, sectionCount, maxSectionsForColumn, camSecY, hasCamSecY,
+                WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y, true, isSectionAir, attemptFn, diskCache);
+    }
+
+    int rescueUnloadingChunk(
+            int cx,
+            int cz,
+            int levelMinSecY,
+            int sectionCount,
+            int maxSectionsForColumn,
+            int camSecY,
+            boolean hasCamSecY,
+            int topNonAirSy,
+            boolean hasSkyLight,
+            SectionAirPredicate isSectionAir,
+            RescueSectionAttempt attemptFn,
+            VclodRegionDiskCache diskCache) {
+        if (!needsSectionLevelRescue(diskCache, cx, cz, topNonAirSy, hasSkyLight)
+                || !hasSurfaceBudgetRemaining() || maxSectionsForColumn <= 0) {
             return 0;
         }
         if (!hasCamSecY) {

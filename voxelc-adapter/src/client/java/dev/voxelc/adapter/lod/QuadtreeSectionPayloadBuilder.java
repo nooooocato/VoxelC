@@ -127,11 +127,24 @@ public final class QuadtreeSectionPayloadBuilder {
                 int cx = baseCx + dx;
                 int cz = baseCz + dz;
                 boolean liveChunk = liveChunkPredicate != null && liveChunkPredicate.isLiveChunkLoaded(cx, cz);
+                int highestResidentLod0Sy = Integer.MIN_VALUE;
+                if (liveChunk && maxY >= minY) {
+                    for (int sy = maxY; sy >= minY; sy--) {
+                        int slot = arena.findSectionSlot(cx, sy, cz);
+                        if (slot >= 0 && arena.sectionLodAtSlot(slot) == 0) {
+                            highestResidentLod0Sy = sy;
+                            break;
+                        }
+                    }
+                }
                 int count = diskCache.collectLoadedColumnBestLodEntries(cx, cz, (byte) 1, 1, columnScratch);
                 long replacedSyMask = 0L;
                 for (int i = 0; i < count; i++) {
                     VclodCodec.RegionEntry entry = columnScratch.get(i);
                     int sy = PackedNodeKey.ny(entry.sectionKey());
+                    if (liveChunk && highestResidentLod0Sy != Integer.MIN_VALUE && sy <= highestResidentLod0Sy) {
+                        continue; // Never upload underground/covered LOD 1 boxes under an already-resident live LOD 0 column!
+                    }
                     int existingSlot = arena.findSectionSlot(cx, sy, cz);
                     if (existingSlot >= 0 && arena.sectionLodAtSlot(existingSlot) == 0 && liveChunk) {
                         continue; // Never overwrite a currently live-loaded Vanilla LOD 0 section!
@@ -164,6 +177,15 @@ public final class QuadtreeSectionPayloadBuilder {
                     outPayloads.add(toUploadPayload(cx, sy, cz, 0, 1, packed, camCx, camCz, frameIndex));
                     if (sy >= -32 && sy < 32) {
                         replacedSyMask |= (1L << (sy + 32));
+                    }
+                }
+                if (liveChunk && highestResidentLod0Sy != Integer.MIN_VALUE
+                        && outStaleUnloadedLod0Keys != null && maxY >= minY) {
+                    for (int sy = minY; sy <= highestResidentLod0Sy; sy++) {
+                        int slot = arena.findSectionSlot(cx, sy, cz);
+                        if (slot >= 0 && arena.sectionLodAtSlot(slot) == 1) {
+                            outStaleUnloadedLod0Keys.add(PackedNodeKey.packLod0(cx, sy, cz));
+                        }
                     }
                 }
                 int liveRdChunks = Math.max(2, (int) Math.round(rLiveBlocks / 16.0));

@@ -454,7 +454,7 @@ public final class RadialHorizonQuadtreeStreamer {
         }
         long curArenaMutVer = arena.mutationVersion();
         if (curArenaMutVer != lastLod0ScanMutationVersion) {
-            refreshLod0OccupancySets(arena);
+            refreshLod0OccupancySets(arena, liveChunkPredicate);
             lastLod0ScanMutationVersion = curArenaMutVer;
         }
         if (lastRingR1 > 0.0 && (r1 < lastRingR1 - 1.0 || r2 < lastRingR2 - 1.0 || r3 < lastRingR3 - 1.0)) {
@@ -1212,7 +1212,7 @@ public final class RadialHorizonQuadtreeStreamer {
         }
     }
 
-    private void refreshLod0OccupancySets(VmaRegionArena arena) {
+    private void refreshLod0OccupancySets(VmaRegionArena arena, LiveChunkLoadedPredicate liveChunkPredicate) {
         lod0Page16Set.clear();
         lod0Block8Set.clear();
         lod0Block4Set.clear();
@@ -1235,6 +1235,38 @@ public final class RadialHorizonQuadtreeStreamer {
                     lod0Block8Set.add(VclodRegionDiskCache.packRegionKey(sx >> 3, sz >> 3));
                     lod0Page16Set.add(VclodRegionDiskCache.packRegionKey(sx >> 4, sz >> 4));
                     lod0ColsSet.add(VclodRegionDiskCache.packRegionKey(sx, sz));
+                }
+            }
+        }
+        if (lod0ColsSet.size() == 0 || liveChunkPredicate == null) {
+            return;
+        }
+        int maxY = arena.maxResidentY();
+        for (int b = 0; b < bucketCount; b++) {
+            ArenaRegionBuckets.RegionBucket bucket = buckets[b];
+            int count = bucket.count;
+            if (count <= 0) {
+                continue;
+            }
+            long[] packedArr = bucket.packedPosLod;
+            for (int i = 0; i < count; i++) {
+                long packed = packedArr[i];
+                if (VmaRegionArena.unpackPackedLod(packed) != 1) {
+                    continue;
+                }
+                int sx = VmaRegionArena.unpackPackedX(packed);
+                int sz = VmaRegionArena.unpackPackedZ(packed);
+                if (!lod0ColsSet.contains(VclodRegionDiskCache.packRegionKey(sx, sz))
+                        || !liveChunkPredicate.isLiveChunkLoaded(sx, sz)) {
+                    continue;
+                }
+                int sy = VmaRegionArena.unpackPackedY(packed);
+                for (int cy = maxY; cy >= sy; cy--) {
+                    int slot = arena.findSectionSlot(sx, cy, sz);
+                    if (slot >= 0 && arena.sectionLodAtSlot(slot) == 0) {
+                        markBlock4TileForLod1Refresh(VclodRegionDiskCache.packRegionKey(sx >> 2, sz >> 2));
+                        break;
+                    }
                 }
             }
         }

@@ -1093,7 +1093,32 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             return false;
         }
         for (VclodCodec.RegionEntry e : col.values()) {
-            if ((e.lodLevel() & 0xFF) == 1) {
+            if ((e.lodLevel() & 0xFF) == 1 && !e.isTombstone()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Wait-free O(1) check whether column {@code (chunkX, chunkZ)} has a non-tombstone {@code LOD 1} section at {@code sy}. */
+    public boolean hasLoadedColumnSectionLod1(int chunkX, int sy, int chunkZ) {
+        VclodCodec.RegionEntry entry = findSectionInRam(PackedNodeKey.packLod0(chunkX, sy, chunkZ), (byte) 1);
+        return entry != null && !entry.isTombstone();
+    }
+
+    /** Wait-free check whether column {@code (chunkX, chunkZ)} has any sunlit ({@code skyLight > 0}) {@code LOD 1} section in RAM. */
+    public boolean hasLoadedColumnSunlitLod1Data(int chunkX, int chunkZ) {
+        QuadrantData qd = activeScope.findQuadrantForRegion(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT);
+        if (qd == null) {
+            return false;
+        }
+        ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> col =
+                qd.byColumn.get(PackedNodeKey.columnKey(0, chunkX, chunkZ));
+        if (col == null || col.isEmpty()) {
+            return false;
+        }
+        for (VclodCodec.RegionEntry e : col.values()) {
+            if ((e.lodLevel() & 0xFF) == 1 && !e.isTombstone() && ((e.uniformLight() >>> 4) & 0xF) > 0) {
                 return true;
             }
         }

@@ -226,6 +226,20 @@ final class LiveChunkUnloadRescuerTest {
                     "Already-persisted populated column must not re-rescue buried strata when a sibling dirties the region");
             assertTrue(LiveChunkUnloadRescuer.needsSectionLevelRescue(cache, 4, 2),
                     "Truly missing column in a persisted region must still trigger rescue");
+
+            // Regression: a persisted region loaded in RAM whose column ONLY has dark underground sy=-4
+            // (skyLight=0) must STILL trigger surface rescue for missing topNonAirSy=3/4/5!
+            VclodCodec.RegionEntry darkBedrock = new VclodCodec.RegionEntry(
+                    PackedNodeKey.packLod0(5, -4, 2), (byte) 1, (short) 0x7FFF, (byte) 0x00,
+                    new int[]{(2 << 20) | (3 << 16) | (3 << 12) | 5, 1}, new int[]{0xFFFFFFFF});
+            cache.putEntry(darkBedrock, 3_000L);
+            cache.flushAllSync();
+            assertTrue(LiveChunkUnloadRescuer.needsSectionLevelRescue(cache, 5, 2),
+                    "Column with only skyLight=0 underground bedrock must still trigger unload surface rescue");
+            assertTrue(LiveChunkUnloadRescuer.needsSectionLevelRescue(cache, 5, 2, 4, true),
+                    "Column missing topNonAirSy=4 must trigger surface rescue even when sy=-4 is persisted");
+            assertFalse(LiveChunkUnloadRescuer.needsSectionLevelRescue(cache, 2, 2, 5, true),
+                    "Persisted column already containing topNonAirSy=5 must skip redundant rescue at O(1)");
         }
     }
 }

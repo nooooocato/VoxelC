@@ -1,7 +1,7 @@
 {
   "track_id": "lod_observability_freeze_and_offline_workbench_d1_20261215",
   "type": "infra",
-  "status": "new",
+  "status": "in_progress",
   "governing_decisions": [
     "DEC-20261207-01",
     "DEC-20261210-01",

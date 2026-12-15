@@ -277,6 +277,7 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
             try {
                 res.close();
             } catch (Exception _) {
+                // Best-effort resource cleanup on teardown
             }
         }
     }

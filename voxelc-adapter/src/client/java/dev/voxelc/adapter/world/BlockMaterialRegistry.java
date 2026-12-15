@@ -68,6 +68,7 @@ public final class BlockMaterialRegistry {
                 }
             }
         } catch (Throwable _) {
+            // Reflection fallback when WeightedVariants field layout differs
         }
         return null;
     }

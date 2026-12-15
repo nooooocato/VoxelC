@@ -828,11 +828,6 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         requestAsyncPageLoadInternal(regionX, regionZ, false, VclodAsyncIoWorker.BAND_SPECULATIVE_PREFETCH, false);
     }
 
-    private void requestAsyncPageLoadInternal(
-            int regionX, int regionZ, boolean fullMultiLod) {
-        requestAsyncPageLoadInternal(regionX, regionZ, fullMultiLod, VclodAsyncIoWorker.BAND_HORIZON_LOD1, false);
-    }
-
     private volatile boolean spyglassFastPanBlocked;
     private final AtomicInteger spyglassReadEpoch = new AtomicInteger(0);
 

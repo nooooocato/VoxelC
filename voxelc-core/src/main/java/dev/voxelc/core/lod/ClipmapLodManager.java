@@ -24,7 +24,6 @@ public final class ClipmapLodManager {
     private final CompiledLodPolicyTable policyTable = CompiledLodPolicyTable.u3Default();
     private final float[] ringRadiiBlocks = new float[CASCADE_COUNT];
     private double camX;
-    private double camY;
     private double camZ;
     private int maxLod = CASCADE_COUNT - 1;
     private float maxHorizontalRadiusBlocks = 128.0f * 16.0f;
@@ -72,7 +71,6 @@ public final class ClipmapLodManager {
     ) {
         Objects.requireNonNull(config, "config");
         this.camX = camX;
-        this.camY = camY;
         this.camZ = camZ;
         this.maxLod = Math.clamp(config.getInt(ConfigKey.CLIPMAP_MAX_LOD), 0, CASCADE_COUNT - 1);
         this.maxHorizontalRadiusBlocks = Math.max(

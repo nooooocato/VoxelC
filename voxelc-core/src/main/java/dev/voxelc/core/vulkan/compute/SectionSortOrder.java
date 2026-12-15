@@ -1,6 +1,5 @@
 package dev.voxelc.core.vulkan.compute;
 
-import dev.voxelc.core.arena.ResidentSectionSource;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.telemetry.TransferStatsLedger;
 import java.nio.ByteBuffer;

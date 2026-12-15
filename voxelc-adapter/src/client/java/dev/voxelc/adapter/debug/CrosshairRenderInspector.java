@@ -106,6 +106,7 @@ public final class CrosshairRenderInspector {
                 mc.keyboardHandler.setClipboard(report);
             }
         } catch (Throwable _) {
+            // Clipboard may be unavailable in headless or unfocused environments
         }
         try {
             if (mc.gui != null && mc.gui.chatListener() != null) {
@@ -113,6 +114,7 @@ public final class CrosshairRenderInspector {
                         Component.literal("[VoxelC] Shift+F10 copied render debug: " + summary), false);
             }
         } catch (Throwable _) {
+            // Chat HUD may be uninitialized during early client boot
         }
         return report;
     }

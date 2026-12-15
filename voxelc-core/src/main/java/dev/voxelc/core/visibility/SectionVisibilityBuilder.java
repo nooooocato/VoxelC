@@ -157,7 +157,6 @@ public final class SectionVisibilityBuilder {
 
         FloodScratch scratch = SCRATCH.get();
         long[] open = scratch.open;
-        long[] comp = scratch.comp;
 
         // Pack 16x16x16 non-solid voxels into 64 longs (512 bytes, 4 Z-rows of 16 X-bits per word).
         for (int y = 0; y < SIZE; y++) {

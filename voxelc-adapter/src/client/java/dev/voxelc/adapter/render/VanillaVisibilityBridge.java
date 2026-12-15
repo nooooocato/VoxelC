@@ -275,6 +275,7 @@ final class VanillaVisibilityBridge {
                         dirtiedTargeted = true;
                     }
                 } catch (Throwable _) {
+                    // Fall back to full rebuild when targeted section dirtying is unavailable
                 }
             }
             if (wasShortCircuited && !dirtiedTargeted && fallbackRebuild != null) {

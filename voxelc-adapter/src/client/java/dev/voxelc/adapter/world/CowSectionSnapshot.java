@@ -1244,6 +1244,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                 return Math.clamp(mc.options.biomeBlendRadius().get(), 0, 7);
             }
         } catch (Throwable _) {
+            // Fall back to default biome blend radius outside live Minecraft client
         }
         return DEFAULT_BIOME_BLEND_RADIUS;
     }

@@ -541,7 +541,9 @@ public final class ClientCaptureService {
             case "setview" -> {
                 try {
                     controlController.setViewMode(DebugViewMode.valueOf(arg.toUpperCase(Locale.ROOT)));
-                } catch (IllegalArgumentException _) { }
+                } catch (IllegalArgumentException _) {
+                    // Ignore unknown debug view name in optional trigger arg
+                }
             }
             case "teleport" -> {
                 if (!arg.isBlank()) host.gotoBookmark(arg);
@@ -553,7 +555,9 @@ public final class ClientCaptureService {
                         int x = Integer.parseInt(parts[0]), y = Integer.parseInt(parts[1]), z = Integer.parseInt(parts[2]);
                         String block = "break".equals(act) ? "minecraft:air" : (parts.length >= 4 ? parts[3] : "minecraft:stone");
                         host.puppetController().placeBlock(x, y, z, block, false);
-                    } catch (NumberFormatException _) { }
+                    } catch (NumberFormatException _) {
+                        // Ignore malformed coordinate tokens in optional trigger arg
+                    }
                 }
             }
             default -> { }
@@ -603,7 +607,9 @@ public final class ClientCaptureService {
                 try {
                     DebugViewMode reqMode = DebugViewMode.valueOf(spec.viewMode());
                     if (reqMode != prevView) controlController.setViewMode(reqMode);
-                } catch (IllegalArgumentException _) { }
+                } catch (IllegalArgumentException _) {
+                    // Retain current view mode when probe spec omits or uses unknown mode
+                }
                 wasLocked[0] = poseState.isLocked();
                 PoseLockState.PoseSpec base = poseState.activePose();
                 if (base == null && mc.player != null) {

@@ -161,7 +161,7 @@ public final class MacroSectionMesher {
             EmitState st, MacroCellAggregator.MacroCellGridSoa grid, int d,
             BiomePaletteInterner interner, long[] s0Mask, boolean offloadP0GlassToStream1) {
         QuadDirection dir = ALL_DIRS[d];
-        boolean isTop = dir == QuadDirection.UP, isBottom = dir == QuadDirection.DOWN;
+        boolean isTop = dir == QuadDirection.UP;
         boolean isSideFace = d == 0 || d == 1 || d == 4 || d == 5;
         int dim = st.activeDim, sliceLen = dim * dim, dx = DIR_DX[d], dy = DIR_DY[d], dz = DIR_DZ[d];
         for (int slice = 0; slice < dim; slice++) {

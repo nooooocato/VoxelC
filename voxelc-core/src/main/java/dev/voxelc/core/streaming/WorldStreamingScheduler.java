@@ -71,10 +71,8 @@ public final class WorldStreamingScheduler {
     private int pollWorstIdx;
     private boolean pollFastFlight;
     private double pollPredX;
-    private double pollPredY;
     private double pollPredZ;
     private double pollDirX;
-    private double pollDirY;
     private double pollDirZ;
     private double pollHorizDirNormX;
     private double pollHorizDirNormZ;
@@ -445,10 +443,8 @@ public final class WorldStreamingScheduler {
         pollFastFlight = velocityPredictor.speedBlocksPerSec() >= FAST_FLIGHT_SPEED_THRESHOLD;
         double leadSec = pollFastFlight ? 0.20 : 0.0;
         pollPredX = velocityPredictor.predictedX(camX, leadSec);
-        pollPredY = velocityPredictor.predictedY(camY, leadSec);
         pollPredZ = velocityPredictor.predictedZ(camZ, leadSec);
         pollDirX = velocityPredictor.dirX();
-        pollDirY = velocityPredictor.dirY();
         pollDirZ = velocityPredictor.dirZ();
         double hDirLen = Math.sqrt(pollDirX * pollDirX + pollDirZ * pollDirZ);
         pollHasHorizDir = pollFastFlight && hDirLen > 1e-4;

@@ -262,11 +262,10 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         boolean modelFlagsBaked = hasDesc && BlockStateFlagBit.MODEL_FLAGS_BAKED.isSet(descFlags);
         boolean fullSolid = route == BlockRenderProfile.StreamRoute.STREAM0_SOLID;
         boolean hasBe = route == BlockRenderProfile.StreamRoute.BLOCK_ENTITY;
-        BlockStateModelSet modelSet = null;
         boolean routedCustom3D = modelFlagsBaked
                 ? (fullSolid && BlockStateFlagBit.CUSTOM_3D_MODEL.isSet(descFlags))
                 : (fullSolid && assetContext.custom3DModels().isCustom3DModel(
-                        state, (modelSet = resolveModelSet()), blockSeedRandom, reusableParts));
+                        state, resolveModelSet(), blockSeedRandom, reusableParts));
         if (routedCustom3D) {
             fullSolid = false;
         }

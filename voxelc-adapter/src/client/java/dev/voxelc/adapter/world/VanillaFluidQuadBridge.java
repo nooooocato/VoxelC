@@ -53,9 +53,6 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
     private boolean activeBlockEmissive;
     private Stream1QuadList.Builder targetOut;
     private int targetMaxQuads;
-    private Stream1LodConfig activeLodConfig = Stream1LodConfig.DEFAULTS;
-    private String activeBlockId = "";
-    private Set<String> activeBlockTags = Set.of();
     private int activeTierAStillMatId;
     private float activeStillU0;
     private float activeStillV0;
@@ -72,9 +69,6 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         this.targetOut = out;
         this.targetMaxQuads = maxQuads;
         this.activeBlockEmissive = isFluidBlockEmissive(lightEmission);
-        this.activeLodConfig = Stream1LodConfig.DEFAULTS;
-        this.activeBlockId = "minecraft:water";
-        this.activeBlockTags = Set.of("#minecraft:water");
         this.activeLayer = GeneralQuadLayout.LAYER_TRANSLUCENT;
         this.vertexCount = 0;
         this.hasPendingQuad = false;
@@ -127,9 +121,6 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         this.targetOut = out;
         this.targetMaxQuads = maxQuads;
         this.activeBlockEmissive = isFluidBlockEmissive(blockState != null ? blockState.getLightEmission() : 0);
-        this.activeLodConfig = lodConfig != null ? lodConfig : Stream1LodConfig.DEFAULTS;
-        this.activeBlockId = blockId != null ? blockId : "";
-        this.activeBlockTags = blockTags != null ? blockTags : Set.of();
         resolveActiveTierAStillSprite(fluidState, blockMaterials);
         this.vertexCount = 0;
         this.hasPendingQuad = false;
@@ -140,7 +131,6 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
             this.vertexCount = 0;
             this.targetOut = null;
             this.activeBlockEmissive = false;
-            this.activeBlockTags = Set.of();
             this.activeTierAStillMatId = 0;
         }
         return true;

@@ -124,11 +124,11 @@ public sealed interface DispatchRule permits
         /** Resolves the byte offset in {@code indirectArgs} for {@code hiZMipCount}. */
         public long byteOffset(int hiZMipCount) {
             return switch (kind) {
-                case RASTER_LARRABEE_CUTOUT -> DispatchRule.indirectRasterLarrabeeCutoutOffset(hiZMipCount);
-                case PHASE2_TILE_PREFIX_SUM -> DispatchRule.indirectPhase2PrefixSumOffset(hiZMipCount);
-                case BLIT_VOXEL -> DispatchRule.indirectBlitVoxelOffset(hiZMipCount);
-                case BLIT_GENERAL -> DispatchRule.indirectBlitGeneralOffset(hiZMipCount);
-                case RASTER_MICRO_CUTOUT -> DispatchRule.indirectRasterMicroCutoutOffset(hiZMipCount);
+                case RASTER_LARRABEE_CUTOUT -> indirectRasterLarrabeeCutoutOffset(hiZMipCount);
+                case PHASE2_TILE_PREFIX_SUM -> indirectPhase2PrefixSumOffset(hiZMipCount);
+                case BLIT_VOXEL -> indirectBlitVoxelOffset(hiZMipCount);
+                case BLIT_GENERAL -> indirectBlitGeneralOffset(hiZMipCount);
+                case RASTER_MICRO_CUTOUT -> indirectRasterMicroCutoutOffset(hiZMipCount);
             };
         }
     }
@@ -172,7 +172,7 @@ public sealed interface DispatchRule permits
         public WorkgroupDimensions resolve(int width, int height) {
             requirePositiveViewport(width, height);
             return new WorkgroupDimensions(
-                    DispatchRule.clearDispatchGroups(width, height, usesStorageImage), 1, 1);
+                    clearDispatchGroups(width, height, usesStorageImage), 1, 1);
         }
     }
 

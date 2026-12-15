@@ -484,6 +484,7 @@ public final class MinecraftSubchunkQuadCollector {
                 }
             }
         } catch (Throwable _) {
+            // Fall back to full [0..1] sprite UV bounds when atlas probe fails
         }
         return new float[]{0f, 0f, 1f, 1f};
     }

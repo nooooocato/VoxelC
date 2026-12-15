@@ -62,7 +62,7 @@ public final class TemporalBurstRecorder implements AutoCloseable {
     // Active burst state
     private ProbeSpec activeSpec;
     private int width, height, colorBpp, hizMip, hizW, hizH;
-    private long colorBytes, depthBytes, hizBytes, frameStride;
+    private long colorBytes, depthBytes, frameStride;
     private int recordedCount;
     private long firstFrameIndex = -1L;
     private long lastFrameIndex = -1L;
@@ -157,7 +157,6 @@ public final class TemporalBurstRecorder implements AutoCloseable {
         this.hizH = hh;
         this.colorBytes = cBytes;
         this.depthBytes = dBytes;
-        this.hizBytes = hBytes;
         this.frameStride = stride;
         this.recordedCount = 0;
         this.firstFrameIndex = -1L;

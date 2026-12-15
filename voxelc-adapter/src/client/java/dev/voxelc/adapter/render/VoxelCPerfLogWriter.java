@@ -130,6 +130,7 @@ public final class VoxelCPerfLogWriter implements AutoCloseable {
             try {
                 writer.close();
             } catch (IOException _) {
+                // Best-effort log writer close on shutdown
             } finally {
                 writer = null;
             }

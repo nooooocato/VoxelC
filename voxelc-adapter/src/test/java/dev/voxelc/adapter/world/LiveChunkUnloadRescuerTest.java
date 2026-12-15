@@ -146,8 +146,48 @@ final class LiveChunkUnloadRescuerTest {
                     cache);
             assertEquals(6, submittedCount);
             List<Integer> rescuedYs = submitted.stream().map(PackedNodeKey::originSectionY).toList();
-            assertEquals(List.of(11, 10, -2, -1, -3, 0), rescuedYs,
-                    "Backpressure must rescue top-2 surface sections (11, 10) AND camSecY +/- 3 before barren rock");
+            assertEquals(List.of(11, 10, 9, -2, -1, -3), rescuedYs,
+                    "Backpressure must rescue top-3 surface sections (11, 10, 9) AND camSecY +/- 3 before barren rock");
+        }
+    }
+
+    @Test
+    void exhaustedDeepBudgetStillRescuesTop3SurfaceSectionsWithoutSpillingToDeepRock(@TempDir Path tempDir) {
+        LiveChunkUnloadRescuer rescuer = new LiveChunkUnloadRescuer();
+        rescuer.beginFrame(1L);
+        // Simulate earlier unloading chunks exhausting the 1.5 ms deep-strata budget on the same frame.
+        rescuer.recordCaptureNanos(LiveChunkUnloadRescuer.UNLOAD_CAPTURE_BUDGET_NANOS + 100_000L);
+        assertFalse(rescuer.hasBudgetRemaining());
+        assertTrue(rescuer.hasSurfaceBudgetRemaining());
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            List<Integer> rescuedYs = new ArrayList<>();
+            int submitted = rescuer.rescueUnloadingChunk(
+                    5, 5, -4, 16, Integer.MAX_VALUE, 4, true,
+                    _ -> false,
+                    (k, sy) -> {
+                        rescuedYs.add(sy);
+                        return true;
+                    },
+                    cache);
+            assertEquals(3, submitted, "Exhausted deep budget must still guarantee top-3 surface sections");
+            assertEquals(List.of(11, 10, 9), rescuedYs,
+                    "Must rescue strictly top-3 surface strata (11, 10, 9) and skip deep rock once deep budget is spent");
+
+            // If top-3 surface sections are already cached, Pass 1 must NOT spill into deep underground rock.
+            cache.putEntry(lod1Entry(6, 11, 5), 1_000L);
+            cache.putEntry(lod1Entry(6, 10, 5), 1_000L);
+            cache.putEntry(lod1Entry(6, 9, 5), 1_000L);
+            List<Integer> alreadyCachedRescued = new ArrayList<>();
+            int submitted2 = rescuer.rescueUnloadingChunk(
+                    6, 5, -4, 16, Integer.MAX_VALUE, 4, true,
+                    _ -> false,
+                    (k, sy) -> {
+                        alreadyCachedRescued.add(sy);
+                        return true;
+                    },
+                    cache);
+            assertEquals(0, submitted2);
+            assertTrue(alreadyCachedRescued.isEmpty());
         }
     }
 

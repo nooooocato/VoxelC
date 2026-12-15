@@ -23,11 +23,20 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 public final class LiveChunkUnloadRescuer {
 
     /**
-     * Maximum Render-Thread capture time per frame ({@code 1.50 ms/f}) for unload archive rescue.
-     * Consumes {@code 0 us} during normal play or pre-baked fly-bys, while giving Spectator-speed
-     * flight enough headroom to rescue 15-25 unarchived chunks/frame without leaving holes.
+     * Maximum Render-Thread capture time per frame ({@code 1.50 ms/f}) for full/deep unload archive rescue.
+     * Consumes {@code 0 us} during normal play or pre-baked fly-bys.
      */
     public static final long UNLOAD_CAPTURE_BUDGET_NANOS = 1_500_000L;
+
+    /**
+     * Extended Render-Thread safety cap ({@code 4.00 ms/f}) reserved strictly for rescuing the top
+     * {@link #GUARANTEED_SURFACE_SECTIONS} non-air surface strata when a high-speed ({@code 90 m/s})
+     * cold-flight unload burst exhausts the {@code 1.50 ms} deep budget on earlier chunks.
+     */
+    static final long SURFACE_RESCUE_BUDGET_NANOS = 4_000_000L;
+
+    /** Top non-air vertical sections ({@code 48 m} surface/canopy/cliff envelope) guaranteed per unloading cold column. */
+    static final int GUARANTEED_SURFACE_SECTIONS = 3;
 
     /**
      * When {@code LANE_CODEC} exceeds 75% capacity under extreme C2ME flight speeds, cap each
@@ -70,6 +79,10 @@ public final class LiveChunkUnloadRescuer {
 
     boolean hasBudgetRemaining() {
         return budgetConsumedNanos < UNLOAD_CAPTURE_BUDGET_NANOS;
+    }
+
+    boolean hasSurfaceBudgetRemaining() {
+        return budgetConsumedNanos < SURFACE_RESCUE_BUDGET_NANOS;
     }
 
     void recordCaptureNanos(long elapsedNanos) {
@@ -163,7 +176,7 @@ public final class LiveChunkUnloadRescuer {
             return 0;
         }
         int queuedCodec = coordinator.queuedCodecTaskCount();
-        if (!hasBudgetRemaining() || queuedCodec >= TerrainCoordinator.MAX_QUEUED_CODEC_TASKS) {
+        if (!hasSurfaceBudgetRemaining() || queuedCodec >= TerrainCoordinator.MAX_QUEUED_CODEC_TASKS) {
             return 0;
         }
         FrameLightLayerCache.beginFrame();
@@ -293,13 +306,19 @@ public final class LiveChunkUnloadRescuer {
             SectionAirPredicate isSectionAir,
             RescueSectionAttempt attemptFn,
             VclodRegionDiskCache diskCache) {
-        if (!needsSectionLevelRescue(diskCache, cx, cz) || !hasBudgetRemaining() || maxSectionsForColumn <= 0) {
+        if (!needsSectionLevelRescue(diskCache, cx, cz) || !hasSurfaceBudgetRemaining() || maxSectionsForColumn <= 0) {
             return 0;
         }
         if (!hasCamSecY) {
             int submitted = 0;
+            int nonAirSeen = 0;
             for (int i = sectionCount - 1; i >= 0 && submitted < maxSectionsForColumn; i--) {
-                if (!hasBudgetRemaining()) {
+                if (isSectionAir.isAir(i)) {
+                    continue;
+                }
+                boolean inSurfaceEnvelope = nonAirSeen < GUARANTEED_SURFACE_SECTIONS;
+                nonAirSeen++;
+                if (inSurfaceEnvelope ? !hasSurfaceBudgetRemaining() : !hasBudgetRemaining()) {
                     break;
                 }
                 if (tryRescueSingleSection(cx, cz, levelMinSecY + i, i, isSectionAir, attemptFn, diskCache)) {
@@ -311,22 +330,26 @@ public final class LiveChunkUnloadRescuer {
 
         int submitted = 0;
         long visitedLo = 0L;
-        int topSurfaceCap = Math.min(2, maxSectionsForColumn);
-        int topSurfaceCaptured = 0;
-        // Pass 1: rescue top-2 surface non-air sections so skyline horizons stay gap-free.
-        for (int i = sectionCount - 1; i >= 0 && topSurfaceCaptured < topSurfaceCap && submitted < maxSectionsForColumn; i--) {
-            if (!hasBudgetRemaining()) {
+        int topSurfaceCap = Math.min(GUARANTEED_SURFACE_SECTIONS, maxSectionsForColumn);
+        int nonAirSurfaceSeen = 0;
+        // Pass 1: rescue top-3 non-air surface sections (48 m horizon envelope) under extended surface budget
+        // so deep strata on earlier chunks never starve later unloading chunks in a 90 m/s burst.
+        for (int i = sectionCount - 1; i >= 0 && nonAirSurfaceSeen < topSurfaceCap && submitted < maxSectionsForColumn; i--) {
+            if (!hasSurfaceBudgetRemaining()) {
                 return submitted;
             }
+            if (isSectionAir.isAir(i)) {
+                continue;
+            }
+            nonAirSurfaceSeen++;
             if (i < 64) {
                 visitedLo |= (1L << i);
             }
             if (tryRescueSingleSection(cx, cz, levelMinSecY + i, i, isSectionAir, attemptFn, diskCache)) {
                 submitted++;
-                topSurfaceCaptured++;
             }
         }
-        // Pass 2: prioritize eye-level camSecY +/- 3 cavern/horizon sections center-outward.
+        // Pass 2: prioritize eye-level camSecY +/- 3 cavern/horizon sections center-outward (deep budget only).
         int[] camOffsets = {0, 1, -1, 2, -2, 3, -3};
         for (int off : camOffsets) {
             if (submitted >= maxSectionsForColumn || !hasBudgetRemaining()) {
@@ -343,7 +366,7 @@ public final class LiveChunkUnloadRescuer {
                 submitted++;
             }
         }
-        // Pass 3: rescue remaining non-air strata top-down while budget/cap allow.
+        // Pass 3: rescue remaining non-air strata top-down while deep budget/cap allow.
         for (int i = sectionCount - 1; i >= 0 && submitted < maxSectionsForColumn; i--) {
             if (!hasBudgetRemaining()) {
                 break;

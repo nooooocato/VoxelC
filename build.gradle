@@ -221,6 +221,29 @@ subprojects {
         }
 
         afterEvaluate {
+            if (project.name == 'voxelc-debug-core') {
+                def pmdBlockingTools = tasks.register('pmdBlockingTools', Pmd) {
+                    group = 'verification'
+                    description = 'Blocking mechanical craftsmanship & complexity PMD gate for tools/*.java.'
+                    source = rootProject.fileTree('tools') {
+                        include '*.java'
+                    }
+                    classpath = files()
+                    pmdClasspath = configurations.pmd
+                    ruleSets = []
+                    ruleSetFiles = blockingPmdRuleSet
+                    ignoreFailures = false
+                    consoleOutput = true
+                    reports {
+                        xml.required = true
+                        xml.outputLocation = layout.buildDirectory.file('reports/pmd/blocking-tools.xml')
+                        html.required = false
+                    }
+                }
+                tasks.named('check').configure {
+                    dependsOn(pmdBlockingTools)
+                }
+            }
             def clientSourceSet = sourceSets.findByName('client')
             if (clientSourceSet != null) {
                 def pmdBlockingClient = tasks.register('pmdBlockingClient', Pmd) {

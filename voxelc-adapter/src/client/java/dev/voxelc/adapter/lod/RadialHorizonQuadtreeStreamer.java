@@ -2156,6 +2156,19 @@ public final class RadialHorizonQuadtreeStreamer {
         if (retireSuperKeys.length > 0 && lod1Payloads.isEmpty() && !overlapsLod0(tile)) {
             return -1L;
         }
+        // No-op reconcile guard: when a RESIDENT_LOD1 tile has zero installs and zero retires (e.g. a dirty
+        // region preserving an un-replaced unloaded LOD 0 slot while LANE_CODEC is in flight), never emit a
+        // phantom transition that dirties uSectionOrder or blocks SteadyFrameCoordinator convergence.
+        if (isReconcile && retireArr.length == 0 && lod1Payloads.isEmpty()) {
+            tile.needsLod1Reconcile = false;
+            tile.needsTierBCardRefresh = false;
+            tile.needsStream1Rehydrate = false;
+            tile.zoomBoosted = zoomBoosted;
+            if (forceRehydrateStream1) {
+                clearRemainingStrippedFlagsInTile(arena, tile);
+            }
+            return -1L;
+        }
 
         SectionUploadPayload[] installArr = lod1Payloads.isEmpty()
                 ? EMPTY_PAYLOADS : lod1Payloads.toArray(SectionUploadPayload[]::new);

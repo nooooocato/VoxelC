@@ -1775,6 +1775,10 @@ final class RadialHorizonQuadtreeStreamerTest {
                     "Arrived sy=5 must upgrade cleanly to LOD 1");
             assertTrue(slot4 >= 0 && arena.sectionLodAtSlot(slot4) == 0,
                     "In-flight sy=4 must retain its LOD 0 slot while region is dirty instead of shattering into a hole");
+            int noopSwaps = streamer.pump(arena, cache, radii, livePred,
+                    0.0, 8.0, 4, 48, 4, frame++, 16, 4L * 1024L * 1024L);
+            assertEquals(0, noopSwaps,
+                    "Preserving an un-replaced unloaded LOD 0 slot in a dirty region must not emit phantom GPU transitions");
 
             // Once sy=4 finishes LANE_CODEC archival, it seamlessly upgrades to LOD 1 with zero gap.
             cache.putEntry(new VclodCodec.RegionEntry(

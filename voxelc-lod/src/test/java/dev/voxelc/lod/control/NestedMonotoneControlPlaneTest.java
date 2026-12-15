@@ -520,6 +520,89 @@ final class NestedMonotoneControlPlaneTest {
         }
     }
 
+    @Test
+    void cliffBoostedLod2RespectsFarChildOuterBoundAndPrunedStaleL0UnblocksTeleportCoarsen() {
+        TestArenaPort arena = new TestArenaPort(4096);
+        NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(arena);
+
+        // L2 node at (2, nx=4, nz=5, ny=1) -> sx=16..19 [256..320m], sz=20..23 [320..384m].
+        // From (0.5, 0.5) at 720p/70deg/eps=1.5: r1=342.75m, r1*1.25=428.44m, auditor outerBound=468.44m.
+        // L2 near corner = 409.1m (<= 428.44m with max cliff delta), yet its far L1 corner (19, 23) is at 476.6m!
+        long edgeL2 = PackedNodeKey.pack(2, 4, 5, 1);
+        PyramidDataSource cliffData = new PyramidDataSource() {
+            @Override
+            public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                long c = PackedNodeKey.stripTier(canonicalNodeKey);
+                int shift = PackedNodeKey.nodeShift(c);
+                int ox = PackedNodeKey.originSectionX(c);
+                int oy = PackedNodeKey.originSectionY(c);
+                int oz = PackedNodeKey.originSectionZ(c);
+                if (shift == 2) {
+                    return tier == ResidencyTier.SUPER && c == edgeL2;
+                }
+                if (shift == 0) {
+                    return tier == ResidencyTier.L1_2M && ox >= 16 && ox < 20 && oz >= 20 && oz < 24 && oy == 4;
+                }
+                return false;
+            }
+
+            @Override public int deltaXzU8(long canonicalNodeKey) { return 255; }
+            @Override public int deltaYU8(long canonicalNodeKey) { return 255; }
+            @Override public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) { return 16; }
+            @Override public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) { return 0; }
+            @Override public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) { return null; }
+            @Override
+            public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+                return hasNodeData(canonicalNodeKey,
+                        PackedNodeKey.nodeShift(canonicalNodeKey) == 0 ? ResidencyTier.L1_2M : ResidencyTier.SUPER);
+            }
+        };
+
+        LodDesiredField.CameraFieldInput overlookCam = new LodDesiredField.CameraFieldInput(
+                0.5, 135.0, 0.5, 0.0, 0.0, 1.0,
+                70.0f, 70.0f, 720, 1.5f, 12, 48, false, 1.0f, 12.0f, 2, 4, 7, false);
+        LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(overlookCam);
+        ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
+
+        // 1. Stationary at overlook: L2 at 409.1m must NOT refine into L1 children exceeding r1*1.25 + 40m!
+        for (long f = 1; f <= 8; f++) {
+            controller.stepFrame(f, overlookCam, l0Mask, cliffData);
+        }
+        for (PyramidResidencyCache.NodeSnapshot sn : controller.cache().inspectAllResidentNodes()) {
+            if (sn.state() == PyramidResidencyCache.NodeResidencyState.ACTIVE && sn.lodLevel() == 1) {
+                double dx = Math.max(0.0, PackedNodeKey.originSectionX(sn.canonicalSpatialKey()) * 16.0 - 0.5);
+                double dz = Math.max(0.0, PackedNodeKey.originSectionZ(sn.canonicalSpatialKey()) * 16.0 - 0.5);
+                assertTrue(Math.hypot(dx, dz) <= radii.r1Blocks() * 1.25 + 40.0,
+                        "Active L1 child must never exceed LodIntegrityAuditor outerBound");
+            }
+        }
+
+        // 2. Move closer (near corner 250m) so L2 refines to L1 while a column inside L2 is live L0;
+        // then teleport away (cheb=27) and prune stale L0 outside RD+2: L2 MUST coarsen back immediately!
+        LodDesiredField.CameraFieldInput nearCam = new LodDesiredField.CameraFieldInput(
+                100.0, 135.0, 140.0, 0.0, 0.0, 1.0,
+                70.0f, 70.0f, 720, 1.5f, 12, 48, false, 1.0f, 12.0f, 2, 4, 7, false);
+        l0Mask.setSectionState(16, 4, 20, true, false);
+        for (long f = 9; f <= 16; f++) {
+            controller.stepFrame(f, nearCam, l0Mask, cliffData);
+        }
+        assertTrue(controller.cache().telemetrySnapshot().activeNodeCount() >= 15,
+                "Near camera must split L2 into L1 children");
+
+        LodDesiredField.CameraFieldInput farCam = new LodDesiredField.CameraFieldInput(
+                -95.0, 54.0, -135.0, 0.0, 0.0, 1.0,
+                70.0f, 70.0f, 720, 1.5f, 12, 64, false, 1.0f, 12.0f, 2, 4, 7, false);
+        int pruned = l0Mask.pruneOutsideChebyshev(Math.floorDiv(-95, 16), Math.floorDiv(-135, 16), 14);
+        assertEquals(1, pruned, "Stale L0 column at cheb=29 must be pruned outside RD+2");
+        for (long f = 17; f <= 22; f++) {
+            controller.stepFrame(f, farCam, l0Mask, cliffData);
+        }
+        long edgeL2Tiered = PackedNodeKey.withTier(edgeL2, ResidencyTier.SUPER);
+        assertEquals(PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                controller.cache().entry(edgeL2Tiered).state,
+                "After pruning stale L0 past RD+2, far L2 must coarsen cleanly (0 stranded L1 ringMismatch)");
+    }
+
     private static void assertZeroMixedMacroColumns(PyramidResidencyCache cache, String context) {
         Map<Long, Integer> lodByCol = new HashMap<>();
         for (PyramidResidencyCache.NodeSnapshot sn : cache.inspectAllResidentNodes()) {

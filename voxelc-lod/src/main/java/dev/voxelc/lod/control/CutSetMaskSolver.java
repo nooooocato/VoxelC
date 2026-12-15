@@ -519,14 +519,22 @@ public final class CutSetMaskSolver {
                 continue;
             }
             // Fast conservative rejection when no pressure coarsen is needed and zoom is inactive:
-            // since concave deltaGain <= 1.25, nodes well inside ringR cannot coarsen by distance.
+            // since concave deltaGain <= 1.25, nodes well inside ringR cannot coarsen by distance
+            // unless their farthest child extends past the outer ring cap.
             if (directive.targetRetireSlots() == 0 && !camera.zoomActive()) {
                 double rawDist = nearestHorizDist(e.canonicalKey, camera);
                 double minDistToCoarsen = e.nodeShift == 0
                         ? radii.r1Fine1mBlocks()
                         : ringRadiusForLod(e.lodLevel - 1, radii);
                 if (rawDist <= minDistToCoarsen) {
-                    continue;
+                    if (e.nodeShift == 0) {
+                        continue;
+                    }
+                    int childShift = e.nodeShift == 2 ? 0 : (e.nodeShift - 1);
+                    double maxFarChildOffset = ((1 << e.nodeShift) - (1 << childShift)) * 22.627416997969522;
+                    if (rawDist + maxFarChildOffset <= minDistToCoarsen * 1.25 + COARSEN_DISTANCE_HYSTERESIS_METERS) {
+                        continue;
+                    }
                 }
             }
             LodDesiredField.DesiredNodeResult desired = evaluateWithData(camera, radii, e.canonicalKey, dataSource);
@@ -540,7 +548,13 @@ public final class CutSetMaskSolver {
                 double ringR = ringRadiusForLod(e.lodLevel - 1, radii);
                 double hyst = (directive.admissionPaused() || !camera.zoomActive())
                         ? 0.0 : COARSEN_DISTANCE_HYSTERESIS_METERS;
-                distanceEligible = desired.desiredLod() >= e.lodLevel && (dist > ringR + hyst || !desired.zoomBoosted());
+                int childShift = e.nodeShift == 2 ? 0 : (e.nodeShift - 1);
+                boolean farChildOutOfRing = !desired.zoomBoosted()
+                        && dist >= ringR - 16.0
+                        && farthestChildHorizDist(e.canonicalKey, childShift, camera)
+                                > ringR * 1.25 + COARSEN_DISTANCE_HYSTERESIS_METERS;
+                distanceEligible = farChildOutOfRing
+                        || (desired.desiredLod() >= e.lodLevel && (dist > ringR + hyst || !desired.zoomBoosted()));
             }
             descScratch.clear();
             collectNonRetiredDescendants(e.tieredKey, cache, retireSet, descScratch);
@@ -1009,7 +1023,14 @@ public final class CutSetMaskSolver {
                     candidates.add(new RefineCandidate(e, desired, true));
                 }
             } else if (desired.desiredLod() < e.lodLevel) {
-                candidates.add(new RefineCandidate(e, desired, false));
+                double ringR = ringRadiusForLod(e.lodLevel - 1, radii);
+                int childShift = e.nodeShift == 2 ? 0 : (e.nodeShift - 1);
+                boolean farChildWithinRingCap = desired.zoomBoosted()
+                        || desired.nearestDistMeters() < ringR - 16.0
+                        || farthestChildHorizDist(e.canonicalKey, childShift, camera) <= ringR * 1.25 + 16.0;
+                if (farChildWithinRingCap) {
+                    candidates.add(new RefineCandidate(e, desired, false));
+                }
             }
         }
 
@@ -1754,6 +1775,29 @@ public final class CutSetMaskSolver {
         double dx = camera.camX() < minX ? (minX - camera.camX()) : (camera.camX() > maxX ? (camera.camX() - maxX) : 0.0);
         double dz = camera.camZ() < minZ ? (minZ - camera.camZ()) : (camera.camZ() > maxZ ? (camera.camZ() - maxZ) : 0.0);
         return Math.hypot(dx, dz);
+    }
+
+    private static double farthestChildHorizDist(
+            long parentCanonicalKey, int childShift, LodDesiredField.CameraFieldInput camera) {
+        double minX = PackedNodeKey.originSectionX(parentCanonicalKey) * 16.0;
+        double minZ = PackedNodeKey.originSectionZ(parentCanonicalKey) * 16.0;
+        double ext = PackedNodeKey.extentMeters(parentCanonicalKey);
+        double childExt = 16.0 * (1 << childShift);
+        double farDx = farthestAxisChildDist(camera.camX(), minX, minX + ext, childExt);
+        double farDz = farthestAxisChildDist(camera.camZ(), minZ, minZ + ext, childExt);
+        return Math.hypot(farDx, farDz);
+    }
+
+    private static double farthestAxisChildDist(double cam, double min, double max, double childExt) {
+        double innerMin = min + childExt;
+        double innerMax = max - childExt;
+        if (cam < min) {
+            return innerMax - cam;
+        }
+        if (cam > max) {
+            return cam - innerMin;
+        }
+        return Math.max(0.0, Math.max(innerMax - cam, cam - innerMin));
     }
 
     private static void recordHide(

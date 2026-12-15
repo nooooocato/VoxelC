@@ -1373,6 +1373,14 @@ public final class ClientFramePipeline implements AutoCloseable {
         boolean horizonChanged = false;
         if (gpuSession.isArenaReady() && !diffCompare
                 && vclodDiskCache.hasAnyKnownHorizonData()) {
+            if (!streamingFrozen && liveRdChunks > 0) {
+                int maxLod0Dist = LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(
+                        controller.config(), liveRdChunks) + 2;
+                streamDriver.pruneL0EmptyMaskOutsideRadius(
+                        Math.floorDiv((int) Math.floor(ringCamX), 16),
+                        Math.floorDiv((int) Math.floor(ringCamZ), 16),
+                        maxLod0Dist);
+            }
             NestedMonotoneResidencyController.StepResult step = gpuSession.stepHorizonResidency(
                     vclodDiskCache, frameIndex, fieldInput, streamDriver.l0EmptyMaskView(), streamingFrozen);
             horizonChanged = step != null && !step.emittedDelta().isEmpty();

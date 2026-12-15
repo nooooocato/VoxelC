@@ -135,6 +135,11 @@ public final class CowSectionStreamDriver {
         return l0EmptyMaskTable;
     }
 
+    /** Prunes stale live {@code L0} column masks outside {@code maxCheb} chunks of {@code (camCx, camCz)}. */
+    public int pruneL0EmptyMaskOutsideRadius(int camCx, int camCz, int maxCheb) {
+        return l0EmptyMaskTable.pruneOutsideChebyshev(camCx, camCz, maxCheb);
+    }
+
     /** Returns the mutable {@code 64b+} per-column {@code l0CpuEmptyMask} table (Render Thread / tests). */
     public ColumnEmptyMaskTable l0EmptyMaskTable() {
         return l0EmptyMaskTable;

@@ -197,6 +197,46 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
         resetBounds();
     }
 
+    /**
+     * Prunes any live {@code L0} column mask strictly outside {@code maxCheb} chunks of
+     * {@code (camCx, camCz)}, keeping {@code l0CpuEmptyMask} synchronized with retention-evicted
+     * {@code L0} VRAM slots after fast teleports. Executes in {@code O(1)} (4 comparisons) during
+     * steady state when all tracked columns lie within bounds.
+     */
+    public int pruneOutsideChebyshev(int camCx, int camCz, int maxCheb) {
+        if (size == 0 || maxCheb < 0) {
+            return 0;
+        }
+        int minKeepX = camCx - maxCheb;
+        int maxKeepX = camCx + maxCheb;
+        int minKeepZ = camCz - maxCheb;
+        int maxKeepZ = camCz + maxCheb;
+        if (minCx >= minKeepX && maxCx <= maxKeepX && minCz >= minKeepZ && maxCz <= maxKeepZ) {
+            return 0;
+        }
+        int removed = 0;
+        int mask = keys.length - 1;
+        int i = 0;
+        while (i < values.length) {
+            ColumnMask v = values[i];
+            if (v != null && (v.cx < minKeepX || v.cx > maxKeepX || v.cz < minKeepZ || v.cz > maxKeepZ)) {
+                deleteSlot(i, mask);
+                size--;
+                removed++;
+            } else {
+                i++;
+            }
+        }
+        if (removed > 0) {
+            if (size == 0) {
+                resetBounds();
+            } else {
+                recomputeBounds();
+            }
+        }
+        return removed;
+    }
+
     /** Returns the number of live-loaded {@code L0} chunk columns currently tracked. */
     public int liveColumnCount() {
         return size;

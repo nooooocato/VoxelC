@@ -27,6 +27,15 @@ import org.lwjgl.vulkan.VkCommandBuffer;
  */
 public final class SectionResidencyCoordinator implements AutoCloseable {
 
+    /**
+     * Staging-slab watermark reserved for radial horizon ({@code LOD 1..4}) swaps. Strictly exceeds
+     * {@link SectionUploadController#DEFAULT_STAGING_WATERMARK_RATIO} ({@code 0.75}) so peak
+     * {@code LOD 0} fast-flight uploads never zero out horizon staging budget on the same frame.
+     */
+    static final double HORIZON_STAGING_WATERMARK_RATIO = 0.90;
+
+    static final long MAX_HORIZON_STAGING_BUDGET_BYTES = 4L * 1024L * 1024L;
+
     /** Callback notifying {@code CowSectionStreamDriver} when a resident section is evicted from GPU arena. */
     @FunctionalInterface
     interface ArenaEvictionListener {
@@ -271,9 +280,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             return 0;
         }
         arena.drainDeferredFrees(frameIndex);
-        long stagingWatermark = (long) (runtime.stagingSlabCapacityBytes() * 0.65);
-        long stagingBudget = Math.min(4L * 1024L * 1024L,
-                Math.max(0L, stagingWatermark - runtime.stagingSlabUsedBytes()));
+        long stagingBudget = computeHorizonStagingBudgetBytes(
+                runtime.stagingSlabCapacityBytes(), runtime.stagingSlabUsedBytes());
         int transitions = radialHorizonStreamer.pump(
                 arena, diskCache, clipmapRingRadiiBlocks, liveChunkPredicate,
                 camX, camZ, liveRdChunks, maxHorizonRadiusChunks, maxActiveLod,
@@ -284,6 +292,11 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             sectionSortDirty = true;
         }
         return transitions;
+    }
+
+    static long computeHorizonStagingBudgetBytes(long stagingCapacityBytes, long stagingUsedBytes) {
+        long stagingWatermark = (long) (Math.max(0L, stagingCapacityBytes) * HORIZON_STAGING_WATERMARK_RATIO);
+        return Math.min(MAX_HORIZON_STAGING_BUDGET_BYTES, Math.max(0L, stagingWatermark - Math.max(0L, stagingUsedBytes)));
     }
 
     void onRadialLiveChunkUnloaded(int chunkX, int chunkZ) {

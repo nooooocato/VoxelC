@@ -50,9 +50,9 @@ public final class RadialHorizonQuadtreeStreamer {
     public static final double COARSEN_HYSTERESIS_METERS = QuadtreeCutSetSolver.COARSEN_HYSTERESIS_METERS;
     /** Extra circular unload margin beyond {@code maxHorizonRadiusChunks} ({@code 3} chunks = {@code 48 m}). */
     public static final int UNLOAD_MARGIN_CHUNKS = 3;
-    /** Soft Render-Thread frame budget ({@code 0.50 ms}) at rest once at least one swap committed. */
-    private static final long SOFT_TIME_BUDGET_NANOS = 500_000L;
-    /** Elevated soft Render-Thread budget ({@code 0.75 ms}) during active flight ({@code >= 16 m/s}). */
+    /** Soft Render-Thread frame budget ({@code 0.40 ms}) at rest / moderate cruise so {@code rtVoxelCP99Ms <= 1.5 ms}. */
+    private static final long SOFT_TIME_BUDGET_NANOS = 400_000L;
+    /** Elevated soft Render-Thread budget ({@code 0.75 ms}) during high-speed flight ({@code >= 45 m/s}). */
     private static final long FAST_FLIGHT_SOFT_TIME_BUDGET_NANOS = 750_000L;
     /** Maximum concurrent cold disk loads queued per frame so {@code LoadDeque} stays responsive. */
     private static final int MAX_ASYNC_LOADS_PER_FRAME = 24;
@@ -93,6 +93,11 @@ public final class RadialHorizonQuadtreeStreamer {
     private int lastPendingNearTileCount;
     private int lastPendingNearOnlyCount;
     private int lastOverdueLod1OnlyCount;
+    private double lastFlightSampleX = Double.NaN;
+    private double lastFlightSampleZ = Double.NaN;
+    private long lastFlightSampleNanos;
+    private long lastFastMoveNanos;
+    private long lastSprintMoveNanos;
     private int consecutiveDeferredPhaseBFrames;
     private boolean insideQuadtreeEvict;
     private int stepTransitions;
@@ -167,6 +172,11 @@ public final class RadialHorizonQuadtreeStreamer {
         lastPendingNearTileCount = 0;
         lastPendingNearOnlyCount = 0;
         lastOverdueLod1OnlyCount = 0;
+        lastFlightSampleX = Double.NaN;
+        lastFlightSampleZ = Double.NaN;
+        lastFlightSampleNanos = 0L;
+        lastFastMoveNanos = 0L;
+        lastSprintMoveNanos = 0L;
         consecutiveDeferredPhaseBFrames = 0;
         currentFrustumPlanes = null;
     }
@@ -375,7 +385,43 @@ public final class RadialHorizonQuadtreeStreamer {
         double r3 = Math.max(r2, clipmapRingRadiiBlocks[3]);
 
         boolean fastFlight = speedBlocksPerSec >= 16.0;
-        long softTimeBudgetNanos = fastFlight ? FAST_FLIGHT_SOFT_TIME_BUDGET_NANOS : SOFT_TIME_BUDGET_NANOS;
+        if (fastFlight) {
+            lastFastMoveNanos = startNanos;
+            if (speedBlocksPerSec >= 45.0) {
+                lastSprintMoveNanos = startNanos;
+            }
+            lastFlightSampleX = camX;
+            lastFlightSampleZ = camZ;
+            lastFlightSampleNanos = startNanos;
+        } else if (Double.isNaN(lastFlightSampleX)) {
+            lastFlightSampleX = camX;
+            lastFlightSampleZ = camZ;
+            lastFlightSampleNanos = startNanos;
+        } else {
+            double disp = Math.hypot(camX - lastFlightSampleX, camZ - lastFlightSampleZ);
+            long dtNanos = startNanos - lastFlightSampleNanos;
+            if (disp >= 4.0) {
+                double estSpeed = dtNanos > 0L ? (disp * 1_000_000_000.0 / dtNanos) : 0.0;
+                if (estSpeed >= 16.0) {
+                    lastFastMoveNanos = startNanos;
+                }
+                if (estSpeed >= 45.0) {
+                    lastSprintMoveNanos = startNanos;
+                }
+                lastFlightSampleX = camX;
+                lastFlightSampleZ = camZ;
+                lastFlightSampleNanos = startNanos;
+            } else if (dtNanos >= 350_000_000L) {
+                lastFlightSampleX = camX;
+                lastFlightSampleZ = camZ;
+                lastFlightSampleNanos = startNanos;
+            }
+        }
+        boolean concentricBacklogActive = fastFlight
+                || (lastFastMoveNanos > 0L && (startNanos - lastFastMoveNanos) <= 350_000_000L);
+        boolean sprintFlightActive = speedBlocksPerSec >= 45.0
+                || (lastSprintMoveNanos > 0L && (startNanos - lastSprintMoveNanos) <= 350_000_000L);
+        long softTimeBudgetNanos = sprintFlightActive ? FAST_FLIGHT_SOFT_TIME_BUDGET_NANOS : SOFT_TIME_BUDGET_NANOS;
         // Velocity corridor prefetch triggers ONLY at real flight speeds (>= 16 b/s, never normal walking).
         double lookAheadBlocks = (prefetchLookAheadChunks > 0 && fastFlight)
                 ? Math.min(prefetchLookAheadChunks * 16.0, speedBlocksPerSec * 1.5)
@@ -388,8 +434,9 @@ public final class RadialHorizonQuadtreeStreamer {
                 : camCz;
         int maxReadRadiusChunks = maxHorizonRadiusChunks + Math.max(0, prefetchLookAheadChunks) + 48;
         int urgentNearRadiusChunks = Math.max(liveRdChunks, (int) Math.ceil(r1 / 16.0)) + 4;
-        if (fastFlight) {
-            // During fast flight, promote approaching LOD 1..2 rings (<= R_2 + 2c) ahead of outer-rim LOD 4 reads.
+        if (concentricBacklogActive) {
+            // During fast flight or active near-ring backlog, promote approaching LOD 1..2 rings (<= R_2 + 2c)
+            // ahead of outer-rim LOD 4 reads so concentric rings never wait for the player to stop.
             urgentNearRadiusChunks = Math.max(urgentNearRadiusChunks, (int) Math.ceil(r2 / 16.0) + 2);
         }
         diskCache.updateReadPriorityAnchor(
@@ -450,7 +497,7 @@ public final class RadialHorizonQuadtreeStreamer {
             runPhaseC(
                     arena, diskCache, liveChunkPredicate, camX, camZ, camCx, camCz,
                     r1, r2, r3, clampedMaxLod, frameIndex, maxSwapsPerFrame, maxStagingBytesPerFrame,
-                    startNanos, softTimeBudgetNanos, fastFlight, activeZoom);
+                    startNanos, softTimeBudgetNanos, concentricBacklogActive, activeZoom);
         }
 
         if (arena.isHorizonAdmissionPaused() || maxSwapsPerFrame <= 0) {
@@ -462,7 +509,7 @@ public final class RadialHorizonQuadtreeStreamer {
         boolean installedSkeletonThisFrame = runPhaseA(
                 arena, diskCache, camX, camZ, camCx, camCz,
                 maxRadiusSq, clampedMaxLod, frameIndex, maxSwapsPerFrame, maxStagingBytesPerFrame,
-                startNanos, softTimeBudgetNanos, fastFlight);
+                startNanos, softTimeBudgetNanos, concentricBacklogActive);
 
         // Progressive Stream-1 rehydration: below 62% normally, or 62..72% during Spyglass zoom borrow.
         boolean spyglassActive = activeZoom != null && activeZoom.isZoomActive();
@@ -472,11 +519,11 @@ public final class RadialHorizonQuadtreeStreamer {
         }
 
         // Phase B: Concentric center-outward refinement (4 -> 3 -> 2 -> 1), plus Spyglass zoom cone.
-        // Never suppress concentric L1..L3 refinement during active flight; at rest, defer at most 1 frame on skeleton join.
+        // Never suppress concentric L1..L3 refinement during active flight or backlog; at rest, defer at most 1 frame.
         runPhaseB(
                 arena, diskCache, liveChunkPredicate, camX, camZ, camCx, camCz,
                 r1, r2, r3, clampedMaxLod, frameIndex, maxSwapsPerFrame, maxStagingBytesPerFrame,
-                startNanos, softTimeBudgetNanos, fastFlight, activeZoom, installedSkeletonThisFrame);
+                startNanos, softTimeBudgetNanos, concentricBacklogActive, activeZoom, installedSkeletonThisFrame);
 
         if (lookAheadBlocks > 0.0) {
             prefetchVelocityCorridorToRam(
@@ -677,7 +724,7 @@ public final class RadialHorizonQuadtreeStreamer {
         phaseACandidates.sort(Comparator.comparingDouble(TileCandidate::distSq));
         for (TileCandidate cand : phaseACandidates) {
             if (stepTransitions >= maxSwapsPerFrame || phaseASwaps >= phaseASwapCap
-                    || stepStagingUsed >= maxStagingBytesPerFrame) {
+                    || (stepTransitions > 0 && stepStagingUsed >= maxStagingBytesPerFrame)) {
                 break;
             }
             if (stepTransitions > 0 && (System.nanoTime() - startNanos) >= softTimeBudgetNanos) {
@@ -771,8 +818,10 @@ public final class RadialHorizonQuadtreeStreamer {
         int restrictedZoomSwaps = 0;
         int urgentPhaseBCommits = 0;
         int concentricPhaseBCommits = 0;
+        int phaseBCommits = 0;
         for (TileCandidate cand : phaseBCandidates) {
-            if (stepTransitions >= maxSwapsPerFrame || stepStagingUsed >= maxStagingBytesPerFrame) {
+            if (stepTransitions >= maxSwapsPerFrame
+                    || (phaseBCommits > 0 && stepStagingUsed >= maxStagingBytesPerFrame)) {
                 break;
             }
             if (cand.zoomDriven()) {
@@ -797,8 +846,9 @@ public final class RadialHorizonQuadtreeStreamer {
                     zoomBudgetAvailable ? activeZoom : null,
                     liveChunkPredicate,
                     frameIndex, Math.max(0L, maxStagingBytesPerFrame - stepStagingUsed),
-                    stepTransitions == 0, stepAsyncLoads < MAX_ASYNC_LOADS_PER_FRAME);
+                    stepTransitions == 0 || phaseBCommits == 0, stepAsyncLoads < MAX_ASYNC_LOADS_PER_FRAME);
             if (resBytes >= 0L) {
+                phaseBCommits++;
                 if (urgentHoleHeal) {
                     urgentPhaseBCommits++;
                 } else if (!cand.zoomDriven()) {

@@ -1829,6 +1829,31 @@ final class RadialHorizonQuadtreeStreamerTest {
         }
     }
 
+    @Test
+    void zeroStagingBudgetStillQueuesAsyncLoadsAndProgressesPhaseBConcentricRefinement(@TempDir Path tempDir)
+            throws Exception {
+        seedPyramidGrid(tempDir, "zero_staging_phase_b", -1, 1);
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            cache.switchWorldScope("zero_staging_phase_b");
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {64.0f, 192.0f, 384.0f, 700.0f, 1280.0f};
+            long frame = 1L;
+            // Pump with maxStagingBytesPerFrame == 0L (simulating peak LOD 0 staging pressure).
+            // Phase A and Phase B must still queue async disk loads and commit at least 1 refinement per frame.
+            for (int tick = 0; tick < 24; tick++) {
+                streamer.pump(arena, cache, radii, null,
+                        8.0, 8.0, 4, 48, 4, frame++, 16, 0L,
+                        null, 0.0, 1.0, 90.0, 32);
+                waitForAsyncLoads(cache);
+            }
+            assertTrue(countNodesAtShift(arena, 2) > 0 || countNodesAtShift(arena, 3) > 0,
+                    "Zero staging budget must not deadlock Phase A/B async loads or first concentric refinement"
+                            + " (lod2=" + countNodesAtShift(arena, 2) + ", lod3=" + countNodesAtShift(arena, 3) + ")");
+        }
+    }
+
     private static int countLodSectionsAtLod(VmaRegionArena arena, int lod) {
         int count = 0;
         for (int s = 0; s < arena.activeSectionSlotBound(); s++) {

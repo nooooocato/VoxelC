@@ -65,4 +65,17 @@ final class SectionResidencyAndBindlessStateTest {
             assertTrue(session.snapshotTierAColorPoolDimensions().isEmpty());
         }
     }
+
+    @Test
+    void horizonStagingWatermarkExceedsLod0WatermarkAndPreservesFastFlightHeadroom() {
+        assertTrue(SectionResidencyCoordinator.HORIZON_STAGING_WATERMARK_RATIO
+                        > SectionUploadController.DEFAULT_STAGING_WATERMARK_RATIO,
+                "Horizon staging watermark must strictly exceed LOD 0 upload watermark so fast flight never zeroes horizon budget");
+        long slabCap = 8L << 20;
+        long lod0AtWatermark = (long) (slabCap * SectionUploadController.DEFAULT_STAGING_WATERMARK_RATIO);
+        long horizonBudget = SectionResidencyCoordinator.computeHorizonStagingBudgetBytes(slabCap, lod0AtWatermark);
+        assertTrue(horizonBudget >= (768L << 10),
+                "Expected >= 768 KiB reserved horizon staging headroom when LOD 0 reaches 75% watermark, got " + horizonBudget);
+        assertEquals(0L, SectionResidencyCoordinator.computeHorizonStagingBudgetBytes(slabCap, slabCap));
+    }
 }

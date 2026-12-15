@@ -31,10 +31,10 @@ public final class LiveChunkUnloadRescuer {
 
     /**
      * When {@code LANE_CODEC} exceeds 75% capacity under extreme C2ME flight speeds, cap each
-     * unloading column to its top {@code 4} non-air sections (surface/canopy/cliffs) so deep caves
+     * unloading column to its top {@code 6} non-air sections (surface/canopy/cliffs) so deep caves
      * never displace visible surface terrain into holes.
      */
-    static final int MAX_SURFACE_SECTIONS_UNDER_BACKPRESSURE = 4;
+    static final int MAX_SURFACE_SECTIONS_UNDER_BACKPRESSURE = 6;
     static final int CODEC_BACKPRESSURE_THRESHOLD = (TerrainCoordinator.MAX_QUEUED_CODEC_TASKS * 3) / 4;
 
     @FunctionalInterface
@@ -103,6 +103,28 @@ public final class LiveChunkUnloadRescuer {
     }
 
     /**
+     * Returns {@code true} iff unloading live chunk {@code (chunkX, chunkZ)} may still have
+     * unarchived vertical sections requiring section-level rescue. Clean persisted pre-baked
+     * regions still skip capture at O(1) cost, whereas dirty/unpersisted regions always run
+     * section-level rescue so partially archived columns (e.g., top canopy archived before fast
+     * flight unloaded the chunk) never abandon lower cliff/terrain strata into fragmented L1 holes.
+     */
+    public static boolean needsSectionLevelRescue(VclodRegionDiskCache diskCache, int chunkX, int chunkZ) {
+        if (diskCache == null) {
+            return false;
+        }
+        int rx = chunkX >> VclodRegionDiskCache.REGION_SHIFT;
+        int rz = chunkZ >> VclodRegionDiskCache.REGION_SHIFT;
+        if (diskCache.hasPersistedRegion(rx, rz) && !diskCache.isRegionDirty(rx, rz)) {
+            if (!diskCache.isRegionLoadedInRam(rx, rz)) {
+                return false;
+            }
+            return !diskCache.hasLoadedColumnLod1Data(chunkX, chunkZ);
+        }
+        return true;
+    }
+
+    /**
      * Rescues missing {@code LOD 1} sections for an unloading live chunk into {@code diskCache}
      * via bounded {@code LANE_CODEC} tasks, respecting the {@code 1.50 ms/f} Render-Thread cap.
      */
@@ -132,7 +154,7 @@ public final class LiveChunkUnloadRescuer {
         }
         int cx = chunk.getPos().x();
         int cz = chunk.getPos().z();
-        if (!needsArchiveRescue(diskCache, cx, cz)) {
+        if (!needsSectionLevelRescue(diskCache, cx, cz)) {
             int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
             int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
             if (diskCache.hasPersistedRegion(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
@@ -271,7 +293,7 @@ public final class LiveChunkUnloadRescuer {
             SectionAirPredicate isSectionAir,
             RescueSectionAttempt attemptFn,
             VclodRegionDiskCache diskCache) {
-        if (!needsArchiveRescue(diskCache, cx, cz) || !hasBudgetRemaining() || maxSectionsForColumn <= 0) {
+        if (!needsSectionLevelRescue(diskCache, cx, cz) || !hasBudgetRemaining() || maxSectionsForColumn <= 0) {
             return 0;
         }
         if (!hasCamSecY) {

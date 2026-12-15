@@ -144,10 +144,40 @@ final class LiveChunkUnloadRescuerTest {
                         return true;
                     },
                     cache);
-            assertEquals(4, submittedCount);
+            assertEquals(6, submittedCount);
             List<Integer> rescuedYs = submitted.stream().map(PackedNodeKey::originSectionY).toList();
-            assertEquals(List.of(11, 10, -2, -1), rescuedYs,
-                    "Backpressure must rescue top-2 surface sections (11, 10) AND camSecY +/- 3 (-2, -1) before barren rock");
+            assertEquals(List.of(11, 10, -2, -1, -3, 0), rescuedYs,
+                    "Backpressure must rescue top-2 surface sections (11, 10) AND camSecY +/- 3 before barren rock");
+        }
+    }
+
+    @Test
+    void partiallyArchivedDirtyColumnStillRescuesMissingVerticalSections(@TempDir Path tempDir) {
+        LiveChunkUnloadRescuer rescuer = new LiveChunkUnloadRescuer();
+        rescuer.beginFrame(1L);
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            // Fast-flight scenario: only top canopy section sy=5 was archived before Vanilla unloaded column (2, 2).
+            cache.putEntry(lod1Entry(2, 5, 2), 1_000L);
+            assertTrue(cache.isRegionDirty(0, 0));
+            assertTrue(LiveChunkUnloadRescuer.needsSectionLevelRescue(cache, 2, 2),
+                    "Dirty partially-archived column must run section-level rescue to avoid fragmented LOD 1");
+
+            List<Integer> rescuedYs = new ArrayList<>();
+            int submitted = rescuer.rescueUnloadingChunk(
+                    2, 2, 2, 4, Integer.MAX_VALUE, 4, true,
+                    _ -> false,
+                    (k, sy) -> {
+                        rescuedYs.add(sy);
+                        return true;
+                    },
+                    cache);
+            assertEquals(3, submitted, "Must rescue missing sections sy=4,3,2 while skipping already-archived sy=5");
+            assertEquals(List.of(4, 3, 2), rescuedYs);
+
+            // Once flushed clean to disk, pre-baked persisted column skips redundant capture cleanly.
+            cache.flushAllSync();
+            assertFalse(LiveChunkUnloadRescuer.needsSectionLevelRescue(cache, 2, 2),
+                    "Clean persisted column must skip unload capture on warm fly-bys");
         }
     }
 }

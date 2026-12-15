@@ -168,11 +168,17 @@ public final class QuadtreeSectionPayloadBuilder {
                 }
                 int liveRdChunks = Math.max(2, (int) Math.round(rLiveBlocks / 16.0));
                 int colCheb = Math.max(Math.abs(cx - camCx), Math.abs(cz - camCz));
+                int rx = cx >> 3;
+                int rz = cz >> 3;
+                boolean regionDirty = diskCache.isRegionDirty(rx, rz);
                 boolean allowStalePastRdRetire = colCheb >= liveRdChunks + 3
-                        && (!diskCache.hasLod1RegionData(cx >> 3, cz >> 3)
-                                || (diskCache.isRegionLoadedInRam(cx >> 3, cz >> 3)
-                                        && !diskCache.isRegionDirty(cx >> 3, cz >> 3)));
-                if ((count > 0 || allowStalePastRdRetire)
+                        && (!diskCache.hasLod1RegionData(rx, rz)
+                                || (diskCache.isRegionLoadedInRam(rx, rz) && !regionDirty));
+                // While a dirty region is still receiving LANE_CODEC sections within RD+2, only
+                // overwrite sections whose LOD 1 actually arrived; never prematurely wipe sibling
+                // un-replaced LOD 0 sections into fragmented holes.
+                boolean canRetireUnreplacedLod0 = allowStalePastRdRetire || (count > 0 && !regionDirty);
+                if (canRetireUnreplacedLod0
                         && outStaleUnloadedLod0Keys != null && !liveChunk && maxY >= minY) {
                     for (int sy = minY; sy <= maxY; sy++) {
                         if (sy >= -32 && sy < 32 && ((replacedSyMask >>> (sy + 32)) & 1L) != 0L) {

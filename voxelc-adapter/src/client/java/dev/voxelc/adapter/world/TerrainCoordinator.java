@@ -61,8 +61,8 @@ public final class TerrainCoordinator implements AutoCloseable {
     /** Maximum pending completed background upload payload bytes (48 MiB byte watermark). */
     public static final long MAX_PENDING_UPLOAD_BYTES = 48L * 1024L * 1024L;
 
-    /** Hard cap on queued {@code LANE_CODEC} live {@code LOD 1} archive tasks (~180 chunks headroom under C2ME flight). */
-    public static final int MAX_QUEUED_CODEC_TASKS = 2048;
+    /** Hard cap on queued {@code LANE_CODEC} live {@code LOD 1} archive tasks (~360 chunks headroom under fast flight). */
+    public static final int MAX_QUEUED_CODEC_TASKS = 4096;
 
     /**
      * Section extraction result queued for GPU upload.

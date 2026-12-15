@@ -1732,6 +1732,64 @@ final class RadialHorizonQuadtreeStreamerTest {
         }
     }
 
+    @Test
+    void dirtyPartialLod1ArrivalDoesNotShatterUnreplacedUnloadedLod0Sections(@TempDir Path tempDir) {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 8192, 512)) {
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {64f, 160f, 320f, 640f, 1280f};
+            boolean[] chunkLive = {true};
+            RadialHorizonQuadtreeStreamer.LiveChunkLoadedPredicate livePred =
+                    (cx, cz) -> cx == 5 && cz == 0 && chunkLive[0];
+            long frame = 1L;
+
+            // Upload two vertical LOD 0 sections (sy=4 terrain, sy=5 canopy) for chunk (5, 0).
+            for (int sy : new int[]{4, 5}) {
+                arena.uploadSection(SectionUploadPayload.builder(
+                                new VmaRegionArena.SectionKey(5, sy, 0), frame, _ -> true, _ -> 0)
+                        .voxelQuads(java.nio.ByteBuffer.allocate(8), 1)
+                        .generalQuads(java.nio.ByteBuffer.allocate(0), 0)
+                        .lodLevel(0)
+                        .build());
+            }
+            // Fast-flight unload: ONLY sy=5 arrived in dirty RAM diskCache while sy=4 is still in LANE_CODEC!
+            cache.putEntry(new VclodCodec.RegionEntry(
+                    PackedNodeKey.packLod0(5, 5, 0), (byte) 1, SectionVisibilityBuilder.ALL_VISIBLE,
+                    (byte) 0xF0, SAMPLE_QUADS, WHITE_PAL), 1_000L);
+            for (int tick = 0; tick < 8; tick++) {
+                streamer.pump(arena, cache, radii, livePred,
+                        0.0, 8.0, 4, 48, 4, frame++, 16, 4L * 1024L * 1024L);
+            }
+
+            // Chunk (5, 0) unloads at cheb = 5 (= liveRdChunks + 1 < liveRdChunks + 3).
+            chunkLive[0] = false;
+            streamer.onLiveChunkUnloaded(5, 0);
+            for (int tick = 0; tick < 8; tick++) {
+                streamer.pump(arena, cache, radii, livePred,
+                        0.0, 8.0, 4, 48, 4, frame++, 16, 4L * 1024L * 1024L);
+            }
+            int slot5 = arena.findSectionSlot(5, 5, 0);
+            int slot4 = arena.findSectionSlot(5, 4, 0);
+            assertTrue(slot5 >= 0 && arena.sectionLodAtSlot(slot5) == 1,
+                    "Arrived sy=5 must upgrade cleanly to LOD 1");
+            assertTrue(slot4 >= 0 && arena.sectionLodAtSlot(slot4) == 0,
+                    "In-flight sy=4 must retain its LOD 0 slot while region is dirty instead of shattering into a hole");
+
+            // Once sy=4 finishes LANE_CODEC archival, it seamlessly upgrades to LOD 1 with zero gap.
+            cache.putEntry(new VclodCodec.RegionEntry(
+                    PackedNodeKey.packLod0(5, 4, 0), (byte) 1, SectionVisibilityBuilder.ALL_VISIBLE,
+                    (byte) 0xF0, SAMPLE_QUADS, WHITE_PAL), 2_000L);
+            for (int tick = 0; tick < 8; tick++) {
+                streamer.pump(arena, cache, radii, livePred,
+                        0.0, 8.0, 4, 48, 4, frame++, 16, 4L * 1024L * 1024L);
+            }
+            int slot4After = arena.findSectionSlot(5, 4, 0);
+            assertTrue(slot4After >= 0 && arena.sectionLodAtSlot(slot4After) == 1,
+                    "Once sy=4 arrives in diskCache, it must seamlessly replace its LOD 0 slot with LOD 1");
+        }
+    }
+
     private static int countLodSectionsAtLod(VmaRegionArena arena, int lod) {
         int count = 0;
         for (int s = 0; s < arena.activeSectionSlotBound(); s++) {

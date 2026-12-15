@@ -52,8 +52,32 @@ public final class VclodPackReader {
             int entryCount,
             int rawLen,
             int crc32,
-            boolean headerValid
+            boolean headerValid,
+            boolean trailerCrcValid
     ) {
+        /** Backward-compatible 16-arg constructor defaulting {@code trailerCrcValid = true}. */
+        public PageRecord(
+                Path segmentFile,
+                int segmentId,
+                long fileOffset,
+                long pageKey,
+                int lodLevel,
+                int pageX,
+                int pageZ,
+                int compressedLen,
+                long totalRecordBytes,
+                int formatVersion,
+                int geometryEpoch,
+                long opticalPolicyHash,
+                int entryCount,
+                int rawLen,
+                int crc32,
+                boolean headerValid) {
+            this(segmentFile, segmentId, fileOffset, pageKey, lodLevel, pageX, pageZ,
+                    compressedLen, totalRecordBytes, formatVersion, geometryEpoch,
+                    opticalPolicyHash, entryCount, rawLen, crc32, headerValid, true);
+        }
+
         public boolean isEpochCurrent() {
             return headerValid && geometryEpoch == VclodV5Codec.CURRENT_GEOMETRY_EPOCH;
         }
@@ -164,7 +188,7 @@ public final class VclodPackReader {
         }
         ByteBuffer rawBuf = ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN);
         int actualCrc = VclodV5Codec.computeCrc32(rawBuf, 0, rec.rawLen());
-        boolean crcValid = actualCrc == rec.crc32();
+        boolean crcValid = (actualCrc == rec.crc32()) && rec.trailerCrcValid();
 
         List<VclodCodec.MaterialKey> palette = new ArrayList<>();
         palette.add(VclodCodec.MaterialKey.SENTINEL);
@@ -202,11 +226,28 @@ public final class VclodPackReader {
                 }
                 hdrScratch.flip();
                 VclodV5SegmentFormat.RecordPrefix prefix = VclodV5SegmentFormat.readRecordPrefix(hdrScratch, 0);
-                if (prefix == null || off + prefix.totalRecordBytes() > fileSize) {
+                if (prefix == null) {
                     break;
                 }
                 VclodV5Codec.PageHeader parsed = VclodV5Codec.parseAndValidateHeader(
                         hdrScratch, RECORD_PREFIX_BYTES, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L);
+                boolean hasTrailerCrc = parsed.geometryEpoch() >= VclodV5Codec.CURRENT_GEOMETRY_EPOCH;
+                long recordTotalBytes = hasTrailerCrc
+                        ? prefix.totalRecordBytes()
+                        : ((long) VclodV5SegmentFormat.RECORD_HEADER_TOTAL_BYTES + prefix.compressedLen());
+                if (off + recordTotalBytes > fileSize) {
+                    break;
+                }
+                boolean trailerCrcValid = true;
+                if (hasTrailerCrc) {
+                    ByteBuffer fullRec = ByteBuffer.allocate((int) recordTotalBytes).order(ByteOrder.LITTLE_ENDIAN);
+                    if (!readFully(ch, fullRec, off)) {
+                        break;
+                    }
+                    fullRec.flip();
+                    trailerCrcValid = VclodV5SegmentFormat.verifyRecordTrailerCrc32(
+                            fullRec, 0, prefix.compressedLen());
+                }
                 boolean hdrValid = parsed.status() != VclodV5Codec.HeaderStatus.INVALID_HEADER;
                 long pageKey = prefix.pageKey();
                 PageRecord rec = new PageRecord(
@@ -214,12 +255,12 @@ public final class VclodPackReader {
                         VclodV5Codec.unpackLodLevel(pageKey),
                         VclodV5Codec.unpackPageX(pageKey),
                         VclodV5Codec.unpackPageZ(pageKey),
-                        prefix.compressedLen(), prefix.totalRecordBytes(),
+                        prefix.compressedLen(), recordTotalBytes,
                         parsed.formatVersion(), parsed.geometryEpoch(), parsed.opticalPolicyHash(),
-                        parsed.entryCount(), parsed.rawLen(), parsed.crc32(), hdrValid);
+                        parsed.entryCount(), parsed.rawLen(), parsed.crc32(), hdrValid, trailerCrcValid);
                 all.add(rec);
                 latest.put(pageKey, rec);
-                off += prefix.totalRecordBytes();
+                off += recordTotalBytes;
             }
         }
     }

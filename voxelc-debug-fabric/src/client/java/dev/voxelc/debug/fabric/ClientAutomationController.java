@@ -29,10 +29,12 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.chunk.CompiledSectionMesh;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.LightLayer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.util.vma.Vma;
 import org.lwjgl.util.vma.VmaTotalStatistics;
@@ -103,6 +105,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private volatile long cachedVmaAllocatedBytes;
     private volatile boolean cachedEnableVsync;
     private volatile int cachedMaxFps;
+    private volatile boolean cachedCameraUnderSolidRoof;
     private long lastHorizonHoleScanFrame = -1L;
 
     /**
@@ -535,6 +538,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
         long fi = framePipeline.frameIndex();
         if (loaded) {
+            cachedCameraUnderSolidRoof = isCameraUnderSolidRoof(mc);
             cachedHorizonPendingNearCount = framePipeline.gpuSession().radialHorizonPendingNearOnlyCount();
             cachedHorizonOverdueLod1Count = framePipeline.gpuSession().radialHorizonOverdueLod1OnlyCount();
             cachedHorizonHoleCount = cachedHorizonPendingNearCount;
@@ -552,6 +556,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 }
             }
         } else {
+            cachedCameraUnderSolidRoof = false;
             cachedHorizonHoleCount = 0;
             cachedHorizonPendingNearCount = 0;
             cachedHorizonOverdueLod1Count = 0;
@@ -595,6 +600,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
         out.addProperty("worldLoaded", worldLoaded);
         out.addProperty("playerReady", playerReady);
+        out.addProperty("cameraUnderSolidRoof", cachedCameraUnderSolidRoof);
         out.addProperty("viewportWidth", hostClientPort.viewportWidth());
         out.addProperty("viewportHeight", hostClientPort.viewportHeight());
         out.addProperty("windowIconified", iconified);
@@ -957,6 +963,25 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             }
         }
         return 0;
+    }
+
+    private static boolean isCameraUnderSolidRoof(Minecraft mc) {
+        if (mc == null || mc.level == null || mc.player == null) {
+            return false;
+        }
+        BlockPos eyePos = BlockPos.containing(mc.player.getX(), mc.player.getEyeY(), mc.player.getZ());
+        if (mc.level.canSeeSky(eyePos) || mc.level.getBrightness(LightLayer.SKY, eyePos) > 0) {
+            return false;
+        }
+        int maxY = mc.level.getMaxY();
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos(eyePos.getX(), eyePos.getY() + 1, eyePos.getZ());
+        for (int y = eyePos.getY() + 1; y < maxY; y++) {
+            cursor.setY(y);
+            if (!mc.level.getBlockState(cursor).isAir()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String resolveAnyScreenClass(Minecraft mc) {

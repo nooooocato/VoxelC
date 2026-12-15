@@ -1,7 +1,10 @@
 import java.net.http.HttpClient;
+import java.net.http.HttpResponse;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -693,5 +696,325 @@ final class VisualOracleProbes {
                 Float.parseFloat(m.group(2).trim()),
                 Float.parseFloat(m.group(3).trim())
         };
+    }
+
+    /**
+     * Phase 3 Probe 1: alternates sprint FOV ({@code 70° <-> 80.5°}) across at least 10 transitions
+     * at a steady hover pose and counts clipmap LOD ring-tile churn across {@code /api/inspect/lod-map}.
+     */
+    static ProbeCommand.SemanticOutcome runSprintFovChurnProbe(
+            HttpClient http, int port, int liveW, int liveH, boolean reportOnly) throws Exception {
+        final int transitions = 12;
+        int ringTileChurnCount = 0;
+        int columnsSampled = 0;
+        try {
+            ProbeCommand.lockPoseAndSteady(http, port, 0.5, 135.0, 0.5, 15.0, 12.0, true);
+            ProbeCommand.waitForPendingZero(http, port, 12_000L);
+            waitUntilPixelLoaded(http, port, liveW / 2, liveH / 2, liveW, liveH, 6_000L);
+            Map<Long, String> baseline = fetchLodMapColumnStates(http, port);
+            columnsSampled = baseline.size();
+            for (int i = 0; i < transitions; i++) {
+                boolean sprint = (i % 2) == 0;
+                double fov = sprint ? 80.5 : 70.0;
+                double fovModifier = sprint ? 1.15 : 1.0;
+                String poseBody = String.format(Locale.ROOT,
+                        "{\"x\":0.5,\"y\":135.0,\"z\":0.5,\"yaw\":15.0,\"pitch\":12.0,"
+                                + "\"fov\":%.1f,\"fovModifier\":%.2f,\"timeOfDay\":6000,"
+                                + "\"weather\":\"clear\",\"tickFreeze\":true}",
+                        fov, fovModifier);
+                VoxelCDebugCli.post(http, port, "/api/automation/pose", poseBody, 30);
+                Thread.sleep(100L);
+                Map<Long, String> current = fetchLodMapColumnStates(http, port);
+                columnsSampled = Math.max(columnsSampled, current.size());
+                ringTileChurnCount += countLodMapDeltas(baseline, current);
+            }
+        } finally {
+            try {
+                VoxelCDebugCli.post(http, port, "/api/automation/pose",
+                        "{\"x\":0.5,\"y\":135.0,\"z\":0.5,\"yaw\":15.0,\"pitch\":12.0,"
+                                + "\"fov\":70.0,\"fovModifier\":1.0,\"timeOfDay\":6000,"
+                                + "\"weather\":\"clear\",\"tickFreeze\":true}",
+                        15);
+            } catch (Exception _) {
+                // Best effort FOV restoration
+            }
+        }
+        boolean strictPassed = transitions >= 10 && columnsSampled > 0 && ringTileChurnCount == 0;
+        boolean passed = reportOnly ? (transitions >= 10 && columnsSampled > 0) : strictPassed;
+        String json = String.format(Locale.ROOT,
+                "{\"id\":\"SPRINT_FOV\",\"passed\":%s,\"strictPassed\":%s,\"reportOnly\":%s,"
+                        + "\"transitions\":%d,\"columnsSampled\":%d,\"ringTileChurnCount\":%d}",
+                passed, strictPassed, reportOnly, transitions, columnsSampled, ringTileChurnCount);
+        return new ProbeCommand.SemanticOutcome(passed, json);
+    }
+
+    /**
+     * Phase 3 Probe 2: places the camera inside a sealed solid-roof stone room, verifies
+     * {@code cameraUnderSolidRoof == true}, and counts any leaked {@code LOD >= 1} / sky pixels.
+     */
+    static ProbeCommand.SemanticOutcome runUnderRoofCaveBfsLeakProbe(
+            HttpClient http, int port, int liveW, int liveH, boolean reportOnly) throws Exception {
+        boolean cameraUnderSolidRoof = false;
+        int sampledPixels = 0;
+        int underRoofLod1LeakCount = 0;
+        int insideRdMacroPx = 0;
+        int insideRdMacroCols = 0;
+        try {
+            ProbeCommand.lockPoseAndSteady(http, port, 200.5, 265.0, 200.5, 0.0, 0.0, false);
+            safeCommand(http, port, "forceload add 192 192 207 207");
+            safeCommand(http, port, "fill 196 260 196 204 266 204 minecraft:stone");
+            safeCommand(http, port, "fill 197 261 197 203 264 203 minecraft:air");
+            ProbeCommand.lockPoseAndSteady(http, port, 200.5, 262.0, 200.5, 0.0, 0.0, true);
+            ProbeCommand.waitForPendingZero(http, port, 12_000L);
+            String st = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
+            cameraUnderSolidRoof = st != null && st.contains("\"cameraUnderSolidRoof\":true");
+            List<int[]> interiorCoords = new ArrayList<>(15);
+            for (int py : new int[]{240, 360, 480}) {
+                for (int px : new int[]{320, 480, 640, 800, 960}) {
+                    interiorCoords.add(new int[]{px, py});
+                }
+            }
+            for (String xr : ProbeCommand.inspectPixels(http, port, interiorCoords, liveW, liveH)) {
+                if (xr == null) {
+                    continue;
+                }
+                sampledPixels++;
+                int lod = VoxelCDebugCli.extractInt(xr, "clipmapLod", -1);
+                if (!xr.contains("\"isSky\":false") || lod >= 1) {
+                    underRoofLod1LeakCount++;
+                }
+            }
+            String audit = ProbeCommand.runFrameAudit(http, port, "under_roof_cave_bfs");
+            if (audit.contains("\"ok\":true")) {
+                insideRdMacroPx = Math.max(0, VoxelCDebugCli.extractInt(audit, "insideRdMacroPixelCount", 0));
+                insideRdMacroCols = Math.max(0, VoxelCDebugCli.extractInt(audit, "insideRdVramMacroColumns", 0));
+                underRoofLod1LeakCount += insideRdMacroPx + insideRdMacroCols;
+            }
+        } finally {
+            safeCommand(http, port, "fill 196 260 196 204 266 204 minecraft:air");
+        }
+        boolean strictPassed = cameraUnderSolidRoof && sampledPixels > 0 && underRoofLod1LeakCount == 0;
+        boolean passed = reportOnly ? sampledPixels > 0 : strictPassed;
+        String json = String.format(Locale.ROOT,
+                "{\"id\":\"CAVE_BFS\",\"passed\":%s,\"strictPassed\":%s,\"reportOnly\":%s,"
+                        + "\"cameraUnderSolidRoof\":%s,\"sampledPixels\":%d,"
+                        + "\"underRoofLod1LeakCount\":%d,\"insideRdMacroPx\":%d,\"insideRdMacroCols\":%d}",
+                passed, strictPassed, reportOnly, cameraUnderSolidRoof, sampledPixels,
+                underRoofLod1LeakCount, insideRdMacroPx, insideRdMacroCols);
+        return new ProbeCommand.SemanticOutcome(passed, json);
+    }
+
+    /**
+     * Phase 3 Probe 3: checks unbaked {@code CanvasSurface.baseAlbedo} continuity across {@code L0 <-> L1}
+     * for ocean water (including zero double-absorption darkening step) and terrain surfaces.
+     */
+    static ProbeCommand.SemanticOutcome runCleanBaseAlbedoSeamProbe(
+            HttpClient http, int port, int liveW, int liveH, double r0Xz, boolean reportOnly) throws Exception {
+        ProbeCommand.setPoseOnly(http, port, 0.5, 135.0, 0.5, 145.0, 8.0, true);
+        ProbeCommand.waitForPendingZero(http, port, 15_000L);
+        waitUntilPixelLoaded(http, port, 640, 405, liveW, liveH, 10_000L);
+        waitUntilMacroLoaded(http, port, 640, r0Xz > 300.0 ? 330 : 345, liveW, liveH, 12_000L);
+
+        List<int[]> waterCoords = new ArrayList<>();
+        for (int py : new int[]{530, 465, 420, 390, 360, 345, 336, 330}) {
+            waterCoords.add(new int[]{640, py});
+        }
+        List<float[]> waterL0Rgbs = new ArrayList<>();
+        List<float[]> waterL1Rgbs = new ArrayList<>();
+        for (String xr : ProbeCommand.inspectPixels(http, port, waterCoords, liveW, liveH)) {
+            if (xr == null || !xr.contains("\"isSky\":false")) {
+                continue;
+            }
+            int lod = VoxelCDebugCli.extractInt(xr, "clipmapLod", -1);
+            int tintType = VoxelCDebugCli.extractInt(xr, "tintType", -1);
+            float[] rgb = extractStageColor(xr, "4_after_translucent");
+            if (rgb == null) {
+                continue;
+            }
+            if (lod == 0 && (xr.contains("minecraft:water") || tintType == 4)) {
+                waterL0Rgbs.add(rgb);
+            } else if (lod == 1 && tintType == 4) {
+                waterL1Rgbs.add(rgb);
+            }
+        }
+        double waterDeltaE = computeMeanPairDeltaE(waterL0Rgbs, waterL1Rgbs);
+        double waterL0Luma = meanRelativeLuma(waterL0Rgbs);
+        double waterL1Luma = meanRelativeLuma(waterL1Rgbs);
+        boolean doubleAbsorptionStep = !waterL0Rgbs.isEmpty() && !waterL1Rgbs.isEmpty()
+                && waterL0Luma > 0.02 && (waterL1Luma / waterL0Luma) < 0.72;
+
+        ProbeCommand.setPoseOnly(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
+        ProbeCommand.waitForPendingZero(http, port, 12_000L);
+        waitUntilMacroLoaded(http, port, 640, r0Xz > 300.0 ? 330 : 375, liveW, liveH, 12_000L);
+        List<int[]> landCoords = new ArrayList<>();
+        for (int py : new int[]{480, 440, 405, 380, 360, 345}) {
+            landCoords.add(new int[]{640, py});
+        }
+        List<float[]> landL0Rgbs = new ArrayList<>();
+        List<float[]> landL1Rgbs = new ArrayList<>();
+        for (String xr : ProbeCommand.inspectPixels(http, port, landCoords, liveW, liveH)) {
+            if (xr == null || !xr.contains("\"isSky\":false")) {
+                continue;
+            }
+            int lod = VoxelCDebugCli.extractInt(xr, "clipmapLod", -1);
+            float[] rgb = extractStageColor(xr, "4_after_translucent");
+            if (rgb == null) {
+                continue;
+            }
+            if (lod == 0) {
+                landL0Rgbs.add(rgb);
+            } else if (lod == 1) {
+                landL1Rgbs.add(rgb);
+            }
+        }
+        double landDeltaE = computeMeanPairDeltaE(landL0Rgbs, landL1Rgbs);
+        boolean hasSamples = (!waterL0Rgbs.isEmpty() && !waterL1Rgbs.isEmpty())
+                || (!landL0Rgbs.isEmpty() && !landL1Rgbs.isEmpty());
+        boolean strictPassed = !waterL0Rgbs.isEmpty() && !waterL1Rgbs.isEmpty()
+                && waterDeltaE <= 12.0 && !doubleAbsorptionStep
+                && (landL0Rgbs.isEmpty() || landL1Rgbs.isEmpty() || landDeltaE <= 18.0);
+        boolean passed = reportOnly ? hasSamples : strictPassed;
+        String json = String.format(Locale.ROOT,
+                "{\"id\":\"BASE_ALBEDO\",\"passed\":%s,\"strictPassed\":%s,\"reportOnly\":%s,"
+                        + "\"waterL0Samples\":%d,\"waterL1Samples\":%d,\"waterDeltaE\":%.2f,"
+                        + "\"waterL0Luma\":%.4f,\"waterL1Luma\":%.4f,\"doubleAbsorptionStep\":%s,"
+                        + "\"landL0Samples\":%d,\"landL1Samples\":%d,\"landDeltaE\":%.2f}",
+                passed, strictPassed, reportOnly,
+                waterL0Rgbs.size(), waterL1Rgbs.size(), waterDeltaE,
+                waterL0Luma, waterL1Luma, doubleAbsorptionStep,
+                landL0Rgbs.size(), landL1Rgbs.size(), landDeltaE);
+        return new ProbeCommand.SemanticOutcome(passed, json);
+    }
+
+    /**
+     * Phase 3 Probe 4: activates Streaming Freeze + FreeCam close to steep slopes across pairwise
+     * boundaries ({@code L0|L1}, {@code L1|L2}, {@code L2|L3}) and counts sky-crack pinhole leaks.
+     */
+    static ProbeCommand.SemanticOutcome runSteepSlopeCrossLodSeamProbe(
+            HttpClient http, int port, int liveW, int liveH, double r0Xz, boolean reportOnly) throws Exception {
+        String[] presets = {"L0|L1", "L1|L2", "L2|L3"};
+        double[] radii = {Math.max(48.0, r0Xz - 16.0), Math.max(96.0, r0Xz * 2.0 - 16.0), Math.max(192.0, r0Xz * 4.0 - 16.0)};
+        int boundariesChecked = 0;
+        int steepSlopeSkyCrackPx = 0;
+        int[] perBoundaryCracks = new int[presets.length];
+        try {
+            ProbeCommand.setPoseOnly(http, port, 0.5, 132.0, 0.5, 35.0, 18.0, true);
+            ProbeCommand.waitForPendingZero(http, port, 12_000L);
+            waitUntilPixelLoaded(http, port, liveW / 2, liveH / 2, liveW, liveH, 6_000L);
+            VoxelCDebugCli.post(http, port, "/api/control/freeze",
+                    "{\"action\":\"freeze\",\"withFreecam\":true}", 15);
+            for (int i = 0; i < presets.length; i++) {
+                double dist = radii[i];
+                double yawRad = Math.toRadians(35.0);
+                double fcX = 0.5 - Math.sin(yawRad) * dist;
+                double fcZ = 0.5 + Math.cos(yawRad) * dist;
+                String fcBody = String.format(Locale.ROOT,
+                        "{\"enabled\":true,\"x\":%.2f,\"y\":128.0,\"z\":%.2f,\"yaw\":35.0,\"pitch\":28.0}",
+                        fcX, fcZ);
+                VoxelCDebugCli.post(http, port, "/api/control/freecam", fcBody, 15);
+                VoxelCDebugCli.post(http, port, "/api/control/render-filter",
+                        "{\"preset\":" + VoxelCDebugCli.quote(presets[i]) + "}", 15);
+                Thread.sleep(100L);
+                String audit = ProbeCommand.runFrameAudit(http, port, "steep_slope_" + presets[i].replace('|', '_'));
+                if (audit.contains("\"ok\":true")) {
+                    boundariesChecked++;
+                    int cracks = Math.max(0, VoxelCDebugCli.extractInt(audit, "interiorSkyHolePixelCount", 0))
+                            + Math.max(0, VoxelCDebugCli.extractInt(audit, "seamMoatSkyPixelCount", 0))
+                            + Math.max(0, VoxelCDebugCli.extractInt(audit, "pinholeSkyPixelCount", 0));
+                    perBoundaryCracks[i] = cracks;
+                    steepSlopeSkyCrackPx += cracks;
+                }
+            }
+        } finally {
+            try {
+                VoxelCDebugCli.post(http, port, "/api/control/render-filter", "{\"reset\":true}", 15);
+                VoxelCDebugCli.post(http, port, "/api/control/freeze",
+                        "{\"action\":\"unfreeze\",\"withFreecam\":true}", 15);
+            } catch (Exception _) {
+                // Best effort FreeCam/freeze cleanup
+            }
+        }
+        boolean strictPassed = boundariesChecked == presets.length && steepSlopeSkyCrackPx == 0;
+        boolean passed = reportOnly ? boundariesChecked > 0 : strictPassed;
+        String json = String.format(Locale.ROOT,
+                "{\"id\":\"STEEP_SLOPE\",\"passed\":%s,\"strictPassed\":%s,\"reportOnly\":%s,"
+                        + "\"boundariesChecked\":%d,\"steepSlopeSkyCrackPx\":%d,"
+                        + "\"cracksL0L1\":%d,\"cracksL1L2\":%d,\"cracksL2L3\":%d}",
+                passed, strictPassed, reportOnly, boundariesChecked, steepSlopeSkyCrackPx,
+                perBoundaryCracks[0], perBoundaryCracks[1], perBoundaryCracks[2]);
+        return new ProbeCommand.SemanticOutcome(passed, json);
+    }
+
+    private static Map<Long, String> fetchLodMapColumnStates(HttpClient http, int port) throws Exception {
+        HttpResponse<String> res = VoxelCDebugCli.get(http, port, "/api/inspect/lod-map?radius=16", 15);
+        Map<Long, String> states = new LinkedHashMap<>();
+        String body = res.body();
+        if (res.statusCode() != 200 || body == null || !body.contains("\"columns\"")) {
+            return states;
+        }
+        Object parsed = CliSupport.MiniJson.parse(body);
+        if (!(parsed instanceof Map<?, ?> map) || !(map.get("columns") instanceof List<?> cols)) {
+            return states;
+        }
+        for (Object item : cols) {
+            if (item instanceof Map<?, ?> col) {
+                int cx = toIntOrDefault(col.get("cx"), 0);
+                int cz = toIntOrDefault(col.get("cz"), 0);
+                int actualLod = toIntOrDefault(col.get("actualLod"), -1);
+                Object rawState = col.get("tileState");
+                String tileState = rawState == null ? "" : rawState.toString();
+                long key = (((long) cx) << 32) ^ (cz & 0xFFFFFFFFL);
+                states.put(key, actualLod + ":" + tileState);
+            }
+        }
+        return states;
+    }
+
+    private static int countLodMapDeltas(Map<Long, String> baseline, Map<Long, String> current) {
+        int changes = 0;
+        for (Map.Entry<Long, String> entry : baseline.entrySet()) {
+            String now = current.get(entry.getKey());
+            if (!entry.getValue().equals(now)) {
+                changes++;
+            }
+        }
+        return changes;
+    }
+
+    private static double computeMeanPairDeltaE(List<float[]> a, List<float[]> b) {
+        if (a.isEmpty() || b.isEmpty()) {
+            return 0.0;
+        }
+        float[] avgA = averageRgb(a);
+        float[] avgB = averageRgb(b);
+        return ProbeCommand.deltaE76(avgA, avgB);
+    }
+
+    private static float[] averageRgb(List<float[]> rgbs) {
+        double r = 0.0;
+        double g = 0.0;
+        double b = 0.0;
+        for (float[] rgb : rgbs) {
+            r += rgb[0];
+            g += rgb[1];
+            b += rgb[2];
+        }
+        double inv = 1.0 / rgbs.size();
+        return new float[]{(float) (r * inv), (float) (g * inv), (float) (b * inv)};
+    }
+
+    private static double meanRelativeLuma(List<float[]> rgbs) {
+        if (rgbs.isEmpty()) {
+            return 0.0;
+        }
+        double sum = 0.0;
+        for (float[] rgb : rgbs) {
+            sum += ProbeCommand.relativeLuma(rgb);
+        }
+        return sum / rgbs.size();
+    }
+
+    private static int toIntOrDefault(Object v, int fallback) {
+        return v instanceof Number n ? n.intValue() : fallback;
     }
 }

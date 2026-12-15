@@ -241,13 +241,18 @@ final class AutomationActionDispatcher {
         Float zoomFactor = hasNonNull(req, "zoomFactor")
                 ? optionalPositiveFloatObj(req, "zoomFactor")
                 : optionalPositiveFloatObj(req, "zoom");
+        double rawFov = optionalDouble(req, "fov", 70.0);
+        int baseFov = Math.clamp((int) Math.round(rawFov), 30, 110);
+        Float fovModifier = hasNonNull(req, "fovModifier")
+                ? optionalPositiveFloatObj(req, "fovModifier")
+                : (Math.abs(rawFov - baseFov) > 1e-3 && baseFov > 0 ? (float) (rawFov / baseFov) : null);
         return new PoseLockState.PoseSpec(
                 optionalDouble(req, "x", 0.0),
                 optionalDouble(req, "y", 64.0),
                 optionalDouble(req, "z", 0.0),
                 optionalFloat(req, "yaw", 0.0f),
                 optionalFloat(req, "pitch", 0.0f),
-                optionalInt(req, "fov", 70),
+                baseFov,
                 optionalString(req, "cameraType", "FIRST_PERSON"),
                 optionalLongObj(req, "timeOfDay"),
                 optionalNullableString(req, "weather"),
@@ -257,7 +262,8 @@ final class AutomationActionDispatcher {
                 optionalNullableString(req, "biome"),
                 optionalNullableString(req, "immersion"),
                 statusEffects,
-                zoomFactor);
+                zoomFactor,
+                fovModifier);
     }
 
     private CompletableFuture<String> handleScenario(JsonObject req) {

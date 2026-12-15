@@ -1075,7 +1075,8 @@ public final class VoxelCDebugCli {
                     "--perf-compat", "--with-vvl", "--with-semantic", "--skip-semantic",
                     "--baseline-only", "--compare-vanilla", "--double-run-determinism",
                     "--no-flight", "--syncval", "--no-compile", "--reload-shaders",
-                    "--rebuild-sections", "--dry-run", "--skip-flight-audit", "--skip-offline-audit" -> true;
+                    "--rebuild-sections", "--dry-run", "--skip-flight-audit", "--skip-offline-audit",
+                    "--report-only" -> true;
             default -> false;
         };
     }
@@ -1163,8 +1164,8 @@ public final class VoxelCDebugCli {
                   capture [--tier summary|stage_strip|raw_slice] [--view <mode|all|m1,m2>] [--roi x,y,w,h] [--zoom N] [--ruler] [--hand]
                                                          Cold-path N+3 pass capture or DebugView PNG export with optional ROI/ruler
                   crop <png> --roi x,y,w,h [--zoom 8]    Offline zero-GPU PNG ROI crop with 1px grid & coordinate ruler
-                  vclod-inspect summary|audit|column|page|map <cacheDir> [flags]
-                                                         Pure-Java offline .vclod5 / pyramid_v5 inspection (zero client/GPU)
+                  vclod-inspect summary|audit|column|page|map|delta-histogram <cacheDir> [flags]
+                                                         Pure-Java offline .vclod5 / pyramid_v5 inspection & L-3 Go/No-Go histogram (zero client/GPU)
                   inspector-server [--port 26310] [--cache-dir DIR]
                                                          Start standalone offline LOD Workbench HTTP server (zero client/GPU)
                   profile-passes [--samples 5] [--no-hand] Zero-copy multi-sample min/median/p90 & % share GPU pass timings

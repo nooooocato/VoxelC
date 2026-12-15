@@ -27,6 +27,7 @@ dependencies {
     runtimeOnly "org.lwjgl:lwjgl-vma:${libs.versions.lwjgl.get()}:${lwjglNatives}"
 
     testImplementation testFixtures(project(':voxelc-core'))
+    testImplementation testFixtures(project(':voxelc-lod'))
     testImplementation libs.junit.jupiter
     testImplementation libs.gson
     testImplementation libs.lz4.java

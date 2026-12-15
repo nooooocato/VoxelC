@@ -47,7 +47,7 @@ public final class E2aLiveEvaluator {
          * host-noise diagnostic warning rather than failing VoxelC on external Vanilla/OS jitter.
          */
         public static final Thresholds DEFAULT = new Thresholds(
-                60.0, 45.0, 1.5, 5.0, 0, 150.0, 3.0, 250.0, 1843.2, 300, 0, 0, 64, 0L);
+                60.0, 45.0, 1.5, 5.0, 0, 150.0, 3.0, 100.0, 1843.2, 300, 0, 0, 64, 0L);
 
         /** Maximum transient {@code LOD} ring mismatch slots tolerated while actively flying at {@code >= 90 m/s}. */
         public static final int MAX_FAST_FLIGHT_FWD_RING_MIS = 8;
@@ -218,13 +218,40 @@ public final class E2aLiveEvaluator {
             boolean semanticOraclesPassed,
             boolean teardownVerified,
             FastFlightAudit fastFlightAudit,
-            OfflineCacheAudit offlineCacheAudit
+            OfflineCacheAudit offlineCacheAudit,
+            int sprintFovRingChurn,
+            int underRoofLod1LeakCount
     ) {
         public LiveMetrics {
             flightMode = "cold".equalsIgnoreCase(flightMode) ? "cold" : "warm";
             gcName = gcName == null ? "" : gcName;
             fastFlightAudit = fastFlightAudit == null ? FastFlightAudit.SKIPPED : fastFlightAudit;
             offlineCacheAudit = offlineCacheAudit == null ? OfflineCacheAudit.SKIPPED : offlineCacheAudit;
+        }
+
+        public LiveMetrics(
+                String nonce, long pid, String gitHead, String dirtyDiffSha, boolean perfCompatEnabled,
+                String flightMode, int flightSeconds, boolean keepRunning, boolean vvlEnabled,
+                boolean debugAllocatorEnabled, boolean perturbedByVvl, boolean enableVsync, int maxFps,
+                String gcName, int viewportWidth, int viewportHeight, int renderDistance, int horizonChunks,
+                int sampleCount, int droppedFrameCount, int liveThreadCount, double onePercentLowFps,
+                double voxelcAttributedOnePercentLowFps, double pointOnePercentLowFps, int frameSpikesOver50Ms,
+                int voxelcAttributedSpikesOver50Ms, double rtVoxelCP99Ms, double rtVoxelCMaxMs,
+                double gcAllocMBps, double jvmTotalAllocMBps, long gcCollectionCount, long gcCollectionTimeMs,
+                long vclodBytesWritten, long vclodBytesGenerated, double vclodWriteAmp, double exitFlushMs,
+                double vramUsedMiB, int horizonHoleCount, int vvlVoxelCErrorCount, int maxHotVgpr,
+                long localMemBytes, boolean semanticOraclesRun, boolean semanticOraclesPassed,
+                boolean teardownVerified, FastFlightAudit fastFlightAudit, OfflineCacheAudit offlineCacheAudit) {
+            this(nonce, pid, gitHead, dirtyDiffSha, perfCompatEnabled, flightMode, flightSeconds,
+                    keepRunning, vvlEnabled, debugAllocatorEnabled, perturbedByVvl, enableVsync, maxFps,
+                    gcName, viewportWidth, viewportHeight, renderDistance, horizonChunks, sampleCount,
+                    droppedFrameCount, liveThreadCount, onePercentLowFps, voxelcAttributedOnePercentLowFps,
+                    pointOnePercentLowFps, frameSpikesOver50Ms, voxelcAttributedSpikesOver50Ms,
+                    rtVoxelCP99Ms, rtVoxelCMaxMs, gcAllocMBps, jvmTotalAllocMBps, gcCollectionCount,
+                    gcCollectionTimeMs, vclodBytesWritten, vclodBytesGenerated, vclodWriteAmp, exitFlushMs,
+                    vramUsedMiB, horizonHoleCount, vvlVoxelCErrorCount, maxHotVgpr, localMemBytes,
+                    semanticOraclesRun, semanticOraclesPassed, teardownVerified, fastFlightAudit,
+                    offlineCacheAudit, -1, -1);
         }
 
         public LiveMetrics(
@@ -339,6 +366,8 @@ public final class E2aLiveEvaluator {
                     .append(",\"teardownVerified\":").append(m.teardownVerified())
                     .append(",\"fastFlightAudit\":").append(m.fastFlightAudit().toJson())
                     .append(",\"offlineCacheAudit\":").append(m.offlineCacheAudit().toJson())
+                    .append(",\"sprintFovRingChurn\":").append(m.sprintFovRingChurn())
+                    .append(",\"underRoofLod1LeakCount\":").append(m.underRoofLod1LeakCount())
                     .append(",\"failedGates\":[");
             for (int i = 0; i < failedGates.size(); i++) {
                 if (i > 0) {
@@ -658,6 +687,12 @@ public final class E2aLiveEvaluator {
                 failed.add("offlineAuditWaterElevationStep");
             }
         }
+        if (m.sprintFovRingChurn() > 0) {
+            failed.add("sprintFovRingChurn");
+        }
+        if (m.underRoofLod1LeakCount() > 0) {
+            failed.add("underRoofLod1LeakCount");
+        }
         return new Verdict(failed.isEmpty(), m, List.copyOf(failed), List.copyOf(warnings));
     }
 
@@ -697,6 +732,12 @@ public final class E2aLiveEvaluator {
             if (Boolean.FALSE.equals(extractBool(json, "fullMatrix"))) {
                 failures.add("partialMatrix");
             }
+        }
+        if (VoxelCDebugCli.extractInt(json, "sprintFovRingChurn", 0) > 0) {
+            failures.add("sprintFovRingChurn");
+        }
+        if (VoxelCDebugCli.extractInt(json, "underRoofLod1LeakCount", 0) > 0) {
+            failures.add("underRoofLod1LeakCount");
         }
         String fileHead = CliSupport.extractStr(json, "gitHead", "");
         if (expectedGitHead == null || expectedGitHead.isBlank() || !expectedGitHead.equals(fileHead)) {

@@ -527,4 +527,82 @@ final class E2aLiveEvaluatorTest {
         List<String> errFailed = (List<String>) errVerdict.getClass().getMethod("failedGates").invoke(errVerdict);
         assertTrue(errFailed.contains("offlineAuditExecutionError"), "Must fail closed on audit CLI error: " + errFailed);
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void tightenedExitFlushDeadlineAndSemanticProbeGates() throws Exception {
+        double maxExitFlushMs = (double) thresholdsClass.getMethod("maxExitFlushMs").invoke(defaultThresholds);
+        assertEquals(100.0, maxExitFlushMs, 1e-6, "Track T-1 tightens exitFlushMs budget to 100.0 ms");
+
+        Class<?> ffClass = Class.forName("E2aLiveEvaluator$FastFlightAudit", true, toolLoader);
+        Object ffSkipped = ffClass.getField("SKIPPED").get(null);
+        Class<?> oaClass = Class.forName("E2aLiveEvaluator$OfflineCacheAudit", true, toolLoader);
+        Object oaSkipped = oaClass.getField("SKIPPED").get(null);
+        Constructor<?> full48Ctor = Arrays.stream(metricsClass.getDeclaredConstructors())
+                .filter(c -> c.getParameterCount() == 48)
+                .findFirst()
+                .orElseThrow();
+        Method evaluate = evalClass.getMethod("evaluate", metricsClass, thresholdsClass, String.class, String.class, String.class);
+
+        Object borderPass = full48Ctor.newInstance(
+                "n-t1-ok", 4242L, "h1", "d1", false, "warm", 10, false,
+                false, false, false, false, 260, "G1", 2560, 1440, 12, 128, 900, 0, 18,
+                72.0, 74.0, 30.0, 0, 0, 1.1, 2.0, 80.0, 200.0, 10L, 80L,
+                1024L, 2048L, 1.2, 99.5, 780.0, 0, 0, 64, 0L, false, true, true,
+                ffSkipped, oaSkipped, 0, 0);
+        Object okVerdict = evaluate.invoke(null, borderPass, defaultThresholds, "n-t1-ok", "h1", "d1");
+        assertTrue((boolean) okVerdict.getClass().getMethod("passed").invoke(okVerdict));
+
+        Object flushSlow = full48Ctor.newInstance(
+                "n-t1-flush", 4242L, "h1", "d1", false, "warm", 10, false,
+                false, false, false, false, 260, "G1", 2560, 1440, 12, 128, 900, 0, 18,
+                72.0, 74.0, 30.0, 0, 0, 1.1, 2.0, 80.0, 200.0, 10L, 80L,
+                1024L, 2048L, 1.2, 105.0, 780.0, 0, 0, 64, 0L, false, true, true,
+                ffSkipped, oaSkipped, 0, 0);
+        Object flushVerdict = evaluate.invoke(null, flushSlow, defaultThresholds, "n-t1-flush", "h1", "d1");
+        assertFalse((boolean) flushVerdict.getClass().getMethod("passed").invoke(flushVerdict));
+        assertTrue(((List<String>) flushVerdict.getClass().getMethod("failedGates").invoke(flushVerdict))
+                .contains("exitFlushMs"));
+
+        Object churnBad = full48Ctor.newInstance(
+                "n-t1-churn", 4242L, "h1", "d1", false, "warm", 10, false,
+                false, false, false, false, 260, "G1", 2560, 1440, 12, 128, 900, 0, 18,
+                72.0, 74.0, 30.0, 0, 0, 1.1, 2.0, 80.0, 200.0, 10L, 80L,
+                1024L, 2048L, 1.2, 12.0, 780.0, 0, 0, 64, 0L, false, true, true,
+                ffSkipped, oaSkipped, 3, 0);
+        Object churnVerdict = evaluate.invoke(null, churnBad, defaultThresholds, "n-t1-churn", "h1", "d1");
+        assertFalse((boolean) churnVerdict.getClass().getMethod("passed").invoke(churnVerdict));
+        assertTrue(((List<String>) churnVerdict.getClass().getMethod("failedGates").invoke(churnVerdict))
+                .contains("sprintFovRingChurn"));
+
+        Object leakBad = full48Ctor.newInstance(
+                "n-t1-leak", 4242L, "h1", "d1", false, "warm", 10, false,
+                false, false, false, false, 260, "G1", 2560, 1440, 12, 128, 900, 0, 18,
+                72.0, 74.0, 30.0, 0, 0, 1.1, 2.0, 80.0, 200.0, 10L, 80L,
+                1024L, 2048L, 1.2, 12.0, 780.0, 0, 0, 64, 0L, false, true, true,
+                ffSkipped, oaSkipped, 0, 2);
+        Object leakVerdict = evaluate.invoke(null, leakBad, defaultThresholds, "n-t1-leak", "h1", "d1");
+        assertFalse((boolean) leakVerdict.getClass().getMethod("passed").invoke(leakVerdict));
+        assertTrue(((List<String>) leakVerdict.getClass().getMethod("failedGates").invoke(leakVerdict))
+                .contains("underRoofLod1LeakCount"));
+
+        Method verifyJson = evalClass.getMethod(
+                "verifyVerdictJson", String.class, String.class, String.class, String.class);
+        String legacyJson = """
+                {"ok":true,"passed":true,"nonce":"n2","pid":42,"vvlVoxelCErrorCount":0,
+                 "teardownVerified":true,"localMemBytes":0,"gitHead":"h2","dirtyDiffSha":"d2"}""";
+        assertTrue(((List<String>) verifyJson.invoke(null, "n2", "h2", "d2", legacyJson)).isEmpty());
+
+        String t1GreenJson = """
+                {"ok":true,"passed":true,"nonce":"n2","pid":42,"vvlVoxelCErrorCount":0,
+                 "teardownVerified":true,"localMemBytes":0,"gitHead":"h2","dirtyDiffSha":"d2",
+                 "sprintFovRingChurn":0,"underRoofLod1LeakCount":0}""";
+        assertTrue(((List<String>) verifyJson.invoke(null, "n2", "h2", "d2", t1GreenJson)).isEmpty());
+        assertTrue(((List<String>) verifyJson.invoke(null, "n2", "h2", "d2",
+                t1GreenJson.replace("\"sprintFovRingChurn\":0", "\"sprintFovRingChurn\":2")))
+                .contains("sprintFovRingChurn"));
+        assertTrue(((List<String>) verifyJson.invoke(null, "n2", "h2", "d2",
+                t1GreenJson.replace("\"underRoofLod1LeakCount\":0", "\"underRoofLod1LeakCount\":4")))
+                .contains("underRoofLod1LeakCount"));
+    }
 }

@@ -136,6 +136,9 @@ public final class VoxelCDebugCli {
                 return 1;
             }
         }
+        if ("vclod-inspect".equals(sub)) {
+            return runDebugCoreMain(repoRoot, "dev.voxelc.debug.core.offline.VclodInspectCli", subArgs, out, err);
+        }
         Path instanceFile = explicitInstanceFile != null
                 ? explicitInstanceFile.toAbsolutePath().normalize()
                 : repoRoot.resolve("voxelc-adapter/run/voxelc-automation/instance.json");
@@ -190,6 +193,42 @@ public final class VoxelCDebugCli {
             err.println("Cannot reach VoxelC Web Inspector on 127.0.0.1:" + port + " (" + ex.getClass().getSimpleName() + ")");
             return 1;
         }
+    }
+
+    static int runDebugCoreMain(
+            Path repoRoot, String mainClass, List<String> subArgs, PrintStream out, PrintStream err) throws Exception {
+        Path argfile = repoRoot.resolve("voxelc-debug-core/build/trace-classpath.argfile");
+        if (!Files.isRegularFile(argfile)) {
+            boolean isWin = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+            List<String> gradleCmd = List.of(
+                    isWin ? repoRoot.resolve("gradlew.bat").toString() : repoRoot.resolve("gradlew").toString(),
+                    "--max-workers=2", ":voxelc-debug-core:writeTraceClasspath");
+            Process buildProc = new ProcessBuilder(gradleCmd).directory(repoRoot.toFile()).start();
+            if (buildProc.waitFor() != 0 || !Files.isRegularFile(argfile)) {
+                err.println("Failed to generate " + argfile);
+                return 1;
+            }
+        }
+        String javaExe = Path.of(System.getProperty("java.home"), "bin",
+                System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java")
+                .toString();
+        List<String> cmd = new ArrayList<>();
+        cmd.add(javaExe);
+        cmd.add("@" + argfile.toAbsolutePath());
+        cmd.add("--add-modules=jdk.incubator.vector");
+        cmd.add(mainClass);
+        cmd.addAll(subArgs);
+        Process proc = new ProcessBuilder(cmd).directory(repoRoot.toFile()).start();
+        byte[] stdoutBytes = proc.getInputStream().readAllBytes();
+        byte[] stderrBytes = proc.getErrorStream().readAllBytes();
+        int rc = proc.waitFor();
+        if (stdoutBytes.length > 0) {
+            out.print(new String(stdoutBytes, StandardCharsets.UTF_8));
+        }
+        if (stderrBytes.length > 0) {
+            err.print(new String(stderrBytes, StandardCharsets.UTF_8));
+        }
+        return rc;
     }
 
     private static int parsePort(String raw) {
@@ -1108,6 +1147,8 @@ public final class VoxelCDebugCli {
                   capture [--tier summary|stage_strip|raw_slice] [--view <mode|all|m1,m2>] [--roi x,y,w,h] [--zoom N] [--ruler] [--hand]
                                                          Cold-path N+3 pass capture or DebugView PNG export with optional ROI/ruler
                   crop <png> --roi x,y,w,h [--zoom 8]    Offline zero-GPU PNG ROI crop with 1px grid & coordinate ruler
+                  vclod-inspect summary|audit|column|page|map <cacheDir> [flags]
+                                                         Pure-Java offline .vclod5 / pyramid_v5 inspection (zero client/GPU)
                   profile-passes [--samples 5] [--no-hand] Zero-copy multi-sample min/median/p90 & % share GPU pass timings
                   xray center | <x> <y> [--patch] [--gpu-only] | --pixels x1,y1;x2,y2
                                                          Zero-intrusion single or single-frame batch pixel X-ray

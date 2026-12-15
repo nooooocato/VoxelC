@@ -113,6 +113,7 @@ final class AutomationActionDispatcher {
                     CompletableFuture.completedFuture(host.freeCamController().handleControlFreecam(req, safeMinecraft()));
             case AutomationHostBridge.ACTION_CONTROL_RENDER_FILTER ->
                     CompletableFuture.completedFuture(host.freeCamController().handleControlRenderFilter(req));
+            case AutomationHostBridge.ACTION_OFFLINE_INSPECT -> host.handleOfflineInspectAsync(req);
             default -> CompletableFuture.completedFuture(
                     errorResponse("UNSUPPORTED_ACTION", "Unknown automation action: " + action));
         };

@@ -58,6 +58,8 @@ public interface AutomationHostBridge {
     String ACTION_CONTROL_FREECAM = "controlFreecam";
     /** Action name for orthogonal 5-bit LOD/Stream render-debug filter ({@code /api/control/render-filter}). */
     String ACTION_CONTROL_RENDER_FILTER = "controlRenderFilter";
+    /** Action name for offline {@code .vclod5} inspection routes ({@code /api/offline/*}). */
+    String ACTION_OFFLINE_INSPECT = "offlineInspect";
 
     /** Constant JSON status returned when no automation host is registered. */
     String NO_OP_STATUS_JSON = "{\"available\":false,\"ready\":false}";

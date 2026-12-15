@@ -355,8 +355,8 @@ public final class VclodOfflineAnalyzer {
             item.addProperty("fine1m", col.anyFine1m);
             item.addProperty("dirty", false);
             item.addProperty("empty", false);
-            item.addProperty("strataBreak", col.hasVerticalStrataBreak());
-            item.addProperty("waterStep", col.waterStepDelta() > CROSS_LOD_WATER_STEP_THRESHOLD_METERS);
+            item.addProperty("strataBreak", col.hasVerticalStrataBreak(columns));
+            item.addProperty("waterStep", col.waterStepDelta(columns) > CROSS_LOD_WATER_STEP_THRESHOLD_METERS);
             colsArr.add(item);
         }
         if (pngOut != null && minCx <= maxCx && minCz <= maxCz) {
@@ -419,7 +419,7 @@ public final class VclodOfflineAnalyzer {
                         col.anyFine1m = true;
                     }
                     if (lod == 1) {
-                        col.lod1SySet.add(oy);
+                        col.lod1SyList.add(new SyInfo(oy, topSky));
                         if (oy > col.topLod1Sy || !col.hasTopLod1) {
                             col.hasTopLod1 = true;
                             col.topLod1Sy = oy;
@@ -428,7 +428,7 @@ public final class VclodOfflineAnalyzer {
                     }
                     MacroElevationExtractor.ElevationSummary elev =
                             MacroElevationExtractor.extractFromRegionEntry(toRegionEntry(n), cx, cz);
-                    if (Double.isFinite(elev.topWaterY())) {
+                    if (topSky > 0 && Double.isFinite(elev.topWaterY())) {
                         col.waterTopYByLod.merge(lod, elev.topWaterY(), Math::max);
                     }
                     if (Double.isFinite(elev.topSurfaceY())) {
@@ -445,12 +445,12 @@ public final class VclodOfflineAnalyzer {
         }
         Set<Long> checkedEmptyCandidates = new HashSet<>(256);
         for (ColData col : columns.values()) {
-            if (col.hasVerticalStrataBreak()) {
+            if (col.hasVerticalStrataBreak(columns)) {
                 acc.verticalStrataBreaks++;
                 acc.addSample("VERTICAL_STRATA_BREAK", 1, col.cx, col.topLod1Sy, col.cz,
                         "Missing lower adjacent section in column (" + col.cx + "," + col.cz + ")");
             }
-            double deltaWater = col.waterStepDelta();
+            double deltaWater = col.waterStepDelta(columns);
             if (deltaWater > CROSS_LOD_WATER_STEP_THRESHOLD_METERS) {
                 acc.waterSteps++;
                 acc.addSample("CROSS_LOD_WATER_STEP", 1, col.cx, col.topLod1Sy, col.cz,
@@ -566,7 +566,7 @@ public final class VclodOfflineAnalyzer {
                 ColData col = columns.get(packCoord2(minCx + x, minCz + z));
                 int argb = 0xFF10141A;
                 if (col != null) {
-                    if (col.hasVerticalStrataBreak() || col.waterStepDelta() > CROSS_LOD_WATER_STEP_THRESHOLD_METERS) {
+                    if (col.hasVerticalStrataBreak(columns) || col.waterStepDelta(columns) > CROSS_LOD_WATER_STEP_THRESHOLD_METERS) {
                         argb = 0xFFE53935;
                     } else if (col.anyFine1m) {
                         argb = 0xFF1FE6EE;
@@ -609,6 +609,9 @@ public final class VclodOfflineAnalyzer {
         return Math.round(v * 1000.0) / 1000.0;
     }
 
+    private record SyInfo(int sy, int skyLight) {
+    }
+
     private static final class ColData {
         final int cx;
         final int cz;
@@ -617,7 +620,7 @@ public final class VclodOfflineAnalyzer {
         boolean hasTopLod1;
         int topLod1Sy = Integer.MIN_VALUE;
         int topLod1SkyLight = 15;
-        final TreeSet<Integer> lod1SySet = new TreeSet<>(Comparator.naturalOrder());
+        final List<SyInfo> lod1SyList = new ArrayList<>(8);
         final Map<Integer, Double> waterTopYByLod = new LinkedHashMap<>();
         final Map<Integer, Double> surfaceTopYByLod = new LinkedHashMap<>();
 
@@ -635,23 +638,71 @@ public final class VclodOfflineAnalyzer {
             return -1;
         }
 
-        boolean hasVerticalStrataBreak() {
-            if (lod1SySet.size() < 2) {
-                return false;
-            }
-            Integer prev = null;
-            for (int sy : lod1SySet) {
-                if (prev != null && sy - prev > 1) {
+        boolean hasSyWithSkyLight(int sy) {
+            for (SyInfo s : lod1SyList) {
+                if (s.sy() == sy && s.skyLight() > 0) {
                     return true;
                 }
-                prev = sy;
             }
             return false;
         }
 
-        double waterStepDelta() {
+        boolean hasVerticalStrataBreak(Map<Long, ColData> columns) {
+            if (lod1SyList.size() < 2) {
+                return false;
+            }
+            lod1SyList.sort(Comparator.comparingInt(SyInfo::sy));
+            for (int i = 1; i < lod1SyList.size(); i++) {
+                SyInfo prev = lod1SyList.get(i - 1);
+                SyInfo cur = lod1SyList.get(i);
+                if (cur.sy() - prev.sy() > 1) {
+                    // Subterranean airtight solid stone (0 skyLight above & below + no sunlit neighbor in gap) is valid.
+                    if (prev.skyLight() > 0 || anyNeighborSunlitInGap(columns, prev.sy() + 1, cur.sy() - 1)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private boolean anyNeighborSunlitInGap(Map<Long, ColData> columns, int minGapSy, int maxGapSy) {
+            int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+            for (int[] d : dirs) {
+                ColData nb = columns.get(packCoord2(cx + d[0], cz + d[1]));
+                if (nb == null) {
+                    continue;
+                }
+                for (int sy = minGapSy; sy <= maxGapSy; sy++) {
+                    if (nb.hasSyWithSkyLight(sy)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        double waterStepDelta(Map<Long, ColData> columns) {
             if (waterTopYByLod.size() < 2) {
                 return 0.0;
+            }
+            Double l1Water = waterTopYByLod.get(1);
+            if (l1Water == null) {
+                return 0.0;
+            }
+            Double l1Surf = surfaceTopYByLod.get(1);
+            // Only enforce strict flat-water elevation parity when open water isn't buried under higher steep terrain
+            if (l1Surf != null && l1Surf > l1Water + 1.5) {
+                return 0.0;
+            }
+            int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+            for (int[] d : dirs) {
+                ColData nb = columns.get(packCoord2(cx + d[0], cz + d[1]));
+                if (nb != null) {
+                    Double nbWater = nb.waterTopYByLod.get(1);
+                    if (nbWater != null && Math.abs(nbWater - l1Water) > 0.15) {
+                        return 0.0; // Natural waterfall / stepped river channel
+                    }
+                }
             }
             double min = Double.POSITIVE_INFINITY;
             double max = Double.NEGATIVE_INFINITY;

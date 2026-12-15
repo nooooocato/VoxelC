@@ -15,8 +15,10 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -206,5 +208,16 @@ final class VclodOfflineAnalyzerTest {
         assertTrue(audit.crossLodWaterElevationStepCount() >= 1, "Must detect >0.15m cross-LOD water step at (3,3)");
         assertTrue(audit.zeroLightSurfaceCount() >= 1, "Must detect sunlit uniformLight==0 surface at (1,1)");
         assertFalse(audit.passed());
+
+        // Verify VclodInspectCli + VclodOfflineHttpRouter parity
+        ByteArrayOutputStream cliOut = new ByteArrayOutputStream();
+        ByteArrayOutputStream cliErr = new ByteArrayOutputStream();
+        int rcStrict = VclodInspectCli.run(
+                new String[]{"audit", dir.toString(), "--strict"},
+                new PrintStream(cliOut, true, StandardCharsets.UTF_8),
+                new PrintStream(cliErr, true, StandardCharsets.UTF_8));
+        assertEquals(1, rcStrict, "Strict CLI audit must exit 1 on synthetic defects");
+        String cliSummaryJson = VclodOfflineHttpRouter.handleOfflineRequest("summary", new JsonObject(), dir);
+        assertTrue(JsonParser.parseString(cliSummaryJson).getAsJsonObject().get("ok").getAsBoolean());
     }
 }

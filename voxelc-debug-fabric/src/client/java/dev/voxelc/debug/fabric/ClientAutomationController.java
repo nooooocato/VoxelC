@@ -266,6 +266,16 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         lodInspectService.triggerCrosshairXRay(mc);
     }
 
+    /** Executes an offline {@code .vclod5} inspection request asynchronously for {@code /api/offline/*}. */
+    public CompletableFuture<String> handleOfflineInspectAsync(com.google.gson.JsonObject req) {
+        String op = req != null && req.has("op") && !req.get("op").isJsonNull()
+                ? req.get("op").getAsString()
+                : "summary";
+        Path defaultRoot = gameDir != null ? gameDir.resolve("cache/voxelc/lod") : null;
+        return CompletableFuture.supplyAsync(
+                () -> dev.voxelc.debug.core.offline.VclodOfflineHttpRouter.handleOfflineRequest(op, req, defaultRoot));
+    }
+
     /** @return persistent scene bookmark store. */
     public BookmarkStore bookmarkStore() {
         return bookmarkStore;

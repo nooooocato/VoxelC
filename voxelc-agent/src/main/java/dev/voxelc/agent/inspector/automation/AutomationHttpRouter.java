@@ -129,6 +129,16 @@ public final class AutomationHttpRouter {
                 handleAsyncGetOrPost(ex, method, AutomationHostBridge.ACTION_CONTROL_RENDER_FILTER, defaultTimeout);
                 yield true;
             }
+            case "/api/offline/caches",
+                 "/api/offline/summary",
+                 "/api/offline/audit",
+                 "/api/offline/column",
+                 "/api/offline/page",
+                 "/api/offline/map" -> {
+                String op = path.substring("/api/offline/".length());
+                handleOfflineRoute(ex, method, op, defaultTimeout);
+                yield true;
+            }
             default -> false;
         };
     }
@@ -214,6 +224,32 @@ public final class AutomationHttpRouter {
             Thread.currentThread().interrupt();
             throw ie;
         }
+    }
+
+    private static void handleOfflineRoute(
+            HttpExchange ex,
+            String method,
+            String op,
+            long timeoutMs) throws Exception {
+        String rawPayload;
+        if ("GET".equals(method)) {
+            String rawQuery = ex.getRequestURI() != null ? ex.getRequestURI().getRawQuery() : null;
+            rawPayload = queryToJson(rawQuery);
+        } else if ("POST".equals(method)) {
+            String body = readBoundedBody(ex);
+            if (body == null) {
+                return;
+            }
+            rawPayload = body.isBlank() ? "{}" : body;
+        } else {
+            sendJson(ex, 405, "{\"error\":\"method_not_allowed\",\"message\":\"Use GET or POST\"}");
+            return;
+        }
+        String trimmed = rawPayload.trim();
+        String injected = trimmed.startsWith("{")
+                ? ("{\"op\":\"" + op + "\"" + (trimmed.length() > 2 ? "," + trimmed.substring(1) : "}"))
+                : ("{\"op\":\"" + op + "\"}");
+        dispatchBridgeAction(ex, AutomationHostBridge.ACTION_OFFLINE_INSPECT, injected, timeoutMs);
     }
 
     private static String queryToJson(String rawQuery) {

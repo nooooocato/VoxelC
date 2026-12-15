@@ -627,6 +627,9 @@ public final class E2aLiveCommand {
         int fwdSeamMoatPx = VoxelCDebugCli.extractInt(fwdAudit, "seamMoatSkyPixelCount", 0);
         int fwdRingMis = VoxelCDebugCli.extractInt(fwdAudit, "lodRingMismatchSlotCount", 0);
         int fwdMissingCols = VoxelCDebugCli.extractInt(fwdAudit, "missingColumns", 0);
+        if (fwdHolePx > 0 || fwdRingMis > E2aLiveEvaluator.Thresholds.MAX_FAST_FLIGHT_FWD_RING_MIS) {
+            logHoleClusterDiagnostic(http, port, "e2a_live_fast_fwd", fwdAudit, err);
+        }
 
         // 2) Immediate 180-degree turnaround audit: catches missing subchunks & fragmented LOD 1 behind player.
         VoxelCDebugCli.post(http, port, "/api/automation/pose",
@@ -658,6 +661,9 @@ public final class E2aLiveCommand {
         int setRingMis = VoxelCDebugCli.extractInt(backSettledAudit, "lodRingMismatchSlotCount", 0);
         int setMissingCols = VoxelCDebugCli.extractInt(backSettledAudit, "missingColumns", 0);
         int setStaleLod0 = VoxelCDebugCli.extractInt(backSettledAudit, "outsideRdStaleLod0SlotCount", 0);
+        if (setHolePx > 0) {
+            logHoleClusterDiagnostic(http, port, "e2a_live_turnaround_settled", backSettledAudit, err);
+        }
 
         if (fwdHolePx > 0 || fwdRingMis > E2aLiveEvaluator.Thresholds.MAX_FAST_FLIGHT_FWD_RING_MIS
                 || turnHolePx > 0 || turnMissingCols > 0
@@ -675,6 +681,80 @@ public final class E2aLiveCommand {
                 fwdHolePx, fwdSeamMoatPx, fwdRingMis, fwdMissingCols,
                 turnHolePx, turnSeamMoatPx, turnRingMis, turnMissingCols, turnStaleLod0,
                 setHolePx, setSeamMoatPx, setRingMis, setMissingCols, setStaleLod0);
+    }
+
+    private static void logHoleClusterDiagnostic(
+            HttpClient http, int port, String label, String auditJson, PrintStream err) {
+        int idx = auditJson.indexOf("\"holeClusters\"");
+        if (idx >= 0) {
+            int end = Math.min(auditJson.length(), idx + 360);
+            String snippet = auditJson.substring(idx, end);
+            err.printf(Locale.ROOT, "[E2A_LIVE_HOLE_DETAIL] %s %s%n", label, snippet);
+            int cx = VoxelCDebugCli.extractInt(snippet, "centerX", -1);
+            int cy = VoxelCDebugCli.extractInt(snippet, "centerY", -1);
+            int minX = VoxelCDebugCli.extractInt(snippet, "minX", cx);
+            int maxX = VoxelCDebugCli.extractInt(snippet, "maxX", cx);
+            int minY = VoxelCDebugCli.extractInt(snippet, "minY", cy);
+            int maxY = VoxelCDebugCli.extractInt(snippet, "maxY", cy);
+            if (cx >= 0 && cy >= 0) {
+                try {
+                    String xray = VoxelCDebugCli.post(
+                            http, port, "/api/inspect/pixel",
+                            String.format(Locale.ROOT,
+                                    "{\"pixels\":[[%d,%d],[%d,%d],[%d,%d],[%d,%d],[%d,%d]],\"compact\":true}",
+                                    cx, cy, cx, Math.max(0, minY - 4), cx, maxY + 4, Math.max(0, minX - 4), cy, maxX + 4, cy),
+                            20).body();
+                    err.printf(Locale.ROOT, "[E2A_LIVE_HOLE_XRAY] %s (%d,%d) %s%n",
+                            label, cx, cy, summarizeBatchXray(xray));
+                } catch (Exception ex) {
+                    err.printf(Locale.ROOT, "[E2A_LIVE_HOLE_XRAY_WARN] %s %s%n", label, ex.getMessage());
+                }
+            }
+        }
+        int liIdx = auditJson.indexOf("\"lodIntegrity\"");
+        if (liIdx >= 0) {
+            int liEnd = Math.min(auditJson.length(), liIdx + 500);
+            err.printf(Locale.ROOT, "[E2A_LIVE_LOD_INTEGRITY] %s %s%n", label, auditJson.substring(liIdx, liEnd));
+        }
+    }
+
+    private static String summarizeBatchXray(String xrayJson) {
+        if (xrayJson == null || xrayJson.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(256);
+        int pos = 0;
+        int count = 0;
+        while (count < 8) {
+            int next = xrayJson.indexOf("\"pixelX\":", pos);
+            if (next < 0) {
+                break;
+            }
+            int end = xrayJson.indexOf("\"pixelX\":", next + 9);
+            String chunk = end > 0 ? xrayJson.substring(next, end) : xrayJson.substring(next);
+            int px = VoxelCDebugCli.extractInt(chunk, "pixelX", -1);
+            int py = VoxelCDebugCli.extractInt(chunk, "pixelY", -1);
+            boolean sky = CliSupport.extractBool(chunk, "isSky", false);
+            int sx = VoxelCDebugCli.extractInt(chunk, "sectionX", 0);
+            int sy = VoxelCDebugCli.extractInt(chunk, "sectionY", 0);
+            int sz = VoxelCDebugCli.extractInt(chunk, "sectionZ", 0);
+            int lod = VoxelCDebugCli.extractInt(chunk, "clipmapLod", -1);
+            double wy = CliSupport.extractDouble(chunk, "worldY", 0.0);
+            if (count > 0) {
+                sb.append(" | ");
+            }
+            if (sky) {
+                sb.append(String.format(Locale.ROOT, "(%d,%d)=SKY", px, py));
+            } else {
+                sb.append(String.format(Locale.ROOT, "(%d,%d)=sec(%d,%d,%d)L%d y=%.2f", px, py, sx, sy, sz, lod, wy));
+            }
+            count++;
+            if (end < 0) {
+                break;
+            }
+            pos = end;
+        }
+        return sb.toString();
     }
 
     private static void sleepRemainder(long startNs, long targetMs) throws InterruptedException {

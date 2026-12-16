@@ -1148,10 +1148,10 @@ final class VclodV5CodecTest {
 
     @Test
     void geometryEpoch5DeltaXzYQuantizationRoundTripsAndStripsTierBits() {
-        assertEquals(6, VclodV5Codec.CURRENT_GEOMETRY_EPOCH,
-                "Unified skyVis + fine1m fold occlusion fix must keep CURRENT_GEOMETRY_EPOCH at 6");
+        assertEquals(7, VclodV5Codec.CURRENT_GEOMETRY_EPOCH,
+                "R4 face-exact hydration + directional sky4 rollup fix must bump CURRENT_GEOMETRY_EPOCH to 7");
         ByteBuffer legacyHdr = ByteBuffer.allocate(VclodV5Codec.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
-        VclodV5Codec.writeHeader(legacyHdr, 0, 5, 0x1111L, 1, 64, 0x2222);
+        VclodV5Codec.writeHeader(legacyHdr, 0, 6, 0x1111L, 1, 64, 0x2222);
         assertEquals(VclodV5Codec.HeaderStatus.HARD_DROP_GEOMETRY_EPOCH,
                 VclodV5Codec.parseAndValidateHeader(legacyHdr, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0x1111L).status());
 

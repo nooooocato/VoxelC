@@ -538,7 +538,9 @@ public final class MacroSectionMesher {
         int accumulateLight(MacroCellAggregator.MacroCellGridSoa grid, int idx, int d,
                             int mx, int my, int mz, int dx, int dy, int dz, boolean isTop) {
             if (snapshot == null) {
-                int sky = Math.clamp(Math.round(grid.skyVis[idx] * 15.0f), 0, 15);
+                int sky = grid.hasFaceSky4(idx, d)
+                        ? grid.faceSky4(idx, d)
+                        : Math.clamp(Math.round(grid.skyVis[idx] * 15.0f), 0, 15);
                 int blk = Math.max(grid.emittedLight(idx) & 0xF, grid.haloBlkLight(idx) & 0xF);
                 return (sky << 4) | blk;
             }
@@ -588,7 +590,8 @@ public final class MacroSectionMesher {
                 if (sL == 0 && unloadedNeighbor && hasAuthoritativeSkyLight) {
                     int maxSky = sectionMaxSky();
                     if (maxSky > 0) {
-                        sL = Math.max(10, maxSky - 1);
+                        boolean submerged = !grid.isFluid(idx) && isSubmergedBelowFluid(grid, mx, my, mz);
+                        sL = submerged ? Math.max(sL, 2) : Math.max(10, maxSky - 1);
                     }
                 }
             }
@@ -614,6 +617,28 @@ public final class MacroSectionMesher {
                 }
             }
             return (sL << 4) | bL;
+        }
+
+        private boolean isSubmergedBelowFluid(MacroCellAggregator.MacroCellGridSoa grid, int mx, int my, int mz) {
+            for (int y = my + 1; y < activeDim; y++) {
+                int aboveIdx = grid.index(mx, y, mz);
+                if (grid.isFluid(aboveIdx)) {
+                    return true;
+                }
+                if (!grid.isSolid(aboveIdx)) {
+                    return false;
+                }
+            }
+            if (snapshot != null && descriptors != null) {
+                int lx = Math.clamp(mx * cellDim + (cellDim >>> 1), 0, 15);
+                int lz = Math.clamp(mz * cellDim + (cellDim >>> 1), 0, 15);
+                int topSid = haloStates != null
+                        ? haloStates[17 * VoxelSectionSnapshot.HALO_SLICE
+                                + (lz + 1) * VoxelSectionSnapshot.HALO_DIM + (lx + 1)]
+                        : snapshot.blockStateId(lx, 16, lz);
+                return topSid > 0 && BlockStateFlagBit.FLUID.isSet(descriptors.flags(topSid));
+            }
+            return false;
         }
 
         private int sampleFaceSliceLight(int x0, int x1, int y0, int y1, int z0, int z1) {

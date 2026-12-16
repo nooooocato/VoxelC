@@ -28,6 +28,7 @@ public final class PorterDuffPyramidRollup {
 
     private static final int VOTE_NORMAL = 2;
     private static final int VOTE_STRUCTURE = 5; // exact 2.5x boost over normal terrain
+    private static final int VOTE_QUAD_STAMPED = 100; // authoritative quad face always beats sidecar/fallback
 
     private PorterDuffPyramidRollup() {
     }
@@ -546,12 +547,16 @@ public final class PorterDuffPyramidRollup {
                 src.fluidAlphaNorm[winnerIdx], src.fluidLumaNorm[winnerIdx],
                 alphaX, alphaY, alphaZ, avgVolFill, rolledSigma);
         electOuterCardinalMaterials(src, idx8, winnerIdx, src.isFluid(winnerIdx), parentCellDim, out, dstIdx);
+        rollupDirectionalSky4(src, idx8, winnerIdx, src.isFluid(winnerIdx), out, dstIdx);
     }
 
     private static void electOuterCardinalMaterials(
             MacroCellAggregator.MacroCellGridSoa src, int[] idx8, int winnerIdx,
             boolean winnerFluid, int parentCellDim,
             MacroCellAggregator.MacroCellGridSoa out, int dstIdx) {
+        if (src.isSolid(winnerIdx)) {
+            out.setUniformMats(dstIdx, 0, 0, 0);
+        }
         int outTopArgb = src.topArgb[winnerIdx];
         int outSideArgb = src.sideArgb[winnerIdx];
         int electedTintedSideArgb = 0;
@@ -559,12 +564,18 @@ public final class PorterDuffPyramidRollup {
         for (int d = 0; d < 6; d++) {
             int bestCi = pickOuterCardinalChild(src, idx8, OUTER_OCTANT_MASK_6[d], d, winnerFluid);
             if (bestCi < 0) {
+                bestCi = pickOuterCardinalChild(src, idx8, 0xFF, d, winnerFluid);
+            }
+            if (bestCi < 0) {
                 continue;
             }
             int mat = src.faceMat(bestCi, d);
             boolean faceTinted = src.isFaceTinted(bestCi, d);
             out.setFaceMat(dstIdx, d, mat);
             out.setFaceTinted(dstIdx, d, faceTinted);
+            if (src.isFaceQuadStamped(bestCi, d)) {
+                out.setFaceQuadStamped(dstIdx, d);
+            }
             if (d == 2) {
                 outTopArgb = src.topArgb[bestCi];
                 syncTopFloraFlag(out, dstIdx, src.isFloraSplatted(bestCi));
@@ -576,6 +587,12 @@ public final class PorterDuffPyramidRollup {
             } else if (d != 3) {
                 electedUntintedSideArgb = src.sideArgb[bestCi];
             }
+        }
+        if (src.isSolid(winnerIdx)) {
+            long repairedColors = repairMissingFaceMaterials(
+                    src, idx8, winnerFluid, out, dstIdx, outTopArgb, electedTintedSideArgb, outSideArgb);
+            outTopArgb = (int) (repairedColors >>> 32);
+            electedTintedSideArgb = (int) repairedColors;
         }
         if (parentCellDim >= 4) {
             normalizeRimmedSoilSidesAtLod2Plus(out, dstIdx);
@@ -596,6 +613,174 @@ public final class PorterDuffPyramidRollup {
         out.sideArgb[dstIdx] = outSideArgb;
     }
 
+    /**
+     * Guarantees every face {@code d in [0..5]} on a solid rolled cell has a non-zero material without
+     * ever stripping {@code faceTinted} or copying a rimmed side material onto {@code DOWN}.
+     * Returns packed {@code (outTopArgb << 32) | (electedTintedSideArgb & 0xFFFFFFFFL)}.
+     */
+    private static long repairMissingFaceMaterials(
+            MacroCellAggregator.MacroCellGridSoa src, int[] idx8, boolean winnerFluid,
+            MacroCellAggregator.MacroCellGridSoa out, int dstIdx,
+            int outTopArgb, int electedTintedSideArgb, int outSideArgb) {
+        int refSideDir = findPopulatedSideDir(out, dstIdx);
+        // 1. Repair missing horizontal sides: stamped/populated side -> DOWN -> UP.
+        for (int d = 0; d < 6; d++) {
+            if (d == 2 || d == 3 || out.faceMat(dstIdx, d) != 0) {
+                continue;
+            }
+            int srcDir = refSideDir >= 0 ? refSideDir
+                    : (out.faceMat(dstIdx, 3) != 0 ? 3 : (out.faceMat(dstIdx, 2) != 0 ? 2 : -1));
+            if (srcDir >= 0) {
+                boolean tinted = out.isFaceTinted(dstIdx, srcDir);
+                out.setFaceMat(dstIdx, d, out.faceMat(dstIdx, srcDir));
+                out.setFaceTinted(dstIdx, d, tinted);
+                if (tinted && srcDir == 2 && (electedTintedSideArgb == 0 || isWhiteRgb(electedTintedSideArgb))
+                        && !isWhiteRgb(outTopArgb)) {
+                    electedTintedSideArgb = outTopArgb;
+                }
+            }
+        }
+        // 2. Repair missing UP: populated side (preserving tint & non-white argb) -> DOWN.
+        if (out.faceMat(dstIdx, 2) == 0) {
+            int srcDir = refSideDir >= 0 ? refSideDir : (out.faceMat(dstIdx, 3) != 0 ? 3 : -1);
+            if (srcDir >= 0) {
+                boolean tinted = out.isFaceTinted(dstIdx, srcDir);
+                out.setFaceMat(dstIdx, 2, out.faceMat(dstIdx, srcDir));
+                out.setFaceTinted(dstIdx, 2, tinted);
+                if (tinted) {
+                    int sideTint = (electedTintedSideArgb != 0 && !isWhiteRgb(electedTintedSideArgb))
+                            ? electedTintedSideArgb : outSideArgb;
+                    if (!isWhiteRgb(sideTint)) {
+                        outTopArgb = sideTint;
+                    }
+                }
+            }
+        }
+        // 3. Repair missing DOWN: any untinted solid face in idx8 -> UP (keeping faceTinted).
+        if (out.faceMat(dstIdx, 3) == 0) {
+            int untintedMat = findAnyUntintedSolidFaceMat(src, idx8, winnerFluid);
+            if (untintedMat > 0) {
+                out.setFaceMat(dstIdx, 3, untintedMat);
+                out.setFaceTinted(dstIdx, 3, false);
+            } else if (out.faceMat(dstIdx, 2) != 0) {
+                boolean upTinted = out.isFaceTinted(dstIdx, 2);
+                out.setFaceMat(dstIdx, 3, out.faceMat(dstIdx, 2));
+                out.setFaceTinted(dstIdx, 3, upTinted);
+                if (upTinted && (electedTintedSideArgb == 0 || isWhiteRgb(electedTintedSideArgb))
+                        && !isWhiteRgb(outTopArgb)) {
+                    electedTintedSideArgb = outTopArgb;
+                }
+            }
+        }
+        return (((long) outTopArgb) << 32) | (electedTintedSideArgb & 0xFFFFFFFFL);
+    }
+
+    private static int findPopulatedSideDir(MacroCellAggregator.MacroCellGridSoa out, int dstIdx) {
+        int anySide = -1;
+        for (int d = 0; d < 6; d++) {
+            if (d == 2 || d == 3 || out.faceMat(dstIdx, d) == 0) {
+                continue;
+            }
+            if (out.isFaceQuadStamped(dstIdx, d)) {
+                return d;
+            }
+            if (anySide < 0) {
+                anySide = d;
+            }
+        }
+        return anySide;
+    }
+
+    private static int findAnyUntintedSolidFaceMat(
+            MacroCellAggregator.MacroCellGridSoa src, int[] idx8, boolean winnerFluid) {
+        int fallback = 0;
+        for (int oct = 0; oct < 8; oct++) {
+            int ci = idx8[oct];
+            if (!src.isSolid(ci) || src.isFluid(ci) != winnerFluid) {
+                continue;
+            }
+            for (int d = 0; d < 6; d++) {
+                int m = src.faceMat(ci, d);
+                if (m <= 0 || src.isFaceTinted(ci, d)) {
+                    continue;
+                }
+                if (src.isFaceQuadStamped(ci, d)) {
+                    return m;
+                }
+                if (fallback == 0) {
+                    fallback = m;
+                }
+            }
+        }
+        return fallback;
+    }
+
+    private static void rollupDirectionalSky4(
+            MacroCellAggregator.MacroCellGridSoa src, int[] idx8, int winnerIdx, boolean winnerFluid,
+            MacroCellAggregator.MacroCellGridSoa out, int dstIdx) {
+        int globalQuadMaxSky4 = -1;
+        float quadMaxSkyVis = -1.0f;
+        float fallbackMaxSkyVis = src.isSolid(winnerIdx) ? 0.0f : src.skyVis[winnerIdx];
+        for (int oct = 0; oct < 8; oct++) {
+            int ci = idx8[oct];
+            if (!src.isSolid(ci) || src.isFluid(ci) != winnerFluid) {
+                continue;
+            }
+            float sv = src.skyVis[ci];
+            if (sv > fallbackMaxSkyVis) {
+                fallbackMaxSkyVis = sv;
+            }
+            if (src.hasAnyFaceSky4(ci)) {
+                int cellMax = src.maxStampedFaceSky4(ci);
+                if (cellMax > globalQuadMaxSky4) {
+                    globalQuadMaxSky4 = cellMax;
+                }
+                if (sv > quadMaxSkyVis) {
+                    quadMaxSkyVis = sv;
+                }
+            } else if (src.hasAnyFaceQuadStamped(ci) && sv > quadMaxSkyVis) {
+                quadMaxSkyVis = sv;
+            }
+        }
+        if (quadMaxSkyVis >= 0.0f) {
+            out.skyVis[dstIdx] = quadMaxSkyVis;
+        } else if (globalQuadMaxSky4 >= 0) {
+            out.skyVis[dstIdx] = globalQuadMaxSky4 / 15.0f;
+        } else {
+            out.skyVis[dstIdx] = fallbackMaxSkyVis;
+        }
+        if (globalQuadMaxSky4 < 0) {
+            return;
+        }
+        for (int d = 0; d < 6; d++) {
+            int mask = OUTER_OCTANT_MASK_6[d];
+            int exactDirMax = -1;
+            int outerAnyMax = -1;
+            for (int oct = 0; oct < 8; oct++) {
+                if ((mask & (1 << oct)) == 0) {
+                    continue;
+                }
+                int ci = idx8[oct];
+                if (!src.isSolid(ci) || src.isFluid(ci) != winnerFluid) {
+                    continue;
+                }
+                if (src.hasFaceSky4(ci, d)) {
+                    int s = src.faceSky4(ci, d);
+                    if (s > exactDirMax) {
+                        exactDirMax = s;
+                    }
+                } else if (src.hasAnyFaceSky4(ci)) {
+                    int s = src.maxStampedFaceSky4(ci);
+                    if (s > outerAnyMax) {
+                        outerAnyMax = s;
+                    }
+                }
+            }
+            int resolved = exactDirMax >= 0 ? exactDirMax : (outerAnyMax >= 0 ? outerAnyMax : globalQuadMaxSky4);
+            out.recordFaceSky4(dstIdx, d, resolved);
+        }
+    }
+
     private static int pickOuterCardinalChild(
             MacroCellAggregator.MacroCellGridSoa src, int[] idx8, int mask, int dir, boolean winnerFluid) {
         int bestCi = -1;
@@ -608,7 +793,8 @@ public final class PorterDuffPyramidRollup {
             if (!src.isSolid(ci) || src.isFluid(ci) != winnerFluid || src.faceMat(ci, dir) == 0) {
                 continue;
             }
-            int w = (src.isStructure(ci) || src.isGlass(ci)) ? VOTE_STRUCTURE : VOTE_NORMAL;
+            int w = (src.isFaceQuadStamped(ci, dir) ? VOTE_QUAD_STAMPED : 0)
+                    + ((src.isStructure(ci) || src.isGlass(ci)) ? VOTE_STRUCTURE : VOTE_NORMAL);
             if (w > bestWeight) {
                 bestWeight = w;
                 bestCi = ci;

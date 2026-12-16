@@ -70,8 +70,8 @@ public final class MacroCellAggregator {
     public static final class MacroCellGridSoa {
         final short[] flags;
         final byte[] porosityAo, emittedLight, haloBlkLight, emissiveClusterCount, topDrop4, exposedWaterTopSky;
-        final int[] faceMat6, topArgb, sideArgb, volumeAlbedo;
-        final byte[] faceTintMask6;
+        final int[] faceMat6, topArgb, sideArgb, volumeAlbedo, faceSky4Packed;
+        final byte[] faceTintMask6, faceQuadMask, faceSkyStampedMask;
         final float[] opacity, skyVis, fluidAlphaNorm, fluidLumaNorm;
         final float[] alphaX, alphaY, alphaZ, volumeFill, sigmaTotal;
         public int cellsPerAxis;
@@ -92,6 +92,9 @@ public final class MacroCellAggregator {
             this.exposedWaterTopSky = new byte[maxCells];
             this.faceMat6 = new int[maxCells * 6];
             this.faceTintMask6 = new byte[maxCells];
+            this.faceQuadMask = new byte[maxCells];
+            this.faceSky4Packed = new int[maxCells];
+            this.faceSkyStampedMask = new byte[maxCells];
             this.topArgb = new int[maxCells];
             this.sideArgb = new int[maxCells];
             this.volumeAlbedo = new int[maxCells];
@@ -119,6 +122,11 @@ public final class MacroCellAggregator {
             this.haloStates = null;
             int total = cellsPerAxis * cellsPerAxis * cellsPerAxis;
             Arrays.fill(flags, 0, total, (short) 0);
+            Arrays.fill(faceMat6, 0, total * 6, 0);
+            Arrays.fill(faceTintMask6, 0, total, (byte) 0);
+            Arrays.fill(faceQuadMask, 0, total, (byte) 0);
+            Arrays.fill(faceSky4Packed, 0, total, 0);
+            Arrays.fill(faceSkyStampedMask, 0, total, (byte) 0);
             Arrays.fill(haloBlkLight, 0, total, (byte) 0);
             Arrays.fill(emissiveClusterCount, 0, total, (byte) 0);
             Arrays.fill(emittedLight, 0, total, (byte) 0);
@@ -140,6 +148,59 @@ public final class MacroCellAggregator {
         void setFaceTinted(int i, int d, boolean tinted) {
             int bit = 1 << d;
             faceTintMask6[i] = (byte) (tinted ? ((faceTintMask6[i] & 0x3F) | bit) : ((faceTintMask6[i] & 0x3F) & ~bit));
+        }
+        void setFaceQuadStamped(int i, int d) {
+            faceQuadMask[i] = (byte) ((faceQuadMask[i] & 0x3F) | (1 << d));
+        }
+        boolean isFaceQuadStamped(int i, int d) {
+            return (faceQuadMask[i] & (1 << d)) != 0;
+        }
+        boolean hasAnyFaceQuadStamped(int i) {
+            return (faceQuadMask[i] & 0x3F) != 0;
+        }
+        void recordFaceSky4(int i, int d, int sky4) {
+            int clamped = Math.clamp(sky4, 0, 15);
+            int bit = 1 << d;
+            int shift = d << 2;
+            if ((faceSkyStampedMask[i] & bit) == 0) {
+                faceSky4Packed[i] = (faceSky4Packed[i] & ~(0xF << shift)) | (clamped << shift);
+                faceSkyStampedMask[i] = (byte) ((faceSkyStampedMask[i] & 0x3F) | bit);
+            } else {
+                int prev = (faceSky4Packed[i] >>> shift) & 0xF;
+                if (clamped > prev) {
+                    faceSky4Packed[i] = (faceSky4Packed[i] & ~(0xF << shift)) | (clamped << shift);
+                }
+            }
+        }
+        boolean hasFaceSky4(int i, int d) {
+            return (faceSkyStampedMask[i] & (1 << d)) != 0;
+        }
+        boolean hasAnyFaceSky4(int i) {
+            return (faceSkyStampedMask[i] & 0x3F) != 0;
+        }
+        int faceSky4(int i, int d) {
+            return (faceSky4Packed[i] >>> (d << 2)) & 0xF;
+        }
+        int maxStampedFaceSky4(int i) {
+            int mask = faceSkyStampedMask[i] & 0x3F;
+            if (mask == 0) {
+                return -1;
+            }
+            int packed = faceSky4Packed[i];
+            int best = 0;
+            for (int d = 0; d < 6; d++) {
+                if ((mask & (1 << d)) != 0) {
+                    int s = (packed >>> (d << 2)) & 0xF;
+                    if (s > best) {
+                        best = s;
+                    }
+                }
+            }
+            return best;
+        }
+        void copyFaceSkyFrom(MacroCellGridSoa src, int srcIdx, int dstIdx) {
+            faceSky4Packed[dstIdx] = src.faceSky4Packed[srcIdx];
+            faceSkyStampedMask[dstIdx] = src.faceSkyStampedMask[srcIdx];
         }
         boolean isFloraSplatted(int i) { return (flags[i] & FLAG_FLORA_SPLATTED) != 0; }
         boolean isFluid(int i) { return (flags[i] & FLAG_FLUID) != 0; }
@@ -731,7 +792,7 @@ public final class MacroCellAggregator {
         }
         int downMat = grid.faceMat(idx, 3);
         int upMat = grid.faceMat(idx, 2);
-        return downMat != 0 && sideMat != downMat && upMat != downMat;
+        return downMat != 0 && sideMat != downMat && upMat != downMat && sideMat != upMat;
     }
 
     private static final class VoteChannel {

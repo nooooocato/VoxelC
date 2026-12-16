@@ -231,9 +231,15 @@ public final class ClientFramePipeline implements AutoCloseable {
         this.streamDriver.scheduler().setColumnLod1BackedPredicate((cx, cz) -> {
             int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
             int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
-            return this.vclodDiskCache.hasLoadedColumnLod1Data(cx, cz)
-                    || (this.vclodDiskCache.hasPersistedRegion(rx, rz)
-                            && !this.vclodDiskCache.isRegionLoadedInRam(rx, rz));
+            if (this.vclodDiskCache.hasLoadedColumnLod1Data(cx, cz)) {
+                return true;
+            }
+            if (this.vclodDiskCache.hasPersistedRegion(rx, rz)
+                    && !this.vclodDiskCache.isRegionLoadedInRam(rx, rz)) {
+                this.vclodDiskCache.requestAsyncLod1RegionLoad(rx, rz);
+                return true;
+            }
+            return false;
         });
         this.streamDriver.setVclodDiskCache(this.vclodDiskCache);
         this.streamDriver.setResidentSectionPredicate((sx, sy, sz) -> gpuSession.findResidentSectionSlot(sx, sy, sz) >= 0);
@@ -1317,6 +1323,8 @@ public final class ClientFramePipeline implements AutoCloseable {
         }
     }
 
+    private long lastObservedVclodDataGen = Long.MIN_VALUE;
+
     private void pumpWorldStreamingStage1(
             Minecraft mc,
             RenderpearlCameraExtractor.CapturedCameraFrame camFrame,
@@ -1396,6 +1404,13 @@ public final class ClientFramePipeline implements AutoCloseable {
         gpuSession.updateBaselineRingRadii(solvedRadii, maxActiveLod);
         gpuSession.copyBaselineRingRadiiBlocks(clipmapRingRadiiScratch);
 
+        long currentVclodGen = vclodDiskCache.pyramidDataGeneration();
+        if (currentVclodGen != lastObservedVclodDataGen) {
+            lastObservedVclodDataGen = currentVclodGen;
+            if (!streamingFrozen) {
+                streamDriver.scheduler().forceReconcileResidentLods();
+            }
+        }
         boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
         boolean hasHighPrioDirty = streamDriver.scheduler().residency().hasHighPriorityDirty();
         if (!streamingFrozen

@@ -290,6 +290,11 @@ public final class WorldStreamingScheduler {
         return residency.reDirtyMismatchedLods(lodReconcilePredicate);
     }
 
+    /** Forces immediate LOD reconciliation (e.g., when an async {@code .vclod} region load finishes). */
+    public int forceReconcileResidentLods() {
+        return residency.reDirtyMismatchedLods(lodReconcilePredicate);
+    }
+
     private boolean needsLodTransition(long key, byte residentLod, boolean isEmpty) {
         int sx = PackedNodeKey.originSectionX(key);
         int sy = PackedNodeKey.originSectionY(key);

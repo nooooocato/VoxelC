@@ -592,11 +592,12 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         VclodRegionScopeState scope = this.activeScope;
         PyramidPageRecord page = scope.getOrCreatePage(pageX, pageZ);
         boolean hadPageBefore = page.hasAnyPersistedPage() || page.ramQuadrantMask != 0;
+        boolean hadEntryBefore = page.quadrant(qIdx).findFast(canonicalKey, entry.lodLevel()) != null;
         totalBytesGenerated.addAndGet(Math.max(0, entry.rawByteEstimate()));
         page.putEntry(qIdx, colKey, subKey, entry, nowNanos, syncEdit);
         page.touchAccess(ramAccessClock.incrementAndGet());
         scope.dirtyPages.put(page.pageCoordKey, page);
-        if (!hadPageBefore) {
+        if (!hadPageBefore || !hadEntryBefore || syncEdit) {
             pyramidDataGeneration.incrementAndGet();
         }
         if ((entry.lodLevel() & 0xFF) == 1 && !entry.isTombstone()) {
@@ -637,6 +638,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         VclodRegionScopeState scope = this.activeScope;
         PyramidPageRecord page = scope.getOrCreatePage(pageX, pageZ);
         boolean hadPageBefore = page.hasAnyPersistedPage() || page.ramQuadrantMask != 0;
+        boolean hadColumnBefore = page.quadrant(qIdx).hasColumnLod1Data(chunkX, chunkZ);
         if (occupiedEntries != null) {
             for (VclodCodec.RegionEntry entry : occupiedEntries) {
                 if (entry != null && !entry.isTombstone()) {
@@ -647,7 +649,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         page.putColumnAtomic(qIdx, chunkX, chunkZ, minSecY, maxSecY, occupiedEntries, nowNanos, syncEdit);
         page.touchAccess(ramAccessClock.incrementAndGet());
         scope.dirtyPages.put(page.pageCoordKey, page);
-        if (!hadPageBefore) {
+        if (!hadPageBefore || !hadColumnBefore || syncEdit) {
             pyramidDataGeneration.incrementAndGet();
         }
         if (occupiedEntries != null && !occupiedEntries.isEmpty()) {

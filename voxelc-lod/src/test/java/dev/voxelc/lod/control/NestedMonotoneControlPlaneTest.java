@@ -723,6 +723,86 @@ final class NestedMonotoneControlPlaneTest {
                 "Empty demolished upper L2 (sy=16) must stay DORMANT_HIDDEN instead of lingering ACTIVE as lod=2 ringMis/mixedCol");
     }
 
+    @Test
+    void rerolledSuperNodeRefreshesInPlaceOnDataRevisionAndStructuralRefinesBeatFine1m() {
+        TestArenaPort arena = new TestArenaPort(4096);
+        DualWatermarkPressureController.ControlConfig tight = new DualWatermarkPressureController.ControlConfig(
+                0.85, 0.75, 0.85, 0.78, 0.72, 3, 2, 64, 1.0);
+        NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(arena, tight);
+
+        // 1. Re-rolled partial L2 (quad count grows 200 -> 860 on dataRevision bump) MUST emit a COW
+        //    replacesExistingSlot=true upload in place without re-emitting on subsequent frames.
+        long farL2 = PackedNodeKey.pack(2, -7, -7, 0); // sx=-28..-25, sz=-28..-25 (~550m > r1=343m)
+        long nearL2 = PackedNodeKey.pack(2, 4, 0, 0);  // sx=16..19, sz=0..3 (256m <= r1=343m)
+        long nearL1 = PackedNodeKey.packLod0(16, 0, 0);
+        long closerL1 = PackedNodeKey.packLod0(14, 0, 0); // 224m (closer fine1m candidate)
+        long closerL2 = PackedNodeKey.pack(2, 3, 0, 0);   // sx=12..15, sz=0..3
+        int[] farL2Quads = {200};
+        long[] dataRev = {1L};
+
+        PyramidDataSource data = new PyramidDataSource() {
+            @Override
+            public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                long c = PackedNodeKey.stripTier(canonicalNodeKey);
+                if (tier == ResidencyTier.SUPER) {
+                    return c == farL2 || c == nearL2 || c == closerL2;
+                }
+                if (tier == ResidencyTier.L1_2M) {
+                    return c == nearL1 || c == closerL1;
+                }
+                return tier == ResidencyTier.L1_1M && c == closerL1;
+            }
+
+            @Override public int deltaXzU8(long canonicalNodeKey) { return 0; }
+            @Override public int deltaYU8(long canonicalNodeKey) { return 0; }
+
+            @Override
+            public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) {
+                long c = PackedNodeKey.stripTier(canonicalNodeKey);
+                return (c == farL2 && tier == ResidencyTier.SUPER) ? farL2Quads[0] : 32;
+            }
+
+            @Override public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) { return 0; }
+            @Override public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) { return null; }
+            @Override public long dataRevision() { return dataRev[0]; }
+
+            @Override
+            public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+                long c = PackedNodeKey.stripTier(canonicalNodeKey);
+                return hasNodeData(c, PackedNodeKey.nodeShift(c) == 0 ? ResidencyTier.L1_2M : ResidencyTier.SUPER);
+            }
+        };
+
+        LodDesiredField.CameraFieldInput cam = new LodDesiredField.CameraFieldInput(
+                0.5, 135.0, 0.5, 1.0, 0.0, 0.0,
+                70.0f, 70.0f, 720, 1.5f, 12, 64, false, 1.0f, 12.0f, 2, 0, 3, true);
+        ColumnEmptyMaskTable emptyL0 = new ColumnEmptyMaskTable();
+
+        // Admit roots & closerL2->closerL1 first (budget=2/frame).
+        for (long f = 1; f <= 6; f++) {
+            controller.stepFrame(f, cam, emptyL0, data);
+        }
+        // Both nearL2 (structural L2->L1 at 256m) and closerL1 (fine1m upgrade at 224m) are active/eligible:
+        // structural L2->L1 MUST commit BEFORE closer fine1m upgrade!
+        assertTrue(controller.cache().isResident(PackedNodeKey.withTier(nearL1, ResidencyTier.L1_2M)),
+                "Mandatory L2->L1 refinement must commit without starvation by closer fine1m upgrades");
+
+        // Now bump farL2 quad count (simulating newly-archived ocean column folded into L2 rollup).
+        farL2Quads[0] = 860;
+        dataRev[0] = 2L;
+        NestedMonotoneResidencyController.StepResult refreshStep = controller.stepFrame(7L, cam, emptyL0, data);
+        long farL2Tiered = PackedNodeKey.withTier(farL2, ResidencyTier.SUPER);
+        boolean sawCowRefresh = refreshStep.emittedDelta().uploads().stream()
+                .anyMatch(u -> u.tieredNodeKey() == farL2Tiered && u.replacesExistingSlot() && u.estimatedVoxelQuads() == 860);
+        assertTrue(sawCowRefresh, "Re-rolled resident L2 must emit an in-place COW replacement on dataRevision bump");
+
+        // Next frame with unchanged quad count must NOT re-emit COW replacement.
+        NestedMonotoneResidencyController.StepResult quietStep = controller.stepFrame(8L, cam, emptyL0, data);
+        boolean repeatRefresh = quietStep.emittedDelta().uploads().stream()
+                .anyMatch(u -> u.tieredNodeKey() == farL2Tiered);
+        assertFalse(repeatRefresh, "Once refreshed, unchanged resident L2 must not churn COW uploads");
+    }
+
     private static void assertZeroMixedMacroColumns(PyramidResidencyCache cache, String context) {
         Map<Long, Integer> lodByCol = new HashMap<>();
         for (PyramidResidencyCache.NodeSnapshot sn : cache.inspectAllResidentNodes()) {

@@ -3,6 +3,7 @@ package dev.voxelc.adapter.render;
 import dev.voxelc.adapter.lod.AdapterHorizonArenaPort;
 import dev.voxelc.adapter.lod.VclodPyramidDataSource;
 import dev.voxelc.lod.control.ColumnEmptyMaskView;
+import dev.voxelc.lod.control.DualWatermarkPressureController;
 import dev.voxelc.lod.control.LodDesiredField;
 import dev.voxelc.lod.control.NestedMonotoneResidencyController;
 import dev.voxelc.lod.control.PyramidResidencyCache;
@@ -47,9 +48,21 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private final SectionSortOrder sectionSortOrder = new SectionSortOrder();
     private final VanillaVisibilityBridge vanillaVisibilityBridge;
     private final GpuVisibilityFeedbackController gpuVisibilityFeedback = new GpuVisibilityFeedbackController();
+    private static final DualWatermarkPressureController.ControlConfig LIVE_HORIZON_CONTROL_CONFIG =
+            new DualWatermarkPressureController.ControlConfig(
+                    DualWatermarkPressureController.DEFAULT_PAUSE_ADMIT_THRESHOLD,
+                    DualWatermarkPressureController.DEFAULT_UNLATCH_EVICT_THRESHOLD,
+                    DualWatermarkPressureController.DEFAULT_UNLATCH_ADMIT_THRESHOLD,
+                    DualWatermarkPressureController.DEFAULT_PROACTIVE_COARSEN_EVICT,
+                    DualWatermarkPressureController.DEFAULT_PAUSED_TARGET_EVICT,
+                    DualWatermarkPressureController.DEFAULT_QUARANTINE_FRAMES,
+                    512,
+                    DualWatermarkPressureController.DEFAULT_MAX_COARSEN_OPS_PER_FRAME,
+                    DualWatermarkPressureController.DEFAULT_MIN_COMPILE_TIME_MS);
+
     private final AdapterHorizonArenaPort horizonArenaPort = new AdapterHorizonArenaPort();
     private final NestedMonotoneResidencyController horizonController =
-            new NestedMonotoneResidencyController(horizonArenaPort);
+            new NestedMonotoneResidencyController(horizonArenaPort, LIVE_HORIZON_CONTROL_CONFIG);
     private VclodPyramidDataSource pyramidDataSource;
     private long horizonWorldEpoch;
     private int[] compactDispatchSlots = new int[PrimId.MAX_RESIDENT_SECTIONS];

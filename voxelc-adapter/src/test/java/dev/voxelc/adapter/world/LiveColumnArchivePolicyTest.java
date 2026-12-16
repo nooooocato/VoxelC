@@ -208,5 +208,44 @@ final class LiveColumnArchivePolicyTest {
         // 3) Once backed by L1 in .vclod5, the exact same corner column schedules at targetLod == 1.
         backed[0] = true;
         assertEquals(1, scheduler.currentTargetLodForSection(cx, 5, cz, -1));
+
+        // 4) If an async region load reveals a previously assumed-backed column is absent, forceReconcileResidentLods
+        //    re-dirties settled empty lod=1 sections back to lod=0 immediately without camera motion.
+        scheduler.onSectionDirty(-7, 5, 12, WorldSectionResidencyTable.DIRTY_GEO);
+        int polledBacked = scheduler.pollNextBatch(8, keys, lods, flags, gens);
+        assertEquals(1, polledBacked);
+        assertEquals(1, lods[0]);
+        assertTrue(scheduler.onSectionCompleted(keys[0], scheduler.worldEpoch(), gens[0], (byte) 1, true));
+        assertEquals(0, scheduler.inRangeDirtyCount());
+
+        backed[0] = false;
+        assertTrue(scheduler.forceReconcileResidentLods() >= 1,
+                "forceReconcileResidentLods must re-dirty settled empty lod=1 corner when region load shows L1 absent");
+        assertTrue(scheduler.inRangeDirtyCount() >= 1);
+    }
+
+    @Test
+    void putColumnAtomicAdvancesDataGenerationForNewColumnInExistingPage(@TempDir Path tempDir) {
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir, Lz4BlockCompressor.fast())) {
+            long gen0 = diskCache.pyramidDataGeneration();
+            VclodCodec.RegionEntry colA = new VclodCodec.RegionEntry(
+                    PackedNodeKey.packLod0(-7, 4, 12), (byte) 1, SectionVisibilityBuilder.ALL_VISIBLE, (byte) 0xF0,
+                    new int[]{0x10203040, 0x00000001}, new int[0]);
+            diskCache.putColumnAtomic(-7, 12, -4, 15, List.of(colA), 1_000L);
+            long gen1 = diskCache.pyramidDataGeneration();
+            assertTrue(gen1 > gen0, "First column in page must advance pyramidDataGeneration");
+
+            // Second brand-new column (-7, 13) in the SAME existing page (-1, 0) must ALSO advance generation immediately.
+            VclodCodec.RegionEntry colB = new VclodCodec.RegionEntry(
+                    PackedNodeKey.packLod0(-7, 4, 13), (byte) 1, SectionVisibilityBuilder.ALL_VISIBLE, (byte) 0xF0,
+                    new int[]{0x10203040, 0x00000001}, new int[0]);
+            diskCache.putColumnAtomic(-7, 13, -4, 15, List.of(colB), 2_000L);
+            long gen2 = diskCache.pyramidDataGeneration();
+            assertTrue(gen2 > gen1, "New column in existing page must immediately advance pyramidDataGeneration");
+
+            // Re-archiving already-present column (-7, 13) without syncEdit must not churn generation.
+            diskCache.putColumnAtomic(-7, 13, -4, 15, List.of(colB), 3_000L);
+            assertEquals(gen2, diskCache.pyramidDataGeneration());
+        }
     }
 }

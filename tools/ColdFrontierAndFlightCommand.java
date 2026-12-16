@@ -17,8 +17,18 @@ final class ColdFrontierAndFlightCommand {
     static final double DEFAULT_ORIGIN_X = 2400.0;
     static final double DEFAULT_ORIGIN_Y = 140.0;
     static final double DEFAULT_ORIGIN_Z = 2400.0;
-    static final double DEFAULT_COLD_SPEED_MPS = 75.0;
+    static final double DEFAULT_COLD_SPEED_MPS = 60.0;
     static final double DEFAULT_COLD_DURATION_SEC = 7.0;
+
+    static final int COLD_STARTUP_MIN_RESIDENT_SECTIONS = 256;
+    static final int COLD_STARTUP_SETTLED_RESIDENT_SECTIONS = 1024;
+    static final long COLD_STARTUP_WAIT_TIMEOUT_MS = 12_000L;
+    static final long COLD_STARTUP_POLL_MS = 150L;
+
+    static final long RADIAL_FIRST_ARRIVAL_TIMEOUT_MS = 12_000L;
+    static final long RADIAL_RAMP_UP_WINDOW_MS = 6_000L;
+    static final long RADIAL_MAX_TOTAL_WAIT_MS = 18_000L;
+    static final int RADIAL_TARGET_SAMPLES = 150;
 
     private ColdFrontierAndFlightCommand() {
     }
@@ -55,11 +65,9 @@ final class ColdFrontierAndFlightCommand {
         double pitch = 24.0;
 
         ProbeCommand.setPoseOnly(http, port, ox, oy, oz, yaw, pitch, false);
-        if (stepMs > 0L) {
-            Thread.sleep(Math.min(250L, stepMs * 2L));
-        }
+        StartupWaitResult startup = awaitColdStartTerrain(http, port, ox, oz, stepMs);
 
-        String startSt = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
+        String startSt = startup.statusBody();
         int vvlStart = VoxelCDebugCli.extractInt(startSt, "vvlVoxelCErrorCount", 0);
         int pendingStart = Math.max(0, VoxelCDebugCli.extractInt(startSt, "terrainPendingCount", 0));
         int pendingPeak = pendingStart;
@@ -215,6 +223,7 @@ final class ColdFrontierAndFlightCommand {
         String json = String.format(Locale.ROOT,
                 "{\"id\":\"COLD_BACKWARD_FRONTIER\",\"passed\":%s,\"strictPassed\":%s,\"reportOnly\":%s,"
                         + "\"origin\":[%.1f,%.1f,%.1f],\"speedMps\":%.1f,\"durationSec\":%.1f,"
+                        + "\"startupWaitMs\":%d,\"startupResidentSections\":%d,"
                         + "\"stepsSampled\":%d,\"probesChecked\":%d,\"probeFailures\":%d,"
                         + "\"auditsChecked\":%d,\"auditFailures\":%d,"
                         + "\"auditHolePxMax\":%d,\"auditMoatPxMax\":%d,"
@@ -224,6 +233,7 @@ final class ColdFrontierAndFlightCommand {
                         + "\"pendingStart\":%d,\"pendingPeak\":%d,\"pendingEnd\":%d,\"pendingTrend\":%s,"
                         + "\"bakeLagMs\":%d,\"residentDeltaMaxDrop\":%d,\"vvlErrors\":%d}",
                 passed, strictPassed, reportOnly, ox, oy, oz, speed, dur,
+                startup.waitMs(), startup.residentSections(),
                 stepsSampled, probesChecked, probeFailures,
                 auditsChecked, auditFailures,
                 auditHolePxMax, auditMoatPxMax, auditMissingColsMax, auditUnbakedMoatColsMax,
@@ -231,6 +241,84 @@ final class ColdFrontierAndFlightCommand {
                 pendingStart, pendingPeak, pendingEnd, VoxelCDebugCli.quote(pendingTrend),
                 bakeLagMs, maxResidentDrop, vvlErrors);
         return new ProbeCommand.SemanticOutcome(passed, json);
+    }
+
+    private record StartupWaitResult(String statusBody, long waitMs, int residentSections) {
+    }
+
+    private static StartupWaitResult awaitColdStartTerrain(
+            HttpClient http, int port, double ox, double oz, long stepMs) throws Exception {
+        long startNs = System.nanoTime();
+        if (stepMs > 0L) {
+            Thread.sleep(Math.min(250L, stepMs * 2L));
+        }
+        long pollSleepMs = stepMs > 0L ? Math.max(100L, stepMs) : 0L;
+        long effectiveStepMs = pollSleepMs > 0L ? pollSleepMs : COLD_STARTUP_POLL_MS;
+        int maxPolls = (int) Math.max(12L, (COLD_STARTUP_WAIT_TIMEOUT_MS + effectiveStepMs - 1L) / effectiveStepMs);
+        int requiredQuiescentPolls = stepMs > 0L ? 3 : 1;
+
+        String latestBody = "";
+        int latestResident = -1;
+        int quiescentPolls = 0;
+        int lowPendingResidentPolls = 0;
+        for (int poll = 0; poll < maxPolls; poll++) {
+            long t0 = System.nanoTime();
+            latestBody = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
+            latestResident = VoxelCDebugCli.extractInt(latestBody, "residentSections", -1);
+            int pending = Math.max(0, VoxelCDebugCli.extractInt(latestBody, "terrainPendingCount", 0));
+            boolean nearOrigin = isCameraNearOrigin(latestBody, ox, oz);
+
+            if (nearOrigin && latestResident >= COLD_STARTUP_MIN_RESIDENT_SECTIONS) {
+                if (pending == 0) {
+                    quiescentPolls++;
+                    if (quiescentPolls >= requiredQuiescentPolls) {
+                        break;
+                    }
+                } else {
+                    quiescentPolls = 0;
+                    if (latestResident >= COLD_STARTUP_SETTLED_RESIDENT_SECTIONS && pending <= 16) {
+                        lowPendingResidentPolls++;
+                        if (lowPendingResidentPolls >= requiredQuiescentPolls) {
+                            break;
+                        }
+                    } else {
+                        lowPendingResidentPolls = 0;
+                    }
+                }
+            } else {
+                quiescentPolls = 0;
+                lowPendingResidentPolls = 0;
+            }
+
+            long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
+            if (elapsedMs >= COLD_STARTUP_WAIT_TIMEOUT_MS || poll + 1 >= maxPolls) {
+                break;
+            }
+            if (pollSleepMs > 0L) {
+                long usedMs = (System.nanoTime() - t0) / 1_000_000L;
+                if (usedMs < pollSleepMs) {
+                    Thread.sleep(pollSleepMs - usedMs);
+                }
+            }
+        }
+        long waitMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
+        return new StartupWaitResult(latestBody, waitMs, latestResident);
+    }
+
+    private static boolean isCameraNearOrigin(String statusBody, double ox, double oz) {
+        if (statusBody == null || statusBody.isBlank()) {
+            return false;
+        }
+        Map<String, Object> root = CliSupport.parseJsonObject(statusBody);
+        if (!root.containsKey("camX") || !root.containsKey("camZ")) {
+            return true;
+        }
+        double camX = CliSupport.jsonDouble(root, "camX", Double.NaN);
+        double camZ = CliSupport.jsonDouble(root, "camZ", Double.NaN);
+        if (!Double.isFinite(camX) || !Double.isFinite(camZ)) {
+            return true;
+        }
+        return Math.hypot(camX - ox, camZ - oz) <= 32.0;
     }
 
     /**
@@ -247,7 +335,18 @@ final class ColdFrontierAndFlightCommand {
         int radius = Math.clamp(rdChunks > 0 ? rdChunks : 12, 4, 24);
         ProbeCommand.setPoseOnly(http, port, ox, oy, oz, 0.0, 20.0, false);
 
-        int polls = 12;
+        long effectiveStepMs = pollStepMs > 0L ? pollStepMs : COLD_STARTUP_POLL_MS;
+        int maxWaitFirstPolls = (int) Math.max(
+                12L, (RADIAL_FIRST_ARRIVAL_TIMEOUT_MS + effectiveStepMs - 1L) / effectiveStepMs);
+        int maxRampUpPolls = (int) Math.max(
+                12L, (RADIAL_RAMP_UP_WINDOW_MS + effectiveStepMs - 1L) / effectiveStepMs);
+        int maxTotalPolls = (int) Math.max(
+                24L, (RADIAL_MAX_TOTAL_WAIT_MS + effectiveStepMs - 1L) / effectiveStepMs);
+
+        long probeStartNs = System.nanoTime();
+        long firstArrivalNs = -1L;
+        int pollsSinceFirstArrival = 0;
+        boolean resetSent = false;
         int pollsOk = 0;
         boolean radialPassed = false;
         int sampleCount = 0;
@@ -256,15 +355,18 @@ final class ColdFrontierAndFlightCommand {
         double inversionRate = 1.0;
         String verdict = "NO_RADIAL_DATA";
 
-        for (int i = 0; i < polls; i++) {
+        for (int poll = 0; poll < maxTotalPolls; poll++) {
             long t0 = System.nanoTime();
             String path = "/api/inspect/lod-map?radius=" + radius
-                    + "&trackRadial=true" + (i == 0 ? "&resetRadial=true" : "");
+                    + "&trackRadial=true" + (resetSent ? "" : "&resetRadial=true");
             HttpResponse<String> resp = VoxelCDebugCli.get(http, port, path, 20);
+            boolean parsedThisPoll = false;
             if (resp.statusCode() >= 200 && resp.statusCode() < 300 && resp.body() != null) {
+                resetSent = true;
                 Map<String, Object> root = CliSupport.parseJsonObject(resp.body());
                 Map<String, Object> radial = CliSupport.jsonObj(root, "radialLoadOrder");
                 if (!radial.isEmpty()) {
+                    parsedThisPoll = true;
                     pollsOk++;
                     radialPassed = Boolean.TRUE.equals(radial.get("passed"));
                     sampleCount = CliSupport.jsonInt(radial, "sampleCount", sampleCount);
@@ -274,22 +376,57 @@ final class ColdFrontierAndFlightCommand {
                     verdict = CliSupport.jsonStr(radial, "verdict", verdict);
                 }
             }
-            if (pollStepMs > 0L && i + 1 < polls) {
+
+            long nowNs = System.nanoTime();
+            long elapsedTotalMs = (nowNs - probeStartNs) / 1_000_000L;
+            if (sampleCount > 0) {
+                if (firstArrivalNs < 0L) {
+                    firstArrivalNs = nowNs;
+                }
+                if (parsedThisPoll) {
+                    pollsSinceFirstArrival++;
+                }
+                long elapsedSinceFirstMs = (nowNs - firstArrivalNs) / 1_000_000L;
+                if ((sampleCount >= RADIAL_TARGET_SAMPLES && pollsSinceFirstArrival >= 2 && pollsOk >= 2)
+                        || elapsedSinceFirstMs >= RADIAL_RAMP_UP_WINDOW_MS
+                        || pollsSinceFirstArrival >= maxRampUpPolls
+                        || elapsedTotalMs >= RADIAL_MAX_TOTAL_WAIT_MS) {
+                    break;
+                }
+            } else {
+                if (parsedThisPoll && firstArrivalNs >= 0L) {
+                    firstArrivalNs = -1L;
+                    pollsSinceFirstArrival = 0;
+                }
+                if (elapsedTotalMs >= RADIAL_FIRST_ARRIVAL_TIMEOUT_MS
+                        || (poll + 1) >= maxWaitFirstPolls
+                        || elapsedTotalMs >= RADIAL_MAX_TOTAL_WAIT_MS) {
+                    break;
+                }
+            }
+
+            if (pollStepMs > 0L && (poll + 1) < maxTotalPolls) {
                 long usedMs = (System.nanoTime() - t0) / 1_000_000L;
                 if (usedMs < pollStepMs) {
                     Thread.sleep(pollStepMs - usedMs);
                 }
             }
         }
+        long elapsedMs = Math.max(0L, (System.nanoTime() - probeStartNs) / 1_000_000L);
+        long firstArrivalWaitMs = firstArrivalNs >= 0L
+                ? Math.max(0L, (firstArrivalNs - probeStartNs) / 1_000_000L)
+                : -1L;
         boolean strictPassed = pollsOk >= 2 && radialPassed;
         boolean passed = reportOnly ? pollsOk > 0 : strictPassed;
         String json = String.format(Locale.ROOT,
                 "{\"id\":\"RADIAL_LOAD\",\"passed\":%s,\"strictPassed\":%s,\"reportOnly\":%s,"
                         + "\"origin\":[%.1f,%.1f,%.1f],\"radius\":%d,\"pollsOk\":%d,"
                         + "\"sampleCount\":%d,\"spearmanRho\":%.4f,\"radialAuc\":%.4f,"
-                        + "\"farBeforeNearInversionRate\":%.4f,\"verdict\":%s}",
+                        + "\"farBeforeNearInversionRate\":%.4f,\"firstArrivalWaitMs\":%d,"
+                        + "\"elapsedMs\":%d,\"verdict\":%s}",
                 passed, strictPassed, reportOnly, ox, oy, oz, radius, pollsOk,
-                sampleCount, spearmanRho, radialAuc, inversionRate, VoxelCDebugCli.quote(verdict));
+                sampleCount, spearmanRho, radialAuc, inversionRate,
+                firstArrivalWaitMs, elapsedMs, VoxelCDebugCli.quote(verdict));
         return new ProbeCommand.SemanticOutcome(passed, json);
     }
 

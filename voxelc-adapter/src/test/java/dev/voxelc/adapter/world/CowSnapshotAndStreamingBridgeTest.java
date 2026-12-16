@@ -165,6 +165,29 @@ final class CowSnapshotAndStreamingBridgeTest {
     }
 
     @Test
+    void radialSeedOffsetsExpandMonotonicallyOutwardAndArchiverPoolScalesToTwoToThreeThreads() {
+        long[] offsets = CowSectionStreamDriver.buildRadialOffsets(6);
+        assertEquals(13 * 13, offsets.length);
+        assertEquals(0, CowSectionStreamDriver.unpackRadialDx(offsets[0], 6));
+        assertEquals(0, CowSectionStreamDriver.unpackRadialDz(offsets[0], 6));
+        long prevDistSq = -1L;
+        for (long packed : offsets) {
+            int dx = CowSectionStreamDriver.unpackRadialDx(packed, 6);
+            int dz = CowSectionStreamDriver.unpackRadialDz(packed, 6);
+            long distSq = (long) dx * dx + (long) dz * dz;
+            assertTrue(distSq >= prevDistSq, "seedLoadedChunksOnce radial offsets must be non-decreasing in distance");
+            prevDistSq = distSq;
+        }
+
+        assertEquals(0, SectionExtractionWorkers.computeDedicatedArchiverThreadCount(1));
+        assertEquals(2, SectionExtractionWorkers.computeDedicatedArchiverThreadCount(2));
+        assertEquals(2, SectionExtractionWorkers.computeDedicatedArchiverThreadCount(3));
+        assertEquals(2, SectionExtractionWorkers.computeDedicatedArchiverThreadCount(4));
+        assertEquals(3, SectionExtractionWorkers.computeDedicatedArchiverThreadCount(6));
+        assertEquals(3, SectionExtractionWorkers.computeDedicatedArchiverThreadCount(12));
+    }
+
+    @Test
     void sectionCompilerMixinStripsParasiticExtractionWhilePreservingCirSuppression() throws Exception {
         // Verify SectionCompileHooks physically removed parasitic installCompileHook & SectionCompileListener.
         for (var m : SectionCompileHooks.class.getDeclaredMethods()) {

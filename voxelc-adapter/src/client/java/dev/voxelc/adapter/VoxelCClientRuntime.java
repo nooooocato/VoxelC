@@ -448,6 +448,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                             @Override
                             public void onConfigChanged(ConfigTable updated) {
                                 gpuSession.onConfigChanged(updated);
+                                framePipeline.onConfigChanged(updated);
                             }
                         }));
     }
@@ -713,7 +714,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     public void onChunkLoaded(ClientLevel level, int chunkX, int chunkZ) {
         if (!closed && graphicsPort.isVulkanBackendActive()) {
             lifecycleBus.markWorldActive();
-            framePipeline.streamDriver().onChunkLoaded(level, chunkX, chunkZ);
+            framePipeline.onChunkLoaded(level, chunkX, chunkZ);
         }
     }
 

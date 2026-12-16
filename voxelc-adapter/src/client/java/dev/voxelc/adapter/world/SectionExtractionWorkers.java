@@ -219,18 +219,21 @@ final class SectionExtractionWorkers {
                     return thread;
                 });
         this.unifiedPool.allowCoreThreadTimeOut(true);
-        // When running with >= 2 mesher workers, dedicate 1 low-priority background daemon thread to
-        // LANE_CODEC live LOD 1 archiving so C2ME LOD-0 floods never starve live archive throughput!
+        // When running with >= 2 mesher workers, dedicate clamp(workers / 2, 2, 3) low-priority daemon
+        // threads to LANE_CODEC live LOD 1 archiving so unbaked RD=16 + C2ME flight never falls behind!
         // Single-worker test coordinators keep LANE_CODEC on unifiedPool for deterministic priority ordering.
         if (this.totalWorkerThreads > 1) {
+            int codecThreads = computeDedicatedArchiverThreadCount(this.totalWorkerThreads);
+            AtomicInteger codecThreadIndex = new AtomicInteger(1);
             this.dedicatedCodecPool = new ThreadPoolExecutor(
-                    1,
-                    1,
+                    codecThreads,
+                    codecThreads,
                     5L,
                     TimeUnit.SECONDS,
                     new LinkedBlockingQueue<>(),
                     runnable -> {
-                        Thread thread = new Thread(runnable, "voxelc-lod1-archiver");
+                        Thread thread = new Thread(
+                                runnable, "voxelc-lod1-archiver-" + codecThreadIndex.getAndIncrement());
                         thread.setDaemon(true);
                         thread.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 2));
                         return thread;
@@ -239,6 +242,14 @@ final class SectionExtractionWorkers {
         } else {
             this.dedicatedCodecPool = null;
         }
+    }
+
+    static int computeDedicatedArchiverThreadCount(int workerThreads) {
+        return workerThreads > 1 ? Math.clamp(workerThreads / 2, 2, 3) : 0;
+    }
+
+    int dedicatedArchiverThreadCount() {
+        return dedicatedCodecPool != null ? dedicatedCodecPool.getMaximumPoolSize() : 0;
     }
 
     int totalWorkerThreads() {

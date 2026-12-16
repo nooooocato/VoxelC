@@ -590,6 +590,57 @@ final class ColdFrontierAndFlightCommandTest {
         }
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void coldBackwardFrontierAllowsInFlightRearMissingColsWhileGatingInFrustumAndSettled360() throws Exception {
+        try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+             MockServer srv = new MockServer()) {
+            srv.probeReply.set("{\"ok\":true,\"passed\":true,\"abaFlickerCount\":0,\"rotationalHoleCount\":0,\"flashCount\":0}");
+            // 1. In-flight rear-hemisphere C2ME arrivals (missingColumns=81, inFrustumMissingColumns=0, all visual=0)
+            //    followed by settled 360 missingColumns=0 -> MUST PASS!
+            srv.auditResponder.set(req -> req.contains("cold_back_settled_audit")
+                    ? "{\"ok\":true,\"passed\":true,\"interiorSkyHolePixelCount\":0,\"seamMoatSkyPixelCount\":0,"
+                            + "\"transitionBand\":{\"missingColumns\":0,\"inFrustumMissingColumns\":0,\"unbakedMoatColumns\":0}}"
+                    : "{\"ok\":true,\"passed\":false,\"interiorSkyHolePixelCount\":0,\"seamMoatSkyPixelCount\":0,"
+                            + "\"transitionBand\":{\"missingColumns\":81,\"inFrustumMissingColumns\":0,\"unbakedMoatColumns\":0}}");
+            Object rearPass = runColdBackwardMethod.invoke(
+                    null, http, srv.port(), new double[]{35200.0, 140.0, 35200.0}, 45.0, 5.0, false, 0L);
+            assertTrue((boolean) outcomePassedMethod.invoke(rearPass),
+                    "Rear-hemisphere in-flight C2ME arrivals with 0 in-frustum/moat/hole and 0 settled must pass");
+            Map<String, Object> passMap = (Map<String, Object>) miniJsonParse.invoke(null, outcomeJsonMethod.invoke(rearPass));
+            assertEquals(81L, ((Number) passMap.get("auditMissingColsMax")).longValue());
+            assertEquals(0L, ((Number) passMap.get("auditInFrustumMissingColsMax")).longValue());
+            assertEquals(0L, ((Number) passMap.get("settledMissingCols")).longValue());
+            assertEquals(0L, ((Number) passMap.get("auditFailures")).longValue());
+
+            // 2. Visible in-frustum missing column during flight -> MUST FAIL!
+            srv.auditResponder.set(req -> req.contains("cold_back_settled_audit")
+                    ? "{\"ok\":true,\"passed\":true,\"interiorSkyHolePixelCount\":0,\"seamMoatSkyPixelCount\":0,"
+                            + "\"transitionBand\":{\"missingColumns\":0,\"inFrustumMissingColumns\":0,\"unbakedMoatColumns\":0}}"
+                    : "{\"ok\":true,\"passed\":false,\"interiorSkyHolePixelCount\":0,\"seamMoatSkyPixelCount\":0,"
+                            + "\"transitionBand\":{\"missingColumns\":12,\"inFrustumMissingColumns\":2,\"unbakedMoatColumns\":0}}");
+            Object inFrustumFail = runColdBackwardMethod.invoke(
+                    null, http, srv.port(), new double[]{35200.0, 140.0, 35200.0}, 45.0, 5.0, false, 0L);
+            assertFalse((boolean) outcomePassedMethod.invoke(inFrustumFail),
+                    "In-frustum missing wake columns during backward flight must FAIL");
+            Map<String, Object> inFMap = (Map<String, Object>) miniJsonParse.invoke(null, outcomeJsonMethod.invoke(inFrustumFail));
+            assertEquals(2L, ((Number) inFMap.get("auditInFrustumMissingColsMax")).longValue());
+
+            // 3. Post-flight settled 360 missingColumns > 0 -> MUST FAIL!
+            srv.auditResponder.set(req -> req.contains("cold_back_settled_audit")
+                    ? "{\"ok\":true,\"passed\":false,\"interiorSkyHolePixelCount\":0,\"seamMoatSkyPixelCount\":0,"
+                            + "\"transitionBand\":{\"missingColumns\":3,\"inFrustumMissingColumns\":0,\"unbakedMoatColumns\":0}}"
+                    : "{\"ok\":true,\"passed\":false,\"interiorSkyHolePixelCount\":0,\"seamMoatSkyPixelCount\":0,"
+                            + "\"transitionBand\":{\"missingColumns\":81,\"inFrustumMissingColumns\":0,\"unbakedMoatColumns\":0}}");
+            Object settledFail = runColdBackwardMethod.invoke(
+                    null, http, srv.port(), new double[]{35200.0, 140.0, 35200.0}, 45.0, 5.0, false, 0L);
+            assertFalse((boolean) outcomePassedMethod.invoke(settledFail),
+                    "Settled post-flight 360 missingColumns > 0 must FAIL");
+            Map<String, Object> setMap = (Map<String, Object>) miniJsonParse.invoke(null, outcomeJsonMethod.invoke(settledFail));
+            assertEquals(3L, ((Number) setMap.get("settledMissingCols")).longValue());
+        }
+    }
+
     private static final class MockServer implements AutoCloseable {
         private final HttpServer server;
         final List<String> posePosts = new CopyOnWriteArrayList<>();
@@ -600,6 +651,7 @@ final class ColdFrontierAndFlightCommandTest {
         final AtomicInteger lodMapSeq = new AtomicInteger(0);
         final AtomicReference<IntFunction<String>> statusResponder = new AtomicReference<>();
         final AtomicReference<IntFunction<String>> lodMapResponder = new AtomicReference<>();
+        final AtomicReference<java.util.function.Function<String, String>> auditResponder = new AtomicReference<>();
         final AtomicReference<String> probeReply = new AtomicReference<>(
                 "{\"ok\":true,\"passed\":true,\"abaFlickerCount\":0,\"rotationalHoleCount\":0,\"flashCount\":0}");
         final AtomicReference<String> auditReply = new AtomicReference<>(
@@ -638,8 +690,10 @@ final class ColdFrontierAndFlightCommandTest {
                 replyJson(ex, 200, probeReply.get());
             });
             server.createContext("/api/inspect/frame-audit", ex -> {
-                auditPosts.add(drain(ex));
-                replyJson(ex, 200, auditReply.get());
+                String body = drain(ex);
+                auditPosts.add(body);
+                var custom = auditResponder.get();
+                replyJson(ex, 200, custom != null ? custom.apply(body) : auditReply.get());
             });
             server.createContext("/api/inspect/lod-map", ex -> {
                 drain(ex);

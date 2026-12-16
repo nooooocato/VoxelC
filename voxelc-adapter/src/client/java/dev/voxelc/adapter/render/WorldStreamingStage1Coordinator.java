@@ -48,12 +48,15 @@ public final class WorldStreamingStage1Coordinator {
     static final double HORIZON_NEAR_SEAM_LIMIT = 0.82;
     /** Shared Stage-1 Render-Thread wall-clock envelope ({@code 0.50 ms}) on warm steady/moving frames. */
     static final long STAGE1_RT_BUDGET_NANOS = 500_000L;
-    private static final long STAGE1_SNAP_BUDGET_CAP_NANOS = 250_000L;
+    static final long STAGE1_SNAP_BUDGET_CAP_NANOS = 250_000L;
+    static final long STAGE1_BOOTSTRAP_SNAP_BUDGET_CAP_NANOS = 450_000L;
+    static final long STAGE1_UPLOAD_BUDGET_CAP_NANOS = 250_000L;
+    static final long STAGE1_BOOTSTRAP_UPLOAD_BUDGET_CAP_NANOS = 450_000L;
+    static final int POST_TELEPORT_GRACE_FRAMES = 8;
     private static final long STAGE1_SOLVER_BUDGET_MIN_NANOS = 50_000L;
     private static final long STAGE1_SOLVER_BUDGET_MAX_NANOS = 200_000L;
     private static final long STAGE1_RETENTION_DEFER_THRESHOLD_NANOS = 250_000L;
     private static final int MAX_CONSECUTIVE_RETENTION_DEFERS = 4;
-    private static final int HEAVY_DIRTY_BACKLOG_BYPASS = 512;
 
     private final VoxelCControlController controller;
     private final TerrainCoordinator terrainCoordinator;
@@ -94,6 +97,7 @@ public final class WorldStreamingStage1Coordinator {
     private int lastCameraChunkZ = Integer.MIN_VALUE;
     private int lastEffectiveLiveRd = 12;
     private int consecutiveRetentionDefers;
+    private int postTeleportGraceFrames;
 
     WorldStreamingStage1Coordinator(
             VoxelCControlController controller,
@@ -390,6 +394,7 @@ public final class WorldStreamingStage1Coordinator {
             lastCameraChunkX = Integer.MIN_VALUE;
             lastCameraChunkZ = Integer.MIN_VALUE;
             consecutiveRetentionDefers = 0;
+            postTeleportGraceFrames = 0;
         } else {
             syncVclodMaterialPalette();
         }
@@ -479,6 +484,22 @@ public final class WorldStreamingStage1Coordinator {
 
     static boolean allowFarOutOfFrustumReadmit(double maxArenaUtil) {
         return maxArenaUtil < 0.65;
+    }
+
+    static long resolveStage1SnapshotBudgetNanos(
+            boolean initialBootstrap, boolean inTeleportGrace, long remainingStage1Nanos) {
+        if (initialBootstrap || inTeleportGrace) {
+            return STAGE1_BOOTSTRAP_SNAP_BUDGET_CAP_NANOS;
+        }
+        return Math.clamp(remainingStage1Nanos, STAGE1_SOLVER_BUDGET_MIN_NANOS, STAGE1_SNAP_BUDGET_CAP_NANOS);
+    }
+
+    static long resolveStage1UploadBudgetNanos(
+            boolean initialBootstrap, boolean inTeleportGrace, long remainingStage1Nanos) {
+        if (initialBootstrap || inTeleportGrace) {
+            return STAGE1_BOOTSTRAP_UPLOAD_BUDGET_CAP_NANOS;
+        }
+        return Math.clamp(remainingStage1Nanos, STAGE1_SOLVER_BUDGET_MIN_NANOS, STAGE1_UPLOAD_BUDGET_CAP_NANOS);
     }
 
     void updateCoordinatorCameraState(RenderpearlCameraExtractor.CapturedCameraFrame camFrame) {
@@ -620,21 +641,24 @@ public final class WorldStreamingStage1Coordinator {
         double maxArenaUtil = gpuSession.isArenaReady() ? gpuSession.maxArenaPoolUtilization() : 0.0;
         boolean isTeleport = lastCameraChunkX != Integer.MIN_VALUE
                 && Math.max(Math.abs(camCx - lastCameraChunkX), Math.abs(camCz - lastCameraChunkZ)) >= 4;
+        if (isTeleport) {
+            postTeleportGraceFrames = POST_TELEPORT_GRACE_FRAMES;
+        }
+        boolean inTeleportGrace = isTeleport || postTeleportGraceFrames > 0;
+        if (!isTeleport && postTeleportGraceFrames > 0) {
+            postTeleportGraceFrames--;
+        }
         boolean initialBootstrap = lastCameraChunkX == Integer.MIN_VALUE
                 || !gpuSession.isArenaReady()
                 || gpuSession.residentSections() < 256;
-        boolean bypassEnvelope = isTeleport || initialBootstrap || maxArenaUtil >= VmaRegionArena.PRESSURE_LOW_WATER;
+        boolean bypassEnvelope = inTeleportGrace || initialBootstrap || maxArenaUtil >= VmaRegionArena.PRESSURE_LOW_WATER;
 
         boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
         boolean hasHighPrioDirty = streamDriver.scheduler().residency().hasHighPriorityDirty();
         if (!streamingFrozen
                 && (!admissionPaused || hasHighPrioDirty || maxArenaUtil < 0.92)) {
-            long snapBudgetOverride = -1L;
-            if (!bypassEnvelope && !streamDriver.scheduler().hasInRangeDirtyAtLeast(HEAVY_DIRTY_BACKLOG_BYPASS)) {
-                long rem = stage1Deadline - nanoTimeSupplier.getAsLong();
-                snapBudgetOverride = Math.min(
-                        STAGE1_SNAP_BUDGET_CAP_NANOS, Math.max(STAGE1_SOLVER_BUDGET_MIN_NANOS, rem));
-            }
+            long snapBudgetOverride = resolveStage1SnapshotBudgetNanos(
+                    initialBootstrap, inTeleportGrace, stage1Deadline - nanoTimeSupplier.getAsLong());
             streamDriver.pumpMainThreadSnapshots(
                     mc.level, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(), dtSec,
                     Math.max(4, liveRdChunks), clipmapRingRadiiScratch, terrainCoordinator,
@@ -644,7 +668,10 @@ public final class WorldStreamingStage1Coordinator {
         boolean uploaded = false;
         if (gpuSession.isArenaReady() && !streamingFrozen) {
             gpuSession.pollGpuVisibilityFeedback(frameIndex);
-            uploaded = gpuSession.drainAndUploadSections(terrainCoordinator, uploadBudget, frameContext);
+            long uploadBudgetNanos = resolveStage1UploadBudgetNanos(
+                    initialBootstrap, inTeleportGrace, stage1Deadline - nanoTimeSupplier.getAsLong());
+            uploaded = gpuSession.drainAndUploadSections(
+                    terrainCoordinator, uploadBudget, frameContext, uploadBudgetNanos, 0L);
         }
         float[] frustumPlanes = frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null;
         boolean horizonChanged = false;

@@ -35,6 +35,7 @@ final class ColdFrontierAndFlightCommand {
 
     static final int COLD_FLIGHT_PROBE_FRAMES = 32;
     static final long COLD_POST_FLIGHT_SETTLE_MS = 1_000L;
+    static final long COLD_POST_FLIGHT_DRAIN_TIMEOUT_MS = 15_000L;
     static final int COLD_YAW_SWEEP_FRAMES = 16;
     static final double COLD_YAW_SWEEP_START_OFFSET_DEG = 36.0;
     static final double COLD_YAW_SWEEP_DEG_PER_FRAME = 2.5;
@@ -147,6 +148,7 @@ final class ColdFrontierAndFlightCommand {
         int auditHolePxMax = 0;
         int auditMoatPxMax = 0;
         int auditMissingColsMax = 0;
+        int auditInFrustumMissingColsMax = 0;
         int auditUnbakedMoatColsMax = 0;
         int stepsSampled = 0;
         int vvlMax = vvlStart;
@@ -221,12 +223,13 @@ final class ColdFrontierAndFlightCommand {
                 String auditReq = "{\"label\":" + VoxelCDebugCli.quote("cold_back_audit_cp" + i)
                         + ",\"strict360\":false,\"checkUnbakedMoats\":true}";
                 AuditSample audit = parseAuditResponse(
-                        VoxelCDebugCli.post(http, port, "/api/inspect/frame-audit", auditReq, 45));
+                        VoxelCDebugCli.post(http, port, "/api/inspect/frame-audit", auditReq, 45), true);
                 if (audit.parsed()) {
                     auditsChecked++;
                     auditHolePxMax = Math.max(auditHolePxMax, audit.holePx());
                     auditMoatPxMax = Math.max(auditMoatPxMax, audit.moatPx());
                     auditMissingColsMax = Math.max(auditMissingColsMax, audit.missingCols());
+                    auditInFrustumMissingColsMax = Math.max(auditInFrustumMissingColsMax, audit.inFrustumMissingCols());
                     auditUnbakedMoatColsMax = Math.max(auditUnbakedMoatColsMax, audit.unbakedMoatCols());
                 }
                 if (audit.failed()) {
@@ -270,24 +273,26 @@ final class ColdFrontierAndFlightCommand {
         if (minResident == Integer.MAX_VALUE) {
             minResident = -1;
         }
+        awaitPostFlightPendingDrain(http, port, stepMs);
+        AuditSample settledAudit = parseAuditResponse(
+                VoxelCDebugCli.post(http, port, "/api/inspect/frame-audit",
+                        "{\"label\":\"cold_back_settled_audit\",\"strict360\":false,\"checkUnbakedMoats\":false}", 45),
+                false);
+        boolean settledAuditChecked = settledAudit.parsed();
+        int settledMissingCols = settledAuditChecked ? settledAudit.missingCols() : -1;
+        int settledUnbakedMoatCols = settledAuditChecked ? settledAudit.unbakedMoatCols() : -1;
+        int settledHolePx = settledAuditChecked ? settledAudit.holePx() : -1;
+
         long bakeLagMs = firstLagMs >= 0L ? Math.max(0L, lastLagMs - firstLagMs) : 0L;
         int vvlErrors = Math.max(0, vvlMax - vvlStart);
         String pendingTrend = pendingPeak > pendingStart && pendingEnd < pendingPeak
                 ? "spiked_and_draining"
                 : (pendingEnd > pendingStart ? "growing" : "steady");
-        boolean strictPassed = stepsSampled >= totalSteps
-                && probesChecked >= 3
-                && probeFailures == 0
-                && abaMax == 0
-                && flashMax == 0
-                && rotHoleMax == 0
-                && auditsChecked >= 2
-                && auditFailures == 0
-                && auditHolePxMax == 0
-                && auditMoatPxMax == 0
-                && auditMissingColsMax == 0
-                && auditUnbakedMoatColsMax == 0
-                && vvlErrors == 0;
+        boolean strictPassed = evaluateColdBackwardStrictPassed(
+                stepsSampled, totalSteps, probesChecked, probeFailures, abaMax, flashMax, rotHoleMax,
+                auditsChecked, auditFailures, auditHolePxMax, auditMoatPxMax,
+                auditInFrustumMissingColsMax, auditUnbakedMoatColsMax,
+                settledAuditChecked, settledMissingCols, settledUnbakedMoatCols, settledHolePx, vvlErrors);
         boolean passed = reportOnly ? (stepsSampled > 0 && probesChecked > 0) : strictPassed;
         String json = String.format(Locale.ROOT,
                 "{\"id\":\"COLD_BACKWARD_FRONTIER\",\"passed\":%s,\"strictPassed\":%s,\"reportOnly\":%s,"
@@ -297,7 +302,10 @@ final class ColdFrontierAndFlightCommand {
                         + "\"stepsSampled\":%d,\"probesChecked\":%d,\"probeFailures\":%d,"
                         + "\"auditsChecked\":%d,\"auditFailures\":%d,"
                         + "\"auditHolePxMax\":%d,\"auditMoatPxMax\":%d,"
-                        + "\"auditMissingColsMax\":%d,\"auditUnbakedMoatColsMax\":%d,"
+                        + "\"auditMissingColsMax\":%d,\"auditInFrustumMissingColsMax\":%d,"
+                        + "\"auditUnbakedMoatColsMax\":%d,"
+                        + "\"settledAuditChecked\":%s,\"settledMissingCols\":%d,"
+                        + "\"settledUnbakedMoatCols\":%d,\"settledHolePx\":%d,"
                         + "\"abaFlickerMax\":%d,\"flashMax\":%d,\"rotHoleMax\":%d,"
                         + "\"maxOverdueLod1\":%d,\"minResidentSections\":%d,\"maxDirtyRegions\":%d,"
                         + "\"pendingStart\":%d,\"pendingPeak\":%d,\"pendingEnd\":%d,\"pendingTrend\":%s,"
@@ -307,11 +315,56 @@ final class ColdFrontierAndFlightCommand {
                 startup.waitMs(), startup.timeoutMs(), startup.residentSections(),
                 stepsSampled, probesChecked, probeFailures,
                 auditsChecked, auditFailures,
-                auditHolePxMax, auditMoatPxMax, auditMissingColsMax, auditUnbakedMoatColsMax,
+                auditHolePxMax, auditMoatPxMax,
+                auditMissingColsMax, auditInFrustumMissingColsMax,
+                auditUnbakedMoatColsMax,
+                settledAuditChecked, settledMissingCols, settledUnbakedMoatCols, settledHolePx,
                 abaMax, flashMax, rotHoleMax, maxOverdueLod1, minResident, maxDirtyRegions,
                 pendingStart, pendingPeak, pendingEnd, VoxelCDebugCli.quote(pendingTrend),
                 bakeLagMs, maxResidentDrop, vvlErrors);
         return new ProbeCommand.SemanticOutcome(passed, json);
+    }
+
+    private static boolean evaluateColdBackwardStrictPassed(
+            int stepsSampled, int totalSteps, int probesChecked, int probeFailures,
+            int abaMax, int flashMax, int rotHoleMax,
+            int auditsChecked, int auditFailures, int auditHolePxMax, int auditMoatPxMax,
+            int auditInFrustumMissingColsMax, int auditUnbakedMoatColsMax,
+            boolean settledAuditChecked, int settledMissingCols, int settledUnbakedMoatCols, int settledHolePx,
+            int vvlErrors) {
+        boolean probesClean = stepsSampled >= totalSteps && probesChecked >= 3 && probeFailures == 0
+                && abaMax == 0 && flashMax == 0 && rotHoleMax == 0;
+        boolean inFlightAuditsClean = auditsChecked >= 2 && auditFailures == 0
+                && auditHolePxMax == 0 && auditMoatPxMax == 0
+                && auditInFrustumMissingColsMax == 0 && auditUnbakedMoatColsMax == 0;
+        boolean settledClean = settledAuditChecked && settledMissingCols == 0
+                && settledUnbakedMoatCols == 0 && settledHolePx == 0;
+        return probesClean && inFlightAuditsClean && settledClean && vvlErrors == 0;
+    }
+
+    private static void awaitPostFlightPendingDrain(HttpClient http, int port, long stepMs) throws Exception {
+        if (stepMs <= 0L) {
+            return;
+        }
+        long startNs = System.nanoTime();
+        long pollSleepMs = Math.max(100L, stepMs);
+        int quietPolls = 0;
+        while ((System.nanoTime() - startNs) / 1_000_000L < COLD_POST_FLIGHT_DRAIN_TIMEOUT_MS) {
+            long t0 = System.nanoTime();
+            String st = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
+            int pending = Math.max(0, VoxelCDebugCli.extractInt(st, "terrainPendingCount", 0));
+            if (pending <= COLD_STARTUP_QUIESCENT_PENDING_MAX) {
+                if (++quietPolls >= 2) {
+                    return;
+                }
+            } else {
+                quietPolls = 0;
+            }
+            long usedMs = (System.nanoTime() - t0) / 1_000_000L;
+            if (usedMs < pollSleepMs) {
+                Thread.sleep(pollSleepMs - usedMs);
+            }
+        }
     }
 
     private record StartupWaitResult(
@@ -632,24 +685,58 @@ final class ColdFrontierAndFlightCommand {
     }
 
     private record AuditSample(
-            boolean parsed, boolean failed, int holePx, int moatPx, int missingCols, int unbakedMoatCols) {
+            boolean parsed,
+            boolean failed,
+            int holePx,
+            int moatPx,
+            int missingCols,
+            int inFrustumMissingCols,
+            int unbakedMoatCols) {
     }
 
     private static AuditSample parseAuditResponse(HttpResponse<String> httpResp) {
+        return parseAuditResponse(httpResp, false);
+    }
+
+    private static AuditSample parseAuditResponse(
+            HttpResponse<String> httpResp, boolean inFlightAllowRearMissingCols) {
         if (httpResp == null || httpResp.statusCode() < 200 || httpResp.statusCode() >= 300) {
-            return new AuditSample(false, true, 0, 0, 0, 0);
+            return new AuditSample(false, true, 0, 0, 0, 0, 0);
         }
         String body = httpResp.body();
         if (body == null || body.isBlank() || !body.contains("\"ok\":true")) {
-            return new AuditSample(false, true, 0, 0, 0, 0);
+            return new AuditSample(false, true, 0, 0, 0, 0, 0);
         }
         int holePx = Math.max(0, VoxelCDebugCli.extractInt(body, "interiorSkyHolePixelCount", 0));
         int moatPx = Math.max(0, VoxelCDebugCli.extractInt(body, "seamMoatSkyPixelCount", 0));
         int missingCols = Math.max(0, VoxelCDebugCli.extractInt(body, "missingColumns", 0));
+        int inFrustumMissingCols = body.contains("\"inFrustumMissingColumns\"")
+                ? Math.max(0, VoxelCDebugCli.extractInt(body, "inFrustumMissingColumns", missingCols))
+                : missingCols;
         int unbakedMoatCols = Math.max(0, VoxelCDebugCli.extractInt(body, "unbakedMoatColumns", 0));
-        boolean failed = !CliSupport.extractBool(body, "passed", true)
-                || holePx > 0 || moatPx > 0 || missingCols > 0 || unbakedMoatCols > 0;
-        return new AuditSample(true, failed, holePx, moatPx, missingCols, unbakedMoatCols);
+        boolean rawPassed = CliSupport.extractBool(body, "passed", true);
+        boolean failed;
+        if (inFlightAllowRearMissingCols) {
+            boolean otherDefects = hasNonRearAuditDefects(body);
+            failed = (!rawPassed && (missingCols == 0 || otherDefects))
+                    || holePx > 0 || moatPx > 0 || inFrustumMissingCols > 0 || unbakedMoatCols > 0 || otherDefects;
+        } else {
+            failed = !rawPassed || holePx > 0 || moatPx > 0 || missingCols > 0 || unbakedMoatCols > 0;
+        }
+        return new AuditSample(true, failed, holePx, moatPx, missingCols, inFrustumMissingCols, unbakedMoatCols);
+    }
+
+    private static boolean hasNonRearAuditDefects(String body) {
+        return VoxelCDebugCli.extractInt(body, "insideRdMacroPixelCount", 0) > 0
+                || VoxelCDebugCli.extractInt(body, "blackSectionCount", 0) > 0
+                || VoxelCDebugCli.extractInt(body, "insideRdVramMacroColumns", 0) > 0
+                || VoxelCDebugCli.extractInt(body, "disallowedLodSlotCount", 0) > 0
+                || VoxelCDebugCli.extractInt(body, "disallowedLodPixelCount", 0) > 0
+                || VoxelCDebugCli.extractInt(body, "outsideRdStaleLod0SlotCount", 0) > 0
+                || VoxelCDebugCli.extractInt(body, "outsideRdStaleLod0PixelCount", 0) > 0
+                || VoxelCDebugCli.extractInt(body, "mixedLodColumnCount", 0) > 0
+                || VoxelCDebugCli.extractInt(body, "lodRingMismatchSlotCount", 0) > 0
+                || VoxelCDebugCli.extractInt(body, "insideRdEvictedSectionCount", 0) > 0;
     }
 
     private static ProbeSample parseProbeResponse(HttpResponse<String> httpResp) {

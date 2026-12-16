@@ -13,11 +13,13 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -52,6 +54,7 @@ public final class AsyncTextureCompiler implements AutoCloseable {
     private final AtomicLong cacheMissCount = new AtomicLong();
     private final AtomicInteger pendingCount = new AtomicInteger();
     private final AtomicBoolean manifestDirty = new AtomicBoolean();
+    private final AtomicBoolean closed = new AtomicBoolean(false);
 
     /**
      * Creates an async texture compiler using a conservative default of up to
@@ -102,13 +105,41 @@ public final class AsyncTextureCompiler implements AutoCloseable {
         return ruleResolver;
     }
 
+    /** Returns whether this compiler has been closed. */
+    public boolean isClosed() {
+        return closed.get();
+    }
+
     /**
      * Submits an arbitrary pre-cache task onto this compiler's low-priority worker pool so cache-miss
      * PNG decoding and KTX2 encoding stay bounded to the configured worker thread budget.
      */
     public <T> CompletableFuture<T> submitWorkerTask(Supplier<T> task) {
         Objects.requireNonNull(task, "task");
-        return CompletableFuture.supplyAsync(task, executor);
+        if (closed.get()) {
+            return cancelledFuture();
+        }
+        CompletableFuture<T> future = new CompletableFuture<>();
+        try {
+            executor.execute(() -> {
+                if (closed.get()) {
+                    future.cancel(false);
+                    return;
+                }
+                try {
+                    future.complete(task.get());
+                } catch (Throwable t) {
+                    future.completeExceptionally(t);
+                }
+            });
+        } catch (RejectedExecutionException ex) {
+            if (closed.get()) {
+                future.cancel(false);
+            } else {
+                future.completeExceptionally(ex);
+            }
+        }
+        return future;
     }
 
     /**
@@ -179,23 +210,43 @@ public final class AsyncTextureCompiler implements AutoCloseable {
             SpriteCompileInput input,
             boolean enqueueOnCompletion
     ) {
+        if (closed.get()) {
+            return cancelledFuture();
+        }
         ResolvedTextureRule rule = resolveRule(input);
         String cacheKey = computeCacheKey(input, rule);
 
         CompletableFuture<CompiledTextureArtifact> sharedFuture = inFlight.computeIfAbsent(cacheKey, _ -> {
             pendingCount.incrementAndGet();
+            CompletableFuture<CompiledTextureArtifact> created = new CompletableFuture<>();
+            CompletableFuture<CompiledTextureArtifact> tracked = created.whenComplete((_, _) -> {
+                inFlight.remove(cacheKey);
+                if (pendingCount.decrementAndGet() == 0 && manifestDirty.compareAndSet(true, false)) {
+                    diskCache.flushManifest();
+                }
+            });
             try {
-                return CompletableFuture.supplyAsync(() -> compileOrLoad(input, rule, cacheKey, null), executor)
-                        .whenComplete((_, _) -> {
-                            inFlight.remove(cacheKey);
-                            if (pendingCount.decrementAndGet() == 0 && manifestDirty.compareAndSet(true, false)) {
-                                diskCache.flushManifest();
-                            }
-                        });
-            } catch (RuntimeException ex) {
-                pendingCount.decrementAndGet();
-                throw ex;
+                executor.execute(() -> {
+                    if (closed.get()) {
+                        created.cancel(false);
+                        return;
+                    }
+                    try {
+                        created.complete(compileOrLoad(input, rule, cacheKey, null));
+                    } catch (CancellationException _) {
+                        created.cancel(false);
+                    } catch (Throwable t) {
+                        created.completeExceptionally(t);
+                    }
+                });
+            } catch (RejectedExecutionException ex) {
+                if (closed.get()) {
+                    created.cancel(false);
+                } else {
+                    created.completeExceptionally(ex);
+                }
             }
+            return tracked;
         });
 
         CompletableFuture<CompiledTextureArtifact> perSpriteFuture = sharedFuture.thenApply(artifact ->
@@ -246,6 +297,9 @@ public final class AsyncTextureCompiler implements AutoCloseable {
             String cacheKey,
             String sourceKey
     ) {
+        if (closed.get()) {
+            throw new CancellationException("AsyncTextureCompiler is closed");
+        }
         Optional<PackTextureDiskCache.CachedEntry> cached = diskCache.read(input.spriteKey(), cacheKey);
         if (cached.isPresent()) {
             cacheHitCount.incrementAndGet();
@@ -268,6 +322,9 @@ public final class AsyncTextureCompiler implements AutoCloseable {
             );
         }
 
+        if (closed.get()) {
+            throw new CancellationException("AsyncTextureCompiler is closed");
+        }
         cacheMissCount.incrementAndGet();
         byte[] allPixels = input.rawPixels();
         int frameBytes = input.width() * input.height() * 4;
@@ -333,7 +390,15 @@ public final class AsyncTextureCompiler implements AutoCloseable {
 
     @Override
     public void close() {
-        executor.shutdownNow();
-        diskCache.flushManifest();
+        if (closed.compareAndSet(false, true)) {
+            executor.shutdown();
+            diskCache.flushManifest();
+        }
+    }
+
+    private static <T> CompletableFuture<T> cancelledFuture() {
+        CompletableFuture<T> cancelled = new CompletableFuture<>();
+        cancelled.cancel(false);
+        return cancelled;
     }
 }

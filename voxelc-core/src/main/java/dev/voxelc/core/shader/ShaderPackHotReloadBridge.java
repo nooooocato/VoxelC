@@ -2,11 +2,13 @@ package dev.voxelc.core.shader;
 
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -34,7 +36,7 @@ public final class ShaderPackHotReloadBridge<T> implements AutoCloseable {
     private final int framesInFlight;
     private volatile boolean usingFallback;
     private volatile String lastFallbackReason;
-    private boolean closed;
+    private final AtomicBoolean closed = new AtomicBoolean(false);
 
     /**
      * Creates a new hot-reload bridge initialized with the Path A fallback bundle.
@@ -102,6 +104,9 @@ public final class ShaderPackHotReloadBridge<T> implements AutoCloseable {
         Objects.requireNonNull(packCompiler, "packCompiler");
         ensureOpen();
         return reloadState.submitAsyncReload(compilerExecutor, () -> {
+            if (closed.get()) {
+                throw new CancellationException("ShaderPackHotReloadBridge has been closed");
+            }
             try {
                 T compiled = Objects.requireNonNull(packCompiler.get(), "packCompiler returned null");
                 usingFallback = false;
@@ -214,9 +219,8 @@ public final class ShaderPackHotReloadBridge<T> implements AutoCloseable {
      * @param destroyer callback releasing bundles
      */
     public void close(Consumer<T> destroyer) {
-        if (!closed) {
-            closed = true;
-            compilerExecutor.shutdownNow();
+        if (closed.compareAndSet(false, true)) {
+            compilerExecutor.shutdown();
             reloadState.destroyAll(destroyer);
         }
     }
@@ -227,7 +231,7 @@ public final class ShaderPackHotReloadBridge<T> implements AutoCloseable {
     }
 
     private void ensureOpen() {
-        if (closed) {
+        if (closed.get()) {
             throw new IllegalStateException("ShaderPackHotReloadBridge has been closed");
         }
     }

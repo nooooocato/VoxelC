@@ -11,15 +11,32 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -212,5 +229,115 @@ class RefuxSlangBackendTest {
                 RefuxSlangBackend.computeModuleSourceDigest("passes/consumer", sourcesPublicChanged));
         assertEquals(base,
                 RefuxSlangBackend.computeModuleSourceDigest("passes/consumer", sourcesUnrelatedChanged));
+    }
+
+    @Test
+    void compileBatchCloseNeverInterruptsActiveZipFileSystemReadOrClosesSharedChannel(@TempDir Path tempDir)
+            throws Exception {
+        Path zipPath = tempDir.resolve("shader-pack.zip");
+        byte[] moduleBytes = """
+                module zip_dep;
+                public static const uint ZIP_VAL = 42u;
+                """.getBytes(StandardCharsets.UTF_8);
+        try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(zipPath))) {
+            zos.putNextEntry(new ZipEntry("assets/voxelc/shaders/zip_dep.slang"));
+            zos.write(moduleBytes);
+            zos.closeEntry();
+        }
+
+        URI zipUri = URI.create("jar:" + zipPath.toUri());
+        try (FileSystem zipFs = FileSystems.newFileSystem(zipUri, Map.of())) {
+            CountDownLatch readingLatch = new CountDownLatch(1);
+            CountDownLatch allowFinishLatch = new CountDownLatch(1);
+            AtomicBoolean workerInterrupted = new AtomicBoolean(false);
+            AtomicReference<Throwable> streamError = new AtomicReference<>();
+            AtomicInteger queuedCompiles = new AtomicInteger(0);
+
+            ClassLoader zipBackedLoader = new ClassLoader(RefuxSlangBackendTest.class.getClassLoader()) {
+                @Override
+                public InputStream getResourceAsStream(String name) {
+                    if ("assets/voxelc/shaders/zip_dep.slang".equals(name)) {
+                        Path entry = zipFs.getPath("/" + name);
+                        try (InputStream in = Files.newInputStream(entry)) {
+                            byte[] prefix = in.readNBytes(16);
+                            readingLatch.countDown();
+                            if (!allowFinishLatch.await(5, TimeUnit.SECONDS)) {
+                                throw new IllegalStateException("Timed out waiting in zip resource read");
+                            }
+                            if (Thread.currentThread().isInterrupted()) {
+                                workerInterrupted.set(true);
+                            }
+                            byte[] rest = in.readAllBytes();
+                            byte[] all = new byte[prefix.length + rest.length];
+                            System.arraycopy(prefix, 0, all, 0, prefix.length);
+                            System.arraycopy(rest, 0, all, prefix.length, rest.length);
+                            return new ByteArrayInputStream(all);
+                        } catch (Throwable t) {
+                            streamError.set(t);
+                            if (t instanceof InterruptedException) {
+                                workerInterrupted.set(true);
+                                Thread.currentThread().interrupt();
+                            }
+                            return null;
+                        }
+                    }
+                    return super.getResourceAsStream(name);
+                }
+            };
+
+            String inlineConsumer = """
+                    import zip_dep;
+                    RWStructuredBuffer<uint> g_Out;
+                    [shader("compute")]
+                    [numthreads(1, 1, 1)]
+                    void computeMain(uint3 tid : SV_DispatchThreadID) {
+                        g_Out[tid.x] = ZIP_VAL;
+                    }
+                    """;
+
+            RefuxSlangBackend backend = new RefuxSlangBackend(
+                    zipBackedLoader, ClasspathSlangFileSystem.DEFAULT_SHADER_ROOT, null, "zip-test");
+            try {
+                CompileRequest req1 = CompileRequest.inline(
+                        "zip_consumer_1", inlineConsumer, "computeMain", ShaderStage.COMPUTE,
+                        ShaderCompileOptions.spirv15());
+                CompileRequest req2 = CompileRequest.inline(
+                        "zip_consumer_2",
+                        inlineConsumer.replace("ZIP_VAL", "ZIP_VAL + 1u"),
+                        "computeMain",
+                        ShaderStage.COMPUTE,
+                        ShaderCompileOptions.spirv15());
+
+                CompletableFuture<List<CompiledArtifact>> batchFuture =
+                        CompletableFuture.supplyAsync(() -> backend.compileBatch(List.of(req1, req2)));
+
+                assertTrue(readingLatch.await(5, TimeUnit.SECONDS),
+                        "Compile worker did not enter ZipFileSystem read in time");
+
+                CompletableFuture<Void> closeFuture = CompletableFuture.runAsync(backend::close);
+                Thread.sleep(50);
+                allowFinishLatch.countDown();
+
+                closeFuture.get(10, TimeUnit.SECONDS);
+                try {
+                    batchFuture.get(5, TimeUnit.SECONDS);
+                } catch (Exception expectedAfterClose) {
+                    queuedCompiles.incrementAndGet();
+                }
+
+                assertNull(streamError.get(),
+                        "ZipFileSystem resource read must not fail with ClosedByInterruptException: "
+                                + streamError.get());
+                assertFalse(workerInterrupted.get(),
+                        "RefuxSlangBackend.close() must NEVER interrupt VoxelC-Slang-Parallel");
+                assertTrue(zipFs.isOpen(), "Shared ZipFileSystem must stay open after backend.close()");
+                assertArrayEquals(moduleBytes,
+                        Files.readAllBytes(zipFs.getPath("/assets/voxelc/shaders/zip_dep.slang")));
+                assertEquals(1, queuedCompiles.get(),
+                        "Second queued request in compileBatch must abort cleanly after close()");
+            } finally {
+                backend.close();
+            }
+        }
     }
 }

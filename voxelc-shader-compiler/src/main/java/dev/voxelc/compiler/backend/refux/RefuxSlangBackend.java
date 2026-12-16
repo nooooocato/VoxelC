@@ -191,7 +191,12 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
         }
         List<Future<CompiledArtifact>> futures = new ArrayList<>(requests.size());
         for (CompileRequest request : requests) {
-            futures.add(compileExecutor.submit(() -> compile(request)));
+            futures.add(compileExecutor.submit(() -> {
+                if (closed.get()) {
+                    throw new IllegalStateException("RefuxSlangBackend has been closed");
+                }
+                return compile(request);
+            }));
         }
         List<CompiledArtifact> results = new ArrayList<>(requests.size());
         try {
@@ -200,11 +205,11 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
             }
             return results;
         } catch (InterruptedException e) {
-            futures.forEach(f -> f.cancel(true));
+            CompileExecutorLifecycle.cancelPendingWithoutInterrupt(futures);
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while compiling a shader batch", e);
         } catch (ExecutionException e) {
-            futures.forEach(f -> f.cancel(true));
+            CompileExecutorLifecycle.cancelPendingWithoutInterrupt(futures);
             if (e.getCause() instanceof RuntimeException runtime) {
                 throw runtime;
             }
@@ -264,12 +269,7 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
     @Override
     public void close() {
         if (closed.compareAndSet(false, true)) {
-            compileExecutor.shutdownNow();
-            try {
-                compileExecutor.awaitTermination(5, TimeUnit.SECONDS);
-            } catch (InterruptedException _) {
-                Thread.currentThread().interrupt();
-            }
+            CompileExecutorLifecycle.shutdownGracefullyWithoutInterrupt(compileExecutor, 5, TimeUnit.SECONDS);
             sessionPool.close();
             globalSession.close();
         }

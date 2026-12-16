@@ -2,11 +2,11 @@
 
 [English](README.md) | [中文](README_zh.md)
 
-**VoxelC** is a Vulkan 1.2+ compute voxel rendering engine for **Minecraft 26.3** (Java 25 + Fabric + Renderpearl), built around a **Hybrid Nanite + Larrabee** software rasterizer and an extensible Slang **RenderGraph** for shader packs.
+**VoxelC** is a Vulkan 1.2+ compute voxel rendering engine mod built on **Minecraft 26.3**'s native **Renderpearl** Vulkan backend (Java 25 + Fabric), powered by a **Dual-Path Compute Software Rasterizer (VisBuffer64 Micro-Quad + 32x32 Tile Binning)**, a multi-level `.vclod5` horizon pyramid, and an extensible Slang **RenderGraph** for shader packs.
 
 ## Highlights
 
-- **Hybrid Nanite + Larrabee Software Rasterizer & Horizon LOD `[Live]`**: Unified 64-bit `VisBufferSsbo`, in-place micro-quad direct scatter with Read-Before-Atomic Early-Z, 32×32 compute tile rasterization with automatic **Split Heavy Tiles**, 16×16 **`CutoutAlphaMask`** zero-texture-fetch cutout testing, **Deferred-Shading 4-Layer K-Buffer** translucency with current-frame exact Hi-Z culling, multi-level `.vclod5` horizon LOD pyramid with offline `.mca` pre-baking, and 5-level `default -> tier -> vendor -> arch -> chip` hardware routing via pure-Vulkan `pNext` probing.
+- **Dual-Path Compute Software Rasterizer (VisBuffer64 Micro-Quad + 32x32 Tile Binning) & Horizon LOD `[Live]`**: Built directly on Minecraft 26.3's native Renderpearl Vulkan ecosystem with a unified 64-bit `VisBufferSsbo`, in-place micro-quad direct scatter with Read-Before-Atomic Early-Z, 32×32 compute tile binning with automatic **Split Heavy Tiles**, 16×16 **`CutoutAlphaMask`** zero-texture-fetch cutout testing, **Deferred-Shading 4-Layer K-Buffer** translucency with current-frame exact Hi-Z culling, multi-level `.vclod5` horizon LOD pyramid with offline `.mca` pre-baking, and 5-level `default -> tier -> vendor -> arch -> chip` hardware routing via pure-Vulkan `pNext` probing.
 - **Shader Pack Extensibility `[Live / Planned]`**: Declarative **RenderGraph** (`RenderGraphExecutor` + `VulkanSync2`) `[Live]` supporting custom pass hooks (`BEFORE` / `REPLACE` / `AFTER`), frozen `api/voxelc_api.slang` (opaque `VisPayload`, zero Set-1 globals) `[Live]`, Vulkan 1.2 Tier-A KTX2 bindless texture arrays (`set=2`, paired with Set 1 push descriptors) `[Live]`, atomic async hot-reload (`F9`) `[Live]`, plus `custom_colortex0..7` & unified `CanvasSurface` LayerStack `[Planned — Stage 2/3]`.
 - **Modular 10-Module Architecture**:
   - `voxelc-api` `[Live]` — Public SPI contracts, live host interfaces (`HostGraphicsPort`, `HostClientPort`), immutable value contracts, and zero-allocation no-op defaults (JDK 25 only).
@@ -29,7 +29,7 @@
 
 - **Enable Vulkan in Video Settings**: Minecraft 26.3 defaults to **OpenGL**. Switch **Graphics Backend** to **Vulkan** and restart to enable VoxelC. When launched on OpenGL, VoxelC logs a single notice and stays cleanly bypassed (vanilla passthrough).
 - **No Extra JVM Flags Needed**: Drop `voxelc-adapter/build/libs/voxelc-<version>.jar` + **Fabric API** into any standard launcher (Prism, PCL2, HMCL, etc.). No `-javaagent` is required, and `--add-modules=jdk.incubator.vector` is optional (Java Vector API SIMD auto-enables if present and silently falls back to scalar otherwise).
-- **Platform-Specific Release JAR**: Release builds bundle `lwjgl-ktx` and `slang-java` native libraries for the **build host OS** by default (`windows` x64, `linux` x64, or `macos` arm64). If you build on one OS and share the JAR with another platform, pass `-Pvoxelc.targetOs=windows|linux|macos`.
+- **Platform-Specific Release JAR**: Release builds bundle `lz4-java`, `lwjgl-ktx`, and `slang-java` native libraries for the **build host OS** by default (`windows` x64, `linux` x64, or `macos` arm64; Intel `macos-x86_64` is unsupported). If you build on one OS and share the JAR with another platform, pass `-Pvoxelc.targetOs=windows|linux|macos`.
 - **Disable Conflicting Terrain Renderers**: Disable OpenGL/alternative terrain renderers such as **Sodium** while testing VoxelC.
 
 ## Building & Testing

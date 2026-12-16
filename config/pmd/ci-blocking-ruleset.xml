@@ -5,7 +5,7 @@
          xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.net/ruleset_2_0_0.xsd">
     <description>
         Blocking mechanical craftsmanship &amp; method-level complexity gate wired into ./gradlew check
-        across all 8 modules plus tools/*.java. Prevents inline FQNs, unused imports, dead private
+        across all 10 modules plus tools/*.java. Prevents inline FQNs, unused imports, dead private
         fields/methods/locals, uncommented empty catch blocks, and extreme method complexity.
     </description>
 

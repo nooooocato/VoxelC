@@ -3,7 +3,7 @@
   "id": "voxelc",
   "version": "${version}",
   "name": "VoxelC",
-  "description": "Hybrid Nanite + Larrabee Vulkan 1.2+ compute voxel rendering engine for Minecraft 26.3.",
+  "description": "Dual-Path Compute Software Rasterizer (VisBuffer64 Micro-Quad + 32x32 Tile Binning) Vulkan 1.2+ voxel rendering engine for Minecraft 26.3's Renderpearl Vulkan backend.",
   "authors": [
     "nocato"
   ],

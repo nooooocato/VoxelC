@@ -980,7 +980,7 @@ final class ClipmapLodAndDownsamplerTest {
                         rimStates[idx] = stoneId;
                         rimLight[idx] = 0x00;
                     } else if (y < 14) {
-                        rimStates[idx] = (z >= 8 && y >= 8 && y < 12) ? grassId : waterId;
+                        rimStates[idx] = (z >= 8) ? grassId : waterId;
                         rimLight[idx] = (rimStates[idx] == waterId) ? (byte) (((15 - (14 - y)) & 0xF) << 4) : 0x00;
                     } else {
                         rimStates[idx] = 0;
@@ -996,17 +996,33 @@ final class ClipmapLodAndDownsamplerTest {
         MacroVoxelDownsampler.DownsampledSection rimLod2 = MacroVoxelDownsampler.downsampleSectionSnapshot(
                 rimSnap, 2, table, 0xFF45B040, 0xFF45B040, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
 
-        int eastQuads = 0;
+        int dryEastQuads = 0;
+        int submergedDeepEastQuads = 0;
+        int submergedShallowEastQuads = 0;
         for (int q = 0; q < rimLod2.quadCount(); q++) {
             QuadData qd = QuadData.unpack(rimLod2.packedVoxelQuads()[q * 2], rimLod2.packedVoxelQuads()[q * 2 + 1]);
             if (qd.direction() == QuadDirection.EAST) {
-                eastQuads++;
                 int sky4 = QuadData.unpackMacroSky4(rimLod2.packedVoxelQuads()[q * 2]);
-                assertTrue(sky4 >= 8,
-                        "Unloaded +X outer rim cutaway must NEVER render pitch black (got sky4=" + sky4 + ")");
+                if (qd.materialId() == 10 && qd.z() < 2) {
+                    if (qd.y() == 0) {
+                        submergedDeepEastQuads++;
+                        assertTrue(sky4 <= 2,
+                                "Deep submerged seabed under ocean water at unloaded +X edge must stay dim (got sky4=" + sky4 + ")");
+                    } else {
+                        submergedShallowEastQuads++;
+                        assertTrue(sky4 <= 9,
+                                "Shallow seabed directly under sky=9 water must not exceed actual underwater sky (got sky4=" + sky4 + ")");
+                    }
+                } else {
+                    dryEastQuads++;
+                    assertTrue(sky4 >= 8,
+                            "Unloaded +X dry outer rim cutaway must NEVER render pitch black (got sky4=" + sky4 + ")");
+                }
             }
         }
-        assertTrue(eastQuads > 0, "Unloaded +X outer rim must emit exterior EAST cutaway faces");
+        assertTrue(dryEastQuads > 0, "Unloaded +X outer rim must emit dry exterior EAST cutaway faces");
+        assertTrue(submergedDeepEastQuads > 0, "Unloaded +X outer rim must emit deep submerged seabed EAST faces");
+        assertTrue(submergedShallowEastQuads > 0, "Unloaded +X outer rim must emit shallow seabed EAST faces");
 
         // 2. Enclosed deep dark cave with all cardinal neighbors resident (mask=0x3F) and 0 sky light must stay dark.
         int[] caveStates = new int[VoxelSectionSnapshot.HALO_VOLUME];

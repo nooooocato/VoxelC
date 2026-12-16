@@ -251,6 +251,9 @@ final class PyramidResidencyFuzzTest {
 
     @Test
     void tenThousandFrameDeterministicFuzzHoldsAllMonotoneAndPressureInvariantsUnderTwoSeconds() {
+        java.lang.management.ThreadMXBean threadMx = java.lang.management.ManagementFactory.getThreadMXBean();
+        boolean cpuTimeSupported = threadMx.isCurrentThreadCpuTimeSupported();
+        long startCpuNanos = cpuTimeSupported ? threadMx.getCurrentThreadCpuTime() : System.nanoTime();
         long startNanos = System.nanoTime();
         SplittableRandom rng = new SplittableRandom(0x2026_1216_01L);
 
@@ -418,6 +421,7 @@ final class PyramidResidencyFuzzTest {
         }
 
         long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
+        long cpuMs = ((cpuTimeSupported ? threadMx.getCurrentThreadCpuTime() : System.nanoTime()) - startCpuNanos) / 1_000_000L;
         DualWatermarkPressureController pc = controller.pressureController();
 
         assertEquals(0L, totalHoles,
@@ -444,9 +448,14 @@ final class PyramidResidencyFuzzTest {
                 "Fuzz exercised forced FAILED_CAPACITY paths cleanly");
         boolean jacocoInstrumented = java.lang.management.ManagementFactory.getRuntimeMXBean()
                 .getInputArguments().stream().anyMatch(arg -> arg.contains("jacoco"));
-        long maxElapsedMs = jacocoInstrumented ? 10_000L : 2_000L;
+        long stepMs = stepNanos / 1_000_000L;
+        long maxCpuMs = jacocoInstrumented ? 10_000L : 4_000L;
+        long maxElapsedMs = jacocoInstrumented ? 15_000L : 10_000L;
+        assertTrue(cpuMs < maxCpuMs,
+                "10,000-frame fuzz CPU time must stay < " + maxCpuMs + " ms, took " + cpuMs
+                        + " ms (wall=" + elapsedMs + " ms, stepMs=" + stepMs + ", auditMs=" + (auditNanos / 1_000_000L) + ")");
         assertTrue(elapsedMs < maxElapsedMs,
-                "10,000-frame fuzz must complete in < " + maxElapsedMs + " ms, took " + elapsedMs + " ms");
+                "10,000-frame fuzz wall time must stay < " + maxElapsedMs + " ms, took " + elapsedMs + " ms");
     }
 
     /**

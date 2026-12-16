@@ -162,7 +162,7 @@ final class CutSetSolverRtPacingTest {
         ds.allowFine1mData = false;
         ds.revision = 7L;
 
-        // Populate 2,000 resident ACTIVE L1_2M nodes (> MAX_REFINE_SCAN_PER_FRAME = 1,536):
+        // Populate 2,000 resident ACTIVE L1_2M nodes (> MAX_REFINE_SCAN_PER_FRAME = 768):
         // 40 near nodes inside r1Fine1m (~128 m) + 1,960 far nodes well beyond r1Fine1m.
         int count = 0;
         for (int cx = 0; cx < 40; cx++) {
@@ -189,7 +189,7 @@ final class CutSetSolverRtPacingTest {
         LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(camera);
         PrimitiveLongHashSet empty = new PrimitiveLongHashSet(4);
 
-        // Slice 1: scans exactly 1,536 nodes, leaves 464 remaining in cycle.
+        // Slice 1: scans exactly 768 nodes, leaves 1,232 remaining in cycle.
         List<CutSetMaskSolver.RefineCandidate> slice1 = CutSetTreeQueries.collectRefineCandidates(
                 cache, camera, radii, ds, ds.revision, pacing, empty, empty);
         assertTrue(slice1.isEmpty());
@@ -199,7 +199,9 @@ final class CutSetSolverRtPacingTest {
         assertTrue(lookupsAfterSlice1 > 0 && lookupsAfterSlice1 <= 40,
                 "Far L1_2M nodes must be rejected by distance BEFORE hasNodeData(L1_1M); got " + lookupsAfterSlice1);
 
-        // Slice 2: finishes remaining 464 nodes (cycle complete, cursor wraps to 0).
+        // Slices 2..3: finish remaining 1,232 nodes (768 + 464; cycle complete, cursor wraps to 0).
+        CutSetTreeQueries.collectRefineCandidates(cache, camera, radii, ds, ds.revision, pacing, empty, empty);
+        assertEquals(2_000 - 2 * CutSetSolverPacingState.MAX_REFINE_SCAN_PER_FRAME, pacing.refineRemainingInCycle());
         CutSetTreeQueries.collectRefineCandidates(cache, camera, radii, ds, ds.revision, pacing, empty, empty);
         assertEquals(0, pacing.refineRemainingInCycle());
         assertEquals(0, pacing.refineCursor());
@@ -208,6 +210,7 @@ final class CutSetSolverRtPacingTest {
                 "Tail far L1_2M nodes must trigger 0 hasNodeData(L1_1M) lookups");
 
         // Second full cycle at SAME dataRevision=7L: negative cache skips 100% of near L1_1M lookups!
+        CutSetTreeQueries.collectRefineCandidates(cache, camera, radii, ds, ds.revision, pacing, empty, empty);
         CutSetTreeQueries.collectRefineCandidates(cache, camera, radii, ds, ds.revision, pacing, empty, empty);
         CutSetTreeQueries.collectRefineCandidates(cache, camera, radii, ds, ds.revision, pacing, empty, empty);
         assertEquals(lookupsAfterFullCycle, ds.fine1mLookups.get(),
@@ -351,5 +354,49 @@ final class CutSetSolverRtPacingTest {
         assertFalse(handoffUploads.isEmpty(), "Priority handoff column must upload on exact same frame");
         assertEquals(expectedHandoff, handoffUploads.getFirst().tieredNodeKey(),
                 "Freshly l0Mask-removed handoff column must sort ahead of older closer fallback columns");
+    }
+
+    @Test
+    void cruiseTightensCoarsenSliceAndStage1NonUrgentEnvelopeBoundsSubBudgets() {
+        InMemoryHorizonArenaOracle arena = new InMemoryHorizonArenaOracle(
+                new InMemoryHorizonArenaOracle.PoolCapacities(200_000L, 40_000L, 4_096, 2_048, 4_096), 3, true);
+        NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(arena);
+        CutSetSolverPacingState pacing = controller.pacingState();
+
+        // Cruise mode: coarsen=1024, refine=768.
+        assertEquals(1_024, pacing.maxCoarsenScanPerFrame());
+        assertEquals(768, pacing.maxRefineScanPerFrame());
+        assertEquals(1_024, pacing.beginCoarsenSlice(3_000, false));
+        assertEquals(768, pacing.beginRefineSlice(3_000, false));
+
+        // Tight Stage-1 non-urgent budget (80 us) caps all scan/commit sub-budgets symmetrically.
+        controller.setFrameNonUrgentBudgetNanos(80_000L);
+        assertEquals(80_000L, pacing.coarsenScanBudgetNanos());
+        assertEquals(80_000L, pacing.coarsenCommitBudgetNanos());
+        assertEquals(80_000L, pacing.refineScanBudgetNanos());
+        assertEquals(80_000L, pacing.refineCommitBudgetNanos());
+
+        // Resetting with <= 0 restores default fixed caps.
+        controller.setFrameNonUrgentBudgetNanos(0L);
+        assertEquals(CutSetSolverPacingState.COARSEN_SCAN_BUDGET_NANOS, pacing.coarsenScanBudgetNanos());
+        assertEquals(CutSetSolverPacingState.REFINE_COMMIT_BUDGET_NANOS, pacing.refineCommitBudgetNanos());
+
+        // Sprint flight (>= 35 m/s -> >= 5.25 m step) unlocks 4096 coarsen + 3072 refine slices.
+        pacing.updateFrameMotion(1L, cam(0.0, 0.0, 12, 128, 4, false));
+        pacing.updateFrameMotion(2L, cam(0.0, 9.0, 12, 128, 4, false));
+        assertEquals(4_096, pacing.maxCoarsenScanPerFrame());
+        assertEquals(3_072, pacing.maxRefineScanPerFrame());
+
+        // Empty fallback list skips immediately without poisoning subsequent non-empty scan at same chunk.
+        RootHorizonGridScanner scanner = controller.rootScanner();
+        long skipsBefore = scanner.skippedFallbackScans();
+        int rem = scanner.admitBoundedFallbackLod1RootsPaced(
+                List.of(), 4, 2L, cam(8.0, 8.0, 4, 32, 4, false),
+                LodDesiredField.solveBaselineRingRadii(cam(8.0, 8.0, 4, 32, 4, false)),
+                ColumnEmptyMaskView.EMPTY, new CountingDataSource(4, 4), false, controller.cache(),
+                8, new ArrayList<>(), new ArrayList<>(), new PrimitiveLongHashSet(4),
+                new PrimitiveLongHashSet(4), new PrimitiveLongHashSet(4), new boolean[]{false});
+        assertEquals(8, rem);
+        assertEquals(skipsBefore + 1L, scanner.skippedFallbackScans());
     }
 }

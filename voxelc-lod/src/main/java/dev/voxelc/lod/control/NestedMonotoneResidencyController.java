@@ -247,6 +247,20 @@ public final class NestedMonotoneResidencyController {
         return pacingState;
     }
 
+    /**
+     * Configures the per-frame soft Render-Thread time budget ({@code <= 0} restores default caps)
+     * shared across non-urgent coarsen/refine rolling slices and fallback L1 scans.
+     */
+    public void setFrameNonUrgentBudgetNanos(long budgetNanos) {
+        if (budgetNanos > 0L) {
+            pacingState.setSoftNonUrgentBudgetNanos(budgetNanos);
+            rootScanner.setFallbackTimeBudgetNanos(Math.min(RootHorizonGridScanner.DEFAULT_FALLBACK_TIME_BUDGET_NANOS, budgetNanos));
+        } else {
+            pacingState.setSoftNonUrgentBudgetNanos(CutSetSolverPacingState.DEFAULT_SOFT_NON_URGENT_BUDGET_NANOS);
+            rootScanner.setFallbackTimeBudgetNanos(RootHorizonGridScanner.DEFAULT_FALLBACK_TIME_BUDGET_NANOS);
+        }
+    }
+
     public DualWatermarkPressureController pressureController() {
         return pressureController;
     }

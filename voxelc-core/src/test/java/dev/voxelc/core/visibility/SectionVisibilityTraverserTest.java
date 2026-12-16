@@ -514,6 +514,71 @@ class SectionVisibilityTraverserTest {
         }
     }
 
+    @Test
+    void bulkEmitsFullyInsideLodSuperNodesAndPreservesLod1SkirtParityAgainstFrustumCuller() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 2048, 256)) {
+            // Bottom frustum plane: y >= -2.0 (sections entirely below y = -2.0 are culled;
+            // a LOD 1 section at sy = 0 has top y=16, bottom y=0 -> skirt reaches y=-4.0,
+            // while a LOD 1 section at sy = -1 has top y=0, bottom y=-16 -> crosses y=-2.0;
+            // test upper plane y <= 14.0 vs downward skirt on plane y <= -1.0:
+            // Plane: -y - 1.0 >= 0 (accepts y <= -1.0, i.e., rejects a normal 16m cube at sy=0 [0..16],
+            // EXCEPT a LOD 1 section at sy=0 whose 4m downward skirt extends to y = -4.0 <= -1.0!).
+            float[] planes = allPassFrustumPlanes();
+            // Plane 0: -z >= 0 (north only)
+            planes[0] = 0.0f; planes[1] = 0.0f; planes[2] = -1.0f; planes[3] = 0.0f;
+            // Plane 1: -y - (1 + BFS_FRUSTUM_INFLATION_METERS) >= 0 -> after 16m safety inflation,
+            // effective plane is -y - 1.0 >= 0 (y <= -1.0 relative to camY = 0.0).
+            planes[4] = 0.0f; planes[5] = -1.0f; planes[6] = 0.0f;
+            planes[7] = -(1.0f + SectionVisibilityTraverser.BFS_FRUSTUM_INFLATION_METERS);
+
+            // 1. Straddling region (0, 0, -4) [x=0..15, y=0..15, z=-64..-49]:
+            //    LOD 0 at (0, 0, -4): [0..16] in Y -> strictly above y=-1 -> MUST BE CULLED!
+            //    LOD 1 at (1, 0, -4): [0..16] with 4m skirt -> [-4..16] crosses y=-1 -> MUST BE EMITTED!
+            //    LOD 1 at (2, 1, -4): [16..32] with 4m skirt -> [12..32] > -1 -> MUST BE CULLED!
+            int lod0AbovePlane = uploadSection(arena, 0, 0, -4, SectionVisibilityBuilder.ALL_VISIBLE, 0);
+            int lod1SkirtVisible = uploadSection(arena, 1, 0, -4, SectionVisibilityBuilder.ALL_VISIBLE, 1);
+            int lod1SkirtCulled = uploadSection(arena, 2, 1, -4, SectionVisibilityBuilder.ALL_VISIBLE, 1);
+
+            // 2. Fully-inside LOD 2..4 super-node region well inside both planes (y = -8..-5 -> [-128..-64], z = -48..-32):
+            int lod2Inside = arena.uploadSection(SectionUploadPayload.builder(
+                            new SectionKey(0, -8, -32), 1L, _ -> true, _ -> 32)
+                    .nodeShift(2).lodLevel(2)
+                    .voxelQuads(ByteBuffer.allocate(0), 0).generalQuads(ByteBuffer.allocate(0), 0)
+                    .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE).build()).sectionSlot();
+            int lod4Inside = arena.uploadSection(SectionUploadPayload.builder(
+                            new SectionKey(0, -16, -64), 1L, _ -> true, _ -> 48)
+                    .nodeShift(4).lodLevel(4)
+                    .voxelQuads(ByteBuffer.allocate(0), 0).generalQuads(ByteBuffer.allocate(0), 0)
+                    .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE).build()).sectionSlot();
+            // Behind-camera LOD 4 super-node at z = +32..+47 -> MUST BE CULLED!
+            int lod4Behind = arena.uploadSection(SectionUploadPayload.builder(
+                            new SectionKey(0, -16, 32), 1L, _ -> true, _ -> 32)
+                    .nodeShift(4).lodLevel(4)
+                    .voxelQuads(ByteBuffer.allocate(0), 0).generalQuads(ByteBuffer.allocate(0), 0)
+                    .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE).build()).sectionSlot();
+
+            SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
+            int[] out = new int[256];
+            // Camera at (8.0, 0.0, 8.0) -> camRelY = y - 0.0.
+            int count = traverser.traverse(
+                    arena, CameraView.of(8.0, 0.0, 8.0, planes, 8, 96), out);
+
+            assertEquals(-1, indexOf(out, count, lod0AbovePlane),
+                    "LOD 0 section [0..16] strictly above plane y<=-1 must be culled");
+            assertTrue(indexOf(out, count, lod1SkirtVisible) >= 0,
+                    "LOD 1 section [0..16] with 4m downward skirt [-4..16] intersecting y<=-1 must stay visible");
+            assertEquals(-1, indexOf(out, count, lod1SkirtCulled),
+                    "LOD 1 section [16..32] even with 4m skirt [12..32] above y<=-1 must be culled");
+            assertTrue(indexOf(out, count, lod2Inside) >= 0,
+                    "Fully-inside LOD 2 super-node must be emitted via bulk fast-path");
+            assertTrue(indexOf(out, count, lod4Inside) >= 0,
+                    "Fully-inside LOD 4 super-node must be emitted via bulk fast-path");
+            assertEquals(-1, indexOf(out, count, lod4Behind),
+                    "Behind-camera LOD 4 super-node must remain culled");
+        }
+    }
+
     private static int pairIndex(int f1, int f2) {
         int lo = Math.min(f1, f2);
         int hi = Math.max(f1, f2);

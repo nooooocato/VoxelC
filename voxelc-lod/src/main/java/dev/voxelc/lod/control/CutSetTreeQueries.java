@@ -52,7 +52,7 @@ final class CutSetTreeQueries {
 
         int scanned = 0;
         for (; scanned < scanCap; scanned++) {
-            if (scanBudgetNs > 0L && scanned >= 512 && (scanned & 255) == 0
+            if (scanBudgetNs > 0L && scanned >= 256 && (scanned & 127) == 0
                     && (System.nanoTime() - scanStartNs) >= scanBudgetNs) {
                 break;
             }
@@ -64,10 +64,10 @@ final class CutSetTreeQueries {
             if (e.state != PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN || e.childCount == 0) {
                 continue;
             }
-            if (seenKeys != null && seenKeys.contains(e.tieredKey)) {
+            if (!pressureOrZoom && canFastRejectCoarsenByDistance(e, camera, radii, mask, r1FineSq)) {
                 continue;
             }
-            if (!pressureOrZoom && canFastRejectCoarsenByDistance(e, camera, radii, mask, r1FineSq)) {
+            if (seenKeys != null && !seenKeys.isEmpty() && seenKeys.contains(e.tieredKey)) {
                 continue;
             }
             if ((!retireEmpty && retireSet.contains(e.tieredKey))
@@ -274,7 +274,7 @@ final class CutSetTreeQueries {
 
         int scanned = 0;
         for (; scanned < scanCap; scanned++) {
-            if (scanBudgetNs > 0L && scanned >= 256 && (scanned & 127) == 0
+            if (scanBudgetNs > 0L && scanned >= 128 && (scanned & 63) == 0
                     && (System.nanoTime() - scanStartNs) >= scanBudgetNs) {
                 break;
             }
@@ -323,7 +323,7 @@ final class CutSetTreeQueries {
                         || (!hideEmpty && hideSet.contains(e.tieredKey))) {
                     continue;
                 }
-                if (seenKeys != null && seenKeys.contains(e.tieredKey)) {
+                if (seenKeys != null && !seenKeys.isEmpty() && seenKeys.contains(e.tieredKey)) {
                     continue;
                 }
                 if (tryAddSuperRefineCandidate(e, camera, radii, dataSource, desiredScratch, seenKeys, candidates)
@@ -786,9 +786,10 @@ final class CutSetTreeQueries {
         if (parent == null || parent.childCount == 0) {
             return;
         }
+        boolean retireEmpty = retireSet.isEmpty();
         for (int i = 0; i < parent.childCount; i++) {
             long ck = parent.childTieredKeys[i];
-            if (!retireSet.contains(ck)) {
+            if (retireEmpty || !retireSet.contains(ck)) {
                 collectNonRetiredDescendants(ck, cache, retireSet, out);
                 out.add(ck);
             }

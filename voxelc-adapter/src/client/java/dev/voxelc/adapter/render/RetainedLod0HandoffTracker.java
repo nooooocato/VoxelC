@@ -33,17 +33,21 @@ public final class RetainedLod0HandoffTracker {
     public static final int MOVING_WARM_RETAIN_MARGIN_CHUNKS = 4;
     /** Maximum frames an unloaded {@code L0_LIVE} column may wait for async {@code L1} bake/handoff before clean eviction. */
     public static final long MAX_AWAIT_BAKE_FRAMES = 180L;
+    /** Extended async-bake wait ceiling during active smooth flight ({@code < 75%} VRAM, {@code ~1.5 s} at 320 FPS). */
+    public static final long MOVING_MAX_AWAIT_BAKE_FRAMES = 480L;
     /** Cooldown frames after an incomplete atomic swap attempt before retrying (prevents per-frame {@code l0Mask} thrash). */
     public static final long SWAP_RETRY_BACKOFF_FRAMES = 6L;
     /** Maximum consecutive incomplete atomic swap attempts once {@code L1} data is already in RAM before clean eviction. */
     public static final int MAX_SWAP_RETRY_ATTEMPTS = 4;
+    /** Raised swap-retry cap during active smooth flight ({@code cheb <= liveRd + 4}, VRAM {@code < 75%}) so L1 finishes VRAM upload first. */
+    public static final int MOVING_MAX_SWAP_RETRY_ATTEMPTS = 32;
 
     private static final int MAX_SWAP_CANDIDATES_PER_FRAME = 64;
     private static final int MAX_PRESSURE_COLUMN_EVICTS_PER_FRAME = 16;
     private static final double TELEPORT_THRESHOLD_SQ = 64.0 * 64.0;
     private static final double ACTIVE_FLIGHT_SPEED_THRESHOLD = 4.0;
     private static final double ACTIVE_FLIGHT_MIN_STEP_SQ = 0.06 * 0.06;
-    private static final int ACTIVE_FLIGHT_HOLD_FRAMES = 10;
+    private static final int ACTIVE_FLIGHT_HOLD_FRAMES = 60;
     private static final long ABSENT_FRAME = Long.MIN_VALUE;
     private static final long UNSTAMPED_FRAME = Long.MIN_VALUE + 1L;
 
@@ -62,6 +66,12 @@ public final class RetainedLod0HandoffTracker {
         NestedMonotoneResidencyController.StepResult stepHorizonResidency(
                 long frameIndex, LodDesiredField.CameraFieldInput fieldInput,
                 ColumnEmptyMaskTable l0Mask, boolean streamingFrozen);
+
+        default NestedMonotoneResidencyController.StepResult stepHorizonResidency(
+                long frameIndex, LodDesiredField.CameraFieldInput fieldInput,
+                ColumnEmptyMaskTable l0Mask, boolean streamingFrozen, long nonUrgentBudgetNanos) {
+            return stepHorizonResidency(frameIndex, fieldInput, l0Mask, streamingFrozen);
+        }
 
         boolean isNodeActiveInArena(long tieredNodeKey);
     }
@@ -110,6 +120,11 @@ public final class RetainedLod0HandoffTracker {
 
     public int retainedCount() {
         return retainedFirstFrame.size();
+    }
+
+    /** Returns {@code true} while smooth-flight retention hold is active (cleared immediately on teleport). */
+    public boolean isActivelyMoving() {
+        return movingFlightHoldFrames > 0;
     }
 
     /** Returns {@code true} iff at least one retained column already has RAM-loaded {@code L1} data ready to swap. */
@@ -185,6 +200,28 @@ public final class RetainedLod0HandoffTracker {
             ArenaBridge arenaBridge,
             ColumnCoordPredicate isLiveLoadedInWorld,
             ColumnCoordPredicate isArchiveInFlight) {
+        return reconcileAndStepHorizon(
+                frameIndex, fieldInput, liveRdDist, horizonMaxDist, frustumPlanes,
+                diffCompare, streamingFrozen, cameraSpeedBlocksPerSec, 0L,
+                diskCache, l0Mask, arenaBridge, isLiveLoadedInWorld, isArchiveInFlight);
+    }
+
+    /** Overload accepting explicit camera speed (blocks/sec) and Stage-1 non-urgent solver budget (nanos). */
+    public NestedMonotoneResidencyController.StepResult reconcileAndStepHorizon(
+            long frameIndex,
+            LodDesiredField.CameraFieldInput fieldInput,
+            int liveRdDist,
+            int horizonMaxDist,
+            float[] frustumPlanes,
+            boolean diffCompare,
+            boolean streamingFrozen,
+            double cameraSpeedBlocksPerSec,
+            long nonUrgentBudgetNanos,
+            VclodRegionDiskCache diskCache,
+            ColumnEmptyMaskTable l0Mask,
+            ArenaBridge arenaBridge,
+            ColumnCoordPredicate isLiveLoadedInWorld,
+            ColumnCoordPredicate isArchiveInFlight) {
         int camCx = Math.floorDiv((int) Math.floor(fieldInput.camX()), 16);
         int camCz = Math.floorDiv((int) Math.floor(fieldInput.camZ()), 16);
         double moveDistSq = Double.isNaN(lastCamX)
@@ -202,6 +239,9 @@ public final class RetainedLod0HandoffTracker {
         }
         boolean activelyMoving = !teleported && movingFlightHoldFrames > 0
                 && arenaBridge.maxArenaPoolUtilization() < VmaRegionArena.PRESSURE_LOW_WATER;
+        int warmMaxKeepCheb = Math.min(
+                Math.max(2, horizonMaxDist) + 2,
+                Math.max(2, liveRdDist) + (activelyMoving ? MOVING_WARM_RETAIN_MARGIN_CHUNKS : 2));
         lastCamX = fieldInput.camX();
         lastCamZ = fieldInput.camZ();
         int minSecY = fieldInput.minSecY();
@@ -225,11 +265,14 @@ public final class RetainedLod0HandoffTracker {
 
         NestedMonotoneResidencyController.StepResult step = null;
         if (!diffCompare && diskCache.hasAnyKnownHorizonData()) {
-            step = arenaBridge.stepHorizonResidency(frameIndex, fieldInput, l0Mask, streamingFrozen);
+            step = arenaBridge.stepHorizonResidency(
+                    frameIndex, fieldInput, l0Mask, streamingFrozen, nonUrgentBudgetNanos);
         }
 
         if (swapCount > 0) {
-            finalizeAtomicSwaps(frameIndex, swapCount, minSecY, maxSecY, step, diskCache, l0Mask, arenaBridge);
+            finalizeAtomicSwaps(
+                    frameIndex, swapCount, camCx, camCz, minSecY, maxSecY,
+                    activelyMoving, warmMaxKeepCheb, step, diskCache, l0Mask, arenaBridge);
         }
         return step;
     }
@@ -274,6 +317,7 @@ public final class RetainedLod0HandoffTracker {
         int maxKeepCheb = Math.min(
                 Math.max(2, horizonMaxDist) + 2,
                 Math.max(2, liveRdDist) + MAX_RETAIN_MARGIN_CHUNKS);
+        long maxAwaitFrames = activelyMoving ? MOVING_MAX_AWAIT_BAKE_FRAMES : MAX_AWAIT_BAKE_FRAMES;
         LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(fieldInput);
         double maxFallbackDistSq = radii.r1Blocks() * radii.r1Blocks();
         int rootShift = fieldInput.maxActiveLod() <= 1 ? 0 : fieldInput.maxActiveLod();
@@ -298,7 +342,7 @@ public final class RetainedLod0HandoffTracker {
             int cheb = Math.max(Math.abs(cx - camCx), Math.abs(cz - camCz));
             if (cheb > maxKeepCheb
                     || (teleported && cheb > teleportMaxKeepCheb)
-                    || (frameIndex - firstFrame) >= MAX_AWAIT_BAKE_FRAMES) {
+                    || (frameIndex - firstFrame) >= maxAwaitFrames) {
                 it.remove();
                 swapRetryNotBeforeFrame.remove(colKey);
                 swapRetryAttempts.remove(colKey);
@@ -526,8 +570,12 @@ public final class RetainedLod0HandoffTracker {
     private void finalizeAtomicSwaps(
             long frameIndex,
             int swapCount,
+            int camCx,
+            int camCz,
             int minSecY,
             int maxSecY,
+            boolean activelyMoving,
+            int warmMaxKeepCheb,
             NestedMonotoneResidencyController.StepResult step,
             VclodRegionDiskCache diskCache,
             ColumnEmptyMaskTable l0Mask,
@@ -596,7 +644,11 @@ public final class RetainedLod0HandoffTracker {
                 int attempts = capacityRollback
                         ? swapRetryAttempts.get(colKey)
                         : (swapRetryAttempts.get(colKey) + 1);
-                if (attempts >= MAX_SWAP_RETRY_ATTEMPTS) {
+                int colCheb = Math.max(Math.abs(cx - camCx), Math.abs(cz - camCz));
+                int maxRetryAttempts = (activelyMoving && colCheb <= warmMaxKeepCheb)
+                        ? MOVING_MAX_SWAP_RETRY_ATTEMPTS
+                        : MAX_SWAP_RETRY_ATTEMPTS;
+                if (attempts >= maxRetryAttempts) {
                     retainedFirstFrame.remove(colKey);
                     swapRetryNotBeforeFrame.remove(colKey);
                     swapRetryAttempts.remove(colKey);

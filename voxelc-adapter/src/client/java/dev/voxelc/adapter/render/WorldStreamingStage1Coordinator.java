@@ -46,6 +46,14 @@ public final class WorldStreamingStage1Coordinator {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
     static final double HORIZON_NEAR_SEAM_LIMIT = 0.82;
+    /** Shared Stage-1 Render-Thread wall-clock envelope ({@code 0.50 ms}) on warm steady/moving frames. */
+    static final long STAGE1_RT_BUDGET_NANOS = 500_000L;
+    private static final long STAGE1_SNAP_BUDGET_CAP_NANOS = 250_000L;
+    private static final long STAGE1_SOLVER_BUDGET_MIN_NANOS = 50_000L;
+    private static final long STAGE1_SOLVER_BUDGET_MAX_NANOS = 200_000L;
+    private static final long STAGE1_RETENTION_DEFER_THRESHOLD_NANOS = 250_000L;
+    private static final int MAX_CONSECUTIVE_RETENTION_DEFERS = 4;
+    private static final int HEAVY_DIRTY_BACKLOG_BYPASS = 512;
 
     private final VoxelCControlController controller;
     private final TerrainCoordinator terrainCoordinator;
@@ -85,6 +93,7 @@ public final class WorldStreamingStage1Coordinator {
     private int lastCameraChunkX = Integer.MIN_VALUE;
     private int lastCameraChunkZ = Integer.MIN_VALUE;
     private int lastEffectiveLiveRd = 12;
+    private int consecutiveRetentionDefers;
 
     WorldStreamingStage1Coordinator(
             VoxelCControlController controller,
@@ -132,7 +141,15 @@ public final class WorldStreamingStage1Coordinator {
                     long frameIndex, LodDesiredField.CameraFieldInput fieldInput,
                     ColumnEmptyMaskTable l0Mask, boolean streamingFrozen) {
                 return gpuSession.stepHorizonResidency(
-                        vclodDiskCache, frameIndex, fieldInput, l0Mask, streamingFrozen);
+                        vclodDiskCache, frameIndex, fieldInput, l0Mask, streamingFrozen, 0L);
+            }
+
+            @Override
+            public NestedMonotoneResidencyController.StepResult stepHorizonResidency(
+                    long frameIndex, LodDesiredField.CameraFieldInput fieldInput,
+                    ColumnEmptyMaskTable l0Mask, boolean streamingFrozen, long nonUrgentBudgetNanos) {
+                return gpuSession.stepHorizonResidency(
+                        vclodDiskCache, frameIndex, fieldInput, l0Mask, streamingFrozen, nonUrgentBudgetNanos);
             }
 
             @Override
@@ -342,7 +359,8 @@ public final class WorldStreamingStage1Coordinator {
         boolean l1ReadyOrPending = hasLoadedLod1
                 || streamDriver.isColumnArchiveInFlight(cx, cz)
                 || (vclodDiskCache.hasPersistedRegion(rx, rz) && !vclodDiskCache.isRegionLoadedInRam(rx, rz));
-        boolean activelyMoving = streamDriver.scheduler().velocityPredictor().speedBlocksPerSec() >= 4.0;
+        boolean activelyMoving = streamDriver.scheduler().velocityPredictor().speedBlocksPerSec() >= 4.0
+                || retainedLod0Tracker.isActivelyMoving();
         int warmUnloadMargin = activelyMoving ? RetainedLod0HandoffTracker.MOVING_WARM_RETAIN_MARGIN_CHUNKS : 2;
         int maxUnloadRetainCheb = Math.max(2, lastEffectiveLiveRd)
                 + (hasLoadedLod1 ? warmUnloadMargin : RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS);
@@ -371,6 +389,7 @@ public final class WorldStreamingStage1Coordinator {
             vclodReconcilePending = false;
             lastCameraChunkX = Integer.MIN_VALUE;
             lastCameraChunkZ = Integer.MIN_VALUE;
+            consecutiveRetentionDefers = 0;
         } else {
             syncVclodMaterialPalette();
         }
@@ -595,15 +614,32 @@ public final class WorldStreamingStage1Coordinator {
             lastVclodReconcileFrame = frameIndex;
             streamDriver.scheduler().forceReconcileResidentLods();
         }
+        int camCx = Math.floorDiv((int) Math.floor(ringCamX), 16);
+        int camCz = Math.floorDiv((int) Math.floor(ringCamZ), 16);
+        long stage1Deadline = frameNowNanos + STAGE1_RT_BUDGET_NANOS;
+        double maxArenaUtil = gpuSession.isArenaReady() ? gpuSession.maxArenaPoolUtilization() : 0.0;
+        boolean isTeleport = lastCameraChunkX != Integer.MIN_VALUE
+                && Math.max(Math.abs(camCx - lastCameraChunkX), Math.abs(camCz - lastCameraChunkZ)) >= 4;
+        boolean initialBootstrap = lastCameraChunkX == Integer.MIN_VALUE
+                || !gpuSession.isArenaReady()
+                || gpuSession.residentSections() < 256;
+        boolean bypassEnvelope = isTeleport || initialBootstrap || maxArenaUtil >= VmaRegionArena.PRESSURE_LOW_WATER;
+
         boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
         boolean hasHighPrioDirty = streamDriver.scheduler().residency().hasHighPriorityDirty();
         if (!streamingFrozen
-                && (!admissionPaused || hasHighPrioDirty || gpuSession.maxArenaPoolUtilization() < 0.92)) {
+                && (!admissionPaused || hasHighPrioDirty || maxArenaUtil < 0.92)) {
+            long snapBudgetOverride = -1L;
+            if (!bypassEnvelope && !streamDriver.scheduler().hasInRangeDirtyAtLeast(HEAVY_DIRTY_BACKLOG_BYPASS)) {
+                long rem = stage1Deadline - nanoTimeSupplier.getAsLong();
+                snapBudgetOverride = Math.min(
+                        STAGE1_SNAP_BUDGET_CAP_NANOS, Math.max(STAGE1_SOLVER_BUDGET_MIN_NANOS, rem));
+            }
             streamDriver.pumpMainThreadSnapshots(
                     mc.level, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(), dtSec,
                     Math.max(4, liveRdChunks), clipmapRingRadiiScratch, terrainCoordinator,
                     gpuSession.registrySync().macroMaskRegistry(), assetContext,
-                    CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME);
+                    CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME, snapBudgetOverride);
         }
         boolean uploaded = false;
         if (gpuSession.isArenaReady() && !streamingFrozen) {
@@ -611,21 +647,18 @@ public final class WorldStreamingStage1Coordinator {
             uploaded = gpuSession.drainAndUploadSections(terrainCoordinator, uploadBudget, frameContext);
         }
         float[] frustumPlanes = frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null;
-        if (gpuSession.isArenaReady() && !streamingFrozen && frameIndex != lastUnfreezeReconcileFrame) {
-            gpuSession.evictRetentionSectionsIfDue(
-                    frameIndex, controller.config(), liveRdChunks,
-                    frustumPlanes, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ());
-        }
         boolean horizonChanged = false;
         if (gpuSession.isArenaReady()) {
             int effectiveLiveRd = liveRdChunks > 0
                     ? LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(controller.config(), liveRdChunks)
                     : 12;
-            int camCx = Math.floorDiv((int) Math.floor(ringCamX), 16);
-            int camCz = Math.floorDiv((int) Math.floor(ringCamZ), 16);
             lastCameraChunkX = camCx;
             lastCameraChunkZ = camCz;
             lastEffectiveLiveRd = effectiveLiveRd;
+            long solverBudgetNanos = bypassEnvelope
+                    ? 0L
+                    : Math.clamp(stage1Deadline - nanoTimeSupplier.getAsLong(),
+                            STAGE1_SOLVER_BUDGET_MIN_NANOS, STAGE1_SOLVER_BUDGET_MAX_NANOS);
             ClientLevel activeLevel = mc.level;
             NestedMonotoneResidencyController.StepResult step = retainedLod0Tracker.reconcileAndStepHorizon(
                     frameIndex,
@@ -636,6 +669,7 @@ public final class WorldStreamingStage1Coordinator {
                     diffCompare,
                     streamingFrozen,
                     streamDriver.scheduler().velocityPredictor().speedBlocksPerSec(),
+                    solverBudgetNanos,
                     vclodDiskCache,
                     streamDriver.l0EmptyMaskTable(),
                     liveArenaBridge,
@@ -645,6 +679,20 @@ public final class WorldStreamingStage1Coordinator {
                 int maxMaskCheb = Math.max(effectiveLiveRd, liveRdChunks)
                         + RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS;
                 streamDriver.pruneL0EmptyMaskOutsideRadius(camCx, camCz, maxMaskCheb);
+            }
+            if (!streamingFrozen && frameIndex != lastUnfreezeReconcileFrame) {
+                long stage1Elapsed = nanoTimeSupplier.getAsLong() - frameNowNanos;
+                boolean deferRetention = !bypassEnvelope
+                        && stage1Elapsed > STAGE1_RETENTION_DEFER_THRESHOLD_NANOS
+                        && consecutiveRetentionDefers < MAX_CONSECUTIVE_RETENTION_DEFERS;
+                if (deferRetention) {
+                    consecutiveRetentionDefers++;
+                } else {
+                    consecutiveRetentionDefers = 0;
+                    gpuSession.evictRetentionSectionsIfDue(
+                            frameIndex, controller.config(), liveRdChunks,
+                            frustumPlanes, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ());
+                }
             }
             horizonChanged = step != null && !step.emittedDelta().isEmpty();
             frameContext.markSectionsUploaded(uploaded || horizonChanged);

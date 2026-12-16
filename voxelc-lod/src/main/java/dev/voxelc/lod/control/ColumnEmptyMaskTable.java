@@ -91,7 +91,7 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
 
     private static final int DIRTY_RING_CAP = 1024;
     private static final int DIRTY_RING_MASK = DIRTY_RING_CAP - 1;
-    private static final int REMOVED_RING_CAP = 256;
+    private static final int REMOVED_RING_CAP = 512;
     private static final int REMOVED_RING_MASK = REMOVED_RING_CAP - 1;
 
     private long[] keys = new long[64];

@@ -12,9 +12,9 @@
   - [x] Write failing L0 tests for `RenderDebugFilter` mask combinations (`L0..L4` single/pairwise/subset, `fine1m` vs `2m`, `Stream 0/1`, `diffCompare` mapping to `only L0`) and `ALL` fast-path zero allocation.
   - [x] Implement immutable `RenderDebugFilter` in `voxelc-core`, widen `SectionVisibilityTraverser` (`maskFarLod` -> `RenderDebugFilter`), wire `FramePassActivation` Stream 0/1 pass gating, and add distinct `L1-fine1m` vs `L1-2m` tinting in `debug_blit.slang` (`DEBUG_MODE_GEOMETRY_LOD`).
   - [x] Verify `fastTest`, `contractTest` (`ShaderStaticMetricsReportTest` zero VGPR regression on production passes), and `integrationTest`.
-- [x] Task: Extract `StreamingFreezeState` & wire zero-cost freeze gates in `ClientFramePipeline` / `ClipmapLodManager` / `SectionResidencyCoordinator` (freezing ring center, uploads, quadtree, retention eviction, and unload eviction cleanly with full unfreeze reconciliation), backed by L0 FSM tests.
+- [x] Task: Extract `StreamingFreezeState` & wire zero-cost freeze gates in `ClientFramePipeline` / `LodDesiredField` / `SectionResidencyCoordinator` (freezing ring center, uploads, quadtree, retention eviction, and unload eviction cleanly with full unfreeze reconciliation), backed by L0 FSM tests.
   - [x] Write failing L0 FSM tests for `StreamingFreezeState` (freeze origin lock, paused driver/uploader/quadtree/eviction gates, unfreeze transition and clean reconciliation without stale flags).
-  - [x] Implement standalone `StreamingFreezeState` (avoiding loose fields on `ClientFramePipeline` / `RadialHorizonQuadtreeStreamer`) and wire zero-cost default-off hooks across `ClipmapLodManager`, `CowSectionStreamDriver`, `SectionUploadController`, `RadialHorizonQuadtreeStreamer`, retention eviction, and `onLiveChunkUnloaded`.
+  - [x] Implement standalone `StreamingFreezeState` (avoiding loose fields on `ClientFramePipeline` / `NestedMonotoneResidencyController` / `SectionResidencyCoordinator`) and wire zero-cost default-off hooks across `LodDesiredField`, `SectionResidencyCoordinator`, `CowSectionStreamDriver`, `SectionUploadController`, `NestedMonotoneResidencyController`, retention eviction, and `onLiveChunkUnloaded`.
   - [x] Verify `fastTest` and `ArchitectureBoundaryGuardTest`.
 - [x] Task: Phase 1 Verification & Checkpoint (`build`, `gpuSmoke`, `jscpd`, clean-context E2A, checkpoint `git note`).
 
@@ -55,5 +55,5 @@
 - [x] Task: Add frozen close-up pairwise LOD seam probe (`L0|L1` and `L1|L2` via Freeze + FreeCam + `RenderDebugFilter`) into Lane 2 `e2a-run` & `run-scenario`.
   - Extend `lodWaterSeam` / terrain seam scenario checks to freeze streaming, fly FreeCam close to `L0 <-> L1` and `L1 <-> L2` borders, toggle `L0|L1` and `L1|L2` masks, and assert zero close-up seam regression.
 - [x] Task: Phase 5 Final Verification, 4-Lane Real-GPU Stamp & Handoff to `Track U3.1` Polish + Joint Human E2E Sign-Off / `/conductor-review`.
-  - Run full GPU-free suite (`build`, `replayTrace`, 8-module `npx jscpd < 3%`) and sequential Real-GPU lanes (Lane 1 `gpuSmoke`, Lane 2 `e2a-run --rd 8`, Lane 4 `e2a-live` `warm` `128c/256c` + `cold --quick` with offline audit gate & `rtVoxelCP99Ms <= 1.50 ms`).
+  - Run full GPU-free suite (`build`, `replayTrace`, 10-module `npx jscpd < 3%`) and sequential Real-GPU lanes (Lane 1 `gpuSmoke`, Lane 2 `e2a-run --rd 8`, Lane 4 `e2a-live` `warm` `128c/256c` + `cold --quick` with offline audit gate & `rtVoxelCP99Ms <= 1.50 ms`).
   - Record final verification checkpoint `git note` and hand off to `Track U3.1` polish + joint Human E2E verification and `/conductor-review`. [checkpoint: 83dc33da]

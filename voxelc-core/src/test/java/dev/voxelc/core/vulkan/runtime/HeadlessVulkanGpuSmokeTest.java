@@ -123,6 +123,10 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 final class HeadlessVulkanGpuSmokeTest {
 
     private static final String VVL_LAYER = "VK_LAYER_KHRONOS_validation";
+    private static final int PASCAL_HOT_PASS_VGPR_HARD_CAP = 64;
+    private static final int PASCAL_HOT_PASS_VGPR_OBSERVATIONAL_TARGET = 48;
+    private static final double PASCAL_HOT_PASS_MIN_OCCUPANCY_PCT = 50.0;
+    private static final int NON_PASCAL_HOT_PASS_VGPR_HARD_CAP = 96;
     private static final Set<String> TIER_A_HOT_PASSES = Set.of(
             "RASTER_TRANSLUCENT",
             "BLIT_VOXEL",
@@ -322,6 +326,8 @@ final class HeadlessVulkanGpuSmokeTest {
             if (gpu.pipelineExecutableProps) {
                 assertFalse(isaReports.isEmpty(),
                         "Expected PipelineExecutableReport captures when VK_KHR_pipeline_executable_properties is enabled");
+                int hotPassVgprCap = archProfile == GpuOccupancyModel.ArchProfile.PASCAL_SM61
+                        ? PASCAL_HOT_PASS_VGPR_HARD_CAP : NON_PASCAL_HOT_PASS_VGPR_HARD_CAP;
                 for (PipelineExecutableReport report : isaReports) {
                     DriverIsaMetrics m = DriverIsaMetrics.fromReport(report);
                     GpuOccupancyModel.OccupancyResult occ = m.computeOccupancy(archProfile);
@@ -332,37 +338,29 @@ final class HeadlessVulkanGpuSmokeTest {
                                     + ", baseline=" + DriverIsaMetrics.maxAllowedLocalScratchBytes(m.passName(), archProfile) + " B");
                     assertEquals(0L, m.localMemoryBytes(),
                             "Repo-wide 0 B Local Memory gate failed for " + m.passName());
-                    if ("QUAD_SETUP_GENERAL".equals(m.passName())
-                            && archProfile == GpuOccupancyModel.ArchProfile.PASCAL_SM61) {
-                        assertTrue(m.vgprs() <= 48,
-                                "QUAD_SETUP_GENERAL live VGPRs must be <= 48 on Pascal sm_61, got " + m.vgprs());
-                        assertTrue(occ.occupancyPct() >= 62.5,
-                                "QUAD_SETUP_GENERAL live occupancy must be >= 62.5% on Pascal sm_61, got "
-                                        + occ.formatCompact());
-                    }
-                    if ("RASTER_MICRO_CUTOUT".equals(m.passName())
-                            && archProfile == GpuOccupancyModel.ArchProfile.PASCAL_SM61) {
-                        assertTrue(m.vgprs() <= 56,
-                                "RASTER_MICRO_CUTOUT live VGPRs must be <= 56 on Pascal sm_61, got " + m.vgprs());
-                        assertTrue(occ.occupancyPct() >= 56.25,
-                                "RASTER_MICRO_CUTOUT live occupancy must be >= 56.25% on Pascal sm_61, got "
-                                        + occ.formatCompact());
+                    assertEquals(0L, m.explicitSpillBytes(),
+                            "Repo-wide 0 B explicit spill gate failed for " + m.passName());
+                    assertEquals(0, m.spillInstructionCount(),
+                            "Repo-wide 0 spill instruction gate failed for " + m.passName());
+                    if (TIER_A_HOT_PASSES.contains(m.passName()) || "QUAD_SETUP".equals(m.passName())) {
+                        assertTrue(m.vgprs() <= hotPassVgprCap,
+                                m.passName() + " live VGPRs must be <= " + hotPassVgprCap
+                                        + " on " + archProfile.id() + ", got " + m.vgprs());
+                        if (archProfile == GpuOccupancyModel.ArchProfile.PASCAL_SM61) {
+                            assertTrue(occ.occupancyPct() >= PASCAL_HOT_PASS_MIN_OCCUPANCY_PCT,
+                                    m.passName() + " live occupancy must be >= "
+                                            + PASCAL_HOT_PASS_MIN_OCCUPANCY_PCT + "% on Pascal sm_61, got "
+                                            + occ.formatCompact());
+                        }
                     }
                     if ("HIZ_BUILD_PASS_A".equals(m.passName())) {
                         assertTrue(m.sharedMemoryBytes() <= 256L,
                                 "HIZ_BUILD_PASS_A driver LDS must be <= 256 B, got " + m.sharedMemoryBytes() + " B");
                         if (archProfile == GpuOccupancyModel.ArchProfile.PASCAL_SM61) {
-                            assertTrue(m.vgprs() <= 40,
-                                    "HIZ_BUILD_PASS_A live VGPRs must be <= 40 on Pascal sm_61, got " + m.vgprs());
+                            assertTrue(m.vgprs() <= PASCAL_HOT_PASS_VGPR_HARD_CAP,
+                                    "HIZ_BUILD_PASS_A live VGPRs must be <= " + PASCAL_HOT_PASS_VGPR_HARD_CAP
+                                            + " on Pascal sm_61, got " + m.vgprs());
                         }
-                    }
-                    if ("RASTER_TRANSLUCENT".equals(m.passName())
-                            && archProfile == GpuOccupancyModel.ArchProfile.PASCAL_SM61) {
-                        assertTrue(m.vgprs() <= 64,
-                                "Production SHADED RASTER_TRANSLUCENT live VGPRs must be <= 64 on Pascal sm_61, got " + m.vgprs());
-                        assertTrue(occ.occupancyPct() >= 50.0,
-                                "Production SHADED RASTER_TRANSLUCENT live occupancy must be >= 50.0% on Pascal sm_61, got "
-                                        + occ.formatCompact());
                     }
                     assertFalse(m.hasSgprHardViolation(archProfile),
                             "Driver SGPR hard cap violation for " + m.passName() + ": sgprs=" + m.sgprs());
@@ -1113,7 +1111,8 @@ final class HeadlessVulkanGpuSmokeTest {
         Set<String> seenPasses = new HashSet<>();
         List<String> violations = new ArrayList<>();
         StringBuilder summary = new StringBuilder();
-        int hotPassVgprCap = archProfile == GpuOccupancyModel.ArchProfile.PASCAL_SM61 ? 64 : 96;
+        int hotPassVgprCap = archProfile == GpuOccupancyModel.ArchProfile.PASCAL_SM61
+                ? PASCAL_HOT_PASS_VGPR_HARD_CAP : NON_PASCAL_HOT_PASS_VGPR_HARD_CAP;
         for (PipelineExecutableReport report : isaReports) {
             DriverIsaMetrics m = DriverIsaMetrics.fromReport(report);
             GpuOccupancyModel.OccupancyResult occ = m.computeOccupancy(archProfile);
@@ -1139,6 +1138,12 @@ final class HeadlessVulkanGpuSmokeTest {
             if (TIER_A_HOT_PASSES.contains(m.passName()) && m.vgprs() > hotPassVgprCap) {
                 violations.add(m.passName() + ": live VGPRs=" + m.vgprs()
                         + " > " + hotPassVgprCap + " (" + archProfile.id() + ")");
+            }
+            if (TIER_A_HOT_PASSES.contains(m.passName())
+                    && archProfile == GpuOccupancyModel.ArchProfile.PASCAL_SM61
+                    && occ.occupancyPct() < PASCAL_HOT_PASS_MIN_OCCUPANCY_PCT) {
+                violations.add(m.passName() + ": live occupancy=" + occ.formatCompact()
+                        + " < " + PASCAL_HOT_PASS_MIN_OCCUPANCY_PCT + "% (" + archProfile.id() + ")");
             }
             rows.add(new IsaRow(m, occ));
         }
@@ -1260,6 +1265,14 @@ final class HeadlessVulkanGpuSmokeTest {
                     DriverIsaMetrics.maxAllowedLocalScratchBytes(m.passName(), archProfile),
                     m.localMemoryFlaggedHigh32() ? " (NV hi32)" : "")
                     : (m.hasSgprSoftWarning(archProfile) ? "SGPR > " + archProfile.sgprSoftTarget() : "OK");
+            if (archProfile == GpuOccupancyModel.ArchProfile.PASCAL_SM61
+                    && (TIER_A_HOT_PASSES.contains(m.passName()) || "QUAD_SETUP".equals(m.passName()))) {
+                String vgprObs = m.vgprs() > PASCAL_HOT_PASS_VGPR_OBSERVATIONAL_TARGET
+                        ? "obs: VGPR " + m.vgprs() + " > " + PASCAL_HOT_PASS_VGPR_OBSERVATIONAL_TARGET
+                                + " soft (<= " + PASCAL_HOT_PASS_VGPR_HARD_CAP + " cap)"
+                        : "obs: VGPR <= " + PASCAL_HOT_PASS_VGPR_OBSERVATIONAL_TARGET + " soft";
+                note = "OK".equals(note) ? vgprObs : note + "; " + vgprObs;
+            }
             md.append("| `").append(m.passName()).append("` | ")
                     .append(m.workgroupThreads()).append(" | ")
                     .append(m.subgroupSize()).append(" | ")

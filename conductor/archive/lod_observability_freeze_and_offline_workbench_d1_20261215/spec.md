@@ -40,7 +40,7 @@ Deliver a unified-core, multi-surface **LOD Observability, Freeze & Offline Work
 
 ### FR-2: Streaming & LOD Freeze + Detached Inspection FreeCam (`voxelc-adapter` hook + `voxelc-debug-fabric`)
 - Extract standalone state machine `StreamingFreezeState` (never adding loose state fields onto `>= 1,000L` `ClientFramePipeline`):
-  - When frozen, lock `ClipmapLodManager` ring center at freeze origin and pause `CowSectionStreamDriver`, `SectionUploadController`, `RadialHorizonQuadtreeStreamer`, `evictRetentionSectionsIfDue`, and `onLiveChunkUnloaded` arena eviction;
+  - When frozen, lock `LodDesiredField` / `SectionResidencyCoordinator` ring center at freeze origin and pause `CowSectionStreamDriver`, `SectionUploadController`, `NestedMonotoneResidencyController`, `evictRetentionSectionsIfDue`, and `onLiveChunkUnloaded` arena eviction;
   - On unfreeze, smoothly reconcile all rings, residency, and pending queues back to the live player position.
 - Implement dev-only `InspectionFreeCamController` (`voxelc-debug-fabric` Mixin):
   - Anchors the player entity at the freeze origin (zero Vanilla server chunk loading/unloading, zero biome/fog drift);
@@ -49,7 +49,7 @@ Deliver a unified-core, multi-surface **LOD Observability, Freeze & Offline Work
   - Exposes `/api/control/freeze`, `/api/control/freecam`, and `/api/control/render-filter` for Web Inspector, CLI, and deterministic E2A pose control.
 
 ### FR-3: Live 4-Layer LOD/Quadtree Inspection & X-Ray Enrichment (`voxelc-debug-core` + `voxelc-debug-fabric`)
-- Extract pure read-only `QuadtreeTelemetrySnapshotter` (without bloating `>= 1,000L` `RadialHorizonQuadtreeStreamer`) powering three live inspection endpoints:
+- Extract pure read-only `QuadtreeTelemetrySnapshotter` (without bloating `>= 1,000L` `NestedMonotoneResidencyController` / `SectionResidencyCoordinator`) powering three live inspection endpoints:
   1. **Enriched X-Ray (`/api/inspect/pixel`)**: Appends `lodContext` containing the `L4 -> L1` quadtree path, node states, `desiredLod` vs `actualLod`, `needsLod1Reconcile`, `overlapsLod0`, full vertical VRAM `sy` slot stack, RAM/Disk `pyramid_v5` presence & dirty state, and Vanilla live/light state. When the pixel hits `SKY`, trace the ray through traversed columns to pinpoint which layer failed to supply geometry.
   2. **4-Layer Column Profile (`/api/inspect/column?cx=&cz=`)**: Returns complete vertical `sy` details across Vanilla / VRAM / RAM / Disk, active quadtree node lineage, and `L0..L4` surface/water top-elevation comparison.
   3. **2D Top-Down Quadtree Map (`/api/inspect/lod-map`)**: Returns compact JSON of tiles/columns around the camera/freeze origin with `actualLod`, `desiredLod`, `R0..R4` ring radii, `fine1m` coverage, dirty flags, empty columns, and stale `LOD 0` markers.
@@ -95,7 +95,7 @@ Deliver a unified-core, multi-surface **LOD Observability, Freeze & Offline Work
 | **Offline Audit Throughput** | Single `vclod-inspect audit` over `<= 100 MiB` `pyramid_v5` cache completes in `< 3.0 s` (pure JVM, zero GPU). |
 | **Cross-LOD Water Elevation Step (SSOT)** | Flat-water surface delta across `L1/L2/L3/L4` within the same column `> 0.15 m` flagged as violation (`0` tolerance in E2A gate). |
 | **Vertical Strata Break Definition (SSOT)** | Column has an occupied upper section `sy` while immediately adjacent lower non-empty terrain section `sy - 1` is missing without a valid cross-region boundary exemption (`0` tolerance in E2A gate). |
-| **Code & Architecture Hygiene** | `pmdBlocking` green across all modules, 8-module `npx jscpd < 3%`, zero new loose state fields on `ClientFramePipeline` or `RadialHorizonQuadtreeStreamer`. |
+| **Code & Architecture Hygiene** | `pmdBlocking` green across all modules, 10-module `npx jscpd < 3%`, zero new loose state fields on `ClientFramePipeline` or `NestedMonotoneResidencyController` / `SectionResidencyCoordinator`. |
 
 ---
 

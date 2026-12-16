@@ -538,7 +538,6 @@ public final class PorterDuffPyramidRollup {
         int drop4 = Math.clamp((drop16 + (parentCellDim >>> 1)) / Math.max(1, parentCellDim), 0, QuadData.TOP_DROP4_MASK);
         float op = Math.clamp(Math.max(Math.max(alphaX, alphaZ), alphaY), 0.15f, 1.0f);
         out.copyMaterialsFrom(src, winnerIdx, dstIdx);
-        electOuterCardinalMaterials(src, idx8, src.isFluid(winnerIdx), out, dstIdx);
         out.setCellMetrics(
                 dstIdx, flags,
                 src.topArgb[winnerIdx], src.sideArgb[winnerIdx], src.volumeAlbedo[winnerIdx],
@@ -546,33 +545,141 @@ public final class PorterDuffPyramidRollup {
                 drop4, maxWaterTopSky, op, src.skyVis[winnerIdx],
                 src.fluidAlphaNorm[winnerIdx], src.fluidLumaNorm[winnerIdx],
                 alphaX, alphaY, alphaZ, avgVolFill, rolledSigma);
+        electOuterCardinalMaterials(src, idx8, winnerIdx, src.isFluid(winnerIdx), parentCellDim, out, dstIdx);
     }
 
     private static void electOuterCardinalMaterials(
-            MacroCellAggregator.MacroCellGridSoa src, int[] idx8, boolean winnerFluid,
+            MacroCellAggregator.MacroCellGridSoa src, int[] idx8, int winnerIdx,
+            boolean winnerFluid, int parentCellDim,
             MacroCellAggregator.MacroCellGridSoa out, int dstIdx) {
+        int outTopArgb = src.topArgb[winnerIdx];
+        int outSideArgb = src.sideArgb[winnerIdx];
+        int electedTintedSideArgb = 0;
+        int electedUntintedSideArgb = outSideArgb;
         for (int d = 0; d < 6; d++) {
-            int mask = OUTER_OCTANT_MASK_6[d];
-            int bestCi = -1;
-            int bestWeight = -1;
-            for (int oct = 0; oct < 8; oct++) {
-                if ((mask & (1 << oct)) == 0) {
-                    continue;
-                }
-                int ci = idx8[oct];
-                if (!src.isSolid(ci) || src.isFluid(ci) != winnerFluid || src.faceMat(ci, d) == 0) {
-                    continue;
-                }
-                int w = (src.isStructure(ci) || src.isGlass(ci)) ? VOTE_STRUCTURE : VOTE_NORMAL;
-                if (w > bestWeight) {
-                    bestWeight = w;
-                    bestCi = ci;
-                }
+            int bestCi = pickOuterCardinalChild(src, idx8, OUTER_OCTANT_MASK_6[d], d, winnerFluid);
+            if (bestCi < 0) {
+                continue;
             }
-            if (bestCi >= 0) {
-                out.setFaceMat(dstIdx, d, src.faceMat(bestCi, d));
-                out.setFaceTinted(dstIdx, d, src.isFaceTinted(bestCi, d));
+            int mat = src.faceMat(bestCi, d);
+            boolean faceTinted = src.isFaceTinted(bestCi, d);
+            out.setFaceMat(dstIdx, d, mat);
+            out.setFaceTinted(dstIdx, d, faceTinted);
+            if (d == 2) {
+                outTopArgb = src.topArgb[bestCi];
+                syncTopFloraFlag(out, dstIdx, src.isFloraSplatted(bestCi));
+            } else if (faceTinted) {
+                int cand = resolveTintedSideColor(src, bestCi);
+                if (electedTintedSideArgb == 0 || (isWhiteRgb(electedTintedSideArgb) && !isWhiteRgb(cand))) {
+                    electedTintedSideArgb = cand;
+                }
+            } else if (d != 3) {
+                electedUntintedSideArgb = src.sideArgb[bestCi];
             }
         }
+        if (parentCellDim >= 4) {
+            normalizeRimmedSoilSidesAtLod2Plus(out, dstIdx);
+        }
+        if (out.isFaceTinted(dstIdx, 2) && isWhiteRgb(outTopArgb)) {
+            outTopArgb = findFallbackNonWhiteTint(src, idx8, winnerFluid, true, outTopArgb);
+        }
+        boolean anyNonUpTinted = (out.faceTintMask(dstIdx) & 0b111011) != 0;
+        if (anyNonUpTinted) {
+            int candidate = electedTintedSideArgb != 0 ? electedTintedSideArgb : outSideArgb;
+            outSideArgb = isWhiteRgb(candidate)
+                    ? findFallbackNonWhiteTint(src, idx8, winnerFluid, false, candidate)
+                    : candidate;
+        } else {
+            outSideArgb = electedUntintedSideArgb;
+        }
+        out.topArgb[dstIdx] = outTopArgb;
+        out.sideArgb[dstIdx] = outSideArgb;
+    }
+
+    private static int pickOuterCardinalChild(
+            MacroCellAggregator.MacroCellGridSoa src, int[] idx8, int mask, int dir, boolean winnerFluid) {
+        int bestCi = -1;
+        int bestWeight = -1;
+        for (int oct = 0; oct < 8; oct++) {
+            if ((mask & (1 << oct)) == 0) {
+                continue;
+            }
+            int ci = idx8[oct];
+            if (!src.isSolid(ci) || src.isFluid(ci) != winnerFluid || src.faceMat(ci, dir) == 0) {
+                continue;
+            }
+            int w = (src.isStructure(ci) || src.isGlass(ci)) ? VOTE_STRUCTURE : VOTE_NORMAL;
+            if (w > bestWeight) {
+                bestWeight = w;
+                bestCi = ci;
+            }
+        }
+        return bestCi;
+    }
+
+    private static void syncTopFloraFlag(MacroCellAggregator.MacroCellGridSoa out, int dstIdx, boolean floraSplatted) {
+        int cur = out.flags[dstIdx] & 0xFFFF;
+        out.flags[dstIdx] = (short) (floraSplatted
+                ? (cur | MacroCellAggregator.FLAG_FLORA_SPLATTED)
+                : (cur & ~MacroCellAggregator.FLAG_FLORA_SPLATTED));
+    }
+
+    private static void normalizeRimmedSoilSidesAtLod2Plus(MacroCellAggregator.MacroCellGridSoa out, int dstIdx) {
+        int downMat = out.faceMat(dstIdx, 3);
+        if (downMat == 0) {
+            return;
+        }
+        boolean downTinted = out.isFaceTinted(dstIdx, 3);
+        for (int d = 0; d < 6; d++) {
+            if (d == 2 || d == 3) {
+                continue;
+            }
+            if (MacroCellAggregator.shouldReplaceRimmedSoilSideWithBottom(out, dstIdx, out.faceMat(dstIdx, d))) {
+                out.setFaceMat(dstIdx, d, downMat);
+                out.setFaceTinted(dstIdx, d, downTinted);
+            }
+        }
+    }
+
+    private static int resolveTintedSideColor(MacroCellAggregator.MacroCellGridSoa src, int ci) {
+        int side = src.sideArgb[ci];
+        if (!isWhiteRgb(side)) {
+            return side;
+        }
+        int top = src.topArgb[ci];
+        return (src.isFaceTinted(ci, 2) && !isWhiteRgb(top)) ? top : side;
+    }
+
+    private static int findFallbackNonWhiteTint(
+            MacroCellAggregator.MacroCellGridSoa src, int[] idx8, boolean winnerFluid, boolean preferTop, int fallback) {
+        for (int oct = 0; oct < 8; oct++) {
+            int ci = idx8[oct];
+            if (!src.isSolid(ci) || src.isFluid(ci) != winnerFluid) {
+                continue;
+            }
+            if (preferTop && src.isFaceTinted(ci, 2) && !isWhiteRgb(src.topArgb[ci])) {
+                return src.topArgb[ci];
+            }
+            if (!preferTop && (src.faceTintMask(ci) & 0b111011) != 0 && !isWhiteRgb(src.sideArgb[ci])) {
+                return src.sideArgb[ci];
+            }
+        }
+        for (int oct = 0; oct < 8; oct++) {
+            int ci = idx8[oct];
+            if (!src.isSolid(ci) || src.isFluid(ci) != winnerFluid) {
+                continue;
+            }
+            if (src.isFaceTinted(ci, 2) && !isWhiteRgb(src.topArgb[ci])) {
+                return src.topArgb[ci];
+            }
+            if ((src.faceTintMask(ci) & 0b111011) != 0 && !isWhiteRgb(src.sideArgb[ci])) {
+                return src.sideArgb[ci];
+            }
+        }
+        return fallback;
+    }
+
+    private static boolean isWhiteRgb(int argb) {
+        return (argb & 0x00FFFFFF) == 0x00FFFFFF;
     }
 }

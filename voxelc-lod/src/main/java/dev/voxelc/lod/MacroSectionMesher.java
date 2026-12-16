@@ -177,9 +177,14 @@ public final class MacroSectionMesher {
                     }
                     int sampledLight = st.accumulateLight(grid, idx, d, x, y, z, dx, dy, dz, isTop);
                     int matId = grid.faceMat(idx, d);
+                    boolean biomeTint = grid.isFaceTinted(idx, d);
+                    if (isSideFace && st.lodLevel >= 2
+                            && MacroCellAggregator.shouldReplaceRimmedSoilSideWithBottom(grid, idx, matId)) {
+                        matId = grid.faceMat(idx, 3);
+                        biomeTint = grid.isFaceTinted(idx, 3);
+                    }
                     int faceArgb = isTop ? grid.topArgb[idx] : grid.sideArgb[idx];
                     int drop4 = grid.topDrop4(idx);
-                    boolean biomeTint = grid.isFaceTinted(idx, d);
                     boolean isWater = grid.isFluid(idx) && grid.isTranslucentFluid(idx);
                     int biomeIdx = biomeTint ? interner.intern(faceArgb, isWater) : 0;
                     int facePorosityAo = resolveFacePorosityAo(grid, idx, d, x, y, z, dim);
@@ -371,7 +376,8 @@ public final class MacroSectionMesher {
                 }
                 int x = coordX(d, slice, u, v), z = coordZ(d, slice, u, v);
                 int topIdx = grid.index(x, v, z);
-                boolean selfFloorSolid = grid.isTerrainSolid(topIdx) || grid.hasBoundarySolidAnchor(topIdx);
+                boolean selfFloorSolid = !grid.isFluid(topIdx)
+                        && (grid.isTerrainSolid(topIdx) || grid.hasBoundarySolidAnchor(topIdx));
                 if (!selfFloorSolid) {
                     continue;
                 }

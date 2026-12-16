@@ -1489,9 +1489,13 @@ public final class VclodV5Codec {
             int sy0 = oy + (((b >>> 2) & 1) << subShift);
             markBoundaryBox(mask, 0, sx0, sx0 + subExtentMinus1, sy0, sy0 + subExtentMinus1, sz0, sz0 + subExtentMinus1);
         }
-        boolean trackSidecarDrop = (childDimLimit == 8 && child.volumetricSidecar().length > 0);
-        if (trackSidecarDrop) {
+        boolean hasSidecar = child.volumetricSidecar().length > 0;
+        boolean trackSidecarDrop8 = (childDimLimit == 8 && hasSidecar);
+        boolean trackSidecarDrop16 = (childDimLimit == 16 && hasSidecar);
+        if (trackSidecarDrop8) {
             Arrays.fill(scratch.scDropped, 0L);
+        } else if (trackSidecarDrop16) {
+            Arrays.fill(scratch.scDropped16, 0L);
         }
         boolean fine = child.fine1m();
         int[] vq = child.packedVoxelQuads();
@@ -1528,27 +1532,42 @@ public final class VclodV5Codec {
                 }
                 markBoundaryBox(mask, 16, px0, ox + (cx1 >>> 1), py1, py1, pz0, oz + (cz1 >>> 1));
             }
-            if (trackSidecarDrop && hasDrop && dir == 2) {
-                int sMinX = cx0 >>> (fine ? 1 : 0);
-                int sMaxX = Math.min(7, (cx0 + spanX - 1) >>> (fine ? 1 : 0));
-                int sCy = Math.min(7, cy0 >>> (fine ? 1 : 0));
-                int sMinZ = cz0 >>> (fine ? 1 : 0);
-                int sMaxZ = Math.min(7, (cz0 + spanZ - 1) >>> (fine ? 1 : 0));
-                for (int sz = sMinZ; sz <= sMaxZ; sz++) {
-                    for (int sx = sMinX; sx <= sMaxX; sx++) {
-                        scratch.scDropped[sCy] |= 1L << ((sz << 3) | sx);
+            if (hasDrop && dir == 2) {
+                if (trackSidecarDrop8) {
+                    int sMinX = cx0 >>> (fine ? 1 : 0);
+                    int sMaxX = Math.min(7, (cx0 + spanX - 1) >>> (fine ? 1 : 0));
+                    int sCy = Math.min(7, cy0 >>> (fine ? 1 : 0));
+                    int sMinZ = cz0 >>> (fine ? 1 : 0);
+                    int sMaxZ = Math.min(7, (cz0 + spanZ - 1) >>> (fine ? 1 : 0));
+                    for (int sz = sMinZ; sz <= sMaxZ; sz++) {
+                        for (int sx = sMinX; sx <= sMaxX; sx++) {
+                            scratch.scDropped[sCy] |= 1L << ((sz << 3) | sx);
+                        }
                     }
+                } else if (trackSidecarDrop16) {
+                    markDroppedGrid16Rect(scratch.scDropped16, cx0, cy0, cz0, cx1, cz1);
                 }
             }
         }
-        if (trackSidecarDrop) {
+        if (trackSidecarDrop8 || trackSidecarDrop16) {
             markSidecarBoundarySlices(mask, child, ox, oy, oz, childDimLimit, scratch);
+        }
+    }
+
+    private static void markDroppedGrid16Rect(long[] dropped16, int x0, int y, int z0, int x1, int z1) {
+        int cy = Math.clamp(y, 0, 15);
+        for (int cz = Math.max(0, z0); cz <= Math.min(15, z1); cz++) {
+            int wIdx = (cy << 2) | (cz >>> 2);
+            int zShift = (cz & 3) << 4;
+            for (int cx = Math.max(0, x0); cx <= Math.min(15, x1); cx++) {
+                dropped16[wIdx] |= 1L << (zShift | cx);
+            }
         }
     }
 
     private static void markSidecarBoundarySlices(
             long[] mask, PageNodeEntry child, int ox, int oy, int oz, int childDimLimit, RollupScratch scratch) {
-        if (childDimLimit != 8 || child.volumetricSidecar().length == 0) {
+        if ((childDimLimit != 8 && childDimLimit != 16) || child.volumetricSidecar().length == 0) {
             return;
         }
         int span = childDimLimit >>> 1;
@@ -1561,6 +1580,17 @@ public final class VclodV5Codec {
         }
         if (!VolumetricSidecar.decodeInto(
                 child.volumetricSidecar(), scratch.scSolid, scratch.scFluid, scratch.scOptMask, scratch.scOptWords)) {
+            return;
+        }
+        if (childDimLimit == 16) {
+            if (VolumetricSidecar.decodeExactGrid16Masks(
+                    child.volumetricSidecar(), scratch.scSolid4096, scratch.scFluid4096)) {
+                markExactGrid16SidecarBoundarySlices(
+                        mask, ox, oy, oz, needWest, needEast, needNorth, needSouth, scratch);
+            } else {
+                markSummary8SidecarForGrid16Child(
+                        mask, ox, oy, oz, needWest, needEast, needNorth, needSouth, scratch);
+            }
             return;
         }
         for (int cy = 0; cy < 8; cy++) {
@@ -1619,6 +1649,111 @@ public final class VclodV5Codec {
                     if ((row0 & (1L << cx)) != 0L) {
                         int px = ox + (cx >>> 1);
                         markFaceRect(mask, baseOff + 12, px, px, py, py);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void markExactGrid16SidecarBoundarySlices(
+            long[] mask, int ox, int oy, int oz,
+            boolean needWest, boolean needEast, boolean needNorth, boolean needSouth, RollupScratch scratch) {
+        long[] solid = scratch.scSolid4096;
+        long[] fluid = scratch.scFluid4096;
+        long[] opt8 = scratch.scOptMask;
+        long[] dropped = scratch.scDropped16;
+        for (int cy = 0; cy < 16; cy++) {
+            int py = oy + (cy >>> 1);
+            boolean upperHalf = (cy & 1) == 1;
+            long optY = opt8[cy >>> 1];
+            if (needEast || needWest) {
+                for (int cz = 0; cz < 16; cz++) {
+                    int wIdx = (cy << 2) | (cz >>> 2);
+                    int zShift = (cz & 3) << 4;
+                    int pz = oz + (cz >>> 1);
+                    if (needEast && isExactGrid16BoundaryOccluder(solid, fluid, optY, wIdx, zShift, 15, cz)) {
+                        int baseOff = (upperHalf && ((dropped[wIdx] & (1L << (zShift | 15))) == 0L)) ? 0 : 16;
+                        markFaceRect(mask, baseOff, pz, pz, py, py);
+                    }
+                    if (needWest && isExactGrid16BoundaryOccluder(solid, fluid, optY, wIdx, zShift, 0, cz)) {
+                        int baseOff = (upperHalf && ((dropped[wIdx] & (1L << zShift)) == 0L)) ? 0 : 16;
+                        markFaceRect(mask, baseOff + 4, pz, pz, py, py);
+                    }
+                }
+            }
+            if (needSouth) {
+                int wIdx = (cy << 2) | 3;
+                int zShift = 3 << 4;
+                for (int cx = 0; cx < 16; cx++) {
+                    if (isExactGrid16BoundaryOccluder(solid, fluid, optY, wIdx, zShift, cx, 15)) {
+                        int baseOff = (upperHalf && ((dropped[wIdx] & (1L << (zShift | cx))) == 0L)) ? 0 : 16;
+                        int px = ox + (cx >>> 1);
+                        markFaceRect(mask, baseOff + 8, px, px, py, py);
+                    }
+                }
+            }
+            if (needNorth) {
+                int wIdx = cy << 2;
+                for (int cx = 0; cx < 16; cx++) {
+                    if (isExactGrid16BoundaryOccluder(solid, fluid, optY, wIdx, 0, cx, 0)) {
+                        int baseOff = (upperHalf && ((dropped[wIdx] & (1L << cx)) == 0L)) ? 0 : 16;
+                        int px = ox + (cx >>> 1);
+                        markFaceRect(mask, baseOff + 12, px, px, py, py);
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean isExactGrid16BoundaryOccluder(
+            long[] solid4096, long[] fluid4096, long optY, int wIdx, int zShift, int cx, int cz) {
+        long bit16 = 1L << (zShift | cx);
+        if ((fluid4096[wIdx] & bit16) != 0L) {
+            return true;
+        }
+        if ((solid4096[wIdx] & bit16) == 0L) {
+            return false;
+        }
+        long optBit = 1L << (((cz >>> 1) << 3) | (cx >>> 1));
+        return (optY & optBit) == 0L;
+    }
+
+    private static void markSummary8SidecarForGrid16Child(
+            long[] mask, int ox, int oy, int oz,
+            boolean needWest, boolean needEast, boolean needNorth, boolean needSouth, RollupScratch scratch) {
+        for (int cy = 0; cy < 8; cy++) {
+            long occ = (scratch.scSolid[cy] & ~scratch.scOptMask[cy]) | scratch.scFluid[cy];
+            if (occ == 0L) {
+                continue;
+            }
+            int py = oy + cy;
+            if (needEast) {
+                for (int cz = 0; cz < 8; cz++) {
+                    if ((occ & (1L << ((cz << 3) | 7))) != 0L) {
+                        markFaceRect(mask, 0, oz + cz, oz + cz, py, py);
+                    }
+                }
+            }
+            if (needWest) {
+                for (int cz = 0; cz < 8; cz++) {
+                    if ((occ & (1L << (cz << 3))) != 0L) {
+                        markFaceRect(mask, 4, oz + cz, oz + cz, py, py);
+                    }
+                }
+            }
+            if (needSouth) {
+                long row7 = occ >>> 56;
+                for (int cx = 0; cx < 8; cx++) {
+                    if ((row7 & (1L << cx)) != 0L) {
+                        markFaceRect(mask, 8, ox + cx, ox + cx, py, py);
+                    }
+                }
+            }
+            if (needNorth) {
+                long row0 = occ & 0xFFL;
+                for (int cx = 0; cx < 8; cx++) {
+                    if ((row0 & (1L << cx)) != 0L) {
+                        markFaceRect(mask, 12, ox + cx, ox + cx, py, py);
                     }
                 }
             }
@@ -1695,6 +1830,7 @@ public final class VclodV5Codec {
         final int[] scOptWords = new int[512];
         final long[] scSolid4096 = new long[64];
         final long[] scFluid4096 = new long[64];
+        final long[] scDropped16 = new long[64];
         final int[] scOptByCell512 = new int[512];
         final float[] deltaXzY2 = new float[2];
     }
@@ -2412,7 +2548,7 @@ public final class VclodV5Codec {
                     grid.setFaceMat(idx, dir, matId);
                     grid.setFaceTinted(idx, dir, biomeTint);
                 }
-                if (dir != 3) {
+                if (dir != 3 && (biomeTint || (grid.faceTintMask(idx) & 0b111011) == 0)) {
                     grid.sideArgb[idx] = argb;
                 }
             }

@@ -34,6 +34,7 @@ public final class MacroCellAggregator {
     static final int FLAG_CANOPY = 1 << 10;
     static final int FLAG_STRUCTURE = 1 << 11;
     static final int FLAG_FLUID_INSET = 1 << 12;
+    static final int FLAG_VERTICAL_LOG = 1 << 13;
 
     static final int PROXY_P0 = 1;
     static final int PROXY_P1 = 1 << 1;
@@ -150,6 +151,7 @@ public final class MacroCellAggregator {
         boolean isCanopy(int i) { return (flags[i] & FLAG_CANOPY) != 0; }
         boolean isStructure(int i) { return (flags[i] & FLAG_STRUCTURE) != 0; }
         boolean isFluidInset(int i) { return (flags[i] & FLAG_FLUID_INSET) != 0; }
+        boolean isVerticalLog(int i) { return (flags[i] & FLAG_VERTICAL_LOG) != 0; }
         int topDrop4(int i) { return topDrop4[i] & 0xF; }
         int exposedWaterTopSky(int i) { return exposedWaterTopSky[i] & 0xF; }
         int emittedLight(int i) { return emittedLight[i] & 0xF; }
@@ -694,6 +696,44 @@ public final class MacroCellAggregator {
                 || (dir != 3 && BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(flags));
     }
 
+    /**
+     * Returns {@code true} for top-rimmed soil blocks ({@code grass_block}, {@code mycelium},
+     * {@code podzol}, {@code crimson_nylium}, {@code warped_nylium}) whose horizontal side sprite
+     * carries a 1 m top rim over a distinct bottom substrate ({@code dirt} / {@code netherrack})
+     * that would repeat into zebra stripes across {@code L2+} ({@code >= 4 m}) vertical quads.
+     */
+    static boolean isTopRimmedSoilState(BlockStateDescriptorTable descriptors, int sid, long flags) {
+        if (!BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags)
+                || BlockStateFlagBit.STRUCTURE.isSet(flags)
+                || BlockStateFlagBit.VERTICAL_LOG.isSet(flags)
+                || BlockStateFlagBit.FOLIAGE_CANOPY.isSet(flags)
+                || BlockStateFlagBit.FLUID.isSet(flags)
+                || BlockStateFlagBit.GLASS_SHELL.isSet(flags)
+                || BlockStateFlagBit.VERTICAL_COLUMN.isSet(flags)) {
+            return false;
+        }
+        int downMat = descriptors.faceMat(sid, 3);
+        if (downMat == 0) {
+            return false;
+        }
+        return descriptors.faceMat(sid, 0) != downMat && descriptors.faceMat(sid, 2) != downMat;
+    }
+
+    /**
+     * Returns {@code true} when a macro-cell's horizontal side material at {@code L2+} should be
+     * mapped to its bottom substrate {@code faceMat(DOWN)} to eliminate vertical rim zebra stripes
+     * while preserving logs ({@code UP == DOWN} or {@code FLAG_VERTICAL_LOG}) and structures.
+     */
+    static boolean shouldReplaceRimmedSoilSideWithBottom(MacroCellGridSoa grid, int idx, int sideMat) {
+        if (grid.isStructure(idx) || grid.isCanopy(idx) || grid.isFluid(idx)
+                || grid.isGlass(idx) || grid.isVerticalLog(idx)) {
+            return false;
+        }
+        int downMat = grid.faceMat(idx, 3);
+        int upMat = grid.faceMat(idx, 2);
+        return downMat != 0 && sideMat != downMat && upMat != downMat;
+    }
+
     private static final class VoteChannel {
         private static final int MAX_DIR_BUCKETS = 8;
         final int[] dirMats = new int[6 * MAX_DIR_BUCKETS];
@@ -1212,7 +1252,7 @@ public final class MacroCellAggregator {
                 return;
             }
             if (acc.solidFillCount > 0) {
-                writeSolidCell(acc, descriptors, solidFill, grassTintArgb, alphaX, alphaY, alphaZ, out, idx);
+                writeSolidCell(acc, lodLevel, descriptors, solidFill, grassTintArgb, alphaX, alphaY, alphaZ, out, idx);
                 return;
             }
             if (acc.fluid.samples > 0) {
@@ -1229,12 +1269,12 @@ public final class MacroCellAggregator {
             float minColDensity = 0.125f;
             float colDensity = (float) acc.column.samples / (float) acc.vol;
             if (acc.maxVerticalCol >= Math.max(1, acc.n / 2) && acc.column.samples > 0 && colDensity >= minColDensity) {
-                boolean tinted = acc.column.anyTinted;
+                int mask6 = acc.column.resolveIntoGrid(out, idx);
+                boolean tinted = acc.column.anyTinted || mask6 != 0;
                 int colTint = tinted ? grassTintArgb : 0xFFFFFFFF;
                 float op = Math.clamp((float) acc.maxVerticalCol / (float) acc.n, 0.45f, 1.0f);
                 int effectiveMaxY = Math.max(acc.column.maxY, acc.maxBoundarySolidY);
                 int cellFlags = FLAG_SOLID | (acc.hasBoundarySolid ? FLAG_BOUNDARY_SOLID_ANCHOR : 0);
-                acc.column.resolveIntoGrid(out, idx);
                 out.setCellMetrics(idx, cellFlags,
                         colTint, colTint, acc.column.avgArgb(), 2, acc.maxEmit,
                         acc.hasBoundarySolid ? packCellDrop4(acc.n, effectiveMaxY) : 0, 0, op, 1.0f - op * 0.5f,
@@ -1271,7 +1311,8 @@ public final class MacroCellAggregator {
     private static void writeCanopyCell(
             CellAccum acc, float canopySurvival, float effectiveSigma,
             float alphaX, float alphaY, float alphaZ, int foliageTintArgb, MacroCellGridSoa out, int idx) {
-        int faceTint = acc.canopy.anyTinted ? foliageTintArgb : 0xFFFFFFFF;
+        int mask6 = acc.canopy.resolveIntoGrid(out, idx);
+        int faceTint = (acc.canopy.anyTinted || mask6 != 0) ? foliageTintArgb : 0xFFFFFFFF;
         int ao = Math.clamp(Math.round((1.0f - canopySurvival * 0.55f) * 3.0f), 1, 3);
         int effectiveMaxY = Math.max(acc.canopy.maxY, acc.maxBoundarySolidY);
         int cellFlags = FLAG_SOLID | FLAG_CANOPY
@@ -1279,7 +1320,6 @@ public final class MacroCellAggregator {
         float volFill = (float) (acc.canopy.samples + acc.verticalLogCount) / (float) acc.vol;
         // Store per-column normalized optical depth (effectiveSigma / slice) so 2x2x2 rollup (sum/4) is scale-invariant.
         float perColumnSigma = (float) (effectiveSigma / (double) Math.max(1, acc.slice));
-        acc.canopy.resolveIntoGrid(out, idx);
         out.setCellMetrics(idx, cellFlags,
                 faceTint, faceTint, acc.canopy.avgArgb(), ao, acc.maxEmit,
                 packCellDrop4(acc.n, effectiveMaxY), 0, canopySurvival, 1.0f - canopySurvival * 0.7f, 0f, 0f,
@@ -1290,7 +1330,8 @@ public final class MacroCellAggregator {
             CellAccum acc, float solidFill, int lodLevel, int waterTintArgb,
             boolean aboveHasFluid, int waterDepthBlocks, int seabedRgb,
             float alphaX, float alphaY, float alphaZ, MacroCellGridSoa out, int idx) {
-        boolean tinted = acc.fluid.anyTinted;
+        int mask6 = acc.fluid.resolveIntoGrid(out, idx);
+        boolean tinted = acc.fluid.anyTinted || mask6 != 0;
         boolean translucent = acc.fluid.anyTranslucent;
         boolean exposedTop = (acc.fluid.maxY < acc.n - 1) || !aboveHasFluid;
         int effectiveMaxY = Math.max(acc.fluid.maxY, acc.maxBoundarySolidY);
@@ -1309,7 +1350,6 @@ public final class MacroCellAggregator {
                 | (exposedTop ? FLAG_EXPOSED_WATER_TOP : 0)
                 | (allowFluidInset ? FLAG_FLUID_INSET : 0)
                 | (acc.hasBoundarySolid ? FLAG_BOUNDARY_SOLID_ANCHOR : 0);
-        acc.fluid.resolveIntoGrid(out, idx);
         out.setCellMetrics(idx, cellFlags,
                 faceTint, faceTint, acc.fluid.avgArgb(), macroWaterHueOrAo, acc.maxEmit,
                 packCellDrop4(acc.n, effectiveMaxY), 0, op,
@@ -1318,13 +1358,14 @@ public final class MacroCellAggregator {
     }
 
     private static void writeSolidCell(
-            CellAccum acc, BlockStateDescriptorTable descriptors, float solidFill, int grassTintArgb,
+            CellAccum acc, int lodLevel, BlockStateDescriptorTable descriptors, float solidFill, int grassTintArgb,
             float alphaX, float alphaY, float alphaZ, MacroCellGridSoa out, int idx) {
         acc.solid.resetDirBuckets();
         int rayLen = Math.min(acc.slice, 256);
         int dstBase = idx * 6;
         int tintMask = 0;
         for (int d = 0; d < 6; d++) {
+            boolean isHorizontalSide = (d == 0 || d == 1 || d == 4 || d == 5);
             int offBase = d * 256;
             boolean hasExposedRay = false;
             for (int col = 0; col < rayLen; col++) {
@@ -1339,10 +1380,15 @@ public final class MacroCellAggregator {
                     continue;
                 }
                 long vf = descriptors.flags(sid);
-                boolean gs = BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(vf);
-                int w = BlockStateFlagBit.STRUCTURE.isSet(vf) ? 5 : (gs ? 4 : 2);
-                acc.solid.recordDirVote(d, resolveDirMat(descriptors, sid, d), w,
-                        resolveDirTinted(descriptors, sid, vf, d), d != 3 && gs);
+                if (lodLevel >= 2 && isHorizontalSide && isTopRimmedSoilState(descriptors, sid, vf)) {
+                    acc.solid.recordDirVote(d, resolveDirMat(descriptors, sid, 3), 2,
+                            resolveDirTinted(descriptors, sid, vf, 3), false);
+                } else {
+                    boolean gs = BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(vf);
+                    int w = BlockStateFlagBit.STRUCTURE.isSet(vf) ? 5 : (gs ? 4 : 2);
+                    acc.solid.recordDirVote(d, resolveDirMat(descriptors, sid, d), w,
+                            resolveDirTinted(descriptors, sid, vf, d), d != 3 && gs);
+                }
             }
             int win = acc.solid.winSlot(d);
             if (win >= 0) {
@@ -1358,7 +1404,7 @@ public final class MacroCellAggregator {
         boolean hasExposed = acc.solid.samples > 0;
         int volumeAlbedo = hasExposed ? acc.solid.avgArgb() : acc.fallbackArgb;
         int topColor = (tintMask & (1 << 2)) != 0 ? grassTintArgb : 0xFFFFFFFF;
-        int sideColor = (tintMask & 0b110011) != 0 ? grassTintArgb : 0xFFFFFFFF;
+        int sideColor = (tintMask & 0b111011) != 0 ? grassTintArgb : 0xFFFFFFFF;
         boolean splatted = false;
 
         double normFlora = acc.floraWeightedSum / (double) acc.slice;
@@ -1380,6 +1426,7 @@ public final class MacroCellAggregator {
         float op = Math.clamp(Math.max(solidFill * 1.25f, Math.max(Math.max(alphaX, alphaZ), alphaY)), 0.5f, 1.0f);
         int cellFlags = FLAG_SOLID | FLAG_TERRAIN_SOLID
                 | (acc.structureCount > 0 ? FLAG_STRUCTURE : 0)
+                | (acc.verticalLogCount > 0 ? FLAG_VERTICAL_LOG : 0)
                 | (splatted ? FLAG_FLORA_SPLATTED : 0)
                 | (acc.hasBoundarySolid ? FLAG_BOUNDARY_SOLID_ANCHOR : 0);
         // Use acc.maxSolidY (not acc.solid.maxY): an unexposed solid block above exposed lower rock

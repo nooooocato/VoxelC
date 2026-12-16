@@ -976,19 +976,23 @@ public final class ProbeCommand {
         return t > 0.008856 ? Math.cbrt(t) : (7.787 * t) + (16.0 / 116.0);
     }
 
-    /** Rejects forged/incomplete verdicts lacking exact orchestrator nonce, clean VVL, or verified teardown. */
+    /** Rejects forged/incomplete verdicts lacking exact orchestrator nonce, clean VVL, top-level passed=true, or verified teardown. */
     public static boolean validateVerdictJson(String expectedNonce, String json) {
         if (expectedNonce == null || expectedNonce.isBlank() || json == null || json.isBlank()) {
             return false;
         }
-        String echoed = CliSupport.extractStr(json, "nonce", "");
-        long pid = VoxelCDebugCli.extractLong(json, "pid", -1L);
-        int vvl = VoxelCDebugCli.extractInt(json, "vvlVoxelCErrorCount", -1);
+        Map<String, Object> root = CliSupport.parseJsonObject(json);
+        if (root.isEmpty()) {
+            return false;
+        }
+        String echoed = CliSupport.jsonStr(root, "nonce", "");
+        long pid = CliSupport.jsonLong(root, "pid", -1L);
+        int vvl = CliSupport.jsonInt(root, "vvlVoxelCErrorCount", -1);
         return expectedNonce.equals(echoed)
                 && pid > 0L
                 && vvl == 0
-                && json.contains("\"passed\":true")
-                && json.contains("\"teardownVerified\":true");
+                && Boolean.TRUE.equals(root.get("passed"))
+                && Boolean.TRUE.equals(root.get("teardownVerified"));
     }
 
     /** Computes exact Minecraft horizontal forward flight vector {@code [dx, dz]} for {@code yawDeg} and {@code speed}. */
@@ -1223,8 +1227,9 @@ public final class ProbeCommand {
         if (warmIter && runPassed && vvlCount == 0 && pid > 0L) {
             return 0;
         }
-        if (!validateVerdictJson(nonce, verdict)) {
-            err.println("[E2A_VERDICT_INVALID] Verdict failed nonce/VVL/teardown verification: " + verdictPath);
+        if (!finalPassed || !validateVerdictJson(nonce, verdict)) {
+            err.println("[E2A_VERDICT_INVALID] Verdict failed gate/nonce/VVL/teardown verification (passed="
+                    + finalPassed + "): " + verdictPath);
             return 1;
         }
         return 0;

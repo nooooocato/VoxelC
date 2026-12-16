@@ -101,6 +101,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private double lastRetentionCamZ = Double.NaN;
     private long postTeleportImmediateSweepUntilFrame = Long.MIN_VALUE;
     private long lastRetentionCheckFrame = Long.MIN_VALUE;
+    private long lastRetentionSweepFrame = Long.MIN_VALUE;
     private long lastVisibilityPollFrame = Long.MIN_VALUE;
     private boolean closed;
 
@@ -490,6 +491,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
 
     void onUnfreezeReconcile() {
         lastRetentionCheckFrame = Long.MIN_VALUE;
+        lastRetentionSweepFrame = Long.MIN_VALUE;
         lastRetentionCamSecX = Integer.MIN_VALUE;
         lastRetentionCamSecZ = Integer.MIN_VALUE;
         lastHorizonStepCamX = Double.NaN;
@@ -571,13 +573,16 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             postTeleportImmediateSweepUntilFrame = frameIndex + POST_TELEPORT_IMMEDIATE_SWEEP_FRAMES;
         }
         boolean inTeleportSweepWindow = hardTeleport || frameIndex <= postTeleportImmediateSweepUntilFrame;
-        boolean teleported = hardTeleport || lastRetentionCamSecX == Integer.MIN_VALUE
-                || Math.max(Math.abs(camSecX - lastRetentionCamSecX), Math.abs(camSecZ - lastRetentionCamSecZ)) >= 2;
+        boolean movedChunk = lastRetentionCamSecX == Integer.MIN_VALUE
+                || camSecX != lastRetentionCamSecX || camSecZ != lastRetentionCamSecZ;
+        boolean periodicSweepDue = lastRetentionSweepFrame == Long.MIN_VALUE
+                || (frameIndex - lastRetentionSweepFrame) >= 120L;
         lastRetentionCamX = camX;
         lastRetentionCamZ = camZ;
-        if (!inTeleportSweepWindow && !teleported && (frameIndex % 10L) != 0L) {
+        if (!inTeleportSweepWindow && !movedChunk && !periodicSweepDue) {
             return;
         }
+        lastRetentionSweepFrame = frameIndex;
         lastRetentionCamSecX = camSecX;
         lastRetentionCamSecZ = camSecZ;
         // Keep macro LODs across 360-deg horizon [0 .. max(liveRd, effectiveHorizonDist) + 2].
@@ -761,6 +766,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         lastRetentionCamZ = Double.NaN;
         postTeleportImmediateSweepUntilFrame = Long.MIN_VALUE;
         lastRetentionCheckFrame = Long.MIN_VALUE;
+        lastRetentionSweepFrame = Long.MIN_VALUE;
         lastVisibilityPollFrame = Long.MIN_VALUE;
         lastHorizonStepCamX = Double.NaN;
         lastHorizonStepDataRev = Long.MIN_VALUE;

@@ -21,8 +21,12 @@ final class StwGcTelemetryTrackerTest {
         assertTrue(StwGcTelemetryTracker.isStwPauseCollector("G1 Young Generation"));
         assertTrue(StwGcTelemetryTracker.isStwPauseCollector("G1 Old Generation"));
         assertTrue(StwGcTelemetryTracker.isStwPauseCollector("ZGC Pauses"));
+        assertTrue(StwGcTelemetryTracker.isStwPauseCollector("ZGC Minor Pauses"));
+        assertTrue(StwGcTelemetryTracker.isStwPauseCollector("ZGC Major Pauses"));
         assertFalse(StwGcTelemetryTracker.isStwPauseCollector("G1 Concurrent GC"));
         assertFalse(StwGcTelemetryTracker.isStwPauseCollector("ZGC Cycles"));
+        assertFalse(StwGcTelemetryTracker.isStwPauseCollector("ZGC Minor Cycles"));
+        assertFalse(StwGcTelemetryTracker.isStwPauseCollector("ZGC Major Cycles"));
         assertFalse(StwGcTelemetryTracker.isStwPauseCollector("Shenandoah Cycles"));
         assertFalse(StwGcTelemetryTracker.isStwPauseCollector(""));
         assertFalse(StwGcTelemetryTracker.isStwPauseCollector(null));
@@ -60,6 +64,21 @@ final class StwGcTelemetryTrackerTest {
         assertEquals(101L, StwGcTelemetryTracker.unpackFrameIndex(slot));
         assertEquals(38L, StwGcTelemetryTracker.unpackDurationMs(slot));
         assertEquals(1L, StwGcTelemetryTracker.unpackDeltaCount(slot));
+
+        // Pause occurring AFTER frame 101 Stage-2 start (before onEndWorldRender) must NOT be attributed to 101;
+        // sampleFrameIfNotSampled(101) skips, and frame 102's Stage-2 entry attributes the 130ms pause to frame 102!
+        young.count.addAndGet(1L);
+        young.timeMs.addAndGet(130L);
+        tracker.sampleFrameIfNotSampled(101L);
+        assertEquals(1, tracker.snapshot(16).recentPackedSlots().length,
+                "onWorldFrameCompleted must not steal mid-Stage-2 STW pauses away from the next frameIntervalMs");
+        tracker.sampleFrame(102L);
+        StwGcTelemetryTracker.Snapshot afterAligned = tracker.snapshot(16);
+        assertEquals(2, afterAligned.recentPackedSlots().length);
+        long slot2 = afterAligned.recentPackedSlots()[1];
+        assertEquals(102L, StwGcTelemetryTracker.unpackFrameIndex(slot2));
+        assertEquals(130L, StwGcTelemetryTracker.unpackDurationMs(slot2));
+        assertEquals(1L, StwGcTelemetryTracker.unpackDeltaCount(slot2));
     }
 
     private static final class FakeGcBean implements GarbageCollectorMXBean {

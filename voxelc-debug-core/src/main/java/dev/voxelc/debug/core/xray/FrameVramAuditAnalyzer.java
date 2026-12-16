@@ -577,20 +577,23 @@ public final class FrameVramAuditAnalyzer {
 
         // Full-screen interior sky-hole, flanking-rift & unbaked foreground-cutoff moat detection
         double[] invCamRelVp = decodeInverseViewProj(snap.extraSlice(SLICE_U_FRAME));
-        boolean anyTrailColumn = false;
+        boolean anyUnloadedTrailColumn = false;
         for (ColumnAuditInfo c : input.columns()) {
-            if (c.inActiveTrail()) {
-                anyTrailColumn = true;
+            if (c.inActiveTrail() && !c.liveLoaded()) {
+                anyUnloadedTrailColumn = true;
                 break;
             }
         }
-        boolean checkProjectedMoats = input.detectUnbakedMoats() || anyTrailColumn;
+        boolean checkProjectedMoats = input.detectUnbakedMoats() || anyUnloadedTrailColumn;
         double groundPlaneY = estimateConservativeGroundPlaneY(input.camY(), input.columns(), slotActive, slotSy);
         double moatOuterRadiusBlocks = Math.max(input.r0XzBlocks() + 64.0, (input.vanillaRdChunks() + 4) * 16.0);
+        FrontierRayContext frontierCtx = (!checkProjectedMoats && invCamRelVp != null && !input.columns().isEmpty())
+                ? buildFrontierRayContext(invCamRelVp, input, camCx, camCz)
+                : null;
         HoleScanResult holeScan = scanInteriorSkyHolesAndMoats(
                 pixelClass, stream1Pixel, w, h,
                 checkProjectedMoats ? invCamRelVp : null,
-                input.camY(), groundPlaneY, moatOuterRadiusBlocks, terrainPixelCount);
+                input.camY(), groundPlaneY, moatOuterRadiusBlocks, terrainPixelCount, frontierCtx);
 
         // R0_xz transition band [RD-2, RD+2] & live/unbaked-trail column VRAM audit
         float[] frustumPlanes = decodeFrustumPlanes(snap.extraSlice(SLICE_U_FRAME));
@@ -656,6 +659,37 @@ public final class FrameVramAuditAnalyzer {
     ) {
     }
 
+    private record FrontierRayContext(
+            double[] invCamRelVp,
+            double camX,
+            double camY,
+            double camZ,
+            int camCx,
+            int camCz,
+            int vanillaRdChunks,
+            double surfaceFloorY,
+            Map<Long, ColumnAuditInfo> colByKey
+    ) {
+    }
+
+    private static FrontierRayContext buildFrontierRayContext(
+            double[] invCamRelVp, AuditInput input, int camCx, int camCz) {
+        Map<Long, ColumnAuditInfo> colByKey = new HashMap<>(Math.max(64, input.columns().size() * 2));
+        double minLiveSurfaceY = Double.POSITIVE_INFINITY;
+        for (ColumnAuditInfo c : input.columns()) {
+            colByKey.put(PackedNodeKey.columnKey(0, c.chunkX(), c.chunkZ()), c);
+            if (c.liveLoaded() && c.topNonAirSy() != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
+                minLiveSurfaceY = Math.min(minLiveSurfaceY, c.topNonAirSy() * 16.0);
+            }
+        }
+        double surfaceFloorY = Double.isFinite(minLiveSurfaceY)
+                ? Math.min(62.0, minLiveSurfaceY)
+                : Math.min(62.0, input.camY() - 16.0);
+        return new FrontierRayContext(
+                invCamRelVp, input.camX(), input.camY(), input.camZ(),
+                camCx, camCz, Math.max(1, input.vanillaRdChunks()), surfaceFloorY, colByKey);
+    }
+
     private static HoleScanResult scanInteriorSkyHolesAndMoats(
             byte[] pixelClass,
             boolean[] stream1Pixel,
@@ -665,7 +699,8 @@ public final class FrameVramAuditAnalyzer {
             double camY,
             double groundPlaneY,
             double moatOuterRadiusBlocks,
-            int terrainPixelCount) {
+            int terrainPixelCount,
+            FrontierRayContext frontierCtx) {
         int total = w * h;
         // 1. Flood-fill open sky reachable from top border (y = 0), then extend to upper left/right margins.
         boolean[] topOpenSky = new boolean[total];
@@ -835,7 +870,10 @@ public final class FrameVramAuditAnalyzer {
                     && perimTotal > 0
                     && (perimStream1 * 2 >= perimTotal
                             || isMacroHorizonSilhouetteWindow(
-                                    pixelClass, exteriorSky, w, h, minX, minY, maxX, maxY, perimLod0, perimMacro));
+                                    pixelClass, exteriorSky, w, h, minX, minY, maxX, maxY, perimLod0, perimMacro)
+                            || isUnloadedVirginFrontierWindow(
+                                    frontierCtx, queue, qTail, w, h, minX, maxX, perimMacro,
+                                    leftFlankMacro, rightFlankMacro));
             int minPixels = isMoat ? MIN_SEAM_MOAT_CLUSTER_PIXELS : areaScaledInteriorMin;
             if (count < minPixels || foliageCanopyWindow) {
                 pinholePixels += count;
@@ -855,11 +893,98 @@ public final class FrameVramAuditAnalyzer {
         return new HoleScanResult(interiorHolePixels, seamMoatPixels, pinholePixels, clusters);
     }
 
-    /**
-     * Identifies small outer-horizon sky pockets trapped beneath a {@code LOD >= 1} tree canopy or overhang
-     * against ungenerated frontier void (bounded solely by macro pixels and separated from top-open sky
-     * by both a narrow lateral silhouette and shallow overhead macro canopy).
-     */
+    private static boolean isUnloadedVirginFrontierWindow(
+            FrontierRayContext ctx,
+            int[] clusterPixels,
+            int pixelCount,
+            int w,
+            int h,
+            int minX,
+            int maxX,
+            int perimMacro,
+            int[] leftFlankMacro,
+            int[] rightFlankMacro) {
+        if (ctx == null || pixelCount <= 0 || perimMacro > 0) {
+            return false;
+        }
+        int midX = (minX + maxX) >>> 1;
+        if ((leftFlankMacro[midX] >= 0 && rightFlankMacro[midX] >= 0)
+                || (leftFlankMacro[minX] >= 0 && rightFlankMacro[minX] >= 0)
+                || (leftFlankMacro[maxX] >= 0 && rightFlankMacro[maxX] >= 0)) {
+            return false;
+        }
+        int step = Math.max(1, pixelCount / 24);
+        for (int i = 0; i < pixelCount; i += step) {
+            int idx = clusterPixels[i];
+            if (!isRayExitingToVirginFrontier(ctx, w, h, idx % w, idx / w)) {
+                return false;
+            }
+        }
+        int lastIdx = clusterPixels[pixelCount - 1];
+        return isRayExitingToVirginFrontier(ctx, w, h, lastIdx % w, lastIdx / w);
+    }
+
+    private static boolean isRayExitingToVirginFrontier(
+            FrontierRayContext ctx, int w, int h, int px, int screenY) {
+        int gpuY = GpuScreenHomographyMath.screenYToGpuY(screenY, h);
+        GpuScreenHomographyMath.Ray3D ray =
+                GpuScreenHomographyMath.unprojectPixelRayFromInverse(ctx.invCamRelVp(), w, h, px, gpuY);
+        double dx = ray.dirX();
+        double dy = ray.dirY();
+        double dz = ray.dirZ();
+        if (Math.hypot(dx, dz) < 1e-5) {
+            return dy > 0.0;
+        }
+        int rd = ctx.vanillaRdChunks();
+        double minLiveX = (ctx.camCx() - rd) * 16.0;
+        double maxLiveX = (ctx.camCx() + rd + 1) * 16.0;
+        double minLiveZ = (ctx.camCz() - rd) * 16.0;
+        double maxLiveZ = (ctx.camCz() + rd + 1) * 16.0;
+        double tx = dx > 1e-7 ? (maxLiveX - ctx.camX()) / dx
+                : (dx < -1e-7 ? (minLiveX - ctx.camX()) / dx : Double.POSITIVE_INFINITY);
+        double tz = dz > 1e-7 ? (maxLiveZ - ctx.camZ()) / dz
+                : (dz < -1e-7 ? (minLiveZ - ctx.camZ()) / dz : Double.POSITIVE_INFINITY);
+        double tExitRd = Math.min(tx, tz);
+        if (!Double.isFinite(tExitRd) || tExitRd <= 0.0) {
+            return false;
+        }
+        double exitY = ctx.camY() + dy * tExitRd;
+        if (exitY < ctx.surfaceFloorY()) {
+            return false;
+        }
+        double tCheckEnd;
+        if (dy < -0.02) {
+            double tGround = (ctx.surfaceFloorY() - ctx.camY()) / dy;
+            if (!Double.isFinite(tGround) || tGround <= tExitRd) {
+                return false;
+            }
+            int hitCx = Math.floorDiv((int) Math.floor(ctx.camX() + dx * tGround), 16);
+            int hitCz = Math.floorDiv((int) Math.floor(ctx.camZ() + dz * tGround), 16);
+            if (Math.max(Math.abs(hitCx - ctx.camCx()), Math.abs(hitCz - ctx.camCz())) <= rd) {
+                return false;
+            }
+            ColumnAuditInfo hitCol = ctx.colByKey().get(PackedNodeKey.columnKey(0, hitCx, hitCz));
+            if (hitCol != null && (hitCol.liveLoaded() || hitCol.hasVclodData())) {
+                return false;
+            }
+            tCheckEnd = Math.min(tGround, tExitRd + 160.0);
+        } else {
+            tCheckEnd = tExitRd + 64.0;
+        }
+        for (double t = tExitRd + 8.0; t <= tCheckEnd; t += 16.0) {
+            int cx = Math.floorDiv((int) Math.floor(ctx.camX() + dx * t), 16);
+            int cz = Math.floorDiv((int) Math.floor(ctx.camZ() + dz * t), 16);
+            if (Math.max(Math.abs(cx - ctx.camCx()), Math.abs(cz - ctx.camCz())) <= rd) {
+                continue;
+            }
+            ColumnAuditInfo col = ctx.colByKey().get(PackedNodeKey.columnKey(0, cx, cz));
+            if (col != null && col.hasVclodData()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /**
      * Identifies small upper-horizon sky pockets trapped beneath a {@code LOD >= 1} tree canopy or overhang
      * right against open horizon sky (bounded solely by macro pixels and separated from {@code exteriorSky}

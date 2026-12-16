@@ -6,6 +6,7 @@ import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.schema.layout.ResidencyTier;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -278,5 +279,77 @@ final class CutSetSolverRtPacingTest {
         assertTrue(cands.stream().anyMatch(cand -> cand.parent().tieredKey == l2Ny1Tiered));
         assertTrue(pacing.coarsenCursor() > 0 && pacing.coarsenRemainingInCycle() > 0,
                 "Rolling coarsen cursor must advance incrementally across >4096-node cache");
+    }
+
+    @Test
+    void incrementalDirtyColumnReconcileAvoidsFullScanAndPrioritizesHandoffFallbackColumns() {
+        InMemoryHorizonArenaOracle arena = new InMemoryHorizonArenaOracle(
+                new InMemoryHorizonArenaOracle.PoolCapacities(800_000L, 120_000L, 8_192, 4_096, 8_192), 3, true);
+        NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(arena);
+        CountingDataSource ds = new CountingDataSource(4, 4);
+        ds.revision = 1L;
+        ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
+        LodDesiredField.CameraFieldInput c = cam(8.0, 8.0, 4, 24, 2, false);
+
+        for (long f = 1L; f <= 10L; f++) {
+            controller.stepFrame(f, c, l0Mask, ds);
+        }
+        assertTrue(controller.cache().residentNodeCount() > 16);
+        long fullBefore = controller.pacingState().fullL0Reconciles();
+        long incBefore = controller.pacingState().incrementalL0Reconciles();
+
+        // Single-column L0 add and remove must execute O(dirty) incremental reconcile (0 extra full scans) with 0 holes!
+        l0Mask.setSectionState(1, 4, 0, true, false);
+        controller.stepFrame(11L, c, l0Mask, ds);
+        assertEquals(fullBefore, controller.pacingState().fullL0Reconciles(),
+                "Single-column L0 mutation must use O(dirty) incremental reconcile instead of full scan");
+        assertTrue(controller.pacingState().incrementalL0Reconciles() > incBefore);
+        assertTrue(controller.cache().auditInvariants(l0Mask, ds).isClean());
+
+        l0Mask.removeColumn(1, 0);
+        controller.stepFrame(12L, c, l0Mask, ds);
+        assertEquals(fullBefore, controller.pacingState().fullL0Reconciles(),
+                "Single-column L0 removal must use O(dirty) incremental reconcile instead of full scan");
+        assertTrue(controller.cache().auditInvariants(l0Mask, ds).isClean());
+
+        // Priority handoff fallback test: even under a 1 ns time budget, a column just removed from l0Mask
+        // must be sorted first and admitted on the exact same frame ahead of older fallback columns!
+        RootHorizonGridScanner scanner = new RootHorizonGridScanner();
+        scanner.setFallbackTimeBudgetNanos(1L);
+        PyramidResidencyCache fbCache = new PyramidResidencyCache();
+        ColumnEmptyMaskTable fbMask = new ColumnEmptyMaskTable();
+        fbMask.setSectionState(5, 4, 0, true, false);
+        long rootCanon = PackedNodeKey.pack(4, 0, 0, 0);
+        LodDesiredField.CameraFieldInput fbCam = cam(8.0, 8.0, 4, 32, 4, false);
+        LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(fbCam);
+        PyramidDataSource lod1Only = new PyramidDataSource() {
+            @Override public boolean hasNodeData(long k, ResidencyTier tier) {
+                return tier == ResidencyTier.L1_2M && PackedNodeKey.nodeShift(k) == 0 && PackedNodeKey.originSectionY(k) == 4;
+            }
+            @Override public int deltaXzU8(long k) { return 0; }
+            @Override public int deltaYU8(long k) { return 0; }
+            @Override public int estimatedVoxelQuads(long k, ResidencyTier t) { return 8; }
+            @Override public int estimatedGeneralQuads(long k, ResidencyTier t) { return 0; }
+            @Override public VclodV5Codec.PageNodeEntry cachedParentEntry(long k) { return null; }
+            @Override public boolean hasNonEmptyTerrainInBounds(long k) { return PackedNodeKey.nodeShift(k) == 0; }
+            @Override public long dataRevision() { return 2L; }
+        };
+        // Prime scanner with initial mask state, then remove (5, 0) for atomic handoff.
+        List<UploadTicket> warmupUploads = new ArrayList<>();
+        scanner.admitBoundedFallbackLod1RootsPaced(
+                List.of(rootCanon), 4, 1L, fbCam, radii, fbMask, lod1Only, false, fbCache, 2,
+                warmupUploads, new ArrayList<>(), new PrimitiveLongHashSet(4),
+                new PrimitiveLongHashSet(4), new PrimitiveLongHashSet(4), new boolean[]{false});
+
+        fbMask.removeColumn(5, 0);
+        List<UploadTicket> handoffUploads = new ArrayList<>();
+        scanner.admitBoundedFallbackLod1RootsPaced(
+                List.of(rootCanon), 4, 2L, fbCam, radii, fbMask, lod1Only, false, fbCache, 4,
+                handoffUploads, new ArrayList<>(), new PrimitiveLongHashSet(4),
+                new PrimitiveLongHashSet(4), new PrimitiveLongHashSet(4), new boolean[]{false});
+        long expectedHandoff = PackedNodeKey.withTier(PackedNodeKey.packLod0(5, 4, 0), ResidencyTier.L1_2M);
+        assertFalse(handoffUploads.isEmpty(), "Priority handoff column must upload on exact same frame");
+        assertEquals(expectedHandoff, handoffUploads.getFirst().tieredNodeKey(),
+                "Freshly l0Mask-removed handoff column must sort ahead of older closer fallback columns");
     }
 }

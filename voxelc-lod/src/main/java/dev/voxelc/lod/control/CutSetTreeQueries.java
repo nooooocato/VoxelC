@@ -269,7 +269,7 @@ final class CutSetTreeQueries {
         boolean retireEmpty = retireSet.isEmpty();
         boolean hideEmpty = hideSet.isEmpty();
         boolean allowFine1m = camera.allowFine1m();
-        double r1FineMax = radii.r1Fine1mBlocks() * 1.26;
+        double r1FineMax = Math.min(radii.r1Fine1mBlocks(), radii.r0Blocks() + 96.0);
         double r1FineMaxSq = r1FineMax * r1FineMax;
 
         int scanned = 0;
@@ -293,7 +293,10 @@ final class CutSetTreeQueries {
                 if (!zoomActive && CutSetMaskSolver.nearestHorizDistSq(e.canonicalKey, camera) > r1FineMaxSq) {
                     continue;
                 }
-                if (dataRev > 0L && pacing != null && pacing.isKnownMissingFine1m(e.canonicalKey, dataRev)) {
+                if (dataRev > 0L && e.missingFine1mRev == dataRev) {
+                    if (pacing != null) {
+                        pacing.recordSkippedMissingFine1mLookup();
+                    }
                     continue;
                 }
                 if ((!retireEmpty && retireSet.contains(e.tieredKey))
@@ -306,9 +309,8 @@ final class CutSetTreeQueries {
                 }
                 if (dataSource.hasNodeData(e.canonicalKey, ResidencyTier.L1_1M)) {
                     candidates.add(new CutSetMaskSolver.RefineCandidate(e, desiredScratch.toImmutable(), true));
-                } else if (dataRev > 0L && pacing != null
-                        && !dataSource.isDataLoadPending(e.canonicalKey, ResidencyTier.L1_1M)) {
-                    pacing.recordMissingFine1m(e.canonicalKey, dataRev);
+                } else if (dataRev > 0L && !dataSource.isDataLoadPending(e.canonicalKey, ResidencyTier.L1_1M)) {
+                    e.missingFine1mRev = dataRev;
                 }
             } else {
                 if (!zoomActive) {
@@ -409,6 +411,175 @@ final class CutSetTreeQueries {
             PyramidResidencyCache cache,
             ColumnEmptyMaskView mask,
             PyramidDataSource dataSource,
+            long dataRev,
+            boolean dataRevisionChanged,
+            CutSetSolverPacingState pacing,
+            PrimitiveLongHashSet retireSet,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
+            List<CutSetMaskSolver.PlannedHide> plannedHides,
+            List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
+            List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
+            int[] stats) {
+        if (pacing != null && pacing.hasIncrementalL0Baseline(mask)
+                && mask instanceof ColumnEmptyMaskTable maskTable
+                && tryIncrementalL0Reconcile(
+                        cache, maskTable, dataSource, dataRevisionChanged, pacing,
+                        retireSet, hideSet, unhideSet, plannedHides,
+                        urgentSplitNodes, parentsWithVacatedL0, stats)) {
+            boolean hadUrgentOrDelta = !urgentSplitNodes.isEmpty() || !parentsWithVacatedL0.isEmpty()
+                    || stats[2] > 0 || stats[3] > 0;
+            pacing.recordL0Reconcile(mask, cache, dataRev, urgentSplitNodes, parentsWithVacatedL0, hadUrgentOrDelta);
+            return;
+        }
+        reconcileL0PrecedenceFullScan(
+                cache, mask, dataSource, dataRevisionChanged, pacing, retireSet, hideSet, unhideSet, plannedHides,
+                urgentSplitNodes, parentsWithVacatedL0, stats);
+        if (pacing != null) {
+            pacing.recordFullL0ReconcileCount();
+            boolean hadUrgentOrDelta = !urgentSplitNodes.isEmpty() || !parentsWithVacatedL0.isEmpty()
+                    || stats[2] > 0 || stats[3] > 0;
+            pacing.recordL0Reconcile(mask, cache, dataRev, urgentSplitNodes, parentsWithVacatedL0, hadUrgentOrDelta);
+        }
+    }
+
+    private static boolean tryIncrementalL0Reconcile(
+            PyramidResidencyCache cache,
+            ColumnEmptyMaskTable maskTable,
+            PyramidDataSource dataSource,
+            boolean dataRevisionChanged,
+            CutSetSolverPacingState pacing,
+            PrimitiveLongHashSet retireSet,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
+            List<CutSetMaskSolver.PlannedHide> plannedHides,
+            List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
+            List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
+            int[] stats) {
+        PrimitiveLongHashSet dirtyCols = pacing.dirtyColsScratch;
+        PrimitiveLongList dirtyNodes = pacing.dirtyNodesScratch;
+        dirtyCols.clear();
+        dirtyNodes.clear();
+        if (!maskTable.copyDirtyColumnsSince(pacing.lastL0MaskDirtySeq(), dirtyCols)
+                || !cache.copyDirtyNodesSince(pacing.lastL0CacheDirtySeq(), dirtyNodes)) {
+            return false;
+        }
+        PrimitiveLongHashSet visitedHoriz = pacing.visitedHorizScratch;
+        PrimitiveLongHashSet visitedNodes = pacing.visitedNodesScratch;
+        visitedHoriz.clear();
+        visitedNodes.clear();
+
+        if (!dirtyCols.isEmpty()) {
+            dirtyCols.forEach(colKey -> {
+                int cx = ColumnEmptyMaskTable.unpackColX(colKey);
+                int cz = ColumnEmptyMaskTable.unpackColZ(colKey);
+                reconcileHorizBucket(
+                        PackedNodeKey.columnKey(0, cx, cz), cache, maskTable, dataSource, dataRevisionChanged,
+                        retireSet, hideSet, unhideSet, plannedHides, urgentSplitNodes, parentsWithVacatedL0,
+                        visitedNodes, stats);
+                for (int shift = 2; shift <= PackedNodeKey.MAX_NODE_SHIFT; shift++) {
+                    long hk = PackedNodeKey.columnKey(shift, cx >> shift, cz >> shift);
+                    if (visitedHoriz.add(hk)) {
+                        reconcileHorizBucket(
+                                hk, cache, maskTable, dataSource, dataRevisionChanged,
+                                retireSet, hideSet, unhideSet, plannedHides, urgentSplitNodes, parentsWithVacatedL0,
+                                visitedNodes, stats);
+                    }
+                }
+            });
+        }
+        for (int i = 0, n = dirtyNodes.size(); i < n; i++) {
+            reconcileEntryIfUnvisited(
+                    cache.entry(dirtyNodes.get(i)), cache, maskTable, dataSource, dataRevisionChanged,
+                    retireSet, hideSet, unhideSet, plannedHides, urgentSplitNodes, parentsWithVacatedL0,
+                    visitedNodes, stats);
+        }
+        PrimitiveLongList deferred = pacing.deferredL0UrgentKeys();
+        for (int i = 0, n = deferred.size(); i < n; i++) {
+            reconcileEntryIfUnvisited(
+                    cache.entry(deferred.get(i)), cache, maskTable, dataSource, dataRevisionChanged,
+                    retireSet, hideSet, unhideSet, plannedHides, urgentSplitNodes, parentsWithVacatedL0,
+                    visitedNodes, stats);
+        }
+        if (!retireSet.isEmpty()) {
+            retireSet.forEach(rk -> {
+                PyramidResidencyCache.NodeEntry retired = cache.entry(rk);
+                if (retired != null && retired.parentTieredKey != PyramidResidencyCache.NO_PARENT) {
+                    reconcileEntryIfUnvisited(
+                            cache.entry(retired.parentTieredKey), cache, maskTable, dataSource, dataRevisionChanged,
+                            retireSet, hideSet, unhideSet, plannedHides, urgentSplitNodes, parentsWithVacatedL0,
+                            visitedNodes, stats);
+                }
+            });
+        }
+        if (dataRevisionChanged) {
+            List<PyramidResidencyCache.NodeEntry> dormantSupers = cache.dormantSuperEntries();
+            for (int i = 0, n = dormantSupers.size(); i < n; i++) {
+                reconcileEntryIfUnvisited(
+                        dormantSupers.get(i), cache, maskTable, dataSource, true,
+                        retireSet, hideSet, unhideSet, plannedHides, urgentSplitNodes, parentsWithVacatedL0,
+                        visitedNodes, stats);
+            }
+        }
+        int skipped = Math.max(0, cache.residentNodeCount() - visitedNodes.size());
+        if (skipped > 0) {
+            pacing.recordL0AabbSkippedNodes(skipped);
+        }
+        pacing.recordIncrementalL0ReconcileCount();
+        return true;
+    }
+
+    private static void reconcileHorizBucket(
+            long horizKey,
+            PyramidResidencyCache cache,
+            ColumnEmptyMaskView mask,
+            PyramidDataSource dataSource,
+            boolean dataRevisionChanged,
+            PrimitiveLongHashSet retireSet,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
+            List<CutSetMaskSolver.PlannedHide> plannedHides,
+            List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
+            List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
+            PrimitiveLongHashSet visitedNodes,
+            int[] stats) {
+        for (PyramidResidencyCache.NodeEntry e = cache.firstInHorizColumn(horizKey); e != null; e = e.horizNext) {
+            reconcileEntryIfUnvisited(
+                    e, cache, mask, dataSource, dataRevisionChanged,
+                    retireSet, hideSet, unhideSet, plannedHides, urgentSplitNodes, parentsWithVacatedL0,
+                    visitedNodes, stats);
+        }
+    }
+
+    private static void reconcileEntryIfUnvisited(
+            PyramidResidencyCache.NodeEntry e,
+            PyramidResidencyCache cache,
+            ColumnEmptyMaskView mask,
+            PyramidDataSource dataSource,
+            boolean dataRevisionChanged,
+            PrimitiveLongHashSet retireSet,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
+            List<CutSetMaskSolver.PlannedHide> plannedHides,
+            List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
+            List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
+            PrimitiveLongHashSet visitedNodes,
+            int[] stats) {
+        if (e == null || !visitedNodes.add(e.tieredKey)) {
+            return;
+        }
+        if (!retireSet.isEmpty() && retireSet.contains(e.tieredKey)) {
+            return;
+        }
+        reconcileSingleEntry(
+                e, cache, mask, dataSource, dataRevisionChanged,
+                retireSet, hideSet, unhideSet, plannedHides, urgentSplitNodes, parentsWithVacatedL0, stats);
+    }
+
+    private static void reconcileL0PrecedenceFullScan(
+            PyramidResidencyCache cache,
+            ColumnEmptyMaskView mask,
+            PyramidDataSource dataSource,
             boolean dataRevisionChanged,
             CutSetSolverPacingState pacing,
             PrimitiveLongHashSet retireSet,
@@ -467,37 +638,55 @@ final class CutSetTreeQueries {
             if (!retireEmpty && retireSet.contains(e.tieredKey)) {
                 continue;
             }
-            if (e.nodeShift == 0) {
-                reconcileShift0L0Precedence(e, cache, mask, retireSet, hideSet, unhideSet, plannedHides, stats);
-            } else if (e.childCount == 0) {
-                CutSetMaskSolver.L0Coverage cov = CutSetMaskSolver.classifyL0Coverage(e.canonicalKey, mask, dataSource);
-                if (cov == CutSetMaskSolver.L0Coverage.ALL_L0) {
-                    if (e.state == PyramidResidencyCache.NodeResidencyState.ACTIVE) {
-                        CutSetMaskSolver.recordHide(e, true, false, hideSet, plannedHides);
-                        stats[2]++;
-                    }
-                } else if (cov == CutSetMaskSolver.L0Coverage.NONE) {
-                    if (e.state == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
-                        if (e.hiddenEmptyRefined) {
-                            if (dataRevisionChanged
-                                    && CutSetMaskSolver.hasUncoveredNonL0SubCell(e, cache, mask, dataSource, retireSet)) {
-                                parentsWithVacatedL0.add(e);
-                            }
-                        } else {
-                            unhideSet.add(e.tieredKey);
-                            stats[3]++;
-                        }
-                    }
-                } else {
-                    urgentSplitNodes.add(e);
-                }
-            } else if ((e.hadL0SkippedChild || dataRevisionChanged)
-                    && CutSetMaskSolver.hasUncoveredNonL0SubCell(e, cache, mask, dataSource, retireSet)) {
-                parentsWithVacatedL0.add(e);
-            }
+            reconcileSingleEntry(
+                    e, cache, mask, dataSource, dataRevisionChanged,
+                    retireSet, hideSet, unhideSet, plannedHides, urgentSplitNodes, parentsWithVacatedL0, stats);
         }
         if (pacing != null && aabbSkipped > 0) {
             pacing.recordL0AabbSkippedNodes(aabbSkipped);
+        }
+    }
+
+    private static void reconcileSingleEntry(
+            PyramidResidencyCache.NodeEntry e,
+            PyramidResidencyCache cache,
+            ColumnEmptyMaskView mask,
+            PyramidDataSource dataSource,
+            boolean dataRevisionChanged,
+            PrimitiveLongHashSet retireSet,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
+            List<CutSetMaskSolver.PlannedHide> plannedHides,
+            List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
+            List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
+            int[] stats) {
+        if (e.nodeShift == 0) {
+            reconcileShift0L0Precedence(e, cache, mask, retireSet, hideSet, unhideSet, plannedHides, stats);
+        } else if (e.childCount == 0) {
+            CutSetMaskSolver.L0Coverage cov = CutSetMaskSolver.classifyL0Coverage(e.canonicalKey, mask, dataSource);
+            if (cov == CutSetMaskSolver.L0Coverage.ALL_L0) {
+                if (e.state == PyramidResidencyCache.NodeResidencyState.ACTIVE) {
+                    CutSetMaskSolver.recordHide(e, true, false, hideSet, plannedHides);
+                    stats[2]++;
+                }
+            } else if (cov == CutSetMaskSolver.L0Coverage.NONE) {
+                if (e.state == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
+                    if (e.hiddenEmptyRefined) {
+                        if (dataRevisionChanged
+                                && CutSetMaskSolver.hasUncoveredNonL0SubCell(e, cache, mask, dataSource, retireSet)) {
+                            parentsWithVacatedL0.add(e);
+                        }
+                    } else {
+                        unhideSet.add(e.tieredKey);
+                        stats[3]++;
+                    }
+                }
+            } else {
+                urgentSplitNodes.add(e);
+            }
+        } else if ((e.hadL0SkippedChild || dataRevisionChanged)
+                && CutSetMaskSolver.hasUncoveredNonL0SubCell(e, cache, mask, dataSource, retireSet)) {
+            parentsWithVacatedL0.add(e);
         }
     }
 

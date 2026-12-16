@@ -518,6 +518,18 @@ final class E2aLiveAndProbeFlowTest {
         assertEquals(Boolean.TRUE, lodControlOtherPlan.get("T-P"),
                 "Any voxelc-lod/control path must trigger T-P: " + lodControlOtherPlan);
 
+        Method validateVerdict = probeCommandClass.getMethod("validateVerdictJson", String.class, String.class);
+        String failedWithNestedPass = "{\"ok\":false,\"passed\":false,\"nonce\":\"n-1\",\"pid\":1234,"
+                + "\"vvlVoxelCErrorCount\":0,\"teardownVerified\":true,"
+                + "\"watertightOracles\":{\"passed\":false,\"waterSeam\":{\"passed\":true}}}";
+        assertEquals(Boolean.FALSE, validateVerdict.invoke(null, "n-1", failedWithNestedPass),
+                "validateVerdictJson must reject top-level passed=false even when nested waterSeam has passed=true");
+        String passedVerdict = "{\"ok\":true,\"passed\":true,\"nonce\":\"n-1\",\"pid\":1234,"
+                + "\"vvlVoxelCErrorCount\":0,\"teardownVerified\":true,"
+                + "\"watertightOracles\":{\"passed\":true,\"waterSeam\":{\"passed\":true}}}";
+        assertEquals(Boolean.TRUE, validateVerdict.invoke(null, "n-1", passedVerdict),
+                "validateVerdictJson must accept top-level passed=true verdict");
+
         Map<String, Object> lodStoragePlan = asMap(parseJson((String) classify.invoke(
                 null, List.of("voxelc-lod/src/main/java/dev/voxelc/lod/storage/PackIndexStore.java"))));
         assertEquals(Boolean.TRUE, lodStoragePlan.get("T-A"), "lodStoragePlan=" + lodStoragePlan);

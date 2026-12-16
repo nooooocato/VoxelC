@@ -65,7 +65,9 @@ public final class CowSectionStreamDriver {
     private static final int MIN_BURST_SNAPSHOTS_PER_FRAME = 2;
     /** Soft steady-state main-thread COW snapshot capture time budget ({@code 0.35 ms}). */
     private static final long MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS = 350_000L;
-    /** Burst main-thread COW snapshot capture budget ({@code 0.65 ms}) when live dirty backlog exceeds 48 sections. */
+    /** Moderate-burst COW snapshot capture budget ({@code 0.40 ms}) when live dirty backlog is in {@code [49, 511]}. */
+    private static final long MODERATE_BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS = 400_000L;
+    /** Heavy-burst COW snapshot capture budget ({@code 0.65 ms}) when live dirty backlog reaches {@code >= 512} sections. */
     private static final long BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS = 650_000L;
     /** Strict Render-Thread time budget ({@code 0.25 ms}) for proactive in-RD L1 pre-baking on cold chunks. */
     private static final long PROACTIVE_LOD1_CAPTURE_BUDGET_NANOS = 250_000L;
@@ -77,8 +79,10 @@ public final class CowSectionStreamDriver {
     private static final double STATIONARY_UNLIT_DRAIN_SPEED_THRESHOLD = 4.0;
     /** Max frames a freshly-arrived in-range unlit column holds settle pending (prevents infinite wait). */
     private static final long UNLIT_PENDING_MAX_WAIT_STEPS = 120L;
-    /** Live in-range dirty backlog threshold activating burst COW snapshot capture. */
+    /** Live in-range dirty backlog threshold activating moderate-burst COW snapshot capture. */
     private static final int BURST_DIRTY_BACKLOG_THRESHOLD = 48;
+    /** Heavy cold-burst dirty backlog threshold activating full {@code 0.65 ms} COW snapshot budget. */
+    private static final int HEAVY_BURST_DIRTY_BACKLOG_THRESHOLD = 512;
 
     private static final int[] FACE_DX = {1, -1, 0, 0, 0, 0};
     private static final int[] FACE_DY = {0, 0, 1, -1, 0, 0};
@@ -568,10 +572,13 @@ public final class CowSectionStreamDriver {
             return 0;
         }
         boolean burstBacklog = scheduler.hasInRangeDirtyAtLeast(BURST_DIRTY_BACKLOG_THRESHOLD + 1);
+        boolean heavyBurstBacklog = burstBacklog && scheduler.hasInRangeDirtyAtLeast(HEAVY_BURST_DIRTY_BACKLOG_THRESHOLD);
         int minSnapshots = burstBacklog ? MIN_BURST_SNAPSHOTS_PER_FRAME : MIN_SNAPSHOTS_PER_FRAME;
         long captureBudgetNanos = captureBudgetNanosOverride > 0L
                 ? captureBudgetNanosOverride
-                : (burstBacklog ? BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS : MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS);
+                : (heavyBurstBacklog ? BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS
+                        : (burstBacklog ? MODERATE_BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS
+                                : MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS));
         int queueHeadroom = Math.max(0, workerPacedCap - queued);
         int pendingHeadroom = Math.max(0, TerrainCoordinator.MAX_PENDING_UPLOADS - coordinator.pendingUploadCount());
         int cappedBudget = Math.min(Math.min(maxSnapshotsPerFrame, WorldStreamingScheduler.MAX_POLL_BATCH),

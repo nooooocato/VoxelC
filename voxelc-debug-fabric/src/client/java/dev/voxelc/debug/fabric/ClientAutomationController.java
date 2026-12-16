@@ -692,6 +692,17 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     }
 
     /**
+     * Exact Stage-2 entry hook invoked immediately before {@code frameIntervalMs} is sampled for
+     * {@code frameIndex}, keeping STW GC pause deltas strictly aligned to the same
+     * {@code [Stage2_start(F-1), Stage2_start(F)]} wall-clock window as {@code frameIntervalMs[F]}.
+     */
+    public void onBeforeFrameIntervalSample(long frameIndex) {
+        if (!closed) {
+            stwGcTracker.sampleFrame(frameIndex);
+        }
+    }
+
+    /**
      * Per-frame completion hook invoked at {@code onEndWorldRender} to advance dual-pipeline
      * steady-frame convergence and lazily attach the Vulkan debug messenger.
      *
@@ -707,7 +718,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             vvlTracker.attachDebugMessengerIfSupported(vkDevice);
         }
         refreshClientSnapshot(mc);
-        stwGcTracker.sampleFrame(framePipeline.frameIndex());
+        stwGcTracker.sampleFrameIfNotSampled(framePipeline.frameIndex());
         captureService.recordFrameUploadFlag(uploadedThisFrame);
         FrameContext ctx = framePipeline.frameContext();
         int effectiveTerrainPending = controlController.viewMode().isEnabled() ? terrainPendingFastCheck() : 0;

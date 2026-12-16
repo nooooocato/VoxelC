@@ -37,7 +37,8 @@ public final class RootHorizonGridScanner {
             int y0,
             int y1,
             double distSq,
-            boolean rootIsResident) {
+            boolean rootIsResident,
+            boolean priorityHandoff) {
     }
 
     private static final long DEFAULT_FALLBACK_TIME_BUDGET_NANOS = 250_000L;
@@ -101,12 +102,14 @@ public final class RootHorizonGridScanner {
     private double lastFallbackCamZ;
     private long lastFallbackDataRevision;
     private long lastFallbackMaskRemovalVersion;
+    private long lastFallbackMaskRemovedSeq;
     private long lastFallbackFrame;
     private PyramidDataSource lastFallbackDataSource;
     private ColumnEmptyMaskView lastFallbackMaskInstance;
     private boolean lastFallbackTruncated;
     private int fallbackResumeColIndex;
     private long fallbackTimeBudgetNanos = DEFAULT_FALLBACK_TIME_BUDGET_NANOS;
+    private final PrimitiveLongHashSet priorityHandoffColsScratch = new PrimitiveLongHashSet(64);
 
     private long totalSlotsScanned;
     private long skippedFullScans;
@@ -123,6 +126,8 @@ public final class RootHorizonGridScanner {
         pendingMaskInstance = null;
         lastFallbackDataSource = null;
         lastFallbackMaskInstance = null;
+        lastFallbackMaskRemovedSeq = 0L;
+        priorityHandoffColsScratch.clear();
         skippedAllL0Count = 0;
         pendingSkippedAllL0Count = 0;
         cachedMissingR1Count = 0;
@@ -804,6 +809,12 @@ public final class RootHorizonGridScanner {
         candidates.add(new RootCandidate(canonical, tiered, Math.sqrt(colDistSq), cov, false));
     }
 
+    /** Returns {@code true} when {@code mask} recorded column removals since the last fallback pass. */
+    boolean hasPendingRemovedColumns(ColumnEmptyMaskView mask) {
+        return mask instanceof ColumnEmptyMaskTable maskTable
+                && (mask != lastFallbackMaskInstance || maskTable.removedWriteSeq() != lastFallbackMaskRemovedSeq);
+    }
+
     /** Paced entry point gating {@link #admitBoundedFallbackLod1Roots} by chunk/4m/4-frame cadence and 250 us cap. */
     int admitBoundedFallbackLod1RootsPaced(
             List<Long> missingRootBlocksForL1Fallback,
@@ -826,7 +837,14 @@ public final class RootHorizonGridScanner {
         int camSz = Math.floorDiv((int) Math.floor(camera.camZ()), 16);
         long dataRev = dataSource.dataRevision();
         long maskRemovalVer = mask.removalVersion();
+        priorityHandoffColsScratch.clear();
+        if (mask instanceof ColumnEmptyMaskTable maskTable) {
+            long sinceSeq = (mask == lastFallbackMaskInstance) ? lastFallbackMaskRemovedSeq : 0L;
+            maskTable.copyRemovedColumnsSince(sinceSeq, priorityHandoffColsScratch);
+        }
+        boolean hasPriorityHandoff = !priorityHandoffColsScratch.isEmpty();
         boolean sameInputs = hasFallbackScan
+                && !hasPriorityHandoff
                 && !(dataRevisionChanged && dataRev == 0L)
                 && dataRev == lastFallbackDataRevision
                 && maskRemovalVer == lastFallbackMaskRemovalVersion
@@ -854,7 +872,8 @@ public final class RootHorizonGridScanner {
         int outRemaining = admitBoundedFallbackLod1RootsInternal(
                 missingRootBlocksForL1Fallback, rootShift, frameIndex, camera, radii, mask, dataSource, cache,
                 remaining, uploads, plannedUploads, uploadedKeySet, hideSet, retireSet, pendingWork,
-                startColIdx, fallbackTimeBudgetNanos, nextResumeIdx, truncated);
+                startColIdx, fallbackTimeBudgetNanos, nextResumeIdx, truncated,
+                hasPriorityHandoff ? priorityHandoffColsScratch : null);
         hasFallbackScan = true;
         lastFallbackCamSx = camSx;
         lastFallbackCamSz = camSz;
@@ -862,6 +881,9 @@ public final class RootHorizonGridScanner {
         lastFallbackCamZ = camera.camZ();
         lastFallbackDataRevision = dataRev;
         lastFallbackMaskRemovalVersion = maskRemovalVer;
+        if (mask instanceof ColumnEmptyMaskTable maskTable) {
+            lastFallbackMaskRemovedSeq = maskTable.removedWriteSeq();
+        }
         lastFallbackFrame = frameIndex;
         lastFallbackDataSource = dataSource;
         lastFallbackMaskInstance = mask;
@@ -890,7 +912,7 @@ public final class RootHorizonGridScanner {
         return admitBoundedFallbackLod1RootsInternal(
                 missingRootBlocksForL1Fallback, rootShift, frameIndex, camera, radii, mask, dataSource, cache,
                 remaining, uploads, plannedUploads, uploadedKeySet, hideSet, retireSet, pendingWork,
-                0, 0L, null, null);
+                0, 0L, null, null, null);
     }
 
     private static int admitBoundedFallbackLod1RootsInternal(
@@ -912,9 +934,12 @@ public final class RootHorizonGridScanner {
             int startColIdx,
             long timeBudgetNanos,
             int[] outResumeColIdx,
-            boolean[] outTruncated) {
+            boolean[] outTruncated,
+            PrimitiveLongHashSet priorityHandoffCols) {
         double maxFallbackDist = radii.r1Blocks();
         double maxFallbackDistSq = maxFallbackDist * maxFallbackDist;
+        boolean hasPrioSet = priorityHandoffCols != null && !priorityHandoffCols.isEmpty();
+        PrimitiveLongHashSet seenPrioCols = hasPrioSet ? new PrimitiveLongHashSet(priorityHandoffCols.size()) : null;
         List<FallbackColCand> colCandidates = new ArrayList<>(32);
         for (long missingRoot : missingRootBlocksForL1Fallback) {
             boolean rootIsResident = false;
@@ -965,16 +990,29 @@ public final class RootHorizonGridScanner {
                             if (distSq > maxFallbackDistSq || !dataSource.hasAnyLod1InColumn(sx, sz)) {
                                 continue;
                             }
-                            colCandidates.add(new FallbackColCand(sx, sz, y0, y1, distSq, rootIsResident));
+                            long colKey = ((long) sx << 32) | (sz & 0xFFFF_FFFFL);
+                            boolean isPrio = hasPrioSet && priorityHandoffCols.contains(colKey);
+                            if (isPrio) {
+                                seenPrioCols.add(colKey);
+                            }
+                            colCandidates.add(new FallbackColCand(sx, sz, y0, y1, distSq, rootIsResident, isPrio));
                         }
                     }
                 }
             }
         }
+        if (hasPrioSet) {
+            appendMissingPriorityHandoffColumns(
+                    priorityHandoffCols, seenPrioCols, rootShift, camera, maxFallbackDistSq,
+                    dataSource, cache, hideSet, retireSet, colCandidates);
+        }
         if (colCandidates.isEmpty()) {
             return remaining;
         }
         colCandidates.sort((a, b) -> {
+            if (a.priorityHandoff() != b.priorityHandoff()) {
+                return a.priorityHandoff() ? -1 : 1;
+            }
             int cmp = Double.compare(a.distSq(), b.distSq());
             if (cmp != 0) {
                 return cmp;
@@ -990,7 +1028,9 @@ public final class RootHorizonGridScanner {
         int colTotal = colCandidates.size();
         int beginIdx = (startColIdx > 0 && startColIdx < colTotal) ? startColIdx : 0;
         for (int idx = beginIdx; idx < colTotal; idx++) {
-            if (timeBudgetNanos > 0L
+            FallbackColCand col = colCandidates.get(idx);
+            if (!col.priorityHandoff()
+                    && timeBudgetNanos > 0L
                     && (admittedColumns > 0 || scannedColumns >= 320)
                     && (scannedColumns & 31) == 0
                     && (System.nanoTime() - loopStartNanos) >= timeBudgetNanos) {
@@ -1004,7 +1044,6 @@ public final class RootHorizonGridScanner {
                 return remaining;
             }
             scannedColumns++;
-            FallbackColCand col = colCandidates.get(idx);
             int sx = col.sx();
             int sz = col.sz();
             int y0 = col.y0();
@@ -1107,6 +1146,64 @@ public final class RootHorizonGridScanner {
             }
         }
         return remaining;
+    }
+
+    private static void appendMissingPriorityHandoffColumns(
+            PrimitiveLongHashSet priorityHandoffCols,
+            PrimitiveLongHashSet seenPrioCols,
+            int rootShift,
+            LodDesiredField.CameraFieldInput camera,
+            double maxFallbackDistSq,
+            PyramidDataSource dataSource,
+            PyramidResidencyCache cache,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet retireSet,
+            List<FallbackColCand> out) {
+        int minSecY = camera.minSecY();
+        int maxSecY = camera.maxSecY();
+        int rootExt = 1 << rootShift;
+        int minNy = Math.floorDiv(minSecY, rootExt);
+        int maxNy = Math.floorDiv(maxSecY, rootExt);
+        priorityHandoffCols.forEach(colKey -> {
+            if (seenPrioCols.contains(colKey)) {
+                return;
+            }
+            int sx = ColumnEmptyMaskTable.unpackColX(colKey);
+            int sz = ColumnEmptyMaskTable.unpackColZ(colKey);
+            double distSq = CutSetMaskSolver.nearestHorizBoxDistSq(
+                    sx * 16.0, sz * 16.0, 16.0, camera.camX(), camera.camZ());
+            if (distSq > maxFallbackDistSq || !dataSource.hasAnyLod1InColumn(sx, sz)) {
+                return;
+            }
+            if (rootShift <= 0) {
+                out.add(new FallbackColCand(sx, sz, minSecY, maxSecY + 1, distSq, false, true));
+                return;
+            }
+            int nx = sx >> rootShift;
+            int nz = sz >> rootShift;
+            for (int ny = minNy; ny <= maxNy; ny++) {
+                long rootCanon = PackedNodeKey.pack(rootShift, nx, nz, ny);
+                long rootTiered = PackedNodeKey.withTier(rootCanon, ResidencyTier.SUPER);
+                PyramidResidencyCache.NodeEntry rootEntry = cache.entry(rootTiered);
+                boolean rootIsResident = false;
+                if (rootEntry != null) {
+                    if (rootEntry.state == PyramidResidencyCache.NodeResidencyState.ACTIVE
+                            && !CutSetMaskSolver.containsKey(hideSet, rootTiered)
+                            && !CutSetMaskSolver.containsKey(retireSet, rootTiered)) {
+                        continue;
+                    }
+                    rootIsResident = true;
+                } else if (dataSource.hasNodeData(rootCanon, ResidencyTier.SUPER)
+                        || dataSource.isDataLoadPending(rootCanon, ResidencyTier.SUPER)) {
+                    continue;
+                }
+                int y0 = Math.max(minSecY, ny << rootShift);
+                int y1 = Math.min(maxSecY + 1, (ny + 1) << rootShift);
+                if (y0 < y1) {
+                    out.add(new FallbackColCand(sx, sz, y0, y1, distSq, rootIsResident, true));
+                }
+            }
+        });
     }
 
     private static boolean isCoveredByActiveSuperAncestorOrSplitL2(

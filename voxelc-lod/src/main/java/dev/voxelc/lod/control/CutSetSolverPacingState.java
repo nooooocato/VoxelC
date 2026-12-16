@@ -1,5 +1,7 @@
 package dev.voxelc.lod.control;
 
+import java.util.List;
+
 /**
  * Stateful Render-Thread pacing and change-tracking state for {@link CutSetMaskSolver}, owned by
  * {@link NestedMonotoneResidencyController}.
@@ -58,18 +60,25 @@ public final class CutSetSolverPacingState {
     private int sprintFlightHoldFrames;
     final int[] unionAabbScratch = new int[4];
 
-    // L0 precedence reconcile state + previous-reconcile live L0 XZ AABB
+    // L0 precedence reconcile state + previous-reconcile live L0 XZ AABB & O(dirty) cursors
     private boolean hasL0ReconcileState;
     private ColumnEmptyMaskView lastL0MaskInstance;
     private long lastL0MaskVersion;
     private long lastL0CacheVersion;
     private long lastL0DataRevision;
     private boolean lastL0HadUrgentRdEdge;
+    private long lastL0MaskDirtySeq;
+    private long lastL0CacheDirtySeq;
     private boolean hasPrevL0Bounds;
     private int prevL0MinCx = Integer.MAX_VALUE;
     private int prevL0MaxCx = Integer.MIN_VALUE;
     private int prevL0MinCz = Integer.MAX_VALUE;
     private int prevL0MaxCz = Integer.MIN_VALUE;
+    private final PrimitiveLongList deferredL0UrgentKeys = new PrimitiveLongList();
+    final PrimitiveLongHashSet dirtyColsScratch = new PrimitiveLongHashSet(64);
+    final PrimitiveLongHashSet visitedHorizScratch = new PrimitiveLongHashSet(64);
+    final PrimitiveLongHashSet visitedNodesScratch = new PrimitiveLongHashSet(128);
+    final PrimitiveLongList dirtyNodesScratch = new PrimitiveLongList();
 
     // Super-node in-place refresh state
     private boolean hasSuperRefreshState;
@@ -105,6 +114,8 @@ public final class CutSetSolverPacingState {
 
     // Telemetry counters
     private long skippedL0Reconciles;
+    private long incrementalL0Reconciles;
+    private long fullL0Reconciles;
     private long l0AabbSkippedNodes;
     private long skippedCoarsenSweeps;
     private long skippedRefineSweeps;
@@ -121,6 +132,8 @@ public final class CutSetSolverPacingState {
         coarsenCursor = 0;
         refineCursor = 0;
         skippedL0Reconciles = 0L;
+        incrementalL0Reconciles = 0L;
+        fullL0Reconciles = 0L;
         l0AabbSkippedNodes = 0L;
         skippedCoarsenSweeps = 0L;
         skippedRefineSweeps = 0L;
@@ -133,6 +146,7 @@ public final class CutSetSolverPacingState {
         hasL0ReconcileState = false;
         lastL0MaskInstance = null;
         lastL0HadUrgentRdEdge = true;
+        deferredL0UrgentKeys.clear();
         hasPrevL0Bounds = false;
         prevL0MinCx = Integer.MAX_VALUE;
         prevL0MaxCx = Integer.MIN_VALUE;
@@ -297,6 +311,10 @@ public final class CutSetSolverPacingState {
         refineRemainingInCycle = Math.max(0, refineRemainingInCycle - scanned);
     }
 
+    void recordSkippedMissingFine1mLookup() {
+        skippedMissingFine1mLookups++;
+    }
+
     boolean isKnownMissingFine1m(long canonicalKey, long dataRev) {
         if (dataRev <= 0L || missingFine1mKeys == null || dataRev != missingFine1mDataRev) {
             return false;
@@ -389,6 +407,38 @@ public final class CutSetSolverPacingState {
         return skippedL0Reconciles;
     }
 
+    public long incrementalL0Reconciles() {
+        return incrementalL0Reconciles;
+    }
+
+    public long fullL0Reconciles() {
+        return fullL0Reconciles;
+    }
+
+    boolean hasIncrementalL0Baseline(ColumnEmptyMaskView mask) {
+        return hasL0ReconcileState && mask == lastL0MaskInstance && mask instanceof ColumnEmptyMaskTable;
+    }
+
+    long lastL0MaskDirtySeq() {
+        return lastL0MaskDirtySeq;
+    }
+
+    long lastL0CacheDirtySeq() {
+        return lastL0CacheDirtySeq;
+    }
+
+    PrimitiveLongList deferredL0UrgentKeys() {
+        return deferredL0UrgentKeys;
+    }
+
+    void recordIncrementalL0ReconcileCount() {
+        incrementalL0Reconciles++;
+    }
+
+    void recordFullL0ReconcileCount() {
+        fullL0Reconciles++;
+    }
+
     public long skippedCoarsenSweeps() {
         return skippedCoarsenSweeps;
     }
@@ -437,13 +487,29 @@ public final class CutSetSolverPacingState {
     }
 
     void recordL0Reconcile(
-            ColumnEmptyMaskView mask, long cacheVersion, long dataRev, boolean hadUrgentOrMutations) {
+            ColumnEmptyMaskView mask,
+            PyramidResidencyCache cache,
+            long dataRev,
+            List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
+            List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
+            boolean hadUrgentOrMutations) {
         hasL0ReconcileState = true;
         lastL0MaskInstance = mask;
         lastL0MaskVersion = mask.mutationVersion();
-        lastL0CacheVersion = cacheVersion;
+        lastL0CacheVersion = cache.mutationVersion();
         lastL0DataRevision = dataRev;
         lastL0HadUrgentRdEdge = hadUrgentOrMutations;
+        if (mask instanceof ColumnEmptyMaskTable table) {
+            lastL0MaskDirtySeq = table.dirtyWriteSeq();
+        }
+        lastL0CacheDirtySeq = cache.dirtyNodeWriteSeq();
+        deferredL0UrgentKeys.clear();
+        for (int i = 0, n = urgentSplitNodes.size(); i < n; i++) {
+            deferredL0UrgentKeys.add(urgentSplitNodes.get(i).tieredKey);
+        }
+        for (int i = 0, n = parentsWithVacatedL0.size(); i < n; i++) {
+            deferredL0UrgentKeys.add(parentsWithVacatedL0.get(i).tieredKey);
+        }
         if (mask.hasLiveL0Bounds()) {
             hasPrevL0Bounds = true;
             prevL0MinCx = mask.minL0Cx();

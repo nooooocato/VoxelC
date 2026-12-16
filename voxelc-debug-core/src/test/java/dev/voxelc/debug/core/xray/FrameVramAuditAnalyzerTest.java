@@ -58,7 +58,9 @@ final class FrameVramAuditAnalyzerTest {
         occBuf.putInt(0, 1).putInt(4, 3); // slot 3 marked occluded in phase 1
 
         // Build VIS_BUFFER (linear W*H*8B) + AFTER_BLIT_OPAQUE + AFTER_TRANSLUCENT (RGBA8)
-        byte[] visBytes = new byte[w * h * VisBuffer64.BYTE_SIZE];
+        int tilesX = (w + 31) >>> 5;
+        int tilesY = (h + 31) >>> 5;
+        byte[] visBytes = new byte[tilesX * tilesY * 1024 * VisBuffer64.BYTE_SIZE];
         ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
         byte[] opaque = new byte[w * h * 4];
         byte[] trans = new byte[w * h * 4];
@@ -167,7 +169,9 @@ final class FrameVramAuditAnalyzerTest {
         writeMeta(mb, 1, 2, 3, 0, 12, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
         writeMeta(mb, 2, 9, 3, 0, 8, 2, SectionMetaLayout.FLAG_ACTIVE | SectionMetaLayout.FLAG_UNIFORM_LIGHT, 0xF0);
 
-        byte[] visBytes = new byte[w * h * VisBuffer64.BYTE_SIZE];
+        int tilesX = (w + 31) >>> 5;
+        int tilesY = (h + 31) >>> 5;
+        byte[] visBytes = new byte[tilesX * tilesY * 1024 * VisBuffer64.BYTE_SIZE];
         ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
         byte[] trans = new byte[w * h * 4];
         for (int sy = 0; sy < h; sy++) {
@@ -392,7 +396,9 @@ final class FrameVramAuditAnalyzerTest {
         writeMeta(mb, 4, 10, 3, 0, 8, 1, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
         writeMeta(mb, 5, 10, 4, 0, 8, 2, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
 
-        byte[] visBytes = new byte[w * h * VisBuffer64.BYTE_SIZE];
+        int tilesX = (w + 31) >>> 5;
+        int tilesY = (h + 31) >>> 5;
+        byte[] visBytes = new byte[tilesX * tilesY * 1024 * VisBuffer64.BYTE_SIZE];
         ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
         byte[] trans = new byte[w * h * 4];
         for (int sy = 0; sy < h; sy++) {
@@ -455,7 +461,9 @@ final class FrameVramAuditAnalyzerTest {
         ByteBuffer.wrap(secOrder).order(ByteOrder.LITTLE_ENDIAN).putInt(0, 1);
         byte[] occluded = new byte[4];
         byte[] uFrame = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN).array();
-        byte[] visBytes = new byte[w * h * VisBuffer64.BYTE_SIZE];
+        int tilesX = (w + 31) >>> 5;
+        int tilesY = (h + 31) >>> 5;
+        byte[] visBytes = new byte[tilesX * tilesY * 1024 * VisBuffer64.BYTE_SIZE];
         ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
         byte[] opaque = new byte[w * h * 4];
         byte[] trans = new byte[w * h * 4];
@@ -515,7 +523,9 @@ final class FrameVramAuditAnalyzerTest {
         writeMeta(metas, 1, 10, 0, 10, 4, 1, SectionMetaLayout.FLAG_ACTIVE, 0xFF);
         byte[] opaque = new byte[w * h * 4];
         byte[] trans = new byte[w * h * 4];
-        byte[] visBytes = new byte[w * h * VisBuffer64.BYTE_SIZE];
+        int tilesX = (w + 31) >>> 5;
+        int tilesY = (h + 31) >>> 5;
+        byte[] visBytes = new byte[tilesX * tilesY * 1024 * VisBuffer64.BYTE_SIZE];
         ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
         // Solid macro terrain covering bottom half (y=26..63 -> gpuY=0..37), open sky on top-right.
         for (int sy = 0; sy < h; sy++) {
@@ -570,7 +580,9 @@ final class FrameVramAuditAnalyzerTest {
         writeMeta(metas, 1, 13, 5, 43, 4, 1, SectionMetaLayout.FLAG_ACTIVE, 0xFF);
         byte[] opaque = new byte[w * h * 4];
         byte[] trans = new byte[w * h * 4];
-        byte[] visBytes = new byte[w * h * VisBuffer64.BYTE_SIZE];
+        int tilesX = (w + 31) >>> 5;
+        int tilesY = (h + 31) >>> 5;
+        byte[] visBytes = new byte[tilesX * tilesY * 1024 * VisBuffer64.BYTE_SIZE];
         ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
 
         // Simulate 1440p vertical scale (linScale = 2):
@@ -720,6 +732,106 @@ final class FrameVramAuditAnalyzerTest {
                         noMacroSnap, 8.0, 132.0, 8.0, 8, 144.0, slots, virginCols, -1, null, false, null, false));
         assertTrue(virginReport.passed(), "Virgin unvisited frontier outside RD without detectUnbakedMoats must yield 0 FP");
         assertEquals(0, virginReport.transitionBand().unbakedMoatColumns());
+    }
+
+    @Test
+    void unloadedVirginFrontierWindowPassesWhileRealInsideRdHoleAndVclodHorizonHoleStillFail() {
+        int w = 1280;
+        int h = 720;
+        int slots = 8;
+        double camX = 2500.5;
+        double camY = 140.0;
+        double camZ = 2500.5;
+        int camCx = Math.floorDiv((int) Math.floor(camX), 16); // 156
+        int camCz = Math.floorDiv((int) Math.floor(camZ), 16); // 156
+        int rd = 8;
+
+        // Exact Lane 2 unloadedFrontier pose: yaw=15 deg, pitch=16 deg, fov=70 deg, 1280x720.
+        double yawRad = Math.toRadians(15.0);
+        double pitchRad = Math.toRadians(16.0);
+        float dirX = (float) (-Math.sin(yawRad) * Math.cos(pitchRad));
+        float dirY = (float) (-Math.sin(pitchRad));
+        float dirZ = (float) (Math.cos(yawRad) * Math.cos(pitchRad));
+        Matrix4f view = new Matrix4f().lookAt(0.0f, 0.0f, 0.0f, dirX, dirY, dirZ, 0.0f, 1.0f, 0.0f);
+        Matrix4f proj = new Matrix4f().perspective((float) Math.toRadians(70.0), (float) w / h, 0.05f, 1024.0f, true);
+        float[] vpMat = new float[16];
+        new Matrix4f(proj).mul(view).get(vpMat);
+
+        byte[] uFrame = new byte[FrameUniformsLayout.BYTE_SIZE];
+        ByteBuffer fb = ByteBuffer.wrap(uFrame).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < 16; i++) {
+            fb.putFloat(FrameUniformsLayout.OFFSET_CAM_REL_VIEW_PROJ + i * 4, vpMat[i]);
+        }
+        fb.putInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 12, 1);
+
+        byte[] metas = new byte[slots * SectionMetaLayout.BYTE_SIZE];
+        ByteBuffer mb = ByteBuffer.wrap(metas).order(ByteOrder.LITTLE_ENDIAN);
+        writeMeta(mb, 1, camCx, 4, camCz, 16, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+
+        int tilesX = (w + 31) >>> 5;
+        int tilesY = (h + 31) >>> 5;
+        byte[] visBytes = new byte[tilesX * tilesY * 1024 * VisBuffer64.BYTE_SIZE];
+        ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
+        byte[] trans = new byte[w * h * 4];
+        long lod0Vis = VisBuffer64.pack(0.5f, PrimId.packStaticVoxel40(1, 1));
+        for (int sy = 0; sy < h; sy++) {
+            int gpuY = h - 1 - sy;
+            for (int x = 0; x < w; x++) {
+                // Solid L0 terrain from y=200..719 with a 52px window centered near (737, 431) (8x7 minus 4 corners).
+                boolean isL0 = sy >= 200;
+                if (x >= 733 && x <= 740 && sy >= 428 && sy <= 434
+                        && !((x == 733 || x == 740) && (sy == 428 || sy == 434))) {
+                    isL0 = false; // exact 52px unloaded virgin frontier window looking past RD=8 into col (151,166)
+                }
+                if (isL0) {
+                    vb.putLong(VisBuffer64.tileSubblockIndex(x, gpuY, w) * VisBuffer64.BYTE_SIZE, lod0Vis);
+                }
+                int off = (gpuY * w + x) * 4;
+                trans[off] = 90; trans[off + 1] = (byte) 150; trans[off + 2] = 90; trans[off + 3] = (byte) 255;
+            }
+        }
+        CaptureSnapshot virginSnap = new CaptureSnapshot(
+                "unloaded_frontier_window_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_TRANSLUCENT, trans),
+                Map.of(), visBytes, null, Map.of(), Map.of(), null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_U_FRAME, uFrame,
+                        FrameVramAuditAnalyzer.SLICE_SECTION_METAS, metas));
+
+        // 1. Live column inside RD=8 with virgin ungenerated columns beyond RD=8 -> 0 interior holes (pinhole=52)!
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> liveOnlyCols = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(camCx, camCz, 4, true, true, false, 0, true));
+        FrameVramAuditAnalyzer.AuditReport frontierReport = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        virginSnap, camX, camY, camZ, rd, 144.0, slots, liveOnlyCols, -1, null, false, null, false));
+        assertTrue(frontierReport.passed(), "52px virgin frontier window past RD=8 must not fail audit: " + frontierReport);
+        assertEquals(0, frontierReport.interiorSkyHolePixelCount());
+        assertEquals(52, frontierReport.pinholeSkyPixelCount());
+
+        // 2. If .vclod data EXISTS beyond RD=8 along that ray (col 151, 166), the same 52px cluster MUST FAIL!
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> withVclodBeyondRd = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(camCx, camCz, 4, true, true, false, 0, true),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(151, 166, 4, false, false, true, 0, false));
+        FrameVramAuditAnalyzer.AuditReport vclodHoleReport = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        virginSnap, camX, camY, camZ, rd, 144.0, slots, withVclodBeyondRd, -1, null, false, null, false));
+        assertFalse(vclodHoleReport.passed(), "Missing .vclod horizon along ray must STILL fail audit");
+        assertEquals(52, vclodHoleReport.interiorSkyHolePixelCount());
+
+        // 3. Real 52px interior hole lower on screen (y=640, ray hits ground INSIDE RD=8!) MUST FAIL!
+        for (int sy = 637; sy <= 643; sy++) {
+            int gpuY = h - 1 - sy;
+            for (int x = 636; x <= 643; x++) {
+                if (!((x == 636 || x == 643) && (sy == 637 || sy == 643))) {
+                    vb.putLong(VisBuffer64.tileSubblockIndex(x, gpuY, w) * VisBuffer64.BYTE_SIZE, 0L);
+                }
+            }
+        }
+        FrameVramAuditAnalyzer.AuditReport insideHoleReport = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        virginSnap, camX, camY, camZ, rd, 144.0, slots, liveOnlyCols, -1, null, false, null, false));
+        assertFalse(insideHoleReport.passed(), "Steep interior hole hitting ground inside RD=8 must STILL fail audit");
+        assertEquals(52, insideHoleReport.interiorSkyHolePixelCount());
     }
 
     private static void writeMeta(

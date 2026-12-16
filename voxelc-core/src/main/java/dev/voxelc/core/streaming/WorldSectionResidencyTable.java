@@ -86,13 +86,15 @@ public final class WorldSectionResidencyTable {
     private long[] generations;
     private int[] dirtySlotList;
     private int[] slotToDirtyIdx;
+    private int[] highPrioDirtySlotList;
+    private int[] slotToHighPrioIdx;
     private int mask;
     private int size;
     private int usedSlots;
     private int dirtyCount;
+    private int highPrioDirtyCount;
     private long dirtyVersion;
     private int dirtyScanCursor;
-    private boolean anyHighPriorityDirty;
     private int residentCount;
     private int pressureEvictedCount;
     private volatile long worldEpoch;
@@ -280,10 +282,10 @@ public final class WorldSectionResidencyTable {
             pressureEvictedCount--;
         }
         states[idx] = STATE_DIRTY;
-        addDirtySlot(idx);
         dirtyFlags[idx] = (byte) ((dirtyFlags[idx] & 0xFF) | cleanFlags);
-        if ((cleanFlags & DIRTY_HIGH_PRIORITY) != 0) {
-            anyHighPriorityDirty = true;
+        addDirtySlot(idx);
+        if ((dirtyFlags[idx] & DIRTY_HIGH_PRIORITY) != 0) {
+            addHighPrioSlot(idx);
         }
         generations[idx] = ++nextGeneration;
     }
@@ -829,14 +831,14 @@ public final class WorldSectionResidencyTable {
     }
 
     public boolean hasHighPriorityDirty() {
-        return anyHighPriorityDirty && dirtyCount > 0;
+        return highPrioDirtyCount > 0 && dirtyCount > 0;
     }
 
     public void forEachDirtyBounded(int maxEntries, DirtyEntryVisitor visitor) {
         drainPendingWorkerEvents();
         int count = dirtyCount;
         if (count == 0) {
-            anyHighPriorityDirty = false;
+            highPrioDirtyCount = 0;
             return;
         }
         if (count <= maxEntries) {
@@ -851,17 +853,18 @@ public final class WorldSectionResidencyTable {
                 visitor.accept(keys[idx], dirtyFlags[idx] & 0xFF, generations[idx], residentLods[idx]);
             }
             dirtyScanCursor = (start + maxEntries) % count;
-            if (anyHighPriorityDirty) {
-                boolean foundHigh = false;
-                for (int i = 0; i < count; i++) {
-                    int idx = dirtySlotList[i];
-                    int fl = dirtyFlags[idx] & 0xFF;
-                    if ((fl & DIRTY_HIGH_PRIORITY) != 0) {
-                        foundHigh = true;
-                        visitor.accept(keys[idx], fl, generations[idx], residentLods[idx]);
+            int hpCount = highPrioDirtyCount;
+            if (hpCount > 0) {
+                for (int i = 0; i < hpCount; i++) {
+                    int idx = highPrioDirtySlotList[i];
+                    int rel = slotToDirtyIdx[idx] - start;
+                    if (rel < 0) {
+                        rel += count;
+                    }
+                    if (rel >= maxEntries) {
+                        visitor.accept(keys[idx], dirtyFlags[idx] & 0xFF, generations[idx], residentLods[idx]);
                     }
                 }
-                anyHighPriorityDirty = foundHigh;
             }
         } finally {
             iteratingDirty = false;
@@ -870,19 +873,30 @@ public final class WorldSectionResidencyTable {
 
     /** Returns {@code true} if at least one {@code STATE_DIRTY} node lies within {@code maxChebDist} XZ chunks. */
     public boolean hasDirtyWithinChebyshevXz(int camSecX, int camSecZ, int maxChebDist) {
+        return hasDirtyWithinChebyshevXzAtLeast(camSecX, camSecZ, maxChebDist, 1);
+    }
+
+    /** Returns {@code true} if at least {@code threshold} {@code STATE_DIRTY} nodes lie within {@code maxChebDist} XZ chunks (early-exit). */
+    public boolean hasDirtyWithinChebyshevXzAtLeast(int camSecX, int camSecZ, int maxChebDist, int threshold) {
         drainPendingWorkerEvents();
+        if (threshold <= 0) {
+            return true;
+        }
         int count = dirtyCount;
-        if (count == 0) {
+        if (count < threshold) {
             return false;
         }
         int[] list = dirtySlotList;
         long[] keyArr = keys;
+        int matched = 0;
         for (int i = 0; i < count; i++) {
             long key = keyArr[list[i]];
             int sx = PackedNodeKey.originSectionX(key);
             int sz = PackedNodeKey.originSectionZ(key);
             if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxChebDist) {
-                return true;
+                if (++matched >= threshold) {
+                    return true;
+                }
             }
         }
         return false;
@@ -952,9 +966,12 @@ public final class WorldSectionResidencyTable {
         Arrays.fill(octantFullOpaque8, (byte) 0);
         Arrays.fill(generations, 0L);
         Arrays.fill(slotToDirtyIdx, -1);
+        Arrays.fill(slotToHighPrioIdx, -1);
         size = 0;
         usedSlots = 0;
         dirtyCount = 0;
+        highPrioDirtyCount = 0;
+        dirtyScanCursor = 0;
         residentCount = 0;
         pressureEvictedCount = 0;
         columnTopTable.clear();
@@ -965,15 +982,22 @@ public final class WorldSectionResidencyTable {
 
     private void addDirtySlot(int idx) {
         if (slotToDirtyIdx[idx] >= 0) {
+            if ((dirtyFlags[idx] & DIRTY_HIGH_PRIORITY) != 0) {
+                addHighPrioSlot(idx);
+            }
             return;
         }
         int pos = dirtyCount++;
         dirtySlotList[pos] = idx;
         slotToDirtyIdx[idx] = pos;
+        if ((dirtyFlags[idx] & DIRTY_HIGH_PRIORITY) != 0) {
+            addHighPrioSlot(idx);
+        }
         dirtyVersion++;
     }
 
     private void removeDirtySlot(int idx) {
+        removeHighPrioSlot(idx);
         int pos = slotToDirtyIdx[idx];
         if (pos < 0) {
             return;
@@ -986,6 +1010,29 @@ public final class WorldSectionResidencyTable {
         }
         slotToDirtyIdx[idx] = -1;
         dirtyVersion++;
+    }
+
+    private void addHighPrioSlot(int idx) {
+        if (slotToHighPrioIdx[idx] >= 0) {
+            return;
+        }
+        int pos = highPrioDirtyCount++;
+        highPrioDirtySlotList[pos] = idx;
+        slotToHighPrioIdx[idx] = pos;
+    }
+
+    private void removeHighPrioSlot(int idx) {
+        int pos = slotToHighPrioIdx[idx];
+        if (pos < 0) {
+            return;
+        }
+        int lastPos = --highPrioDirtyCount;
+        if (pos != lastPos) {
+            int movedSlot = highPrioDirtySlotList[lastPos];
+            highPrioDirtySlotList[pos] = movedSlot;
+            slotToHighPrioIdx[movedSlot] = pos;
+        }
+        slotToHighPrioIdx[idx] = -1;
     }
 
     private void applyCompletionAt(int idx, byte lod, boolean empty) {
@@ -1026,14 +1073,17 @@ public final class WorldSectionResidencyTable {
         this.dirtySlotList = new int[capacity];
         this.slotToDirtyIdx = new int[capacity];
         Arrays.fill(this.slotToDirtyIdx, -1);
+        this.highPrioDirtySlotList = new int[capacity];
+        this.slotToHighPrioIdx = new int[capacity];
+        Arrays.fill(this.slotToHighPrioIdx, -1);
         this.mask = capacity - 1;
         this.size = 0;
         this.usedSlots = 0;
         this.dirtyCount = 0;
+        this.highPrioDirtyCount = 0;
         this.dirtyScanCursor = 0;
         this.residentCount = 0;
         this.pressureEvictedCount = 0;
-        this.anyHighPriorityDirty = false;
     }
 
     private int findSlot(long key) {
@@ -1081,6 +1131,7 @@ public final class WorldSectionResidencyTable {
                 octantFullOpaque8[target] = 0;
                 generations[target] = 0L;
                 slotToDirtyIdx[target] = -1;
+                slotToHighPrioIdx[target] = -1;
                 size++;
                 return target;
             }
@@ -1127,9 +1178,6 @@ public final class WorldSectionResidencyTable {
             generations[slot] = oldGens[i];
             if (oldStates[i] == STATE_DIRTY) {
                 addDirtySlot(slot);
-                if ((oldDirty[i] & DIRTY_HIGH_PRIORITY) != 0) {
-                    anyHighPriorityDirty = true;
-                }
             }
             size++;
             usedSlots++;

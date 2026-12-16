@@ -114,15 +114,97 @@ final class ZeroAllocHotPathAndMaskParityTest {
                 (short) 0, (short) 255, quads, new int[0], new int[]{0xFFFF_FFFF},
                 new byte[0], false);
         long l4Mask = ClipDerivedChildBuilder.computeSubCellMask64(l4Entry);
-        for (int dx = 0; dx < 16; dx += 2) {
-            for (int dy = 0; dy < 16; dy += 2) {
-                for (int dz = 0; dz < 16; dz += 2) {
+        long[] l4Exact = ClipDerivedChildBuilder.computeExactCellMask4096(l4Entry);
+        for (int dx = 0; dx < 16; dx++) {
+            for (int dy = 0; dy < 16; dy++) {
+                for (int dz = 0; dz < 16; dz++) {
                     long child = PackedNodeKey.packLod0(dx, dy, dz);
                     boolean expected = ClipDerivedChildBuilder.hasClippedQuadsInChildBounds(l4Entry, child);
-                    boolean fast = ClipDerivedChildBuilder.hasClippedQuadsInChildBounds(l4Entry, l4Mask, child);
-                    assertEquals(expected, fast,
+                    boolean fast64 = ClipDerivedChildBuilder.hasClippedQuadsInChildBounds(l4Entry, l4Mask, child);
+                    boolean fastExact = ClipDerivedChildBuilder.hasClippedQuadsInChildBounds(
+                            l4Entry, l4Mask, l4Exact, child);
+                    assertEquals(expected, fast64,
                             "L4->L1 mask64 parity mismatch at (" + dx + "," + dy + "," + dz + ")");
+                    assertEquals(expected, fastExact,
+                            "L4->L1 exactCellMask4096 parity mismatch at (" + dx + "," + dy + "," + dz + ")");
                 }
+            }
+        }
+
+        long l3Key = PackedNodeKey.pack(3, 0, 0, 0);
+        VclodV5Codec.PageNodeEntry l3Entry = new VclodV5Codec.PageNodeEntry(
+                l3Key, (byte) 3, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
+                (short) 0, (short) 127, quads, new int[0], new int[]{0xFFFF_FFFF},
+                new byte[0], false);
+        long l3Mask = ClipDerivedChildBuilder.computeSubCellMask64(l3Entry);
+        long[] l3Exact = ClipDerivedChildBuilder.computeExactCellMask4096(l3Entry);
+        for (int dx = 0; dx < 8; dx++) {
+            for (int dy = 0; dy < 8; dy++) {
+                for (int dz = 0; dz < 8; dz++) {
+                    long child = PackedNodeKey.packLod0(dx, dy, dz);
+                    boolean expected = ClipDerivedChildBuilder.hasClippedQuadsInChildBounds(l3Entry, child);
+                    boolean fastExact = ClipDerivedChildBuilder.hasClippedQuadsInChildBounds(
+                            l3Entry, l3Mask, l3Exact, child);
+                    assertEquals(expected, fastExact,
+                            "L3->L1 exactCellMask4096 parity mismatch at (" + dx + "," + dy + "," + dz + ")");
+                }
+            }
+        }
+    }
+
+    @Test
+    void fine1mEntriesPreFoldOffRenderThreadAndHotLookupsRemainZeroAlloc(@TempDir Path tmpDir) throws Exception {
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tmpDir)) {
+            long secKey = PackedNodeKey.packLod0(3, 4, 5);
+            VclodCodec.RegionEntry fineEntry = new VclodCodec.RegionEntry(
+                    secKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0,
+                    new int[]{packW0(0, 0, 0, 2, 2, 2), 1, packW0(4, 2, 4, 2, 2, 2), 2},
+                    new int[]{0xFFFF_FFFF}, new int[0], (byte) 0, new byte[0], true);
+            cache.putColumnAtomic(3, 5, 0, 7, List.of(fineEntry), 1_000L, false);
+
+            VclodCodec.RegionEntry folded = cache.findFolded2mSectionInRam(secKey);
+            assertNotNull(folded, "fine1m putColumnAtomic must pre-fold 2m entry off the Render Thread");
+            assertFalse(folded.fine1m(), "Pre-folded entry must be 2m (fine1m == false)");
+            assertTrue(cache.mayHaveRenderableLod1SectionInRam(3, 4, 5));
+            assertFalse(cache.mayHaveRenderableLod1SectionInRam(3, 5, 5));
+            assertTrue(cache.hasAnyDataInPage(0, 0));
+            assertFalse(cache.hasAnyDataInPage(5, 5));
+
+            long[] snap1 = cache.knownHorizonPageCoordsSnapshot();
+            long[] snap2 = cache.knownHorizonPageCoordsSnapshot();
+            assertEquals(1, snap1.length);
+            assertTrue(snap1 == snap2, "Unchanged knownHorizonPageCoordsSnapshot must return cached primitive array");
+
+            for (int i = 0; i < 2000; i++) {
+                cache.findFolded2mSectionInRam(secKey);
+                cache.mayHaveRenderableLod1SectionInRam(3, 4, 5);
+                cache.hasAnyDataInPage(0, 0);
+                cache.knownHorizonPageCoordsSnapshot();
+            }
+
+            if (ManagementFactory.getThreadMXBean() instanceof ThreadMXBean mx
+                    && mx.isThreadAllocatedMemorySupported()) {
+                long tid = Thread.currentThread().threadId();
+                long before = mx.getThreadAllocatedBytes(tid);
+                int hits = 0;
+                for (int i = 0; i < 10_000; i++) {
+                    if (cache.findFolded2mSectionInRam(secKey) != null) {
+                        hits++;
+                    }
+                    if (cache.mayHaveRenderableLod1SectionInRam(3, 4, 5)) {
+                        hits++;
+                    }
+                    if (cache.hasAnyDataInPage(0, 0)) {
+                        hits++;
+                    }
+                    if (cache.knownHorizonPageCoordsSnapshot().length == 1) {
+                        hits++;
+                    }
+                }
+                long allocated = mx.getThreadAllocatedBytes(tid) - before;
+                assertEquals(40_000, hits);
+                assertEquals(0L, allocated,
+                        "Pre-folded 2m / bitmask / cached page snapshot lookups must allocate 0 bytes on Render Thread");
             }
         }
     }

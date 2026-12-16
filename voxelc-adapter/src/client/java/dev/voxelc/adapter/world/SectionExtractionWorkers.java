@@ -3,9 +3,17 @@ package dev.voxelc.adapter.world;
 import dev.voxelc.lod.PackedSectionPayload;
 import dev.voxelc.lod.SectionPayloadPacker;
 import dev.voxelc.core.streaming.SectionSourceKind;
+import java.util.AbstractQueue;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -28,7 +36,7 @@ final class SectionExtractionWorkers {
     static final int LANE_HORIZON = 2;
     static final int LANE_CODEC = 3;
 
-    private static final class PrioritizedTask implements Runnable, Comparable<PrioritizedTask> {
+    static final class PrioritizedTask implements Runnable, Comparable<PrioritizedTask> {
         final int lane;
         final long order;
         final Runnable body;
@@ -51,6 +59,140 @@ final class SectionExtractionWorkers {
         }
     }
 
+    /**
+     * Lock-free 4-lane priority {@link BlockingQueue} eliminating {@code PriorityBlockingQueue}'s
+     * single {@code ReentrantLock} so the Render Thread can never block on an OS-preempted worker.
+     */
+    static final class LockFreeLaneQueue extends AbstractQueue<Runnable> implements BlockingQueue<Runnable> {
+        private static final int LANE_COUNT = 4;
+        @SuppressWarnings("unchecked")
+        private final ConcurrentLinkedQueue<Runnable>[] lanes = new ConcurrentLinkedQueue[LANE_COUNT];
+        private final Semaphore permits = new Semaphore(0);
+        private final AtomicInteger size = new AtomicInteger(0);
+
+        LockFreeLaneQueue() {
+            for (int i = 0; i < LANE_COUNT; i++) {
+                lanes[i] = new ConcurrentLinkedQueue<>();
+            }
+        }
+
+        private static int laneOf(Runnable r) {
+            if (r instanceof PrioritizedTask pt) {
+                return Math.clamp(pt.lane, 0, LANE_COUNT - 1);
+            }
+            return LANE_VISIBLE;
+        }
+
+        private Runnable pollHighestLane() {
+            for (int i = 0; i < LANE_COUNT; i++) {
+                Runnable r = lanes[i].poll();
+                if (r != null) {
+                    size.decrementAndGet();
+                    return r;
+                }
+            }
+            return null;
+        }
+
+        @Override
+        public boolean offer(Runnable r) {
+            Objects.requireNonNull(r, "task");
+            lanes[laneOf(r)].offer(r);
+            size.incrementAndGet();
+            permits.release();
+            return true;
+        }
+
+        @Override
+        public void put(Runnable r) {
+            offer(r);
+        }
+
+        @Override
+        public boolean offer(Runnable r, long timeout, TimeUnit unit) {
+            return offer(r);
+        }
+
+        @Override
+        public Runnable take() throws InterruptedException {
+            while (true) {
+                permits.acquire();
+                Runnable r = pollHighestLane();
+                if (r != null) {
+                    return r;
+                }
+            }
+        }
+
+        @Override
+        public Runnable poll(long timeout, TimeUnit unit) throws InterruptedException {
+            if (!permits.tryAcquire(timeout, unit)) {
+                return null;
+            }
+            return pollHighestLane();
+        }
+
+        @Override
+        public Runnable poll() {
+            if (!permits.tryAcquire()) {
+                return null;
+            }
+            return pollHighestLane();
+        }
+
+        @Override
+        public Runnable peek() {
+            for (int i = 0; i < LANE_COUNT; i++) {
+                Runnable r = lanes[i].peek();
+                if (r != null) {
+                    return r;
+                }
+            }
+            return null;
+        }
+
+        @Override
+        public int remainingCapacity() {
+            return Integer.MAX_VALUE;
+        }
+
+        @Override
+        public int drainTo(Collection<? super Runnable> c) {
+            return drainTo(c, Integer.MAX_VALUE);
+        }
+
+        @Override
+        public int drainTo(Collection<? super Runnable> c, int maxElements) {
+            Objects.requireNonNull(c, "collection");
+            if (c == this) {
+                throw new IllegalArgumentException("Cannot drain queue into itself");
+            }
+            int drained = 0;
+            while (drained < maxElements && permits.tryAcquire()) {
+                Runnable r = pollHighestLane();
+                if (r != null) {
+                    c.add(r);
+                    drained++;
+                }
+            }
+            return drained;
+        }
+
+        @Override
+        public int size() {
+            return Math.max(0, size.get());
+        }
+
+        @Override
+        public Iterator<Runnable> iterator() {
+            List<Runnable> snap = new ArrayList<>();
+            for (int i = 0; i < LANE_COUNT; i++) {
+                snap.addAll(lanes[i]);
+            }
+            return snap.iterator();
+        }
+    }
+
     private final ThreadPoolExecutor unifiedPool;
     private final ThreadPoolExecutor dedicatedCodecPool;
     private final int totalWorkerThreads;
@@ -69,7 +211,7 @@ final class SectionExtractionWorkers {
                 this.totalWorkerThreads,
                 5L,
                 TimeUnit.SECONDS,
-                new PriorityBlockingQueue<>(),
+                new LockFreeLaneQueue(),
                 runnable -> {
                     Thread thread = new Thread(runnable, "voxelc-mesher-" + threadIndex.getAndIncrement());
                     thread.setDaemon(true);

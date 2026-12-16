@@ -18,6 +18,7 @@ public final class DynamicAnimRegistry {
 
     private final Map<String, Integer> keyToSlot = new HashMap<>();
     private final List<DynamicAnimFrameLayout.DynamicAnimFrame> frames = new ArrayList<>();
+    private long version;
 
     /**
      * Registers or returns an existing 1-based {@code animSlot} for {@code spriteKey}.
@@ -31,12 +32,17 @@ public final class DynamicAnimRegistry {
         Objects.requireNonNull(initialFrame, "initialFrame");
         Integer existing = keyToSlot.get(spriteKey);
         if (existing != null) {
-            frames.set(DynamicAnimFrameLayout.ssboIndexForAnimSlot(existing), initialFrame);
+            int idx = DynamicAnimFrameLayout.ssboIndexForAnimSlot(existing);
+            if (!initialFrame.equals(frames.get(idx))) {
+                frames.set(idx, initialFrame);
+                version++;
+            }
             return existing;
         }
         frames.add(initialFrame);
         int slot = frames.size(); // 1-based
         keyToSlot.put(spriteKey, slot);
+        version++;
         return slot;
     }
 
@@ -52,7 +58,10 @@ public final class DynamicAnimRegistry {
         if (idx >= frames.size()) {
             throw new IllegalArgumentException("Unknown animSlot: " + animSlot);
         }
-        frames.set(idx, frame);
+        if (!frame.equals(frames.get(idx))) {
+            frames.set(idx, frame);
+            version++;
+        }
     }
 
     /**
@@ -74,9 +83,17 @@ public final class DynamicAnimRegistry {
         return frames.size();
     }
 
+    /** @return monotonic change counter incremented only when registered frames actually change. */
+    public long version() {
+        return version;
+    }
+
     /** Clears all animation slots on resource-pack reload. */
     public void clear() {
-        keyToSlot.clear();
-        frames.clear();
+        if (!frames.isEmpty() || !keyToSlot.isEmpty()) {
+            keyToSlot.clear();
+            frames.clear();
+            version++;
+        }
     }
 }

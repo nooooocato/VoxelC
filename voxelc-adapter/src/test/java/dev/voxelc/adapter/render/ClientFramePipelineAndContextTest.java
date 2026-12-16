@@ -679,4 +679,20 @@ final class ClientFramePipelineAndContextTest {
             assertEquals(0, ctrl.streamingFreezeState().deferredUnloadCount());
         }
     }
+
+    @Test
+    void frameContextTracksAndResetsStage1CpuNanosForFullFrameAccounting() {
+        FrameContext ctx = new FrameContext();
+        assertEquals(0L, ctx.stage1CpuNanos());
+        ctx.setStage1CpuNanos(2_500_000L);
+        assertEquals(2_500_000L, ctx.stage1CpuNanos());
+        ctx.setStage1CpuNanos(-42L);
+        assertEquals(0L, ctx.stage1CpuNanos(), "Negative Stage 1 nanos must clamp cleanly to 0");
+        ctx.setStage1CpuNanos(3_750_000L);
+        ctx.markStage2Executed(8.33, 4.25);
+        assertEquals(4.25, ctx.cpuTotalMs(), 1e-9);
+        ctx.beginFrame(2L, 1280, 720, false, DebugViewMode.SHADED, false, 1.0f);
+        assertEquals(0L, ctx.stage1CpuNanos(), "beginFrame must clear prior frame Stage 1 CPU nanos");
+        assertTrue(Double.isNaN(ctx.cpuTotalMs()), "beginFrame must reset cpuTotalMs to NaN");
+    }
 }

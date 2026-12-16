@@ -499,4 +499,54 @@ final class WorldStreamingAndSnapshotTest {
         assertTrue(sawCave,
                 "Subterranean camera (camSecY=8 < topSy-1) must not stall caves behind surface cap (seen " + pendingTop + ")");
     }
+
+    @Test
+    void hasInRangeDirtyAtLeastStopsEarlyAndRespectsChebyshevBounds() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        scheduler.setMaxStreamingDistanceSections(4);
+        scheduler.updateCamera(0.0, 64.0, 0.0, 0.016, new float[]{64f, 128f, 256f, 512f});
+
+        // Add out-of-range dirty sections that must never count toward the threshold.
+        for (int i = 0; i < 20; i++) {
+            scheduler.onSectionDirty(10 + i, 4, 10, WorldSectionResidencyTable.DIRTY_GEO);
+        }
+        assertFalse(scheduler.hasInRangeDirtyAtLeast(1));
+
+        // Add 3 in-range dirty sections.
+        scheduler.onSectionDirty(1, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(-2, 4, 3, WorldSectionResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(4, 4, -4, WorldSectionResidencyTable.DIRTY_GEO);
+        assertTrue(scheduler.hasInRangeDirtyAtLeast(1));
+        assertTrue(scheduler.hasInRangeDirtyAtLeast(3));
+        assertFalse(scheduler.hasInRangeDirtyAtLeast(4));
+
+        scheduler.onSectionDirty(0, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
+        assertTrue(scheduler.hasInRangeDirtyAtLeast(4));
+        assertEquals(4, scheduler.inRangeDirtyCount());
+    }
+
+    @Test
+    void boundedDirtyScanVisitsHighPrioritySlotExactlyOnceAndClearsOnCompletion() {
+        WorldSectionResidencyTable table = new WorldSectionResidencyTable();
+        for (int i = 0; i < 64; i++) {
+            table.markSectionDirty(i, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
+        }
+        long hpKey = PackedNodeKey.packLod0(99, 4, 0);
+        table.markSectionDirty(hpKey, WorldSectionResidencyTable.DIRTY_GEO | WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY);
+        assertTrue(table.hasHighPriorityDirty());
+
+        int[] hpHits = {0};
+        table.forEachDirtyBounded(8, (key, flags, gen, lod) -> {
+            if (key == hpKey) {
+                hpHits[0]++;
+            }
+        });
+        assertEquals(1, hpHits[0],
+                "High-priority dirty slot outside bounded window must be visited exactly once without scanning all slots");
+
+        long gen = table.markInFlight(hpKey, (byte) 0);
+        assertTrue(gen > 0L);
+        assertFalse(table.hasHighPriorityDirty(),
+                "Marking the sole high-priority slot in-flight must clear high-priority list cleanly");
+    }
 }

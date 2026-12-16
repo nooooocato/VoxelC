@@ -6,7 +6,6 @@ import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.ArenaPoolBackend;
-import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.lod.LodParameterSolver;
 import dev.voxelc.core.material.GpuTextureFormatNegotiator;
@@ -15,7 +14,6 @@ import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.core.vulkan.runtime.VulkanBindlessDescriptorSet;
 import dev.voxelc.core.vulkan.runtime.VulkanDynamicQuadRing;
 import dev.voxelc.core.vulkan.runtime.VulkanTierAArrayBackend;
-import java.nio.ByteBuffer;
 import java.util.Map;
 import java.util.Objects;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -149,10 +147,7 @@ public final class GpuBindlessMaterialState implements AutoCloseable {
         }
         if (runtime != null) {
             registrySync.syncMacroMasks(runtime);
-            ByteBuffer animBuf = registrySync.packDynamicAnimFrames();
-            if (animBuf.remaining() > 0) {
-                runtime.writePool(ArenaPoolId.DYNAMIC_ANIM_FRAME, 0L, animBuf);
-            }
+            registrySync.syncDynamicAnimFrames(runtime);
         }
     }
 

@@ -146,6 +146,24 @@ public final class LodDesiredField {
     ) {
     }
 
+    /** Zero-allocation reusable holder for hot-loop {@link #evaluateNodeMetersInto} evaluations. */
+    public static final class MutableDesiredNodeResult {
+        public int desiredLod;
+        public boolean fine1mDesired;
+        public boolean zoomBoosted;
+        public double effectiveDeltaMeters;
+        public double ssePx;
+        public double nearestDistMeters;
+        public double viewRayCosAngle;
+
+        /** Materializes an immutable {@link DesiredNodeResult} snapshot only for accepted candidates. */
+        public DesiredNodeResult toImmutable() {
+            return new DesiredNodeResult(
+                    desiredLod, fine1mDesired, zoomBoosted,
+                    effectiveDeltaMeters, ssePx, nearestDistMeters, viewRayCosAngle);
+        }
+    }
+
     /** Computes screen-space vertical focal length in pixels strictly from {@code baselineFovDeg}. */
     public static float baselineFocalPixelsY(int viewportHeight, float baselineFovDeg) {
         if (viewportHeight <= 0 || !Float.isFinite(baselineFovDeg) || baselineFovDeg <= 1.0f || baselineFovDeg >= 179.0f) {
@@ -229,6 +247,19 @@ public final class LodDesiredField {
             long canonicalNodeKey,
             float deltaXzMeters,
             float deltaYMeters) {
+        MutableDesiredNodeResult out = new MutableDesiredNodeResult();
+        evaluateNodeMetersInto(input, radii, canonicalNodeKey, deltaXzMeters, deltaYMeters, out);
+        return out.toImmutable();
+    }
+
+    /** Zero-allocation overload populating caller-owned {@code out} with pre-solved {@link BaselineRingRadii}. */
+    public static void evaluateNodeMetersInto(
+            CameraFieldInput input,
+            BaselineRingRadii radii,
+            long canonicalNodeKey,
+            float deltaXzMeters,
+            float deltaYMeters,
+            MutableDesiredNodeResult out) {
         long canonical = PackedNodeKey.stripTier(canonicalNodeKey);
         int shift = PackedNodeKey.nodeShift(canonical);
         double extent = PackedNodeKey.extentMeters(canonical);
@@ -241,7 +272,7 @@ public final class LodDesiredField {
 
         double dx = input.camX() < minX ? (minX - input.camX()) : (input.camX() > maxX ? (input.camX() - maxX) : 0.0);
         double dz = input.camZ() < minZ ? (minZ - input.camZ()) : (input.camZ() > maxZ ? (input.camZ() - maxZ) : 0.0);
-        double nearestHoriz = Math.hypot(dx, dz);
+        double nearestHoriz = Math.sqrt(dx * dx + dz * dz);
 
         double clampedDelta = concaveClampDeltaMeters(deltaXzMeters, deltaYMeters);
         double deltaGain = 1.0 + (clampedDelta * DELTA_DISTANCE_BOOST_PER_METER);
@@ -298,7 +329,12 @@ public final class LodDesiredField {
                 && desiredLod == 1
                 && effectiveDist <= radii.r1Fine1mBlocks();
 
-        return new DesiredNodeResult(
-                desiredLod, fine1mDesired, zoomBoosted, clampedDelta, ssePx, nearestHoriz, viewRayCos);
+        out.desiredLod = desiredLod;
+        out.fine1mDesired = fine1mDesired;
+        out.zoomBoosted = zoomBoosted;
+        out.effectiveDeltaMeters = clampedDelta;
+        out.ssePx = ssePx;
+        out.nearestDistMeters = nearestHoriz;
+        out.viewRayCosAngle = viewRayCos;
     }
 }

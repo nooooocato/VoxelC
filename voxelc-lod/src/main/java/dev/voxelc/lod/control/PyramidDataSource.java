@@ -67,4 +67,27 @@ public interface PyramidDataSource {
     default boolean hasAnyLod1InColumn(int sx, int sz) {
         return true;
     }
+
+    /**
+     * Fast O(1) {@code 256 m} page presence check: returns {@code false} when page {@code (pageX, pageZ)}
+     * has zero persisted or RAM data across all LODs.
+     */
+    default boolean hasAnyDataInPage(int pageX, int pageZ) {
+        return true;
+    }
+
+    /**
+     * Fast O(1) {@code 8×8}-chunk quadrant presence check for fallback {@code L1} scanning.
+     */
+    default boolean hasAnyLod1InRegion(int regionX, int regionZ) {
+        return true;
+    }
+
+    /**
+     * Optional wait-free snapshot of packed {@code (pageX, pageZ)} coordinates with known RAM or disk
+     * data ({@code null} falls back to dense grid iteration).
+     */
+    default long[] knownDataPageCoordsSnapshot() {
+        return null;
+    }
 }

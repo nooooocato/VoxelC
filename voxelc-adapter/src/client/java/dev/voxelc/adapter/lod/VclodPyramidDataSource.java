@@ -45,14 +45,18 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
                 }
                 return false;
             }
+            int sy = PackedNodeKey.originSectionY(canonical);
+            if (!diskCache.mayHaveRenderableLod1SectionInRam(sx, sy, sz)) {
+                return false;
+            }
+            if (tier != ResidencyTier.L1_1M && sy >= -4 && sy < 60) {
+                return true;
+            }
             VclodCodec.RegionEntry entry = diskCache.findSectionInRam(canonical, (byte) 1);
             if (entry == null || !hasRenderableQuads(entry)) {
                 return false;
             }
-            if (tier == ResidencyTier.L1_1M) {
-                return entry.fine1m();
-            }
-            return true;
+            return tier != ResidencyTier.L1_1M || entry.fine1m();
         }
         VclodV5Codec.PageNodeEntry entry = findSuperNodeEntry(canonical, true);
         return entry != null && hasRenderableQuads(entry);
@@ -158,7 +162,28 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
             }
             return false;
         }
-        return diskCache.hasLoadedColumnData(sx, sz);
+        return diskCache.hasLoadedColumnLod1Data(sx, sz);
+    }
+
+    @Override
+    public boolean hasAnyDataInPage(int pageX, int pageZ) {
+        return diskCache.hasAnyDataInPage(pageX, pageZ);
+    }
+
+    @Override
+    public boolean hasAnyLod1InRegion(int regionX, int regionZ) {
+        if (!diskCache.isRegionLoadedInRam(regionX, regionZ)) {
+            if (diskCache.hasPersistedRegion(regionX, regionZ)) {
+                diskCache.requestAsyncLod1RegionLoad(regionX, regionZ);
+            }
+            return false;
+        }
+        return diskCache.hasLod1RegionData(regionX, regionZ);
+    }
+
+    @Override
+    public long[] knownDataPageCoordsSnapshot() {
+        return diskCache.knownHorizonPageCoordsSnapshot();
     }
 
     @Override
@@ -177,9 +202,15 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
                 }
                 return diskCache.hasLod1RegionData(rx, rz);
             }
-            VclodCodec.RegionEntry entry = diskCache.findSectionInRam(canonical, (byte) 1);
-            if (entry != null && hasRenderableQuads(entry)) {
-                return true;
+            int sy = PackedNodeKey.originSectionY(canonical);
+            if (diskCache.mayHaveRenderableLod1SectionInRam(sx, sy, sz)) {
+                if (sy >= -4 && sy < 60) {
+                    return true;
+                }
+                VclodCodec.RegionEntry entry = diskCache.findSectionInRam(canonical, (byte) 1);
+                if (entry != null && hasRenderableQuads(entry)) {
+                    return true;
+                }
             }
             if (diskCache.hasLoadedColumnData(sx, sz)) {
                 // Column (sx, sz) already has native L1 sections baked in RAM; this specific sy slice
@@ -194,7 +225,7 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
             VclodSuperNodePageCache.IndexedSuperNode ancestor = findNearestCachedAncestorIndexed(canonical);
             if (ancestor != null) {
                 return ClipDerivedChildBuilder.hasClippedQuadsInChildBounds(
-                        ancestor.entry(), ancestor.subCellMask64(), canonical);
+                        ancestor.entry(), ancestor.subCellMask64(), ancestor.exactCellMask4096(), canonical);
             }
             int px = sx >> 4;
             int pz = sz >> 4;
@@ -222,6 +253,22 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
     /** Looks up a RAM-resident {@code L1} section entry using strictly canonical (tier-stripped) keys. */
     public VclodCodec.RegionEntry findLod1EntryInRam(long canonicalOrTieredKey) {
         long canonical = PackedNodeKey.stripTier(canonicalOrTieredKey);
+        return diskCache.findSectionInRam(canonical, (byte) 1);
+    }
+
+    /**
+     * Looks up a RAM-resident {@code L1} entry ready for GPU upload: when {@code allowFine1m == false},
+     * prefers the background pre-folded {@code 2m} cache so the Render Thread never runs synchronous
+     * {@code foldSingleFine1mTo2m} Porter-Duff rollup + meshing.
+     */
+    public VclodCodec.RegionEntry findLod1EntryForUpload(long canonicalOrTieredKey, boolean allowFine1m) {
+        long canonical = PackedNodeKey.stripTier(canonicalOrTieredKey);
+        if (!allowFine1m) {
+            VclodCodec.RegionEntry prefolded = diskCache.findFolded2mSectionInRam(canonical);
+            if (prefolded != null) {
+                return prefolded;
+            }
+        }
         return diskCache.findSectionInRam(canonical, (byte) 1);
     }
 

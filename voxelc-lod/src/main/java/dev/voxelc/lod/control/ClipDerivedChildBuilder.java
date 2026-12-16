@@ -363,6 +363,73 @@ public final class ClipDerivedChildBuilder {
     }
 
     /**
+     * Precomputes an exact {@code 16×16×16} ({@code 4,096}-bit = {@code long[64]}) occupancy mask
+     * covering every cell overlapped by any packed voxel quad in {@code entry}.
+     *
+     * <p>Computed once off-thread during super-node page decode so {@link #hasClippedQuadsInChildBounds}
+     * answers arbitrary {@code spanCells = 1..16} child-box queries (including {@code L4 -> L0} single
+     * sections in {@code classifyL0Coverage}) in O(1) without linearly scanning parent quads.
+     */
+    public static long[] computeExactCellMask4096(VclodV5Codec.PageNodeEntry entry) {
+        if (entry == null) {
+            return null;
+        }
+        int[] srcQuads = entry.packedVoxelQuads();
+        int srcCount = srcQuads.length >>> 1;
+        if (srcCount == 0) {
+            return null;
+        }
+        long[] mask = new long[64];
+        for (int i = 0; i < srcCount; i++) {
+            int w0 = srcQuads[i * 2];
+            int dir = (w0 >>> 20) & 0x7;
+            if (dir > 5) {
+                continue;
+            }
+            int x = w0 & 0xF;
+            int y = (w0 >>> 4) & 0xF;
+            int z = (w0 >>> 8) & 0xF;
+            int w = ((w0 >>> 12) & 0xF) + 1;
+            int h = ((w0 >>> 16) & 0xF) + 1;
+            int x0, x1, y0, y1, z0, z1;
+            switch (dir) {
+                case 0, 1 -> {
+                    x0 = x;
+                    x1 = x;
+                    z0 = z;
+                    z1 = Math.min(15, z + w - 1);
+                    y0 = y;
+                    y1 = Math.min(15, y + h - 1);
+                }
+                case 2, 3 -> {
+                    y0 = y;
+                    y1 = y;
+                    x0 = x;
+                    x1 = Math.min(15, x + w - 1);
+                    z0 = z;
+                    z1 = Math.min(15, z + h - 1);
+                }
+                default -> {
+                    z0 = z;
+                    z1 = z;
+                    x0 = x;
+                    x1 = Math.min(15, x + w - 1);
+                    y0 = y;
+                    y1 = Math.min(15, y + h - 1);
+                }
+            }
+            int xRowBits = ((1 << (x1 - x0 + 1)) - 1) << x0;
+            for (int cy = y0; cy <= y1; cy++) {
+                int yWordBase = cy << 2;
+                for (int cz = z0; cz <= z1; cz++) {
+                    mask[yWordBase | (cz >>> 2)] |= ((long) xRowBits) << ((cz & 3) << 4);
+                }
+            }
+        }
+        return mask;
+    }
+
+    /**
      * Zero-allocation exact predicate matching {@link #buildFromParent} ({@code voxelQuadCount() > 0}):
      * returns {@code true} iff at least one packed voxel quad in {@code parentEntry} clips into
      * {@code targetChildKey}'s bounds.
@@ -370,7 +437,7 @@ public final class ClipDerivedChildBuilder {
     public static boolean hasClippedQuadsInChildBounds(
             VclodV5Codec.PageNodeEntry parentEntry,
             long targetChildKey) {
-        return hasClippedQuadsInChildBounds(parentEntry, -1L, false, targetChildKey);
+        return hasClippedQuadsInChildBounds(parentEntry, -1L, false, null, targetChildKey);
     }
 
     /**
@@ -380,13 +447,25 @@ public final class ClipDerivedChildBuilder {
             VclodV5Codec.PageNodeEntry parentEntry,
             long subCellMask64,
             long targetChildKey) {
-        return hasClippedQuadsInChildBounds(parentEntry, subCellMask64, true, targetChildKey);
+        return hasClippedQuadsInChildBounds(parentEntry, subCellMask64, true, null, targetChildKey);
+    }
+
+    /**
+     * Full O(1) exact predicate using both {@link #computeSubCellMask64} and {@link #computeExactCellMask4096}.
+     */
+    public static boolean hasClippedQuadsInChildBounds(
+            VclodV5Codec.PageNodeEntry parentEntry,
+            long subCellMask64,
+            long[] exactCellMask4096,
+            long targetChildKey) {
+        return hasClippedQuadsInChildBounds(parentEntry, subCellMask64, true, exactCellMask4096, targetChildKey);
     }
 
     private static boolean hasClippedQuadsInChildBounds(
             VclodV5Codec.PageNodeEntry parentEntry,
             long subCellMask64,
             boolean hasPrecomputedMask,
+            long[] exactCellMask4096,
             long targetChildKey) {
         if (parentEntry == null) {
             return false;
@@ -456,6 +535,22 @@ public final class ClipDerivedChildBuilder {
             if (((minCellX | maxCellX | minCellY | maxCellY | minCellZ | maxCellZ) & 3) == 0) {
                 return true;
             }
+        }
+        if (exactCellMask4096 != null && exactCellMask4096.length == 64) {
+            if (spanCells == 1) {
+                int cellIdx = (minCellY << 8) | (minCellZ << 4) | minCellX;
+                return (exactCellMask4096[cellIdx >>> 6] & (1L << (cellIdx & 63))) != 0L;
+            }
+            int xRowBits = ((1 << spanCells) - 1) << minCellX;
+            for (int cy = minCellY; cy < maxCellY; cy++) {
+                int yWordBase = cy << 2;
+                for (int cz = minCellZ; cz < maxCellZ; cz++) {
+                    if ((exactCellMask4096[yWordBase | (cz >>> 2)] & (((long) xRowBits) << ((cz & 3) << 4))) != 0L) {
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
         for (int i = 0; i < srcCount; i++) {
             if (quadOverlapsCellBox(srcQuads[i * 2], minCellX, maxCellX, minCellY, maxCellY, minCellZ, maxCellZ)) {

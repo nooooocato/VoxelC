@@ -469,90 +469,99 @@ public final class ClientFramePipeline implements AutoCloseable {
         if (closed) {
             return;
         }
-        boolean vulkanActive = isVulkanBackendActiveSafe();
-        // Stage 0: Frame Boundary Guard — atlas handle diff check ONLY here, NEVER mid-frame.
-        if (vulkanActive) {
-            checkBlockAtlasAtFrameBoundary();
+        long stage1StartNanos = nanoTimeSupplier.getAsLong();
+        boolean stage1FrameInitialized = false;
+        try {
+            boolean vulkanActive = isVulkanBackendActiveSafe();
+            // Stage 0: Frame Boundary Guard — atlas handle diff check ONLY here, NEVER mid-frame.
+            if (vulkanActive) {
+                checkBlockAtlasAtFrameBoundary();
+            }
+
+            // Stage 1: Ingest & Prepare.
+            frameIndex++;
+            DebugViewMode activeMode = controller.viewMode();
+            boolean diffCompare = FrameContext.isDiffCompareActive(activeMode, controller.config());
+            float elapsedSeconds = computeElapsedSeconds();
+
+            TierATextureCoordinator tierACoord = this.tierATextureCoordinator;
+            if (vulkanActive && tierACoord != null) {
+                int promoted = tierACoord.drainAndPromoteAtStage0(
+                        frameIndex, 64,
+                        assetContext.blockMaterials(),
+                        gpuSession.registrySync().macroMaskRegistry(),
+                        gpuSession.registrySync().dynamicAnimRegistry());
+                if (promoted > 0) {
+                    vclodDiskCache.invalidateMaterialUvEpoch();
+                }
+                tierACoord.advanceAnimations(elapsedSeconds, gpuSession.registrySync().dynamicAnimRegistry());
+            }
+
+            var freezeState = controller.streamingFreezeState();
+            boolean streamingFrozen = freezeState.isFrozen();
+            frameContext.beginFrame(
+                    frameIndex, viewportWidth, viewportHeight, windowIconified,
+                    activeMode, diffCompare, controller.effectiveRenderDebugFilter(activeMode), elapsedSeconds);
+            stage1FrameInitialized = true;
+            frameContext.setStreamingFreeze(
+                    streamingFrozen, freezeState.originX(), freezeState.originY(), freezeState.originZ());
+            frameContext.markStage1Prepared();
+
+            RenderpearlCameraExtractor.CapturedCameraFrame camFrame = cameraExtractor.extractFrameState(
+                    cameraRenderState, fogColor, frameContext.levelProjectionOrNull(), viewportWidth, viewportHeight);
+            frameContext.setCameraFrame(camFrame);
+
+            SkyAndCloudExtractor.CapturedSkyCloudState skyState =
+                    skyAndCloudExtractor.extractFrameState(levelRenderState, cameraRenderState, renderSky);
+            frameContext.setSkyCloudState(skyState);
+
+            gpuSession.beginTransferFrame();
+
+            if (activeMode.isEnabled() && vulkanActive) {
+                updateCoordinatorCameraState(camFrame);
+                if (!streamingFrozen && freezeState.consumeReconcilePending()) {
+                    reconcileStreamingAfterUnfreeze(freezeState);
+                }
+                double dtSec = Double.isFinite(lastFrameIntervalMs) && lastFrameIntervalMs > 0.0
+                        ? (lastFrameIntervalMs * 0.001) : (1.0 / 60.0);
+                float omegaDegPerSec = updateAngularVelocityDegPerSec(camFrame, dtSec);
+                frameContext.setAngularVelocityDegPerSec(omegaDegPerSec);
+                if (gpuSession.isArenaReady()) {
+                    gpuSession.drainDeferredArenaFrees(frameIndex);
+                }
+                if (gpuSession.isArenaReady() && !streamingFrozen) {
+                    handleArenaPressureRecovery(camFrame, omegaDegPerSec);
+                }
+                Minecraft mc = safeMinecraft();
+                if (mc != null && mc.level != null && camFrame != null) {
+                    pumpWorldStreamingStage1(
+                            mc, camFrame, dtSec, omegaDegPerSec,
+                            viewportWidth, viewportHeight, diffCompare, streamingFrozen, freezeState);
+                } else if (gpuSession.isArenaReady() && !streamingFrozen) {
+                    boolean uploaded = gpuSession.drainAndUploadSections(
+                            terrainCoordinator, currentUploadBudget(), frameContext);
+                    frameContext.markSectionsUploaded(uploaded);
+                    frameContext.markSectionsDrained();
+                    residentSections = gpuSession.residentSections();
+                    allocatedQuadSlots = gpuSession.allocatedQuadSlots();
+                }
+            }
+
+            boolean modeEnabled = activeMode.isEnabled();
+            boolean takeoverReady = isTerrainReadyForTakeover();
+            if (!modeEnabled || !takeoverReady || windowIconified) {
+                dynamicCaptureSession.endFrameOrAbort();
+                return;
+            }
+            dynamicCaptureSession.beginWorld3D(
+                    gpuSession.registrySync(), frameIndex, suppressVanilla,
+                    takeoverReady, modeEnabled, windowIconified);
+            emitHorizonBeaconBeams(camFrame, clipmapRingRadiiScratch[0]);
+        } finally {
+            if (stage1FrameInitialized) {
+                frameContext.setStage1CpuNanos(nanoTimeSupplier.getAsLong() - stage1StartNanos);
+            }
         }
-
-        // Stage 1: Ingest & Prepare.
-        frameIndex++;
-        DebugViewMode activeMode = controller.viewMode();
-        boolean diffCompare = FrameContext.isDiffCompareActive(activeMode, controller.config());
-        float elapsedSeconds = computeElapsedSeconds();
-
-        TierATextureCoordinator tierACoord = this.tierATextureCoordinator;
-        if (vulkanActive && tierACoord != null) {
-            int promoted = tierACoord.drainAndPromoteAtStage0(
-                    frameIndex, 64,
-                    assetContext.blockMaterials(),
-                    gpuSession.registrySync().macroMaskRegistry(),
-                    gpuSession.registrySync().dynamicAnimRegistry());
-            if (promoted > 0) {
-                vclodDiskCache.invalidateMaterialUvEpoch();
-            }
-            tierACoord.advanceAnimations(elapsedSeconds, gpuSession.registrySync().dynamicAnimRegistry());
-        }
-
-        var freezeState = controller.streamingFreezeState();
-        boolean streamingFrozen = freezeState.isFrozen();
-        frameContext.beginFrame(
-                frameIndex, viewportWidth, viewportHeight, windowIconified,
-                activeMode, diffCompare, controller.effectiveRenderDebugFilter(activeMode), elapsedSeconds);
-        frameContext.setStreamingFreeze(
-                streamingFrozen, freezeState.originX(), freezeState.originY(), freezeState.originZ());
-        frameContext.markStage1Prepared();
-
-        RenderpearlCameraExtractor.CapturedCameraFrame camFrame = cameraExtractor.extractFrameState(
-                cameraRenderState, fogColor, frameContext.levelProjectionOrNull(), viewportWidth, viewportHeight);
-        frameContext.setCameraFrame(camFrame);
-
-        SkyAndCloudExtractor.CapturedSkyCloudState skyState =
-                skyAndCloudExtractor.extractFrameState(levelRenderState, cameraRenderState, renderSky);
-        frameContext.setSkyCloudState(skyState);
-
-        gpuSession.beginTransferFrame();
-
-        if (activeMode.isEnabled() && vulkanActive) {
-            updateCoordinatorCameraState(camFrame);
-            if (!streamingFrozen && freezeState.consumeReconcilePending()) {
-                reconcileStreamingAfterUnfreeze(freezeState);
-            }
-            double dtSec = Double.isFinite(lastFrameIntervalMs) && lastFrameIntervalMs > 0.0
-                    ? (lastFrameIntervalMs * 0.001) : (1.0 / 60.0);
-            float omegaDegPerSec = updateAngularVelocityDegPerSec(camFrame, dtSec);
-            frameContext.setAngularVelocityDegPerSec(omegaDegPerSec);
-            if (gpuSession.isArenaReady()) {
-                gpuSession.drainDeferredArenaFrees(frameIndex);
-            }
-            if (gpuSession.isArenaReady() && !streamingFrozen) {
-                handleArenaPressureRecovery(camFrame, omegaDegPerSec);
-            }
-            Minecraft mc = safeMinecraft();
-            if (mc != null && mc.level != null && camFrame != null) {
-                pumpWorldStreamingStage1(
-                        mc, camFrame, dtSec, omegaDegPerSec,
-                        viewportWidth, viewportHeight, diffCompare, streamingFrozen, freezeState);
-            } else if (gpuSession.isArenaReady() && !streamingFrozen) {
-                boolean uploaded = gpuSession.drainAndUploadSections(
-                        terrainCoordinator, currentUploadBudget(), frameContext);
-                frameContext.markSectionsUploaded(uploaded);
-                frameContext.markSectionsDrained();
-                residentSections = gpuSession.residentSections();
-                allocatedQuadSlots = gpuSession.allocatedQuadSlots();
-            }
-        }
-
-        boolean modeEnabled = activeMode.isEnabled();
-        boolean takeoverReady = isTerrainReadyForTakeover();
-        if (!modeEnabled || !takeoverReady || windowIconified) {
-            dynamicCaptureSession.endFrameOrAbort();
-            return;
-        }
-        dynamicCaptureSession.beginWorld3D(
-                gpuSession.registrySync(), frameIndex, suppressVanilla,
-                takeoverReady, modeEnabled, windowIconified);
-        emitHorizonBeaconBeams(camFrame, clipmapRingRadiiScratch[0]);
     }
 
     private final List<VclodV5Codec.PageBeacon> horizonBeaconsScratch =
@@ -740,7 +749,8 @@ public final class ClientFramePipeline implements AutoCloseable {
                 triggerAsyncShaderCompile();
             }
             executeWorldGpuStep(activeMode, viewportWidth, viewportHeight, preparedFrame);
-            return (nanoTimeSupplier.getAsLong() - frameStartNanos) / 1_000_000.0;
+            long stage2Nanos = Math.max(0L, nanoTimeSupplier.getAsLong() - frameStartNanos);
+            return (frameContext.stage1CpuNanos() + stage2Nanos) / 1_000_000.0;
         } catch (Throwable t) {
             recordFailure(t);
             return Double.NaN;
@@ -1336,6 +1346,8 @@ public final class ClientFramePipeline implements AutoCloseable {
     }
 
     private long lastObservedVclodDataGen = Long.MIN_VALUE;
+    private boolean vclodReconcilePending;
+    private long lastVclodReconcileFrame = Long.MIN_VALUE;
 
     private void pumpWorldStreamingStage1(
             Minecraft mc,
@@ -1419,9 +1431,12 @@ public final class ClientFramePipeline implements AutoCloseable {
         long currentVclodGen = vclodDiskCache.pyramidDataGeneration();
         if (currentVclodGen != lastObservedVclodDataGen) {
             lastObservedVclodDataGen = currentVclodGen;
-            if (!streamingFrozen) {
-                streamDriver.scheduler().forceReconcileResidentLods();
-            }
+            vclodReconcilePending = true;
+        }
+        if (vclodReconcilePending && !streamingFrozen && (frameIndex - lastVclodReconcileFrame) >= 16L) {
+            vclodReconcilePending = false;
+            lastVclodReconcileFrame = frameIndex;
+            streamDriver.scheduler().forceReconcileResidentLods();
         }
         boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
         boolean hasHighPrioDirty = streamDriver.scheduler().residency().hasHighPriorityDirty();
@@ -1429,7 +1444,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                 && (!admissionPaused || hasHighPrioDirty || gpuSession.maxArenaPoolUtilization() < 0.92)) {
             streamDriver.pumpMainThreadSnapshots(
                     mc.level, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(), dtSec,
-                    horizonMaxDist, clipmapRingRadiiScratch, terrainCoordinator,
+                    Math.max(4, liveRdChunks), clipmapRingRadiiScratch, terrainCoordinator,
                     gpuSession.registrySync().macroMaskRegistry(), assetContext,
                     CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME);
         }

@@ -997,35 +997,58 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     /** Returns a snapshot of packed {@code (pageX, pageZ)} coordinates known in the active scope's pyramid store. */
     public long[] knownPyramidPageCoordsSnapshot() {
-        List<Long> coords = new ArrayList<>();
-        for (PyramidPageRecord page : activeScope.pages.values()) {
+        List<PyramidPageRecord> allPages = activeScope.pages.values();
+        long[] buf = new long[allPages.size()];
+        int count = 0;
+        for (int i = 0; i < allPages.size(); i++) {
+            PyramidPageRecord page = allPages.get(i);
             if (page.hasAnyPersistedPage()) {
-                coords.add(page.pageCoordKey);
+                buf[count++] = page.pageCoordKey;
             }
         }
-        return toLongArray(coords);
+        return count == buf.length ? buf : Arrays.copyOf(buf, count);
     }
+
+    private record KnownPagesSnapshot(
+            VclodRegionScopeState scope,
+            long generation,
+            int mapSize,
+            long[] coords) {
+    }
+
+    private volatile KnownPagesSnapshot cachedKnownPages;
 
     /**
      * Returns a unified snapshot of packed {@code (pageX, pageZ)} coordinates for all {@code 256 m}
      * pages that have either persisted {@code pyramid_v5} data OR unpersisted pure-RAM {@code LOD 1} regions.
      */
     public long[] knownHorizonPageCoordsSnapshot() {
-        List<Long> coords = new ArrayList<>();
-        for (PyramidPageRecord page : activeScope.pages.values()) {
+        VclodRegionScopeState scope = this.activeScope;
+        long gen = pyramidDataGeneration.get();
+        int mapSize = scope.pages.size();
+        KnownPagesSnapshot cached = this.cachedKnownPages;
+        if (cached != null && cached.scope() == scope
+                && cached.generation() == gen && cached.mapSize() == mapSize) {
+            return cached.coords();
+        }
+        List<PyramidPageRecord> allPages = scope.pages.values();
+        long[] buf = new long[allPages.size()];
+        int count = 0;
+        for (int i = 0; i < allPages.size(); i++) {
+            PyramidPageRecord page = allPages.get(i);
             if (page.hasAnyPersistedPage() || page.ramQuadrantMask != 0 || page.dirtyQuadrantMask != 0) {
-                coords.add(page.pageCoordKey);
+                buf[count++] = page.pageCoordKey;
             }
         }
-        return toLongArray(coords);
+        long[] result = count == buf.length ? buf : Arrays.copyOf(buf, count);
+        this.cachedKnownPages = new KnownPagesSnapshot(scope, gen, mapSize, result);
+        return result;
     }
 
-    private static long[] toLongArray(List<Long> coords) {
-        long[] out = new long[coords.size()];
-        for (int i = 0; i < coords.size(); i++) {
-            out[i] = coords.get(i);
-        }
-        return out;
+    /** Wait-free, zero-allocation O(1) check whether {@code 256 m} page {@code (pageX, pageZ)} has any RAM or disk data. */
+    public boolean hasAnyDataInPage(int pageX, int pageZ) {
+        PyramidPageRecord page = activeScope.getPage(pageX, pageZ);
+        return page != null && (page.hasAnyPersistedPage() || page.ramQuadrantMask != 0 || page.dirtyQuadrantMask != 0);
     }
 
     public boolean hasPyramidPage(int lodLevel, int pageX, int pageZ) {
@@ -1189,6 +1212,37 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             page.touchAccess(ramAccessClock.incrementAndGet());
         }
         return found;
+    }
+
+    /**
+     * Strictly RAM-only wait-free lookup of a background pre-folded {@code 2m} {@code LOD 1} entry
+     * (0 locks, 0 disk I/O, 0 Render-Thread rollup/allocations).
+     */
+    public VclodCodec.RegionEntry findFolded2mSectionInRam(long sectionKey) {
+        long canonicalKey = PackedNodeKey.stripTier(sectionKey);
+        int sx = PackedNodeKey.nx(canonicalKey);
+        int sz = PackedNodeKey.nz(canonicalKey);
+        int rx = sx >> REGION_SHIFT;
+        int rz = sz >> REGION_SHIFT;
+        PyramidPageRecord page = activeScope.getPage(rx >> 1, rz >> 1);
+        if (page == null) {
+            return null;
+        }
+        QuadrantData qd = page.quadrant(PyramidPageRecord.quadrantIndex(rx, rz));
+        if (!qd.hasColumnLod1Data(sx, sz)) {
+            return null;
+        }
+        VclodCodec.RegionEntry folded = qd.findFolded2mFast(canonicalKey);
+        if (folded != null) {
+            page.touchAccess(ramAccessClock.incrementAndGet());
+        }
+        return folded;
+    }
+
+    /** Wait-free, zero-allocation O(1) bitmask test for renderable {@code LOD 1} geometry at {@code (chunkX, sy, chunkZ)}. */
+    public boolean mayHaveRenderableLod1SectionInRam(int chunkX, int sy, int chunkZ) {
+        QuadrantData qd = activeScope.findQuadrantForRegion(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT);
+        return qd != null && qd.mayHaveRenderableLod1Section(chunkX, sy, chunkZ);
     }
 
     /** Wait-free zero-allocation O(1) check whether column {@code (chunkX, chunkZ)} has any cached entries in RAM. */

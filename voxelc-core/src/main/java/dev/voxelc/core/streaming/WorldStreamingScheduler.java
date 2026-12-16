@@ -199,6 +199,21 @@ public final class WorldStreamingScheduler {
         return found;
     }
 
+    /** Returns {@code true} iff at least {@code threshold} {@code STATE_DIRTY} sections lie within {@code maxStreamingDistanceSections} (early-exit). */
+    public boolean hasInRangeDirtyAtLeast(int threshold) {
+        if (threshold <= 0) {
+            return true;
+        }
+        int totalDirty = residency.dirtyCount();
+        if (totalDirty < threshold) {
+            return false;
+        }
+        if (maxStreamingDistanceSections == Integer.MAX_VALUE) {
+            return true;
+        }
+        return residency.hasDirtyWithinChebyshevXzAtLeast(camSecX, camSecZ, maxStreamingDistanceSections, threshold);
+    }
+
     /** Returns the number of {@code STATE_DIRTY} sections currently within {@code maxStreamingDistanceSections}. */
     public int inRangeDirtyCount() {
         int totalDirty = residency.dirtyCount();
@@ -307,7 +322,7 @@ public final class WorldStreamingScheduler {
     private byte currentTargetLodWithColumnTop(int sx, int sy, int sz, int currentLod, int colTopSy) {
         double dx = (sx << 4) + 8.0 - camX;
         double dz = (sz << 4) + 8.0 - camZ;
-        double horizDist = Math.hypot(dx, dz);
+        double horizDist = Math.sqrt(dx * dx + dz * dz);
         if (cameraSubterranean) {
             double dySub = (sy << 4) + 8.0 - camY;
             double subDist = Math.sqrt(dx * dx + dySub * dySub + dz * dz);

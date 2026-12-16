@@ -18,6 +18,7 @@ final class FrameLightLayerCache {
 
     private static final long EMPTY_KEY = Long.MIN_VALUE;
     private static final Object NULL_MARKER = new Object();
+    static final Object CACHE_MISS = new Object();
 
     private static final ThreadLocal<FrameLightLayerCache> CURRENT =
             ThreadLocal.withInitial(FrameLightLayerCache::new);
@@ -48,6 +49,50 @@ final class FrameLightLayerCache {
                 cache.clearAll();
             }
         }
+    }
+
+    /** Returns the active per-frame cache for the current thread, or {@code null} outside a frame scope. */
+    static FrameLightLayerCache currentActive() {
+        FrameLightLayerCache cache = CURRENT.get();
+        return cache.depth > 0 ? cache : null;
+    }
+
+    DataLayer getSkyLayerFast(LayerLightEventListener listener, int cx, int sy, int cz) {
+        if (listener == null) {
+            return null;
+        }
+        if (boundSkyListener != listener) {
+            skyTable.clear();
+            boundSkyListener = listener;
+        }
+        return skyTable.getOrLoad(listener, cx, sy, cz);
+    }
+
+    DataLayer getBlockLayerFast(LayerLightEventListener listener, int cx, int sy, int cz) {
+        if (listener == null) {
+            return null;
+        }
+        if (boundBlockListener != listener) {
+            blockTable.clear();
+            boundBlockListener = listener;
+        }
+        return blockTable.getOrLoad(listener, cx, sy, cz);
+    }
+
+    /** Peeks cached sky layer without triggering a listener load ({@link #CACHE_MISS} on miss, {@code null} on cached null). */
+    Object peekSkyLayerFast(LayerLightEventListener listener, int cx, int sy, int cz) {
+        if (listener == null || boundSkyListener != listener) {
+            return CACHE_MISS;
+        }
+        return skyTable.peek(cx, sy, cz);
+    }
+
+    /** Peeks cached block layer without triggering a listener load ({@link #CACHE_MISS} on miss, {@code null} on cached null). */
+    Object peekBlockLayerFast(LayerLightEventListener listener, int cx, int sy, int cz) {
+        if (listener == null || boundBlockListener != listener) {
+            return CACHE_MISS;
+        }
+        return blockTable.peek(cx, sy, cz);
     }
 
     static DataLayer getSkyLayer(LayerLightEventListener listener, int cx, int sy, int cz) {
@@ -126,6 +171,28 @@ final class FrameLightLayerCache {
             this.vals = new Object[cap];
             this.mask = cap - 1;
             Arrays.fill(this.keys, EMPTY_KEY);
+        }
+
+        Object peek(int cx, int sy, int cz) {
+            if (size == 0) {
+                return CACHE_MISS;
+            }
+            long key = SectionPos.asLong(cx, sy, cz);
+            if (key == EMPTY_KEY) {
+                return CACHE_MISS;
+            }
+            int idx = mixLong(key) & mask;
+            while (true) {
+                long k = keys[idx];
+                if (k == key) {
+                    Object v = vals[idx];
+                    return v == NULL_MARKER ? null : v;
+                }
+                if (k == EMPTY_KEY) {
+                    return CACHE_MISS;
+                }
+                idx = (idx + 1) & mask;
+            }
         }
 
         DataLayer getOrLoad(LayerLightEventListener listener, int cx, int sy, int cz) {

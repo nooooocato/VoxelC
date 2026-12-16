@@ -19,6 +19,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -405,6 +407,99 @@ final class CowSnapshotPoolTest {
             }
         } finally {
             snap.release();
+        }
+    }
+
+    @Test
+    void lockFreeLaneQueueHonorsPriorityOrderFifoWithinLaneAndDrainTo() {
+        SectionExtractionWorkers.LockFreeLaneQueue queue = new SectionExtractionWorkers.LockFreeLaneQueue();
+        List<String> executed = new ArrayList<>();
+        queue.offer(new SectionExtractionWorkers.PrioritizedTask(
+                SectionExtractionWorkers.LANE_CODEC, 1L, () -> executed.add("codec-1")));
+        queue.offer(new SectionExtractionWorkers.PrioritizedTask(
+                SectionExtractionWorkers.LANE_HORIZON, 2L, () -> executed.add("horizon-1")));
+        queue.offer(new SectionExtractionWorkers.PrioritizedTask(
+                SectionExtractionWorkers.LANE_VISIBLE, 3L, () -> executed.add("visible-1")));
+        queue.offer(new SectionExtractionWorkers.PrioritizedTask(
+                SectionExtractionWorkers.LANE_EDIT, 4L, () -> executed.add("edit-1")));
+        queue.offer(new SectionExtractionWorkers.PrioritizedTask(
+                SectionExtractionWorkers.LANE_VISIBLE, 5L, () -> executed.add("visible-2")));
+        queue.offer(new SectionExtractionWorkers.PrioritizedTask(
+                SectionExtractionWorkers.LANE_EDIT, 6L, () -> executed.add("edit-2")));
+        assertEquals(6, queue.size());
+
+        List<Runnable> firstThree = new ArrayList<>();
+        assertEquals(3, queue.drainTo(firstThree, 3));
+        assertEquals(3, queue.size());
+        for (Runnable r : firstThree) {
+            r.run();
+        }
+        Runnable next;
+        while ((next = queue.poll()) != null) {
+            next.run();
+        }
+        assertEquals(0, queue.size());
+        assertEquals(
+                List.of("edit-1", "edit-2", "visible-1", "visible-2", "horizon-1", "codec-1"),
+                executed,
+                "LockFreeLaneQueue must strictly preserve EDIT > VISIBLE > HORIZON > CODEC priority and FIFO order");
+    }
+
+    @Test
+    void palettedSectionFastReaderMatchesBitExactLinearAndHashMapPalettesAndRecyclesPools() {
+        assertTrue(PalettedSectionFastReader.isAvailable(),
+                "MethodHandle fast reader must bind cleanly on MC 26.3 PalettedContainer");
+        PalettedSectionFastReader.clearPoolsForTest();
+        Strategy<BlockState> strategy = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
+
+        // 1) 4-bit LinearPalette (<= 16 distinct states) + 5-bit HashMapPalette (> 16 distinct states)
+        BlockState[] paletteBlocks = {
+                Blocks.AIR.defaultBlockState(), Blocks.STONE.defaultBlockState(), Blocks.DIRT.defaultBlockState(),
+                Blocks.GRASS_BLOCK.defaultBlockState(), Blocks.OAK_LOG.defaultBlockState(), Blocks.OAK_LEAVES.defaultBlockState(),
+                Blocks.WATER.defaultBlockState(), Blocks.SAND.defaultBlockState(), Blocks.GRAVEL.defaultBlockState(),
+                Blocks.COAL_ORE.defaultBlockState(), Blocks.IRON_ORE.defaultBlockState(), Blocks.GOLD_ORE.defaultBlockState(),
+                Blocks.DIAMOND_ORE.defaultBlockState(), Blocks.DEEPSLATE.defaultBlockState(), Blocks.TUFF.defaultBlockState(),
+                Blocks.GRANITE.defaultBlockState(), Blocks.DIORITE.defaultBlockState(), Blocks.ANDESITE.defaultBlockState(),
+                Blocks.CLAY.defaultBlockState(), Blocks.SNOW_BLOCK.defaultBlockState(), Blocks.ICE.defaultBlockState()
+        };
+        for (int distinctCount : new int[]{1, 6, paletteBlocks.length}) {
+            PalettedContainer<BlockState> pc = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), strategy);
+            for (int y = 0; y < 16; y++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int x = 0; x < 16; x++) {
+                        int idx = (y * 256 + z * 16 + x) % distinctCount;
+                        pc.set(x, y, z, paletteBlocks[idx]);
+                    }
+                }
+            }
+            PalettedSectionFastReader.RawCenterSnapshot raw = PalettedSectionFastReader.tryCaptureCenter(pc);
+            assertNotNull(raw);
+            if (distinctCount == 1) {
+                assertTrue(raw.isUniform());
+            } else {
+                assertFalse(raw.isUniform());
+            }
+            int[] halo = new int[VoxelSectionSnapshot.HALO_VOLUME];
+            raw.unpackIntoHalo5832(halo, st -> st == null ? 0 : Block.BLOCK_STATE_REGISTRY.getId(st));
+            for (int y = 0; y < 16; y++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int x = 0; x < 16; x++) {
+                        BlockState expected = pc.get(x, y, z);
+                        assertSame(expected, raw.getAt(x, y, z),
+                                "RawCenterSnapshot.getAt mismatch at (" + x + "," + y + "," + z + ") distinct=" + distinctCount);
+                        int expectedId = Block.BLOCK_STATE_REGISTRY.getId(expected);
+                        int actualId = halo[(y + 1) * VoxelSectionSnapshot.HALO_SLICE
+                                + (z + 1) * VoxelSectionSnapshot.HALO_DIM + (x + 1)];
+                        assertEquals(expectedId, actualId,
+                                "unpackIntoHalo5832 mismatch at (" + x + "," + y + "," + z + ") distinct=" + distinctCount);
+                    }
+                }
+            }
+            raw.release();
+            if (distinctCount > 1) {
+                assertTrue(PalettedSectionFastReader.pooledRawLongsCount() >= 1);
+                assertTrue(PalettedSectionFastReader.pooledPaletteCount() >= 1);
+            }
         }
     }
 }

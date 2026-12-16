@@ -39,6 +39,7 @@ public final class FrameContext {
     private float elapsedSeconds;
     private double frameIntervalMs;
     private double cpuTotalMs = Double.NaN;
+    private long stage1CpuNanos;
     private DebugViewMode activeMode = DebugViewMode.OFF;
     private boolean diffCompare;
     private RenderDebugFilter renderDebugFilter = RenderDebugFilter.ALL;
@@ -161,6 +162,7 @@ public final class FrameContext {
         this.elapsedSeconds = elapsedSeconds;
         this.frameIntervalMs = 0.0;
         this.cpuTotalMs = Double.NaN;
+        this.stage1CpuNanos = 0L;
         this.stage1Prepared = false;
         this.stage2Executed = false;
         this.sectionsDrainedThisFrame = false;
@@ -406,7 +408,17 @@ public final class FrameContext {
     /** Returns wall-clock frame interval sampled during Stage 2 in milliseconds. */
     public double frameIntervalMs() { return frameIntervalMs; }
 
-    /** Returns Stage 2 CPU execution time in milliseconds, or {@link Double#NaN} when inactive. */
+    /** Records elapsed Stage 0/1 Render-Thread CPU time in nanoseconds for full-frame CPU accounting. */
+    public void setStage1CpuNanos(long nanos) {
+        this.stage1CpuNanos = Math.max(0L, nanos);
+    }
+
+    /** Returns elapsed Stage 0/1 Render-Thread CPU time recorded for the current frame in nanoseconds. */
+    public long stage1CpuNanos() {
+        return stage1CpuNanos;
+    }
+
+    /** Returns combined Stage 0/1 + Stage 2 CPU execution time in milliseconds, or {@link Double#NaN} when inactive. */
     public double cpuTotalMs() { return cpuTotalMs; }
 
     /** Returns the active {@link DebugViewMode} for this frame. */

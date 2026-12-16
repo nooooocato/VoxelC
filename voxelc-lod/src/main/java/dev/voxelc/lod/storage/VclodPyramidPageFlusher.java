@@ -11,8 +11,8 @@ import dev.voxelc.lod.VclodV5Codec;
 import java.io.IOException;
 import java.nio.channels.ClosedByInterruptException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -926,8 +926,14 @@ final class VclodPyramidPageFlusher {
      */
     private static List<VclodV5Codec.PageNodeEntry> retainOccupiedAndInteriorTombstones(
             Iterable<VclodV5Codec.PageNodeEntry> candidates) {
-        Map<Long, long[]> colSyBounds = new HashMap<>();
         List<VclodV5Codec.PageNodeEntry> all = new ArrayList<>();
+        int cap = 128;
+        long[] colKeys = new long[cap];
+        int[] minSys = new int[cap];
+        int[] maxSys = new int[cap];
+        Arrays.fill(colKeys, Long.MIN_VALUE);
+        int colMask = cap - 1;
+        int colCount = 0;
         for (VclodV5Codec.PageNodeEntry n : candidates) {
             if (n == null) {
                 continue;
@@ -937,24 +943,60 @@ final class VclodPyramidPageFlusher {
                 long nk = PackedNodeKey.stripTier(n.nodeKey());
                 long colKey = PackedNodeKey.columnKey(0, PackedNodeKey.nx(nk), PackedNodeKey.nz(nk));
                 int sy = PackedNodeKey.ny(nk);
-                long[] bounds = colSyBounds.get(colKey);
-                if (bounds == null) {
-                    colSyBounds.put(colKey, new long[]{sy, sy});
-                } else {
-                    if (sy < bounds[0]) {
-                        bounds[0] = sy;
+                if ((colCount + 1) * 2 >= cap) {
+                    int nextCap = cap << 1;
+                    long[] nextKeys = new long[nextCap];
+                    int[] nextMin = new int[nextCap];
+                    int[] nextMax = new int[nextCap];
+                    Arrays.fill(nextKeys, Long.MIN_VALUE);
+                    int nextMask = nextCap - 1;
+                    for (int i = 0; i < cap; i++) {
+                        long k = colKeys[i];
+                        if (k != Long.MIN_VALUE) {
+                            int slot = mixColKey(k) & nextMask;
+                            while (nextKeys[slot] != Long.MIN_VALUE) {
+                                slot = (slot + 1) & nextMask;
+                            }
+                            nextKeys[slot] = k;
+                            nextMin[slot] = minSys[i];
+                            nextMax[slot] = maxSys[i];
+                        }
                     }
-                    if (sy > bounds[1]) {
-                        bounds[1] = sy;
+                    colKeys = nextKeys;
+                    minSys = nextMin;
+                    maxSys = nextMax;
+                    cap = nextCap;
+                    colMask = nextMask;
+                }
+                int slot = mixColKey(colKey) & colMask;
+                while (true) {
+                    long k = colKeys[slot];
+                    if (k == colKey) {
+                        if (sy < minSys[slot]) {
+                            minSys[slot] = sy;
+                        }
+                        if (sy > maxSys[slot]) {
+                            maxSys[slot] = sy;
+                        }
+                        break;
                     }
+                    if (k == Long.MIN_VALUE) {
+                        colKeys[slot] = colKey;
+                        minSys[slot] = sy;
+                        maxSys[slot] = sy;
+                        colCount++;
+                        break;
+                    }
+                    slot = (slot + 1) & colMask;
                 }
             }
         }
-        if (colSyBounds.isEmpty()) {
+        if (colCount == 0) {
             return List.of();
         }
         List<VclodV5Codec.PageNodeEntry> kept = new ArrayList<>(all.size());
-        for (VclodV5Codec.PageNodeEntry n : all) {
+        for (int i = 0; i < all.size(); i++) {
+            VclodV5Codec.PageNodeEntry n = all.get(i);
             if (!CanonicalColumnSectionCarrier.isTombstone(n)) {
                 kept.add(n);
                 continue;
@@ -964,16 +1006,30 @@ final class VclodPyramidPageFlusher {
                 continue;
             }
             long colKey = PackedNodeKey.columnKey(0, PackedNodeKey.nx(nk), PackedNodeKey.nz(nk));
-            long[] bounds = colSyBounds.get(colKey);
-            if (bounds != null) {
-                int sy = PackedNodeKey.ny(nk);
-                if (sy > bounds[0] && sy < bounds[1]) {
-                    kept.add(n);
+            int slot = mixColKey(colKey) & colMask;
+            while (true) {
+                long k = colKeys[slot];
+                if (k == colKey) {
+                    int sy = PackedNodeKey.ny(nk);
+                    if (sy > minSys[slot] && sy < maxSys[slot]) {
+                        kept.add(n);
+                    }
+                    break;
                 }
+                if (k == Long.MIN_VALUE) {
+                    break;
+                }
+                slot = (slot + 1) & colMask;
             }
         }
         kept.sort(Comparator.comparingLong(VclodV5Codec.PageNodeEntry::nodeKey));
         return kept;
+    }
+
+    private static int mixColKey(long key) {
+        long h = key ^ (key >>> 33);
+        h *= 0xFF51AFD7ED558CCDL;
+        return (int) (h ^ (h >>> 33));
     }
 
     private List<VclodV5Codec.PageNodeEntry> collectAllPageLod1ForRollup(

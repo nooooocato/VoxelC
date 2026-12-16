@@ -737,6 +737,11 @@ public final class TerrainCoordinator implements AutoCloseable {
         return workers.queuedCodecCount();
     }
 
+    /** Returns {@code true} iff the bounded {@code LANE_CODEC} archive queue has headroom. */
+    public boolean hasCodecQueueHeadroom() {
+        return !closed && workers.queuedCodecCount() < MAX_QUEUED_CODEC_TASKS;
+    }
+
     /**
      * Enqueues a lowest-priority {@code LANE_CODEC} task (strictly preempted by {@code EDIT},
      * {@code VISIBLE}, and {@code HORIZON} lanes) bounded by {@link #MAX_QUEUED_CODEC_TASKS}.

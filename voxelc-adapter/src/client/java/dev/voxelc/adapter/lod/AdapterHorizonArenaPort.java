@@ -187,7 +187,7 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
         MacroVoxelDownsampler.MaterialUvLookup uvLookup = diskCache.materialUvLookup();
         int shift = PackedNodeKey.nodeShift(canonical);
         if (shift == 0) {
-            VclodCodec.RegionEntry entry = source.findLod1EntryInRam(canonical);
+            VclodCodec.RegionEntry entry = source.findLod1EntryForUpload(canonical, ticket.fine1m());
             if (entry == null) {
                 return null;
             }

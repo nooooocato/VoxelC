@@ -38,7 +38,14 @@ public final class VclodSuperNodePageCache {
     public record IndexedSuperNode(
             VclodV5Codec.PageNodeEntry entry,
             PrepackedSuperNode prepacked,
-            long subCellMask64) {
+            long subCellMask64,
+            long[] exactCellMask4096) {
+        public IndexedSuperNode(
+                VclodV5Codec.PageNodeEntry entry,
+                PrepackedSuperNode prepacked,
+                long subCellMask64) {
+            this(entry, prepacked, subCellMask64, null);
+        }
     }
 
     /** Cached {@code LOD 2..4} page holding raw entries, pre-packed payloads, sparse beacons, and O(1) indexes. */
@@ -100,8 +107,9 @@ public final class VclodSuperNodePageCache {
                 VclodV5Codec.PageNodeEntry e = entries.get(i);
                 long ck = PackedNodeKey.stripTier(e.nodeKey());
                 long mask64 = ClipDerivedChildBuilder.computeSubCellMask64(e);
+                long[] exactMask = ClipDerivedChildBuilder.computeExactCellMask4096(e);
                 eKeys[i] = ck;
-                eVals[i] = new IndexedSuperNode(e, preMap.get(ck), mask64);
+                eVals[i] = new IndexedSuperNode(e, preMap.get(ck), mask64, exactMask);
                 if (e.hasDeltaFields()) {
                     long colKey = packColKey(PackedNodeKey.nx(ck), PackedNodeKey.nz(ck));
                     int dxz = e.deltaXzU8() & 0xFF;

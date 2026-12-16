@@ -111,11 +111,12 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
     public VclodAsyncIoWorker(int readerThreadCount) {
         int id = WORKER_COUNTER.incrementAndGet();
         int readers = Math.clamp(readerThreadCount, 1, 4);
-        int prio = Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 1);
+        int readPrio = Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 1);
+        int bgPrio = Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 2);
 
         this.writerThread = new Thread(this::runWriterLoop, "voxelc-vclod-write-" + id);
         this.writerThread.setDaemon(true);
-        this.writerThread.setPriority(prio);
+        this.writerThread.setPriority(bgPrio);
         this.writerThread.start();
 
         int encoders = Math.clamp(defaultReaderThreadCount(), 1, 2);
@@ -123,7 +124,7 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
         for (int i = 0; i < encoders; i++) {
             Thread t = new Thread(this::runEncodeLoop, "voxelc-vclod-encode-" + id + "-" + i);
             t.setDaemon(true);
-            t.setPriority(prio);
+            t.setPriority(bgPrio);
             t.start();
             this.encodeThreads[i] = t;
         }
@@ -132,7 +133,7 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
         for (int i = 0; i < readers; i++) {
             Thread t = new Thread(this::runReaderLoop, "voxelc-vclod-read-" + id + "-" + i);
             t.setDaemon(true);
-            t.setPriority(prio);
+            t.setPriority(readPrio);
             t.start();
             this.readerThreads[i] = t;
         }

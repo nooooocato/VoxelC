@@ -750,50 +750,6 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     }
 
     /**
-     * Thread-safe parallel {@code LOD 1 -> LOD 2 -> LOD 3 -> LOD 4} rollup and LZ4-fast pre-encoding
-     * completely off the single FFM writer thread.
-     */
-    public List<PreEncodedPage> preEncodeLod1AndRollupParents(
-            int pageX,
-            int pageZ,
-            List<VclodV5Codec.PageNodeEntry> lod1Nodes,
-            VclodCodec.MaterialKeyLookup keyLookup,
-            BooleanSupplier abortRollup) {
-        if (closed || lod1Nodes == null || lod1Nodes.isEmpty()) {
-            return List.of();
-        }
-        List<PreEncodedPage> out = new ArrayList<>(7);
-        List<VclodV5Codec.PageNodeEntry>[] byQuad = VclodQuadrantFraming.splitPageNodesByQuadrant(lod1Nodes);
-        for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
-            if (!byQuad[q].isEmpty()) {
-                int rx = VclodQuadrantFraming.quadrantXFromPage(pageX, q);
-                int rz = VclodQuadrantFraming.quadrantZFromPage(pageZ, q);
-                PreEncodedPage l1Quad = preEncodePage(1, rx, rz, byQuad[q], keyLookup);
-                if (l1Quad != null) {
-                    out.add(l1Quad);
-                }
-            }
-        }
-        List<VclodV5Codec.PageNodeEntry> currentNodes = lod1Nodes;
-        for (int parentLod = 2; parentLod <= 4 && !currentNodes.isEmpty(); parentLod++) {
-            if (closed || (abortRollup != null && abortRollup.getAsBoolean())) {
-                break;
-            }
-            List<VclodV5Codec.PageNodeEntry> parentNodes = VclodV5Codec.rollupLodLevel(
-                    currentNodes, parentLod, abortRollup);
-            if (parentNodes.isEmpty() || closed || (abortRollup != null && abortRollup.getAsBoolean())) {
-                break;
-            }
-            PreEncodedPage encodedParent = preEncodePage(parentLod, pageX, pageZ, parentNodes, keyLookup);
-            if (encodedParent != null) {
-                out.add(encodedParent);
-            }
-            currentNodes = parentNodes;
-        }
-        return out;
-    }
-
-    /**
      * Appends a pre-encoded {@code 28 B v5 header + LZ4 compressed payload} produced by the
      * isolated child-JVM {@code .mca} baker directly into the active single-writer mapped segment
      * (zero re-compression, zero Windows {@code ERROR_USER_MAPPED_FILE}).
@@ -1487,18 +1443,11 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     public long totalPagesWritten() { return totalPagesWritten.get(); }
     public long totalPagesSkippedUnchanged() { return totalPagesSkippedUnchanged.get(); }
     public long totalBytesWritten() { return totalBytesWritten.get(); }
-    public long fine1mBytesWritten() { return fine1mBytesWritten.get(); }
     public long max1mDiskBytes() { return static1mLru.maxBytes(); }
     public long fine1mDiskLruBytes() { return static1mLru.totalBytes(); }
     public long fine1mDiskLruEvictions() { return static1mLru.evictionCount(); }
     public int fine1mDiskLruEntryCount() { return static1mLru.entryCount(); }
     public boolean isClosed() { return closed; }
-
-    public void setFine1mBudgetBytesForTest(long budgetBytes) {
-        long clamped = Math.max(0L, budgetBytes);
-        this.fine1mBudgetBytes = clamped;
-        this.static1mLru.setMaxBytes(clamped);
-    }
 
     private record GateResult(List<VclodV5Codec.PageNodeEntry> nodes, boolean hasFine1m) {}
 
@@ -1561,7 +1510,6 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     public long totalCompactions() { return totalCompactions.get(); }
     public long totalSegmentsDeleted() { return totalSegmentsDeleted.get(); }
     public long totalCloseFlushes() { return totalCloseFlushes.get(); }
-    public int indexedPageCount() { return directory.size(); }
 
     public long liveIndexedRecordBytes() {
         synchronized (ioOwnerLock) {

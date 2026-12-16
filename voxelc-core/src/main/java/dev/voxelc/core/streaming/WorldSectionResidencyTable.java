@@ -48,6 +48,13 @@ public final class WorldSectionResidencyTable {
     /** GPU arena occupancy mask bit for {@code .vclod} horizon proxy slots ({@code LOD >= 1}). */
     public static final int GPU_HORIZON_SLOTS = 1 << 1;
 
+    /** Number of camera-relative Chebyshev XZ ring buckets ({@code 0..31} plus {@code 32+} overflow). */
+    public static final int RADIAL_RING_BUCKET_COUNT = 33;
+    /** Overflow bucket index holding dirty nodes at Chebyshev XZ distance {@code >= 32}. */
+    public static final int RADIAL_OVERFLOW_BUCKET = RADIAL_RING_BUCKET_COUNT - 1;
+    private static final int INITIAL_NEAR_RING_CAPACITY = 64;
+    private static final int INITIAL_FAR_RING_CAPACITY = 128;
+
     private static final byte SLOT_EMPTY = 0;
     private static final byte SLOT_OCCUPIED = 1;
     private static final byte SLOT_TOMBSTONE = 2;
@@ -64,6 +71,12 @@ public final class WorldSectionResidencyTable {
     @FunctionalInterface
     public interface DirtyEntryVisitor {
         void accept(long nodeKey, int dirtyFlags, long generation, byte residentLod);
+    }
+
+    /** Zero-allocation early-stop predicate checked before draining each radial Chebyshev ring. */
+    @FunctionalInterface
+    public interface RingStopPredicate {
+        boolean canStopBeforeRing(int nextChebRing);
     }
 
     /** Zero-allocation predicate deciding whether a settled node needs a Clipmap LOD transition. */
@@ -88,6 +101,13 @@ public final class WorldSectionResidencyTable {
     private int[] slotToDirtyIdx;
     private int[] highPrioDirtySlotList;
     private int[] slotToHighPrioIdx;
+    private int[][] radialRingBuckets;
+    private int[] radialRingCounts;
+    private byte[] slotRingBucket;
+    private int[] slotToRingIdx;
+    private int ringAnchorCamX;
+    private int ringAnchorCamZ;
+    private boolean ringBucketsInitialized;
     private int mask;
     private int size;
     private int usedSlots;
@@ -871,6 +891,62 @@ public final class WorldSectionResidencyTable {
         }
     }
 
+    /**
+     * Visits dirty sections strictly radially outward from {@code (camSecX, camSecZ)} across
+     * 33 Chebyshev XZ distance buckets ({@code 0..31} and {@code 32+} overflow), always visiting
+     * {@link #DIRTY_HIGH_PRIORITY} slots first and visiting every slot at most once with zero
+     * steady-state heap allocation.
+     */
+    public void forEachDirtyRadial(
+            int camSecX,
+            int camSecZ,
+            int maxChebDist,
+            RingStopPredicate stopPredicate,
+            DirtyEntryVisitor visitor) {
+        drainPendingWorkerEvents();
+        int count = dirtyCount;
+        if (count == 0) {
+            highPrioDirtyCount = 0;
+            return;
+        }
+        ensureRadialAnchor(camSecX, camSecZ);
+        iteratingDirty = true;
+        try {
+            long[] keyArr = keys;
+            byte[] flagArr = dirtyFlags;
+            long[] genArr = generations;
+            byte[] lodArr = residentLods;
+            int hpCount = highPrioDirtyCount;
+            for (int i = 0; i < hpCount; i++) {
+                int idx = highPrioDirtySlotList[i];
+                visitor.accept(keyArr[idx], flagArr[idx] & 0xFF, genArr[idx], lodArr[idx]);
+            }
+            int maxRing = maxChebDist >= RADIAL_OVERFLOW_BUCKET
+                    ? RADIAL_OVERFLOW_BUCKET
+                    : Math.max(0, maxChebDist);
+            for (int r = 0; r <= maxRing; r++) {
+                if (stopPredicate != null && stopPredicate.canStopBeforeRing(r)) {
+                    break;
+                }
+                int rCount = radialRingCounts[r];
+                if (rCount == 0) {
+                    continue;
+                }
+                int[] bucket = radialRingBuckets[r];
+                for (int i = 0; i < rCount; i++) {
+                    int idx = bucket[i];
+                    int flags = flagArr[idx] & 0xFF;
+                    if ((flags & DIRTY_HIGH_PRIORITY) != 0) {
+                        continue;
+                    }
+                    visitor.accept(keyArr[idx], flags, genArr[idx], lodArr[idx]);
+                }
+            }
+        } finally {
+            iteratingDirty = false;
+        }
+    }
+
     /** Returns {@code true} if at least one {@code STATE_DIRTY} node lies within {@code maxChebDist} XZ chunks. */
     public boolean hasDirtyWithinChebyshevXz(int camSecX, int camSecZ, int maxChebDist) {
         return hasDirtyWithinChebyshevXzAtLeast(camSecX, camSecZ, maxChebDist, 1);
@@ -884,6 +960,33 @@ public final class WorldSectionResidencyTable {
         }
         int count = dirtyCount;
         if (count < threshold) {
+            return false;
+        }
+        if (ringBucketsInitialized && camSecX == ringAnchorCamX && camSecZ == ringAnchorCamZ) {
+            int matched = 0;
+            int directLimit = Math.min(maxChebDist, RADIAL_OVERFLOW_BUCKET - 1);
+            for (int r = 0; r <= directLimit; r++) {
+                matched += radialRingCounts[r];
+                if (matched >= threshold) {
+                    return true;
+                }
+            }
+            if (maxChebDist < RADIAL_OVERFLOW_BUCKET) {
+                return false;
+            }
+            int overflowCount = radialRingCounts[RADIAL_OVERFLOW_BUCKET];
+            int[] overflow = radialRingBuckets[RADIAL_OVERFLOW_BUCKET];
+            long[] keyArr = keys;
+            for (int i = 0; i < overflowCount; i++) {
+                long key = keyArr[overflow[i]];
+                int sx = PackedNodeKey.originSectionX(key);
+                int sz = PackedNodeKey.originSectionZ(key);
+                if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxChebDist) {
+                    if (++matched >= threshold) {
+                        return true;
+                    }
+                }
+            }
             return false;
         }
         int[] list = dirtySlotList;
@@ -967,6 +1070,10 @@ public final class WorldSectionResidencyTable {
         Arrays.fill(generations, 0L);
         Arrays.fill(slotToDirtyIdx, -1);
         Arrays.fill(slotToHighPrioIdx, -1);
+        Arrays.fill(slotRingBucket, (byte) -1);
+        Arrays.fill(slotToRingIdx, -1);
+        Arrays.fill(radialRingCounts, 0);
+        ringBucketsInitialized = false;
         size = 0;
         usedSlots = 0;
         dirtyCount = 0;
@@ -990,6 +1097,7 @@ public final class WorldSectionResidencyTable {
         int pos = dirtyCount++;
         dirtySlotList[pos] = idx;
         slotToDirtyIdx[idx] = pos;
+        addToRadialBucket(idx);
         if ((dirtyFlags[idx] & DIRTY_HIGH_PRIORITY) != 0) {
             addHighPrioSlot(idx);
         }
@@ -998,6 +1106,7 @@ public final class WorldSectionResidencyTable {
 
     private void removeDirtySlot(int idx) {
         removeHighPrioSlot(idx);
+        removeFromRadialBucket(idx);
         int pos = slotToDirtyIdx[idx];
         if (pos < 0) {
             return;
@@ -1010,6 +1119,65 @@ public final class WorldSectionResidencyTable {
         }
         slotToDirtyIdx[idx] = -1;
         dirtyVersion++;
+    }
+
+    private void ensureRadialAnchor(int camSecX, int camSecZ) {
+        if (ringBucketsInitialized && ringAnchorCamX == camSecX && ringAnchorCamZ == camSecZ) {
+            return;
+        }
+        Arrays.fill(radialRingCounts, 0);
+        ringAnchorCamX = camSecX;
+        ringAnchorCamZ = camSecZ;
+        ringBucketsInitialized = true;
+        int count = dirtyCount;
+        int[] list = dirtySlotList;
+        for (int i = 0; i < count; i++) {
+            int idx = list[i];
+            slotRingBucket[idx] = -1;
+            slotToRingIdx[idx] = -1;
+            addToRadialBucket(idx);
+        }
+    }
+
+    private int computeRadialBucket(long key) {
+        long dx = Math.abs((long) PackedNodeKey.originSectionX(key) - ringAnchorCamX);
+        long dz = Math.abs((long) PackedNodeKey.originSectionZ(key) - ringAnchorCamZ);
+        long cheb = Math.max(dx, dz);
+        return cheb >= RADIAL_OVERFLOW_BUCKET ? RADIAL_OVERFLOW_BUCKET : (int) cheb;
+    }
+
+    private void addToRadialBucket(int idx) {
+        if (!ringBucketsInitialized || slotRingBucket[idx] >= 0) {
+            return;
+        }
+        int b = computeRadialBucket(keys[idx]);
+        int[] bucket = radialRingBuckets[b];
+        int pos = radialRingCounts[b];
+        if (pos == bucket.length) {
+            bucket = Arrays.copyOf(bucket, bucket.length << 1);
+            radialRingBuckets[b] = bucket;
+        }
+        bucket[pos] = idx;
+        radialRingCounts[b] = pos + 1;
+        slotRingBucket[idx] = (byte) b;
+        slotToRingIdx[idx] = pos;
+    }
+
+    private void removeFromRadialBucket(int idx) {
+        int b = slotRingBucket[idx];
+        if (b < 0) {
+            return;
+        }
+        int pos = slotToRingIdx[idx];
+        int lastPos = --radialRingCounts[b];
+        int[] bucket = radialRingBuckets[b];
+        if (pos != lastPos) {
+            int movedSlot = bucket[lastPos];
+            bucket[pos] = movedSlot;
+            slotToRingIdx[movedSlot] = pos;
+        }
+        slotRingBucket[idx] = -1;
+        slotToRingIdx[idx] = -1;
     }
 
     private void addHighPrioSlot(int idx) {
@@ -1076,6 +1244,19 @@ public final class WorldSectionResidencyTable {
         this.highPrioDirtySlotList = new int[capacity];
         this.slotToHighPrioIdx = new int[capacity];
         Arrays.fill(this.slotToHighPrioIdx, -1);
+        this.slotRingBucket = new byte[capacity];
+        Arrays.fill(this.slotRingBucket, (byte) -1);
+        this.slotToRingIdx = new int[capacity];
+        Arrays.fill(this.slotToRingIdx, -1);
+        if (this.radialRingBuckets == null) {
+            this.radialRingBuckets = new int[RADIAL_RING_BUCKET_COUNT][];
+            this.radialRingCounts = new int[RADIAL_RING_BUCKET_COUNT];
+            for (int r = 0; r < RADIAL_RING_BUCKET_COUNT; r++) {
+                this.radialRingBuckets[r] = new int[r < 4 ? INITIAL_NEAR_RING_CAPACITY : INITIAL_FAR_RING_CAPACITY];
+            }
+        } else {
+            Arrays.fill(this.radialRingCounts, 0);
+        }
         this.mask = capacity - 1;
         this.size = 0;
         this.usedSlots = 0;
@@ -1132,6 +1313,8 @@ public final class WorldSectionResidencyTable {
                 generations[target] = 0L;
                 slotToDirtyIdx[target] = -1;
                 slotToHighPrioIdx[target] = -1;
+                slotRingBucket[target] = -1;
+                slotToRingIdx[target] = -1;
                 size++;
                 return target;
             }

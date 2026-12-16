@@ -17,6 +17,9 @@ import java.util.Set;
 public final class NestedMonotoneResidencyController {
 
     private static final long[] EMPTY_LONGS = new long[0];
+    private static final int OUTCOME_FLAG_ROLLBACK = 1;
+    private static final int OUTCOME_FLAG_FAILED_CAPACITY = 1 << 1;
+    private static final int OUTCOME_FLAG_RETRY_NEEDED = 1 << 2;
 
     /** Per-frame execution summary returned by {@link #stepFrame}. */
     public record StepResult(
@@ -129,6 +132,11 @@ public final class NestedMonotoneResidencyController {
 
         CutSetDelta delta = plan.delta();
         if (delta.isEmpty()) {
+            if (!plan.plannedReparents().isEmpty()) {
+                for (CutSetMaskSolver.PlannedReparent pr : plan.plannedReparents()) {
+                    cache.reparentNode(pr.childTieredKey(), pr.newParentTieredKey());
+                }
+            }
             lastFailedCapacityCount = 0;
             if (!plan.hasPendingWork()) {
                 lastObservedDataRevision = currentDataRev;
@@ -140,17 +148,45 @@ public final class NestedMonotoneResidencyController {
         }
 
         HorizonArenaPort.ApplyResult applyResult = arenaPort.applyDelta(delta);
+        int uploadCount = plan.plannedUploads().size();
+        boolean hasOutcomes = applyResult.hasUploadOutcomes(uploadCount);
+        boolean allUploaded = applyResult.failedCapacityCount() == 0;
+        if (allUploaded && hasOutcomes) {
+            for (int i = 0; i < uploadCount; i++) {
+                if (applyResult.outcomeAt(i) != HorizonArenaPort.ApplyResult.OUTCOME_UPLOADED) {
+                    allUploaded = false;
+                    break;
+                }
+            }
+        }
+
         boolean rollbackExecuted = false;
-        if (applyResult.failedCapacityCount() == 0) {
+        boolean outcomeRetryNeeded = false;
+        if (allUploaded) {
             commitPlanToCache(plan);
             lastFailedCapacityCount = 0;
             if (!plan.hasPendingWork()) {
                 lastObservedDataRevision = currentDataRev;
             }
-        } else {
+        } else if (!hasOutcomes) {
             rollbackExecuted = executeZeroByteCapacityRollback(frameIndex, plan);
             lastFailedCapacityCount = applyResult.failedCapacityCount();
             pressureController.notifyRollbackAfterFailedCapacity();
+            outcomeRetryNeeded = true;
+        } else {
+            int flags = commitPlanByUploadOutcomes(frameIndex, plan, applyResult);
+            rollbackExecuted = (flags & OUTCOME_FLAG_ROLLBACK) != 0;
+            boolean sawFailedCap = (flags & OUTCOME_FLAG_FAILED_CAPACITY) != 0;
+            outcomeRetryNeeded = (flags & OUTCOME_FLAG_RETRY_NEEDED) != 0;
+            if (sawFailedCap) {
+                lastFailedCapacityCount = Math.max(1, applyResult.failedCapacityCount());
+                pressureController.notifyRollbackAfterFailedCapacity();
+            } else {
+                lastFailedCapacityCount = 0;
+                if (!outcomeRetryNeeded && !plan.hasPendingWork()) {
+                    lastObservedDataRevision = currentDataRev;
+                }
+            }
         }
 
         return new StepResult(
@@ -163,7 +199,7 @@ public final class NestedMonotoneResidencyController {
                 rollbackExecuted,
                 plan.coarsenCount(),
                 rollbackExecuted ? 0 : plan.derivedChildrenSynthesized(),
-                plan.hasPendingWork() || rollbackExecuted);
+                plan.hasPendingWork() || rollbackExecuted || outcomeRetryNeeded);
     }
 
     /** Clears all horizon residency state and notifies {@link HorizonArenaPort} on world/dimension change. */
@@ -215,19 +251,203 @@ public final class NestedMonotoneResidencyController {
             cache.registerResident(
                     pu.ticket(), pu.parentTieredKey(), pu.initialState(), pu.zoomBoosted(), pu.hiddenByL0());
         }
+        // 3.5. In-place reparents (zero VRAM mutation, zero N+3 quarantine)
+        for (CutSetMaskSolver.PlannedReparent pr : plan.plannedReparents()) {
+            cache.reparentNode(pr.childTieredKey(), pr.newParentTieredKey());
+        }
         // 4. Hides (superseded parents & L0-suppressed leaves)
         for (CutSetMaskSolver.PlannedHide ph : plan.plannedHides()) {
-            cache.markHidden(ph.tieredKey(), ph.hiddenByL0());
-            if (ph.hadL0SkippedChild()) {
-                cache.setHadL0SkippedChild(ph.tieredKey(), true);
+            applyPlannedHideToCache(ph);
+        }
+    }
+
+    private void applyPlannedHideToCache(CutSetMaskSolver.PlannedHide ph) {
+        cache.markHidden(ph.tieredKey(), ph.hiddenByL0());
+        if (ph.hadL0SkippedChild()) {
+            cache.setHadL0SkippedChild(ph.tieredKey(), true);
+        }
+        if (ph.forRefinement() && !ph.hiddenByL0()) {
+            PyramidResidencyCache.NodeEntry e = cache.entry(ph.tieredKey());
+            if (e != null && e.childCount == 0) {
+                cache.setHiddenEmptyRefined(ph.tieredKey(), true);
             }
-            if (ph.forRefinement() && !ph.hiddenByL0()) {
-                PyramidResidencyCache.NodeEntry e = cache.entry(ph.tieredKey());
-                if (e != null && e.childCount == 0) {
-                    cache.setHiddenEmptyRefined(ph.tieredKey(), true);
+        }
+    }
+
+    /**
+     * Per-group FM-2 outcome commit/rollback driven strictly by {@link HorizonArenaPort.ApplyResult#uploadOutcomes()}:
+     * <ul>
+     *   <li>Groups where any member hit {@code OUTCOME_FAILED_CAPACITY} or {@code OUTCOME_MISSING_LRU}
+     *       (or a {@code DORMANT_HIDDEN} intermediate parent did not upload) roll back atomically:
+     *       already-uploaded siblings in that group are retired and the {@code forRefinement} parent is
+     *       unhidden/kept {@code ACTIVE} (never hiding a parent for a failed or LRU-missed child).</li>
+     *   <li>Leaf uploads returning {@code OUTCOME_EMPTY_GEOMETRY} or {@code OUTCOME_EMPTY_SHED} are
+     *       omitted from {@link PyramidResidencyCache} (zero ghost {@code ACTIVE} entries) while valid
+     *       siblings and parent hides commit cleanly.</li>
+     * </ul>
+     */
+    private int commitPlanByUploadOutcomes(
+            long frameIndex,
+            CutSetMaskSolver.SolvePlan plan,
+            HorizonArenaPort.ApplyResult applyResult) {
+        // 1. Always commit 0-B safe pre-upload transitions.
+        for (long uk : plan.plannedUnhides()) {
+            cache.markActive(uk);
+        }
+        for (long rk : plan.plannedRetires()) {
+            cache.retireNode(rk, plan.retireReadyFrame());
+        }
+        for (CutSetMaskSolver.PlannedHide ph : plan.plannedHides()) {
+            if (!ph.forRefinement()) {
+                cache.markHidden(ph.tieredKey(), ph.hiddenByL0());
+            }
+        }
+
+        List<CutSetMaskSolver.PlannedUpload> plannedUploads = plan.plannedUploads();
+        int uploadCount = plannedUploads.size();
+        PrimitiveLongLongMap newUploadParentMap = new PrimitiveLongLongMap(Math.max(16, uploadCount * 2));
+        for (int i = 0; i < uploadCount; i++) {
+            CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
+            if (!pu.ticket().replacesExistingSlot()) {
+                newUploadParentMap.put(pu.ticket().tieredNodeKey(), pu.parentTieredKey());
+            }
+        }
+
+        PrimitiveLongHashSet failedGroups = new PrimitiveLongHashSet(8);
+        boolean sawFailedCap = applyResult.failedCapacityCount() > 0;
+        boolean sawRetryNeeded = false;
+
+        for (int i = 0; i < uploadCount; i++) {
+            CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
+            byte outcome = applyResult.outcomeAt(i);
+            if (pu.ticket().replacesExistingSlot()) {
+                if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_UPLOADED) {
+                    cache.registerResident(
+                            pu.ticket(), pu.parentTieredKey(), pu.initialState(), pu.zoomBoosted(), pu.hiddenByL0());
+                } else if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_FAILED_CAPACITY) {
+                    sawFailedCap = true;
+                    sawRetryNeeded = true;
+                } else if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_MISSING_LRU) {
+                    sawRetryNeeded = true;
+                }
+                continue;
+            }
+            long gRoot = resolveGroupRoot(pu.ticket().tieredNodeKey(), newUploadParentMap);
+            if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_FAILED_CAPACITY) {
+                failedGroups.add(gRoot);
+                sawFailedCap = true;
+                sawRetryNeeded = true;
+            } else if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_MISSING_LRU) {
+                failedGroups.add(gRoot);
+                sawRetryNeeded = true;
+            } else if ((outcome == HorizonArenaPort.ApplyResult.OUTCOME_EMPTY_GEOMETRY
+                    || outcome == HorizonArenaPort.ApplyResult.OUTCOME_EMPTY_SHED)
+                    && pu.initialState() == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
+                failedGroups.add(gRoot);
+            }
+        }
+
+        // 2. Commit all SUCCEEDED groups (skipping EMPTY_GEOMETRY / EMPTY_SHED leaves -> 0 ghost entries).
+        for (int i = 0; i < uploadCount; i++) {
+            CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
+            if (pu.ticket().replacesExistingSlot()) {
+                continue;
+            }
+            long gRoot = resolveGroupRoot(pu.ticket().tieredNodeKey(), newUploadParentMap);
+            if (failedGroups.contains(gRoot)) {
+                continue;
+            }
+            if (applyResult.outcomeAt(i) == HorizonArenaPort.ApplyResult.OUTCOME_UPLOADED) {
+                cache.registerResident(
+                        pu.ticket(), pu.parentTieredKey(), pu.initialState(), pu.zoomBoosted(), pu.hiddenByL0());
+            }
+        }
+        for (CutSetMaskSolver.PlannedReparent pr : plan.plannedReparents()) {
+            long gRoot = resolveGroupRoot(pr.newParentTieredKey(), newUploadParentMap);
+            if (!failedGroups.contains(gRoot)) {
+                cache.reparentNode(pr.childTieredKey(), pr.newParentTieredKey());
+            }
+        }
+        for (CutSetMaskSolver.PlannedHide ph : plan.plannedHides()) {
+            if (!ph.forRefinement()) {
+                continue;
+            }
+            long gRoot = resolveGroupRoot(ph.tieredKey(), newUploadParentMap);
+            if (!failedGroups.contains(gRoot) && cache.isResident(ph.tieredKey())) {
+                applyPlannedHideToCache(ph);
+            }
+        }
+
+        // 3. Compensate FAILED groups: retire partial uploaded siblings & keep/unhide resident parents.
+        Set<Long> rollbackUnhides = new LinkedHashSet<>();
+        Set<Long> rollbackRetires = new LinkedHashSet<>();
+        if (!failedGroups.isEmpty()) {
+            for (int i = 0; i < uploadCount; i++) {
+                CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
+                if (pu.ticket().replacesExistingSlot()) {
+                    continue;
+                }
+                long gRoot = resolveGroupRoot(pu.ticket().tieredNodeKey(), newUploadParentMap);
+                if (!failedGroups.contains(gRoot)) {
+                    continue;
+                }
+                if (applyResult.outcomeAt(i) == HorizonArenaPort.ApplyResult.OUTCOME_UPLOADED) {
+                    rollbackRetires.add(pu.ticket().tieredNodeKey());
+                }
+                if (pu.urgentRdEdge() && pu.parentTieredKey() != PyramidResidencyCache.NO_PARENT
+                        && cache.isResident(pu.parentTieredKey())) {
+                    retireOwningRootInCache(pu.parentTieredKey(), plan.retireReadyFrame(), rollbackRetires);
+                }
+            }
+            for (CutSetMaskSolver.PlannedHide ph : plan.plannedHides()) {
+                if (!ph.forRefinement() || !cache.isResident(ph.tieredKey())) {
+                    continue;
+                }
+                long gRoot = resolveGroupRoot(ph.tieredKey(), newUploadParentMap);
+                if (!failedGroups.contains(gRoot)) {
+                    continue;
+                }
+                if (ph.urgentRdEdge()) {
+                    retireOwningRootInCache(ph.tieredKey(), plan.retireReadyFrame(), rollbackRetires);
+                } else if (ph.wasActive() && !rollbackRetires.contains(ph.tieredKey())) {
+                    rollbackUnhides.add(ph.tieredKey());
+                    cache.markActive(ph.tieredKey());
                 }
             }
         }
+
+        boolean rolledBack = false;
+        if (!rollbackUnhides.isEmpty() || !rollbackRetires.isEmpty()) {
+            long[] unhideArr = toLongArray(rollbackUnhides);
+            long[] retireArr = toLongArray(rollbackRetires);
+            CutSetDelta rollbackDelta = new CutSetDelta(
+                    frameIndex, worldEpoch, List.of(), EMPTY_LONGS, unhideArr, retireArr);
+            arenaPort.applyDelta(rollbackDelta);
+            rolledBack = true;
+        }
+        int flags = 0;
+        if (rolledBack) {
+            flags |= OUTCOME_FLAG_ROLLBACK;
+        }
+        if (sawFailedCap) {
+            flags |= OUTCOME_FLAG_FAILED_CAPACITY;
+        }
+        if (sawRetryNeeded) {
+            flags |= OUTCOME_FLAG_RETRY_NEEDED;
+        }
+        return flags;
+    }
+
+    private static long resolveGroupRoot(long key, PrimitiveLongLongMap newUploadParentMap) {
+        long cur = key;
+        for (int hops = 0; hops < 8; hops++) {
+            long parent = newUploadParentMap.getOrDefault(cur, Long.MIN_VALUE);
+            if (parent == Long.MIN_VALUE || parent == PyramidResidencyCache.NO_PARENT) {
+                return cur;
+            }
+            cur = parent;
+        }
+        return cur;
     }
 
     /**

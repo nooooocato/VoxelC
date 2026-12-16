@@ -88,8 +88,10 @@ public final class WorldStreamingScheduler {
     private boolean pollHasHorizFwd;
     private boolean pollFastRotating;
     private long pollOutOfFrustumPenalty;
+    private double pollLeadDistBlocks;
     private boolean pollCameraOnOrAboveSurface;
     private final WorldSectionResidencyTable.DirtyEntryVisitor pollVisitor = this::visitDirtyForPoll;
+    private final WorldSectionResidencyTable.RingStopPredicate ringStopPredicate = this::canStopBeforeRing;
     private final WorldSectionResidencyTable.ResidentLodPredicate lodReconcilePredicate = this::needsLodTransition;
     private double lastReconcileCamX = Double.NaN;
     private double lastReconcileCamY = Double.NaN;
@@ -465,12 +467,15 @@ public final class WorldStreamingScheduler {
         }
         pollFastRotating = angularVelocityDegPerSec > FAST_ROTATION_DEG_PER_SEC_THRESHOLD;
         pollOutOfFrustumPenalty = pollFastRotating ? 25_000_000L : 8_000_000L;
+        double leadDx = pollPredX - camX;
+        double leadDz = pollPredZ - camZ;
+        pollLeadDistBlocks = Math.sqrt(leadDx * leadDx + leadDz * leadDz);
         int camColTopSy = residency.columnTopSectionY(camSecX, camSecZ);
         pollCameraOnOrAboveSurface = camColTopSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
                 || camSecY >= camColTopSy - 1;
 
-        int dirtyScanBudget = Math.clamp(residency.dirtyCount(), 640, 4096);
-        residency.forEachDirtyBounded(dirtyScanBudget, pollVisitor);
+        residency.forEachDirtyRadial(
+                camSecX, camSecZ, maxStreamingDistanceSections, ringStopPredicate, pollVisitor);
 
         int count = pollSelected;
         for (int i = 1; i < count; i++) {
@@ -536,6 +541,15 @@ public final class WorldStreamingScheduler {
             }
         }
         return (byte) maxFallback;
+    }
+
+    private boolean canStopBeforeRing(int nextChebRing) {
+        if (pollSelected < pollLimit || nextChebRing <= IMMEDIATE_EDIT_RADIUS_SECTIONS) {
+            return false;
+        }
+        double minHorizDist = Math.max(0.0, nextChebRing * 16.0 - 8.0 - pollLeadDistBlocks);
+        long minRingScore = 10_000_000L + Math.min(4_000_000L, (long) (minHorizDist * 64.0 * 0.55));
+        return pollWorstScore <= minRingScore;
     }
 
     private void visitDirtyForPoll(long key, int flags, long gen, byte residentLod) {

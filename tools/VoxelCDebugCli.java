@@ -190,6 +190,7 @@ public final class VoxelCDebugCli {
                 case "e2a-run" -> ProbeCommand.handleE2aRun(http, port, inst, instanceFile, repoRoot, subArgs, out, err);
                 case "e2a-live" -> E2aLiveCommand.handleE2aLive(http, port, inst, instanceFile, repoRoot, subArgs, out, err);
                 case "run-scenario" -> ScenarioRunnerCommand.handleRunScenario(http, port, inst, instanceFile, repoRoot, subArgs, out, err);
+                case "flight-replay" -> ColdFrontierAndFlightCommand.handleFlightReplay(http, port, repoRoot, subArgs, out, err);
                 case "export-repro" -> handleExportRepro(http, port, subArgs, out, err);
                 case "rollback" -> postAndCheck(http, port, "/api/automation/rollback", "{}", 50, out, err);
                 default -> {
@@ -1076,7 +1077,7 @@ public final class VoxelCDebugCli {
                     "--baseline-only", "--compare-vanilla", "--double-run-determinism",
                     "--no-flight", "--syncval", "--no-compile", "--reload-shaders",
                     "--rebuild-sections", "--dry-run", "--skip-flight-audit", "--skip-offline-audit",
-                    "--report-only" -> true;
+                    "--report-only", "--probe" -> true;
             default -> false;
         };
     }
@@ -1177,8 +1178,10 @@ public final class VoxelCDebugCli {
                   e2a-plan [--base <sha>]                Deterministic changed-file 4-lane E2A classifier (T-A/T-B/T-C/T-P)
                   e2a-run [--warm-iter] [--reuse-running] [--nonce U] [--rd N] [--scene a,b,...] [--no-fail-fast]
                                                          Orchestrated Lane-2 VVL E2A (fail-fast default; --warm-iter keeps warm client alive)
-                  semantic-probe [--oracles B1,B2,B3,BACKWARD_FLIGHT] [--report-only]
+                  semantic-probe [--oracles B1,B2,B3,BACKWARD_FLIGHT,COLD_BACKWARD_FRONTIER] [--origin X,Y,Z] [--report-only]
                                                          Live Lane-2 semantic visual/material & backward-flight oracles
+                  flight-replay <name|path.json> [--probe] [--speed-scale 1.0]
+                                                         Replay a recorded /voxelc flight track with optional temporal probe sweeps
                   watertight-probe [--scene s1,s2] [--no-fail-fast]
                                                          Live Lane-2 5-scene U1 watertightness & seam ΔE oracles (fail-fast default)
                   p33-probe [--oracles RD,MOAT,...]      Live Lane-2 P3.3 player-scenario oracles (RD boundary, moat, monotonicity, watertight, biome, lighting)

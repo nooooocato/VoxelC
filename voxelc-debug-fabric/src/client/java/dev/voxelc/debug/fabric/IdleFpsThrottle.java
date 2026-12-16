@@ -24,6 +24,8 @@ public final class IdleFpsThrottle {
     public static final int MIN_IDLE_FPS = 10;
     /** Maximum configurable idle FPS cap. */
     public static final int MAX_IDLE_FPS = 60;
+    /** Default active framerate cap for debug/VVL automation runs ({@code 120} FPS). */
+    public static final int DEFAULT_ACTIVE_FPS = 120;
     /** Uncapped framerate constant matching {@code net.minecraft.client.Options.UNLIMITED_FRAMERATE_CUTOFF}. */
     public static final int ACTIVE_UNLIMITED_FPS = 260;
 
@@ -68,7 +70,7 @@ public final class IdleFpsThrottle {
                 cfg.isIdleThrottleEnabled(),
                 delayMs,
                 cfg.idleThrottleFps(),
-                ACTIVE_UNLIMITED_FPS,
+                cfg.activeFpsTarget(),
                 clockMs,
                 onFpsTargetChanged);
     }

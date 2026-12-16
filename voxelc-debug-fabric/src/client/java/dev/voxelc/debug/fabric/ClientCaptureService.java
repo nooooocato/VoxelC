@@ -232,8 +232,9 @@ public final class ClientCaptureService {
                 ? Math.max(1, req.get("minSteadyFrames").getAsInt())
                 : SteadyFrameCoordinator.DEFAULT_MIN_STEADY_FRAMES;
 
+        boolean frozen = controlController.streamingFreezeState().isFrozen();
         CompletableFuture<Void> readyFuture = awaitSteady
-                ? steadyCoordinator.awaitSteadyFrame(minFrames, false).thenAccept(outcome -> {
+                ? steadyCoordinator.awaitSteadyFrame(minFrames, false, frozen).thenAccept(outcome -> {
                     if (!outcome.ok()) {
                         throw new IllegalStateException("Steady frame wait failed: " + outcome.error());
                     }
@@ -271,8 +272,9 @@ public final class ClientCaptureService {
         vvlTracker.pollLogFile();
         int vvlCheckpoint = vvlTracker.totalErrorCount();
 
+        boolean frozen = controlController.streamingFreezeState().isFrozen();
         CompletableFuture<SteadyFrameCoordinator.SteadyFrameOutcome> readyFuture = settleSteady
-                ? steadyCoordinator.awaitSteadyFrame(minFrames, false)
+                ? steadyCoordinator.awaitSteadyFrame(minFrames, false, frozen)
                 : CompletableFuture.completedFuture(new SteadyFrameCoordinator.SteadyFrameOutcome(
                         true, framePipeline.frameIndex(), 0, ""));
         return readyFuture
@@ -581,7 +583,10 @@ public final class ClientCaptureService {
             return CompletableFuture.completedFuture(errorJson("INVALID_PROBE_SPEC", ex.getMessage()));
         }
         CompletableFuture<Void> settleGate = "steady".equalsIgnoreCase(spec.settle())
-                ? steadyCoordinator.awaitSteadyFrame(SteadyFrameCoordinator.DEFAULT_MIN_STEADY_FRAMES, false)
+                ? steadyCoordinator.awaitSteadyFrame(
+                        SteadyFrameCoordinator.DEFAULT_MIN_STEADY_FRAMES,
+                        false,
+                        controlController.streamingFreezeState().isFrozen())
                         .thenAccept(_ -> { })
                 : CompletableFuture.completedFuture(null);
         return settleGate.thenCompose(_ -> startProbeBurstAsync(spec, host, coordinator, sizing, target))

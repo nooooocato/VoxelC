@@ -71,6 +71,14 @@ public final class DebugAutomationMixinBridge {
         return ctrl != null ? ctrl.puppetController().poseLockState().activeFovModifier() : 1.0f;
     }
 
+    /** Returns whether accessibility onboarding should be skipped in memory during automation. */
+    public static boolean shouldSkipOnboarding() {
+        ClientAutomationController ctrl = activeController;
+        return ctrl != null
+                ? ctrl.bootConfig().automationEnabled()
+                : AutomationBootConfig.fromSystemProperties().automationEnabled();
+    }
+
     /**
      * Returns whether persisting {@code options.txt} to disk should be suppressed so temporary
      * in-memory automation/Pose-Lock overrides (FOV, view bobbing, camera perspective) never leak

@@ -1,0 +1,39 @@
+{
+  "name": "cold_backward_frontier",
+  "description": "Cold unbaked-frontier high-speed (75 m/s) backward flight oracle detecting LOD bake lag, overdue LOD1, and temporal flicker/flash/rotational holes outside the 550m baked zone.",
+  "defaults": {
+    "rd": 12,
+    "size": "1280x720",
+    "vvl": true,
+    "failFast": true,
+    "exportReproOnFail": true
+  },
+  "steps": [
+    {
+      "id": "cold_backward_frontier_flight",
+      "action": "lod-oracle-probe",
+      "oracle": "COLD_BACKWARD_FRONTIER",
+      "origin": [2400.0, 140.0, 2400.0],
+      "speedMps": 75.0,
+      "durationSec": 7.0,
+      "reportOnly": false
+    },
+    {
+      "id": "cold_frontier_post_audit",
+      "action": "frame-audit",
+      "label": "cold_backward_frontier_post",
+      "settle": "pendingZero",
+      "settleTimeoutMs": 20000,
+      "checks": [
+        "zeroHoles",
+        "zeroInsideRdMacro",
+        "zeroBlackSections",
+        "maxActiveLod",
+        "zeroStaleLod0",
+        "zeroMixedLod",
+        "zeroInsideRdEvicted",
+        "zeroVvl"
+      ]
+    }
+  ]
+}

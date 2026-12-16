@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.function.Supplier;
 import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
@@ -159,8 +160,13 @@ final class ClientDebugViewExporter {
             controlController.setViewMode(mode);
             return CompletableFuture.completedFuture(null);
         }
+        return switchModeAndSettleAsync(mode, mc::execute);
+    }
+
+    CompletableFuture<Void> switchModeAndSettleAsync(DebugViewMode mode, Executor clientExecutor) {
+        boolean frozen = controlController.streamingFreezeState().isFrozen();
         CompletableFuture<Void> switched = new CompletableFuture<>();
-        mc.execute(() -> {
+        clientExecutor.execute(() -> {
             try {
                 if (controlController.viewMode() != mode) {
                     controlController.setViewMode(mode);
@@ -172,7 +178,7 @@ final class ClientDebugViewExporter {
             }
         });
         return switched
-                .thenCompose(_ -> steadyCoordinator.awaitSteadyFrame(2, false))
+                .thenCompose(_ -> steadyCoordinator.awaitSteadyFrame(2, false, frozen))
                 .thenAccept(outcome -> {
                     if (!outcome.ok()) {
                         throw new IllegalStateException(

@@ -24,7 +24,6 @@ import dev.voxelc.debug.fabric.xray.ClientLodInspectService;
 import dev.voxelc.debug.fabric.xray.ClientPixelXRayService;
 import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.Options;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.chunk.CompiledSectionMesh;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
@@ -50,6 +49,8 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
@@ -83,6 +84,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private final IdleFpsThrottle idleThrottle;
     private final InspectionFreeCamController freeCamController;
     private final ClientLodInspectService lodInspectService;
+    private final FlightRecorder flightRecorder = new FlightRecorder();
     private final AtomicInteger pendingFramerateLimit = new AtomicInteger(-1);
 
     private IntegratedServer lastStabilizedAutoTestServer;
@@ -409,20 +411,145 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
         BookmarkStore.SceneBookmark bm = found.get();
         BookmarkStore.InspectionState ins = bm.inspectionState();
+        WorldPuppetController.ActionOutcome res = prepareAndTeleportToBookmark(bm, ins);
+        if (!res.ok()) {
+            return "Failed goto '" + name + "': " + res.message();
+        }
+        freeCamController.applyBookmarkInspectionState(ins, bm.pose());
+        return formatBookmarkGotoMessage(bm, ins);
+    }
+
+    /**
+     * Asynchronously teleports to a saved bookmark, deferring {@code streamingFrozen=true} until
+     * anchor chunks converge when teleporting far or starting cold (freezing immediately when already
+     * loaded nearby).
+     */
+    public CompletableFuture<String> gotoBookmarkAsync(String name) {
+        return gotoBookmarkAsync(
+                name,
+                () -> safeMinecraft() != null,
+                this::terrainPendingCount,
+                framePipeline::residentSections,
+                100L,
+                15_000L);
+    }
+
+    CompletableFuture<String> gotoBookmarkAsync(
+            String name,
+            BooleanSupplier hasLiveLoop,
+            IntSupplier pendingSupplier,
+            IntSupplier residentSupplier,
+            long pollIntervalMs,
+            long maxWaitMs) {
+        var found = bookmarkStore.get(name);
+        if (found.isEmpty()) {
+            return CompletableFuture.completedFuture("Bookmark not found: " + name);
+        }
+        BookmarkStore.SceneBookmark bm = found.get();
+        BookmarkStore.InspectionState ins = bm.inspectionState();
+        boolean hasInspectionMode = ins != null && (ins.freecamEnabled() || ins.streamingFrozen());
+        PoseLockState.PoseSpec targetPlayerPose = hasInspectionMode ? ins.playerAnchorPose() : bm.pose();
+        boolean nearbyBefore = isPoseNearbyCurrentCamera(targetPlayerPose, 32.0);
+        WorldPuppetController.ActionOutcome res = prepareAndTeleportToBookmark(bm, ins);
+        if (!res.ok()) {
+            return CompletableFuture.completedFuture("Failed goto '" + name + "': " + res.message());
+        }
+        boolean needsWarmup = ins != null
+                && ins.streamingFrozen()
+                && hasLiveLoop.getAsBoolean()
+                && !(nearbyBefore
+                        && pendingSupplier.getAsInt() == 0
+                        && residentSupplier.getAsInt() > 0
+                        && !framePipeline.isHorizonNearPending());
+        if (!needsWarmup) {
+            freeCamController.applyBookmarkInspectionState(ins, bm.pose());
+            return CompletableFuture.completedFuture(formatBookmarkGotoMessage(bm, ins));
+        }
+        freeCamController.applyBookmarkRenderFilter(ins);
+        return CompletableFuture.supplyAsync(() -> {
+            long initialDelayMs = Math.min(250L, Math.max(0L, pollIntervalMs * 2L));
+            if (initialDelayMs > 0L) {
+                sleepQuietly(initialDelayMs);
+            }
+            long deadline = System.nanoTime() + Math.max(0L, maxWaitMs) * 1_000_000L;
+            while (!closed && System.nanoTime() < deadline) {
+                if (residentSupplier.getAsInt() > 0
+                        && pendingSupplier.getAsInt() == 0
+                        && !framePipeline.isHorizonNearPending()) {
+                    break;
+                }
+                sleepQuietly(Math.max(1L, pollIntervalMs));
+            }
+            if (!closed) {
+                Minecraft mc = safeMinecraft();
+                Runnable apply = () -> {
+                    if (!closed) {
+                        freeCamController.applyBookmarkInspectionState(ins, bm.pose());
+                    }
+                };
+                if (mc != null && !mc.isSameThread()) {
+                    mc.submit(apply).join();
+                } else {
+                    apply.run();
+                }
+            }
+            return formatBookmarkGotoMessage(bm, ins);
+        }, ClientCaptureService.IO_EXECUTOR);
+    }
+
+    private WorldPuppetController.ActionOutcome prepareAndTeleportToBookmark(
+            BookmarkStore.SceneBookmark bm,
+            BookmarkStore.InspectionState ins) {
         boolean hasInspectionMode = ins != null && (ins.freecamEnabled() || ins.streamingFrozen());
         PoseLockState.PoseSpec targetPlayerPose = hasInspectionMode ? ins.playerAnchorPose() : bm.pose();
         freeCamController.prepareForBookmarkGoto();
         steadyCoordinator.markWorldMutated();
         WorldPuppetController.ActionOutcome res = puppetController.applyPoseLock(targetPlayerPose);
-        if (!res.ok()) {
-            return "Failed goto '" + name + "': " + res.message();
-        }
-        if (!bm.heldItemSpec().isBlank()) {
+        if (res.ok() && !bm.heldItemSpec().isBlank()) {
             puppetController.equipItem(bm.heldItemSpec());
         }
-        freeCamController.applyBookmarkInspectionState(ins, bm.pose());
+        return res;
+    }
+
+    private static String formatBookmarkGotoMessage(
+            BookmarkStore.SceneBookmark bm,
+            BookmarkStore.InspectionState ins) {
         return "Locked pose to bookmark '" + bm.id() + "'"
                 + (ins != null && ins.freecamEnabled() ? " [FreeCam]" : "");
+    }
+
+    private boolean isPoseNearbyCurrentCamera(PoseLockState.PoseSpec target, double maxHorizontalDist) {
+        if (target == null) {
+            return false;
+        }
+        double maxSq = maxHorizontalDist * maxHorizontalDist;
+        Minecraft mc = safeMinecraft();
+        if (mc != null && mc.player != null) {
+            double dx = mc.player.getX() - target.x();
+            double dz = mc.player.getZ() - target.z();
+            return (dx * dx + dz * dz) <= maxSq;
+        }
+        PoseLockState.PoseSpec locked = puppetController.poseLockState().activePose();
+        if (locked != null) {
+            double dx = locked.x() - target.x();
+            double dz = locked.z() - target.z();
+            return (dx * dx + dz * dz) <= maxSq;
+        }
+        var cam = framePipeline != null ? framePipeline.frameContext().cameraFrame() : null;
+        if (cam != null) {
+            double dx = cam.camPosX() - target.x();
+            double dz = cam.camPosZ() - target.z();
+            return (dx * dx + dz * dz) <= maxSq;
+        }
+        return false;
+    }
+
+    private static void sleepQuietly(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException _) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** Applies a built-in multi-scenario environment preset by {@code presetId}. */
@@ -514,8 +641,9 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             savedEnableVsync = mc.options.enableVsync().get();
             savedFramerateLimit = mc.options.framerateLimit().get();
             savedInactivityFpsLimit = mc.options.inactivityFpsLimit().get();
+            mc.options.onboardAccessibility = false;
             mc.options.enableVsync().set(false);
-            mc.options.framerateLimit().set(Options.UNLIMITED_FRAMERATE_CUTOFF);
+            mc.options.framerateLimit().set(bootConfig.activeFpsTarget());
             mc.options.inactivityFpsLimit().set(InactivityFpsLimit.MINIMIZED);
             idleThrottle.touchActivity();
         }
@@ -548,6 +676,15 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 && !isShaderOrTerrainBusy();
         idleThrottle.evaluateTick(canThrottle);
         syncPendingFramerateOnRenderThread(mc);
+        if (flightRecorder.isRecording() && mc.player != null) {
+            boolean fc = freeCamController.isActive();
+            double fx = fc ? freeCamController.state().x() : mc.player.getX();
+            double fy = fc ? freeCamController.state().y() : mc.player.getY();
+            double fz = fc ? freeCamController.state().z() : mc.player.getZ();
+            float fyaw = fc ? freeCamController.state().yaw() : mc.player.getYRot();
+            float fpitch = fc ? freeCamController.state().pitch() : mc.player.getXRot();
+            flightRecorder.sampleIfDue(System.nanoTime() / 1_000_000L, fx, fy, fz, fyaw, fpitch);
+        }
     }
 
     /**
@@ -857,6 +994,39 @@ public final class ClientAutomationController implements AutomationHostBridge, A
 
     boolean isTerrainReadyForTakeover() {
         return framePipeline.isTerrainReadyForTakeover();
+    }
+
+    boolean isStreamingFrozen() {
+        return controlController.streamingFreezeState().isFrozen();
+    }
+
+    FlightRecorder flightRecorder() {
+        return flightRecorder;
+    }
+
+    String activeWorldName() {
+        return cachedActiveWorldName;
+    }
+
+    Path flightsDir() {
+        Path base = gameDir != null ? gameDir : Path.of(".");
+        return base.resolve("voxelc-automation").resolve("flights");
+    }
+
+    String stopFlightRecording() {
+        try {
+            return flightRecorder.stop(flightsDir());
+        } catch (java.io.IOException ex) {
+            return "Failed stopping flight recording: " + ex.getMessage();
+        }
+    }
+
+    String listFlightRecordings() {
+        try {
+            return "Flights: " + FlightRecorder.list(flightsDir());
+        } catch (java.io.IOException ex) {
+            return "Failed listing flights: " + ex.getMessage();
+        }
     }
 
     ShaderReloadPrecheck buildReloadPrecheck() {

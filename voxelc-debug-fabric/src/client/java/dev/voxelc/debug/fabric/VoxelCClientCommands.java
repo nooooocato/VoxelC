@@ -51,9 +51,9 @@ public final class VoxelCClientCommands {
                                         .then(ClientCommands.argument("name", StringArgumentType.word())
                                                 .executes(ctx -> {
                                                     String name = StringArgumentType.getString(ctx, "name");
-                                                    return runSerialized(
+                                                    return runSerializedAsync(
                                                             ctx.getSource(), controllerSupplier.get(), "bookmark.goto",
-                                                            ctrl -> ctrl.gotoBookmark(name));
+                                                            ctrl -> ctrl.gotoBookmarkAsync(name));
                                                 })))
                                 .then(ClientCommands.literal("delete")
                                         .then(ClientCommands.argument("name", StringArgumentType.word())
@@ -86,6 +86,35 @@ public final class VoxelCClientCommands {
                                             return runSerialized(
                                                     ctx.getSource(), controllerSupplier.get(), "scenario." + preset,
                                                     ctrl -> ctrl.applyScenarioPreset(preset));
+                                        })))
+                        .then(ClientCommands.literal("flight")
+                                .then(ClientCommands.literal("record")
+                                        .then(ClientCommands.argument("name", StringArgumentType.word())
+                                                .executes(ctx -> {
+                                                    String name = StringArgumentType.getString(ctx, "name");
+                                                    ClientAutomationController ctrl = controllerSupplier.get();
+                                                    if (ctrl == null) {
+                                                        return reply(ctx.getSource(), "VoxelC automation unavailable");
+                                                    }
+                                                    return reply(ctx.getSource(), ctrl.flightRecorder().start(
+                                                            name,
+                                                            ctrl.activeWorldName(),
+                                                            ctrl.bootConfig().autotestPreset(),
+                                                            System.nanoTime() / 1_000_000L));
+                                                })))
+                                .then(ClientCommands.literal("stop")
+                                        .executes(ctx -> {
+                                            ClientAutomationController ctrl = controllerSupplier.get();
+                                            return reply(ctx.getSource(), ctrl != null
+                                                    ? ctrl.stopFlightRecording()
+                                                    : "VoxelC automation unavailable");
+                                        }))
+                                .then(ClientCommands.literal("list")
+                                        .executes(ctx -> {
+                                            ClientAutomationController ctrl = controllerSupplier.get();
+                                            return reply(ctx.getSource(), ctrl != null
+                                                    ? ctrl.listFlightRecordings()
+                                                    : "VoxelC automation unavailable");
                                         })))
                         .then(ClientCommands.literal("rollback").executes(ctx -> runSerialized(
                                 ctx.getSource(), controllerSupplier.get(), "rollback",

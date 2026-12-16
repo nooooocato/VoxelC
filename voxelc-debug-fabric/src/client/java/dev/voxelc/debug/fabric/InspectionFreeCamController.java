@@ -89,6 +89,15 @@ public final class InspectionFreeCamController {
         controlController.streamingFreezeState().unfreeze(framePipeline.frameIndex());
     }
 
+    /** Applies only the saved {@link RenderDebugFilter} (used while waiting for anchor chunks before freezing). */
+    void applyBookmarkRenderFilter(BookmarkStore.InspectionState ins) {
+        RenderDebugFilter filter = (ins != null && ins.renderDebugFilter() != null)
+                ? ins.renderDebugFilter().toFilter()
+                : RenderDebugFilter.ALL;
+        controlController.setRenderDebugFilter(filter);
+        presetIndex = findPresetIndex(filter);
+    }
+
     /**
      * Restores saved Streaming Freeze, Detached FreeCam pose, and {@link RenderDebugFilter} after
      * the player entity is safely anchored, or resets {@link RenderDebugFilter#ALL} for legacy bookmarks.
@@ -119,11 +128,7 @@ public final class InspectionFreeCamController {
             }
             lastRenderNanos = System.nanoTime();
         }
-        RenderDebugFilter filter = ins.renderDebugFilter() != null
-                ? ins.renderDebugFilter().toFilter()
-                : RenderDebugFilter.ALL;
-        controlController.setRenderDebugFilter(filter);
-        presetIndex = findPresetIndex(filter);
+        applyBookmarkRenderFilter(ins);
     }
 
     private static int findPresetIndex(RenderDebugFilter filter) {

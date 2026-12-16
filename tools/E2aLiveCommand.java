@@ -117,7 +117,7 @@ public final class E2aLiveCommand {
             if (!reuseRunning) {
                 String task = withVvl ? ":voxelc-adapter:runClientVvl" : ":voxelc-adapter:runClientWithAgent";
                 launched = CliSupport.spawnClient(
-                        repoRoot, task, nonce, size, rd, perfCompat, Math.max(300, flightSeconds + 240), 1);
+                        repoRoot, task, nonce, size, rd, perfCompat, Math.max(300, flightSeconds + 240), 1, true);
                 CliSupport.waitForInstanceFile(instanceFile, 150_000L);
             }
             VoxelCDebugCli.InstanceInfo liveInst = VoxelCDebugCli.readInstanceInfo(instanceFile);

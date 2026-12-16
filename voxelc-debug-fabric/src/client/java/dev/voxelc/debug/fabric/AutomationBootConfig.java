@@ -31,7 +31,8 @@ public record AutomationBootConfig(
         long e2aParentPid,
         int syncValRenderDistance,
         int idleThrottleSeconds,
-        int idleThrottleFps
+        int idleThrottleFps,
+        boolean uncapFps
 ) {
 
     /** JVM system property enabling unobtrusive background automation mode. */
@@ -70,6 +71,8 @@ public record AutomationBootConfig(
     public static final int MAX_IDLE_THROTTLE_SECONDS = IdleFpsThrottle.MAX_IDLE_DELAY_SECONDS;
     /** Default automation idle FPS cap. */
     public static final int DEFAULT_IDLE_THROTTLE_FPS = IdleFpsThrottle.DEFAULT_IDLE_FPS;
+    /** JVM system property enabling uncapped ({@code 260}) active FPS for Lane 4 performance runs (default {@code false} = 120 FPS). */
+    public static final String PROP_UNCAP_FPS = "voxelc.automation.uncapFps";
 
     /** Pure-ASCII folder name of the persisted fixed-seed 3D terrain test world (default). */
     public static final String AUTOTEST_TERRAIN_WORLD_NAME = "voxelc_autotest_terrain";
@@ -115,7 +118,7 @@ public record AutomationBootConfig(
         this(automationEnabled, autoWorldEnabled, explicitWorldName, viewportWidth, viewportHeight,
                 javaBuildStamp, "terrain", "", E2aWatchdog.DEFAULT_TTL_SECONDS,
                 E2aWatchdog.DEFAULT_IDLE_SECONDS, 0L, 0,
-                automationEnabled ? DEFAULT_IDLE_THROTTLE_SECONDS : 0, DEFAULT_IDLE_THROTTLE_FPS);
+                automationEnabled ? DEFAULT_IDLE_THROTTLE_SECONDS : 0, DEFAULT_IDLE_THROTTLE_FPS, false);
     }
 
     /** Backwards-compatible 12-arg constructor preserving default idle FPS throttle policy. */
@@ -135,7 +138,28 @@ public record AutomationBootConfig(
         this(automationEnabled, autoWorldEnabled, explicitWorldName, viewportWidth, viewportHeight,
                 javaBuildStamp, autotestPreset, e2aNonce, e2aTtlSeconds, e2aIdleSeconds, e2aParentPid,
                 syncValRenderDistance,
-                automationEnabled ? DEFAULT_IDLE_THROTTLE_SECONDS : 0, DEFAULT_IDLE_THROTTLE_FPS);
+                automationEnabled ? DEFAULT_IDLE_THROTTLE_SECONDS : 0, DEFAULT_IDLE_THROTTLE_FPS, false);
+    }
+
+    /** Backwards-compatible 14-arg constructor preserving default 120 FPS active cap. */
+    public AutomationBootConfig(
+            boolean automationEnabled,
+            boolean autoWorldEnabled,
+            String explicitWorldName,
+            int viewportWidth,
+            int viewportHeight,
+            long javaBuildStamp,
+            String autotestPreset,
+            String e2aNonce,
+            int e2aTtlSeconds,
+            int e2aIdleSeconds,
+            long e2aParentPid,
+            int syncValRenderDistance,
+            int idleThrottleSeconds,
+            int idleThrottleFps) {
+        this(automationEnabled, autoWorldEnabled, explicitWorldName, viewportWidth, viewportHeight,
+                javaBuildStamp, autotestPreset, e2aNonce, e2aTtlSeconds, e2aIdleSeconds, e2aParentPid,
+                syncValRenderDistance, idleThrottleSeconds, idleThrottleFps, false);
     }
 
     /**
@@ -204,9 +228,10 @@ public record AutomationBootConfig(
         long rawIdleThrottleFps = parseLongProp(props, PROP_IDLE_THROTTLE_FPS, DEFAULT_IDLE_THROTTLE_FPS);
         int idleThrottleFps = IdleFpsThrottle.normalizeIdleFps(
                 (int) Math.clamp(rawIdleThrottleFps, IdleFpsThrottle.MIN_IDLE_FPS, IdleFpsThrottle.MAX_IDLE_FPS));
+        boolean uncapFps = Boolean.parseBoolean(props.getProperty(PROP_UNCAP_FPS, "false").trim());
         return new AutomationBootConfig(
                 automation, autoWorld, explicitWorld, width, height, buildStamp,
-                preset, nonce, ttlSec, idleSec, parentPid, autoRd, idleThrottleSec, idleThrottleFps);
+                preset, nonce, ttlSec, idleSec, parentPid, autoRd, idleThrottleSec, idleThrottleFps, uncapFps);
     }
 
     private static long parseLongProp(Properties props, String key, long def) {
@@ -234,6 +259,11 @@ public record AutomationBootConfig(
     /** @return {@code true} when background automation idle FPS throttling is active. */
     public boolean isIdleThrottleEnabled() {
         return automationEnabled && idleThrottleSeconds > 0;
+    }
+
+    /** @return active framerate target ({@code 260} when {@code uncapFps=true}, otherwise {@code 120}). */
+    public int activeFpsTarget() {
+        return uncapFps ? IdleFpsThrottle.ACTIVE_UNLIMITED_FPS : IdleFpsThrottle.DEFAULT_ACTIVE_FPS;
     }
 
     /** @return default 5-station testbench {@code originY} ({@code 260} Sky-Deck on terrain, {@code -60} on flat). */

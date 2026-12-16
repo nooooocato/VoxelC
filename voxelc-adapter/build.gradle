@@ -177,7 +177,7 @@ def applyAutomationRunConfig = { runCfg ->
         if (!autoRdProp.isEmpty()) {
             runCfg.property('voxelc.automation.renderDistance', autoRdProp)
         }
-        ['voxelc.automation.globalLockFile', 'voxelc.automation.idleThrottleSec', 'voxelc.automation.idleThrottleFps'].each { propKey ->
+        ['voxelc.automation.globalLockFile', 'voxelc.automation.idleThrottleSec', 'voxelc.automation.idleThrottleFps', 'voxelc.automation.uncapFps'].each { propKey ->
             String val = (System.getProperty(propKey) ?: '').trim()
             if (!val.isEmpty()) {
                 runCfg.property(propKey, val)
@@ -330,6 +330,19 @@ tasks.withType(Test).configureEach {
 
 tasks.matching { it.name == 'runClientWithAgent' || it.name == 'runClientVvl' || it.name == 'runClientSyncVal' || (it.name == 'runClient' && (withAgent || automationEnabled || withDebugHarness)) }.configureEach {
     dependsOn ':voxelc-api:jar', ':voxelc-agent:jar', ':voxelc-debug-core:jar', ':voxelc-debug-fabric:jar'
+    doFirst {
+        File debugCoreJar = rootProject.file("voxelc-debug-core/build/libs/voxelc-debug-core-${project.version}.jar")
+        if (debugCoreJar.isFile()) {
+            URLClassLoader cl = new URLClassLoader([debugCoreJar.toURI().toURL()] as URL[], ClassLoader.getPlatformClassLoader())
+            try {
+                Class<?> seeder = cl.loadClass('dev.voxelc.debug.core.config.OptionsSeeder')
+                seeder.getMethod('seed', java.nio.file.Path, boolean.class)
+                        .invoke(null, file('run/options.txt').toPath(), automationEnabled)
+            } finally {
+                cl.close()
+            }
+        }
+    }
 }
 
 def configureCrossModuleClassInputs = { Task task ->

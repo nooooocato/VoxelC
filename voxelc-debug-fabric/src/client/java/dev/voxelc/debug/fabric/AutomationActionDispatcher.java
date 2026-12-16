@@ -173,14 +173,15 @@ final class AutomationActionDispatcher {
         host.vvlTracker().pollLogFile();
         int vvlCheckpoint = host.vvlTracker().totalErrorCount();
         int minFrames = Math.max(1, optionalInt(req, "minSteadyFrames", SteadyFrameCoordinator.DEFAULT_MIN_STEADY_FRAMES));
-        boolean requireVanilla = optionalBoolean(req, "includeVanillaChunks", !host.isTerrainReadyForTakeover());
+        boolean frozen = host.isStreamingFrozen();
+        boolean requireVanilla = !frozen && optionalBoolean(req, "includeVanillaChunks", !host.isTerrainReadyForTakeover());
 
         String blocking = host.buildReloadPrecheck().blockingReason();
         if (blocking != null) {
             return CompletableFuture.completedFuture(errorJson("CLIENT_NOT_RENDERING_WORLD", blocking));
         }
 
-        return host.steadyCoordinator().awaitSteadyFrame(minFrames, requireVanilla).thenApply(outcome -> {
+        return host.steadyCoordinator().awaitSteadyFrame(minFrames, requireVanilla, frozen).thenApply(outcome -> {
             host.vvlTracker().pollLogFile();
             List<String> newVvl = host.vvlTracker().errorsSince(vvlCheckpoint);
             boolean ok = outcome.ok() && newVvl.isEmpty();
@@ -381,6 +382,15 @@ final class AutomationActionDispatcher {
                 return out.toString();
             });
         }
+        if ("goto".equals(op)) {
+            String id = optionalString(req, "id", "");
+            return host.gotoBookmarkAsync(id).thenApply(msg -> {
+                JsonObject out = new JsonObject();
+                out.addProperty("ok", msg.startsWith("Locked"));
+                out.addProperty("message", msg);
+                return out.toString();
+            });
+        }
         JsonObject out = new JsonObject();
         switch (op) {
             case "list" -> {
@@ -390,12 +400,6 @@ final class AutomationActionDispatcher {
                     arr.add(BookmarkStore.toJson(bm));
                 }
                 out.add("bookmarks", arr);
-            }
-            case "goto" -> {
-                String id = optionalString(req, "id", "");
-                String msg = host.gotoBookmark(id);
-                out.addProperty("ok", msg.startsWith("Locked"));
-                out.addProperty("message", msg);
             }
             case "delete" -> {
                 String id = optionalString(req, "id", "");

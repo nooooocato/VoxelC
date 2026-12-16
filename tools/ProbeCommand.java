@@ -179,6 +179,13 @@ public final class ProbeCommand {
         boolean runBaseAlbedo = all || which.contains("BASE_ALBEDO") || which.contains("BASEALBEDO");
         boolean runSteepSlope = all || which.contains("STEEP_SLOPE") || which.contains("STEEPSLOPE");
         boolean runBackwardFlight = all || which.contains("BACKWARD_FLIGHT") || which.contains("BACKWARDFLIGHT");
+        boolean runColdBackward = all || which.contains("COLD_BACKWARD_FRONTIER") || which.contains("COLDBACKWARDFRONTIER");
+        double[] coldOrigin = ColdFrontierAndFlightCommand.parseOriginOpt(args, new double[]{
+                ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_X,
+                ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_Y,
+                ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_Z});
+        double coldSpeedMps = parseDoubleOpt(args, "--speed-mps", ColdFrontierAndFlightCommand.DEFAULT_COLD_SPEED_MPS);
+        double coldDurationSec = parseDoubleOpt(args, "--duration-sec", ColdFrontierAndFlightCommand.DEFAULT_COLD_DURATION_SEC);
         String b1Json = "{\"id\":\"B1\",\"skipped\":true,\"passed\":true}";
         String b2Json = "{\"id\":\"B2\",\"skipped\":true,\"passed\":true}";
         String b3Json = "{\"id\":\"B3\",\"skipped\":true,\"passed\":true}";
@@ -187,8 +194,9 @@ public final class ProbeCommand {
         String albedoJson = "{\"id\":\"BASE_ALBEDO\",\"skipped\":true,\"passed\":true}";
         String slopeJson = "{\"id\":\"STEEP_SLOPE\",\"skipped\":true,\"passed\":true}";
         String backwardJson = "{\"id\":\"BACKWARD_FLIGHT\",\"skipped\":true,\"passed\":true}";
+        String coldBackwardJson = "{\"id\":\"COLD_BACKWARD_FRONTIER\",\"skipped\":true,\"passed\":true}";
         boolean b1Ok = true, b2Ok = true, b3Ok = true;
-        boolean sprintOk = true, caveOk = true, albedoOk = true, slopeOk = true, backwardOk = true;
+        boolean sprintOk = true, caveOk = true, albedoOk = true, slopeOk = true, backwardOk = true, coldBackwardOk = true;
         String initStatus = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
         int liveW = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportWidth", 1280));
         int liveH = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportHeight", 720));
@@ -254,6 +262,12 @@ public final class ProbeCommand {
                 backwardOk = r.passed();
                 backwardJson = r.json();
             }
+            if (runColdBackward) {
+                SemanticOutcome r = ColdFrontierAndFlightCommand.runColdBackwardFrontierProbe(
+                        http, port, coldOrigin, coldSpeedMps, coldDurationSec, reportOnly, 100L);
+                coldBackwardOk = r.passed();
+                coldBackwardJson = r.json();
+            }
         } finally {
             VisualOracleProbes.safeCommand(http, port, "fill 110 259 -2 146 263 18 air");
             VisualOracleProbes.safeCommand(http, port, "fill 0 259 0 11 270 11 air");
@@ -266,12 +280,13 @@ public final class ProbeCommand {
                 // Best effort config restoration
             }
         }
-        boolean passed = b1Ok && b2Ok && b3Ok && sprintOk && caveOk && albedoOk && slopeOk && backwardOk;
+        boolean passed = b1Ok && b2Ok && b3Ok && sprintOk && caveOk && albedoOk && slopeOk && backwardOk && coldBackwardOk;
         String resp = "{\"ok\":" + passed + ",\"passed\":" + passed + ",\"reportOnly\":" + reportOnly
                 + ",\"B1\":" + b1Json + ",\"B2\":" + b2Json + ",\"B3\":" + b3Json
                 + ",\"SPRINT_FOV\":" + sprintJson + ",\"CAVE_BFS\":" + caveJson
                 + ",\"BASE_ALBEDO\":" + albedoJson + ",\"STEEP_SLOPE\":" + slopeJson
-                + ",\"BACKWARD_FLIGHT\":" + backwardJson + "}";
+                + ",\"BACKWARD_FLIGHT\":" + backwardJson
+                + ",\"COLD_BACKWARD_FRONTIER\":" + coldBackwardJson + "}";
         out.println(resp);
         if (!passed) {
             err.println("[SEMANTIC_PROBE_FAILED] One or more semantic visual oracles failed");

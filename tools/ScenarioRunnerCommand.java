@@ -487,6 +487,21 @@ public final class ScenarioRunnerCommand {
                     VisualOracleProbes.runCleanBaseAlbedoSeamProbe(http, port, liveW, liveH, r0Xz, reportOnly);
             case "STEEPSLOPECROSSLODSEAM", "STEEPSLOPE" ->
                     VisualOracleProbes.runSteepSlopeCrossLodSeamProbe(http, port, liveW, liveH, r0Xz, reportOnly);
+            case "COLDBACKWARDFRONTIER", "COLDBACKWARD" -> {
+                List<Object> orig = asList(step.get("origin"));
+                double[] origin = orig.size() >= 3
+                        ? new double[]{toDouble(orig.get(0), ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_X),
+                                toDouble(orig.get(1), ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_Y),
+                                toDouble(orig.get(2), ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_Z)}
+                        : new double[]{ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_X,
+                                ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_Y,
+                                ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_Z};
+                double speedMps = num(step, "speedMps", ColdFrontierAndFlightCommand.DEFAULT_COLD_SPEED_MPS);
+                double durationSec = num(step, "durationSec", ColdFrontierAndFlightCommand.DEFAULT_COLD_DURATION_SEC);
+                long stepMs = Math.max(0L, integer(step, "stepMs", 100));
+                yield ColdFrontierAndFlightCommand.runColdBackwardFrontierProbe(
+                        http, port, origin, speedMps, durationSec, reportOnly, stepMs);
+            }
             default -> {
                 failures.add("unknownLodOracle(" + oracle + ")");
                 yield new ProbeCommand.SemanticOutcome(false, "{\"id\":\"UNKNOWN\",\"passed\":false}");
@@ -1020,6 +1035,10 @@ public final class ScenarioRunnerCommand {
 
     private static int toInt(Object v, int def) {
         return v instanceof Number n ? n.intValue() : def;
+    }
+
+    private static double toDouble(Object v, double def) {
+        return v instanceof Number n ? n.doubleValue() : def;
     }
 
     static double num(Map<String, Object> m, String key, double def) {

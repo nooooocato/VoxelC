@@ -153,9 +153,12 @@ float4 shadeKBufferQuad(
     if (isWater)
     {
         let xzSq = dot(camRelPos.xz, camRelPos.xz);
-        let horizDist = min(sqrt(xzSq), 65504.0);
-        let rayDist3d = clamp(sqrt(xzSq + camRelPos.y * camRelPos.y), 1.0e-3, 65504.0);
-        waterDistPackedOut = f32tof16(horizDist) | (f32tof16(rayDist3d) << 16u);
+        let horizDist = sqrt(xzSq);
+        let rayDist3d = sqrt(xzSq + camRelPos.y * camRelPos.y);
+        // Pure 32-bit unsigned 12.4 fixed-point packing (0.0625 m resolution up to 4095.9 m,
+        // zero OpCapability Float16/Int16; upper 16 bits clamped >= 1 for non-zero water sentinel).
+        waterDistPackedOut = (uint(clamp(horizDist * 16.0, 0.0, 65535.0)) & 0xFFFFu)
+            | (uint(clamp(rayDist3d * 16.0, 1.0, 65535.0)) << 16u);
     }
     var shaded = shadeGeneralQuadPixelCore(
         resolved,
@@ -435,13 +438,13 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 var convT = 0.0;
                 if (waterDistPacked != 0u)
                 {
-                    let waterHorizDist = f16tof32(waterDistPacked & 0xFFFFu);
+                    let waterHorizDist = float(waterDistPacked & 0xFFFFu) * (1.0 / 16.0);
                     let rLive = max(decodeFrameLiveLod0Radius(uFrame), 1.0);
                     let gain = max(decodeFrameLodFocalGain(uFrame), 1.0);
                     convT = smoothstep(0.72 * rLive, 0.96 * rLive, waterHorizDist * rcp(gain));
                     if (convT > 0.0)
                     {
-                        let waterRayDist = f16tof32(waterDistPacked >> 16u);
+                        let waterRayDist = float(waterDistPacked >> 16u) * (1.0 / 16.0);
                         let waterRevZ = g_KDepth[s][quarterIdx];
                         let rayThickness = (bgDepth <= 1.0e-6)
                             ? 16.0

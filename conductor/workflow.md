@@ -13,6 +13,12 @@
 6. **Global Context Before Big Moves**: Refresh `.\gradlew repoAtlas` (incremental) and check `build/reports/atlas/index.md` before starting a new track, major refactor, or `conductor-review`.
 7. **Cross-Platform Non-Interactive Execution**: Adapt command syntax to the active host shell (`./gradlew` + `CI=true` on POSIX; `.\gradlew` + `$env:CI="true"` on Windows PowerShell; never invoke Linux `timeout` on Windows).
 
+### Swarm Anti-Regression Rules
+
+1. **Single-Writer Serial Execution for Coupled Stateful Machines**: Never split work touching two or more of `CutSetMaskSolver`, `VclodRegionDiskCache`, and `VmaRegionArena` across parallel worktree agents; execute serially under a single owner agent paired with `ResidencyFuzzOracle`. Keep parallel swarm slices restricted to pure stateless codecs, `tools/` / `voxelc-debug-*`, standalone tables/docs, or fixed-interface independent Slang passes.
+2. **Full `512c` + Full Overworld Y (`-4..19`) Fuzz Boundary Gate**: Never sign off LOD/streaming/residency changes on short-range (`24c..128c`) or single-slice (`sy=4..4`) fuzz alone. Require full `512c` horizon and overworld `minSecY = -4..maxSecY = 19` boundary tests, anchored by `Full512cSkySliceQuiescenceTest` and `Fine1mLruDowngradePreserves2mTerrainTest`.
+3. **Net `<= 0` LOC Rule on `>= 1,500L` Stateful Core Controllers**: Any commit modifying a `>= 1,500`-line stateful core controller (`VclodV5Codec`, `VmaRegionArena`, `CutSetMaskSolver`, `VclodPyramidDiskStore`, `ClientFramePipeline`, `VclodRegionDiskCache`) MUST keep net line delta `<= 0` on that file by extracting cohesive stateless helpers (with `L0` tests) first.
+
 ---
 
 ## Milestone Task Lifecycle

@@ -1077,7 +1077,7 @@ public final class VoxelCDebugCli {
                     "--baseline-only", "--compare-vanilla", "--double-run-determinism",
                     "--no-flight", "--syncval", "--no-compile", "--reload-shaders",
                     "--rebuild-sections", "--dry-run", "--skip-flight-audit", "--skip-offline-audit",
-                    "--report-only", "--probe" -> true;
+                    "--report-only", "--probe", "--allow-dirty" -> true;
             default -> false;
         };
     }
@@ -1178,8 +1178,8 @@ public final class VoxelCDebugCli {
                   e2a-plan [--base <sha>]                Deterministic changed-file 4-lane E2A classifier (T-A/T-B/T-C/T-P)
                   e2a-run [--warm-iter] [--reuse-running] [--nonce U] [--rd N] [--scene a,b,...] [--no-fail-fast]
                                                          Orchestrated Lane-2 VVL E2A (fail-fast default; --warm-iter keeps warm client alive)
-                  semantic-probe [--oracles B1,B2,B3,BACKWARD_FLIGHT,COLD_BACKWARD_FRONTIER] [--origin X,Y,Z] [--report-only]
-                                                         Live Lane-2 semantic visual/material & backward-flight oracles
+                  semantic-probe [--oracles B1,B2,B3,BACKWARD_FLIGHT,COLD_BACKWARD_FRONTIER,RADIAL_LOAD] [--origin X,Y,Z] [--report-only]
+                                                         Live Lane-2 semantic visual/material, unbaked moat, yaw-flash & radial-load oracles
                   flight-replay <name|path.json> [--probe] [--speed-scale 1.0]
                                                          Replay a recorded /voxelc flight track with optional temporal probe sweeps
                   watertight-probe [--scene s1,s2] [--no-fail-fast]
@@ -1189,7 +1189,8 @@ public final class VoxelCDebugCli {
                                                          Orchestrated Lane-4 VVL-free moving-world perf gate (pre-flight fail-fast; --quick = 10s flight)
                   run-scenario <file.json|preset> [--list] [--only id1,id2] [--launch] [--rd N] [--seed N] [--export-repro-on-fail] [--debug-view-on-fail VIEW]
                                                          JSON-driven on-demand test runner reusing bookmarks, scenarios, roundtrip flights, seeded fuzz-walk & failure repro/debug-view capture
-                  verify-verdict [path] [--nonce U]      Mechanically verify e2a_live_verdict.json / e2a_verdict.json freshness & integrity
+                  verify-verdict [path] --nonce U [--allow-dirty]
+                                                         Mechanically verify e2a_live_verdict.json (+ frames.csv/env.json recompute) or e2a_verdict.json
                   export-repro [--label L] [--mode SCRUBBED_CI|LOCAL_EXACT] [--hiz-mode SINGLE_FRAME_HIZ0|TWO_FRAME_WARMUP]
                                                          Export compact .voxelc-repro headless replay bundle
                   rollback                               Losslessly rollback all world/player/scenario mutations

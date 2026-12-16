@@ -57,13 +57,21 @@ public final class FrameVramAuditAnalyzer {
             boolean liveLoaded,
             boolean lightReady,
             boolean hasVclodData,
-            int evictedSectionCount
+            int evictedSectionCount,
+            boolean inActiveTrail
     ) {
         /** Backwards-compatible 6-arg constructor with zero pressure-evicted sections. */
         public ColumnAuditInfo(
                 int chunkX, int chunkZ, int topNonAirSy,
                 boolean liveLoaded, boolean lightReady, boolean hasVclodData) {
-            this(chunkX, chunkZ, topNonAirSy, liveLoaded, lightReady, hasVclodData, 0);
+            this(chunkX, chunkZ, topNonAirSy, liveLoaded, lightReady, hasVclodData, 0, false);
+        }
+
+        /** Backwards-compatible 7-arg constructor with {@code inActiveTrail = false}. */
+        public ColumnAuditInfo(
+                int chunkX, int chunkZ, int topNonAirSy,
+                boolean liveLoaded, boolean lightReady, boolean hasVclodData, int evictedSectionCount) {
+            this(chunkX, chunkZ, topNonAirSy, liveLoaded, lightReady, hasVclodData, evictedSectionCount, false);
         }
     }
 
@@ -80,7 +88,8 @@ public final class FrameVramAuditAnalyzer {
             int maxAllowedLod,
             float[] lodRingRadiiBlocks,
             boolean strict360Eviction,
-            boolean[] dormantHiddenSlots
+            boolean[] dormantHiddenSlots,
+            boolean detectUnbakedMoats
     ) {
         /** Backwards-compatible 8-arg constructor without LOD policy ceiling, ring radii, or strict360 checks. */
         public AuditInput(
@@ -92,7 +101,8 @@ public final class FrameVramAuditAnalyzer {
                 double r0XzBlocks,
                 int activeMaxSlots,
                 List<ColumnAuditInfo> columns) {
-            this(snapshot, camX, camY, camZ, vanillaRdChunks, r0XzBlocks, activeMaxSlots, columns, -1, null, false, null);
+            this(snapshot, camX, camY, camZ, vanillaRdChunks, r0XzBlocks, activeMaxSlots, columns,
+                    -1, null, false, null, false);
         }
 
         /** Backwards-compatible 10-arg constructor with default {@code strict360Eviction = false}. */
@@ -108,7 +118,7 @@ public final class FrameVramAuditAnalyzer {
                 int maxAllowedLod,
                 float[] lodRingRadiiBlocks) {
             this(snapshot, camX, camY, camZ, vanillaRdChunks, r0XzBlocks, activeMaxSlots, columns,
-                    maxAllowedLod, lodRingRadiiBlocks, false, null);
+                    maxAllowedLod, lodRingRadiiBlocks, false, null, false);
         }
 
         /** Backwards-compatible 11-arg constructor with default {@code dormantHiddenSlots = null}. */
@@ -125,7 +135,25 @@ public final class FrameVramAuditAnalyzer {
                 float[] lodRingRadiiBlocks,
                 boolean strict360Eviction) {
             this(snapshot, camX, camY, camZ, vanillaRdChunks, r0XzBlocks, activeMaxSlots, columns,
-                    maxAllowedLod, lodRingRadiiBlocks, strict360Eviction, null);
+                    maxAllowedLod, lodRingRadiiBlocks, strict360Eviction, null, false);
+        }
+
+        /** Backwards-compatible 12-arg constructor with default {@code detectUnbakedMoats = false}. */
+        public AuditInput(
+                CaptureSnapshot snapshot,
+                double camX,
+                double camY,
+                double camZ,
+                int vanillaRdChunks,
+                double r0XzBlocks,
+                int activeMaxSlots,
+                List<ColumnAuditInfo> columns,
+                int maxAllowedLod,
+                float[] lodRingRadiiBlocks,
+                boolean strict360Eviction,
+                boolean[] dormantHiddenSlots) {
+            this(snapshot, camX, camY, camZ, vanillaRdChunks, r0XzBlocks, activeMaxSlots, columns,
+                    maxAllowedLod, lodRingRadiiBlocks, strict360Eviction, dormantHiddenSlots, false);
         }
 
         public AuditInput {
@@ -195,8 +223,17 @@ public final class FrameVramAuditAnalyzer {
             int zeroLightSurfaceSections,
             int unlitLiveColumns,
             int insideRdVramMacroColumns,
-            List<ColumnDefect> defects
+            List<ColumnDefect> defects,
+            int unbakedMoatColumns
     ) {
+        public TransitionBandSummary(
+                int minCheb, int maxCheb, int expectedColumns, int vramLod0Columns, int vramMacroColumns,
+                int missingColumns, int zeroLightSurfaceSections, int unlitLiveColumns,
+                int insideRdVramMacroColumns, List<ColumnDefect> defects) {
+            this(minCheb, maxCheb, expectedColumns, vramLod0Columns, vramMacroColumns,
+                    missingColumns, zeroLightSurfaceSections, unlitLiveColumns,
+                    insideRdVramMacroColumns, defects, 0);
+        }
     }
 
     /** Translucent pass verification summary comparing {@code AFTER_BLIT_OPAQUE} vs {@code AFTER_TRANSLUCENT}. */
@@ -538,14 +575,29 @@ public final class FrameVramAuditAnalyzer {
         insideRdMacroSections.sort(Comparator.comparingInt(SectionAnomaly::renderedPixels).reversed());
         blackSections.sort(Comparator.comparingInt(SectionAnomaly::renderedPixels).reversed());
 
-        // Full-screen interior sky-hole & LOD-seam moat detection
-        HoleScanResult holeScan = scanInteriorSkyHolesAndMoats(pixelClass, stream1Pixel, w, h);
+        // Full-screen interior sky-hole, flanking-rift & unbaked foreground-cutoff moat detection
+        double[] invCamRelVp = decodeInverseViewProj(snap.extraSlice(SLICE_U_FRAME));
+        boolean anyTrailColumn = false;
+        for (ColumnAuditInfo c : input.columns()) {
+            if (c.inActiveTrail()) {
+                anyTrailColumn = true;
+                break;
+            }
+        }
+        boolean checkProjectedMoats = input.detectUnbakedMoats() || anyTrailColumn;
+        double groundPlaneY = estimateConservativeGroundPlaneY(input.camY(), input.columns(), slotActive, slotSy);
+        double moatOuterRadiusBlocks = Math.max(input.r0XzBlocks() + 64.0, (input.vanillaRdChunks() + 4) * 16.0);
+        HoleScanResult holeScan = scanInteriorSkyHolesAndMoats(
+                pixelClass, stream1Pixel, w, h,
+                checkProjectedMoats ? invCamRelVp : null,
+                input.camY(), groundPlaneY, moatOuterRadiusBlocks, terrainPixelCount);
 
-        // R0_xz transition band [RD-2, RD+2] & live column VRAM audit
+        // R0_xz transition band [RD-2, RD+2] & live/unbaked-trail column VRAM audit
         float[] frustumPlanes = decodeFrustumPlanes(snap.extraSlice(SLICE_U_FRAME));
         TransitionBandSummary band = auditTransitionBand(
                 input.columns(), input.camX(), input.camY(), input.camZ(), camCx, camCz,
                 input.vanillaRdChunks(), input.r0XzBlocks(), frustumPlanes, input.strict360Eviction(),
+                input.detectUnbakedMoats(),
                 sectionToSlot, colMinLod, slotLod, slotUniformLight, slotUniformLightByte,
                 submittedSlot, occludedSlot, renderedPixels);
 
@@ -605,7 +657,15 @@ public final class FrameVramAuditAnalyzer {
     }
 
     private static HoleScanResult scanInteriorSkyHolesAndMoats(
-            byte[] pixelClass, boolean[] stream1Pixel, int w, int h) {
+            byte[] pixelClass,
+            boolean[] stream1Pixel,
+            int w,
+            int h,
+            double[] invCamRelVp,
+            double camY,
+            double groundPlaneY,
+            double moatOuterRadiusBlocks,
+            int terrainPixelCount) {
         int total = w * h;
         // 1. Flood-fill open sky reachable from top border (y = 0), then extend to upper left/right margins.
         boolean[] topOpenSky = new boolean[total];
@@ -640,19 +700,42 @@ public final class FrameVramAuditAnalyzer {
         floodSkyNeighbors(pixelClass, w, h, exteriorSky, queue, qHead, qTail, null);
 
         // 2. Classify sky defects:
-        //    - class 2 (seamMoat): sky strictly between far macro terrain above (bottomMacroY) and near LOD 0 below (topLod0Y)
+        //    - class 2 (seamMoat):
+        //        (a) sky strictly between far macro terrain above (bottomMacroY) and near LOD 0 below (topLod0Y), OR
+        //        (b) East African Rift bay: sky directly above L0 flanked on BOTH left and right by macro ridges above L0, OR
+        //        (c) Unbaked no-macro foreground-cutoff moat: downward ray hitting conservative groundPlaneY inside
+        //            [0, moatOuterRadiusBlocks] when unbaked moat / active-trail checking is enabled.
         //    - class 1 (interiorHole): any other sky pixel unreachable from exterior top sky border
-        byte[] defectMask = new byte[total];
+        int[] colTopLod0 = new int[w];
+        int[] colTopMacro = new int[w];
+        int[] colBottomMacro = new int[w];
+        Arrays.fill(colTopLod0, -1);
+        Arrays.fill(colTopMacro, -1);
+        Arrays.fill(colBottomMacro, -1);
         for (int x = 0; x < w; x++) {
-            int bottomMacroAboveLod0Y = -1;
-            int topLod0Y = -1;
             for (int y = 0; y < h; y++) {
                 byte c = pixelClass[y * w + x];
-                if (c == 1 && topLod0Y < 0) {
-                    topLod0Y = y;
-                } else if (c == 2 && topLod0Y < 0) {
-                    bottomMacroAboveLod0Y = y;
+                if (c == 1 && colTopLod0[x] < 0) {
+                    colTopLod0[x] = y;
+                } else if (c == 2 && colTopLod0[x] < 0) {
+                    if (colTopMacro[x] < 0) {
+                        colTopMacro[x] = y;
+                    }
+                    colBottomMacro[x] = y;
                 }
+            }
+        }
+        int[] leftFlankMacro = computeNearestMacroFlank(colTopMacro, true);
+        int[] rightFlankMacro = computeNearestMacroFlank(colTopMacro, false);
+        boolean canProjectMoat = invCamRelVp != null && terrainPixelCount > 0 && camY > groundPlaneY + 8.0;
+
+        byte[] defectMask = new byte[total];
+        for (int x = 0; x < w; x++) {
+            int bottomMacroAboveLod0Y = colBottomMacro[x];
+            int topLod0Y = colTopLod0[x];
+            int riftCeilingY = -1;
+            if (bottomMacroAboveLod0Y < 0 && topLod0Y >= 0 && leftFlankMacro[x] >= 0 && rightFlankMacro[x] >= 0) {
+                riftCeilingY = Math.max(leftFlankMacro[x], rightFlankMacro[x]);
             }
             for (int y = 0; y < h; y++) {
                 int idx = y * w + x;
@@ -661,6 +744,12 @@ public final class FrameVramAuditAnalyzer {
                 }
                 if (bottomMacroAboveLod0Y >= 0 && topLod0Y > bottomMacroAboveLod0Y
                         && y > bottomMacroAboveLod0Y && y < topLod0Y) {
+                    defectMask[idx] = 2;
+                } else if (riftCeilingY >= 0 && topLod0Y > riftCeilingY + 1
+                        && y > riftCeilingY && y < topLod0Y) {
+                    defectMask[idx] = 2;
+                } else if (canProjectMoat && isProjectedUnbakedHorizonMoat(
+                        invCamRelVp, w, h, x, y, camY, groundPlaneY, moatOuterRadiusBlocks)) {
                     defectMask[idx] = 2;
                 } else if (!exteriorSky[idx]) {
                     defectMask[idx] = 1;
@@ -868,6 +957,97 @@ public final class FrameVramAuditAnalyzer {
         }
     }
 
+    private static int[] computeNearestMacroFlank(int[] colBottomMacro, boolean leftToRight) {
+        int w = colBottomMacro.length;
+        int[] flank = new int[w];
+        int last = -1;
+        if (leftToRight) {
+            for (int x = 0; x < w; x++) {
+                flank[x] = last;
+                if (colBottomMacro[x] >= 0) {
+                    last = colBottomMacro[x];
+                }
+            }
+        } else {
+            for (int x = w - 1; x >= 0; x--) {
+                flank[x] = last;
+                if (colBottomMacro[x] >= 0) {
+                    last = colBottomMacro[x];
+                }
+            }
+        }
+        return flank;
+    }
+
+    private static boolean isProjectedUnbakedHorizonMoat(
+            double[] invCamRelVp,
+            int w,
+            int h,
+            int x,
+            int screenY,
+            double camY,
+            double groundPlaneY,
+            double moatOuterRadiusBlocks) {
+        int gpuY = GpuScreenHomographyMath.screenYToGpuY(screenY, h);
+        GpuScreenHomographyMath.Ray3D ray =
+                GpuScreenHomographyMath.unprojectPixelRayFromInverse(invCamRelVp, w, h, x, gpuY);
+        if (ray.dirY() >= -0.02f) {
+            return false;
+        }
+        double t = (groundPlaneY - camY) / ray.dirY();
+        if (!Double.isFinite(t) || t <= 0.0) {
+            return false;
+        }
+        double horizDist = Math.hypot(ray.dirX() * t, ray.dirZ() * t);
+        return horizDist <= moatOuterRadiusBlocks;
+    }
+
+    private static double estimateConservativeGroundPlaneY(
+            double camY, List<ColumnAuditInfo> columns, boolean[] slotActive, int[] slotSy) {
+        double minY = Double.POSITIVE_INFINITY;
+        for (ColumnAuditInfo c : columns) {
+            if (c.topNonAirSy() != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
+                minY = Math.min(minY, c.topNonAirSy() * 16.0);
+            }
+        }
+        if (slotActive != null && slotSy != null) {
+            int n = Math.min(slotActive.length, slotSy.length);
+            for (int s = 0; s < n; s++) {
+                if (slotActive[s]) {
+                    minY = Math.min(minY, slotSy[s] * 16.0);
+                }
+            }
+        }
+        if (!Double.isFinite(minY)) {
+            return Math.min(62.0, camY - 16.0);
+        }
+        return Math.min(62.0, Math.min(minY, camY - 12.0));
+    }
+
+    private static double[] decodeInverseViewProj(byte[] uFrameBytes) {
+        if (uFrameBytes == null || uFrameBytes.length < FrameUniformsLayout.OFFSET_CAM_REL_VIEW_PROJ + 64) {
+            return null;
+        }
+        ByteBuffer fb = ByteBuffer.wrap(uFrameBytes).order(ByteOrder.LITTLE_ENDIAN);
+        float[] mat = new float[16];
+        boolean anyNonZero = false;
+        for (int i = 0; i < 16; i++) {
+            float v = fb.getFloat(FrameUniformsLayout.OFFSET_CAM_REL_VIEW_PROJ + i * 4);
+            mat[i] = v;
+            if (v != 0.0f) {
+                anyNonZero = true;
+            }
+        }
+        if (!anyNonZero) {
+            return null;
+        }
+        try {
+            return GpuScreenHomographyMath.invertColumnMajor4x4(mat);
+        } catch (IllegalArgumentException _) {
+            return null;
+        }
+    }
+
     private static TransitionBandSummary auditTransitionBand(
             List<ColumnAuditInfo> columns,
             double camX,
@@ -879,6 +1059,7 @@ public final class FrameVramAuditAnalyzer {
             double r0XzBlocks,
             float[] frustumPlanes,
             boolean strict360Eviction,
+            boolean detectUnbakedMoats,
             Map<Long, Integer> sectionToSlot,
             Map<Long, Integer> colMinLod,
             byte[] slotLod,
@@ -895,10 +1076,12 @@ public final class FrameVramAuditAnalyzer {
         // At high RD (>= 24) on 8 GB GPUs under the 1.8 GiB Arena cap, VmaRegionArena may evict
         // out-of-frustum sections behind/under the camera unless strict360Eviction disables the waiver.
         boolean frustumScopedEviction = !strict360Eviction && vanillaRdChunks >= 24 && frustumPlanes != null;
+        int estGroundSy = Math.floorDiv((int) Math.floor(Math.min(62.0, camY - 16.0)), 16);
         int expectedBandCols = 0;
         int vramLod0Cols = 0;
         int vramMacroCols = 0;
         int missingCols = 0;
+        int unbakedMoatCols = 0;
         int zeroLightSurface = 0;
         int unlitLiveCols = 0;
         int insideRdVramMacroCols = 0;
@@ -913,12 +1096,18 @@ public final class FrameVramAuditAnalyzer {
             }
             boolean inBand = cheb >= minBand && cheb <= maxBand;
             boolean hasSurface = col.topNonAirSy() != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y;
-            if (!hasSurface && !col.hasVclodData()) {
+            boolean unbakedMoatCandidate = !col.liveLoaded() && !col.hasVclodData()
+                    && (col.inActiveTrail() || (detectUnbakedMoats && inBand));
+            if (!hasSurface && !col.hasVclodData() && !unbakedMoatCandidate) {
                 continue;
             }
+            int testSy = hasSurface ? col.topNonAirSy() : estGroundSy;
             boolean surfaceInFrustum = !frustumScopedEviction || !hasSurface
                     || SectionFrustumCuller.intersectsSection(
-                            frustumPlanes, col.chunkX(), col.topNonAirSy(), col.chunkZ(), camX, camY, camZ);
+                            frustumPlanes, col.chunkX(), testSy, col.chunkZ(), camX, camY, camZ);
+            boolean moatColInFrustum = strict360Eviction || frustumPlanes == null
+                    || SectionFrustumCuller.intersectsSection(
+                            frustumPlanes, col.chunkX(), testSy, col.chunkZ(), camX, camY, camZ);
 
             long colKey = PackedNodeKey.columnKey(0, col.chunkX(), col.chunkZ());
             Integer topSlot = hasSurface
@@ -975,13 +1164,19 @@ public final class FrameVramAuditAnalyzer {
                 defects.add(new ColumnDefect(
                         col.chunkX(), col.chunkZ(), col.topNonAirSy(), cheb,
                         false, false, -1, false, false, 0, "MISSING_HORIZON_BAND_IN_VRAM"));
+            } else if (unbakedMoatCandidate && vramLod < 0 && moatColInFrustum) {
+                missingCols++;
+                unbakedMoatCols++;
+                defects.add(new ColumnDefect(
+                        col.chunkX(), col.chunkZ(), col.topNonAirSy(), cheb,
+                        false, false, -1, false, false, 0, "UNBAKED_MOAT_NO_L0_OR_HORIZON"));
             }
         }
         defects.sort(Comparator.comparingInt(ColumnDefect::chebDist));
         return new TransitionBandSummary(
                 minBand, maxBand, expectedBandCols, vramLod0Cols, vramMacroCols,
                 missingCols, zeroLightSurface, unlitLiveCols, insideRdVramMacroCols,
-                truncate(defects));
+                truncate(defects), unbakedMoatCols);
     }
 
     private static float[] decodeFrustumPlanes(byte[] uFrameBytes) {

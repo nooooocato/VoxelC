@@ -24,6 +24,7 @@ import dev.voxelc.core.streaming.StreamingFreezeState;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.debug.core.lod.MacroElevationExtractor;
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter;
+import dev.voxelc.debug.core.probe.RadialLoadOrderOracle;
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter.ColumnProfile;
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter.RamDiskLayerState;
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter.RamDiskSectionEntry;
@@ -71,6 +72,7 @@ public final class ClientLodInspectService {
     private final VoxelCControlController controlController;
     private final BooleanSupplier freeCamActiveSupplier;
     private final AtomicReference<String> latestCrosshairBroadcastJson = new AtomicReference<>();
+    private final RadialLoadOrderOracle.SessionTracker radialLoadTracker = new RadialLoadOrderOracle.SessionTracker();
     private volatile Supplier<CompletableFuture<String>> centerPixelXRayRunner;
 
     public ClientLodInspectService(
@@ -298,11 +300,33 @@ public final class ClientLodInspectService {
         int centerCz = parseIntOr(req, "centerCz", defaultCenterCz);
         int radius = parseIntOr(req, "radius", 24);
         boolean freeCam = freeCamActiveSupplier.getAsBoolean();
-        return QuadtreeTelemetrySnapshotter.buildLodMapJson(
+        String baseJson = QuadtreeTelemetrySnapshotter.buildLodMapJson(
                 centerCx, centerCz, radius,
                 snap.ringCenterX(), snap.ringCenterZ(), snap.frozen(), freeCam,
                 snap.camX(), snap.camY(), snap.camZ(),
                 snap.ringRadii(), snap.r0XzBlocks(), snap.worldView());
+        boolean trackRadial = parseBoolOr(req, "trackRadial", false);
+        boolean resetRadial = parseBoolOr(req, "resetRadial", false);
+        if (!trackRadial && !resetRadial) {
+            return baseJson;
+        }
+        int clampedRadius = Math.clamp(radius, 1, QuadtreeTelemetrySnapshotter.MAX_MAP_RADIUS_CHUNKS);
+        List<RadialLoadOrderOracle.ChunkCoord> residentL0 = new ArrayList<>();
+        for (int cz = centerCz - clampedRadius; cz <= centerCz + clampedRadius; cz++) {
+            for (int cx = centerCx - clampedRadius; cx <= centerCx + clampedRadius; cx++) {
+                for (VramSectionEntry v : snap.worldView().collectColumnVramSections(cx, cz)) {
+                    if (v.active() && v.lod() == 0) {
+                        residentL0.add(new RadialLoadOrderOracle.ChunkCoord(cx, cz));
+                        break;
+                    }
+                }
+            }
+        }
+        RadialLoadOrderOracle.Report radial = radialLoadTracker.recordSnapshot(
+                centerCx, centerCz, clampedRadius, residentL0, resetRadial);
+        JsonObject root = JsonParser.parseString(baseJson).getAsJsonObject();
+        root.add("radialLoadOrder", radial.toJsonObject());
+        return root.toString();
     }
 
     private record SnapshotState(
@@ -541,6 +565,18 @@ public final class ClientLodInspectService {
         public int maxActiveLod() {
             return maxActiveLod;
         }
+    }
+
+    private static boolean parseBoolOr(JsonObject req, String key, boolean fallback) {
+        if (req == null || !req.has(key) || req.get(key).isJsonNull()) {
+            return fallback;
+        }
+        JsonElement el = req.get(key);
+        if (el.isJsonPrimitive() && el.getAsJsonPrimitive().isBoolean()) {
+            return el.getAsBoolean();
+        }
+        String s = el.getAsString().trim();
+        return s.isEmpty() ? fallback : Boolean.parseBoolean(s);
     }
 
     private static int parseIntOr(JsonObject req, String key, int fallback) {

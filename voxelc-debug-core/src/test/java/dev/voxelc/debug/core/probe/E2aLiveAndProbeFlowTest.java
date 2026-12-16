@@ -70,6 +70,7 @@ final class E2aLiveAndProbeFlowTest {
         int rc = compiler.run(null, null, diagOut,
                 "-sourcepath", repoRoot.resolve("tools").toAbsolutePath().toString(),
                 "-d", compiledDir.toString(),
+                repoRoot.resolve("tools/E2aGateThresholds.java").toString(),
                 repoRoot.resolve("tools/VoxelCDebugCli.java").toString(),
                 repoRoot.resolve("tools/CliSupport.java").toString(),
                 repoRoot.resolve("tools/HotEvalCommand.java").toString(),
@@ -197,10 +198,60 @@ final class E2aLiveAndProbeFlowTest {
 
             Map<String, Object> verdict = asMap(parseJson(Files.readString(verdictFile, StandardCharsets.UTF_8)));
             assertEquals(Boolean.TRUE, verdict.get("passed"), "Clean verdict must pass: " + verdict);
+            assertEquals("PASS", verdict.get("verdictState"));
+            assertEquals(Boolean.FALSE, verdict.get("signoffEligible"),
+                    "--quick / --keep-running must mark signoffEligible=false");
+            assertEquals(0L, ((Number) verdict.get("droppedFrameCount")).longValue());
             assertTrue(((Number) verdict.get("sampleCount")).intValue() >= 350, "Expected >=350 samples");
             assertTrue(asList(verdict.get("failedGates")).isEmpty(), "Expected zero failedGates");
+
+            // Raw frames.csv and env.json sidecars MUST be persisted alongside verdict JSON
+            Path csvSidecar = verdictFile.resolveSibling(String.valueOf(verdict.get("framesCsv")));
+            Path envSidecar = verdictFile.resolveSibling(String.valueOf(verdict.get("envJson")));
+            assertTrue(Files.isRegularFile(csvSidecar), "Raw frames.csv sidecar must exist: " + csvSidecar);
+            assertTrue(Files.isRegularFile(envSidecar), "env.json sidecar must exist: " + envSidecar);
+            assertTrue(Files.readString(csvSidecar, StandardCharsets.UTF_8).startsWith("segment,frameIndex,"));
         } finally {
             srv.close();
+        }
+    }
+
+    @Test
+    void e2aLiveReturnsExit2OnHostNoiseAndExit1OnDroppedFrames(@TempDir Path tempDir) throws Exception {
+        try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()) {
+            // 1. Raw 1% low = 50.0 FPS (20.0ms frameInterval, 0.9ms RT) -> INCONCLUSIVE_HOST_NOISE (exit 2, passed=false)
+            MockLiveServer hostNoiseSrv = new MockLiveServer("nonce-hn-exit2");
+            hostNoiseSrv.frameIntervalMs.set(20.0);
+            try {
+                Path verdictFile = tempDir.resolve("hn_verdict.json");
+                RunOutcome res = invokeE2aLive(http, hostNoiseSrv.port(), tempDir, List.of(
+                        "--reuse-running", "--keep-running", "--quick",
+                        "--nonce", "nonce-hn-exit2", "--out", verdictFile.toString()));
+                assertEquals(2, res.rc(), "45-60 FPS host noise must return exit 2; err=" + res.stderr());
+                Map<String, Object> verdict = asMap(parseJson(Files.readString(verdictFile, StandardCharsets.UTF_8)));
+                assertEquals(Boolean.FALSE, verdict.get("passed"));
+                assertEquals("INCONCLUSIVE_HOST_NOISE", verdict.get("verdictState"));
+            } finally {
+                hostNoiseSrv.close();
+            }
+
+            // 2. Dropped frames (frameIndex gap) -> hard FAIL (exit 1, passed=false)
+            MockLiveServer dropSrv = new MockLiveServer("nonce-drop-exit1");
+            dropSrv.injectFrameDropGap.set(true);
+            try {
+                Path verdictFile = tempDir.resolve("drop_verdict.json");
+                RunOutcome res = invokeE2aLive(http, dropSrv.port(), tempDir, List.of(
+                        "--reuse-running", "--keep-running", "--quick",
+                        "--nonce", "nonce-drop-exit1", "--out", verdictFile.toString()));
+                assertEquals(1, res.rc(), "Dropped telemetry frames must return exit 1; err=" + res.stderr());
+                Map<String, Object> verdict = asMap(parseJson(Files.readString(verdictFile, StandardCharsets.UTF_8)));
+                assertEquals(Boolean.FALSE, verdict.get("passed"));
+                assertEquals("FAIL", verdict.get("verdictState"));
+                assertTrue(((Number) verdict.get("droppedFrameCount")).intValue() > 0);
+                assertTrue(asList(verdict.get("failedGates")).contains("droppedFrameCount"));
+            } finally {
+                dropSrv.close();
+            }
         }
     }
 
@@ -575,6 +626,8 @@ final class E2aLiveAndProbeFlowTest {
         final AtomicBoolean midFlightArenaPaused = new AtomicBoolean(false);
         final AtomicInteger midFlightLod0Evictions = new AtomicInteger(0);
         final AtomicInteger metricFrameSeq = new AtomicInteger(0);
+        final AtomicReference<Double> frameIntervalMs = new AtomicReference<>(10.0);
+        final AtomicBoolean injectFrameDropGap = new AtomicBoolean(false);
 
         final AtomicReference<String> configGetReply = new AtomicReference<>(
                 "{\"clipmapMaxLod\":1,\"maxFrustumDistance\":128}");
@@ -663,11 +716,13 @@ final class E2aLiveAndProbeFlowTest {
         private String buildMetricsJson() {
             StringBuilder sb = new StringBuilder(2400);
             sb.append("{\"samples\":[");
+            double interval = frameIntervalMs.get();
             for (int i = 0; i < 40; i++) {
                 if (i > 0) sb.append(',');
-                int fi = metricFrameSeq.incrementAndGet();
+                int step = (injectFrameDropGap.get() && i == 20) ? 5 : 1;
+                int fi = metricFrameSeq.addAndGet(step);
                 sb.append(String.format(Locale.ROOT,
-                        "{\"frameIndex\":%d,\"frameIntervalMs\":10.0,\"cpuTotalMs\":0.9}", fi));
+                        "{\"frameIndex\":%d,\"frameIntervalMs\":%.2f,\"cpuTotalMs\":0.9}", fi, interval));
             }
             return sb.append("]}").toString();
         }

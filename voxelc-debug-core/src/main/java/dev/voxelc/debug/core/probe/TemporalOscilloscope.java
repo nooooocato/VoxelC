@@ -2,6 +2,7 @@ package dev.voxelc.debug.core.probe;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -19,6 +20,13 @@ public final class TemporalOscilloscope {
     private static final int ROT_HOLE_MIN_PX = 32;
     private static final int ABA_LUMA_SPIKE = 24;
     private static final int ABA_LUMA_RETURN = 8;
+    private static final int MAX_PATCH_FLASH_FRAMES = 8;
+    private static final double PATCH_FLASH_MIN_AREA_FRAC = 0.02;
+    private static final int FLASH_GRID_DIM = 10;
+    private static final int FLASH_GRID_TILES = FLASH_GRID_DIM * FLASH_GRID_DIM;
+    private static final int FLASH_GRID_MIN_TILES = 2; // >= 2% of 100 tiles
+    private static final double PATCH_FLASH_LUMA_JUMP = 0.25;
+    private static final double PATCH_FLASH_ANCHOR_TOL = 0.06;
 
     private TemporalOscilloscope() {
     }
@@ -91,9 +99,10 @@ public final class TemporalOscilloscope {
         TreeSet<Integer> flagged = new TreeSet<>();
         StringBuilder rotDiag = new StringBuilder();
         StringBuilder abaDiag = new StringBuilder();
+        StringBuilder flashDiag = new StringBuilder();
         int aba = spec.hasOracle(ProbeSpec.ORACLE_ABA_FLICKER) ? evalAbaFlicker(frames, flagged, abaDiag) : 0;
         int rot = spec.hasOracle(ProbeSpec.ORACLE_ROTATIONAL_HOLE) ? evalRotationalHole(frames, flagged, rotDiag) : 0;
-        int flash = spec.hasOracle(ProbeSpec.ORACLE_FLASH) ? evalFlash(frames, flagged) : 0;
+        int flash = spec.hasOracle(ProbeSpec.ORACLE_FLASH) ? evalFlash(frames, flagged, flashDiag) : 0;
         double[] steadyRes = spec.hasOracle(ProbeSpec.ORACLE_STEADY_REF)
                 ? evalSteadyRef(frames, steadyRefs, flagged) : new double[]{0.0, 0.0};
         boolean passed = flagged.isEmpty() && aba == 0 && rot == 0 && flash == 0;
@@ -102,7 +111,8 @@ public final class TemporalOscilloscope {
                 + " flash=" + flash + " steadyMae=" + String.format(Locale.ROOT, "%.4f", steadyRes[0])
                 + " convergeFrame=" + (int) steadyRes[1]
                 + (abaDiag.isEmpty() ? "" : " " + abaDiag)
-                + (rotDiag.isEmpty() ? "" : " " + rotDiag);
+                + (rotDiag.isEmpty() ? "" : " " + rotDiag)
+                + (flashDiag.isEmpty() ? "" : " " + flashDiag);
         return new Report(passed, frames.size(), aba, rot, flash, steadyRes[0], (int) steadyRes[1],
                 List.copyOf(flagged), hash, summary);
     }
@@ -389,22 +399,49 @@ public final class TemporalOscilloscope {
         return true;
     }
 
-    private static int evalFlash(List<FrameSample> frames, TreeSet<Integer> flagged) {
+    private static int evalFlash(List<FrameSample> frames, TreeSet<Integer> flagged, StringBuilder diag) {
         int n = frames.size();
         double[] meanLuma = new double[n];
+        double[][] tileLuma = new double[n][FLASH_GRID_TILES];
+        double[][] tileSolid = new double[n][FLASH_GRID_TILES];
         int flash = 0;
         for (int k = 0; k < n; k++) {
             FrameSample f = frames.get(k);
-            int pxCount = f.width() * f.height();
+            int w = f.width();
+            int h = f.height();
+            int pxCount = w * h;
             long lumaSum = 0L;
+            long[] tileLumaSum = new long[FLASH_GRID_TILES];
+            int[] tileSolidCount = new int[FLASH_GRID_TILES];
+            int[] tilePxCount = new int[FLASH_GRID_TILES];
             boolean badFloat = false;
-            for (int p = 0; p < pxCount; p++) {
-                if (!Float.isFinite(depthAt(f, p))) {
-                    badFloat = true;
+            for (int bufY = 0; bufY < h; bufY++) {
+                int scrY = f.bottomUp() ? (h - 1 - bufY) : bufY;
+                int gy = Math.min(FLASH_GRID_DIM - 1, (scrY * FLASH_GRID_DIM) / Math.max(1, h));
+                int row = bufY * w;
+                for (int x = 0; x < w; x++) {
+                    int p = row + x;
+                    float z = depthAt(f, p);
+                    if (!Float.isFinite(z)) {
+                        badFloat = true;
+                    }
+                    int lum = lumaAt(f, p);
+                    lumaSum += lum;
+                    int gx = Math.min(FLASH_GRID_DIM - 1, (x * FLASH_GRID_DIM) / Math.max(1, w));
+                    int ti = gy * FLASH_GRID_DIM + gx;
+                    tileLumaSum[ti] += lum;
+                    tilePxCount[ti]++;
+                    if (z > Z_EPS) {
+                        tileSolidCount[ti]++;
+                    }
                 }
-                lumaSum += lumaAt(f, p);
             }
             meanLuma[k] = lumaSum / (255.0 * Math.max(1, pxCount));
+            for (int ti = 0; ti < FLASH_GRID_TILES; ti++) {
+                int cnt = Math.max(1, tilePxCount[ti]);
+                tileLuma[k][ti] = tileLumaSum[ti] / (255.0 * cnt);
+                tileSolid[k][ti] = (double) tileSolidCount[ti] / cnt;
+            }
             if (badFloat) {
                 flash++;
                 flagged.add(k);
@@ -421,7 +458,382 @@ public final class TemporalOscilloscope {
                 flagged.add(k);
             }
         }
+        if (n >= 3) {
+            flash += evalMultiFramePatchFlash(frames, tileLuma, tileSolid, flagged, diag);
+        }
         return flash;
+    }
+
+    /**
+     * Detects 1–8 frame localized whole-page flashes ({@code >= 2%} screen area depth drop or
+     * spatial grid tile luma/coverage jump) across stationary, unfrozen yaw-sweep, and flight bursts.
+     */
+    private static int evalMultiFramePatchFlash(
+            List<FrameSample> frames,
+            double[][] tileLuma,
+            double[][] tileSolid,
+            TreeSet<Integer> flagged,
+            StringBuilder diag) {
+        int n = frames.size();
+        FrameSample first = frames.getFirst();
+        int pxCount = Math.max(1, first.width() * first.height());
+        int minDropPx = Math.max(ABA_CLUSTER_MIN_PX, (int) Math.ceil(PATCH_FLASH_MIN_AREA_FRAC * pxCount));
+
+        boolean anyRot = false;
+        boolean anyTrans = false;
+        for (int k = 1; k < n; k++) {
+            FrameMeta a = frames.get(k - 1).meta();
+            FrameMeta b = frames.get(k).meta();
+            if (isRotating(a, b)) {
+                anyRot = true;
+            }
+            if (isTranslating(a, b)) {
+                anyTrans = true;
+            }
+        }
+
+        boolean[] patchFlagged = new boolean[n];
+        int hits = 0;
+        if (!anyRot && !anyTrans) {
+            hits += detectStationaryMultiFrameDepthDrop(frames, minDropPx, patchFlagged, flagged, diag);
+        } else if (!anyTrans) {
+            hits += detectRotationalMultiFramePageFlash(frames, minDropPx, patchFlagged, flagged, diag);
+        } else {
+            hits += detectTranslatingMultiFrameTileDrop(frames, minDropPx, patchFlagged, flagged, diag);
+        }
+        if (!anyRot) {
+            hits += detectGridTileMultiFrameJump(frames, tileLuma, tileSolid, patchFlagged, flagged, diag);
+        }
+        return hits;
+    }
+
+    private static int detectStationaryMultiFrameDepthDrop(
+            List<FrameSample> frames, int minDropPx, boolean[] patchFlagged, TreeSet<Integer> flagged, StringBuilder diag) {
+        int n = frames.size();
+        int pxCount = frames.getFirst().width() * frames.getFirst().height();
+        int[] lastSolid = new int[pxCount];
+        Arrays.fill(lastSolid, -1);
+        int[] dropPxPerFrame = new int[n];
+        for (int k = 0; k < n; k++) {
+            FrameSample f = frames.get(k);
+            int limit = Math.min(pxCount, f.width() * f.height());
+            for (int p = 0; p < limit; p++) {
+                if (depthAt(f, p) > Z_EPS) {
+                    int prevSolid = lastSolid[p];
+                    if (prevSolid >= 0) {
+                        int gap = k - prevSolid - 1;
+                        if (gap >= 1 && gap <= MAX_PATCH_FLASH_FRAMES) {
+                            for (int t = prevSolid + 1; t < k; t++) {
+                                dropPxPerFrame[t]++;
+                            }
+                        }
+                    }
+                    lastSolid[p] = k;
+                }
+            }
+        }
+        int hits = 0;
+        for (int k = 1; k < n - 1; k++) {
+            if (dropPxPerFrame[k] >= minDropPx && !patchFlagged[k]) {
+                patchFlagged[k] = true;
+                flagged.add(k);
+                hits++;
+                if (diag != null && diag.isEmpty()) {
+                    diag.append(String.format(Locale.ROOT,
+                            "firstPatchFlash[statDepth,k=%d,px=%d,minPx=%d]", k, dropPxPerFrame[k], minDropPx));
+                }
+            }
+        }
+        return hits;
+    }
+
+    private static int detectRotationalMultiFramePageFlash(
+            List<FrameSample> frames, int minDropPx, boolean[] patchFlagged, TreeSet<Integer> flagged, StringBuilder diag) {
+        int n = frames.size();
+        double[][] bases = new double[n][];
+        for (int k = 0; k < n; k++) {
+            FrameMeta fm = frames.get(k).meta();
+            bases[k] = cameraBasis(fm.yawDeg(), fm.pitchDeg());
+        }
+        int hits = 0;
+        for (int k = 1; k < n - 1; k++) {
+            FrameSample cur = frames.get(k);
+            int w = cur.width();
+            int h = cur.height();
+            int stride = (w > 160 || h > 160) ? 2 : 1;
+            int weight = stride * stride;
+            double focal = (h * 0.5) / Math.tan(Math.toRadians(Math.max(10f, cur.meta().fovDeg())) * 0.5);
+            double cx = w * 0.5;
+            double cy = h * 0.5;
+            double[] bc = bases[k];
+            int minBefore = Math.max(0, k - MAX_PATCH_FLASH_FRAMES);
+            int maxAfter = Math.min(n - 1, k + MAX_PATCH_FLASH_FRAMES);
+            int dropPx = 0;
+            int lumaJumpPx = 0;
+            for (int bufY = 1; bufY < h - 1; bufY += stride) {
+                int scrY = cur.bottomUp() ? (h - 1 - bufY) : bufY;
+                double yn = -(scrY + 0.5 - cy) / focal;
+                int row = bufY * w;
+                for (int x = 1; x < w - 1; x += stride) {
+                    double xn = (x + 0.5 - cx) / focal;
+                    double wx = bc[6] + xn * bc[0] + yn * bc[3];
+                    double wy = bc[7] + xn * bc[1] + yn * bc[4];
+                    double wz = bc[8] + xn * bc[2] + yn * bc[5];
+                    if (depthAt(cur, row + x) <= Z_EPS && isEmpty3x3(cur, x, bufY)) {
+                        int bFound = findNearestSolidReproj(frames, bases, k, minBefore, -1, wx, wy, wz, cx, cy, w, h);
+                        if (bFound >= 0) {
+                            int afterLimit = Math.min(maxAfter, bFound + MAX_PATCH_FLASH_FRAMES + 1);
+                            int aFound = findNearestSolidReproj(frames, bases, k, afterLimit, 1, wx, wy, wz, cx, cy, w, h);
+                            if (aFound >= 0 && (aFound - bFound - 1) <= MAX_PATCH_FLASH_FRAMES) {
+                                dropPx += weight;
+                            }
+                        }
+                    } else if (depthAt(cur, row + x) > Z_EPS
+                            && hasReprojMultiFrameLumaFlash(
+                                    frames, bases, k, minBefore, maxAfter, meanLuma3x3(cur, x, bufY),
+                                    wx, wy, wz, cx, cy, w, h)) {
+                        lumaJumpPx += weight;
+                    }
+                }
+            }
+            int anomalyPx = Math.max(dropPx, lumaJumpPx);
+            if (anomalyPx >= minDropPx && !patchFlagged[k]) {
+                patchFlagged[k] = true;
+                flagged.add(k);
+                hits++;
+                if (diag != null && diag.isEmpty()) {
+                    diag.append(String.format(Locale.ROOT,
+                            "firstPatchFlash[rotPage,k=%d,dropPx=%d,lumaPx=%d,minPx=%d]",
+                            k, dropPx, lumaJumpPx, minDropPx));
+                }
+            }
+        }
+        return hits;
+    }
+
+    private static int findNearestSolidReproj(
+            List<FrameSample> frames, double[][] bases, int k, int bound, int step,
+            double wx, double wy, double wz, double cx, double cy, int w, int h) {
+        for (int j = k + step; step < 0 ? j >= bound : j <= bound; j += step) {
+            if (projectsToSolid3x3(frames.get(j), bases[j], wx, wy, wz, cx, cy, w, h)) {
+                return j;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean hasReprojMultiFrameLumaFlash(
+            List<FrameSample> frames, double[][] bases, int k, int minBefore, int maxAfter, int curLuma,
+            double wx, double wy, double wz, double cx, double cy, int w, int h) {
+        int bAnchor = -1;
+        int bLuma = -1;
+        for (int j = k - 1; j >= minBefore; j--) {
+            int lum = sampleSingleFrameReprojLuma3x3(frames.get(j), bases[j], wx, wy, wz, cx, cy, w, h);
+            if (lum >= 0 && Math.abs(curLuma - lum) >= 64) {
+                bAnchor = j;
+                bLuma = lum;
+                break;
+            }
+        }
+        if (bAnchor < 0) {
+            return false;
+        }
+        int afterLimit = Math.min(maxAfter, bAnchor + MAX_PATCH_FLASH_FRAMES + 1);
+        for (int j = k + 1; j <= afterLimit; j++) {
+            int lum = sampleSingleFrameReprojLuma3x3(frames.get(j), bases[j], wx, wy, wz, cx, cy, w, h);
+            if (lum >= 0 && Math.abs(lum - bLuma) <= 16 && Math.abs(curLuma - ((bLuma + lum) / 2)) >= 64) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int sampleSingleFrameReprojLuma3x3(
+            FrameSample target, double[] b,
+            double wx, double wy, double wz, double cx, double cy, int w, int h) {
+        double zProj = wx * b[6] + wy * b[7] + wz * b[8];
+        if (zProj <= 1e-5) {
+            return -1;
+        }
+        double targetFocal = (h * 0.5) / Math.tan(Math.toRadians(Math.max(10f, target.meta().fovDeg())) * 0.5);
+        int ix = (int) Math.floor(cx + targetFocal * ((wx * b[0] + wy * b[1] + wz * b[2]) / zProj));
+        int scrIy = (int) Math.floor(cy - targetFocal * ((wx * b[3] + wy * b[4] + wz * b[5]) / zProj));
+        int bufIy = target.bottomUp() ? (h - 1 - scrIy) : scrIy;
+        if (ix >= 1 && ix < w - 1 && bufIy >= 1 && bufIy < h - 1 && isSolidNeighborhood(target, ix, bufIy, 1)) {
+            return meanLuma3x3(target, ix, bufIy);
+        }
+        return -1;
+    }
+
+    private static int meanLuma3x3(FrameSample f, int cx, int cy) {
+        int w = f.width();
+        int sum = 0;
+        for (int dy = -1; dy <= 1; dy++) {
+            int row = (cy + dy) * w;
+            for (int dx = -1; dx <= 1; dx++) {
+                sum += lumaAt(f, row + cx + dx);
+            }
+        }
+        return sum / 9;
+    }
+
+    private static int detectTranslatingMultiFrameTileDrop(
+            List<FrameSample> frames, int minDropPx, boolean[] patchFlagged, TreeSet<Integer> flagged, StringBuilder diag) {
+        int n = frames.size();
+        int w = frames.getFirst().width();
+        int h = frames.getFirst().height();
+        int tilesX = w / 8;
+        int tilesY = h / 8;
+        int tileCount = tilesX * tilesY;
+        if (tileCount <= 0) {
+            return 0;
+        }
+        // state: 1 = all solid, -1 = all empty, 0 = mixed
+        byte[][] tileState = new byte[n][tileCount];
+        for (int k = 0; k < n; k++) {
+            FrameSample f = frames.get(k);
+            for (int ty = 0; ty < tilesY; ty++) {
+                for (int tx = 0; tx < tilesX; tx++) {
+                    boolean allSolid = true;
+                    boolean allEmpty = true;
+                    for (int dy = 0; dy < 8 && (allSolid || allEmpty); dy++) {
+                        int row = (ty * 8 + dy) * w + tx * 8;
+                        for (int dx = 0; dx < 8; dx++) {
+                            if (depthAt(f, row + dx) > Z_EPS) {
+                                allEmpty = false;
+                            } else {
+                                allSolid = false;
+                            }
+                        }
+                    }
+                    tileState[k][ty * tilesX + tx] = (byte) (allSolid ? 1 : (allEmpty ? -1 : 0));
+                }
+            }
+        }
+        int[] dropPxPerFrame = new int[n];
+        for (int ti = 0; ti < tileCount; ti++) {
+            int lastSolid = -1;
+            for (int k = 0; k < n; k++) {
+                if (tileState[k][ti] == 1) {
+                    if (lastSolid >= 0) {
+                        int gap = k - lastSolid - 1;
+                        if (gap >= 1 && gap <= MAX_PATCH_FLASH_FRAMES) {
+                            boolean allGapEmpty = true;
+                            for (int t = lastSolid + 1; t < k; t++) {
+                                if (tileState[t][ti] != -1) {
+                                    allGapEmpty = false;
+                                    break;
+                                }
+                            }
+                            if (allGapEmpty) {
+                                for (int t = lastSolid + 1; t < k; t++) {
+                                    dropPxPerFrame[t] += 64;
+                                }
+                            }
+                        }
+                    }
+                    lastSolid = k;
+                }
+            }
+        }
+        int hits = 0;
+        for (int k = 1; k < n - 1; k++) {
+            if (dropPxPerFrame[k] >= minDropPx && !patchFlagged[k]) {
+                patchFlagged[k] = true;
+                flagged.add(k);
+                hits++;
+                if (diag != null && diag.isEmpty()) {
+                    diag.append(String.format(Locale.ROOT,
+                            "firstPatchFlash[flightDepth,k=%d,px=%d,minPx=%d]", k, dropPxPerFrame[k], minDropPx));
+                }
+            }
+        }
+        return hits;
+    }
+
+    private static int detectGridTileMultiFrameJump(
+            List<FrameSample> frames,
+            double[][] tileLuma,
+            double[][] tileSolid,
+            boolean[] patchFlagged,
+            TreeSet<Integer> flagged,
+            StringBuilder diag) {
+        int n = frames.size();
+        int hits = 0;
+        for (int start = 1; start < n - 1; start++) {
+            int maxEnd = Math.min(n - 2, start + MAX_PATCH_FLASH_FRAMES - 1);
+            for (int end = start; end <= maxEnd; end++) {
+                int before = start - 1;
+                int after = end + 1;
+                int len = end - start + 1;
+                boolean sameTick = frames.get(before).meta().gameTick() == frames.get(start).meta().gameTick()
+                        && frames.get(start).meta().gameTick() == frames.get(after).meta().gameTick();
+                int flashedTiles = 0;
+                for (int ti = 0; ti < FLASH_GRID_TILES; ti++) {
+                    if (isTileCoverageOrLumaFlash(tileLuma, tileSolid, before, start, end, after, len, sameTick, ti)) {
+                        flashedTiles++;
+                    }
+                }
+                if (flashedTiles >= FLASH_GRID_MIN_TILES) {
+                    for (int t = start; t <= end; t++) {
+                        if (!patchFlagged[t]) {
+                            patchFlagged[t] = true;
+                            flagged.add(t);
+                            hits++;
+                        }
+                    }
+                    if (diag != null && diag.isEmpty()) {
+                        diag.append(String.format(Locale.ROOT,
+                                "firstPatchFlash[grid,frames=%d..%d,tiles=%d]", start, end, flashedTiles));
+                    }
+                }
+            }
+        }
+        return hits;
+    }
+
+    private static boolean isTileCoverageOrLumaFlash(
+            double[][] tileLuma, double[][] tileSolid,
+            int before, int start, int end, int after, int len, boolean sameTick, int ti) {
+        double sBefore = tileSolid[before][ti];
+        double sAfter = tileSolid[after][ti];
+        if (sBefore >= 0.60 && sAfter >= 0.60) {
+            boolean allDropped = true;
+            for (int t = start; t <= end; t++) {
+                if (tileSolid[t][ti] > sBefore - 0.50 || tileSolid[t][ti] > sAfter - 0.50) {
+                    allDropped = false;
+                    break;
+                }
+            }
+            if (allDropped) {
+                return true;
+            }
+        }
+        double lBefore = tileLuma[before][ti];
+        double lAfter = tileLuma[after][ti];
+        if (Math.abs(lAfter - lBefore) > PATCH_FLASH_ANCHOR_TOL) {
+            return false;
+        }
+        double anchor = 0.5 * (lBefore + lAfter);
+        int sign = 0;
+        boolean allNearBlack = anchor > 0.12;
+        for (int t = start; t <= end; t++) {
+            double delta = tileLuma[t][ti] - anchor;
+            if (Math.abs(delta) < PATCH_FLASH_LUMA_JUMP) {
+                return false;
+            }
+            int s = delta > 0.0 ? 1 : -1;
+            if (sign == 0) {
+                sign = s;
+            } else if (sign != s) {
+                return false;
+            }
+            if (tileLuma[t][ti] >= 0.02) {
+                allNearBlack = false;
+            }
+        }
+        // Guard against 1-frame cross-tick 20Hz .mcmeta animated water/lava oscillation
+        return len >= 2 || sameTick || allNearBlack;
     }
 
     private static double[] evalSteadyRef(

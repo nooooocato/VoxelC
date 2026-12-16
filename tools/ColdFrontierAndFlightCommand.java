@@ -75,6 +75,12 @@ final class ColdFrontierAndFlightCommand {
         int rotHoleMax = 0;
         int probesChecked = 0;
         int probeFailures = 0;
+        int auditsChecked = 0;
+        int auditFailures = 0;
+        int auditHolePxMax = 0;
+        int auditMoatPxMax = 0;
+        int auditMissingColsMax = 0;
+        int auditUnbakedMoatColsMax = 0;
         int stepsSampled = 0;
         int vvlMax = vvlStart;
         long firstLagMs = -1L;
@@ -143,6 +149,38 @@ final class ColdFrontierAndFlightCommand {
                 }
                 x += backPerFrame[0] * 32.0;
                 z += backPerFrame[1] * 32.0;
+
+                String auditReq = "{\"label\":" + VoxelCDebugCli.quote("cold_back_audit_cp" + i)
+                        + ",\"strict360\":false,\"checkUnbakedMoats\":true}";
+                AuditSample audit = parseAuditResponse(
+                        VoxelCDebugCli.post(http, port, "/api/inspect/frame-audit", auditReq, 45));
+                if (audit.parsed()) {
+                    auditsChecked++;
+                    auditHolePxMax = Math.max(auditHolePxMax, audit.holePx());
+                    auditMoatPxMax = Math.max(auditMoatPxMax, audit.moatPx());
+                    auditMissingColsMax = Math.max(auditMissingColsMax, audit.missingCols());
+                    auditUnbakedMoatColsMax = Math.max(auditUnbakedMoatColsMax, audit.unbakedMoatCols());
+                }
+                if (audit.failed()) {
+                    auditFailures++;
+                }
+                if (i == cp3) {
+                    String yawProbeReq = "{\"schema\":1,\"frames\":24,\"yawDegPerFrame\":6.0,\"pitchDegPerFrame\":0.0,"
+                            + "\"moveVecPerFrame\":[0.0,0.0,0.0],\"settle\":\"none\","
+                            + "\"oracles\":[\"abaFlicker\",\"flash\",\"rotationalHole\"],"
+                            + "\"label\":\"cold_back_unfrozen_yaw_sweep\"}";
+                    ProbeSample yawSample = parseProbeResponse(
+                            VoxelCDebugCli.post(http, port, "/api/capture/probe", yawProbeReq, 65));
+                    if (yawSample.parsed()) {
+                        probesChecked++;
+                        abaMax = Math.max(abaMax, yawSample.abaFlicker());
+                        flashMax = Math.max(flashMax, yawSample.flash());
+                        rotHoleMax = Math.max(rotHoleMax, yawSample.rotationalHole());
+                    }
+                    if (yawSample.failed()) {
+                        probeFailures++;
+                    }
+                }
             }
             if (stepMs > 0L) {
                 long usedMs = (System.nanoTime() - t0) / 1_000_000L;
@@ -161,26 +199,97 @@ final class ColdFrontierAndFlightCommand {
                 ? "spiked_and_draining"
                 : (pendingEnd > pendingStart ? "growing" : "steady");
         boolean strictPassed = stepsSampled >= totalSteps
-                && probesChecked >= 2
+                && probesChecked >= 3
                 && probeFailures == 0
                 && abaMax == 0
                 && flashMax == 0
                 && rotHoleMax == 0
+                && auditsChecked >= 2
+                && auditFailures == 0
+                && auditHolePxMax == 0
+                && auditMoatPxMax == 0
+                && auditMissingColsMax == 0
+                && auditUnbakedMoatColsMax == 0
                 && vvlErrors == 0;
         boolean passed = reportOnly ? (stepsSampled > 0 && probesChecked > 0) : strictPassed;
         String json = String.format(Locale.ROOT,
                 "{\"id\":\"COLD_BACKWARD_FRONTIER\",\"passed\":%s,\"strictPassed\":%s,\"reportOnly\":%s,"
                         + "\"origin\":[%.1f,%.1f,%.1f],\"speedMps\":%.1f,\"durationSec\":%.1f,"
                         + "\"stepsSampled\":%d,\"probesChecked\":%d,\"probeFailures\":%d,"
+                        + "\"auditsChecked\":%d,\"auditFailures\":%d,"
+                        + "\"auditHolePxMax\":%d,\"auditMoatPxMax\":%d,"
+                        + "\"auditMissingColsMax\":%d,\"auditUnbakedMoatColsMax\":%d,"
                         + "\"abaFlickerMax\":%d,\"flashMax\":%d,\"rotHoleMax\":%d,"
                         + "\"maxOverdueLod1\":%d,\"minResidentSections\":%d,\"maxDirtyRegions\":%d,"
                         + "\"pendingStart\":%d,\"pendingPeak\":%d,\"pendingEnd\":%d,\"pendingTrend\":%s,"
                         + "\"bakeLagMs\":%d,\"residentDeltaMaxDrop\":%d,\"vvlErrors\":%d}",
                 passed, strictPassed, reportOnly, ox, oy, oz, speed, dur,
                 stepsSampled, probesChecked, probeFailures,
+                auditsChecked, auditFailures,
+                auditHolePxMax, auditMoatPxMax, auditMissingColsMax, auditUnbakedMoatColsMax,
                 abaMax, flashMax, rotHoleMax, maxOverdueLod1, minResident, maxDirtyRegions,
                 pendingStart, pendingPeak, pendingEnd, VoxelCDebugCli.quote(pendingTrend),
                 bakeLagMs, maxResidentDrop, vvlErrors);
+        return new ProbeCommand.SemanticOutcome(passed, json);
+    }
+
+    /**
+     * Cold unbaked radial star-burst load monotonicity oracle ({@code RADIAL_LOAD}): teleports to
+     * fresh coordinates and polls {@code /api/inspect/lod-map?trackRadial=true} while chunks stream
+     * in, rejecting row-major scanline ordering and passing concentric camera-centered radial fill.
+     */
+    static ProbeCommand.SemanticOutcome runRadialLoadOrderProbe(
+            HttpClient http, int port, double[] origin, int rdChunks, boolean reportOnly, long pollStepMs)
+            throws Exception {
+        double ox = origin != null && origin.length >= 3 ? origin[0] : (DEFAULT_ORIGIN_X + 1600.0);
+        double oy = origin != null && origin.length >= 3 ? origin[1] : DEFAULT_ORIGIN_Y;
+        double oz = origin != null && origin.length >= 3 ? origin[2] : (DEFAULT_ORIGIN_Z + 1600.0);
+        int radius = Math.clamp(rdChunks > 0 ? rdChunks : 12, 4, 24);
+        ProbeCommand.setPoseOnly(http, port, ox, oy, oz, 0.0, 20.0, false);
+
+        int polls = 12;
+        int pollsOk = 0;
+        boolean radialPassed = false;
+        int sampleCount = 0;
+        double spearmanRho = 0.0;
+        double radialAuc = 0.0;
+        double inversionRate = 1.0;
+        String verdict = "NO_RADIAL_DATA";
+
+        for (int i = 0; i < polls; i++) {
+            long t0 = System.nanoTime();
+            String path = "/api/inspect/lod-map?radius=" + radius
+                    + "&trackRadial=true" + (i == 0 ? "&resetRadial=true" : "");
+            HttpResponse<String> resp = VoxelCDebugCli.get(http, port, path, 20);
+            if (resp.statusCode() >= 200 && resp.statusCode() < 300 && resp.body() != null) {
+                Map<String, Object> root = CliSupport.parseJsonObject(resp.body());
+                Map<String, Object> radial = CliSupport.jsonObj(root, "radialLoadOrder");
+                if (!radial.isEmpty()) {
+                    pollsOk++;
+                    radialPassed = Boolean.TRUE.equals(radial.get("passed"));
+                    sampleCount = CliSupport.jsonInt(radial, "sampleCount", sampleCount);
+                    spearmanRho = CliSupport.jsonDouble(radial, "spearmanRho", spearmanRho);
+                    radialAuc = CliSupport.jsonDouble(radial, "radialAuc", radialAuc);
+                    inversionRate = CliSupport.jsonDouble(radial, "farBeforeNearInversionRate", inversionRate);
+                    verdict = CliSupport.jsonStr(radial, "verdict", verdict);
+                }
+            }
+            if (pollStepMs > 0L && i + 1 < polls) {
+                long usedMs = (System.nanoTime() - t0) / 1_000_000L;
+                if (usedMs < pollStepMs) {
+                    Thread.sleep(pollStepMs - usedMs);
+                }
+            }
+        }
+        boolean strictPassed = pollsOk >= 2 && radialPassed;
+        boolean passed = reportOnly ? pollsOk > 0 : strictPassed;
+        String json = String.format(Locale.ROOT,
+                "{\"id\":\"RADIAL_LOAD\",\"passed\":%s,\"strictPassed\":%s,\"reportOnly\":%s,"
+                        + "\"origin\":[%.1f,%.1f,%.1f],\"radius\":%d,\"pollsOk\":%d,"
+                        + "\"sampleCount\":%d,\"spearmanRho\":%.4f,\"radialAuc\":%.4f,"
+                        + "\"farBeforeNearInversionRate\":%.4f,\"verdict\":%s}",
+                passed, strictPassed, reportOnly, ox, oy, oz, radius, pollsOk,
+                sampleCount, spearmanRho, radialAuc, inversionRate, VoxelCDebugCli.quote(verdict));
         return new ProbeCommand.SemanticOutcome(passed, json);
     }
 
@@ -224,6 +333,10 @@ final class ColdFrontierAndFlightCommand {
 
         int probesRun = 0;
         int probeFailures = 0;
+        int auditsRun = 0;
+        int auditFailures = 0;
+        int auditHolePxMax = 0;
+        int auditMoatPxMax = 0;
         int abaMax = 0;
         int flashMax = 0;
         int rotHoleMax = 0;
@@ -266,19 +379,56 @@ final class ColdFrontierAndFlightCommand {
                 if (sample.failed()) {
                     probeFailures++;
                 }
+                String auditReq = "{\"label\":" + VoxelCDebugCli.quote("flight_audit_" + name + "_" + i)
+                        + ",\"strict360\":false,\"checkUnbakedMoats\":true}";
+                AuditSample audit = parseAuditResponse(
+                        VoxelCDebugCli.post(http, port, "/api/inspect/frame-audit", auditReq, 45));
+                if (audit.parsed()) {
+                    auditsRun++;
+                    auditHolePxMax = Math.max(auditHolePxMax, audit.holePx());
+                    auditMoatPxMax = Math.max(auditMoatPxMax, audit.moatPx());
+                }
+                if (audit.failed()) {
+                    auditFailures++;
+                }
             }
         }
-        boolean ok = !runProbes || (probesRun > 0 && probeFailures == 0 && abaMax == 0 && flashMax == 0 && rotHoleMax == 0);
+        boolean ok = !runProbes || (probesRun > 0 && probeFailures == 0 && abaMax == 0 && flashMax == 0 && rotHoleMax == 0
+                && auditsRun > 0 && auditFailures == 0 && auditHolePxMax == 0 && auditMoatPxMax == 0);
         out.println(String.format(Locale.ROOT,
                 "{\"ok\":%s,\"track\":%s,\"keyframes\":%d,\"speedScale\":%.2f,"
                         + "\"probed\":%s,\"probesRun\":%d,\"probeFailures\":%d,"
+                        + "\"auditsRun\":%d,\"auditFailures\":%d,\"auditHolePxMax\":%d,\"auditMoatPxMax\":%d,"
                         + "\"abaFlickerMax\":%d,\"flashMax\":%d,\"rotHoleMax\":%d}",
                 ok, VoxelCDebugCli.quote(name), kfs.size(), speedScale,
-                runProbes, probesRun, probeFailures, abaMax, flashMax, rotHoleMax));
+                runProbes, probesRun, probeFailures,
+                auditsRun, auditFailures, auditHolePxMax, auditMoatPxMax,
+                abaMax, flashMax, rotHoleMax));
         return ok ? 0 : 1;
     }
 
     private record ProbeSample(boolean parsed, boolean failed, int abaFlicker, int flash, int rotationalHole) {
+    }
+
+    private record AuditSample(
+            boolean parsed, boolean failed, int holePx, int moatPx, int missingCols, int unbakedMoatCols) {
+    }
+
+    private static AuditSample parseAuditResponse(HttpResponse<String> httpResp) {
+        if (httpResp == null || httpResp.statusCode() < 200 || httpResp.statusCode() >= 300) {
+            return new AuditSample(false, true, 0, 0, 0, 0);
+        }
+        String body = httpResp.body();
+        if (body == null || body.isBlank() || !body.contains("\"ok\":true")) {
+            return new AuditSample(false, true, 0, 0, 0, 0);
+        }
+        int holePx = Math.max(0, VoxelCDebugCli.extractInt(body, "interiorSkyHolePixelCount", 0));
+        int moatPx = Math.max(0, VoxelCDebugCli.extractInt(body, "seamMoatSkyPixelCount", 0));
+        int missingCols = Math.max(0, VoxelCDebugCli.extractInt(body, "missingColumns", 0));
+        int unbakedMoatCols = Math.max(0, VoxelCDebugCli.extractInt(body, "unbakedMoatColumns", 0));
+        boolean failed = !CliSupport.extractBool(body, "passed", true)
+                || holePx > 0 || moatPx > 0 || missingCols > 0 || unbakedMoatCols > 0;
+        return new AuditSample(true, failed, holePx, moatPx, missingCols, unbakedMoatCols);
     }
 
     private static ProbeSample parseProbeResponse(HttpResponse<String> httpResp) {

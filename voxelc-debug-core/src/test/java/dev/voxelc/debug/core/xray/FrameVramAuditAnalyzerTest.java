@@ -13,6 +13,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;
 import java.util.Map;
+import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -613,6 +614,112 @@ final class FrameVramAuditAnalyzerTest {
         assertEquals(280, report.interiorSkyHolePixelCount(),
                 "Only the deep interior terrain hole must fail; 1440p frontier macro canopy pocket must be pinhole");
         assertEquals(280, report.pinholeSkyPixelCount());
+    }
+
+    @Test
+    void detectsEastAfricanRiftBayNoMacroCutoffMoatAndUnbakedActiveTrailColumnWithoutVirginFp() {
+        int w = 64;
+        int h = 64;
+        int slots = 8;
+
+        // 1. Flanking-macro East African Rift bay (macro on left x<=19 & right x>=44, sky cutting down to L0 in x=20..43!)
+        byte[] metas = new byte[slots * SectionMetaLayout.BYTE_SIZE];
+        ByteBuffer mb = ByteBuffer.wrap(metas).order(ByteOrder.LITTLE_ENDIAN);
+        writeMeta(mb, 1, 2, 3, 0, 12, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        writeMeta(mb, 2, 10, 3, 0, 8, 1, SectionMetaLayout.FLAG_ACTIVE | SectionMetaLayout.FLAG_UNIFORM_LIGHT, 0xF0);
+
+        byte[] visRift = new byte[w * h * VisBuffer64.BYTE_SIZE];
+        ByteBuffer vbRift = ByteBuffer.wrap(visRift).order(ByteOrder.LITTLE_ENDIAN);
+        byte[] transRift = new byte[w * h * 4];
+        for (int sy = 0; sy < h; sy++) {
+            int gpuY = h - 1 - sy;
+            for (int x = 0; x < w; x++) {
+                int slot = 0;
+                if (sy >= 36) {
+                    slot = 1; // foreground live L0
+                } else if (sy >= 12 && (x <= 19 || x >= 44)) {
+                    slot = 2; // far macro ridges flanking a 24px-wide sky rift bay directly above L0!
+                }
+                if (slot > 0) {
+                    vbRift.putLong(VisBuffer64.tileSubblockIndex(x, gpuY, w) * VisBuffer64.BYTE_SIZE,
+                            VisBuffer64.pack(0.5f, PrimId.packStaticVoxel40(slot, 1)));
+                }
+                int cOff = (gpuY * w + x) * 4;
+                transRift[cOff] = 80; transRift[cOff + 1] = (byte) 140; transRift[cOff + 2] = (byte) 190; transRift[cOff + 3] = (byte) 255;
+            }
+        }
+        CaptureSnapshot riftSnap = new CaptureSnapshot(
+                "east_african_rift_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_TRANSLUCENT, transRift),
+                Map.of(), visRift, null, Map.of(), Map.of(), null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_SECTION_METAS, metas));
+        FrameVramAuditAnalyzer.AuditReport riftReport = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(riftSnap, 8.0, 132.0, 8.0, 8, 144.0, slots, List.of()));
+        assertFalse(riftReport.passed(), "Flanking-macro East African Rift bay must fail audit");
+        assertTrue(riftReport.seamMoatSkyPixelCount() >= 24 * 12,
+                "Expected explicit moat sky pixels in rift bay, got " + riftReport.seamMoatSkyPixelCount());
+        assertTrue(riftReport.holeClusters().stream().anyMatch(FrameVramAuditAnalyzer.HoleCluster::seamMoat));
+
+        // 2. 100% unbaked no-macro foreground-cutoff moat (ZERO macro pixels anywhere above L0, camera pitched down 25 deg!)
+        byte[] uFrame = new byte[FrameUniformsLayout.BYTE_SIZE];
+        ByteBuffer fb = ByteBuffer.wrap(uFrame).order(ByteOrder.LITTLE_ENDIAN);
+        double pitchRad = Math.toRadians(25.0);
+        Matrix4f view = new Matrix4f().lookAt(
+                0.0f, 0.0f, 0.0f,
+                0.0f, (float) -Math.sin(pitchRad), (float) Math.cos(pitchRad),
+                0.0f, 1.0f, 0.0f);
+        Matrix4f proj = new Matrix4f().perspective((float) Math.toRadians(70.0), 1.0f, 0.05f, 1024.0f, true);
+        float[] vpMat = new float[16];
+        new Matrix4f(proj).mul(view).get(vpMat);
+        for (int i = 0; i < 16; i++) {
+            fb.putFloat(FrameUniformsLayout.OFFSET_CAM_REL_VIEW_PROJ + i * 4, vpMat[i]);
+        }
+        fb.putInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 12, 1);
+
+        byte[] visNoMacro = new byte[w * h * VisBuffer64.BYTE_SIZE];
+        ByteBuffer vbNoMacro = ByteBuffer.wrap(visNoMacro).order(ByteOrder.LITTLE_ENDIAN);
+        for (int sy = 0; sy < h; sy++) {
+            int gpuY = h - 1 - sy;
+            for (int x = 0; x < w; x++) {
+                if (sy >= 44) { // Only near L0 rendered in bottom 20 rows; rows 0..43 are 100% open sky (no macro!)
+                    vbNoMacro.putLong(VisBuffer64.tileSubblockIndex(x, gpuY, w) * VisBuffer64.BYTE_SIZE,
+                            VisBuffer64.pack(0.5f, PrimId.packStaticVoxel40(1, 1)));
+                }
+            }
+        }
+        CaptureSnapshot noMacroSnap = new CaptureSnapshot(
+                "unbaked_no_macro_moat_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_TRANSLUCENT, transRift),
+                Map.of(), visNoMacro, null, Map.of(), Map.of(), null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_U_FRAME, uFrame,
+                        FrameVramAuditAnalyzer.SLICE_SECTION_METAS, metas));
+
+        // Active-trail unbaked column (!liveLoaded && !hasVclodData && inActiveTrail=true) missing from VRAM!
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> trailCols = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(2, 0, 3, true, true, false, 0, true),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(0, 9, -2147483648, false, false, false, 0, true));
+        FrameVramAuditAnalyzer.AuditReport moatReport = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        noMacroSnap, 8.0, 132.0, 8.0, 8, 144.0, slots, trailCols, -1, null, false, null, true));
+        assertFalse(moatReport.passed(), "Unbaked no-macro foreground-cutoff moat & trail column must fail audit");
+        assertTrue(moatReport.seamMoatSkyPixelCount() > 0,
+                "Projected horizon moat detector must catch sustained sky moat even with ZERO macro above L0");
+        assertEquals(1, moatReport.transitionBand().unbakedMoatColumns());
+        assertEquals(1, moatReport.transitionBand().missingColumns());
+        assertTrue(moatReport.transitionBand().defects().stream()
+                .anyMatch(d -> "UNBAKED_MOAT_NO_L0_OR_HORIZON".equals(d.reason())));
+
+        // 3. Virgin never-visited column (!liveLoaded && !hasVclodData && !inActiveTrail && !detectUnbakedMoats) -> 0 FP!
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> virginCols = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(2, 0, 3, true, true, false, 0, false),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(0, 9, -2147483648, false, false, false, 0, false));
+        FrameVramAuditAnalyzer.AuditReport virginReport = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        noMacroSnap, 8.0, 132.0, 8.0, 8, 144.0, slots, virginCols, -1, null, false, null, false));
+        assertTrue(virginReport.passed(), "Virgin unvisited frontier outside RD without detectUnbakedMoats must yield 0 FP");
+        assertEquals(0, virginReport.transitionBand().unbakedMoatColumns());
     }
 
     private static void writeMeta(

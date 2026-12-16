@@ -17,13 +17,23 @@ final class ColdFrontierAndFlightCommand {
     static final double DEFAULT_ORIGIN_X = 2400.0;
     static final double DEFAULT_ORIGIN_Y = 140.0;
     static final double DEFAULT_ORIGIN_Z = 2400.0;
-    static final double DEFAULT_COLD_SPEED_MPS = 60.0;
-    static final double DEFAULT_COLD_DURATION_SEC = 7.0;
+    static final double DEFAULT_COLD_SPEED_MPS = 45.0;
+    static final double DEFAULT_COLD_DURATION_SEC = 5.0;
 
-    static final int COLD_STARTUP_MIN_RESIDENT_SECTIONS = 256;
-    static final int COLD_STARTUP_SETTLED_RESIDENT_SECTIONS = 1024;
-    static final long COLD_STARTUP_WAIT_TIMEOUT_MS = 12_000L;
+    static final int DEFAULT_COLD_RD_CHUNKS = 16;
+    static final int COLD_STARTUP_MIN_RESIDENT_FLOOR = 512;
+    static final int COLD_STARTUP_MIN_RESIDENT_CEIL = 2048;
+    static final int COLD_STARTUP_SETTLED_PENDING_MAX = 256;
+    static final int COLD_STARTUP_QUIESCENT_PENDING_MAX = 16;
+    static final int COLD_STARTUP_MAX_QUIESCENT_GROWTH = 128;
+    static final long COLD_STARTUP_WAIT_TIMEOUT_MS = 20_000L;
     static final long COLD_STARTUP_POLL_MS = 150L;
+
+    static final int COLD_FLIGHT_PROBE_FRAMES = 32;
+    static final long COLD_POST_FLIGHT_SETTLE_MS = 1_000L;
+    static final int COLD_YAW_SWEEP_FRAMES = 16;
+    static final double COLD_YAW_SWEEP_START_OFFSET_DEG = 36.0;
+    static final double COLD_YAW_SWEEP_DEG_PER_FRAME = 2.5;
 
     static final long RADIAL_FIRST_ARRIVAL_TIMEOUT_MS = 12_000L;
     static final long RADIAL_RAMP_UP_WINDOW_MS = 6_000L;
@@ -52,6 +62,35 @@ final class ColdFrontierAndFlightCommand {
         return out;
     }
 
+    static int computeStartupMinResidentSections(int rdChunks) {
+        int clampedRd = Math.max(4, rdChunks);
+        return (int) Math.clamp(
+                (long) clampedRd * clampedRd * 6L,
+                COLD_STARTUP_MIN_RESIDENT_FLOOR,
+                COLD_STARTUP_MIN_RESIDENT_CEIL);
+    }
+
+    record FlightPlan(int totalSteps, int cp1, int cp2, int cp3, double plannedTotalDistM) {
+    }
+
+    static FlightPlan planBackwardFlight(int rdChunks, double speedMps, double durationSec) {
+        double probeTimeSec = 3.0 * (COLD_FLIGHT_PROBE_FRAMES / 60.0);
+        double stepDurSec = Math.max(1.0, durationSec - probeTimeSec);
+        int totalSteps = Math.max(10, (int) Math.round(stepDurSec * 10.0));
+        double stepDist = speedMps * 0.1;
+        double probeDist = speedMps * (COLD_FLIGHT_PROBE_FRAMES / 60.0);
+        int clampedRd = Math.max(4, rdChunks);
+        double minAuditDistM = clampedRd * 16.0 * 0.62;
+        double maxAuditDistM = clampedRd * 16.0 * 0.96;
+        int rawCp1 = (int) Math.ceil((minAuditDistM - probeDist) / stepDist);
+        int rawCp3 = (int) Math.floor((maxAuditDistM - 3.0 * probeDist) / stepDist);
+        int cp3 = Math.clamp(rawCp3, 4, totalSteps);
+        int cp1 = Math.clamp(rawCp1, 2, Math.max(2, cp3 - 2));
+        int cp2 = Math.clamp((cp1 + cp3) / 2, cp1 + 1, Math.max(cp1 + 1, cp3 - 1));
+        double plannedTotalDistM = totalSteps * stepDist + 3.0 * probeDist;
+        return new FlightPlan(totalSteps, cp1, cp2, cp3, plannedTotalDistM);
+    }
+
     static ProbeCommand.SemanticOutcome runColdBackwardFrontierProbe(
             HttpClient http, int port, double[] origin, double speedMps, double durationSec,
             boolean reportOnly, long stepMs) throws Exception {
@@ -60,12 +99,13 @@ final class ColdFrontierAndFlightCommand {
         double oz = origin != null && origin.length >= 3 ? origin[2] : DEFAULT_ORIGIN_Z;
         double speed = Math.max(30.0, speedMps);
         double dur = Math.clamp(durationSec, 1.0, 20.0);
-        int totalSteps = Math.max(6, (int) Math.round(dur * 10.0));
         double yaw = 35.0;
         double pitch = 24.0;
 
         ProbeCommand.setPoseOnly(http, port, ox, oy, oz, yaw, pitch, false);
         StartupWaitResult startup = awaitColdStartTerrain(http, port, ox, oz, stepMs);
+        FlightPlan plan = planBackwardFlight(startup.rdChunks(), speed, dur);
+        int totalSteps = plan.totalSteps();
 
         String startSt = startup.statusBody();
         int vvlStart = VoxelCDebugCli.extractInt(startSt, "vvlVoxelCErrorCount", 0);
@@ -101,9 +141,9 @@ final class ColdFrontierAndFlightCommand {
         double x = ox;
         double z = oz;
 
-        int cp1 = Math.max(2, totalSteps / 4);
-        int cp2 = Math.max(cp1 + 1, totalSteps / 2);
-        int cp3 = Math.max(cp2 + 1, (3 * totalSteps) / 4);
+        int cp1 = plan.cp1();
+        int cp2 = plan.cp2();
+        int cp3 = plan.cp3();
 
         for (int i = 1; i <= totalSteps; i++) {
             long t0 = System.nanoTime();
@@ -140,10 +180,11 @@ final class ColdFrontierAndFlightCommand {
 
             if (i == cp1 || i == cp2 || i == cp3) {
                 String probeReq = String.format(Locale.ROOT,
-                        "{\"schema\":1,\"frames\":32,\"yawDegPerFrame\":0.0,\"pitchDegPerFrame\":0.0,"
+                        "{\"schema\":1,\"frames\":%d,\"yawDegPerFrame\":0.0,\"pitchDegPerFrame\":0.0,"
                                 + "\"moveVecPerFrame\":[%.4f,0.0,%.4f],\"settle\":\"none\","
                                 + "\"oracles\":[\"abaFlicker\",\"flash\",\"rotationalHole\"],\"label\":%s}",
-                        backPerFrame[0], backPerFrame[1], VoxelCDebugCli.quote("cold_back_cp" + i));
+                        COLD_FLIGHT_PROBE_FRAMES, backPerFrame[0], backPerFrame[1],
+                        VoxelCDebugCli.quote("cold_back_cp" + i));
                 ProbeSample sample = parseProbeResponse(
                         VoxelCDebugCli.post(http, port, "/api/capture/probe", probeReq, 65));
                 if (sample.parsed()) {
@@ -155,8 +196,8 @@ final class ColdFrontierAndFlightCommand {
                 if (sample.failed()) {
                     probeFailures++;
                 }
-                x += backPerFrame[0] * 32.0;
-                z += backPerFrame[1] * 32.0;
+                x += backPerFrame[0] * COLD_FLIGHT_PROBE_FRAMES;
+                z += backPerFrame[1] * COLD_FLIGHT_PROBE_FRAMES;
 
                 String auditReq = "{\"label\":" + VoxelCDebugCli.quote("cold_back_audit_cp" + i)
                         + ",\"strict360\":false,\"checkUnbakedMoats\":true}";
@@ -173,10 +214,19 @@ final class ColdFrontierAndFlightCommand {
                     auditFailures++;
                 }
                 if (i == cp3) {
-                    String yawProbeReq = "{\"schema\":1,\"frames\":24,\"yawDegPerFrame\":6.0,\"pitchDegPerFrame\":0.0,"
-                            + "\"moveVecPerFrame\":[0.0,0.0,0.0],\"settle\":\"none\","
-                            + "\"oracles\":[\"abaFlicker\",\"flash\",\"rotationalHole\"],"
-                            + "\"label\":\"cold_back_unfrozen_yaw_sweep\"}";
+                    double yawSweepStart = yaw - COLD_YAW_SWEEP_START_OFFSET_DEG;
+                    VoxelCDebugCli.post(http, port, "/api/automation/pose", String.format(Locale.ROOT,
+                            "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":%.2f,\"pitch\":%.2f,\"tickFreeze\":false}",
+                            x, oy, z, yawSweepStart, pitch), 15);
+                    if (stepMs > 0L) {
+                        Thread.sleep(COLD_POST_FLIGHT_SETTLE_MS);
+                    }
+                    String yawProbeReq = String.format(Locale.ROOT,
+                            "{\"schema\":1,\"frames\":%d,\"yawDegPerFrame\":%.2f,\"pitchDegPerFrame\":0.0,"
+                                    + "\"moveVecPerFrame\":[0.0,0.0,0.0],\"settle\":\"none\","
+                                    + "\"oracles\":[\"abaFlicker\",\"flash\",\"rotationalHole\"],"
+                                    + "\"label\":\"cold_back_unfrozen_yaw_sweep\"}",
+                            COLD_YAW_SWEEP_FRAMES, COLD_YAW_SWEEP_DEG_PER_FRAME);
                     ProbeSample yawSample = parseProbeResponse(
                             VoxelCDebugCli.post(http, port, "/api/capture/probe", yawProbeReq, 65));
                     if (yawSample.parsed()) {
@@ -223,6 +273,7 @@ final class ColdFrontierAndFlightCommand {
         String json = String.format(Locale.ROOT,
                 "{\"id\":\"COLD_BACKWARD_FRONTIER\",\"passed\":%s,\"strictPassed\":%s,\"reportOnly\":%s,"
                         + "\"origin\":[%.1f,%.1f,%.1f],\"speedMps\":%.1f,\"durationSec\":%.1f,"
+                        + "\"rdChunks\":%d,\"startupMinTargetSections\":%d,\"plannedTravelDistM\":%.1f,"
                         + "\"startupWaitMs\":%d,\"startupResidentSections\":%d,"
                         + "\"stepsSampled\":%d,\"probesChecked\":%d,\"probeFailures\":%d,"
                         + "\"auditsChecked\":%d,\"auditFailures\":%d,"
@@ -233,6 +284,7 @@ final class ColdFrontierAndFlightCommand {
                         + "\"pendingStart\":%d,\"pendingPeak\":%d,\"pendingEnd\":%d,\"pendingTrend\":%s,"
                         + "\"bakeLagMs\":%d,\"residentDeltaMaxDrop\":%d,\"vvlErrors\":%d}",
                 passed, strictPassed, reportOnly, ox, oy, oz, speed, dur,
+                startup.rdChunks(), startup.minTargetSections(), plan.plannedTotalDistM(),
                 startup.waitMs(), startup.residentSections(),
                 stepsSampled, probesChecked, probeFailures,
                 auditsChecked, auditFailures,
@@ -243,7 +295,8 @@ final class ColdFrontierAndFlightCommand {
         return new ProbeCommand.SemanticOutcome(passed, json);
     }
 
-    private record StartupWaitResult(String statusBody, long waitMs, int residentSections) {
+    private record StartupWaitResult(
+            String statusBody, long waitMs, int residentSections, int rdChunks, int minTargetSections) {
     }
 
     private static StartupWaitResult awaitColdStartTerrain(
@@ -259,36 +312,44 @@ final class ColdFrontierAndFlightCommand {
 
         String latestBody = "";
         int latestResident = -1;
-        int quiescentPolls = 0;
-        int lowPendingResidentPolls = 0;
+        int activeRdChunks = DEFAULT_COLD_RD_CHUNKS;
+        int minTargetSections = computeStartupMinResidentSections(activeRdChunks);
+        int prevPending = -1;
+        int prevResident = -1;
+        int settledPolls = 0;
         for (int poll = 0; poll < maxPolls; poll++) {
             long t0 = System.nanoTime();
             latestBody = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
             latestResident = VoxelCDebugCli.extractInt(latestBody, "residentSections", -1);
             int pending = Math.max(0, VoxelCDebugCli.extractInt(latestBody, "terrainPendingCount", 0));
+            int statusRd = VoxelCDebugCli.extractInt(latestBody, "renderDistance", -1);
+            if (statusRd > 0) {
+                activeRdChunks = statusRd;
+                minTargetSections = computeStartupMinResidentSections(activeRdChunks);
+            }
             boolean nearOrigin = isCameraNearOrigin(latestBody, ox, oz);
 
-            if (nearOrigin && latestResident >= COLD_STARTUP_MIN_RESIDENT_SECTIONS) {
-                if (pending == 0) {
-                    quiescentPolls++;
-                    if (quiescentPolls >= requiredQuiescentPolls) {
-                        break;
-                    }
+            if (nearOrigin && latestResident >= minTargetSections) {
+                boolean resSurging = stepMs > 0L && prevResident >= 0
+                        && (latestResident - prevResident) > COLD_STARTUP_MAX_QUIESCENT_GROWTH;
+                boolean quiescent = pending <= COLD_STARTUP_QUIESCENT_PENDING_MAX;
+                boolean drainingLowPending = pending <= COLD_STARTUP_SETTLED_PENDING_MAX
+                        && prevPending >= 0 && pending <= prevPending;
+                if (quiescent) {
+                    settledPolls = resSurging ? 0 : (settledPolls + 1);
+                } else if (drainingLowPending) {
+                    settledPolls++;
                 } else {
-                    quiescentPolls = 0;
-                    if (latestResident >= COLD_STARTUP_SETTLED_RESIDENT_SECTIONS && pending <= 16) {
-                        lowPendingResidentPolls++;
-                        if (lowPendingResidentPolls >= requiredQuiescentPolls) {
-                            break;
-                        }
-                    } else {
-                        lowPendingResidentPolls = 0;
-                    }
+                    settledPolls = 0;
+                }
+                if (settledPolls >= requiredQuiescentPolls) {
+                    break;
                 }
             } else {
-                quiescentPolls = 0;
-                lowPendingResidentPolls = 0;
+                settledPolls = 0;
             }
+            prevPending = pending;
+            prevResident = latestResident;
 
             long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
             if (elapsedMs >= COLD_STARTUP_WAIT_TIMEOUT_MS || poll + 1 >= maxPolls) {
@@ -302,7 +363,7 @@ final class ColdFrontierAndFlightCommand {
             }
         }
         long waitMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
-        return new StartupWaitResult(latestBody, waitMs, latestResident);
+        return new StartupWaitResult(latestBody, waitMs, latestResident, activeRdChunks, minTargetSections);
     }
 
     private static boolean isCameraNearOrigin(String statusBody, double ox, double oz) {

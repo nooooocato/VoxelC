@@ -46,6 +46,8 @@ final class ColdFrontierAndFlightCommandTest {
     private static URLClassLoader toolLoader;
     private static Class<?> cmdClass;
     private static Method runColdBackwardMethod;
+    private static Method computeStartupMinMethod;
+    private static Method planBackwardFlightMethod;
     private static Method runRadialLoadMethod;
     private static Method handleFlightReplayMethod;
     private static Method parseOriginMethod;
@@ -79,6 +81,10 @@ final class ColdFrontierAndFlightCommandTest {
                 "runColdBackwardFrontierProbe",
                 HttpClient.class, int.class, double[].class, double.class, double.class, boolean.class, long.class);
         runColdBackwardMethod.setAccessible(true);
+        computeStartupMinMethod = cmdClass.getDeclaredMethod("computeStartupMinResidentSections", int.class);
+        computeStartupMinMethod.setAccessible(true);
+        planBackwardFlightMethod = cmdClass.getDeclaredMethod("planBackwardFlight", int.class, double.class, double.class);
+        planBackwardFlightMethod.setAccessible(true);
         runRadialLoadMethod = cmdClass.getDeclaredMethod(
                 "runRadialLoadOrderProbe",
                 HttpClient.class, int.class, double[].class, int.class, boolean.class, long.class);
@@ -306,69 +312,164 @@ final class ColdFrontierAndFlightCommandTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
-    void coldBackwardFrontierWaitsForInitialLocalTerrainBeforeFlyingBackward() throws Exception {
+    void coldBackwardFrontierScalesStartupTargetAndFlightEnvelopeByRenderDistance() throws Exception {
         var defaultSpeedField = cmdClass.getDeclaredField("DEFAULT_COLD_SPEED_MPS");
         defaultSpeedField.setAccessible(true);
         double defaultSpeed = defaultSpeedField.getDouble(null);
-        assertTrue(defaultSpeed >= 45.0 && defaultSpeed <= 60.0,
-                "Default cold backward flight speed should be challenging yet realistic (45..60 m/s), got " + defaultSpeed);
+        var defaultDurField = cmdClass.getDeclaredField("DEFAULT_COLD_DURATION_SEC");
+        defaultDurField.setAccessible(true);
+        double defaultDur = defaultDurField.getDouble(null);
+        assertEquals(45.0, defaultSpeed, 1e-6, "Default cold backward speed should be 45 m/s (1.5x Elytra)");
+        assertEquals(5.0, defaultDur, 1e-6, "Default cold backward duration should be 5.0 s (~225m / 14 chunks)");
 
+        assertEquals(512, (int) computeStartupMinMethod.invoke(null, 8));
+        assertEquals(864, (int) computeStartupMinMethod.invoke(null, 12));
+        assertEquals(1536, (int) computeStartupMinMethod.invoke(null, 16));
+        assertEquals(2048, (int) computeStartupMinMethod.invoke(null, 20));
+        assertEquals(2048, (int) computeStartupMinMethod.invoke(null, 32));
+
+        Class<?> planClass = Class.forName("ColdFrontierAndFlightCommand$FlightPlan", true, toolLoader);
+        Method totalStepsM = planClass.getDeclaredMethod("totalSteps");
+        Method cp1M = planClass.getDeclaredMethod("cp1");
+        Method cp2M = planClass.getDeclaredMethod("cp2");
+        Method cp3M = planClass.getDeclaredMethod("cp3");
+        Method plannedDistM = planClass.getDeclaredMethod("plannedTotalDistM");
+        totalStepsM.setAccessible(true);
+        cp1M.setAccessible(true);
+        cp2M.setAccessible(true);
+        cp3M.setAccessible(true);
+        plannedDistM.setAccessible(true);
+
+        Object planRd16 = planBackwardFlightMethod.invoke(null, 16, defaultSpeed, defaultDur);
+        int steps16 = (int) totalStepsM.invoke(planRd16);
+        int cp1_16 = (int) cp1M.invoke(planRd16);
+        int cp2_16 = (int) cp2M.invoke(planRd16);
+        int cp3_16 = (int) cp3M.invoke(planRd16);
+        double dist16 = (double) plannedDistM.invoke(planRd16);
+        assertEquals(225.0, dist16, 1e-6, "Default RD=16 total travel distance must stay ~225m inside initial disk");
+        assertTrue(cp1_16 >= 2 && cp1_16 < cp2_16 && cp2_16 < cp3_16 && cp3_16 <= steps16);
+        double probeDist16 = defaultSpeed * (32.0 / 60.0);
+        double d1_16 = cp1_16 * (defaultSpeed * 0.1) + probeDist16;
+        double d3_16 = cp3_16 * (defaultSpeed * 0.1) + 3.0 * probeDist16;
+        assertTrue(d1_16 >= 156.0 && d3_16 <= 246.0,
+                "RD=16 audit checkpoints must fall within the initial disk envelope, got [" + d1_16 + ", " + d3_16 + "]");
+
+        Object planRd12 = planBackwardFlightMethod.invoke(null, 12, defaultSpeed, defaultDur);
+        int steps12 = (int) totalStepsM.invoke(planRd12);
+        int cp1_12 = (int) cp1M.invoke(planRd12);
+        int cp2_12 = (int) cp2M.invoke(planRd12);
+        int cp3_12 = (int) cp3M.invoke(planRd12);
+        assertTrue(cp1_12 >= 2 && cp1_12 < cp2_12 && cp2_12 < cp3_12 && cp3_12 <= steps12);
+        double d1_12 = cp1_12 * (defaultSpeed * 0.1) + probeDist16;
+        double d3_12 = cp3_12 * (defaultSpeed * 0.1) + 3.0 * probeDist16;
+        assertTrue(d1_12 >= 116.0 && d3_12 <= 186.0,
+                "RD=12 audit checkpoints must tighten to RD=12 envelope, got [" + d1_12 + ", " + d3_12 + "]");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void coldBackwardFrontierWaitsForInitialLocalTerrainBeforeFlyingBackward() throws Exception {
         try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
              MockServer srv = new MockServer()) {
             AtomicInteger poseCountAtConvergence = new AtomicInteger(-1);
             srv.statusSeq.set(0);
             srv.posePosts.clear();
+            srv.probePosts.clear();
             srv.statusResponder.set(seq -> {
                 // Polls 1-2: stale pre-teleport camera far from origin (0,0) with old chunks -> must NOT exit!
                 if (seq <= 2) {
-                    return "{\"ok\":true,\"camX\":0.0,\"camZ\":0.0,\"terrainPendingCount\":0,"
+                    return "{\"ok\":true,\"renderDistance\":16,\"camX\":0.0,\"camZ\":0.0,\"terrainPendingCount\":0,"
                             + "\"horizonOverdueLod1Count\":0,\"vclodDirtyRegions\":0,"
                             + "\"residentSections\":2400,\"vvlVoxelCErrorCount\":0}";
                 }
-                // Polls 3-10: virgin C2ME chunkgen at (4800,4800), 0 resident sections.
-                if (seq <= 10) {
-                    return "{\"ok\":true,\"camX\":4800.0,\"camZ\":4800.0,\"terrainPendingCount\":0,"
+                // Polls 3-8: virgin C2ME chunkgen at (9600,9600), 0 resident sections.
+                if (seq <= 8) {
+                    return "{\"ok\":true,\"renderDistance\":16,\"camX\":9600.0,\"camZ\":9600.0,\"terrainPendingCount\":0,"
                             + "\"horizonOverdueLod1Count\":0,\"vclodDirtyRegions\":0,"
                             + "\"residentSections\":0,\"vvlVoxelCErrorCount\":0}";
                 }
-                // Polls 11-13: initial cold chunks streaming in & uploading.
-                if (seq <= 13) {
-                    int res = seq == 11 ? 120 : (seq == 12 ? 320 : 900);
-                    return "{\"ok\":true,\"camX\":4800.0,\"camZ\":4800.0,\"terrainPendingCount\":600,"
-                            + "\"horizonOverdueLod1Count\":4,\"vclodDirtyRegions\":5,"
+                // Polls 9-10: tiny 50-chunk startup island (309 / 1100 sections < 1536 at RD=16) with pending=0 -> must NOT exit!
+                if (seq <= 10) {
+                    int res = seq == 9 ? 309 : 1100;
+                    return "{\"ok\":true,\"renderDistance\":16,\"camX\":9600.0,\"camZ\":9600.0,\"terrainPendingCount\":0,"
+                            + "\"horizonOverdueLod1Count\":0,\"vclodDirtyRegions\":1,"
                             + "\"residentSections\":" + res + ",\"vvlVoxelCErrorCount\":0}";
                 }
-                // Poll 14: initial local terrain around cold origin converged!
+                // Polls 11-13: resident >= 1536, but pending rising (0 -> 100 -> 200) then spiking (2400 > 256) -> must NOT exit!
+                if (seq <= 13) {
+                    int pending = seq == 11 ? 100 : (seq == 12 ? 200 : 2400);
+                    return "{\"ok\":true,\"renderDistance\":16,\"camX\":9600.0,\"camZ\":9600.0,\"terrainPendingCount\":" + pending + ","
+                            + "\"horizonOverdueLod1Count\":4,\"vclodDirtyRegions\":5,"
+                            + "\"residentSections\":1600,\"vvlVoxelCErrorCount\":0}";
+                }
+                // Poll 14: initial RD=16 terrain disk converged (resident >= 1536 AND pending <= 256 trending down 2400 -> 140)!
                 if (seq == 14) {
                     poseCountAtConvergence.set(srv.posePosts.size());
-                    return "{\"ok\":true,\"camX\":4800.0,\"camZ\":4800.0,\"terrainPendingCount\":0,"
+                    return "{\"ok\":true,\"renderDistance\":16,\"camX\":9600.0,\"camZ\":9600.0,\"terrainPendingCount\":140,"
                             + "\"horizonOverdueLod1Count\":0,\"vclodDirtyRegions\":1,"
-                            + "\"residentSections\":1400,\"vvlVoxelCErrorCount\":0}";
+                            + "\"residentSections\":1720,\"vvlVoxelCErrorCount\":0}";
                 }
                 // Flight steps (seq >= 15): real terrain stays resident while flying backward.
-                int res = Math.max(1100, 1400 - (seq - 14) * 10);
-                return "{\"ok\":true,\"camX\":4800.0,\"camZ\":4800.0,\"terrainPendingCount\":80,"
+                int res = Math.max(1450, 1720 - (seq - 14) * 5);
+                return "{\"ok\":true,\"renderDistance\":16,\"camX\":9600.0,\"camZ\":9600.0,\"terrainPendingCount\":80,"
                         + "\"horizonOverdueLod1Count\":2,\"vclodDirtyRegions\":3,"
                         + "\"residentSections\":" + res + ",\"vvlVoxelCErrorCount\":0}";
             });
 
             Object out = runColdBackwardMethod.invoke(
-                    null, http, srv.port(), new double[]{4800.0, 140.0, 4800.0}, 55.0, 2.0, false, 0L);
+                    null, http, srv.port(), new double[]{9600.0, 140.0, 9600.0}, 45.0, 5.0, false, 0L);
             assertTrue((boolean) outcomePassedMethod.invoke(out),
-                    "Cold backward frontier should pass once initial local terrain is awaited");
+                    "Cold backward frontier should pass once RD-scaled initial local terrain is awaited");
             assertEquals(1, poseCountAtConvergence.get(),
-                    "No backward-flight poses may be sent before initial cold terrain becomes resident");
-            assertEquals(21, srv.posePosts.size(), "Expected 1 initial origin pose + 20 flight steps");
+                    "No backward-flight poses may be sent before RD=16 terrain reaches >= 1536 sections and drains");
+            assertEquals(36, srv.posePosts.size(),
+                    "Expected 1 initial origin pose + 34 flight steps + 1 trail-aligned yaw-sweep aim pose");
             Map<String, Object> m = (Map<String, Object>) miniJsonParse.invoke(null, outcomeJsonMethod.invoke(out));
-            assertEquals(55.0, ((Number) m.get("speedMps")).doubleValue(), 1e-6);
-            assertEquals(1400L, ((Number) m.get("startupResidentSections")).longValue());
-            assertTrue(((Number) m.get("minResidentSections")).longValue() >= 1100L,
-                    "Flight must start over real resident terrain, not 0-section virgin air");
+            assertEquals(45.0, ((Number) m.get("speedMps")).doubleValue(), 1e-6);
+            assertEquals(16L, ((Number) m.get("rdChunks")).longValue());
+            assertEquals(1536L, ((Number) m.get("startupMinTargetSections")).longValue());
+            assertEquals(225.0, ((Number) m.get("plannedTravelDistM")).doubleValue(), 1e-6);
+            assertEquals(1720L, ((Number) m.get("startupResidentSections")).longValue());
+            assertTrue(((Number) m.get("minResidentSections")).longValue() >= 1450L,
+                    "Flight must start over real resident terrain, not a tiny 50-chunk island");
+
+            // Verify yaw sweep aims across the freshly visited backward-flight trail (NOT +144 deg into ungenerated air!)
+            String yawSweepPose = srv.posePosts.getLast();
+            assertTrue(yawSweepPose.contains("\"yaw\":-1.00"),
+                    "Yaw sweep must start at yaw-36 (-1.00 deg) across the backward-flight trail, got " + yawSweepPose);
+            String yawSweepProbe = srv.probePosts.getLast();
+            assertTrue(yawSweepProbe.contains("\"label\":\"cold_back_unfrozen_yaw_sweep\"")
+                            && yawSweepProbe.contains("\"frames\":16")
+                            && yawSweepProbe.contains("\"yawDegPerFrame\":2.50"),
+                    "Yaw sweep must pan 16x2.5 deg across the visited trail, got " + yawSweepProbe);
+
+            // RD=12 relaxes startup threshold proportionally (12*12*6 = 864 sections) so 920 sections converges cleanly.
+            AtomicInteger rd12PoseAtConv = new AtomicInteger(-1);
+            srv.statusSeq.set(0);
+            srv.posePosts.clear();
+            srv.statusResponder.set(seq -> {
+                if (seq == 1) {
+                    return "{\"ok\":true,\"renderDistance\":12,\"camX\":4800.0,\"camZ\":4800.0,\"terrainPendingCount\":0,"
+                            + "\"residentSections\":700,\"vvlVoxelCErrorCount\":0}";
+                }
+                if (seq == 2) {
+                    rd12PoseAtConv.set(srv.posePosts.size());
+                }
+                return "{\"ok\":true,\"renderDistance\":12,\"camX\":4800.0,\"camZ\":4800.0,\"terrainPendingCount\":0,"
+                        + "\"residentSections\":920,\"vvlVoxelCErrorCount\":0}";
+            });
+            Object rd12Out = runColdBackwardMethod.invoke(
+                    null, http, srv.port(), new double[]{4800.0, 140.0, 4800.0}, 45.0, 5.0, false, 0L);
+            assertTrue((boolean) outcomePassedMethod.invoke(rd12Out));
+            assertEquals(1, rd12PoseAtConv.get());
+            Map<String, Object> rd12Map = (Map<String, Object>) miniJsonParse.invoke(null, outcomeJsonMethod.invoke(rd12Out));
+            assertEquals(12L, ((Number) rd12Map.get("rdChunks")).longValue());
+            assertEquals(864L, ((Number) rd12Map.get("startupMinTargetSections")).longValue());
+            assertEquals(920L, ((Number) rd12Map.get("startupResidentSections")).longValue());
 
             // Even after startup wait timeout with 0 sections, moat/hole/flash failures remain strictly fatal.
             srv.statusSeq.set(0);
-            srv.statusResponder.set(_ -> "{\"ok\":true,\"camX\":4800.0,\"camZ\":4800.0,\"terrainPendingCount\":0,"
+            srv.statusResponder.set(_ -> "{\"ok\":true,\"renderDistance\":16,\"camX\":4800.0,\"camZ\":4800.0,\"terrainPendingCount\":0,"
                     + "\"horizonOverdueLod1Count\":0,\"vclodDirtyRegions\":0,"
                     + "\"residentSections\":0,\"vvlVoxelCErrorCount\":0}");
             srv.auditReply.set("{\"ok\":true,\"passed\":false,\"interiorSkyHolePixelCount\":12,"
@@ -381,6 +482,8 @@ final class ColdFrontierAndFlightCommandTest {
             assertEquals(0L, ((Number) failMap.get("startupResidentSections")).longValue());
             assertEquals(12L, ((Number) failMap.get("auditHolePxMax")).longValue());
             assertEquals(5000L, ((Number) failMap.get("auditMoatPxMax")).longValue());
+            assertEquals(18L, ((Number) failMap.get("auditMissingColsMax")).longValue());
+            assertEquals(18L, ((Number) failMap.get("auditUnbakedMoatColsMax")).longValue());
         }
     }
 

@@ -1,10 +1,13 @@
 package dev.voxelc.lod.control;
 
+import dev.voxelc.lod.PackedSectionPayload;
+import dev.voxelc.lod.SectionPayloadPacker;
 import dev.voxelc.lod.VclodV5Codec;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.schema.layout.ResidencyTier;
+import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -142,5 +145,60 @@ final class ClipDerivedChildBuilderTest {
                 () -> ClipDerivedChildBuilder.buildFromParent(parentEntry, outsideChild, 0));
         assertThrows(IllegalArgumentException.class,
                 () -> ClipDerivedChildBuilder.buildFromParent(parentEntry, parentCanonical, 0));
+    }
+
+    @Test
+    void skipsBiomePaletteSlotWhenClippedChildReferencesAtMostWhiteDefaultAndCompactsTintedChildren() {
+        long parentCanonical = PackedNodeKey.pack(2, 0, 0, 0);
+        // Sub-box [0..3]^3 (section (0,0,0)): untinted stone quad carrying stale non-zero biomeColorIdx=3
+        int stoneW0 = QuadData.packWord0Raw(0, 0, 0, 4, 4, QuadDirection.UP.dir(), 0xF0, false);
+        int stoneW1 = QuadData.packWord1Raw(10, false, false, 0, 0, 3);
+        // Sub-box [4..7] x [0..3] x [0..3] (section (1,0,0)): tinted quad referencing default-white slot 0 (0xFFFFFFFF)
+        int whiteTintW0 = QuadData.packWord0Raw(4, 0, 0, 4, 4, QuadDirection.UP.dir(), 0xF0, true);
+        int whiteTintW1 = QuadData.packWord1Raw(11, false, false, 0, 0, 0);
+        // Sub-box [8..11] x [0..3] x [0..3] (section (2,0,0)): grass quad referencing palette index 3 (0xFF79C05A)
+        int grassW0 = QuadData.packWord0Raw(8, 0, 0, 4, 4, QuadDirection.UP.dir(), 0xF0, true);
+        int grassW1 = QuadData.packWord1Raw(12, false, false, 0, 0, 3);
+
+        int[] parentPalette = {0xFFFFFFFF, 0xFF3F76E4, 0xFF558822, 0xFF79C05A, 0xFF996633};
+        VclodV5Codec.PageNodeEntry parent = new VclodV5Codec.PageNodeEntry(
+                parentCanonical, (byte) 2, (byte) 0, (byte) 0xF0, SectionVisibilityBuilder.ALL_VISIBLE,
+                (short) 0, (short) 64,
+                new int[]{stoneW0, stoneW1, whiteTintW0, whiteTintW1, grassW0, grassW1},
+                new int[0], parentPalette);
+
+        // 1. Untinted child (0,0,0) -> empty localBiomePalette -> 0 B palette payload (BIOME_PALETTE_SLOT_NONE)
+        ClipDerivedChildBuilder.ClipDerivedChild untintedChild =
+                ClipDerivedChildBuilder.buildFromParent(parent, PackedNodeKey.packLod0(0, 0, 0), 0);
+        assertEquals(0, untintedChild.localBiomePalette().length,
+                "Untinted derived child must emit empty biome palette");
+        PackedSectionPayload untintedPacked = SectionPayloadPacker.packMacroVoxelQuads(
+                untintedChild.retainedLodLevel(), untintedChild.packedVoxelQuads(),
+                untintedChild.localBiomePalette(), SectionVisibilityBuilder.ALL_VISIBLE,
+                untintedChild.uniformLight(), untintedChild.fine1m());
+        assertEquals(0, untintedPacked.biomePaletteBytes(),
+                "Untinted derived child must pack to 0 biome palette bytes (BIOME_PALETTE_SLOT_NONE)");
+
+        // 2. Default-white-only child (1,0,0) -> empty localBiomePalette -> 0 B palette payload
+        ClipDerivedChildBuilder.ClipDerivedChild whiteOnlyChild =
+                ClipDerivedChildBuilder.buildFromParent(parent, PackedNodeKey.packLod0(1, 0, 0), 0);
+        assertEquals(0, whiteOnlyChild.localBiomePalette().length,
+                "Derived child referencing only default white slot 0 must emit empty biome palette");
+        PackedSectionPayload whitePacked = SectionPayloadPacker.packMacroVoxelQuads(
+                whiteOnlyChild.retainedLodLevel(), whiteOnlyChild.packedVoxelQuads(),
+                whiteOnlyChild.localBiomePalette(), SectionVisibilityBuilder.ALL_VISIBLE,
+                whiteOnlyChild.uniformLight(), whiteOnlyChild.fine1m());
+        assertEquals(0, whitePacked.biomePaletteBytes(),
+                "Default-white derived child must consume 0 BIOME_PALETTE slots");
+
+        // 3. Tinted grass child (2,0,0) -> compacted canonical [0xFFFFFFFF, 0xFF79C05A] with remapped index 1
+        ClipDerivedChildBuilder.ClipDerivedChild grassChild =
+                ClipDerivedChildBuilder.buildFromParent(parent, PackedNodeKey.packLod0(2, 0, 0), 0);
+        assertEquals(2, grassChild.localBiomePalette().length,
+                "Single-tint derived child must compact parent palette to [0xFFFFFFFF, grassColor]");
+        assertEquals(0xFFFFFFFF, grassChild.localBiomePalette()[0]);
+        assertEquals(0xFF79C05A, grassChild.localBiomePalette()[1]);
+        QuadData grassQuad = QuadData.unpack(grassChild.packedVoxelQuads()[0], grassChild.packedVoxelQuads()[1]);
+        assertEquals(1, grassQuad.biomeColorIdx(), "Tinted quad must remap biomeColorIdx to compacted slot 1");
     }
 }

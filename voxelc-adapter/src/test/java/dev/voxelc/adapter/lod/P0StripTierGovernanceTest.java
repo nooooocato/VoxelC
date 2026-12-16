@@ -123,7 +123,7 @@ final class P0StripTierGovernanceTest {
     }
 
     @Test
-    void emergencyFallbackAt85PctMarksPureP0SlotsAndReplacesViaAtomicCommitNodeSwapWithoutSkyHoles() {
+    void emergencyFallbackAt85PctMarksPureP0SlotsAndReplacesViaUploadSectionAndRetireNodesWithoutSkyHoles() {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         VmaBufferFactory.ArenaCapacityConfig cfg = new VmaBufferFactory.ArenaCapacityConfig(
                 10_000, 1_000, 256, 256, 256);
@@ -143,7 +143,7 @@ final class P0StripTierGovernanceTest {
             assertTrue(stripped >= 1 || arena.isSlotNeedingP0Stream0Fallback(pureP0.sectionSlot()));
             assertDoesNotThrow(() -> arena.drainDeferredFrees(10L));
 
-            // Atomic commitNodeSwap replacement with synthesized Stream-0 glass keeps 0 sky-holes & frees GeneralQuads.
+            // Live uploadSection + retireNodes replacement with synthesized Stream-0 glass keeps 0 sky-holes & frees GeneralQuads.
             int[] p0Card = {
                     MacroCard16.packW0(4, 4, 4, 0, 0),
                     MacroCard16.packW1(8, 8, 5, 1, true, false),
@@ -157,21 +157,22 @@ final class P0StripTierGovernanceTest {
             }
             vBuf.flip();
             SectionUploadPayload fallbackPayload = SectionUploadPayload.builder(
-                            pureP0.key(), 2L, _ -> true, _ -> 0)
+                            pureP0.key(), 11L, _ -> true, _ -> 0)
                     .lodLevel(1)
                     .voxelQuads(vBuf, glassQuads.length / 2)
                     .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE)
                     .build();
-            long retireKey = arena.findSection(pureP0.key()).isPresent()
-                    ? fallbackPayload.nodeKey() : 0L;
-            VmaRegionArena.SwapResult res = arena.commitNodeSwap(
-                    2L, retireKey != 0L ? new long[]{retireKey} : new long[0],
-                    new SectionUploadPayload[]{fallbackPayload});
-            assertEquals(VmaRegionArena.SwapStatus.COMMITTED, res.status());
+            VmaRegionArena.ResidentSection replaced = arena.uploadSection(fallbackPayload);
+            assertNotNull(replaced, "COW uploadSection fallback replacement must succeed");
             assertTrue(arena.findSection(pureP0.key()).orElseThrow().voxelQuadCount() > 0,
-                    "Atomic Stream-0 MAT_CLASS_GLASS fallback leaves 0 sky-holes");
+                    "Stream-0 MAT_CLASS_GLASS fallback leaves 0 sky-holes");
             assertEquals(0, arena.findSection(pureP0.key()).orElseThrow().generalQuadCount());
-            assertDoesNotThrow(() -> arena.drainDeferredFrees(10L));
+            assertDoesNotThrow(() -> arena.drainDeferredFrees(15L));
+
+            // Explicit N+3 retirement via live retireNodes path cleans up cleanly with 0 allocator exceptions.
+            assertEquals(1, arena.retireNodes(new long[]{fallbackPayload.nodeKey()}));
+            assertTrue(arena.findSection(pureP0.key()).isEmpty());
+            assertDoesNotThrow(() -> arena.drainDeferredFrees(19L));
         }
     }
 }

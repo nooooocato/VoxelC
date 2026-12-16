@@ -138,4 +138,83 @@ final class LodDesiredFieldTest {
             }
         }
     }
+
+    @Test
+    void baselineRingRadiiRespectResolutionVanillaRdFloorHysteresisAndSmall480pWindow() {
+        int[] rds = {12, 16, 32};
+        float[] fovs = {70.0f, 90.0f};
+        int[] heights = {720, 1080, 1440, 2160};
+        for (int rd : rds) {
+            double rdBlocks = rd * 16.0;
+            for (float fov : fovs) {
+                LodDesiredField.BaselineRingRadii r720 = LodDesiredField.solveBaselineRingRadii(
+                        LodDesiredField.CameraFieldInput.standard(
+                                0, 64, 0, 1, 0, 0, fov, fov, 720, rd, 256, false, 1.0f, 4));
+                LodDesiredField.BaselineRingRadii r4k = LodDesiredField.solveBaselineRingRadii(
+                        LodDesiredField.CameraFieldInput.standard(
+                                0, 64, 0, 1, 0, 0, fov, fov, 2160, rd, 256, false, 1.0f, 4));
+                assertTrue(r4k.r1Blocks() >= r720.r1Blocks(), "4K R1 must be >= 720p R1");
+                assertTrue(r4k.r2Blocks() >= r720.r2Blocks(), "4K R2 must be >= 720p R2");
+                assertTrue(r4k.r3Blocks() >= r720.r3Blocks(), "4K R3 must be >= 720p R3");
+            }
+            for (int h : heights) {
+                LodDesiredField.BaselineRingRadii r = LodDesiredField.solveBaselineRingRadii(
+                        LodDesiredField.CameraFieldInput.standard(
+                                0, 64, 0, 1, 0, 0, 70.0f, 70.0f, h, rd, 256, false, 1.0f, 4));
+                assertTrue(r.r0Blocks() >= rdBlocks, "R0 must enforce vanilla RD floor");
+                assertTrue(r.r1Blocks() >= r.r0Blocks() + 64.0 - 1e-6, "R1 must maintain hysteresis above R0");
+                assertTrue(r.r2Blocks() >= r.r1Blocks() + 128.0 - 1e-6, "R2 must maintain hysteresis above R1");
+                assertTrue(r.r3Blocks() >= r.r2Blocks() + 256.0 - 1e-6, "R3 must maintain hysteresis above R2");
+                assertEquals(256.0 * 16.0, r.rMaxBlocks(), 1e-6);
+            }
+        }
+
+        // Small 480p window at RD=12 must preserve concentric LOD 1 & LOD 2 rings without jumping to LOD 2.
+        LodDesiredField.CameraFieldInput cam480 = LodDesiredField.CameraFieldInput.standard(
+                0.0, 128.0, 0.0, 1.0, 0.0, 0.0,
+                70.0f, 70.0f, 480, 12, 128, false, 1.0f, 4);
+        LodDesiredField.BaselineRingRadii r480 = LodDesiredField.solveBaselineRingRadii(cam480);
+        assertTrue(r480.r1Blocks() >= r480.r0Blocks() + 96.0 - 1e-6,
+                "480p RD=12 must preserve >= 6-chunk (96m) LOD 1 ring outside R0");
+        assertTrue(r480.r2Blocks() >= r480.r1Blocks() + 192.0 - 1e-6,
+                "480p RD=12 must preserve >= 12-chunk (192m) LOD 2 ring outside R1");
+        long valleyKey = PackedNodeKey.packLod0(14, 4, 0);
+        assertEquals(1, LodDesiredField.evaluateNode(cam480, valleyKey, 0, 0).desiredLod(),
+                "High-altitude valley outside R0 must select LOD 1 instead of jumping straight to LOD 2");
+
+        // Explicit 512c horizon expands rMaxBlocks cleanly.
+        LodDesiredField.BaselineRingRadii r512 = LodDesiredField.solveBaselineRingRadii(
+                LodDesiredField.CameraFieldInput.standard(
+                        0, 64, 0, 1, 0, 0, 70.0f, 70.0f, 1440, 12, 512, false, 1.0f, 4));
+        assertEquals(512.0 * 16.0, r512.rMaxBlocks(), 1e-6);
+    }
+
+    @Test
+    void clipmapLodScaleClampsToQuarterThroughFourXAndScalesEffectiveErrorMonotonically() {
+        LodDesiredField.CameraFieldInput base = LodDesiredField.CameraFieldInput.standard(
+                0.0, 64.0, 0.0, 1.0, 0.0, 0.0,
+                70.0f, 70.0f, 1440, 12, 512, false, 1.0f, 4);
+        assertEquals(1.0f, base.clipmapLodScale(), 1e-6f);
+
+        LodDesiredField.CameraFieldInput clampedLow = base.withClipmapLodScale(0.05f);
+        LodDesiredField.CameraFieldInput clampedHigh = base.withClipmapLodScale(99.0f);
+        LodDesiredField.CameraFieldInput nanScale = base.withClipmapLodScale(Float.NaN);
+        assertEquals(0.25f, clampedLow.clipmapLodScale(), 1e-6f);
+        assertEquals(4.0f, clampedHigh.clipmapLodScale(), 1e-6f);
+        assertEquals(1.0f, nanScale.clipmapLodScale(), 1e-6f);
+
+        assertEquals(1.5 / 0.5, LodDesiredField.effectiveErrorPx(1.5f, 0.5f), 1e-9);
+        assertEquals(1.5 / 2.0, LodDesiredField.effectiveErrorPx(1.5f, 2.0f), 1e-9);
+
+        LodDesiredField.BaselineRingRadii rHalf = LodDesiredField.solveBaselineRingRadii(base.withClipmapLodScale(0.5f));
+        LodDesiredField.BaselineRingRadii rOne = LodDesiredField.solveBaselineRingRadii(base);
+        LodDesiredField.BaselineRingRadii rDouble = LodDesiredField.solveBaselineRingRadii(base.withClipmapLodScale(2.0f));
+        assertTrue(rHalf.r1Blocks() < rOne.r1Blocks() && rOne.r1Blocks() < rDouble.r1Blocks(),
+                "clipmapLodScale must scale R1 monotonically: 0.5x=" + rHalf.r1Blocks()
+                        + " 1.0x=" + rOne.r1Blocks() + " 2.0x=" + rDouble.r1Blocks());
+        assertTrue(rHalf.r2Blocks() < rOne.r2Blocks() && rOne.r2Blocks() < rDouble.r2Blocks(),
+                "clipmapLodScale must scale R2 monotonically");
+        assertTrue(rHalf.r3Blocks() < rOne.r3Blocks() && rOne.r3Blocks() < rDouble.r3Blocks(),
+                "clipmapLodScale must scale R3 monotonically");
+    }
 }

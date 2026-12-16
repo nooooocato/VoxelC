@@ -41,6 +41,12 @@ final class VclodPyramidPageFlusher {
         void trimClean(VclodRegionScopeState scope, PyramidPageRecord keep);
     }
 
+    private record PreEncodeBatch(
+            List<VclodPyramidDiskStore.PreEncodedPage> pages,
+            int[] nonEmptyNyMasksByLod,
+            int validLodBits) {
+    }
+
     private final long flushAgeNanos;
     private final int flushThresholdBytes;
     private final VclodAsyncIoWorker ioWorker;
@@ -188,8 +194,8 @@ final class VclodPyramidPageFlusher {
         }
         lod1Nodes.sort(Comparator.comparingLong(VclodV5Codec.PageNodeEntry::nodeKey));
         try {
-            int levelsWritten = store.rollupParentsFromLod1Unbounded(
-                    page.pageX, page.pageZ, lod1Nodes, scope.keyLookup, closing::get);
+            int levelsWritten = rollupAndWriteParentsSync(
+                    store, page, lod1Nodes, List.of(), scope.keyLookup);
             if (levelsWritten > 0) {
                 for (int lod = 2; lod <= 4; lod++) {
                     if (store.hasPage(lod, page.pageX, page.pageZ)) {
@@ -352,15 +358,14 @@ final class VclodPyramidPageFlusher {
         if (store == null || closing.get()) {
             return false;
         }
-        List<VclodPyramidDiskStore.PreEncodedPage> preEncoded =
-                preEncodeSnapshotEntries(scope, store, page, snap);
+        PreEncodeBatch batch = preEncodeSnapshotEntries(scope, store, page, snap);
         if (closing.get()) {
             return false;
         }
         return ioWorker.submitFlush(() -> {
             boolean willRerun = false;
             try {
-                commitPreEncodedPageOnWriter(scope, store, page, snap, preEncoded);
+                commitPreEncodedPageOnWriter(scope, store, page, snap, batch);
                 willRerun = !closing.get()
                         && page.isAnyDirty()
                         && (page.needsBackpressureReflush
@@ -375,13 +380,15 @@ final class VclodPyramidPageFlusher {
         });
     }
 
-    private List<VclodPyramidDiskStore.PreEncodedPage> preEncodeSnapshotEntries(
+    private PreEncodeBatch preEncodeSnapshotEntries(
             VclodRegionScopeState scope,
             VclodPyramidDiskStore store,
             PyramidPageRecord page,
             FlushSnapshot snap) {
         int pageX = page.pageX;
         int pageZ = page.pageZ;
+        int[] nyMasks = new int[3];
+        int[] validBits = {0};
         List<VclodV5Codec.PageNodeEntry>[] byLod = partitionSnapshotByLod(snap.entries());
         boolean flushedLod1 = (snap.dirtyLodMask() & (1 << 1)) != 0
                 && byLod[1] != null && !byLod[1].isEmpty();
@@ -419,13 +426,14 @@ final class VclodPyramidPageFlusher {
                 List<VclodV5Codec.PageNodeEntry> pageLod1 = collectAllPageLod1ForRollup(
                         store, scope, page, resolvedQuads);
                 if (pageLod1.isEmpty()) {
-                    preEncodeEmptySuperNodePages(store, pageX, pageZ, scope.keyLookup, out);
+                    preEncodeEmptySuperNodePages(store, pageX, pageZ, scope.keyLookup, out, nyMasks, validBits);
                 } else {
                     rollUpParentPages(
-                            store, pageX, pageZ, pageLod1, page.collectPageBeacons(), scope.keyLookup, out);
+                            store, pageX, pageZ, pageLod1, page.collectPageBeacons(), scope.keyLookup,
+                            out, nyMasks, validBits);
                 }
             }
-            return out;
+            return new PreEncodeBatch(out, nyMasks, validBits[0]);
         }
         List<VclodPyramidDiskStore.PreEncodedPage> out = new ArrayList<>(3);
         for (int lod = 2; lod <= 4; lod++) {
@@ -434,19 +442,22 @@ final class VclodPyramidPageFlusher {
             }
             List<VclodV5Codec.PageNodeEntry> merged =
                     mergeWithExistingOnDiskPage(store, scope, lod, pageX, pageZ, byLod[lod]);
+            nyMasks[lod - 2] = PyramidPageRecord.computeNonEmptyNyMask(merged, lod);
+            validBits[0] |= (1 << lod);
             VclodPyramidDiskStore.PreEncodedPage encoded =
                     store.preEncodePage(lod, pageX, pageZ, merged, page.collectPageBeacons(), scope.keyLookup);
             if (encoded != null) {
                 out.add(encoded);
             }
         }
-        return out;
+        return new PreEncodeBatch(out, nyMasks, validBits[0]);
     }
 
     private void rollUpParentPages(
             VclodPyramidDiskStore store, int pageX, int pageZ, List<VclodV5Codec.PageNodeEntry> lod1Nodes,
             List<VclodV5Codec.PageBeacon> pageBeacons,
-            VclodCodec.MaterialKeyLookup keyLookup, List<VclodPyramidDiskStore.PreEncodedPage> out) {
+            VclodCodec.MaterialKeyLookup keyLookup, List<VclodPyramidDiskStore.PreEncodedPage> out,
+            int[] nyMasks, int[] validBits) {
         List<VclodV5Codec.PageNodeEntry> currentNodes = lod1Nodes;
         for (int parentLod = 2; parentLod <= 4 && !currentNodes.isEmpty(); parentLod++) {
             if (closing.get()) {
@@ -457,6 +468,8 @@ final class VclodPyramidPageFlusher {
             if (parentNodes.isEmpty() || closing.get()) {
                 break;
             }
+            nyMasks[parentLod - 2] = PyramidPageRecord.computeNonEmptyNyMask(parentNodes, parentLod);
+            validBits[0] |= (1 << parentLod);
             VclodPyramidDiskStore.PreEncodedPage enc =
                     store.preEncodePage(parentLod, pageX, pageZ, parentNodes, pageBeacons, keyLookup);
             if (enc != null) {
@@ -471,7 +484,7 @@ final class VclodPyramidPageFlusher {
             VclodPyramidDiskStore store,
             PyramidPageRecord page,
             FlushSnapshot snap,
-            List<VclodPyramidDiskStore.PreEncodedPage> preEncoded) {
+            PreEncodeBatch batch) {
         if (scope.pyramidStore != store || store.isClosed()) {
             return;
         }
@@ -479,7 +492,7 @@ final class VclodPyramidPageFlusher {
         long skippedBefore = store.totalPagesSkippedUnchanged();
         long bytesBefore = store.totalBytesWritten();
         try {
-            for (VclodPyramidDiskStore.PreEncodedPage enc : preEncoded) {
+            for (VclodPyramidDiskStore.PreEncodedPage enc : batch.pages()) {
                 if (store.isClosed()) {
                     return;
                 }
@@ -492,6 +505,11 @@ final class VclodPyramidPageFlusher {
             LOGGER.warn("VoxelC failed to commit pre-encoded pyramid_v5 page ({}, {}): {}",
                     page.pageX, page.pageZ, ex.getMessage());
             return;
+        }
+        for (int lod = 2; lod <= 4; lod++) {
+            if ((batch.validLodBits() & (1 << lod)) != 0) {
+                page.setNonEmptyNyMask(lod, batch.nonEmptyNyMasksByLod()[lod - 2]);
+            }
         }
         recordPageFlushMetadata(scope, store, page, snap,
                 store.totalPagesWritten() - writesBefore,
@@ -844,11 +862,10 @@ final class VclodPyramidPageFlusher {
                     List<VclodV5Codec.PageNodeEntry> pageLod1 = collectAllPageLod1ForRollup(
                             store, scope, page, resolvedQuads);
                     if (pageLod1.isEmpty()) {
-                        clearEmptySuperNodePagesSync(store, page.pageX, page.pageZ, scope.keyLookup);
+                        clearEmptySuperNodePagesSync(store, page, scope.keyLookup);
                     } else {
-                        store.rollupParentsFromLod1Unbounded(
-                                page.pageX, page.pageZ, pageLod1, page.collectPageBeacons(),
-                                scope.keyLookup, closing::get);
+                        rollupAndWriteParentsSync(
+                                store, page, pageLod1, page.collectPageBeacons(), scope.keyLookup);
                     }
                 }
             } else {
@@ -861,6 +878,7 @@ final class VclodPyramidPageFlusher {
                             mergeWithExistingOnDiskPage(store, scope, lod, page.pageX, page.pageZ, byLod[lod]);
                     store.writePageUnbounded(
                             lod, page.pageX, page.pageZ, merged, page.collectPageBeacons(), scope.keyLookup);
+                    page.setNonEmptyNyMask(lod, PyramidPageRecord.computeNonEmptyNyMask(merged, lod));
                 }
             }
             return true;
@@ -1102,11 +1120,43 @@ final class VclodPyramidPageFlusher {
         return sorted;
     }
 
+    private int rollupAndWriteParentsSync(
+            VclodPyramidDiskStore store,
+            PyramidPageRecord page,
+            List<VclodV5Codec.PageNodeEntry> lod1Nodes,
+            List<VclodV5Codec.PageBeacon> beacons,
+            VclodCodec.MaterialKeyLookup keyLookup) throws IOException {
+        if (lod1Nodes == null || lod1Nodes.isEmpty()) {
+            return 0;
+        }
+        int levelsWritten = 0;
+        List<VclodV5Codec.PageNodeEntry> currentNodes = lod1Nodes;
+        for (int parentLod = 2; parentLod <= 4 && !currentNodes.isEmpty(); parentLod++) {
+            if (closing.get()) {
+                break;
+            }
+            List<VclodV5Codec.PageNodeEntry> parentNodes =
+                    VclodV5Codec.rollupLodLevel(currentNodes, parentLod, closing::get);
+            if (parentNodes.isEmpty() || closing.get()) {
+                break;
+            }
+            if (store.writePageUnbounded(parentLod, page.pageX, page.pageZ, parentNodes, beacons, keyLookup) > 0) {
+                levelsWritten++;
+            }
+            page.setNonEmptyNyMask(parentLod, PyramidPageRecord.computeNonEmptyNyMask(parentNodes, parentLod));
+            currentNodes = parentNodes;
+        }
+        return levelsWritten;
+    }
+
     private static void preEncodeEmptySuperNodePages(
             VclodPyramidDiskStore store, int pageX, int pageZ,
-            VclodCodec.MaterialKeyLookup keyLookup, List<VclodPyramidDiskStore.PreEncodedPage> out) {
+            VclodCodec.MaterialKeyLookup keyLookup, List<VclodPyramidDiskStore.PreEncodedPage> out,
+            int[] nyMasks, int[] validBits) {
         for (int lod = 2; lod <= 4; lod++) {
             if (store.hasPage(lod, pageX, pageZ)) {
+                nyMasks[lod - 2] = 0;
+                validBits[0] |= (1 << lod);
                 VclodPyramidDiskStore.PreEncodedPage enc =
                         store.preEncodePage(lod, pageX, pageZ, List.of(), keyLookup);
                 if (enc != null) {
@@ -1117,11 +1167,12 @@ final class VclodPyramidPageFlusher {
     }
 
     private static void clearEmptySuperNodePagesSync(
-            VclodPyramidDiskStore store, int pageX, int pageZ,
+            VclodPyramidDiskStore store, PyramidPageRecord page,
             VclodCodec.MaterialKeyLookup keyLookup) throws IOException {
         for (int lod = 2; lod <= 4; lod++) {
-            if (store.hasPage(lod, pageX, pageZ)) {
-                store.writePageUnbounded(lod, pageX, pageZ, List.of(), keyLookup);
+            if (store.hasPage(lod, page.pageX, page.pageZ)) {
+                store.writePageUnbounded(lod, page.pageX, page.pageZ, List.of(), keyLookup);
+                page.setNonEmptyNyMask(lod, 0);
             }
         }
     }

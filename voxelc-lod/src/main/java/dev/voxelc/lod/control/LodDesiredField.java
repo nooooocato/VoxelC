@@ -64,7 +64,8 @@ public final class LodDesiredField {
             int maxActiveLod,
             int minSecY,
             int maxSecY,
-            boolean allowFine1m
+            boolean allowFine1m,
+            float clipmapLodScale
     ) {
         public CameraFieldInput {
             if (!Float.isFinite(baselineFovDeg) || baselineFovDeg <= 1.0f || baselineFovDeg >= 179.0f) {
@@ -88,9 +89,54 @@ public final class LodDesiredField {
             if (maxSecY < minSecY) {
                 throw new IllegalArgumentException("maxSecY < minSecY: " + maxSecY + " < " + minSecY);
             }
+            clipmapLodScale = clampClipmapLodScale(clipmapLodScale);
         }
 
-        /** Standard factory with Overworld default Y bounds ({@code [-4..19]}), {@code 1.5 px} error, and {@code 12 deg} zoom cone. */
+        /** Back-compatible 19-arg constructor defaulting {@code clipmapLodScale = 1.0f}. */
+        public CameraFieldInput(
+                double camX,
+                double camY,
+                double camZ,
+                double lookDirX,
+                double lookDirY,
+                double lookDirZ,
+                float baselineFovDeg,
+                float liveFovDeg,
+                int viewportHeight,
+                float errorPx,
+                int vanillaRdChunks,
+                int horizonRadiusChunks,
+                boolean zoomActive,
+                float zoomFactor,
+                float zoomHalfAngleDeg,
+                int maxActiveLod,
+                int minSecY,
+                int maxSecY,
+                boolean allowFine1m) {
+            this(camX, camY, camZ,
+                    lookDirX, lookDirY, lookDirZ,
+                    baselineFovDeg, liveFovDeg,
+                    viewportHeight, errorPx,
+                    vanillaRdChunks, horizonRadiusChunks,
+                    zoomActive, zoomFactor, zoomHalfAngleDeg,
+                    maxActiveLod, minSecY, maxSecY,
+                    allowFine1m, 1.0f);
+        }
+
+        /** Returns a copy with {@code clipmapLodScale} clamped into {@code [0.25, 4.0]}. */
+        public CameraFieldInput withClipmapLodScale(float scale) {
+            return new CameraFieldInput(
+                    camX, camY, camZ,
+                    lookDirX, lookDirY, lookDirZ,
+                    baselineFovDeg, liveFovDeg,
+                    viewportHeight, errorPx,
+                    vanillaRdChunks, horizonRadiusChunks,
+                    zoomActive, zoomFactor, zoomHalfAngleDeg,
+                    maxActiveLod, minSecY, maxSecY,
+                    allowFine1m, scale);
+        }
+
+        /** Standard factory with Overworld default Y bounds ({@code [-4..19]}), {@code 1.5 px} error, {@code 12 deg} zoom cone, and {@code clipmapLodScale = 1.0f}. */
         public static CameraFieldInput standard(
                 double camX,
                 double camY,
@@ -113,7 +159,7 @@ public final class LodDesiredField {
                     viewportHeight, DEFAULT_ERROR_PX,
                     vanillaRdChunks, horizonRadiusChunks,
                     zoomActive, zoomFactor, DEFAULT_ZOOM_HALF_ANGLE_DEG,
-                    maxActiveLod, -4, 19, true);
+                    maxActiveLod, -4, 19, true, 1.0f);
         }
     }
 
@@ -195,11 +241,24 @@ public final class LodDesiredField {
                 VclodV5Codec.decodeDeltaMeters(deltaYU8));
     }
 
+    /** Clamps {@code clipmapLodScale} into {@code [0.25, 4.0]} (defaulting non-finite inputs to {@code 1.0}). */
+    public static float clampClipmapLodScale(float scale) {
+        return Float.isFinite(scale) ? Math.clamp(scale, 0.25f, 4.0f) : 1.0f;
+    }
+
+    /**
+     * Computes effective pixel error threshold {@code max(0.25, errorPx) / clamp(clipmapLodScale, 0.25, 4.0)}.
+     * Larger {@code clipmapLodScale} lowers effective pixel error and expands optical detail rings outward.
+     */
+    public static double effectiveErrorPx(float errorPx, float clipmapLodScale) {
+        return Math.max(0.25, errorPx) / clampClipmapLodScale(clipmapLodScale);
+    }
+
     /** Solves monotone baseline ring outer radii in blocks using strictly {@code baselineFovDeg}. */
     public static BaselineRingRadii solveBaselineRingRadii(CameraFieldInput input) {
         Objects.requireNonNull(input, "input");
         float fy = baselineFocalPixelsY(input.viewportHeight(), input.baselineFovDeg());
-        double eps = Math.max(0.25, input.errorPx());
+        double eps = effectiveErrorPx(input.errorPx(), input.clipmapLodScale());
         double rMax = Math.max(32.0, input.horizonRadiusChunks() * 16.0);
         double rdBlocks = input.vanillaRdChunks() * 16.0;
         double r0 = Math.clamp(rdBlocks + 16.0, Math.min(48.0, rMax), rMax);

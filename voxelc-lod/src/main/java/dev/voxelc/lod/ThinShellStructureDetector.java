@@ -24,8 +24,8 @@ public final class ThinShellStructureDetector {
     public static final int MIN_EXPOSED_STRUCTURE_FACES = 24;
     /** Maximum Chebyshev chunk radius for SP/Baker {@code fine1m} baking ({@code 768 m}). */
     public static final int BAKE_FINE_1M_RADIUS_CHUNKS = 48;
-    /** Bounded {@code 1 m} static {@code L1} disk LRU ceiling ({@code 256 MiB}). */
-    public static final long MAX_FINE_1M_DISK_BYTES = 256L * 1024L * 1024L;
+    /** Default bounded {@code 1 m} static {@code L1} disk LRU ceiling ({@code 1024 MiB = 1 GiB}). */
+    public static final long MAX_FINE_1M_DISK_BYTES = 1024L * 1024L * 1024L;
 
     private static final int HALO_DIM = SectionExtractScratch.HALO_DIM;
     private static final int HALO_SLICE = SectionExtractScratch.HALO_SLICE;

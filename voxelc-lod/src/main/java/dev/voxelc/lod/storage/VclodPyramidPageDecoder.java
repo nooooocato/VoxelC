@@ -112,7 +112,12 @@ final class VclodPyramidPageDecoder {
             }
             if (mergeIntoLoadedRegions) {
                 if (lod >= 2) {
-                    scope.superNodePages.remove(pk);
+                    page.resetNonEmptyNyMask(lod);
+                    VclodSuperNodePageCache.CachedSuperNodePage removed = scope.superNodePages.remove(pk);
+                    if (removed != null && removed.estimatedBytes() > 0L) {
+                        long rb = removed.estimatedBytes();
+                        scope.superNodeCacheBytes.updateAndGet(cur -> Math.max(0L, cur - rb));
+                    }
                 }
                 if (page.lod1LoadedFromDisk || page.fullLoadedFromDisk) {
                     dirtyReloads.put(page.pageCoordKey, page);
@@ -290,11 +295,32 @@ final class VclodPyramidPageDecoder {
                 if (store.hasPage(lod, page.pageX, page.pageZ)
                         && store.loadPageConcurrent(lod, page.pageX, page.pageZ, scope.idResolver, null, false, scratch)
                         && scratch.outcome().hit()) {
+                    page.setNonEmptyNyMask(lod, computeNonEmptyNyMaskFromScratch(scratch.decoded(), lod));
                     decodedMask |= importSuperNodePageScratchIntoQuadrants(page, scratch.decoded(), lod);
                 }
             }
         }
         page.finishDiskLoad(fullMultiLod, decodedMask, fullMultiLod || hasAnyLod1Quadrant);
+    }
+
+    private static int computeNonEmptyNyMaskFromScratch(
+            VclodV5Codec.OffHeapPageDecodeScratch scratch, int expectedShift) {
+        int entryCount = scratch.decodedEntryCount();
+        int mask = 0;
+        for (int i = 0; i < entryCount; i++) {
+            if (scratch.entryVoxelQuadCount(i) <= 0 && scratch.entryGeneralQuadCount(i) <= 0) {
+                continue;
+            }
+            long ck = PackedNodeKey.stripTier(scratch.entryNodeKey(i));
+            if (PackedNodeKey.nodeShift(ck) != expectedShift) {
+                continue;
+            }
+            int ny = PackedNodeKey.ny(ck);
+            if (ny >= -16 && ny <= 15) {
+                mask |= (1 << (ny + 16));
+            }
+        }
+        return mask;
     }
 
     private VclodPyramidDiskStore resolveStore(VclodRegionScopeState scope) {

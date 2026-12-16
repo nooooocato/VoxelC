@@ -6,7 +6,6 @@ import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.schema.layout.ResidencyTier;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -124,16 +123,6 @@ public final class CutSetMaskSolver {
     ) {
     }
 
-    private record FallbackColCand(
-            int sx,
-            int sz,
-            int y0,
-            int y1,
-            double distSq,
-            boolean rootIsResident
-    ) {
-    }
-
     private record ChildTicketOutcome(
             UploadTicket ticket,
             boolean emptyAirSkip,
@@ -177,6 +166,25 @@ public final class CutSetMaskSolver {
             int quarantineFrames,
             List<UploadTicket> cowReplacementTickets,
             boolean dataRevisionChanged) {
+        return solve(
+                frameIndex, worldEpoch, cache, camera, l0Mask, dataSource, directive,
+                physicalSlotHeadroom, quarantineFrames, cowReplacementTickets, dataRevisionChanged, null);
+    }
+
+    /** Solves one frame's batched nested-monotone residency transitions using an incremental {@link RootHorizonGridScanner}. */
+    static SolvePlan solve(
+            long frameIndex,
+            long worldEpoch,
+            PyramidResidencyCache cache,
+            LodDesiredField.CameraFieldInput camera,
+            ColumnEmptyMaskView l0Mask,
+            PyramidDataSource dataSource,
+            DualWatermarkPressureController.ControlDirective directive,
+            int physicalSlotHeadroom,
+            int quarantineFrames,
+            List<UploadTicket> cowReplacementTickets,
+            boolean dataRevisionChanged,
+            RootHorizonGridScanner rootScanner) {
         Objects.requireNonNull(cache, "cache");
         Objects.requireNonNull(camera, "camera");
         Objects.requireNonNull(dataSource, "dataSource");
@@ -205,6 +213,9 @@ public final class CutSetMaskSolver {
         LodDesiredField.MutableDesiredNodeResult desiredScratch = new LodDesiredField.MutableDesiredNodeResult();
         boolean hasFallbackL1Roots = evictOutOfHorizonRoots(
                 cache, camera, radii, dataSource, directive, evictHorizonMeters, descScratch, retireSet);
+        if (!retireSet.isEmpty() && rootScanner != null) {
+            rootScanner.invalidate();
+        }
 
         // Phase 2: Immediate L0 & l0CpuEmptyMask precedence reconciliation (0 B hides/unhides)
         // plus discovery of partial-L0 straddling nodes and newly-vacated/newly-baked sub-cells.
@@ -254,7 +265,8 @@ public final class CutSetMaskSolver {
         if (!directive.admissionPaused() && pacedBudget > 0) {
             int beforeRoots = uploads.size();
             pacedBudget = admitNewInHorizonRoots(
-                    frameIndex, camera, radii, mask, dataSource, dataRevisionChanged, cache, pacedBudget, phase6Physical,
+                    frameIndex, camera, radii, mask, dataSource, dataRevisionChanged, cache, rootScanner,
+                    pacedBudget, phase6Physical,
                     uploads, plannedUploads, plannedReparents, uploadedKeySet, hideSet, unhideSet, plannedHides, retireSet,
                     stats, pendingWork);
             phase6Physical = Math.max(0, phase6Physical - (uploads.size() - beforeRoots));
@@ -899,6 +911,7 @@ public final class CutSetMaskSolver {
             PyramidDataSource dataSource,
             boolean dataRevisionChanged,
             PyramidResidencyCache cache,
+            RootHorizonGridScanner rootScanner,
             int budget,
             int physicalBudget,
             List<UploadTicket> uploads,
@@ -914,81 +927,31 @@ public final class CutSetMaskSolver {
         int rootShift = camera.maxActiveLod() <= 1 ? 0 : camera.maxActiveLod();
         ResidencyTier rootTier = rootShift == 0 ? ResidencyTier.L1_2M : ResidencyTier.SUPER;
         int rootExtSec = 1 << rootShift;
-        int camSx = Math.floorDiv((int) Math.floor(camera.camX()), 16);
-        int camSz = Math.floorDiv((int) Math.floor(camera.camZ()), 16);
-        int hRad = camera.horizonRadiusChunks();
-        double horizonMeters = hRad * 16.0;
-        double horizonMetersSq = horizonMeters * horizonMeters;
-        double r1BlocksSq = radii.r1Blocks() * radii.r1Blocks();
 
-        int minNx = Math.floorDiv(camSx - hRad, rootExtSec);
-        int maxNx = Math.floorDiv(camSx + hRad, rootExtSec);
-        int minNz = Math.floorDiv(camSz - hRad, rootExtSec);
-        int maxNz = Math.floorDiv(camSz + hRad, rootExtSec);
-        int minNy = Math.floorDiv(camera.minSecY(), rootExtSec);
-        int maxNy = Math.floorDiv(camera.maxSecY(), rootExtSec);
-
-        List<RootCand> candidates = new ArrayList<>();
+        List<RootHorizonGridScanner.RootCandidate> candidates = new ArrayList<>();
         List<Long> missingRootBlocksForL1Fallback = new ArrayList<>(8);
-        long[] knownPages = dataSource.knownDataPageCoordsSnapshot();
-        long gridSpan = (long) (maxNx - minNx + 1) * (long) (maxNz - minNz + 1);
-        if (knownPages != null && gridSpan > (long) knownPages.length * 2L) {
-            int rootsPerPage = Math.max(1, 16 >> rootShift);
-            for (int p = 0; p < knownPages.length; p++) {
-                long pk = knownPages[p];
-                int px = (int) (pk >> 32);
-                int pz = (int) pk;
-                double pageDistSq = nearestHorizBoxDistSq(px * 256.0, pz * 256.0, 256.0, camera.camX(), camera.camZ());
-                if (pageDistSq > horizonMetersSq) {
-                    continue;
-                }
-                int rMinX = Math.max(minNx, px * rootsPerPage);
-                int rMaxX = Math.min(maxNx, (px + 1) * rootsPerPage - 1);
-                int rMinZ = Math.max(minNz, pz * rootsPerPage);
-                int rMaxZ = Math.min(maxNz, (pz + 1) * rootsPerPage - 1);
-                for (int nx = rMinX; nx <= rMaxX; nx++) {
-                    for (int nz = rMinZ; nz <= rMaxZ; nz++) {
-                        collectHorizonRootColumnCandidates(
-                                rootShift, rootTier, rootExtSec, nx, nz, minNy, maxNy,
-                                camera, horizonMetersSq, r1BlocksSq, mask, dataSource, dataRevisionChanged,
-                                cache, uploadedKeySet, retireSet,
-                                candidates, missingRootBlocksForL1Fallback, pendingWork);
-                    }
-                }
-            }
+        boolean[] rootPending = {false};
+        if (rootScanner != null) {
+            rootScanner.scanCandidates(
+                    rootShift, rootTier, rootExtSec, camera, radii, mask, dataSource, dataRevisionChanged,
+                    cache, uploadedKeySet, retireSet, candidates, missingRootBlocksForL1Fallback, rootPending);
         } else {
-            for (int nx = minNx; nx <= maxNx; nx++) {
-                int px = (nx << rootShift) >> 4;
-                for (int nz = minNz; nz <= maxNz; nz++) {
-                    int pz = (nz << rootShift) >> 4;
-                    if (!dataSource.hasAnyDataInPage(px, pz)) {
-                        continue;
-                    }
-                    collectHorizonRootColumnCandidates(
-                            rootShift, rootTier, rootExtSec, nx, nz, minNy, maxNy,
-                            camera, horizonMetersSq, r1BlocksSq, mask, dataSource, dataRevisionChanged,
-                            cache, uploadedKeySet, retireSet,
-                            candidates, missingRootBlocksForL1Fallback, pendingWork);
-                }
-            }
+            RootHorizonGridScanner.scanCandidatesStateless(
+                    rootShift, rootTier, rootExtSec, camera, radii, mask, dataSource, dataRevisionChanged,
+                    cache, uploadedKeySet, retireSet, candidates, missingRootBlocksForL1Fallback, rootPending);
         }
-        candidates.sort(Comparator.comparingDouble(RootCand::distMeters));
 
         int remaining = budget;
         int remPhysical = physicalBudget;
-        for (RootCand cand : candidates) {
+        for (RootHorizonGridScanner.RootCandidate cand : candidates) {
             if (remaining <= 0 && remPhysical <= 0) {
-                pendingWork[0] = true;
+                rootPending[0] = true;
                 break;
             }
             if (cand.handoffFallbackL1()) {
-                // Zero-flash in-place reparenting: upload L4->L3->L2 as DORMANT_HIDDEN, reparent resident
-                // fallback L1_2M nodes under L2 in-place (0 delete/re-upload/quarantine!), and upload only
-                // missing siblings. Falls back to atomic single-root retire ONLY when intermediate L3/L2
-                // nodes do not exist in dataSource (e.g., far-ring or super-only synthetic cache).
                 int reparentCap = remPhysical;
                 if (reparentCap <= 0) {
-                    pendingWork[0] = true;
+                    rootPending[0] = true;
                     continue;
                 }
                 List<UploadTicket> subUploads = new ArrayList<>();
@@ -1037,7 +1000,6 @@ public final class CutSetMaskSolver {
                     remaining = Math.max(0, remaining - subUploads.size());
                     remPhysical = Math.max(0, remPhysical - subUploads.size());
                 } else if (missingIntermediateSuper[0] && cand.cov() == L0Coverage.NONE && remaining > 0) {
-                    // Intermediate L3/L2 genuinely absent from dataSource: atomic single-frame root handoff.
                     PrimitiveLongList handoffRetires = new PrimitiveLongList();
                     collectNonRetiredFallbackRootsInBounds(cand.canonicalKey(), cache, retireSet, handoffRetires);
                     for (int ri = 0, rn = handoffRetires.size(); ri < rn; ri++) {
@@ -1055,11 +1017,11 @@ public final class CutSetMaskSolver {
                     remaining--;
                     remPhysical--;
                 } else {
-                    pendingWork[0] = true;
+                    rootPending[0] = true;
                 }
             } else if (cand.cov() == L0Coverage.NONE) {
                 if (remaining <= 0) {
-                    pendingWork[0] = true;
+                    rootPending[0] = true;
                     continue;
                 }
                 UploadTicket ticket = buildNativeTicket(
@@ -1072,10 +1034,9 @@ public final class CutSetMaskSolver {
                 remaining--;
                 remPhysical--;
             } else {
-                // Partial L0 straddle on new root: bootstrap root (hidden) + non-L0 children atomically.
                 int straddleCap = remPhysical;
                 if (straddleCap <= 1) {
-                    pendingWork[0] = true;
+                    rootPending[0] = true;
                     continue;
                 }
                 List<UploadTicket> subUploads = new ArrayList<>();
@@ -1118,303 +1079,23 @@ public final class CutSetMaskSolver {
                     remaining = Math.max(0, remaining - subUploads.size());
                     remPhysical = Math.max(0, remPhysical - subUploads.size());
                 } else {
-                    pendingWork[0] = true;
+                    rootPending[0] = true;
                 }
             }
         }
 
-        // Fallback for freshly warmed RAM-only L1 chunks whose coarse L2..L4 parent has not rolled up yet.
-        // Strictly gate every individual fallback chunk by its own nearestHorizDist <= radii.r1Blocks().
         if (!missingRootBlocksForL1Fallback.isEmpty()) {
-            remaining = admitBoundedFallbackLod1Roots(
+            remaining = RootHorizonGridScanner.admitBoundedFallbackLod1Roots(
                     missingRootBlocksForL1Fallback, rootShift, frameIndex, camera, radii, mask, dataSource, cache,
-                    remaining, uploads, plannedUploads, uploadedKeySet, hideSet, retireSet, pendingWork);
+                    remaining, uploads, plannedUploads, uploadedKeySet, hideSet, retireSet, rootPending);
+        }
+        if (rootPending[0]) {
+            pendingWork[0] = true;
+        }
+        if (rootScanner != null) {
+            rootScanner.finishRootAdmissionPass(!rootPending[0]);
         }
         return remaining;
-    }
-
-    private record RootCand(long canonicalKey, long tieredKey, double distMeters, L0Coverage cov, boolean handoffFallbackL1) {
-    }
-
-    private static void collectHorizonRootColumnCandidates(
-            int rootShift,
-            ResidencyTier rootTier,
-            int rootExtSec,
-            int nx,
-            int nz,
-            int minNy,
-            int maxNy,
-            LodDesiredField.CameraFieldInput camera,
-            double horizonMetersSq,
-            double r1BlocksSq,
-            ColumnEmptyMaskView mask,
-            PyramidDataSource dataSource,
-            boolean dataRevisionChanged,
-            PyramidResidencyCache cache,
-            PrimitiveLongHashSet uploadedKeySet,
-            PrimitiveLongHashSet retireSet,
-            List<RootCand> candidates,
-            List<Long> missingRootBlocksForL1Fallback,
-            boolean[] pendingWork) {
-        double colMinX = (nx << rootShift) * 16.0;
-        double colMinZ = (nz << rootShift) * 16.0;
-        double colDistSq = nearestHorizBoxDistSq(colMinX, colMinZ, rootExtSec * 16.0, camera.camX(), camera.camZ());
-        if (colDistSq > horizonMetersSq) {
-            return;
-        }
-        boolean withinR1 = rootShift > 0 && colDistSq <= r1BlocksSq;
-        double colDistMeters = -1.0;
-        for (int ny = minNy; ny <= maxNy; ny++) {
-            long canonical = PackedNodeKey.pack(rootShift, nx, nz, ny);
-            long tiered = PackedNodeKey.withTier(canonical, rootTier);
-            if (cache.isResident(tiered) || containsKey(uploadedKeySet, tiered)) {
-                if (dataRevisionChanged && withinR1) {
-                    PyramidResidencyCache.NodeEntry existingRoot = cache.entry(tiered);
-                    if (existingRoot != null
-                            && existingRoot.state == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
-                        missingRootBlocksForL1Fallback.add(canonical);
-                    }
-                }
-                continue;
-            }
-            if (cache.isInQuarantine(tiered)) {
-                if (dataSource.hasNonEmptyTerrainInBounds(canonical)) {
-                    pendingWork[0] = true;
-                }
-                continue;
-            }
-            if (!dataSource.hasNonEmptyTerrainInBounds(canonical)) {
-                if (withinR1) {
-                    missingRootBlocksForL1Fallback.add(canonical);
-                }
-                continue;
-            }
-            if (rootShift > 0 && cache.hasAnyResidentInBounds(canonical, retireSet)) {
-                if (dataSource.hasNodeData(canonical, rootTier)) {
-                    L0Coverage cov = classifyL0Coverage(canonical, mask, dataSource);
-                    if (cov != L0Coverage.ALL_L0) {
-                        if (colDistMeters < 0.0) {
-                            colDistMeters = Math.sqrt(colDistSq);
-                        }
-                        candidates.add(new RootCand(canonical, tiered, colDistMeters, cov, true));
-                    }
-                } else {
-                    if (dataSource.isDataLoadPending(canonical, rootTier)) {
-                        pendingWork[0] = true;
-                    }
-                    if (withinR1) {
-                        missingRootBlocksForL1Fallback.add(canonical);
-                    }
-                }
-                continue;
-            }
-            if (!dataSource.hasNodeData(canonical, rootTier)) {
-                if (dataSource.isDataLoadPending(canonical, rootTier)) {
-                    pendingWork[0] = true;
-                } else if (withinR1) {
-                    missingRootBlocksForL1Fallback.add(canonical);
-                }
-                continue;
-            }
-            L0Coverage cov = classifyL0Coverage(canonical, mask, dataSource);
-            if (cov == L0Coverage.ALL_L0) {
-                continue;
-            }
-            if (colDistMeters < 0.0) {
-                colDistMeters = Math.sqrt(colDistSq);
-            }
-            candidates.add(new RootCand(canonical, tiered, colDistMeters, cov, false));
-        }
-    }
-
-    private static int admitBoundedFallbackLod1Roots(
-            List<Long> missingRootBlocksForL1Fallback,
-            int rootShift,
-            long frameIndex,
-            LodDesiredField.CameraFieldInput camera,
-            LodDesiredField.BaselineRingRadii radii,
-            ColumnEmptyMaskView mask,
-            PyramidDataSource dataSource,
-            PyramidResidencyCache cache,
-            int remaining,
-            List<UploadTicket> uploads,
-            List<PlannedUpload> plannedUploads,
-            PrimitiveLongHashSet uploadedKeySet,
-            PrimitiveLongHashSet hideSet,
-            PrimitiveLongHashSet retireSet,
-            boolean[] pendingWork) {
-        double maxFallbackDist = radii.r1Blocks();
-        double maxFallbackDistSq = maxFallbackDist * maxFallbackDist;
-        List<FallbackColCand> colCandidates = new ArrayList<>(32);
-        for (long missingRoot : missingRootBlocksForL1Fallback) {
-            boolean rootIsResident = rootShift > 0
-                    && cache.isResident(PackedNodeKey.withTier(missingRoot, ResidencyTier.SUPER));
-            int x0 = PackedNodeKey.originSectionX(missingRoot);
-            int y0 = Math.max(camera.minSecY(), PackedNodeKey.originSectionY(missingRoot));
-            int z0 = PackedNodeKey.originSectionZ(missingRoot);
-            int ext = PackedNodeKey.extentSections(missingRoot);
-            int y1 = Math.min(camera.maxSecY() + 1, PackedNodeKey.originSectionY(missingRoot) + ext);
-            int minRx = x0 >> 3;
-            int maxRx = (x0 + ext - 1) >> 3;
-            int minRz = z0 >> 3;
-            int maxRz = (z0 + ext - 1) >> 3;
-            for (int rx = minRx; rx <= maxRx; rx++) {
-                for (int rz = minRz; rz <= maxRz; rz++) {
-                    if (nearestHorizBoxDistSq(rx * 128.0, rz * 128.0, 128.0, camera.camX(), camera.camZ())
-                            > maxFallbackDistSq) {
-                        continue;
-                    }
-                    if (!dataSource.hasAnyLod1InRegion(rx, rz)) {
-                        continue;
-                    }
-                    int sxStart = Math.max(x0, rx << 3);
-                    int sxEnd = Math.min(x0 + ext, (rx + 1) << 3);
-                    int szStart = Math.max(z0, rz << 3);
-                    int szEnd = Math.min(z0 + ext, (rz + 1) << 3);
-                    for (int sx = sxStart; sx < sxEnd; sx++) {
-                        for (int sz = szStart; sz < szEnd; sz++) {
-                            double distSq = nearestHorizBoxDistSq(
-                                    sx * 16.0, sz * 16.0, 16.0, camera.camX(), camera.camZ());
-                            if (distSq > maxFallbackDistSq) {
-                                continue;
-                            }
-                            if (!dataSource.hasAnyLod1InColumn(sx, sz)) {
-                                continue;
-                            }
-                            colCandidates.add(new FallbackColCand(sx, sz, y0, y1, distSq, rootIsResident));
-                        }
-                    }
-                }
-            }
-        }
-        if (colCandidates.isEmpty()) {
-            return remaining;
-        }
-        // Strict radial outward admission sorted by ascending (distSq, sx, sz) — zero row-scanline!
-        colCandidates.sort((a, b) -> {
-            int cmp = Double.compare(a.distSq(), b.distSq());
-            if (cmp != 0) {
-                return cmp;
-            }
-            cmp = Integer.compare(a.sx(), b.sx());
-            return cmp != 0 ? cmp : Integer.compare(a.sz(), b.sz());
-        });
-
-        List<UploadTicket> colTickets = new ArrayList<>(8);
-        int admittedColumns = 0;
-        for (FallbackColCand col : colCandidates) {
-            int sx = col.sx();
-            int sz = col.sz();
-            int y0 = col.y0();
-            int y1 = col.y1();
-            boolean rootIsResident = col.rootIsResident();
-            colTickets.clear();
-            // Iterate top-down so surface water (sy=3) is always evaluated before seabed (sy=2).
-            for (int sy = y1 - 1; sy >= y0; sy--) {
-                if (mask.isL0Known(sx, sy, sz)) {
-                    continue;
-                }
-                long secCanonical = PackedNodeKey.packLod0(sx, sy, sz);
-                long secTiered = PackedNodeKey.withTier(secCanonical, ResidencyTier.L1_2M);
-                if (cache.isResident(secTiered) || containsKey(uploadedKeySet, secTiered)) {
-                    continue;
-                }
-                if (isCoveredByActiveSuperAncestorOrSplitL2(
-                        sx, sy, sz, rootShift, cache, uploadedKeySet, hideSet, retireSet)) {
-                    continue;
-                }
-                if (rootIsResident && rootShift >= 2) {
-                    long l2Canonical = PackedNodeKey.fromSection(2, sx, sy, sz);
-                    if (dataSource.hasNodeData(l2Canonical, ResidencyTier.SUPER)
-                            || dataSource.isDataLoadPending(l2Canonical, ResidencyTier.SUPER)) {
-                        continue;
-                    }
-                }
-                if (cache.isInQuarantine(secTiered)) {
-                    // Never admit deeper seabed sections below a quarantined surface section.
-                    pendingWork[0] = true;
-                    break;
-                }
-                if (!dataSource.hasNodeData(secCanonical, ResidencyTier.L1_2M)) {
-                    if (dataSource.isDataLoadPending(secCanonical, ResidencyTier.L1_2M)) {
-                        pendingWork[0] = true;
-                        break;
-                    }
-                    continue;
-                }
-                colTickets.add(buildNativeTicket(
-                        secCanonical, ResidencyTier.L1_2M, 1, 0, false, frameIndex, dataSource));
-            }
-            if (colTickets.isEmpty()) {
-                continue;
-            }
-            if (colTickets.size() <= remaining) {
-                for (UploadTicket ticket : colTickets) {
-                    uploads.add(ticket);
-                    uploadedKeySet.add(ticket.tieredNodeKey());
-                    plannedUploads.add(new PlannedUpload(
-                            ticket, PyramidResidencyCache.NO_PARENT,
-                            PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false, false));
-                }
-                remaining -= colTickets.size();
-                admittedColumns++;
-                if (remaining <= 0) {
-                    pendingWork[0] = true;
-                    return 0;
-                }
-            } else if (admittedColumns > 0) {
-                // Defer this column intact to the next frame so sy=3 water and sy=2 seabed are never split.
-                pendingWork[0] = true;
-            } else if (remaining > 0) {
-                // Single column exceeds full frame budget: admit top-down so surface water always leads.
-                for (int i = 0; i < remaining; i++) {
-                    UploadTicket ticket = colTickets.get(i);
-                    uploads.add(ticket);
-                    uploadedKeySet.add(ticket.tieredNodeKey());
-                    plannedUploads.add(new PlannedUpload(
-                            ticket, PyramidResidencyCache.NO_PARENT,
-                            PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false, false));
-                }
-                pendingWork[0] = true;
-                return 0;
-            } else {
-                pendingWork[0] = true;
-                return 0;
-            }
-        }
-        return remaining;
-    }
-
-    private static boolean isCoveredByActiveSuperAncestorOrSplitL2(
-            int sx,
-            int sy,
-            int sz,
-            int rootShift,
-            PyramidResidencyCache cache,
-            PrimitiveLongHashSet uploadedKeySet,
-            PrimitiveLongHashSet hideSet,
-            PrimitiveLongHashSet retireSet) {
-        for (int pShift = 2; pShift <= rootShift; pShift++) {
-            long ancTiered = PackedNodeKey.withTier(
-                    PackedNodeKey.fromSection(pShift, sx, sy, sz), ResidencyTier.SUPER);
-            if (containsKey(retireSet, ancTiered)) {
-                continue;
-            }
-            if (containsKey(uploadedKeySet, ancTiered) && !containsKey(hideSet, ancTiered)) {
-                return true;
-            }
-            PyramidResidencyCache.NodeEntry anc = cache.entry(ancTiered);
-            if (anc == null) {
-                continue;
-            }
-            if (anc.state == PyramidResidencyCache.NodeResidencyState.ACTIVE && !containsKey(hideSet, ancTiered)) {
-                return true;
-            }
-            if (pShift == 2 && anc.state == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
-                return true; // Resident split L2 parent owns backfilling via fillMissingSubCells.
-            }
-        }
-        return false;
     }
 
     private static void admitPacedRefinements(
@@ -2195,7 +1876,7 @@ public final class CutSetMaskSolver {
         return faceMask;
     }
 
-    private static UploadTicket buildNativeTicket(
+    static UploadTicket buildNativeTicket(
             long canonicalKey,
             ResidencyTier tier,
             int lodLevel,
@@ -2364,7 +2045,7 @@ public final class CutSetMaskSolver {
         return false;
     }
 
-    private static boolean containsKey(PrimitiveLongHashSet set, long key) {
+    static boolean containsKey(PrimitiveLongHashSet set, long key) {
         return !set.isEmpty() && set.contains(key);
     }
 
@@ -2414,13 +2095,13 @@ public final class CutSetMaskSolver {
         return false;
     }
 
-    private enum L0Coverage {
+    enum L0Coverage {
         NONE,
         PARTIAL,
         ALL_L0
     }
 
-    private static L0Coverage classifyL0Coverage(
+    static L0Coverage classifyL0Coverage(
             long canonicalKey, ColumnEmptyMaskView mask, PyramidDataSource dataSource) {
         long stripped = PackedNodeKey.stripTier(canonicalKey);
         int x0 = PackedNodeKey.originSectionX(stripped);
@@ -2501,7 +2182,7 @@ public final class CutSetMaskSolver {
         };
     }
 
-    private static double nearestHorizBoxDistSq(double minX, double minZ, double ext, double camX, double camZ) {
+    static double nearestHorizBoxDistSq(double minX, double minZ, double ext, double camX, double camZ) {
         double maxX = minX + ext;
         double maxZ = minZ + ext;
         double dx = camX < minX ? (minX - camX) : (camX > maxX ? (camX - maxX) : 0.0);

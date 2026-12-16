@@ -2,6 +2,8 @@ package dev.voxelc.lod;
 
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.lod.control.LodDesiredField;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.schema.layout.QuadDirection;
 import java.nio.ByteBuffer;
@@ -33,11 +35,20 @@ final class ClipmapAndVclodT0InvariantTest {
         assertEquals(5, LodParameterSolver.CLIPMAP_CASCADE_COUNT,
                 "LodParameterSolver must model exactly 5 Clipmap cascades (LOD 0..4)");
 
-        ConfigTable cfg = ConfigTable.defaults();
-        float[] rings = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
-        LodParameterSolver.solveClipmapRingRadiiBlocks(cfg, 1440, 1.428148f, rings);
+        LodDesiredField.CameraFieldInput cam = LodDesiredField.CameraFieldInput.standard(
+                0.0, 64.0, 0.0, 1.0, 0.0, 0.0,
+                70.0f, 70.0f, 1440, 12,
+                LodParameterSolver.effectiveHorizonDistanceChunks(ConfigTable.defaults()),
+                false, 1.0f, ConfigKey.CLIPMAP_MAX_LOD.defaultInt());
+        LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(cam);
+        float[] rings = {
+                (float) radii.r0Blocks(), (float) radii.r1Blocks(),
+                (float) radii.r2Blocks(), (float) radii.r3Blocks(), (float) radii.rMaxBlocks()
+        };
         assertTrue(LodParameterSolver.selectBaseLod(10_000.0, rings, 4) <= 4,
                 "Far horizon selection must never exceed LOD 4");
+        assertEquals(4, LodDesiredField.evaluateNode(cam, PackedNodeKey.pack(4, 30, 0, 0), 0, 0).desiredLod(),
+                "Far horizon desired LOD must saturate cleanly at LOD 4");
     }
 
     @Test

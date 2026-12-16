@@ -32,8 +32,8 @@ public final class VmaBufferFactory {
     public static final int MIN_STATIC_GENERAL_QUADS = 1_024;
     /** Dedicated toroidal 6-cascade {@code uClipmapVolume3D} VRAM footprint ({@code 6 * 128*64*128 * 4B = 24 MiB}). */
     public static final long CLIPMAP_VOLUME_3D_BYTES = 24L * 1024L * 1024L;
-    /** Hard 8 GB GPU VRAM ceiling for total Arena V3 pools + {@code ClipmapVolume3D} ({@code 1.8 GiB}). */
-    public static final long VRAM_8GB_ARENA_AND_VOLUME_CAP_BYTES = 1_932_735_283L;
+    /** Hard 8 GB GPU VRAM ceiling for total Arena V3 pools + {@code ClipmapVolume3D} ({@code 2.45 GiB = 2,508.8 MiB}). */
+    public static final long VRAM_8GB_ARENA_AND_VOLUME_CAP_BYTES = 2_630_667_468L;
 
     /** Decoupled Arena V3 pool capacities allowing Clipmap horizons within an 8 GB VRAM envelope. */
     public record ArenaCapacityConfig(

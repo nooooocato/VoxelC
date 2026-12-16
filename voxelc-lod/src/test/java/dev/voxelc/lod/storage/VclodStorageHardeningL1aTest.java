@@ -95,7 +95,7 @@ final class VclodStorageHardeningL1aTest {
     @Test
     void static1mDiskLruEvictsOldestAccessedWithinCapAndPersistsAcrossReopen(@TempDir Path tempDir)
             throws Exception {
-        assertEquals(256L * 1024L * 1024L, VclodStatic1mDiskLru.DEFAULT_MAX_BYTES);
+        assertEquals(1024L * 1024L * 1024L, VclodStatic1mDiskLru.DEFAULT_MAX_BYTES);
         BlockCompressor compressor = TestBlockCompressors.identity();
 
         long capBytes;
@@ -129,17 +129,26 @@ final class VclodStorageHardeningL1aTest {
                     "1m disk LRU bytes must stay bounded <= configured cap");
             assertTrue(store.fine1mDiskLruEvictions() >= 1L);
             assertTrue(store.hasPage(1, rx0, 0), "Recently read rx0 must survive LRU eviction");
-            assertFalse(store.hasPage(1, rx1, 0), "Oldest-accessed rx1 must be evicted first");
+            assertTrue(store.isFine1mLruTracked(rx0, 0), "Recently read rx0 must stay tracked as fine1m");
+            assertTrue(store.hasPage(1, rx1, 0), "Evicted rx1 must remain on disk downgraded in-place to 2m");
+            assertFalse(store.isFine1mLruTracked(rx1, 0), "Oldest-accessed rx1 must leave 1m LRU after downgrade");
+            assertTrue(store.loadPageConcurrent(
+                    1, rx1, 0, VclodCodec.IDENTITY_ID_RESOLVER, (_, _) -> false, false, scratch));
+            assertFalse(scratch.decoded().entryFine1m(0), "Evicted rx1 must decode as pure 2m (fine1m == false)");
             assertTrue(store.hasPage(1, rx2, 0), "Newly written rx2 must be retained");
+            assertTrue(store.isFine1mLruTracked(rx2, 0), "Newly written rx2 must remain tracked as fine1m");
         }
 
-        // Reconnect / reopen must restore exact LRU order so touching rx2 and adding rx3 evicts rx0.
+        // Reconnect / reopen must restore exact LRU order so touching rx2 and adding rx3 downgrades rx0.
         try (VclodPyramidDiskStore reopened = new VclodPyramidDiskStore(
                 storeDir, 256 * 1024L,
                 VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0x1234L, compressor, capBytes)) {
             assertTrue(reopened.hasPage(1, rx0, 0));
-            assertFalse(reopened.hasPage(1, rx1, 0));
+            assertTrue(reopened.isFine1mLruTracked(rx0, 0));
+            assertTrue(reopened.hasPage(1, rx1, 0));
+            assertFalse(reopened.isFine1mLruTracked(rx1, 0));
             assertTrue(reopened.hasPage(1, rx2, 0));
+            assertTrue(reopened.isFine1mLruTracked(rx2, 0));
 
             VclodPyramidDiskStore.ReaderScratch scratch = new VclodPyramidDiskStore.ReaderScratch();
             assertTrue(reopened.loadPageConcurrent(
@@ -147,9 +156,15 @@ final class VclodStorageHardeningL1aTest {
             reopened.writeLod1QuadrantUnbounded(rx3, 0, fine1mQuadrantNodes(rx3, 0, 4), VclodCodec.IDENTITY_KEY_LOOKUP);
 
             assertTrue(reopened.fine1mDiskLruBytes() <= capBytes);
-            assertFalse(reopened.hasPage(1, rx0, 0), "After reopen, older untouched rx0 must evict before rx2");
+            assertTrue(reopened.hasPage(1, rx0, 0), "Downgraded rx0 must keep 2m terrain on disk");
+            assertFalse(reopened.isFine1mLruTracked(rx0, 0), "After reopen, older untouched rx0 must downgrade before rx2");
+            assertTrue(reopened.loadPageConcurrent(
+                    1, rx0, 0, VclodCodec.IDENTITY_ID_RESOLVER, (_, _) -> false, false, scratch));
+            assertFalse(scratch.decoded().entryFine1m(0), "Downgraded rx0 must decode as pure 2m (fine1m == false)");
             assertTrue(reopened.hasPage(1, rx2, 0));
+            assertTrue(reopened.isFine1mLruTracked(rx2, 0));
             assertTrue(reopened.hasPage(1, rx3, 0));
+            assertTrue(reopened.isFine1mLruTracked(rx3, 0));
         }
     }
 

@@ -175,6 +175,54 @@ public final class PrimitiveLongObjectMap<V> {
         }
     }
 
+    /**
+     * Removes up to {@code count} keys from {@code keys[0..count)} under a single lock acquisition and a
+     * single copy-on-write {@link Table} rebuild (eliminating per-key table clones during cache trims).
+     *
+     * @return exact number of previously-present keys removed
+     */
+    public int removeBatch(long[] keys, int count) {
+        if (keys == null || count <= 0 || this.table.size == 0) {
+            return 0;
+        }
+        int limit = Math.min(count, keys.length);
+        synchronized (writeLock) {
+            Table<V> cur = this.table;
+            if (cur.size == 0) {
+                return 0;
+            }
+            int killCap = tableCapacityFor(limit);
+            long[] killSet = new long[killCap];
+            Arrays.fill(killSet, EMPTY_SLOT);
+            int killMask = killCap - 1;
+            boolean killSent = false;
+            int removed = 0;
+            for (int i = 0; i < limit; i++) {
+                long k = keys[i];
+                if (cur.get(k) == null) {
+                    continue;
+                }
+                if (k == EMPTY_SLOT) {
+                    if (!killSent) {
+                        killSent = true;
+                        removed++;
+                    }
+                } else if (insertKeyIntoSet(killSet, killMask, k)) {
+                    removed++;
+                }
+            }
+            if (removed == 0) {
+                return 0;
+            }
+            if (removed >= cur.size) {
+                clearLocked();
+                return cur.size;
+            }
+            this.table = buildWithRemoveBatch(cur, killSet, killMask, killSent, removed);
+            return removed;
+        }
+    }
+
     /** Replaces the entire table contents in a single atomic publication (O(n) batch rebuild). */
     public void replaceAll(long[] batchKeys, Object[] batchValues, int count) {
         synchronized (writeLock) {
@@ -269,6 +317,56 @@ public final class PrimitiveLongObjectMap<V> {
             }
         }
         return finalizeTable(ks, vs, mask, newSize, hasSent, sentVal);
+    }
+
+    private Table<V> buildWithRemoveBatch(
+            Table<V> cur, long[] killSet, int killMask, boolean killSent, int removedCount) {
+        int newSize = cur.size - removedCount;
+        int cap = tableCapacityFor(newSize);
+        long[] ks = new long[cap];
+        Arrays.fill(ks, EMPTY_SLOT);
+        Object[] vs = new Object[cap];
+        int mask = cap - 1;
+        boolean hasSent = cur.hasSentinel && !killSent;
+        V sentVal = hasSent ? cur.sentinelValue : null;
+        long[] oldKeys = cur.keys;
+        Object[] oldVals = cur.values;
+        for (int i = 0; i < oldKeys.length; i++) {
+            long k = oldKeys[i];
+            if (k != EMPTY_SLOT && !containsKeyInSet(killSet, killMask, k)) {
+                insertIntoArrays(ks, vs, mask, k, oldVals[i]);
+            }
+        }
+        return finalizeTable(ks, vs, mask, newSize, hasSent, sentVal);
+    }
+
+    private static boolean insertKeyIntoSet(long[] set, int mask, long key) {
+        int slot = mix(key) & mask;
+        while (true) {
+            long existing = set[slot];
+            if (existing == EMPTY_SLOT) {
+                set[slot] = key;
+                return true;
+            }
+            if (existing == key) {
+                return false;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    private static boolean containsKeyInSet(long[] set, int mask, long key) {
+        int slot = mix(key) & mask;
+        while (true) {
+            long existing = set[slot];
+            if (existing == key) {
+                return true;
+            }
+            if (existing == EMPTY_SLOT) {
+                return false;
+            }
+            slot = (slot + 1) & mask;
+        }
     }
 
     @SuppressWarnings("unchecked")

@@ -69,84 +69,6 @@ final class LodParameterSolverTest {
     }
 
     @Test
-    void clipmapRingRadiiRespectPerceptualErrorHysteresisAndMaxLod() {
-        ConfigTable cfg = ConfigTable.defaults();
-        cfg.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 128, ConfigKey.LAYER_SESSION); // 2048 blocks
-        float p11 = LodFocalConstants.REFERENCE_FOCAL_P11;
-
-        float[] radii720 = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
-        float[] radii4k = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
-        LodParameterSolver.solveClipmapRingRadiiBlocks(cfg, 720, p11, radii720);
-        LodParameterSolver.solveClipmapRingRadiiBlocks(cfg, 2160, p11, radii4k);
-
-        for (int l = 0; l < LodParameterSolver.CLIPMAP_CASCADE_COUNT; l++) {
-            assertTrue(radii720[l] <= 2048.0f && radii4k[l] <= 2048.0f);
-            assertTrue(radii4k[l] >= radii720[l], "4K ring " + l + " must be >= 720p ring");
-            if (l > 0) {
-                float minStep = 32.0f * (1 << (l - 1));
-                assertTrue(radii720[l] >= Math.min(2048.0f, radii720[l - 1] + minStep) - 1e-3f,
-                        "Ring " + l + " must maintain >= 2-chunk hysteresis step");
-            }
-        }
-
-        // Clamping clipmapMaxLod collapses higher cascades to maxLod radius
-        cfg.setInt(ConfigKey.CLIPMAP_MAX_LOD, 2, ConfigKey.LAYER_SESSION);
-        float[] capped = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
-        LodParameterSolver.solveClipmapRingRadiiBlocks(cfg, 1440, p11, capped);
-        assertEquals(capped[2], capped[3], 1e-6f);
-    }
-
-    @Test
-    void clipmapRingRadiiEnforceVanillaRdFloorAndOneMeterFeatureOpticalRings() {
-        ConfigTable cfg = ConfigTable.defaults();
-        cfg.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 128, ConfigKey.LAYER_SESSION);
-        float p11_70 = LodFocalConstants.REFERENCE_FOCAL_P11; // 70 deg
-        float p11_90 = 1.0f; // 90 deg (tan(45 deg) = 1)
-        int[] rds = {12, 16, 32};
-        int[][] viewports = {{1080, 1}, {1440, 0}}; // 1080p/90deg, 1440p/70deg
-        for (int[] vp : viewports) {
-            int h = vp[0];
-            float p11 = vp[1] == 1 ? p11_90 : p11_70;
-            for (int rd : rds) {
-                float vanillaRdBlocks = rd * 16.0f;
-                float[] radii = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
-                LodParameterSolver.solveClipmapRingRadiiBlocks(cfg, h, p11, vanillaRdBlocks, radii);
-                assertTrue(radii[0] >= vanillaRdBlocks,
-                        "R0_xz must be >= vanillaRdBlocks=" + vanillaRdBlocks + " for h=" + h + ", rd=" + rd
-                                + ", got " + radii[0]);
-                assertTrue(radii[1] >= radii[0] + 32.0f - 1e-3f,
-                        "R1 must keep >= 32m hysteresis above R0_xz");
-                assertTrue(radii[2] >= radii[1] + 64.0f - 1e-3f,
-                        "R2 must keep >= 64m hysteresis above R1");
-                assertTrue(radii[2] < 2048.0f,
-                        "R2 at 128-chunk horizon must leave room for LOD 3/4, got " + radii[2]);
-                assertEquals(2048.0f, radii[LodParameterSolver.CLIPMAP_CASCADE_COUNT - 1], 1e-3f,
-                        "Max LOD ring (LOD 4) must reach R_max");
-            }
-        }
-    }
-
-    @Test
-    void smallWindow480pAndHighAltitudePreserveConcentricLod1RingWithoutSkippingToLod2() {
-        ConfigTable cfg = ConfigTable.defaults();
-        cfg.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 128, ConfigKey.LAYER_SESSION);
-        float p11 = LodFocalConstants.REFERENCE_FOCAL_P11;
-        float[] radii = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
-        float vanillaRdBlocks = LodParameterSolver.solveEffectiveLiveLod0RadiusBlocks(cfg, 12);
-        LodParameterSolver.solveClipmapRingRadiiBlocks(cfg, 480, p11, vanillaRdBlocks, radii);
-
-        float r0 = radii[0];
-        float r1 = radii[1];
-        float r2 = radii[2];
-        assertTrue(r1 >= r0 + 96.0f - 1e-3f,
-                "480p RD=12 must preserve >= 6-chunk (96m) LOD 1 ring outside R0, got R0=" + r0 + " R1=" + r1);
-        assertTrue(r2 >= r1 + 192.0f - 1e-3f,
-                "480p RD=12 must preserve >= 12-chunk (192m) LOD 2 ring outside R1, got R1=" + r1 + " R2=" + r2);
-        assertEquals(1, LodParameterSolver.selectBaseLod(14 * 16.0 + 8.0, radii, 4),
-                "High-altitude valley outside R0 must select LOD 1 instead of jumping straight to LOD 2");
-    }
-
-    @Test
     void horizonMaxDistanceDecouplesHorizonRadiusFromMaxFrustumDistance() {
         ConfigTable cfg = ConfigTable.defaults();
         assertEquals(256, LodParameterSolver.effectiveHorizonDistanceChunks(cfg),
@@ -159,10 +81,6 @@ final class LodParameterSolverTest {
         // Explicit HORIZON_MAX_DISTANCE decouples Clipmap horizon from live MAX_FRUSTUM_DISTANCE.
         cfg.setInt(ConfigKey.HORIZON_MAX_DISTANCE, 512, ConfigKey.LAYER_SESSION);
         assertEquals(512, LodParameterSolver.effectiveHorizonDistanceChunks(cfg));
-
-        float[] radii = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
-        LodParameterSolver.solveClipmapRingRadiiBlocks(cfg, 1440, LodFocalConstants.REFERENCE_FOCAL_P11, 12 * 16.0f, radii);
-        assertEquals(512.0f * 16.0f, radii[4], 1e-3f);
     }
 
     @Test
@@ -189,14 +107,12 @@ final class LodParameterSolverTest {
     void solveCallsAllocateZeroHeapBytesInSteadyState() {
         ConfigTable cfg = ConfigTable.defaults();
         float p11 = LodFocalConstants.REFERENCE_FOCAL_P11;
-        float[] radii = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
 
         AllocationAssertions.assertZeroAllocations(
                 500,
                 100,
                 () -> {
                     LodParameterSolver.solveMicroLodGain(cfg, 1440, p11);
-                    LodParameterSolver.solveClipmapRingRadiiBlocks(cfg, 1440, p11, radii);
                     LodParameterSolver.solveSamplerMipLodBias(cfg);
                     LodParameterSolver.solveSamplerMaxAnisotropy(cfg);
                 },

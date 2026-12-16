@@ -192,15 +192,20 @@ final class Band1OpticalConvergenceContractTest {
                 StandardCharsets.UTF_8);
         assertTrue(rt.contains("MAT_CLASS_WATER")
                         && rt.contains("useGeneralSmoothLightGrid(gq)")
-                        && rt.contains("exp(-0.22")
-                        && rt.contains("convergedRgb")
-                        && rt.contains("0.74 * src.rgb"),
-                "raster_translucent must converge static water radiance (0.74 + Beer-Lambert seabed) to LOD 1");
+                        && rt.contains("xzSq + camRelPos.y * camRelPos.y")
+                        && rt.contains("exp(-0.16 * rayThickness)")
+                        && rt.contains("seabedScale = lerp(1.0, seabedAtten, convT)")
+                        && rt.contains("src.a * src.rgb + ((1.0 - src.a) * seabedScale) * accum.rgb"),
+                "raster_translucent must converge static water monotonically in post-SrcOver space using 3D rayThickness and src.a-matched weighting");
         // Verify zero off-pixel RWTexture2D reads (only uOutDepth[uint2(px, py)], uOutColor[pixelCoord], uOutDepth[pixelCoord])
         assertFalse(rt.contains("+ 1") && rt.contains("uOutDepth["),
                 "raster_translucent must never issue off-pixel RWTexture2D reads");
-        assertTrue(rt.contains("smoothstep(0.52 * rLive, 0.74 * rLive, waterDist)"),
-                "raster_translucent frontierClamp must complete water convergence well before the L0->L1 chunk seam");
+        assertTrue(rt.contains("smoothstep(0.72 * rLive, 0.96 * rLive, waterHorizDist * rcp(gain))"),
+                "raster_translucent must push water convergence strictly to the outer L0 frontier [0.72, 0.96] * R_live");
+        assertFalse(rt.contains("0.22 * rLive") || rt.contains("0.52 * rLive"),
+                "raster_translucent must not retain premature near/mid-L0 opaque water ring ramps");
+        assertFalse(rt.contains("0.74 * src.rgb") || rt.contains("lerp(src.rgb, convergedRgb, convT)"),
+                "raster_translucent must not apply quadratic pre-SrcOver or hardcoded 0.74 water convergence");
 
         String v2Types = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/v2_types.slang"),
@@ -212,7 +217,7 @@ final class Band1OpticalConvergenceContractTest {
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_voxel.slang"),
                 StandardCharsets.UTF_8);
         assertTrue(blitVoxel.contains("rayDepth") && blitVoxel.contains("exp(-0.22 * rayDepth)"),
-                "blit_voxel macro water must match raster_translucent Beer-Lambert exp(-0.22 * rayDepth) attenuation");
+                "blit_voxel macro water must keep Beer-Lambert exp(-0.22 * rayDepth) attenuation");
         assertFalse(blitVoxel.contains("exp(-0.14 * effDepth)"),
                 "blit_voxel must drop extra exp(-0.14 * effDepth) multiplier for L0<->L1 parity");
         assertFalse(blitVoxel.contains("texLuma * 0.92"),
@@ -226,6 +231,156 @@ final class Band1OpticalConvergenceContractTest {
         CompiledArtifact blitSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/blit_voxel", "blitVoxelMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(blitSpirv.bytecode());
+    }
+
+    @Test
+    void waterConvergenceIsStrictlyMonotonicWithZeroHaloAnd3dRayThickness() {
+        // 1. Outer-frontier ramp [0.72, 0.96] * R_live: strictly 0.0 across all near/mid L0 water.
+        for (int rd : new int[]{5, 8, 12, 16, 32}) {
+            double rLive = rd * 16.0;
+            assertEquals(0.0, evalWaterConvT(0.0, rLive, 1.0), 1e-9);
+            assertEquals(0.0, evalWaterConvT(0.50 * rLive, rLive, 1.0), 1e-9);
+            assertEquals(0.0, evalWaterConvT(0.72 * rLive, rLive, 1.0), 1e-9);
+            assertTrue(evalWaterConvT(0.84 * rLive, rLive, 1.0) > 0.49
+                    && evalWaterConvT(0.84 * rLive, rLive, 1.0) < 0.51);
+            assertEquals(1.0, evalWaterConvT(0.96 * rLive, rLive, 1.0), 1e-9);
+            assertEquals(1.0, evalWaterConvT(rLive, rLive, 1.0), 1e-9);
+            // Wide FOV (gain < 1.0) must never pull the convergence ring inward into mid-L0.
+            assertEquals(0.0, evalWaterConvT(0.70 * rLive, rLive, 0.49), 1e-9);
+            // Spyglass zoom (gain = 10.0) restores crystal-clear underwater detail across L0.
+            assertEquals(0.0, evalWaterConvT(0.95 * rLive, rLive, 10.0), 1e-9);
+        }
+        // Regression guard for Bug 1a coral reef repro distances (RD=12: 20m, 65m, 70m, 106m; RD=8: 20m, 70m).
+        for (double dist : new double[]{20.0, 65.0, 70.0, 106.0}) {
+            assertEquals(0.0, evalWaterConvT(dist, 12 * 16.0, 1.0), 1e-9,
+                    "RD=12 near/mid L0 coral reef at " + dist + "m must have convT == 0.0");
+        }
+        assertEquals(0.0, evalWaterConvT(70.0, 8 * 16.0, 1.0), 1e-9,
+                "RD=8 reef after moving 50m back (70m) must stay at convT == 0.0");
+
+        // 2. Strict per-channel RGB monotonicity with zero mid-ramp bright cyan halo bump.
+        double[][] waterColors = {
+                {0.20, 0.62, 0.70}, // warm coral ocean
+                {0.18, 0.36, 0.72}, // cold deep ocean
+                {0.25, 0.52, 0.40}, // swamp/mangrove
+                {0.30, 0.78, 0.85}  // tropical turquoise
+        };
+        double[][] seabedColors = {
+                {0.60, 0.48, 0.11}, // bright yellow coral
+                {0.38, 0.31, 0.17}, // sand reef
+                {0.05, 0.06, 0.07}, // deep ocean gravel
+                {0.18, 0.36, 0.20}  // seagrass/kelp
+        };
+        double[] alphas = {0.60, 0.68, 0.74, 0.80, 0.85};
+        double[] thicknesses = {0.5, 2.0, 5.0, 10.0, 20.0, 32.0};
+
+        for (double[] srcRgb : waterColors) {
+            for (double[] bgRgb : seabedColors) {
+                for (double srcA : alphas) {
+                    for (double rayThickness : thicknesses) {
+                        double seabedAtten = Math.exp(-0.16 * rayThickness);
+                        double[] out0 = evalPostSrcOverWaterRgb(srcRgb, srcA, bgRgb, seabedAtten, 0.0);
+                        double[] out1 = evalPostSrcOverWaterRgb(srcRgb, srcA, bgRgb, seabedAtten, 1.0);
+                        double[] prev = out0;
+                        for (int step = 1; step <= 100; step++) {
+                            double convT = step / 100.0;
+                            double[] cur = evalPostSrcOverWaterRgb(srcRgb, srcA, bgRgb, seabedAtten, convT);
+                            for (int c = 0; c < 3; c++) {
+                                double expectedLinear = out0[c] + (out1[c] - out0[c]) * convT;
+                                assertEquals(expectedLinear, cur[c], 1e-9,
+                                        "Post-SrcOver convergence must be strictly linear in convT");
+                                double lo = Math.min(out0[c], out1[c]) - 1e-9;
+                                double hi = Math.max(out0[c], out1[c]) + 1e-9;
+                                assertTrue(cur[c] >= lo && cur[c] <= hi,
+                                        "Channel " + c + " overshot endpoint bounds (halo bump)");
+                                if (out1[c] <= out0[c]) {
+                                    assertTrue(cur[c] <= prev[c] + 1e-9,
+                                            "Channel " + c + " must be monotonically non-increasing");
+                                } else {
+                                    assertTrue(cur[c] >= prev[c] - 1e-9,
+                                            "Channel " + c + " must be monotonically non-decreasing");
+                                }
+                            }
+                            prev = cur;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Verify legacy quadratic pre-SrcOver formula DID produce a mid-ramp overshoot bump on cyan water.
+        double[] legacySrc = {0.20, 0.62, 0.70};
+        double[] legacyBg = {0.02, 0.02, 0.02};
+        double legacyA = 0.74;
+        double legacyAtten = Math.exp(-0.22 * 12.0);
+        double legacyB0 = legacySrc[2] * legacyA + legacyBg[2] * (1.0 - legacyA);
+        double legacyConvB = 0.74 * legacySrc[2] + 0.26 * legacyAtten * legacyBg[2];
+        double legacyMidB = (legacySrc[2] + (legacyConvB - legacySrc[2]) * 0.5) * (legacyA + (1.0 - legacyA) * 0.5)
+                + legacyBg[2] * (1.0 - (legacyA + (1.0 - legacyA) * 0.5));
+        assertTrue(legacyMidB > Math.max(legacyB0, legacyConvB) + 0.005,
+                "Sanity check: legacy pre-SrcOver formula overshoots endpoints at convT=0.5");
+
+        // 3. 3D rayThickness matches exact geometric slant depth dVert / sin(pitch) across all viewing angles.
+        double nearPlane = 0.05;
+        for (double dVert : new double[]{1.0, 3.0, 8.0}) {
+            for (double pitchDeg : new double[]{15.0, 30.0, 45.0, 60.0, 80.0}) {
+                double sinP = Math.sin(Math.toRadians(pitchDeg));
+                double cosP = Math.cos(Math.toRadians(pitchDeg));
+                double camHeight = 40.0;
+                double rayDist3d = camHeight / sinP;
+                double horizDist = rayDist3d * cosP;
+                double exactSlantDepth = dVert / sinP;
+                // Reversed-Z ratio along the same pixel ray equals (rayDist3d + exactSlantDepth) / rayDist3d.
+                double waterRevZ = nearPlane / rayDist3d;
+                double bgRevZ = nearPlane / (rayDist3d + exactSlantDepth);
+                double computed3d = Math.clamp(rayDist3d * (waterRevZ / bgRevZ - 1.0), 0.0, 32.0);
+                assertEquals(Math.min(exactSlantDepth, 32.0), computed3d, 1e-6,
+                        "3D rayThickness must match exact slant path at pitch=" + pitchDeg);
+                if (pitchDeg >= 60.0) {
+                    double legacyHoriz = horizDist * (waterRevZ / bgRevZ - 1.0);
+                    assertTrue(legacyHoriz < exactSlantDepth * 0.51,
+                            "Legacy horizontal waterDist understated rayThickness by cos(pitch) at steep angles");
+                }
+            }
+        }
+
+        // 4. L0 outer-rim (convT = 1.0) vs L1 Pack-0 macro water optical parity across shallow & deep water.
+        for (double sinElev : new double[]{0.30, 0.70}) {
+            double invSinElev = 1.0 / Math.clamp(sinElev, 0.24, 1.0);
+            for (int depthBlocks : new int[]{1, 2, 3, 5, 12}) {
+                // Approximate MC underwater skyLight darkening (-1 skyLight/m) on L0 seabed radiance.
+                int sky = Math.max(0, 15 - depthBlocks);
+                double mcSkyNorm = (sky / 15.0) / (4.0 - 3.0 * (sky / 15.0));
+                double mcUnderWaterFactor = 0.08 + 0.92 * Math.pow(mcSkyNorm, 0.75);
+                double rayThickness = Math.clamp(depthBlocks * invSinElev, 0.0, 32.0);
+                double l0SeabedTerm = 0.26 * Math.exp(-0.16 * rayThickness) * mcUnderWaterFactor;
+
+                double effDepth = depthBlocks + depthBlocks * depthBlocks * 0.0625;
+                double l1SeabedTerm = 0.26 * Math.exp(-0.22 * (effDepth * invSinElev));
+                assertTrue(Math.abs(l0SeabedTerm - l1SeabedTerm) <= 0.025,
+                        "L0/L1 seabed transmission parity must stay within 0.025 RGB (depth="
+                                + depthBlocks + ", sinElev=" + sinElev + "): L0=" + l0SeabedTerm + ", L1=" + l1SeabedTerm);
+            }
+        }
+    }
+
+    private static double evalWaterConvT(double waterHorizDist, double rLive, double focalGain) {
+        double gain = Math.max(focalGain, 1.0);
+        double edge0 = 0.72 * rLive;
+        double edge1 = 0.96 * rLive;
+        double x = waterHorizDist / gain;
+        double t = Math.clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+        return t * t * (3.0 - 2.0 * t);
+    }
+
+    private static double[] evalPostSrcOverWaterRgb(
+            double[] srcRgb, double srcA, double[] bgRgb, double seabedAtten, double convT) {
+        double seabedScale = 1.0 + (seabedAtten - 1.0) * convT;
+        return new double[]{
+                srcA * srcRgb[0] + ((1.0 - srcA) * seabedScale) * bgRgb[0],
+                srcA * srcRgb[1] + ((1.0 - srcA) * seabedScale) * bgRgb[1],
+                srcA * srcRgb[2] + ((1.0 - srcA) * seabedScale) * bgRgb[2]
+        };
     }
 
     @Test

@@ -23,17 +23,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class VolumetricSidecarTest {
 
     @Test
-    void geometryEpochBumpedToFiveAndRejectsLegacyEpochFourPages() {
-        assertEquals(5, VclodV5Codec.CURRENT_GEOMETRY_EPOCH);
+    void geometryEpochBumpedToSixAndRejectsLegacyEpochPages() {
+        assertEquals(6, VclodV5Codec.CURRENT_GEOMETRY_EPOCH);
         ByteBuffer hdr = ByteBuffer.allocate(VclodV5Codec.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
-        VclodV5Codec.writeHeader(hdr, 0, 3, 0L, 1, 64, 0);
-        VclodV5Codec.PageHeader parsed3 = VclodV5Codec.parseAndValidateHeader(
-                hdr, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L);
-        assertEquals(VclodV5Codec.HeaderStatus.HARD_DROP_GEOMETRY_EPOCH, parsed3.status());
-        VclodV5Codec.writeHeader(hdr, 0, 4, 0L, 1, 64, 0);
-        VclodV5Codec.PageHeader parsed4 = VclodV5Codec.parseAndValidateHeader(
-                hdr, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L);
-        assertEquals(VclodV5Codec.HeaderStatus.HARD_DROP_GEOMETRY_EPOCH, parsed4.status());
+        for (int legacyEpoch = 3; legacyEpoch <= 5; legacyEpoch++) {
+            VclodV5Codec.writeHeader(hdr, 0, legacyEpoch, 0L, 1, 64, 0);
+            VclodV5Codec.PageHeader parsed = VclodV5Codec.parseAndValidateHeader(
+                    hdr, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L);
+            assertEquals(VclodV5Codec.HeaderStatus.HARD_DROP_GEOMETRY_EPOCH, parsed.status());
+        }
     }
 
     @Test

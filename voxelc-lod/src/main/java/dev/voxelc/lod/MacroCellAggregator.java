@@ -843,24 +843,30 @@ public final class MacroCellAggregator {
     }
 
     private static final class CellAccum {
+        private static final int MAX_OVERLAY_BUCKETS = 8;
         int n, slice, vol;
         int[] colVerticalCounts = new int[256];
         final float[] transX = new float[256];
         final float[] transY = new float[256];
         final float[] transZ = new float[256];
         final long[] floraColSeen = new long[4];
+        final long[] thinOverlayColSeen = new long[4];
+        final int[] overlaySids = new int[MAX_OVERLAY_BUCKETS];
+        final int[] overlayCounts = new int[MAX_OVERLAY_BUCKETS];
         final int[] solidOuterSid = new int[6 * 256];
         final boolean[] solidOuterExposed = new boolean[6 * 256];
         final VoteChannel solid = new VoteChannel(), fluid = new VoteChannel();
         final VoteChannel canopy = new VoteChannel(), column = new VoteChannel();
         int glassCount, portalCount, staticBeCount, maxEmit, maxHaloBlk, emissiveCount, maxVerticalCol, maxSpecialY, fluidExposedToAir;
         int solidFillCount, maxSolidY, fallbackArgb, aboveFullOpaqueCount;
+        int floraColCount, thinOverlayColCount, overlayBucketCount;
         final int[] fallbackMats6 = new int[6], specialMats6 = new int[6];
         int fallbackTintMask, specialTintMask;
         boolean hasFallbackSolid, hasSpecialMat, hasBoundarySolid, sawBeaconEmitter;
         int naturalLeafSamples, verticalLogCount, structureCount, maxBoundarySolidY;
         int specialArgb;
         double sigmaTotal, trunkSupportSigma, floraWeightedSum, floraR, floraG, floraB, floraColorW;
+        double overlayR, overlayG, overlayB;
 
         void reset(int cellDim) {
             this.n = cellDim; this.slice = cellDim * cellDim; this.vol = slice * cellDim;
@@ -876,17 +882,20 @@ public final class MacroCellAggregator {
                 Arrays.fill(solidOuterExposed, base, base + rayLen, false);
             }
             Arrays.fill(floraColSeen, 0L);
+            Arrays.fill(thinOverlayColSeen, 0L);
             Arrays.fill(fallbackMats6, 0);
             Arrays.fill(specialMats6, 0);
             solid.reset(); fluid.reset(); canopy.reset(); column.reset();
             glassCount = portalCount = staticBeCount = maxEmit = maxHaloBlk = emissiveCount = maxVerticalCol = fluidExposedToAir = 0;
             solidFillCount = fallbackTintMask = specialTintMask = aboveFullOpaqueCount = 0;
+            floraColCount = thinOverlayColCount = overlayBucketCount = 0;
             naturalLeafSamples = verticalLogCount = structureCount = 0;
             maxSolidY = maxSpecialY = maxBoundarySolidY = -1;
             hasFallbackSolid = hasSpecialMat = hasBoundarySolid = sawBeaconEmitter = false;
             fallbackArgb = 0xFFFFFFFF;
             specialArgb = 0xFF99CCFF;
             sigmaTotal = trunkSupportSigma = floraWeightedSum = floraR = floraG = floraB = floraColorW = 0.0;
+            overlayR = overlayG = overlayB = 0.0;
         }
 
         void recordSolidOuter(int dir, int col, int sid, boolean exposed) {
@@ -935,10 +944,14 @@ public final class MacroCellAggregator {
             if (colIdx >= 0 && colIdx < 256) {
                 int w = colIdx >>> 6;
                 long bit = 1L << (colIdx & 63);
-                if (isUpperDouble && (floraColSeen[w] & bit) != 0L) {
-                    return;
+                if ((floraColSeen[w] & bit) != 0L) {
+                    if (isUpperDouble) {
+                        return;
+                    }
+                } else {
+                    floraColSeen[w] |= bit;
+                    floraColCount++;
                 }
-                floraColSeen[w] |= bit;
             }
             double term = Math.max(0.12f, height) * Math.max(0.15f, cov);
             floraWeightedSum += term;
@@ -947,6 +960,56 @@ public final class MacroCellAggregator {
             floraB += (argb & 0xFF) * term;
             floraColorW += term;
         }
+
+        void addThinOverlay(int colIdx, int sid, int argb) {
+            if (colIdx >= 0 && colIdx < 256) {
+                int w = colIdx >>> 6;
+                long bit = 1L << (colIdx & 63);
+                if ((thinOverlayColSeen[w] & bit) != 0L) {
+                    return;
+                }
+                thinOverlayColSeen[w] |= bit;
+            }
+            thinOverlayColCount++;
+            overlayR += (argb >>> 16) & 0xFF;
+            overlayG += (argb >>> 8) & 0xFF;
+            overlayB += argb & 0xFF;
+            for (int i = 0; i < overlayBucketCount; i++) {
+                if (overlaySids[i] == sid) {
+                    overlayCounts[i]++;
+                    return;
+                }
+            }
+            if (overlayBucketCount < MAX_OVERLAY_BUCKETS) {
+                overlaySids[overlayBucketCount] = sid;
+                overlayCounts[overlayBucketCount] = 1;
+                overlayBucketCount++;
+            }
+        }
+
+        int dominantThinOverlaySid() {
+            int bestSid = 0;
+            int bestCount = 0;
+            for (int i = 0; i < overlayBucketCount; i++) {
+                if (overlayCounts[i] > bestCount) {
+                    bestCount = overlayCounts[i];
+                    bestSid = overlaySids[i];
+                }
+            }
+            return bestSid;
+        }
+
+        int averageOverlayArgb() {
+            int count = Math.max(1, thinOverlayColCount);
+            return packRgb((int) Math.round(overlayR / count),
+                    (int) Math.round(overlayG / count), (int) Math.round(overlayB / count));
+        }
+    }
+
+    private static boolean isOpaqueThinOverlay(long flags) {
+        return BlockStateFlagBit.THIN_OVERLAY.isSet(flags)
+                && !BlockStateFlagBit.SURFACE_FLORA.isSet(flags)
+                && !BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags);
     }
 
     private static int accumulateInteriorVoxels(
@@ -1056,6 +1119,9 @@ public final class MacroCellAggregator {
             acc.fluid.recordAllDirs(descriptors, sid, flags, tinted, false, translucent, topLayer ? 2 : 1,
                     tinted ? MacroVoxelDownsampler.multiplyArgb(rawArgb, waterTintArgb) : rawArgb,
                     rawArgb, y, topLayer);
+        } else if (isOpaqueThinOverlay(flags)) {
+            int overlayArgb = tinted ? MacroVoxelDownsampler.multiplyArgb(rawArgb, grassTintArgb) : rawArgb;
+            acc.addThinOverlay(colIdx, sid, overlayArgb);
         } else if (DecoRoutingPolicy.splatsIntoStream0Surface(flags)) {
             float avgH = descriptors.floraAvgHeightBlocks(sid);
             if (BlockStateFlagBit.MACRO_VERTICAL_RIBBON.isSet(flags)) {
@@ -1167,7 +1233,12 @@ public final class MacroCellAggregator {
                 }
             }
             anyFluidAbove |= BlockStateFlagBit.FLUID.isSet(flags);
-            if (DecoRoutingPolicy.splatsIntoStream0Surface(flags)) {
+            if (isOpaqueThinOverlay(flags)) {
+                int argb = descriptors.proxyArgb(sid);
+                int overlayArgb = BlockStateFlagBit.BIOME_TINTED.isSet(flags)
+                        ? MacroVoxelDownsampler.multiplyArgb(argb, grassTintArgb) : argb;
+                acc.addThinOverlay(i, sid, overlayArgb);
+            } else if (DecoRoutingPolicy.splatsIntoStream0Surface(flags)) {
                 int argb = descriptors.proxyArgb(sid);
                 // 2-block tall flora carry: upper half sitting on the cell top carries full ribbon height.
                 float carryH = BlockStateFlagBit.MACRO_VERTICAL_RIBBON.isSet(flags)
@@ -1364,6 +1435,7 @@ public final class MacroCellAggregator {
         int rayLen = Math.min(acc.slice, 256);
         int dstBase = idx * 6;
         int tintMask = 0;
+        int exposedTopSolidCols = 0;
         for (int d = 0; d < 6; d++) {
             boolean isHorizontalSide = (d == 0 || d == 1 || d == 4 || d == 5);
             int offBase = d * 256;
@@ -1378,6 +1450,9 @@ public final class MacroCellAggregator {
                 int sid = acc.solidOuterSid[offBase + col];
                 if (sid == 0 || (hasExposedRay && !acc.solidOuterExposed[offBase + col])) {
                     continue;
+                }
+                if (d == 2) {
+                    exposedTopSolidCols++;
                 }
                 long vf = descriptors.flags(sid);
                 if (lodLevel >= 2 && isHorizontalSide && isTopRimmedSoilState(descriptors, sid, vf)) {
@@ -1407,19 +1482,37 @@ public final class MacroCellAggregator {
         int sideColor = (tintMask & 0b111011) != 0 ? grassTintArgb : 0xFFFFFFFF;
         boolean splatted = false;
 
-        double normFlora = acc.floraWeightedSum / (double) acc.slice;
-        if (normFlora > 1e-4 && acc.floraColorW > 1e-6) {
-            float cov = Math.clamp((float) (1.0 - Math.exp(-MacroVoxelDownsampler.FLORA_SPLAT_KAPPA * normFlora)), 0.0f, 0.75f);
-            int fArgb = packRgb((int) Math.round(acc.floraR / acc.floraColorW),
-                    (int) Math.round(acc.floraG / acc.floraColorW), (int) Math.round(acc.floraB / acc.floraColorW));
-            volumeAlbedo = MacroVoxelDownsampler.lerpArgb(volumeAlbedo, fArgb, cov);
-            if (cov >= 0.08f) {
-                int covAlpha = Math.clamp(Math.round(cov * 255.0f), 1, 191);
-                boolean topTinted = (tintMask & (1 << 2)) != 0;
-                int splatRgb = topTinted ? MacroVoxelDownsampler.lerpArgb(grassTintArgb, fArgb, cov) : fArgb;
-                topColor = (covAlpha << 24) | (splatRgb & 0x00FFFFFF);
-                tintMask |= (1 << 2);
-                splatted = true;
+        int topOpenSolidCols = Math.max(1, exposedTopSolidCols > acc.aboveFullOpaqueCount
+                ? (exposedTopSolidCols - acc.aboveFullOpaqueCount)
+                : exposedTopSolidCols);
+        int promotedOverlaySid = resolvePromotedThinOverlaySid(acc, topOpenSolidCols);
+        int promotedOverlayMat = promotedOverlaySid > 0 ? resolveDirMat(descriptors, promotedOverlaySid, 2) : 0;
+        if (promotedOverlayMat > 0) {
+            out.faceMat6[dstBase + 2] = promotedOverlayMat;
+            boolean ovTinted = resolveDirTinted(descriptors, promotedOverlaySid, descriptors.flags(promotedOverlaySid), 2);
+            tintMask = ovTinted ? (tintMask | (1 << 2)) : (tintMask & ~(1 << 2));
+            topColor = ovTinted ? grassTintArgb : 0xFFFFFFFF;
+            float ovFrac = Math.clamp((float) acc.thinOverlayColCount / (float) topOpenSolidCols, 0.5f, 1.0f);
+            volumeAlbedo = MacroVoxelDownsampler.lerpArgb(volumeAlbedo, acc.averageOverlayArgb(), ovFrac);
+        } else {
+            if (acc.thinOverlayColCount > 0) {
+                float ovFrac = Math.clamp((float) acc.thinOverlayColCount / (float) topOpenSolidCols, 0.0f, 1.0f) * 0.5f;
+                volumeAlbedo = MacroVoxelDownsampler.lerpArgb(volumeAlbedo, acc.averageOverlayArgb(), ovFrac);
+            }
+            double normFlora = acc.floraWeightedSum / (double) acc.slice;
+            if (normFlora > 1e-4 && acc.floraColorW > 1e-6) {
+                float cov = Math.clamp((float) (1.0 - Math.exp(-MacroVoxelDownsampler.FLORA_SPLAT_KAPPA * normFlora)), 0.0f, 0.75f);
+                int fArgb = packRgb((int) Math.round(acc.floraR / acc.floraColorW),
+                        (int) Math.round(acc.floraG / acc.floraColorW), (int) Math.round(acc.floraB / acc.floraColorW));
+                volumeAlbedo = MacroVoxelDownsampler.lerpArgb(volumeAlbedo, fArgb, cov);
+                if (cov >= 0.08f) {
+                    int covAlpha = Math.clamp(Math.round(cov * 255.0f), 1, 191);
+                    boolean topTinted = (tintMask & (1 << 2)) != 0;
+                    int splatRgb = topTinted ? MacroVoxelDownsampler.lerpArgb(grassTintArgb, fArgb, cov) : fArgb;
+                    topColor = (covAlpha << 24) | (splatRgb & 0x00FFFFFF);
+                    tintMask |= (1 << 2);
+                    splatted = true;
+                }
             }
         }
         out.setFaceTintMask(idx, tintMask);
@@ -1439,6 +1532,15 @@ public final class MacroCellAggregator {
                 topColor, sideColor, volumeAlbedo, 3, acc.maxEmit,
                 packCellDrop4(acc.n, maxY), 0, op, skyVis, 0f, 0f,
                 alphaX, alphaY, alphaZ, solidFill, 0.0f);
+    }
+
+    private static int resolvePromotedThinOverlaySid(CellAccum acc, int topOpenSolidCols) {
+        if (acc.thinOverlayColCount > 0
+                && acc.thinOverlayColCount * 2 >= topOpenSolidCols
+                && acc.thinOverlayColCount > acc.floraColCount) {
+            return acc.dominantThinOverlaySid();
+        }
+        return 0;
     }
 
     private static int packCellDrop4(int cellDim, int maxFilledY) {

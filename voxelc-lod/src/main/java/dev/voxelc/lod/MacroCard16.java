@@ -317,28 +317,31 @@ public final class MacroCard16 {
         float ux, uy, uz, vx, vy, vz, nx, ny, nz;
         int normalDirHint;
         switch (orient) {
-            case 0 -> { // EAST (+X)
-                ux = 0f; uy = 0f; uz = spanU; vx = 0f; vy = spanV; vz = 0f;
+            case 0 -> { // EAST (+X): origin at +spanU along Z, edgeU=-Z, edgeV=+Y -> cross(u,v) = +X
+                oz += spanU;
+                ux = 0f; uy = 0f; uz = -spanU; vx = 0f; vy = spanV; vz = 0f;
                 nx = 1f; ny = 0f; nz = 0f; normalDirHint = QuadDirection.EAST.dir();
             }
-            case 1 -> { // WEST (-X)
+            case 1 -> { // WEST (-X): edgeU=+Z, edgeV=+Y -> cross(u,v) = -X
                 ux = 0f; uy = 0f; uz = spanU; vx = 0f; vy = spanV; vz = 0f;
                 nx = -1f; ny = 0f; nz = 0f; normalDirHint = QuadDirection.WEST.dir();
             }
-            case 2 -> { // UP (+Y)
-                ux = spanU; uy = 0f; uz = 0f; vx = 0f; vy = 0f; vz = spanV;
+            case 2 -> { // UP (+Y): origin at +spanV along Z, edgeU=+X, edgeV=-Z -> cross(u,v) = +Y
+                oz += spanV;
+                ux = spanU; uy = 0f; uz = 0f; vx = 0f; vy = 0f; vz = -spanV;
                 nx = 0f; ny = 1f; nz = 0f; normalDirHint = QuadDirection.UP.dir();
             }
-            case 3 -> { // DOWN (-Y)
+            case 3 -> { // DOWN (-Y): edgeU=+X, edgeV=+Z -> cross(u,v) = -Y
                 ux = spanU; uy = 0f; uz = 0f; vx = 0f; vy = 0f; vz = spanV;
                 nx = 0f; ny = -1f; nz = 0f; normalDirHint = QuadDirection.DOWN.dir();
             }
-            case 4 -> { // SOUTH (+Z)
+            case 4 -> { // SOUTH (+Z): edgeU=+X, edgeV=+Y -> cross(u,v) = +Z
                 ux = spanU; uy = 0f; uz = 0f; vx = 0f; vy = spanV; vz = 0f;
                 nx = 0f; ny = 0f; nz = 1f; normalDirHint = QuadDirection.SOUTH.dir();
             }
-            case 5 -> { // NORTH (-Z)
-                ux = spanU; uy = 0f; uz = 0f; vx = 0f; vy = spanV; vz = 0f;
+            case 5 -> { // NORTH (-Z): origin at +spanU along X, edgeU=-X, edgeV=+Y -> cross(u,v) = -Z
+                ox += spanU;
+                ux = -spanU; uy = 0f; uz = 0f; vx = 0f; vy = spanV; vz = 0f;
                 nx = 0f; ny = 0f; nz = -1f; normalDirHint = QuadDirection.NORTH.dir();
             }
             case ORIENT_DIAGONAL_A -> { // Diagonal (+X,+Z) storing axis-aligned spanU
@@ -409,10 +412,10 @@ public final class MacroCard16 {
                 v1 = uv[3];
             }
         }
-        // Vertical cards have edgeV pointing UP (+Y), whereas Vulkan/MC sprite V=v0 is TOP and V=v1 is BOTTOM.
-        boolean isHorizontalCard = (orient == 2 || orient == 3);
-        float uvOriginV = isHorizontalCard ? v0 : v1;
-        float uvAxisVV = isHorizontalCard ? (v1 - v0) : (v0 - v1);
+        // Vertical cards sweep +Y (bottom v1 -> top v0); UP sweeps -Z (south v1 -> north v0);
+        // DOWN sweeps +Z matching QuadDirection.DOWN blitStSignY=-1 (north v1 -> south v0).
+        float uvOriginV = v1;
+        float uvAxisVV = v0 - v1;
         float tileScaleU = 1.0f / (float) (1 << unpackTilePitchLog2U(w3));
         float tileScaleV = 1.0f / (float) (1 << unpackTilePitchLog2V(w3));
         int tileSpanU = Math.clamp(Math.round(spanU * tileScaleU), 1, 255);

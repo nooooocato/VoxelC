@@ -166,10 +166,14 @@ public final class MacroStream1ProxyExtractor {
         for (int y = 0; y < 16; y += step) {
             for (int z = 0; z < 16; z += step) {
                 for (int x = 0; x < 16; x += step) {
-                    int repSid = findRepresentativeP0State(snapshot, halo, x, y, z, step, desc);
-                    if (repSid <= 0) {
+                    long bounds = findP0SubcellBounds(snapshot, halo, x, y, z, step, desc);
+                    if (bounds == 0L) {
                         continue;
                     }
+                    int repSid = (int) (bounds >>> 16);
+                    int minY = (int) ((bounds >>> 8) & 0xFF);
+                    int maxY = (int) (bounds & 0xFF);
+                    int spanY = maxY - minY + 1;
                     long flags = desc.flags(repSid);
                     boolean isPortal = BlockStateFlagBit.PORTAL_EMISSIVE.isSet(flags);
                     boolean isThinPane = isPortal || !BlockStateFlagBit.BLOCKS_MOTION.isSet(flags)
@@ -180,28 +184,28 @@ public final class MacroStream1ProxyExtractor {
                     }
                     // Texture already carries glass/portal color; never double-multiply proxyArgb.
                     int tint = 0xFFFFFF;
-                    int packedL = snapshot.packedLight(x, y, z);
+                    int packedL = snapshot.packedLight(x, maxY, z);
                     int sky = (packedL >>> 4) & 0xF;
                     int blk = Math.max(packedL & 0xF, desc.lightEmission(repSid));
                     int emit1 = isPortal || desc.lightEmission(repSid) >= 8 ? 1 : 0;
 
                     for (int d = 0; d < 6; d++) {
-                        int nx = x + DIR_DX[d] * step;
-                        int ny = y + DIR_DY[d] * step;
-                        int nz = z + DIR_DZ[d] * step;
-                        if (isNeighborSameP0OrSolidHull(snapshot, halo, hull, nx, ny, nz, step, isPortal, desc)) {
+                        if (isP0FaceOccluded(snapshot, halo, hull, x, y, minY, maxY, z, step, d, isPortal, desc)) {
                             continue;
                         }
                         // LOD 2 4m interior partition cull: skip interior thin panes flanked on both opposite sides by air/glass inside a wall cavity.
                         if (lodLevel == 2 && isThinPane && !isPortal && isInteriorPartitionAtLod2(snapshot, halo, x, y, z, d, desc)) {
                             continue;
                         }
+                        boolean isHorizontalFace = (d == 2 || d == 3);
                         int oxQ = (x + (d == 0 ? step : 0)) * MacroCard16.UNITS_PER_METER;
-                        int oyQ = (y + (d == 2 ? step : 0)) * MacroCard16.UNITS_PER_METER;
+                        int oyQ = (d == 2 ? (maxY + 1) : minY) * MacroCard16.UNITS_PER_METER;
                         int ozQ = (z + (d == 4 ? step : 0)) * MacroCard16.UNITS_PER_METER;
-                        int spanQ = step * MacroCard16.UNITS_PER_METER;
-                        int w0 = MacroCard16.packW0(oxQ, oyQ, ozQ, d, MacroCard16.BIAS_HULL_OUTSET);
-                        int w1 = MacroCard16.packW1(spanQ, spanQ, matId, GeneralQuadLayout.LAYER_TRANSLUCENT,
+                        int spanUQ = step * MacroCard16.UNITS_PER_METER;
+                        int spanVQ = (isHorizontalFace ? step : spanY) * MacroCard16.UNITS_PER_METER;
+                        int biasMode = isHorizontalFace ? MacroCard16.BIAS_NONE : MacroCard16.BIAS_HULL_OUTSET;
+                        int w0 = MacroCard16.packW0(oxQ, oyQ, ozQ, d, biasMode);
+                        int w1 = MacroCard16.packW1(spanUQ, spanVQ, matId, GeneralQuadLayout.LAYER_TRANSLUCENT,
                                 isThinPane, isPortal);
                         int w2 = MacroCard16.packW2(tint, 0); // P0 survives across LOD 1..2, hands off to Stream 0 at LOD 3
                         int w3 = MacroCard16.packRuntimeMatHi4(
@@ -649,47 +653,134 @@ public final class MacroStream1ProxyExtractor {
                 trimmed, p0Fallback);
     }
 
-    private static int findRepresentativeP0State(
+    private static boolean isP0State(long flags) {
+        return BlockStateFlagBit.GLASS_SHELL.isSet(flags) || BlockStateFlagBit.PORTAL_EMISSIVE.isSet(flags);
+    }
+
+    private static boolean isMatchingP0OrOpaque(int sid, boolean isPortal, BlockStateDescriptorTable desc) {
+        if (sid <= 0) {
+            return false;
+        }
+        long f = desc.flags(sid);
+        return BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(f)
+                || (isPortal ? BlockStateFlagBit.PORTAL_EMISSIVE.isSet(f) : BlockStateFlagBit.GLASS_SHELL.isSet(f));
+    }
+
+    private static long findP0SubcellBounds(
             VoxelSectionView snapshot, int[] halo, int bx, int by, int bz, int step, BlockStateDescriptorTable desc) {
+        int repSid = 0;
+        int minY = 16;
+        int maxY = -1;
         for (int dy = 0; dy < step; dy++) {
+            int py = by + dy;
             for (int dz = 0; dz < step; dz++) {
                 for (int dx = 0; dx < step; dx++) {
-                    int sid = stateAt(snapshot, halo, bx + dx, by + dy, bz + dz);
-                    if (sid > 0) {
-                        long f = desc.flags(sid);
-                        if (BlockStateFlagBit.GLASS_SHELL.isSet(f) || BlockStateFlagBit.PORTAL_EMISSIVE.isSet(f)) {
-                            return sid;
+                    int sid = stateAt(snapshot, halo, bx + dx, py, bz + dz);
+                    if (sid > 0 && isP0State(desc.flags(sid))) {
+                        if (repSid == 0) {
+                            repSid = sid;
+                        }
+                        if (py < minY) {
+                            minY = py;
+                        }
+                        if (py > maxY) {
+                            maxY = py;
                         }
                     }
                 }
             }
         }
-        return 0;
+        return repSid == 0 ? 0L : ((((long) repSid) << 16) | ((minY & 0xFFL) << 8) | (maxY & 0xFFL));
     }
 
-    private static boolean isNeighborSameP0OrSolidHull(
-            VoxelSectionView snapshot, int[] halo, MacroCellAggregator.MacroCellGridSoa hull,
-            int nx, int ny, int nz, int step, boolean isPortal, BlockStateDescriptorTable desc) {
-        if (nx < 0 || ny < 0 || nz < 0 || nx >= 16 || ny >= 16 || nz >= 16) {
-            int sid = stateAt(snapshot, halo, Math.clamp(nx, -1, 16), Math.clamp(ny, -1, 16), Math.clamp(nz, -1, 16));
-            if (sid <= 0) {
-                return false;
+    private static int findRepresentativeP0State(
+            VoxelSectionView snapshot, int[] halo, int bx, int by, int bz, int step, BlockStateDescriptorTable desc) {
+        return (int) (findP0SubcellBounds(snapshot, halo, bx, by, bz, step, desc) >>> 16);
+    }
+
+    private static boolean hasMatchingP0InRange(
+            VoxelSectionView snapshot, int[] halo, int bx, int minY, int maxY, int bz, int step,
+            boolean isPortal, BlockStateDescriptorTable desc) {
+        for (int py = minY; py <= maxY; py++) {
+            for (int dz = 0; dz < step; dz++) {
+                for (int dx = 0; dx < step; dx++) {
+                    int sid = stateAt(snapshot, halo, bx + dx, py, bz + dz);
+                    if (sid > 0) {
+                        long f = desc.flags(sid);
+                        if (isPortal ? BlockStateFlagBit.PORTAL_EMISSIVE.isSet(f) : BlockStateFlagBit.GLASS_SHELL.isSet(f)) {
+                            return true;
+                        }
+                    }
+                }
             }
-            long f = desc.flags(sid);
-            return BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(f)
-                    || (isPortal ? BlockStateFlagBit.PORTAL_EMISSIVE.isSet(f) : BlockStateFlagBit.GLASS_SHELL.isSet(f));
         }
-        int mx = nx / hull.cellDim, my = ny / hull.cellDim, mz = nz / hull.cellDim;
-        int nIdx = hull.index(mx, my, mz);
-        if (hull.isSolid(nIdx) && !hull.isGlass(nIdx) && !hull.isFluid(nIdx) && hull.opacity[nIdx] >= 0.99f) {
+        return false;
+    }
+
+    private static boolean isP0FaceOccluded(
+            VoxelSectionView snapshot, int[] halo, MacroCellAggregator.MacroCellGridSoa hull,
+            int x, int cellY, int minY, int maxY, int z, int step, int dir,
+            boolean isPortal, BlockStateDescriptorTable desc) {
+        if (dir == 2 || dir == 3) {
+            return isVerticalP0FaceOccluded(snapshot, halo, x, dir == 2 ? maxY : minY,
+                    dir == 2 ? (maxY + 1) : (minY - 1), z, step, isPortal, desc);
+        }
+        int nx = x + DIR_DX[dir] * step;
+        int nz = z + DIR_DZ[dir] * step;
+        if (nx < 0 || nx >= 16 || nz < 0 || nz >= 16) {
+            if (!isPortal && (snapshot.residentCardinalMask() & (1 << dir)) == 0) {
+                return true;
+            }
+            return isHorizontalSlabOccluded(snapshot, halo, x, z, minY, maxY, step, dir, true, isPortal, desc);
+        }
+        if (hasMatchingP0InRange(snapshot, halo, nx, minY, maxY, nz, step, isPortal, desc)) {
             return true;
         }
-        int rep = findRepresentativeP0State(snapshot, halo, nx, ny, nz, step, desc);
-        if (rep <= 0) {
-            return false;
+        if (isHorizontalSlabOccluded(snapshot, halo, nx, nz, minY, maxY, step, dir, false, isPortal, desc)) {
+            return true;
         }
-        long f = desc.flags(rep);
-        return isPortal ? BlockStateFlagBit.PORTAL_EMISSIVE.isSet(f) : BlockStateFlagBit.GLASS_SHELL.isSet(f);
+        if (minY == cellY && maxY == cellY + step - 1) {
+            int nIdx = hull.index(nx / hull.cellDim, cellY / hull.cellDim, nz / hull.cellDim);
+            return hull.isSolid(nIdx) && !hull.isGlass(nIdx) && !hull.isFluid(nIdx) && hull.opacity[nIdx] >= 0.99f;
+        }
+        return false;
+    }
+
+    private static boolean isVerticalP0FaceOccluded(
+            VoxelSectionView snapshot, int[] halo, int x, int selfY, int nbY, int z, int step,
+            boolean isPortal, BlockStateDescriptorTable desc) {
+        for (int dz = 0; dz < step; dz++) {
+            for (int dx = 0; dx < step; dx++) {
+                int selfSid = stateAt(snapshot, halo, x + dx, selfY, z + dz);
+                if (selfSid <= 0 || !isP0State(desc.flags(selfSid))) {
+                    continue;
+                }
+                int nbSid = stateAt(snapshot, halo, x + dx, nbY, z + dz);
+                if (!isMatchingP0OrOpaque(nbSid, isPortal, desc)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean isHorizontalSlabOccluded(
+            VoxelSectionView snapshot, int[] halo, int bx, int bz, int minY, int maxY, int step, int dir,
+            boolean outerBorder, boolean isPortal, BlockStateDescriptorTable desc) {
+        int faceX = outerBorder ? (dir == 0 ? 16 : -1) : (dir == 0 ? bx : (bx + step - 1));
+        int faceZ = outerBorder ? (dir == 4 ? 16 : -1) : (dir == 4 ? bz : (bz + step - 1));
+        boolean xAxis = (dir == 0 || dir == 1);
+        for (int py = minY; py <= maxY; py++) {
+            for (int t = 0; t < step; t++) {
+                int sx = xAxis ? faceX : (bx + t);
+                int sz = xAxis ? (bz + t) : faceZ;
+                int nbSid = stateAt(snapshot, halo, sx, py, sz);
+                if (!isMatchingP0OrOpaque(nbSid, isPortal, desc)) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private static boolean isInteriorPartitionAtLod2(

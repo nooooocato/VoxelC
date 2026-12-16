@@ -694,8 +694,6 @@ public final class GpuRenderSession implements AutoCloseable {
         sectionResidency.drainDeferredFrees(frameIndex);
         sectionResidency.pollGpuVisibilityFeedback(frameIndex, runtime);
         int liveRdChunks = (mc != null && mc.options != null) ? mc.options.getEffectiveRenderDistance() : 12;
-        sectionResidency.evictRetentionSectionsIfDue(
-                frameIndex, config, liveRdChunks, frustumPlanes, camX, camY, camZ, streamingFrozen);
         final int dispatchedSections = sectionResidency.prepareSectionDispatch(
                 mc, config, frustumPlanes, camX, camY, camZ, frameIndex, ctx.renderDebugFilter(),
                 ctx.angularVelocityDegPerSec(), streamingFrozen, ctx.cameraUnderSolidRoof());

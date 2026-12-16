@@ -87,6 +87,35 @@ final class PrimitiveLongLongMap {
         }
     }
 
+    boolean remove(long key) {
+        if (size == 0) {
+            return false;
+        }
+        if (key == EMPTY) {
+            if (!hasEmptySentinel) {
+                return false;
+            }
+            hasEmptySentinel = false;
+            size--;
+            return true;
+        }
+        long[] ks = keys;
+        int m = mask;
+        int slot = mix(key) & m;
+        while (true) {
+            long k = ks[slot];
+            if (k == key) {
+                deleteAtSlot(slot, ks, values, m);
+                size--;
+                return true;
+            }
+            if (k == EMPTY) {
+                return false;
+            }
+            slot = (slot + 1) & m;
+        }
+    }
+
     /** Removes all entries whose value is {@code <= threshold} and returns the count removed. */
     int removeValuesAtMost(long threshold) {
         if (size == 0) {

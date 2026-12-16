@@ -319,8 +319,10 @@ public final class McaPureJdkDecoder {
             if (blockStates == null && skyLight == null && blockLight == null) {
                 continue;
             }
-            String primaryBiome = decodePrimaryBiome(secMap.get("biomes"));
-            decoded.add(new DecodedSection(sy, blockStates, skyLight, blockLight, primaryBiome, 0));
+            DecodedBiomes biomes = decodeSectionBiomes(secMap.get("biomes"), dictionary, cx, cz);
+            decoded.add(new DecodedSection(
+                    sy, blockStates, skyLight, blockLight,
+                    biomes.primaryBiome(), biomes.primaryWaterTint(), biomes.quartWaterTints16(), 0));
         }
         if (decoded.isEmpty()) {
             return null;
@@ -344,7 +346,8 @@ public final class McaPureJdkDecoder {
                         : (ds.sy() < maxNonAirSy ? 0 : 15);
                 if (nullSky != ds.nullSkyDefault()) {
                     decoded.set(i, new DecodedSection(
-                            ds.sy(), ds.states(), ds.skyLight(), ds.blockLight(), ds.primaryBiome(), nullSky));
+                            ds.sy(), ds.states(), ds.skyLight(), ds.blockLight(),
+                            ds.primaryBiome(), ds.primaryWaterTint(), ds.quartWaterTints16(), nullSky));
                 }
             }
         }
@@ -500,22 +503,81 @@ public final class McaPureJdkDecoder {
         return props;
     }
 
+    private record DecodedBiomes(String primaryBiome, int primaryWaterTint, int[] quartWaterTints16) {
+    }
+
     @SuppressWarnings("unchecked")
-    private static String decodePrimaryBiome(Object rawBiomes) {
+    private static DecodedBiomes decodeSectionBiomes(
+            Object rawBiomes, BakeDictionaryCodec.BakedDictionary dictionary, int cx, int cz) {
+        int[] tmpTint3 = new int[3];
+        int centerX = (cx << 4) + 8;
+        int centerZ = (cz << 4) + 8;
         if (!(rawBiomes instanceof Map<?, ?> bObj)) {
-            return "minecraft:plains";
+            dictionary.resolveBiomeColors("minecraft:plains", centerX, centerZ, tmpTint3);
+            return new DecodedBiomes("minecraft:plains", tmpTint3[2], null);
         }
         Map<String, Object> bm = (Map<String, Object>) bObj;
-        if (bm.get("palette") instanceof List<?> pal && !pal.isEmpty()) {
-            Object first = pal.getFirst();
-            if (first instanceof String s) {
-                return s;
-            }
-            if (first instanceof Map<?, ?> m && m.get("") instanceof String wrapped) {
-                return wrapped;
+        if (!(bm.get("palette") instanceof List<?> pal) || pal.isEmpty()) {
+            dictionary.resolveBiomeColors("minecraft:plains", centerX, centerZ, tmpTint3);
+            return new DecodedBiomes("minecraft:plains", tmpTint3[2], null);
+        }
+        int palSize = pal.size();
+        String[] palNames = new String[palSize];
+        for (int i = 0; i < palSize; i++) {
+            palNames[i] = extractBiomeName(pal.get(i));
+        }
+        if (palSize == 1 || !(bm.get("data") instanceof long[] packed) || packed.length == 0) {
+            String primary = palNames[0];
+            dictionary.resolveBiomeColors(primary, centerX, centerZ, tmpTint3);
+            return new DecodedBiomes(primary, tmpTint3[2], null);
+        }
+        int bitsPerEntry = Math.max(1, 32 - Integer.numberOfLeadingZeros(palSize - 1));
+        int entriesPerLong = 64 / bitsPerEntry;
+        long entryMask = (1L << bitsPerEntry) - 1L;
+        int[] palWaterTints = new int[palSize];
+        for (int i = 0; i < palSize; i++) {
+            dictionary.resolveBiomeColors(palNames[i], centerX, centerZ, tmpTint3);
+            palWaterTints[i] = tmpTint3[2];
+        }
+        int centerIdx = (2 << 4) | (2 << 2) | 2;
+        int centerPalIdx = readPackedBiomeIndex(packed, centerIdx, entriesPerLong, bitsPerEntry, entryMask, palSize);
+        String primaryBiome = palNames[centerPalIdx];
+        int primaryWaterTint = palWaterTints[centerPalIdx];
+        int[] quartWater16 = new int[16];
+        boolean varied = false;
+        for (int qz = 0; qz < 4; qz++) {
+            for (int qx = 0; qx < 4; qx++) {
+                int idx = (2 << 4) | (qz << 2) | qx;
+                int pIdx = readPackedBiomeIndex(packed, idx, entriesPerLong, bitsPerEntry, entryMask, palSize);
+                int wTint = palWaterTints[pIdx];
+                quartWater16[(qz << 2) | qx] = wTint;
+                if (wTint != primaryWaterTint) {
+                    varied = true;
+                }
             }
         }
+        return new DecodedBiomes(primaryBiome, primaryWaterTint, varied ? quartWater16 : null);
+    }
+
+    private static String extractBiomeName(Object item) {
+        if (item instanceof String s && !s.isEmpty()) {
+            return s;
+        }
+        if (item instanceof Map<?, ?> m && m.get("") instanceof String wrapped && !wrapped.isEmpty()) {
+            return wrapped;
+        }
         return "minecraft:plains";
+    }
+
+    private static int readPackedBiomeIndex(
+            long[] packed, int idx, int entriesPerLong, int bitsPerEntry, long entryMask, int palSize) {
+        int longIdx = idx / entriesPerLong;
+        if (longIdx >= packed.length) {
+            return 0;
+        }
+        int bitOffset = (idx % entriesPerLong) * bitsPerEntry;
+        int palIdx = (int) ((packed[longIdx] >>> bitOffset) & entryMask);
+        return (palIdx >= 0 && palIdx < palSize) ? palIdx : 0;
     }
 
     private static byte[] decompressChunkRecord(byte[] mcaBytes, int byteOff, int maxRecordBytes) throws IOException {
@@ -689,8 +751,18 @@ public final class McaPureJdkDecoder {
             byte[] skyLight,
             byte[] blockLight,
             String primaryBiome,
+            int primaryWaterTint,
+            int[] quartWaterTints16,
             int nullSkyDefault
     ) {
+        int waterTintAtLocalXz(int lx, int lz) {
+            if (quartWaterTints16 == null) {
+                return primaryWaterTint;
+            }
+            int qx = Math.clamp(lx, 0, 15) >>> 2;
+            int qz = Math.clamp(lz, 0, 15) >>> 2;
+            return quartWaterTints16[(qz << 2) | qx];
+        }
     }
 
     /** Populates a reusable {@link SectionVisualIR} directly from decoded {@code 16×16×16} Anvil sections and 6-way halos. */
@@ -814,6 +886,82 @@ public final class McaPureJdkDecoder {
             }
         }
         ir.recomputeDerivedFlags();
+        populateBlendedWaterTintGrid(ir, cur, eastSec, westSec, southSec, northSec, waterTint);
+    }
+
+    private static void populateBlendedWaterTintGrid(
+            SectionVisualIR ir,
+            DecodedSection cur,
+            DecodedSection eastSec,
+            DecodedSection westSec,
+            DecodedSection southSec,
+            DecodedSection northSec,
+            int fallbackWaterTint) {
+        int baseTint = cur.primaryWaterTint();
+        boolean needsBlend = cur.quartWaterTints16() != null
+                || hasDifferentWaterBiome(eastSec, baseTint)
+                || hasDifferentWaterBiome(westSec, baseTint)
+                || hasDifferentWaterBiome(southSec, baseTint)
+                || hasDifferentWaterBiome(northSec, baseTint);
+        if (!needsBlend) {
+            return;
+        }
+        int[] grid = ir.waterTintGrid8x8Array();
+        boolean varied = false;
+        final int r = 2; // Match Vanilla default biomeBlendRadius=2 (5x5 kernel)
+        final int samples = (2 * r + 1) * (2 * r + 1);
+        for (int mz = 0; mz < SectionVisualIR.WATER_TINT_GRID_DIM; mz++) {
+            int cz = (mz << 1) + 1;
+            for (int mx = 0; mx < SectionVisualIR.WATER_TINT_GRID_DIM; mx++) {
+                int cx = (mx << 1) + 1;
+                int sumR = 0;
+                int sumG = 0;
+                int sumB = 0;
+                for (int oz = -r; oz <= r; oz++) {
+                    int lz = cz + oz;
+                    for (int ox = -r; ox <= r; ox++) {
+                        int lx = cx + ox;
+                        int argb = sampleWaterTintWithNeighbors(cur, eastSec, westSec, southSec, northSec, lx, lz);
+                        sumR += (argb >>> 16) & 0xFF;
+                        sumG += (argb >>> 8) & 0xFF;
+                        sumB += argb & 0xFF;
+                    }
+                }
+                int blended = 0xFF000000 | ((sumR / samples) << 16) | ((sumG / samples) << 8) | (sumB / samples);
+                grid[(mz << 3) | mx] = blended;
+                if (blended != fallbackWaterTint) {
+                    varied = true;
+                }
+            }
+        }
+        ir.setHasPerCellWaterTintGrid(varied);
+    }
+
+    private static boolean hasDifferentWaterBiome(DecodedSection neighbor, int baseTint) {
+        return neighbor != null && (neighbor.quartWaterTints16() != null || neighbor.primaryWaterTint() != baseTint);
+    }
+
+    private static int sampleWaterTintWithNeighbors(
+            DecodedSection cur,
+            DecodedSection eastSec,
+            DecodedSection westSec,
+            DecodedSection southSec,
+            DecodedSection northSec,
+            int lx,
+            int lz) {
+        if (lx < 0 && westSec != null) {
+            return westSec.waterTintAtLocalXz(lx + 16, lz);
+        }
+        if (lx >= 16 && eastSec != null) {
+            return eastSec.waterTintAtLocalXz(lx - 16, lz);
+        }
+        if (lz < 0 && northSec != null) {
+            return northSec.waterTintAtLocalXz(lx, lz + 16);
+        }
+        if (lz >= 16 && southSec != null) {
+            return southSec.waterTintAtLocalXz(lx, lz - 16);
+        }
+        return cur.waterTintAtLocalXz(lx, lz);
     }
 
     private static int sampleNeighborLight(

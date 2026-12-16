@@ -99,9 +99,8 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
         for (UploadTicket ticket : delta.uploads()) {
             SectionUploadPayload payload = buildPayloadForTicket(targetArena, ticket, delta.frameIndex());
             if (payload == null) {
-                if (!ticket.derivedChild() && !ticket.replacesExistingSlot()) {
-                    failedCap++;
-                }
+                // Transient RAM LRU miss or 0-quad empty packed entry is NOT a VRAM capacity failure;
+                // never trigger zero-byte capacity rollback or pressure pause on a null payload.
                 continue;
             }
             if (targetArena.uploadSection(payload) != null) {

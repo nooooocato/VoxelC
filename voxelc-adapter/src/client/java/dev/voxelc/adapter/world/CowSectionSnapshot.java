@@ -385,10 +385,14 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
         }
 
         boolean macroFastPath = targetLod > 0;
-        int blendRadius = macroFastPath ? 0 : resolveClientBiomeBlendRadius();
-        int bDimXz = macroFastPath ? 1 : (blendRadius > 4 ? 8 : 6);
-        int bOffXz = macroFastPath ? 0 : (blendRadius > 4 ? 2 : 1);
-        Holder<Biome>[] biomeGrid = new Holder[macroFastPath ? 1 : (6 * bDimXz * bDimXz)];
+        boolean hasFluidInCenter = targetLod <= 1 && centerSec.getStates().maybeHas(st -> !st.getFluidState().isEmpty());
+        boolean captureBiomeGrid = !macroFastPath || hasFluidInCenter;
+        int blendRadius = captureBiomeGrid
+                ? (macroFastPath ? Math.min(2, resolveClientBiomeBlendRadius()) : resolveClientBiomeBlendRadius())
+                : 0;
+        int bDimXz = captureBiomeGrid ? (blendRadius > 4 ? 8 : 6) : 1;
+        int bOffXz = captureBiomeGrid ? (blendRadius > 4 ? 2 : 1) : 0;
+        Holder<Biome>[] biomeGrid = new Holder[captureBiomeGrid ? (6 * bDimXz * bDimXz) : 1];
         PalettedContainer<BlockState> centerStates = centerSec.getStates().copy();
         BlockState[] borderStates = null;
         byte[] packedLightHalo = acquirePooledLightHalo();
@@ -429,7 +433,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                                 }
                                 PalettedContainerRO<Holder<Biome>> secBiomes = sec.getBiomes();
                                 if (secBiomes != null) {
-                                    if (macroFastPath) {
+                                    if (!captureBiomeGrid) {
                                         if (dx == 0 && dy == 0 && dz == 0) biomeGrid[0] = secBiomes.get(2, 2, 2);
                                     } else {
                                         copyNeighborBiomesIntoGrid(secBiomes, dx, dy, dz, bDimXz, bOffXz, biomeGrid);
@@ -477,7 +481,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                 sx, sy, sz, level.getMinY(), level.getHeight(), worldEpoch, generation, false,
                 blendRadius, residentMask, hasSkyLight, level.cardinalLighting(),
                 centerStates, borderStates, biomeGrid, bDimXz, bOffXz, packedLightHalo);
-        if (targetLod <= 1 && centerSec.getStates().maybeHas(st -> !st.getFluidState().isEmpty())) {
+        if (hasFluidInCenter) {
             captureBelowFluidContainers(level, centerSections, sy, minSectionY, maxSectionY, snapshot);
         }
         return snapshot;
@@ -1104,6 +1108,24 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
         if (octHint >= 0) {
             out.setOctantFullOpaque8Hint(octHint);
         }
+        if (biomeGrid != null && biomeDimXz > 1) {
+            int[] grid = out.waterTintGrid8x8Array();
+            boolean varied = false;
+            int wy = minBlockY + 8;
+            for (int mz = 0; mz < SectionVisualIR.WATER_TINT_GRID_DIM; mz++) {
+                int wz = minBlockZ + (mz << 1) + 1;
+                for (int mx = 0; mx < SectionVisualIR.WATER_TINT_GRID_DIM; mx++) {
+                    int wx = minBlockX + (mx << 1) + 1;
+                    int cellWaterTint = 0xFF000000
+                            | (getBlockTint(wx, wy, wz, BiomeColors.WATER_COLOR_RESOLVER) & 0xFFFFFF);
+                    grid[(mz << 3) | mx] = cellWaterTint;
+                    if (cellWaterTint != waterTintArgb) {
+                        varied = true;
+                    }
+                }
+            }
+            out.setHasPerCellWaterTintGrid(varied);
+        }
     }
 
     private void fillCoreArrays(int[] stateIds, int[] biomeIds, boolean cardinalOnly) {
@@ -1184,12 +1206,17 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
 
     @Override
     public int getBlockTint(BlockPos pos, ColorResolver colorResolver) {
+        if (pos == null) {
+            return 0xFFFFFF;
+        }
+        return getBlockTint(pos.getX(), pos.getY(), pos.getZ(), colorResolver);
+    }
+
+    /** Zero-allocation block tint sampler supporting {@code 5×5} biome blending on worker threads. */
+    public int getBlockTint(int wx, int wy, int wz, ColorResolver colorResolver) {
         if (colorResolver == null) {
             return 0xFFFFFF;
         }
-        int wx = pos.getX();
-        int wy = pos.getY();
-        int wz = pos.getZ();
         int r = biomeBlendRadius;
         if (r == 0) {
             return sampleSingleBlockTint(wx, wy, wz, colorResolver);

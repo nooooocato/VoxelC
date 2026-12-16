@@ -41,10 +41,11 @@ public final class HotReloadCommand {
     private static final String MIXIN_DESCRIPTOR = "Lorg/spongepowered/asm/mixin/Mixin;";
     private static final String STAMP_REL_PATH = "build/.voxelc-hotreload.stamp";
     private static final List<String> DEFAULT_MODULES = List.of(
-            "voxelc-core", "voxelc-adapter", "voxelc-debug-core", "voxelc-debug-fabric");
+            "voxelc-schema", "voxelc-lod", "voxelc-core", "voxelc-adapter",
+            "voxelc-debug-core", "voxelc-debug-fabric");
     private static final Set<String> KNOWN_MODULES = Set.of(
-            "voxelc-api", "voxelc-texture", "voxelc-shader-compiler", "voxelc-core",
-            "voxelc-adapter", "voxelc-agent", "voxelc-debug-core", "voxelc-debug-fabric");
+            "voxelc-api", "voxelc-schema", "voxelc-lod", "voxelc-texture", "voxelc-shader-compiler",
+            "voxelc-core", "voxelc-adapter", "voxelc-agent", "voxelc-debug-core", "voxelc-debug-fabric");
 
     private record ClassCandidate(String className, Path classFile) {
     }

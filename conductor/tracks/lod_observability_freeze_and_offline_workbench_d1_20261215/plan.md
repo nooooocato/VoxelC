@@ -3,7 +3,7 @@
 - **Track ID**: `lod_observability_freeze_and_offline_workbench_d1_20261215`
 - **Specification**: [spec.md](./spec.md)
 - **Workflow Governance**: [conductor/workflow.md](../../workflow.md) *(Outcome-Milestone execution, categorized small commits, fast outside judges, clean-context phase verification, sequential 4-Lane Real-GPU discipline)*
-- **Sequencing Note**: `Track U3.1` Phase 6 is explicitly paused while Track D1 is built; once Track D1 lands, return to `Track U3.1` for tool-assisted visual polish, followed by joint Human E2E sign-off and `/conductor-review` of both `D1` and `U3.1`.
+- **Sequencing Note**: All 5 Phases completed (`[checkpoint: 83dc33da]`). The legacy `Track U3.1` handoff target was subsequently superseded by the `L-0..L-2` LOD architecture overhaul (`[DEC-20261216-01]`), which actively consumed D1's FreeCam, Render Filter, offline `vclod-inspect`, and E2A audit probes.
 
 ---
 

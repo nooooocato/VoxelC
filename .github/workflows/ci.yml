@@ -32,8 +32,8 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Run 6-module jscpd duplication gate
-        run: npx --yes jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3 --reporters console,json --output build/reports/jscpd
+      - name: Run 10-module jscpd duplication gate
+        run: npx --yes jscpd voxelc-api voxelc-schema voxelc-lod voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent voxelc-debug-core voxelc-debug-fabric --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3 --reporters console,json --output build/reports/jscpd
 
       - name: Build, run GPU-free tests, and generate Repo Atlas
         run: ./gradlew build repoAtlas --no-daemon

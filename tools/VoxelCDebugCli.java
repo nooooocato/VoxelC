@@ -34,8 +34,8 @@ public final class VoxelCDebugCli {
     private static final int DEFAULT_PORT = 26_300;
     private static final long TITLE_SCREEN_STUCK_MS = 15_000L;
     private static final List<String> JAVA_SOURCE_MODULES = List.of(
-            "voxelc-api", "voxelc-texture", "voxelc-shader-compiler", "voxelc-core",
-            "voxelc-adapter", "voxelc-agent", "voxelc-debug-core", "voxelc-debug-fabric");
+            "voxelc-api", "voxelc-schema", "voxelc-lod", "voxelc-texture", "voxelc-shader-compiler",
+            "voxelc-core", "voxelc-adapter", "voxelc-agent", "voxelc-debug-core", "voxelc-debug-fabric");
     private static final List<String> RUNTIME_SOURCE_SUBDIRS = List.of("src/main", "src/client");
 
     private VoxelCDebugCli() {

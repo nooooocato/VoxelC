@@ -30,6 +30,17 @@ public final class ProbeCommand {
     private static final List<String> ALL_WATERTIGHT_SCENES = List.of(
             "submergedSeafloor", "cliffRims", "highAltitudeTurn", "lodWaterSeam", "unloadedFrontier");
 
+    private static final List<String> RENDER_LANE_PREFIXES = List.of(
+            "voxelc-schema/src/main/", "voxelc-lod/src/main/",
+            "voxelc-core/src/main/", "voxelc-adapter/src/client/",
+            "voxelc-debug-core/src/main/", "voxelc-debug-fabric/src/client/",
+            "tools/");
+
+    private static final List<String> PERF_LANE_MARKERS = List.of(
+            "Streaming", "Visibility", "Residency", "Vclod", "Arena", "MacroCell", "MacroSection",
+            "Snapshot", "TerrainCoordinator", "SubchunkSource", "LodParameter", "RingStagingBelt",
+            "E2aLive", "Pyramid", "CutSet", "Rollup", "Downsampler");
+
     private ProbeCommand() {
     }
 
@@ -116,19 +127,13 @@ public final class ProbeCommand {
                 tC = true;
                 tB = true;
                 tA = true;
-            } else if (n.endsWith(".slang") || n.startsWith("voxelc-core/src/main/")
-                    || n.startsWith("voxelc-adapter/src/client/") || n.startsWith("voxelc-debug-core/src/main/")
-                    || n.startsWith("voxelc-debug-fabric/src/client/") || n.startsWith("tools/")) {
+            } else if (n.endsWith(".slang") || RENDER_LANE_PREFIXES.stream().anyMatch(n::startsWith)) {
                 tB = true;
                 tA = true;
             } else if (n.startsWith("voxelc-shader-compiler/src/main/")) {
                 tA = true;
             }
-            if (n.contains("Streaming") || n.contains("Visibility") || n.contains("Residency")
-                    || n.contains("Vclod") || n.contains("Arena") || n.contains("MacroCell")
-                    || n.contains("MacroSection") || n.contains("Snapshot") || n.contains("TerrainCoordinator")
-                    || n.contains("SubchunkSource") || n.contains("LodParameter")
-                    || n.contains("RingStagingBelt") || n.contains("E2aLive")) {
+            if (PERF_LANE_MARKERS.stream().anyMatch(n::contains)) {
                 tP = true;
             }
         }

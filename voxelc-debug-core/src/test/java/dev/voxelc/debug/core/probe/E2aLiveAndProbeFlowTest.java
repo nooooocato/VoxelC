@@ -432,6 +432,42 @@ final class E2aLiveAndProbeFlowTest {
         }
     }
 
+    @Test
+    void classifyChangedPathsCoversSchemaAndLodRuntimeModulesWithoutDowngradingToL0() throws Exception {
+        Method classify = probeCommandClass.getMethod("classifyChangedPaths", List.class);
+
+        Map<String, Object> schemaPlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("voxelc-schema/src/main/java/dev/voxelc/schema/PackedNodeKey.java"))));
+        assertEquals(Boolean.TRUE, schemaPlan.get("T-A"), "voxelc-schema must trigger T-A: " + schemaPlan);
+        assertEquals(Boolean.TRUE, schemaPlan.get("T-B"), "voxelc-schema must trigger T-B: " + schemaPlan);
+        assertEquals(Boolean.FALSE, schemaPlan.get("T-C"), "schemaPlan=" + schemaPlan);
+        assertEquals(Boolean.FALSE, schemaPlan.get("T-P"), "schemaPlan=" + schemaPlan);
+
+        Map<String, Object> lodCodecPlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("voxelc-lod/src/main/java/dev/voxelc/lod/codec/BakeDictionaryCodec.java"))));
+        assertEquals(Boolean.TRUE, lodCodecPlan.get("T-A"), "voxelc-lod must trigger T-A: " + lodCodecPlan);
+        assertEquals(Boolean.TRUE, lodCodecPlan.get("T-B"), "voxelc-lod must trigger T-B: " + lodCodecPlan);
+
+        Map<String, Object> lodControlPlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("voxelc-lod/src/main/java/dev/voxelc/lod/control/CutSetMaskSolver.java"))));
+        assertEquals(Boolean.TRUE, lodControlPlan.get("T-A"), "lodControlPlan=" + lodControlPlan);
+        assertEquals(Boolean.TRUE, lodControlPlan.get("T-B"), "lodControlPlan=" + lodControlPlan);
+        assertEquals(Boolean.TRUE, lodControlPlan.get("T-P"), "CutSet change must trigger T-P: " + lodControlPlan);
+
+        Map<String, Object> lodRollupPlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("voxelc-lod/src/main/java/dev/voxelc/lod/rollup/PorterDuffPyramidRollup.java"))));
+        assertEquals(Boolean.TRUE, lodRollupPlan.get("T-A"), "lodRollupPlan=" + lodRollupPlan);
+        assertEquals(Boolean.TRUE, lodRollupPlan.get("T-B"), "lodRollupPlan=" + lodRollupPlan);
+        assertEquals(Boolean.TRUE, lodRollupPlan.get("T-P"), "Rollup change must trigger T-P: " + lodRollupPlan);
+
+        Map<String, Object> testOnlyPlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("voxelc-lod/src/test/java/dev/voxelc/lod/control/CutSetMaskSolverTest.java"))));
+        assertEquals(Boolean.FALSE, testOnlyPlan.get("T-A"), "src/test must remain pure L0: " + testOnlyPlan);
+        assertEquals(Boolean.FALSE, testOnlyPlan.get("T-B"), "src/test must remain pure L0: " + testOnlyPlan);
+        assertEquals(Boolean.FALSE, testOnlyPlan.get("T-P"), "src/test must remain pure L0: " + testOnlyPlan);
+        assertEquals(List.of("L0"), asList(testOnlyPlan.get("lanes")), "testOnlyPlan=" + testOnlyPlan);
+    }
+
     // -------------------------------------------------------------------------
     // Reflection & CLI Invocation Helpers
     // -------------------------------------------------------------------------

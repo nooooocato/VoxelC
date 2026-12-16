@@ -16,7 +16,7 @@ import java.util.Locale;
 public final class MetricsJsonSerializer {
 
     /** Maximum history samples included in {@code /api/metrics}. */
-    public static final int MAX_HISTORY = 90;
+    public static final int MAX_HISTORY = 512;
 
     private static final int UNSET_SENTINEL = 0xFFFFFFFF;
 
@@ -50,7 +50,7 @@ public final class MetricsJsonSerializer {
      * Serializes the full {@code /api/metrics} JSON payload.
      *
      * @param latest   latest frame telemetry record (may be {@code null})
-     * @param history  rolling frame history (capped to last 90 entries)
+     * @param history  rolling frame history (capped to last {@link #MAX_HISTORY} entries)
      * @param hardware hardware snapshot (defaults to {@link HardwareSnapshot#UNKNOWN} if null)
      * @return JSON payload string
      */

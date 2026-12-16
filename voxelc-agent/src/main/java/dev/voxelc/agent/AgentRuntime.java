@@ -1,6 +1,7 @@
 package dev.voxelc.agent;
 
 import dev.voxelc.agent.inspector.ClassHotReloader;
+import dev.voxelc.agent.inspector.MetricsJsonSerializer;
 import dev.voxelc.agent.inspector.ShaderIsaStore;
 import dev.voxelc.agent.inspector.WebInspectorServer;
 import dev.voxelc.api.ControlHostBridge;
@@ -186,7 +187,7 @@ public final class AgentRuntime {
 
     private static WebInspectorServer.MetricsSnapshot buildMetricsSnapshot(FrameTelemetryRing ring) {
         FrameTelemetryRecord latest = ring.latest().orElse(null);
-        List<FrameTelemetryRecord> history = ring.snapshot(90);
+        List<FrameTelemetryRecord> history = ring.snapshot(MetricsJsonSerializer.MAX_HISTORY);
         HardwareSnapshot hardware = latest != null ? latest.hardwareSnapshot() : HardwareSnapshot.UNKNOWN;
         return new WebInspectorServer.MetricsSnapshot(latest, history, hardware);
     }

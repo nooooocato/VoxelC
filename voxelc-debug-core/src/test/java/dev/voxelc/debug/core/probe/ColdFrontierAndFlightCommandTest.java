@@ -44,6 +44,7 @@ final class ColdFrontierAndFlightCommandTest {
 
     private static URLClassLoader toolLoader;
     private static Method runColdBackwardMethod;
+    private static Method runRadialLoadMethod;
     private static Method handleFlightReplayMethod;
     private static Method parseOriginMethod;
     private static Method miniJsonParse;
@@ -76,6 +77,10 @@ final class ColdFrontierAndFlightCommandTest {
                 "runColdBackwardFrontierProbe",
                 HttpClient.class, int.class, double[].class, double.class, double.class, boolean.class, long.class);
         runColdBackwardMethod.setAccessible(true);
+        runRadialLoadMethod = cmdClass.getDeclaredMethod(
+                "runRadialLoadOrderProbe",
+                HttpClient.class, int.class, double[].class, int.class, boolean.class, long.class);
+        runRadialLoadMethod.setAccessible(true);
         handleFlightReplayMethod = cmdClass.getDeclaredMethod(
                 "handleFlightReplay",
                 HttpClient.class, int.class, Path.class, List.class, PrintStream.class, PrintStream.class, long.class);
@@ -118,10 +123,25 @@ final class ColdFrontierAndFlightCommandTest {
             assertTrue((boolean) outcomePassedMethod.invoke(cleanOut));
             Map<String, Object> cleanMap = (Map<String, Object>) miniJsonParse.invoke(null, outcomeJsonMethod.invoke(cleanOut));
             assertEquals("COLD_BACKWARD_FRONTIER", cleanMap.get("id"));
-            assertEquals(3L, ((Number) cleanMap.get("probesChecked")).longValue());
+            assertEquals(4L, ((Number) cleanMap.get("probesChecked")).longValue());
+            assertEquals(3L, ((Number) cleanMap.get("auditsChecked")).longValue());
+            assertEquals(0L, ((Number) cleanMap.get("auditMoatPxMax")).longValue());
             assertEquals(75.0, ((Number) cleanMap.get("speedMps")).doubleValue(), 1e-6);
             assertTrue(((Number) cleanMap.get("maxOverdueLod1")).longValue() >= 12L);
             assertEquals("spiked_and_draining", cleanMap.get("pendingTrend"));
+
+            // Sustained unbaked moat reported by frame-audit MUST fail COLD_BACKWARD_FRONTIER even with 0 probe flicker!
+            srv.auditReply.set("{\"ok\":true,\"passed\":false,\"interiorSkyHolePixelCount\":0,"
+                    + "\"seamMoatSkyPixelCount\":640,\"transitionBand\":{\"missingColumns\":4,\"unbakedMoatColumns\":4}}");
+            Object moatFailOut = runColdBackwardMethod.invoke(
+                    null, http, srv.port(), new double[]{2400.0, 140.0, 2400.0}, 75.0, 2.0, false, 0L);
+            assertFalse((boolean) outcomePassedMethod.invoke(moatFailOut),
+                    "Unbaked sky moat from frame-audit must fail COLD_BACKWARD_FRONTIER");
+            Map<String, Object> moatMap = (Map<String, Object>) miniJsonParse.invoke(null, outcomeJsonMethod.invoke(moatFailOut));
+            assertEquals(640L, ((Number) moatMap.get("auditMoatPxMax")).longValue());
+            assertEquals(4L, ((Number) moatMap.get("auditUnbakedMoatColsMax")).longValue());
+            srv.auditReply.set("{\"ok\":true,\"passed\":true,\"interiorSkyHolePixelCount\":0,"
+                    + "\"seamMoatSkyPixelCount\":0,\"transitionBand\":{\"missingColumns\":0,\"unbakedMoatColumns\":0}}");
 
             // Flicker in one burst fails strict and succeeds in reportOnly
             srv.probeReply.set("{\"ok\":true,\"passed\":false,\"abaFlickerCount\":4,\"rotationalHoleCount\":1,\"flashCount\":2}");
@@ -132,6 +152,19 @@ final class ColdFrontierAndFlightCommandTest {
             assertEquals(4L, ((Number) failMap.get("abaFlickerMax")).longValue());
             assertEquals(2L, ((Number) failMap.get("flashMax")).longValue());
             assertEquals(1L, ((Number) failMap.get("rotHoleMax")).longValue());
+
+            // Radial load order probe passes concentric fill and rejects row-major scanline
+            srv.lodMapReply.set("{\"ok\":true,\"radialLoadOrder\":{\"passed\":true,\"sampleCount\":120,"
+                    + "\"spearmanRho\":0.94,\"radialAuc\":0.98,\"farBeforeNearInversionRate\":0.02,\"verdict\":\"RADIAL_CONCENTRIC\"}}");
+            Object radPass = runRadialLoadMethod.invoke(
+                    null, http, srv.port(), new double[]{3200.0, 140.0, 3200.0}, 12, false, 0L);
+            assertTrue((boolean) outcomePassedMethod.invoke(radPass));
+
+            srv.lodMapReply.set("{\"ok\":true,\"radialLoadOrder\":{\"passed\":false,\"sampleCount\":120,"
+                    + "\"spearmanRho\":0.01,\"radialAuc\":0.50,\"farBeforeNearInversionRate\":0.42,\"verdict\":\"ROW_SCAN_OR_NON_RADIAL\"}}");
+            Object radFail = runRadialLoadMethod.invoke(
+                    null, http, srv.port(), new double[]{3200.0, 140.0, 3200.0}, 12, false, 0L);
+            assertFalse((boolean) outcomePassedMethod.invoke(radFail));
         }
     }
 
@@ -145,8 +178,8 @@ final class ColdFrontierAndFlightCommandTest {
                     null, http, srv.port(), new double[]{2400.0, 140.0, 2400.0}, 75.0, 2.0, false, 0L);
             assertFalse((boolean) outcomePassedMethod.invoke(failOut));
             Map<String, Object> failMap = (Map<String, Object>) miniJsonParse.invoke(null, outcomeJsonMethod.invoke(failOut));
-            assertEquals(3L, ((Number) failMap.get("probesChecked")).longValue());
-            assertEquals(3L, ((Number) failMap.get("probeFailures")).longValue());
+            assertEquals(4L, ((Number) failMap.get("probesChecked")).longValue());
+            assertEquals(4L, ((Number) failMap.get("probeFailures")).longValue());
             assertEquals(5L, ((Number) failMap.get("abaFlickerMax")).longValue());
             assertEquals(2L, ((Number) failMap.get("flashMax")).longValue());
             assertEquals(3L, ((Number) failMap.get("rotHoleMax")).longValue());
@@ -158,7 +191,7 @@ final class ColdFrontierAndFlightCommandTest {
             assertFalse((boolean) outcomePassedMethod.invoke(errOut));
             Map<String, Object> errMap = (Map<String, Object>) miniJsonParse.invoke(null, outcomeJsonMethod.invoke(errOut));
             assertEquals(0L, ((Number) errMap.get("probesChecked")).longValue());
-            assertEquals(3L, ((Number) errMap.get("probeFailures")).longValue());
+            assertEquals(4L, ((Number) errMap.get("probeFailures")).longValue());
             assertEquals(0L, ((Number) errMap.get("abaFlickerMax")).longValue());
             assertEquals(0L, ((Number) errMap.get("flashMax")).longValue());
             assertEquals(0L, ((Number) errMap.get("rotHoleMax")).longValue());
@@ -200,9 +233,16 @@ final class ColdFrontierAndFlightCommandTest {
         private final HttpServer server;
         final List<String> posePosts = new CopyOnWriteArrayList<>();
         final List<String> probePosts = new CopyOnWriteArrayList<>();
+        final List<String> auditPosts = new CopyOnWriteArrayList<>();
         final AtomicInteger statusSeq = new AtomicInteger(0);
         final AtomicReference<String> probeReply = new AtomicReference<>(
                 "{\"ok\":true,\"passed\":true,\"abaFlickerCount\":0,\"rotationalHoleCount\":0,\"flashCount\":0}");
+        final AtomicReference<String> auditReply = new AtomicReference<>(
+                "{\"ok\":true,\"passed\":true,\"interiorSkyHolePixelCount\":0,\"seamMoatSkyPixelCount\":0,"
+                        + "\"transitionBand\":{\"missingColumns\":0,\"unbakedMoatColumns\":0}}");
+        final AtomicReference<String> lodMapReply = new AtomicReference<>(
+                "{\"ok\":true,\"radialLoadOrder\":{\"passed\":true,\"sampleCount\":64,"
+                        + "\"spearmanRho\":0.92,\"radialAuc\":0.97,\"farBeforeNearInversionRate\":0.01,\"verdict\":\"RADIAL_CONCENTRIC\"}}");
 
         MockServer() throws IOException {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -226,6 +266,14 @@ final class ColdFrontierAndFlightCommandTest {
             server.createContext("/api/capture/probe", ex -> {
                 probePosts.add(drain(ex));
                 replyJson(ex, 200, probeReply.get());
+            });
+            server.createContext("/api/inspect/frame-audit", ex -> {
+                auditPosts.add(drain(ex));
+                replyJson(ex, 200, auditReply.get());
+            });
+            server.createContext("/api/inspect/lod-map", ex -> {
+                drain(ex);
+                replyJson(ex, 200, lodMapReply.get());
             });
             server.start();
         }

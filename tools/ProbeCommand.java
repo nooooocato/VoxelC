@@ -185,6 +185,7 @@ public final class ProbeCommand {
         boolean runSteepSlope = all || which.contains("STEEP_SLOPE") || which.contains("STEEPSLOPE");
         boolean runBackwardFlight = all || which.contains("BACKWARD_FLIGHT") || which.contains("BACKWARDFLIGHT");
         boolean runColdBackward = all || which.contains("COLD_BACKWARD_FRONTIER") || which.contains("COLDBACKWARDFRONTIER");
+        boolean runRadialLoad = all || which.contains("RADIAL_LOAD") || which.contains("RADIALLOAD");
         double[] coldOrigin = ColdFrontierAndFlightCommand.parseOriginOpt(args, new double[]{
                 ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_X,
                 ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_Y,
@@ -200,8 +201,10 @@ public final class ProbeCommand {
         String slopeJson = "{\"id\":\"STEEP_SLOPE\",\"skipped\":true,\"passed\":true}";
         String backwardJson = "{\"id\":\"BACKWARD_FLIGHT\",\"skipped\":true,\"passed\":true}";
         String coldBackwardJson = "{\"id\":\"COLD_BACKWARD_FRONTIER\",\"skipped\":true,\"passed\":true}";
+        String radialLoadJson = "{\"id\":\"RADIAL_LOAD\",\"skipped\":true,\"passed\":true}";
         boolean b1Ok = true, b2Ok = true, b3Ok = true;
         boolean sprintOk = true, caveOk = true, albedoOk = true, slopeOk = true, backwardOk = true, coldBackwardOk = true;
+        boolean radialLoadOk = true;
         String initStatus = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
         int liveW = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportWidth", 1280));
         int liveH = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportHeight", 720));
@@ -273,6 +276,12 @@ public final class ProbeCommand {
                 coldBackwardOk = r.passed();
                 coldBackwardJson = r.json();
             }
+            if (runRadialLoad) {
+                SemanticOutcome r = ColdFrontierAndFlightCommand.runRadialLoadOrderProbe(
+                        http, port, coldOrigin, rdChunks, reportOnly, 150L);
+                radialLoadOk = r.passed();
+                radialLoadJson = r.json();
+            }
         } finally {
             VisualOracleProbes.safeCommand(http, port, "fill 110 259 -2 146 263 18 air");
             VisualOracleProbes.safeCommand(http, port, "fill 0 259 0 11 270 11 air");
@@ -285,13 +294,15 @@ public final class ProbeCommand {
                 // Best effort config restoration
             }
         }
-        boolean passed = b1Ok && b2Ok && b3Ok && sprintOk && caveOk && albedoOk && slopeOk && backwardOk && coldBackwardOk;
+        boolean passed = b1Ok && b2Ok && b3Ok && sprintOk && caveOk && albedoOk && slopeOk
+                && backwardOk && coldBackwardOk && radialLoadOk;
         String resp = "{\"ok\":" + passed + ",\"passed\":" + passed + ",\"reportOnly\":" + reportOnly
                 + ",\"B1\":" + b1Json + ",\"B2\":" + b2Json + ",\"B3\":" + b3Json
                 + ",\"SPRINT_FOV\":" + sprintJson + ",\"CAVE_BFS\":" + caveJson
                 + ",\"BASE_ALBEDO\":" + albedoJson + ",\"STEEP_SLOPE\":" + slopeJson
                 + ",\"BACKWARD_FLIGHT\":" + backwardJson
-                + ",\"COLD_BACKWARD_FRONTIER\":" + coldBackwardJson + "}";
+                + ",\"COLD_BACKWARD_FRONTIER\":" + coldBackwardJson
+                + ",\"RADIAL_LOAD\":" + radialLoadJson + "}";
         out.println(resp);
         if (!passed) {
             err.println("[SEMANTIC_PROBE_FAILED] One or more semantic visual oracles failed");

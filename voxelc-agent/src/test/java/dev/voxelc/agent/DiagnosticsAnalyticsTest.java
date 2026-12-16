@@ -23,22 +23,23 @@ class DiagnosticsAnalyticsTest {
     private static final ValueLayout.OfLong LE_LONG = ValueLayout.JAVA_LONG_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
 
     @Test
-    void rollingTelemetryRingKeepsLatest120FramesInOrder() {
+    void rollingTelemetryRingKeepsLatestCapacityFramesInOrder() {
         FrameTelemetryRing ring = new FrameTelemetryRing();
         assertTrue(ring.latest().isEmpty());
 
-        for (int i = 1; i <= 150; i++) {
+        int total = FrameTelemetryRing.CAPACITY + 30;
+        for (int i = 1; i <= total; i++) {
             ring.record(sampleFrame(i, DebugViewMode.SHADED, 8.0, 1.0, 2.0, 2.2, 0, true));
         }
 
         assertEquals(FrameTelemetryRing.CAPACITY, ring.size());
-        assertEquals(150L, ring.totalRecorded());
-        assertEquals(150L, ring.latest().orElseThrow().frameIndex());
+        assertEquals(total, ring.totalRecorded());
+        assertEquals(total, ring.latest().orElseThrow().frameIndex());
 
         List<FrameTelemetryRecord> recent = ring.snapshot(5);
         assertEquals(5, recent.size());
-        assertEquals(146L, recent.getFirst().frameIndex());
-        assertEquals(150L, recent.getLast().frameIndex());
+        assertEquals(total - 4L, recent.getFirst().frameIndex());
+        assertEquals(total, recent.getLast().frameIndex());
     }
 
     @Test

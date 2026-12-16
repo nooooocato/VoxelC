@@ -39,7 +39,6 @@ import org.lwjgl.util.vma.Vma;
 import org.lwjgl.util.vma.VmaTotalStatistics;
 import org.lwjgl.vulkan.VkDevice;
 
-import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadInfo;
 import java.lang.management.ThreadMXBean;
@@ -85,6 +84,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private final InspectionFreeCamController freeCamController;
     private final ClientLodInspectService lodInspectService;
     private final FlightRecorder flightRecorder = new FlightRecorder();
+    private final StwGcTelemetryTracker stwGcTracker = new StwGcTelemetryTracker();
     private final AtomicInteger pendingFramerateLimit = new AtomicInteger(-1);
 
     private IntegratedServer lastStabilizedAutoTestServer;
@@ -109,6 +109,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private volatile int cachedMaxFps;
     private volatile boolean cachedCameraUnderSolidRoof;
     private long lastHorizonHoleScanFrame = -1L;
+    private int trailSampleTick;
 
     /**
      * Creates an instance-scoped automation controller owned by {@code VoxelCClientRuntime}.
@@ -651,6 +652,9 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         refreshClientSnapshot(mc);
         String worldName = cachedActiveWorldName;
         instanceDiscovery.updateWorldName(worldName);
+        if (cachedWorldLoaded && cachedPlayerReady && (++trailSampleTick % 10) == 0) {
+            frameVramAuditService.recordLiveColumnTrail(mc, worldName);
+        }
 
         IntegratedServer server = mc.getSingleplayerServer();
         if (server != null
@@ -703,6 +707,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             vvlTracker.attachDebugMessengerIfSupported(vkDevice);
         }
         refreshClientSnapshot(mc);
+        stwGcTracker.sampleFrame(framePipeline.frameIndex());
         captureService.recordFrameUploadFlag(uploadedThisFrame);
         FrameContext ctx = framePipeline.frameContext();
         int effectiveTerrainPending = controlController.viewMode().isEnabled() ? terrainPendingFastCheck() : 0;
@@ -929,23 +934,22 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
         host.addProperty("totalAllocatedBytes", allocBytes);
         host.addProperty("voxelcClientAllocatedBytes", voxelcClientAllocBytes);
-        long gcCount = 0L;
-        long gcTimeMs = 0L;
-        StringBuilder gcNames = new StringBuilder();
-        for (GarbageCollectorMXBean gc : ManagementFactory.getGarbageCollectorMXBeans()) {
-            long c = gc.getCollectionCount();
-            long t = gc.getCollectionTime();
-            if (c > 0L) gcCount += c;
-            if (t > 0L) gcTimeMs += t;
-            String n = gc.getName();
-            if (n != null && !n.isBlank()) {
-                if (!gcNames.isEmpty()) gcNames.append('+');
-                gcNames.append(n);
-            }
+        StwGcTelemetryTracker.Snapshot gcSnap = stwGcTracker.snapshot(32);
+        host.addProperty("gcName", gcSnap.stwCollectorNames());
+        host.addProperty("excludedConcurrentGcName", gcSnap.excludedConcurrentNames());
+        host.addProperty("gcCollectionCount", gcSnap.stwCollectionCount());
+        host.addProperty("gcCollectionTimeMs", gcSnap.stwCollectionTimeMs());
+        host.addProperty("stwGcCollectionCount", gcSnap.stwCollectionCount());
+        host.addProperty("stwGcCollectionTimeMs", gcSnap.stwCollectionTimeMs());
+        JsonArray stwEvents = new JsonArray(gcSnap.recentPackedSlots().length);
+        for (long packed : gcSnap.recentPackedSlots()) {
+            JsonObject ev = new JsonObject();
+            ev.addProperty("frameIndex", StwGcTelemetryTracker.unpackFrameIndex(packed));
+            ev.addProperty("durationMs", StwGcTelemetryTracker.unpackDurationMs(packed));
+            ev.addProperty("deltaCount", StwGcTelemetryTracker.unpackDeltaCount(packed));
+            stwEvents.add(ev);
         }
-        host.addProperty("gcName", gcNames.toString());
-        host.addProperty("gcCollectionCount", gcCount);
-        host.addProperty("gcCollectionTimeMs", gcTimeMs);
+        host.add("stwGcRecentEvents", stwEvents);
         host.addProperty("vramUsedBytes", cachedVmaAllocatedBytes);
         var disk = framePipeline.vclodDiskCache();
         host.addProperty("vclodBytesWritten", disk.totalBytesWritten());

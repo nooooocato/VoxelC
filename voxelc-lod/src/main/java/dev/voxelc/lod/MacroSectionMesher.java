@@ -348,12 +348,14 @@ public final class MacroSectionMesher {
         return false;
     }
 
-    private static boolean isLowerSectionFaceCulledOrCollapsed(EmitState st, int x, int z) {
-        if (isFloorBelowOpaque(st, x, z)) {
+    private static boolean isLowerSectionFaceCulledOrCollapsed(EmitState st, int x, int z, long s0Key) {
+        if (st.snapshot == null || isFloorBelowOpaque(st, x, z)) {
             return false;
         }
-        return st.snapshot == null
-                || !st.isNeighborResident(QuadDirection.DOWN.dir())
+        if (st.hasAuthoritativeSkyLight && ((s0Key >>> 36) & 0xFL) == 0L) {
+            return false;
+        }
+        return !st.isNeighborResident(QuadDirection.DOWN.dir())
                 || hasHaloSolidBelow(st, x, z);
     }
 
@@ -374,7 +376,7 @@ public final class MacroSectionMesher {
                     continue;
                 }
                 if (v == 0) {
-                    if (!isOuterSolidOccluded(st, d, x, 0, z) && isLowerSectionFaceCulledOrCollapsed(st, x, z)) {
+                    if (!isOuterSolidOccluded(st, d, x, 0, z) && isLowerSectionFaceCulledOrCollapsed(st, x, z, key)) {
                         s0Mask[u] = key | KEY_FLOOR_SKIRT_DOWN;
                     }
                     continue;
@@ -408,7 +410,7 @@ public final class MacroSectionMesher {
                     }
                     if (s0Mask[tv * dim + u] == 0L) {
                         long skirtKey = key & ~0x0000_0000_F800_0000L;
-                        if (tv == 0 && isLowerSectionFaceCulledOrCollapsed(st, x, z)) {
+                        if (tv == 0 && isLowerSectionFaceCulledOrCollapsed(st, x, z, key)) {
                             skirtKey |= KEY_FLOOR_SKIRT_DOWN;
                         }
                         s0Mask[tv * dim + u] = skirtKey;

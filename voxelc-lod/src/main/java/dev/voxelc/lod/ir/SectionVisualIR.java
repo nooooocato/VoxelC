@@ -19,12 +19,17 @@ public final class SectionVisualIR implements VoxelSectionView {
 
     /** Number of XZ columns in a {@code 16×16} chunk section ({@code 256}). */
     public static final int COLUMN_COUNT = 256;
+    /** Per-macro-cell water biome tint sub-grid dimension ({@code 8×8 = 64} cells at {@code 2 m} spacing). */
+    public static final int WATER_TINT_GRID_DIM = 8;
+    /** Total cells in {@link #waterTintGrid8x8Array()} ({@code 64}). */
+    public static final int WATER_TINT_GRID_CELLS = WATER_TINT_GRID_DIM * WATER_TINT_GRID_DIM;
     private static final short UNKNOWN_Y = Short.MIN_VALUE;
     private static final int DEEP_SEABED_FALLBACK_ARGB = 0xFF4A5044;
 
     private final int[] haloBlockStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
     private final byte[] haloPackedLight = new byte[VoxelSectionSnapshot.HALO_VOLUME];
     private final int[] neighborOctantMasks = {-1, -1, -1, -1, -1, -1};
+    private final int[] waterTintGrid8x8 = new int[WATER_TINT_GRID_CELLS];
 
     private final short[] seabedY = new short[COLUMN_COUNT];
     private final int[] seabedRgb = new int[COLUMN_COUNT];
@@ -43,6 +48,7 @@ public final class SectionVisualIR implements VoxelSectionView {
     private int grassTintArgb = 0xFF91BD59;
     private int foliageTintArgb = 0xFF77AB2F;
     private int waterTintArgb = 0xFF3F76E4;
+    private boolean hasPerCellWaterTintGrid;
     private boolean hasColumnOpticalState;
     private int lastOpticalSectionY = Integer.MIN_VALUE;
 
@@ -59,6 +65,7 @@ public final class SectionVisualIR implements VoxelSectionView {
         this.grassTintArgb = grassTintArgb;
         this.foliageTintArgb = foliageTintArgb;
         this.waterTintArgb = waterTintArgb;
+        this.hasPerCellWaterTintGrid = false;
         this.centerOnlyAir = true;
         this.residentCardinalMask = 0x3F;
         this.authoritativeSkyLight = false;
@@ -222,6 +229,26 @@ public final class SectionVisualIR implements VoxelSectionView {
     public int grassTintArgb() { return grassTintArgb; }
     public int foliageTintArgb() { return foliageTintArgb; }
     public int waterTintArgb() { return waterTintArgb; }
+    public int[] waterTintGrid8x8Array() { return waterTintGrid8x8; }
+    public boolean hasPerCellWaterTintGrid() { return hasPerCellWaterTintGrid; }
+    public void setHasPerCellWaterTintGrid(boolean enabled) { this.hasPerCellWaterTintGrid = enabled; }
+    public void setWaterTintGrid8x8(int[] grid64) {
+        Objects.requireNonNull(grid64, "grid64");
+        if (grid64.length < WATER_TINT_GRID_CELLS) {
+            throw new IllegalArgumentException("Expected >= 64 water tints, got " + grid64.length);
+        }
+        System.arraycopy(grid64, 0, this.waterTintGrid8x8, 0, WATER_TINT_GRID_CELLS);
+        this.hasPerCellWaterTintGrid = true;
+    }
+    /** Resolves blended per-macro-cell water tint ARGB at local section XZ {@code [0..15]}. */
+    public int waterTintForLocalXz(int lx, int lz) {
+        if (!hasPerCellWaterTintGrid) {
+            return waterTintArgb;
+        }
+        int mx = Math.clamp(lx, 0, 15) >>> 1;
+        int mz = Math.clamp(lz, 0, 15) >>> 1;
+        return waterTintGrid8x8[(mz << 3) | mx];
+    }
     public boolean hasColumnOpticalState() { return hasColumnOpticalState; }
     public int lastOpticalSectionY() { return lastOpticalSectionY; }
 

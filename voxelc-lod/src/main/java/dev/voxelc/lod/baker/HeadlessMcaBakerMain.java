@@ -372,8 +372,8 @@ public final class HeadlessMcaBakerMain {
             int pCenterCz = pageZ * VclodV5Codec.PAGE_SIZE_CHUNKS + (VclodV5Codec.PAGE_SIZE_CHUNKS >>> 1);
             int cheb = Math.max(Math.abs(pCenterCx - centerCx), Math.abs(pCenterCz - centerCz));
 
-            List<VclodV5Codec.PageNodeEntry> currentNodes = entry.getValue();
-            if (currentNodes == null || currentNodes.isEmpty()) {
+            List<VclodV5Codec.PageNodeEntry> lod1Nodes = entry.getValue();
+            if (lod1Nodes == null || lod1Nodes.isEmpty()) {
                 continue;
             }
             List<VclodV5Codec.PageBeacon> rawPageBeacons = res.lod1BeaconsByPageKey().get(pageKey);
@@ -381,7 +381,24 @@ public final class HeadlessMcaBakerMain {
                     ? HorizonBeaconStream2Emitter.deduplicateAndCapBeacons(
                             rawPageBeacons, VclodV5Codec.MAX_PAGE_BEACONS)
                     : List.of();
-            List<VclodV5Codec.PageNodeEntry>[] byQuad = VclodQuadrantFraming.splitPageNodesByQuadrant(currentNodes);
+
+            // Compute & encode L2..L4 rollup FIRST while L1 nodes still carry their full volumetricSidecar,
+            // then strip redundant volumetricSidecar from pre-baked L1 pages (saving 20-32% inbox/disk size).
+            List<VclodInboxBatchCodec.EncodedPageRecord> coarsePages = new ArrayList<>(3);
+            List<VclodV5Codec.PageNodeEntry> rollupNodes = lod1Nodes;
+            for (int parentLod = 2; parentLod <= 4; parentLod++) {
+                rollupNodes = VclodV5Codec.rollupLodLevel(rollupNodes, parentLod);
+                if (rollupNodes.isEmpty()) {
+                    break;
+                }
+                if (VclodV5Codec.isLodAllowedAtRadiusChunks(parentLod, cheb)) {
+                    coarsePages.add(encodeSingleV5Page(parentLod, pageX, pageZ, rollupNodes, pageBeacons, keyLookup,
+                            geometryEpoch, dict.opticalPolicyHash(), rawBuf, compressor, false));
+                }
+            }
+            boolean stripLod1Sidecar = !coarsePages.isEmpty();
+
+            List<VclodV5Codec.PageNodeEntry>[] byQuad = VclodQuadrantFraming.splitPageNodesByQuadrant(lod1Nodes);
             for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
                 if (byQuad[q].isEmpty()) {
                     continue;
@@ -403,26 +420,20 @@ public final class HeadlessMcaBakerMain {
                         pageNodes = downgraded;
                         hasFine = false;
                     }
+                    if (stripLod1Sidecar) {
+                        pageNodes = stripVolumetricSidecars(pageNodes);
+                    }
                     List<VclodV5Codec.PageBeacon> quadBeacons = filterBeaconsToQuadrant(pageBeacons, rx, rz);
                     VclodInboxBatchCodec.EncodedPageRecord rec = encodeSingleV5Page(
                             1, rx, rz, pageNodes, quadBeacons, keyLookup,
-                            geometryEpoch, dict.opticalPolicyHash(), rawBuf, compressor);
+                            geometryEpoch, dict.opticalPolicyHash(), rawBuf, compressor, hasFine);
                     if (hasFine) {
                         fine1mBytesUsed.addAndGet(rec.v5HeaderAndCompressedPayload().length);
                     }
                     out.add(rec);
                 }
             }
-            for (int parentLod = 2; parentLod <= 4; parentLod++) {
-                currentNodes = VclodV5Codec.rollupLodLevel(currentNodes, parentLod);
-                if (currentNodes.isEmpty()) {
-                    break;
-                }
-                if (VclodV5Codec.isLodAllowedAtRadiusChunks(parentLod, cheb)) {
-                    out.add(encodeSingleV5Page(parentLod, pageX, pageZ, currentNodes, pageBeacons, keyLookup,
-                            geometryEpoch, dict.opticalPolicyHash(), rawBuf, compressor));
-                }
-            }
+            out.addAll(coarsePages);
         }
         return out;
     }
@@ -441,6 +452,22 @@ public final class HeadlessMcaBakerMain {
         return out.isEmpty() ? List.of() : List.copyOf(out);
     }
 
+    private static List<VclodV5Codec.PageNodeEntry> stripVolumetricSidecars(List<VclodV5Codec.PageNodeEntry> nodes) {
+        List<VclodV5Codec.PageNodeEntry> stripped = new ArrayList<>(nodes.size());
+        for (VclodV5Codec.PageNodeEntry n : nodes) {
+            if (n.volumetricSidecar().length == 0) {
+                stripped.add(n);
+            } else {
+                stripped.add(new VclodV5Codec.PageNodeEntry(
+                        n.nodeKey(), n.lodLevel(), n.nodeFullOpaque8(), n.uniformLight(),
+                        n.visibilityMask(), n.minWorldY(), n.maxWorldY(),
+                        n.packedVoxelQuads(), n.macroCards16(), n.localBiomePalette(),
+                        null, n.fine1m(), n.deltaXzU8(), n.deltaYU8(), n.hasDeltaFields()));
+            }
+        }
+        return stripped;
+    }
+
     private static VclodInboxBatchCodec.EncodedPageRecord encodeSingleV5Page(
             int lodLevel,
             int pageX,
@@ -451,7 +478,8 @@ public final class HeadlessMcaBakerMain {
             int geometryEpoch,
             long opticalPolicyHash,
             VclodCodec.ReusableByteBuffer rawBuf,
-            BlockCompressor compressor) {
+            BlockCompressor compressor,
+            boolean containsFine1m) {
         int rawLen = VclodV5Codec.encodeRawPage(nodes, beacons, keyLookup, rawBuf);
         ByteBuffer rawWrap = ByteBuffer.wrap(rawBuf.array(), 0, rawLen).order(ByteOrder.LITTLE_ENDIAN);
         int crc = VclodV5Codec.computeCrc32(rawWrap, 0, rawLen);
@@ -464,7 +492,7 @@ public final class HeadlessMcaBakerMain {
                 ByteBuffer.wrap(exact, 0, VclodV5Codec.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN),
                 0, geometryEpoch, opticalPolicyHash, nodes.size(), rawLen, crc);
         System.arraycopy(out, VclodV5Codec.HEADER_BYTES, exact, VclodV5Codec.HEADER_BYTES, compLen);
-        return new VclodInboxBatchCodec.EncodedPageRecord(lodLevel, pageX, pageZ, exact);
+        return new VclodInboxBatchCodec.EncodedPageRecord(lodLevel, pageX, pageZ, exact, containsFine1m);
     }
 
     private static Thread startParentPidWatchdog(long parentPid, AtomicBoolean parentDead, Thread mainThread) {

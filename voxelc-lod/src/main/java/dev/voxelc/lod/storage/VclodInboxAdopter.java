@@ -69,9 +69,9 @@ public final class VclodInboxAdopter {
                         VclodInboxBatchCodec.decode(bytes, pyramidStore.expectedGeometryEpoch());
                 int filePages = 0;
                 for (VclodInboxBatchCodec.EncodedPageRecord rec : batch.pages()) {
-                    if (pyramidStore.appendPreEncodedPage(
+                    if (pyramidStore.appendPreEncodedPage(new VclodPyramidDiskStore.PreEncodedPage(
                             rec.lodLevel(), rec.pageX(), rec.pageZ(),
-                            rec.v5HeaderAndCompressedPayload()) > 0) {
+                            rec.v5HeaderAndCompressedPayload(), rec.containsFine1m())) > 0) {
                         filePages++;
                     }
                 }

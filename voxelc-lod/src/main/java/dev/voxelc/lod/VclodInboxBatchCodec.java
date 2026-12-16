@@ -25,8 +25,10 @@ public final class VclodInboxBatchCodec {
     public static final int FORMAT_VERSION = 1;
     /** Fixed envelope header size in bytes (32 B). */
     public static final int HEADER_BYTES = 32;
-    /** Per-page sub-record prefix size in bytes (16 B: lod1 | pad3 | pageX4 | pageZ4 | payloadLen4). */
+    /** Per-page sub-record prefix size in bytes (16 B: lod1 | flags3 | pageX4 | pageZ4 | payloadLen4). */
     public static final int RECORD_PREFIX_BYTES = 16;
+    /** Sub-record flag bit indicating this page contains {@code fine1m} ({@code 1 m}) LOD 1 nodes. */
+    public static final int RECORD_FLAG_HAS_FINE_1M = 1 << 8;
 
     private VclodInboxBatchCodec() {
     }
@@ -36,8 +38,13 @@ public final class VclodInboxBatchCodec {
             int lodLevel,
             int pageX,
             int pageZ,
-            byte[] v5HeaderAndCompressedPayload
+            byte[] v5HeaderAndCompressedPayload,
+            boolean containsFine1m
     ) {
+        public EncodedPageRecord(int lodLevel, int pageX, int pageZ, byte[] v5HeaderAndCompressedPayload) {
+            this(lodLevel, pageX, pageZ, v5HeaderAndCompressedPayload, false);
+        }
+
         public EncodedPageRecord {
             Objects.requireNonNull(v5HeaderAndCompressedPayload, "v5HeaderAndCompressedPayload");
             if (lodLevel < 1 || lodLevel > 4) {
@@ -72,7 +79,8 @@ public final class VclodInboxBatchCodec {
         int pos = HEADER_BYTES;
         for (EncodedPageRecord rec : pages) {
             byte[] payload = rec.v5HeaderAndCompressedPayload();
-            buf.putInt(pos, rec.lodLevel() & 0xFF);
+            int lodAndFlags = (rec.lodLevel() & 0xFF) | (rec.containsFine1m() ? RECORD_FLAG_HAS_FINE_1M : 0);
+            buf.putInt(pos, lodAndFlags);
             buf.putInt(pos + 4, rec.pageX());
             buf.putInt(pos + 8, rec.pageZ());
             buf.putInt(pos + 12, payload.length);
@@ -135,7 +143,9 @@ public final class VclodInboxBatchCodec {
             if (pos + RECORD_PREFIX_BYTES > end) {
                 throw new IllegalArgumentException("Truncated inbox record prefix at index " + i);
             }
-            int lod = buf.getInt(pos) & 0xFF;
+            int lodAndFlags = buf.getInt(pos);
+            int lod = lodAndFlags & 0xFF;
+            boolean containsFine1m = (lodAndFlags & RECORD_FLAG_HAS_FINE_1M) != 0;
             int pageX = buf.getInt(pos + 4);
             int pageZ = buf.getInt(pos + 8);
             int payloadLen = buf.getInt(pos + 12);
@@ -146,7 +156,7 @@ public final class VclodInboxBatchCodec {
             byte[] payload = new byte[payloadLen];
             System.arraycopy(bytes, pos, payload, 0, payloadLen);
             pos += payloadLen;
-            pages.add(new EncodedPageRecord(lod, pageX, pageZ, payload));
+            pages.add(new EncodedPageRecord(lod, pageX, pageZ, payload, containsFine1m));
         }
         return new DecodedBatch(geomEpoch, opticalHash, List.copyOf(pages));
     }

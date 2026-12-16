@@ -298,6 +298,7 @@ public final class PyramidResidencyCache {
         if (tier == ResidencyTier.L0_LIVE) {
             throw new IllegalArgumentException("Horizon residency cache must not store L0_LIVE keys");
         }
+        quarantineExpiryByTieredKey.remove(tieredKey);
         NodeEntry existing = getEntry(tieredKey);
         if (existing != null) {
             existing.estimatedVoxelQuads = ticket.estimatedVoxelQuads();

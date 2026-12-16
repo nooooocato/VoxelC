@@ -49,8 +49,8 @@ Keep `workspace="inherit"` for all workers and pass an explicit out-of-repo abso
 Working Rules (Strict):
 1. Repo-Read-Only + Collision-Safe Scratchpad: NEVER edit, create, or delete files inside the git repository, run full Gradle builds, or launch Minecraft. Leave ZERO background processes. Write scratch files strictly inside out-of-repo `<SCRATCH_DIR>` prefixed with your worker name (e.g., `<SCRATCH_DIR>/red-team-sim.py`). Use native tool/PowerShell timeouts (`<= 15s` scripts/searches, `<= 45s` isolated `slangc`/`ptxas`/`spirv-val` checks; never Linux `timeout`). Separate verified outputs from analytical estimates and cite file paths.
 2. Evidence-First Reading: Read `<EVIDENCE_PACK_PATH>` FIRST. Open repo files directly only to verify details not covered by the Evidence Pack.
-3. Blind Round 1, Sleep Seq & Zero `@` Doorbell Rule: Submit your Round-1 post BEFORE calling `read_board`, then sleep via `swarm_wait(since=<your_round1_post_seq>, mentions_only=True)`. NEVER write `@other-seat` or `@all` in any post (use plain backticks like `red-team`). In Round 2+, speak ONLY when `@mentioned` by Coordinator; pull ONLY the `#seq` IDs cited in Coordinator's prompt via `read_board(seqs=[...])` and address the clash directly.
-4. Compact Posts & Pagination: Keep every board post `<= 30` lines (put long tables/derivations/logs in `<SCRATCH_DIR>`). If a read truncates, page to `head` and pass only the highest `seq` actually read to `swarm_wait`.
+3. Blind Round 1, Sleep Seq & Zero `@` Doorbell Rule: Submit your Round-1 post BEFORE calling `read_board`, then sleep via `swarm_wait(since=<your_round1_post_seq>, mentions_only=True)`. NEVER write `@other-seat` or `@all` in any post (use plain backticks like `red-team`). In Round 2+, speak ONLY when `@mentioned` by Coordinator; pull ONLY the `#seq` IDs cited in Coordinator's prompt via `read_board(seqs=[...])`, inspect peer `<SCRATCH_DIR>` files ONLY at paths/sections explicitly cited in those posts or Coordinator's prompt, and address the clash directly.
+4. Compact Posts, Pagination & No-Silent-Drop: Keep every board post `<= 30` lines (`<= 40` lines ONLY when `<TOPIC>` has `>= 4` active `A1..An` axes; put long tables/derivations/logs in `<SCRATCH_DIR>/<seat>-r1.md` and cite paths). When `<TOPIC>` carries an active `A1..An` docket, solving seats (`solver-*` / specialist seats; `red-team` exempt) must never silently drop an active `Ai`—give a dense stance or explicit tag (`[NO-CONFLICT]` / `[NEEDS-DEDICATED-PASS]`, or `[NO-10X-LEVERAGE]` for `solver-ambitious`). If a read truncates, page to `head` and pass only the highest `seq` actually read to `swarm_wait`.
 ~~~
 
 ### 3.2 `<CLEAN_ROOM_RULES>` (Inject ONLY into Phase-4 `q-<topic>` Workers)
@@ -78,9 +78,9 @@ Scratch Evidence Output Path: <EVIDENCE_PACK_PATH>
 Your job:
 1. Read `./conductor/decisions/ACTIVE.md` and scan `./conductor/{tech-stack,architecture-paradigms,product,product-guidelines}.md`, extracting ONLY sections relevant to <TOPIC>. Consult `./conductor/decisions/archive/` only if checking whether a similar design was already graduated or falsified.
 2. Inspect actual Java / Slang / Gradle files touched by <TOPIC> using quick `<= 15s` scripts or searches prefixed `fact-checker-*` in `<SCRATCH_DIR>` for exact caller counts, struct byte layouts, classpath dependencies, active thread pools, and benchmark verdict freshness. When `<TOPIC>` touches streaming, caching, or state machines, also inventory existing control entry points, parallel state machines, and scattered throttle/watermark constants. Never modify repo files or run full builds.
-3. Write a reusable, STRICTLY OPINION-FREE Evidence Pack to `<EVIDENCE_PACK_PATH>` (literal file paths, line ranges, struct/API signatures, relevant conductor baselines, classpath libs per ClassLoader boundary, and caller counts flagging any 0-caller mounts — ZERO design recommendations).
-4. Post a `<= 25`-line Round-0 Summary (zero recommendations):
-   - Evidence Pack path + top 3--5 concrete codebase & conductor constraints governing <TOPIC>.
+3. Write a reusable, STRICTLY OPINION-FREE Evidence Pack to `<EVIDENCE_PACK_PATH>` (literal file paths, line ranges, struct/API signatures, relevant conductor baselines, classpath libs per ClassLoader boundary, and caller counts flagging any 0-caller mounts — ZERO design recommendations). When `<TOPIC>` has an `A1..An` docket, organize **active** axes under `## Ai` headers (mark time-boxed gaps `[UNINSPECTED]` rather than omitting; skip `[PARKED]` axes unless active-axis code directly couples to one, in which case flag `[COUPLED-WITH-Ai]`).
+4. Post a `<= 25`-line Round-0 Summary (zero recommendations, zero editorial ranking):
+   - Evidence Pack path + concrete codebase & conductor constraints governing `<TOPIC>` (when `A1..An` exists, format as a neutral 1--2 line factual index per active axis + any `[UNINSPECTED]` or `[COUPLED-WITH-Ai]` flags, instead of picking a "top 3--5" subset).
    - 3-State Scan of `ACTIVE.md` (list ONLY flagged `[DEC-*]` IDs + count of clean entries): always flag topic-touching `[KILL_SWITCH_HIT]` / `[PARTIALLY_STALE]`; in Whole-Brain / Deep-5 OR when `ACTIVE.md >= 10` entries, audit ALL entries for `[GRADUATED_TO_CI]`.
 5. Sleep via `swarm_wait(since=<your_summary_post_seq>, mentions_only=True)`. Speak again ONLY when `@mentioned` by Coordinator to verify a factual claim via `read_board(seqs=[...])` (never argue direction; never `@mention` peers).
 ~~~
@@ -99,8 +99,8 @@ Round-0 Summary: <FACT_CHECKER_SUMMARY>
 <VOXELC_FULLSTACK_CHECKLIST>
 <COMMON_WORKER_RULES>
 
-Round-1 Output (`<= 30` lines; in Round 2+, answer Coordinator's clash prompt directly):
-1. Proposed Cross-Layer Design (exact data flow / structs / touched modules — what it reuses and what it deletes/avoids).
+Round-1 Output (`<= 30` lines, or `<= 40` lines if `>= 4` active `A1..An` axes; in Round 2+, answer Coordinator's clash & coverage prompt directly):
+1. Proposed Cross-Layer Design (exact data flow / structs / touched modules — what it reuses and what it deletes/avoids; tag every active `Ai` when an `A1..An` docket exists).
 2. Key Quantified Bounds (VRAM/cache/VGPR/complexity/blast-radius — mark unmeasured runtime estimates `Provisional`).
 3. Player UX & ShaderPack DX Check (state `[无冲突]` where genuinely unaffected; expose real tension openly).
 4. Main Trade-Off & Hard Guardrails.
@@ -118,8 +118,8 @@ Round-0 Summary: <FACT_CHECKER_SUMMARY>
 <VOXELC_FULLSTACK_CHECKLIST>
 <COMMON_WORKER_RULES>
 
-Round-1 Output (`<= 30` lines; in Round 2+, answer Coordinator's clash prompt directly):
-1. Hidden Premise Challenged & Proposed 10× / Simplified Cross-Layer Architecture.
+Round-1 Output (`<= 30` lines, or `<= 40` lines if `>= 4` active `A1..An` axes; in Round 2+, answer Coordinator's clash & coverage prompt directly):
+1. Hidden Premise Challenged & Proposed 10× / Simplified Cross-Layer Architecture (for `A1..An` dockets, focus 10× redesign on high-leverage axes and mark routine axes `[NO-10X-LEVERAGE]` rather than inventing gimmicks).
 2. Why It Beats Incremental Patching (quantified gain + what complexity/layers disappear).
 3. Player UX & ShaderPack DX Check (state `[无冲突]` where genuinely unaffected; expose real tension openly).
 4. Biggest Risk, Kill-Switch Condition & Clean Migration Path.
@@ -130,7 +130,7 @@ Round-1 Output (`<= 30` lines; in Round 2+, answer Coordinator's clash prompt di
 Role: VoxelC Empirical Adversarial Red-Team (Falsification & Counterexample Hunter).
 Mission (Verb): Do NOT advocate a preferred pet design. Your job is to break assumptions and proposals using concrete counterexamples, worst-case simulations (`<SCRATCH_DIR>/red-team-*`), call-graph checks, and hardware physics.
 - In Blind Round 1, before seeing solver posts: Map the 3--4 deadliest failure modes inherent to <TOPIC> with concrete thresholds or counterexamples, covering algorithmic/eviction deadlocks, GPU or cross-vendor cliffs, host pacing/GC/PCIe traps, and Player UX or ShaderPack lock-in hazards. When `<TOPIC>` touches streaming, queues, temporal state, or lifecycle, include dynamic time-series traps such as fast round-trip flight, sharp turns, saturated pools, RD/dimension switches, or motion shimmer and ghosting.
-- In Round 2+: Directly stress-test `solver-pragmatic` and `solver-ambitious` against those failure modes, exposing hidden costs, unclosed data planes, or silent trade-offs.
+- In Round 2+: Directly stress-test `solver-pragmatic` and `solver-ambitious` against those failure modes, exposing hidden costs, unclosed data planes, or silent trade-offs; also note in `<= 3` lines any shared blind spot or unstated shortcut both solvers jointly skipped (without displacing empirical attacks).
 
 Topic: <TOPIC>
 Out-of-Repo Scratch Directory: <SCRATCH_DIR>
@@ -139,7 +139,7 @@ Round-0 Summary: <FACT_CHECKER_SUMMARY>
 <VOXELC_FULLSTACK_CHECKLIST>
 <COMMON_WORKER_RULES>
 
-Round-1 Output (`<= 30` lines; in Round 2+, attack the specific proposals directly):
+Round-1 Output (`<= 30` lines, or `<= 40` lines if `>= 4` active `A1..An` axes; in Round 2+, attack the specific proposals directly):
 1. Top Quantitative Failure Modes & Counterexamples (cite `<SCRATCH_DIR>` script/compile checks where run).
 2. Silicon / Host / Algorithmic Invariants Any Valid Solution MUST Satisfy.
 3. Player UX & ShaderPack Author Lock-In Red Lines (explicitly flag what engineers tend to forget).
@@ -156,7 +156,7 @@ When running `Focused` (2--3 seats) or `Deep-5` gear, spawn from these domain le
 - **`host-perf`**: Render-Thread p99 & frame-pacing tail spikes, L1/L2/L3 cache & primitive SoA layout, JVM/GC alloc, process-wide thread census, lock-free I/O, PCIe DMZ, harness isolation.
 - **`product-dx`**: End-Player UX (`1% low`, 8 GB VRAM, load/exit latency, visual & motion parity), lifecycle chaos / modded-content resilience, ShaderPack Author SPI freedom (evaluated separately whenever rendering/buffers/SPI are touched), roadmap staging.
 
-Use `<COMMON_WORKER_RULES>` + `<VOXELC_FULLSTACK_CHECKLIST>` (passing `<SCRATCH_DIR>` and `<EVIDENCE_PACK_PATH>`) and ask for a `<= 30`-line Round-1 verdict (or `[本维度无冲突]` + 1-sentence reason if genuinely unaffected).
+Use `<COMMON_WORKER_RULES>` + `<VOXELC_FULLSTACK_CHECKLIST>` (passing `<SCRATCH_DIR>` and `<EVIDENCE_PACK_PATH>`) and ask for a `<= 30`-line Round-1 verdict (`<= 40` lines if `>= 4` active `A1..An` axes; or `[本维度无冲突]` + 1-sentence reason if genuinely unaffected).
 
 ---
 
@@ -196,7 +196,7 @@ Use `<COMMON_WORKER_RULES>` + `<VOXELC_FULLSTACK_CHECKLIST>` (passing `<SCRATCH_
   ~~~text
   Role: VoxelC Decision Ledger Scribe.
   Permitted Write Paths ONLY: `./conductor/decisions/**`, user-approved 1-line promotions in `./conductor/architecture-paradigms.md`, and (only if explicitly listed below) `./conductor/tracks/<TRACK_ID>/**`. Touch zero other files.
-  Read and follow `<METABOLISM_PROTOCOL_PATH>` (default: `.agents/skills/voxelc-council/references/metabolism-protocol.md`) to execute ONLY these user-confirmed actions in a single pass:
+  Read and follow `<METABOLISM_PROTOCOL_PATH>` (default: `.agents/skills/voxelc-council/references/metabolism-protocol.md`) — plus any adopted `<SCRATCH_DIR>` paths cited below for exact bounds/tables — to execute ONLY these user-confirmed actions in a single pass:
   <APPROVED_LEDGER_AND_TRACK_ACTIONS>
   Track Parity Rule: Only when writing a track's `spec.md`, update its paired `plan.md` in the same pass if revised `FR-*`, budgets, or gates affect tasks/verification (and sync `metadata.json` if `governing_decisions` changed); never rewrite `[x]` milestones or `[checkpoint: <sha>]` phase history.
   Report exact files created/updated (and `spec.md` <-> `plan.md` parity if a track was written) in `<= 15` lines, then stop.

@@ -47,6 +47,8 @@ final class ColdFrontierAndFlightCommandTest {
     private static Class<?> cmdClass;
     private static Method runColdBackwardMethod;
     private static Method computeStartupMinMethod;
+    private static Method computeStartupTimeoutMethod;
+    private static Method computeStartupMaxPollsMethod;
     private static Method planBackwardFlightMethod;
     private static Method runRadialLoadMethod;
     private static Method handleFlightReplayMethod;
@@ -83,6 +85,10 @@ final class ColdFrontierAndFlightCommandTest {
         runColdBackwardMethod.setAccessible(true);
         computeStartupMinMethod = cmdClass.getDeclaredMethod("computeStartupMinResidentSections", int.class);
         computeStartupMinMethod.setAccessible(true);
+        computeStartupTimeoutMethod = cmdClass.getDeclaredMethod("computeStartupWaitTimeoutMs", int.class);
+        computeStartupTimeoutMethod.setAccessible(true);
+        computeStartupMaxPollsMethod = cmdClass.getDeclaredMethod("computeStartupMaxPolls", long.class, long.class);
+        computeStartupMaxPollsMethod.setAccessible(true);
         planBackwardFlightMethod = cmdClass.getDeclaredMethod("planBackwardFlight", int.class, double.class, double.class);
         planBackwardFlightMethod.setAccessible(true);
         runRadialLoadMethod = cmdClass.getDeclaredMethod(
@@ -328,6 +334,19 @@ final class ColdFrontierAndFlightCommandTest {
         assertEquals(2048, (int) computeStartupMinMethod.invoke(null, 20));
         assertEquals(2048, (int) computeStartupMinMethod.invoke(null, 32));
 
+        assertEquals(20_000L, (long) computeStartupTimeoutMethod.invoke(null, 4));
+        assertEquals(20_000L, (long) computeStartupTimeoutMethod.invoke(null, 8));
+        assertEquals(20_000L, (long) computeStartupTimeoutMethod.invoke(null, 12));
+        assertEquals(20_000L, (long) computeStartupTimeoutMethod.invoke(null, 13));
+        assertEquals(45_000L, (long) computeStartupTimeoutMethod.invoke(null, 14));
+        assertEquals(45_000L, (long) computeStartupTimeoutMethod.invoke(null, 15));
+        assertEquals(60_000L, (long) computeStartupTimeoutMethod.invoke(null, 16));
+        assertEquals(60_000L, (long) computeStartupTimeoutMethod.invoke(null, 20));
+        assertEquals(60_000L, (long) computeStartupTimeoutMethod.invoke(null, 32));
+        assertEquals(134, (int) computeStartupMaxPollsMethod.invoke(null, 20_000L, 150L));
+        assertEquals(300, (int) computeStartupMaxPollsMethod.invoke(null, 45_000L, 150L));
+        assertEquals(400, (int) computeStartupMaxPollsMethod.invoke(null, 60_000L, 150L));
+
         Class<?> planClass = Class.forName("ColdFrontierAndFlightCommand$FlightPlan", true, toolLoader);
         Method totalStepsM = planClass.getDeclaredMethod("totalSteps");
         Method cp1M = planClass.getDeclaredMethod("cp1");
@@ -428,6 +447,7 @@ final class ColdFrontierAndFlightCommandTest {
             assertEquals(45.0, ((Number) m.get("speedMps")).doubleValue(), 1e-6);
             assertEquals(16L, ((Number) m.get("rdChunks")).longValue());
             assertEquals(1536L, ((Number) m.get("startupMinTargetSections")).longValue());
+            assertEquals(60_000L, ((Number) m.get("startupTimeoutMs")).longValue());
             assertEquals(225.0, ((Number) m.get("plannedTravelDistM")).doubleValue(), 1e-6);
             assertEquals(1720L, ((Number) m.get("startupResidentSections")).longValue());
             assertTrue(((Number) m.get("minResidentSections")).longValue() >= 1450L,
@@ -465,6 +485,7 @@ final class ColdFrontierAndFlightCommandTest {
             Map<String, Object> rd12Map = (Map<String, Object>) miniJsonParse.invoke(null, outcomeJsonMethod.invoke(rd12Out));
             assertEquals(12L, ((Number) rd12Map.get("rdChunks")).longValue());
             assertEquals(864L, ((Number) rd12Map.get("startupMinTargetSections")).longValue());
+            assertEquals(20_000L, ((Number) rd12Map.get("startupTimeoutMs")).longValue());
             assertEquals(920L, ((Number) rd12Map.get("startupResidentSections")).longValue());
 
             // Even after startup wait timeout with 0 sections, moat/hole/flash failures remain strictly fatal.
@@ -480,10 +501,92 @@ final class ColdFrontierAndFlightCommandTest {
             Map<String, Object> failMap = (Map<String, Object>) miniJsonParse.invoke(
                     null, outcomeJsonMethod.invoke(timedOutFail));
             assertEquals(0L, ((Number) failMap.get("startupResidentSections")).longValue());
+            assertEquals(60_000L, ((Number) failMap.get("startupTimeoutMs")).longValue());
             assertEquals(12L, ((Number) failMap.get("auditHolePxMax")).longValue());
             assertEquals(5000L, ((Number) failMap.get("auditMoatPxMax")).longValue());
             assertEquals(18L, ((Number) failMap.get("auditMissingColsMax")).longValue());
             assertEquals(18L, ((Number) failMap.get("auditUnbakedMoatColsMax")).longValue());
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void coldBackwardFrontierScalesStartupWaitTimeoutForHighRdC2me() throws Exception {
+        try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+             MockServer srv = new MockServer()) {
+            // Virgin RD=16 C2ME still generating past old 20s cap (134 polls at 150ms): must wait until pending drains!
+            AtomicInteger poseCountAtDrain = new AtomicInteger(-1);
+            srv.statusSeq.set(0);
+            srv.posePosts.clear();
+            srv.statusResponder.set(seq -> {
+                if (seq <= 180) {
+                    return "{\"ok\":true,\"renderDistance\":16,\"camX\":16000.0,\"camZ\":16000.0,"
+                            + "\"terrainPendingCount\":10856,\"horizonOverdueLod1Count\":0,"
+                            + "\"vclodDirtyRegions\":12,\"residentSections\":7939,\"vvlVoxelCErrorCount\":0}";
+                }
+                if (seq == 181) {
+                    return "{\"ok\":true,\"renderDistance\":16,\"camX\":16000.0,\"camZ\":16000.0,"
+                            + "\"terrainPendingCount\":512,\"horizonOverdueLod1Count\":0,"
+                            + "\"vclodDirtyRegions\":2,\"residentSections\":9600,\"vvlVoxelCErrorCount\":0}";
+                }
+                if (seq == 182) {
+                    poseCountAtDrain.set(srv.posePosts.size());
+                    return "{\"ok\":true,\"renderDistance\":16,\"camX\":16000.0,\"camZ\":16000.0,"
+                            + "\"terrainPendingCount\":200,\"horizonOverdueLod1Count\":0,"
+                            + "\"vclodDirtyRegions\":1,\"residentSections\":9850,\"vvlVoxelCErrorCount\":0}";
+                }
+                return "{\"ok\":true,\"renderDistance\":16,\"camX\":16000.0,\"camZ\":16000.0,"
+                        + "\"terrainPendingCount\":64,\"horizonOverdueLod1Count\":0,"
+                        + "\"vclodDirtyRegions\":1,\"residentSections\":9850,\"vvlVoxelCErrorCount\":0}";
+            });
+            Object rd16Out = runColdBackwardMethod.invoke(
+                    null, http, srv.port(), new double[]{16000.0, 140.0, 16000.0}, 45.0, 5.0, false, 0L);
+            assertTrue((boolean) outcomePassedMethod.invoke(rd16Out),
+                    "RD=16 virgin C2ME draining past old 20s poll cap must converge before flying backward");
+            assertEquals(1, poseCountAtDrain.get(),
+                    "No backward flight pose may be sent until RD=16 pending drains past poll 180");
+            Map<String, Object> rd16Map = (Map<String, Object>) miniJsonParse.invoke(
+                    null, outcomeJsonMethod.invoke(rd16Out));
+            assertEquals(16L, ((Number) rd16Map.get("rdChunks")).longValue());
+            assertEquals(60_000L, ((Number) rd16Map.get("startupTimeoutMs")).longValue());
+            assertEquals(9850L, ((Number) rd16Map.get("startupResidentSections")).longValue());
+            assertEquals(200L, ((Number) rd16Map.get("pendingStart")).longValue());
+
+            // RD=12 keeps the tighter 20s startup timeout cap (134 startup polls at 150ms) and still fails strictly.
+            srv.statusSeq.set(0);
+            srv.posePosts.clear();
+            srv.statusResponder.set(_ -> "{\"ok\":true,\"renderDistance\":12,\"camX\":4800.0,\"camZ\":4800.0,"
+                    + "\"terrainPendingCount\":4096,\"horizonOverdueLod1Count\":0,"
+                    + "\"vclodDirtyRegions\":4,\"residentSections\":920,\"vvlVoxelCErrorCount\":0}");
+            srv.auditReply.set("{\"ok\":true,\"passed\":false,\"interiorSkyHolePixelCount\":5,"
+                    + "\"seamMoatSkyPixelCount\":120,\"transitionBand\":{\"missingColumns\":3,\"unbakedMoatColumns\":1}}");
+            Object rd12Stuck = runColdBackwardMethod.invoke(
+                    null, http, srv.port(), new double[]{4800.0, 140.0, 4800.0}, 60.0, 1.0, false, 0L);
+            assertFalse((boolean) outcomePassedMethod.invoke(rd12Stuck),
+                    "Stuck RD=12 with non-zero audit holes/moats must fail strictly");
+            Map<String, Object> rd12Map = (Map<String, Object>) miniJsonParse.invoke(
+                    null, outcomeJsonMethod.invoke(rd12Stuck));
+            long rd12Steps = ((Number) rd12Map.get("stepsSampled")).longValue();
+            assertEquals(20_000L, ((Number) rd12Map.get("startupTimeoutMs")).longValue());
+            assertEquals(134L + rd12Steps, srv.statusSeq.get(),
+                    "RD=12 startup wait must stay capped at 20s (134 polls), not expand to high-RD cap");
+
+            // RD=14 scales to 45s (300 startup polls at 150ms) and still fails strictly on audit defects.
+            srv.statusSeq.set(0);
+            srv.posePosts.clear();
+            srv.statusResponder.set(_ -> "{\"ok\":true,\"renderDistance\":14,\"camX\":4800.0,\"camZ\":4800.0,"
+                    + "\"terrainPendingCount\":4096,\"horizonOverdueLod1Count\":0,"
+                    + "\"vclodDirtyRegions\":4,\"residentSections\":1200,\"vvlVoxelCErrorCount\":0}");
+            Object rd14Stuck = runColdBackwardMethod.invoke(
+                    null, http, srv.port(), new double[]{4800.0, 140.0, 4800.0}, 60.0, 1.0, false, 0L);
+            assertFalse((boolean) outcomePassedMethod.invoke(rd14Stuck),
+                    "Stuck RD=14 with non-zero audit holes/moats must fail strictly");
+            Map<String, Object> rd14Map = (Map<String, Object>) miniJsonParse.invoke(
+                    null, outcomeJsonMethod.invoke(rd14Stuck));
+            long rd14Steps = ((Number) rd14Map.get("stepsSampled")).longValue();
+            assertEquals(45_000L, ((Number) rd14Map.get("startupTimeoutMs")).longValue());
+            assertEquals(300L + rd14Steps, srv.statusSeq.get(),
+                    "RD=14 startup wait must scale to 45s (300 polls)");
         }
     }
 

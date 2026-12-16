@@ -26,7 +26,11 @@ final class ColdFrontierAndFlightCommand {
     static final int COLD_STARTUP_SETTLED_PENDING_MAX = 256;
     static final int COLD_STARTUP_QUIESCENT_PENDING_MAX = 16;
     static final int COLD_STARTUP_MAX_QUIESCENT_GROWTH = 128;
+    static final int COLD_STARTUP_HIGH_RD_THRESHOLD = 14;
+    static final int COLD_STARTUP_LARGE_RD_THRESHOLD = 16;
     static final long COLD_STARTUP_WAIT_TIMEOUT_MS = 20_000L;
+    static final long COLD_STARTUP_HIGH_RD_WAIT_TIMEOUT_MS = 45_000L;
+    static final long COLD_STARTUP_LARGE_RD_WAIT_TIMEOUT_MS = 60_000L;
     static final long COLD_STARTUP_POLL_MS = 150L;
 
     static final int COLD_FLIGHT_PROBE_FRAMES = 32;
@@ -68,6 +72,21 @@ final class ColdFrontierAndFlightCommand {
                 (long) clampedRd * clampedRd * 6L,
                 COLD_STARTUP_MIN_RESIDENT_FLOOR,
                 COLD_STARTUP_MIN_RESIDENT_CEIL);
+    }
+
+    static long computeStartupWaitTimeoutMs(int rdChunks) {
+        if (rdChunks >= COLD_STARTUP_LARGE_RD_THRESHOLD) {
+            return COLD_STARTUP_LARGE_RD_WAIT_TIMEOUT_MS;
+        }
+        if (rdChunks >= COLD_STARTUP_HIGH_RD_THRESHOLD) {
+            return COLD_STARTUP_HIGH_RD_WAIT_TIMEOUT_MS;
+        }
+        return COLD_STARTUP_WAIT_TIMEOUT_MS;
+    }
+
+    static int computeStartupMaxPolls(long timeoutMs, long effectiveStepMs) {
+        long step = Math.max(1L, effectiveStepMs);
+        return (int) Math.max(12L, (timeoutMs + step - 1L) / step);
     }
 
     record FlightPlan(int totalSteps, int cp1, int cp2, int cp3, double plannedTotalDistM) {
@@ -274,7 +293,7 @@ final class ColdFrontierAndFlightCommand {
                 "{\"id\":\"COLD_BACKWARD_FRONTIER\",\"passed\":%s,\"strictPassed\":%s,\"reportOnly\":%s,"
                         + "\"origin\":[%.1f,%.1f,%.1f],\"speedMps\":%.1f,\"durationSec\":%.1f,"
                         + "\"rdChunks\":%d,\"startupMinTargetSections\":%d,\"plannedTravelDistM\":%.1f,"
-                        + "\"startupWaitMs\":%d,\"startupResidentSections\":%d,"
+                        + "\"startupWaitMs\":%d,\"startupTimeoutMs\":%d,\"startupResidentSections\":%d,"
                         + "\"stepsSampled\":%d,\"probesChecked\":%d,\"probeFailures\":%d,"
                         + "\"auditsChecked\":%d,\"auditFailures\":%d,"
                         + "\"auditHolePxMax\":%d,\"auditMoatPxMax\":%d,"
@@ -285,7 +304,7 @@ final class ColdFrontierAndFlightCommand {
                         + "\"bakeLagMs\":%d,\"residentDeltaMaxDrop\":%d,\"vvlErrors\":%d}",
                 passed, strictPassed, reportOnly, ox, oy, oz, speed, dur,
                 startup.rdChunks(), startup.minTargetSections(), plan.plannedTotalDistM(),
-                startup.waitMs(), startup.residentSections(),
+                startup.waitMs(), startup.timeoutMs(), startup.residentSections(),
                 stepsSampled, probesChecked, probeFailures,
                 auditsChecked, auditFailures,
                 auditHolePxMax, auditMoatPxMax, auditMissingColsMax, auditUnbakedMoatColsMax,
@@ -296,7 +315,7 @@ final class ColdFrontierAndFlightCommand {
     }
 
     private record StartupWaitResult(
-            String statusBody, long waitMs, int residentSections, int rdChunks, int minTargetSections) {
+            String statusBody, long waitMs, long timeoutMs, int residentSections, int rdChunks, int minTargetSections) {
     }
 
     private static StartupWaitResult awaitColdStartTerrain(
@@ -307,13 +326,14 @@ final class ColdFrontierAndFlightCommand {
         }
         long pollSleepMs = stepMs > 0L ? Math.max(100L, stepMs) : 0L;
         long effectiveStepMs = pollSleepMs > 0L ? pollSleepMs : COLD_STARTUP_POLL_MS;
-        int maxPolls = (int) Math.max(12L, (COLD_STARTUP_WAIT_TIMEOUT_MS + effectiveStepMs - 1L) / effectiveStepMs);
         int requiredQuiescentPolls = stepMs > 0L ? 3 : 1;
 
         String latestBody = "";
         int latestResident = -1;
         int activeRdChunks = DEFAULT_COLD_RD_CHUNKS;
         int minTargetSections = computeStartupMinResidentSections(activeRdChunks);
+        long startupTimeoutMs = computeStartupWaitTimeoutMs(activeRdChunks);
+        int maxPolls = computeStartupMaxPolls(startupTimeoutMs, effectiveStepMs);
         int prevPending = -1;
         int prevResident = -1;
         int settledPolls = 0;
@@ -326,6 +346,8 @@ final class ColdFrontierAndFlightCommand {
             if (statusRd > 0) {
                 activeRdChunks = statusRd;
                 minTargetSections = computeStartupMinResidentSections(activeRdChunks);
+                startupTimeoutMs = computeStartupWaitTimeoutMs(activeRdChunks);
+                maxPolls = computeStartupMaxPolls(startupTimeoutMs, effectiveStepMs);
             }
             boolean nearOrigin = isCameraNearOrigin(latestBody, ox, oz);
 
@@ -352,7 +374,7 @@ final class ColdFrontierAndFlightCommand {
             prevResident = latestResident;
 
             long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
-            if (elapsedMs >= COLD_STARTUP_WAIT_TIMEOUT_MS || poll + 1 >= maxPolls) {
+            if (elapsedMs >= startupTimeoutMs || poll + 1 >= maxPolls) {
                 break;
             }
             if (pollSleepMs > 0L) {
@@ -363,7 +385,8 @@ final class ColdFrontierAndFlightCommand {
             }
         }
         long waitMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
-        return new StartupWaitResult(latestBody, waitMs, latestResident, activeRdChunks, minTargetSections);
+        return new StartupWaitResult(
+                latestBody, waitMs, startupTimeoutMs, latestResident, activeRdChunks, minTargetSections);
     }
 
     private static boolean isCameraNearOrigin(String statusBody, double ox, double oz) {

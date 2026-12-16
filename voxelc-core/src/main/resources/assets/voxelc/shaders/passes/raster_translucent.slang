@@ -107,7 +107,7 @@ float4 shadeKBufferQuad(
     int layerSlot,
     uint2 pixelCoord,
     out bool isDynamicOut,
-    out float waterHorizDistOut)
+    out uint waterDistPackedOut)
 {
     let payload40 = unpackRasterPayload40(uRasterQuads[quadIdx]);
     let invH0 = uRasterQuads[quadIdx].invH_row0;
@@ -117,7 +117,7 @@ float4 shadeKBufferQuad(
     let resolved = resolveGeneralQuadForPrim(payload40);
     let gq = resolved.gq;
     isDynamicOut = resolved.isDynamic;
-    waterHorizDistOut = -1.0;
+    waterDistPackedOut = 0u;
 
     float2 duvDx;
     float2 duvDy;
@@ -150,7 +150,13 @@ float4 shadeKBufferQuad(
     let isWater = !resolved.isDynamic
         && (matBinding.pbrClass == MAT_CLASS_WATER
             || (useGeneralSmoothLightGrid(gq) && !hasBakedVertexLight(gq)));
-    waterHorizDistOut = isWater ? length(camRelPos.xz) : -1.0;
+    if (isWater)
+    {
+        let xzSq = dot(camRelPos.xz, camRelPos.xz);
+        let horizDist = min(sqrt(xzSq), 65504.0);
+        let rayDist3d = clamp(sqrt(xzSq + camRelPos.y * camRelPos.y), 1.0e-3, 65504.0);
+        waterDistPackedOut = f32tof16(horizDist) | (f32tof16(rayDist3d) << 16u);
+    }
     var shaded = shadeGeneralQuadPixelCore(
         resolved,
         pixel,
@@ -422,24 +428,35 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     cloudColorBits = 0u;
                 }
                 bool isDynamicLayer = false;
-                float waterDist = -1.0;
-                var src = shadeKBufferQuad(quadIdx, quarterIdx, s, pixelCoord, isDynamicLayer, waterDist);
-                if (waterDist >= 0.0)
+                uint waterDistPacked = 0u;
+                let src = shadeKBufferQuad(
+                    quadIdx, quarterIdx, s, pixelCoord, isDynamicLayer, waterDistPacked);
+                var seabedScale = 1.0;
+                var convT = 0.0;
+                if (waterDistPacked != 0u)
                 {
+                    let waterHorizDist = f16tof32(waterDistPacked & 0xFFFFu);
                     let rLive = max(decodeFrameLiveLod0Radius(uFrame), 1.0);
-                    let gain = max(decodeFrameLodFocalGain(uFrame), 1.0e-2);
-                    let waterRevZ = g_KDepth[s][quarterIdx];
-                    let rayThickness = (bgDepth <= 1.0e-6)
-                        ? 16.0
-                        : clamp(waterDist * (waterRevZ / max(bgDepth, 1.0e-6) - 1.0), 0.0, 32.0);
-                    let nearRamp = smoothstep(0.22 * rLive, 0.66 * rLive, waterDist * rcp(gain));
-                    let frontierClamp = smoothstep(0.52 * rLive, 0.74 * rLive, waterDist);
-                    let convT = max(nearRamp, frontierClamp);
-                    let seabedAtten = exp(-0.22 * rayThickness);
-                    let convergedRgb = 0.74 * src.rgb + (0.26 * seabedAtten) * accum.rgb;
-                    src = float4(lerp(src.rgb, convergedRgb, convT), lerp(src.a, 1.0, convT));
+                    let gain = max(decodeFrameLodFocalGain(uFrame), 1.0);
+                    convT = smoothstep(0.72 * rLive, 0.96 * rLive, waterHorizDist * rcp(gain));
+                    if (convT > 0.0)
+                    {
+                        let waterRayDist = f16tof32(waterDistPacked >> 16u);
+                        let waterRevZ = g_KDepth[s][quarterIdx];
+                        let rayThickness = (bgDepth <= 1.0e-6)
+                            ? 16.0
+                            : clamp(waterRayDist * (waterRevZ / max(bgDepth, 1.0e-6) - 1.0), 0.0, 32.0);
+                        let seabedAtten = exp(-0.16 * rayThickness);
+                        seabedScale = lerp(1.0, seabedAtten, convT);
+                    }
                 }
-                accum = blendSrcOver(accum, src);
+                // Strictly monotonic post-SrcOver linear convergence:
+                //   srcOverRgb   = src.a * src.rgb + (1.0 - src.a) * accum.rgb
+                //   convergedRgb = src.a * src.rgb + ((1.0 - src.a) * seabedAtten) * accum.rgb
+                //   lerp(srcOverRgb, convergedRgb, convT) == src.a * src.rgb + ((1.0 - src.a) * seabedScale) * accum.rgb
+                accum = float4(
+                    src.a * src.rgb + ((1.0 - src.a) * seabedScale) * accum.rgb,
+                    lerp(src.a + accum.a * (1.0 - src.a), 1.0, convT));
                 if (src.a >= 0.5 && isDynamicLayer)
                 {
                     frontDepth = max(frontDepth, g_KDepth[s][quarterIdx]);

@@ -87,9 +87,11 @@ public final class SectionVisibilityTraverser {
     private final float[] inflatedFrustumPlanes = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
     private final float[][] foldedPlanesByShift =
             new float[PackedNodeKey.MAX_NODE_SHIFT + 1][SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
+    private final float[][] scaledPlanesByShift =
+            new float[PackedNodeKey.MAX_NODE_SHIFT + 1][SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
     private final float[] foldedFrustumPlanes = foldedPlanesByShift[0];
-    private final float[] scaledShift0Lod0Planes = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
-    private final float[] scaledShift0Lod1Planes = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
+    private final float[] scaledShift0Lod0Planes = scaledPlanesByShift[0];
+    private final float[] scaledShift0Lod1Planes = scaledPlanesByShift[1];
 
     // Cached slotWindow anchor for incremental camera-step refresh.
     private VmaRegionArena cachedArena;
@@ -535,10 +537,13 @@ public final class SectionVisibilityTraverser {
         float camFracY = (float) (camY - ((long) camSecY << 4));
         float camFracZ = (float) (camZ - ((long) camSecZ << 4));
 
-        // Pre-fold 16m section extent (p-vertex offset) and camera sub-section fraction into 6 scalar planes
-        // for fast per-section culling inside straddling 8x8 regions (covers BOTH LOD 0 and LOD 1 shift=0).
+        // Pre-fold section extent + downward skirt + camera sub-section fraction into 6 scalar planes
+        // for fast per-section culling across ALL shifts (LOD 0, LOD 1 shift=0, and LOD 2..4 super-nodes).
         buildScaledShift0Planes(foldedFrustumPlanes, camFracX, camFracY, camFracZ,
                 scaledShift0Lod0Planes, scaledShift0Lod1Planes);
+        for (int s = 2; s <= PackedNodeKey.MAX_NODE_SHIFT; s++) {
+            buildScaledFoldedPlanes(foldedPlanesByShift[s], camFracX, camFracY, camFracZ, scaledPlanesByShift[s]);
+        }
 
         int emittedRadiusXz = minExclusiveChebXz >= 0 ? WINDOW_RADIUS_XZ : 1;
         int outLimit = outSlots.length;
@@ -577,15 +582,21 @@ public final class SectionVisibilityTraverser {
                 outCount += copyLen;
                 continue;
             }
-            if (!fullyInside && bucket.maxNodeShift == 0 && regOutsideEmitted && regFullyInRange
+            if (!fullyInside && regOutsideEmitted && regFullyInRange
                     && filterAll && !bucketHasContinuations && minExclusiveChebXz < 0) {
-                outCount = emitStraddlingShift0Bucket(
-                        bucket.slots, bucket.packedPosLod, count, camSecX, camSecY, camSecZ,
-                        scaledShift0Lod0Planes, scaledShift0Lod1Planes, outSlots, outCount, outLimit);
+                if (bucket.maxNodeShift == 0) {
+                    outCount = emitStraddlingShift0Bucket(
+                            bucket.slots, bucket.packedPosLod, count, camSecX, camSecY, camSecZ,
+                            scaledShift0Lod0Planes, scaledShift0Lod1Planes, outSlots, outCount, outLimit);
+                } else {
+                    outCount = emitStraddlingMixedShiftBucket(
+                            bucket.slots, bucket.packedPosLod, bucket.nodeKeys, count, camSecX, camSecY, camSecZ,
+                            scaledPlanesByShift, outSlots, outCount, outLimit);
+                }
                 continue;
             }
             outCount = emitGeneralBucket(
-                    arena, bucket, count, bound, camSecX, camSecY, camSecZ, camFracX, camFracY, camFracZ,
+                    arena, bucket, count, bound, camSecX, camSecY, camSecZ,
                     minExclusiveChebXz, maxInclusiveChebXz, emittedRadiusXz, fullyInside, regOutsideEmitted,
                     regFullyInRange, filterAll, bucketHasContinuations, stamp, renderFilter,
                     outSlots, outCount, outLimit);
@@ -629,14 +640,60 @@ public final class SectionVisibilityTraverser {
         return outCount;
     }
 
+    private static void buildScaledFoldedPlanes(
+            float[] fp, float camFracX, float camFracY, float camFracZ, float[] out) {
+        for (int p = 0; p < 6; p++) {
+            int b = p << 2;
+            float nx = fp[b], ny = fp[b + 1], nz = fp[b + 2];
+            out[b] = nx * 16.0f;
+            out[b + 1] = ny * 16.0f;
+            out[b + 2] = nz * 16.0f;
+            out[b + 3] = fp[b + 3] - nx * camFracX - ny * camFracY - nz * camFracZ;
+        }
+    }
+
+    private static int emitStraddlingMixedShiftBucket(
+            int[] bSlots, long[] bPacked, long[] bNodeKeys, int count,
+            int camSecX, int camSecY, int camSecZ,
+            float[][] scaledByShift,
+            int[] outSlots, int outCount, int outLimit) {
+        float[] p0 = scaledByShift[0];
+        float[] p1 = scaledByShift[1];
+        for (int i = 0; i < count && outCount < outLimit; i++) {
+            long packed = bPacked[i];
+            int nodeShift = PackedNodeKey.nodeShift(bNodeKeys[i]);
+            float fx = (float) (VmaRegionArena.unpackPackedX(packed) - camSecX);
+            float fy = (float) (VmaRegionArena.unpackPackedY(packed) - camSecY);
+            float fz = (float) (VmaRegionArena.unpackPackedZ(packed) - camSecZ);
+            float[] planes = nodeShift == 0
+                    ? (VmaRegionArena.unpackPackedLod(packed) == 0 ? p0 : p1)
+                    : scaledByShift[nodeShift];
+            if (intersectsFoldedBox(planes, fx, fy, fz)) {
+                outSlots[outCount++] = bSlots[i];
+            }
+        }
+        return outCount;
+    }
+
     private int emitGeneralBucket(
             VmaRegionArena arena, ArenaRegionBuckets.RegionBucket bucket, int count, int bound,
-            int camSecX, int camSecY, int camSecZ, float camFracX, float camFracY, float camFracZ,
+            int camSecX, int camSecY, int camSecZ,
             int minExclusiveChebXz, int maxInclusiveChebXz, int emittedRadiusXz,
             boolean fullyInside, boolean regOutsideEmitted, boolean regFullyInRange,
             boolean filterAll, boolean bucketHasContinuations, int stamp, RenderDebugFilter renderFilter,
             int[] outSlots, int outCount, int outLimit) {
         int[] bSlots = bucket.slots;
+        if (fullyInside && regOutsideEmitted && regFullyInRange && filterAll) {
+            int copyLen = Math.min(count, outLimit - outCount);
+            System.arraycopy(bSlots, 0, outSlots, outCount, copyLen);
+            outCount += copyLen;
+            if (bucketHasContinuations) {
+                for (int i = 0; i < copyLen && outCount < outLimit; i++) {
+                    outCount = appendContinuationSlots(arena, bound, bSlots[i], stamp, outSlots, outCount, outLimit);
+                }
+            }
+            return outCount;
+        }
         long[] bPacked = bucket.packedPosLod;
         long[] bNodeKeys = bucket.nodeKeys;
         for (int i = 0; i < count && outCount < outLimit; i++) {
@@ -668,7 +725,7 @@ public final class SectionVisibilityTraverser {
             }
             if (!fullyInside) {
                 int sy = VmaRegionArena.unpackPackedY(packed);
-                if (!intersectsSlotFrustum(nodeShift, lod, dx, sy - camSecY, dz, camFracX, camFracY, camFracZ)) {
+                if (!intersectsSlotFrustum(nodeShift, lod, dx, sy - camSecY, dz)) {
                     continue;
                 }
             }
@@ -695,17 +752,11 @@ public final class SectionVisibilityTraverser {
         return Math.max(ndx, ndz);
     }
 
-    private boolean intersectsSlotFrustum(
-            int nodeShift, int lod, int dx, int dy, int dz,
-            float camFracX, float camFracY, float camFracZ) {
-        if (nodeShift == 0) {
-            return intersectsFoldedBox(
-                    lod == 0 ? scaledShift0Lod0Planes : scaledShift0Lod1Planes,
-                    (float) dx, (float) dy, (float) dz);
-        }
-        return intersectsFoldedBox(
-                foldedPlanesByShift[nodeShift],
-                (dx << 4) - camFracX, (dy << 4) - camFracY, (dz << 4) - camFracZ);
+    private boolean intersectsSlotFrustum(int nodeShift, int lod, int dx, int dy, int dz) {
+        float[] planes = nodeShift == 0
+                ? (lod == 0 ? scaledShift0Lod0Planes : scaledShift0Lod1Planes)
+                : scaledPlanesByShift[nodeShift];
+        return intersectsFoldedBox(planes, (float) dx, (float) dy, (float) dz);
     }
 
     private int appendContinuationSlots(

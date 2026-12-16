@@ -34,6 +34,7 @@ public final class ArenaRegionBuckets {
         public int minOriginSz;
         public int maxEndSz;
         public int maxNodeShift;
+        public int shiftGt0Count;
         public int continuationOwnerCount;
         int activeIndex;
 
@@ -65,6 +66,7 @@ public final class ArenaRegionBuckets {
             this.minOriginSz = Integer.MAX_VALUE;
             this.maxEndSz = Integer.MIN_VALUE;
             this.maxNodeShift = 0;
+            this.shiftGt0Count = 0;
         }
 
         /** Returns node extent in meters ({@code 16 << nodeShift}) for bucket slot index {@code idx}. */
@@ -97,7 +99,18 @@ public final class ArenaRegionBuckets {
             if (sy + extSec > maxEndSy) maxEndSy = sy + extSec;
             if (sz < minOriginSz) minOriginSz = sz;
             if (sz + extSec > maxEndSz) maxEndSz = sz + extSec;
+            if (shift > 0) shiftGt0Count++;
             if (shift > maxNodeShift) maxNodeShift = shift;
+        }
+
+        void resetShift0XzBounds() {
+            this.maxNodeShift = 0;
+            int baseX = rx << REGION_SHIFT;
+            int baseZ = rz << REGION_SHIFT;
+            this.minOriginSx = baseX;
+            this.maxEndSx = baseX + REGION_SECTIONS;
+            this.minOriginSz = baseZ;
+            this.maxEndSz = baseZ + REGION_SECTIONS;
         }
 
         void recomputeBounds() {
@@ -301,9 +314,19 @@ public final class ArenaRegionBuckets {
             bucket.nodeKeys[pos] = bucket.nodeKeys[lastPos];
             slotInBucketPos[movedSlot] = pos;
         }
+        int removedShift = PackedNodeKey.nodeShift(removedNk);
+        if (removedShift > 0 && bucket.shiftGt0Count > 0) {
+            bucket.shiftGt0Count--;
+        }
         if (bucket.count == 0) {
             removeBucket(bucket);
-        } else if (PackedNodeKey.nodeShift(removedNk) == bucket.maxNodeShift && bucket.count <= 64) {
+        } else if (bucket.shiftGt0Count == 0 && bucket.maxNodeShift > 0) {
+            if (bucket.count <= 64) {
+                bucket.recomputeBounds();
+            } else {
+                bucket.resetShift0XzBounds();
+            }
+        } else if (removedShift == bucket.maxNodeShift && bucket.count <= 64) {
             bucket.recomputeBounds();
         }
     }

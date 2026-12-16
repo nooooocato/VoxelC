@@ -326,6 +326,7 @@ public final class ClientFrameVramAuditService {
         tbObj.addProperty("vramLod0Columns", tb.vramLod0Columns());
         tbObj.addProperty("vramMacroColumns", tb.vramMacroColumns());
         tbObj.addProperty("missingColumns", tb.missingColumns());
+        tbObj.addProperty("inFrustumMissingColumns", tb.inFrustumMissingColumns());
         tbObj.addProperty("unbakedMoatColumns", tb.unbakedMoatColumns());
         tbObj.addProperty("zeroLightSurfaceSections", tb.zeroLightSurfaceSections());
         tbObj.addProperty("unlitLiveColumns", tb.unlitLiveColumns());

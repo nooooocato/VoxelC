@@ -33,6 +33,7 @@ final class SectionUploadController {
     private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
     static final long DEFAULT_UPLOAD_TIME_BUDGET_NANOS = 350_000L;
     static final double DEFAULT_STAGING_WATERMARK_RATIO = 0.75;
+    static final int MIN_UPLOADS_BEFORE_TIME_BUDGET = 2;
 
     /** Callback notifying Minecraft's renderer to retire {@code TransientBlock}s replaced by a compiled section. */
     @FunctionalInterface
@@ -160,6 +161,7 @@ final class SectionUploadController {
                 runtime::stagingSlabUsedBytes,
                 System::nanoTime,
                 () -> false,
+                MIN_UPLOADS_BEFORE_TIME_BUDGET,
                 sec -> {
                     if (uploadCompletedSection(
                             arena, sec, camSecX, camSecZ, frameIndex,
@@ -213,7 +215,24 @@ final class SectionUploadController {
             LongSupplier nanoTimeSupplier,
             BooleanSupplier stopBackgroundUploads,
             Consumer<TerrainCoordinator.CompletedSection> uploader) {
+        return drainWithDualBudget(
+                coordinator, maxUploads, timeBudgetNanos, stagingWatermarkBytes, hardStagingCapacityBytes,
+                stagingUsedBytesSupplier, nanoTimeSupplier, stopBackgroundUploads, 1, uploader);
+    }
+
+    static int drainWithDualBudget(
+            TerrainCoordinator coordinator,
+            int maxUploads,
+            long timeBudgetNanos,
+            long stagingWatermarkBytes,
+            long hardStagingCapacityBytes,
+            LongSupplier stagingUsedBytesSupplier,
+            LongSupplier nanoTimeSupplier,
+            BooleanSupplier stopBackgroundUploads,
+            int minUploadsBeforeTimeBudget,
+            Consumer<TerrainCoordinator.CompletedSection> uploader) {
         long startNanos = nanoTimeSupplier.getAsLong();
+        int minTimeUploads = Math.max(1, minUploadsBeforeTimeBudget);
         int uploaded = 0;
 
         while (true) {
@@ -231,9 +250,8 @@ final class SectionUploadController {
         }
 
         while (true) {
-            if (uploaded >= 1
-                    && ((nanoTimeSupplier.getAsLong() - startNanos) >= timeBudgetNanos
-                    || stagingUsedBytesSupplier.getAsLong() >= stagingWatermarkBytes)) {
+            if ((uploaded >= minTimeUploads && (nanoTimeSupplier.getAsLong() - startNanos) >= timeBudgetNanos)
+                    || (uploaded >= 1 && stagingUsedBytesSupplier.getAsLong() >= stagingWatermarkBytes)) {
                 break;
             }
             TerrainCoordinator.CompletedSection prio = coordinator.pollPriorityUpload();
@@ -248,9 +266,8 @@ final class SectionUploadController {
             if (stopBackgroundUploads != null && stopBackgroundUploads.getAsBoolean()) {
                 break;
             }
-            if (uploaded >= 1
-                    && ((nanoTimeSupplier.getAsLong() - startNanos) >= timeBudgetNanos
-                    || stagingUsedBytesSupplier.getAsLong() >= stagingWatermarkBytes)) {
+            if ((uploaded >= minTimeUploads && (nanoTimeSupplier.getAsLong() - startNanos) >= timeBudgetNanos)
+                    || (uploaded >= 1 && stagingUsedBytesSupplier.getAsLong() >= stagingWatermarkBytes)) {
                 break;
             }
             TerrainCoordinator.CompletedSection bg = coordinator.pollBackgroundUpload();

@@ -579,6 +579,57 @@ class SectionVisibilityTraverserTest {
         }
     }
 
+    @Test
+    void straddlingMixedShiftBucketAndEvictedSuperNodeResetMaxShiftCleanly() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 4096, 512)) {
+            float[] planes = allPassFrustumPlanes();
+            // Plane 0: -z >= 0 (north); Plane 1: x - 32 >= 0 after 16m inflation -> culls dx=0..1 ([0..32)), keeps dx>=2.
+            planes[0] = 0.0f; planes[1] = 0.0f; planes[2] = -1.0f; planes[3] = 0.0f;
+            planes[4] = 1.0f; planes[5] = 0.0f; planes[6] = 0.0f;
+            planes[7] = -(32.0f + SectionVisibilityTraverser.BFS_FRUSTUM_INFLATION_METERS);
+
+            // Populate > 64 shift-0 slots in region (0, -3) [x=0..7, z=-24..-17] plus one LOD 2 super-node.
+            int eastVisibleLod0 = -1;
+            int westCulledLod0 = -1;
+            for (int sy = 0; sy < 3; sy++) {
+                for (int dz = 0; dz < 4; dz++) {
+                    for (int dx = 0; dx < 8; dx++) {
+                        int sl = uploadSection(arena, dx, sy, -24 + dz, SectionVisibilityBuilder.ALL_VISIBLE, 0);
+                        if (dx == 6 && sy == 0 && dz == 0) eastVisibleLod0 = sl;
+                        if (dx == 0 && sy == 0 && dz == 0) westCulledLod0 = sl;
+                    }
+                }
+            }
+            int lod2East = arena.uploadSection(SectionUploadPayload.builder(
+                            new SectionKey(4, 0, -24), 1L, _ -> true, _ -> 20)
+                    .nodeShift(2).lodLevel(2)
+                    .residencyTier(dev.voxelc.schema.layout.ResidencyTier.SUPER)
+                    .voxelQuads(ByteBuffer.allocate(0), 0).generalQuads(ByteBuffer.allocate(0), 0)
+                    .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE).build()).sectionSlot();
+
+            // Straddling mixed-shift bucket must emit east slots and cull west (x < 16m relative to camX=0).
+            SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
+            int[] out = new int[512];
+            int c1 = traverser.traverse(arena, CameraView.of(0.0, 8.0, 0.0, planes, 8, 64), out);
+            assertTrue(indexOf(out, c1, eastVisibleLod0) >= 0);
+            assertTrue(indexOf(out, c1, lod2East) >= 0);
+            assertEquals(-1, indexOf(out, c1, westCulledLod0));
+            assertEquals(2, arena.regionBucketsArray()[0].maxNodeShift);
+
+            // Evicting the sole shift>0 super-node from a >64-slot bucket must reset maxNodeShift back to 0 in O(1)!
+            long lod2Key = dev.voxelc.schema.layout.PackedNodeKey.withTier(
+                    dev.voxelc.schema.layout.PackedNodeKey.fromSection(2, 4, 0, -24),
+                    dev.voxelc.schema.layout.ResidencyTier.SUPER);
+            assertTrue(arena.evictNode(lod2Key));
+            assertEquals(0, arena.regionBucketsArray()[0].maxNodeShift,
+                    "Evicting last shift>0 node from >64-slot bucket must reset maxNodeShift to 0");
+            int c2 = traverser.traverse(arena, CameraView.of(0.0, 8.0, 0.0, planes, 8, 64), out);
+            assertTrue(indexOf(out, c2, eastVisibleLod0) >= 0);
+            assertEquals(-1, indexOf(out, c2, westCulledLod0));
+        }
+    }
+
     private static int pairIndex(int f1, int f2) {
         int lo = Math.min(f1, f2);
         int hi = Math.max(f1, f2);

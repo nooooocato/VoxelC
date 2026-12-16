@@ -577,7 +577,8 @@ public final class CowSectionStreamDriver {
         }
         boolean burstBacklog = scheduler.hasInRangeDirtyAtLeast(BURST_DIRTY_BACKLOG_THRESHOLD + 1);
         boolean heavyBurstBacklog = burstBacklog && scheduler.hasInRangeDirtyAtLeast(HEAVY_BURST_DIRTY_BACKLOG_THRESHOLD);
-        boolean warmBudgetCapped = captureBudgetNanosOverride > 0L && !heavyBurstBacklog;
+        boolean warmBudgetCapped = captureBudgetNanosOverride > 0L
+                && captureBudgetNanosOverride <= MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS;
         int minSnapshots = (!warmBudgetCapped && burstBacklog) ? MIN_BURST_SNAPSHOTS_PER_FRAME : MIN_SNAPSHOTS_PER_FRAME;
         long captureBudgetNanos = captureBudgetNanosOverride > 0L
                 ? captureBudgetNanosOverride

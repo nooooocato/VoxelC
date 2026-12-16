@@ -935,12 +935,108 @@ final class FrameVramAuditAnalyzerTest {
         assertFalse(missingTopReport.passed(), "Missing inside-RD top live section along ray must STILL fail audit");
         assertEquals(52, missingTopReport.interiorSkyHolePixelCount());
 
+        // 2b. Exact Lane 2 unloadedFrontier condition: live MC corner col (151, 164) at d=(-5, 8)
+        //     (cheb=8 == rd, r^2=89 > 64) has topNonAirSy=5 (1-layer snow) while VoxelC renders it
+        //     outside cylindrical R0 at LOD 1 (vramMaxSy=4) from .vclod -> MUST PASS!
+        //     A 2-section deficit (vramMaxSy=3) or L0_LIVE slot (vramLod=0, vramMaxSy=4 < 5) MUST STILL FAIL!
+        writeMeta(mb, 4, 151, 4, 164, 16, 1, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> cornerMacroSnowCols = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(camCx, camCz, 4, true, true, false, 0, true),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(154, 159, 3, true, true, false, 0, true),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(151, 164, 5, true, true, true, 0, true),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(151, 165, 3, false, false, true, 0, true),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(151, 166, Integer.MIN_VALUE, false, false, false, 0, false));
+        FrameVramAuditAnalyzer.AuditReport cornerSnowPass = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        snap, camX, camY, camZ, 8, 144.0, slots, cornerMacroSnowCols,
+                        -1, null, false, null, false));
+        assertTrue(cornerSnowPass.passed(),
+                "Outer cylindrical RD corner (151,164) rendered at LOD 1 (vramMaxSy=4, topNonAirSy=5 snow) must pass: "
+                        + cornerSnowPass);
+        assertEquals(0, cornerSnowPass.interiorSkyHolePixelCount());
+
+        // 2-section deficit on the same outer corner (vramMaxSy=4, topNonAirSy=6) MUST STILL FAIL!
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> cornerTwoSecDeficit = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(camCx, camCz, 4, true, true, false, 0, true),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(154, 159, 3, true, true, false, 0, true),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(151, 164, 6, true, true, true, 0, true),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(151, 165, 3, false, false, true, 0, true));
+        FrameVramAuditAnalyzer.AuditReport cornerDeficitFail = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        snap, camX, camY, camZ, 8, 144.0, slots, cornerTwoSecDeficit,
+                        -1, null, false, null, false));
+        assertFalse(cornerDeficitFail.passed(), "2-section deficit on outer corner must STILL fail audit");
+        assertEquals(52, cornerDeficitFail.interiorSkyHolePixelCount());
+
+        // Same outer corner rendered at LOD 0 (vramLod=0, vramMaxSy=4 < topNonAirSy=5) MUST STILL FAIL!
+        writeMeta(mb, 4, 151, 4, 164, 16, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        FrameVramAuditAnalyzer.AuditReport cornerLod0MissingTopFail = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        snap, camX, camY, camZ, 8, 144.0, slots, cornerMacroSnowCols,
+                        -1, null, false, null, false));
+        assertFalse(cornerLod0MissingTopFail.passed(), "LOD 0 live column missing topNonAirSy must STILL fail audit");
+        assertEquals(52, cornerLod0MissingTopFail.interiorSkyHolePixelCount());
+
         // 3. If detectUnbakedMoats == true (cold flight mode), the same 52px window MUST NOT be excused as virgin frontier!
+        writeMeta(mb, 4, 151, 4, 164, 16, 1, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
         FrameVramAuditAnalyzer.AuditReport coldFlightReport = FrameVramAuditAnalyzer.analyze(
                 new FrameVramAuditAnalyzer.AuditInput(
                         snap, camX, camY, camZ, 8, 144.0, slots, withPriorMacroAndBakedTrail,
                         -1, null, false, null, true));
         assertFalse(coldFlightReport.passed(), "detectUnbakedMoats=true must NEVER excuse unloaded frontier windows");
+    }
+
+    @Test
+    void transitionBandSeparatesInFrustumMissingColumnsFromRearHemisphereArrivals() {
+        int w = 64, h = 64, slots = 8;
+        byte[] uFrame = new byte[FrameUniformsLayout.BYTE_SIZE];
+        ByteBuffer fb = ByteBuffer.wrap(uFrame).order(ByteOrder.LITTLE_ENDIAN);
+        fb.putInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 12, 1);
+        // Frustum looking strictly north (-Z): plane 0 is -z >= 0; planes 1..5 pass all.
+        fb.putFloat(FrameUniformsLayout.OFFSET_FRUSTUM_PLANES + 8, -1.0f);
+        for (int p = 1; p < 6; p++) {
+            fb.putFloat(FrameUniformsLayout.OFFSET_FRUSTUM_PLANES + p * 16 + 12, 1_000_000.0f);
+        }
+        byte[] metas = new byte[slots * SectionMetaLayout.BYTE_SIZE];
+        writeMeta(ByteBuffer.wrap(metas).order(ByteOrder.LITTLE_ENDIAN), 1, 0, 4, 0, 16, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        byte[] visBytes = new byte[w * h * VisBuffer64.BYTE_SIZE];
+        ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
+        long lod0Vis = VisBuffer64.pack(0.5f, PrimId.packStaticVoxel40(1, 1));
+        for (int i = 0; i < w * h; i++) {
+            vb.putLong(i * VisBuffer64.BYTE_SIZE, lod0Vis);
+        }
+        byte[] trans = new byte[w * h * 4];
+        for (int i = 0; i < w * h; i++) {
+            trans[i * 4] = 90; trans[i * 4 + 1] = (byte) 150; trans[i * 4 + 2] = 90; trans[i * 4 + 3] = (byte) 255;
+        }
+        CaptureSnapshot snap = new CaptureSnapshot(
+                "in_frustum_missing_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_TRANSLUCENT, trans),
+                Map.of(), visBytes, null, Map.of(), Map.of(), null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_U_FRAME, uFrame,
+                        FrameVramAuditAnalyzer.SLICE_SECTION_METAS, metas));
+
+        // Rear-hemisphere (+Z) live column missing in VRAM: full 360 missingColumns=1, inFrustumMissingColumns=0.
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> rearOnlyMissing = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(0, 0, 4, true, true, false),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(0, 4, 4, true, true, false));
+        FrameVramAuditAnalyzer.AuditReport rearRep = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(snap, 8.0, 80.0, 8.0, 12, 208.0, slots, rearOnlyMissing));
+        assertFalse(rearRep.passed(), "Full 360 frame-audit must STILL fail when rear missingColumns > 0");
+        assertEquals(1, rearRep.transitionBand().missingColumns());
+        assertEquals(0, rearRep.transitionBand().inFrustumMissingColumns());
+
+        // Add one in-frustum (-Z) missing live column: missingColumns=2, inFrustumMissingColumns=1.
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> rearAndFrontMissing = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(0, 0, 4, true, true, false),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(0, 4, 4, true, true, false),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(0, -4, 4, true, true, false));
+        FrameVramAuditAnalyzer.AuditReport bothRep = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(snap, 8.0, 80.0, 8.0, 12, 208.0, slots, rearAndFrontMissing));
+        assertFalse(bothRep.passed());
+        assertEquals(2, bothRep.transitionBand().missingColumns());
+        assertEquals(1, bothRep.transitionBand().inFrustumMissingColumns());
     }
 
     private static void writeMeta(

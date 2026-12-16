@@ -706,14 +706,18 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         pendingUploadFallbackSort = !useHybridSlots;
         pendingPrevSortDirty = sectionSortDirty;
         if (useHybridSlots) {
-            if (dispatchedSections > 256) {
-                // HOT_SECTION_PROTECTION_FRAMES is 180 frames; widen rolling stripe to 16 under low
-                // VRAM pressure (< 70%) and tighten back to 4 under pressure to cut L3 cache misses 4x.
-                int stride = arena.maxPoolUtilization() < 0.70 ? 16 : 4;
-                arena.touchSectionSlotsStrided(
-                        compactDispatchSlots, dispatchedSections, frameIndex, stride, (int) (frameIndex & (stride - 1)));
-            } else {
-                arena.touchSectionSlots(compactDispatchSlots, dispatchedSections, frameIndex);
+            double maxUtil = arena.maxPoolUtilization();
+            // Skip LRU slot touches completely below 60% VRAM utilization (40%+ free headroom, no pressure).
+            if (maxUtil >= 0.60) {
+                if (dispatchedSections > 256) {
+                    // HOT_SECTION_PROTECTION_FRAMES is 180 frames; widen rolling stripe to 16 under low
+                    // VRAM pressure (< 70%) and tighten back to 4 under pressure to cut L3 cache misses 4x.
+                    int stride = maxUtil < 0.70 ? 16 : 4;
+                    arena.touchSectionSlotsStrided(
+                            compactDispatchSlots, dispatchedSections, frameIndex, stride, (int) (frameIndex & (stride - 1)));
+                } else {
+                    arena.touchSectionSlots(compactDispatchSlots, dispatchedSections, frameIndex);
+                }
             }
         } else {
             dispatchedSections = arena.activeSectionSlotBound();

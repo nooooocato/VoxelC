@@ -435,4 +435,38 @@ final class SectionUploadControllerTest {
                     "Rejected late LOD 0 upload must leave evicted L0_LIVE slot absent");
         }
     }
+
+    @Test
+    void stage1BudgetsStayBoundedAndMinTwoUploadsPreventsStarvation() throws Exception {
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_SNAP_BUDGET_CAP_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1SnapshotBudgetNanos(false, false, 400_000L));
+        assertEquals(50_000L,
+                WorldStreamingStage1Coordinator.resolveStage1SnapshotBudgetNanos(false, false, -10_000L));
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_BOOTSTRAP_SNAP_BUDGET_CAP_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1SnapshotBudgetNanos(true, false, 100_000L));
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_BOOTSTRAP_SNAP_BUDGET_CAP_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1SnapshotBudgetNanos(false, true, 100_000L));
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_UPLOAD_BUDGET_CAP_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1UploadBudgetNanos(false, false, 400_000L));
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_BOOTSTRAP_UPLOAD_BUDGET_CAP_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1UploadBudgetNanos(true, false, 100_000L));
+
+        PackedSectionPayload emptyPayload = SectionPayloadPacker.emptyAirPayload(0);
+        try (TerrainCoordinator coordinator = new TerrainCoordinator(1, 1024L * 1024L, 16)) {
+            for (int i = 0; i < 5; i++) {
+                coordinator.enqueuePackedSection(i, 4, 0, false, 0L, SectionSourceKind.LIVE_WORLD, () -> emptyPayload);
+            }
+            for (int wait = 0; wait < 100 && coordinator.pendingUploadCount() < 5; wait++) {
+                Thread.sleep(5);
+            }
+            AtomicInteger ticks = new AtomicInteger();
+            List<TerrainCoordinator.CompletedSection> drained = new ArrayList<>();
+            int count = SectionUploadController.drainWithDualBudget(
+                    coordinator, 16, 100_000L, 1024L * 1024L, 2L * 1024L * 1024L,
+                    () -> 0L, () -> ticks.getAndIncrement() == 0 ? 0L : 500_000L,
+                    () -> false, SectionUploadController.MIN_UPLOADS_BEFORE_TIME_BUDGET, drained::add);
+            assertEquals(2, count, "Min-2 upload floor must prevent starvation while still bounding burst uploads");
+            assertEquals(2, drained.size());
+        }
+    }
 }

@@ -202,7 +202,10 @@ final class LiveColumnArchivePolicyTest {
         assertTrue(scheduler.onSectionUploadOutcome(cx, 2, cz, (byte) 0, true, false));
         assertEquals(0, scheduler.inRangeDirtyCount(), "All corner sections must drain cleanly to 0 dirty");
 
-        // 2) Once backed by L1 in .vclod5, the exact same corner column schedules at targetLod == 1.
+        // 2) Columns strictly outside RD (cheb = 13 > 12) must stay at targetLod == 1 (no extra L0 ring allocs).
+        assertEquals(1, scheduler.currentTargetLodForSection(-7, 5, 13, -1));
+
+        // 3) Once backed by L1 in .vclod5, the exact same corner column schedules at targetLod == 1.
         backed[0] = true;
         assertEquals(1, scheduler.currentTargetLodForSection(cx, 5, cz, -1));
     }

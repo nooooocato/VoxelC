@@ -319,8 +319,8 @@ public final class WorldStreamingScheduler {
             if (backedPred != null) {
                 float[] radii = this.lodRingRadiiBlocks;
                 int maxCornerCheb = (radii != null && radii.length > 0 && radii[0] > 0.0f)
-                        ? ((int) Math.ceil(radii[0] / 16.0) + 1)
-                        : 13;
+                        ? (int) Math.ceil(radii[0] / 16.0)
+                        : 12;
                 int chebXz = Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
                 if (chebXz <= maxCornerCheb && !backedPred.isColumnBackedByLod1(sx, sz)) {
                     return 0;

@@ -1140,14 +1140,14 @@ public final class ClientFramePipeline implements AutoCloseable {
         LevelChunk chunk = mc.level.getChunkSource().getChunk(sx, sz, ChunkStatus.FULL, false);
         if (chunk != null) {
             streamDriver.archiveColumnAtomicIfMissing(
-                    mc.level, chunk, terrainCoordinator, assetContext, vclodDiskCache, true);
+                    mc.level, chunk, terrainCoordinator, assetContext, vclodDiskCache, false);
         }
     }
 
     /**
-     * Read-only pre-teleport archive hook: archives still-lit interior columns (with all 4 cardinal
-     * neighbors loaded) before {@code ClientChunkCache.updateViewCenter} hides them from {@code drop()}
-     * and {@code queueLightRemoval()} strips lighting. Never evicts live {@code L0} slots prematurely.
+     * Read-only pre-teleport archive hook: archives still-lit columns before
+     * {@code ClientChunkCache.updateViewCenter} hides them from {@code drop()} and
+     * {@code queueLightRemoval()} strips lighting. Never evicts live {@code L0} slots prematurely.
      */
     public void onLiveChunkPreTeleportArchive(ClientLevel level, LevelChunk chunk) {
         if (chunk == null || controller.streamingFreezeState().isFrozen()) {
@@ -1162,7 +1162,7 @@ public final class ClientFramePipeline implements AutoCloseable {
             return;
         }
         streamDriver.archiveColumnAtomicIfMissing(
-                level, chunk, terrainCoordinator, assetContext, vclodDiskCache, true);
+                level, chunk, terrainCoordinator, assetContext, vclodDiskCache, false);
     }
 
     /** Transitions an unloading live chunk into the single-owner radial quadtree horizon or delegates to {@code hardEvictor}. */

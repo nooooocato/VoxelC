@@ -522,4 +522,107 @@ final class RetainedLod0HandoffTrackerTest {
             assertEquals(0, tracker.retainedCount());
         }
     }
+
+    @Test
+    void smoothFlightHoldsActiveWindowAcrossPoseStepsAndRetriesPastAttemptFourWithoutPrematureLod0Eviction(
+            @TempDir Path tempDir) {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        VmaBufferFactory.ArenaCapacityConfig cap =
+                new VmaBufferFactory.ArenaCapacityConfig(65_536, 8_192, 256, 256, 256);
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir, Lz4BlockCompressor.fast());
+             VmaRegionArena arena = new VmaRegionArena(backend, cap)) {
+            ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
+            RetainedLod0HandoffTracker tracker = new RetainedLod0HandoffTracker();
+            final boolean[] l1UploadedInVram = {false};
+            RetainedLod0HandoffTracker.ArenaBridge congestedBridge = new RetainedLod0HandoffTracker.ArenaBridge() {
+                @Override
+                public double maxArenaPoolUtilization() {
+                    return 0.25;
+                }
+
+                @Override
+                public int evictRetainedLod0UnderPressure(
+                        long frameIndex, int liveRdDist, int maxVictimSections,
+                        float[] frustumPlanes, double camX, double camY, double camZ) {
+                    return 0;
+                }
+
+                @Override
+                public void evictChunkColumn(int cx, int cz) {
+                    arena.evictChunkColumn(cx, cz);
+                }
+
+                @Override
+                public boolean evictLod0Section(int sx, int sy, int sz) {
+                    return arena.evictSection(new VmaRegionArena.SectionKey(sx, sy, sz));
+                }
+
+                @Override
+                public NestedMonotoneResidencyController.StepResult stepHorizonResidency(
+                        long frameIndex, LodDesiredField.CameraFieldInput fieldInput,
+                        ColumnEmptyMaskTable mask, boolean streamingFrozen) {
+                    return null;
+                }
+
+                @Override
+                public boolean isNodeActiveInArena(long tieredNodeKey) {
+                    return l1UploadedInVram[0];
+                }
+            };
+
+            // Column (12, 0) at cheb = liveRd(8) + 4 (= 12) has finished L1 bake in RAM during 45 m/s flight.
+            diskCache.putColumnAtomic(12, 0, 0, 7, List.of(makeLod1Entry(12, 4, 0, 4)), 1_000L);
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(12, 4, 0, 1L, 0, 0)) != null);
+            l0Mask.setSectionState(12, 4, 0, true, false);
+            tracker.retainUnloadedColumn(12, 0);
+
+            LodDesiredField.CameraFieldInput cam = new LodDesiredField.CameraFieldInput(
+                    8.0, 72.0, 8.0, -1.0, 0.0, 0.0, 70.0f, 70.0f, 720, 1.5f,
+                    8, 32, false, 1.0f, 12.0f, 4, 0, 7, true, 1.0f);
+
+            // Frame 1: moving at 45 m/s activates smoothFlightHold (60 frames).
+            tracker.reconcileAndStepHorizon(
+                    1L, cam, 8, 32, null, false, false, 45.0, 0L,
+                    diskCache, l0Mask, congestedBridge, (_, _) -> false, (_, _) -> false);
+            assertTrue(tracker.isActivelyMoving());
+            assertTrue(arena.containsSection(12, 4, 0), "L0_LIVE must stay resident while L1 upload is pending");
+
+            // Frames 2..48 (8 failed swap retries at 6-frame backoff + 30-frame speed=0 pose-step pause!):
+            // MUST NOT prematurely evict L0_LIVE at attempt #5 during active flight hold!
+            for (long f = 2L; f <= 48L; f++) {
+                double speed = (f % 35 == 0) ? 45.0 : 0.0;
+                tracker.reconcileAndStepHorizon(
+                        f, cam, 8, 32, null, false, false, speed, 0L,
+                        diskCache, l0Mask, congestedBridge, (_, _) -> false, (_, _) -> false);
+                assertTrue(tracker.isActivelyMoving(), "60-frame hold must bridge 100ms pose-step gaps at 300+ FPS");
+                assertTrue(arena.containsSection(12, 4, 0),
+                        "Smooth flight must retry past attempt #4 (frame " + f + ") without premature L0 eviction");
+            }
+
+            // Frame 49 (exact next retry frame 43+6): L1 finishes uploading into VRAM -> atomic handoff evicts L0!
+            l1UploadedInVram[0] = true;
+            tracker.reconcileAndStepHorizon(
+                    49L, cam, 8, 32, null, false, false, 45.0, 0L,
+                    diskCache, l0Mask, congestedBridge, (_, _) -> false, (_, _) -> false);
+            assertFalse(arena.containsSection(12, 4, 0), "L0 must evict immediately once L1 is active in VRAM");
+            assertEquals(0, tracker.retainedCount());
+
+            // Stationary tracker (never moved): strictly evicts at MAX_SWAP_RETRY_ATTEMPTS (4) at cheb <= liveRd+2!
+            RetainedLod0HandoffTracker stationary = new RetainedLod0HandoffTracker();
+            l1UploadedInVram[0] = false;
+            diskCache.putColumnAtomic(9, 0, 0, 7, List.of(makeLod1Entry(9, 4, 0, 4)), 1_000L);
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(9, 4, 0, 51L, 0, 0)) != null);
+            l0Mask.setSectionState(9, 4, 0, true, false);
+            stationary.retainUnloadedColumn(9, 0);
+            for (long f = 51L; f <= 76L; f++) {
+                stationary.reconcileAndStepHorizon(
+                        f, cam, 8, 32, null, false, false, 0.0, 0L,
+                        diskCache, l0Mask, congestedBridge, (_, _) -> false, (_, _) -> false);
+            }
+            assertFalse(stationary.isActivelyMoving());
+            assertFalse(arena.containsSection(9, 4, 0),
+                    "Stationary tracker must still strictly cap retries at 4 so staleL0 stays 0");
+            assertEquals(0, stationary.retainedCount());
+        }
+    }
 }

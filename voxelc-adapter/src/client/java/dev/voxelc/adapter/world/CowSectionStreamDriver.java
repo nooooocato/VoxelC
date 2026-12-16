@@ -69,6 +69,10 @@ public final class CowSectionStreamDriver {
     private static final long MODERATE_BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS = 400_000L;
     /** Heavy-burst COW snapshot capture budget ({@code 0.65 ms}) when live dirty backlog reaches {@code >= 512} sections. */
     private static final long BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS = 650_000L;
+    /** Warm moving-frame round-1 cutoff ({@code 180 us}): avoids entering a 2nd radial dirty poll when already near cap. */
+    private static final long WARM_ROUND1_BREAK_BUDGET_NANOS = 180_000L;
+    /** Bounded radial poll batch cap on warm moving frames (avoids scoring/cancelling 48 slots when 4-12 fit in 250 us). */
+    private static final int WARM_STEADY_POLL_BATCH_CAP = 16;
     /** Strict Render-Thread time budget ({@code 0.25 ms}) for proactive in-RD L1 pre-baking on cold chunks. */
     private static final long PROACTIVE_LOD1_CAPTURE_BUDGET_NANOS = 250_000L;
     /** Cap on unlit loaded columns drained per frame during flight (prevents chunk-arrival spikes). */
@@ -573,15 +577,22 @@ public final class CowSectionStreamDriver {
         }
         boolean burstBacklog = scheduler.hasInRangeDirtyAtLeast(BURST_DIRTY_BACKLOG_THRESHOLD + 1);
         boolean heavyBurstBacklog = burstBacklog && scheduler.hasInRangeDirtyAtLeast(HEAVY_BURST_DIRTY_BACKLOG_THRESHOLD);
-        int minSnapshots = burstBacklog ? MIN_BURST_SNAPSHOTS_PER_FRAME : MIN_SNAPSHOTS_PER_FRAME;
+        boolean warmBudgetCapped = captureBudgetNanosOverride > 0L && !heavyBurstBacklog;
+        int minSnapshots = (!warmBudgetCapped && burstBacklog) ? MIN_BURST_SNAPSHOTS_PER_FRAME : MIN_SNAPSHOTS_PER_FRAME;
         long captureBudgetNanos = captureBudgetNanosOverride > 0L
                 ? captureBudgetNanosOverride
                 : (heavyBurstBacklog ? BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS
                         : (burstBacklog ? MODERATE_BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS
                                 : MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS));
+        long round1BreakNanos = warmBudgetCapped
+                ? Math.min(WARM_ROUND1_BREAK_BUDGET_NANOS, captureBudgetNanos)
+                : captureBudgetNanos;
+        int maxPollPerRound = warmBudgetCapped
+                ? Math.min(WARM_STEADY_POLL_BATCH_CAP, WorldStreamingScheduler.MAX_POLL_BATCH)
+                : WorldStreamingScheduler.MAX_POLL_BATCH;
         int queueHeadroom = Math.max(0, workerPacedCap - queued);
         int pendingHeadroom = Math.max(0, TerrainCoordinator.MAX_PENDING_UPLOADS - coordinator.pendingUploadCount());
-        int cappedBudget = Math.min(Math.min(maxSnapshotsPerFrame, WorldStreamingScheduler.MAX_POLL_BATCH),
+        int cappedBudget = Math.min(Math.min(maxSnapshotsPerFrame, maxPollPerRound),
                 Math.min(queueHeadroom, pendingHeadroom));
         if (cappedBudget <= 0) {
             return 0;
@@ -599,13 +610,13 @@ public final class CowSectionStreamDriver {
         try {
             for (int pollRound = 0; pollRound < 2 && dispatched < maxSnapshotsPerFrame; pollRound++) {
             if (pollRound > 0 && dispatched >= minSnapshots
-                    && (Util.getNanos() - compileStartNanos) >= captureBudgetNanos) {
+                    && (Util.getNanos() - compileStartNanos) >= round1BreakNanos) {
                 break;
             }
             int remQueue = Math.max(0, workerPacedCap - coordinator.queuedCount());
             int remPending = Math.max(0, TerrainCoordinator.MAX_PENDING_UPLOADS - coordinator.pendingUploadCount());
             int roundBudget = Math.min(
-                    Math.min(maxSnapshotsPerFrame - dispatched, WorldStreamingScheduler.MAX_POLL_BATCH),
+                    Math.min(maxSnapshotsPerFrame - dispatched, maxPollPerRound),
                     Math.min(remQueue, remPending));
             if (roundBudget <= 0) {
                 break;
@@ -832,7 +843,7 @@ public final class CowSectionStreamDriver {
             long elapsedAfterPoll = Util.getNanos() - compileStartNanos;
             long proactiveBudgetNanos = Math.min(
                     PROACTIVE_LOD1_CAPTURE_BUDGET_NANOS,
-                    captureBudgetNanos - elapsedAfterPoll);
+                    (warmBudgetCapped ? round1BreakNanos : captureBudgetNanos) - elapsedAfterPoll);
             if (diskCache != null
                     && proactiveBudgetNanos > 0L
                     && coordinator.queuedCodecTaskCount() < PROACTIVE_LOD1_LOW_QUEUE_THRESHOLD) {

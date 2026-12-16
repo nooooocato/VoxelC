@@ -31,17 +31,48 @@ public final class RootHorizonGridScanner {
             boolean handoffFallbackL1) {
     }
 
-    private record FallbackColCand(
-            int sx,
-            int sz,
-            int y0,
-            int y1,
-            double distSq,
-            boolean rootIsResident,
-            boolean priorityHandoff) {
+    /** Zero-allocation primitive scratch buffers for sorting fallback {@code L1_2M} column candidates. */
+    private static final class FallbackCandBuffer {
+        private static final int FLAG_ROOT_RESIDENT = 1;
+        private static final int FLAG_PRIORITY_HANDOFF = 2;
+
+        int[] sx = new int[64];
+        int[] sz = new int[64];
+        int[] y0 = new int[64];
+        int[] y1 = new int[64];
+        byte[] flags = new byte[64];
+        long[] sortKeys = new long[64];
+        int size;
+
+        void clear() {
+            size = 0;
+        }
+
+        void add(int colSx, int colSz, int colY0, int colY1, double distSq, boolean rootIsResident, boolean priorityHandoff) {
+            int idx = size;
+            if (idx == sx.length) {
+                int nextCap = sx.length << 1;
+                sx = Arrays.copyOf(sx, nextCap);
+                sz = Arrays.copyOf(sz, nextCap);
+                y0 = Arrays.copyOf(y0, nextCap);
+                y1 = Arrays.copyOf(y1, nextCap);
+                flags = Arrays.copyOf(flags, nextCap);
+                sortKeys = Arrays.copyOf(sortKeys, nextCap);
+            }
+            sx[idx] = colSx;
+            sz[idx] = colSz;
+            y0[idx] = colY0;
+            y1[idx] = colY1;
+            flags[idx] = (byte) ((rootIsResident ? FLAG_ROOT_RESIDENT : 0)
+                    | (priorityHandoff ? FLAG_PRIORITY_HANDOFF : 0));
+            // Non-negative IEEE-754 float bits preserve strict ascending order; bit 62 puts priorityHandoff first.
+            long distBits = Float.floatToRawIntBits((float) Math.max(0.0, distSq)) & 0x7FFF_FFFFL;
+            sortKeys[idx] = (priorityHandoff ? 0L : (1L << 62)) | (distBits << 31) | (idx & 0x7FFF_FFFFL);
+            size = idx + 1;
+        }
     }
 
-    private static final long DEFAULT_FALLBACK_TIME_BUDGET_NANOS = 250_000L;
+    static final long DEFAULT_FALLBACK_TIME_BUDGET_NANOS = 250_000L;
     private static final double FALLBACK_MIN_MOVE_SQ = 16.0;
     private static final int FALLBACK_MAX_SKIP_FRAMES = 4;
 
@@ -110,6 +141,7 @@ public final class RootHorizonGridScanner {
     private int fallbackResumeColIndex;
     private long fallbackTimeBudgetNanos = DEFAULT_FALLBACK_TIME_BUDGET_NANOS;
     private final PrimitiveLongHashSet priorityHandoffColsScratch = new PrimitiveLongHashSet(64);
+    private final FallbackCandBuffer fallbackCandScratch = new FallbackCandBuffer();
 
     private long totalSlotsScanned;
     private long skippedFullScans;
@@ -843,6 +875,17 @@ public final class RootHorizonGridScanner {
             maskTable.copyRemovedColumnsSince(sinceSeq, priorityHandoffColsScratch);
         }
         boolean hasPriorityHandoff = !priorityHandoffColsScratch.isEmpty();
+        if (missingRootBlocksForL1Fallback.isEmpty() && !hasPriorityHandoff) {
+            if (mask instanceof ColumnEmptyMaskTable maskTable) {
+                lastFallbackMaskRemovedSeq = maskTable.removedWriteSeq();
+            }
+            lastFallbackMaskInstance = mask;
+            hasFallbackScan = false;
+            lastFallbackTruncated = false;
+            fallbackResumeColIndex = 0;
+            skippedFallbackScans++;
+            return remaining;
+        }
         boolean sameInputs = hasFallbackScan
                 && !hasPriorityHandoff
                 && !(dataRevisionChanged && dataRev == 0L)
@@ -873,7 +916,7 @@ public final class RootHorizonGridScanner {
                 missingRootBlocksForL1Fallback, rootShift, frameIndex, camera, radii, mask, dataSource, cache,
                 remaining, uploads, plannedUploads, uploadedKeySet, hideSet, retireSet, pendingWork,
                 startColIdx, fallbackTimeBudgetNanos, nextResumeIdx, truncated,
-                hasPriorityHandoff ? priorityHandoffColsScratch : null);
+                hasPriorityHandoff ? priorityHandoffColsScratch : null, fallbackCandScratch);
         hasFallbackScan = true;
         lastFallbackCamSx = camSx;
         lastFallbackCamSz = camSz;
@@ -912,7 +955,7 @@ public final class RootHorizonGridScanner {
         return admitBoundedFallbackLod1RootsInternal(
                 missingRootBlocksForL1Fallback, rootShift, frameIndex, camera, radii, mask, dataSource, cache,
                 remaining, uploads, plannedUploads, uploadedKeySet, hideSet, retireSet, pendingWork,
-                0, 0L, null, null, null);
+                0, 0L, null, null, null, null);
     }
 
     private static int admitBoundedFallbackLod1RootsInternal(
@@ -935,13 +978,19 @@ public final class RootHorizonGridScanner {
             long timeBudgetNanos,
             int[] outResumeColIdx,
             boolean[] outTruncated,
-            PrimitiveLongHashSet priorityHandoffCols) {
+            PrimitiveLongHashSet priorityHandoffCols,
+            FallbackCandBuffer scratchBuf) {
+        boolean hasPrioSet = priorityHandoffCols != null && !priorityHandoffCols.isEmpty();
+        if (missingRootBlocksForL1Fallback.isEmpty() && !hasPrioSet) {
+            return remaining;
+        }
         double maxFallbackDist = radii.r1Blocks();
         double maxFallbackDistSq = maxFallbackDist * maxFallbackDist;
-        boolean hasPrioSet = priorityHandoffCols != null && !priorityHandoffCols.isEmpty();
         PrimitiveLongHashSet seenPrioCols = hasPrioSet ? new PrimitiveLongHashSet(priorityHandoffCols.size()) : null;
-        List<FallbackColCand> colCandidates = new ArrayList<>(32);
-        for (long missingRoot : missingRootBlocksForL1Fallback) {
+        FallbackCandBuffer colCandidates = scratchBuf != null ? scratchBuf : new FallbackCandBuffer();
+        colCandidates.clear();
+        for (int mIdx = 0, mLen = missingRootBlocksForL1Fallback.size(); mIdx < mLen; mIdx++) {
+            long missingRoot = missingRootBlocksForL1Fallback.get(mIdx);
             boolean rootIsResident = false;
             if (rootShift > 0) {
                 long rootTiered = PackedNodeKey.withTier(missingRoot, ResidencyTier.SUPER);
@@ -995,7 +1044,7 @@ public final class RootHorizonGridScanner {
                             if (isPrio) {
                                 seenPrioCols.add(colKey);
                             }
-                            colCandidates.add(new FallbackColCand(sx, sz, y0, y1, distSq, rootIsResident, isPrio));
+                            colCandidates.add(sx, sz, y0, y1, distSq, rootIsResident, isPrio);
                         }
                     }
                 }
@@ -1006,33 +1055,33 @@ public final class RootHorizonGridScanner {
                     priorityHandoffCols, seenPrioCols, rootShift, camera, maxFallbackDistSq,
                     dataSource, cache, hideSet, retireSet, colCandidates);
         }
-        if (colCandidates.isEmpty()) {
+        int colTotal = colCandidates.size;
+        if (colTotal == 0) {
             return remaining;
         }
-        colCandidates.sort((a, b) -> {
-            if (a.priorityHandoff() != b.priorityHandoff()) {
-                return a.priorityHandoff() ? -1 : 1;
-            }
-            int cmp = Double.compare(a.distSq(), b.distSq());
-            if (cmp != 0) {
-                return cmp;
-            }
-            cmp = Integer.compare(a.sx(), b.sx());
-            return cmp != 0 ? cmp : Integer.compare(a.sz(), b.sz());
-        });
+        long[] sortKeys = colCandidates.sortKeys;
+        if (colTotal > 1) {
+            Arrays.sort(sortKeys, 0, colTotal);
+        }
 
         List<UploadTicket> colTickets = new ArrayList<>(8);
         int admittedColumns = 0;
         int scannedColumns = 0;
         long loopStartNanos = timeBudgetNanos > 0L ? System.nanoTime() : 0L;
-        int colTotal = colCandidates.size();
         int beginIdx = (startColIdx > 0 && startColIdx < colTotal) ? startColIdx : 0;
+        int[] cSx = colCandidates.sx;
+        int[] cSz = colCandidates.sz;
+        int[] cY0 = colCandidates.y0;
+        int[] cY1 = colCandidates.y1;
+        byte[] cFlags = colCandidates.flags;
         for (int idx = beginIdx; idx < colTotal; idx++) {
-            FallbackColCand col = colCandidates.get(idx);
-            if (!col.priorityHandoff()
+            int rawIdx = (int) (sortKeys[idx] & 0x7FFF_FFFFL);
+            byte fl = cFlags[rawIdx];
+            boolean prio = (fl & FallbackCandBuffer.FLAG_PRIORITY_HANDOFF) != 0;
+            if (!prio
                     && timeBudgetNanos > 0L
-                    && (admittedColumns > 0 || scannedColumns >= 320)
-                    && (scannedColumns & 31) == 0
+                    && ((admittedColumns > 0 && (scannedColumns & 15) == 0)
+                            || (scannedColumns >= 320 && (scannedColumns & 31) == 0))
                     && (System.nanoTime() - loopStartNanos) >= timeBudgetNanos) {
                 pendingWork[0] = true;
                 if (outTruncated != null) {
@@ -1044,11 +1093,11 @@ public final class RootHorizonGridScanner {
                 return remaining;
             }
             scannedColumns++;
-            int sx = col.sx();
-            int sz = col.sz();
-            int y0 = col.y0();
-            int y1 = col.y1();
-            boolean rootIsResident = col.rootIsResident();
+            int sx = cSx[rawIdx];
+            int sz = cSz[rawIdx];
+            int y0 = cY0[rawIdx];
+            int y1 = cY1[rawIdx];
+            boolean rootIsResident = (fl & FallbackCandBuffer.FLAG_ROOT_RESIDENT) != 0;
             boolean colHasL0 = mask.isColumnLiveLoaded(sx, sz);
             int lastL2Ny = Integer.MIN_VALUE;
             boolean lastL2Skip = false;
@@ -1158,7 +1207,7 @@ public final class RootHorizonGridScanner {
             PyramidResidencyCache cache,
             PrimitiveLongHashSet hideSet,
             PrimitiveLongHashSet retireSet,
-            List<FallbackColCand> out) {
+            FallbackCandBuffer out) {
         int minSecY = camera.minSecY();
         int maxSecY = camera.maxSecY();
         int rootExt = 1 << rootShift;
@@ -1176,7 +1225,7 @@ public final class RootHorizonGridScanner {
                 return;
             }
             if (rootShift <= 0) {
-                out.add(new FallbackColCand(sx, sz, minSecY, maxSecY + 1, distSq, false, true));
+                out.add(sx, sz, minSecY, maxSecY + 1, distSq, false, true);
                 return;
             }
             int nx = sx >> rootShift;
@@ -1200,7 +1249,7 @@ public final class RootHorizonGridScanner {
                 int y0 = Math.max(minSecY, ny << rootShift);
                 int y1 = Math.min(maxSecY + 1, (ny + 1) << rootShift);
                 if (y0 < y1) {
-                    out.add(new FallbackColCand(sx, sz, y0, y1, distSq, rootIsResident, true));
+                    out.add(sx, sz, y0, y1, distSq, rootIsResident, true);
                 }
             }
         });

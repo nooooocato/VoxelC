@@ -230,15 +230,24 @@ public final class ClientFrameVramAuditService {
                                 }
                             }
                         }
-                        lightReady = lightEngine == null
-                                || lightEngine.lightOnInColumn(SectionPos.getZeroNode(cx, cz));
+                        lightReady = (lightEngine == null
+                                || lightEngine.lightOnInColumn(SectionPos.getZeroNode(cx, cz)))
+                                && !CowSectionStreamDriver.isColumnSkyAboveZero(level, cx, cz);
                     }
                     boolean hasVclod = false;
                     if (diskCache != null) {
                         int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
                         int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
                         if (diskCache.isRegionLoadedInRam(rx, rz)) {
-                            hasVclod = diskCache.collectLoadedColumnBestLodEntries(cx, cz, (byte) 2, scratch) > 0;
+                            int found = diskCache.collectLoadedColumnBestLodEntries(cx, cz, (byte) 2, scratch);
+                            for (int i = 0; i < found; i++) {
+                                VclodCodec.RegionEntry e = scratch.get(i);
+                                if (!e.isTombstone()
+                                        && (e.packedVoxelQuads().length > 0 || e.macroCards16().length > 0)) {
+                                    hasVclod = true;
+                                    break;
+                                }
+                            }
                         }
                     }
                     boolean inBand = cheb >= minBand && cheb <= maxBand;

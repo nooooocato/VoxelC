@@ -606,10 +606,21 @@ public final class GpuRenderSession implements AutoCloseable {
             LodDesiredField.CameraFieldInput camera,
             ColumnEmptyMaskView l0Mask,
             boolean streamingFrozen) {
+        return stepHorizonResidency(diskCache, frameIndex, camera, l0Mask, streamingFrozen, 0L);
+    }
+
+    NestedMonotoneResidencyController.StepResult stepHorizonResidency(
+            VclodRegionDiskCache diskCache,
+            long frameIndex,
+            LodDesiredField.CameraFieldInput camera,
+            ColumnEmptyMaskView l0Mask,
+            boolean streamingFrozen,
+            long nonUrgentBudgetNanos) {
         if (runtime == null || closed) {
             return null;
         }
-        return sectionResidency.stepHorizonResidency(diskCache, frameIndex, camera, l0Mask, streamingFrozen);
+        return sectionResidency.stepHorizonResidency(
+                diskCache, frameIndex, camera, l0Mask, streamingFrozen, nonUrgentBudgetNanos);
     }
 
     public int horizonActiveNodeCount() {

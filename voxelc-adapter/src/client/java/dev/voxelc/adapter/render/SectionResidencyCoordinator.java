@@ -372,6 +372,10 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             return 0;
         }
         lastVisibilityPollFrame = frameIndex;
+        if (arena.maxPoolUtilization() < 0.65 && arena.nonPausedAllocationFailureCount() == 0L) {
+            arena.setGpuVisibilityFeedbackActive(false);
+            return 0;
+        }
         return gpuVisibilityFeedback.pollCompletedReadback(frameIndex, runtime::mapSectionVisibleReadback, arena);
     }
 
@@ -391,6 +395,17 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             LodDesiredField.CameraFieldInput camera,
             ColumnEmptyMaskView l0Mask,
             boolean streamingFrozen) {
+        return stepHorizonResidency(diskCache, frameIndex, camera, l0Mask, streamingFrozen, 0L);
+    }
+
+    /** Executes one closed-loop {@code L-1a} horizon residency step bounded by {@code nonUrgentBudgetNanos}. */
+    NestedMonotoneResidencyController.StepResult stepHorizonResidency(
+            VclodRegionDiskCache diskCache,
+            long frameIndex,
+            LodDesiredField.CameraFieldInput camera,
+            ColumnEmptyMaskView l0Mask,
+            boolean streamingFrozen,
+            long nonUrgentBudgetNanos) {
         if (arena == null || closed || diskCache == null || camera == null) {
             return null;
         }
@@ -402,6 +417,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         int camCz = Math.floorDiv((int) Math.floor(camera.camZ()), 16);
         horizonArenaPort.updateCameraChunk(camCx, camCz);
         horizonController.setStreamingFrozen(streamingFrozen);
+        horizonController.setFrameNonUrgentBudgetNanos(nonUrgentBudgetNanos);
 
         long dataRev = pyramidDataSource.dataRevision();
         long maskVer = l0Mask != null ? l0Mask.mutationVersion() : 0L;
@@ -691,9 +707,11 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         pendingPrevSortDirty = sectionSortDirty;
         if (useHybridSlots) {
             if (dispatchedSections > 256) {
-                // HOT_SECTION_PROTECTION_FRAMES is 180 frames; 4-phase rolling stripe keeps every
-                // visible slot refreshed within 4 frames at 1/4 the Stage-2 L3 cache-miss cost.
-                arena.touchSectionSlotsStrided(compactDispatchSlots, dispatchedSections, frameIndex, 4, (int) (frameIndex & 3L));
+                // HOT_SECTION_PROTECTION_FRAMES is 180 frames; widen rolling stripe to 16 under low
+                // VRAM pressure (< 70%) and tighten back to 4 under pressure to cut L3 cache misses 4x.
+                int stride = arena.maxPoolUtilization() < 0.70 ? 16 : 4;
+                arena.touchSectionSlotsStrided(
+                        compactDispatchSlots, dispatchedSections, frameIndex, stride, (int) (frameIndex & (stride - 1)));
             } else {
                 arena.touchSectionSlots(compactDispatchSlots, dispatchedSections, frameIndex);
             }

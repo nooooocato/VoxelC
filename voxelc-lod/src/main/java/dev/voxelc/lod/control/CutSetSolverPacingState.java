@@ -23,12 +23,14 @@ public final class CutSetSolverPacingState {
 
     /** Default soft Render-Thread time budget ({@code 450 us}) for non-urgent Phase 3/6 scans. */
     static final long DEFAULT_SOFT_NON_URGENT_BUDGET_NANOS = 450_000L;
-    /** Max resident nodes inspected per frame during rolling {@code admitPacedRefinements} scan. */
-    static final int MAX_REFINE_SCAN_PER_FRAME = 1_536;
+    /** Max resident nodes inspected per frame during cruise rolling {@code admitPacedRefinements} scan. */
+    static final int MAX_REFINE_SCAN_PER_FRAME = 768;
     /** Expanded refine slice during sprint flight ({@code >= 35 m/s}) bounded by {@link #REFINE_SCAN_BUDGET_NANOS}. */
     static final int SPRINT_REFINE_SCAN_PER_FRAME = 3_072;
-    /** Max resident nodes inspected per frame during rolling {@code collectCoarsenCandidates} scan. */
-    static final int MAX_COARSEN_SCAN_PER_FRAME = 4_096;
+    /** Max resident nodes inspected per frame during cruise rolling {@code collectCoarsenCandidates} scan. */
+    static final int MAX_COARSEN_SCAN_PER_FRAME = 1_024;
+    /** Expanded coarsen slice during sprint flight ({@code >= 35 m/s}) bounded by {@link #COARSEN_SCAN_BUDGET_NANOS}. */
+    static final int SPRINT_COARSEN_SCAN_PER_FRAME = 4_096;
     /** Dedicated Render-Thread time cap ({@code 150 us}) for rolling refine candidate scanning. */
     static final long REFINE_SCAN_BUDGET_NANOS = 150_000L;
     /** Dedicated Render-Thread time cap ({@code 250 us}) for committing grouped refinements. */
@@ -215,19 +217,19 @@ public final class CutSetSolverPacingState {
     }
 
     long coarsenScanBudgetNanos() {
-        return softNonUrgentBudgetNanos > 0L ? COARSEN_SCAN_BUDGET_NANOS : 0L;
+        return softNonUrgentBudgetNanos > 0L ? Math.min(COARSEN_SCAN_BUDGET_NANOS, softNonUrgentBudgetNanos) : 0L;
     }
 
     long coarsenCommitBudgetNanos() {
-        return softNonUrgentBudgetNanos > 0L ? COARSEN_COMMIT_BUDGET_NANOS : 0L;
+        return softNonUrgentBudgetNanos > 0L ? Math.min(COARSEN_COMMIT_BUDGET_NANOS, softNonUrgentBudgetNanos) : 0L;
     }
 
     long refineScanBudgetNanos() {
-        return softNonUrgentBudgetNanos > 0L ? REFINE_SCAN_BUDGET_NANOS : 0L;
+        return softNonUrgentBudgetNanos > 0L ? Math.min(REFINE_SCAN_BUDGET_NANOS, softNonUrgentBudgetNanos) : 0L;
     }
 
     long refineCommitBudgetNanos() {
-        return softNonUrgentBudgetNanos > 0L ? REFINE_COMMIT_BUDGET_NANOS : 0L;
+        return softNonUrgentBudgetNanos > 0L ? Math.min(REFINE_COMMIT_BUDGET_NANOS, softNonUrgentBudgetNanos) : 0L;
     }
 
     int maxCoarsenOps(int pressureRetireNeeded) {
@@ -238,6 +240,10 @@ public final class CutSetSolverPacingState {
             return Math.max(128, pressureRetireNeeded + 128);
         }
         return Math.max(64, pressureRetireNeeded + 64);
+    }
+
+    int maxCoarsenScanPerFrame() {
+        return sprintFlightHoldFrames > 0 ? SPRINT_COARSEN_SCAN_PER_FRAME : MAX_COARSEN_SCAN_PER_FRAME;
     }
 
     int maxRefineScanPerFrame() {
@@ -257,14 +263,15 @@ public final class CutSetSolverPacingState {
             coarsenRemainingInCycle = 0;
             return 0;
         }
-        if (forceFullScan || totalEntries <= MAX_COARSEN_SCAN_PER_FRAME) {
+        int cap = maxCoarsenScanPerFrame();
+        if (forceFullScan || totalEntries <= cap) {
             coarsenRemainingInCycle = totalEntries;
             return totalEntries;
         }
         if (coarsenRemainingInCycle <= 0 || coarsenRemainingInCycle > totalEntries) {
             coarsenRemainingInCycle = totalEntries;
         }
-        return Math.min(MAX_COARSEN_SCAN_PER_FRAME, coarsenRemainingInCycle);
+        return Math.min(cap, coarsenRemainingInCycle);
     }
 
     void advanceCoarsenCursor(int start, int scanned, int totalEntries) {

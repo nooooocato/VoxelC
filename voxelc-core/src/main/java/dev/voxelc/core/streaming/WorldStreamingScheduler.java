@@ -57,6 +57,7 @@ public final class WorldStreamingScheduler {
     private volatile boolean cameraSubterranean;
     private volatile float[] lodRingRadiiBlocks = {192f, 384f, 768f, 1536f};
     private final float[] frustumPlanes = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
+    private final float[] pollFoldedPlanes = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
     private boolean hasFrustumPlanes;
     private double angularVelocityDegPerSec;
     private float camFwdX;
@@ -466,6 +467,9 @@ public final class WorldStreamingScheduler {
         int camColTopSy = residency.columnTopSectionY(camSecX, camSecZ);
         pollCameraOnOrAboveSurface = camColTopSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
                 || camSecY >= camColTopSy - 1;
+        if (hasFrustumPlanes) {
+            prepareFoldedPollPlanes();
+        }
 
         residency.forEachDirtyRadial(
                 camSecX, camSecZ, maxStreamingDistanceSections, ringStopPredicate, pollVisitor);
@@ -586,8 +590,7 @@ public final class WorldStreamingScheduler {
                 }
                 if (hasFrustumPlanes) {
                     inFrustumKnown = true;
-                    inFrustumVal = SectionFrustumCuller.intersectsSection(
-                            frustumPlanes, sx, sy, sz, camX, camY, camZ);
+                    inFrustumVal = intersectsPollSection(sx, sy, sz);
                     if (!inFrustumVal) {
                         return;
                     }
@@ -597,8 +600,7 @@ public final class WorldStreamingScheduler {
                 double maxOofDist = (oofRadialBudget / (64.0 * 0.55)) + 1.0;
                 if (horizDistSq >= maxOofDist * maxOofDist && hasFrustumPlanes) {
                     inFrustumKnown = true;
-                    inFrustumVal = SectionFrustumCuller.intersectsSection(
-                            frustumPlanes, sx, sy, sz, camX, camY, camZ);
+                    inFrustumVal = intersectsPollSection(sx, sy, sz);
                     if (!inFrustumVal) {
                         return;
                     }
@@ -677,8 +679,7 @@ public final class WorldStreamingScheduler {
         double directionalWeight = 1.0;
 
         boolean inFrustum = inFrustumKnown ? inFrustumVal
-                : (!hasFrustumPlanes
-                        || SectionFrustumCuller.intersectsSection(frustumPlanes, sx, sy, sz, camX, camY, camZ));
+                : (!hasFrustumPlanes || intersectsPollSection(sx, sy, sz));
         if (pollFastRotating && hasCamForward) {
             double dyCam = centerY - camY;
             double dist3dCam = Math.sqrt(dxCam * dxCam + dyCam * dyCam + dzCam * dzCam);
@@ -700,5 +701,41 @@ public final class WorldStreamingScheduler {
         long radialScore = Math.min(4_000_000L, (long) (horizDist * 64.0 * Math.clamp(directionalWeight, 0.55, 1.45)))
                 + topDownBias;
         return 10_000_000L + (inFrustum ? 0L : pollOutOfFrustumPenalty) + radialScore;
+    }
+
+    private void prepareFoldedPollPlanes() {
+        float camFracX = (float) (camX - ((long) camSecX << 4));
+        float camFracY = (float) (camY - ((long) camSecY << 4));
+        float camFracZ = (float) (camZ - ((long) camSecZ << 4));
+        float[] src = this.frustumPlanes;
+        float[] dst = this.pollFoldedPlanes;
+        for (int p = 0; p < 6; p++) {
+            int b = p << 2;
+            float nx = src[b];
+            float ny = src[b + 1];
+            float nz = src[b + 2];
+            float d = src[b + 3]
+                    + (nx > 0.0f ? nx * 16.0f : 0.0f)
+                    + (ny > 0.0f ? ny * 16.0f : 0.0f)
+                    + (nz > 0.0f ? nz * 16.0f : 0.0f)
+                    - nx * camFracX - ny * camFracY - nz * camFracZ;
+            dst[b] = nx * 16.0f;
+            dst[b + 1] = ny * 16.0f;
+            dst[b + 2] = nz * 16.0f;
+            dst[b + 3] = d;
+        }
+    }
+
+    private boolean intersectsPollSection(int sx, int sy, int sz) {
+        float fx = (float) (sx - camSecX);
+        float fy = (float) (sy - camSecY);
+        float fz = (float) (sz - camSecZ);
+        float[] p = this.pollFoldedPlanes;
+        if (Math.fma(p[0], fx, Math.fma(p[1], fy, Math.fma(p[2], fz, p[3]))) < 0.0f) return false;
+        if (Math.fma(p[4], fx, Math.fma(p[5], fy, Math.fma(p[6], fz, p[7]))) < 0.0f) return false;
+        if (Math.fma(p[8], fx, Math.fma(p[9], fy, Math.fma(p[10], fz, p[11]))) < 0.0f) return false;
+        if (Math.fma(p[12], fx, Math.fma(p[13], fy, Math.fma(p[14], fz, p[15]))) < 0.0f) return false;
+        if (Math.fma(p[16], fx, Math.fma(p[17], fy, Math.fma(p[18], fz, p[19]))) < 0.0f) return false;
+        return Math.fma(p[20], fx, Math.fma(p[21], fy, Math.fma(p[22], fz, p[23]))) >= 0.0f;
     }
 }

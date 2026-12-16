@@ -1,0 +1,414 @@
+package dev.voxelc.adapter.render;
+
+import dev.voxelc.adapter.lod.AdapterHorizonArenaPort;
+import dev.voxelc.adapter.lod.VclodPyramidDataSource;
+import dev.voxelc.adapter.storage.Lz4BlockCompressor;
+import dev.voxelc.adapter.world.SectionCompileHooks;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
+import dev.voxelc.core.arena.SectionUploadPayload;
+import dev.voxelc.core.arena.VmaBufferFactory;
+import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
+import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.lod.control.ColumnEmptyMaskTable;
+import dev.voxelc.lod.control.LodDesiredField;
+import dev.voxelc.lod.control.NestedMonotoneResidencyController;
+import dev.voxelc.lod.storage.VclodRegionDiskCache;
+import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.QuadDirection;
+import dev.voxelc.schema.layout.ResidencyTier;
+import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
+import dev.voxelc.testutil.RecordingArenaPoolBackend;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Path;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Targeted regression tests for Track L-4 real-GPU defects in {@link RetainedLod0HandoffTracker},
+ * {@link SectionResidencyCoordinator}, and {@link WorldStreamingStage1Coordinator}:
+ * <ol>
+ *   <li>Teleporting past {@code liveRd + 6} or stranding a column past {@code r1Blocks} without a
+ *       rolled {@code SUPER} parent immediately evicts {@code L0_LIVE} with {@code staleL0 == 0};</li>
+ *   <li>Waiting on async {@code L1} baking or sitting in swap-retry backoff produces strictly
+ *       {@code 0} {@code l0Mask.mutationVersion()} bumps per frame (preventing full-grid solver thrash),
+ *       while empty/tombstone, max-retry, and timed-out columns evict cleanly;</li>
+ *   <li>{@link WorldStreamingStage1Coordinator#isHorizonNearPending} / {@link RetainedLod0HandoffTracker#hasSwapReadyColumns}
+ *       keeps settling pending until in-range retained {@code L0 -> L1} swaps finish;</li>
+ *   <li>{@link SectionResidencyCoordinator#evictRetentionSectionsIfDue} keeps ordinary {@code L0_LIVE}
+ *       strictly bounded to {@code liveRd + 2} and exempts ONLY explicitly retained columns within
+ *       {@code liveRd + 6}.</li>
+ * </ol>
+ */
+final class RetainedLod0HandoffTrackerTest {
+
+    private static VclodCodec.RegionEntry makeLod1Entry(int sx, int sy, int sz, int quadCount) {
+        int[] quads = new int[quadCount * 2];
+        for (int i = 0; i < quadCount; i++) {
+            int x = (i * 2) & 14;
+            int y = ((i >>> 3) * 2) & 14;
+            int z = ((i >>> 6) * 2) & 14;
+            quads[i * 2] = QuadData.packWord0Raw(x, y, z, 2, 2, QuadDirection.UP.dir(), 0xF0, false);
+            quads[i * 2 + 1] = QuadData.packWord1Raw(5 + (i & 3), false, false, 0, 1, 0);
+        }
+        return new VclodCodec.RegionEntry(
+                PackedNodeKey.packLod0(sx, sy, sz),
+                (byte) 1,
+                SectionVisibilityBuilder.ALL_VISIBLE,
+                (byte) 0xF0,
+                quads,
+                new int[]{0xFFFFFFFF, 0xFF79C05A},
+                new int[0],
+                (byte) 0x0F,
+                new byte[0],
+                false);
+    }
+
+    private static VclodCodec.RegionEntry makeEmptyLod1Tombstone(int sx, int sy, int sz) {
+        return new VclodCodec.RegionEntry(
+                PackedNodeKey.packLod0(sx, sy, sz),
+                (byte) 1,
+                SectionVisibilityBuilder.ALL_VISIBLE,
+                (byte) 0xF0,
+                new int[0],
+                new int[0],
+                new int[0],
+                (byte) 0,
+                new byte[0],
+                false);
+    }
+
+    private static SectionUploadPayload makeLiveLod0Payload(
+            int sx, int sy, int sz, long frameIndex, int camSecX, int camSecZ) {
+        int quadCount = 4;
+        ByteBuffer vq = ByteBuffer.allocate(quadCount * 8).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < quadCount; i++) {
+            vq.putInt(QuadData.packWord0Raw(i & 15, (i >>> 4) & 15, 0, 1, 1, QuadDirection.UP.dir(), 0xF0, false));
+            vq.putInt(QuadData.packWord1Raw(5, false, false, 0, 0, 0));
+        }
+        vq.flip();
+        return SectionUploadPayload.builder(
+                        new VmaRegionArena.SectionKey(sx, sy, sz),
+                        frameIndex,
+                        _ -> true,
+                        k -> Math.max(Math.abs(k.sx() - camSecX), Math.abs(k.sz() - camSecZ)))
+                .residencyTier(ResidencyTier.L0_LIVE)
+                .lodLevel(0)
+                .voxelQuads(vq, quadCount)
+                .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE)
+                .build();
+    }
+
+    private static RetainedLod0HandoffTracker.ArenaBridge realBridge(
+            VmaRegionArena arena,
+            AdapterHorizonArenaPort port,
+            NestedMonotoneResidencyController controller,
+            VclodPyramidDataSource source) {
+        return new RetainedLod0HandoffTracker.ArenaBridge() {
+            @Override
+            public double maxArenaPoolUtilization() {
+                return arena.maxPoolUtilization();
+            }
+
+            @Override
+            public int evictRetainedLod0UnderPressure(
+                    long frameIndex, int liveRdDist, int maxVictimSections,
+                    float[] frustumPlanes, double camX, double camY, double camZ) {
+                int cX = Math.floorDiv((int) Math.floor(camX), 16);
+                int cZ = Math.floorDiv((int) Math.floor(camZ), 16);
+                return arena.evictRetainedLod0UnderPressure(
+                        frameIndex, liveRdDist, maxVictimSections,
+                        nk -> frustumPlanes != null && SectionFrustumCuller.intersectsNode(
+                                frustumPlanes, nk, camX, camY, camZ),
+                        (sx, sy, sz) -> Math.max(Math.abs(sx - cX), Math.abs(sz - cZ)));
+            }
+
+            @Override
+            public void evictChunkColumn(int cx, int cz) {
+                arena.evictChunkColumn(cx, cz);
+            }
+
+            @Override
+            public boolean evictLod0Section(int sx, int sy, int sz) {
+                return arena.evictNode(
+                        PackedNodeKey.withTier(PackedNodeKey.packLod0(sx, sy, sz), ResidencyTier.L0_LIVE));
+            }
+
+            @Override
+            public NestedMonotoneResidencyController.StepResult stepHorizonResidency(
+                    long frameIndex, LodDesiredField.CameraFieldInput fieldInput,
+                    ColumnEmptyMaskTable mask, boolean streamingFrozen) {
+                port.updateCameraChunk(
+                        Math.floorDiv((int) Math.floor(fieldInput.camX()), 16),
+                        Math.floorDiv((int) Math.floor(fieldInput.camZ()), 16));
+                return controller.stepFrame(frameIndex, fieldInput, mask, source);
+            }
+
+            @Override
+            public boolean isNodeActiveInArena(long tieredNodeKey) {
+                int slot = arena.findNodeSlot(tieredNodeKey);
+                return slot >= 0 && !arena.isSlotHidden(slot);
+            }
+        };
+    }
+
+    @Test
+    void teleportPastLiveRdPlusSixAndUncoveredBeyondR1EvictsStrandedRetainedLod0WithZeroStale(
+            @TempDir Path tempDir) {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        VmaBufferFactory.ArenaCapacityConfig cap =
+                new VmaBufferFactory.ArenaCapacityConfig(65_536, 8_192, 256, 256, 256);
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir, Lz4BlockCompressor.fast());
+             VmaRegionArena arena = new VmaRegionArena(backend, cap)) {
+            VclodPyramidDataSource source = new VclodPyramidDataSource(diskCache);
+            AdapterHorizonArenaPort port = new AdapterHorizonArenaPort(arena, source);
+            NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(port);
+            ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
+            RetainedLod0HandoffTracker tracker = new RetainedLod0HandoffTracker();
+            RetainedLod0HandoffTracker.ArenaBridge bridge = realBridge(arena, port, controller, source);
+
+            // Part A: Retain column (-17, -8) while near camera, then teleport so it sits at cheb=36 > liveRd(8)+6.
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(-17, 3, -8, 1L, -10, -8)) != null);
+            l0Mask.setSectionState(-17, 3, -8, true, false);
+            tracker.retainUnloadedColumn(-17, -8);
+            diskCache.putColumnAtomic(-17, -8, 0, 7, List.of(makeLod1Entry(-17, 3, -8, 4)), 1_000L);
+
+            LodDesiredField.CameraFieldInput teleportedCam = new LodDesiredField.CameraFieldInput(
+                    19 * 16.0 + 8.0, 72.0, -8 * 16.0 + 8.0,
+                    1.0, 0.0, 0.0, 70.0f, 70.0f, 720, 1.5f,
+                    8, 64, false, 1.0f, 12.0f, 4, 0, 7, true, 1.0f);
+            tracker.reconcileAndStepHorizon(
+                    1L, teleportedCam, 8, 64, null, false, false,
+                    diskCache, l0Mask, bridge, (_, _) -> false, (_, _) -> false);
+
+            assertFalse(arena.containsSection(-17, 3, -8),
+                    "Teleporting past liveRd+6 must immediately evict stranded retained L0_LIVE (staleL0 == 0)");
+            assertFalse(l0Mask.isColumnLiveLoaded(-17, -8),
+                    "Teleported stranded L0 column must clear its l0Mask immediately");
+            assertEquals(0, tracker.retainedCount());
+
+            // Part B: Reproduce Lane 2 submergedSeafloor col (-14, -14) at cheb=14 <= 8+6, dist=300m > r1Blocks,
+            // with L1 in RAM but NO rolled LOD 4 super-node on disk -> must evict cleanly instead of looping forever.
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(-14, 3, -14, 2L, 0, 0)) != null);
+            l0Mask.setSectionState(-14, 3, -14, true, false);
+            tracker.retainUnloadedColumn(-14, -14);
+            diskCache.putColumnAtomic(-14, -14, 0, 7, List.of(makeLod1Entry(-14, 3, -14, 4)), 2_000L);
+
+            LodDesiredField.CameraFieldInput originCam = new LodDesiredField.CameraFieldInput(
+                    8.0, 72.0, 8.0, 1.0, 0.0, 0.0, 70.0f, 70.0f, 480, 2.0f,
+                    8, 64, false, 1.0f, 12.0f, 4, 0, 7, true, 1.0f);
+            LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(originCam);
+            assertTrue(Math.hypot(14 * 16.0, 14 * 16.0) > radii.r1Blocks(),
+                    "Test geometry must place (-14, -14) beyond r1Blocks=" + radii.r1Blocks());
+
+            tracker.reconcileAndStepHorizon(
+                    2L, originCam, 8, 64, null, false, false,
+                    diskCache, l0Mask, bridge, (_, _) -> false, (_, _) -> false);
+
+            assertFalse(arena.containsSection(-14, 3, -14),
+                    "Column beyond r1Blocks lacking a rolled SUPER parent must evict immediately (staleL0 == 0)");
+            assertFalse(l0Mask.isColumnLiveLoaded(-14, -14));
+            assertEquals(0, tracker.retainedCount());
+        }
+    }
+
+    @Test
+    void awaitingAsyncBakeAndSwapRetryBackoffCauseZeroL0MaskMutationBumpsAndEvictEmptyOrTimedOut(
+            @TempDir Path tempDir) {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        VmaBufferFactory.ArenaCapacityConfig cap =
+                new VmaBufferFactory.ArenaCapacityConfig(65_536, 8_192, 128, 128, 128);
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir, Lz4BlockCompressor.fast());
+             VmaRegionArena arena = new VmaRegionArena(backend, cap)) {
+            ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
+            RetainedLod0HandoffTracker tracker = new RetainedLod0HandoffTracker();
+
+            // Stub bridge where horizon never covers the target column so we can test zero-thrash backoff & retry cap.
+            RetainedLod0HandoffTracker.ArenaBridge uncoveredBridge = new RetainedLod0HandoffTracker.ArenaBridge() {
+                @Override public double maxArenaPoolUtilization() { return arena.maxPoolUtilization(); }
+                @Override public int evictRetainedLod0UnderPressure(long f, int rd, int maxV, float[] p, double x, double y, double z) { return 0; }
+                @Override public void evictChunkColumn(int cx, int cz) { arena.evictChunkColumn(cx, cz); }
+                @Override public boolean evictLod0Section(int sx, int sy, int sz) {
+                    return arena.evictNode(PackedNodeKey.withTier(PackedNodeKey.packLod0(sx, sy, sz), ResidencyTier.L0_LIVE));
+                }
+                @Override public NestedMonotoneResidencyController.StepResult stepHorizonResidency(
+                        long f, LodDesiredField.CameraFieldInput in, ColumnEmptyMaskTable m, boolean frozen) {
+                    return null;
+                }
+                @Override public boolean isNodeActiveInArena(long tieredNodeKey) { return false; }
+            };
+
+            // Seed unrelated data so hasAnyKnownHorizonData() == true.
+            diskCache.putColumnAtomic(20, 0, 0, 7, List.of(makeLod1Entry(20, 4, 0, 2)), 500L);
+
+            LodDesiredField.CameraFieldInput cam = new LodDesiredField.CameraFieldInput(
+                    8.0, 72.0, 8.0, 1.0, 0.0, 0.0, 70.0f, 70.0f, 720, 1.5f,
+                    8, 32, false, 1.0f, 12.0f, 4, 0, 7, true, 1.0f);
+
+            // (a) Waiting on async L1 bake must cause strictly 0 l0Mask.mutationVersion() bumps per frame.
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(10, 4, 0, 1L, 0, 0)) != null);
+            l0Mask.setSectionState(10, 4, 0, true, false);
+            tracker.retainUnloadedColumn(10, 0);
+            long verBeforeAwait = l0Mask.mutationVersion();
+            for (long f = 1L; f <= 10L; f++) {
+                tracker.reconcileAndStepHorizon(
+                        f, cam, 8, 32, null, false, false,
+                        diskCache, l0Mask, uncoveredBridge, (_, _) -> false, (_, _) -> true);
+            }
+            assertEquals(verBeforeAwait, l0Mask.mutationVersion(),
+                    "Waiting on async L1 bake must cause strictly 0 l0Mask.mutationVersion() bumps");
+            assertTrue(tracker.isRetained(10, 0));
+
+            // (b) Timeout safety valve at MAX_AWAIT_BAKE_FRAMES evicts stuck async-bake column cleanly.
+            tracker.reconcileAndStepHorizon(
+                    1L + RetainedLod0HandoffTracker.MAX_AWAIT_BAKE_FRAMES, cam, 8, 32, null, false, false,
+                    diskCache, l0Mask, uncoveredBridge, (_, _) -> false, (_, _) -> true);
+            assertEquals(0, tracker.retainedCount(),
+                    "Retained column exceeding MAX_AWAIT_BAKE_FRAMES must evict cleanly");
+            assertFalse(arena.containsSection(10, 4, 0));
+            assertFalse(l0Mask.isColumnLiveLoaded(10, 0));
+
+            // (c) All-air/tombstone VCLOD column evicts L0_LIVE immediately on first check.
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(9, 4, 0, 200L, 0, 0)) != null);
+            l0Mask.setSectionState(9, 4, 0, true, false);
+            tracker.retainUnloadedColumn(9, 0);
+            diskCache.putColumnAtomic(9, 0, 0, 7, List.of(makeEmptyLod1Tombstone(9, 4, 0)), 2_000L);
+            tracker.reconcileAndStepHorizon(
+                    200L, cam, 8, 32, null, false, false,
+                    diskCache, l0Mask, uncoveredBridge, (_, _) -> false, (_, _) -> false);
+            assertEquals(0, tracker.retainedCount(),
+                    "All-air/tombstone VCLOD column must evict retained L0_LIVE immediately");
+            assertFalse(arena.containsSection(9, 4, 0));
+
+            // (d) Incomplete swap enters SWAP_RETRY_BACKOFF_FRAMES cooldown (0 l0Mask bumps during cooldown)
+            // and evicts cleanly after MAX_SWAP_RETRY_ATTEMPTS failed attempts.
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(11, 4, 0, 300L, 0, 0)) != null);
+            l0Mask.setSectionState(11, 4, 0, true, false);
+            tracker.retainUnloadedColumn(11, 0);
+            diskCache.putColumnAtomic(11, 0, 0, 7, List.of(makeLod1Entry(11, 4, 0, 4)), 3_000L);
+
+            // Attempt 1 on frame 300 -> fails coverage, restores l0Mask, schedules backoff until 306.
+            tracker.reconcileAndStepHorizon(
+                    300L, cam, 8, 32, null, false, false,
+                    diskCache, l0Mask, uncoveredBridge, (_, _) -> false, (_, _) -> false);
+            assertTrue(tracker.isRetained(11, 0));
+            long verAfterFirstAttempt = l0Mask.mutationVersion();
+
+            // Frames 301..305 inside backoff window -> strictly 0 l0Mask mutation bumps!
+            for (long f = 301L; f < 300L + RetainedLod0HandoffTracker.SWAP_RETRY_BACKOFF_FRAMES; f++) {
+                tracker.reconcileAndStepHorizon(
+                        f, cam, 8, 32, null, false, false,
+                        diskCache, l0Mask, uncoveredBridge, (_, _) -> false, (_, _) -> false);
+            }
+            assertEquals(verAfterFirstAttempt, l0Mask.mutationVersion(),
+                    "Swap-retry backoff frames must cause strictly 0 l0Mask.mutationVersion() bumps");
+
+            // Advance through remaining attempts -> clean eviction at MAX_SWAP_RETRY_ATTEMPTS.
+            for (int attempt = 2; attempt <= RetainedLod0HandoffTracker.MAX_SWAP_RETRY_ATTEMPTS; attempt++) {
+                long f = 300L + (attempt - 1L) * RetainedLod0HandoffTracker.SWAP_RETRY_BACKOFF_FRAMES;
+                tracker.reconcileAndStepHorizon(
+                        f, cam, 8, 32, null, false, false,
+                        diskCache, l0Mask, uncoveredBridge, (_, _) -> false, (_, _) -> false);
+            }
+            assertEquals(0, tracker.retainedCount(),
+                    "Repeatedly uncoverable retained column must evict cleanly after MAX_SWAP_RETRY_ATTEMPTS");
+            assertFalse(arena.containsSection(11, 4, 0));
+            assertFalse(l0Mask.isColumnLiveLoaded(11, 0));
+        }
+    }
+
+    @Test
+    void settledHorizonNearPendingWaitsForReadyRetainedSwapsAndClearsOnceSwapped(@TempDir Path tempDir) {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        VmaBufferFactory.ArenaCapacityConfig cap =
+                new VmaBufferFactory.ArenaCapacityConfig(65_536, 8_192, 256, 256, 256);
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir, Lz4BlockCompressor.fast());
+             VmaRegionArena arena = new VmaRegionArena(backend, cap)) {
+            VclodPyramidDataSource source = new VclodPyramidDataSource(diskCache);
+            AdapterHorizonArenaPort port = new AdapterHorizonArenaPort(arena, source);
+            NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(port);
+            ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
+            RetainedLod0HandoffTracker tracker = new RetainedLod0HandoffTracker();
+            RetainedLod0HandoffTracker.ArenaBridge bridge = realBridge(arena, port, controller, source);
+
+            // Retained column (10, 4, 0) already has ready L1 data in RAM -> pending must report true!
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(10, 4, 0, 1L, 0, 0)) != null);
+            l0Mask.setSectionState(10, 4, 0, true, false);
+            tracker.retainUnloadedColumn(10, 0);
+            diskCache.putColumnAtomic(10, 0, 0, 7, List.of(makeLod1Entry(10, 4, 0, 4)), 1_000L);
+
+            assertTrue(tracker.hasSwapReadyColumns(diskCache),
+                    "hasSwapReadyColumns must report true while ready L1 handoff is queued");
+            assertTrue(WorldStreamingStage1Coordinator.isHorizonNearPending(
+                    false, false, false, 0.1, 0, 0,
+                    tracker.retainedCount() > 0 || tracker.hasSwapReadyColumns(diskCache)),
+                    "isHorizonNearPending must stay true until ready retained L0 -> L1 swaps complete");
+
+            LodDesiredField.CameraFieldInput cam = new LodDesiredField.CameraFieldInput(
+                    8.0, 72.0, 8.0, 1.0, 0.0, 0.0, 70.0f, 70.0f, 720, 1.5f,
+                    8, 32, false, 1.0f, 12.0f, 4, 0, 7, true, 1.0f);
+            tracker.reconcileAndStepHorizon(
+                    1L, cam, 8, 32, null, false, false,
+                    diskCache, l0Mask, bridge, (_, _) -> false, (_, _) -> false);
+
+            assertEquals(0, tracker.retainedCount());
+            assertFalse(tracker.hasSwapReadyColumns(diskCache));
+            assertFalse(WorldStreamingStage1Coordinator.isHorizonNearPending(
+                    false, false, false, 0.1, 0, 0,
+                    tracker.retainedCount() > 0 || tracker.hasSwapReadyColumns(diskCache)),
+                    "isHorizonNearPending must clear to false once retained L0 -> L1 swaps finish");
+        }
+    }
+
+    @Test
+    void evictRetentionSectionsIfDueBoundsOrdinaryLod0ToLiveRdPlusTwoAndExemptsOnlyTrackedRetainedColumns() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        VmaBufferFactory.ArenaCapacityConfig cap =
+                new VmaBufferFactory.ArenaCapacityConfig(65_536, 8_192, 256, 256, 256);
+        try (VmaRegionArena arena = new VmaRegionArena(backend, cap);
+             SectionResidencyCoordinator coordinator = new SectionResidencyCoordinator(new SectionCompileHooks())) {
+            coordinator.bindArenaForTest(arena);
+            RetainedLod0HandoffTracker tracker = new RetainedLod0HandoffTracker();
+            // Explicitly track only columns (12, 0) [within liveRd+6] and (16, 0) [past liveRd+6];
+            // leave ordinary L0_LIVE column (0, 12) [cheb=12 > liveRd+2] UNTRACKED!
+            tracker.retainUnloadedColumn(12, 0);
+            tracker.retainUnloadedColumn(16, 0);
+            coordinator.setStreamingOutcomeListeners(null, new SectionResidencyCoordinator.ArenaEvictionListener() {
+                @Override
+                public void onArenaSectionEvicted(int sx, int sy, int sz, VmaRegionArena.EvictionReason reason) {
+                }
+
+                @Override
+                public boolean isRetainedLod0Column(int cx, int cz) {
+                    return tracker.isRetained(cx, cz);
+                }
+            });
+
+            // Upload all three at frame 1 so by frame 300 all exceed HOT_SECTION_PROTECTION_FRAMES (180).
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(0, 4, 12, 1L, 0, 0)) != null);
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(12, 4, 0, 1L, 0, 0)) != null);
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(16, 4, 0, 1L, 0, 0)) != null);
+            assertTrue(arena.maxPoolUtilization() < VmaRegionArena.PRESSURE_LOW_WATER);
+
+            ConfigTable cfg = ConfigTable.defaults();
+            cfg.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 64, ConfigKey.LAYER_SESSION);
+            // liveRdChunks = 8 -> maxLod0Dist = 10, maxRetainedLod0Dist = 14 (never blindly retentionDist = 67!).
+            coordinator.evictRetentionSectionsIfDue(300L, cfg, 8, null, 8.0, 72.0, 8.0, false);
+
+            assertFalse(arena.containsSection(0, 4, 12),
+                    "Ordinary untracked L0_LIVE at cheb=12 (> liveRd+2) must be evicted even below 75% VRAM");
+            assertTrue(arena.containsSection(12, 4, 0),
+                    "Explicitly retained L0_LIVE at cheb=12 (<= liveRd+6) must be exempted below 75% VRAM");
+            assertFalse(arena.containsSection(16, 4, 0),
+                    "Even tracked retained L0_LIVE past liveRd+6 (cheb=16) must be evicted");
+        }
+    }
+}

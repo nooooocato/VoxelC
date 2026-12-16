@@ -82,6 +82,9 @@ public final class WorldStreamingStage1Coordinator {
     private boolean vclodReconcilePending;
     private long lastVclodReconcileFrame = Long.MIN_VALUE;
     private int lastSyncedFine1mCapMiB = -1;
+    private int lastCameraChunkX = Integer.MIN_VALUE;
+    private int lastCameraChunkZ = Integer.MIN_VALUE;
+    private int lastEffectiveLiveRd = 12;
 
     WorldStreamingStage1Coordinator(
             VoxelCControlController controller,
@@ -183,7 +186,17 @@ public final class WorldStreamingStage1Coordinator {
         });
         this.gpuSession.setStreamingOutcomeListeners(
                 this.streamDriver::onSectionUploadOutcome,
-                this::onArenaSectionEvicted);
+                new SectionResidencyCoordinator.ArenaEvictionListener() {
+                    @Override
+                    public void onArenaSectionEvicted(int sx, int sy, int sz, VmaRegionArena.EvictionReason reason) {
+                        WorldStreamingStage1Coordinator.this.onArenaSectionEvicted(sx, sy, sz, reason);
+                    }
+
+                    @Override
+                    public boolean isRetainedLod0Column(int cx, int cz) {
+                        return retainedLod0Tracker.isRetained(cx, cz);
+                    }
+                });
     }
 
     CowSectionStreamDriver streamDriver() {
@@ -323,7 +336,11 @@ public final class WorldStreamingStage1Coordinator {
         boolean l1ReadyOrPending = vclodDiskCache.hasLoadedColumnLod1Data(cx, cz)
                 || streamDriver.isColumnArchiveInFlight(cx, cz)
                 || (vclodDiskCache.hasPersistedRegion(rx, rz) && !vclodDiskCache.isRegionLoadedInRam(rx, rz));
-        if (gpuSession.isArenaReady() && hasL0Mask && l1ReadyOrPending) {
+        boolean withinRetainBound = lastCameraChunkX == Integer.MIN_VALUE
+                || Math.max(Math.abs(cx - lastCameraChunkX), Math.abs(cz - lastCameraChunkZ))
+                        <= (Math.max(2, lastEffectiveLiveRd) + RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS);
+        boolean vramAllowsRetain = gpuSession.maxArenaPoolUtilization() < VmaRegionArena.PRESSURE_LOW_WATER;
+        if (gpuSession.isArenaReady() && hasL0Mask && l1ReadyOrPending && withinRetainBound && vramAllowsRetain) {
             // Keep L0_LIVE VRAM slot + l0CpuEmptyMask intact until Stage 1 atomic L0 -> L1 handoff!
             streamDriver.onChunkUnloadRetainingL0Mask(cx, cz);
             retainedLod0Tracker.retainUnloadedColumn(cx, cz);
@@ -343,6 +360,8 @@ public final class WorldStreamingStage1Coordinator {
             hasPrevCamFwd = false;
             lastObservedVclodDataGen = Long.MIN_VALUE;
             vclodReconcilePending = false;
+            lastCameraChunkX = Integer.MIN_VALUE;
+            lastCameraChunkZ = Integer.MIN_VALUE;
         } else {
             syncVclodMaterialPalette();
         }
@@ -355,6 +374,9 @@ public final class WorldStreamingStage1Coordinator {
         double horizonPoolUtil = gpuSession.maxHorizonArenaPoolUtilization();
         int dirtyCount = streamDriver.scheduler().inRangeDirtyCount();
         int pressureEvictedCount = streamDriver.scheduler().residency().pressureEvictedCount();
+        boolean retainedHandoffPending = !controller.streamingFreezeState().isFrozen()
+                && (retainedLod0Tracker.retainedCount() > 0
+                        || retainedLod0Tracker.hasSwapReadyColumns(vclodDiskCache));
         return isHorizonNearPending(
                 FrameContext.isDiffCompareActive(controller.viewMode(), controller.config()),
                 gpuSession.isArenaAdmissionPaused(),
@@ -362,7 +384,9 @@ public final class WorldStreamingStage1Coordinator {
                 horizonPoolUtil,
                 dirtyCount,
                 pressureEvictedCount,
-                gpuSession.isHorizonSettling() || terrainCoordinator.queuedCodecTaskCount() > 0);
+                gpuSession.isHorizonSettling()
+                        || terrainCoordinator.queuedCodecTaskCount() > 0
+                        || retainedHandoffPending);
     }
 
     static boolean isHorizonNearPending(
@@ -579,6 +603,11 @@ public final class WorldStreamingStage1Coordinator {
             int effectiveLiveRd = liveRdChunks > 0
                     ? LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(controller.config(), liveRdChunks)
                     : 12;
+            int camCx = Math.floorDiv((int) Math.floor(ringCamX), 16);
+            int camCz = Math.floorDiv((int) Math.floor(ringCamZ), 16);
+            lastCameraChunkX = camCx;
+            lastCameraChunkZ = camCz;
+            lastEffectiveLiveRd = effectiveLiveRd;
             ClientLevel activeLevel = mc.level;
             NestedMonotoneResidencyController.StepResult step = retainedLod0Tracker.reconcileAndStepHorizon(
                     frameIndex,
@@ -593,6 +622,11 @@ public final class WorldStreamingStage1Coordinator {
                     liveArenaBridge,
                     (cx, cz) -> activeLevel.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false) != null,
                     streamDriver::isColumnArchiveInFlight);
+            if (!streamingFrozen && liveRdChunks > 0) {
+                int maxMaskCheb = Math.max(effectiveLiveRd, liveRdChunks)
+                        + RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS;
+                streamDriver.pruneL0EmptyMaskOutsideRadius(camCx, camCz, maxMaskCheb);
+            }
             horizonChanged = step != null && !step.emittedDelta().isEmpty();
             frameContext.markSectionsUploaded(uploaded || horizonChanged);
             frameContext.markSectionsDrained();

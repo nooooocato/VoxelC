@@ -11,20 +11,35 @@ import dev.voxelc.lod.control.UploadTicket;
 import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.ResidencyTier;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2LongMap;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongIterator;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import java.util.List;
 
 /**
  * Zero-allocation primitive state machine tracking unloaded {@code L0_LIVE} chunk columns retained in
  * VRAM until their {@code L1} replacement uploads cleanly on the exact same frame (0-frame gap,
- * 0-frame overlap, 0 retained {@code LevelChunk} Java heap references) with a {@code VRAM >= 75%}
- * pressure &amp; out-of-horizon safety valve.
+ * 0-frame overlap, 0 retained {@code LevelChunk} Java heap references) with strict spatial
+ * ({@code cheb <= liveRd + 6}), temporal ({@code <= 180} frames), swap-backoff ({@code 6} frames),
+ * and {@code VRAM >= 75%} pressure safety valves.
  */
 public final class RetainedLod0HandoffTracker {
 
+    /** Maximum Chebyshev distance margin beyond {@code liveRd} for retaining unloaded {@code L0_LIVE} columns. */
+    public static final int MAX_RETAIN_MARGIN_CHUNKS = 6;
+    /** Maximum frames an unloaded {@code L0_LIVE} column may wait for async {@code L1} bake/handoff before clean eviction. */
+    public static final long MAX_AWAIT_BAKE_FRAMES = 180L;
+    /** Cooldown frames after an incomplete atomic swap attempt before retrying (prevents per-frame {@code l0Mask} thrash). */
+    public static final long SWAP_RETRY_BACKOFF_FRAMES = 6L;
+    /** Maximum consecutive incomplete atomic swap attempts once {@code L1} data is already in RAM before clean eviction. */
+    public static final int MAX_SWAP_RETRY_ATTEMPTS = 4;
+
     private static final int MAX_SWAP_CANDIDATES_PER_FRAME = 16;
     private static final int MAX_PRESSURE_COLUMN_EVICTS_PER_FRAME = 16;
+    private static final long ABSENT_FRAME = Long.MIN_VALUE;
+    private static final long UNSTAMPED_FRAME = Long.MIN_VALUE + 1L;
 
     /** Pure-JDK arena operations required by the retention-gated {@code L0_LIVE -> L1} handoff state machine. */
     public interface ArenaBridge {
@@ -51,7 +66,9 @@ public final class RetainedLod0HandoffTracker {
         boolean test(int cx, int cz);
     }
 
-    private final LongOpenHashSet retainedUnloadedLod0Cols = new LongOpenHashSet(256);
+    private final Long2LongOpenHashMap retainedFirstFrame = new Long2LongOpenHashMap(256);
+    private final Long2LongOpenHashMap swapRetryNotBeforeFrame = new Long2LongOpenHashMap(64);
+    private final Long2IntOpenHashMap swapRetryAttempts = new Long2IntOpenHashMap(64);
     private final long[] swapCandidateKeys = new long[MAX_SWAP_CANDIDATES_PER_FRAME];
     private final int[] swapSavedMinSecY = new int[MAX_SWAP_CANDIDATES_PER_FRAME];
     private final long[] swapSavedKnownLo = new long[MAX_SWAP_CANDIDATES_PER_FRAME];
@@ -61,35 +78,65 @@ public final class RetainedLod0HandoffTracker {
     private final long[] pressureEvictKeys = new long[MAX_PRESSURE_COLUMN_EVICTS_PER_FRAME];
     private final long[] pressureEvictScores = new long[MAX_PRESSURE_COLUMN_EVICTS_PER_FRAME];
 
+    public RetainedLod0HandoffTracker() {
+        retainedFirstFrame.defaultReturnValue(ABSENT_FRAME);
+        swapRetryNotBeforeFrame.defaultReturnValue(Long.MIN_VALUE);
+        swapRetryAttempts.defaultReturnValue(0);
+    }
+
     public void retainUnloadedColumn(int cx, int cz) {
-        retainedUnloadedLod0Cols.add(packColumnKey(cx, cz));
+        retainedFirstFrame.putIfAbsent(packColumnKey(cx, cz), UNSTAMPED_FRAME);
     }
 
     public boolean removeRetainedColumn(int cx, int cz) {
-        return retainedUnloadedLod0Cols.remove(packColumnKey(cx, cz));
+        long colKey = packColumnKey(cx, cz);
+        swapRetryNotBeforeFrame.remove(colKey);
+        swapRetryAttempts.remove(colKey);
+        return retainedFirstFrame.remove(colKey) != ABSENT_FRAME;
     }
 
     public boolean isRetained(int cx, int cz) {
-        return retainedUnloadedLod0Cols.contains(packColumnKey(cx, cz));
+        return retainedFirstFrame.containsKey(packColumnKey(cx, cz));
     }
 
     public int retainedCount() {
-        return retainedUnloadedLod0Cols.size();
+        return retainedFirstFrame.size();
+    }
+
+    /** Returns {@code true} iff at least one retained column already has RAM-loaded {@code L1} data ready to swap. */
+    public boolean hasSwapReadyColumns(VclodRegionDiskCache diskCache) {
+        if (retainedFirstFrame.isEmpty() || diskCache == null) {
+            return false;
+        }
+        LongIterator it = retainedFirstFrame.keySet().iterator();
+        while (it.hasNext()) {
+            long colKey = it.nextLong();
+            if (diskCache.hasLoadedColumnLod1Data(unpackColX(colKey), unpackColZ(colKey))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public void clear() {
-        retainedUnloadedLod0Cols.clear();
+        retainedFirstFrame.clear();
+        swapRetryNotBeforeFrame.clear();
+        swapRetryAttempts.clear();
     }
 
     /**
      * Reconciles retained unloaded {@code L0_LIVE} columns and executes {@code stepHorizonResidency}:
      * <ol>
-     *   <li>Clears reloaded columns, evicts OOH ({@code cheb > horizonMaxDist + 2}) &amp; dead empty columns.</li>
+     *   <li>Clears reloaded columns and immediately evicts OOH/stranded ({@code cheb > liveRd + 6} or
+     *       beyond {@code r1Blocks} without a rolled {@code SUPER} parent), timed-out ({@code >= 180}
+     *       frames), dropped-bake, and all-air/tombstone columns.</li>
      *   <li>Enforces the {@code VRAM >= 75%} pressure safety valve via {@code evictRetainedLod0UnderPressure}
      *       plus farthest/OOF retained column eviction.</li>
-     *   <li>For columns whose {@code L1} data is ready in RAM, snapshots &amp; clears {@code l0CpuEmptyMask},
-     *       runs {@code stepHorizonResidency}, and on the exact same frame either evicts {@code L0_LIVE}
-     *       (when {@code L1}/horizon coverage succeeded) or restores {@code l0CpuEmptyMask} for retry.</li>
+     *   <li>Leaves {@code l0CpuEmptyMask} completely untouched ({@code 0} {@code mutationVersion} bumps)
+     *       while columns await async {@code L1} baking or sit in 6-frame swap backoff.</li>
+     *   <li>For swap-eligible columns with ready {@code L1} data, clears {@code l0CpuEmptyMask}, runs
+     *       {@code stepHorizonResidency}, and either evicts {@code L0_LIVE} on full coverage or restores
+     *       uncovered mask bits with a 6-frame retry backoff.</li>
      * </ol>
      */
     public NestedMonotoneResidencyController.StepResult reconcileAndStepHorizon(
@@ -111,14 +158,18 @@ public final class RetainedLod0HandoffTracker {
         int maxSecY = fieldInput.maxSecY();
         int swapCount = 0;
 
-        if (!retainedUnloadedLod0Cols.isEmpty() && !streamingFrozen) {
-            pruneReloadedAndOutOfHorizon(
-                    camCx, camCz, horizonMaxDist, diskCache, l0Mask, arenaBridge,
-                    isLiveLoadedInWorld, isArchiveInFlight);
-            evictRetainedUnderVramPressure(
-                    frameIndex, liveRdDist, camCx, camCz, fieldInput, frustumPlanes, l0Mask, arenaBridge);
-            if (!diffCompare && diskCache.hasAnyKnownHorizonData()) {
-                swapCount = prepareReadySwapCandidates(minSecY, maxSecY, diskCache, l0Mask);
+        if (!retainedFirstFrame.isEmpty() && !streamingFrozen) {
+            if (diffCompare) {
+                evictAllRetainedColumns(l0Mask, arenaBridge);
+            } else {
+                pruneReloadedStrandedAndExpired(
+                        frameIndex, fieldInput, camCx, camCz, minSecY, maxSecY, liveRdDist, horizonMaxDist,
+                        diskCache, l0Mask, arenaBridge, isLiveLoadedInWorld, isArchiveInFlight);
+                evictRetainedUnderVramPressure(
+                        frameIndex, liveRdDist, camCx, camCz, fieldInput, frustumPlanes, l0Mask, arenaBridge);
+                if (diskCache.hasAnyKnownHorizonData()) {
+                    swapCount = prepareReadySwapCandidates(frameIndex, minSecY, maxSecY, diskCache, l0Mask);
+                }
             }
         }
 
@@ -128,39 +179,86 @@ public final class RetainedLod0HandoffTracker {
         }
 
         if (swapCount > 0) {
-            finalizeAtomicSwaps(swapCount, minSecY, maxSecY, step, diskCache, l0Mask, arenaBridge);
+            finalizeAtomicSwaps(frameIndex, swapCount, minSecY, maxSecY, step, diskCache, l0Mask, arenaBridge);
         }
         return step;
     }
 
-    private void pruneReloadedAndOutOfHorizon(
+    private void evictAllRetainedColumns(ColumnEmptyMaskTable l0Mask, ArenaBridge arenaBridge) {
+        LongIterator it = retainedFirstFrame.keySet().iterator();
+        while (it.hasNext()) {
+            long colKey = it.nextLong();
+            int cx = unpackColX(colKey);
+            int cz = unpackColZ(colKey);
+            l0Mask.removeColumn(cx, cz);
+            arenaBridge.evictChunkColumn(cx, cz);
+        }
+        retainedFirstFrame.clear();
+        swapRetryNotBeforeFrame.clear();
+        swapRetryAttempts.clear();
+    }
+
+    private void pruneReloadedStrandedAndExpired(
+            long frameIndex,
+            LodDesiredField.CameraFieldInput fieldInput,
             int camCx,
             int camCz,
+            int minSecY,
+            int maxSecY,
+            int liveRdDist,
             int horizonMaxDist,
             VclodRegionDiskCache diskCache,
             ColumnEmptyMaskTable l0Mask,
             ArenaBridge arenaBridge,
             ColumnCoordPredicate isLiveLoadedInWorld,
             ColumnCoordPredicate isArchiveInFlight) {
-        int maxKeepCheb = Math.max(2, horizonMaxDist) + 2;
-        LongIterator it = retainedUnloadedLod0Cols.iterator();
+        int maxKeepCheb = Math.min(
+                Math.max(2, horizonMaxDist) + 2,
+                Math.max(2, liveRdDist) + MAX_RETAIN_MARGIN_CHUNKS);
+        LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(fieldInput);
+        double maxFallbackDistSq = radii.r1Blocks() * radii.r1Blocks();
+        int rootShift = fieldInput.maxActiveLod() <= 1 ? 0 : fieldInput.maxActiveLod();
+
+        ObjectIterator<Long2LongMap.Entry> it = retainedFirstFrame.long2LongEntrySet().fastIterator();
         while (it.hasNext()) {
-            long colKey = it.nextLong();
+            Long2LongMap.Entry entry = it.next();
+            long colKey = entry.getLongKey();
+            long firstFrame = entry.getLongValue();
+            if (firstFrame == UNSTAMPED_FRAME) {
+                entry.setValue(frameIndex);
+                firstFrame = frameIndex;
+            }
             int cx = unpackColX(colKey);
             int cz = unpackColZ(colKey);
             if (isLiveLoadedInWorld != null && isLiveLoadedInWorld.test(cx, cz)) {
                 it.remove();
+                swapRetryNotBeforeFrame.remove(colKey);
+                swapRetryAttempts.remove(colKey);
                 continue;
             }
             int cheb = Math.max(Math.abs(cx - camCx), Math.abs(cz - camCz));
-            if (cheb > maxKeepCheb) {
+            if (cheb > maxKeepCheb || (frameIndex - firstFrame) >= MAX_AWAIT_BAKE_FRAMES) {
                 it.remove();
+                swapRetryNotBeforeFrame.remove(colKey);
+                swapRetryAttempts.remove(colKey);
                 l0Mask.removeColumn(cx, cz);
                 arenaBridge.evictChunkColumn(cx, cz);
                 continue;
             }
             if (!l0Mask.isColumnLiveLoaded(cx, cz)) {
                 it.remove();
+                swapRetryNotBeforeFrame.remove(colKey);
+                swapRetryAttempts.remove(colKey);
+                continue;
+            }
+            double colDistSq = nearestColHorizDistSq(cx, cz, fieldInput.camX(), fieldInput.camZ());
+            if (colDistSq > maxFallbackDistSq
+                    && !hasCoveringSuperParentAvailable(cx, cz, minSecY, maxSecY, rootShift, diskCache, arenaBridge)) {
+                it.remove();
+                swapRetryNotBeforeFrame.remove(colKey);
+                swapRetryAttempts.remove(colKey);
+                l0Mask.removeColumn(cx, cz);
+                arenaBridge.evictChunkColumn(cx, cz);
                 continue;
             }
             if (!diskCache.hasLoadedColumnLod1Data(cx, cz)) {
@@ -172,11 +270,67 @@ public final class RetainedLod0HandoffTracker {
                     diskCache.requestAsyncLod1RegionLoad(rx, rz);
                 } else if (isArchiveInFlight == null || !isArchiveInFlight.test(cx, cz)) {
                     it.remove();
+                    swapRetryNotBeforeFrame.remove(colKey);
+                    swapRetryAttempts.remove(colKey);
                     l0Mask.removeColumn(cx, cz);
                     arenaBridge.evictChunkColumn(cx, cz);
                 }
+            } else if (!hasAnyRenderableLod1InColumn(cx, cz, minSecY, maxSecY, diskCache)) {
+                it.remove();
+                swapRetryNotBeforeFrame.remove(colKey);
+                swapRetryAttempts.remove(colKey);
+                l0Mask.removeColumn(cx, cz);
+                arenaBridge.evictChunkColumn(cx, cz);
             }
         }
+    }
+
+    private static double nearestColHorizDistSq(int cx, int cz, double camX, double camZ) {
+        double minX = cx * 16.0;
+        double minZ = cz * 16.0;
+        double dx = camX < minX ? (minX - camX) : (camX > (minX + 16.0) ? (camX - (minX + 16.0)) : 0.0);
+        double dz = camZ < minZ ? (minZ - camZ) : (camZ > (minZ + 16.0) ? (camZ - (minZ + 16.0)) : 0.0);
+        return dx * dx + dz * dz;
+    }
+
+    private static boolean hasCoveringSuperParentAvailable(
+            int cx, int cz, int minSecY, int maxSecY, int rootShift,
+            VclodRegionDiskCache diskCache, ArenaBridge arenaBridge) {
+        if (rootShift <= 0) {
+            return true;
+        }
+        if (diskCache.hasPyramidPage(rootShift, cx >> 4, cz >> 4)) {
+            return true;
+        }
+        for (int sy = minSecY; sy <= maxSecY; sy += 4) {
+            for (int shift = 2; shift <= rootShift; shift++) {
+                long superKey = PackedNodeKey.withTier(
+                        PackedNodeKey.fromSection(shift, cx, sy, cz), ResidencyTier.SUPER);
+                if (arenaBridge.isNodeActiveInArena(superKey)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasAnyRenderableLod1InColumn(
+            int cx, int cz, int minSecY, int maxSecY, VclodRegionDiskCache diskCache) {
+        for (int sy = minSecY; sy <= maxSecY; sy++) {
+            if (!diskCache.mayHaveRenderableLod1SectionInRam(cx, sy, cz)) {
+                continue;
+            }
+            if (sy >= -4 && sy < 60) {
+                return true;
+            }
+            VclodCodec.RegionEntry entry = diskCache.findSectionInRam(
+                    PackedNodeKey.packLod0(cx, sy, cz), (byte) 1);
+            if (entry != null
+                    && (entry.packedVoxelQuads().length > 0 || entry.macroCards16().length > 0)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void evictRetainedUnderVramPressure(
@@ -195,21 +349,23 @@ public final class RetainedLod0HandoffTracker {
                 frameIndex, liveRdDist, 256, frustumPlanes,
                 fieldInput.camX(), fieldInput.camY(), fieldInput.camZ());
 
-        LongIterator cleanup = retainedUnloadedLod0Cols.iterator();
+        LongIterator cleanup = retainedFirstFrame.keySet().iterator();
         while (cleanup.hasNext()) {
             long colKey = cleanup.nextLong();
             if (!l0Mask.isColumnLiveLoaded(unpackColX(colKey), unpackColZ(colKey))) {
                 cleanup.remove();
+                swapRetryNotBeforeFrame.remove(colKey);
+                swapRetryAttempts.remove(colKey);
             }
         }
-        if (retainedUnloadedLod0Cols.isEmpty()
+        if (retainedFirstFrame.isEmpty()
                 || arenaBridge.maxArenaPoolUtilization() < VmaRegionArena.PRESSURE_LOW_WATER) {
             return;
         }
 
         int picked = 0;
         int midSy = (fieldInput.minSecY() + fieldInput.maxSecY()) >> 1;
-        LongIterator it = retainedUnloadedLod0Cols.iterator();
+        LongIterator it = retainedFirstFrame.keySet().iterator();
         while (it.hasNext()) {
             long colKey = it.nextLong();
             int cx = unpackColX(colKey);
@@ -227,7 +383,9 @@ public final class RetainedLod0HandoffTracker {
             long colKey = pressureEvictKeys[i];
             int cx = unpackColX(colKey);
             int cz = unpackColZ(colKey);
-            retainedUnloadedLod0Cols.remove(colKey);
+            retainedFirstFrame.remove(colKey);
+            swapRetryNotBeforeFrame.remove(colKey);
+            swapRetryAttempts.remove(colKey);
             l0Mask.removeColumn(cx, cz);
             arenaBridge.evictChunkColumn(cx, cz);
         }
@@ -254,12 +412,15 @@ public final class RetainedLod0HandoffTracker {
     }
 
     private int prepareReadySwapCandidates(
-            int minSecY, int maxSecY, VclodRegionDiskCache diskCache, ColumnEmptyMaskTable l0Mask) {
+            long frameIndex, int minSecY, int maxSecY, VclodRegionDiskCache diskCache, ColumnEmptyMaskTable l0Mask) {
         int count = 0;
         int span = Math.min(128, Math.max(1, maxSecY - minSecY + 1));
-        LongIterator it = retainedUnloadedLod0Cols.iterator();
+        LongIterator it = retainedFirstFrame.keySet().iterator();
         while (it.hasNext() && count < MAX_SWAP_CANDIDATES_PER_FRAME) {
             long colKey = it.nextLong();
+            if (frameIndex < swapRetryNotBeforeFrame.get(colKey)) {
+                continue;
+            }
             int cx = unpackColX(colKey);
             int cz = unpackColZ(colKey);
             if (!diskCache.hasLoadedColumnLod1Data(cx, cz)) {
@@ -301,6 +462,7 @@ public final class RetainedLod0HandoffTracker {
     }
 
     private void finalizeAtomicSwaps(
+            long frameIndex,
             int swapCount,
             int minSecY,
             int maxSecY,
@@ -363,9 +525,22 @@ public final class RetainedLod0HandoffTracker {
             }
 
             if (allCovered || (restoreKnownLo == 0L && restoreKnownHi == 0L)) {
-                retainedUnloadedLod0Cols.remove(colKey);
+                retainedFirstFrame.remove(colKey);
+                swapRetryNotBeforeFrame.remove(colKey);
+                swapRetryAttempts.remove(colKey);
                 arenaBridge.evictChunkColumn(cx, cz);
             } else {
+                boolean capacityRollback = step != null && step.capacityRollbackExecuted();
+                int attempts = capacityRollback
+                        ? swapRetryAttempts.get(colKey)
+                        : (swapRetryAttempts.get(colKey) + 1);
+                if (attempts >= MAX_SWAP_RETRY_ATTEMPTS) {
+                    retainedFirstFrame.remove(colKey);
+                    swapRetryNotBeforeFrame.remove(colKey);
+                    swapRetryAttempts.remove(colKey);
+                    arenaBridge.evictChunkColumn(cx, cz);
+                    continue;
+                }
                 if (partialCoveredCount > 0) {
                     for (int off = 0; off < span; off++) {
                         boolean wasKnown = isBitSet(savedKnownLo, savedKnownHi, off);
@@ -378,6 +553,8 @@ public final class RetainedLod0HandoffTracker {
                 }
                 l0Mask.setColumnMasks128(
                         cx, cz, savedMinY, restoreKnownLo, restoreKnownHi, restoreEmptyLo, restoreEmptyHi);
+                swapRetryAttempts.put(colKey, attempts);
+                swapRetryNotBeforeFrame.put(colKey, frameIndex + SWAP_RETRY_BACKOFF_FRAMES);
             }
         }
     }

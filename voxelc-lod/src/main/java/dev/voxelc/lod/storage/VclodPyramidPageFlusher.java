@@ -31,7 +31,9 @@ final class VclodPyramidPageFlusher {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("voxelc");
     private static final int WARM_QUIESCENT_MIN_DIRTY_BYTES = 128 * 1024;
-    private static final long MIN_COMPACTION_INTERVAL_NANOS = 15_000_000_000L;
+    private static final int LIVE_WARM_DEFER_MIN_DISK_BYTES = 24 * 1024;
+    private static final long MIN_COMPACTION_INTERVAL_NANOS =
+            VclodSegmentCompactionPolicy.DEFAULT_COMPACTION_COOLDOWN_NANOS;
     static final Comparator<VclodCodec.RegionEntry> DETERMINISTIC_ENTRY_ORDER =
             Comparator.comparingLong(VclodCodec.RegionEntry::sectionKey)
                     .thenComparingInt(e -> e.lodLevel() & 0xFF);
@@ -719,17 +721,16 @@ final class VclodPyramidPageFlusher {
 
     private static long resolveExistingDiskBytes(
             VclodRegionScopeState scope, PyramidPageRecord page, long cachedMaxPrevBytes) {
-        if (cachedMaxPrevBytes > 0L) {
-            return cachedMaxPrevBytes;
-        }
         VclodPyramidDiskStore store = scope != null ? scope.pyramidStore : null;
-        if (store == null) {
-            return 0L;
+        long storeBytes = 0L;
+        if (store != null) {
+            storeBytes = (long) store.sumLod1CompressedBytesForPage(page.pageX, page.pageZ)
+                    + store.pageCompressedBytes(2, page.pageX, page.pageZ)
+                    + store.pageCompressedBytes(3, page.pageX, page.pageZ)
+                    + store.pageCompressedBytes(4, page.pageX, page.pageZ);
         }
-        long resolved = Math.max(
-                store.sumLod1CompressedBytesForPage(page.pageX, page.pageZ),
-                store.pageCompressedBytes(2, page.pageX, page.pageZ));
-        if (resolved > 0L) {
+        long resolved = Math.max(cachedMaxPrevBytes, storeBytes);
+        if (resolved > cachedMaxPrevBytes) {
             for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
                 QuadrantData qd = page.quadrant(q);
                 if (qd.hasPreExistingDiskData) {
@@ -773,46 +774,48 @@ final class VclodPyramidPageFlusher {
         if (dirtyQuadCount == 0) {
             return false;
         }
-        long minWarmDirty = WARM_QUIESCENT_MIN_DIRTY_BYTES;
+        boolean liveAsyncMode = asyncPartialQuietSettleNanos > 0L;
+        long warmDeferDiskFloor = liveAsyncMode ? LIVE_WARM_DEFER_MIN_DISK_BYTES : WARM_QUIESCENT_MIN_DIRTY_BYTES;
+        long minWarmDirty = warmDeferDiskFloor;
         if (anyPreExisting) {
             maxPrevDiskBytes = resolveExistingDiskBytes(scope, page, maxPrevDiskBytes);
-            minWarmDirty = Math.max(WARM_QUIESCENT_MIN_DIRTY_BYTES, maxPrevDiskBytes * 3L);
+            minWarmDirty = Math.max(warmDeferDiskFloor, maxPrevDiskBytes * 3L);
         }
-        boolean partialSettled = asyncPartialQuietSettleNanos <= 0L
+        boolean warmDeltaDeferred = anyPreExisting
+                && !page.hasSyncEdit
+                && maxPrevDiskBytes >= warmDeferDiskFloor
+                && totalDirtyBytes < minWarmDirty;
+        boolean partialSettled = !liveAsyncMode
                 || dirtyQuadCount >= 4
                 || latestDirtyNanos == Long.MIN_VALUE
                 || (nowNanos - latestDirtyNanos) >= asyncPartialQuietSettleNanos;
-        boolean warmSmallArchiveOutsideRd = maxPrevDiskBytes < WARM_QUIESCENT_MIN_DIRTY_BYTES
-                && asyncPartialQuietSettleNanos > 0L
+        boolean warmSmallArchiveOutsideRd = maxPrevDiskBytes < warmDeferDiskFloor
+                && liveAsyncMode
                 && latestDirtyNanos != Long.MIN_VALUE
                 && (nowNanos - latestDirtyNanos) >= (asyncPartialQuietSettleNanos * 3L);
         boolean dirtyOutsideRd = isDirtyQuadrantsOutsideRdPlus2(page);
         boolean quiescentOutsideRd = dirtyOutsideRd
                 && partialSettled
                 && (!anyPreExisting || totalDirtyBytes >= minWarmDirty || warmSmallArchiveOutsideRd);
-        // Flush non-preexisting pages (or substantial warm deltas >= 3x compressed disk size) that
-        // touch RD+2 after 2x quiet-settle (3.0s) so outer quadrants do not wait 60s; defer tiny
-        // warm deltas on >=128 KiB pre-existing pages so 256m rewrites never blow up vclodWriteAmp.
-        boolean inRdAsyncQuietSettled = asyncPartialQuietSettleNanos > 0L
+        // During live flight, defer small passive rewrites on warm pre-existing pages (>= 24 KiB compressed)
+        // and hold in-RD non-syncEdit pages longer so 16x16 pages coalesce into one flush upon leaving RD+2.
+        boolean inRdAsyncQuietSettled = liveAsyncMode
                 && liveRenderDistanceChunks >= 0
+                && !dirtyOutsideRd
                 && latestDirtyNanos != Long.MIN_VALUE
-                && (!anyPreExisting || totalDirtyBytes >= minWarmDirty)
-                && (nowNanos - latestDirtyNanos) >= (asyncPartialQuietSettleNanos * 2L);
-        boolean warmDeltaDeferred = anyPreExisting
-                && !page.hasSyncEdit
-                && maxPrevDiskBytes >= WARM_QUIESCENT_MIN_DIRTY_BYTES
-                && totalDirtyBytes < minWarmDirty;
-        // During live flight (liveRenderDistanceChunks >= 0), coalesce active 256m page streaming by
-        // flushing at flushAgeNanos (3s) of *quiet* (latestDirtyNanos) or after a bounded max-age
-        // ceiling (4x flushAgeNanos = 12s on earliestDirtyNanos), avoiding 3-4x mid-page rewrites
-        // while a player crosses one 16-chunk page at 30 m/s (~8.5s). Headless/camera-less mode
-        // preserves exact earliestDirtyNanos >= flushAgeNanos semantics.
+                && !warmDeltaDeferred
+                && (!anyPreExisting || totalDirtyBytes >= minWarmDirty || page.hasSyncEdit)
+                && (nowNanos - latestDirtyNanos) >= Math.max(flushAgeNanos * 3L, asyncPartialQuietSettleNanos * 6L);
         boolean ageDue;
         if (liveRenderDistanceChunks >= 0) {
-            long maxAgeNanos = Math.max(flushAgeNanos, flushAgeNanos * 4L);
+            boolean holdInRdLonger = liveAsyncMode && !dirtyOutsideRd && !page.hasSyncEdit;
+            long effectiveQuietAge = holdInRdLonger ? (flushAgeNanos * 3L) : flushAgeNanos;
+            long maxAgeNanos = holdInRdLonger
+                    ? Math.max(effectiveQuietAge, flushAgeNanos * 6L)
+                    : Math.max(flushAgeNanos, flushAgeNanos * 4L);
             boolean quietAgeDue = latestDirtyNanos != Long.MIN_VALUE
                     && !warmDeltaDeferred
-                    && (nowNanos - latestDirtyNanos) >= flushAgeNanos;
+                    && (nowNanos - latestDirtyNanos) >= effectiveQuietAge;
             boolean maxAgeDue = earliestDirtyNanos != Long.MAX_VALUE
                     && !warmDeltaDeferred
                     && (nowNanos - earliestDirtyNanos) >= maxAgeNanos;

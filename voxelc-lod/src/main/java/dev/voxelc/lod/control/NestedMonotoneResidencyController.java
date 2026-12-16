@@ -419,7 +419,7 @@ public final class NestedMonotoneResidencyController {
                 if (!failedGroups.contains(gRoot)) {
                     continue;
                 }
-                if (ph.urgentRdEdge()) {
+                if (ph.urgentRdEdge() || ph.hadL0SkippedChild()) {
                     retireOwningRootInCache(ph.tieredKey(), plan.retireReadyFrame(), rollbackRetires);
                 } else if (ph.wasActive() && !rollbackRetires.contains(ph.tieredKey())) {
                     rollbackUnhides.add(ph.tieredKey());
@@ -501,7 +501,7 @@ public final class NestedMonotoneResidencyController {
             if (!ph.forRefinement() || !cache.isResident(ph.tieredKey())) {
                 continue;
             }
-            if (ph.urgentRdEdge()) {
+            if (ph.urgentRdEdge() || ph.hadL0SkippedChild()) {
                 retireOwningRootInCache(ph.tieredKey(), plan.retireReadyFrame(), rollbackRetires);
             } else if (ph.wasActive() && !rollbackRetires.contains(ph.tieredKey())) {
                 rollbackUnhides.add(ph.tieredKey());

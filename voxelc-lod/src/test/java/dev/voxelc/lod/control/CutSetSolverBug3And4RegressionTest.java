@@ -142,6 +142,8 @@ final class CutSetSolverBug3And4RegressionTest {
         }
         assertFalse(retired.contains(l4Tiered), "Transient split failure must NEVER nuke the owning L4 root");
         assertFalse(retired.contains(l3BTiered), "Transient split failure must NEVER nuke sibling L3 nodes");
+        assertTrue(Arrays.stream(straddlePlan.delta().hideKeys()).anyMatch(k -> k == l3ATiered),
+                "Transient split failure must hide ONLY the straddling L3A so it never overlaps live L0_LIVE");
         assertTrue(straddlePlan.hasPendingWork(), "Transient split failure must set pendingWork=true to retry");
 
         // 2. Coarsen hysteresis (24 m) must apply when zoomActive == false and !admissionPaused!

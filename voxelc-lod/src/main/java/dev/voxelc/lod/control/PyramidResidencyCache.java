@@ -97,7 +97,7 @@ public final class PyramidResidencyCache {
         final long tieredKey;
         final long canonicalKey;
         final ResidencyTier tier;
-        final int lodLevel;
+        int lodLevel;
         final int nodeShift;
         final boolean fine1m;
         boolean derivedChild;
@@ -312,6 +312,7 @@ public final class PyramidResidencyCache {
             existing.estimatedGeneralQuads = ticket.estimatedGeneralQuads();
             if (existing.derivedChild && !ticket.derivedChild()) {
                 existing.derivedChild = false;
+                existing.lodLevel = ticket.lodLevel();
                 derivedCount = Math.max(0, derivedCount - 1);
             }
             // COW halo re-bake / in-place replacement preserves visibility state governed by unhideKeys/hideKeys.

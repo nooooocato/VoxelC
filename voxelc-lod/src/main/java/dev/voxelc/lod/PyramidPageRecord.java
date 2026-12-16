@@ -19,6 +19,11 @@ import java.util.concurrent.atomic.AtomicLongArray;
 public final class PyramidPageRecord {
 
     public static final int QUADRANT_COUNT = 4;
+    /** Initial unknown 32-bit vertical {@code ny in [-16..+15]} occupancy mask for {@code LOD 2..4} pages. */
+    public static final int UNKNOWN_NON_EMPTY_NY_MASK = 0xFFFF_FFFF;
+    private static final int[] INITIAL_NON_EMPTY_NY_MASKS = new int[]{
+            UNKNOWN_NON_EMPTY_NY_MASK, UNKNOWN_NON_EMPTY_NY_MASK, UNKNOWN_NON_EMPTY_NY_MASK
+    };
 
     public record SectionLodKey(long sectionKey, byte lodLevel) {
         public SectionLodKey {
@@ -243,6 +248,12 @@ public final class PyramidPageRecord {
     public volatile int persistedQuadrantMask;
     /** Exact 4-bit quadrant mask of {@code (1, rx, rz)} {@code LOD 1} records present on disk. */
     public volatile int persistedLod1QuadrantMask;
+    /**
+     * Per-{@code LOD 2..4} ({@code index = lod - 2}) 32-bit occupancy bitmask mapping signed
+     * {@code ny in [-16..+15]} to {@code 1 << (ny + 16)}, initialized to {@link #UNKNOWN_NON_EMPTY_NY_MASK}
+     * until the super-node page is decoded from disk or freshly flushed.
+     */
+    public volatile int[] nonEmptyNyMaskByLod = INITIAL_NON_EMPTY_NY_MASKS;
     public volatile int ramQuadrantMask;
     public volatile int dirtyQuadrantMask;
     public volatile boolean lod1LoadedFromDisk;
@@ -331,6 +342,85 @@ public final class PyramidPageRecord {
 
     public boolean hasPersistedQuadrant(int q) {
         return persistedLodMask != 0 && (persistedQuadrantMask & (1 << q)) != 0;
+    }
+
+    /**
+     * Wait-free O(1) vertical slice presence test for {@code LOD 2..4} ({@code shift in [2..4]}).
+     * Returns {@code false} only when a prior disk decode or flush proved {@code ny in [-16..+15]}
+     * contains zero renderable nodes in this page; returns {@code true} conservatively while unknown
+     * or outside {@code [-16..+15]}.
+     */
+    public boolean mightHaveNonEmptyNy(int shift, int ny) {
+        if (shift < 2 || shift > 4 || ny < -16 || ny > 15) {
+            return true;
+        }
+        return (nonEmptyNyMaskByLod[shift - 2] & (1 << (ny + 16))) != 0;
+    }
+
+    /** Atomically records the exact 32-bit non-empty {@code ny} mask for {@code shift in [2..4]}. */
+    public void setNonEmptyNyMask(int shift, int nyMask) {
+        if (shift < 2 || shift > 4) {
+            return;
+        }
+        int idx = shift - 2;
+        if (nonEmptyNyMaskByLod[idx] == nyMask) {
+            return;
+        }
+        synchronized (stateLock) {
+            int[] cur = nonEmptyNyMaskByLod;
+            if (cur[idx] == nyMask) {
+                return;
+            }
+            int[] next = cur.clone();
+            next[idx] = nyMask;
+            nonEmptyNyMaskByLod = next;
+        }
+    }
+
+    /** Resets the {@code nonEmptyNyMaskByLod} entry for {@code shift in [2..4]} back to unknown ({@code 0xFFFF_FFFF}). */
+    public void resetNonEmptyNyMask(int shift) {
+        setNonEmptyNyMask(shift, UNKNOWN_NON_EMPTY_NY_MASK);
+    }
+
+    /** Computes the 32-bit {@code ny in [-16..+15]} bitmask of renderable super-node entries. */
+    public static int computeNonEmptyNyMask(List<VclodV5Codec.PageNodeEntry> entries, int expectedShift) {
+        if (entries == null || entries.isEmpty()) {
+            return 0;
+        }
+        int mask = 0;
+        for (int i = 0; i < entries.size(); i++) {
+            VclodV5Codec.PageNodeEntry e = entries.get(i);
+            if (e == null || (e.packedVoxelQuads().length == 0 && e.macroCards16().length == 0)) {
+                continue;
+            }
+            long ck = PackedNodeKey.stripTier(e.nodeKey());
+            if (expectedShift >= 2 && PackedNodeKey.nodeShift(ck) != expectedShift) {
+                continue;
+            }
+            int ny = PackedNodeKey.ny(ck);
+            if (ny >= -16 && ny <= 15) {
+                mask |= (1 << (ny + 16));
+            }
+        }
+        return mask;
+    }
+
+    /** Clears one persisted {@code LOD 1} quadrant bit when a corrupt record is removed from the disk directory. */
+    public void clearPersistedLod1Quadrant(int quadrantIndex) {
+        if (quadrantIndex < 0 || quadrantIndex >= QUADRANT_COUNT) {
+            return;
+        }
+        int bit = 1 << quadrantIndex;
+        synchronized (stateLock) {
+            persistedLod1QuadrantMask &= ~bit;
+            if (persistedLod1QuadrantMask == 0) {
+                persistedLodMask &= ~(1 << 1);
+            }
+            if ((persistedLodMask & 0b11100) == 0) {
+                persistedQuadrantMask &= ~bit;
+            }
+            quadrants[quadrantIndex].hasPreExistingDiskData = false;
+        }
     }
 
     public boolean isQuadrantDirty(int q) {

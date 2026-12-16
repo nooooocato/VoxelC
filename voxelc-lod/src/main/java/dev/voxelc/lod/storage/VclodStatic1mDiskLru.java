@@ -16,8 +16,9 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.CRC32;
 
 /**
- * Bounded {@code <= 256 MiB} disk LRU index tracking static {@code 1 m} ({@code L1_1M / fine1m})
- * pages across writes, lock-free reads, oldest-accessed evictions, and reconnect/reopen cycles.
+ * Bounded disk LRU index (default {@code 1024 MiB = 1 GiB}, configurable {@code 128..4096 MiB})
+ * tracking static {@code 1 m} ({@code L1_1M / fine1m}) pages across writes, lock-free reads,
+ * oldest-accessed in-place {@code 2 m} downgrades, and reconnect/reopen cycles.
  *
  * <p>Read touches are strictly lock-free and zero-allocation ({@link #touch(long)} updates a single
  * {@code volatile long lastAccessSeq} field via {@link AtomicLong#incrementAndGet()}). Mutations and
@@ -25,7 +26,7 @@ import java.util.zip.CRC32;
  */
 final class VclodStatic1mDiskLru {
 
-    /** Default hard disk ceiling for static {@code 1 m} {@code L1} pages ({@code 256 MiB}). */
+    /** Default hard disk ceiling for static {@code 1 m} {@code L1} pages ({@code 1024 MiB = 1 GiB}). */
     static final long DEFAULT_MAX_BYTES = ThinShellStructureDetector.MAX_FINE_1M_DISK_BYTES;
 
     private static final String STATE_FILE_NAME = "1m_lru_state.bin";

@@ -236,6 +236,25 @@ public final class StorageCrashAndFlushOracle {
                     survived = false;
                     addViolation(violations, "hot_page_missing_before_disconnect(rx=" + hotRx + ")");
                 }
+                // Verify evicted oldest quadrant was downgraded in-place to 2m (NOT wiped from disk)
+                if (store.fine1mDiskLruEvictions() > 0L) {
+                    int evictedRx = baseRx * 2;
+                    if (!store.hasPage(1, evictedRx, 0)
+                            || !store.loadPageConcurrent(
+                                    1, evictedRx, 0, VclodCodec.IDENTITY_ID_RESOLVER, (_, _) -> false, false, scratch)
+                            || scratch.decoded().decodedEntryCount() <= 0) {
+                        survived = false;
+                        addViolation(violations, "evicted_quadrant_lost_2m_terrain(rx=" + evictedRx + ")");
+                    } else {
+                        for (int e = 0; e < scratch.decoded().decodedEntryCount(); e++) {
+                            if (scratch.decoded().entryFine1m(e)) {
+                                survived = false;
+                                addViolation(violations, "evicted_quadrant_still_fine1m(rx=" + evictedRx + ")");
+                                break;
+                            }
+                        }
+                    }
+                }
                 peakBytes = Math.max(peakBytes, store.fine1mDiskLruBytes());
                 evictions = Math.max(evictions, store.fine1mDiskLruEvictions());
             }

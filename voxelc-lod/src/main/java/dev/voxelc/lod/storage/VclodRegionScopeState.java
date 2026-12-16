@@ -7,6 +7,7 @@ import dev.voxelc.lod.VclodCodec;
 import java.nio.file.Path;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Unified per-world-scope state container holding the lock-free primitive {@link PrimitiveLongObjectMap}
@@ -28,6 +29,9 @@ final class VclodRegionScopeState {
     final PrimitiveLongObjectMap<VclodSuperNodePageCache.CachedSuperNodePage> superNodePages =
             new PrimitiveLongObjectMap<>();
     final Set<Long> superNodeLoadsInFlight = ConcurrentHashMap.newKeySet();
+    final AtomicLong superNodeCacheBytes = new AtomicLong();
+    final AtomicLong superNodeCacheEvictions = new AtomicLong();
+    final AtomicLong superNodeAsyncLoadRequests = new AtomicLong();
 
     VclodRegionScopeState(
             String scopeId,

@@ -261,6 +261,8 @@ public final class ClipDerivedChildBuilder {
             }
         }
 
+        int[] childPalette = compactReferencedBiomePalette(packed, parentEntry.localBiomePalette());
+
         ResidencyTier childTier = childShift == 0 ? ResidencyTier.L1_2M : ResidencyTier.SUPER;
         long tieredChildKey = PackedNodeKey.withTier(childCanonical, childTier);
         short childMinY = (short) Math.max(parentEntry.minWorldY(), cSecY * 16);
@@ -281,11 +283,73 @@ public final class ClipDerivedChildBuilder {
                 true,
                 exposedSiblingFaceMask6 & 0x3F,
                 packed,
-                parentEntry.localBiomePalette(),
+                childPalette,
                 parentEntry.uniformLight(),
                 childMinY,
                 childMaxY,
                 emittedSkirts);
+    }
+
+    /**
+     * Compacts the clipped child's biome palette to only entries actually referenced by tinted/flora-splat
+     * quads, remapping quad {@code biomeColorIdx} bits in-place. Mirrors {@code SectionPayloadPacker}:
+     * when {@code <= 1} effective entry is referenced (i.e. zero non-white tints or only default-white slot 0
+     * {@code 0xFFFFFFFF}), returns {@link #EMPTY_INTS} so the GPU section emits
+     * {@code BIOME_PALETTE_SLOT_NONE} without consuming a {@code BIOME_PALETTE} pool slot.
+     */
+    private static int[] compactReferencedBiomePalette(int[] packedQuads, int[] parentPalette) {
+        int quadCount = packedQuads.length >>> 1;
+        if (quadCount == 0 || parentPalette == null || parentPalette.length == 0) {
+            clearQuadBiomeIndices(packedQuads);
+            return EMPTY_INTS;
+        }
+        int[] compact = new int[Math.min(256, parentPalette.length + 1)];
+        compact[0] = 0xFFFFFFFF;
+        int compactCount = 1;
+        for (int i = 0; i < quadCount; i++) {
+            int w0 = packedQuads[i * 2];
+            int w1 = packedQuads[i * 2 + 1];
+            boolean usesPalette = (w0 & QuadData.FLAG_BIOME_TINT) != 0 || (w1 & QuadData.FLAG_FLORA_SPLAT) != 0;
+            if (!usesPalette) {
+                packedQuads[i * 2 + 1] = w1 & 0x00FF_FFFF;
+                continue;
+            }
+            int oldIdx = (w1 >>> 24) & 0xFF;
+            int argb = oldIdx < parentPalette.length ? parentPalette[oldIdx] : 0xFFFFFFFF;
+            if (argb == 0xFFFFFFFF) {
+                packedQuads[i * 2 + 1] = w1 & 0x00FF_FFFF;
+                continue;
+            }
+            int mappedIdx = -1;
+            for (int c = 1; c < compactCount; c++) {
+                if (compact[c] == argb) {
+                    mappedIdx = c;
+                    break;
+                }
+            }
+            if (mappedIdx < 0) {
+                if (compactCount < 256) {
+                    if (compactCount == compact.length) {
+                        compact = Arrays.copyOf(compact, Math.min(256, compact.length << 1));
+                    }
+                    mappedIdx = compactCount;
+                    compact[compactCount++] = argb;
+                } else {
+                    mappedIdx = 0;
+                }
+            }
+            packedQuads[i * 2 + 1] = (w1 & 0x00FF_FFFF) | ((mappedIdx & 0xFF) << 24);
+        }
+        if (compactCount <= 1) {
+            return EMPTY_INTS;
+        }
+        return compactCount == compact.length ? compact : Arrays.copyOf(compact, compactCount);
+    }
+
+    private static void clearQuadBiomeIndices(int[] packedQuads) {
+        for (int i = 1; i < packedQuads.length; i += 2) {
+            packedQuads[i] &= 0x00FF_FFFF;
+        }
     }
 
     /**

@@ -13,11 +13,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -60,7 +58,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     private final Path baseCacheDir;
     private final BlockCompressor compressor;
-    private final long max1mDiskBytes;
+    private volatile long max1mDiskBytes;
     private final int maxCleanRamRegions;
     private final ConcurrentHashMap<String, VclodRegionScopeState> scopesById = new ConcurrentHashMap<>();
     private final Object scopeAdminLock = new Object();
@@ -153,6 +151,24 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         pageFlusher.updateCameraBounds(camChunkX, camChunkZ, liveRenderDistanceChunks);
     }
 
+    /** Configures the bounded {@code 1 m} static {@code L1} disk LRU cap in MiB (clamped to {@code [128..4096]} MiB). */
+    public void setFine1mBudgetMiB(int mib) {
+        int clamped = Math.clamp(mib, 128, 4096);
+        long bytes = (long) clamped * 1024L * 1024L;
+        this.max1mDiskBytes = bytes;
+        for (VclodRegionScopeState scope : scopesById.values()) {
+            VclodPyramidDiskStore ps = scope.pyramidStore;
+            if (ps != null) {
+                ps.setFine1mBudgetBytes(bytes);
+            }
+        }
+    }
+
+    /** Returns the active configured {@code 1 m} static {@code L1} disk LRU ceiling in bytes. */
+    public long fine1mBudgetBytes() {
+        return max1mDiskBytes;
+    }
+
     /**
      * Switches the active world/dimension storage subdirectory, queuing an asynchronous background
      * flush of previous scopes so world/portal transitions never stall the Render Thread.
@@ -184,6 +200,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                     retireScopePyramidStore(candidate);
                     candidate.pages.clear();
                     candidate.superNodePages.clear();
+                    candidate.superNodeCacheBytes.set(0L);
                     candidate.superNodeLoadsInFlight.clear();
                     scopesById.remove(candidate.scopeId, candidate);
                 } else {
@@ -215,6 +232,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 retireScopePyramidStore(scope);
                 scope.pages.clear();
                 scope.superNodePages.clear();
+                scope.superNodeCacheBytes.set(0L);
                 scope.superNodeLoadsInFlight.clear();
                 scopesById.remove(scope.scopeId, scope);
             }
@@ -486,17 +504,32 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 return scope.pyramidStore;
             }
             try {
-                scope.pyramidStore = new VclodPyramidDiskStore(
+                VclodPyramidDiskStore created = new VclodPyramidDiskStore(
                         scope.pyramidDir(),
                         VclodPyramidDiskStore.DEFAULT_SEGMENT_BYTES,
                         VclodV5Codec.CURRENT_GEOMETRY_EPOCH,
                         scope.resourcePackHash,
                         compressor,
                         max1mDiskBytes);
+                created.setOnQuadrantEvicted(pageKey -> handleCorruptQuadrantEvicted(scope, pageKey));
+                scope.pyramidStore = created;
             } catch (IOException ex) {
                 LOGGER.warn("VoxelC failed to open .vclod v5 pyramid store: {}", ex.getMessage());
             }
             return scope.pyramidStore;
+        }
+    }
+
+    private void handleCorruptQuadrantEvicted(VclodRegionScopeState scope, long pageKey) {
+        if (VclodV5Codec.unpackLodLevel(pageKey) != 1) {
+            return;
+        }
+        int rx = VclodV5Codec.unpackPageX(pageKey);
+        int rz = VclodV5Codec.unpackPageZ(pageKey);
+        PyramidPageRecord page = scope.getPage(rx >> 1, rz >> 1);
+        if (page != null) {
+            page.clearPersistedLod1Quadrant(PyramidPageRecord.quadrantIndex(rx, rz));
+            pyramidDataGeneration.incrementAndGet();
         }
     }
 
@@ -901,6 +934,22 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return page != null && page.hasPersistedLod(lodLevel);
     }
 
+    /**
+     * Wait-free O(1) vertical slice presence test for {@code LOD 2..4} super-node pages.
+     * Short-circuits empty air slices (such as {@code ny = +1} at {@code 512c}) before checking
+     * {@link #isSuperNodePageLoaded} or scheduling async disk reads.
+     */
+    public boolean mightHaveNonEmptyNy(int lodLevel, int pageX, int pageZ, int ny) {
+        if (lodLevel < 2 || lodLevel > 4) {
+            return true;
+        }
+        PyramidPageRecord page = activeScope.getPage(pageX, pageZ);
+        if (page == null || !page.hasPersistedLod(lodLevel)) {
+            return false;
+        }
+        return page.mightHaveNonEmptyNy(lodLevel, ny);
+    }
+
     public boolean isSuperNodePageLoaded(int lodLevel, int pageX, int pageZ) {
         if (lodLevel < 2 || lodLevel > 4) {
             return true;
@@ -949,6 +998,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             return false;
         }
         pendingAsyncLoads.incrementAndGet();
+        scope.superNodeAsyncLoadRequests.incrementAndGet();
         int targetChunkX = (pageX << 4) + 8;
         int targetChunkZ = (pageZ << 4) + 8;
         if (!ioWorker.submitPrioritizedLoad(
@@ -1092,7 +1142,10 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             return 0;
         }
         QuadrantData qd = activeScope.findQuadrantForRegion(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT);
-        return qd != null ? collectFromQuadrantRam(qd, chunkX, chunkZ, preferredLod, maxAllowedLod, true, outTopDown) : 0;
+        return qd != null
+                ? VclodColumnLodSelector.collectFromQuadrantRam(
+                        qd, chunkX, chunkZ, preferredLod, maxAllowedLod, true, outTopDown)
+                : 0;
     }
 
     public VclodCodec.RegionEntry findSection(long sectionKey, byte lodLevel) {
@@ -1146,7 +1199,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         if (!page.fullLoadedFromDisk) {
             pageDecoder.loadPageIntoRam(scope, page, true);
         }
-        return collectFromQuadrantRam(page.quadrant(qIdx), chunkX, chunkZ, preferredLod, 4, false, outTopDown);
+        return VclodColumnLodSelector.collectFromQuadrantRam(
+                page.quadrant(qIdx), chunkX, chunkZ, preferredLod, 4, false, outTopDown);
     }
 
     /** Schedules a non-blocking parallel-encode quiescent-page flush &amp; inbox-adoption sweep. */
@@ -1253,7 +1307,33 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return ps != null ? ps.fine1mDiskLruEvictions() : 0L;
     }
 
-    public void setPyramidStore(VclodPyramidDiskStore store) { this.activeScope.pyramidStore = store; }
+    /** Total super-node page evictions triggered by the RAM page/byte cache ceiling in the active scope. */
+    public long superNodeCacheEvictions() {
+        return activeScope.superNodeCacheEvictions.get();
+    }
+
+    /** Estimated RAM bytes currently held by cached {@code LOD 2..4} super-node pages in the active scope. */
+    public long superNodeCacheBytes() {
+        return activeScope.superNodeCacheBytes.get();
+    }
+
+    /** Current number of RAM-cached {@code LOD 2..4} super-node pages in the active scope. */
+    public int superNodeCachedPageCount() {
+        return activeScope.superNodePages.size();
+    }
+
+    /** Cumulative async {@code LOD 2..4} super-node page load requests queued in the active scope. */
+    public long asyncSuperNodePageLoadRequests() {
+        return activeScope.superNodeAsyncLoadRequests.get();
+    }
+
+    public void setPyramidStore(VclodPyramidDiskStore store) {
+        VclodRegionScopeState scope = this.activeScope;
+        if (store != null) {
+            store.setOnQuadrantEvicted(pageKey -> handleCorruptQuadrantEvicted(scope, pageKey));
+        }
+        scope.pyramidStore = store;
+    }
     public VclodPyramidDiskStore pyramidStore() { return this.activeScope.pyramidStore; }
 
     @Override
@@ -1313,121 +1393,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     }
 
     private void trimCleanPagesIfNeeded(VclodRegionScopeState scope, PyramidPageRecord keep) {
-        int totalRamQuads = 0;
-        for (PyramidPageRecord page : scope.pages.values()) {
-            totalRamQuads += page.populatedRamQuadrantCount();
-        }
-        int excess = totalRamQuads - maxCleanRamRegions;
-        if (excess <= 0) {
-            return;
-        }
-        int camPx = pageFlusher.camChunkX() >> 4;
-        int camPz = pageFlusher.camChunkZ() >> 4;
-        List<PyramidPageRecord> candidates = new ArrayList<>();
-        for (PyramidPageRecord candidate : scope.pages.values()) {
-            if (candidate != keep
-                    && candidate.ramQuadrantMask != 0
-                    && candidate.dirtyQuadrantMask == 0
-                    && !candidate.lod1LoadQueued.get()
-                    && !candidate.fullLoadQueued.get()
-                    && !candidate.flushInFlight.get()) {
-                candidates.add(candidate);
-            }
-        }
-        if (candidates.isEmpty()) {
-            return;
-        }
-        candidates.sort((a, b) -> {
-            int da = Math.max(Math.abs(a.pageX - camPx), Math.abs(a.pageZ - camPz));
-            int db = Math.max(Math.abs(b.pageX - camPx), Math.abs(b.pageZ - camPz));
-            boolean aFar = da > 4;
-            boolean bFar = db > 4;
-            if (aFar != bFar) {
-                return Boolean.compare(bFar, aFar);
-            }
-            int lruCmp = Long.compare(a.lastAccessSeq(), b.lastAccessSeq());
-            return lruCmp != 0 ? lruCmp : Integer.compare(db, da);
-        });
-        for (int i = 0; i < candidates.size() && totalRamQuads > maxCleanRamRegions; i++) {
-            PyramidPageRecord victim = candidates.get(i);
-            int qCount = victim.populatedRamQuadrantCount();
-            if (qCount > 0 && victim.tryEvictCleanRam()) {
-                totalRamQuads -= qCount;
-            }
-        }
-    }
-
-    private static int collectFromQuadrantRam(
-            QuadrantData qd, int chunkX, int chunkZ, byte preferredLod, int maxAllowedLod,
-            boolean enforceColumnUniformLod, List<VclodCodec.RegionEntry> outTopDown) {
-        ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> colEntries =
-                qd.byColumn.get(PackedNodeKey.columnKey(0, chunkX, chunkZ));
-        if (colEntries == null || colEntries.isEmpty()) {
-            return 0;
-        }
-        int cap = Math.clamp(maxAllowedLod, 1, 4);
-        int pref = Math.clamp(preferredLod & 0xFF, 1, cap);
-        if (enforceColumnUniformLod) {
-            int[] countsByLod = new int[5];
-            int maxCount = 0;
-            for (VclodCodec.RegionEntry e : colEntries.values()) {
-                int lod = e.lodLevel() & 0xFF;
-                if (lod >= 1 && lod <= cap) {
-                    int next = ++countsByLod[lod];
-                    if (next > maxCount) {
-                        maxCount = next;
-                    }
-                }
-            }
-            int bestLod = (countsByLod[pref] > 0 && (pref >= 2 || countsByLod[pref] * 2 >= maxCount)) ? pref : -1;
-            if (bestLod < 1) {
-                int bestCount = 0;
-                int bestScore = Integer.MAX_VALUE;
-                for (int lod = 1; lod <= cap; lod++) {
-                    int c = countsByLod[lod];
-                    if (c <= 0) {
-                        continue;
-                    }
-                    int score = lodDistanceScore(lod, pref);
-                    if (c > bestCount || (c == bestCount && score < bestScore)) {
-                        bestCount = c;
-                        bestScore = score;
-                        bestLod = lod;
-                    }
-                }
-            }
-            if (bestLod < 1) {
-                return 0;
-            }
-            for (VclodCodec.RegionEntry e : colEntries.values()) {
-                if ((e.lodLevel() & 0xFF) == bestLod) {
-                    outTopDown.add(e);
-                }
-            }
-        } else {
-            Map<Integer, VclodCodec.RegionEntry> bestBySy = new HashMap<>();
-            for (VclodCodec.RegionEntry e : colEntries.values()) {
-                int lod = e.lodLevel() & 0xFF;
-                if (lod < 1 || lod > cap) {
-                    continue;
-                }
-                int sy = PackedNodeKey.ny(e.sectionKey());
-                VclodCodec.RegionEntry prev = bestBySy.get(sy);
-                if (prev == null || lodDistanceScore(lod, pref)
-                        < lodDistanceScore(prev.lodLevel() & 0xFF, pref)) {
-                    bestBySy.put(sy, e);
-                }
-            }
-            outTopDown.addAll(bestBySy.values());
-        }
-        outTopDown.sort((a, b) -> Integer.compare(
-                PackedNodeKey.ny(b.sectionKey()),
-                PackedNodeKey.ny(a.sectionKey())));
-        return outTopDown.size();
-    }
-
-    private static int lodDistanceScore(int lod, int preferredLod) {
-        int diff = Math.abs(lod - preferredLod) * 2;
-        return lod >= preferredLod ? diff : (diff + 1);
+        VclodCleanRamPageTrimmer.trimIfNeeded(
+                scope, keep, maxCleanRamRegions, pageFlusher.camChunkX(), pageFlusher.camChunkZ());
     }
 }

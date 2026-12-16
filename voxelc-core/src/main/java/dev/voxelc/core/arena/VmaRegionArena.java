@@ -1,9 +1,7 @@
 package dev.voxelc.core.arena;
 
-import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.core.layout.PrimId;
-import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.schema.layout.SectionMetaLayout;
 import java.nio.ByteBuffer;
 import java.util.Map;
@@ -20,30 +18,6 @@ import java.util.function.ToIntFunction;
  * via {@link VmaBufferFactory.ArenaCapacityConfig}).
  */
 public final class VmaRegionArena implements ResidentSectionSource, AutoCloseable {
-
-    /** Per-frame node swap admission budget guarding staging-belt and upload latency. */
-    public record SwapBudget(int maxNodeSwaps, long maxStagingBytes) {
-        public static final SwapBudget UNLIMITED = new SwapBudget(Integer.MAX_VALUE, Long.MAX_VALUE);
-    }
-
-    /** Outcome status for {@link #commitNodeSwap}. */
-    public enum SwapStatus {
-        COMMITTED,
-        DEFERRED_BUDGET,
-        FAILED_CAPACITY
-    }
-
-    /** Result of an atomic {@link #commitNodeSwap} attempt. */
-    public record SwapResult(
-            SwapStatus status,
-            int installedCount,
-            int retiredCount,
-            long stagingBytesUsed,
-            ResidentSection[] installedSections
-    ) {
-    }
-
-    private static final ResidentSection[] EMPTY_RESIDENT_SECTIONS = new ResidentSection[0];
 
     private static final class SwapReservation {
         final int sectionSlot;
@@ -160,7 +134,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         PRESSURE,
         /** Swept by periodic out-of-frustum/retention cleanup; must NOT trigger pressure readmission. */
         RETENTION_SWEEP,
-        /** Atomically retired inside {@link #commitNodeSwap} (quadtree-owned transition). */
+        /** Retired inside {@link #retireNodes} (quadtree-owned transition). */
         SWAP_RETIRE,
         /** Evicted by explicit chunk-column unload ({@link #evictChunkColumn}). */
         CHUNK_UNLOAD,
@@ -276,64 +250,6 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return updated;
     }
 
-    /** Convenience overload executing {@link #commitNodeSwap} with {@link SwapBudget#UNLIMITED}. */
-    public SwapResult commitNodeSwap(
-            long frameIndex, long[] retireNodeKeys, SectionUploadPayload[] installPayloads) {
-        return commitNodeSwap(frameIndex, retireNodeKeys, installPayloads, SwapBudget.UNLIMITED);
-    }
-
-    /**
-     * Atomically swaps {@code retireNodeKeys} out and {@code installPayloads} in with swap-set eviction
-     * pinning, clean rollback on partial pool shortage, {@code COW N+3} retirement, and per-frame budget caps.
-     */
-    public SwapResult commitNodeSwap(
-            long frameIndex,
-            long[] retireNodeKeys,
-            SectionUploadPayload[] installPayloads,
-            SwapBudget budget) {
-        Objects.requireNonNull(budget, "budget");
-        drainDeferredFrees(frameIndex);
-
-        SectionUploadPayload[] installs = installPayloads != null ? installPayloads : new SectionUploadPayload[0];
-        long[] retires = retireNodeKeys != null ? retireNodeKeys : new long[0];
-        long totalStagingBytes = estimateSwapStagingBytes(installs);
-        if (installs.length > budget.maxNodeSwaps() || totalStagingBytes > budget.maxStagingBytes()) {
-            return new SwapResult(SwapStatus.DEFERRED_BUDGET, 0, 0, 0L, EMPTY_RESIDENT_SECTIONS);
-        }
-        for (SectionUploadPayload p : installs) {
-            if (p.voxelQuadCount() > voxelQuadAllocator.capacity()
-                    || p.generalQuadCount() > generalQuadAllocator.capacity()) {
-                return new SwapResult(SwapStatus.FAILED_CAPACITY, 0, 0, 0L, EMPTY_RESIDENT_SECTIONS);
-            }
-        }
-
-        long[] pinnedKeys = buildPinnedSwapKeys(retires, installs);
-        SwapReservation[] reservations = new SwapReservation[installs.length];
-        for (int i = 0; i < installs.length; i++) {
-            SwapReservation r = reservePayload(installs[i], pinnedKeys, pinnedKeys.length);
-            if (r == null) {
-                rollbackReservations(reservations, i, installs);
-                return new SwapResult(SwapStatus.FAILED_CAPACITY, 0, 0, 0L, EMPTY_RESIDENT_SECTIONS);
-            }
-            reservations[i] = r;
-        }
-
-        int worldFrame16 = resolveWorldFrame16(frameIndex);
-        int retiredCount = 0;
-        for (long retireKey : retires) {
-            int slot = tracker.findNodeSlot(retireKey);
-            if (slot >= 0 && evictSlotInternal(slot, null, false, EvictionReason.SWAP_RETIRE) >= 0) {
-                retiredCount++;
-            }
-        }
-        ResidentSection[] installed = new ResidentSection[installs.length];
-        for (int i = 0; i < installs.length; i++) {
-            installed[i] = commitPayload(installs[i], reservations[i], worldFrame16);
-        }
-        governor.updateAdmissionPressureState();
-        return new SwapResult(SwapStatus.COMMITTED, installed.length, retiredCount, totalStagingBytes, installed);
-    }
-
     private static boolean hasUniformLight(SectionUploadPayload payload) {
         return sliceCountFor(payload.voxelQuadCount()) <= 1
                 && payload.stream0Hints() != null
@@ -374,31 +290,6 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
 
     private static boolean needsBiomePalette(SectionUploadPayload payload) {
         return payload.biomePalette() != null && payload.biomePalette().remaining() > 0;
-    }
-
-    private static long estimateSwapStagingBytes(SectionUploadPayload[] installs) {
-        long bytes = 0L;
-        for (SectionUploadPayload p : installs) {
-            bytes += p.voxelQuadCount() * (long) QuadData.BYTE_SIZE
-                    + p.generalQuadCount() * (long) GeneralQuadLayout.BYTE_SIZE;
-            if (p.lightGrid() != null) {
-                bytes += p.lightGrid().remaining();
-            }
-            if (p.biomePalette() != null) {
-                bytes += p.biomePalette().remaining();
-            }
-            bytes += SectionMetaLayout.BYTE_SIZE;
-        }
-        return bytes;
-    }
-
-    private static long[] buildPinnedSwapKeys(long[] retires, SectionUploadPayload[] installs) {
-        long[] pinned = new long[retires.length + installs.length];
-        System.arraycopy(retires, 0, pinned, 0, retires.length);
-        for (int i = 0; i < installs.length; i++) {
-            pinned[retires.length + i] = installs[i].nodeKey();
-        }
-        return pinned;
     }
 
     private SwapReservation reservePayload(
@@ -555,20 +446,6 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             contSlots[i] = cs;
         }
         return contSlots;
-    }
-
-    private void rollbackReservations(SwapReservation[] reservations, int count, SectionUploadPayload[] payloads) {
-        for (int i = 0; i < count; i++) {
-            SwapReservation r = reservations[i];
-            if (r == null) {
-                continue;
-            }
-            voxelQuadAllocator.free(r.voxelOffset, payloads[i].voxelQuadCount());
-            generalQuadAllocator.free(r.generalOffset, r.effectiveGeneralCount);
-            freeContSlots(r.contSlots);
-            releaseAllocatedAux(r.lightGridSlot, r.biomePaletteSlot);
-            sectionSlotAllocator.freeOne(r.sectionSlot);
-        }
     }
 
     private ResidentSection commitPayload(SectionUploadPayload payload, SwapReservation res, int worldFrame16) {
@@ -1045,8 +922,8 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
      * Performs TLSF-legal two-tier Stream-1 stripping on {@code LOD >= 1} sections in strict 5-tier order:
      * Tier-A ({@code >= 72%}) frees {@code slotP0Count == 0} slabs whole; Tier-B ({@code >= 78%}) copies
      * {@code [0 .. p0Count)} into a fresh compact slab and frees the entire unmodified old slab via
-     * {@code N+3 deferredFreeRing}, or marks {@code >= 85%} / pure-{@code P0} slots for atomic
-     * {@code commitNodeSwap} Stream-0 {@code MAT_CLASS_GLASS} fallback ({@code 0} allocator errors).
+     * {@code N+3 deferredFreeRing}, or marks {@code >= 85%} / pure-{@code P0} slots for COW
+     * {@code uploadSection} + {@code retireNodes} Stream-0 {@code MAT_CLASS_GLASS} fallback ({@code 0} allocator errors).
      */
     public int stripLodGeneralQuadsInPlace(
             int targetQuads,

@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.lod;
 
 import dev.voxelc.lod.*;
+import dev.voxelc.lod.control.LodDesiredField;
 
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
@@ -531,11 +532,14 @@ final class ClipmapLodAndDownsamplerTest {
 
     @Test
     void worldStreamingSchedulerRefinesResidentAndCoarseEmptySectionsWhenCameraApproaches() {
-        ConfigTable cfg = ConfigTable.defaults();
-        cfg.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 32, ConfigKey.LAYER_SESSION);
-        cfg.setInt(ConfigKey.CLIPMAP_MAX_LOD, 3, ConfigKey.LAYER_SESSION);
-        float[] radii = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
-        LodParameterSolver.solveClipmapRingRadiiBlocks(cfg, 720, 1.428148f, radii);
+        LodDesiredField.BaselineRingRadii solved = LodDesiredField.solveBaselineRingRadii(
+                LodDesiredField.CameraFieldInput.standard(
+                        0.0, 64.0, 0.0, 1.0, 0.0, 0.0,
+                        70.0f, 70.0f, 720, 8, 32, false, 1.0f, 3));
+        float[] radii = {
+                (float) solved.r0Blocks(), (float) solved.r1Blocks(),
+                (float) solved.r2Blocks(), (float) solved.r3Blocks(), (float) solved.rMaxBlocks()
+        };
         float r0 = radii[0];
 
         WorldStreamingScheduler scheduler = new WorldStreamingScheduler();

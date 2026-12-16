@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Task 4.3 deterministic unit verification covering:
- * (1) 8 GB {@code LAYER_SOLVER} 262,144-section / 131,072-BiomePalette capacity unlock under 1.8 GiB;
+ * (1) 8 GB {@code LAYER_SOLVER} 262,144-section / 384 MiB {@code VOXEL_QUADS} / 128 MiB {@code BIOME_PALETTE} capacity unlock under 2.45 GiB;
  * (2) COW {@code N+3} {@link DeferredArenaFreeRing} slot/slab retirement;
  * (3) {@code STATE_PRESSURE_EVICTED} + per-pool {@code 85%/75%} Schmidt-trigger hysteresis &amp; {@code <180f} protection;
  * (4) Rotational edge guards: BFS {@code +16m} inflation, {@code |omega| > 45 deg/s} prune bypass,
@@ -39,19 +39,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class Task43StreamingAndRotationalGuardTest {
 
     @Test
-    void eightGbLayerSolverUnlocks262kSectionsAndStaysUnder765MiBBudget() {
+    void eightGbLayerSolverUnlocks262kSectionsAndStaysUnder2Point45GiBBudget() {
         VulkanPhysicalDeviceInfo gtx1070 = HardwareProbeFixtures.pascal1070();
         VmaBufferFactory.ArenaCapacityConfig cap = AdaptiveParameterSolver.solveArenaCapacityConfig(gtx1070);
-        assertEquals(25_165_824, cap.voxelQuadCapacity());
+        var specs = VmaBufferFactory.createDecoupledArenaPoolSpecs(cap);
+        assertEquals(384L * 1024L * 1024L, specs.get(ArenaPoolId.QUAD_DATA).byteSize());
+        assertEquals(128L * 1024L * 1024L, specs.get(ArenaPoolId.BIOME_PALETTE).byteSize());
         assertEquals(8_388_608, cap.generalQuadCapacity());
         assertEquals(262_144, cap.maxSectionSlots());
         assertEquals(32_768, cap.maxLightGridSlots());
-        assertEquals(65_536, cap.maxBiomePaletteSlots());
+        assertEquals(384L * 1024L * 1024L / QuadData.BYTE_SIZE, cap.voxelQuadCapacity());
+        assertEquals(131_072, cap.maxBiomePaletteSlots());
 
-        long totalBytes = VmaBufferFactory.totalPoolBytes(VmaBufferFactory.createDecoupledArenaPoolSpecs(cap))
+        long totalBytes = VmaBufferFactory.totalPoolBytes(specs)
                 + VmaBufferFactory.CLIPMAP_VOLUME_3D_BYTES;
         assertTrue(totalBytes <= VmaBufferFactory.VRAM_8GB_ARENA_AND_VOLUME_CAP_BYTES,
-                "8 GB Arena V3 + 24 MiB ClipmapVolume3D must stay <= 1.8 GiB, got " + totalBytes);
+                "8 GB Arena V3 + 24 MiB ClipmapVolume3D must stay <= 2.45 GiB, got " + totalBytes);
 
         ConfigTable[] layers = new ConfigTable[ConfigKey.LAYER_COUNT];
         layers[ConfigKey.LAYER_SOLVER] = ConfigTable.emptyLayer();
@@ -59,8 +62,8 @@ final class Task43StreamingAndRotationalGuardTest {
         ConfigResolver.applyAutoBaseline(layers[ConfigKey.LAYER_SOLVER], solved);
         ConfigTable resolved = ConfigResolver.resolve(layers, VulkanCapabilityClamp.HardwareLimits.UNCONSTRAINED);
 
-        assertEquals(25_165_824, resolved.getInt(ConfigKey.QUAD_ARENA_CAPACITY_SLOTS));
-        assertEquals(262_144, resolved.getInt(ConfigKey.MAX_RESIDENT_SECTIONS));
+        assertEquals(cap.voxelQuadCapacity(), resolved.getInt(ConfigKey.QUAD_ARENA_CAPACITY_SLOTS));
+        assertEquals(cap.maxSectionSlots(), resolved.getInt(ConfigKey.MAX_RESIDENT_SECTIONS));
         assertEquals(ConfigKey.LAYER_SOLVER, resolved.sourceLayer(ConfigKey.MAX_RESIDENT_SECTIONS));
         assertFalse(resolved.isClamped(ConfigKey.MAX_RESIDENT_SECTIONS));
     }

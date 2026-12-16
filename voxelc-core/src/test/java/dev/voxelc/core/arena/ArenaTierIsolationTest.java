@@ -200,15 +200,17 @@ final class ArenaTierIsolationTest {
     }
 
     @Test
-    void frozenVramPoolBudgetsRemainIntactAt640MiBGeneralAnd192MiBVoxel() {
+    void upgradedVramPoolBudgetsMatch640MiBGeneral384MiBVoxelAnd128MiBBiomePalette() {
         VmaBufferFactory.ArenaCapacityConfig cap =
                 AdaptiveParameterSolver.solveArenaCapacityConfig(HardwareProbeFixtures.pascal1070());
         Map<ArenaPoolId, VmaBufferFactory.PoolSpec> specs = VmaBufferFactory.createDecoupledArenaPoolSpecs(cap);
 
-        assertEquals(192L << 20, specs.get(ArenaPoolId.QUAD_DATA).byteSize(),
-                "Frozen VOXEL_QUADS budget must stay exactly 192 MiB");
+        assertEquals(384L << 20, specs.get(ArenaPoolId.QUAD_DATA).byteSize(),
+                "Upgraded 8 GB VOXEL_QUADS budget must be exactly 384 MiB");
         assertEquals(640L << 20, specs.get(ArenaPoolId.STATIC_GENERAL_QUAD).byteSize(),
                 "Frozen STATIC_GENERAL_QUAD budget must stay exactly 640 MiB");
+        assertEquals(128L << 20, specs.get(ArenaPoolId.BIOME_PALETTE).byteSize(),
+                "Upgraded 8 GB BIOME_PALETTE budget must be exactly 128 MiB");
         long total = VmaBufferFactory.totalPoolBytes(specs) + VmaBufferFactory.CLIPMAP_VOLUME_3D_BYTES;
         assertTrue(total <= VmaBufferFactory.VRAM_8GB_ARENA_AND_VOLUME_CAP_BYTES);
     }

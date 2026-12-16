@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * L1 contract tests enforcing Track U2b FR-2 V3 heuristic &amp; 64 MiB {@code uStaticGeneralLodSidecars}
  * SSBO physical retirement, Set 0 binding 7 {@code 64 B fallbackStorageBuffer} binding, {@code BLIT_GENERAL}
- * {@code uv} clamp + {@code <= 56} live VGPR budget, and finalized {@code VOXEL_QUADS 192 MiB} quota.
+ * {@code uv} clamp + {@code <= 56} live VGPR budget, and Carbon 8 GB {@code VOXEL_QUADS 384 MiB / BIOME_PALETTE 128 MiB} quotas.
  */
 @Tag("contract")
 final class U2SidecarRetirementContractTest {
@@ -84,7 +84,7 @@ final class U2SidecarRetirementContractTest {
     }
 
     @Test
-    void set0Slot7HasNullPoolIdAndVoxelQuadsFinalizesAt192MiB() {
+    void set0Slot7HasNullPoolIdAndVoxelQuadsUpgradesTo384MiB() {
         EngineGraphResource slot7 = EngineGraphResource.bySet0Binding(7);
         assertNull(slot7.arenaPoolId(),
                 "Set 0 binding 7 must have null arenaPoolId after 64 MiB sidecar retirement");
@@ -92,11 +92,13 @@ final class U2SidecarRetirementContractTest {
         VulkanPhysicalDeviceInfo gtx1070 = HardwareProbeFixtures.pascal1070();
         VmaBufferFactory.ArenaCapacityConfig cap = AdaptiveParameterSolver.solveArenaCapacityConfig(gtx1070);
         Map<ArenaPoolId, VmaBufferFactory.PoolSpec> specs = VmaBufferFactory.createDecoupledArenaPoolSpecs(cap);
-        assertEquals(25_165_824, cap.voxelQuadCapacity(),
-                "8 GB VOXEL_QUADS capacity must finalize at 192 MiB (25,165,824 slots)");
-        assertEquals(192L * 1024L * 1024L, (long) cap.voxelQuadCapacity() * QuadData.BYTE_SIZE);
+        assertEquals(384L * 1024L * 1024L, specs.get(ArenaPoolId.QUAD_DATA).byteSize(),
+                "8 GB VOXEL_QUADS pool must allocate 384 MiB");
+        assertEquals(specs.get(ArenaPoolId.QUAD_DATA).byteSize(), (long) cap.voxelQuadCapacity() * QuadData.BYTE_SIZE);
+        assertEquals(128L * 1024L * 1024L, specs.get(ArenaPoolId.BIOME_PALETTE).byteSize(),
+                "8 GB BIOME_PALETTE pool must allocate 128 MiB");
         assertTrue(VmaBufferFactory.totalPoolBytes(specs) + VmaBufferFactory.CLIPMAP_VOLUME_3D_BYTES
-                + (64L * 1024L * 1024L) <= VmaBufferFactory.VRAM_8GB_ARENA_AND_VOLUME_CAP_BYTES);
+                + (150L * 1024L * 1024L) <= VmaBufferFactory.VRAM_8GB_ARENA_AND_VOLUME_CAP_BYTES);
     }
 
     @Test

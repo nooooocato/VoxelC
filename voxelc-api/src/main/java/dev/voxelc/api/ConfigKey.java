@@ -64,8 +64,6 @@ public enum ConfigKey {
             ReloadImpact.POLICY, Layers.RUNTIME, false),
     VEGETATION_QUALITY("vegetationQuality", "lod.vegetationQuality", Kind.INT, 1, 0, 2,
             ReloadImpact.POLICY, Layers.SOLVER_RUNTIME, false),
-    HORIZON_PREFETCH_LOOKAHEAD_CHUNKS("horizonPrefetchLookAheadChunks", "lod.horizonPrefetchLookAheadChunks",
-            Kind.INT, 24, 0, 128, ReloadImpact.POLICY, Layers.RUNTIME, false),
     LOD_FINE_1M_DISK_CAP_MIB("lodFine1mDiskCapMib", "lod.fine1mDiskCapMib",
             Kind.INT, 1024, 128, 4096, ReloadImpact.POLICY, Layers.RUNTIME, false);
 

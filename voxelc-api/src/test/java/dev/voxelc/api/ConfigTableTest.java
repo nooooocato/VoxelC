@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -22,11 +23,10 @@ final class ConfigTableTest {
         assertEquals(ReloadImpact.POLICY, ConfigKey.LOD_PRESET.impact());
         assertEquals(ReloadImpact.POLICY, ConfigKey.HORIZON_BACKEND_MODE.impact());
 
-        assertEquals(24, ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS.defaultInt());
-        assertEquals(0, ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS.minBits());
-        assertEquals(128, ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS.maxBits());
-        assertEquals(ReloadImpact.POLICY, ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS.impact());
-        assertTrue(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS.isSessionMutable());
+        assertNull(ConfigKey.byApiKey("horizonPrefetchLookAheadChunks"),
+                "Zero-caller HORIZON_PREFETCH_LOOKAHEAD_CHUNKS bonsai key must remain removed");
+        assertNull(ConfigKey.byJsonPath("lod.horizonPrefetchLookAheadChunks"),
+                "Removed horizonPrefetchLookAheadChunks jsonPath must remain absent");
 
         assertEquals(ConfigKey.Kind.INT, ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.kind());
         assertEquals("lodFine1mDiskCapMib", ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.apiKey());
@@ -43,7 +43,6 @@ final class ConfigTableTest {
         ConfigTable base = ConfigTable.defaults();
         ConfigTable edited = base.copy();
         assertEquals(256, edited.getInt(ConfigKey.HORIZON_MAX_DISTANCE));
-        assertEquals(24, edited.getInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS));
         assertEquals(1024, edited.getInt(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB));
         assertEquals(128, edited.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
 
@@ -64,14 +63,6 @@ final class ConfigTableTest {
                 () -> edited.setInt(ConfigKey.HORIZON_MAX_DISTANCE, 1, ConfigKey.LAYER_SESSION));
         assertThrows(IllegalArgumentException.class,
                 () -> edited.setInt(ConfigKey.HORIZON_MAX_DISTANCE, 2049, ConfigKey.LAYER_SESSION));
-        edited.setInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS, 0, ConfigKey.LAYER_SESSION);
-        assertEquals(0, edited.getInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS));
-        edited.setInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS, 128, ConfigKey.LAYER_SESSION);
-        assertEquals(128, edited.getInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS));
-        assertThrows(IllegalArgumentException.class,
-                () -> edited.setInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS, -1, ConfigKey.LAYER_SESSION));
-        assertThrows(IllegalArgumentException.class,
-                () -> edited.setInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS, 129, ConfigKey.LAYER_SESSION));
 
         ConfigTable capEdited = base.copy();
         capEdited.setInt(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, 128, ConfigKey.LAYER_SESSION);

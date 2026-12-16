@@ -13,7 +13,7 @@ import java.util.List;
 /**
  * L4 ArchUnit 1.4.1 intra-module package cycle radar exporter.
  *
- * <p>Writes discovered package cycle status across all 6 VoxelC modules to
+ * <p>Writes discovered package cycle status across all 10 VoxelC modules to
  * {@code build/reports/atlas/arch-cycles.md} (hard enforcement runs in L1
  * {@link IntraModulePackageCycleGuardTest}).
  */
@@ -26,13 +26,14 @@ final class IntraModuleCycleRadarTest {
         Path outFile = repoRoot.resolve("build/reports/atlas/arch-cycles.md");
         Files.createDirectories(outFile.getParent());
 
+        List<IntraModuleCycleScanner.ModuleCycleReport> results = IntraModuleCycleScanner.scanAllModules(repoRoot);
         StringBuilder md = new StringBuilder();
         md.append("# Intra-Module Package Cycle Radar (ArchUnit 1.4.1)\n\n");
-        md.append("> Topology report across all 6 modules (hard CI zero-cycle gate enforced in `IntraModulePackageCycleGuardTest`).\n\n");
+        md.append("> Topology report across all ").append(results.size())
+                .append(" modules (hard CI zero-cycle gate enforced in `IntraModulePackageCycleGuardTest`).\n\n");
         md.append("| Module | Slice Pattern | Classes Scanned | Cycle Violations |\n");
         md.append("| :--- | :--- | :---: | :---: |\n");
 
-        List<IntraModuleCycleScanner.ModuleCycleReport> results = IntraModuleCycleScanner.scanAllModules(repoRoot);
         List<String> detailsSections = new ArrayList<>();
         int totalViolations = 0;
         for (IntraModuleCycleScanner.ModuleCycleReport r : results) {

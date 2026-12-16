@@ -2,9 +2,9 @@
 
 **Track ID:** `rendering_research_workbench_p6_20261207`  
 **Track Type:** Feature (On-Demand AI-Native Rendering Research Referee Infrastructure, Pack-Gated Secondary-Ray `4×4×4` 64-Tree Brickmap & Anti-Bloat Scratchpad Protocol)  
-**Governing Decisions:** `[DEC-20261207-01]`, `[DEC-20261207-04]`, `[DEC-20261210-01]`, `[DEC-20261210-02]` in [ACTIVE.md](../../decisions/ACTIVE.md) *(with archived foundation contract `DEC-20261207-03`, decoupled 100% from dropped `P0.5`)*  
-**Prerequisite Baseline:** `agent_closed_loop_debug_harness_20261206` (`P0` `VoxelCDebugCli` + `/api/shader-isa` + `/api/metrics`), `Track U1..U4` (Unified `LOD 0..7` backbone + `U1` `SectionExtractScratch` `long[64]` `4×4×4` 64-tree IR + Tier-A KTX2 `BC7/BC4` + FRAPI/CTM), `stage2_temporal_substrate_and_light_cache_20261206` (`uTemporal` jitter/salt), and `stage3_shader_operator_fusion_20261207` (`CanvasSurface` LayerStack & `SlangOperatorGlueGenerator.mountReferenceOverlay` over `voxelc-shader-compiler`'s `VirtualShaderOverlay`)  
-**Priority:** **Deferred On-Demand (Post-Stage-3 Gateway)** — Activated after `Stage 3` completes when stochastic Cone-Traced / Secondary-Ray GI, contact-hardening shadows, TSR, or multi-scattering breakthrough tracks begin.
+**Governing Decisions:** `[DEC-20261207-01]`, `[DEC-20261207-04]`, `[DEC-20261210-02]`, `[DEC-20261217-01]` in [ACTIVE.md](../../decisions/ACTIVE.md) *(with archived foundation contracts `DEC-20261207-03` & `DEC-20261210-01`, decoupled 100% from dropped `P0.5`)*  
+**Prerequisite Baseline:** `agent_closed_loop_debug_harness_20261206` (`P0` `VoxelCDebugCli` + `/api/shader-isa` + `/api/metrics`), `Track L-4` & `Track U4` (`LOD 0..4` nested monotone pyramid + `U1` `SectionExtractScratch` `long[64]` `4×4×4` 64-tree IR + Tier-A KTX2 `BC7/BC4` + FRAPI/CTM), `stage2_temporal_substrate_and_light_cache_20261206` (`uTemporal` jitter/salt), `stage3_shader_operator_fusion_20261207` (`CanvasSurface` LayerStack & `SlangOperatorGlueGenerator.mountReferenceOverlay` over `voxelc-shader-compiler`'s `VirtualShaderOverlay`), and `Track U3.5` (`Stream 3` `LOD 5..7` smooth horizon)  
+**Priority:** **Deferred On-Demand (Post-`Stage 3` / `U3.5` Gateway)** — Activated after `Stage 3` & `Track U3.5` complete per `[DEC-20261210-02]` when stochastic Cone-Traced / Secondary-Ray GI, contact-hardening shadows, TSR, or multi-scattering breakthrough tracks begin.
 
 ---
 
@@ -68,7 +68,7 @@ To prevent the research workbench itself from bloating into a high-maintenance f
 
 ### FR-3: Exempt Math Scratchpad (`research/scratch/` Verification) & Graduation Protocol
 - **Git & CI Quarantine Verification**:
-  - Verify `.gitignore` (`research/scratch/*`, `!research/scratch/_recipes/`, `!research/scratch/README.md`, `.venv/`) and confirm `build.gradle`, PMD, `npx jscpd`, and `tools/RepoAtlasIndex.java` scan strictly the 8 Java/Slang modules and never traverse `research/scratch/` or `tools/workbench/`.
+  - Verify `.gitignore` (`research/scratch/*`, `!research/scratch/_recipes/`, `!research/scratch/README.md`, `.venv/`) and confirm `build.gradle`, PMD, `npx jscpd`, and `tools/RepoAtlasIndex.java` scan strictly the 10 Java/Slang modules and never traverse `research/scratch/` or `tools/workbench/`.
 - **Three Landed Starter Recipes (`research/scratch/_recipes/`, already present alongside `research/requirements-math.txt` & `research/scratch/README.md`)**:
   1. `recipe_sympy_integral_horner.py`: Symbolic normalization check ($\int_{\Omega} f(\omega)\,d\omega \le 1$), analytic PDF/CDF / integral derivation, and Horner-form FMA expression emitter.
   2. `recipe_scipy_minimax_lut.py`: `SciPy` minimax / rational polynomial / small-LUT fitter against exact numerical quadrature, outputting ready-to-paste Slang constants and exact $L_\infty$ / relative error bounds across FP32 and simulated FP16.

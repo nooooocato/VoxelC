@@ -37,9 +37,11 @@ public final class ProbeCommand {
             "tools/");
 
     private static final List<String> PERF_LANE_MARKERS = List.of(
+            "voxelc-lod/src/main/java/dev/voxelc/lod/control/",
+            "voxelc-lod/src/main/java/dev/voxelc/lod/storage/",
             "Streaming", "Visibility", "Residency", "Vclod", "Arena", "MacroCell", "MacroSection",
             "Snapshot", "TerrainCoordinator", "SubchunkSource", "LodParameter", "RingStagingBelt",
-            "E2aLive", "Pyramid", "CutSet", "Rollup", "Downsampler");
+            "E2aLive", "Pyramid", "CutSet", "LodDesired", "DualWatermark", "Rollup", "Downsampler");
 
     private ProbeCommand() {
     }
@@ -103,8 +105,28 @@ public final class ProbeCommand {
     }
 
     static int handleE2aPlan(Path repoRoot, List<String> args, PrintStream out, PrintStream err) throws Exception {
-        String base = VoxelCDebugCli.parseStrOpt(args, "--base", "HEAD~1");
-        List<String> paths = gitChangedPaths(repoRoot, base);
+        List<String> explicitPaths = new ArrayList<>();
+        boolean hasFilesOpt = false;
+        for (int i = 0; i < args.size(); i++) {
+            if ("--files".equals(args.get(i))) {
+                hasFilesOpt = true;
+                while (i + 1 < args.size() && !args.get(i + 1).startsWith("--")) {
+                    for (String part : args.get(++i).split(",")) {
+                        String trimmed = part.trim();
+                        if (!trimmed.isEmpty()) {
+                            explicitPaths.add(trimmed);
+                        }
+                    }
+                }
+            }
+        }
+        if (hasFilesOpt && explicitPaths.isEmpty()) {
+            err.println("Usage: e2a-plan [--base <sha>] [--files <path1,path2|path1 path2...>]");
+            return 2;
+        }
+        List<String> paths = hasFilesOpt
+                ? explicitPaths
+                : gitChangedPaths(repoRoot, VoxelCDebugCli.parseStrOpt(args, "--base", "HEAD~1"));
         out.println(classifyChangedPaths(paths));
         return 0;
     }

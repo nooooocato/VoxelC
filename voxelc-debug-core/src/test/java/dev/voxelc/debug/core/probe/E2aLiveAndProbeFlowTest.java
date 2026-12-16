@@ -505,6 +505,33 @@ final class E2aLiveAndProbeFlowTest {
         assertEquals(Boolean.TRUE, lodControlPlan.get("T-B"), "lodControlPlan=" + lodControlPlan);
         assertEquals(Boolean.TRUE, lodControlPlan.get("T-P"), "CutSet change must trigger T-P: " + lodControlPlan);
 
+        Map<String, Object> lodDesiredPlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("voxelc-lod/src/main/java/dev/voxelc/lod/control/LodDesiredField.java"))));
+        assertEquals(Boolean.TRUE, lodDesiredPlan.get("T-A"), "lodDesiredPlan=" + lodDesiredPlan);
+        assertEquals(Boolean.TRUE, lodDesiredPlan.get("T-B"), "lodDesiredPlan=" + lodDesiredPlan);
+        assertEquals(Boolean.TRUE, lodDesiredPlan.get("T-P"), "LodDesired change must trigger T-P: " + lodDesiredPlan);
+
+        Map<String, Object> lodControlOtherPlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("voxelc-lod/src/main/java/dev/voxelc/lod/control/RootHorizonGridScanner.java"))));
+        assertEquals(Boolean.TRUE, lodControlOtherPlan.get("T-A"), "lodControlOtherPlan=" + lodControlOtherPlan);
+        assertEquals(Boolean.TRUE, lodControlOtherPlan.get("T-B"), "lodControlOtherPlan=" + lodControlOtherPlan);
+        assertEquals(Boolean.TRUE, lodControlOtherPlan.get("T-P"),
+                "Any voxelc-lod/control path must trigger T-P: " + lodControlOtherPlan);
+
+        Map<String, Object> lodStoragePlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("voxelc-lod/src/main/java/dev/voxelc/lod/storage/PackIndexStore.java"))));
+        assertEquals(Boolean.TRUE, lodStoragePlan.get("T-A"), "lodStoragePlan=" + lodStoragePlan);
+        assertEquals(Boolean.TRUE, lodStoragePlan.get("T-B"), "lodStoragePlan=" + lodStoragePlan);
+        assertEquals(Boolean.TRUE, lodStoragePlan.get("T-P"),
+                "Any voxelc-lod/storage path must trigger T-P: " + lodStoragePlan);
+
+        Map<String, Object> dualWatermarkPlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("voxelc-core/src/main/java/dev/voxelc/core/lod/DualWatermarkPolicy.java"))));
+        assertEquals(Boolean.TRUE, dualWatermarkPlan.get("T-A"), "dualWatermarkPlan=" + dualWatermarkPlan);
+        assertEquals(Boolean.TRUE, dualWatermarkPlan.get("T-B"), "dualWatermarkPlan=" + dualWatermarkPlan);
+        assertEquals(Boolean.TRUE, dualWatermarkPlan.get("T-P"),
+                "DualWatermark change must trigger T-P: " + dualWatermarkPlan);
+
         Map<String, Object> lodRollupPlan = asMap(parseJson((String) classify.invoke(
                 null, List.of("voxelc-lod/src/main/java/dev/voxelc/lod/rollup/PorterDuffPyramidRollup.java"))));
         assertEquals(Boolean.TRUE, lodRollupPlan.get("T-A"), "lodRollupPlan=" + lodRollupPlan);
@@ -517,6 +544,30 @@ final class E2aLiveAndProbeFlowTest {
         assertEquals(Boolean.FALSE, testOnlyPlan.get("T-B"), "src/test must remain pure L0: " + testOnlyPlan);
         assertEquals(Boolean.FALSE, testOnlyPlan.get("T-P"), "src/test must remain pure L0: " + testOnlyPlan);
         assertEquals(List.of("L0"), asList(testOnlyPlan.get("lanes")), "testOnlyPlan=" + testOnlyPlan);
+    }
+
+    @Test
+    void e2aPlanCliFilesFlagRoutesLodControlAndSchemaPaths(@TempDir Path tempDir) throws Exception {
+        RunOutcome lodRes = runCli(tempDir, 1, "e2a-plan", "--files",
+                "voxelc-lod/src/main/java/dev/voxelc/lod/control/CutSetMaskSolver.java");
+        assertEquals(0, lodRes.rc(), "stderr=" + lodRes.stderr() + " out=" + lodRes.stdout());
+        Map<String, Object> lodJson = asMap(parseJson(lodRes.stdout()));
+        assertEquals(Boolean.TRUE, lodJson.get("T-A"), "lodJson=" + lodJson);
+        assertEquals(Boolean.TRUE, lodJson.get("T-B"), "lodJson=" + lodJson);
+        assertEquals(Boolean.TRUE, lodJson.get("T-P"), "lodJson=" + lodJson);
+        assertEquals(List.of("T-A", "T-B", "T-P"), asList(lodJson.get("lanes")), "lodJson=" + lodJson);
+
+        RunOutcome schemaRes = runCli(tempDir, 1, "e2a-plan", "--files",
+                "voxelc-schema/src/main/java/dev/voxelc/schema/PackedNodeKey.java");
+        assertEquals(0, schemaRes.rc(), "stderr=" + schemaRes.stderr() + " out=" + schemaRes.stdout());
+        Map<String, Object> schemaJson = asMap(parseJson(schemaRes.stdout()));
+        assertEquals(Boolean.TRUE, schemaJson.get("T-A"), "schemaJson=" + schemaJson);
+        assertEquals(Boolean.TRUE, schemaJson.get("T-B"), "schemaJson=" + schemaJson);
+        assertEquals(Boolean.FALSE, schemaJson.get("T-P"), "schemaJson=" + schemaJson);
+        assertEquals(List.of("T-A", "T-B"), asList(schemaJson.get("lanes")), "schemaJson=" + schemaJson);
+
+        RunOutcome emptyFiles = runCli(tempDir, 1, "e2a-plan", "--files");
+        assertEquals(2, emptyFiles.rc(), "Missing --files value must exit 2");
     }
 
     // -------------------------------------------------------------------------

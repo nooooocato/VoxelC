@@ -1,0 +1,251 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build-release-artifacts:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build 3-OS release JARs, standalone voxelc-agent, and SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          MOD_VER="${TAG#v}"
+          mkdir -p dist
+
+          for TARGET_OS in windows linux macos; do
+            echo "=== Building & verifying release JAR for targetOs=${TARGET_OS} (version=${MOD_VER}) ==="
+            rm -f voxelc-adapter/build/libs/voxelc-*.jar
+            ./gradlew :voxelc-adapter:jar :voxelc-adapter:contractTest \
+              --tests "*ReleaseJarPurityTest" \
+              -Pvoxelc.targetOs="${TARGET_OS}" \
+              -Pmod_version="${MOD_VER}" \
+              --no-daemon
+            SRC_JAR="voxelc-adapter/build/libs/voxelc-${MOD_VER}.jar"
+            if [ ! -f "$SRC_JAR" ]; then
+              echo "::error::Expected release JAR not found: $SRC_JAR"
+              exit 1
+            fi
+            cp "$SRC_JAR" "dist/voxelc-${TAG}-${TARGET_OS}.jar"
+          done
+
+          echo "=== Building standalone voxelc-agent JAR (version=${MOD_VER}) ==="
+          ./gradlew :voxelc-agent:jar -Pmod_version="${MOD_VER}" --no-daemon
+          AGENT_JAR="voxelc-agent/build/libs/voxelc-agent-${MOD_VER}.jar"
+          if [ ! -f "$AGENT_JAR" ]; then
+            echo "::error::Expected voxelc-agent JAR not found: $AGENT_JAR"
+            exit 1
+          fi
+          cp "$AGENT_JAR" "dist/voxelc-agent-${TAG}.jar"
+
+          (cd dist && sha256sum voxelc-*.jar | sort -k2 > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: voxelc-release-dist
+          path: dist/
+          retention-days: 7
+
+  native-load-smoke:
+    needs: build-release-artifacts
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            target_os: windows
+            ktx_lib: ktx.dll
+            slang_prefix: slang-compiler.dll
+          - runner: ubuntu-latest
+            target_os: linux
+            ktx_lib: libktx.so
+            slang_prefix: libslang-compiler.so
+          - runner: macos-latest
+            target_os: macos
+            ktx_lib: libktx.dylib
+            slang_prefix: libslang-compiler.
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: voxelc-release-dist
+          path: dist
+
+      - name: Set up JDK 25 (zero-Loom smoke)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Zero-Loom native System.load & LZ4 JiJ smoke check (${{ matrix.target_os }})
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          TARGET_OS: ${{ matrix.target_os }}
+          KTX_LIB: ${{ matrix.ktx_lib }}
+          SLANG_PREFIX: ${{ matrix.slang_prefix }}
+        run: |
+          set -euo pipefail
+          JAR_PATH="dist/voxelc-${TAG}-${TARGET_OS}.jar"
+          if [ ! -f "$JAR_PATH" ]; then
+            echo "::error::Missing release JAR for smoke test: $JAR_PATH"
+            exit 1
+          fi
+          SMOKE_DIR="${RUNNER_TEMP}/voxelc-native-smoke-${TARGET_OS}"
+          rm -rf "$SMOKE_DIR"
+          mkdir -p "$SMOKE_DIR"
+
+          cat > "${SMOKE_DIR}/ExtractAndVerify.java" <<'EOF'
+          import java.io.ByteArrayInputStream;
+          import java.nio.charset.StandardCharsets;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.util.zip.ZipEntry;
+          import java.util.zip.ZipInputStream;
+
+          public final class ExtractAndVerify {
+              public static void main(String[] args) throws Exception {
+                  Path jarPath = Path.of(args[0]);
+                  Path outDir = Path.of(args[1]);
+                  String ktxLib = args[2];
+                  String slangPrefix = args[3];
+                  boolean foundLz4 = false;
+                  String resolvedSlangLib = null;
+                  int extractedLibs = 0;
+
+                  try (ZipInputStream outer = new ZipInputStream(Files.newInputStream(jarPath))) {
+                      ZipEntry entry;
+                      while ((entry = outer.getNextEntry()) != null) {
+                          String name = entry.getName();
+                          if (!entry.isDirectory() && name.startsWith("META-INF/jars/") && name.endsWith(".jar")) {
+                              byte[] nestedBytes = outer.readAllBytes();
+                              try (ZipInputStream inner = new ZipInputStream(new ByteArrayInputStream(nestedBytes))) {
+                                  ZipEntry innerEntry;
+                                  while ((innerEntry = inner.getNextEntry()) != null) {
+                                      String innerName = innerEntry.getName();
+                                      if ("net/jpountz/lz4/LZ4Factory.class".equals(innerName)) {
+                                          foundLz4 = true;
+                                      }
+                                      if (!innerEntry.isDirectory() && isNativeLib(innerName)) {
+                                          String fileName = innerName.substring(innerName.lastIndexOf('/') + 1);
+                                          Files.write(outDir.resolve(fileName), inner.readAllBytes());
+                                          extractedLibs++;
+                                          if (fileName.startsWith(slangPrefix)) {
+                                              resolvedSlangLib = fileName;
+                                          }
+                                      }
+                                      inner.closeEntry();
+                                  }
+                              }
+                          }
+                          outer.closeEntry();
+                      }
+                  }
+                  if (!foundLz4) {
+                      throw new IllegalStateException("Missing net/jpountz/lz4/LZ4Factory.class in nested JiJ jars");
+                  }
+                  if (!Files.isRegularFile(outDir.resolve(ktxLib))) {
+                      throw new IllegalStateException("Missing expected KTX native library: " + ktxLib);
+                  }
+                  if (resolvedSlangLib == null || !Files.isRegularFile(outDir.resolve(resolvedSlangLib))) {
+                      throw new IllegalStateException("Missing expected Slang native library matching prefix: " + slangPrefix);
+                  }
+                  Files.writeString(outDir.resolve("resolved-slang.txt"), resolvedSlangLib, StandardCharsets.UTF_8);
+                  System.out.println("Extracted " + extractedLibs + " native library files (" + ktxLib + ", " + resolvedSlangLib + "); LZ4Factory.class verified.");
+              }
+
+              private static boolean isNativeLib(String name) {
+                  return name.endsWith(".dll") || name.endsWith(".dylib")
+                          || name.endsWith(".so") || name.contains(".so.");
+              }
+          }
+          EOF
+
+          cat > "${SMOKE_DIR}/LoadNatives.java" <<'EOF'
+          import java.nio.file.Path;
+
+          public final class LoadNatives {
+              public static void main(String[] args) {
+                  Path dir = Path.of(args[0]).toAbsolutePath().normalize();
+                  for (int i = 1; i < args.length; i++) {
+                      Path lib = dir.resolve(args[i]);
+                      System.out.println("Loading native library: " + lib);
+                      System.load(lib.toString());
+                      System.out.println("Loaded successfully: " + lib.getFileName());
+                  }
+              }
+          }
+          EOF
+
+          if [ "$TARGET_OS" = "windows" ]; then
+            WIN_SMOKE_DIR="$(cygpath -w "$SMOKE_DIR")"
+            POSIX_SMOKE_DIR="$(cygpath -u "$SMOKE_DIR")"
+            java "${WIN_SMOKE_DIR}\\ExtractAndVerify.java" "$JAR_PATH" "$WIN_SMOKE_DIR" "$KTX_LIB" "$SLANG_PREFIX"
+            SLANG_LIB="$(tr -d '\r\n' < "${SMOKE_DIR}/resolved-slang.txt")"
+            export PATH="${POSIX_SMOKE_DIR}:${PATH}"
+            java --enable-native-access=ALL-UNNAMED "${WIN_SMOKE_DIR}\\LoadNatives.java" "$WIN_SMOKE_DIR" "$KTX_LIB" "$SLANG_LIB"
+          elif [ "$TARGET_OS" = "linux" ]; then
+            java "${SMOKE_DIR}/ExtractAndVerify.java" "$JAR_PATH" "$SMOKE_DIR" "$KTX_LIB" "$SLANG_PREFIX"
+            SLANG_LIB="$(tr -d '\r\n' < "${SMOKE_DIR}/resolved-slang.txt")"
+            export LD_LIBRARY_PATH="${SMOKE_DIR}:${LD_LIBRARY_PATH:-}"
+            java --enable-native-access=ALL-UNNAMED "${SMOKE_DIR}/LoadNatives.java" "$SMOKE_DIR" "$KTX_LIB" "$SLANG_LIB"
+          else
+            java "${SMOKE_DIR}/ExtractAndVerify.java" "$JAR_PATH" "$SMOKE_DIR" "$KTX_LIB" "$SLANG_PREFIX"
+            SLANG_LIB="$(tr -d '\r\n' < "${SMOKE_DIR}/resolved-slang.txt")"
+            export DYLD_LIBRARY_PATH="${SMOKE_DIR}:${DYLD_LIBRARY_PATH:-}"
+            java --enable-native-access=ALL-UNNAMED "${SMOKE_DIR}/LoadNatives.java" "$SMOKE_DIR" "$KTX_LIB" "$SLANG_LIB"
+          fi
+
+  publish-github-release:
+    needs:
+      - build-release-artifacts
+      - native-load-smoke
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: voxelc-release-dist
+          path: dist
+
+      - name: Verify SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" dist/* \
+            --title "VoxelC ${TAG}" \
+            --generate-notes

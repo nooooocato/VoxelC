@@ -5,9 +5,15 @@ plugins {
 }
 
 def currentOs = OperatingSystem.current()
+def hostArch = System.getProperty('os.arch', '').trim().toLowerCase(Locale.ROOT)
+def isHostArm64 = hostArch == 'aarch64' || hostArch == 'arm64'
+if (currentOs.isMacOsX() && !isHostArm64) {
+    throw new GradleException(
+            "Unsupported macOS host architecture '${hostArch}': VoxelC macOS support targets Apple Silicon (arm64) only.")
+}
 def lwjglNatives = currentOs.isWindows() ? 'natives-windows'
         : currentOs.isLinux() ? 'natives-linux'
-        : 'natives-macos'
+        : 'natives-macos-arm64'
 
 dependencies {
     api project(':voxelc-api')

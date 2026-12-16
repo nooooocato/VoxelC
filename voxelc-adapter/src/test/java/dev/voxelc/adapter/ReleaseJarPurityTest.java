@@ -30,8 +30,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <ol>
  *   <li>Contains zero dev-only debug/automation classes, zero automation Mixins, zero
  *       {@code META-INF/services} debug registrations, and zero bundled debug JARs;</li>
- *   <li>Bundles all 6 internal VoxelC modules plus standalone {@code lwjgl-ktx} + {@code slang-java}
- *       classes and host-OS native libraries in the release JAR;</li>
+ *   <li>Bundles all 6 internal VoxelC modules plus standalone {@code lz4-java}, {@code lwjgl-ktx},
+ *       and {@code slang-java} classes and target-OS native libraries ({@code voxelc.targetOs})
+ *       in the release JAR;</li>
  *   <li>Assigns strictly unique Fabric mod IDs to every nested {@code META-INF/jars/*.jar} entry
  *       so Fabric Loader never crashes on duplicate mod IDs.</li>
  * </ol>
@@ -121,13 +122,14 @@ final class ReleaseJarPurityTest {
         List<String> missingModJsonJars = new ArrayList<>();
         Set<String> outerDeclaredJars = new LinkedHashSet<>();
 
+        boolean hasLz4Class = false;
         boolean hasKtxClass = false;
         boolean hasKtxNative = false;
         boolean hasSlangClass = false;
         boolean hasSlangNative = false;
 
-        String expectedKtxNativeSuffix = expectedKtxNativeFileName();
-        String expectedSlangNativeSuffix = expectedSlangNativeFileName();
+        String targetOs = resolveTargetOs();
+        String expectedKtxNativeSuffix = expectedKtxNativePathSuffix(targetOs);
 
         try (ZipInputStream zis = new ZipInputStream(Files.newInputStream(jarPath))) {
             ZipEntry entry;
@@ -136,16 +138,19 @@ final class ReleaseJarPurityTest {
                 if (isForbiddenEntry(name)) {
                     violations.add(name);
                 }
+                if ("net/jpountz/lz4/LZ4Factory.class".equals(name)) {
+                    hasLz4Class = true;
+                }
                 if ("org/lwjgl/util/ktx/KTX.class".equals(name)) {
                     hasKtxClass = true;
                 }
-                if (name.endsWith("/" + expectedKtxNativeSuffix) || name.equals(expectedKtxNativeSuffix)) {
+                if (matchesNativePath(name, expectedKtxNativeSuffix)) {
                     hasKtxNative = true;
                 }
                 if ("io/github/refux/slang/GlobalSession.class".equals(name)) {
                     hasSlangClass = true;
                 }
-                if (name.endsWith("/" + expectedSlangNativeSuffix) || name.equals(expectedSlangNativeSuffix)) {
+                if (matchesSlangNative(name, targetOs)) {
                     hasSlangNative = true;
                 }
                 if ("fabric.mod.json".equals(name)) {
@@ -162,7 +167,8 @@ final class ReleaseJarPurityTest {
                     String fileName = name.substring("META-INF/jars/".length());
                     nestedJarNames.add(fileName);
                     byte[] nestedBytes = zis.readAllBytes();
-                    NestedJarScan scan = inspectNestedJar(nestedBytes, expectedKtxNativeSuffix, expectedSlangNativeSuffix);
+                    NestedJarScan scan = inspectNestedJar(nestedBytes, expectedKtxNativeSuffix, targetOs);
+                    hasLz4Class |= scan.hasLz4Class;
                     hasKtxClass |= scan.hasKtxClass;
                     hasKtxNative |= scan.hasKtxNative;
                     hasSlangClass |= scan.hasSlangClass;
@@ -192,16 +198,18 @@ final class ReleaseJarPurityTest {
                     + " missing required internal module JiJ prefix '" + requiredPrefix + "'; found: " + nestedJarNames);
         }
 
+        assertTrue(hasLz4Class, "Release JAR " + jarPath.getFileName()
+                + " must bundle net/jpountz/lz4/LZ4Factory.class via JiJ (nested jars: " + nestedJarNames + ")");
         assertTrue(hasKtxClass, "Release JAR " + jarPath.getFileName()
                 + " must bundle org/lwjgl/util/ktx/KTX.class (nested jars: " + nestedJarNames + ")");
         assertTrue(hasKtxNative, "Release JAR " + jarPath.getFileName()
-                + " must bundle host LWJGL KTX native '" + expectedKtxNativeSuffix
+                + " must bundle target-OS (" + targetOs + ") LWJGL KTX native '" + expectedKtxNativeSuffix
                 + "' (nested jars: " + nestedJarNames + ")");
         assertTrue(hasSlangClass, "Release JAR " + jarPath.getFileName()
                 + " must bundle io/github/refux/slang/GlobalSession.class (nested jars: " + nestedJarNames + ")");
         assertTrue(hasSlangNative, "Release JAR " + jarPath.getFileName()
-                + " must bundle host Slang native '" + expectedSlangNativeSuffix
-                + "' (nested jars: " + nestedJarNames + ")");
+                + " must bundle target-OS (" + targetOs + ") Slang compiler native (" + describeExpectedSlangNative(targetOs)
+                + ") (nested jars: " + nestedJarNames + ")");
 
         assertTrue(missingModJsonJars.isEmpty(),
                 "Every nested META-INF/jars/*.jar must carry a valid fabric.mod.json with id; missing: "
@@ -229,6 +237,7 @@ final class ReleaseJarPurityTest {
 
     private record NestedJarScan(
             String fabricModId,
+            boolean hasLz4Class,
             boolean hasKtxClass,
             boolean hasKtxNative,
             boolean hasSlangClass,
@@ -240,8 +249,9 @@ final class ReleaseJarPurityTest {
     private static NestedJarScan inspectNestedJar(
             byte[] nestedBytes,
             String expectedKtxNativeSuffix,
-            String expectedSlangNativeSuffix) throws IOException {
+            String targetOs) throws IOException {
         String modId = null;
+        boolean hasLz4Class = false;
         boolean hasKtxClass = false;
         boolean hasKtxNative = false;
         boolean hasSlangClass = false;
@@ -261,40 +271,71 @@ final class ReleaseJarPurityTest {
                     JsonElement idElem = obj.get("id");
                     assertNotNull(idElem, "Nested fabric.mod.json missing 'id': " + json);
                     modId = idElem.getAsString();
+                } else if ("net/jpountz/lz4/LZ4Factory.class".equals(name)) {
+                    hasLz4Class = true;
                 } else if ("org/lwjgl/util/ktx/KTX.class".equals(name)) {
                     hasKtxClass = true;
-                } else if (name.endsWith("/" + expectedKtxNativeSuffix) || name.equals(expectedKtxNativeSuffix)) {
+                } else if (matchesNativePath(name, expectedKtxNativeSuffix)) {
                     hasKtxNative = true;
                 } else if ("io/github/refux/slang/GlobalSession.class".equals(name)) {
                     hasSlangClass = true;
-                } else if (name.endsWith("/" + expectedSlangNativeSuffix) || name.equals(expectedSlangNativeSuffix)) {
+                } else if (matchesSlangNative(name, targetOs)) {
                     hasSlangNative = true;
                 }
                 inner.closeEntry();
             }
         }
-        return new NestedJarScan(modId, hasKtxClass, hasKtxNative, hasSlangClass, hasSlangNative, forbidden);
+        return new NestedJarScan(modId, hasLz4Class, hasKtxClass, hasKtxNative, hasSlangClass, hasSlangNative, forbidden);
     }
 
-    private static String expectedKtxNativeFileName() {
+    private static String resolveTargetOs() {
+        String prop = System.getProperty("voxelc.targetOs", "").trim().toLowerCase(Locale.ROOT);
+        if (!prop.isEmpty()) {
+            if ("macos-arm64".equals(prop) || "macos-aarch64".equals(prop)) {
+                return "macos";
+            }
+            return prop;
+        }
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         if (os.contains("win")) {
-            return "ktx.dll";
+            return "windows";
         }
         if (os.contains("mac")) {
-            return "libktx.dylib";
+            return "macos";
         }
-        return "libktx.so";
+        return "linux";
     }
 
-    private static String expectedSlangNativeFileName() {
-        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-        if (os.contains("win")) {
-            return "slang.dll";
-        }
-        if (os.contains("mac")) {
-            return "libslang.dylib";
-        }
-        return "libslang.so";
+    private static boolean matchesNativePath(String entryName, String expectedSuffix) {
+        return entryName.equals(expectedSuffix) || entryName.endsWith("/" + expectedSuffix);
+    }
+
+    private static String expectedKtxNativePathSuffix(String targetOs) {
+        return switch (targetOs) {
+            case "windows" -> "windows/x64/org/lwjgl/ktx/ktx.dll";
+            case "macos" -> "macos/arm64/org/lwjgl/ktx/libktx.dylib";
+            default -> "linux/x64/org/lwjgl/ktx/libktx.so";
+        };
+    }
+
+    private static boolean matchesSlangNative(String entryName, String targetOs) {
+        String fileName = entryName.substring(entryName.lastIndexOf('/') + 1);
+        return switch (targetOs) {
+            case "windows" -> entryName.contains("windows/x86_64/lib/")
+                    && ("slang-compiler.dll".equals(fileName) || "slang.dll".equals(fileName));
+            case "macos" -> entryName.contains("macos/aarch64/lib/")
+                    && ("libslang.dylib".equals(fileName)
+                    || (fileName.startsWith("libslang-compiler.") && fileName.endsWith(".dylib")));
+            default -> entryName.contains("linux/x86_64/lib/")
+                    && ("libslang.so".equals(fileName) || fileName.startsWith("libslang-compiler.so"));
+        };
+    }
+
+    private static String describeExpectedSlangNative(String targetOs) {
+        return switch (targetOs) {
+            case "windows" -> "windows/x86_64/lib/slang-compiler.dll";
+            case "macos" -> "macos/aarch64/lib/libslang-compiler.*.dylib";
+            default -> "linux/x86_64/lib/libslang-compiler.so*";
+        };
     }
 }

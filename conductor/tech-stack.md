@@ -2,12 +2,14 @@
 
 ## Build System & Runtime
 - **Build Tool**: Gradle `9.8.2` (Wrapper, `org.gradle.parallel=true`, `org.gradle.configuration-cache=true`, `org.gradle.jvmargs=-Xmx2G`)
-- **Multi-Module Layout (8 Modules)**:
-  - `voxelc-api`: Public SPI, live host ports (`HostGraphicsPort`, `HostClientPort`), immutable value contracts & zero-alloc no-op defaults
+- **Multi-Module Layout (10 Modules)**:
+  - `voxelc-api`: Public SPI, live host ports (`HostGraphicsPort`, `HostClientPort`), immutable value contracts & zero-alloc no-op defaults (sole module on `-Xbootclasspath/a`)
+  - `voxelc-schema`: Zero-dependency pure-JDK 25 shared binary layouts, world flags, meshing, section-view, and visibility primitives (never on `-Xbootclasspath/a`)
+  - `voxelc-lod`: Pure-JDK 25 LOD downsampling, `.vclod5` codecs/storage (behind 2-method `BlockCompressor` SPI), and isolated child-JVM `HeadlessMcaBakerMain`
   - `voxelc-texture`: Pure Vulkan-free & Minecraft-free KTX2 + Basis Universal (`UASTC`/`ETC1S`) texture encoding, coverage-preserving mipmap & macro-block baking, and persistent pack-scoped disk cache
   - `voxelc-shader-compiler`: Pure Vulkan-free Slang compilation, virtual overlay, disk cache & offline SPIR-V inspection
   - `voxelc-core`: Pure Vulkan compute rendering engine (+ `java-test-fixtures`)
-  - `voxelc-adapter`: Fabric mod entrypoint, Mixins, Minecraft/Renderpearl integration
+  - `voxelc-adapter`: Fabric mod entrypoint, Mixins, Minecraft/Renderpearl integration (injects JiJ `at.yawk.lz4:lz4-java` `BlockCompressor` into `voxelc-lod` and bundles target-OS `lwjgl-ktx` + `slang-java-natives` for `windows` x64, `linux` x64, or `macos` arm64)
   - `voxelc-agent`: Standalone `-javaagent` diagnostics & Web Inspector JAR
   - `voxelc-debug-core` & `voxelc-debug-fabric`: Dev-only (`0 B` in release JAR) closed-loop rendering debug harness, N+3 pass capture, pixel X-ray & `.voxelc-repro` replay
 - **Dependency Management**: Centralized Gradle Version Catalog (`gradle/libs.versions.toml`)
@@ -46,7 +48,7 @@
 ## Testing, Quality Gates & Profiling
 - **Unit Testing**: JUnit Jupiter `5.12.2` + `org.junit.platform:junit-platform-launcher`
 - **Test Doubles**: Gradle `java-test-fixtures` (`dev.voxelc.testutil.*`)
-- **Complexity Gate (PMD 7.19.0)**: Blocking method-level `CyclomaticComplexity` gate (`config/pmd/ci-blocking-ruleset.xml`: `methodReportLevel=80`, `classReportLevel=999999`) wired into `./gradlew check` across all 8 modules (`pmdBlockingMain` / `pmdBlockingClient`), paired with observational complexity & ArchUnit cycle radar in `./gradlew repoAtlas` (`config/pmd/complexity-ruleset.xml`)
-- **Duplication Gate**: `npx jscpd` (`--threshold 3` across all 8 modules for Java and Slang/HLSL)
-- **CI & Static Metrics Gate**: GitHub Actions (GPU-free headless Gradle build, JUnit 5 test suite, blocking method-level PMD gate, Slang SPIR-V/PTX `ShaderStaticMetricsReportTest` ceiling assertions, `jscpd` gate)
+- **Complexity Gate (PMD 7.19.0)**: Blocking method-level `CyclomaticComplexity` gate (`config/pmd/ci-blocking-ruleset.xml`: `methodReportLevel=80`, `classReportLevel=999999`) wired into `./gradlew check` across all 10 modules (`pmdBlockingMain` / `pmdBlockingClient`) plus `tools/*.java` (`pmdBlockingTools`), paired with observational complexity & ArchUnit cycle radar in `./gradlew repoAtlas` (`config/pmd/complexity-ruleset.xml`)
+- **Duplication Gate**: `npx jscpd` derived from `settings.gradle` across all 10 modules — blocking `--threshold 1.5` strictly on production sources (`src/main` + `src/client`) + `tools/`, with `src/test` + `src/testFixtures` reported observationally
+- **CI, Release & Static Metrics Gate**: GitHub Actions `.github/workflows/ci.yml` (GPU-free headless Gradle build, JUnit 5 test suite, blocking PMD gate, `[GATE-EDIT]` diff-guard for `tools/E2aGateThresholds.java`, Slang SPIR-V/PTX `ShaderStaticMetricsReportTest`, decoupled `jscpd <= 1.5%` gate) and `.github/workflows/release.yml` (3-OS `windows`/`linux`/`macos` arm64 release JARs + `voxelc-agent` + `SHA256SUMS.txt` + zero-Loom 3-OS native `System.load` smoke check)
 - **Local GPU Debugging & 4-Lane Verification**: Real-GPU Minecraft 26.3 client runs (Lane-1 `gpuSmoke` headless SyncVal+VVL+ISA, Lane-2 `runClientVvl` with `720p` single-slab `TemporalBurstRecorder` + pure-Java `TemporalOscilloscope` on persisted 3D `voxelc_autotest_terrain`, Lane-3 `runClientSyncVal` submit-time `SyncVal` with `VoxelC::*` `VK_EXT_debug_utils` scoping, and Lane-4 `runClientWithAgent` VVL-free `e2a-live` performance verification), JDK 25 JEP 458 CLI (`tools/VoxelCDebugCli.java` + `tools/ProbeCommand.java` + `tools/E2aLiveCommand.java`: `probe`, `e2a-plan`, `e2a-run`, `e2a-live`, `verify-verdict`, `E2aWatchdog` + `ProcessHandle` anti-zombie teardown), `VK_KHR_pipeline_executable_properties` ISA inspection, and optional vendor GPU profilers (NVIDIA Nsight Graphics / AMD RGP)

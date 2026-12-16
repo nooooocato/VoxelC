@@ -435,4 +435,75 @@ final class CowSnapshotAndStreamingBridgeTest {
                 sx, sy, sz, -64, 384, 1L, 1L, centerOnlyAir, 0,
                 states, biomes, sky, block);
     }
+
+    @Test
+    void unloadedHorizontalNeighborLightHaloFallsBackOnSunlitFrontierWithoutCaveLeak() {
+        // 1. Sunlit isolated chunk: center (dx=0, dz=0) + west neighbor (dx=-1, dz=0) loaded;
+        //    east/north/south/diagonal neighbors are unloaded (chunk == null -> 0x00 in halo).
+        byte[] sunlitHalo = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        // Solid cliff at x=15, y=0..9 has 0x00 light; open sky at y=10..16 has sky=15.
+        for (int ly = 10; ly <= 16; ly++) {
+            for (int lz = 0; lz < 16; lz++) {
+                for (int lx = 0; lx < 16; lx++) {
+                    sunlitHalo[VoxelSectionSnapshot.index(lx, ly, lz)] = (byte) (15 << 4);
+                }
+            }
+        }
+        // Full-height solid rock column at (x=15, z=0) has sky=0 across y=0..16 (must fall back to centerMaxSky=15).
+        for (int ly = 0; ly <= 16; ly++) {
+            sunlitHalo[VoxelSectionSnapshot.index(15, ly, 0)] = 0;
+        }
+        // Loaded west neighbor (dx=-1, dz=0 -> lx=-1) has distinct light sky=7, blk=3 that MUST NOT be overwritten!
+        for (int ly = -1; ly <= 16; ly++) {
+            for (int lz = 0; lz < 16; lz++) {
+                sunlitHalo[VoxelSectionSnapshot.index(-1, ly, lz)] = (byte) ((7 << 4) | 3);
+            }
+        }
+        int loadedCenterAndWest = (1 << 4) | (1 << 3); // (dx=0,dz=0) and (dx=-1,dz=0)
+        CowSectionSnapshot.fillUnloadedHorizontalLightHalo(sunlitHalo, loadedCenterAndWest, true, true);
+
+        // Unloaded east cliff wall (lx=16, ly=3, lz=5) must get non-zero sky light (no pitch-black wall!)
+        int eastCliffLight = sunlitHalo[VoxelSectionSnapshot.index(16, 3, 5)] & 0xFF;
+        assertEquals(15, eastCliffLight >>> 4,
+                "Sunlit cliff border facing unloaded east chunk must inherit sky light instead of 0x00");
+        // Full-height solid rock column (lx=16, ly=8, lz=0) in sunlit section falls back to centerMaxSky=15
+        int eastTallRockLight = sunlitHalo[VoxelSectionSnapshot.index(16, 8, 0)] & 0xFF;
+        assertEquals(15, eastTallRockLight >>> 4,
+                "Full-height border column in sunlit section must fall back to centerMaxSky");
+        // Unloaded north/south/diagonal corners must also be lit
+        assertEquals(15, (sunlitHalo[VoxelSectionSnapshot.index(5, 4, -1)] & 0xFF) >>> 4);
+        assertEquals(15, (sunlitHalo[VoxelSectionSnapshot.index(5, 4, 16)] & 0xFF) >>> 4);
+        assertEquals(15, (sunlitHalo[VoxelSectionSnapshot.index(16, 4, 16)] & 0xFF) >>> 4);
+        // Loaded west neighbor slab MUST remain untouched
+        assertEquals((7 << 4) | 3, sunlitHalo[VoxelSectionSnapshot.index(-1, 4, 5)] & 0xFF,
+                "Loaded horizontal neighbor halo slab must never be overwritten");
+
+        // 2. Dark underground cave section (hasSkyLight=true, centerMaxSky=0): sky MUST remain strictly 0!
+        byte[] caveHalo = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        caveHalo[VoxelSectionSnapshot.index(15, 4, 4)] = (byte) 11; // torch block light only, sky=0
+        int loadedCenterOnly = 1 << 4;
+        CowSectionSnapshot.fillUnloadedHorizontalLightHalo(caveHalo, loadedCenterOnly, true, true);
+
+        for (int ly = -1; ly <= 16; ly++) {
+            for (int lz = -1; lz <= 16; lz++) {
+                int eastPacked = caveHalo[VoxelSectionSnapshot.index(16, ly, lz)] & 0xFF;
+                int westPacked = caveHalo[VoxelSectionSnapshot.index(-1, ly, lz)] & 0xFF;
+                assertEquals(0, eastPacked >>> 4,
+                        "Dark underground section (centerMaxSky=0) must never leak sky light into unloaded east halo");
+                assertEquals(0, westPacked >>> 4,
+                        "Dark underground section (centerMaxSky=0) must never leak sky light into unloaded west halo");
+            }
+        }
+        assertEquals(11, caveHalo[VoxelSectionSnapshot.index(16, 4, 4)] & 0xF,
+                "Block light at interior border should carry across unloaded halo");
+        assertEquals(0, caveHalo[VoxelSectionSnapshot.index(16, 10, 10)] & 0xFF,
+                "Completely dark cave border must stay 0x00");
+
+        // 3. Nether/End (hasSkyLight=false): unloaded halo must keep sky == 0 even if stray sky bits exist
+        byte[] netherHalo = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        netherHalo[VoxelSectionSnapshot.index(15, 5, 5)] = (byte) 12; // glowstone block light
+        CowSectionSnapshot.fillUnloadedHorizontalLightHalo(netherHalo, loadedCenterOnly, true, false);
+        assertEquals(0, (netherHalo[VoxelSectionSnapshot.index(16, 5, 5)] & 0xFF) >>> 4);
+        assertEquals(12, netherHalo[VoxelSectionSnapshot.index(16, 5, 5)] & 0xF);
+    }
 }

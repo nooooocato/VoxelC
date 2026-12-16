@@ -53,6 +53,8 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
     private static final DataLayer FULL_SKY_LIGHT = new DataLayer(15);
     private static final byte[] EMPTY_LIGHT_HALO = new byte[VoxelSectionSnapshot.HALO_VOLUME];
     private static final int BORDER_HALO_VOLUME = 1736; // 18^3 - 16^3
+    private static final int CARDINAL_HORIZONTAL_COLUMNS_MASK = (1 << 1) | (1 << 3) | (1 << 5) | (1 << 7);
+    private static final int ALL_HORIZONTAL_COLUMNS_MASK = 0x1EF;
     private static final int DEFAULT_BIOME_BLEND_RADIUS = 2;
     private static final int MAX_POOLED_BUFFERS = 256;
 
@@ -402,6 +404,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
         LayerLightEventListener blockListener = lightEngine != null ? lightEngine.getLayerListener(LightLayer.BLOCK) : null;
 
         int residentMask = (1 << 2) | (1 << 3);
+        int loadedColumnsMask = 1 << 4;
         for (int dx = -1; dx <= 1; dx++) {
             int ncx = sx + dx;
             for (int dz = -1; dz <= 1; dz++) {
@@ -410,6 +413,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                 LevelChunk chunk = (dx == 0 && dz == 0)
                         ? centerChunk : level.getChunkSource().getChunk(ncx, ncz, ChunkStatus.FULL, false);
                 if (chunk != null) {
+                    loadedColumnsMask |= 1 << ((dz + 1) * 3 + (dx + 1));
                     if (dx == 1 && dz == 0) residentMask |= 1;
                     else if (dx == -1 && dz == 0) residentMask |= 2;
                     else if (dx == 0 && dz == 1) residentMask |= 16;
@@ -476,6 +480,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                 }
             }
         }
+        fillUnloadedHorizontalLightHalo(packedLightHalo, loadedColumnsMask, !macroFastPath, hasSkyLight);
 
         CowSectionSnapshot snapshot = new CowSectionSnapshot(
                 sx, sy, sz, level.getMinY(), level.getHeight(), worldEpoch, generation, false,
@@ -530,18 +535,28 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
         boolean hasSkyLight = level.dimensionType().hasSkyLight();
         int maxSectionY = level.getMaxSectionY();
         byte[] packedLightHalo = acquirePooledLightHalo();
+        int residentMask = (1 << 2) | (1 << 3);
+        int loadedColumnsMask = 0;
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
                 if (level.getChunkSource().getChunk(sx + dx, sz + dz, ChunkStatus.FULL, false) == null) continue;
+                loadedColumnsMask |= 1 << ((dz + 1) * 3 + (dx + 1));
+                if (dx == 1 && dz == 0) residentMask |= 1;
+                else if (dx == -1 && dz == 0) residentMask |= 2;
+                else if (dx == 0 && dz == 1) residentMask |= 16;
+                else if (dx == 0 && dz == -1) residentMask |= 32;
                 for (int dy = -1; dy <= 1; dy++) {
                     packNeighborLightIntoHalo(skyListener, blockListener, hasSkyLight,
                             sx + dx, sy + dy, sz + dz, maxSectionY, dx, dy, dz, packedLightHalo);
                 }
             }
         }
+        if ((loadedColumnsMask & (1 << 4)) != 0) {
+            fillUnloadedHorizontalLightHalo(packedLightHalo, loadedColumnsMask, true, hasSkyLight);
+        }
         return new CowSectionSnapshot(
                 sx, sy, sz, level.getMinY(), level.getHeight(), worldEpoch, generation, false,
-                0, 0x3F, hasSkyLight, level.cardinalLighting(),
+                0, residentMask, hasSkyLight, level.cardinalLighting(),
                 null, null, null, 0, 0, packedLightHalo);
     }
 
@@ -737,6 +752,85 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                     int sky = skyDl != null ? (skyDl.get(sxLocal, skyY, szLocal) & 0xF) : uniformSky;
                     int blk = blkDl != null ? (blkDl.get(sxLocal, syLocal, szLocal) & 0xF) : 0;
                     outHalo[rowBase + lx + 1] = (byte) ((sky << 4) | blk);
+                }
+            }
+        }
+    }
+
+    static void fillUnloadedHorizontalLightHalo(
+            byte[] packedLightHalo, int loadedColumnsMask, boolean fillDiagonals, boolean hasSkyLight) {
+        int requiredMask = fillDiagonals ? ALL_HORIZONTAL_COLUMNS_MASK : CARDINAL_HORIZONTAL_COLUMNS_MASK;
+        if ((loadedColumnsMask & requiredMask) == requiredMask) {
+            return;
+        }
+        int centerMaxSky = hasSkyLight ? findCenterMaxSkyWithTopHalo(packedLightHalo) : 0;
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if ((dx == 0 && dz == 0) || (!fillDiagonals && dx != 0 && dz != 0)) {
+                    continue;
+                }
+                int colBit = 1 << ((dz + 1) * 3 + (dx + 1));
+                if ((loadedColumnsMask & colBit) == 0) {
+                    fillUnloadedColumnLightHalo(packedLightHalo, dx, dz, hasSkyLight, centerMaxSky);
+                }
+            }
+        }
+    }
+
+    private static int findCenterMaxSkyWithTopHalo(byte[] halo) {
+        int maxSky = 0;
+        for (int ly = 16; ly >= 0; ly--) {
+            int yBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE;
+            for (int lz = 0; lz < 16; lz++) {
+                int rowBase = yBase + (lz + 1) * VoxelSectionSnapshot.HALO_DIM + 1;
+                for (int lx = 0; lx < 16; lx++) {
+                    int sky = (halo[rowBase + lx] >>> 4) & 0xF;
+                    if (sky > maxSky) {
+                        maxSky = sky;
+                        if (maxSky == 15) {
+                            return 15;
+                        }
+                    }
+                }
+            }
+        }
+        return maxSky;
+    }
+
+    private static void fillUnloadedColumnLightHalo(
+            byte[] halo, int dx, int dz, boolean hasSkyLight, int centerMaxSky) {
+        int lx0 = dx < 0 ? -1 : (dx > 0 ? 16 : 0);
+        int lx1 = dx < 0 ? -1 : (dx > 0 ? 16 : 15);
+        int lz0 = dz < 0 ? -1 : (dz > 0 ? 16 : 0);
+        int lz1 = dz < 0 ? -1 : (dz > 0 ? 16 : 15);
+        boolean fallbackSkyAllowed = hasSkyLight && centerMaxSky > 0;
+        for (int lz = lz0; lz <= lz1; lz++) {
+            int inZ = Math.clamp(lz, 0, 15);
+            int dstZOff = (lz + 1) * VoxelSectionSnapshot.HALO_DIM;
+            int srcZOff = (inZ + 1) * VoxelSectionSnapshot.HALO_DIM;
+            for (int lx = lx0; lx <= lx1; lx++) {
+                int inX = Math.clamp(lx, 0, 15);
+                int dstColOff = dstZOff + (lx + 1);
+                int srcColOff = srcZOff + (inX + 1);
+                int carrySky = 0;
+                for (int ly = 16; ly >= -1; ly--) {
+                    int inY = Math.clamp(ly, 0, 15);
+                    int pCur = halo[(inY + 1) * VoxelSectionSnapshot.HALO_SLICE + srcColOff] & 0xFF;
+                    int pUp = halo[(inY + 2) * VoxelSectionSnapshot.HALO_SLICE + srcColOff] & 0xFF;
+                    int curSky = Math.max(pCur >>> 4, pUp >>> 4);
+                    int curBlk = Math.max(pCur & 0xF, pUp & 0xF);
+                    if (curSky > 0) {
+                        carrySky = curSky;
+                    }
+                    int sky = 0;
+                    if (hasSkyLight) {
+                        if (curSky > 0) {
+                            sky = curSky;
+                        } else if (fallbackSkyAllowed) {
+                            sky = carrySky > 0 ? carrySky : centerMaxSky;
+                        }
+                    }
+                    halo[(ly + 1) * VoxelSectionSnapshot.HALO_SLICE + dstColOff] = (byte) ((sky << 4) | curBlk);
                 }
             }
         }

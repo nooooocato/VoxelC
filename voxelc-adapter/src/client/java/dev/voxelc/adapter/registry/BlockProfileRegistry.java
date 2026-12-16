@@ -11,8 +11,16 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.HoneyBlock;
+import net.minecraft.world.level.block.IceBlock;
+import net.minecraft.world.level.block.NetherPortalBlock;
 import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.SlimeBlock;
+import net.minecraft.world.level.block.StainedGlassBlock;
+import net.minecraft.world.level.block.StainedGlassPaneBlock;
+import net.minecraft.world.level.block.TintedGlassBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
@@ -249,7 +257,9 @@ public final class BlockProfileRegistry {
 
         int layer = fullSolid || state.canOcclude()
                 ? GeneralQuadLayout.LAYER_OPAQUE
-                : GeneralQuadLayout.LAYER_CUTOUT;
+                : (isTranslucentBlock(state)
+                        ? GeneralQuadLayout.LAYER_TRANSLUCENT
+                        : GeneralQuadLayout.LAYER_CUTOUT);
         return new BlockRenderProfile(
                 route,
                 layer,
@@ -259,6 +269,17 @@ public final class BlockProfileRegistry {
                 lightPermeable,
                 !fullSolid && shape == RenderShape.MODEL,
                 -1);
+    }
+
+    private static boolean isTranslucentBlock(BlockState state) {
+        Block block = state.getBlock();
+        return block instanceof IceBlock
+                || block instanceof SlimeBlock
+                || block instanceof HoneyBlock
+                || block instanceof StainedGlassBlock
+                || block instanceof StainedGlassPaneBlock
+                || block instanceof TintedGlassBlock
+                || block instanceof NetherPortalBlock;
     }
 
     private static boolean isLavaFluid(FluidState fluid) {

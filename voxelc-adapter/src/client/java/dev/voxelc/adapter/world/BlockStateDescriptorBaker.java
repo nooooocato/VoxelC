@@ -220,7 +220,8 @@ public final class BlockStateDescriptorBaker {
         flags = DecoArchetypeClassifier.classifyAndPack(state, block, blockId, flags, emission);
         int[] faceMat6 = new int[6];
         int faceTintMask6 = BlockStateFlagBit.BIOME_TINTED.isSet(flags)
-                ? (BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(flags) ? (1 << QuadDirection.UP.dir()) : 0x3F)
+                ? ((block == Blocks.GRASS_BLOCK || BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(flags))
+                        ? (1 << QuadDirection.UP.dir()) : 0x3F)
                 : 0;
         int topMatId = 0;
         int overlayMatId = 0;
@@ -469,13 +470,16 @@ public final class BlockStateDescriptorBaker {
         }
     }
 
-    private static boolean isVolumetricHighFillCutout(
+    static boolean isVolumetricHighFillCutout(
             BlockState state, BlockRenderProfile profile, long flags, float opaqueRatio) {
         if (state == null || profile == null
                 || profile.streamRoute() != BlockRenderProfile.StreamRoute.STREAM1_STATIC_MODEL
                 || profile.renderLayer() != GeneralQuadLayout.LAYER_CUTOUT
                 || profile.emissive()
                 || profile.cutoutLodTagOverride() >= 0) {
+            return false;
+        }
+        if (BlockStateFlagBit.GLASS_SHELL.isSet(flags) || isStrictFullCubeGlass(state)) {
             return false;
         }
         if ((flags & BlockStateFlagBit.FULL_OPAQUE_CUBE.mask()) == 0L
@@ -551,7 +555,13 @@ public final class BlockStateDescriptorBaker {
             if (faceMat6[QuadDirection.EAST.dir()] <= 0) {
                 faceMat6[QuadDirection.EAST.dir()] = faceMat6[QuadDirection.UP.dir()];
             }
-            if (BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(flags)) {
+            if (block == Blocks.GRASS_BLOCK) {
+                if (BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(flags)) {
+                    faceTintMask6 |= (1 << QuadDirection.UP.dir());
+                } else {
+                    faceTintMask6 = 1 << QuadDirection.UP.dir();
+                }
+            } else if (BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(flags)) {
                 faceTintMask6 |= (1 << QuadDirection.UP.dir());
             }
         }
@@ -680,7 +690,12 @@ public final class BlockStateDescriptorBaker {
             flags |= BlockStateFlagBit.THIN_OVERLAY.mask();
         }
         if (block == Blocks.GRASS_BLOCK) {
-            flags |= BlockStateFlagBit.BIOME_TINTED.mask() | BlockStateFlagBit.GRASS_SIDE_OVERLAY.mask();
+            boolean snowy = state.hasProperty(BlockStateProperties.SNOWY)
+                    && Boolean.TRUE.equals(state.getValue(BlockStateProperties.SNOWY));
+            flags |= BlockStateFlagBit.BIOME_TINTED.mask();
+            if (!snowy) {
+                flags |= BlockStateFlagBit.GRASS_SIDE_OVERLAY.mask();
+            }
         }
         return flags;
     }

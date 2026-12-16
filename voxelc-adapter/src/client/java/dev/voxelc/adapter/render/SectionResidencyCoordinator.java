@@ -38,6 +38,8 @@ import org.lwjgl.vulkan.VkCommandBuffer;
 public final class SectionResidencyCoordinator implements AutoCloseable {
 
     private static final int HORIZON_UNLOAD_MARGIN_CHUNKS = 2;
+    private static final double HARD_TELEPORT_DIST_SQ = 64.0 * 64.0;
+    private static final long POST_TELEPORT_IMMEDIATE_SWEEP_FRAMES = 8L;
 
     /** Callback notifying {@code CowSectionStreamDriver} when a resident {@code L0_LIVE} section is evicted. */
     @FunctionalInterface
@@ -95,6 +97,9 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private boolean pendingPrevSortDirty;
     private int lastRetentionCamSecX = Integer.MIN_VALUE;
     private int lastRetentionCamSecZ = Integer.MIN_VALUE;
+    private double lastRetentionCamX = Double.NaN;
+    private double lastRetentionCamZ = Double.NaN;
+    private long postTeleportImmediateSweepUntilFrame = Long.MIN_VALUE;
     private long lastRetentionCheckFrame = Long.MIN_VALUE;
     private long lastVisibilityPollFrame = Long.MIN_VALUE;
     private boolean closed;
@@ -559,16 +564,25 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         lastRetentionCheckFrame = frameIndex;
         int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
         int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
-        boolean teleported = lastRetentionCamSecX == Integer.MIN_VALUE
+        boolean hardTeleport = !Double.isNaN(lastRetentionCamX)
+                && ((camX - lastRetentionCamX) * (camX - lastRetentionCamX)
+                        + (camZ - lastRetentionCamZ) * (camZ - lastRetentionCamZ)) >= HARD_TELEPORT_DIST_SQ;
+        if (hardTeleport) {
+            postTeleportImmediateSweepUntilFrame = frameIndex + POST_TELEPORT_IMMEDIATE_SWEEP_FRAMES;
+        }
+        boolean inTeleportSweepWindow = hardTeleport || frameIndex <= postTeleportImmediateSweepUntilFrame;
+        boolean teleported = hardTeleport || lastRetentionCamSecX == Integer.MIN_VALUE
                 || Math.max(Math.abs(camSecX - lastRetentionCamSecX), Math.abs(camSecZ - lastRetentionCamSecZ)) >= 2;
-        if (!teleported && (frameIndex % 10L) != 0L) {
+        lastRetentionCamX = camX;
+        lastRetentionCamZ = camZ;
+        if (!inTeleportSweepWindow && !teleported && (frameIndex % 10L) != 0L) {
             return;
         }
         lastRetentionCamSecX = camSecX;
         lastRetentionCamSecZ = camSecZ;
         // Keep macro LODs across 360-deg horizon [0 .. max(liveRd, effectiveHorizonDist) + 2].
         // Keep ordinary L0_LIVE strictly bounded to liveRd + 2, and ONLY exempt columns explicitly
-        // tracked in RetainedLod0HandoffTracker within liveRd + 6 while VRAM utilization < 75%.
+        // tracked in RetainedLod0HandoffTracker within liveRd + 6 while VRAM utilization < 75% (bypassed on teleport).
         int horizonDist = LodParameterSolver.effectiveHorizonDistanceChunks(config);
         int retentionDist = Math.max(liveRdChunks, horizonDist) + HORIZON_UNLOAD_MARGIN_CHUNKS + 1;
         double maxUtil = arena.maxPoolUtilization();
@@ -579,15 +593,16 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         int maxRetainedLod0Dist = liveRdChunks <= 0
                 ? retentionDist
                 : Math.min(retentionDist, effectiveLiveRd + RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS);
-        ArenaEvictionListener retainedChecker =
-                (liveRdChunks > 0 && maxUtil < VmaRegionArena.PRESSURE_LOW_WATER) ? arenaEvictionListener : null;
+        ArenaEvictionListener retainedChecker = (!inTeleportSweepWindow
+                && liveRdChunks > 0 && maxUtil < VmaRegionArena.PRESSURE_LOW_WATER) ? arenaEvictionListener : null;
+        long graceFrames = inTeleportSweepWindow ? 0L : VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES;
         int evicted = arena.evictOutOfRetentionWithGraceByNode(
                 retentionDist,
                 retentionDist,
                 retentionDist,
                 maxLod0Dist,
                 frameIndex,
-                VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES,
+                graceFrames,
                 nk -> frustumPlanes != null
                         && SectionFrustumCuller.intersectsNode(frustumPlanes, nk, camX, camY, camZ),
                 (sx, sy, sz) -> {
@@ -742,6 +757,9 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         lastDispatchedSectionSlots = 0;
         lastRetentionCamSecX = Integer.MIN_VALUE;
         lastRetentionCamSecZ = Integer.MIN_VALUE;
+        lastRetentionCamX = Double.NaN;
+        lastRetentionCamZ = Double.NaN;
+        postTeleportImmediateSweepUntilFrame = Long.MIN_VALUE;
         lastRetentionCheckFrame = Long.MIN_VALUE;
         lastVisibilityPollFrame = Long.MIN_VALUE;
         lastHorizonStepCamX = Double.NaN;

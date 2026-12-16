@@ -36,8 +36,9 @@ public final class RetainedLod0HandoffTracker {
     /** Maximum consecutive incomplete atomic swap attempts once {@code L1} data is already in RAM before clean eviction. */
     public static final int MAX_SWAP_RETRY_ATTEMPTS = 4;
 
-    private static final int MAX_SWAP_CANDIDATES_PER_FRAME = 16;
+    private static final int MAX_SWAP_CANDIDATES_PER_FRAME = 64;
     private static final int MAX_PRESSURE_COLUMN_EVICTS_PER_FRAME = 16;
+    private static final double TELEPORT_THRESHOLD_SQ = 64.0 * 64.0;
     private static final long ABSENT_FRAME = Long.MIN_VALUE;
     private static final long UNSTAMPED_FRAME = Long.MIN_VALUE + 1L;
 
@@ -77,6 +78,8 @@ public final class RetainedLod0HandoffTracker {
     private final long[] swapSavedEmptyHi = new long[MAX_SWAP_CANDIDATES_PER_FRAME];
     private final long[] pressureEvictKeys = new long[MAX_PRESSURE_COLUMN_EVICTS_PER_FRAME];
     private final long[] pressureEvictScores = new long[MAX_PRESSURE_COLUMN_EVICTS_PER_FRAME];
+    private double lastCamX = Double.NaN;
+    private double lastCamZ = Double.NaN;
 
     public RetainedLod0HandoffTracker() {
         retainedFirstFrame.defaultReturnValue(ABSENT_FRAME);
@@ -122,6 +125,8 @@ public final class RetainedLod0HandoffTracker {
         retainedFirstFrame.clear();
         swapRetryNotBeforeFrame.clear();
         swapRetryAttempts.clear();
+        lastCamX = Double.NaN;
+        lastCamZ = Double.NaN;
     }
 
     /**
@@ -154,6 +159,11 @@ public final class RetainedLod0HandoffTracker {
             ColumnCoordPredicate isArchiveInFlight) {
         int camCx = Math.floorDiv((int) Math.floor(fieldInput.camX()), 16);
         int camCz = Math.floorDiv((int) Math.floor(fieldInput.camZ()), 16);
+        boolean teleported = !Double.isNaN(lastCamX)
+                && ((fieldInput.camX() - lastCamX) * (fieldInput.camX() - lastCamX)
+                        + (fieldInput.camZ() - lastCamZ) * (fieldInput.camZ() - lastCamZ)) >= TELEPORT_THRESHOLD_SQ;
+        lastCamX = fieldInput.camX();
+        lastCamZ = fieldInput.camZ();
         int minSecY = fieldInput.minSecY();
         int maxSecY = fieldInput.maxSecY();
         int swapCount = 0;
@@ -164,7 +174,7 @@ public final class RetainedLod0HandoffTracker {
             } else {
                 pruneReloadedStrandedAndExpired(
                         frameIndex, fieldInput, camCx, camCz, minSecY, maxSecY, liveRdDist, horizonMaxDist,
-                        diskCache, l0Mask, arenaBridge, isLiveLoadedInWorld, isArchiveInFlight);
+                        teleported, diskCache, l0Mask, arenaBridge, isLiveLoadedInWorld, isArchiveInFlight);
                 evictRetainedUnderVramPressure(
                         frameIndex, liveRdDist, camCx, camCz, fieldInput, frustumPlanes, l0Mask, arenaBridge);
                 if (diskCache.hasAnyKnownHorizonData()) {
@@ -207,11 +217,15 @@ public final class RetainedLod0HandoffTracker {
             int maxSecY,
             int liveRdDist,
             int horizonMaxDist,
+            boolean teleported,
             VclodRegionDiskCache diskCache,
             ColumnEmptyMaskTable l0Mask,
             ArenaBridge arenaBridge,
             ColumnCoordPredicate isLiveLoadedInWorld,
             ColumnCoordPredicate isArchiveInFlight) {
+        int warmMaxKeepCheb = Math.min(
+                Math.max(2, horizonMaxDist) + 2,
+                Math.max(2, liveRdDist) + 2);
         int maxKeepCheb = Math.min(
                 Math.max(2, horizonMaxDist) + 2,
                 Math.max(2, liveRdDist) + MAX_RETAIN_MARGIN_CHUNKS);
@@ -237,7 +251,9 @@ public final class RetainedLod0HandoffTracker {
                 continue;
             }
             int cheb = Math.max(Math.abs(cx - camCx), Math.abs(cz - camCz));
-            if (cheb > maxKeepCheb || (frameIndex - firstFrame) >= MAX_AWAIT_BAKE_FRAMES) {
+            if (cheb > maxKeepCheb
+                    || (teleported && cheb > warmMaxKeepCheb)
+                    || (frameIndex - firstFrame) >= MAX_AWAIT_BAKE_FRAMES) {
                 it.remove();
                 swapRetryNotBeforeFrame.remove(colKey);
                 swapRetryAttempts.remove(colKey);
@@ -275,7 +291,8 @@ public final class RetainedLod0HandoffTracker {
                     l0Mask.removeColumn(cx, cz);
                     arenaBridge.evictChunkColumn(cx, cz);
                 }
-            } else if (!hasAnyRenderableLod1InColumn(cx, cz, minSecY, maxSecY, diskCache)) {
+            } else if (cheb > warmMaxKeepCheb
+                    || !hasAnyRenderableLod1InColumn(cx, cz, minSecY, maxSecY, diskCache)) {
                 it.remove();
                 swapRetryNotBeforeFrame.remove(colKey);
                 swapRetryAttempts.remove(colKey);

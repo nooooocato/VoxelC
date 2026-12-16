@@ -56,6 +56,9 @@ final class CutSetCowReplacementPlanner {
             List<UploadTicket> uploads,
             List<CutSetMaskSolver.PlannedUpload> plannedUploads,
             boolean[] pendingWork) {
+        if (cache.derivedCount() == 0) {
+            return;
+        }
         int upgraded = 0;
         boolean retiredObsolete = false;
         for (PyramidResidencyCache.NodeEntry e : cache.allEntries()) {
@@ -107,7 +110,7 @@ final class CutSetCowReplacementPlanner {
      * background page rollup enriches an already-resident {@code L2..L4} super-node (e.g., folding newly
      * archived child {@code L1} columns into a partial {@code L2} ocean/cliff block).
      */
-    static void refreshUpdatedSuperNodesInPlace(
+    static boolean refreshUpdatedSuperNodesInPlace(
             long frameIndex,
             PyramidResidencyCache cache,
             PyramidDataSource dataSource,
@@ -119,6 +122,7 @@ final class CutSetCowReplacementPlanner {
             PrimitiveLongHashSet uploadedKeySet,
             boolean[] pendingWork) {
         int refreshed = 0;
+        boolean capped = false;
         for (PyramidResidencyCache.NodeEntry e : cache.allEntries()) {
             if (e.nodeShift <= 0
                     || e.derivedChild
@@ -136,6 +140,7 @@ final class CutSetCowReplacementPlanner {
             }
             if (refreshed >= MAX_SUPER_REFRESHES_PER_FRAME) {
                 pendingWork[0] = true;
+                capped = true;
                 break;
             }
             UploadTicket cow = new UploadTicket(
@@ -155,6 +160,48 @@ final class CutSetCowReplacementPlanner {
             preserveDormantHiddenOnCowReplace(e, unhideSet, hideSet);
             refreshed++;
         }
+        return !capped;
+    }
+
+    static void pruneUploadsUnderRetiredAncestors(
+            List<UploadTicket> uploads,
+            List<CutSetMaskSolver.PlannedUpload> plannedUploads,
+            List<CutSetMaskSolver.PlannedReparent> plannedReparents,
+            PrimitiveLongHashSet hideSet,
+            List<CutSetMaskSolver.PlannedHide> plannedHides,
+            PrimitiveLongHashSet retireSet) {
+        if (retireSet.isEmpty() || (plannedUploads.isEmpty() && plannedReparents.isEmpty())) {
+            return;
+        }
+        PrimitiveLongHashSet dropped = new PrimitiveLongHashSet(16);
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (CutSetMaskSolver.PlannedUpload pu : plannedUploads) {
+                long tk = pu.ticket().tieredNodeKey();
+                if (dropped.contains(tk)) {
+                    continue;
+                }
+                if (retireSet.contains(tk)
+                        || (pu.parentTieredKey() != PyramidResidencyCache.NO_PARENT
+                        && (retireSet.contains(pu.parentTieredKey()) || dropped.contains(pu.parentTieredKey())))) {
+                    dropped.add(tk);
+                    changed = true;
+                }
+            }
+        }
+        if (!plannedReparents.isEmpty()) {
+            plannedReparents.removeIf(pr -> retireSet.contains(pr.childTieredKey())
+                    || retireSet.contains(pr.newParentTieredKey())
+                    || dropped.contains(pr.newParentTieredKey()));
+        }
+        if (dropped.isEmpty()) {
+            return;
+        }
+        plannedUploads.removeIf(pu -> dropped.contains(pu.ticket().tieredNodeKey()));
+        uploads.removeIf(ut -> dropped.contains(ut.tieredNodeKey()));
+        hideSet.removeAll(dropped);
+        plannedHides.removeIf(ph -> dropped.contains(ph.tieredKey()));
     }
 
     private static void preserveDormantHiddenOnCowReplace(

@@ -722,4 +722,59 @@ final class LodContinuityAndFm2RegressionTest {
                 "MISSING_LRU rollback on a split covering live L0 must NEVER unhide L2 parent over L0_LIVE");
         assertFalse(arena.isActive(l2Key), "L2 parent covering L0_LIVE must not be active after rollback");
     }
+
+    @Test
+    void movingFramePacingSkipsUnchangedL0ReconcileAndWakesInstantlyWithZeroOverlap() {
+        InMemoryHorizonArenaOracle arena = new InMemoryHorizonArenaOracle();
+        NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(arena);
+        ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
+        ConfigurablePyramidDataSource ds = new ConfigurablePyramidDataSource();
+        ds.superReady = true;
+        ds.allowAllL1InBounds = true;
+        ds.revision = 1L;
+
+        // Converge initial horizon around x=-520, z=64 (maxActiveLod=3, L0 live at chunk (-32, 4, 4)).
+        long initL0Key = PackedNodeKey.withTier(PackedNodeKey.packLod0(-32, SURFACE_SEC_Y, 4), ResidencyTier.L0_LIVE);
+        arena.applyDelta(new CutSetDelta(1L, controller.worldEpoch(),
+                List.of(new UploadTicket(initL0Key, 0, 0, false, false, false, 32, 0, 1L)), null, null, null));
+        l0Mask.setSectionState(-32, SURFACE_SEC_Y, 4, true, false);
+        for (long f = 1L; f <= 8L; f++) {
+            controller.stepFrame(f, cameraAt(-520.0, 64.0, 4, 64, 3), l0Mask, ds);
+        }
+        assertEquals(0, arena.countActiveSpatialOverlaps());
+        long skipsBefore = controller.pacingState().skippedL0Reconciles();
+        long coarsenSkipsBefore = controller.pacingState().skippedCoarsenSweeps();
+        long refineSkipsBefore = controller.pacingState().skippedRefineSweeps();
+
+        // Smooth sub-2m movement across 6 moving frames (0.20 m/frame) with unchanged l0Mask & cache:
+        // reconcileL0Precedence must skip in O(1), and full-cache coarsen/refine sweeps must pace cleanly!
+        for (int i = 1; i <= 6; i++) {
+            LodDesiredField.CameraFieldInput movingCam = cameraAt(-520.0 + i * 0.20, 64.0, 4, 64, 3);
+            controller.stepFrame(10L + i, movingCam, l0Mask, ds);
+            assertEquals(0, arena.countActiveSpatialOverlaps());
+        }
+        assertTrue(controller.pacingState().skippedL0Reconciles() > skipsBefore,
+                "Unchanged l0Mask & cache must skip reconcileL0Precedence in O(1) on moving frames");
+        assertTrue(controller.pacingState().skippedCoarsenSweeps() > coarsenSkipsBefore,
+                "Sub-4m moving frames must pace full-cache collectCoarsenCandidates sweeps");
+        assertTrue(controller.pacingState().skippedRefineSweeps() > refineSkipsBefore,
+                "Sub-2m moving frames must pace full-cache admitPacedRefinements sweeps");
+
+        // Instant 0-lag wakeup on the EXACT frame a new L0 section uploads into an active SUPER node!
+        long super3Key = PackedNodeKey.withTier(PackedNodeKey.fromSection(3, 0, SURFACE_SEC_Y, 0), ResidencyTier.SUPER);
+        assertTrue(arena.isActive(super3Key), "Target SUPER(shift=3) must be resident & active before L0 arrives");
+        long newL0Key = PackedNodeKey.withTier(PackedNodeKey.packLod0(0, SURFACE_SEC_Y, 0), ResidencyTier.L0_LIVE);
+        arena.applyDelta(new CutSetDelta(20L, controller.worldEpoch(),
+                List.of(new UploadTicket(newL0Key, 0, 0, false, false, false, 32, 0, 20L)), null, null, null));
+        l0Mask.setSectionState(0, SURFACE_SEC_Y, 0, true, false);
+        long fullScansBeforeL0Add = controller.rootScanner().fullScans();
+
+        controller.stepFrame(20L, cameraAt(-518.6, 64.0, 4, 64, 3), l0Mask, ds);
+        assertEquals(0, arena.countActiveSpatialOverlaps(),
+                "O(1) L0 reconcile skip must wake on the EXACT frame l0Mask mutates (0 overlap lag)");
+        assertFalse(arena.isActive(super3Key),
+                "SUPER node straddling newly uploaded L0 section must hide/split immediately");
+        assertEquals(fullScansBeforeL0Add, controller.rootScanner().fullScans(),
+                "Adding a new live L0 section must NOT reset RootHorizonGridScanner to a full-grid scan");
+    }
 }

@@ -288,18 +288,18 @@ final class RetainedLod0HandoffTrackerTest {
                     "All-air/tombstone VCLOD column must evict retained L0_LIVE immediately");
             assertFalse(arena.containsSection(9, 4, 0));
 
-            // (d) Incomplete swap enters SWAP_RETRY_BACKOFF_FRAMES cooldown (0 l0Mask bumps during cooldown)
-            // and evicts cleanly after MAX_SWAP_RETRY_ATTEMPTS failed attempts.
-            assertTrue(arena.uploadSection(makeLiveLod0Payload(11, 4, 0, 300L, 0, 0)) != null);
-            l0Mask.setSectionState(11, 4, 0, true, false);
-            tracker.retainUnloadedColumn(11, 0);
-            diskCache.putColumnAtomic(11, 0, 0, 7, List.of(makeLod1Entry(11, 4, 0, 4)), 3_000L);
+            // (d) Incomplete swap within liveRd+2 enters SWAP_RETRY_BACKOFF_FRAMES cooldown
+            // (0 l0Mask bumps during cooldown) and evicts cleanly after MAX_SWAP_RETRY_ATTEMPTS failed attempts.
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(10, 4, 0, 300L, 0, 0)) != null);
+            l0Mask.setSectionState(10, 4, 0, true, false);
+            tracker.retainUnloadedColumn(10, 0);
+            diskCache.putColumnAtomic(10, 0, 0, 7, List.of(makeLod1Entry(10, 4, 0, 4)), 3_000L);
 
             // Attempt 1 on frame 300 -> fails coverage, restores l0Mask, schedules backoff until 306.
             tracker.reconcileAndStepHorizon(
                     300L, cam, 8, 32, null, false, false,
                     diskCache, l0Mask, uncoveredBridge, (_, _) -> false, (_, _) -> false);
-            assertTrue(tracker.isRetained(11, 0));
+            assertTrue(tracker.isRetained(10, 0));
             long verAfterFirstAttempt = l0Mask.mutationVersion();
 
             // Frames 301..305 inside backoff window -> strictly 0 l0Mask mutation bumps!
@@ -320,8 +320,8 @@ final class RetainedLod0HandoffTrackerTest {
             }
             assertEquals(0, tracker.retainedCount(),
                     "Repeatedly uncoverable retained column must evict cleanly after MAX_SWAP_RETRY_ATTEMPTS");
-            assertFalse(arena.containsSection(11, 4, 0));
-            assertFalse(l0Mask.isColumnLiveLoaded(11, 0));
+            assertFalse(arena.containsSection(10, 4, 0));
+            assertFalse(l0Mask.isColumnLiveLoaded(10, 0));
         }
     }
 
@@ -409,6 +409,79 @@ final class RetainedLod0HandoffTrackerTest {
                     "Explicitly retained L0_LIVE at cheb=12 (<= liveRd+6) must be exempted below 75% VRAM");
             assertFalse(arena.containsSection(16, 4, 0),
                     "Even tracked retained L0_LIVE past liveRd+6 (cheb=16) must be evicted");
+        }
+    }
+
+    @Test
+    void teleportEvictsStaleLod0ImmediatelyBypassingHotProtectionAndWarmColumnsNeverRetainPastLiveRdPlus2(
+            @TempDir Path tempDir) {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        VmaBufferFactory.ArenaCapacityConfig cap =
+                new VmaBufferFactory.ArenaCapacityConfig(65_536, 8_192, 256, 256, 256);
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir, Lz4BlockCompressor.fast());
+             VmaRegionArena arena = new VmaRegionArena(backend, cap);
+             SectionResidencyCoordinator coordinator = new SectionResidencyCoordinator(new SectionCompileHooks())) {
+            VclodPyramidDataSource source = new VclodPyramidDataSource(diskCache);
+            AdapterHorizonArenaPort port = new AdapterHorizonArenaPort(arena, source);
+            NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(port);
+            ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
+            RetainedLod0HandoffTracker tracker = new RetainedLod0HandoffTracker();
+            RetainedLod0HandoffTracker.ArenaBridge bridge = realBridge(arena, port, controller, source);
+
+            // (1) Warm column (11, 0) at cheb = liveRd + 3 (= 11) with loaded L1 data must NEVER stay retained.
+            // Cold column (12, 0) at cheb = 12 without loaded L1 (in-flight bake) MAY stay retained while stationary.
+            diskCache.putColumnAtomic(11, 0, 0, 7, List.of(makeLod1Entry(11, 4, 0, 4)), 1_000L);
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(11, 4, 0, 1L, 0, 0)) != null);
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(12, 4, 0, 1L, 0, 0)) != null);
+            l0Mask.setSectionState(11, 4, 0, true, false);
+            l0Mask.setSectionState(12, 4, 0, true, false);
+            tracker.retainUnloadedColumn(11, 0);
+            tracker.retainUnloadedColumn(12, 0);
+
+            LodDesiredField.CameraFieldInput originCam = new LodDesiredField.CameraFieldInput(
+                    8.0, 72.0, 8.0, 1.0, 0.0, 0.0, 70.0f, 70.0f, 720, 1.5f,
+                    8, 32, false, 1.0f, 12.0f, 4, 0, 7, true, 1.0f);
+            tracker.reconcileAndStepHorizon(
+                    1L, originCam, 8, 32, null, false, false,
+                    diskCache, l0Mask, bridge, (_, _) -> false, (cx, cz) -> cx == 12 && cz == 0);
+            assertFalse(tracker.isRetained(11, 0),
+                    "Warm column with loaded L1 at cheb >= liveRd+3 must be evicted immediately (staleL0 == 0)");
+            assertFalse(arena.containsSection(11, 4, 0));
+            assertFalse(l0Mask.isColumnLiveLoaded(11, 0));
+            assertTrue(tracker.isRetained(12, 0),
+                    "Cold column genuinely awaiting in-flight L1 bake at cheb=12 stays retained while stationary");
+
+            // (2) Camera teleport >= 64 m immediately evicts even in-flight cold retained columns at cheb >= liveRd+3!
+            LodDesiredField.CameraFieldInput teleportedCam = new LodDesiredField.CameraFieldInput(
+                    -72.0, 72.0, 8.0, 1.0, 0.0, 0.0, 70.0f, 70.0f, 720, 1.5f,
+                    8, 32, false, 1.0f, 12.0f, 4, 0, 7, true, 1.0f);
+            tracker.reconcileAndStepHorizon(
+                    2L, teleportedCam, 8, 32, null, false, false,
+                    diskCache, l0Mask, bridge, (_, _) -> false, (cx, cz) -> cx == 12 && cz == 0);
+            assertEquals(0, tracker.retainedCount(),
+                    "Teleport >= 64 m must immediately evict retained columns at cheb >= liveRd+3");
+            assertFalse(arena.containsSection(12, 4, 0));
+            assertFalse(l0Mask.isColumnLiveLoaded(12, 0));
+
+            // (3) SectionResidencyCoordinator bypasses HOT_SECTION_PROTECTION_FRAMES on teleport (>= 64 m)
+            // even for freshly-uploaded in-frustum L0_LIVE sections (idleFrames == 1)!
+            coordinator.bindArenaForTest(arena);
+            ConfigTable cfg = ConfigTable.defaults();
+            cfg.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 64, ConfigKey.LAYER_SESSION);
+            float[] allVisiblePlanes = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
+            for (int p = 0; p < 6; p++) {
+                allVisiblePlanes[p * 4 + 3] = 1_000_000.0f;
+            }
+            // Frame 10 at x=160 (chunk 10): upload fresh hot L0_LIVE at chunk (10, 4, 0).
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(10, 4, 0, 10L, 10, 0)) != null);
+            coordinator.evictRetentionSectionsIfDue(10L, cfg, 8, allVisiblePlanes, 168.0, 72.0, 8.0, false);
+            assertTrue(arena.containsSection(10, 4, 0));
+
+            // Frame 11: teleport 200 m back to x=-32 (chunk -2 -> cheb(10, -2) = 12 >= liveRd+3=11),
+            // with chunk (10, 4, 0) in-frustum and idleFrames == 1 << HOT_SECTION_PROTECTION_FRAMES (180)!
+            coordinator.evictRetentionSectionsIfDue(11L, cfg, 8, allVisiblePlanes, -24.0, 72.0, 8.0, false);
+            assertFalse(arena.containsSection(10, 4, 0),
+                    "Teleport >= 64 m must bypass HOT_SECTION_PROTECTION_FRAMES and sweep stale in-frustum L0_LIVE");
         }
     }
 }

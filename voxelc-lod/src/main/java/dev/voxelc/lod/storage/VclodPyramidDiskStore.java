@@ -443,7 +443,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     private final AtomicLong totalCloseFlushes = new AtomicLong(0L);
     private final AtomicInteger retiredSegmentCount = new AtomicInteger(0);
     private volatile long lastWriteOrMountNanos = System.nanoTime();
-    private volatile long lastCompactionNanos;
+    private volatile long lastCompactionNanos = lastWriteOrMountNanos;
     private volatile long compactionCooldownNanos = VclodSegmentCompactionPolicy.DEFAULT_COMPACTION_COOLDOWN_NANOS;
     private volatile long compactionQuietWindowNanos = VclodSegmentCompactionPolicy.DEFAULT_QUIET_WRITE_WINDOW_NANOS;
     private volatile boolean closed;
@@ -1326,6 +1326,8 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         this.compactionQuietWindowNanos = Math.max(0L, quietWindowNanos);
     }
 
+    void setLastCompactionNanosForTest(long nanos) { this.lastCompactionNanos = nanos; }
+
     /** Fast policy check indicating whether cooldown, quiet-write window, and fragmentation thresholds warrant compaction. */
     public boolean isCompactionDue() {
         synchronized (ioOwnerLock) {
@@ -1475,9 +1477,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         this.onQuadrantEvicted = listener;
     }
 
-    boolean isFine1mLruTracked(int regionX, int regionZ) {
-        return static1mLru.contains(VclodV5Codec.packPageKey(1, regionX, regionZ));
-    }
+    boolean isFine1mLruTracked(int regionX, int regionZ) { return static1mLru.contains(VclodV5Codec.packPageKey(1, regionX, regionZ)); }
 
     Path storeDir() { return storeDir; }
     long expectedOpticalPolicyHash() { return expectedOpticalPolicyHash; }
@@ -1595,7 +1595,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             acknowledgedRenderEpoch.set(Long.MAX_VALUE);
         }
         // Release ioOwnerLock while waiting for in-flight readers to unwind (prevents AB-BA deadlock).
-        long deadline = System.nanoTime() + 25_000_000L;
+        long deadline = System.nanoTime() + 10_000_000L;
         while (retiredSegmentCount.get() > 0 && System.nanoTime() < deadline) {
             reclaimQuiescedSegmentsOnIoThread();
             if (retiredSegmentCount.get() > 0) {
@@ -1660,12 +1660,12 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         }
         VclodFine1mDowngrader.restoreMounted1mDiskLruLocked(
                 this, static1mLru, lruHint, hasLruHint, recoveredTornTail, onQuadrantEvicted);
-        lastWriteOrMountNanos = System.nanoTime();
+        long mountNanos = System.nanoTime();
+        lastWriteOrMountNanos = mountNanos;
+        lastCompactionNanos = mountNanos;
     }
 
-    private static long recordTotalBytes(int compLen) {
-        return VclodV5SegmentFormat.totalRecordBytes(compLen);
-    }
+    private static long recordTotalBytes(int compLen) { return VclodV5SegmentFormat.totalRecordBytes(compLen); }
 
     private void indexPut(long pageKey, PageLocation next) {
         PageLocation prev = directory.put(pageKey, next);

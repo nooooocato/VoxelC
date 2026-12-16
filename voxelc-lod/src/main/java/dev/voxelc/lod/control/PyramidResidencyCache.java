@@ -195,6 +195,7 @@ public final class PyramidResidencyCache {
     private int activeL1_1mCount;
     private int activeL1_2mCount;
     private int activeSuperCount;
+    private long mutationVersion;
 
     /** Clears all tracked residency state for a new world/dimension epoch. */
     public void resetForEpoch(long newWorldEpoch) {
@@ -213,6 +214,16 @@ public final class PyramidResidencyCache {
         this.activeL1_1mCount = 0;
         this.activeL1_2mCount = 0;
         this.activeSuperCount = 0;
+        this.mutationVersion++;
+    }
+
+    /** Monotonic version bumped on any register, retire, reparent, or visibility state mutation. */
+    long mutationVersion() {
+        return mutationVersion;
+    }
+
+    int derivedCount() {
+        return derivedCount;
     }
 
     void setLastFrameIndex(long frameIndex) {
@@ -320,6 +331,7 @@ public final class PyramidResidencyCache {
                 setEntryState(existing, initialState, hiddenByL0);
                 setEntryZoomBoosted(existing, zoomBoosted);
             }
+            mutationVersion++;
             return;
         }
         if (parentTieredKey != NO_PARENT) {
@@ -344,6 +356,7 @@ public final class PyramidResidencyCache {
                 ticket.estimatedVoxelQuads(), ticket.estimatedGeneralQuads());
         putEntry(entry);
         incrementCountersOnAdd(entry);
+        mutationVersion++;
     }
 
     /** Transitions a resident node to {@code DORMANT_HIDDEN} (stays pinned in GPU arena). */
@@ -356,6 +369,7 @@ public final class PyramidResidencyCache {
             return false;
         }
         setEntryState(e, NodeResidencyState.DORMANT_HIDDEN, hiddenByL0);
+        mutationVersion++;
         return true;
     }
 
@@ -371,20 +385,23 @@ public final class PyramidResidencyCache {
             return false;
         }
         setEntryState(e, NodeResidencyState.ACTIVE, false);
+        mutationVersion++;
         return true;
     }
 
     void setHadL0SkippedChild(long tieredKey, boolean skipped) {
         NodeEntry e = getEntry(tieredKey);
-        if (e != null) {
+        if (e != null && e.hadL0SkippedChild != skipped) {
             e.hadL0SkippedChild = skipped;
+            mutationVersion++;
         }
     }
 
     void setHiddenEmptyRefined(long tieredKey, boolean hiddenEmptyRefined) {
         NodeEntry e = getEntry(tieredKey);
-        if (e != null) {
+        if (e != null && e.hiddenEmptyRefined != hiddenEmptyRefined) {
             e.hiddenEmptyRefined = hiddenEmptyRefined;
+            mutationVersion++;
         }
     }
 
@@ -445,6 +462,7 @@ public final class PyramidResidencyCache {
                 fallbackL1RootCount++;
             }
         }
+        mutationVersion++;
         return true;
     }
 
@@ -472,6 +490,7 @@ public final class PyramidResidencyCache {
             }
         }
         quarantineExpiryByTieredKey.put(tieredKey, retireReadyFrame);
+        mutationVersion++;
         return true;
     }
 

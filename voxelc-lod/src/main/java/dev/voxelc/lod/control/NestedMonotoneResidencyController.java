@@ -54,6 +54,7 @@ public final class NestedMonotoneResidencyController {
     private final PyramidResidencyCache cache = new PyramidResidencyCache();
     private final DualWatermarkPressureController pressureController;
     private final RootHorizonGridScanner rootScanner = new RootHorizonGridScanner();
+    private final CutSetSolverPacingState pacingState = new CutSetSolverPacingState();
     private long worldEpoch;
     private int lastFailedCapacityCount;
     private boolean streamingFrozen;
@@ -130,7 +131,8 @@ public final class NestedMonotoneResidencyController {
                 pressureController.config().quarantineFrames(),
                 cowReplacementTickets,
                 dataRevisionChanged,
-                rootScanner);
+                rootScanner,
+                pacingState);
 
         CutSetDelta delta = plan.delta();
         if (delta.isEmpty()) {
@@ -176,6 +178,7 @@ public final class NestedMonotoneResidencyController {
             pressureController.notifyRollbackAfterFailedCapacity();
             outcomeRetryNeeded = true;
             rootScanner.invalidate();
+            pacingState.invalidate();
         } else {
             int flags = commitPlanByUploadOutcomes(frameIndex, plan, applyResult);
             rollbackExecuted = (flags & OUTCOME_FLAG_ROLLBACK) != 0;
@@ -183,6 +186,7 @@ public final class NestedMonotoneResidencyController {
             outcomeRetryNeeded = (flags & OUTCOME_FLAG_RETRY_NEEDED) != 0;
             if (rollbackExecuted || outcomeRetryNeeded) {
                 rootScanner.invalidate();
+                pacingState.invalidate();
             }
             if (sawFailedCap) {
                 lastFailedCapacityCount = Math.max(1, applyResult.failedCapacityCount());
@@ -215,6 +219,7 @@ public final class NestedMonotoneResidencyController {
         this.lastObservedDataRevision = 0L;
         cache.resetForEpoch(newWorldEpoch);
         rootScanner.reset();
+        pacingState.reset();
         pressureController.reset();
         arenaPort.resetForEpoch(newWorldEpoch);
     }
@@ -235,6 +240,11 @@ public final class NestedMonotoneResidencyController {
     /** Returns the incremental root-horizon grid scanner owned by this controller. */
     public RootHorizonGridScanner rootScanner() {
         return rootScanner;
+    }
+
+    /** Returns the Render-Thread pacing state owned by this controller. */
+    public CutSetSolverPacingState pacingState() {
+        return pacingState;
     }
 
     public DualWatermarkPressureController pressureController() {

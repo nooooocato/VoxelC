@@ -28,6 +28,8 @@ public final class WorldStreamingScheduler {
 
     /** Maximum batch size supported by internal zero-allocation selection scratch arrays. */
     public static final int MAX_POLL_BATCH = 64;
+    /** Max extra dirty entries scanned after top-K fills before stopping at the next Chebyshev ring boundary. */
+    private static final int MAX_POLL_EXTRA_ENTRIES_AFTER_FULL = 384;
 
     /** Hysteresis-aware Clipmap LOD selector callback (decouples {@code core.streaming} from {@code core.lod}). */
     @FunctionalInterface
@@ -71,6 +73,7 @@ public final class WorldStreamingScheduler {
 
     private int pollLimit;
     private int pollSelected;
+    private int pollVisitedAfterFull;
     private long pollWorstScore;
     private int pollWorstIdx;
     private boolean pollFastFlight;
@@ -434,6 +437,7 @@ public final class WorldStreamingScheduler {
 
         pollLimit = limit;
         pollSelected = 0;
+        pollVisitedAfterFull = 0;
         pollWorstScore = Long.MIN_VALUE;
         pollWorstIdx = 0;
         pollFastFlight = velocityPredictor.speedBlocksPerSec() >= FAST_FLIGHT_SPEED_THRESHOLD;
@@ -536,12 +540,18 @@ public final class WorldStreamingScheduler {
         if (pollSelected < pollLimit || nextChebRing <= IMMEDIATE_EDIT_RADIUS_SECTIONS) {
             return false;
         }
+        if (pollVisitedAfterFull >= MAX_POLL_EXTRA_ENTRIES_AFTER_FULL) {
+            return true;
+        }
         double minHorizDist = Math.max(0.0, nextChebRing * 16.0 - 8.0 - pollLeadDistBlocks);
         long minRingScore = 10_000_000L + Math.min(4_000_000L, (long) (minHorizDist * 64.0 * 0.55));
         return pollWorstScore <= minRingScore;
     }
 
     private void visitDirtyForPoll(long key, int flags, long gen, byte residentLod) {
+        if (pollSelected >= pollLimit) {
+            pollVisitedAfterFull++;
+        }
         int sx = PackedNodeKey.originSectionX(key);
         int sy = PackedNodeKey.originSectionY(key);
         int sz = PackedNodeKey.originSectionZ(key);

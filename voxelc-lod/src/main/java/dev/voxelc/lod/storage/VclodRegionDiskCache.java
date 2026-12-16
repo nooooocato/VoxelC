@@ -1331,8 +1331,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             return;
         }
         long startNs = System.nanoTime();
-        long workerStopBudgetNs = 15_000_000L;
-        long flushDeadlineNs = startNs + 50_000_000L;
+        long workerStopBudgetNs = 10_000_000L;
+        long flushDeadlineNs = startNs + 32_000_000L;
         ioWorker.closeWithin(workerStopBudgetNs);
         int droppedTail = 0;
         for (VclodRegionScopeState scope : scopesById.values()) {

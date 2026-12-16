@@ -21,27 +21,61 @@ public final class CutSetSolverPacingState {
 
     /** Default soft Render-Thread time budget ({@code 450 us}) for non-urgent Phase 3/6 scans. */
     static final long DEFAULT_SOFT_NON_URGENT_BUDGET_NANOS = 450_000L;
+    /** Max resident nodes inspected per frame during rolling {@code admitPacedRefinements} scan. */
+    static final int MAX_REFINE_SCAN_PER_FRAME = 1_536;
+    /** Expanded refine slice during sprint flight ({@code >= 35 m/s}) bounded by {@link #REFINE_SCAN_BUDGET_NANOS}. */
+    static final int SPRINT_REFINE_SCAN_PER_FRAME = 3_072;
+    /** Max resident nodes inspected per frame during rolling {@code collectCoarsenCandidates} scan. */
+    static final int MAX_COARSEN_SCAN_PER_FRAME = 4_096;
+    /** Dedicated Render-Thread time cap ({@code 150 us}) for rolling refine candidate scanning. */
+    static final long REFINE_SCAN_BUDGET_NANOS = 150_000L;
+    /** Dedicated Render-Thread time cap ({@code 250 us}) for committing grouped refinements. */
+    static final long REFINE_COMMIT_BUDGET_NANOS = 250_000L;
+    /** Dedicated Render-Thread time cap ({@code 150 us}) for rolling coarsen candidate scanning. */
+    static final long COARSEN_SCAN_BUDGET_NANOS = 150_000L;
+    /** Dedicated Render-Thread time cap ({@code 200 us}) for committing 0-B coarsen transitions. */
+    static final long COARSEN_COMMIT_BUDGET_NANOS = 200_000L;
+    private static final int MAX_MISSING_FINE1M_CACHE = 32_768;
     private static final double COARSEN_MIN_MOVE_SQ = 16.0; // 4.0 m
     private static final double REFINE_MIN_MOVE_SQ = 4.0;   // 2.0 m
+    private static final double FAST_FLIGHT_STEP_METERS = 2.0;
+    private static final double SPRINT_FLIGHT_STEP_METERS = 4.0;
+    private static final double FAST_FLIGHT_WINDOW_METERS = 2.4;
+    private static final double SPRINT_FLIGHT_WINDOW_METERS = 3.5;
     private static final int COARSEN_MAX_SKIP_FRAMES = 8;
     private static final int REFINE_MAX_SKIP_FRAMES = 4;
     private static final double COARSEN_PRESSURE_THRESHOLD = 0.70;
 
     private long softNonUrgentBudgetNanos = DEFAULT_SOFT_NON_URGENT_BUDGET_NANOS;
 
-    // L0 precedence reconcile state
+    // Frame-based horizontal flight velocity detector (deterministic across wall-clock/headless runs)
+    private boolean hasPrevFramePos;
+    private double prevFrameCamX;
+    private double prevFrameCamZ;
+    private long moveWindowStartFrame;
+    private double moveWindowAccumMeters;
+    private int fastFlightHoldFrames;
+    private int sprintFlightHoldFrames;
+    final int[] unionAabbScratch = new int[4];
+
+    // L0 precedence reconcile state + previous-reconcile live L0 XZ AABB
     private boolean hasL0ReconcileState;
     private ColumnEmptyMaskView lastL0MaskInstance;
     private long lastL0MaskVersion;
     private long lastL0CacheVersion;
     private long lastL0DataRevision;
     private boolean lastL0HadUrgentRdEdge;
+    private boolean hasPrevL0Bounds;
+    private int prevL0MinCx = Integer.MAX_VALUE;
+    private int prevL0MaxCx = Integer.MIN_VALUE;
+    private int prevL0MinCz = Integer.MAX_VALUE;
+    private int prevL0MaxCz = Integer.MIN_VALUE;
 
     // Super-node in-place refresh state
     private boolean hasSuperRefreshState;
     private long lastSuperRefreshDataRevision;
 
-    // Full-cache coarsen sweep state
+    // Rolling coarsen sweep state
     private boolean hasCoarsenState;
     private double lastCoarsenCamX;
     private double lastCoarsenCamY;
@@ -50,8 +84,10 @@ public final class CutSetSolverPacingState {
     private boolean lastCoarsenZoomActive;
     private boolean lastCoarsenTruncated;
     private int framesSinceLastCoarsen;
+    private int coarsenCursor;
+    private int coarsenRemainingInCycle;
 
-    // Full-cache paced refinement sweep state
+    // Rolling paced refinement sweep state + negative L1_1M lookup cache
     private boolean hasRefineState;
     private double lastRefineCamX;
     private double lastRefineCamY;
@@ -62,19 +98,33 @@ public final class CutSetSolverPacingState {
     private boolean lastRefineZoomActive;
     private boolean lastRefineHadPending;
     private int framesSinceLastRefine;
+    private int refineCursor;
+    private int refineRemainingInCycle;
+    private long missingFine1mDataRev = Long.MIN_VALUE;
+    private PrimitiveLongHashSet missingFine1mKeys;
 
     // Telemetry counters
     private long skippedL0Reconciles;
+    private long l0AabbSkippedNodes;
     private long skippedCoarsenSweeps;
     private long skippedRefineSweeps;
+    private long skippedMissingFine1mLookups;
     private long softBudgetDeferrals;
 
     /** Clears all pacing windows and counters (e.g. on world/dimension epoch reset). */
     public void reset() {
         invalidate();
+        hasPrevFramePos = false;
+        moveWindowAccumMeters = 0.0;
+        fastFlightHoldFrames = 0;
+        sprintFlightHoldFrames = 0;
+        coarsenCursor = 0;
+        refineCursor = 0;
         skippedL0Reconciles = 0L;
+        l0AabbSkippedNodes = 0L;
         skippedCoarsenSweeps = 0L;
         skippedRefineSweeps = 0L;
+        skippedMissingFine1mLookups = 0L;
         softBudgetDeferrals = 0L;
     }
 
@@ -83,13 +133,251 @@ public final class CutSetSolverPacingState {
         hasL0ReconcileState = false;
         lastL0MaskInstance = null;
         lastL0HadUrgentRdEdge = true;
+        hasPrevL0Bounds = false;
+        prevL0MinCx = Integer.MAX_VALUE;
+        prevL0MaxCx = Integer.MIN_VALUE;
+        prevL0MinCz = Integer.MAX_VALUE;
+        prevL0MaxCz = Integer.MIN_VALUE;
         hasSuperRefreshState = false;
         hasCoarsenState = false;
         lastCoarsenTruncated = false;
         framesSinceLastCoarsen = 0;
+        coarsenRemainingInCycle = 0;
         hasRefineState = false;
         lastRefineHadPending = false;
         framesSinceLastRefine = 0;
+        refineRemainingInCycle = 0;
+        missingFine1mDataRev = Long.MIN_VALUE;
+        if (missingFine1mKeys != null) {
+            missingFine1mKeys.clear();
+        }
+    }
+
+    /** Updates deterministic frame-window camera flight speed detectors at the start of each solve. */
+    void updateFrameMotion(long frameIndex, LodDesiredField.CameraFieldInput camera) {
+        if (fastFlightHoldFrames > 0) {
+            fastFlightHoldFrames--;
+        }
+        if (sprintFlightHoldFrames > 0) {
+            sprintFlightHoldFrames--;
+        }
+        if (hasPrevFramePos) {
+            double dx = camera.camX() - prevFrameCamX;
+            double dz = camera.camZ() - prevFrameCamZ;
+            double stepDist = Math.hypot(dx, dz);
+            if (stepDist >= FAST_FLIGHT_STEP_METERS) {
+                fastFlightHoldFrames = Math.max(fastFlightHoldFrames, 28);
+            }
+            if (stepDist >= SPRINT_FLIGHT_STEP_METERS) {
+                sprintFlightHoldFrames = Math.max(sprintFlightHoldFrames, 32);
+            }
+            if (frameIndex < moveWindowStartFrame || (frameIndex - moveWindowStartFrame) >= 8L) {
+                moveWindowStartFrame = frameIndex;
+                moveWindowAccumMeters = stepDist;
+            } else {
+                moveWindowAccumMeters += stepDist;
+            }
+            if (moveWindowAccumMeters >= FAST_FLIGHT_WINDOW_METERS) {
+                fastFlightHoldFrames = Math.max(fastFlightHoldFrames, 20);
+            }
+            if (moveWindowAccumMeters >= SPRINT_FLIGHT_WINDOW_METERS) {
+                sprintFlightHoldFrames = Math.max(sprintFlightHoldFrames, 24);
+            }
+        } else {
+            moveWindowStartFrame = frameIndex;
+            moveWindowAccumMeters = 0.0;
+        }
+        hasPrevFramePos = true;
+        prevFrameCamX = camera.camX();
+        prevFrameCamZ = camera.camZ();
+    }
+
+    boolean isFastFlightActive() {
+        return fastFlightHoldFrames > 0;
+    }
+
+    boolean isSprintFlightActive() {
+        return sprintFlightHoldFrames > 0;
+    }
+
+    long coarsenScanBudgetNanos() {
+        return softNonUrgentBudgetNanos > 0L ? COARSEN_SCAN_BUDGET_NANOS : 0L;
+    }
+
+    long coarsenCommitBudgetNanos() {
+        return softNonUrgentBudgetNanos > 0L ? COARSEN_COMMIT_BUDGET_NANOS : 0L;
+    }
+
+    long refineScanBudgetNanos() {
+        return softNonUrgentBudgetNanos > 0L ? REFINE_SCAN_BUDGET_NANOS : 0L;
+    }
+
+    long refineCommitBudgetNanos() {
+        return softNonUrgentBudgetNanos > 0L ? REFINE_COMMIT_BUDGET_NANOS : 0L;
+    }
+
+    int maxCoarsenOps(int pressureRetireNeeded) {
+        if (sprintFlightHoldFrames > 0) {
+            return Math.max(256, pressureRetireNeeded + 256);
+        }
+        if (fastFlightHoldFrames > 0) {
+            return Math.max(128, pressureRetireNeeded + 128);
+        }
+        return Math.max(64, pressureRetireNeeded + 64);
+    }
+
+    int maxRefineScanPerFrame() {
+        return sprintFlightHoldFrames > 0 ? SPRINT_REFINE_SCAN_PER_FRAME : MAX_REFINE_SCAN_PER_FRAME;
+    }
+
+    int coarsenCursor() {
+        return coarsenCursor;
+    }
+
+    int coarsenRemainingInCycle() {
+        return coarsenRemainingInCycle;
+    }
+
+    int beginCoarsenSlice(int totalEntries, boolean forceFullScan) {
+        if (totalEntries <= 0) {
+            coarsenRemainingInCycle = 0;
+            return 0;
+        }
+        if (forceFullScan || totalEntries <= MAX_COARSEN_SCAN_PER_FRAME) {
+            coarsenRemainingInCycle = totalEntries;
+            return totalEntries;
+        }
+        if (coarsenRemainingInCycle <= 0 || coarsenRemainingInCycle > totalEntries) {
+            coarsenRemainingInCycle = totalEntries;
+        }
+        return Math.min(MAX_COARSEN_SCAN_PER_FRAME, coarsenRemainingInCycle);
+    }
+
+    void advanceCoarsenCursor(int start, int scanned, int totalEntries) {
+        if (totalEntries <= 0) {
+            coarsenCursor = 0;
+            coarsenRemainingInCycle = 0;
+            return;
+        }
+        coarsenCursor = (start + scanned) % totalEntries;
+        coarsenRemainingInCycle = Math.max(0, coarsenRemainingInCycle - scanned);
+    }
+
+    int refineCursor() {
+        return refineCursor;
+    }
+
+    int refineRemainingInCycle() {
+        return refineRemainingInCycle;
+    }
+
+    int beginRefineSlice(int totalEntries, boolean forceFullScan) {
+        if (totalEntries <= 0) {
+            refineRemainingInCycle = 0;
+            return 0;
+        }
+        int cap = maxRefineScanPerFrame();
+        if (forceFullScan || totalEntries <= cap) {
+            refineRemainingInCycle = totalEntries;
+            return totalEntries;
+        }
+        if (refineRemainingInCycle <= 0 || refineRemainingInCycle > totalEntries) {
+            refineRemainingInCycle = totalEntries;
+        }
+        return Math.min(cap, refineRemainingInCycle);
+    }
+
+    void advanceRefineCursor(int start, int scanned, int totalEntries) {
+        if (totalEntries <= 0) {
+            refineCursor = 0;
+            refineRemainingInCycle = 0;
+            return;
+        }
+        refineCursor = (start + scanned) % totalEntries;
+        refineRemainingInCycle = Math.max(0, refineRemainingInCycle - scanned);
+    }
+
+    boolean isKnownMissingFine1m(long canonicalKey, long dataRev) {
+        if (dataRev <= 0L || missingFine1mKeys == null || dataRev != missingFine1mDataRev) {
+            return false;
+        }
+        if (missingFine1mKeys.contains(canonicalKey)) {
+            skippedMissingFine1mLookups++;
+            return true;
+        }
+        return false;
+    }
+
+    void recordMissingFine1m(long canonicalKey, long dataRev) {
+        if (dataRev <= 0L) {
+            return;
+        }
+        if (missingFine1mKeys == null || dataRev != missingFine1mDataRev) {
+            missingFine1mDataRev = dataRev;
+            if (missingFine1mKeys == null) {
+                missingFine1mKeys = new PrimitiveLongHashSet(256);
+            } else {
+                missingFine1mKeys.clear();
+            }
+        }
+        if (missingFine1mKeys.size() < MAX_MISSING_FINE1M_CACHE) {
+            missingFine1mKeys.add(canonicalKey);
+        }
+    }
+
+    /**
+     * Populates {@code out4} with {@code [unionMinCx, unionMaxCx, unionMinCz, unionMaxCz]} covering
+     * both the current live {@code L0} AABB and the previous reconcile's {@code L0} AABB so newly
+     * evicted boundary columns are always reconciled. Returns {@code false} when bounds are unavailable.
+     */
+    boolean populateUnionL0Aabb(ColumnEmptyMaskView mask, int[] out4) {
+        if (!mask.hasLiveL0Bounds() || !hasPrevL0Bounds) {
+            return false;
+        }
+        int curMinX = mask.minL0Cx();
+        int curMaxX = mask.maxL0Cx();
+        int curMinZ = mask.minL0Cz();
+        int curMaxZ = mask.maxL0Cz();
+        boolean curNonEmpty = curMinX <= curMaxX && curMinZ <= curMaxZ;
+        boolean prevNonEmpty = prevL0MinCx <= prevL0MaxCx && prevL0MinCz <= prevL0MaxCz;
+        if (!curNonEmpty && !prevNonEmpty) {
+            out4[0] = Integer.MAX_VALUE;
+            out4[1] = Integer.MIN_VALUE;
+            out4[2] = Integer.MAX_VALUE;
+            out4[3] = Integer.MIN_VALUE;
+            return true;
+        }
+        if (!prevNonEmpty) {
+            out4[0] = curMinX;
+            out4[1] = curMaxX;
+            out4[2] = curMinZ;
+            out4[3] = curMaxZ;
+            return true;
+        }
+        if (!curNonEmpty) {
+            out4[0] = prevL0MinCx;
+            out4[1] = prevL0MaxCx;
+            out4[2] = prevL0MinCz;
+            out4[3] = prevL0MaxCz;
+            return true;
+        }
+        out4[0] = Math.min(curMinX, prevL0MinCx);
+        out4[1] = Math.max(curMaxX, prevL0MaxCx);
+        out4[2] = Math.min(curMinZ, prevL0MinCz);
+        out4[3] = Math.max(curMaxZ, prevL0MaxCz);
+        return true;
+    }
+
+    void recordL0AabbSkippedNodes(int count) {
+        l0AabbSkippedNodes += count;
+    }
+
+    public long l0AabbSkippedNodes() {
+        return l0AabbSkippedNodes;
+    }
+
+    public long skippedMissingFine1mLookups() {
+        return skippedMissingFine1mLookups;
     }
 
     /** Configures the soft non-urgent RT time budget in nanoseconds ({@code <= 0} disables budget cap). */
@@ -156,6 +444,15 @@ public final class CutSetSolverPacingState {
         lastL0CacheVersion = cacheVersion;
         lastL0DataRevision = dataRev;
         lastL0HadUrgentRdEdge = hadUrgentOrMutations;
+        if (mask.hasLiveL0Bounds()) {
+            hasPrevL0Bounds = true;
+            prevL0MinCx = mask.minL0Cx();
+            prevL0MaxCx = mask.maxL0Cx();
+            prevL0MinCz = mask.minL0Cz();
+            prevL0MaxCz = mask.maxL0Cz();
+        } else {
+            hasPrevL0Bounds = false;
+        }
     }
 
     /** Returns {@code true} when Phase 4 super-node in-place refresh should inspect resident super-nodes. */
@@ -178,26 +475,32 @@ public final class CutSetSolverPacingState {
         }
     }
 
-    /** Returns {@code true} when full-cache {@code collectCoarsenCandidates} should execute this frame. */
+    /** Returns {@code true} when rolling/full {@code collectCoarsenCandidates} should execute this frame. */
     boolean shouldRunFullCoarsenSweep(
             LodDesiredField.CameraFieldInput camera,
             LodDesiredField.BaselineRingRadii radii,
             DualWatermarkPressureController.ControlDirective directive) {
-        if (!hasCoarsenState || lastCoarsenTruncated
+        boolean freshTrigger = !hasCoarsenState
                 || directive.pEvict() >= COARSEN_PRESSURE_THRESHOLD
                 || directive.targetRetireSlots() > 0
                 || directive.admissionPaused()
                 || camera.zoomActive()
                 || lastCoarsenZoomActive
-                || computeRadiiHash(camera, radii) != lastCoarsenRadiiHash) {
+                || computeRadiiHash(camera, radii) != lastCoarsenRadiiHash;
+        if (!freshTrigger) {
+            double distSq = horizMoveSq(camera.camX(), camera.camZ(), lastCoarsenCamX, lastCoarsenCamZ);
+            double dy = Math.abs(camera.camY() - lastCoarsenCamY);
+            if (distSq >= COARSEN_MIN_MOVE_SQ || dy >= 4.0) {
+                freshTrigger = true;
+            } else if ((distSq > 0.0 || dy > 0.0) && ++framesSinceLastCoarsen >= COARSEN_MAX_SKIP_FRAMES) {
+                freshTrigger = true;
+            }
+        }
+        if (freshTrigger) {
+            coarsenRemainingInCycle = 0;
             return true;
         }
-        double distSq = horizMoveSq(camera.camX(), camera.camZ(), lastCoarsenCamX, lastCoarsenCamZ);
-        double dy = Math.abs(camera.camY() - lastCoarsenCamY);
-        if (distSq >= COARSEN_MIN_MOVE_SQ || dy >= 4.0) {
-            return true;
-        }
-        if ((distSq > 0.0 || dy > 0.0) && ++framesSinceLastCoarsen >= COARSEN_MAX_SKIP_FRAMES) {
+        if (lastCoarsenTruncated || coarsenRemainingInCycle > 0 || fastFlightHoldFrames > 0) {
             return true;
         }
         skippedCoarsenSweeps++;
@@ -218,7 +521,7 @@ public final class CutSetSolverPacingState {
         framesSinceLastCoarsen = 0;
     }
 
-    /** Returns {@code true} when full-cache {@code admitPacedRefinements} should execute this frame. */
+    /** Returns {@code true} when rolling/full {@code admitPacedRefinements} should execute this frame. */
     boolean shouldRunPacedRefineSweep(
             LodDesiredField.CameraFieldInput camera,
             LodDesiredField.BaselineRingRadii radii,
@@ -227,21 +530,27 @@ public final class CutSetSolverPacingState {
             boolean dataRevisionChanged,
             boolean hadPhase6RootUploads) {
         boolean effectiveDataChange = (dataRev != lastRefineDataRevision) || (dataRevisionChanged && dataRev == 0L);
-        if (!hasRefineState || lastRefineHadPending
+        boolean freshTrigger = !hasRefineState
                 || effectiveDataChange
                 || hadPhase6RootUploads
-                || cacheVersion != lastRefineCacheVersion
                 || camera.zoomActive()
                 || lastRefineZoomActive
-                || computeRadiiHash(camera, radii) != lastRefineRadiiHash) {
+                || computeRadiiHash(camera, radii) != lastRefineRadiiHash;
+        if (!freshTrigger) {
+            double distSq = horizMoveSq(camera.camX(), camera.camZ(), lastRefineCamX, lastRefineCamZ);
+            double dy = Math.abs(camera.camY() - lastRefineCamY);
+            if (distSq >= REFINE_MIN_MOVE_SQ || dy >= 2.0) {
+                freshTrigger = true;
+            } else if ((distSq > 0.0 || dy > 0.0) && ++framesSinceLastRefine >= REFINE_MAX_SKIP_FRAMES) {
+                freshTrigger = true;
+            }
+        }
+        if (freshTrigger) {
+            // Restart full-ring coverage count on a fresh trigger while preserving refineCursor fairness.
+            refineRemainingInCycle = 0;
             return true;
         }
-        double distSq = horizMoveSq(camera.camX(), camera.camZ(), lastRefineCamX, lastRefineCamZ);
-        double dy = Math.abs(camera.camY() - lastRefineCamY);
-        if (distSq >= REFINE_MIN_MOVE_SQ || dy >= 2.0) {
-            return true;
-        }
-        if ((distSq > 0.0 || dy > 0.0) && ++framesSinceLastRefine >= REFINE_MAX_SKIP_FRAMES) {
+        if (lastRefineHadPending || refineRemainingInCycle > 0 || cacheVersion != lastRefineCacheVersion) {
             return true;
         }
         skippedRefineSweeps++;

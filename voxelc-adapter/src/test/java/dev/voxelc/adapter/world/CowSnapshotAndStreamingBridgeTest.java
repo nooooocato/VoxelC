@@ -9,6 +9,7 @@ import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.lod.CanonicalColumnSectionCarrier;
 import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
+import dev.voxelc.core.streaming.WorldStreamingScheduler;
 import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
 import dev.voxelc.schema.world.BlockStateDescriptorTable;
 import dev.voxelc.schema.world.BlockStateFlagBit;
@@ -578,5 +579,65 @@ final class CowSnapshotAndStreamingBridgeTest {
         driver.onArenaSectionEvicted(99, 4, 99);
         assertEquals(verAfterFirstEmpty, driver.l0EmptyMaskTable().mutationVersion(),
                 "Evicting an untracked section must cause 0 l0Mask mutationVersion bumps");
+    }
+
+    @Test
+    void unloadedFrontierUnlitBacklogDrainsCleanlyAndHalfCompiledCornerStaysLod0() {
+        CowSectionStreamDriver driver = new CowSectionStreamDriver();
+        WorldStreamingScheduler scheduler = driver.scheduler();
+        // Match Lane 2 unloadedFrontier pose: (2500.5, 140, 2500.5) -> camSec=(156, 156), RD=8, r0=144m.
+        float[] rings = {144.0f, 512.0f, 1024.0f, 2048.0f};
+        boolean[] diskBacked = {false};
+        scheduler.setColumnLod1BackedPredicate((cx, cz) ->
+                !driver.l0EmptyMaskTable().hasAnyOccupiedInColumn(cx, cz) && diskBacked[0]);
+        scheduler.setMaxStreamingDistanceSections(9);
+        scheduler.updateCamera(2500.5, 140.0, 2500.5, 0.016, rings);
+
+        // 1) Frontier column (152, 164) at exact cheb=8 awaiting light holds unlit backlog pending
+        //    so settle waits do not freeze before outer-ring lighting drains.
+        driver.enqueueUnlitColumnForTest(152, 164);
+        assertTrue(driver.hasUnlitColumnDrainBacklog());
+        assertTrue(driver.evaluateUnlitBacklogForTest(156, 156, 8, 64, (_, _) -> false),
+                "Fresh cheb=8 frontier column awaiting skylight must hold drain backlog pending");
+        assertFalse(driver.evaluateUnlitBacklogForTest(156, 156, 8, 64, (cx, cz) -> cx == 152 && cz == 164),
+                "Once cheb=8 frontier column becomes light-ready and drains, backlog clears cleanly");
+        assertFalse(driver.hasUnlitColumnDrainBacklog());
+
+        // 2) Burst > cap ready columns holds backlog pending until the next frame drains the remainder.
+        for (int i = 0; i < 20; i++) {
+            driver.enqueueUnlitColumnForTest(150 + i, 160);
+        }
+        assertTrue(driver.evaluateUnlitBacklogForTest(156, 156, 8, 16, (_, _) -> true),
+                "Hitting the per-frame drain cap with remaining columns must keep backlog pending");
+        assertFalse(driver.evaluateUnlitBacklogForTest(156, 156, 8, 16, (_, _) -> true),
+                "Second frame draining the remaining 4 columns clears backlog");
+
+        // 3) Permanently unlit boundary column expires after 120 steps (never deadlocks waitForPendingZero).
+        driver.enqueueUnlitColumnForTest(152, 164);
+        boolean stillPending = true;
+        for (int step = 0; step < 125; step++) {
+            stillPending = driver.evaluateUnlitBacklogForTest(156, 156, 8, 64, (_, _) -> false);
+        }
+        assertFalse(stillPending, "Stuck unlit column must time out cleanly after bounded wait steps");
+
+        // 4) Unbacked corner (152, 164) (cheb=8, dist=144.75m > r0=144m): once top section sy=5 uploads at L0,
+        //    even if proactive L1 archiving populates diskBacked=true mid-column, remaining subsurface sy=4
+        //    must STILL schedule at targetLod=0 (never abandoned as EMPTY L1 creating a 52px interior hole!).
+        driver.seedColumnEmptyMaskOnLightReady(152, 164, -4, new boolean[]{
+                false, false, false, false, false, false, false, false, false, false, true, true
+        });
+        assertFalse(driver.l0EmptyMaskTable().hasAnyOccupiedInColumn(152, 164),
+                "Air-only mask seeding must not mark column occupied before L0 geometry uploads");
+        driver.onSectionUploadOutcome(152, 5, 164, (byte) 0, true, false);
+        assertTrue(driver.l0EmptyMaskTable().hasAnyOccupiedInColumn(152, 164));
+
+        diskBacked[0] = true;
+        assertEquals(0, scheduler.currentTargetLodForSection(152, 4, 164, -1),
+                "Half-compiled L0 corner column must keep remaining subsurface sections at targetLod=0");
+
+        driver.onChunkUnload(152, 164);
+        assertFalse(driver.l0EmptyMaskTable().hasAnyOccupiedInColumn(152, 164));
+        assertEquals(1, scheduler.currentTargetLodForSection(152, 4, 164, -1),
+                "After unload clears L0 occupancy, backed corner cleanly returns to targetLod=1");
     }
 }

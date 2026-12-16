@@ -78,6 +78,15 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
             }
             return false;
         }
+
+        boolean hasAnyOccupied() {
+            for (int i = 0; i < knownWords.length; i++) {
+                if ((knownWords[i] & ~emptyWords[i]) != 0L) {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     private long[] keys = new long[64];
@@ -282,6 +291,40 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
                 && minCxQuery <= maxCx
                 && maxCzExcl > minCz
                 && minCzQuery <= maxCz;
+    }
+
+    @Override
+    public boolean hasLiveL0Bounds() {
+        return true;
+    }
+
+    @Override
+    public int minL0Cx() {
+        return minCx;
+    }
+
+    @Override
+    public int maxL0Cx() {
+        return maxCx;
+    }
+
+    @Override
+    public int minL0Cz() {
+        return minCz;
+    }
+
+    @Override
+    public int maxL0Cz() {
+        return maxCz;
+    }
+
+    /** Returns {@code true} iff column {@code (cx, cz)} already has at least one occupied (non-empty) live {@code L0} section. */
+    public boolean hasAnyOccupiedInColumn(int cx, int cz) {
+        if (size == 0 || cx < minCx || cx > maxCx || cz < minCz || cz > maxCz) {
+            return false;
+        }
+        ColumnMask mask = getMask(packColumnKey(cx, cz));
+        return mask != null && mask.hasAnyOccupied();
     }
 
     @Override

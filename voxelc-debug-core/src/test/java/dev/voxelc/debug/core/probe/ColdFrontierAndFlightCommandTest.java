@@ -137,6 +137,36 @@ final class ColdFrontierAndFlightCommandTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void coldBackwardFrontierExtractsMetricsFromFailingProbeJsonWithOkFalse() throws Exception {
+        try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+             MockServer srv = new MockServer()) {
+            srv.probeReply.set("{\"ok\":false,\"passed\":false,\"abaFlickerCount\":5,\"rotationalHoleCount\":3,\"flashCount\":2}");
+            Object failOut = runColdBackwardMethod.invoke(
+                    null, http, srv.port(), new double[]{2400.0, 140.0, 2400.0}, 75.0, 2.0, false, 0L);
+            assertFalse((boolean) outcomePassedMethod.invoke(failOut));
+            Map<String, Object> failMap = (Map<String, Object>) miniJsonParse.invoke(null, outcomeJsonMethod.invoke(failOut));
+            assertEquals(3L, ((Number) failMap.get("probesChecked")).longValue());
+            assertEquals(3L, ((Number) failMap.get("probeFailures")).longValue());
+            assertEquals(5L, ((Number) failMap.get("abaFlickerMax")).longValue());
+            assertEquals(2L, ((Number) failMap.get("flashMax")).longValue());
+            assertEquals(3L, ((Number) failMap.get("rotHoleMax")).longValue());
+
+            // Error JSON lacking probe fields must NOT increment probesChecked
+            srv.probeReply.set("{\"ok\":false,\"errorCode\":\"CAPTURE_UNAVAILABLE\",\"error\":\"not active\"}");
+            Object errOut = runColdBackwardMethod.invoke(
+                    null, http, srv.port(), new double[]{2400.0, 140.0, 2400.0}, 75.0, 2.0, true, 0L);
+            assertFalse((boolean) outcomePassedMethod.invoke(errOut));
+            Map<String, Object> errMap = (Map<String, Object>) miniJsonParse.invoke(null, outcomeJsonMethod.invoke(errOut));
+            assertEquals(0L, ((Number) errMap.get("probesChecked")).longValue());
+            assertEquals(3L, ((Number) errMap.get("probeFailures")).longValue());
+            assertEquals(0L, ((Number) errMap.get("abaFlickerMax")).longValue());
+            assertEquals(0L, ((Number) errMap.get("flashMax")).longValue());
+            assertEquals(0L, ((Number) errMap.get("rotHoleMax")).longValue());
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void flightReplayDrivesKeyframesAndRunsOptionalProbes(@TempDir Path tempRepo) throws Exception {
         Path flightsDir = tempRepo.resolve("voxelc-adapter/run/voxelc-automation/flights");
         FlightTrack track = new FlightTrack("demo_track", "world", "terrain", 50, List.of(

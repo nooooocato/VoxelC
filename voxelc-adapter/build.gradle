@@ -330,14 +330,16 @@ tasks.withType(Test).configureEach {
 
 tasks.matching { it.name == 'runClientWithAgent' || it.name == 'runClientVvl' || it.name == 'runClientSyncVal' || (it.name == 'runClient' && (withAgent || automationEnabled || withDebugHarness)) }.configureEach {
     dependsOn ':voxelc-api:jar', ':voxelc-agent:jar', ':voxelc-debug-core:jar', ':voxelc-debug-fabric:jar'
+    final File debugCoreJar = rootProject.file("voxelc-debug-core/build/libs/voxelc-debug-core-${project.version}.jar")
+    final File runOptionsFile = file('run/options.txt')
+    final boolean isAutomationMode = automationEnabled
     doFirst {
-        File debugCoreJar = rootProject.file("voxelc-debug-core/build/libs/voxelc-debug-core-${project.version}.jar")
         if (debugCoreJar.isFile()) {
             URLClassLoader cl = new URLClassLoader([debugCoreJar.toURI().toURL()] as URL[], ClassLoader.getPlatformClassLoader())
             try {
                 Class<?> seeder = cl.loadClass('dev.voxelc.debug.core.config.OptionsSeeder')
                 seeder.getMethod('seed', java.nio.file.Path, boolean.class)
-                        .invoke(null, file('run/options.txt').toPath(), automationEnabled)
+                        .invoke(null, runOptionsFile.toPath(), isAutomationMode)
             } finally {
                 cl.close()
             }

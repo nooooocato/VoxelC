@@ -1,5 +1,6 @@
 import java.io.PrintStream;
 import java.net.http.HttpClient;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -129,19 +130,15 @@ final class ColdFrontierAndFlightCommand {
                                 + "\"moveVecPerFrame\":[%.4f,0.0,%.4f],\"settle\":\"none\","
                                 + "\"oracles\":[\"abaFlicker\",\"flash\",\"rotationalHole\"],\"label\":%s}",
                         backPerFrame[0], backPerFrame[1], VoxelCDebugCli.quote("cold_back_cp" + i));
-                String probeResp = VoxelCDebugCli.post(http, port, "/api/capture/probe", probeReq, 65).body();
-                if (probeResp != null && probeResp.contains("\"ok\":true")) {
+                ProbeSample sample = parseProbeResponse(
+                        VoxelCDebugCli.post(http, port, "/api/capture/probe", probeReq, 65));
+                if (sample.parsed()) {
                     probesChecked++;
-                    int aba = Math.max(0, VoxelCDebugCli.extractInt(probeResp, "abaFlickerCount", 0));
-                    int fl = Math.max(0, VoxelCDebugCli.extractInt(probeResp, "flashCount", 0));
-                    int rot = Math.max(0, VoxelCDebugCli.extractInt(probeResp, "rotationalHoleCount", 0));
-                    abaMax = Math.max(abaMax, aba);
-                    flashMax = Math.max(flashMax, fl);
-                    rotHoleMax = Math.max(rotHoleMax, rot);
-                    if (probeResp.contains("\"passed\":false") || aba > 0 || fl > 0 || rot > 0) {
-                        probeFailures++;
-                    }
-                } else {
+                    abaMax = Math.max(abaMax, sample.abaFlicker());
+                    flashMax = Math.max(flashMax, sample.flash());
+                    rotHoleMax = Math.max(rotHoleMax, sample.rotationalHole());
+                }
+                if (sample.failed()) {
                     probeFailures++;
                 }
                 x += backPerFrame[0] * 32.0;
@@ -258,15 +255,15 @@ final class ColdFrontierAndFlightCommand {
                         + "\"moveVecPerFrame\":[0.0,0.0,0.0],\"settle\":\"none\","
                         + "\"oracles\":[\"abaFlicker\",\"flash\",\"rotationalHole\"],\"label\":"
                         + VoxelCDebugCli.quote("flight_" + name + "_" + i) + "}";
-                String resp = VoxelCDebugCli.post(http, port, "/api/capture/probe", req, 65).body();
-                probesRun++;
-                int aba = Math.max(0, VoxelCDebugCli.extractInt(resp, "abaFlickerCount", 0));
-                int fl = Math.max(0, VoxelCDebugCli.extractInt(resp, "flashCount", 0));
-                int rot = Math.max(0, VoxelCDebugCli.extractInt(resp, "rotationalHoleCount", 0));
-                abaMax = Math.max(abaMax, aba);
-                flashMax = Math.max(flashMax, fl);
-                rotHoleMax = Math.max(rotHoleMax, rot);
-                if (resp == null || resp.contains("\"passed\":false") || aba > 0 || fl > 0 || rot > 0) {
+                ProbeSample sample = parseProbeResponse(
+                        VoxelCDebugCli.post(http, port, "/api/capture/probe", req, 65));
+                if (sample.parsed()) {
+                    probesRun++;
+                    abaMax = Math.max(abaMax, sample.abaFlicker());
+                    flashMax = Math.max(flashMax, sample.flash());
+                    rotHoleMax = Math.max(rotHoleMax, sample.rotationalHole());
+                }
+                if (sample.failed()) {
                     probeFailures++;
                 }
             }
@@ -279,5 +276,28 @@ final class ColdFrontierAndFlightCommand {
                 ok, VoxelCDebugCli.quote(name), kfs.size(), speedScale,
                 runProbes, probesRun, probeFailures, abaMax, flashMax, rotHoleMax));
         return ok ? 0 : 1;
+    }
+
+    private record ProbeSample(boolean parsed, boolean failed, int abaFlicker, int flash, int rotationalHole) {
+    }
+
+    private static ProbeSample parseProbeResponse(HttpResponse<String> httpResp) {
+        if (httpResp == null || httpResp.statusCode() < 200 || httpResp.statusCode() >= 300) {
+            return new ProbeSample(false, true, 0, 0, 0);
+        }
+        String body = httpResp.body();
+        int abaRaw = VoxelCDebugCli.extractInt(body, "abaFlickerCount", -1);
+        int flRaw = VoxelCDebugCli.extractInt(body, "flashCount", -1);
+        int rotRaw = VoxelCDebugCli.extractInt(body, "rotationalHoleCount", -1);
+        if (abaRaw < 0 && flRaw < 0 && rotRaw < 0) {
+            return new ProbeSample(false, true, 0, 0, 0);
+        }
+        int aba = Math.max(0, abaRaw);
+        int fl = Math.max(0, flRaw);
+        int rot = Math.max(0, rotRaw);
+        boolean failed = !CliSupport.extractBool(body, "ok", true)
+                || !CliSupport.extractBool(body, "passed", true)
+                || aba > 0 || fl > 0 || rot > 0;
+        return new ProbeSample(true, failed, aba, fl, rot);
     }
 }

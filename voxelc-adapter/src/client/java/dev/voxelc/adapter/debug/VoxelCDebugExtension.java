@@ -38,6 +38,10 @@ public interface VoxelCDebugExtension extends AutoCloseable {
     default void onBeginWorldRender() {
     }
 
+    /** Called immediately before {@code frameIntervalMs} is sampled for {@code frameIndex} (Stage 2 entry). */
+    default void onBeforeFrameIntervalSample(long frameIndex) {
+    }
+
     /** Called at the end of each world render pass with active Vulkan device and upload flag. */
     default void onWorldFrameCompleted(Minecraft client, VkDevice vkDevice, boolean sectionsUploadedThisFrame) {
     }

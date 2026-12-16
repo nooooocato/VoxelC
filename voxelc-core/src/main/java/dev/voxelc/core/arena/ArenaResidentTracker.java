@@ -1384,10 +1384,13 @@ final class ArenaResidentTracker {
                 count = appendEvictionSlot(count, slot);
                 continue;
             }
+            boolean lod0OverLimit = unpackLod(packed) == 0 && dist > effectiveMaxLod0Dist;
+            if (!lod0OverLimit && dist <= effectiveRetentionDist) {
+                continue;
+            }
             long idleFrames = Integer.toUnsignedLong(curFrame32 - activeLastUsedFrame[i]);
             boolean inFrustum = inFrustumNodeFn != null && inFrustumNodeFn.test(nk);
-            if (unpackLod(packed) == 0 && dist > effectiveMaxLod0Dist
-                    && (!inFrustum || idleFrames >= outOfFrustumGraceFrames)) {
+            if (lod0OverLimit && (!inFrustum || idleFrames >= outOfFrustumGraceFrames)) {
                 count = appendEvictionSlot(count, slot);
                 continue;
             }
@@ -1417,7 +1420,21 @@ final class ArenaResidentTracker {
     }
 
     int collectChunkColumnSlots(int chunkX, int chunkZ) {
+        if (residentCount == 0) {
+            return 0;
+        }
+        ensureYBounds();
         int count = 0;
+        int ySpan = maxResidentY - minResidentY + 1;
+        if (maxResidentY >= minResidentY && ySpan <= 256 && residentCount > (ySpan << 1)) {
+            for (int sy = minResidentY; sy <= maxResidentY; sy++) {
+                int slot = slotIndex.getSlot(ArenaTierKeys.packL0LiveKey(chunkX, sy, chunkZ));
+                if (slot >= 0 && isActive(slot)) {
+                    count = appendEvictionSlot(count, slot);
+                }
+            }
+            return count;
+        }
         for (int i = 0; i < residentCount; i++) {
             if (!ArenaTierKeys.isL0Live(activeNodeKeys[i])) {
                 continue;

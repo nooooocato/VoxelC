@@ -29,6 +29,7 @@ final class StwGcTelemetryTracker {
     private final AtomicLong writeSeq = new AtomicLong(0L);
     private long lastSampledCount;
     private long lastSampledTimeMs;
+    private long lastSampledFrameIndex = Long.MIN_VALUE;
 
     /** Diagnostic snapshot of STW-only GC counters and recent immutable packed pause slots. */
     record Snapshot(
@@ -106,6 +107,7 @@ final class StwGcTelemetryTracker {
 
     /** Zero-allocation render-thread sample recording an immutable packed ring slot only when an STW GC fires. */
     void sampleFrame(long frameIndex) {
+        lastSampledFrameIndex = frameIndex;
         long count = readCumulativeCount();
         long timeMs = readCumulativeTimeMs();
         long deltaCount = count - lastSampledCount;
@@ -116,6 +118,13 @@ final class StwGcTelemetryTracker {
             long packed = packSlot(frameIndex, Math.max(0L, deltaTimeMs), Math.max(0L, deltaCount));
             long seq = writeSeq.getAndIncrement();
             packedSlots.set((int) (seq & RING_MASK), packed);
+        }
+    }
+
+    /** Fallback sample for frames where Stage-2 entry did not run; prevents double-sampling or 1-frame shift. */
+    void sampleFrameIfNotSampled(long frameIndex) {
+        if (frameIndex != lastSampledFrameIndex) {
+            sampleFrame(frameIndex);
         }
     }
 

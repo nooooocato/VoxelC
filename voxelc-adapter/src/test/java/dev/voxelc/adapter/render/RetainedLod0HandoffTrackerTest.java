@@ -484,4 +484,42 @@ final class RetainedLod0HandoffTrackerTest {
                     "Teleport >= 64 m must bypass HOT_SECTION_PROTECTION_FRAMES and sweep stale in-frustum L0_LIVE");
         }
     }
+
+    @Test
+    void activeFlightRetainsBakedLod0UpToLiveRdPlusFourUntilL1UploadsInVram(@TempDir Path tempDir) {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        VmaBufferFactory.ArenaCapacityConfig cap =
+                new VmaBufferFactory.ArenaCapacityConfig(65_536, 8_192, 256, 256, 256);
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir, Lz4BlockCompressor.fast());
+             VmaRegionArena arena = new VmaRegionArena(backend, cap)) {
+            VclodPyramidDataSource source = new VclodPyramidDataSource(diskCache);
+            AdapterHorizonArenaPort port = new AdapterHorizonArenaPort(arena, source);
+            NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(port);
+            ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
+            RetainedLod0HandoffTracker tracker = new RetainedLod0HandoffTracker();
+            RetainedLod0HandoffTracker.ArenaBridge bridge = realBridge(arena, port, controller, source);
+
+            // Column (12, 0) at cheb = liveRd(8) + 4 (= 12) finishes baking L1 in RAM during 45 m/s flight!
+            diskCache.putColumnAtomic(12, 0, 0, 7, List.of(makeLod1Entry(12, 4, 0, 4)), 1_000L);
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(12, 4, 0, 1L, 0, 0)) != null);
+            l0Mask.setSectionState(12, 4, 0, true, false);
+            tracker.retainUnloadedColumn(12, 0);
+
+            LodDesiredField.CameraFieldInput flyingCam = new LodDesiredField.CameraFieldInput(
+                    8.0, 72.0, 8.0, -1.0, 0.0, 0.0, 70.0f, 70.0f, 720, 1.5f,
+                    8, 32, false, 1.0f, 12.0f, 4, 0, 7, true, 1.0f);
+            // Active 45 m/s backward flight: MUST hand off atomically to L1_2M in VRAM (0-frame gap!)
+            // instead of evicting L0 before L1 uploads!
+            tracker.reconcileAndStepHorizon(
+                    1L, flyingCam, 8, 32, null, false, false, 45.0,
+                    diskCache, l0Mask, bridge, (_, _) -> false, (_, _) -> false);
+
+            long expectedL1 = PackedNodeKey.withTier(PackedNodeKey.packLod0(12, 4, 0), ResidencyTier.L1_2M);
+            assertTrue(bridge.isNodeActiveInArena(expectedL1),
+                    "Active flight at cheb=liveRd+4 must upload L1_2M into VRAM atomically on handoff frame");
+            assertFalse(arena.containsSection(12, 4, 0),
+                    "L0_LIVE must evict cleanly on the exact same frame L1_2M becomes active in VRAM");
+            assertEquals(0, tracker.retainedCount());
+        }
+    }
 }

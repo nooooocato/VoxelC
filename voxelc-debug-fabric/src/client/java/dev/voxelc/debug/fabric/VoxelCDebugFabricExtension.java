@@ -78,6 +78,14 @@ public final class VoxelCDebugFabricExtension implements VoxelCDebugExtension {
     }
 
     @Override
+    public void onBeforeFrameIntervalSample(long frameIndex) {
+        ClientAutomationController ctrl = automationController;
+        if (ctrl != null) {
+            ctrl.onBeforeFrameIntervalSample(frameIndex);
+        }
+    }
+
+    @Override
     public void onWorldFrameCompleted(Minecraft client, VkDevice vkDevice, boolean sectionsUploadedThisFrame) {
         ClientAutomationController ctrl = automationController;
         if (ctrl != null) {

@@ -113,6 +113,9 @@ public final class PyramidResidencyCache {
         long[] childTieredKeys = EMPTY_LONGS;
         int childCount;
         int denseIndex = -1;
+        NodeEntry horizNext;
+        int dormantSuperIndex = -1;
+        long missingFine1mRev = Long.MIN_VALUE;
 
         NodeEntry(
                 long tieredKey,
@@ -181,6 +184,7 @@ public final class PyramidResidencyCache {
     private long[] tableKeys = new long[128];
     private NodeEntry[] tableValues = new NodeEntry[128];
     private final ArrayList<NodeEntry> denseEntries = new ArrayList<>(128);
+    private final PyramidHorizIndex horizIndex = new PyramidHorizIndex();
     private final PrimitiveLongLongMap quarantineExpiryByTieredKey = new PrimitiveLongLongMap(64);
     private final PrimitiveLongHashSet rootTieredKeys = new PrimitiveLongHashSet(64);
     private long[] denseRoots = new long[64];
@@ -203,6 +207,7 @@ public final class PyramidResidencyCache {
         this.lastFrameIndex = 0L;
         Arrays.fill(this.tableValues, null);
         this.denseEntries.clear();
+        this.horizIndex.clear();
         this.quarantineExpiryByTieredKey.clear();
         this.rootTieredKeys.clear();
         this.denseRootCount = 0;
@@ -332,6 +337,7 @@ public final class PyramidResidencyCache {
                 setEntryZoomBoosted(existing, zoomBoosted);
             }
             mutationVersion++;
+            horizIndex.recordDirtyNode(tieredKey);
             return;
         }
         if (parentTieredKey != NO_PARENT) {
@@ -340,6 +346,7 @@ public final class PyramidResidencyCache {
                 throw new IllegalStateException("Monotone invariant violation: parent not resident for " + tieredKey);
             }
             parent.addChild(tieredKey);
+            horizIndex.recordDirtyNode(parentTieredKey);
         } else if (rootTieredKeys.add(tieredKey)) {
             if (denseRootCount == denseRoots.length) {
                 denseRoots = Arrays.copyOf(denseRoots, denseRoots.length * 2);
@@ -357,6 +364,7 @@ public final class PyramidResidencyCache {
         putEntry(entry);
         incrementCountersOnAdd(entry);
         mutationVersion++;
+        horizIndex.recordDirtyNode(tieredKey);
     }
 
     /** Transitions a resident node to {@code DORMANT_HIDDEN} (stays pinned in GPU arena). */
@@ -370,6 +378,7 @@ public final class PyramidResidencyCache {
         }
         setEntryState(e, NodeResidencyState.DORMANT_HIDDEN, hiddenByL0);
         mutationVersion++;
+        horizIndex.recordDirtyNode(tieredKey);
         return true;
     }
 
@@ -386,6 +395,7 @@ public final class PyramidResidencyCache {
         }
         setEntryState(e, NodeResidencyState.ACTIVE, false);
         mutationVersion++;
+        horizIndex.recordDirtyNode(tieredKey);
         return true;
     }
 
@@ -394,6 +404,7 @@ public final class PyramidResidencyCache {
         if (e != null && e.hadL0SkippedChild != skipped) {
             e.hadL0SkippedChild = skipped;
             mutationVersion++;
+            horizIndex.recordDirtyNode(tieredKey);
         }
     }
 
@@ -402,6 +413,7 @@ public final class PyramidResidencyCache {
         if (e != null && e.hiddenEmptyRefined != hiddenEmptyRefined) {
             e.hiddenEmptyRefined = hiddenEmptyRefined;
             mutationVersion++;
+            horizIndex.recordDirtyNode(tieredKey);
         }
     }
 
@@ -463,6 +475,13 @@ public final class PyramidResidencyCache {
             }
         }
         mutationVersion++;
+        horizIndex.recordDirtyNode(childTieredKey);
+        if (oldParentKey != NO_PARENT) {
+            horizIndex.recordDirtyNode(oldParentKey);
+        }
+        if (newParentTieredKey != NO_PARENT) {
+            horizIndex.recordDirtyNode(newParentTieredKey);
+        }
         return true;
     }
 
@@ -477,6 +496,7 @@ public final class PyramidResidencyCache {
             NodeEntry parent = getEntry(e.parentTieredKey);
             if (parent != null) {
                 parent.removeChild(tieredKey);
+                horizIndex.recordDirtyNode(e.parentTieredKey);
             }
         } else if (rootTieredKeys.remove(tieredKey)) {
             for (int i = 0; i < denseRootCount; i++) {
@@ -513,6 +533,22 @@ public final class PyramidResidencyCache {
 
     List<NodeEntry> allEntries() {
         return denseEntries;
+    }
+
+    NodeEntry firstInHorizColumn(long horizColumnKey) {
+        return horizIndex.head(horizColumnKey);
+    }
+
+    List<NodeEntry> dormantSuperEntries() {
+        return horizIndex.dormantSuperEntries();
+    }
+
+    long dirtyNodeWriteSeq() {
+        return horizIndex.dirtyNodeWriteSeq();
+    }
+
+    boolean copyDirtyNodesSince(long sinceSeq, PrimitiveLongList outKeys) {
+        return horizIndex.copyDirtyNodesSince(sinceSeq, outKeys);
     }
 
     int rootCount() {
@@ -837,6 +873,7 @@ public final class PyramidResidencyCache {
             }
         } else if (e.state == NodeResidencyState.DORMANT_HIDDEN) {
             dormantHiddenCount++;
+            horizIndex.trackDormantSuper(e, true);
         }
     }
 
@@ -852,6 +889,7 @@ public final class PyramidResidencyCache {
             }
         } else if (e.state == NodeResidencyState.DORMANT_HIDDEN) {
             dormantHiddenCount--;
+            horizIndex.trackDormantSuper(e, false);
         }
     }
 
@@ -869,6 +907,7 @@ public final class PyramidResidencyCache {
             }
         } else if (old == NodeResidencyState.DORMANT_HIDDEN) {
             dormantHiddenCount--;
+            horizIndex.trackDormantSuper(e, false);
         }
         e.state = newState;
         if (newState == NodeResidencyState.ACTIVE) {
@@ -879,6 +918,7 @@ public final class PyramidResidencyCache {
             }
         } else if (newState == NodeResidencyState.DORMANT_HIDDEN) {
             dormantHiddenCount++;
+            horizIndex.trackDormantSuper(e, true);
         }
     }
 
@@ -931,6 +971,7 @@ public final class PyramidResidencyCache {
         tableValues[slot] = entry;
         entry.denseIndex = denseEntries.size();
         denseEntries.add(entry);
+        horizIndex.add(entry);
     }
 
     private NodeEntry removeEntry(long tieredKey) {
@@ -963,6 +1004,7 @@ public final class PyramidResidencyCache {
                 }
                 denseEntries.remove(lastIdx);
                 v.denseIndex = -1;
+                horizIndex.remove(v);
                 return v;
             }
             slot = (slot + 1) & mask;

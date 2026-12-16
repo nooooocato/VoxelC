@@ -649,6 +649,9 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     /** Stage 2 (Normal): Flushes Stream 2 capture and dispatches VoxelC with optional Vanilla solid prepass. */
     public void onBeforeMainPassExecute(FeatureRenderDispatcher.PreparedFrame preparedFrame) {
         if (!closed && !isDiffCompareActive()) {
+            if (debugExtension != VoxelCDebugExtension.NO_OP) {
+                debugExtension.onBeforeFrameIntervalSample(framePipeline.frameIndex());
+            }
             framePipeline.onLevelRenderFrame(
                     hostClientPort.viewportWidth(), hostClientPort.viewportHeight(), preparedFrame);
         }
@@ -662,6 +665,9 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     /** Stage 2 (Diff View): Flushes Stream 2 capture and dispatches VoxelC after Vanilla's framegraph. */
     public void onAfterFrameGraphExecute() {
         if (!closed && isDiffCompareActive()) {
+            if (debugExtension != VoxelCDebugExtension.NO_OP) {
+                debugExtension.onBeforeFrameIntervalSample(framePipeline.frameIndex());
+            }
             framePipeline.onLevelRenderFrame(hostClientPort.viewportWidth(), hostClientPort.viewportHeight());
         }
     }

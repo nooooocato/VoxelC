@@ -29,6 +29,8 @@ public final class RetainedLod0HandoffTracker {
 
     /** Maximum Chebyshev distance margin beyond {@code liveRd} for retaining unloaded {@code L0_LIVE} columns. */
     public static final int MAX_RETAIN_MARGIN_CHUNKS = 6;
+    /** Active-flight ({@code >= 4 m/s}) Chebyshev margin beyond {@code liveRd} keeping baked {@code L0_LIVE} alive until {@code L1} uploads in VRAM. */
+    public static final int MOVING_WARM_RETAIN_MARGIN_CHUNKS = 4;
     /** Maximum frames an unloaded {@code L0_LIVE} column may wait for async {@code L1} bake/handoff before clean eviction. */
     public static final long MAX_AWAIT_BAKE_FRAMES = 180L;
     /** Cooldown frames after an incomplete atomic swap attempt before retrying (prevents per-frame {@code l0Mask} thrash). */
@@ -39,6 +41,9 @@ public final class RetainedLod0HandoffTracker {
     private static final int MAX_SWAP_CANDIDATES_PER_FRAME = 64;
     private static final int MAX_PRESSURE_COLUMN_EVICTS_PER_FRAME = 16;
     private static final double TELEPORT_THRESHOLD_SQ = 64.0 * 64.0;
+    private static final double ACTIVE_FLIGHT_SPEED_THRESHOLD = 4.0;
+    private static final double ACTIVE_FLIGHT_MIN_STEP_SQ = 0.06 * 0.06;
+    private static final int ACTIVE_FLIGHT_HOLD_FRAMES = 10;
     private static final long ABSENT_FRAME = Long.MIN_VALUE;
     private static final long UNSTAMPED_FRAME = Long.MIN_VALUE + 1L;
 
@@ -80,6 +85,7 @@ public final class RetainedLod0HandoffTracker {
     private final long[] pressureEvictScores = new long[MAX_PRESSURE_COLUMN_EVICTS_PER_FRAME];
     private double lastCamX = Double.NaN;
     private double lastCamZ = Double.NaN;
+    private int movingFlightHoldFrames;
 
     public RetainedLod0HandoffTracker() {
         retainedFirstFrame.defaultReturnValue(ABSENT_FRAME);
@@ -127,6 +133,7 @@ public final class RetainedLod0HandoffTracker {
         swapRetryAttempts.clear();
         lastCamX = Double.NaN;
         lastCamZ = Double.NaN;
+        movingFlightHoldFrames = 0;
     }
 
     /**
@@ -157,11 +164,44 @@ public final class RetainedLod0HandoffTracker {
             ArenaBridge arenaBridge,
             ColumnCoordPredicate isLiveLoadedInWorld,
             ColumnCoordPredicate isArchiveInFlight) {
+        return reconcileAndStepHorizon(
+                frameIndex, fieldInput, liveRdDist, horizonMaxDist, frustumPlanes,
+                diffCompare, streamingFrozen, -1.0, diskCache, l0Mask, arenaBridge,
+                isLiveLoadedInWorld, isArchiveInFlight);
+    }
+
+    /** Overload accepting explicit camera speed (blocks/sec) for active-flight warm-handoff retention. */
+    public NestedMonotoneResidencyController.StepResult reconcileAndStepHorizon(
+            long frameIndex,
+            LodDesiredField.CameraFieldInput fieldInput,
+            int liveRdDist,
+            int horizonMaxDist,
+            float[] frustumPlanes,
+            boolean diffCompare,
+            boolean streamingFrozen,
+            double cameraSpeedBlocksPerSec,
+            VclodRegionDiskCache diskCache,
+            ColumnEmptyMaskTable l0Mask,
+            ArenaBridge arenaBridge,
+            ColumnCoordPredicate isLiveLoadedInWorld,
+            ColumnCoordPredicate isArchiveInFlight) {
         int camCx = Math.floorDiv((int) Math.floor(fieldInput.camX()), 16);
         int camCz = Math.floorDiv((int) Math.floor(fieldInput.camZ()), 16);
-        boolean teleported = !Double.isNaN(lastCamX)
-                && ((fieldInput.camX() - lastCamX) * (fieldInput.camX() - lastCamX)
-                        + (fieldInput.camZ() - lastCamZ) * (fieldInput.camZ() - lastCamZ)) >= TELEPORT_THRESHOLD_SQ;
+        double moveDistSq = Double.isNaN(lastCamX)
+                ? 0.0
+                : ((fieldInput.camX() - lastCamX) * (fieldInput.camX() - lastCamX)
+                        + (fieldInput.camZ() - lastCamZ) * (fieldInput.camZ() - lastCamZ));
+        boolean teleported = !Double.isNaN(lastCamX) && moveDistSq >= TELEPORT_THRESHOLD_SQ;
+        if (teleported) {
+            movingFlightHoldFrames = 0;
+        } else if (cameraSpeedBlocksPerSec >= ACTIVE_FLIGHT_SPEED_THRESHOLD
+                || (cameraSpeedBlocksPerSec < 0.0 && moveDistSq >= ACTIVE_FLIGHT_MIN_STEP_SQ)) {
+            movingFlightHoldFrames = ACTIVE_FLIGHT_HOLD_FRAMES;
+        } else if (movingFlightHoldFrames > 0) {
+            movingFlightHoldFrames--;
+        }
+        boolean activelyMoving = !teleported && movingFlightHoldFrames > 0
+                && arenaBridge.maxArenaPoolUtilization() < VmaRegionArena.PRESSURE_LOW_WATER;
         lastCamX = fieldInput.camX();
         lastCamZ = fieldInput.camZ();
         int minSecY = fieldInput.minSecY();
@@ -174,7 +214,7 @@ public final class RetainedLod0HandoffTracker {
             } else {
                 pruneReloadedStrandedAndExpired(
                         frameIndex, fieldInput, camCx, camCz, minSecY, maxSecY, liveRdDist, horizonMaxDist,
-                        teleported, diskCache, l0Mask, arenaBridge, isLiveLoadedInWorld, isArchiveInFlight);
+                        teleported, activelyMoving, diskCache, l0Mask, arenaBridge, isLiveLoadedInWorld, isArchiveInFlight);
                 evictRetainedUnderVramPressure(
                         frameIndex, liveRdDist, camCx, camCz, fieldInput, frustumPlanes, l0Mask, arenaBridge);
                 if (diskCache.hasAnyKnownHorizonData()) {
@@ -218,12 +258,17 @@ public final class RetainedLod0HandoffTracker {
             int liveRdDist,
             int horizonMaxDist,
             boolean teleported,
+            boolean activelyMoving,
             VclodRegionDiskCache diskCache,
             ColumnEmptyMaskTable l0Mask,
             ArenaBridge arenaBridge,
             ColumnCoordPredicate isLiveLoadedInWorld,
             ColumnCoordPredicate isArchiveInFlight) {
+        int warmMargin = activelyMoving ? MOVING_WARM_RETAIN_MARGIN_CHUNKS : 2;
         int warmMaxKeepCheb = Math.min(
+                Math.max(2, horizonMaxDist) + 2,
+                Math.max(2, liveRdDist) + warmMargin);
+        int teleportMaxKeepCheb = Math.min(
                 Math.max(2, horizonMaxDist) + 2,
                 Math.max(2, liveRdDist) + 2);
         int maxKeepCheb = Math.min(
@@ -252,7 +297,7 @@ public final class RetainedLod0HandoffTracker {
             }
             int cheb = Math.max(Math.abs(cx - camCx), Math.abs(cz - camCz));
             if (cheb > maxKeepCheb
-                    || (teleported && cheb > warmMaxKeepCheb)
+                    || (teleported && cheb > teleportMaxKeepCheb)
                     || (frameIndex - firstFrame) >= MAX_AWAIT_BAKE_FRAMES) {
                 it.remove();
                 swapRetryNotBeforeFrame.remove(colKey);

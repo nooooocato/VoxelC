@@ -342,8 +342,10 @@ public final class WorldStreamingStage1Coordinator {
         boolean l1ReadyOrPending = hasLoadedLod1
                 || streamDriver.isColumnArchiveInFlight(cx, cz)
                 || (vclodDiskCache.hasPersistedRegion(rx, rz) && !vclodDiskCache.isRegionLoadedInRam(rx, rz));
+        boolean activelyMoving = streamDriver.scheduler().velocityPredictor().speedBlocksPerSec() >= 4.0;
+        int warmUnloadMargin = activelyMoving ? RetainedLod0HandoffTracker.MOVING_WARM_RETAIN_MARGIN_CHUNKS : 2;
         int maxUnloadRetainCheb = Math.max(2, lastEffectiveLiveRd)
-                + (hasLoadedLod1 ? 2 : RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS);
+                + (hasLoadedLod1 ? warmUnloadMargin : RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS);
         boolean withinRetainBound = lastCameraChunkX == Integer.MIN_VALUE
                 || Math.max(Math.abs(cx - lastCameraChunkX), Math.abs(cz - lastCameraChunkZ)) <= maxUnloadRetainCheb;
         boolean vramAllowsRetain = gpuSession.maxArenaPoolUtilization() < VmaRegionArena.PRESSURE_LOW_WATER;
@@ -633,6 +635,7 @@ public final class WorldStreamingStage1Coordinator {
                     frustumPlanes,
                     diffCompare,
                     streamingFrozen,
+                    streamDriver.scheduler().velocityPredictor().speedBlocksPerSec(),
                     vclodDiskCache,
                     streamDriver.l0EmptyMaskTable(),
                     liveArenaBridge,

@@ -89,6 +89,11 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
         }
     }
 
+    private static final int DIRTY_RING_CAP = 1024;
+    private static final int DIRTY_RING_MASK = DIRTY_RING_CAP - 1;
+    private static final int REMOVED_RING_CAP = 256;
+    private static final int REMOVED_RING_MASK = REMOVED_RING_CAP - 1;
+
     private long[] keys = new long[64];
     private ColumnMask[] values = new ColumnMask[64];
     private int size;
@@ -98,6 +103,10 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
     private int maxCz = Integer.MIN_VALUE;
     private long mutationVersion;
     private long removalVersion;
+    private final long[] dirtyColRing = new long[DIRTY_RING_CAP];
+    private long dirtyWriteSeq;
+    private final long[] removedColRing = new long[REMOVED_RING_CAP];
+    private long removedWriteSeq;
 
     /** Sets arbitrary {@code 64b+} per-column masks anchored at {@code minSecY}. */
     public void setColumnMasks(int cx, int cz, int minSecY, long[] knownWords, long[] emptyWords) {
@@ -119,8 +128,10 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
             boolean existed = getMask(colKey) != null;
             putMask(colKey, mask);
             mutationVersion++;
+            recordDirtyColumn(colKey);
             if (existed) {
                 removalVersion++;
+                recordRemovedColumn(colKey);
             }
         } else {
             removeColumn(cx, cz);
@@ -145,8 +156,10 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
         boolean existed = getMask(colKey) != null;
         putMask(colKey, mask);
         mutationVersion++;
+        recordDirtyColumn(colKey);
         if (existed) {
             removalVersion++;
+            recordRemovedColumn(colKey);
         }
     }
 
@@ -178,11 +191,14 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
                 mask.emptyWords[wordIdx] &= ~bit;
             }
             mutationVersion++;
+            recordDirtyColumn(colKey);
         } else {
             mask.knownWords[wordIdx] &= ~bit;
             mask.emptyWords[wordIdx] &= ~bit;
             mutationVersion++;
             removalVersion++;
+            recordDirtyColumn(colKey);
+            recordRemovedColumn(colKey);
             if (!mask.hasAnyKnown()) {
                 removeColumn(sx, sz);
             }
@@ -204,6 +220,8 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
                 size--;
                 mutationVersion++;
                 removalVersion++;
+                recordDirtyColumn(colKey);
+                recordRemovedColumn(colKey);
                 if (size == 0) {
                     resetBounds();
                 } else if (cx == minCx || cx == maxCx || cz == minCz || cz == maxCz) {
@@ -224,6 +242,8 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
         size = 0;
         mutationVersion++;
         removalVersion++;
+        dirtyWriteSeq += DIRTY_RING_CAP + 1L;
+        removedWriteSeq += REMOVED_RING_CAP + 1L;
         resetBounds();
     }
 
@@ -250,9 +270,12 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
         while (i < values.length) {
             ColumnMask v = values[i];
             if (v != null && (v.cx < minKeepX || v.cx > maxKeepX || v.cz < minKeepZ || v.cz > maxKeepZ)) {
+                long removedKey = keys[i];
                 deleteSlot(i, mask);
                 size--;
                 removed++;
+                recordDirtyColumn(removedKey);
+                recordRemovedColumn(removedKey);
             } else {
                 i++;
             }
@@ -277,6 +300,61 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
     @Override
     public long removalVersion() {
         return removalVersion;
+    }
+
+    /** Monotonic dirty-column write cursor for O(dirty) incremental L0 reconciliation. */
+    long dirtyWriteSeq() {
+        return dirtyWriteSeq;
+    }
+
+    /**
+     * Copies every column key mutated since {@code sinceSeq} into {@code outColKeys} (deduplicated).
+     * Returns {@code false} when the ring overflowed or {@link #clear()} invalidated incremental state.
+     */
+    boolean copyDirtyColumnsSince(long sinceSeq, PrimitiveLongHashSet outColKeys) {
+        long delta = dirtyWriteSeq - sinceSeq;
+        if (delta < 0L || delta > DIRTY_RING_CAP) {
+            return false;
+        }
+        for (long seq = sinceSeq; seq < dirtyWriteSeq; seq++) {
+            outColKeys.add(dirtyColRing[(int) (seq & DIRTY_RING_MASK)]);
+        }
+        return true;
+    }
+
+    /** Monotonic removed-column write cursor for zero-gap atomic {@code L0 -> L1} handoff priority. */
+    long removedWriteSeq() {
+        return removedWriteSeq;
+    }
+
+    /** Copies columns removed or replaced since {@code sinceSeq} into {@code outColKeys}; returns {@code false} on overflow. */
+    boolean copyRemovedColumnsSince(long sinceSeq, PrimitiveLongHashSet outColKeys) {
+        long delta = removedWriteSeq - sinceSeq;
+        if (delta < 0L || delta > REMOVED_RING_CAP) {
+            return false;
+        }
+        for (long seq = sinceSeq; seq < removedWriteSeq; seq++) {
+            outColKeys.add(removedColRing[(int) (seq & REMOVED_RING_MASK)]);
+        }
+        return true;
+    }
+
+    static int unpackColX(long colKey) {
+        return (int) (colKey >>> 32);
+    }
+
+    static int unpackColZ(long colKey) {
+        return (int) colKey;
+    }
+
+    private void recordDirtyColumn(long colKey) {
+        dirtyColRing[(int) (dirtyWriteSeq & DIRTY_RING_MASK)] = colKey;
+        dirtyWriteSeq++;
+    }
+
+    private void recordRemovedColumn(long colKey) {
+        removedColRing[(int) (removedWriteSeq & REMOVED_RING_MASK)] = colKey;
+        removedWriteSeq++;
     }
 
     /** Returns the number of live-loaded {@code L0} chunk columns currently tracked. */

@@ -229,13 +229,8 @@ public final class CutSetMaskSolver {
         if (pacing == null || !pacing.canSkipL0Reconcile(
                 mask, cache.mutationVersion(), dataRev, dataRevisionChanged, !retireSet.isEmpty())) {
             CutSetTreeQueries.reconcileL0Precedence(
-                    cache, mask, dataSource, dataRevisionChanged, pacing, retireSet, hideSet, unhideSet, plannedHides,
-                    urgentSplitNodes, parentsWithVacatedL0, stats);
-            if (pacing != null) {
-                boolean hadUrgentOrDelta = !urgentSplitNodes.isEmpty() || !parentsWithVacatedL0.isEmpty()
-                        || stats[2] > 0 || stats[3] > 0;
-                pacing.recordL0Reconcile(mask, cache.mutationVersion(), dataRev, hadUrgentOrDelta);
-            }
+                    cache, mask, dataSource, dataRev, dataRevisionChanged, pacing, retireSet, hideSet, unhideSet,
+                    plannedHides, urgentSplitNodes, parentsWithVacatedL0, stats);
         }
 
         // Phase 3: 0 B Coarsening (distance-based, zoom-exit, vacated-L0 full-coarsen, and pressure-driven).
@@ -790,7 +785,8 @@ public final class CutSetMaskSolver {
             }
         }
 
-        if (!missingRootBlocksForL1Fallback.isEmpty()) {
+        if (!missingRootBlocksForL1Fallback.isEmpty()
+                || (rootScanner != null && rootScanner.hasPendingRemovedColumns(mask))) {
             remaining = rootScanner != null
                     ? rootScanner.admitBoundedFallbackLod1RootsPaced(
                             missingRootBlocksForL1Fallback, rootShift, frameIndex, camera, radii, mask,

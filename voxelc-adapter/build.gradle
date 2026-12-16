@@ -224,9 +224,15 @@ loom {
 
     runs {
         def clientXmsArg = automationEnabled ? '-Xms8G' : '-Xms1G'
+        // JBR forbids combining -XX:+AllowEnhancedClassRedefinition (DCEVM) with -XX:+UseZGC.
+        // Automated GPU lanes default to JDK 25 Generational ZGC (sub-ms STW pauses instead of
+        // 130 ms G1GC pauses); interactive dev keeps DCEVM hot-reload unless overridden via -Dvoxelc.enhancedRedef=false.
+        def enhancedRedefEnabled = Boolean.parseBoolean(
+                propOrSys('voxelc.enhancedRedef', 'enhancedRedef', automationEnabled ? 'false' : 'true').trim())
+        def gcOrRedefVmArg = enhancedRedefEnabled ? '-XX:+AllowEnhancedClassRedefinition' : '-XX:+UseZGC'
         def baseClientVmArgs = [
                 clientXmsArg, '-Xmx8G', '-XX:+IgnoreUnrecognizedVMOptions',
-                '-XX:+UseCompactObjectHeaders', '-XX:+AllowEnhancedClassRedefinition',
+                '-XX:+UseCompactObjectHeaders', gcOrRedefVmArg,
                 '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector'
         ]
         client {
@@ -251,7 +257,7 @@ loom {
             }
             // Fabric Loom's runCfg.vmArgs(...) replaces inherited vmArgs rather than appending;
             // pass the full baseClientVmArgs list plus boot/agent flags so -Xmx8G,
-            // -XX:+AllowEnhancedClassRedefinition, and --add-modules=jdk.incubator.vector always stay active.
+            // Generational ZGC (automation) / DCEVM (interactive), and --add-modules=jdk.incubator.vector stay active.
             List<String> fullVmArgs = new ArrayList<>(baseClientVmArgs)
             fullVmArgs.add("-Xbootclasspath/a:${bootApiJar}")
             fullVmArgs.add("-javaagent:${agentJarPath}")

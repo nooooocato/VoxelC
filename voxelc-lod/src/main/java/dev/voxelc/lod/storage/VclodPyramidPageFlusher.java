@@ -1,6 +1,7 @@
 package dev.voxelc.lod.storage;
 
 import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.lod.CanonicalColumnSectionCarrier;
 import dev.voxelc.lod.PyramidPageRecord;
 import dev.voxelc.lod.PyramidPageRecord.FlushSnapshot;
@@ -8,6 +9,7 @@ import dev.voxelc.lod.PyramidPageRecord.QuadrantData;
 import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.lod.VclodQuadrantFraming;
 import dev.voxelc.lod.VclodV5Codec;
+import dev.voxelc.lod.VolumetricSidecar;
 import java.io.IOException;
 import java.nio.channels.ClosedByInterruptException;
 import java.util.ArrayList;
@@ -31,7 +33,10 @@ final class VclodPyramidPageFlusher {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("voxelc");
     private static final int WARM_QUIESCENT_MIN_DIRTY_BYTES = 128 * 1024;
+    private static final int WARM_CLOSE_DEFER_MIN_DISK_BYTES = 64 * 1024;
     private static final int LIVE_WARM_DEFER_MIN_DISK_BYTES = 24 * 1024;
+    private static final long WARM_PASSIVE_MAX_AGE_NANOS = 180_000_000_000L;
+    private static final long WARM_SYNC_EDIT_LIVE_MAX_AGE_NANOS = 60_000_000_000L;
     private static final long MIN_COMPACTION_INTERVAL_NANOS =
             VclodSegmentCompactionPolicy.DEFAULT_COMPACTION_COOLDOWN_NANOS;
     static final Comparator<VclodCodec.RegionEntry> DETERMINISTIC_ENTRY_ORDER =
@@ -66,7 +71,7 @@ final class VclodPyramidPageFlusher {
     private volatile int camChunkX;
     private volatile int camChunkZ;
     private volatile int liveRenderDistanceChunks = -1;
-    private volatile long lastCompactionNanos;
+    private volatile long lastCompactionNanos = System.nanoTime();
 
     VclodPyramidPageFlusher(
             long flushAgeNanos,
@@ -590,7 +595,16 @@ final class VclodPyramidPageFlusher {
             PyramidPageRecord page,
             boolean allowWhileClosing,
             boolean lod1OnlyExitMode) {
-        if (page == null || !page.isAnyDirty()) {
+        return flushPageSyncWithinDeadline(scope, page, allowWhileClosing, lod1OnlyExitMode, 0L);
+    }
+
+    int flushPageSyncWithinDeadline(
+            VclodRegionScopeState scope,
+            PyramidPageRecord page,
+            boolean allowWhileClosing,
+            boolean lod1OnlyExitMode,
+            long deadlineNanos) {
+        if (page == null || !page.isAnyDirty() || (deadlineNanos > 0L && System.nanoTime() >= deadlineNanos)) {
             return 0;
         }
         if (!allowWhileClosing && !page.flushInFlight.compareAndSet(false, true)) {
@@ -598,6 +612,9 @@ final class VclodPyramidPageFlusher {
         }
         try {
             synchronized (page.ioMonitor) {
+                if (deadlineNanos > 0L && System.nanoTime() >= deadlineNanos) {
+                    return 0;
+                }
                 FlushSnapshot snap = page.captureDirtyFlushSnapshot(DETERMINISTIC_ENTRY_ORDER);
                 if (snap == null) {
                     scope.dirtyPages.remove(page.pageCoordKey, page);
@@ -618,7 +635,7 @@ final class VclodPyramidPageFlusher {
                 long writesBefore = store.totalPagesWritten();
                 long skippedBefore = store.totalPagesSkippedUnchanged();
                 long bytesBefore = store.totalBytesWritten();
-                if (!writeSnapshotToStore(scope, store, page, snap, lod1OnlyExitMode)) {
+                if (!writeSnapshotToStore(scope, store, page, snap, lod1OnlyExitMode, deadlineNanos)) {
                     return 0;
                 }
                 boolean rollupComplete = !lod1OnlyExitMode && (allowWhileClosing || !closing.get());
@@ -687,6 +704,107 @@ final class VclodPyramidPageFlusher {
         return Math.max(dx, dz) > (liveRd + 2);
     }
 
+    static boolean isCleanWarmColumnUnchanged(
+            PyramidPageRecord page,
+            int qIdx,
+            int chunkX,
+            int chunkZ,
+            int minSecY,
+            int maxSecY,
+            List<VclodCodec.RegionEntry> occupiedEntries) {
+        QuadrantData qd = page.quadrant(qIdx);
+        if (qd.dirty || !qd.hasPreExistingDiskData || !qd.hasColumnLod1Data(chunkX, chunkZ)) {
+            return false;
+        }
+        long colKey = PackedNodeKey.columnKey(0, chunkX, chunkZ);
+        Map<PyramidPageRecord.SectionLodKey, VclodCodec.RegionEntry> existingCol = qd.byColumn.get(colKey);
+        if (existingCol == null) {
+            return false;
+        }
+        int newNonTombstone = 0;
+        if (occupiedEntries != null) {
+            for (int i = 0, n = occupiedEntries.size(); i < n; i++) {
+                VclodCodec.RegionEntry e = occupiedEntries.get(i);
+                if (e == null || e.isTombstone()) {
+                    continue;
+                }
+                int sy = PackedNodeKey.ny(e.sectionKey());
+                if (sy < minSecY || sy > maxSecY) {
+                    return false;
+                }
+                VclodCodec.RegionEntry cur = qd.findFast(PackedNodeKey.stripTier(e.sectionKey()), e.lodLevel());
+                if (cur == null || !entriesSemanticallyEqual(cur, e)) {
+                    return false;
+                }
+                newNonTombstone++;
+            }
+        }
+        int existingNonTombstone = 0;
+        for (VclodCodec.RegionEntry cur : existingCol.values()) {
+            if (cur != null && (cur.lodLevel() & 0xFF) == 1 && !cur.isTombstone()) {
+                int sy = PackedNodeKey.ny(cur.sectionKey());
+                if (sy >= minSecY && sy <= maxSecY) {
+                    existingNonTombstone++;
+                }
+            }
+        }
+        return existingNonTombstone == newNonTombstone;
+    }
+
+    /**
+     * Compares two {@link VclodCodec.RegionEntry} records accounting for page-wide {@code sharedPalette}
+     * biome index remapping on disk-decoded warm entries vs local 2-entry palettes from live extraction.
+     */
+    static boolean entriesSemanticallyEqual(VclodCodec.RegionEntry a, VclodCodec.RegionEntry b) {
+        if (a == b) {
+            return true;
+        }
+        if (a == null || b == null) {
+            return false;
+        }
+        if (a.contentEquals(b)) {
+            return true;
+        }
+        if (a.sectionKey() != b.sectionKey()
+                || a.lodLevel() != b.lodLevel()
+                || a.visibilityMask() != b.visibilityMask()
+                || a.uniformLight() != b.uniformLight()
+                || a.octantFullOpaque8() != b.octantFullOpaque8()
+                || a.fine1m() != b.fine1m()
+                || !Arrays.equals(a.macroCards16(), b.macroCards16())
+                || !VolumetricSidecar.contentEquals(a.volumetricSidecar(), b.volumetricSidecar())) {
+            return false;
+        }
+        int[] qa = a.packedVoxelQuads();
+        int[] qb = b.packedVoxelQuads();
+        if (qa.length != qb.length) {
+            return false;
+        }
+        int[] palA = a.biomePalette();
+        int[] palB = b.biomePalette();
+        for (int i = 0; i < qa.length; i += 2) {
+            int w0a = qa[i];
+            if (w0a != qb[i]) {
+                return false;
+            }
+            int w1a = qa[i + 1];
+            int w1b = qb[i + 1];
+            if ((w1a & 0x00FF_FFFF) != (w1b & 0x00FF_FFFF)) {
+                return false;
+            }
+            if ((w0a & QuadData.FLAG_BIOME_TINT) != 0) {
+                int idxA = w1a >>> 24;
+                int idxB = w1b >>> 24;
+                int argbA = (palA != null && idxA < palA.length) ? palA[idxA] : 0xFFFFFFFF;
+                int argbB = (palB != null && idxB < palB.length) ? palB[idxB] : 0xFFFFFFFF;
+                if (argbA != argbB) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     static boolean isWarmRewriteDeferred(VclodRegionScopeState scope, PyramidPageRecord page) {
         if (page == null || !page.isAnyDirty() || page.backpressureQueued) {
             return false;
@@ -710,13 +828,14 @@ final class VclodPyramidPageFlusher {
                 totalDirtyBytes += qd.estimatedDirtyBytes;
             }
         }
-        if (!anyPreExisting) {
+        boolean pagePersisted = anyPreExisting || page.hasAnyPersistedPage();
+        if (!pagePersisted) {
             return false;
         }
         maxPrevDiskBytes = resolveExistingDiskBytes(scope, page, maxPrevDiskBytes);
         // totalDirtyBytes is uncompressed raw bytes while maxPrevDiskBytes is LZ4-compressed on disk (~3-4x smaller).
-        long minWarmDirty = Math.max(WARM_QUIESCENT_MIN_DIRTY_BYTES, maxPrevDiskBytes * 3L);
-        return maxPrevDiskBytes >= WARM_QUIESCENT_MIN_DIRTY_BYTES && totalDirtyBytes < minWarmDirty;
+        long minWarmDirty = Math.max(WARM_CLOSE_DEFER_MIN_DISK_BYTES, maxPrevDiskBytes * 3L);
+        return maxPrevDiskBytes >= WARM_CLOSE_DEFER_MIN_DISK_BYTES && totalDirtyBytes < minWarmDirty;
     }
 
     private static long resolveExistingDiskBytes(
@@ -774,17 +893,23 @@ final class VclodPyramidPageFlusher {
         if (dirtyQuadCount == 0) {
             return false;
         }
+        boolean pagePersisted = anyPreExisting || page.hasAnyPersistedPage();
         boolean liveAsyncMode = asyncPartialQuietSettleNanos > 0L;
         long warmDeferDiskFloor = liveAsyncMode ? LIVE_WARM_DEFER_MIN_DISK_BYTES : WARM_QUIESCENT_MIN_DIRTY_BYTES;
         long minWarmDirty = warmDeferDiskFloor;
-        if (anyPreExisting) {
+        if (pagePersisted) {
             maxPrevDiskBytes = resolveExistingDiskBytes(scope, page, maxPrevDiskBytes);
-            minWarmDirty = Math.max(warmDeferDiskFloor, maxPrevDiskBytes * 3L);
+            long minDirtyFloor = liveAsyncMode ? WARM_CLOSE_DEFER_MIN_DISK_BYTES : WARM_QUIESCENT_MIN_DIRTY_BYTES;
+            minWarmDirty = Math.max(minDirtyFloor, maxPrevDiskBytes * 3L);
         }
-        boolean warmDeltaDeferred = anyPreExisting
-                && !page.hasSyncEdit
+        long warmMaxAgeNanos = page.hasSyncEdit ? WARM_SYNC_EDIT_LIVE_MAX_AGE_NANOS : WARM_PASSIVE_MAX_AGE_NANOS;
+        boolean warmAgeUnderCap = earliestDirtyNanos == Long.MAX_VALUE
+                || (nowNanos - earliestDirtyNanos) < warmMaxAgeNanos;
+        boolean warmDeltaDeferred = pagePersisted
+                && (liveAsyncMode || !page.hasSyncEdit)
                 && maxPrevDiskBytes >= warmDeferDiskFloor
-                && totalDirtyBytes < minWarmDirty;
+                && totalDirtyBytes < minWarmDirty
+                && (!liveAsyncMode || warmAgeUnderCap);
         boolean partialSettled = !liveAsyncMode
                 || dirtyQuadCount >= 4
                 || latestDirtyNanos == Long.MIN_VALUE
@@ -796,15 +921,16 @@ final class VclodPyramidPageFlusher {
         boolean dirtyOutsideRd = isDirtyQuadrantsOutsideRdPlus2(page);
         boolean quiescentOutsideRd = dirtyOutsideRd
                 && partialSettled
-                && (!anyPreExisting || totalDirtyBytes >= minWarmDirty || warmSmallArchiveOutsideRd);
-        // During live flight, defer small passive rewrites on warm pre-existing pages (>= 24 KiB compressed)
+                && !warmDeltaDeferred
+                && (!pagePersisted || totalDirtyBytes >= minWarmDirty || warmSmallArchiveOutsideRd);
+        // During live flight, defer small passive/ambient rewrites on warm pre-existing pages (>= 24 KiB compressed)
         // and hold in-RD non-syncEdit pages longer so 16x16 pages coalesce into one flush upon leaving RD+2.
         boolean inRdAsyncQuietSettled = liveAsyncMode
                 && liveRenderDistanceChunks >= 0
                 && !dirtyOutsideRd
                 && latestDirtyNanos != Long.MIN_VALUE
                 && !warmDeltaDeferred
-                && (!anyPreExisting || totalDirtyBytes >= minWarmDirty || page.hasSyncEdit)
+                && (!pagePersisted || totalDirtyBytes >= minWarmDirty || !warmAgeUnderCap)
                 && (nowNanos - latestDirtyNanos) >= Math.max(flushAgeNanos * 3L, asyncPartialQuietSettleNanos * 6L);
         boolean ageDue;
         if (liveRenderDistanceChunks >= 0) {
@@ -834,7 +960,8 @@ final class VclodPyramidPageFlusher {
             VclodPyramidDiskStore store,
             PyramidPageRecord page,
             FlushSnapshot snap,
-            boolean lod1OnlyExitMode) {
+            boolean lod1OnlyExitMode,
+            long deadlineNanos) {
         List<VclodV5Codec.PageNodeEntry>[] byLod = partitionSnapshotByLod(snap.entries());
         try {
             boolean flushedLod1 = (snap.dirtyLodMask() & (1 << 1)) != 0
@@ -846,6 +973,9 @@ final class VclodPyramidPageFlusher {
                 for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
                     if ((snap.dirtyQuadrantMask() & (1 << q)) == 0 || deltaByQuad[q].isEmpty()) {
                         continue;
+                    }
+                    if (deadlineNanos > 0L && System.nanoTime() >= deadlineNanos) {
+                        return false;
                     }
                     int rx = VclodQuadrantFraming.quadrantXFromPage(page.pageX, q);
                     int rz = VclodQuadrantFraming.quadrantZFromPage(page.pageZ, q);
@@ -876,6 +1006,9 @@ final class VclodPyramidPageFlusher {
                     if ((snap.dirtyLodMask() & (1 << lod)) == 0
                             || byLod[lod] == null || byLod[lod].isEmpty()) {
                         continue;
+                    }
+                    if (deadlineNanos > 0L && System.nanoTime() >= deadlineNanos) {
+                        return false;
                     }
                     List<VclodV5Codec.PageNodeEntry> merged =
                             mergeWithExistingOnDiskPage(store, scope, lod, page.pageX, page.pageZ, byLod[lod]);

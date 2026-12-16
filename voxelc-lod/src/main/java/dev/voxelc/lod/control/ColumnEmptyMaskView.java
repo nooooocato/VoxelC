@@ -55,6 +55,11 @@ public interface ColumnEmptyMaskView {
         return 0L;
     }
 
+    /** Monotonic version incremented only when live {@code L0} sections/columns are removed or replaced. */
+    default long removalVersion() {
+        return mutationVersion();
+    }
+
     /** Returns {@code true} iff {@code (sx, sy, sz)} is live-known {@code L0} and CPU-empty (suppresses {@code L1}). */
     boolean isL0Empty(int sx, int sy, int sz);
 

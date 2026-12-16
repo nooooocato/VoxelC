@@ -534,8 +534,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     }
 
     /** Stages a raw {@link VclodCodec.RegionEntry} into write-behind coalescing RAM (0 disk I/O). */
-    public void putEntry(VclodCodec.RegionEntry entry, long nowNanos) {
-        putEntry(entry, nowNanos, false);
+    public void putEntry(VclodCodec.RegionEntry entry, long nowNanos) { putEntry(entry, nowNanos, false); }
+
+    /** Semantic equality tolerating disk-decoded {@code sharedPalette} biome index remapping. */
+    public static boolean entriesSemanticallyEqual(VclodCodec.RegionEntry a, VclodCodec.RegionEntry b) {
+        return VclodPyramidPageFlusher.entriesSemanticallyEqual(a, b);
     }
 
     /** Stages a raw {@link VclodCodec.RegionEntry}, tagging {@code syncEdit} for exit flush ordering. */
@@ -600,6 +603,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
         VclodRegionScopeState scope = this.activeScope;
         PyramidPageRecord page = scope.getOrCreatePage(pageX, pageZ);
+        if (!syncEdit && VclodPyramidPageFlusher.isCleanWarmColumnUnchanged(
+                page, qIdx, chunkX, chunkZ, minSecY, maxSecY, occupiedEntries)) {
+            page.touchAccess(ramAccessClock.incrementAndGet());
+            return;
+        }
         boolean hadPageBefore = page.hasAnyPersistedPage() || page.ramQuadrantMask != 0;
         boolean hadColumnBefore = page.quadrant(qIdx).hasColumnLod1Data(chunkX, chunkZ);
         if (occupiedEntries != null) {
@@ -1297,35 +1305,16 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     public long evictedDirtyRegions() { return evictedDirtyRegions.get(); }
     public long backpressureFlushedRegions() { return backpressureFlushedRegions.get(); }
 
-    public long fine1mDiskLruBytes() {
-        VclodPyramidDiskStore ps = this.activeScope.pyramidStore;
-        return ps != null ? ps.fine1mDiskLruBytes() : 0L;
-    }
-
-    public long fine1mDiskLruEvictions() {
-        VclodPyramidDiskStore ps = this.activeScope.pyramidStore;
-        return ps != null ? ps.fine1mDiskLruEvictions() : 0L;
-    }
-
+    public long fine1mDiskLruBytes() { VclodPyramidDiskStore ps = this.activeScope.pyramidStore; return ps != null ? ps.fine1mDiskLruBytes() : 0L; }
+    public long fine1mDiskLruEvictions() { VclodPyramidDiskStore ps = this.activeScope.pyramidStore; return ps != null ? ps.fine1mDiskLruEvictions() : 0L; }
     /** Total super-node page evictions triggered by the RAM page/byte cache ceiling in the active scope. */
-    public long superNodeCacheEvictions() {
-        return activeScope.superNodeCacheEvictions.get();
-    }
-
+    public long superNodeCacheEvictions() { return activeScope.superNodeCacheEvictions.get(); }
     /** Estimated RAM bytes currently held by cached {@code LOD 2..4} super-node pages in the active scope. */
-    public long superNodeCacheBytes() {
-        return activeScope.superNodeCacheBytes.get();
-    }
-
+    public long superNodeCacheBytes() { return activeScope.superNodeCacheBytes.get(); }
     /** Current number of RAM-cached {@code LOD 2..4} super-node pages in the active scope. */
-    public int superNodeCachedPageCount() {
-        return activeScope.superNodePages.size();
-    }
-
+    public int superNodeCachedPageCount() { return activeScope.superNodePages.size(); }
     /** Cumulative async {@code LOD 2..4} super-node page load requests queued in the active scope. */
-    public long asyncSuperNodePageLoadRequests() {
-        return activeScope.superNodeAsyncLoadRequests.get();
-    }
+    public long asyncSuperNodePageLoadRequests() { return activeScope.superNodeAsyncLoadRequests.get(); }
 
     public void setPyramidStore(VclodPyramidDiskStore store) {
         VclodRegionScopeState scope = this.activeScope;
@@ -1342,8 +1331,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             return;
         }
         long startNs = System.nanoTime();
-        long workerStopBudgetNs = 20_000_000L;
-        long flushDeadlineNs = startNs + 60_000_000L;
+        long workerStopBudgetNs = 15_000_000L;
+        long flushDeadlineNs = startNs + 50_000_000L;
         ioWorker.closeWithin(workerStopBudgetNs);
         int droppedTail = 0;
         for (VclodRegionScopeState scope : scopesById.values()) {
@@ -1360,7 +1349,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                     droppedTail += page.dirtyQuadrantCount();
                     continue;
                 }
-                pageFlusher.flushPageSync(scope, page, true, true);
+                pageFlusher.flushPageSyncWithinDeadline(scope, page, true, true, flushDeadlineNs);
             }
             VclodPyramidDiskStore ps = scope.pyramidStore;
             if (ps != null) {

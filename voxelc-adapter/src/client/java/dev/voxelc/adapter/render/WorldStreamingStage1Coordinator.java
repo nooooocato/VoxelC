@@ -333,12 +333,14 @@ public final class WorldStreamingStage1Coordinator {
         boolean hasL0Mask = streamDriver.l0EmptyMaskTable().isColumnLiveLoaded(cx, cz);
         int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
         int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
-        boolean l1ReadyOrPending = vclodDiskCache.hasLoadedColumnLod1Data(cx, cz)
+        boolean hasLoadedLod1 = vclodDiskCache.hasLoadedColumnLod1Data(cx, cz);
+        boolean l1ReadyOrPending = hasLoadedLod1
                 || streamDriver.isColumnArchiveInFlight(cx, cz)
                 || (vclodDiskCache.hasPersistedRegion(rx, rz) && !vclodDiskCache.isRegionLoadedInRam(rx, rz));
+        int maxUnloadRetainCheb = Math.max(2, lastEffectiveLiveRd)
+                + (hasLoadedLod1 ? 2 : RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS);
         boolean withinRetainBound = lastCameraChunkX == Integer.MIN_VALUE
-                || Math.max(Math.abs(cx - lastCameraChunkX), Math.abs(cz - lastCameraChunkZ))
-                        <= (Math.max(2, lastEffectiveLiveRd) + RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS);
+                || Math.max(Math.abs(cx - lastCameraChunkX), Math.abs(cz - lastCameraChunkZ)) <= maxUnloadRetainCheb;
         boolean vramAllowsRetain = gpuSession.maxArenaPoolUtilization() < VmaRegionArena.PRESSURE_LOW_WATER;
         if (gpuSession.isArenaReady() && hasL0Mask && l1ReadyOrPending && withinRetainBound && vramAllowsRetain) {
             // Keep L0_LIVE VRAM slot + l0CpuEmptyMask intact until Stage 1 atomic L0 -> L1 handoff!
@@ -371,22 +373,26 @@ public final class WorldStreamingStage1Coordinator {
         if (vclodDiskCache.hasPendingAsyncLoads()) {
             return true;
         }
+        boolean diffCompare = FrameContext.isDiffCompareActive(controller.viewMode(), controller.config());
+        boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
+        boolean horizonAdmissionPaused = gpuSession.isHorizonAdmissionPaused();
+        if (!diffCompare && !controller.streamingFreezeState().isFrozen()
+                && !admissionPaused && !horizonAdmissionPaused
+                && retainedLod0Tracker.retainedCount() > 0) {
+            return true;
+        }
         double horizonPoolUtil = gpuSession.maxHorizonArenaPoolUtilization();
         int dirtyCount = streamDriver.scheduler().inRangeDirtyCount();
         int pressureEvictedCount = streamDriver.scheduler().residency().pressureEvictedCount();
-        boolean retainedHandoffPending = !controller.streamingFreezeState().isFrozen()
-                && (retainedLod0Tracker.retainedCount() > 0
-                        || retainedLod0Tracker.hasSwapReadyColumns(vclodDiskCache));
         return isHorizonNearPending(
-                FrameContext.isDiffCompareActive(controller.viewMode(), controller.config()),
-                gpuSession.isArenaAdmissionPaused(),
-                gpuSession.isHorizonAdmissionPaused(),
+                diffCompare,
+                admissionPaused,
+                horizonAdmissionPaused,
                 horizonPoolUtil,
                 dirtyCount,
                 pressureEvictedCount,
                 gpuSession.isHorizonSettling()
-                        || terrainCoordinator.queuedCodecTaskCount() > 0
-                        || retainedHandoffPending);
+                        || terrainCoordinator.queuedCodecTaskCount() > 0);
     }
 
     static boolean isHorizonNearPending(

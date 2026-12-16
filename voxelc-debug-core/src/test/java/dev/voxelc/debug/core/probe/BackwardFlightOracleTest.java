@@ -33,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Fast L0 unit tests for {@code VisualOracleProbes.runBackwardFlightProbe} and backward-flight
- * abrupt resident-section drop / ocean seabed-hole evaluators.
+ * temporal flicker / gated drop / ocean seabed-hole evaluators.
  */
 final class BackwardFlightOracleTest {
 
@@ -44,6 +44,7 @@ final class BackwardFlightOracleTest {
     private static Method runBackwardFlightMethod;
     private static Method computeBackwardVectorMethod;
     private static Method isAbruptDropMethod;
+    private static Method isGatedDropFailureMethod;
     private static Method isExposedSeabedHoleMethod;
     private static Method miniJsonParse;
     private static Method outcomePassedMethod;
@@ -82,6 +83,9 @@ final class BackwardFlightOracleTest {
         isAbruptDropMethod = probesClass.getDeclaredMethod(
                 "isAbruptResidentDrop", int.class, int.class, int.class);
         isAbruptDropMethod.setAccessible(true);
+        isGatedDropFailureMethod = probesClass.getDeclaredMethod(
+                "isGatedResidentDropFailure", int.class, int.class, int.class, int.class, int.class, int.class);
+        isGatedDropFailureMethod.setAccessible(true);
         isExposedSeabedHoleMethod = probesClass.getDeclaredMethod("isExposedSeabedHole", String.class);
         isExposedSeabedHoleMethod.setAccessible(true);
 
@@ -104,7 +108,7 @@ final class BackwardFlightOracleTest {
     }
 
     @Test
-    void backwardFlightEvaluatorsDetectOppositeVectorAbruptDropAndSeabedHole() throws Exception {
+    void backwardFlightEvaluatorsDetectOppositeVectorGatedDropsAndSeabedHole() throws Exception {
         for (double yaw : new double[]{0.0, 15.0, 70.7, 145.0, -120.5}) {
             double speed = 7.0;
             double[] back = (double[]) computeBackwardVectorMethod.invoke(null, yaw, speed);
@@ -121,6 +125,14 @@ final class BackwardFlightOracleTest {
         assertFalse((boolean) isAbruptDropMethod.invoke(null, 3000, 2200, 88));
         assertFalse((boolean) isAbruptDropMethod.invoke(null, -1, 2200, 10));
 
+        // Seamless L1->L2 coarsening (rawDropCount > 0 with 0 visual/pressure defects) must NOT fail
+        assertFalse((boolean) isGatedDropFailureMethod.invoke(null, 6, 0, 0, 0, 0, 0));
+        assertTrue((boolean) isGatedDropFailureMethod.invoke(null, 1, 12, 0, 0, 0, 0));
+        assertTrue((boolean) isGatedDropFailureMethod.invoke(null, 1, 0, 2, 0, 0, 0));
+        assertTrue((boolean) isGatedDropFailureMethod.invoke(null, 1, 0, 0, 3, 0, 0));
+        assertTrue((boolean) isGatedDropFailureMethod.invoke(null, 1, 0, 0, 0, 1, 0));
+        assertTrue((boolean) isGatedDropFailureMethod.invoke(null, 1, 0, 0, 0, 0, 4));
+
         assertTrue((boolean) isExposedSeabedHoleMethod.invoke(null,
                 "{\"ok\":true,\"isSky\":false,\"clipmapLod\":1,\"tintType\":0,\"worldY\":48.0,"
                         + "\"stages\":{\"2_after_blit_opaque\":[0.1,0.1,0.1],\"4_after_translucent\":[0.1,0.1,0.1]}}"));
@@ -134,10 +146,14 @@ final class BackwardFlightOracleTest {
     }
 
     @Test
-    void backwardFlightOraclePassesCleanRunAndFailsOnAbruptDropOrSeabedHole() throws Exception {
+    void backwardFlightOracleAllowsSeamlessCoarseningAndFailsOnFlickerPressureOrSeabedHole() throws Exception {
         try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()) {
-            // 1. Clean run over ocean & terrain
+            // 1. Clean run with legitimate L1->L2 coarsening drop (476 sections) and 0 holes/flicker -> PASS
             try (MockProbeServer srv = new MockProbeServer()) {
+                srv.statusResponder.set(step -> {
+                    int res = (step == 6) ? 2524 : 3000;
+                    return statusJson(res, 22, 0);
+                });
                 Object outcome = runBackwardFlightMethod.invoke(null, http, srv.port(), 1280, 720, false, 0L, 14);
                 assertTrue((boolean) outcomePassedMethod.invoke(outcome));
                 Map<String, Object> parsed = asMap((String) outcomeJsonMethod.invoke(outcome));
@@ -145,6 +161,13 @@ final class BackwardFlightOracleTest {
                 assertEquals(Boolean.TRUE, parsed.get("passed"));
                 assertEquals(Boolean.TRUE, parsed.get("strictPassed"));
                 assertEquals(28L, ((Number) parsed.get("stepsSampled")).longValue());
+                assertEquals(2L, ((Number) parsed.get("probesChecked")).longValue());
+                assertEquals(0L, ((Number) parsed.get("probeFailures")).longValue());
+                assertEquals(0L, ((Number) parsed.get("abaFlickerCount")).longValue());
+                assertEquals(0L, ((Number) parsed.get("rotationalHoleCount")).longValue());
+                assertEquals(0L, ((Number) parsed.get("flashCount")).longValue());
+                assertEquals(1L, ((Number) parsed.get("rawDropCount")).longValue());
+                assertEquals(476L, ((Number) parsed.get("maxSingleStepDrop")).longValue());
                 assertEquals(0L, ((Number) parsed.get("abruptDropCount")).longValue());
                 assertEquals(0L, ((Number) parsed.get("seabedHolePixels")).longValue());
                 assertTrue(((Number) parsed.get("oceanWaterHits")).longValue() > 0L);
@@ -158,22 +181,21 @@ final class BackwardFlightOracleTest {
                 double yawRad = Math.toRadians(((Number) p1.get("yaw")).doubleValue());
                 double fwdDot = dx * (-Math.sin(yawRad)) + dz * Math.cos(yawRad);
                 assertEquals(-7.0, fwdDot, 0.05);
+                assertEquals(2, srv.probePosts.size());
             }
 
-            // 2. Abrupt >= 250 residentSections drop when VRAM < 75% fails strict and passes reportOnly
+            // 2. Real temporal flicker via /api/capture/probe fails strict and passes reportOnly
             try (MockProbeServer srv = new MockProbeServer()) {
-                srv.statusResponder.set(step -> {
-                    int res = (step == 6) ? 2400 : 3000;
-                    return statusJson(res, 18);
-                });
+                srv.probeReply.set(
+                        "{\"ok\":true,\"passed\":false,\"abaFlickerCount\":5,\"rotationalHoleCount\":0,\"flashCount\":1}");
                 Object strictOut = runBackwardFlightMethod.invoke(null, http, srv.port(), 1280, 720, false, 0L, 14);
                 assertFalse((boolean) outcomePassedMethod.invoke(strictOut));
                 Map<String, Object> strictMap = asMap((String) outcomeJsonMethod.invoke(strictOut));
                 assertEquals(Boolean.FALSE, strictMap.get("passed"));
-                assertEquals(1L, ((Number) strictMap.get("abruptDropCount")).longValue());
-                assertEquals(600L, ((Number) strictMap.get("maxSingleStepDrop")).longValue());
+                assertEquals(10L, ((Number) strictMap.get("abaFlickerCount")).longValue());
+                assertEquals(2L, ((Number) strictMap.get("flashCount")).longValue());
+                assertEquals(2L, ((Number) strictMap.get("probeFailures")).longValue());
 
-                srv.statusSeq.set(0);
                 Object reportOut = runBackwardFlightMethod.invoke(null, http, srv.port(), 1280, 720, true, 0L, 14);
                 assertTrue((boolean) outcomePassedMethod.invoke(reportOut));
                 Map<String, Object> reportMap = asMap((String) outcomeJsonMethod.invoke(reportOut));
@@ -181,7 +203,21 @@ final class BackwardFlightOracleTest {
                 assertEquals(Boolean.TRUE, reportMap.get("reportOnly"));
             }
 
-            // 3. Exposed seabed hole at trailing L0->L1 seam fails strict oracle
+            // 3. Abrupt >= 250 drop WITH pressureEvictedDelta > 0 fails strict
+            try (MockProbeServer srv = new MockProbeServer()) {
+                srv.statusResponder.set(step -> {
+                    int res = (step >= 6) ? 2400 : 3000;
+                    int evict = (step >= 6) ? 12 : 0;
+                    return statusJson(res, 18, evict);
+                });
+                Object pressureOut = runBackwardFlightMethod.invoke(null, http, srv.port(), 1280, 720, false, 0L, 14);
+                assertFalse((boolean) outcomePassedMethod.invoke(pressureOut));
+                Map<String, Object> pMap = asMap((String) outcomeJsonMethod.invoke(pressureOut));
+                assertEquals(1L, ((Number) pMap.get("abruptDropCount")).longValue());
+                assertEquals(12L, ((Number) pMap.get("pressureEvictedDelta")).longValue());
+            }
+
+            // 4. Exposed seabed hole at trailing L0->L1 seam fails strict oracle
             try (MockProbeServer srv = new MockProbeServer()) {
                 srv.pixelReply.set("{\"ok\":true,\"isSky\":false,\"clipmapLod\":1,\"tintType\":0,\"worldY\":46.0,"
                         + "\"stages\":{\"2_after_blit_opaque\":[0.12,0.12,0.12],\"4_after_translucent\":[0.12,0.12,0.12]}}");
@@ -198,12 +234,13 @@ final class BackwardFlightOracleTest {
         return (Map<String, Object>) miniJsonParse.invoke(null, json);
     }
 
-    private static String statusJson(int residentSections, int poolPct) {
+    private static String statusJson(int residentSections, int poolPct, int pressureEvicted) {
         return "{"
                 + "\"ok\":true,\"worldLoaded\":true,\"ready\":true,"
                 + "\"viewportWidth\":1280,\"viewportHeight\":720,\"renderDistance\":12,"
                 + "\"policyMaxActiveLod\":1,\"terrainPendingCount\":0,\"terrainPendingUploadCount\":0,"
                 + "\"vanillaChunksCompiling\":0,\"steadyFrames\":4,"
+                + "\"pressureEvictedCount\":" + pressureEvicted + ","
                 + "\"voxelPoolUtilPct\":" + poolPct + ",\"generalPoolUtilPct\":" + poolPct + ","
                 + "\"hostTelemetry\":{\"residentSections\":" + residentSections + "}"
                 + "}";
@@ -212,11 +249,14 @@ final class BackwardFlightOracleTest {
     private static final class MockProbeServer implements AutoCloseable {
         private final HttpServer server;
         final List<String> posePosts = new CopyOnWriteArrayList<>();
+        final List<String> probePosts = new CopyOnWriteArrayList<>();
         final AtomicInteger statusSeq = new AtomicInteger(0);
         final AtomicReference<Function<Integer, String>> statusResponder =
-                new AtomicReference<>(step -> statusJson(3000, 22));
+                new AtomicReference<>(step -> statusJson(3000, 22, 0));
         final AtomicReference<String> pixelReply = new AtomicReference<>(
                 "{\"ok\":true,\"isSky\":false,\"clipmapLod\":1,\"tintType\":4,\"worldY\":62.89}");
+        final AtomicReference<String> probeReply = new AtomicReference<>(
+                "{\"ok\":true,\"passed\":true,\"abaFlickerCount\":0,\"rotationalHoleCount\":0,\"flashCount\":0}");
 
         MockProbeServer() throws IOException {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -241,6 +281,10 @@ final class BackwardFlightOracleTest {
             server.createContext("/api/inspect/pixel", ex -> {
                 drain(ex);
                 replyJson(ex, 200, pixelReply.get());
+            });
+            server.createContext("/api/capture/probe", ex -> {
+                probePosts.add(drain(ex));
+                replyJson(ex, 200, probeReply.get());
             });
             server.start();
         }

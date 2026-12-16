@@ -982,7 +982,8 @@ final class VisualOracleProbes {
     /**
      * Phase 3 Probe 5: flies strictly backward ({@code 70 m/s}, opposite to camera look direction)
      * across ocean and terrain legs while sampling rapid step-by-step {@code residentSections},
-     * {@code frame-audit} transition-band health, and ocean {@code L0 -> L1} seabed hole X-ray.
+     * {@code pressureEvictedCount}, {@code frame-audit} transition-band health, ocean {@code L0 -> L1}
+     * seabed hole X-ray, and a backward-moving {@code /api/capture/probe} temporal burst.
      */
     static ProbeCommand.SemanticOutcome runBackwardFlightProbe(
             HttpClient http, int port, int liveW, int liveH, boolean reportOnly) throws Exception {
@@ -999,12 +1000,18 @@ final class VisualOracleProbes {
         double stepMeters = BACKWARD_FLIGHT_SPEED_MPS * (BACKWARD_FLIGHT_DEFAULT_STEP_MS / 1000.0);
         int stepsSampled = 0;
         int auditsChecked = 0;
+        int probesChecked = 0;
+        int probeFailures = 0;
+        int abaFlickerCount = 0;
+        int rotationalHoleCount = 0;
+        int flashCount = 0;
         int holePixels = 0;
         int seamMoatPixels = 0;
         int missingColumns = 0;
         int seabedHolePixels = 0;
         int oceanWaterHits = 0;
-        int abruptDropCount = 0;
+        int rawDropCount = 0;
+        int pressureEvictedDelta = 0;
         int maxSingleStepDrop = 0;
         StringBuilder defectDetails = new StringBuilder();
 
@@ -1020,6 +1027,8 @@ final class VisualOracleProbes {
             ProbeCommand.waitForPendingZero(http, port, stepMs > 0L ? 15_000L : 500L);
             String initSt = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
             int prevSections = VoxelCDebugCli.extractInt(initSt, "residentSections", -1);
+            int legPressureBase = Math.max(0, VoxelCDebugCli.extractInt(initSt, "pressureEvictedCount", 0));
+            int legPressureMax = legPressureBase;
 
             double[] backVec = computeBackwardFlightVector(leg.yaw(), stepMeters);
             double x = leg.startX();
@@ -1038,9 +1047,11 @@ final class VisualOracleProbes {
                 stepsSampled++;
                 int curSections = VoxelCDebugCli.extractInt(st, "residentSections", -1);
                 int maxVramUtilPct = extractMaxVramUtilPct(st);
+                int curPressure = Math.max(legPressureBase, VoxelCDebugCli.extractInt(st, "pressureEvictedCount", legPressureBase));
+                legPressureMax = Math.max(legPressureMax, curPressure);
                 if (isAbruptResidentDrop(prevSections, curSections, maxVramUtilPct)) {
                     int drop = prevSections - curSections;
-                    abruptDropCount++;
+                    rawDropCount++;
                     maxSingleStepDrop = Math.max(maxSingleStepDrop, drop);
                     appendDetail(defectDetails, String.format(Locale.ROOT,
                             "%s_s%d:drop=%d(vram=%d%%)", leg.name(), i, drop, maxVramUtilPct));
@@ -1082,10 +1093,46 @@ final class VisualOracleProbes {
                     }
                 }
             }
+            pressureEvictedDelta += Math.max(0, legPressureMax - legPressureBase);
+
+            double[] probeBackPerFrame = computeBackwardFlightVector(leg.yaw(), BACKWARD_FLIGHT_SPEED_MPS / 60.0);
+            String probeReq = String.format(Locale.ROOT,
+                    "{\"schema\":1,\"frames\":32,\"yawDegPerFrame\":0.0,\"pitchDegPerFrame\":0.0,"
+                            + "\"moveVecPerFrame\":[%.4f,0.0,%.4f],\"settle\":\"none\","
+                            + "\"oracles\":[\"abaFlicker\",\"rotationalHole\",\"flash\"],\"label\":%s}",
+                    probeBackPerFrame[0], probeBackPerFrame[1], VoxelCDebugCli.quote(leg.name() + "_probe"));
+            String probeResp = VoxelCDebugCli.post(http, port, "/api/capture/probe", probeReq, 65).body();
+            if (probeResp != null && probeResp.contains("\"ok\":true")) {
+                probesChecked++;
+                int aba = Math.max(0, VoxelCDebugCli.extractInt(probeResp, "abaFlickerCount", 0));
+                int rot = Math.max(0, VoxelCDebugCli.extractInt(probeResp, "rotationalHoleCount", 0));
+                int fl = Math.max(0, VoxelCDebugCli.extractInt(probeResp, "flashCount", 0));
+                abaFlickerCount += aba;
+                rotationalHoleCount += rot;
+                flashCount += fl;
+                if (probeResp.contains("\"passed\":false") || aba > 0 || rot > 0 || fl > 0) {
+                    probeFailures++;
+                    appendDetail(defectDetails, String.format(Locale.ROOT,
+                            "%s_probe:aba=%d,rot=%d,flash=%d", leg.name(), aba, rot, fl));
+                }
+            } else {
+                probeFailures++;
+                appendDetail(defectDetails, leg.name() + "_probe:failed");
+            }
         }
 
+        int abruptDropCount = isGatedResidentDropFailure(
+                rawDropCount, holePixels + seamMoatPixels, missingColumns, pressureEvictedDelta,
+                seabedHolePixels, abaFlickerCount + rotationalHoleCount + flashCount)
+                ? rawDropCount
+                : 0;
         boolean strictPassed = stepsSampled >= (clampedSteps * legs.size())
                 && auditsChecked >= legs.size()
+                && probesChecked >= legs.size()
+                && probeFailures == 0
+                && abaFlickerCount == 0
+                && rotationalHoleCount == 0
+                && flashCount == 0
                 && holePixels == 0
                 && seamMoatPixels == 0
                 && missingColumns == 0
@@ -1094,14 +1141,18 @@ final class VisualOracleProbes {
         boolean passed = reportOnly ? (stepsSampled > 0 && auditsChecked > 0) : strictPassed;
         String json = String.format(Locale.ROOT,
                 "{\"id\":\"BACKWARD_FLIGHT\",\"passed\":%s,\"strictPassed\":%s,\"reportOnly\":%s,"
-                        + "\"speedMps\":%.1f,\"stepsSampled\":%d,\"auditsChecked\":%d,"
+                        + "\"speedMps\":%.1f,\"stepsSampled\":%d,\"auditsChecked\":%d,\"probesChecked\":%d,"
+                        + "\"probeFailures\":%d,\"abaFlickerCount\":%d,\"rotationalHoleCount\":%d,\"flashCount\":%d,"
                         + "\"holePixels\":%d,\"seamMoatPixels\":%d,\"missingColumns\":%d,"
                         + "\"seabedHolePixels\":%d,\"oceanWaterHits\":%d,"
+                        + "\"rawDropCount\":%d,\"pressureEvictedDelta\":%d,"
                         + "\"abruptDropCount\":%d,\"maxSingleStepDrop\":%d,\"samples\":\"%s\"}",
                 passed, strictPassed, reportOnly,
-                BACKWARD_FLIGHT_SPEED_MPS, stepsSampled, auditsChecked,
+                BACKWARD_FLIGHT_SPEED_MPS, stepsSampled, auditsChecked, probesChecked,
+                probeFailures, abaFlickerCount, rotationalHoleCount, flashCount,
                 holePixels, seamMoatPixels, missingColumns,
                 seabedHolePixels, oceanWaterHits,
+                rawDropCount, pressureEvictedDelta,
                 abruptDropCount, maxSingleStepDrop, defectDetails.toString());
         return new ProbeCommand.SemanticOutcome(passed, json);
     }
@@ -1118,6 +1169,20 @@ final class VisualOracleProbes {
             return false;
         }
         return (prevSections - currSections) >= ABRUPT_RESIDENT_DROP_MIN;
+    }
+
+    /**
+     * Gates {@code residentSections} drops strictly on correlated visual defects or pressure evictions
+     * so seamless {@code L1 -> L2} coarsening across gridlines never triggers a false positive.
+     */
+    static boolean isGatedResidentDropFailure(
+            int rawDropCount, int holePixels, int missingColumns, int pressureEvictedDelta,
+            int seabedHolePixels, int probeDefectCount) {
+        if (rawDropCount <= 0) {
+            return false;
+        }
+        return holePixels > 0 || missingColumns > 0 || pressureEvictedDelta > 0
+                || seabedHolePixels > 0 || probeDefectCount > 0;
     }
 
     /** Returns {@code true} when an ocean seam X-ray pixel hits exposed seabed below sea level without water. */

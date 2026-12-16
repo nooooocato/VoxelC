@@ -972,6 +972,226 @@ final class VisualOracleProbes {
         return new ProbeCommand.SemanticOutcome(passed, json);
     }
 
+    private static final double BACKWARD_FLIGHT_SPEED_MPS = 70.0;
+    private static final int BACKWARD_FLIGHT_DEFAULT_STEPS_PER_LEG = 48;
+    private static final long BACKWARD_FLIGHT_DEFAULT_STEP_MS = 100L;
+    private static final int BACKWARD_FLIGHT_AUDIT_INTERVAL = 12;
+    static final int ABRUPT_RESIDENT_DROP_MIN = 250;
+    static final int LOW_VRAM_UTIL_THRESHOLD_PCT = 75;
+
+    /**
+     * Phase 3 Probe 5: flies strictly backward ({@code 70 m/s}, opposite to camera look direction)
+     * across ocean and terrain legs while sampling rapid step-by-step {@code residentSections},
+     * {@code frame-audit} transition-band health, and ocean {@code L0 -> L1} seabed hole X-ray.
+     */
+    static ProbeCommand.SemanticOutcome runBackwardFlightProbe(
+            HttpClient http, int port, int liveW, int liveH, boolean reportOnly) throws Exception {
+        return runBackwardFlightProbe(
+                http, port, liveW, liveH, reportOnly,
+                BACKWARD_FLIGHT_DEFAULT_STEP_MS, BACKWARD_FLIGHT_DEFAULT_STEPS_PER_LEG);
+    }
+
+    /** Package-private seam allowing deterministic unit tests to shrink per-step waits and step count. */
+    static ProbeCommand.SemanticOutcome runBackwardFlightProbe(
+            HttpClient http, int port, int liveW, int liveH, boolean reportOnly,
+            long stepMs, int stepsPerLeg) throws Exception {
+        int clampedSteps = Math.max(2, stepsPerLeg);
+        double stepMeters = BACKWARD_FLIGHT_SPEED_MPS * (BACKWARD_FLIGHT_DEFAULT_STEP_MS / 1000.0);
+        int stepsSampled = 0;
+        int auditsChecked = 0;
+        int holePixels = 0;
+        int seamMoatPixels = 0;
+        int missingColumns = 0;
+        int seabedHolePixels = 0;
+        int oceanWaterHits = 0;
+        int abruptDropCount = 0;
+        int maxSingleStepDrop = 0;
+        StringBuilder defectDetails = new StringBuilder();
+
+        record LegSpec(String name, double startX, double y, double startZ, double yaw, double pitch, boolean ocean) {
+        }
+        List<LegSpec> legs = List.of(
+                new LegSpec("back_ocean", -180.0, 175.0, -260.0, 145.0, 42.0, true),
+                new LegSpec("back_terrain", -60.0, 175.0, 240.0, 15.0, 38.0, false));
+
+        List<int[]> oceanSeamGrid = buildOceanSeamScanGrid();
+        for (LegSpec leg : legs) {
+            ProbeCommand.setPoseOnly(http, port, leg.startX(), leg.y(), leg.startZ(), leg.yaw(), leg.pitch(), false);
+            ProbeCommand.waitForPendingZero(http, port, stepMs > 0L ? 15_000L : 500L);
+            String initSt = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
+            int prevSections = VoxelCDebugCli.extractInt(initSt, "residentSections", -1);
+
+            double[] backVec = computeBackwardFlightVector(leg.yaw(), stepMeters);
+            double x = leg.startX();
+            double z = leg.startZ();
+            for (int i = 0; i < clampedSteps; i++) {
+                long t0 = System.nanoTime();
+                x += backVec[0];
+                z += backVec[1];
+                String poseReq = String.format(Locale.ROOT,
+                        "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":%.2f,\"pitch\":%.2f,\"fov\":70,"
+                                + "\"timeOfDay\":6000,\"weather\":\"clear\",\"tickFreeze\":false}",
+                        x, leg.y(), z, leg.yaw(), leg.pitch());
+                VoxelCDebugCli.post(http, port, "/api/automation/pose", poseReq, 15);
+
+                String st = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
+                stepsSampled++;
+                int curSections = VoxelCDebugCli.extractInt(st, "residentSections", -1);
+                int maxVramUtilPct = extractMaxVramUtilPct(st);
+                if (isAbruptResidentDrop(prevSections, curSections, maxVramUtilPct)) {
+                    int drop = prevSections - curSections;
+                    abruptDropCount++;
+                    maxSingleStepDrop = Math.max(maxSingleStepDrop, drop);
+                    appendDetail(defectDetails, String.format(Locale.ROOT,
+                            "%s_s%d:drop=%d(vram=%d%%)", leg.name(), i, drop, maxVramUtilPct));
+                }
+                if (curSections >= 0) {
+                    prevSections = curSections;
+                }
+
+                boolean auditStep = ((i + 1) % BACKWARD_FLIGHT_AUDIT_INTERVAL == 0) || (i == clampedSteps - 1);
+                if (auditStep) {
+                    String audit = ProbeCommand.runFrameAudit(http, port, leg.name() + "_s" + i);
+                    if (audit != null && audit.contains("\"ok\":true")) {
+                        auditsChecked++;
+                        int h = Math.max(0, VoxelCDebugCli.extractInt(audit, "interiorSkyHolePixelCount", 0));
+                        int m = Math.max(0, VoxelCDebugCli.extractInt(audit, "seamMoatSkyPixelCount", 0));
+                        int mc = Math.max(0, VoxelCDebugCli.extractInt(audit, "missingColumns", 0));
+                        holePixels += h;
+                        seamMoatPixels += m;
+                        missingColumns += mc;
+                        if (h > 0 || m > 0 || mc > 0) {
+                            appendDetail(defectDetails, String.format(Locale.ROOT,
+                                    "%s_s%d:hole=%d,moat=%d,miss=%d", leg.name(), i, h, m, mc));
+                        }
+                    }
+                    if (leg.ocean()) {
+                        for (String xr : ProbeCommand.inspectPixels(http, port, oceanSeamGrid, liveW, liveH)) {
+                            if (isExposedSeabedHole(xr)) {
+                                seabedHolePixels++;
+                            } else if (isOceanWaterPixel(xr)) {
+                                oceanWaterHits++;
+                            }
+                        }
+                    }
+                }
+                if (stepMs > 0L) {
+                    long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
+                    if (elapsedMs < stepMs) {
+                        Thread.sleep(stepMs - elapsedMs);
+                    }
+                }
+            }
+        }
+
+        boolean strictPassed = stepsSampled >= (clampedSteps * legs.size())
+                && auditsChecked >= legs.size()
+                && holePixels == 0
+                && seamMoatPixels == 0
+                && missingColumns == 0
+                && seabedHolePixels == 0
+                && abruptDropCount == 0;
+        boolean passed = reportOnly ? (stepsSampled > 0 && auditsChecked > 0) : strictPassed;
+        String json = String.format(Locale.ROOT,
+                "{\"id\":\"BACKWARD_FLIGHT\",\"passed\":%s,\"strictPassed\":%s,\"reportOnly\":%s,"
+                        + "\"speedMps\":%.1f,\"stepsSampled\":%d,\"auditsChecked\":%d,"
+                        + "\"holePixels\":%d,\"seamMoatPixels\":%d,\"missingColumns\":%d,"
+                        + "\"seabedHolePixels\":%d,\"oceanWaterHits\":%d,"
+                        + "\"abruptDropCount\":%d,\"maxSingleStepDrop\":%d,\"samples\":\"%s\"}",
+                passed, strictPassed, reportOnly,
+                BACKWARD_FLIGHT_SPEED_MPS, stepsSampled, auditsChecked,
+                holePixels, seamMoatPixels, missingColumns,
+                seabedHolePixels, oceanWaterHits,
+                abruptDropCount, maxSingleStepDrop, defectDetails.toString());
+        return new ProbeCommand.SemanticOutcome(passed, json);
+    }
+
+    /** Computes horizontal flight delta {@code [dx, dz]} strictly opposite to camera look {@code yawDeg}. */
+    static double[] computeBackwardFlightVector(double yawDeg, double speed) {
+        double rad = Math.toRadians(yawDeg);
+        return new double[]{Math.sin(rad) * speed, -Math.cos(rad) * speed};
+    }
+
+    /** Returns {@code true} when a single step dropped {@code >= 250} sections under {@code < 75%} VRAM utilization. */
+    static boolean isAbruptResidentDrop(int prevSections, int currSections, int maxVramUtilPct) {
+        if (prevSections <= 0 || currSections < 0 || maxVramUtilPct >= LOW_VRAM_UTIL_THRESHOLD_PCT) {
+            return false;
+        }
+        return (prevSections - currSections) >= ABRUPT_RESIDENT_DROP_MIN;
+    }
+
+    /** Returns {@code true} when an ocean seam X-ray pixel hits exposed seabed below sea level without water. */
+    static boolean isExposedSeabedHole(String xr) {
+        if (xr == null || !xr.contains("\"isSky\":false")) {
+            return false;
+        }
+        double worldY = CliSupport.extractDouble(xr, "worldY", Double.NaN);
+        if (!Double.isFinite(worldY) || worldY > 60.5) {
+            return false;
+        }
+        int tintType = VoxelCDebugCli.extractInt(xr, "tintType", -1);
+        if (tintType == 4 || xr.contains("minecraft:water")) {
+            return false;
+        }
+        float[] transRgb = extractStageColor(xr, "4_after_translucent");
+        float[] opqRgb = extractStageColor(xr, "2_after_blit_opaque");
+        if (transRgb != null && opqRgb != null) {
+            float diff = Math.abs(transRgb[0] - opqRgb[0])
+                    + Math.abs(transRgb[1] - opqRgb[1])
+                    + Math.abs(transRgb[2] - opqRgb[2]);
+            if (diff > 0.03f) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isOceanWaterPixel(String xr) {
+        if (xr == null || !xr.contains("\"isSky\":false")) {
+            return false;
+        }
+        int tintType = VoxelCDebugCli.extractInt(xr, "tintType", -1);
+        if (tintType == 4 || xr.contains("minecraft:water")) {
+            return true;
+        }
+        double gpuY = CliSupport.extractDouble(xr, "worldY", Double.NaN);
+        float[] transRgb = extractStageColor(xr, "4_after_translucent");
+        float[] opqRgb = extractStageColor(xr, "2_after_blit_opaque");
+        return transRgb != null && opqRgb != null
+                && (Math.abs(transRgb[0] - opqRgb[0])
+                        + Math.abs(transRgb[1] - opqRgb[1])
+                        + Math.abs(transRgb[2] - opqRgb[2])) > 0.03f
+                && Double.isFinite(gpuY) && gpuY <= 63.5;
+    }
+
+    private static int extractMaxVramUtilPct(String statusJson) {
+        int voxelPct = Math.max(0, VoxelCDebugCli.extractInt(statusJson, "voxelPoolUtilPct", 0));
+        int genPct = Math.max(0, VoxelCDebugCli.extractInt(statusJson, "generalPoolUtilPct", 0));
+        double maxPool = CliSupport.extractDouble(statusJson, "arenaMaxPoolUtil", 0.0);
+        int arenaPct = Double.isFinite(maxPool) && maxPool > 0.0 ? (int) Math.round(maxPool * 100.0) : 0;
+        return Math.max(voxelPct, Math.max(genPct, arenaPct));
+    }
+
+    private static List<int[]> buildOceanSeamScanGrid() {
+        List<int[]> coords = new ArrayList<>(35);
+        for (int py : new int[]{140, 175, 210, 245, 280, 320, 360}) {
+            for (int px : new int[]{200, 400, 640, 880, 1080}) {
+                coords.add(new int[]{px, py});
+            }
+        }
+        return List.copyOf(coords);
+    }
+
+    private static void appendDetail(StringBuilder sb, String entry) {
+        if (sb.length() >= 360) {
+            return;
+        }
+        if (!sb.isEmpty()) {
+            sb.append(';');
+        }
+        sb.append(entry);
+    }
+
     private static void waitUntilInsideRdMacroClear(HttpClient http, int port, long timeoutMs) throws Exception {
         long deadline = System.currentTimeMillis() + timeoutMs;
         while (System.currentTimeMillis() < deadline) {

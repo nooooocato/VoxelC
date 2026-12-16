@@ -1177,7 +1177,8 @@ public final class VoxelCDebugCli {
                   e2a-plan [--base <sha>]                Deterministic changed-file 4-lane E2A classifier (T-A/T-B/T-C/T-P)
                   e2a-run [--warm-iter] [--reuse-running] [--nonce U] [--rd N] [--scene a,b,...] [--no-fail-fast]
                                                          Orchestrated Lane-2 VVL E2A (fail-fast default; --warm-iter keeps warm client alive)
-                  semantic-probe [--oracles B1,B2,B3]    Live Lane-2 semantic visual/material oracles (single-frame batch X-ray)
+                  semantic-probe [--oracles B1,B2,B3,BACKWARD_FLIGHT] [--report-only]
+                                                         Live Lane-2 semantic visual/material & backward-flight oracles
                   watertight-probe [--scene s1,s2] [--no-fail-fast]
                                                          Live Lane-2 5-scene U1 watertightness & seam ΔE oracles (fail-fast default)
                   p33-probe [--oracles RD,MOAT,...]      Live Lane-2 P3.3 player-scenario oracles (RD boundary, moat, monotonicity, watertight, biome, lighting)

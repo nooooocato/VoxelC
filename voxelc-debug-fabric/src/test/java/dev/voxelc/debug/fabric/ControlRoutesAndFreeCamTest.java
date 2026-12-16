@@ -11,8 +11,12 @@ import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.core.visibility.RenderDebugFilter;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -135,5 +139,140 @@ class ControlRoutesAndFreeCamTest {
             throws Exception {
         String raw = controller.executeAsync(action, body, 2_000L).get(2, TimeUnit.SECONDS);
         return JsonParser.parseString(raw).getAsJsonObject();
+    }
+
+    @Test
+    void bookmarkSaveAndGotoRestoresPlayerAnchorFreezeFreeCamFilterAndHandSuppression(
+            @TempDir Path gameDir) throws Exception {
+        HostGraphicsPort fakeGraphics = new HostGraphicsPort() {
+            @Override public boolean isVulkanBackendActive() { return true; }
+            @Override public long physicalDeviceHandle() { return 0x100L; }
+            @Override public long deviceHandle() { return 0x200L; }
+            @Override public long currentCommandBufferHandle() { return 0L; }
+            @Override public Set<String> enabledFeatures() { return Set.of(); }
+            @Override public boolean isBufferInt64AtomicsEnabled() { return true; }
+            @Override public boolean isSharedInt64AtomicsEnabled() { return false; }
+            @Override public boolean isBindlessTexturesEnabled() { return false; }
+            @Override public boolean isSubgroupSizeControlEnabled() { return false; }
+        };
+        RecordingAuthority authority = new RecordingAuthority();
+        try (VoxelCClientRuntime runtime = VoxelCClientRuntime.createForTesting(
+                ConfigTable.defaults(),
+                fakeGraphics,
+                StubShaderCompilerBackend::new,
+                System::nanoTime);
+             ClientAutomationController controller = new ClientAutomationController(
+                     AutomationBootConfig.fromProperties(new Properties()),
+                     gameDir,
+                     runtime.controller(),
+                     new TerrainCoordinator(runtime.config()),
+                     runtime.framePipeline().shaderPipelineManager(),
+                     runtime.framePipeline(),
+                     runtime.hostClientPort(),
+                     authority)) {
+
+            DebugAutomationMixinBridge.bind(controller);
+            assertFalse(DebugAutomationMixinBridge.shouldSuppressFirstPersonHand());
+
+            // 1. Engage Freeze + FreeCam anchored at (0.5, 118.0, 0.5), fly FreeCam into void Y=-235.4,
+            //    and set render filter to L2|L3 without Stream 1.
+            exec(controller, AutomationHostBridge.ACTION_CONTROL_FREEZE,
+                    "{\"frozen\":true,\"withFreecam\":true,\"x\":0.5,\"y\":118.0,\"z\":0.5}");
+            exec(controller, AutomationHostBridge.ACTION_CONTROL_FREECAM,
+                    "{\"x\":448.1,\"y\":-235.4,\"z\":66.1,\"yaw\":-120.5,\"pitch\":-45.1,\"speed\":96.0}");
+            exec(controller, AutomationHostBridge.ACTION_CONTROL_RENDER_FILTER,
+                    "{\"preset\":\"L2|L3\",\"allowStream1General\":false}");
+            assertTrue(DebugAutomationMixinBridge.shouldSuppressFirstPersonHand());
+
+            String saveMsg = controller.saveBookmarkWithPlayerPose(
+                    "void_freecam", 0.5, 118.0, 0.5, 15.0f, 5.0f, 1.62, "minecraft:air");
+            assertTrue(saveMsg.contains("[Frozen]") && saveMsg.contains("[FreeCam]"), saveMsg);
+
+            // 2. Scramble active state (different freeze origin, FreeCam off, ALL filter) then goto bookmark.
+            exec(controller, AutomationHostBridge.ACTION_CONTROL_FREEZE,
+                    "{\"frozen\":false,\"withFreecam\":true}");
+            exec(controller, AutomationHostBridge.ACTION_CONTROL_FREEZE,
+                    "{\"frozen\":true,\"withFreecam\":false,\"x\":999.0,\"y\":200.0,\"z\":999.0}");
+            exec(controller, AutomationHostBridge.ACTION_CONTROL_RENDER_FILTER, "{\"reset\":true}");
+            assertFalse(DebugAutomationMixinBridge.shouldSuppressFirstPersonHand());
+
+            authority.teleportedYs.clear();
+            String gotoMsg = controller.gotoBookmark("void_freecam");
+            assertTrue(gotoMsg.startsWith("Locked pose to bookmark 'void_freecam'"), gotoMsg);
+
+            // Player MUST be teleported strictly to safe anchor Y=118.0, NEVER Y=-235.4 void!
+            assertEquals(List.of(118.0), authority.teleportedYs);
+            assertTrue(runtime.controller().streamingFreezeState().isFrozen());
+            assertEquals(0.5, runtime.controller().streamingFreezeState().originX(), 1e-6);
+            assertEquals(118.0, runtime.controller().streamingFreezeState().originY(), 1e-6);
+            assertEquals(0.5, runtime.controller().streamingFreezeState().originZ(), 1e-6);
+            assertTrue(controller.freeCamController().isActive());
+            assertEquals(448.1, controller.freeCamController().state().x(), 1e-6);
+            assertEquals(-235.4, controller.freeCamController().state().y(), 1e-6);
+            assertEquals(66.1, controller.freeCamController().state().z(), 1e-6);
+            assertEquals(96.0, controller.freeCamController().state().speed(), 1e-6);
+            assertEquals(new RenderDebugFilter(0b01100, true, true, true, false),
+                    runtime.controller().renderDebugFilter());
+            assertTrue(DebugAutomationMixinBridge.shouldSuppressFirstPersonHand());
+
+            // 3. Goto a legacy bookmark without inspectionState -> disables FreeCam, unfreezes, resets filter.
+            controller.bookmarkStore().put(new BookmarkStore.SceneBookmark(
+                    "legacy_hill", "Legacy", PoseLockState.PoseSpec.simple(10.0, 90.0, -20.0, 0.0f, 0.0f), ""));
+            String legacyMsg = controller.gotoBookmark("legacy_hill");
+            assertTrue(legacyMsg.startsWith("Locked pose to bookmark 'legacy_hill'"), legacyMsg);
+            assertFalse(controller.freeCamController().isActive());
+            assertFalse(runtime.controller().streamingFreezeState().isFrozen());
+            assertEquals(RenderDebugFilter.ALL, runtime.controller().renderDebugFilter());
+            assertFalse(DebugAutomationMixinBridge.shouldSuppressFirstPersonHand());
+            assertEquals(List.of(118.0, 90.0), authority.teleportedYs);
+
+            DebugAutomationMixinBridge.unbind(controller);
+        }
+    }
+
+    private static final class RecordingAuthority implements WorldPuppetController.WorldAuthorityAdapter {
+        final List<Double> teleportedYs = new ArrayList<>();
+
+        @Override public boolean hasSingleplayerServer() { return true; }
+        @Override public UndoSnapshotJournal.PlayerSnapshot capturePlayerSnapshot() {
+            return new UndoSnapshotJournal.PlayerSnapshot(
+                    0.5, 118.0, 0.5, 0.0f, 0.0f, "CREATIVE", true, false, true, 0,
+                    "FIRST_PERSON", 70, true, 1.0);
+        }
+        @Override public UndoSnapshotJournal.WorldEnvSnapshot captureWorldEnvSnapshot() {
+            return new UndoSnapshotJournal.WorldEnvSnapshot(6000L, false, false, 0, 0, 0, false, false, false, true);
+        }
+        @Override public UndoSnapshotJournal.BlockSnapshot captureBlockSnapshot(int x, int y, int z, boolean f) {
+            return new UndoSnapshotJournal.BlockSnapshot(x, y, z, "minecraft:air", null, f);
+        }
+        @Override public String captureInventorySlot(int slot) { return "minecraft:air"; }
+        @Override public int selectedHotbarSlot() { return 0; }
+        @Override public void applyClientPoseLock(PoseLockState.PoseSpec pose) { }
+        @Override public void teleportPlayerAuthoritative(
+                String dimension, double x, double y, double z, float yaw, float pitch) {
+            teleportedYs.add(y);
+        }
+        @Override public void applyWorldTimeWeatherAndFreeze(Long timeOfDay, String weather, Boolean freeze) { }
+        @Override public void executeLevel4Command(String command) { }
+        @Override public void setBlockAuthoritative(int x, int y, int z, String spec, boolean updateNeighbors) { }
+        @Override public void setInventorySlotAuthoritative(int slot, String itemSpec) { }
+        @Override public void setSelectedHotbarSlot(int slot) { }
+        @Override public UUID spawnEntityAuthoritative(String entityId, double x, double y, double z, boolean noAi) {
+            return UUID.randomUUID();
+        }
+        @Override public boolean attackEntityAuthoritative(String entityIdOrUuid) { return false; }
+        @Override public void setChunkForced(int chunkX, int chunkZ, boolean forced) { }
+        @Override public UndoSnapshotJournal.RollbackApplier rollbackApplier() {
+            return new UndoSnapshotJournal.RollbackApplier() {
+                @Override public void clearFluidBlock(int x, int y, int z) { }
+                @Override public void restoreBlock(UndoSnapshotJournal.BlockSnapshot snapshot) { }
+                @Override public void removeSpawnedEntity(UUID entityUuid) { }
+                @Override public void restoreInventorySlot(int slot, String itemSpec) { }
+                @Override public void restorePlayer(UndoSnapshotJournal.PlayerSnapshot player) { }
+                @Override public void restoreWorldEnv(UndoSnapshotJournal.WorldEnvSnapshot env) { }
+                @Override public void restoreConfigOverrides(Map<String, Object> originals) { }
+                @Override public void unforceChunk(int chunkX, int chunkZ) { }
+            };
+        }
     }
 }

@@ -156,7 +156,21 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             HostClientPort hostClientPort,
             LongSupplier idleClockMs) {
         this(bootConfig, gameDir, controlController, terrainCoordinator, shaderManager,
-                framePipeline, hostClientPort, null, null, idleClockMs);
+                framePipeline, hostClientPort, null, null, idleClockMs, null);
+    }
+
+    ClientAutomationController(
+            AutomationBootConfig bootConfig,
+            Path gameDir,
+            VoxelCControlController controlController,
+            TerrainCoordinator terrainCoordinator,
+            ShaderPipelineManager shaderManager,
+            ClientFramePipeline framePipeline,
+            HostClientPort hostClientPort,
+            WorldPuppetController.WorldAuthorityAdapter authorityOverride) {
+        this(bootConfig, gameDir, controlController, terrainCoordinator, shaderManager,
+                framePipeline, hostClientPort, null, null,
+                () -> System.nanoTime() / 1_000_000L, authorityOverride);
     }
 
     private ClientAutomationController(
@@ -170,6 +184,22 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             CrosshairRenderInspector crosshairInspector,
             ResourcePackAssetContext resourcePackAssets,
             LongSupplier idleClockMs) {
+        this(bootConfig, gameDir, controlController, terrainCoordinator, shaderManager,
+                framePipeline, hostClientPort, crosshairInspector, resourcePackAssets, idleClockMs, null);
+    }
+
+    private ClientAutomationController(
+            AutomationBootConfig bootConfig,
+            Path gameDir,
+            VoxelCControlController controlController,
+            TerrainCoordinator terrainCoordinator,
+            ShaderPipelineManager shaderManager,
+            ClientFramePipeline framePipeline,
+            HostClientPort hostClientPort,
+            CrosshairRenderInspector crosshairInspector,
+            ResourcePackAssetContext resourcePackAssets,
+            LongSupplier idleClockMs,
+            WorldPuppetController.WorldAuthorityAdapter authorityOverride) {
         this.bootConfig = Objects.requireNonNull(bootConfig, "bootConfig");
         this.controlController = Objects.requireNonNull(controlController, "controlController");
         this.terrainCoordinator = Objects.requireNonNull(terrainCoordinator, "terrainCoordinator");
@@ -190,7 +220,9 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         this.vvlTracker = new VvlErrorTracker(
                 gameDir != null ? gameDir.resolve("logs").resolve("latest.log") : null);
         this.puppetController = new WorldPuppetController(
-                new MinecraftWorldAuthorityAdapter(this.controlController));
+                authorityOverride != null
+                        ? authorityOverride
+                        : new MinecraftWorldAuthorityAdapter(this.controlController));
         this.testbenchBuilder = new RenderTestbenchBuilder(this.puppetController);
         this.bookmarkStore = new BookmarkStore(gameDir);
         if (!bootConfig.isFlatPreset()) {
@@ -316,20 +348,47 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         return actionDispatcher.submitClientCommandAsync(actionName, task);
     }
 
-    /** Saves the current camera pose (FreeCam when active, else player) as a named bookmark. */
+    /** Saves the current camera pose and inspection state (anchor, Freeze, FreeCam, filter) as a named bookmark. */
     public String saveCurrentBookmark(Minecraft mc, String name) {
         if (mc == null || mc.player == null) {
             return "Cannot save bookmark: no player in world";
         }
-        boolean fromFreeCam = freeCamController.isActive();
-        PoseLockState.PoseSpec pose = freeCamController.resolveBookmarkPose(mc);
-        String desc = fromFreeCam ? "Saved in-game (FreeCam)" : "Saved in-game";
-        bookmarkStore.put(new BookmarkStore.SceneBookmark(name, desc, pose, currentHeldItemId(mc)));
+        var p = mc.player;
+        double eyeOffset = p.getEyeY() - p.getY();
+        return saveBookmarkWithPlayerPose(
+                name, p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot(), eyeOffset, currentHeldItemId(mc));
+    }
+
+    String saveBookmarkWithPlayerPose(
+            String name,
+            double playerX,
+            double playerY,
+            double playerZ,
+            float playerYaw,
+            float playerPitch,
+            double eyeOffset,
+            String heldItemId) {
+        BookmarkStore.InspectionState inspectionState = freeCamController.captureBookmarkInspectionState(
+                playerX, playerY, playerZ, playerYaw, playerPitch);
+        PoseLockState.PoseSpec pose = inspectionState.freecamEnabled() && inspectionState.freecamPose() != null
+                ? PoseLockState.PoseSpec.simple(
+                        inspectionState.freecamPose().x(),
+                        inspectionState.freecamPose().y() - eyeOffset,
+                        inspectionState.freecamPose().z(),
+                        inspectionState.freecamPose().yaw(),
+                        inspectionState.freecamPose().pitch())
+                : PoseLockState.PoseSpec.simple(playerX, playerY, playerZ, playerYaw, playerPitch);
+        String desc = inspectionState.freecamEnabled()
+                ? "Saved in-game (FreeCam)"
+                : (inspectionState.streamingFrozen() ? "Saved in-game (Frozen)" : "Saved in-game");
+        bookmarkStore.put(new BookmarkStore.SceneBookmark(
+                name, desc, pose, heldItemId, inspectionState));
         return String.format(
                 Locale.ROOT,
-                "Saved bookmark '%s' @ (%.1f, %.1f, %.1f) yaw=%.1f pitch=%.1f%s",
+                "Saved bookmark '%s' @ (%.1f, %.1f, %.1f) yaw=%.1f pitch=%.1f%s%s",
                 name, pose.x(), pose.y(), pose.z(), pose.yaw(), pose.pitch(),
-                fromFreeCam ? " [FreeCam]" : "");
+                inspectionState.streamingFrozen() ? " [Frozen]" : "",
+                inspectionState.freecamEnabled() ? " [FreeCam]" : "");
     }
 
     /** Quick-saves a timestamped bookmark on {@code F6} and notifies the player in chat + actionbar. */
@@ -342,22 +401,28 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
     }
 
-    /** Teleports and locks pose to a saved bookmark by {@code name}. */
+    /** Teleports and locks pose to a saved bookmark by {@code name}, restoring Freeze/FreeCam/Filter state. */
     public String gotoBookmark(String name) {
         var found = bookmarkStore.get(name);
         if (found.isEmpty()) {
             return "Bookmark not found: " + name;
         }
         BookmarkStore.SceneBookmark bm = found.get();
+        BookmarkStore.InspectionState ins = bm.inspectionState();
+        boolean hasInspectionMode = ins != null && (ins.freecamEnabled() || ins.streamingFrozen());
+        PoseLockState.PoseSpec targetPlayerPose = hasInspectionMode ? ins.playerAnchorPose() : bm.pose();
+        freeCamController.prepareForBookmarkGoto();
         steadyCoordinator.markWorldMutated();
-        WorldPuppetController.ActionOutcome res = puppetController.applyPoseLock(bm.pose());
+        WorldPuppetController.ActionOutcome res = puppetController.applyPoseLock(targetPlayerPose);
         if (!res.ok()) {
             return "Failed goto '" + name + "': " + res.message();
         }
         if (!bm.heldItemSpec().isBlank()) {
             puppetController.equipItem(bm.heldItemSpec());
         }
-        return "Locked pose to bookmark '" + bm.id() + "'";
+        freeCamController.applyBookmarkInspectionState(ins, bm.pose());
+        return "Locked pose to bookmark '" + bm.id() + "'"
+                + (ins != null && ins.freecamEnabled() ? " [FreeCam]" : "");
     }
 
     /** Applies a built-in multi-scenario environment preset by {@code presetId}. */

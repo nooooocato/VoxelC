@@ -104,6 +104,11 @@ public final class DebugAutomationMixinBridge {
         return ctrl != null && ctrl.freeCamController().isActive();
     }
 
+    /** Returns {@code true} when first-person hand rendering should be suppressed (FreeCam active). */
+    public static boolean shouldSuppressFirstPersonHand() {
+        return isInspectionFreeCamActive();
+    }
+
     public static double freeCamX() {
         ClientAutomationController ctrl = activeController;
         return ctrl != null ? ctrl.freeCamController().state().x() : 0.0;

@@ -178,6 +178,7 @@ public final class ProbeCommand {
         boolean runCaveBfs = all || which.contains("CAVE_BFS") || which.contains("UNDER_ROOF");
         boolean runBaseAlbedo = all || which.contains("BASE_ALBEDO") || which.contains("BASEALBEDO");
         boolean runSteepSlope = all || which.contains("STEEP_SLOPE") || which.contains("STEEPSLOPE");
+        boolean runBackwardFlight = all || which.contains("BACKWARD_FLIGHT") || which.contains("BACKWARDFLIGHT");
         String b1Json = "{\"id\":\"B1\",\"skipped\":true,\"passed\":true}";
         String b2Json = "{\"id\":\"B2\",\"skipped\":true,\"passed\":true}";
         String b3Json = "{\"id\":\"B3\",\"skipped\":true,\"passed\":true}";
@@ -185,8 +186,9 @@ public final class ProbeCommand {
         String caveJson = "{\"id\":\"CAVE_BFS\",\"skipped\":true,\"passed\":true}";
         String albedoJson = "{\"id\":\"BASE_ALBEDO\",\"skipped\":true,\"passed\":true}";
         String slopeJson = "{\"id\":\"STEEP_SLOPE\",\"skipped\":true,\"passed\":true}";
+        String backwardJson = "{\"id\":\"BACKWARD_FLIGHT\",\"skipped\":true,\"passed\":true}";
         boolean b1Ok = true, b2Ok = true, b3Ok = true;
-        boolean sprintOk = true, caveOk = true, albedoOk = true, slopeOk = true;
+        boolean sprintOk = true, caveOk = true, albedoOk = true, slopeOk = true, backwardOk = true;
         String initStatus = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
         int liveW = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportWidth", 1280));
         int liveH = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportHeight", 720));
@@ -246,6 +248,12 @@ public final class ProbeCommand {
                 slopeOk = r.passed();
                 slopeJson = r.json();
             }
+            if (runBackwardFlight) {
+                SemanticOutcome r = VisualOracleProbes.runBackwardFlightProbe(
+                        http, port, liveW, liveH, reportOnly);
+                backwardOk = r.passed();
+                backwardJson = r.json();
+            }
         } finally {
             VisualOracleProbes.safeCommand(http, port, "fill 110 259 -2 146 263 18 air");
             VisualOracleProbes.safeCommand(http, port, "fill 0 259 0 11 270 11 air");
@@ -258,11 +266,12 @@ public final class ProbeCommand {
                 // Best effort config restoration
             }
         }
-        boolean passed = b1Ok && b2Ok && b3Ok && sprintOk && caveOk && albedoOk && slopeOk;
+        boolean passed = b1Ok && b2Ok && b3Ok && sprintOk && caveOk && albedoOk && slopeOk && backwardOk;
         String resp = "{\"ok\":" + passed + ",\"passed\":" + passed + ",\"reportOnly\":" + reportOnly
                 + ",\"B1\":" + b1Json + ",\"B2\":" + b2Json + ",\"B3\":" + b3Json
                 + ",\"SPRINT_FOV\":" + sprintJson + ",\"CAVE_BFS\":" + caveJson
-                + ",\"BASE_ALBEDO\":" + albedoJson + ",\"STEEP_SLOPE\":" + slopeJson + "}";
+                + ",\"BASE_ALBEDO\":" + albedoJson + ",\"STEEP_SLOPE\":" + slopeJson
+                + ",\"BACKWARD_FLIGHT\":" + backwardJson + "}";
         out.println(resp);
         if (!passed) {
             err.println("[SEMANTIC_PROBE_FAILED] One or more semantic visual oracles failed");

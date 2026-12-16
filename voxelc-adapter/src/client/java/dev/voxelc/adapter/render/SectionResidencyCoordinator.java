@@ -11,11 +11,12 @@ import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.ConfigTable;
-import dev.voxelc.core.arena.ArenaTierKeys;
 import dev.voxelc.core.arena.GpuVisibilityFeedbackController;
 import dev.voxelc.core.arena.VmaBufferFactory;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.PrimId;
+import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.ResidencyTier;
 import dev.voxelc.schema.layout.SectionMetaLayout;
 import dev.voxelc.lod.LodParameterSolver;
 import dev.voxelc.core.visibility.RenderDebugFilter;
@@ -78,6 +79,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private int lastHorizonStepMaxLod = -1;
     private int lastHorizonStepViewportH = -1;
     private boolean lastHorizonStepZoomActive;
+    private float lastHorizonStepClipmapLodScale = Float.NaN;
 
     private VmaRegionArena arena;
     private int allocatedQuadSlots;
@@ -170,6 +172,14 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
 
     boolean isSlotHidden(int ownerSlot) {
         return arena != null && arena.isSlotHidden(ownerSlot);
+    }
+
+    boolean isNodeActiveInArena(long tieredNodeKey) {
+        if (arena == null || closed) {
+            return false;
+        }
+        int slot = arena.findNodeSlot(tieredNodeKey);
+        return slot >= 0 && !arena.isSlotHidden(slot);
     }
 
     void forEachActivePrimarySlot(IntConsumer consumer) {
@@ -292,6 +302,46 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
                 (sx, sy, sz) -> Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)));
     }
 
+    int evictRetainedLod0UnderPressure(
+            long frameIndex,
+            int liveRdDist,
+            int maxVictimSections,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ) {
+        if (arena == null || closed || maxVictimSections <= 0) {
+            return 0;
+        }
+        int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
+        int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
+        int evicted = arena.evictRetainedLod0UnderPressure(
+                frameIndex,
+                liveRdDist,
+                maxVictimSections,
+                nk -> frustumPlanes != null && SectionFrustumCuller.intersectsNode(
+                        frustumPlanes, nk, camX, camY, camZ),
+                (sx, sy, sz) -> Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)));
+        if (evicted > 0) {
+            allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
+            sectionSortDirty = true;
+        }
+        return evicted;
+    }
+
+    boolean evictLod0Section(int sx, int sy, int sz) {
+        if (arena == null || closed) {
+            return false;
+        }
+        long l0Key = PackedNodeKey.withTier(PackedNodeKey.packLod0(sx, sy, sz), ResidencyTier.L0_LIVE);
+        if (arena.evictNode(l0Key)) {
+            allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
+            sectionSortDirty = true;
+            return true;
+        }
+        return false;
+    }
+
     void drainDeferredFrees(long frameIndex) {
         if (arena != null && !closed) {
             arena.drainDeferredFrees(frameIndex);
@@ -346,6 +396,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
                 && maskVer == lastHorizonStepMaskVer
                 && camera.maxActiveLod() == lastHorizonStepMaxLod
                 && camera.viewportHeight() == lastHorizonStepViewportH
+                && Float.isFinite(lastHorizonStepClipmapLodScale)
+                && Math.abs(camera.clipmapLodScale() - lastHorizonStepClipmapLodScale) < 1e-4f
                 && Float.isFinite(lastObservedBaselineFovDeg)
                 && Math.abs(camera.baselineFovDeg() - lastObservedBaselineFovDeg) < 0.01f
                 && !arena.isHorizonAdmissionPaused()
@@ -365,6 +417,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             lastHorizonStepMaxLod = camera.maxActiveLod();
             lastHorizonStepViewportH = camera.viewportHeight();
             lastHorizonStepZoomActive = camera.zoomActive();
+            lastHorizonStepClipmapLodScale = camera.clipmapLodScale();
             if (!step.emittedDelta().isEmpty()) {
                 allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
                 sectionSortDirty = true;
@@ -389,7 +442,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
                     camera.viewportHeight(), camera.errorPx(),
                     camera.vanillaRdChunks(), camera.horizonRadiusChunks(),
                     false, 1.0f, camera.zoomHalfAngleDeg(),
-                    camera.maxActiveLod(), camera.minSecY(), camera.maxSecY(), camera.allowFine1m());
+                    camera.maxActiveLod(), camera.minSecY(), camera.maxSecY(), camera.allowFine1m(),
+                    camera.clipmapLodScale());
             if (!LodDesiredField.solveBaselineRingRadii(camera)
                     .equals(LodDesiredField.solveBaselineRingRadii(altCam))) {
                 sprintFovChurnCount++;
@@ -501,13 +555,15 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         lastRetentionCamSecX = camSecX;
         lastRetentionCamSecZ = camSecZ;
         // Keep macro LODs across 360-deg horizon [0 .. max(liveRd, effectiveHorizonDist) + 2].
-        // Keep live LOD 0 capped at R_live + 2 so LodIntegrityAuditor never sees stale LOD 0 past RD+2;
-        // DetailedEvictionListener backfills any evicted retention-sweep cell into LOD 1 immediately.
+        // Below 75% VRAM pressure, extend maxLod0Dist to retentionDist so retained unloaded L0_LIVE
+        // columns awaiting async L1 handoff are NOT aggressively swept at liveRd + 2 (eliminating
+        // East African Rift moats); above 75%, restore the liveRd + 2 cap for pressure relief.
         int horizonDist = LodParameterSolver.effectiveHorizonDistanceChunks(config);
         int retentionDist = Math.max(liveRdChunks, horizonDist) + HORIZON_UNLOAD_MARGIN_CHUNKS + 1;
-        int maxLod0Dist = liveRdChunks > 0
-                ? LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(config, liveRdChunks) + 2
-                : retentionDist;
+        double maxUtil = arena.maxPoolUtilization();
+        int maxLod0Dist = (maxUtil < VmaRegionArena.PRESSURE_LOW_WATER || liveRdChunks <= 0)
+                ? retentionDist
+                : (LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(config, liveRdChunks) + 2);
         int evicted = arena.evictOutOfRetentionWithGraceByNode(
                 retentionDist,
                 retentionDist,
@@ -515,8 +571,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
                 maxLod0Dist,
                 frameIndex,
                 VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES,
-                nk -> !ArenaTierKeys.isL0Live(nk)
-                        && frustumPlanes != null
+                nk -> frustumPlanes != null
                         && SectionFrustumCuller.intersectsNode(frustumPlanes, nk, camX, camY, camZ),
                 (sx, sy, sz) -> Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)));
         if (evicted > 0) {
@@ -668,6 +723,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         lastHorizonStepCamX = Double.NaN;
         lastHorizonStepDataRev = Long.MIN_VALUE;
         lastHorizonStepMaskVer = Long.MIN_VALUE;
+        lastHorizonStepClipmapLodScale = Float.NaN;
         horizonConsecutiveQuietFrames = 3;
         lastObservedBaselineFovDeg = Float.NaN;
         lastObservedLiveFovDeg = Float.NaN;

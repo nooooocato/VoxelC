@@ -535,6 +535,26 @@ public final class GpuRenderSession implements AutoCloseable {
         return closed ? 0 : sectionResidency.evictPressureIfPaused(frameIndex, frustumPlanes, camX, camY, camZ);
     }
 
+    int evictRetainedLod0UnderPressure(
+            long frameIndex,
+            int liveRdDist,
+            int maxVictimSections,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ) {
+        return closed ? 0 : sectionResidency.evictRetainedLod0UnderPressure(
+                frameIndex, liveRdDist, maxVictimSections, frustumPlanes, camX, camY, camZ);
+    }
+
+    boolean evictLod0Section(int sx, int sy, int sz) {
+        return !closed && sectionResidency.evictLod0Section(sx, sy, sz);
+    }
+
+    boolean isNodeActiveInArena(long tieredNodeKey) {
+        return !closed && sectionResidency.isNodeActiveInArena(tieredNodeKey);
+    }
+
     public int maxResidentSections() {
         return sectionResidency.maxResidentSections();
     }

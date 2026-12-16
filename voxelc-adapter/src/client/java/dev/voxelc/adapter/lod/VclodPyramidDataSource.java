@@ -58,6 +58,11 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
             }
             return tier != ResidencyTier.L1_1M || entry.fine1m();
         }
+        int px = sx >> 4;
+        int pz = sz >> 4;
+        if (!diskCache.mightHaveNonEmptyNy(shift, px, pz, PackedNodeKey.ny(canonical))) {
+            return false;
+        }
         VclodV5Codec.PageNodeEntry entry = findSuperNodeEntry(canonical, true);
         return entry != null && hasRenderableQuads(entry);
     }
@@ -140,6 +145,9 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         }
         int px = sx >> 4;
         int pz = sz >> 4;
+        if (!diskCache.mightHaveNonEmptyNy(shift, px, pz, PackedNodeKey.ny(canonical))) {
+            return false;
+        }
         if (!diskCache.isSuperNodePageLoaded(shift, px, pz) && diskCache.hasPyramidPage(shift, px, pz)) {
             diskCache.requestAsyncSuperNodePageLoad(shift, px, pz);
             return true;
@@ -230,6 +238,9 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
             int px = sx >> 4;
             int pz = sz >> 4;
             for (int pShift = 2; pShift <= PackedNodeKey.MAX_NODE_SHIFT; pShift++) {
+                if (!diskCache.mightHaveNonEmptyNy(pShift, px, pz, sy >> pShift)) {
+                    continue;
+                }
                 if (!diskCache.isSuperNodePageLoaded(pShift, px, pz) && diskCache.hasPyramidPage(pShift, px, pz)) {
                     diskCache.requestAsyncSuperNodePageLoad(pShift, px, pz);
                     return true;
@@ -239,6 +250,9 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         }
         int px = sx >> 4;
         int pz = sz >> 4;
+        if (!diskCache.mightHaveNonEmptyNy(shift, px, pz, PackedNodeKey.ny(canonical))) {
+            return false;
+        }
         if (!diskCache.isSuperNodePageLoaded(shift, px, pz)) {
             if (diskCache.hasPyramidPage(shift, px, pz)) {
                 diskCache.requestAsyncSuperNodePageLoad(shift, px, pz);
@@ -281,6 +295,9 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         }
         int px = PackedNodeKey.originSectionX(canonical) >> 4;
         int pz = PackedNodeKey.originSectionZ(canonical) >> 4;
+        if (!diskCache.mightHaveNonEmptyNy(shift, px, pz, PackedNodeKey.ny(canonical))) {
+            return null;
+        }
         VclodSuperNodePageCache.CachedSuperNodePage page = diskCache.getCachedSuperNodePage(shift, px, pz);
         if (page == null) {
             if (triggerAsyncLoad && diskCache.hasPyramidPage(shift, px, pz)) {
@@ -329,6 +346,9 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         }
         int px = PackedNodeKey.originSectionX(canonical) >> 4;
         int pz = PackedNodeKey.originSectionZ(canonical) >> 4;
+        if (!diskCache.mightHaveNonEmptyNy(shift, px, pz, PackedNodeKey.ny(canonical))) {
+            return null;
+        }
         VclodSuperNodePageCache.CachedSuperNodePage page = diskCache.getCachedSuperNodePage(shift, px, pz);
         if (page == null || page.uvEpoch() != diskCache.materialUvEpoch()) {
             return null;

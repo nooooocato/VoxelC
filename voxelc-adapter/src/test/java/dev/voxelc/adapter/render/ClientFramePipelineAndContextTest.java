@@ -695,4 +695,40 @@ final class ClientFramePipelineAndContextTest {
         assertEquals(0L, ctx.stage1CpuNanos(), "beginFrame must clear prior frame Stage 1 CPU nanos");
         assertTrue(Double.isNaN(ctx.cpuTotalMs()), "beginFrame must reset cpuTotalMs to NaN");
     }
+
+    @Test
+    void renderOwnershipStateMachineAndFine1mDiskCapConfigWiringHold() {
+        assertEquals(RenderOwnership.PAUSED,
+                RenderOwnership.resolve(DebugViewMode.SHADED, true, true, false, true, true, false));
+        assertEquals(RenderOwnership.PAUSED,
+                RenderOwnership.resolve(DebugViewMode.SHADED, true, true, false, true, false, true));
+        assertEquals(RenderOwnership.VANILLA,
+                RenderOwnership.resolve(DebugViewMode.OFF, true, true, false, true, false, false));
+        assertEquals(RenderOwnership.BOOTSTRAP,
+                RenderOwnership.resolve(DebugViewMode.SHADED, true, true, false, false, false, false));
+        assertEquals(RenderOwnership.TAKEOVER,
+                RenderOwnership.resolve(DebugViewMode.SHADED, true, true, false, true, false, false));
+        assertEquals(RenderOwnership.DIFF,
+                RenderOwnership.resolve(DebugViewMode.SHADED, true, true, true, true, false, false));
+        assertTrue(RenderOwnership.TAKEOVER.shortCircuitsVanillaCompile());
+        assertFalse(RenderOwnership.DIFF.shortCircuitsVanillaCompile());
+        assertFalse(RenderOwnership.BOOTSTRAP.shortCircuitsVanillaCompile());
+
+        ConfigTable cfg = ConfigTable.defaults();
+        cfg.setInt(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, 512, ConfigKey.LAYER_SESSION);
+        VoxelCControlController ctrl = new VoxelCControlController(cfg, TestHostPorts.noopHooks());
+        try (ClientFramePipeline pipeline = new ClientFramePipeline(
+                ctrl,
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
+                new TerrainCoordinator(),
+                StubShaderCompilerBackend::new,
+                System::nanoTime)) {
+            assertEquals(512L * 1024L * 1024L, pipeline.vclodDiskCache().fine1mBudgetBytes(),
+                    "ClientFramePipeline init must wire ConfigKey.LOD_FINE_1M_DISK_CAP_MIB into VclodRegionDiskCache");
+            cfg.setInt(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, 2048, ConfigKey.LAYER_SESSION);
+            pipeline.onConfigChanged(cfg);
+            assertEquals(2048L * 1024L * 1024L, pipeline.vclodDiskCache().fine1mBudgetBytes(),
+                    "ClientFramePipeline.onConfigChanged must refresh VclodRegionDiskCache fine1m budget live");
+        }
+    }
 }

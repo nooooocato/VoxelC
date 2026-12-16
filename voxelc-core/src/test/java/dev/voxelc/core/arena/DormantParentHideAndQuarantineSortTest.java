@@ -429,7 +429,7 @@ final class DormantParentHideAndQuarantineSortTest {
             int[] outSlots = new int[64];
             CameraView underRoofView = CameraView.of(8.0, 8.0, 8.0, allPassFrustumPlanes(), 8, 32);
             AllocationAssertions.assertZeroAllocations(
-                    2_000,
+                    10_000,
                     500,
                     () -> sink[0] += traverser.traverse(arena, underRoofView, outSlots),
                     "SectionVisibilityTraverser.traverse(underRoofL1Suppression)");

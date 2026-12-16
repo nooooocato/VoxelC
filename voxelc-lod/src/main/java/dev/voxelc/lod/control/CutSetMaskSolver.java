@@ -233,12 +233,13 @@ public final class CutSetMaskSolver {
                 retireSet, unhideSet, hideSet, plannedHides, stats, pendingWork);
 
         // Phase 4: Pass-through COW halo re-bake, DERIVED->NATIVE upgrades, and re-rolled super-node COW refreshes.
-        passThroughCowReplacements(cowReplacementTickets, cache, retireSet, uploads, plannedUploads);
-        upgradeDerivedNodesToNative(
+        CutSetCowReplacementPlanner.passThroughCowReplacements(
+                cowReplacementTickets, cache, retireSet, unhideSet, hideSet, uploads, plannedUploads);
+        CutSetCowReplacementPlanner.upgradeDerivedNodesToNative(
                 frameIndex, cache, dataSource, retireSet, unhideSet, hideSet, plannedHides,
                 uploads, plannedUploads, pendingWork);
         if (dataRevisionChanged) {
-            refreshUpdatedSuperNodesInPlace(
+            CutSetCowReplacementPlanner.refreshUpdatedSuperNodesInPlace(
                     frameIndex, cache, dataSource, retireSet, unhideSet, hideSet,
                     uploads, plannedUploads, uploadedKeySet, pendingWork);
         }
@@ -659,144 +660,6 @@ public final class CutSetMaskSolver {
         return candidates;
     }
 
-    private static void passThroughCowReplacements(
-            List<UploadTicket> cowReplacementTickets,
-            PyramidResidencyCache cache,
-            PrimitiveLongHashSet retireSet,
-            List<UploadTicket> uploads,
-            List<PlannedUpload> plannedUploads) {
-        if (cowReplacementTickets == null || cowReplacementTickets.isEmpty()) {
-            return;
-        }
-        for (UploadTicket cow : cowReplacementTickets) {
-            if (cow == null || !cow.replacesExistingSlot()) {
-                continue;
-            }
-            long tk = cow.tieredNodeKey();
-            if (cache.isResident(tk) && !retireSet.contains(tk)) {
-                uploads.add(cow);
-                PyramidResidencyCache.NodeEntry existing = cache.entry(tk);
-                plannedUploads.add(new PlannedUpload(
-                        cow, existing.parentTieredKey, existing.state,
-                        existing.zoomBoosted, existing.hiddenByL0, false));
-            }
-        }
-    }
-
-    private static void upgradeDerivedNodesToNative(
-            long frameIndex,
-            PyramidResidencyCache cache,
-            PyramidDataSource dataSource,
-            PrimitiveLongHashSet retireSet,
-            PrimitiveLongHashSet unhideSet,
-            PrimitiveLongHashSet hideSet,
-            List<PlannedHide> plannedHides,
-            List<UploadTicket> uploads,
-            List<PlannedUpload> plannedUploads,
-            boolean[] pendingWork) {
-        int upgraded = 0;
-        boolean retiredObsolete = false;
-        for (PyramidResidencyCache.NodeEntry e : cache.allEntries()) {
-            if (!e.derivedChild || containsKey(retireSet, e.tieredKey)) {
-                continue;
-            }
-            if (!dataSource.hasNodeData(e.canonicalKey, e.tier)) {
-                if (dataSource.isDataLoadPending(e.canonicalKey, e.tier)) {
-                    pendingWork[0] = true;
-                } else if (!dataSource.hasNonEmptyTerrainInBounds(e.canonicalKey)) {
-                    // Async native L1 region load finished and confirmed this vertical slice is empty/culled
-                    // in a baked L1 column (e.g., enclosed underground section): retire the temporary DERIVED
-                    // proxy (0 B) so it never lingers as a mixed-LOD/ringMismatch ghost beneath native L1.
-                    retireSet.add(e.tieredKey);
-                    unhideSet.remove(e.tieredKey);
-                    hideSet.remove(e.tieredKey);
-                    retiredObsolete = true;
-                }
-                continue;
-            }
-            if (upgraded >= 64) {
-                pendingWork[0] = true;
-                break;
-            }
-            int nativeLod = e.nodeShift == 0 ? 1 : e.nodeShift;
-            UploadTicket nativeReplace = new UploadTicket(
-                    e.tieredKey,
-                    nativeLod,
-                    e.nodeShift,
-                    e.fine1m,
-                    false,
-                    true,
-                    Math.max(0, dataSource.estimatedVoxelQuads(e.canonicalKey, e.tier)),
-                    Math.max(0, dataSource.estimatedGeneralQuads(e.canonicalKey, e.tier)),
-                    frameIndex);
-            uploads.add(nativeReplace);
-            plannedUploads.add(new PlannedUpload(
-                    nativeReplace, e.parentTieredKey, e.state, e.zoomBoosted, e.hiddenByL0, false));
-            upgraded++;
-        }
-        if (retiredObsolete) {
-            plannedHides.removeIf(h -> retireSet.contains(h.tieredKey()));
-        }
-    }
-
-    /**
-     * Emits zero-net-new-slot COW replacement tickets ({@code replacesExistingSlot = true}) whenever a
-     * background page rollup enriches an already-resident {@code L2..L4} super-node (e.g., folding newly
-     * archived child {@code L1} columns into a partial {@code L2} ocean/cliff block).
-     */
-    private static void refreshUpdatedSuperNodesInPlace(
-            long frameIndex,
-            PyramidResidencyCache cache,
-            PyramidDataSource dataSource,
-            PrimitiveLongHashSet retireSet,
-            PrimitiveLongHashSet unhideSet,
-            PrimitiveLongHashSet hideSet,
-            List<UploadTicket> uploads,
-            List<PlannedUpload> plannedUploads,
-            PrimitiveLongHashSet uploadedKeySet,
-            boolean[] pendingWork) {
-        int refreshed = 0;
-        for (PyramidResidencyCache.NodeEntry e : cache.allEntries()) {
-            if (e.nodeShift <= 0
-                    || e.derivedChild
-                    || containsKey(retireSet, e.tieredKey)
-                    || containsKey(uploadedKeySet, e.tieredKey)) {
-                continue;
-            }
-            if (!dataSource.hasNodeData(e.canonicalKey, e.tier)) {
-                continue;
-            }
-            int liveVq = Math.max(0, dataSource.estimatedVoxelQuads(e.canonicalKey, e.tier));
-            int liveGq = Math.max(0, dataSource.estimatedGeneralQuads(e.canonicalKey, e.tier));
-            if (liveVq == e.estimatedVoxelQuads && liveGq == e.estimatedGeneralQuads) {
-                continue;
-            }
-            if (refreshed >= 64) {
-                pendingWork[0] = true;
-                break;
-            }
-            UploadTicket cow = new UploadTicket(
-                    e.tieredKey,
-                    e.lodLevel,
-                    e.nodeShift,
-                    false,
-                    false,
-                    true,
-                    liveVq,
-                    liveGq,
-                    frameIndex);
-            uploads.add(cow);
-            uploadedKeySet.add(e.tieredKey);
-            plannedUploads.add(new PlannedUpload(
-                    cow, e.parentTieredKey, e.state, e.zoomBoosted, e.hiddenByL0, false));
-            if (e.state == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN
-                    && !containsKey(unhideSet, e.tieredKey)) {
-                hideSet.add(e.tieredKey);
-            }
-            refreshed++;
-        }
-    }
-
     private static int processUrgentRdEdgeUpdates(
             long frameIndex,
             PyramidResidencyCache cache,
@@ -851,8 +714,14 @@ public final class CutSetMaskSolver {
                     uploads, plannedUploads, plannedReparents, uploadedKeySet, hideSet, unhideSet, plannedHides, retireSet,
                     stats);
             if (used < 0) {
-                // Keep the existing resident cut-set visible and retry next frame rather than nuking the
-                // entire 256 m L4 root subtree on transient quarantine/async-load/budget waits.
+                // Keep the owning L4 root and innocent siblings intact (never nuke the 256 m subtree),
+                // but never leave an ACTIVE straddler overlapping live L0_LIVE sections: hide only this
+                // straddler until its child split succeeds on a subsequent frame or L0 vacates it.
+                if (straddler.state == PyramidResidencyCache.NodeResidencyState.ACTIVE
+                        && !containsKey(hideSet, straddler.tieredKey)) {
+                    recordHide(straddler, true, false, hideSet, plannedHides);
+                    stats[2]++;
+                }
                 pendingWork[0] = true;
             } else {
                 remaining = Math.max(0, remaining - used);
@@ -1610,14 +1479,24 @@ public final class CutSetMaskSolver {
                         return false;
                     }
                     if ((cov == L0Coverage.PARTIAL || hasFallback) && childShift > 0) {
-                        if (!dataSource.hasNodeData(childCanonical, childTier)) {
+                        UploadTicket midTicket;
+                        if (dataSource.hasNodeData(childCanonical, childTier)) {
+                            midTicket = buildNativeTicket(
+                                    childCanonical, childTier, childLod, childShift, false, frameIndex, dataSource);
+                        } else if (!hasFallback && cov == L0Coverage.PARTIAL) {
+                            ChildTicketOutcome derivedMid = buildChildTicketOrDerived(
+                                    parentCanonicalKey, parentLod, childCanonical, childTier, childLod, childShift,
+                                    frameIndex, mask, dataSource, localDerived);
+                            if (derivedMid.unavailable() || derivedMid.emptyAirSkip()) {
+                                return false;
+                            }
+                            midTicket = derivedMid.ticket();
+                        } else {
                             if (outMissingIntermediateSuper != null && !dataSource.isDataLoadPending(childCanonical, childTier)) {
                                 outMissingIntermediateSuper[0] = true;
                             }
                             return false;
                         }
-                        UploadTicket midTicket = buildNativeTicket(
-                                childCanonical, childTier, childLod, childShift, false, frameIndex, dataSource);
                         subUploads.add(midTicket);
                         subPlanned.add(new PlannedUpload(
                                 midTicket, parentTieredKey,
@@ -1625,7 +1504,7 @@ public final class CutSetMaskSolver {
                                 cov == L0Coverage.PARTIAL));
                         subHides.add(childTiered);
                         if (!collectRecursiveSplitForBootstrap(
-                                childTiered, childCanonical, childShift, childLod,
+                                childTiered, childCanonical, childShift, midTicket.lodLevel(),
                                 frameIndex, cache, mask, dataSource, budgetLimit, allowQuarantinedChildren,
                                 allowFallbackReparent, subUploads, subPlanned, subHides, subReparents,
                                 subHiddenL0FallbackRetires, globalUploadedKeys, retireSet, localDerived,

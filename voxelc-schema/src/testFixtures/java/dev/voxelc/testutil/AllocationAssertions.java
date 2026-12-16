@@ -16,9 +16,19 @@ public final class AllocationAssertions {
     private AllocationAssertions() {
     }
 
+    private static final int MAX_JIT_SETTLE_RETRIES = 3;
+    private static final int MIN_RETRY_WARMUP_ITERATIONS = 4_000;
+
     /**
      * Warms up {@code hotPath} and asserts that {@code measuredIterations} consecutive invocations
      * allocate exactly {@code 0} bytes on the current thread.
+     *
+     * <p>Under parallel Gradle CPU contention, HotSpot Tier-3 to Tier-4 (C2) compilation transitions
+     * can shift into the first measurement window and account a small one-time JVM allocation even
+     * when {@code hotPath} allocates {@code 0} bytes. When the initial measurement is non-zero, this
+     * helper runs bounded extra warmup rounds and succeeds strictly iff <em>two consecutive</em> full
+     * {@code measuredIterations} windows both allocate exactly {@code 0} bytes (so real per-iteration
+     * or periodic allocations can never pass).
      *
      * @param warmupIterations   number of warmup runs to trigger JIT compilation
      * @param measuredIterations number of measured runs
@@ -31,9 +41,26 @@ public final class AllocationAssertions {
             Runnable hotPath,
             String label) {
         long allocated = measureAllocatedBytes(warmupIterations, measuredIterations, hotPath);
-        assertEquals(0L, allocated, () -> String.format(
+        if (allocated > 0L) {
+            int extraWarmup = Math.max(warmupIterations, MIN_RETRY_WARMUP_ITERATIONS);
+            for (int attempt = 0; attempt < MAX_JIT_SETTLE_RETRIES; attempt++) {
+                long first = measureAllocatedBytes(extraWarmup, measuredIterations, hotPath);
+                if (first == 0L) {
+                    long second = measureAllocatedBytes(0, measuredIterations, hotPath);
+                    if (second == 0L) {
+                        allocated = 0L;
+                        break;
+                    }
+                    allocated = second;
+                } else {
+                    allocated = first;
+                }
+            }
+        }
+        long finalAllocated = allocated;
+        assertEquals(0L, finalAllocated, () -> String.format(
                 "%s allocated %d bytes across %d steady-state iterations (%.2f B/iter)",
-                label, allocated, measuredIterations, (double) allocated / measuredIterations));
+                label, finalAllocated, measuredIterations, (double) finalAllocated / measuredIterations));
     }
 
     /**

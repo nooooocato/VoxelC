@@ -562,4 +562,164 @@ final class LodContinuityAndFm2RegressionTest {
         assertTrue(overlapVerdict.overlapCount() > 0, "Oracle must detect concurrent L2+L1 spatial overlap");
         assertTrue(overlapVerdict.failedInvariants().contains("overlapCount>0"));
     }
+
+    @Test
+    void activeSuper3ArrivingL0WithPendingLod2SplitsViaDerivedIntermediateAndNeverOverlaps() {
+        InMemoryHorizonArenaOracle arena = new InMemoryHorizonArenaOracle();
+        NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(arena);
+        ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
+        boolean[] lod2Ready = {false};
+        boolean[] lod1Ready = {false};
+        boolean[] allowParentEntry = {true};
+        ConfigurablePyramidDataSource baseDs = new ConfigurablePyramidDataSource();
+        baseDs.superReady = true;
+        baseDs.allowAllL1InBounds = true;
+
+        PyramidDataSource ds = new PyramidDataSource() {
+            @Override
+            public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                int shift = PackedNodeKey.nodeShift(canonicalNodeKey);
+                if (shift == 2 && tier == ResidencyTier.SUPER) {
+                    return lod2Ready[0] && baseDs.hasNodeData(canonicalNodeKey, tier);
+                }
+                if (shift == 0) {
+                    return lod1Ready[0] && baseDs.hasNodeData(canonicalNodeKey, tier);
+                }
+                return baseDs.hasNodeData(canonicalNodeKey, tier);
+            }
+
+            @Override
+            public boolean isDataLoadPending(long canonicalNodeKey, ResidencyTier tier) {
+                int shift = PackedNodeKey.nodeShift(canonicalNodeKey);
+                return (shift == 2 && tier == ResidencyTier.SUPER && !lod2Ready[0])
+                        || (shift == 0 && !lod1Ready[0]);
+            }
+
+            @Override public int deltaXzU8(long k) { return baseDs.deltaXzU8(k); }
+            @Override public int deltaYU8(long k) { return baseDs.deltaYU8(k); }
+            @Override public int estimatedVoxelQuads(long k, ResidencyTier t) { return baseDs.estimatedVoxelQuads(k, t); }
+            @Override public int estimatedGeneralQuads(long k, ResidencyTier t) { return baseDs.estimatedGeneralQuads(k, t); }
+
+            @Override
+            public VclodV5Codec.PageNodeEntry cachedParentEntry(long k) {
+                if (!allowParentEntry[0]) {
+                    return null;
+                }
+                int shift = Math.max(2, PackedNodeKey.nodeShift(k));
+                int originSy = PackedNodeKey.originSectionY(k);
+                int cellY = Math.clamp(((SURFACE_SEC_Y - originSy) << 4) >> shift, 0, 15);
+                int w0 = QuadData.packWord0Raw(0, cellY, 0, 16, 16, QuadDirection.UP.dir(), 0xF0, true);
+                int w1 = QuadData.packWord1Raw(15, false, false, 9, 0, 2);
+                return new VclodV5Codec.PageNodeEntry(
+                        k, (byte) shift, (byte) 0x0F, (byte) 0xF0, (short) 0x7FFF,
+                        (short) 64, (short) 80, new int[]{w0, w1}, new int[0],
+                        new int[]{0xFF66AA33}, new byte[0], false, 8, 8);
+            }
+
+            @Override public boolean hasNonEmptyTerrainInBounds(long k) { return baseDs.hasNonEmptyTerrainInBounds(k); }
+            @Override public long dataRevision() { return baseDs.dataRevision(); }
+        };
+
+        // Frame 1: Admit SUPER(shift=3, origin=(0,0,0)) as ACTIVE from far range (no L0 yet).
+        LodDesiredField.CameraFieldInput farCam = cameraAt(-520.0, 64.0, 4, 64, 3);
+        controller.stepFrame(1L, farCam, l0Mask, ds);
+        long super3Key = PackedNodeKey.withTier(PackedNodeKey.fromSection(3, 0, SURFACE_SEC_Y, 0), ResidencyTier.SUPER);
+        assertEquals(PyramidResidencyCache.NodeResidencyState.ACTIVE, controller.cache().entry(super3Key).state);
+        assertTrue(arena.isActive(super3Key));
+
+        // Frame 2 (Layer 1): L0_LIVE arrives at (0,4,0) while LOD 2 & LOD 1 are still pending and parent is RAM-cached.
+        long l0Key = PackedNodeKey.withTier(PackedNodeKey.packLod0(0, SURFACE_SEC_Y, 0), ResidencyTier.L0_LIVE);
+        arena.applyDelta(new CutSetDelta(2L, controller.worldEpoch(),
+                List.of(new UploadTicket(l0Key, 0, 0, false, false, false, 32, 0, 2L)), null, null, null));
+        l0Mask.setSectionState(0, SURFACE_SEC_Y, 0, true, false);
+
+        LodDesiredField.CameraFieldInput nearCam = cameraAt(64.0, 64.0, 4, 64, 3);
+        controller.stepFrame(2L, nearCam, l0Mask, ds);
+        assertEquals(0, arena.countActiveSpatialOverlaps(), "Layer 1 derived split must have strictly 0 overlaps");
+        assertEquals(PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN, controller.cache().entry(super3Key).state);
+        assertFalse(arena.isActive(super3Key), "SUPER(shift=3) must be hidden when L0_LIVE arrives inside it");
+        long derivedL2Key = PackedNodeKey.withTier(PackedNodeKey.fromSection(2, 0, SURFACE_SEC_Y, 0), ResidencyTier.SUPER);
+        assertTrue(controller.cache().isResident(derivedL2Key), "Derived intermediate shift=2 must be resident");
+        assertTrue(controller.cache().isDerivedChild(derivedL2Key));
+        assertFalse(arena.isActive(derivedL2Key), "Derived intermediate shift=2 must be DORMANT_HIDDEN");
+        PyramidResidencyCache.InvariantAudit auditF2 = controller.cache().auditInvariants(l0Mask, ds);
+        assertEquals(0, auditF2.overlapCount());
+        assertEquals(0, auditF2.holeCount());
+
+        // Frame 3 (Bug #1C): LOD 2 & LOD 1 finish loading -> upgradeDerivedNodesToNative must keep DORMANT_HIDDEN
+        // intermediate shift=2 hidden in the arena AND update its lodLevel to 2!
+        lod2Ready[0] = true;
+        lod1Ready[0] = true;
+        baseDs.revision++;
+        controller.stepFrame(3L, nearCam, l0Mask, ds);
+        assertEquals(0, arena.countActiveSpatialOverlaps(),
+                "Upgrading DORMANT_HIDDEN derived shift=2 to native must NOT unhide it in arena");
+        assertFalse(arena.isActive(derivedL2Key), "Upgraded native shift=2 parent must stay hidden in arena");
+        assertFalse(controller.cache().isDerivedChild(derivedL2Key));
+        assertEquals(2, controller.cache().entry(derivedL2Key).lodLevel, "Upgraded shift=2 must carry native lodLevel=2");
+
+        // Frame 4 (Bug #1C): passThroughCowReplacements on DORMANT_HIDDEN super3Key must keep it hidden in arena!
+        UploadTicket cowHidden = new UploadTicket(super3Key, 3, 3, false, false, true, 64, 4, 4L);
+        controller.stepFrame(4L, nearCam, l0Mask, ds, List.of(cowHidden));
+        assertFalse(arena.isActive(super3Key), "COW replacement on DORMANT_HIDDEN node must keep arena slot hidden");
+        assertEquals(0, arena.countActiveSpatialOverlaps());
+
+        // Subcase B (Layer 2): When cachedParentEntry == null and LOD 2 is pending, straddler hides without overlap
+        // and recovers cleanly once LOD 2 loads (or unhides in 0 B if L0 unloads first).
+        controller.resetForEpoch(2L);
+        l0Mask.clear();
+        lod2Ready[0] = false;
+        lod1Ready[0] = false;
+        allowParentEntry[0] = false;
+        controller.stepFrame(10L, farCam, l0Mask, ds);
+        assertTrue(arena.isActive(super3Key));
+
+        arena.applyDelta(new CutSetDelta(11L, controller.worldEpoch(),
+                List.of(new UploadTicket(l0Key, 0, 0, false, false, false, 32, 0, 11L)), null, null, null));
+        l0Mask.setSectionState(0, SURFACE_SEC_Y, 0, true, false);
+        NestedMonotoneResidencyController.StepResult hideStep = controller.stepFrame(11L, nearCam, l0Mask, ds);
+        assertEquals(0, arena.countActiveSpatialOverlaps(),
+                "Layer 2 fallback must hide straddling SUPER(shift=3) so 0 overlap occurs even with null cachedParentEntry");
+        assertFalse(arena.isActive(super3Key));
+        assertTrue(controller.cache().isResident(super3Key), "Layer 2 must keep straddler resident (no root nuke)");
+        assertTrue(hideStep.hasPendingWork());
+
+        // Once L0 unloads, SUPER(shift=3) unhides back to ACTIVE in 0 B!
+        arena.applyDelta(new CutSetDelta(12L, controller.worldEpoch(), List.of(), null, null, new long[]{l0Key}));
+        l0Mask.removeColumn(0, 0);
+        controller.stepFrame(12L, farCam, l0Mask, ds);
+        assertTrue(arena.isActive(super3Key), "Hidden straddler must unhide in 0 B once L0 vacates it");
+        assertEquals(0, arena.countActiveSpatialOverlaps());
+        assertEquals(0, controller.cache().auditInvariants(l0Mask, ds).holeCount());
+    }
+
+    @Test
+    void rollbackAfterMissingLruOnL0SkippedRefinementNeverUnhidesParentOverL0() {
+        InMemoryHorizonArenaOracle arena = new InMemoryHorizonArenaOracle();
+        NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(arena);
+        ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
+        ConfigurablePyramidDataSource ds = new ConfigurablePyramidDataSource();
+        ds.superReady = true;
+        ds.allowAllL1InBounds = true;
+
+        // Frame 1: Admit L2 super-node at [0..3]x[0..3] ACTIVE from far range (maxActiveLod=2).
+        LodDesiredField.CameraFieldInput farCam = cameraAt(-260.0, 32.0, 4, 64, 2);
+        controller.stepFrame(1L, farCam, l0Mask, ds);
+        long l2Key = PackedNodeKey.withTier(PackedNodeKey.fromSection(2, 0, SURFACE_SEC_Y, 0), ResidencyTier.SUPER);
+        assertTrue(arena.isActive(l2Key));
+
+        // Frame 2: L0_LIVE arrives at (0,4,0) while sibling L1_2M (1,4,0) injects OUTCOME_MISSING_LRU!
+        long l0Key = PackedNodeKey.withTier(PackedNodeKey.packLod0(0, SURFACE_SEC_Y, 0), ResidencyTier.L0_LIVE);
+        arena.applyDelta(new CutSetDelta(2L, controller.worldEpoch(),
+                List.of(new UploadTicket(l0Key, 0, 0, false, false, false, 32, 0, 2L)), null, null, null));
+        l0Mask.setSectionState(0, SURFACE_SEC_Y, 0, true, false);
+        long siblingL1 = PackedNodeKey.withTier(PackedNodeKey.packLod0(1, SURFACE_SEC_Y, 0), ResidencyTier.L1_2M);
+        arena.injectOneShotUploadOutcome(siblingL1, HorizonArenaPort.ApplyResult.OUTCOME_MISSING_LRU);
+
+        LodDesiredField.CameraFieldInput nearCam = cameraAt(-60.0, 32.0, 4, 64, 2);
+        controller.stepFrame(2L, nearCam, l0Mask, ds);
+        assertEquals(0, arena.countActiveSpatialOverlaps(),
+                "MISSING_LRU rollback on a split covering live L0 must NEVER unhide L2 parent over L0_LIVE");
+        assertFalse(arena.isActive(l2Key), "L2 parent covering L0_LIVE must not be active after rollback");
+    }
 }

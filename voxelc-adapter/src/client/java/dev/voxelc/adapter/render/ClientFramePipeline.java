@@ -469,8 +469,11 @@ public final class ClientFramePipeline implements AutoCloseable {
         if (closed) {
             return;
         }
+        boolean vulkanActive = isVulkanBackendActiveSafe();
         // Stage 0: Frame Boundary Guard — atlas handle diff check ONLY here, NEVER mid-frame.
-        checkBlockAtlasAtFrameBoundary();
+        if (vulkanActive) {
+            checkBlockAtlasAtFrameBoundary();
+        }
 
         // Stage 1: Ingest & Prepare.
         frameIndex++;
@@ -479,7 +482,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         float elapsedSeconds = computeElapsedSeconds();
 
         TierATextureCoordinator tierACoord = this.tierATextureCoordinator;
-        if (tierACoord != null) {
+        if (vulkanActive && tierACoord != null) {
             int promoted = tierACoord.drainAndPromoteAtStage0(
                     frameIndex, 64,
                     assetContext.blockMaterials(),
@@ -510,7 +513,7 @@ public final class ClientFramePipeline implements AutoCloseable {
 
         gpuSession.beginTransferFrame();
 
-        if (activeMode.isEnabled()) {
+        if (activeMode.isEnabled() && vulkanActive) {
             updateCoordinatorCameraState(camFrame);
             if (!streamingFrozen && freezeState.consumeReconcilePending()) {
                 reconcileStreamingAfterUnfreeze(freezeState);
@@ -988,8 +991,16 @@ public final class ClientFramePipeline implements AutoCloseable {
         }
         dynamicCaptureSession.endFrameOrAbort();
         frameContext.endFrame();
-        if (!closed && (frameIndex & 63L) == 0L) {
+        if (!closed && (frameIndex & 63L) == 0L && isVulkanBackendActiveSafe()) {
             vclodDiskCache.scheduleDueFlushesAsync(nanoTimeSupplier.getAsLong());
+        }
+    }
+
+    private boolean isVulkanBackendActiveSafe() {
+        try {
+            return backendPort.isVulkanBackendActive();
+        } catch (Throwable _) {
+            return false;
         }
     }
 

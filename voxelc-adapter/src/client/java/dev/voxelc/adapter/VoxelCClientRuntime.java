@@ -1,5 +1,6 @@
 package dev.voxelc.adapter;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
@@ -43,6 +44,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
@@ -111,6 +113,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     private final ClientLifecycleBus lifecycleBus;
     private final VoxelCDebugExtension debugExtension;
     private final VoxelCKeybinds keybinds;
+    private final AtomicBoolean nonVulkanDisabledLogged = new AtomicBoolean(false);
     private volatile CompiledLodPolicyTable activePolicyTable;
     private int lastSyncedRenderDistance = -1;
     private volatile boolean closed;
@@ -164,13 +167,22 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 this.config.getBool(ConfigKey.ENABLE_STREAMING_TEXTURE_COMPILE));
         this.gpuSession.setTierATextureCoordinator(this.tierATextureCoordinator);
         this.resourcePackAssets.blockMaterials().setSpriteIngestionListener(
-                (sprite, matId, varIndices, isCutout) -> this.tierATextureCoordinator.ingestAtlasSprite(
-                        sprite, matId, varIndices, isCutout, this.resourcePackAssets.blockMaterials()));
+                (sprite, matId, varIndices, isCutout) -> {
+                    if (!this.graphicsPort.isVulkanBackendActive()) {
+                        return;
+                    }
+                    this.tierATextureCoordinator.ingestAtlasSprite(
+                            sprite, matId, varIndices, isCutout, this.resourcePackAssets.blockMaterials());
+                });
         this.resourcePackAssets.blockMaterials().setSyntheticSpriteIngestionListener(
-                (spriteKey, srcSprite, fallbackArgb, w, h, rgba, matId, varIndices) ->
-                        this.tierATextureCoordinator.ingestSyntheticCutoutSprite(
-                                spriteKey, srcSprite, fallbackArgb, w, h, rgba, matId, varIndices,
-                                this.resourcePackAssets.blockMaterials()));
+                (spriteKey, srcSprite, fallbackArgb, w, h, rgba, matId, varIndices) -> {
+                    if (!this.graphicsPort.isVulkanBackendActive()) {
+                        return;
+                    }
+                    this.tierATextureCoordinator.ingestSyntheticCutoutSprite(
+                            spriteKey, srcSprite, fallbackArgb, w, h, rgba, matId, varIndices,
+                            this.resourcePackAssets.blockMaterials());
+                });
 
         this.gpuSession.onConfigChanged(this.config);
 
@@ -336,11 +348,22 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                         new ClientLifecycleParticipant() {
                             @Override
                             public Object prepareResourceReload(ResourceManager resourceManager) {
+                                if (!graphicsPort.isVulkanBackendActive()) {
+                                    logNonVulkanDisabledOnceIfApplicable(resourceManager != null);
+                                    return TierATextureCoordinator.PreparedReload.emptyNoOp();
+                                }
                                 return tierATextureCoordinator.prepareResourceReload(resourceManager, userTextureRules);
                             }
 
                             @Override
                             public void onResourceReload(ReloadContext ctx) {
+                                if (!graphicsPort.isVulkanBackendActive()) {
+                                    logNonVulkanDisabledOnceIfApplicable(ctx.resourceManager() != null);
+                                    tierATextureCoordinator.resetGpuStateForRegistryClear(ctx.frameIndex());
+                                    gpuSession.registrySync().clearOnResourceReload(
+                                            ctx.frameIndex(), ctx.atlasViewHandle(), ctx.atlasSamplerHandle());
+                                    return;
+                                }
                                 Object preparedObj = ctx.preparedData(this);
                                 if (preparedObj instanceof TierATextureCoordinator.PreparedReload prepared) {
                                     if (!tierATextureCoordinator.applyPreparedResourceReload(ctx.frameIndex(), prepared)) {
@@ -500,6 +523,27 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         }
     }
 
+    private void logNonVulkanDisabledOnceIfApplicable(boolean duringResourceReload) {
+        if (graphicsPort.isVulkanBackendActive()) {
+            return;
+        }
+        if (!duringResourceReload && !isRenderDeviceReady()) {
+            return;
+        }
+        if (nonVulkanDisabledLogged.compareAndSet(false, true)) {
+            LOGGER.warn("[VoxelC] Disabled: active graphics backend is not Vulkan "
+                    + "(running in vanilla passthrough mode; switch Graphics Backend to Vulkan in Video Settings to enable VoxelC).");
+        }
+    }
+
+    private static boolean isRenderDeviceReady() {
+        try {
+            return RenderSystem.tryGetDevice() != null;
+        } catch (Throwable _) {
+            return false;
+        }
+    }
+
     /** Returns the active resolved {@link ConfigTable}. */
     public ConfigTable config() { return config; }
 
@@ -553,6 +597,9 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         if (closed) {
             return;
         }
+        if (!graphicsPort.isVulkanBackendActive()) {
+            logNonVulkanDisabledOnceIfApplicable(false);
+        }
         framePipeline.prewarmShadersWhenBackendReady();
         if (client != null && client.options != null) {
             int renderDist = client.options.renderDistance().get();
@@ -577,6 +624,9 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     ) {
         if (closed) {
             return;
+        }
+        if (!graphicsPort.isVulkanBackendActive()) {
+            logNonVulkanDisabledOnceIfApplicable(false);
         }
         lifecycleBus.markWorldActive();
         framePipeline.onBeforeLevelRender(
@@ -661,7 +711,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
     /** Marks a newly loaded client chunk column dirty in VoxelC's authoritative streaming scheduler. */
     public void onChunkLoaded(ClientLevel level, int chunkX, int chunkZ) {
-        if (!closed) {
+        if (!closed && graphicsPort.isVulkanBackendActive()) {
             lifecycleBus.markWorldActive();
             framePipeline.streamDriver().onChunkLoaded(level, chunkX, chunkZ);
         }
@@ -669,7 +719,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
     /** Marks the section (and boundary neighbors) of an edited block high-priority dirty. */
     public void onBlockDirty(BlockPos pos) {
-        if (!closed) {
+        if (!closed && graphicsPort.isVulkanBackendActive()) {
             lifecycleBus.markWorldActive();
             framePipeline.streamDriver().onBlockDirty(pos);
         }
@@ -677,7 +727,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
     /** Marks a section and its 26 neighbors high-priority dirty. */
     public void onSectionDirtyWithNeighbors(int sx, int sy, int sz) {
-        if (!closed) {
+        if (!closed && graphicsPort.isVulkanBackendActive()) {
             lifecycleBus.markWorldActive();
             framePipeline.streamDriver().onSectionDirtyWithNeighbors(sx, sy, sz);
         }
@@ -685,7 +735,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
     /** Marks an inclusive 3D range of sections dirty. */
     public void onSectionRangeDirty(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
-        if (!closed) {
+        if (!closed && graphicsPort.isVulkanBackendActive()) {
             lifecycleBus.markWorldActive();
             framePipeline.streamDriver().onSectionRangeDirty(minX, minY, minZ, maxX, maxY, maxZ);
         }
@@ -693,7 +743,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
     /** Marks a section light-dirty upon client light propagation. */
     public void onLightUpdate(int sx, int sy, int sz) {
-        if (!closed) {
+        if (!closed && graphicsPort.isVulkanBackendActive()) {
             lifecycleBus.markWorldActive();
             framePipeline.streamDriver().onLightUpdate(sx, sy, sz);
         }
@@ -701,7 +751,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
     /** Marks the 3×3 chunk neighborhood biome-dirty upon client biome replacement. */
     public void onBiomesReplaced(int chunkX, int chunkZ) {
-        if (!closed) {
+        if (!closed && graphicsPort.isVulkanBackendActive()) {
             lifecycleBus.markWorldActive();
             framePipeline.streamDriver().onBiomesReplaced(chunkX, chunkZ);
         }
@@ -718,14 +768,14 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     public void onChunkUnload(
             ClientLevel level,
             LevelChunk chunk) {
-        if (!closed && chunk != null) {
+        if (!closed && chunk != null && graphicsPort.isVulkanBackendActive()) {
             framePipeline.onLiveChunkUnloading(level, chunk, lifecycleBus::onChunkUnload);
         }
     }
 
     /** Read-only pre-teleport column-atomic {@code L1} archive hook (never evicts live {@code L0} slots). */
     public void onChunkPreTeleportArchive(ClientLevel level, LevelChunk chunk) {
-        if (!closed && chunk != null) {
+        if (!closed && chunk != null && graphicsPort.isVulkanBackendActive()) {
             framePipeline.onLiveChunkPreTeleportArchive(level, chunk);
         }
     }
@@ -744,7 +794,9 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         }
         lifecycleBus.onWorldUnload();
         if (level != null) {
-            framePipeline.switchVclodWorldScope(resolveWorldScopeId(level));
+            if (graphicsPort.isVulkanBackendActive()) {
+                framePipeline.switchVclodWorldScope(resolveWorldScopeId(level));
+            }
             lifecycleBus.markWorldActive();
         }
     }

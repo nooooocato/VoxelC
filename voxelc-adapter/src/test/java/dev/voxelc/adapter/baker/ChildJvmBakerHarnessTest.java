@@ -58,12 +58,27 @@ final class ChildJvmBakerHarnessTest {
             jos.putNextEntry(new JarEntry("META-INF/jars/voxelc-api-0.1.0.jar"));
             jos.write("fake-api-jar-payload".getBytes(StandardCharsets.UTF_8));
             jos.closeEntry();
-            // voxelc-core and fabric-loader must NEVER be extracted onto the child-JVM baker classpath.
+            // voxelc-core, fabric-loader, and GPU/native JiJ jars must NEVER be extracted onto the child-JVM baker classpath.
             jos.putNextEntry(new JarEntry("META-INF/jars/voxelc-core-0.1.0.jar"));
             jos.write("should-never-extract-core".getBytes(StandardCharsets.UTF_8));
             jos.closeEntry();
             jos.putNextEntry(new JarEntry("META-INF/jars/fabric-loader-0.20.1.jar"));
             jos.write("should-never-extract".getBytes(StandardCharsets.UTF_8));
+            jos.closeEntry();
+            jos.putNextEntry(new JarEntry("META-INF/jars/lwjgl-ktx-3.4.3.jar"));
+            jos.write("should-never-extract-lwjgl-ktx".getBytes(StandardCharsets.UTF_8));
+            jos.closeEntry();
+            jos.putNextEntry(new JarEntry("META-INF/jars/lwjgl-ktx-3.4.3-natives-windows.jar"));
+            jos.write("should-never-extract-lwjgl-ktx-natives".getBytes(StandardCharsets.UTF_8));
+            jos.closeEntry();
+            jos.putNextEntry(new JarEntry("META-INF/jars/slang-java-0.0.12.jar"));
+            jos.write("should-never-extract-slang-java".getBytes(StandardCharsets.UTF_8));
+            jos.closeEntry();
+            jos.putNextEntry(new JarEntry("META-INF/jars/slang-java-natives-0.0.12-windows-x86_64.jar"));
+            jos.write("should-never-extract-slang-natives".getBytes(StandardCharsets.UTF_8));
+            jos.closeEntry();
+            jos.putNextEntry(new JarEntry("META-INF/jars/joml-1.10.9.jar"));
+            jos.write("should-never-extract-joml".getBytes(StandardCharsets.UTF_8));
             jos.closeEntry();
         }
         Path fakeLz4 = tempDir.resolve("lz4-java-1.8.0.jar");
@@ -74,7 +89,7 @@ final class ChildJvmBakerHarnessTest {
                 syntheticModJar, bakerDir, List.of(fakeLz4));
 
         assertEquals(4, cp.entries().size(),
-                "Expected strictly voxelc-lod + voxelc-schema + voxelc-api + lz4 (NO voxelc.jar, NO voxelc-core.jar)");
+                "Expected strictly voxelc-lod + voxelc-schema + voxelc-api + lz4 (NO voxelc.jar, NO voxelc-core.jar, NO lwjgl/slang/joml)");
         for (Path entry : cp.entries()) {
             assertTrue(Files.isRegularFile(entry), "Extracted entry must exist: " + entry);
             assertFalse(BakerClasspathExtractor.isForbiddenHostJar(entry), "Forbidden host JAR leaked: " + entry);
@@ -85,6 +100,16 @@ final class ChildJvmBakerHarnessTest {
                 "Baker classpath must exclude voxelc-core.jar: " + cp.classpathString());
         assertFalse(cp.classpathString().contains("voxelc-0.1.0-SNAPSHOT"),
                 "Baker classpath must exclude outer voxelc.jar: " + cp.classpathString());
+        assertFalse(cp.classpathString().contains("lwjgl-ktx"),
+                "Baker classpath must exclude lwjgl-ktx: " + cp.classpathString());
+        assertFalse(cp.classpathString().contains("slang-java"),
+                "Baker classpath must exclude slang-java: " + cp.classpathString());
+        assertFalse(cp.classpathString().contains("joml"),
+                "Baker classpath must exclude joml: " + cp.classpathString());
+        assertTrue(BakerClasspathExtractor.isForbiddenHostJar(Path.of("lwjgl-ktx-3.4.3.jar")));
+        assertTrue(BakerClasspathExtractor.isForbiddenHostJar(Path.of("slang-java-0.0.12.jar")));
+        assertTrue(BakerClasspathExtractor.isForbiddenHostJar(Path.of("slang-java-natives-0.0.12-windows-x86_64.jar")));
+        assertTrue(BakerClasspathExtractor.isForbiddenHostJar(Path.of("joml-1.10.9.jar")));
 
         BakerClasspathExtractor.ResolvedClasspath liveCp =
                 BakerClasspathExtractor.resolveStandaloneClasspath(tempDir.resolve("live_baker"));

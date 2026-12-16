@@ -108,9 +108,10 @@ public final class BakerClasspathExtractor {
 
     /**
      * Returns {@code true} if {@code path} is a forbidden host/GPU/mod artifact
-     * ({@code minecraft-*}, {@code fabric-*}, {@code renderpearl*}, {@code voxelc-core*},
-     * {@code voxelc-texture*}, {@code voxelc-shader-compiler*}, {@code voxelc-agent*},
-     * {@code voxelc-debug-*}, or the outer {@code voxelc.jar} / {@code voxelc-<ver>.jar} mod JAR).
+     * ({@code minecraft-*}, {@code fabric-*}, {@code renderpearl*}, {@code lwjgl*},
+     * {@code slang-java*}, {@code joml*}, {@code voxelc-core*}, {@code voxelc-texture*},
+     * {@code voxelc-shader-compiler*}, {@code voxelc-agent*}, {@code voxelc-debug-*},
+     * or the outer {@code voxelc.jar} / {@code voxelc-<ver>.jar} mod JAR).
      */
     public static boolean isForbiddenHostJar(Path path) {
         if (path == null) {
@@ -124,6 +125,9 @@ public final class BakerClasspathExtractor {
                 || name.contains("fabric-api")
                 || name.contains("intermediary")
                 || name.contains("renderpearl")
+                || name.contains("lwjgl")
+                || name.contains("slang-java")
+                || name.contains("joml")
                 || name.contains("voxelc-core")
                 || name.contains("voxelc-adapter")
                 || name.contains("voxelc-texture")

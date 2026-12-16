@@ -55,9 +55,6 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     public static final long DEFAULT_SEGMENT_BYTES = 16L * 1024L * 1024L;
     private static final int RECORD_PREFIX_BYTES = VclodV5SegmentFormat.RECORD_PREFIX_BYTES;
 
-    private static final long COMPACT_MIN_DEAD_BYTES = 8L * 1024L * 1024L;
-    private static final long COMPACT_DEAD_PERCENT_THRESHOLD = 35L;
-
     /**
      * Thread-safe parallel CPU-encoded {@code 28 B v5 header + LZ4 compressed payload} ready for
      * zero-recompression sequential segment append on the single IO writer thread.
@@ -445,6 +442,10 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     private final AtomicLong totalSegmentsDeleted = new AtomicLong(0L);
     private final AtomicLong totalCloseFlushes = new AtomicLong(0L);
     private final AtomicInteger retiredSegmentCount = new AtomicInteger(0);
+    private volatile long lastWriteOrMountNanos = System.nanoTime();
+    private volatile long lastCompactionNanos;
+    private volatile long compactionCooldownNanos = VclodSegmentCompactionPolicy.DEFAULT_COMPACTION_COOLDOWN_NANOS;
+    private volatile long compactionQuietWindowNanos = VclodSegmentCompactionPolicy.DEFAULT_QUIET_WRITE_WINDOW_NANOS;
     private volatile boolean closed;
 
     public VclodPyramidDiskStore(Path storeDir, int expectedGeometryEpoch, long expectedOpticalPolicyHash)
@@ -706,6 +707,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 compSlice, writeCrcScratch);
         seg.writeCursor = recOff + totalRecordBytes;
         seg.hasDirtyWrites = true;
+        lastWriteOrMountNanos = System.nanoTime();
         indexPut(pageKey, new PageLocation(
                 seg, recOff, compLen, effectiveNodes.size(), crc32, geometryEpoch, opticalPolicyHash));
         totalPagesWritten.incrementAndGet();
@@ -829,6 +831,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                     seg.segment, recOff, pageKey, compLen, v5HeaderAndCompressedPayload, writeCrcScratch);
             seg.writeCursor = recOff + totalRecordBytes;
             seg.hasDirtyWrites = true;
+            lastWriteOrMountNanos = System.nanoTime();
             indexPut(pageKey, new PageLocation(
                     seg, recOff, compLen, hdr.entryCount(), hdr.crc32(),
                     hdr.geometryEpoch(), hdr.opticalPolicyHash()));
@@ -1317,29 +1320,22 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         }
     }
 
-    /**
-     * Compacts fragmented append segments by raw FFM {@code memcpy} (zero re-compression) and
-     * retires superseded segments for quiesced Windows-11-safe deletion when dead bytes exceed
-     * policy thresholds (or unconditionally when {@code force} is {@code true}).
-     *
-     * @return number of superseded segments retired for deletion
-     */
-    /** Fast policy check indicating whether dead-byte or segment-count thresholds warrant compaction. */
+    /** Configures live compaction pacing overrides for deterministic unit tests (never affects {@code force=true}). */
+    void configureCompactionPacingForTest(long cooldownNanos, long quietWindowNanos) {
+        this.compactionCooldownNanos = Math.max(0L, cooldownNanos);
+        this.compactionQuietWindowNanos = Math.max(0L, quietWindowNanos);
+    }
+
+    /** Fast policy check indicating whether cooldown, quiet-write window, and fragmentation thresholds warrant compaction. */
     public boolean isCompactionDue() {
         synchronized (ioOwnerLock) {
             if (closed || liveSegments.isEmpty()) {
                 return false;
             }
-            long totalWritten = 0L;
-            for (MappedSegment seg : liveSegments) {
-                totalWritten += seg.writeCursor;
-            }
-            long deadBytes = Math.max(0L, totalWritten - liveIndexedRecordBytes);
-            boolean highDead = deadBytes >= COMPACT_MIN_DEAD_BYTES
-                    && deadBytes * 100L >= Math.max(1L, totalWritten) * COMPACT_DEAD_PERCENT_THRESHOLD;
-            boolean manySmall = liveSegments.size() >= 8
-                    && totalWritten < (long) (liveSegments.size() - 2) * (segmentSizeBytes >>> 1);
-            return highDead || manySmall;
+            return VclodSegmentCompactionPolicy.isLiveCompactionEligible(
+                    liveSegments, liveIndexedRecordBytes, segmentSizeBytes,
+                    System.nanoTime(), lastWriteOrMountNanos, lastCompactionNanos,
+                    compactionCooldownNanos, compactionQuietWindowNanos);
         }
     }
 
@@ -1352,39 +1348,22 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             if (closed || liveSegments.isEmpty()) {
                 return 0;
             }
-            long totalWritten = 0L;
-            for (MappedSegment seg : liveSegments) {
-                totalWritten += seg.writeCursor;
-            }
-            long deadBytes = Math.max(0L, totalWritten - liveIndexedRecordBytes);
-            if (!force) {
-                boolean highDead = deadBytes >= COMPACT_MIN_DEAD_BYTES
-                        && deadBytes * 100L >= Math.max(1L, totalWritten) * COMPACT_DEAD_PERCENT_THRESHOLD;
-                boolean manySmall = liveSegments.size() >= 8
-                        && totalWritten < (long) (liveSegments.size() - 2) * (segmentSizeBytes >>> 1);
-                if (!highDead && !manySmall) {
-                    return 0;
-                }
-            }
-            List<MappedSegment> candidates = new ArrayList<>();
-            IdentityHashMap<MappedSegment, Boolean> candidateSet = new IdentityHashMap<>();
-            for (MappedSegment seg : liveSegments) {
-                long segDead = Math.max(0L, seg.writeCursor - seg.liveBytes);
-                boolean pick = seg.liveBytes <= 0L
-                        || force
-                        || (seg.writeCursor > 0L && segDead * 100L >= seg.writeCursor * 30L)
-                        || (liveSegments.size() >= 8 && seg.writeCursor < (segmentSizeBytes >>> 1));
-                if (pick) {
-                    candidates.add(seg);
-                    candidateSet.put(seg, Boolean.TRUE);
-                }
-            }
-            if (candidates.isEmpty()) {
+            if (!force && !VclodSegmentCompactionPolicy.isLiveCompactionEligible(
+                    liveSegments, liveIndexedRecordBytes, segmentSizeBytes,
+                    System.nanoTime(), lastWriteOrMountNanos, lastCompactionNanos,
+                    compactionCooldownNanos, compactionQuietWindowNanos)) {
                 return 0;
             }
-            if (candidates.size() == 1 && candidates.getFirst().liveBytes == candidates.getFirst().writeCursor
-                    && candidates.getFirst().liveBytes > 0L) {
+            List<MappedSegment> candidates = VclodSegmentCompactionPolicy.selectCandidates(
+                    liveSegments, activeWriteSegment, segmentSizeBytes, force);
+            if (candidates.isEmpty() || (candidates.size() == 1 && liveSegments.size() == 1
+                    && candidates.getFirst().liveBytes == candidates.getFirst().writeCursor
+                    && candidates.getFirst().liveBytes > 0L)) {
                 return 0;
+            }
+            IdentityHashMap<MappedSegment, Boolean> candidateSet = new IdentityHashMap<>(candidates.size());
+            for (MappedSegment seg : candidates) {
+                candidateSet.put(seg, Boolean.TRUE);
             }
             record LiveCopyRef(long pageKey, PageLocation loc) {}
             List<LiveCopyRef> toCopy = new ArrayList<>();
@@ -1429,6 +1408,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 }
             }
             if (retiredCount > 0) {
+                lastCompactionNanos = System.nanoTime();
                 totalCompactions.incrementAndGet();
             }
             return retiredCount;
@@ -1680,6 +1660,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         }
         VclodFine1mDowngrader.restoreMounted1mDiskLruLocked(
                 this, static1mLru, lruHint, hasLruHint, recoveredTornTail, onQuadrantEvicted);
+        lastWriteOrMountNanos = System.nanoTime();
     }
 
     private static long recordTotalBytes(int compLen) {

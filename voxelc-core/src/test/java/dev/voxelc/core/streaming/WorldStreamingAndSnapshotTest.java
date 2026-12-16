@@ -629,4 +629,62 @@ final class WorldStreamingAndSnapshotTest {
                     "After camera move to (14,-14), batch must drain new near ring (cheb <= 2), got cheb=" + cheb);
         }
     }
+
+    @Test
+    void countDirtyWithinChebyshevXzMatchesFullDirtyScanAcrossAnchorShiftsAndOverflowRing() {
+        WorldSectionResidencyTable table = new WorldSectionResidencyTable(256);
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler(table, new VelocityPredictor());
+        int[] xs = {0, 4, -8, 12, 13, -15, 31, 32, -40};
+        int[] zs = {0, -3, 7, -12, 5, 15, -30, 32, 10};
+        for (int i = 0; i < xs.length; i++) {
+            for (int sy = 0; sy < 3; sy++) {
+                table.markSectionDirty(PackedNodeKey.packLod0(xs[i], sy, zs[i]), WorldSectionResidencyTable.DIRTY_GEO);
+            }
+        }
+        int[] radii = {0, 4, 12, 13, 31, 32, 50};
+        // 1. Before ring buckets are anchored: must match brute-force scan identically.
+        for (int r : radii) {
+            assertEquals(bruteForceCountDirtyWithin(table, 0, 0, r),
+                    table.countDirtyWithinChebyshevXz(0, 0, r),
+                    "Unanchored countDirtyWithinChebyshevXz mismatch at radius=" + r);
+        }
+        // 2. Anchor at (0, 0) via pollNextBatch and verify O(33) ring-sum path + scheduler.inRangeDirtyCount().
+        scheduler.updateCamera(8.0, 64.0, 8.0, 0.016, new float[]{256f, 512f, 1024f, 2048f});
+        long[] keys = new long[4];
+        byte[] lods = new byte[4];
+        int[] flags = new int[4];
+        long[] gens = new long[4];
+        assertTrue(scheduler.pollNextBatch(4, keys, lods, flags, gens) > 0);
+        for (int r : radii) {
+            int expected = bruteForceCountDirtyWithin(table, 0, 0, r);
+            assertEquals(expected, table.countDirtyWithinChebyshevXz(0, 0, r),
+                    "Anchored countDirtyWithinChebyshevXz mismatch at radius=" + r);
+            scheduler.setMaxStreamingDistanceSections(r == 0 ? 1 : r);
+            assertEquals(bruteForceCountDirtyWithin(table, 0, 0, r == 0 ? 1 : r),
+                    scheduler.inRangeDirtyCount(),
+                    "Scheduler inRangeDirtyCount mismatch at radius=" + r);
+        }
+        // 3. Move camera to (10, -7) so anchor shifts on next poll; verify parity both pre-reanchor and post-reanchor!
+        scheduler.updateCamera(10 * 16.0 + 8.0, 64.0, -7 * 16.0 + 8.0, 0.016, new float[]{256f, 512f, 1024f, 2048f});
+        scheduler.setMaxStreamingDistanceSections(13);
+        assertEquals(bruteForceCountDirtyWithin(table, 10, -7, 13), scheduler.inRangeDirtyCount(),
+                "Stale-anchor fallback must remain exact after chunk crossing");
+        assertTrue(scheduler.pollNextBatch(2, keys, lods, flags, gens) > 0);
+        assertEquals(bruteForceCountDirtyWithin(table, 10, -7, 13), scheduler.inRangeDirtyCount(),
+                "Re-anchored ring-count path must remain exact after chunk crossing");
+    }
+
+    private static int bruteForceCountDirtyWithin(
+            WorldSectionResidencyTable table, int camSecX, int camSecZ, int maxCheb) {
+        int[] count = {0};
+        table.forEachDirty((key, _, _, _) -> {
+            int cheb = Math.max(
+                    Math.abs(PackedNodeKey.originSectionX(key) - camSecX),
+                    Math.abs(PackedNodeKey.originSectionZ(key) - camSecZ));
+            if (cheb <= maxCheb) {
+                count[0]++;
+            }
+        });
+        return count[0];
+    }
 }

@@ -529,4 +529,54 @@ final class CowSnapshotAndStreamingBridgeTest {
         assertEquals(0, (netherHalo[VoxelSectionSnapshot.index(16, 5, 5)] & 0xFF) >>> 4);
         assertEquals(12, netherHalo[VoxelSectionSnapshot.index(16, 5, 5)] & 0xF);
     }
+
+    @Test
+    void warmPersistedColumnSkipsProactiveLod1CaptureAndUnchangedOutcomesPreserveL0MaskVersion(@TempDir Path tempDir) {
+        CowSectionStreamDriver driver = new CowSectionStreamDriver();
+        VclodCodec.RegionEntry sample = new VclodCodec.RegionEntry(
+                PackedNodeKey.packLod0(3, 4, 5),
+                (byte) 1,
+                dev.voxelc.schema.visibility.SectionVisibilityBuilder.ALL_VISIBLE,
+                (byte) 0xF0,
+                new int[]{0x01010101, 0x02020202},
+                new int[]{0xFFFFFFFF, 0xFF66AA44},
+                new int[0],
+                (byte) 0x55,
+                new byte[0],
+                false);
+        try (VclodRegionDiskCache seed = new VclodRegionDiskCache(
+                tempDir, dev.voxelc.adapter.storage.Lz4BlockCompressor.fast())) {
+            seed.putColumnAtomic(3, 5, 0, 7, List.of(sample), 1_000L);
+            assertTrue(driver.isColumnLod1AlreadyBackedOrPending(seed, 3, 5),
+                    "RAM-loaded LOD 1 column must skip proactive capture in O(1)");
+            assertFalse(driver.isColumnLod1AlreadyBackedOrPending(seed, 4, 5),
+                    "Unbaked column in RAM-loaded region must not be skipped");
+            seed.flushAllSync();
+        }
+        // Reopen cold: region (0, 0) is persisted on disk but NOT loaded in RAM -> must STILL skip proactive capture!
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(
+                tempDir, dev.voxelc.adapter.storage.Lz4BlockCompressor.fast())) {
+            assertTrue(reopened.hasPersistedRegion(0, 0));
+            assertFalse(reopened.isRegionLoadedInRam(0, 0));
+            assertTrue(driver.isColumnLod1AlreadyBackedOrPending(reopened, 3, 5),
+                    "Persisted-on-disk warm region must skip proactive L1 capture (0 us warm-world overhead)");
+        }
+
+        // Unchanged upload/eviction outcomes must NOT redundantly bump l0EmptyMaskTable.mutationVersion().
+        driver.onSectionUploadOutcome(2, 4, 2, (byte) 0, true, false);
+        long verAfterFirstOccupied = driver.l0EmptyMaskTable().mutationVersion();
+        driver.onSectionUploadOutcome(2, 4, 2, (byte) 0, true, false);
+        assertEquals(verAfterFirstOccupied, driver.l0EmptyMaskTable().mutationVersion(),
+                "Duplicate occupied upload outcome must cause 0 extra l0Mask mutationVersion bumps");
+
+        driver.onSectionUploadOutcome(2, 5, 2, (byte) 0, true, true);
+        long verAfterFirstEmpty = driver.l0EmptyMaskTable().mutationVersion();
+        driver.onSectionUploadOutcome(2, 5, 2, (byte) 0, true, true);
+        assertEquals(verAfterFirstEmpty, driver.l0EmptyMaskTable().mutationVersion(),
+                "Duplicate empty upload outcome must cause 0 extra l0Mask mutationVersion bumps");
+
+        driver.onArenaSectionEvicted(99, 4, 99);
+        assertEquals(verAfterFirstEmpty, driver.l0EmptyMaskTable().mutationVersion(),
+                "Evicting an untracked section must cause 0 l0Mask mutationVersion bumps");
+    }
 }

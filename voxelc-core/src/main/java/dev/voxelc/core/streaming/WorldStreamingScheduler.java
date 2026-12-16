@@ -62,8 +62,6 @@ public final class WorldStreamingScheduler {
     private float camFwdZ;
     private boolean hasCamForward;
     private int maxStreamingDistanceSections = Integer.MAX_VALUE;
-    private int countedInRangeDirty;
-    private final WorldSectionResidencyTable.DirtyEntryVisitor inRangeDirtyCounter = this::countDirtyIfInRange;
 
     // Zero-allocation top-K selection scratch buffers and per-poll state (main thread only).
     private final long[] bestKeys = new long[MAX_POLL_BATCH];
@@ -229,22 +227,13 @@ public final class WorldStreamingScheduler {
                 && maxStreamingDistanceSections == cachedDirtyMaxDist) {
             return cachedInRangeDirty;
         }
-        countedInRangeDirty = 0;
-        residency.forEachDirty(inRangeDirtyCounter);
+        int inRange = residency.countDirtyWithinChebyshevXz(camSecX, camSecZ, maxStreamingDistanceSections);
         cachedDirtyCountVersion = ver;
         cachedDirtyCamX = camSecX;
         cachedDirtyCamZ = camSecZ;
         cachedDirtyMaxDist = maxStreamingDistanceSections;
-        cachedInRangeDirty = countedInRangeDirty;
-        return countedInRangeDirty;
-    }
-
-    private void countDirtyIfInRange(long key, int flags, long gen, byte residentLod) {
-        int sx = PackedNodeKey.originSectionX(key);
-        int sz = PackedNodeKey.originSectionZ(key);
-        if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxStreamingDistanceSections) {
-            countedInRangeDirty++;
-        }
+        cachedInRangeDirty = inRange;
+        return inRange;
     }
 
     /** Returns the latest recorded camera angular velocity in degrees per second. */

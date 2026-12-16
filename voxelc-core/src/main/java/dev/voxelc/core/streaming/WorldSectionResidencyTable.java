@@ -947,6 +947,49 @@ public final class WorldSectionResidencyTable {
         }
     }
 
+    /** Counts {@code STATE_DIRTY} nodes within {@code maxChebDist} XZ chunks in O(33) when radially anchored. */
+    public int countDirtyWithinChebyshevXz(int camSecX, int camSecZ, int maxChebDist) {
+        drainPendingWorkerEvents();
+        int count = dirtyCount;
+        if (count == 0 || maxChebDist < 0) {
+            return 0;
+        }
+        if (ringBucketsInitialized && camSecX == ringAnchorCamX && camSecZ == ringAnchorCamZ) {
+            int matched = 0;
+            int directLimit = Math.min(maxChebDist, RADIAL_OVERFLOW_BUCKET - 1);
+            for (int r = 0; r <= directLimit; r++) {
+                matched += radialRingCounts[r];
+            }
+            if (maxChebDist < RADIAL_OVERFLOW_BUCKET) {
+                return matched;
+            }
+            int overflowCount = radialRingCounts[RADIAL_OVERFLOW_BUCKET];
+            int[] overflow = radialRingBuckets[RADIAL_OVERFLOW_BUCKET];
+            long[] keyArr = keys;
+            for (int i = 0; i < overflowCount; i++) {
+                long key = keyArr[overflow[i]];
+                int sx = PackedNodeKey.originSectionX(key);
+                int sz = PackedNodeKey.originSectionZ(key);
+                if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxChebDist) {
+                    matched++;
+                }
+            }
+            return matched;
+        }
+        int[] list = dirtySlotList;
+        long[] keyArr = keys;
+        int matched = 0;
+        for (int i = 0; i < count; i++) {
+            long key = keyArr[list[i]];
+            int sx = PackedNodeKey.originSectionX(key);
+            int sz = PackedNodeKey.originSectionZ(key);
+            if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxChebDist) {
+                matched++;
+            }
+        }
+        return matched;
+    }
+
     /** Returns {@code true} if at least one {@code STATE_DIRTY} node lies within {@code maxChebDist} XZ chunks. */
     public boolean hasDirtyWithinChebyshevXz(int camSecX, int camSecZ, int maxChebDist) {
         return hasDirtyWithinChebyshevXzAtLeast(camSecX, camSecZ, maxChebDist, 1);
@@ -1034,16 +1077,15 @@ public final class WorldSectionResidencyTable {
             return 0;
         }
         int requeued = 0;
-        for (int i = 0; i < keys.length; i++) {
-            if (slotOccupancy[i] != SLOT_OCCUPIED) {
+        byte[] stateArr = states;
+        byte[] lodArr = residentLods;
+        long[] keyArr = keys;
+        for (int i = 0; i < keyArr.length; i++) {
+            byte st = stateArr[i];
+            if (st != STATE_RESIDENT && (st != STATE_EMPTY || (lodArr[i] & 0xFF) == 0)) {
                 continue;
             }
-            byte st = states[i];
-            boolean isEmpty = st == STATE_EMPTY;
-            if (st != STATE_RESIDENT && !(isEmpty && (residentLods[i] & 0xFF) > 0)) {
-                continue;
-            }
-            if (predicate.needsLodTransition(keys[i], residentLods[i], isEmpty)) {
+            if (predicate.needsLodTransition(keyArr[i], lodArr[i], st == STATE_EMPTY)) {
                 transitionToDirty(i, DIRTY_GEO);
                 requeued++;
             }
@@ -1131,11 +1173,28 @@ public final class WorldSectionResidencyTable {
         ringBucketsInitialized = true;
         int count = dirtyCount;
         int[] list = dirtySlotList;
+        long[] keyArr = keys;
+        int[][] buckets = radialRingBuckets;
+        int[] counts = radialRingCounts;
+        byte[] slotRing = slotRingBucket;
+        int[] slotIdx = slotToRingIdx;
         for (int i = 0; i < count; i++) {
             int idx = list[i];
-            slotRingBucket[idx] = -1;
-            slotToRingIdx[idx] = -1;
-            addToRadialBucket(idx);
+            long key = keyArr[idx];
+            long dx = Math.abs((long) PackedNodeKey.originSectionX(key) - camSecX);
+            long dz = Math.abs((long) PackedNodeKey.originSectionZ(key) - camSecZ);
+            long cheb = Math.max(dx, dz);
+            int b = cheb >= RADIAL_OVERFLOW_BUCKET ? RADIAL_OVERFLOW_BUCKET : (int) cheb;
+            int[] bucket = buckets[b];
+            int pos = counts[b];
+            if (pos == bucket.length) {
+                bucket = Arrays.copyOf(bucket, bucket.length << 1);
+                buckets[b] = bucket;
+            }
+            bucket[pos] = idx;
+            counts[b] = pos + 1;
+            slotRing[idx] = (byte) b;
+            slotIdx[idx] = pos;
         }
     }
 

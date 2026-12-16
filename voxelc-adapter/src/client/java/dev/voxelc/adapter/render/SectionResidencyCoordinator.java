@@ -43,6 +43,11 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     @FunctionalInterface
     interface ArenaEvictionListener {
         void onArenaSectionEvicted(int sx, int sy, int sz, VmaRegionArena.EvictionReason reason);
+
+        /** Returns {@code true} iff {@code (cx, cz)} is explicitly retained in {@link RetainedLod0HandoffTracker}. */
+        default boolean isRetainedLod0Column(int cx, int cz) {
+            return false;
+        }
     }
 
     private final SectionUploadController sectionUploadController;
@@ -143,6 +148,13 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         if (compactDispatchSlots.length < dispatchCap) {
             compactDispatchSlots = new int[dispatchCap];
         }
+    }
+
+    /** Binds a pre-built {@link VmaRegionArena} for pure-JDK headless unit tests. */
+    void bindArenaForTest(VmaRegionArena testArena) {
+        this.arena = Objects.requireNonNull(testArena, "testArena");
+        horizonArenaPort.bindArena(testArena);
+        attachArenaEvictionListener(testArena);
     }
 
     private void attachArenaEvictionListener(VmaRegionArena targetArena) {
@@ -555,15 +567,20 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         lastRetentionCamSecX = camSecX;
         lastRetentionCamSecZ = camSecZ;
         // Keep macro LODs across 360-deg horizon [0 .. max(liveRd, effectiveHorizonDist) + 2].
-        // Below 75% VRAM pressure, extend maxLod0Dist to retentionDist so retained unloaded L0_LIVE
-        // columns awaiting async L1 handoff are NOT aggressively swept at liveRd + 2 (eliminating
-        // East African Rift moats); above 75%, restore the liveRd + 2 cap for pressure relief.
+        // Keep ordinary L0_LIVE strictly bounded to liveRd + 2, and ONLY exempt columns explicitly
+        // tracked in RetainedLod0HandoffTracker within liveRd + 6 while VRAM utilization < 75%.
         int horizonDist = LodParameterSolver.effectiveHorizonDistanceChunks(config);
         int retentionDist = Math.max(liveRdChunks, horizonDist) + HORIZON_UNLOAD_MARGIN_CHUNKS + 1;
         double maxUtil = arena.maxPoolUtilization();
-        int maxLod0Dist = (maxUtil < VmaRegionArena.PRESSURE_LOW_WATER || liveRdChunks <= 0)
+        int effectiveLiveRd = liveRdChunks > 0
+                ? LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(config, liveRdChunks)
+                : 0;
+        int maxLod0Dist = liveRdChunks <= 0 ? retentionDist : (effectiveLiveRd + 2);
+        int maxRetainedLod0Dist = liveRdChunks <= 0
                 ? retentionDist
-                : (LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(config, liveRdChunks) + 2);
+                : Math.min(retentionDist, effectiveLiveRd + RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS);
+        ArenaEvictionListener retainedChecker =
+                (liveRdChunks > 0 && maxUtil < VmaRegionArena.PRESSURE_LOW_WATER) ? arenaEvictionListener : null;
         int evicted = arena.evictOutOfRetentionWithGraceByNode(
                 retentionDist,
                 retentionDist,
@@ -573,7 +590,14 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
                 VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES,
                 nk -> frustumPlanes != null
                         && SectionFrustumCuller.intersectsNode(frustumPlanes, nk, camX, camY, camZ),
-                (sx, sy, sz) -> Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)));
+                (sx, sy, sz) -> {
+                    int rawCheb = Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
+                    if (retainedChecker != null && rawCheb > maxLod0Dist && rawCheb <= maxRetainedLod0Dist
+                            && retainedChecker.isRetainedLod0Column(sx, sz)) {
+                        return maxLod0Dist;
+                    }
+                    return rawCheb;
+                });
         if (evicted > 0) {
             allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
             sectionSortDirty = true;

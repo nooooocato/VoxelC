@@ -2,6 +2,7 @@ package dev.voxelc.core.arena;
 
 import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
 import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.ResidencyTier;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.streaming.WorldStreamingScheduler;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
@@ -283,6 +284,77 @@ class VmaRegionArenaGraceEvictionTest {
             scheduler.updateCamera(20 * 16.0, 64.0, 0.0, 0.016, new float[]{256.0f, 512.0f, 1024.0f, 2048.0f});
             assertTrue(scheduler.residency().dirtyCount() >= 1,
                     "Returning within R0 after RETENTION_SWEEP must re-promote section to LOD 0");
+        }
+    }
+
+    @Test
+    void retentionGatedLod0StaysResidentBelow75PctAndEvictsFarthestOofFirstAt75PctPreservingHorizonTier() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        // 20 section slots: 14 occupied = 70% (< 75%), 15 occupied = 75% (>= 75%).
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 20)) {
+            int liveRd = 8;
+            // 10 live within-RD L0_LIVE sections (dist 0..5).
+            for (int i = 0; i < 10; i++) {
+                uploadDummySection(arena, new SectionKey(i % 5, i / 5, 0), 10L);
+            }
+            // 3 retained L0_LIVE sections beyond liveRd:
+            //   - farOof (dist 20, behind camera sz > 0)
+            //   - midOof (dist 14, behind camera sz > 0)
+            //   - farInFrustum (dist 22, in frustum sz < 0)
+            SectionKey farOof = new SectionKey(0, 0, 20);
+            SectionKey midOof = new SectionKey(0, 0, 14);
+            SectionKey farInFrustum = new SectionKey(0, 0, -22);
+            uploadDummySection(arena, farOof, 10L);
+            uploadDummySection(arena, midOof, 10L);
+            uploadDummySection(arena, farInFrustum, 10L);
+
+            // 1 HORIZON_STATIC L1_2M node co-located at (0, 0, 20) (dist 20, OOF) -> MUST NEVER be evicted!
+            long coLocatedL1Key = PackedNodeKey.withTier(PackedNodeKey.packLod0(0, 0, 20), ResidencyTier.L1_2M);
+            arena.uploadSection(SectionUploadPayload.builder(farOof, 10L, _ -> false, _ -> 20)
+                    .residencyTier(ResidencyTier.L1_2M)
+                    .lodLevel(1)
+                    .voxelQuads(ByteBuffer.allocate(0), 0)
+                    .generalQuads(ByteBuffer.allocate(0), 0)
+                    .build());
+
+            // 14 / 20 = 70% < 75%: retained L0_LIVE past RD must remain 100% resident!
+            assertEquals(14, arena.residentCount());
+            int evictedBelow75 = arena.evictRetainedLod0UnderPressure(
+                    20L, liveRd, 8,
+                    nk -> PackedNodeKey.originSectionZ(nk) < 0,
+                    (sx, sy, sz) -> Math.max(Math.abs(sx), Math.abs(sz)));
+            assertEquals(0, evictedBelow75, "Below 75% VRAM, retained L0_LIVE past RD must stay resident");
+            assertTrue(arena.containsSection(0, 0, 20));
+
+            // Push occupancy to 16 / 20 = 80% (>= 75%) with 2 more live within-RD sections.
+            uploadDummySection(arena, new SectionKey(1, 2, 0), 20L);
+            uploadDummySection(arena, new SectionKey(2, 2, 0), 20L);
+            assertEquals(16, arena.residentCount());
+
+            // Evict 1 victim at >= 75%: must pick farthest OOF retained L0_LIVE (farOof, dist 20) first!
+            int evictedOne = arena.evictRetainedLod0UnderPressure(
+                    25L, liveRd, 1,
+                    nk -> PackedNodeKey.originSectionZ(nk) < 0,
+                    (sx, sy, sz) -> Math.max(Math.abs(sx), Math.abs(sz)));
+            assertEquals(1, evictedOne);
+            assertFalse(arena.containsSection(0, 0, 20), "Farthest OOF retained L0_LIVE must evict first");
+            assertTrue(arena.containsSection(0, 0, 14), "Closer OOF retained L0_LIVE must survive single-victim sweep");
+            assertTrue(arena.containsSection(0, 0, -22), "In-frustum retained L0_LIVE must survive while OOF victims exist");
+            assertTrue(arena.findNodeSlot(coLocatedL1Key) >= 0,
+                    "Co-located HORIZON_STATIC L1 node must remain 100% isolated from L0_LIVE eviction");
+
+            // Drain N+3, push back to 16/20, and verify midOof (OOF dist 14) beats farInFrustum (in-frustum dist 22),
+            // while live within-RD L0_LIVE and HORIZON_STATIC L1 are never touched.
+            arena.drainDeferredFrees(30L);
+            uploadDummySection(arena, new SectionKey(3, 2, 0), 30L);
+            int evictedTwo = arena.evictRetainedLod0UnderPressure(
+                    35L, liveRd, 1,
+                    nk -> PackedNodeKey.originSectionZ(nk) < 0,
+                    (sx, sy, sz) -> Math.max(Math.abs(sx), Math.abs(sz)));
+            assertEquals(1, evictedTwo);
+            assertFalse(arena.containsSection(0, 0, 14), "OOF retained L0_LIVE must evict before in-frustum retained L0_LIVE");
+            assertTrue(arena.containsSection(0, 0, -22));
+            assertTrue(arena.findNodeSlot(coLocatedL1Key) >= 0);
         }
     }
 }

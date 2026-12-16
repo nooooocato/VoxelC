@@ -55,6 +55,28 @@ final class PrimitiveLongLongMap {
         }
     }
 
+    long getOrDefault(long key, long defaultValue) {
+        if (size == 0) {
+            return defaultValue;
+        }
+        if (key == EMPTY) {
+            return hasEmptySentinel ? sentinelValue : defaultValue;
+        }
+        long[] ks = keys;
+        int m = mask;
+        int slot = mix(key) & m;
+        while (true) {
+            long k = ks[slot];
+            if (k == key) {
+                return values[slot];
+            }
+            if (k == EMPTY) {
+                return defaultValue;
+            }
+            slot = (slot + 1) & m;
+        }
+    }
+
     void put(long key, long value) {
         if (key == EMPTY) {
             if (!hasEmptySentinel) {

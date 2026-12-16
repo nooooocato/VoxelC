@@ -549,4 +549,84 @@ final class WorldStreamingAndSnapshotTest {
         assertFalse(table.hasHighPriorityDirty(),
                 "Marking the sole high-priority slot in-flight must clear high-priority list cleanly");
     }
+
+    @Test
+    void radialStarBurstDrainsNearRingsOutwardEvenWithTenThousandRowOrderedDirtySections() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        WorldSectionResidencyTable table = scheduler.residency();
+        scheduler.updateCamera(8.0, 96.0, 8.0, 0.016, new float[]{512f, 768f, 1536f, 2048f});
+        scheduler.setMaxStreamingDistanceSections(40);
+
+        // Insert >10,000 dirty sections in strict X/Z row-scanline order across RD=16..34
+        // (far negative corner inserted first, camera-center near rings buried in the middle,
+        // plus overflow ring 32+ entries).
+        int inserted = 0;
+        for (int cx = -18; cx <= 18; cx++) {
+            for (int cz = -18; cz <= 18; cz++) {
+                for (int sy = 0; sy < 8; sy++) {
+                    table.markSectionDirty(PackedNodeKey.packLod0(cx, sy, cz), WorldSectionResidencyTable.DIRTY_GEO);
+                    inserted++;
+                }
+            }
+        }
+        // Also populate overflow bucket (cheb >= 32) at distance 34.
+        for (int cz = -16; cz <= 16; cz++) {
+            table.markSectionDirty(PackedNodeKey.packLod0(34, 6, cz), WorldSectionResidencyTable.DIRTY_GEO);
+            inserted++;
+        }
+        assertTrue(inserted > 10_000, "Must exceed 10,000 dirty sections to stress radial bucket scheduling");
+
+        long[] keys = new long[32];
+        byte[] lods = new byte[32];
+        int[] flags = new int[32];
+        long[] gens = new long[32];
+
+        // Drain the first 10 batches (320 sections):
+        // - First 100 sections are immediate (chebXz <= 2, |sy - 6| <= 2 -> sy in 4..7, 5*5*4 = 100).
+        // - Next 100 sections are non-immediate inside chebXz <= 2 (sy in 0..3), expanding outward.
+        // - Next batches expand radially into chebXz = 3..4 (never jumping to row-start cx=-18!).
+        int prevNonImmediateMaxDistSq = 0;
+        for (int b = 0; b < 10; b++) {
+            int n = scheduler.pollNextBatch(32, keys, lods, flags, gens);
+            assertEquals(32, n);
+            int batchMaxRing = 0;
+            int batchMinDistSq = Integer.MAX_VALUE;
+            int batchMaxDistSq = 0;
+            for (int i = 0; i < n; i++) {
+                int sx = PackedNodeKey.originSectionX(keys[i]);
+                int sz = PackedNodeKey.originSectionZ(keys[i]);
+                int cheb = Math.max(Math.abs(sx), Math.abs(sz));
+                batchMaxRing = Math.max(batchMaxRing, cheb);
+                int distSq = sx * sx + sz * sz;
+                batchMinDistSq = Math.min(batchMinDistSq, distSq);
+                batchMaxDistSq = Math.max(batchMaxDistSq, distSq);
+            }
+            if (b < 3) {
+                assertTrue(batchMaxRing <= 2,
+                        "First 3 batches must drain immediate near rings (cheb <= 2), got maxRing=" + batchMaxRing);
+            }
+            assertTrue(batchMaxRing <= 4,
+                    "First 320 sections out of 10,000+ row-ordered dirty sections must stay within rings 0..4, got "
+                            + batchMaxRing);
+            if (b >= 4) {
+                assertTrue(batchMinDistSq >= prevNonImmediateMaxDistSq,
+                        "Post-immediate batches must expand strictly radially outward (batch " + b
+                                + " minDistSq=" + batchMinDistSq + " < prevMaxDistSq=" + prevNonImmediateMaxDistSq + ")");
+                prevNonImmediateMaxDistSq = batchMaxDistSq;
+            }
+        }
+
+        // Camera moves to chunk (14, -14): radial anchor must re-bucket cleanly so the new
+        // camera-centered near ring (cheb <= 2 around (14, -14)) drains immediately!
+        scheduler.updateCamera(14 * 16.0 + 8.0, 96.0, -14 * 16.0 + 8.0, 0.016, new float[]{512f, 768f, 1536f, 2048f});
+        int movedBatch = scheduler.pollNextBatch(32, keys, lods, flags, gens);
+        assertEquals(32, movedBatch);
+        for (int i = 0; i < movedBatch; i++) {
+            int sx = PackedNodeKey.originSectionX(keys[i]);
+            int sz = PackedNodeKey.originSectionZ(keys[i]);
+            int cheb = Math.max(Math.abs(sx - 14), Math.abs(sz - (-14)));
+            assertTrue(cheb <= 2,
+                    "After camera move to (14,-14), batch must drain new near ring (cheb <= 2), got cheb=" + cheb);
+        }
+    }
 }

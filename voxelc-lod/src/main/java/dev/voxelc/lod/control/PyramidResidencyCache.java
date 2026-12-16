@@ -101,7 +101,7 @@ public final class PyramidResidencyCache {
         final int nodeShift;
         final boolean fine1m;
         boolean derivedChild;
-        final long parentTieredKey;
+        long parentTieredKey;
         NodeResidencyState state;
         boolean zoomBoosted;
         boolean hiddenByL0;
@@ -185,6 +185,7 @@ public final class PyramidResidencyCache {
     private final PrimitiveLongHashSet rootTieredKeys = new PrimitiveLongHashSet(64);
     private long[] denseRoots = new long[64];
     private int denseRootCount;
+    private int fallbackL1RootCount;
     private long worldEpoch;
     private long lastFrameIndex;
     private int activeCount;
@@ -204,6 +205,7 @@ public final class PyramidResidencyCache {
         this.quarantineExpiryByTieredKey.clear();
         this.rootTieredKeys.clear();
         this.denseRootCount = 0;
+        this.fallbackL1RootCount = 0;
         this.activeCount = 0;
         this.dormantHiddenCount = 0;
         this.derivedCount = 0;
@@ -220,6 +222,11 @@ public final class PyramidResidencyCache {
     /** Drains {@code N+3} quarantined keys whose completion frame {@code <= completedFrameIndex}. */
     public int drainQuarantine(long completedFrameIndex) {
         return quarantineExpiryByTieredKey.removeValuesAtMost(completedFrameIndex);
+    }
+
+    /** Returns {@code true} iff any rootless fallback {@code L1_2M} ({@code shift=0}) root is currently resident. */
+    boolean hasFallbackL1Roots() {
+        return fallbackL1RootCount > 0;
     }
 
     /** Returns {@code true} iff {@code tieredNodeKey} is currently awaiting {@code N+3} quarantine drain. */
@@ -325,6 +332,9 @@ public final class PyramidResidencyCache {
                 denseRoots = Arrays.copyOf(denseRoots, denseRoots.length * 2);
             }
             denseRoots[denseRootCount++] = tieredKey;
+            if (ticket.nodeShift() == 0 && tier == ResidencyTier.L1_2M) {
+                fallbackL1RootCount++;
+            }
         }
         NodeEntry entry = new NodeEntry(
                 tieredKey, canonicalKey, tier, ticket.lodLevel(), ticket.nodeShift(),
@@ -377,6 +387,66 @@ public final class PyramidResidencyCache {
         }
     }
 
+    /**
+     * In-place zero-VRAM, zero-quarantine reparenting of an already-resident node under
+     * {@code newParentTieredKey} (or {@link #NO_PARENT} to promote to root).
+     *
+     * <p>Used during zero-flash {@code L1 -> L4} handoff when newly rolled-up {@code L4 -> L3 -> L2}
+     * ancestors upload as {@code DORMANT_HIDDEN} and adopt already-resident {@code L1_2M} fallback
+     * roots in-place without deleting, re-uploading, or quarantining any VRAM slabs.
+     */
+    public boolean reparentNode(long childTieredKey, long newParentTieredKey) {
+        NodeEntry child = getEntry(childTieredKey);
+        if (child == null) {
+            return false;
+        }
+        long oldParentKey = child.parentTieredKey;
+        if (oldParentKey == newParentTieredKey) {
+            return true;
+        }
+        if (childTieredKey == newParentTieredKey) {
+            throw new IllegalArgumentException("Cannot reparent node to itself: " + childTieredKey);
+        }
+        NodeEntry newParent = null;
+        if (newParentTieredKey != NO_PARENT) {
+            newParent = getEntry(newParentTieredKey);
+            if (newParent == null) {
+                throw new IllegalStateException(
+                        "Monotone invariant violation: new parent not resident for reparent "
+                                + childTieredKey + " -> " + newParentTieredKey);
+            }
+        }
+        if (oldParentKey != NO_PARENT) {
+            NodeEntry oldParent = getEntry(oldParentKey);
+            if (oldParent != null) {
+                oldParent.removeChild(childTieredKey);
+            }
+        } else if (rootTieredKeys.remove(childTieredKey)) {
+            for (int i = 0; i < denseRootCount; i++) {
+                if (denseRoots[i] == childTieredKey) {
+                    denseRoots[i] = denseRoots[--denseRootCount];
+                    break;
+                }
+            }
+            if (child.nodeShift == 0 && child.tier == ResidencyTier.L1_2M) {
+                fallbackL1RootCount = Math.max(0, fallbackL1RootCount - 1);
+            }
+        }
+        child.parentTieredKey = newParentTieredKey;
+        if (newParent != null) {
+            newParent.addChild(childTieredKey);
+        } else if (rootTieredKeys.add(childTieredKey)) {
+            if (denseRootCount == denseRoots.length) {
+                denseRoots = Arrays.copyOf(denseRoots, denseRoots.length * 2);
+            }
+            denseRoots[denseRootCount++] = childTieredKey;
+            if (child.nodeShift == 0 && child.tier == ResidencyTier.L1_2M) {
+                fallbackL1RootCount++;
+            }
+        }
+        return true;
+    }
+
     /** Retires a resident node into {@code N+3} quarantine and unlinks it from its parent. */
     boolean retireNode(long tieredKey, long retireReadyFrame) {
         NodeEntry e = removeEntry(tieredKey);
@@ -395,6 +465,9 @@ public final class PyramidResidencyCache {
                     denseRoots[i] = denseRoots[--denseRootCount];
                     break;
                 }
+            }
+            if (e.nodeShift == 0 && e.tier == ResidencyTier.L1_2M) {
+                fallbackL1RootCount = Math.max(0, fallbackL1RootCount - 1);
             }
         }
         quarantineExpiryByTieredKey.put(tieredKey, retireReadyFrame);

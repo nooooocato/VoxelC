@@ -52,6 +52,7 @@ final class PyramidResidencyFuzzTest {
         final int capacitySlots;
         final Map<Long, Boolean> residentActive = new HashMap<>(512);
         final Deque<long[]> quarantine = new ArrayDeque<>(128);
+        private byte[] uploadOutcomeScratch = new byte[64];
         boolean forceNextCapacityFailure;
         int coarsenAllocationViolations;
         int totalCoarsenUnhides;
@@ -94,18 +95,33 @@ final class PyramidResidencyFuzzTest {
                 }
             }
 
-            for (UploadTicket ticket : delta.uploads()) {
+            int uploadCount = delta.uploads().size();
+            if (uploadOutcomeScratch.length < uploadCount) {
+                uploadOutcomeScratch = new byte[Math.max(uploadCount, uploadOutcomeScratch.length * 2)];
+            }
+            boolean forcedHit = false;
+            for (int i = 0; i < uploadCount; i++) {
+                UploadTicket ticket = delta.uploads().get(i);
                 long tk = ticket.tieredNodeKey();
                 boolean replaces = ticket.replacesExistingSlot() && residentActive.containsKey(tk);
                 int occupied = residentActive.size() + quarantine.size();
                 if (!replaces && (forceNextCapacityFailure || occupied >= capacitySlots)) {
                     failed++;
+                    uploadOutcomeScratch[i] = ApplyResult.OUTCOME_FAILED_CAPACITY;
+                    if (forceNextCapacityFailure) {
+                        forcedHit = true;
+                    }
                     continue;
+                }
+                if (replaces) {
+                    // N+3 COW double-occupancy: previous slot remains quarantined until frame + 3.
+                    quarantine.addLast(new long[]{delta.frameIndex() + 3L, tk});
                 }
                 residentActive.put(tk, Boolean.TRUE);
                 uploaded++;
+                uploadOutcomeScratch[i] = ApplyResult.OUTCOME_UPLOADED;
             }
-            if (forceNextCapacityFailure && !delta.uploads().isEmpty()) {
+            if (forcedHit) {
                 totalForcedCapacityInjections++;
                 forceNextCapacityFailure = false;
             }
@@ -116,7 +132,7 @@ final class PyramidResidencyFuzzTest {
                     hidden++;
                 }
             }
-            return new ApplyResult(uploaded, hidden, unhidden, retired, failed);
+            return new ApplyResult(uploaded, hidden, unhidden, retired, failed, uploadOutcomeScratch, uploadCount);
         }
 
         @Override
@@ -289,6 +305,8 @@ final class PyramidResidencyFuzzTest {
         long stepNanos = 0;
         long auditNanos = 0;
         String firstHoleDiag = null;
+        String firstBangBangDiag = null;
+        long prevBangBang = 0;
         for (int frame = 1; frame <= TOTAL_FRAMES; frame++) {
             // 40 m/s flight + sharp 180-degree reversals every 220 frames.
             if (frame % 220 == 0) {
@@ -388,6 +406,16 @@ final class PyramidResidencyFuzzTest {
                 totalRollbacks++;
             }
             maxZoomExtraSlots = Math.max(maxZoomExtraSlots, step.telemetry().activeZoomExtraSlots());
+            long curBb = controller.pressureController().bangBangCycleCount();
+            if (curBb > prevBangBang && firstBangBangDiag == null) {
+                firstBangBangDiag = "f=" + frame
+                        + " pE=" + String.format(java.util.Locale.ROOT, "%.3f", step.directive().pEvict())
+                        + " pA=" + String.format(java.util.Locale.ROOT, "%.3f", step.directive().pAdmit())
+                        + " res=" + arena.residentActive.size()
+                        + " quar=" + arena.quarantine.size()
+                        + " up=" + step.emittedDelta().uploads().size();
+            }
+            prevBangBang = curBb;
 
             // Audit every hard invariant on every frame!
             PyramidResidencyCache.InvariantAudit audit = controller.cache().auditInvariants(l0Mask, dataSource);
@@ -437,15 +465,17 @@ final class PyramidResidencyFuzzTest {
         assertEquals(0L, totalUnstrippedAudit, "Cache canonical keys must have strictly 0 non-zero tier bits");
         assertEquals(0L, totalPersistedDerived, "DERIVED children must strictly never be persistable to disk");
         assertEquals(0L, sprintFovChurn, "Sprint FOV toggling must cause strictly 0 ring-tile churn");
-        assertEquals(0L, pc.bangBangCycleCount(), "Dual-watermark N+3 controller must have strictly 0 bang-bang cycles");
+        assertEquals(0L, pc.bangBangCycleCount(),
+                "Dual-watermark N+3 controller must have strictly 0 bang-bang cycles (first=" + firstBangBangDiag + ")");
         assertTrue(pc.pausedFrameRatio() <= 0.10,
                 "Paused frame ratio must be <= 10%, got " + (pc.pausedFrameRatio() * 100.0) + "%");
         assertTrue(maxZoomExtraSlots <= LodDesiredField.MAX_EXTRA_ZOOM_SLOTS,
                 "Zoom extra slots must stay <= 4,096, got " + maxZoomExtraSlots);
         assertTrue(totalDerivedSynthesized > 0, "Fuzz must exercise Clip-Derived Child synthesis");
         assertTrue(totalCoarsenEvents > 0, "Fuzz must exercise 0-B coarsening transitions");
-        assertTrue(totalRollbacks > 0 || arena.totalForcedCapacityInjections >= 0,
-                "Fuzz exercised forced FAILED_CAPACITY paths cleanly");
+        assertTrue(totalRollbacks > 0 && arena.totalForcedCapacityInjections > 0,
+                "Fuzz must inject real forced FAILED_CAPACITY failures and execute monotone rollbacks (rollbacks="
+                        + totalRollbacks + ", forcedInjections=" + arena.totalForcedCapacityInjections + ")");
         boolean jacocoInstrumented = java.lang.management.ManagementFactory.getRuntimeMXBean()
                 .getInputArguments().stream().anyMatch(arg -> arg.contains("jacoco"));
         long stepMs = stepNanos / 1_000_000L;

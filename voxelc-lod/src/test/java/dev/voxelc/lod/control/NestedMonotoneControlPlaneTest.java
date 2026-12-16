@@ -420,24 +420,34 @@ final class NestedMonotoneControlPlaneTest {
         assertTrue(controller.cache().inspectActiveNodesInColumn(31, 0).isEmpty(),
                 "Far chunk (488m > r1Blocks=342m) inside same L4 block must NOT be admitted as fallback L1");
 
-        // 1. Teleport 450 m away (still inside 48c=768m horizon, but 450+248 = 698m > r1Blocks + hysteresis):
-        // stale NO_PARENT fallback L1 MUST retire so ringMismatch == 0!
-        LodDesiredField.CameraFieldInput teleportedCam = new LodDesiredField.CameraFieldInput(
+        // 1. Teleport 450 m away (still inside 64c=1024m horizon, un-rolled root4Ready==false, VRAM < 0.75):
+        // un-rolled fallback L1 MUST survive past r1Blocks + 24m to avoid rifts in unbaked flight!
+        LodDesiredField.CameraFieldInput midTeleportCam = new LodDesiredField.CameraFieldInput(
                 -450.0, 72.0, 8.0, 1.0, 0.0, 0.0,
                 70.0f, 70.0f, 720, 1.5f, 4, 64, false, 1.0f, 12.0f, 4, 0, 15, false);
-        for (long f = 5; f <= 10; f++) {
-            controller.stepFrame(f, teleportedCam, emptyL0, data);
+        for (long f = 5; f <= 8; f++) {
+            controller.stepFrame(f, midTeleportCam, emptyL0, data);
+        }
+        assertFalse(controller.cache().inspectActiveNodesInColumn(16, 0).isEmpty(),
+                "Un-rolled NO_PARENT fallback L1 must survive past r1Blocks + 24m while inside horizon and VRAM < 75%");
+
+        // 1b. Teleport past evictHorizon (> 64c * 16 + 32m = 1056m): fallback L1 retires cleanly!
+        LodDesiredField.CameraFieldInput outOfHorizonCam = new LodDesiredField.CameraFieldInput(
+                -1200.0, 72.0, 8.0, 1.0, 0.0, 0.0,
+                70.0f, 70.0f, 720, 1.5f, 4, 64, false, 1.0f, 12.0f, 4, 0, 15, false);
+        for (long f = 9; f <= 12; f++) {
+            controller.stepFrame(f, outOfHorizonCam, emptyL0, data);
         }
         assertTrue(controller.cache().inspectActiveNodesInColumn(16, 0).isEmpty(),
-                "NO_PARENT fallback L1 must retire once camera teleports past r1Blocks + hysteresis (0 ringMismatch)");
+                "NO_PARENT fallback L1 must retire once camera teleports past evictHorizon");
 
         // 2. Return to origin (fallback L1 re-admitted), then root4 becomes ready on disk -> root4 cleanly takes over!
-        for (long f = 11; f <= 14; f++) {
+        for (long f = 13; f <= 16; f++) {
             controller.stepFrame(f, originCam, emptyL0, data);
         }
         assertFalse(controller.cache().inspectActiveNodesInColumn(16, 0).isEmpty());
         root4Ready[0] = true;
-        for (long f = 15; f <= 20; f++) {
+        for (long f = 17; f <= 22; f++) {
             controller.stepFrame(f, originCam, emptyL0, data);
         }
         long root4Tiered = PackedNodeKey.withTier(root4, ResidencyTier.SUPER);

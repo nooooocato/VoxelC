@@ -153,24 +153,6 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         pageFlusher.updateCameraBounds(camChunkX, camChunkZ, liveRenderDistanceChunks);
     }
 
-    /** Updates the dynamic read-priority anchor and horizon cutoff used by the concurrent read pool. */
-    public void updateReadPriorityAnchor(
-            int camChunkX, int camChunkZ, int anchorChunkX, int anchorChunkZ, int maxReadRadiusChunks) {
-        ioWorker.updateReadAnchor(camChunkX, camChunkZ, anchorChunkX, anchorChunkZ, maxReadRadiusChunks, 0);
-    }
-
-    /** Updates the dynamic read-priority anchor, cutoff, and near-camera urgent handover radius. */
-    public void updateReadPriorityAnchor(
-            int camChunkX,
-            int camChunkZ,
-            int anchorChunkX,
-            int anchorChunkZ,
-            int maxReadRadiusChunks,
-            int urgentNearRadiusChunks) {
-        ioWorker.updateReadAnchor(
-                camChunkX, camChunkZ, anchorChunkX, anchorChunkZ, maxReadRadiusChunks, urgentNearRadiusChunks);
-    }
-
     /**
      * Switches the active world/dimension storage subdirectory, queuing an asynchronous background
      * flush of previous scopes so world/portal transitions never stall the Render Thread.
@@ -297,39 +279,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return sanitized.isEmpty() ? baseCacheDir : baseCacheDir.resolve(sanitized);
     }
 
-    /** Returns the active scope's {@code .vclod-inbox} directory for child-JVM baker batches. */
-    public Path activeInboxDir() { return activeScope.cacheDir.resolve("inbox"); }
-
     /** Monotonic counter incremented whenever {@code .vclod} v5 pyramid pages or pure-RAM regions become newly available. */
     public long pyramidDataGeneration() { return pyramidDataGeneration.get(); }
 
     /** Total count of physical {@code (1, pageX, pageZ)} page decodes executed by readers. */
     long totalLod1PageDecodes() { return pageDecoder.lod1PageDecodeCount(); }
-
-    /** Queues an asynchronous Game-JVM IO-thread adoption of pending {@code .vclod-inbox} batches. */
-    public void adoptInboxBatchesAsync() {
-        if (closing.get() || pendingAsyncLoads.get() > 0) {
-            return;
-        }
-        VclodRegionScopeState scope = this.activeScope;
-        Path inboxDir = scope.cacheDir.resolve("inbox");
-        if (!Files.isDirectory(inboxDir)) {
-            return;
-        }
-        ioWorker.submitFlush(() -> {
-            if (!closing.get() && pendingAsyncLoads.get() == 0) {
-                adoptInboxForScopeOnIoThread(scope, 4);
-            }
-        });
-    }
-
-    /** Synchronously adopts up to {@code maxFiles} {@code .vclod-inbox} batches for the active scope. */
-    public VclodInboxAdopter.AdoptResult adoptInboxBatchesSync(int maxFiles) {
-        if (closing.get()) {
-            return VclodInboxAdopter.AdoptResult.EMPTY;
-        }
-        return adoptInboxForScopeOnIoThread(this.activeScope, maxFiles);
-    }
 
     private VclodInboxAdopter.AdoptResult adoptInboxForScopeOnIoThread(VclodRegionScopeState scope, int maxFiles) {
         Path inboxDir = scope.cacheDir.resolve("inbox");
@@ -520,30 +474,6 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 }
             });
         }
-    }
-
-    /** Returns the finest available on-disk/RAM pyramid LOD for {@code parentNodeKey}, or {@code fallbackLod}. */
-    public int finestAvailablePyramidLod(long parentNodeKey, int desiredTargetLod, int fallbackLod) {
-        long stripped = PackedNodeKey.stripTier(parentNodeKey);
-        int sx = PackedNodeKey.originSectionX(stripped);
-        int sz = PackedNodeKey.originSectionZ(stripped);
-        VclodPyramidDiskStore store = this.activeScope.pyramidStore;
-        int rx = sx >> REGION_SHIFT;
-        int rz = sz >> REGION_SHIFT;
-        if (store != null) {
-            int px = VclodV5Codec.pageCoordFromChunk(sx);
-            int pz = VclodV5Codec.pageCoordFromChunk(sz);
-            for (int lod = Math.max(1, desiredTargetLod); lod < fallbackLod; lod++) {
-                boolean has = lod == 1 ? store.hasPage(1, rx, rz) : store.hasPage(lod, px, pz);
-                if (has) {
-                    return lod;
-                }
-            }
-        }
-        if (hasRegionData(rx, rz)) {
-            return Math.max(1, desiredTargetLod);
-        }
-        return fallbackLod;
     }
 
     private VclodPyramidDiskStore ensurePyramidStore(VclodRegionScopeState scope, boolean allowWhileClosing) {
@@ -775,15 +705,6 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return count;
     }
 
-    public boolean hasAnyKnownRegions() {
-        for (PyramidPageRecord page : activeScope.pages.values()) {
-            if (page.hasAnyPersistedPage() || page.ramQuadrantMask != 0) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     public boolean hasAnyKnownPyramidPages() {
         for (PyramidPageRecord page : activeScope.pages.values()) {
             if (page.hasAnyPersistedPage()) {
@@ -836,19 +757,6 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return page != null && (page.isAnyDirty() || page.backpressureQueued);
     }
 
-    /**
-     * Returns {@code true} when {@code 256 m} page {@code (pageX, pageZ)} has dirty data that should block
-     * super-node coarsening (either an active/cold flush or a large warm edit), while letting tiny
-     * warm deltas deferred for write-amp coalesce without stalling horizon coarsening for 60 s.
-     */
-    public boolean hasCoarseningBlockedByDirtyPage(int pageX, int pageZ) {
-        PyramidPageRecord page = activeScope.getPage(pageX, pageZ);
-        if (page == null || (!page.isAnyDirty() && !page.backpressureQueued)) {
-            return false;
-        }
-        return !VclodPyramidPageFlusher.isWarmRewriteDeferred(activeScope, page);
-    }
-
     /** Wait-free O(1) check whether {@code 8×8} quadrant {@code (regionX, regionZ)} is persisted AND rolled up on disk. */
     public boolean isQuadrantRolledUpOnDisk(int regionX, int regionZ) {
         PyramidPageRecord page = activeScope.getPage(regionX >> 1, regionZ >> 1);
@@ -859,31 +767,10 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return page.hasPersistedQuadrant(q) && !page.isQuadrantDirty(q) && !page.isPageRollupPending();
     }
 
-    /**
-     * Returns {@code true} when quadrant {@code (regionX, regionZ)} has rolled-up {@code LOD 2..4} coverage
-     * on disk AND either is clean or holds only a tiny warm delta deferred below the page rewrite threshold.
-     */
-    public boolean isQuadrantCoarsenableOnDisk(int regionX, int regionZ) {
-        PyramidPageRecord page = activeScope.getPage(regionX >> 1, regionZ >> 1);
-        if (page == null || page.isPageRollupPending()) {
-            return false;
-        }
-        int q = PyramidPageRecord.quadrantIndex(regionX, regionZ);
-        if (!page.hasPersistedQuadrant(q)) {
-            return false;
-        }
-        return !page.isQuadrantDirty(q) || VclodPyramidPageFlusher.isWarmRewriteDeferred(activeScope, page);
-    }
-
     /** Wait-free O(1) check whether {@code 256 m} page {@code (pageX, pageZ)} has an incomplete {@code LOD 2..4} parent rollup. */
     public boolean isPageRollupPending(int pageX, int pageZ) {
         PyramidPageRecord page = activeScope.getPage(pageX, pageZ);
         return page != null && page.isPageRollupPending();
-    }
-
-    /** Package-private test hook toggling explicit parent-rollup pending state for {@code (pageX, pageZ)}. */
-    public void setPageRollupPendingForTest(int pageX, int pageZ, boolean pending) {
-        activeScope.getOrCreatePage(pageX, pageZ).rollupPendingOverride = pending;
     }
 
     public boolean isRegionLoadedInRam(int regionX, int regionZ) {
@@ -901,53 +788,13 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         requestAsyncPageLoadInternal(regionX, regionZ, false, VclodAsyncIoWorker.BAND_HORIZON_LOD1);
     }
 
-    /** Returns and clears whether any bounded event queue dropped notifications under burst load. */
-    public boolean consumeEventQueueOverflowed() {
-        return eventQueue.consumeOverflowed();
-    }
-
-    /** Queues an urgent {@link VclodAsyncIoWorker#BAND_URGENT} {@code LOD 1} load for {@code LOD 0} overlap handover. */
-    public void requestAsyncLod1RegionLoadUrgent(int regionX, int regionZ) {
-        requestAsyncPageLoadInternal(regionX, regionZ, false, VclodAsyncIoWorker.BAND_URGENT, false);
-    }
-
-    /** Updates zero-alloc Spyglass {@code staleCheck} gate and cancels queued zoom I/O during fast pan/release. */
+    /** Retains the spyglass read-gate hook for adapter callers. */
     public void updateSpyglassReadGate(boolean zoomActive, boolean fastPanning) {
-        spyglassFastPanBlocked = fastPanning;
-        if (fastPanning || !zoomActive) {
-            spyglassReadEpoch.incrementAndGet();
-        }
+        // Spyglass-specific read lanes were retired; kept as a binary-compatible hook for adapter callers.
     }
-
-    /** Queues an urgent Spyglass {@link VclodAsyncIoWorker#BAND_URGENT} {@code LOD 1} load gated by pan {@code staleCheck}. */
-    public boolean requestAsyncLod1RegionLoadSpyglass(int regionX, int regionZ) {
-        if (spyglassFastPanBlocked) {
-            return false;
-        }
-        return requestAsyncPageLoadInternal(regionX, regionZ, false, VclodAsyncIoWorker.BAND_URGENT, true);
-    }
-
-    /** Queues a speculative out-of-horizon corridor prefetch {@code LOD 1} load ({@link VclodAsyncIoWorker#BAND_SPECULATIVE_PREFETCH}). */
-    public void requestAsyncLod1RegionPrefetch(int regionX, int regionZ) {
-        if (ioWorker.queuedReadCount() >= VclodAsyncIoWorker.MAX_QUEUED_READS / 2) {
-            return;
-        }
-        requestAsyncPageLoadInternal(regionX, regionZ, false, VclodAsyncIoWorker.BAND_SPECULATIVE_PREFETCH, false);
-    }
-
-    private volatile boolean spyglassFastPanBlocked;
-    private final AtomicInteger spyglassReadEpoch = new AtomicInteger(0);
 
     private boolean requestAsyncPageLoadInternal(
             int regionX, int regionZ, boolean fullMultiLod, int priorityTier) {
-        return requestAsyncPageLoadInternal(regionX, regionZ, fullMultiLod, priorityTier, false);
-    }
-
-    private boolean requestAsyncPageLoadInternal(
-            int regionX, int regionZ, boolean fullMultiLod, int priorityTier, boolean spyglassGated) {
-        if (spyglassGated && spyglassFastPanBlocked) {
-            return false;
-        }
         VclodRegionScopeState scope = this.activeScope;
         PyramidPageRecord page = scope.getPage(regionX >> 1, regionZ >> 1);
         int qIdx = PyramidPageRecord.quadrantIndex(regionX, regionZ);
@@ -961,7 +808,6 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         if (!token.compareAndSet(false, true)) {
             return false;
         }
-        int capturedZoomEpoch = spyglassGated ? spyglassReadEpoch.get() : 0;
         pendingAsyncLoads.incrementAndGet();
         int targetChunkX = (page.pageX << 4) + 8;
         int targetChunkZ = (page.pageZ << 4) + 8;
@@ -970,8 +816,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 targetChunkX,
                 targetChunkZ,
                 () -> closing.get() || this.activeScope != scope
-                        || (fullMultiLod ? page.fullLoadedFromDisk : page.lod1LoadedFromDisk)
-                        || (spyglassGated && (spyglassFastPanBlocked || spyglassReadEpoch.get() != capturedZoomEpoch)),
+                        || (fullMultiLod ? page.fullLoadedFromDisk : page.lod1LoadedFromDisk),
                 () -> {
                     try {
                         if (!closing.get()) {
@@ -1086,40 +931,13 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return requestAsyncSuperNodePageLoadInternal(lodLevel, pageX, pageZ, tier);
     }
 
-    /** Queues an urgent {@link VclodAsyncIoWorker#BAND_URGENT} super-node page load for {@code LOD 0} overlap split. */
-    public boolean requestAsyncSuperNodePageLoadUrgent(int lodLevel, int pageX, int pageZ) {
-        return requestAsyncSuperNodePageLoadInternal(lodLevel, pageX, pageZ, VclodAsyncIoWorker.BAND_URGENT, false);
-    }
-
-    /** Queues an urgent Spyglass {@link VclodAsyncIoWorker#BAND_URGENT} super-node read gated by pan {@code staleCheck}. */
-    public boolean requestAsyncSuperNodePageLoadSpyglass(int lodLevel, int pageX, int pageZ) {
-        if (spyglassFastPanBlocked) {
-            return false;
-        }
-        return requestAsyncSuperNodePageLoadInternal(lodLevel, pageX, pageZ, VclodAsyncIoWorker.BAND_URGENT, true);
-    }
-
     /** Queues a deduplicated off-thread parent rollup repair when persisted LOD 1 lacks covering LOD 2 nodes. */
     public boolean requestAsyncParentRollupRepair(int pageX, int pageZ) {
         return pageFlusher.requestAsyncParentRollupRepair(this.activeScope, pageX, pageZ);
     }
 
-    /** Queues a speculative out-of-horizon corridor prefetch super-node load ({@link VclodAsyncIoWorker#BAND_SPECULATIVE_PREFETCH}). */
-    public boolean requestAsyncSuperNodePagePrefetch(int lodLevel, int pageX, int pageZ) {
-        if (ioWorker.queuedReadCount() >= VclodAsyncIoWorker.MAX_QUEUED_READS / 2) {
-            return false;
-        }
-        return requestAsyncSuperNodePageLoadInternal(
-                lodLevel, pageX, pageZ, VclodAsyncIoWorker.BAND_SPECULATIVE_PREFETCH, false);
-    }
-
     private boolean requestAsyncSuperNodePageLoadInternal(int lodLevel, int pageX, int pageZ, int priorityTier) {
-        return requestAsyncSuperNodePageLoadInternal(lodLevel, pageX, pageZ, priorityTier, false);
-    }
-
-    private boolean requestAsyncSuperNodePageLoadInternal(
-            int lodLevel, int pageX, int pageZ, int priorityTier, boolean spyglassGated) {
-        if (closing.get() || lodLevel < 2 || lodLevel > 4 || (spyglassGated && spyglassFastPanBlocked)) {
+        if (closing.get() || lodLevel < 2 || lodLevel > 4) {
             return false;
         }
         VclodRegionScopeState scope = this.activeScope;
@@ -1130,7 +948,6 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 || !scope.superNodeLoadsInFlight.add(pk)) {
             return false;
         }
-        int capturedZoomEpoch = spyglassGated ? spyglassReadEpoch.get() : 0;
         pendingAsyncLoads.incrementAndGet();
         int targetChunkX = (pageX << 4) + 8;
         int targetChunkZ = (pageZ << 4) + 8;
@@ -1138,8 +955,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 priorityTier,
                 targetChunkX,
                 targetChunkZ,
-                () -> closing.get() || this.activeScope != scope || scope.superNodePages.containsKey(pk)
-                        || (spyglassGated && (spyglassFastPanBlocked || spyglassReadEpoch.get() != capturedZoomEpoch)),
+                () -> closing.get() || this.activeScope != scope || scope.superNodePages.containsKey(pk),
                 () -> {
                     try {
                         if (!closing.get()) {
@@ -1261,25 +1077,6 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     public boolean hasLoadedColumnSectionLod1(int chunkX, int sy, int chunkZ) {
         VclodCodec.RegionEntry entry = findSectionInRam(PackedNodeKey.packLod0(chunkX, sy, chunkZ), (byte) 1);
         return entry != null && !entry.isTombstone();
-    }
-
-    /** Wait-free check whether column {@code (chunkX, chunkZ)} has any sunlit ({@code skyLight > 0}) {@code LOD 1} section in RAM. */
-    public boolean hasLoadedColumnSunlitLod1Data(int chunkX, int chunkZ) {
-        QuadrantData qd = activeScope.findQuadrantForRegion(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT);
-        if (qd == null) {
-            return false;
-        }
-        ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> col =
-                qd.byColumn.get(PackedNodeKey.columnKey(0, chunkX, chunkZ));
-        if (col == null || col.isEmpty()) {
-            return false;
-        }
-        for (VclodCodec.RegionEntry e : col.values()) {
-            if ((e.lodLevel() & 0xFF) == 1 && !e.isTombstone() && ((e.uniformLight() >>> 4) & 0xF) > 0) {
-                return true;
-            }
-        }
-        return false;
     }
 
     public int collectLoadedColumnBestLodEntries(

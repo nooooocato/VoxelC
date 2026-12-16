@@ -473,6 +473,7 @@ public final class VclodOfflineAnalyzer {
         long t0 = System.nanoTime();
         AuditAcc acc = new AuditAcc();
         Map<Long, ColData> columns = new HashMap<>(4096);
+        Map<Long, Set<Integer>> explicitTombstonesByCol = new HashMap<>(256);
         Set<Long> coveredByHigherLod256Pages = new HashSet<>(512);
         Set<Long> nonEmptyLod1256Pages = new HashSet<>(512);
 
@@ -490,8 +491,11 @@ public final class VclodOfflineAnalyzer {
                 acc.addSample("CRC_MISMATCH", rec.lodLevel(), rec.pageX() << 4, 0, rec.pageZ() << 4,
                         "crc32 mismatch");
             }
-            accumulatePageIntoColumns(dec.page(), columns, coveredByHigherLod256Pages, nonEmptyLod1256Pages);
+            accumulatePageIntoColumns(
+                    dec.page(), columns, explicitTombstonesByCol,
+                    coveredByHigherLod256Pages, nonEmptyLod1256Pages);
         }
+        attachExplicitTombstones(columns, explicitTombstonesByCol);
 
         for (long pageKey256 : nonEmptyLod1256Pages) {
             if (!coveredByHigherLod256Pages.contains(pageKey256)) {
@@ -602,6 +606,7 @@ public final class VclodOfflineAnalyzer {
     public static String exportMapJsonAndPng(PackIndex index, Path pngOut) throws IOException {
         Objects.requireNonNull(index, "index");
         Map<Long, ColData> columns = new HashMap<>(4096);
+        Map<Long, Set<Integer>> explicitTombstonesByCol = new HashMap<>(256);
         Set<Long> dummy1 = new HashSet<>();
         Set<Long> dummy2 = new HashSet<>();
         for (PageRecord rec : index.latestPages().values()) {
@@ -609,8 +614,9 @@ public final class VclodOfflineAnalyzer {
                 continue;
             }
             DecodedPackPage dec = VclodPackReader.decodePage(rec);
-            accumulatePageIntoColumns(dec.page(), columns, dummy1, dummy2);
+            accumulatePageIntoColumns(dec.page(), columns, explicitTombstonesByCol, dummy1, dummy2);
         }
+        attachExplicitTombstones(columns, explicitTombstonesByCol);
         int minCx = Integer.MAX_VALUE;
         int maxCx = Integer.MIN_VALUE;
         int minCz = Integer.MAX_VALUE;
@@ -654,9 +660,24 @@ public final class VclodOfflineAnalyzer {
         return root.toString();
     }
 
+    private static void attachExplicitTombstones(
+            Map<Long, ColData> columns,
+            Map<Long, Set<Integer>> explicitTombstonesByCol) {
+        if (explicitTombstonesByCol.isEmpty()) {
+            return;
+        }
+        for (Map.Entry<Long, Set<Integer>> e : explicitTombstonesByCol.entrySet()) {
+            ColData col = columns.get(e.getKey());
+            if (col != null) {
+                col.explicitLod1TombstoneSys.addAll(e.getValue());
+            }
+        }
+    }
+
     private static void accumulatePageIntoColumns(
             VclodV5Codec.DecodedPage page,
             Map<Long, ColData> columns,
+            Map<Long, Set<Integer>> explicitTombstonesByCol,
             Set<Long> coveredByHigherLod256Pages,
             Set<Long> nonEmptyLod1256Pages) {
         for (VclodV5Codec.PageNodeEntry n : page.nodes()) {
@@ -669,13 +690,17 @@ public final class VclodOfflineAnalyzer {
             int lod = n.lodLevel() & 0x7F;
             boolean emptyPayload = n.voxelQuadCount() == 0 && n.macroCardCount() == 0;
             if (emptyPayload) {
-                // An airtight buried solid stone section (nodeFullOpaque8 == 0xFF, 0 exposed faces)
-                // is a continuous solid stratum under hills/mountains — record it in lod1SyList so
-                // sunlit rivers in neighboring columns never trigger false VERTICAL_STRATA_BREAKs
-                // (while missing sections & 0x00 air tombstones remain strictly detected).
-                if (lod == 1 && (n.nodeFullOpaque8() & 0xFF) == 0xFF) {
+                int fullOpaque8 = n.nodeFullOpaque8() & 0xFF;
+                if (lod == 1 && fullOpaque8 == 0xFF) {
+                    // Airtight buried solid stone section (0 exposed faces) is a continuous solid stratum.
                     ColData col = columns.computeIfAbsent(packCoord2(ox, oz), _ -> new ColData(ox, oz));
                     col.lod1SyList.add(new SyInfo(oy, (n.uniformLight() >> 4) & 0xF, 0, 0xFF));
+                } else if (lod == 1 && shift == 0 && fullOpaque8 == 0x00) {
+                    // Explicitly persisted empty-section tombstone (ColumnAtomicArchiver / L-1a FR-5)
+                    // marking a verified open-cavern/air stratum without creating phantom empty columns.
+                    explicitTombstonesByCol
+                            .computeIfAbsent(packCoord2(ox, oz), _ -> new HashSet<>())
+                            .add(oy);
                 }
                 continue;
             }
@@ -910,6 +935,7 @@ public final class VclodOfflineAnalyzer {
         int topLod1Sy = Integer.MIN_VALUE;
         int topLod1SkyLight = 15;
         final List<SyInfo> lod1SyList = new ArrayList<>(8);
+        final Set<Integer> explicitLod1TombstoneSys = new HashSet<>(4);
         final Map<Integer, Double> waterTopYByLod = new LinkedHashMap<>();
         final Map<Integer, Double> surfaceTopYByLod = new LinkedHashMap<>();
 
@@ -945,6 +971,9 @@ public final class VclodOfflineAnalyzer {
                 SyInfo prev = lod1SyList.get(i - 1);
                 SyInfo cur = lod1SyList.get(i);
                 if (cur.sy() - prev.sy() > 1) {
+                    if (allGapSectionsExplicitlyTombstoned(prev.sy() + 1, cur.sy() - 1)) {
+                        continue;
+                    }
                     // Genuine Minecraft open-air canopy/vine overhang (e.g., jungle canopy at y=80+ over
                     // an open-sky river/plains surface at y=63): sparse non-opaque foliage above full sky.
                     boolean sparseOpenAirCanopyOverhang = i == lod1SyList.size() - 1
@@ -961,6 +990,18 @@ public final class VclodOfflineAnalyzer {
                 }
             }
             return false;
+        }
+
+        private boolean allGapSectionsExplicitlyTombstoned(int minGapSy, int maxGapSy) {
+            if (explicitLod1TombstoneSys.isEmpty()) {
+                return false;
+            }
+            for (int sy = minGapSy; sy <= maxGapSy; sy++) {
+                if (!explicitLod1TombstoneSys.contains(sy)) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private boolean anyNeighborSunlitInGap(Map<Long, ColData> columns, int minGapSy, int maxGapSy) {

@@ -105,6 +105,28 @@ final class ColumnAtomicAndFluidRollupTest {
             assertTrue(reopened.hasLoadedColumnSectionLod1(cx, 4, cz));
             assertTrue(!reopened.hasLoadedColumnSectionLod1(cx, 5, cz));
             assertTrue(reopened.hasLoadedColumnSectionLod1(cx, 6, cz));
+
+            // Verify the raw .vclod5 LOD 1 quadrant on disk explicitly persisted interior tombstones sy=3 & sy=5
+            // (so offline VclodOfflineAnalyzer honors open-cavern/demolished continuity) while stripping
+            // exterior tombstones cleanly.
+            var scratch = new dev.voxelc.lod.storage.VclodPyramidDiskStore.ReaderScratch();
+            assertTrue(reopened.pyramidStore().loadPageConcurrent(
+                    1, cx >> 3, cz >> 3, VclodCodec.IDENTITY_ID_RESOLVER, null, false, scratch));
+            assertTrue(scratch.outcome().hit());
+            var dec = scratch.decoded();
+            int interiorTombstonesFound = 0;
+            for (int i = 0; i < dec.decodedEntryCount(); i++) {
+                long nk = dec.entryNodeKey(i);
+                int sy = PackedNodeKey.originSectionY(nk);
+                if (dec.entryVoxelQuadCount(i) == 0 && dec.entryGeneralQuadCount(i) == 0
+                        && (dec.entryFullOpaque8(i) & 0xFF) == 0) {
+                    assertTrue(sy == 3 || sy == 5,
+                            "Only interior tombstones (sy=3,5) may persist on disk, found sy=" + sy);
+                    interiorTombstonesFound++;
+                }
+            }
+            assertEquals(2, interiorTombstonesFound,
+                    "Both interior open-cavern tombstones (sy=3 & sy=5) must persist on disk");
         }
     }
 }

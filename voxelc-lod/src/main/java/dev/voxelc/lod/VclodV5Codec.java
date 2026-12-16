@@ -608,6 +608,9 @@ public final class VclodV5Codec {
         Map<Long, PageNodeEntry[]> shiftGroups = new LinkedHashMap<>();
         Map<Long, PageNodeEntry[]> shift0Groups = null;
         for (PageNodeEntry c : childNodes) {
+            if ((c.lodLevel() & 0x7F) == 1 && CanonicalColumnSectionCarrier.isTombstone(c)) {
+                continue;
+            }
             long canonicalCk = PackedNodeKey.stripTier(c.nodeKey());
             int cShift = PackedNodeKey.nodeShift(canonicalCk);
             int cx = PackedNodeKey.originSectionX(canonicalCk);

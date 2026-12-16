@@ -3,20 +3,21 @@
 - **Track ID**: `lod_anisotropic_column_slabs_and_rim_closure_l3_20261216`
 - **Specification**: [spec.md](./spec.md)
 - **Workflow Governance**: [conductor/workflow.md](../../workflow.md) *(Outcome-Milestone execution, 2–3 tight Phases, `<= 6` milestones, strict Phase 0 data-gate, clean-context E2A, sequential 4-Lane Real-GPU discipline)*
-- **Activation Gate**: **Queued — Strictly Data-Gated After `L-1b` & `L-2`**. Do NOT execute Phase 1 unless Phase 0 confirms BOTH Go/No-Go criteria (`>= 30%` L3/L4 Amplified nodes with `delta_y >= 2 * delta_xz` AND live captures proving isotropic+`delta` still fails overhang/strata quality).
+- **Activation Gate**: **Phase 0 Evaluated = `NO-GO` (Skipped / Deferred Cleanly per `spec.md` §0 — Advancing Directly to `Track U4`)**. Both standard terrain and Amplified real-world captures failed the `>= 30%` `L3`/`L4` anisotropic eligibility gate (`0.1717` and `0.2000`) and showed `0 px` `L1|L2` & `L2|L3` cracks (`3 px` total `STEEP_SLOPE` on Amplified, `0.21%` projected Stream-0 quad savings).
 
 ---
 
-## Phase 0: Data-Gated Entry Verification (Go/No-Go Gate)
+## Phase 0: Data-Gated Entry Verification (Go/No-Go Gate) — **`NO-GO`**
 
-- [ ] Task: Phase 0 Go/No-Go Entry Gate & Phase Verification & Checkpoint (Evaluate `T-1` D1 `(delta_xz, delta_y)` Amplified histogram + live isotropic+`delta` overhang/strata captures, and record formal Go/No-Go `git note`).
-  - Run `T-1` D1 `(delta_xz, delta_y)` histogram oracle on an Amplified `512c` world after `L-1b` + `L-2` completion and verify whether **`>= 30%` of `L3`/`L4` nodes satisfy `delta_y >= 2 * delta_xz`**.
-  - Capture live `runClientVvl` / `e2a-run` cliff-strata and overhang frames under `L-1b` isotropic + `(delta_xz, delta_y)` SSE within existing slot/quad budgets to confirm whether anisotropic slabs are genuinely required.
-  - Record formal **GO** (unlocking Phase 1) or **NO-GO** (archiving/deferring `L-3` cleanly and advancing straight to `Track U4` per `[DEC-20261210-02]`) in a checkpoint `git note`.
+- [x] Task: Phase 0 Go/No-Go Entry Gate & Phase Verification & Checkpoint — **Verdict: `NO-GO`** (Advancing straight to `Track U4` per `spec.md` §0 and `[DEC-20261210-02]`).
+  - **Terrain D1 Histogram (`d1_delta_histogram.json`, 234 pages, 51,373 nodes)**: `l3l4AnisoEligibleRatio = 0.1717 < 0.30` threshold, `projectedStream0QuadSavings = 0.21%`, `l3GoNoGo.go = false`.
+  - **Amplified D1 Histogram (`d1_delta_histogram_amplified.json`, 11 pages, 986 nodes)**: `l3l4AnisoEligibleRatio = 0.2000 < 0.30` threshold, `l3GoNoGo.go = false`.
+  - **Live Isotropic + `(delta_xz, delta_y)` Quality Verification**: Amplified `STEEP_SLOPE` close-up probe measured `3 px` total (`0 px` on `L1|L2` and `0 px` on `L2|L3`), and Terrain Lane-2 `e2a-run` passed 5/5 U1 watertight scenes (`cliffRims`, `submergedSeafloor`, `highAltitudeTurn`, `lodWaterSeam`, `unloadedFrontier`) within existing slot/quad budgets (`48` live GP104 VGPR, `0 B` LocalMem).
+  - **Formal Decision**: **`NO-GO`** — Phases 1–2 below are cleanly deferred/skipped (zero anisotropic shader/codec complexity added), unlocking immediate advancement to `Track U4`.
 
 ---
 
-## Phase 1: Anisotropic 3-Shader Upgrade, `SectionMeta` Encoding & GPU Skirt Deletion *(Wave 3-A)*
+## Phase 1: Anisotropic 3-Shader Upgrade, `SectionMeta` Encoding & GPU Skirt Deletion *(Deferred — Phase 0 `NO-GO`)*
 
 - [ ] Task: Re-encode `SectionMeta.lodAndFlags[13:8]` as `(scaleXZShift, scaleYShift)`, delete `FLAG_FINE_1M_CELLS` & GPU `floorSkirtMeters`, fix `quad_setup_general` AABB & `quad_setup` `minEdge`, and update CPU frustum culling.
   - Update L0/L1 layout & shader contract tests (`GeometryLayoutsTest`, `SuperNodeLayoutTest`, `SectionMetaV4ShaderContractTest`, `U1cCoreShaderContractsTest`, `SectionFrustumCuller` / `SectionVisibilityTraverser` tests) for `(scaleXZShift, scaleYShift)` in `lodAndFlags[13:8]` and zero GPU floor-skirt inflation.
@@ -27,7 +28,7 @@
 
 ---
 
-## Phase 2: Anisotropic `G2..G5` Column-Slab Mesher, Bake-Time Outer-Rim Closure, `.vclod5` v7 & Amplified `512c` Sign-Off *(Wave 3-B)*
+## Phase 2: Anisotropic `G2..G5` Column-Slab Mesher, Bake-Time Outer-Rim Closure, `.vclod5` v7 & Amplified `512c` Sign-Off *(Deferred — Phase 0 `NO-GO`)*
 
 - [ ] Task: Implement anisotropic `G2(2×1)..G5(16×4)` column-slab mesher (`:voxelc-lod/mesher`) with bake-time outer-rim closure (`K = 4` `G1` top rim + `y_surface - 1` cliff rim faces) and 2D `(tx, tz)` tile `BIOME_PALETTE` sharing.
   - Write failing L0 tests (`:voxelc-lod:fastTest`, `WatertightSeamPropertyTest`) asserting: exact `G0(1×1)/G1(1×1)/G2(2×1)/G3(4×1)/G4(8×2)/G5(16×4)` slab dimensions (retaining `16 m` XZ scale pre-`U3.5`), `0` `45°` steep-slope T-junction cracks (`320 -> 0`) within `+0.62%..+4.92%` quad overhead, and shared 1-slot-per-2D-tile `BIOME_PALETTE` staying strictly `<= 15%` of the `65,536` cap (`<= 9,830` slots).

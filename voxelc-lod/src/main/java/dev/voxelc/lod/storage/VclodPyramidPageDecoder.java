@@ -316,10 +316,18 @@ final class VclodPyramidPageDecoder {
         ByteBuffer vqBuf = scratch.voxelQuadBuffer();
         ByteBuffer mcBuf = scratch.macroCardBuffer();
         for (int i = 0; i < entryCount; i++) {
+            long nk = PackedNodeKey.stripTier(scratch.entryNodeKey(i));
             int vqCount = scratch.entryVoxelQuadCount(i);
             int mcCount = scratch.entryGeneralQuadCount(i);
+            int entryLod = scratch.entryLod(i);
+            int fullOpaque8 = scratch.entryFullOpaque8(i) & 0xFF;
             if (vqCount <= 0 && mcCount <= 0) {
-                continue;
+                // Preserve LOD 1 buried solid stubs (0xFF) and persisted interior air tombstones (0x00)
+                // across warm RMW merges so column-atomic continuity is never lost on sibling updates.
+                if (entryLod != 1 || PackedNodeKey.nodeShift(nk) != 0
+                        || (fullOpaque8 != 0xFF && fullOpaque8 != 0x00)) {
+                    continue;
+                }
             }
             int[] vq = new int[vqCount * 2];
             int vOff = scratch.entryVoxelByteOffset(i);
@@ -332,11 +340,10 @@ final class VclodPyramidPageDecoder {
                 mc4[c] = mcBuf.getInt(mcOff + c * Integer.BYTES);
             }
             byte[] sidecar = copyEntrySidecar(scratch, i);
-            long nk = PackedNodeKey.stripTier(scratch.entryNodeKey(i));
             outByNodeKey.put(nk, new VclodV5Codec.PageNodeEntry(
                     nk,
-                    (byte) scratch.entryLod(i),
-                    (byte) scratch.entryFullOpaque8(i),
+                    (byte) entryLod,
+                    (byte) fullOpaque8,
                     scratch.entryUniformLight(i),
                     scratch.entryVisibilityMask(i),
                     (short) scratch.entryMinY(i),

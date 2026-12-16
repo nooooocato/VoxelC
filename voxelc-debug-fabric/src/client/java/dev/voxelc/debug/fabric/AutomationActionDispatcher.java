@@ -111,9 +111,11 @@ final class AutomationActionDispatcher {
             case AutomationHostBridge.ACTION_INSPECT_LOD_MAP -> host.lodInspectService().handleInspectLodMap(req);
             case AutomationHostBridge.ACTION_INSPECT_XRAY_LATEST -> host.lodInspectService().handleInspectXrayLatest();
             case AutomationHostBridge.ACTION_CONTROL_FREEZE ->
-                    CompletableFuture.completedFuture(host.freeCamController().handleControlFreeze(req, safeMinecraft()));
+                    runOnClientThreadIfPresent(safeMinecraft(),
+                            () -> host.freeCamController().handleControlFreeze(req, safeMinecraft()));
             case AutomationHostBridge.ACTION_CONTROL_FREECAM ->
-                    CompletableFuture.completedFuture(host.freeCamController().handleControlFreecam(req, safeMinecraft()));
+                    runOnClientThreadIfPresent(safeMinecraft(),
+                            () -> host.freeCamController().handleControlFreecam(req, safeMinecraft()));
             case AutomationHostBridge.ACTION_CONTROL_RENDER_FILTER ->
                     CompletableFuture.completedFuture(host.freeCamController().handleControlRenderFilter(req));
             case AutomationHostBridge.ACTION_OFFLINE_INSPECT -> host.handleOfflineInspectAsync(req);
@@ -647,5 +649,21 @@ final class AutomationActionDispatcher {
             throw new IllegalArgumentException("Field '" + key + "' must be a string");
         }
         return el.getAsString();
+    }
+
+    private static CompletableFuture<String> runOnClientThreadIfPresent(
+            Minecraft mc, Supplier<String> task) {
+        if (mc == null) {
+            return CompletableFuture.completedFuture(task.get());
+        }
+        CompletableFuture<String> future = new CompletableFuture<>();
+        mc.execute(() -> {
+            try {
+                future.complete(task.get());
+            } catch (RuntimeException ex) {
+                future.completeExceptionally(ex);
+            }
+        });
+        return future;
     }
 }

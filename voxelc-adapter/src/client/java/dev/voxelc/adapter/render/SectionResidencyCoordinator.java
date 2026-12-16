@@ -423,6 +423,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         lastRetentionCamSecZ = Integer.MIN_VALUE;
         lastHorizonStepCamX = Double.NaN;
         lastHorizonStepDataRev = Long.MIN_VALUE;
+        horizonConsecutiveQuietFrames = 0;
         sectionSortDirty = true;
         vanillaVisibilityBridge.reset();
     }

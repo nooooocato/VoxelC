@@ -144,7 +144,8 @@ public final class CanonicalColumnSectionCarrier {
         return node != null
                 && node.packedVoxelQuads().length == 0
                 && node.macroCards16().length == 0
-                && node.nodeFullOpaque8() == 0;
+                && node.nodeFullOpaque8() == 0
+                && node.volumetricSidecar().length == 0;
     }
 
     /** Computes the 8-bit {@code octantFullOpaque8} mask directly from a {@code 4096}-element state array. */

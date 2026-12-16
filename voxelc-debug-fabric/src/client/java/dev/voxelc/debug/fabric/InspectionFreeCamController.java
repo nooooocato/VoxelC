@@ -145,10 +145,12 @@ public final class InspectionFreeCamController {
                 enableFreeCamAt(mc, origin[0], origin[1], origin[2]);
             }
         } else if (Boolean.FALSE.equals(requestedFrozen)) {
-            freeze.unfreeze(framePipeline.frameIndex());
             if (withFreecam) {
+                // Disable FreeCam strictly BEFORE unfreezing streaming so the first post-unfreeze
+                // render frame never evaluates retention eviction at the detached FreeCam pose.
                 state.disable();
             }
+            freeze.unfreeze(framePipeline.frameIndex());
         }
         return freezeStatusJson(freeze);
     }

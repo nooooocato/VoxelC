@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.nio.channels.ClosedByInterruptException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -880,16 +881,25 @@ final class VclodPyramidPageFlusher {
             return mergeWithExistingOnDiskPage(store, scope, 1, rx, rz, deltaNodes);
         }
         List<VclodV5Codec.PageNodeEntry> base = qd.fullLod1InRam && !qd.byKey.isEmpty()
-                ? collectNonTombstoneRamLod1(qd)
+                ? collectAllRamLod1(qd)
                 : deltaNodes;
-        List<VclodV5Codec.PageNodeEntry> sorted = new ArrayList<>(base.size());
-        for (VclodV5Codec.PageNodeEntry n : base) {
-            if (!CanonicalColumnSectionCarrier.isTombstone(n)) {
-                sorted.add(n);
+        return retainOccupiedAndInteriorTombstones(base);
+    }
+
+    private static List<VclodV5Codec.PageNodeEntry> collectAllRamLod1(QuadrantData qd) {
+        List<VclodV5Codec.PageNodeEntry> out = new ArrayList<>(qd.byKey.size());
+        for (VclodCodec.RegionEntry e : qd.byKey.values()) {
+            if ((e.lodLevel() & 0xFF) != 1) {
+                continue;
             }
+            int sy = PackedNodeKey.ny(e.sectionKey());
+            long nk = PackedNodeKey.stripTier(e.sectionKey());
+            out.add(new VclodV5Codec.PageNodeEntry(
+                    nk, (byte) 1, e.octantFullOpaque8(), e.uniformLight(), e.visibilityMask(),
+                    (short) (sy << 4), (short) ((sy << 4) + 15),
+                    e.packedVoxelQuads(), e.macroCards16(), e.biomePalette(), e.volumetricSidecar(), e.fine1m()));
         }
-        sorted.sort(Comparator.comparingLong(VclodV5Codec.PageNodeEntry::nodeKey));
-        return sorted;
+        return out;
     }
 
     private static List<VclodV5Codec.PageNodeEntry> collectNonTombstoneRamLod1(QuadrantData qd) {
@@ -908,13 +918,75 @@ final class VclodPyramidPageFlusher {
         return out;
     }
 
+    /**
+     * Retains all occupied {@code LOD 1} sections (including airtight {@code 0xFF} buried solid stubs)
+     * plus explicit empty-section tombstones strictly between each column's lowest and highest occupied
+     * sections (e.g. open-cavern air sections), stripping above-surface/below-bedrock sky tombstones
+     * and fully demolished columns cleanly.
+     */
+    private static List<VclodV5Codec.PageNodeEntry> retainOccupiedAndInteriorTombstones(
+            Iterable<VclodV5Codec.PageNodeEntry> candidates) {
+        Map<Long, long[]> colSyBounds = new HashMap<>();
+        List<VclodV5Codec.PageNodeEntry> all = new ArrayList<>();
+        for (VclodV5Codec.PageNodeEntry n : candidates) {
+            if (n == null) {
+                continue;
+            }
+            all.add(n);
+            if (!CanonicalColumnSectionCarrier.isTombstone(n)) {
+                long nk = PackedNodeKey.stripTier(n.nodeKey());
+                long colKey = PackedNodeKey.columnKey(0, PackedNodeKey.nx(nk), PackedNodeKey.nz(nk));
+                int sy = PackedNodeKey.ny(nk);
+                long[] bounds = colSyBounds.get(colKey);
+                if (bounds == null) {
+                    colSyBounds.put(colKey, new long[]{sy, sy});
+                } else {
+                    if (sy < bounds[0]) {
+                        bounds[0] = sy;
+                    }
+                    if (sy > bounds[1]) {
+                        bounds[1] = sy;
+                    }
+                }
+            }
+        }
+        if (colSyBounds.isEmpty()) {
+            return List.of();
+        }
+        List<VclodV5Codec.PageNodeEntry> kept = new ArrayList<>(all.size());
+        for (VclodV5Codec.PageNodeEntry n : all) {
+            if (!CanonicalColumnSectionCarrier.isTombstone(n)) {
+                kept.add(n);
+                continue;
+            }
+            long nk = PackedNodeKey.stripTier(n.nodeKey());
+            if (PackedNodeKey.nodeShift(nk) != 0) {
+                continue;
+            }
+            long colKey = PackedNodeKey.columnKey(0, PackedNodeKey.nx(nk), PackedNodeKey.nz(nk));
+            long[] bounds = colSyBounds.get(colKey);
+            if (bounds != null) {
+                int sy = PackedNodeKey.ny(nk);
+                if (sy > bounds[0] && sy < bounds[1]) {
+                    kept.add(n);
+                }
+            }
+        }
+        kept.sort(Comparator.comparingLong(VclodV5Codec.PageNodeEntry::nodeKey));
+        return kept;
+    }
+
     private List<VclodV5Codec.PageNodeEntry> collectAllPageLod1ForRollup(
             VclodPyramidDiskStore store, VclodRegionScopeState scope,
             PyramidPageRecord page, List<VclodV5Codec.PageNodeEntry>[] alreadyResolved) {
         List<VclodV5Codec.PageNodeEntry> all = new ArrayList<>();
         for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
             if (alreadyResolved[q] != null) {
-                all.addAll(alreadyResolved[q]);
+                for (VclodV5Codec.PageNodeEntry n : alreadyResolved[q]) {
+                    if (!CanonicalColumnSectionCarrier.isTombstone(n)) {
+                        all.add(n);
+                    }
+                }
                 continue;
             }
             QuadrantData qd = page.quadrant(q);
@@ -925,7 +997,11 @@ final class VclodPyramidPageFlusher {
             int rx = VclodQuadrantFraming.quadrantXFromPage(page.pageX, q);
             int rz = VclodQuadrantFraming.quadrantZFromPage(page.pageZ, q);
             if (store.hasPage(1, rx, rz)) {
-                all.addAll(pageDecoder.readExistingPageNodesMap(store, scope, 1, rx, rz, 64).values());
+                for (VclodV5Codec.PageNodeEntry n : pageDecoder.readExistingPageNodesMap(store, scope, 1, rx, rz, 64).values()) {
+                    if (!CanonicalColumnSectionCarrier.isTombstone(n)) {
+                        all.add(n);
+                    }
+                }
             }
         }
         all.sort(Comparator.comparingLong(VclodV5Codec.PageNodeEntry::nodeKey));
@@ -936,6 +1012,9 @@ final class VclodPyramidPageFlusher {
             VclodPyramidDiskStore store, VclodRegionScopeState scope,
             int lodLevel, int pageX, int pageZ, List<VclodV5Codec.PageNodeEntry> deltaNodes) {
         if (!store.hasPage(lodLevel, pageX, pageZ)) {
+            if (lodLevel == 1) {
+                return retainOccupiedAndInteriorTombstones(deltaNodes);
+            }
             List<VclodV5Codec.PageNodeEntry> sorted = new ArrayList<>(deltaNodes.size());
             for (VclodV5Codec.PageNodeEntry delta : deltaNodes) {
                 if (!CanonicalColumnSectionCarrier.isTombstone(delta)) {
@@ -950,10 +1029,17 @@ final class VclodPyramidPageFlusher {
         for (VclodV5Codec.PageNodeEntry delta : deltaNodes) {
             long strippedKey = PackedNodeKey.stripTier(delta.nodeKey());
             if (CanonicalColumnSectionCarrier.isTombstone(delta)) {
-                merged.remove(strippedKey);
+                if (lodLevel == 1) {
+                    merged.put(strippedKey, delta);
+                } else {
+                    merged.remove(strippedKey);
+                }
             } else {
                 merged.put(strippedKey, delta);
             }
+        }
+        if (lodLevel == 1) {
+            return retainOccupiedAndInteriorTombstones(merged.values());
         }
         List<VclodV5Codec.PageNodeEntry> sorted = new ArrayList<>(merged.values());
         sorted.sort(Comparator.comparingLong(VclodV5Codec.PageNodeEntry::nodeKey));

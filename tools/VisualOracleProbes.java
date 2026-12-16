@@ -948,9 +948,15 @@ final class VisualOracleProbes {
         } finally {
             try {
                 VoxelCDebugCli.post(http, port, "/api/control/render-filter", "{\"reset\":true}", 15);
+                VoxelCDebugCli.post(http, port, "/api/control/freecam", "{\"enabled\":false}", 15);
                 VoxelCDebugCli.post(http, port, "/api/control/freeze",
                         "{\"action\":\"unfreeze\",\"withFreecam\":true}", 15);
-                ProbeCommand.waitForPendingZero(http, port, 8_000L);
+                // Re-anchor at the overlook pose and allow live L0 chunks around the overlook to reload/settle
+                // before post_visual_seam_audit runs (preventing stale FreeCam-frame L0 eviction / macro fallback).
+                ProbeCommand.lockPoseAndSteady(http, port, 0.5, 132.0, 0.5, 35.0, 18.0, false);
+                ProbeCommand.waitForPendingZero(http, port, 12_000L);
+                waitUntilInsideRdMacroClear(http, port, 8_000L);
+                ProbeCommand.lockPoseAndSteady(http, port, 0.5, 132.0, 0.5, 35.0, 18.0, true);
             } catch (Exception _) {
                 // Best effort FreeCam/freeze cleanup
             }
@@ -964,6 +970,19 @@ final class VisualOracleProbes {
                 passed, strictPassed, reportOnly, boundariesChecked, steepSlopeSkyCrackPx,
                 perBoundaryCracks[0], perBoundaryCracks[1], perBoundaryCracks[2]);
         return new ProbeCommand.SemanticOutcome(passed, json);
+    }
+
+    private static void waitUntilInsideRdMacroClear(HttpClient http, int port, long timeoutMs) throws Exception {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            String audit = ProbeCommand.runFrameAudit(http, port, "steep_slope_post_unfreeze_settle");
+            if (audit.contains("\"ok\":true")
+                    && VoxelCDebugCli.extractInt(audit, "insideRdMacroPixelCount", 1) == 0
+                    && VoxelCDebugCli.extractInt(audit, "insideRdVramMacroColumns", 1) == 0) {
+                return;
+            }
+            Thread.sleep(250L);
+        }
     }
 
     private static Map<Long, String> fetchLodMapColumnStates(HttpClient http, int port) throws Exception {

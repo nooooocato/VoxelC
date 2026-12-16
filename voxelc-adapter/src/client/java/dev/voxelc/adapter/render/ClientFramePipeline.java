@@ -143,6 +143,7 @@ public final class ClientFramePipeline implements AutoCloseable {
     private volatile int lastViewportHeight;
 
     private long frameIndex;
+    private long lastUnfreezeReconcileFrame = Long.MIN_VALUE;
     private long lastObservedUploadFailCount;
     private int readmitCooldownFrames;
     private int uploadFailBackoffShift;
@@ -1427,7 +1428,7 @@ public final class ClientFramePipeline implements AutoCloseable {
             uploaded = gpuSession.drainAndUploadSections(
                     terrainCoordinator, currentUploadBudget(), frameContext);
         }
-        if (gpuSession.isArenaReady() && !streamingFrozen) {
+        if (gpuSession.isArenaReady() && !streamingFrozen && frameIndex != lastUnfreezeReconcileFrame) {
             gpuSession.evictRetentionSectionsIfDue(
                     frameIndex, controller.config(), liveRdChunks,
                     frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
@@ -1457,6 +1458,7 @@ public final class ClientFramePipeline implements AutoCloseable {
     }
 
     private void reconcileStreamingAfterUnfreeze(StreamingFreezeState freezeState) {
+        lastUnfreezeReconcileFrame = frameIndex;
         Minecraft mc = safeMinecraft();
         freezeState.drainDeferredUnloads((cx, cz) -> {
             boolean stillLoaded = mc != null && mc.level != null
@@ -1468,6 +1470,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                 gpuSession.evictChunkColumn(cx, cz);
             }
         });
+        streamDriver.scheduler().forceReconcileResidentLods();
         gpuSession.onUnfreezeReconcile();
         residentSections = gpuSession.residentSections();
         allocatedQuadSlots = gpuSession.allocatedQuadSlots();

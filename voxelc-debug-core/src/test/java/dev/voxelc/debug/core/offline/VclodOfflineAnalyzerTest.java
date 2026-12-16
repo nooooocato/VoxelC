@@ -286,26 +286,30 @@ final class VclodOfflineAnalyzerTest {
     }
 
     @Test
-    void auditTreatsAirtightBuriedSolidStubAsContinuousStratumWhileStillFlaggingAirGap(@TempDir Path dir)
-            throws Exception {
+    void auditTreatsAirtightBuriedSolidStubAndExplicitCavernTombstoneAsContinuousWhileFlaggingAbsentSection(
+            @TempDir Path dir) throws Exception {
         Path pyramid = dir.resolve("pyramid_v5");
-        // Column (22, 20): solid hill at sy=4 (sky=15), airtight 0xFF buried solid stone stub at sy=3 (vq=0),
-        // cave at sy=2, adjacent to sunlit river column (21, 20) at sy=3 (sky=15).
+        // 1. Column (22, 20): airtight 0xFF buried solid stone stub at sy=3 (vq=0) between sy=2 and sy=4 -> 0 breaks.
         VclodV5Codec.PageNodeEntry buriedSolidSy3 = new VclodV5Codec.PageNodeEntry(
                 PackedNodeKey.packLod0(22, 3, 20), (byte) 1, (byte) 0xFF, (byte) 0x00, (short) 0x0000,
                 (short) 48, (short) 63, new int[0], new int[0], new int[]{0}, new byte[0], false);
-        // Column (24, 20): same layout EXCEPT sy=3 is a 0x00 air tombstone (must STILL flag VERTICAL_STRATA_BREAK!).
-        VclodV5Codec.PageNodeEntry airTombstoneSy3 = new VclodV5Codec.PageNodeEntry(
-                PackedNodeKey.packLod0(24, 3, 20), (byte) 1, (byte) 0x00, (byte) 0x00, (short) 0x7FFF,
-                (short) 48, (short) 63, new int[0], new int[0], new int[]{0}, new byte[0], false);
+        // 2. Column (23, 20): open dripstone cavern — explicit 0x00 air tombstone persisted at sy=4 between
+        //    cavern floor sy=3 and dripstone ceiling sy=5 (mirroring @148,7,147 under L-1a FR-5) -> 0 breaks.
+        VclodV5Codec.PageNodeEntry openCavernAirTombstoneSy4 = new VclodV5Codec.PageNodeEntry(
+                PackedNodeKey.packLod0(23, 4, 20), (byte) 1, (byte) 0x00, (byte) 0x00, (short) 0x0000,
+                (short) 64, (short) 79, new int[0], new int[0], new int[0], new byte[0], false);
+        // 3. Column (24, 20): sy=3 is genuinely ABSENT from the .vclod5 page (not archived as a tombstone)
+        //    between sy=2 and sy=4 next to sunlit column (23, 20) -> must strictly flag 1 VERTICAL_STRATA_BREAK!
         List<VclodV5Codec.PageNodeEntry> l1Nodes = List.of(
                 makeSectionNode(1, 0, 21, 3, 20, (byte) 0xF0, false, true, 14),
                 makeSectionNode(1, 0, 22, 2, 20, (byte) 0x00, false, false, 7),
                 buriedSolidSy3,
                 makeSectionNode(1, 0, 22, 4, 20, (byte) 0xF0, false, true, 7),
-                makeSectionNode(1, 0, 23, 3, 20, (byte) 0xF0, false, true, 14),
+                makeSectionNode(1, 0, 23, 3, 20, (byte) 0xF0, false, false, 7),
+                openCavernAirTombstoneSy4,
+                makeSectionNode(1, 0, 23, 5, 20, (byte) 0x90, false, false, 7),
+                makeSectionNode(1, 0, 23, 6, 20, (byte) 0xF0, false, false, 7),
                 makeSectionNode(1, 0, 24, 2, 20, (byte) 0x00, false, false, 7),
-                airTombstoneSy3,
                 makeSectionNode(1, 0, 24, 4, 20, (byte) 0xF0, false, true, 7));
         List<VclodV5Codec.PageNodeEntry> l2Nodes = List.of(
                 makeSectionNode(2, 2, 20, 0, 20, (byte) 0xF0, false, true, 15));
@@ -316,7 +320,11 @@ final class VclodOfflineAnalyzerTest {
 
         VclodOfflineAnalyzer.AuditReport audit = VclodOfflineAnalyzer.audit(VclodPackReader.readDirectory(dir), 1L);
         assertEquals(1, audit.verticalStrataBreakCount(),
-                "Airtight 0xFF buried stone stub at (22,3,20) must pass while 0x00 air gap at (24,3,20) must fail");
+                "0xFF buried stub (22,3,20) and explicit 0x00 cavern tombstone (23,4,20) must pass, "
+                        + "while genuinely absent section at (24,3,20) must fail: " + audit.sampleDefects());
+        assertEquals(24, audit.sampleDefects().stream()
+                .filter(d -> "VERTICAL_STRATA_BREAK".equals(d.kind()))
+                .findFirst().orElseThrow().cx());
     }
 
     @Test

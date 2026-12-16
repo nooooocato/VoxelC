@@ -839,6 +839,7 @@ public static const uint FRAME_FLAG_CLOUD_LAYER_ACTIVE = 1u << 0u;
 public static const uint FRAME_FLAG_NETHER_ENTITY_LIGHT = 1u << 1u;
 public static const uint FRAME_FLAG_VANILLA_SOLID_FALLBACK = 1u << 2u;
 public static const uint FRAME_FLAG_TILE_ROI_ACTIVE = 1u << 3u;
+public static const uint FRAME_FLAG_CAMERA_SUBMERGED = 1u << 4u;
 
 // Decodes inclusive 32x32 HandTileRoi uint4(minTx, minTy, maxTx, maxTy) from camSectionAndSlots.xy
 // when FRAME_FLAG_TILE_ROI_ACTIVE is set (Hand sub-frame); returns full viewport tiles otherwise.

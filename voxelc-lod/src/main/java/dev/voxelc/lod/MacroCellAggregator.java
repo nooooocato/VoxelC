@@ -18,7 +18,7 @@ import java.util.Objects;
  */
 public final class MacroCellAggregator {
 
-    private static final float DEFAULT_FLUID_ALPHA = 0.74f;
+    static final float DEFAULT_FLUID_ALPHA = 0.71f;
     private static final float DEFAULT_FLUID_MEAN_LUMA = 0.72f;
     private static final double WATER_ABSORPTION_BETA = 0.22;
     private static final int DEEP_SEABED_FALLBACK_ARGB = 0xFF4A5044;
@@ -1052,7 +1052,7 @@ public final class MacroCellAggregator {
             if (topAir) {
                 acc.fluidExposedToAir++;
             }
-            acc.recordRayAlpha(x, y, z, translucent ? 0.74f : 1.0f);
+            acc.recordRayAlpha(x, y, z, translucent ? DEFAULT_FLUID_ALPHA : 1.0f);
             acc.fluid.recordAllDirs(descriptors, sid, flags, tinted, false, translucent, topLayer ? 2 : 1,
                     tinted ? MacroVoxelDownsampler.multiplyArgb(rawArgb, waterTintArgb) : rawArgb,
                     rawArgb, y, topLayer);

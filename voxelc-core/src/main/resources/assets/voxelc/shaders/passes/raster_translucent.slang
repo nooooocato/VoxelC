@@ -436,15 +436,23 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     quadIdx, quarterIdx, s, pixelCoord, isDynamicLayer, waterDistPacked);
                 var seabedScale = 1.0;
                 var convT = 0.0;
-                if (waterDistPacked != 0u)
+                if (waterDistPacked != 0u && (uFrame.binAndDebug.z & FRAME_FLAG_CAMERA_SUBMERGED) == 0u)
                 {
                     let waterHorizDist = float(waterDistPacked & 0xFFFFu) * (1.0 / 16.0);
                     let rLive = max(decodeFrameLiveLod0Radius(uFrame), 1.0);
                     let gain = max(decodeFrameLodFocalGain(uFrame), 1.0);
-                    convT = smoothstep(0.72 * rLive, 0.96 * rLive, waterHorizDist * rcp(gain));
+                    convT = smoothstep(0.65 * rLive, 0.88 * rLive, waterHorizDist * rcp(gain));
                     if (convT > 0.0)
                     {
                         let waterRayDist = float(waterDistPacked >> 16u) * (1.0 / 16.0);
+                        let fogAlpha = saturate(uShading.fogColor.a);
+                        let envFog = saturate(
+                            (waterRayDist - uShading.fogDistances.x)
+                            * rcp(max(uShading.fogDistances.y - uShading.fogDistances.x, 1.0e-4)));
+                        let renderFog = saturate(
+                            (waterHorizDist - uShading.fogDistances.z)
+                            * rcp(max(uShading.fogDistances.w - uShading.fogDistances.z, 1.0e-4)));
+                        convT *= (1.0 - max(envFog, renderFog) * fogAlpha);
                         let waterRevZ = g_KDepth[s][quarterIdx];
                         let rayThickness = (bgDepth <= 1.0e-6)
                             ? 16.0

@@ -55,6 +55,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     private MacroMaskRegistry cutoutAlphaMaskRegistry;
     private final BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos();
     private final MinecraftSubchunkQuadCollector quadCollector;
+    private final BoundaryFluidAwareView boundaryFluidView = new BoundaryFluidAwareView();
     private final VanillaFluidQuadBridge fluidQuadBridge = FLUID_BRIDGE_POOL.get();
     private final RandomSource blockSeedRandom = RandomSource.create(0L);
     private final List<BlockStateModelPart> reusableParts = new ArrayList<>(4);
@@ -109,6 +110,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         this.cutoutAlphaMaskRegistry = cutoutAlphaMaskRegistry;
         this.quadCollector = new MinecraftSubchunkQuadCollector(
                 this.sectionPos, this.region, this.cutoutAlphaMaskRegistry, this.assetContext.blockMaterials());
+        this.boundaryFluidView.rebind(this.sectionPos, this.region, residentNeighborMask());
         Minecraft mc = Minecraft.getInstance();
         this.nativeFluidsActive = mc != null && mc.getModelManager() != null;
         Arrays.fill(this.biomePalette, 0xFFFFFFFF);
@@ -148,6 +150,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         this.cutoutAlphaMaskRegistry = cutoutAlphaMaskRegistry;
         this.quadCollector.rebind(
                 this.sectionPos, this.region, this.cutoutAlphaMaskRegistry, this.assetContext.blockMaterials());
+        this.boundaryFluidView.rebind(this.sectionPos, this.region, residentNeighborMask());
         Minecraft mc = Minecraft.getInstance();
         this.nativeFluidsActive = mc != null && mc.getModelManager() != null;
         if (this.biomePaletteCount > 1) {
@@ -164,6 +167,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         this.sectionPos = null;
         this.region = null;
         this.quadCollector.clearTransientRefs();
+        this.boundaryFluidView.clearTransientRefs();
         this.reusableParts.clear();
         this.reusableModelQuads.clear();
     }
@@ -631,8 +635,11 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         if (fluidState.isEmpty()) {
             return true;
         }
+        BlockAndTintGetter fluidRegion = boundaryFluidView.hasUnloadedHorizontalBoundary()
+                ? boundaryFluidView
+                : region;
         return fluidQuadBridge.extractFluidQuads(
-                region, mutablePos, blockState, fluidState,
+                fluidRegion, mutablePos, blockState, fluidState,
                 assetContext.activeStream1LodConfig(),
                 blockId(x, y, z), blockTags(x, y, z),
                 assetContext.blockMaterials(),
@@ -664,6 +671,12 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         mutablePos.set(wx, wy, wz);
         FluidState self = region.getFluidState(mutablePos);
         if (self.isEmpty()) {
+            return false;
+        }
+        int nx = x + dir.normalX();
+        int nz = z + dir.normalZ();
+        if ((nx < 0 || nx > 15 || nz < 0 || nz > 15)
+                && (residentNeighborMask() & (1 << dir.dir())) == 0) {
             return false;
         }
         mutablePos.set(wx + dir.normalX(), wy + dir.normalY(), wz + dir.normalZ());

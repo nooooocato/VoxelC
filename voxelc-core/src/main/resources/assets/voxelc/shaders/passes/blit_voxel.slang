@@ -412,7 +412,7 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     hue2 == 0u,
                     float3(0.96, 0.94, 0.88),
                     select(hue2 == 1u, float3(0.86, 0.93, 0.84), select(hue2 == 2u, float3(0.86, 0.89, 0.93), float3(0.80, 0.83, 0.88))));
-                pack0Albedo = 0.74 * surface.baseAlbedo + (0.26 * seabedAtten) * seabedLuma * hueRgb;
+                pack0Albedo = 0.71 * surface.baseAlbedo + (0.29 * seabedAtten) * seabedLuma * hueRgb;
             }
         }
     }

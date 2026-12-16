@@ -200,8 +200,13 @@ final class Band1OpticalConvergenceContractTest {
         // Verify zero off-pixel RWTexture2D reads (only uOutDepth[uint2(px, py)], uOutColor[pixelCoord], uOutDepth[pixelCoord])
         assertFalse(rt.contains("+ 1") && rt.contains("uOutDepth["),
                 "raster_translucent must never issue off-pixel RWTexture2D reads");
-        assertTrue(rt.contains("smoothstep(0.72 * rLive, 0.96 * rLive, waterHorizDist * rcp(gain))"),
-                "raster_translucent must push water convergence strictly to the outer L0 frontier [0.72, 0.96] * R_live");
+        assertTrue(rt.contains("smoothstep(0.65 * rLive, 0.88 * rLive, waterHorizDist * rcp(gain))"),
+                "raster_translucent must converge water across [0.65, 0.88] * R_live so cardinal L0 borders hit convT=1.0");
+        assertTrue(rt.contains("FRAME_FLAG_CAMERA_SUBMERGED")
+                        && rt.contains("uShading.fogDistances.x")
+                        && rt.contains("uShading.fogDistances.y")
+                        && rt.contains("convT *= (1.0 - max(envFog, renderFog) * fogAlpha)"),
+                "raster_translucent must bypass convergence when camera is submerged and preserve fog energy in heavy fog");
         assertFalse(rt.contains("0.22 * rLive") || rt.contains("0.52 * rLive"),
                 "raster_translucent must not retain premature near/mid-L0 opaque water ring ramps");
         assertFalse(rt.contains("0.74 * src.rgb") || rt.contains("lerp(src.rgb, convergedRgb, convT)"),
@@ -235,18 +240,23 @@ final class Band1OpticalConvergenceContractTest {
 
     @Test
     void waterConvergenceIsStrictlyMonotonicWithZeroHaloAnd3dRayThickness() {
-        // 1. Outer-frontier ramp [0.72, 0.96] * R_live: strictly 0.0 across all near/mid L0 water.
+        // 1. Outer-frontier ramp [0.65, 0.88] * R_live: strictly 0.0 across all near/mid L0 water,
+        //    and reaches 1.0 before cardinal L0 borders ((RD - 1) * 16) for RD >= 12.
         for (int rd : new int[]{5, 8, 12, 16, 32}) {
             double rLive = rd * 16.0;
             assertEquals(0.0, evalWaterConvT(0.0, rLive, 1.0), 1e-9);
             assertEquals(0.0, evalWaterConvT(0.50 * rLive, rLive, 1.0), 1e-9);
-            assertEquals(0.0, evalWaterConvT(0.72 * rLive, rLive, 1.0), 1e-9);
-            assertTrue(evalWaterConvT(0.84 * rLive, rLive, 1.0) > 0.49
-                    && evalWaterConvT(0.84 * rLive, rLive, 1.0) < 0.51);
-            assertEquals(1.0, evalWaterConvT(0.96 * rLive, rLive, 1.0), 1e-9);
+            assertEquals(0.0, evalWaterConvT(0.65 * rLive, rLive, 1.0), 1e-9);
+            assertTrue(evalWaterConvT(0.765 * rLive, rLive, 1.0) > 0.49
+                    && evalWaterConvT(0.765 * rLive, rLive, 1.0) < 0.51);
+            assertEquals(1.0, evalWaterConvT(0.88 * rLive, rLive, 1.0), 1e-9);
             assertEquals(1.0, evalWaterConvT(rLive, rLive, 1.0), 1e-9);
+            if (rd >= 12) {
+                assertEquals(1.0, evalWaterConvT((rd - 1) * 16.0, rLive, 1.0), 1e-9,
+                        "Cardinal L0 outer boundary (RD-1)*16 at RD=" + rd + " must reach convT == 1.0");
+            }
             // Wide FOV (gain < 1.0) must never pull the convergence ring inward into mid-L0.
-            assertEquals(0.0, evalWaterConvT(0.70 * rLive, rLive, 0.49), 1e-9);
+            assertEquals(0.0, evalWaterConvT(0.64 * rLive, rLive, 0.49), 1e-9);
             // Spyglass zoom (gain = 10.0) restores crystal-clear underwater detail across L0.
             assertEquals(0.0, evalWaterConvT(0.95 * rLive, rLive, 10.0), 1e-9);
         }
@@ -353,21 +363,36 @@ final class Band1OpticalConvergenceContractTest {
                 double mcSkyNorm = (sky / 15.0) / (4.0 - 3.0 * (sky / 15.0));
                 double mcUnderWaterFactor = 0.08 + 0.92 * Math.pow(mcSkyNorm, 0.75);
                 double rayThickness = Math.clamp(depthBlocks * invSinElev, 0.0, 32.0);
-                double l0SeabedTerm = 0.26 * Math.exp(-0.16 * rayThickness) * mcUnderWaterFactor;
+                double l0SeabedTerm = 0.29 * Math.exp(-0.16 * rayThickness) * mcUnderWaterFactor;
 
                 double effDepth = depthBlocks + depthBlocks * depthBlocks * 0.0625;
-                double l1SeabedTerm = 0.26 * Math.exp(-0.22 * (effDepth * invSinElev));
+                double l1SeabedTerm = 0.29 * Math.exp(-0.22 * (effDepth * invSinElev));
                 assertTrue(Math.abs(l0SeabedTerm - l1SeabedTerm) <= 0.025,
                         "L0/L1 seabed transmission parity must stay within 0.025 RGB (depth="
                                 + depthBlocks + ", sinElev=" + sinElev + "): L0=" + l0SeabedTerm + ", L1=" + l1SeabedTerm);
             }
         }
+
+        // 5. Underwater submerged gate & heavy-fog energy preservation (zero -29% dark navy horizon band).
+        double[] fogRgb = {0.078, 0.431, 1.000};
+        double vanillaWaterA = 181.0 / 255.0; // 0.7098 live water_still.png alpha
+        // Submerged camera: convT forced to 0 -> seabedScale == 1.0 -> 100% fog conservation.
+        double[] submergedOut = evalPostSrcOverWaterRgb(fogRgb, vanillaWaterA, fogRgb, 0.0, 0.0);
+        // Full environmental fog above water: convT * (1 - fogWeight) == 0 -> seabedScale == 1.0 -> 100% fog conservation.
+        double fogAttenuatedConvT = evalWaterConvT(180.0, 192.0, 1.0) * (1.0 - 1.0);
+        double[] heavyFogOut = evalPostSrcOverWaterRgb(fogRgb, vanillaWaterA, fogRgb, 0.0, fogAttenuatedConvT);
+        for (int c = 0; c < 3; c++) {
+            assertEquals(fogRgb[c], submergedOut[c], 1e-9,
+                    "Submerged camera must preserve 100% underwater fog energy");
+            assertEquals(fogRgb[c], heavyFogOut[c], 1e-9,
+                    "Full environmental fog must preserve 100% fog energy (zero dark navy band)");
+        }
     }
 
     private static double evalWaterConvT(double waterHorizDist, double rLive, double focalGain) {
         double gain = Math.max(focalGain, 1.0);
-        double edge0 = 0.72 * rLive;
-        double edge1 = 0.96 * rLive;
+        double edge0 = 0.65 * rLive;
+        double edge1 = 0.88 * rLive;
         double x = waterHorizDist / gain;
         double t = Math.clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
         return t * t * (3.0 - 2.0 * t);
@@ -488,7 +513,7 @@ final class Band1OpticalConvergenceContractTest {
         assertTrue(blitVoxel.contains("CanvasSurface surface;")
                         && blitVoxel.contains("surface.baseAlbedo = select(applyBiomeTint, texRgb * biomeRgba.rgb, texRgb);")
                         && blitVoxel.contains("pack0Albedo = lerp(surface.baseAlbedo, texturedFlora, blendW);")
-                        && blitVoxel.contains("pack0Albedo = 0.74 * surface.baseAlbedo + (0.26 * seabedAtten) * seabedLuma * hueRgb;"),
+                        && blitVoxel.contains("pack0Albedo = 0.71 * surface.baseAlbedo + (0.29 * seabedAtten) * seabedLuma * hueRgb;"),
                 "blit_voxel.slang must keep CanvasSurface.baseAlbedo strictly tex * biomeTint and apply floraSplat/water Beer-Lambert only to downstream pack0Albedo");
         assertTrue(blitVoxel.contains("unpackMacroAuxWaterDepth4(surface.macroOpticalAux)")
                         && blitVoxel.contains("unpackMacroAuxSeabedLuma4(surface.macroOpticalAux)")

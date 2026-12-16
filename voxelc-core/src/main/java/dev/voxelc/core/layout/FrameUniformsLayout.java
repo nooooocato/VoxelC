@@ -84,6 +84,8 @@ public final class FrameUniformsLayout {
     public static final int FRAME_FLAG_VANILLA_SOLID_FALLBACK = FrameFlagBit.VANILLA_SOLID_FALLBACK.mask();
     /** {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 3: {@code HandTileRoi} active (packed in {@code camSectionAndSlots.xy}). */
     public static final int FRAME_FLAG_TILE_ROI_ACTIVE = FrameFlagBit.TILE_ROI_ACTIVE.mask();
+    /** {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 4: camera submerged in fluid/powder-snow fog. */
+    public static final int FRAME_FLAG_CAMERA_SUBMERGED = FrameFlagBit.CAMERA_SUBMERGED.mask();
     /** Default canopy solidify far distance (meters) packed into {@code tuningParams.w[23:16]} ({@code 84c26fc8}). */
     public static final int DEFAULT_SOLIDIFY_FAR_METERS = 84;
     /** Default distance dither half-band width in meters (retained alias). */
@@ -538,6 +540,10 @@ public final class FrameUniformsLayout {
 
     public static boolean isVanillaSolidFallback(int flags) {
         return (flags & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0;
+    }
+
+    public static boolean isCameraSubmerged(int flags) {
+        return (flags & FRAME_FLAG_CAMERA_SUBMERGED) != 0;
     }
 
     public static int decodeHeavyTileChunkQuads(int flags) {

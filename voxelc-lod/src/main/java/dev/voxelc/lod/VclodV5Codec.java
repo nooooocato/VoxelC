@@ -2365,7 +2365,7 @@ public final class VclodV5Codec {
                     grid.setUniformMats(idx, cellMat, cellMat, tint6);
                     grid.setCellMetrics(idx, flags, argb, argb, argb, fluidCell ? 0 : 3, emit, effHalo, cluster, 0,
                             exposedWater ? 15 : 0, Math.max(fill, Math.max(ax, Math.max(ay, az))),
-                            sv, fluidCell ? 0.74f : 0f, fluidCell ? 0.72f : 0f, ax, ay, az, fill, sigma);
+                            sv, fluidCell ? MacroCellAggregator.DEFAULT_FLUID_ALPHA : 0f, fluidCell ? 0.72f : 0f, ax, ay, az, fill, sigma);
                     scratch.fromSidecar[idx] = true;
                 }
             }
@@ -2449,7 +2449,7 @@ public final class VclodV5Codec {
                         grid.setUniformMats(idx, cellMat, cellMat, tint6);
                         grid.setCellMetrics(idx, flags, argb, argb, argb, fluidCell ? 0 : 3, emit, effHalo, cluster,
                                 sidecarDrop4, exposedWater ? 15 : 0, Math.max(fill, Math.max(ax, Math.max(ay, az))),
-                                sv, fluidCell ? 0.74f : 0f, fluidCell ? 0.72f : 0f, ax, ay, az, fill, sigma);
+                                sv, fluidCell ? MacroCellAggregator.DEFAULT_FLUID_ALPHA : 0f, fluidCell ? 0.72f : 0f, ax, ay, az, fill, sigma);
                         scratch.fromSidecar[idx] = true;
                     } else {
                         int bx = cx << 1;
@@ -2500,7 +2500,7 @@ public final class VclodV5Codec {
             grid.setUniformMats(idx, matId, matId, t6);
             grid.setCellMetrics(idx, f, argb, argb, argb, porosityAo, emit, topDrop4,
                     isFluid ? Math.round(skyVis * 15.0f) : 0, 1.0f, skyVis,
-                    isFluid ? 0.74f : 0f, isFluid ? 0.72f : 0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f);
+                    isFluid ? MacroCellAggregator.DEFAULT_FLUID_ALPHA : 0f, isFluid ? 0.72f : 0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f);
             scratch.quadBestDrop[idx] = dropScore;
             scratch.quadAuthTop[idx] = (dir == 2);
             return;

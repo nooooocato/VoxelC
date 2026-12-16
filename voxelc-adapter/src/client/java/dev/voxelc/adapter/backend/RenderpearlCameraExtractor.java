@@ -484,6 +484,8 @@ public final class RenderpearlCameraExtractor {
         int maxResidentSections = config.getInt(ConfigKey.MAX_RESIDENT_SECTIONS);
         int effectiveFlags = FrameFlagBit.NETHER_ENTITY_LIGHT.set(
                 flags, frame.netherEntityLight() || FrameFlagBit.NETHER_ENTITY_LIGHT.isSet(flags));
+        effectiveFlags = FrameFlagBit.CAMERA_SUBMERGED.set(
+                effectiveFlags, frame.cameraSubmergedFog() || FrameFlagBit.CAMERA_SUBMERGED.isSet(flags));
 
         float microFocalScale = LodParameterSolver.solveMicroFocalScale(
                 config, h, LodParameterSolver.absProjM11FromFocalGain(frame.lodFocalGain()));
@@ -547,6 +549,8 @@ public final class RenderpearlCameraExtractor {
         int hiZMipCount = Math.max(1, 32 - Integer.numberOfLeadingZeros(Math.max(w, h)));
         int effectiveFlags = FrameFlagBit.NETHER_ENTITY_LIGHT.set(
                 flags, frame.netherEntityLight() || FrameFlagBit.NETHER_ENTITY_LIGHT.isSet(flags));
+        effectiveFlags = FrameFlagBit.CAMERA_SUBMERGED.set(
+                effectiveFlags, frame.cameraSubmergedFog() || FrameFlagBit.CAMERA_SUBMERGED.isSet(flags));
 
         float microFocalScale = LodParameterSolver.solveMicroFocalScale(
                 config, h, LodParameterSolver.absProjM11FromFocalGain(frame.lodFocalGain()));

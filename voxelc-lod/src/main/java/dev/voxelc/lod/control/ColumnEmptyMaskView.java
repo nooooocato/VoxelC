@@ -37,6 +37,31 @@ public interface ColumnEmptyMaskView {
         public boolean mayIntersectL0Columns(int minCx, int maxCxExcl, int minCz, int maxCzExcl) {
             return false;
         }
+
+        @Override
+        public boolean hasLiveL0Bounds() {
+            return true;
+        }
+
+        @Override
+        public int minL0Cx() {
+            return Integer.MAX_VALUE;
+        }
+
+        @Override
+        public int maxL0Cx() {
+            return Integer.MIN_VALUE;
+        }
+
+        @Override
+        public int minL0Cz() {
+            return Integer.MAX_VALUE;
+        }
+
+        @Override
+        public int maxL0Cz() {
+            return Integer.MIN_VALUE;
+        }
     };
 
     /** Returns {@code true} iff chunk column {@code (cx, cz)} has live {@code L0} data loaded. */
@@ -45,6 +70,31 @@ public interface ColumnEmptyMaskView {
     /** Fast conservative AABB rejection check for whether any live {@code L0} column can intersect the XZ box. */
     default boolean mayIntersectL0Columns(int minCx, int maxCxExcl, int minCz, int maxCzExcl) {
         return true;
+    }
+
+    /** Returns {@code true} iff {@link #minL0Cx()}/{@link #maxL0Cx()}/{@link #minL0Cz()}/{@link #maxL0Cz()} are tight exact live-L0 bounds. */
+    default boolean hasLiveL0Bounds() {
+        return false;
+    }
+
+    /** Minimum live-L0 chunk X coordinate (inclusive), or {@code Integer.MAX_VALUE} when empty. */
+    default int minL0Cx() {
+        return Integer.MIN_VALUE;
+    }
+
+    /** Maximum live-L0 chunk X coordinate (inclusive), or {@code Integer.MIN_VALUE} when empty. */
+    default int maxL0Cx() {
+        return Integer.MAX_VALUE;
+    }
+
+    /** Minimum live-L0 chunk Z coordinate (inclusive), or {@code Integer.MAX_VALUE} when empty. */
+    default int minL0Cz() {
+        return Integer.MIN_VALUE;
+    }
+
+    /** Maximum live-L0 chunk Z coordinate (inclusive), or {@code Integer.MIN_VALUE} when empty. */
+    default int maxL0Cz() {
+        return Integer.MAX_VALUE;
     }
 
     /** Returns {@code true} iff live {@code L0} has authoritative state (occupied or empty) for {@code (sx, sy, sz)}. */

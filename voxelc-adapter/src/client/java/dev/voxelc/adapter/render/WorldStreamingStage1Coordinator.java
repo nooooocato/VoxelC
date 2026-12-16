@@ -164,6 +164,11 @@ public final class WorldStreamingStage1Coordinator {
             return this.gpuSession.lodPolicyTable().clampActiveLod(base);
         });
         this.streamDriver.scheduler().setColumnLod1BackedPredicate((cx, cz) -> {
+            // Never abandon remaining/subsurface sections of a live column that already owns L0_LIVE
+            // geometry in VRAM (prevents mid-column proactive L1 archiving from carving L0 holes at RD corners).
+            if (this.streamDriver.l0EmptyMaskTable().hasAnyOccupiedInColumn(cx, cz)) {
+                return false;
+            }
             int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
             int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
             if (this.vclodDiskCache.hasLoadedColumnLod1Data(cx, cz)) {
@@ -376,6 +381,11 @@ public final class WorldStreamingStage1Coordinator {
         boolean diffCompare = FrameContext.isDiffCompareActive(controller.viewMode(), controller.config());
         boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
         boolean horizonAdmissionPaused = gpuSession.isHorizonAdmissionPaused();
+        if (!diffCompare && !controller.streamingFreezeState().isFrozen()
+                && !admissionPaused
+                && streamDriver.hasUnlitColumnDrainBacklog()) {
+            return true;
+        }
         if (!diffCompare && !controller.streamingFreezeState().isFrozen()
                 && !admissionPaused && !horizonAdmissionPaused
                 && retainedLod0Tracker.retainedCount() > 0) {

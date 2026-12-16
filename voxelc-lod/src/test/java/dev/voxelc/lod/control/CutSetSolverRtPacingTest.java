@@ -1,0 +1,282 @@
+package dev.voxelc.lod.control;
+
+import dev.voxelc.lod.VclodV5Codec;
+import dev.voxelc.lod.harness.InMemoryHorizonArenaOracle;
+import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.QuadDirection;
+import dev.voxelc.schema.layout.ResidencyTier;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * L0 regression tests for Track L-4 final Render-Thread pacing &amp; fast-flight coarsening:
+ * <ul>
+ *   <li>Union-AABB {@code reconcileL0Precedence} skips 90%+ outside-RD nodes in O(1) while still
+ *       reconciling newly-evicted boundary L0 columns with 0 holes and 0 overlaps.</li>
+ *   <li>Rolling {@code refineCursor} + cheap distance check before {@code hasNodeData(L1_1M)} +
+ *       {@code dataRev}-keyed negative {@code L1_1M} cache eliminates redundant RAM lookups.</li>
+ *   <li>Fast-flight rolling {@code coarsenCursor} runs every frame during {@code 90 m/s} jumps,
+ *       raises sprint coarsen capacity, and preserves atomic vertical {@code ny} column lockstep.</li>
+ * </ul>
+ */
+final class CutSetSolverRtPacingTest {
+
+    private static final class CountingDataSource implements PyramidDataSource {
+        final int minSy;
+        final int maxSy;
+        boolean allowFine1mData;
+        long revision = 1L;
+        final AtomicInteger fine1mLookups = new AtomicInteger();
+        private final VclodV5Codec.PageNodeEntry template;
+
+        CountingDataSource(int minSy, int maxSy) {
+            this.minSy = minSy;
+            this.maxSy = maxSy;
+            int w0 = QuadData.packWord0Raw(0, 0, 0, 16, 16, QuadDirection.UP.dir(), 0xF0, true);
+            int w1 = QuadData.packWord1Raw(15, false, false, 9, 0, 2);
+            this.template = new VclodV5Codec.PageNodeEntry(
+                    PackedNodeKey.pack(2, 0, 0, 1),
+                    (byte) 2, (byte) 0x0F, (byte) 0xF0, (short) 0x7FFF,
+                    (short) 0, (short) 16,
+                    new int[]{w0, w1}, new int[0], new int[]{0xFF66AA33},
+                    new byte[0], false, 0, 0);
+        }
+
+        @Override
+        public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+            if (!hasNonEmptyTerrainInBounds(canonicalNodeKey)) {
+                return false;
+            }
+            if (tier == ResidencyTier.L1_1M) {
+                fine1mLookups.incrementAndGet();
+                return allowFine1mData;
+            }
+            return true;
+        }
+
+        @Override
+        public int deltaXzU8(long canonicalNodeKey) {
+            return 0;
+        }
+
+        @Override
+        public int deltaYU8(long canonicalNodeKey) {
+            return 0;
+        }
+
+        @Override
+        public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) {
+            return 8;
+        }
+
+        @Override
+        public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) {
+            return 0;
+        }
+
+        @Override
+        public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
+            return template;
+        }
+
+        @Override
+        public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+            int sy0 = PackedNodeKey.originSectionY(canonicalNodeKey);
+            int sy1 = sy0 + PackedNodeKey.extentSections(canonicalNodeKey);
+            return sy1 > minSy && sy0 <= maxSy;
+        }
+
+        @Override
+        public long dataRevision() {
+            return revision;
+        }
+    }
+
+    private static LodDesiredField.CameraFieldInput cam(
+            double x, double z, int rd, int horizon, int maxLod, boolean allowFine1m) {
+        return new LodDesiredField.CameraFieldInput(
+                x, 96.0, z,
+                0.0, 0.0, 1.0,
+                70.0f, 70.0f, 1440, 1.5f,
+                rd, horizon,
+                false, 1.0f, 12.0f,
+                maxLod, 0, 7, allowFine1m);
+    }
+
+    @Test
+    void reconcileL0UnionAabbSkipsFarNodesAndUnhidesEvictedBoundaryColumnImmediately() {
+        InMemoryHorizonArenaOracle arena = new InMemoryHorizonArenaOracle(
+                new InMemoryHorizonArenaOracle.PoolCapacities(800_000L, 120_000L, 8_192, 4_096, 8_192), 3, true);
+        NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(arena);
+        controller.pacingState().setSoftNonUrgentBudgetNanos(0L);
+        ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
+        CountingDataSource ds = new CountingDataSource(4, 4);
+
+        // Seed live L0 at (0,4,0) and (1,4,0) so bounds are [0..1] x [0..0].
+        l0Mask.setSectionState(0, 4, 0, true, false);
+        l0Mask.setSectionState(1, 4, 0, true, false);
+        assertTrue(l0Mask.hasLiveL0Bounds());
+        assertEquals(0, l0Mask.minL0Cx());
+        assertEquals(1, l0Mask.maxL0Cx());
+        assertEquals(0, l0Mask.minL0Cz());
+        assertEquals(0, l0Mask.maxL0Cz());
+
+        // Populate a 24c horizon around (8, 8) with maxActiveLod=2 (many far L2 nodes outside [0..1]).
+        LodDesiredField.CameraFieldInput c = cam(8.0, 8.0, 4, 24, 2, false);
+        for (long f = 1L; f <= 12L; f++) {
+            controller.stepFrame(f, c, l0Mask, ds);
+        }
+        assertTrue(controller.cache().residentNodeCount() > 50);
+
+        // Mutate inside L0 bounds -> triggers reconcileL0Precedence and skips all far outside-AABB nodes!
+        long skippedBefore = controller.pacingState().l0AabbSkippedNodes();
+        l0Mask.setSectionState(0, 4, 1, true, false);
+        controller.stepFrame(20L, c, l0Mask, ds);
+        assertTrue(controller.pacingState().l0AabbSkippedNodes() > skippedBefore,
+                "reconcileL0Precedence must skip outside-AABB resident nodes in O(1)");
+        assertEquals(0, arena.countActiveSpatialOverlaps());
+
+        // Evict boundary column (1, 0), shrinking current L0 AABB to [0..0]: union with previous [0..1]
+        // must still reconcile & recover coverage for (1, 4, 0) on the exact same frame with 0 holes!
+        l0Mask.removeColumn(1, 0);
+        assertEquals(0, l0Mask.maxL0Cx());
+        controller.stepFrame(21L, c, l0Mask, ds);
+        assertEquals(0, arena.countActiveSpatialOverlaps());
+        PyramidResidencyCache.InvariantAudit audit = controller.cache().auditInvariants(l0Mask, ds);
+        assertTrue(audit.isClean(), "Boundary L0 eviction must preserve exact partition: " + audit);
+    }
+
+    @Test
+    void rollingRefineCursorSkipsFarHasNodeDataAndCachesMissingFine1mPerDataRevision() {
+        PyramidResidencyCache cache = new PyramidResidencyCache();
+        CutSetSolverPacingState pacing = new CutSetSolverPacingState();
+        pacing.setSoftNonUrgentBudgetNanos(0L);
+        CountingDataSource ds = new CountingDataSource(4, 4);
+        ds.allowFine1mData = false;
+        ds.revision = 7L;
+
+        // Populate 2,000 resident ACTIVE L1_2M nodes (> MAX_REFINE_SCAN_PER_FRAME = 1,536):
+        // 40 near nodes inside r1Fine1m (~128 m) + 1,960 far nodes well beyond r1Fine1m.
+        int count = 0;
+        for (int cx = 0; cx < 40; cx++) {
+            long canon = PackedNodeKey.packLod0(cx, 4, 0);
+            UploadTicket t = new UploadTicket(
+                    PackedNodeKey.withTier(canon, ResidencyTier.L1_2M), 1, 0, false, false, false, 8, 0, 1L);
+            cache.registerResident(t, PyramidResidencyCache.NO_PARENT,
+                    PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false);
+            count++;
+        }
+        for (int cx = 80; cx < 150 && count < 2_000; cx++) {
+            for (int cz = 0; cz < 28 && count < 2_000; cz++) {
+                long canon = PackedNodeKey.packLod0(cx, 4, cz);
+                UploadTicket t = new UploadTicket(
+                        PackedNodeKey.withTier(canon, ResidencyTier.L1_2M), 1, 0, false, false, false, 8, 0, 1L);
+                cache.registerResident(t, PyramidResidencyCache.NO_PARENT,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false);
+                count++;
+            }
+        }
+        assertEquals(2_000, cache.residentNodeCount());
+
+        LodDesiredField.CameraFieldInput camera = cam(8.0, 8.0, 4, 160, 1, true);
+        LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(camera);
+        PrimitiveLongHashSet empty = new PrimitiveLongHashSet(4);
+
+        // Slice 1: scans exactly 1,536 nodes, leaves 464 remaining in cycle.
+        List<CutSetMaskSolver.RefineCandidate> slice1 = CutSetTreeQueries.collectRefineCandidates(
+                cache, camera, radii, ds, ds.revision, pacing, empty, empty);
+        assertTrue(slice1.isEmpty());
+        assertEquals(CutSetSolverPacingState.MAX_REFINE_SCAN_PER_FRAME, pacing.refineCursor());
+        assertEquals(2_000 - CutSetSolverPacingState.MAX_REFINE_SCAN_PER_FRAME, pacing.refineRemainingInCycle());
+        int lookupsAfterSlice1 = ds.fine1mLookups.get();
+        assertTrue(lookupsAfterSlice1 > 0 && lookupsAfterSlice1 <= 40,
+                "Far L1_2M nodes must be rejected by distance BEFORE hasNodeData(L1_1M); got " + lookupsAfterSlice1);
+
+        // Slice 2: finishes remaining 464 nodes (cycle complete, cursor wraps to 0).
+        CutSetTreeQueries.collectRefineCandidates(cache, camera, radii, ds, ds.revision, pacing, empty, empty);
+        assertEquals(0, pacing.refineRemainingInCycle());
+        assertEquals(0, pacing.refineCursor());
+        int lookupsAfterFullCycle = ds.fine1mLookups.get();
+        assertEquals(lookupsAfterSlice1, lookupsAfterFullCycle,
+                "Tail far L1_2M nodes must trigger 0 hasNodeData(L1_1M) lookups");
+
+        // Second full cycle at SAME dataRevision=7L: negative cache skips 100% of near L1_1M lookups!
+        CutSetTreeQueries.collectRefineCandidates(cache, camera, radii, ds, ds.revision, pacing, empty, empty);
+        CutSetTreeQueries.collectRefineCandidates(cache, camera, radii, ds, ds.revision, pacing, empty, empty);
+        assertEquals(lookupsAfterFullCycle, ds.fine1mLookups.get(),
+                "Repeated sweeps at unchanged dataRevision must pay 0 redundant hasNodeData(L1_1M) calls");
+        assertTrue(pacing.skippedMissingFine1mLookups() >= lookupsAfterFullCycle);
+
+        // Bump dataRevision=8L & enable L1_1M data -> negative cache invalidates immediately and finds upgrades!
+        ds.revision = 8L;
+        ds.allowFine1mData = true;
+        List<CutSetMaskSolver.RefineCandidate> afterRevBump = CutSetTreeQueries.collectRefineCandidates(
+                cache, camera, radii, ds, ds.revision, pacing, empty, empty);
+        assertFalse(afterRevBump.isEmpty(), "Bumping dataRevision must invalidate negative L1_1M cache");
+    }
+
+    @Test
+    void fastFlightRollingCoarsenSweepsEveryFrameAndKeepsVerticalNySiblingsAtomic() {
+        PyramidResidencyCache cache = new PyramidResidencyCache();
+        CutSetSolverPacingState pacing = new CutSetSolverPacingState();
+        pacing.setSoftNonUrgentBudgetNanos(0L);
+        CountingDataSource ds = new CountingDataSource(0, 7);
+
+        // Register stacked vertical ny=0 and ny=1 dormant L2 parents at (-80, 0) (far behind camera!)
+        // separated by > 4,500 filler nodes so a single rolling slice only visits ny=0 directly.
+        long l2Ny0Canon = PackedNodeKey.pack(2, -80, 0, 0);
+        long l2Ny0Tiered = PackedNodeKey.withTier(l2Ny0Canon, ResidencyTier.SUPER);
+        long l1Child0 = PackedNodeKey.withTier(PackedNodeKey.packLod0(-320, 0, 0), ResidencyTier.L1_2M);
+        cache.registerResident(new UploadTicket(l2Ny0Tiered, 2, 2, false, false, false, 8, 0, 1L),
+                PyramidResidencyCache.NO_PARENT, PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN, false, false);
+        cache.registerResident(new UploadTicket(l1Child0, 1, 0, false, false, false, 8, 0, 1L),
+                l2Ny0Tiered, PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false);
+
+        for (int i = 0; i < 4_500; i++) {
+            long filler = PackedNodeKey.withTier(PackedNodeKey.packLod0(100 + (i % 64), 0, i / 64), ResidencyTier.L1_2M);
+            cache.registerResident(new UploadTicket(filler, 1, 0, false, false, false, 8, 0, 1L),
+                    PyramidResidencyCache.NO_PARENT, PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false);
+        }
+
+        long l2Ny1Canon = PackedNodeKey.pack(2, -80, 0, 1);
+        long l2Ny1Tiered = PackedNodeKey.withTier(l2Ny1Canon, ResidencyTier.SUPER);
+        long l1Child1 = PackedNodeKey.withTier(PackedNodeKey.packLod0(-320, 4, 0), ResidencyTier.L1_2M);
+        cache.registerResident(new UploadTicket(l2Ny1Tiered, 2, 2, false, false, false, 8, 0, 1L),
+                PyramidResidencyCache.NO_PARENT, PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN, false, false);
+        cache.registerResident(new UploadTicket(l1Child1, 1, 0, false, false, false, 8, 0, 1L),
+                l2Ny1Tiered, PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false);
+
+        // Simulate 90 m/s Leg D sprint step (9 m jump) -> fastFlight & sprintFlight activate!
+        LodDesiredField.CameraFieldInput c0 = cam(0.0, 0.0, 12, 128, 4, false);
+        LodDesiredField.CameraFieldInput c1 = cam(0.0, 9.0, 12, 128, 4, false);
+        pacing.updateFrameMotion(1L, c0);
+        pacing.updateFrameMotion(2L, c1);
+        assertTrue(pacing.isFastFlightActive());
+        assertTrue(pacing.isSprintFlightActive());
+        assertTrue(pacing.maxCoarsenOps(0) >= 256, "Sprint flight must raise coarsen batch cap");
+
+        DualWatermarkPressureController.ControlDirective normalDir =
+                new DualWatermarkPressureController.ControlDirective(
+                        2L, false, false, false, 64, 0, true, true, 0.3, 0.3, 1.0);
+        assertTrue(pacing.shouldRunFullCoarsenSweep(c1, LodDesiredField.solveBaselineRingRadii(c1), normalDir),
+                "Fast flight must run rolling coarsen every frame without 8-frame skip");
+
+        // Rolling slice 1 only scans 4,096 of 4,504 entries (reaches l2Ny0 at index 0, NOT l2Ny1 at index 4502),
+        // yet sibling-ny lockstep completion MUST include BOTH ny=0 and ny=1 atomically in the same batch!
+        List<CutSetMaskSolver.CoarsenCandidate> cands = CutSetTreeQueries.collectCoarsenCandidates(
+                cache, c1, LodDesiredField.solveBaselineRingRadii(c1), ColumnEmptyMaskView.EMPTY, ds,
+                normalDir, pacing, new PrimitiveLongList(), new LodDesiredField.MutableDesiredNodeResult(),
+                new PrimitiveLongHashSet(4), new PrimitiveLongHashSet(4));
+        assertEquals(2, cands.size(), "Rolling coarsen slice must atomically pair ny=0 & ny=1 siblings");
+        assertTrue(cands.stream().anyMatch(cand -> cand.parent().tieredKey == l2Ny0Tiered));
+        assertTrue(cands.stream().anyMatch(cand -> cand.parent().tieredKey == l2Ny1Tiered));
+        assertTrue(pacing.coarsenCursor() > 0 && pacing.coarsenRemainingInCycle() > 0,
+                "Rolling coarsen cursor must advance incrementally across >4096-node cache");
+    }
+}

@@ -29,7 +29,7 @@ import java.util.Objects;
 public final class CutSetMaskSolver {
 
     private static final double ROOT_EVICT_HYSTERESIS_METERS = 32.0;
-    private static final double COARSEN_DISTANCE_HYSTERESIS_METERS = 24.0;
+    static final double COARSEN_DISTANCE_HYSTERESIS_METERS = 24.0;
 
     private CutSetMaskSolver() {
     }
@@ -89,7 +89,7 @@ public final class CutSetMaskSolver {
         }
     }
 
-    private record CoarsenCandidate(
+    record CoarsenCandidate(
             PyramidResidencyCache.NodeEntry parent,
             double distMeters,
             int descendantCount,
@@ -107,7 +107,7 @@ public final class CutSetMaskSolver {
     ) {
     }
 
-    private record RefineCandidate(
+    record RefineCandidate(
             PyramidResidencyCache.NodeEntry node,
             LodDesiredField.DesiredNodeResult desired,
             boolean fine1mUpgrade
@@ -190,6 +190,9 @@ public final class CutSetMaskSolver {
         Objects.requireNonNull(dataSource, "dataSource");
         Objects.requireNonNull(directive, "directive");
         long solveStartNanos = pacing != null ? System.nanoTime() : 0L;
+        if (pacing != null) {
+            pacing.updateFrameMotion(frameIndex, camera);
+        }
         long dataRev = dataSource.dataRevision();
         ColumnEmptyMaskView mask = l0Mask != null ? l0Mask : ColumnEmptyMaskView.EMPTY;
         LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(camera);
@@ -225,8 +228,8 @@ public final class CutSetMaskSolver {
         List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0 = new ArrayList<>();
         if (pacing == null || !pacing.canSkipL0Reconcile(
                 mask, cache.mutationVersion(), dataRev, dataRevisionChanged, !retireSet.isEmpty())) {
-            reconcileL0Precedence(
-                    cache, mask, dataSource, dataRevisionChanged, retireSet, hideSet, unhideSet, plannedHides,
+            CutSetTreeQueries.reconcileL0Precedence(
+                    cache, mask, dataSource, dataRevisionChanged, pacing, retireSet, hideSet, unhideSet, plannedHides,
                     urgentSplitNodes, parentsWithVacatedL0, stats);
             if (pacing != null) {
                 boolean hadUrgentOrDelta = !urgentSplitNodes.isEmpty() || !parentsWithVacatedL0.isEmpty()
@@ -238,7 +241,7 @@ public final class CutSetMaskSolver {
         // Phase 3: 0 B Coarsening (distance-based, zoom-exit, vacated-L0 full-coarsen, and pressure-driven).
         List<PyramidResidencyCache.NodeEntry> remainingVacatedParents = new ArrayList<>();
         int zoomExtraCount = runZeroByteCoarsening(
-                cache, camera, radii, mask, dataSource, directive, pacing, solveStartNanos,
+                cache, camera, radii, mask, dataSource, directive, pacing,
                 parentsWithVacatedL0, remainingVacatedParents, primDescScratch, desiredScratch,
                 retireSet, unhideSet, hideSet, plannedHides, stats, pendingWork);
 
@@ -395,87 +398,6 @@ public final class CutSetMaskSolver {
         return false;
     }
 
-    private static void reconcileL0Precedence(
-            PyramidResidencyCache cache,
-            ColumnEmptyMaskView mask,
-            PyramidDataSource dataSource,
-            boolean dataRevisionChanged,
-            PrimitiveLongHashSet retireSet,
-            PrimitiveLongHashSet hideSet,
-            PrimitiveLongHashSet unhideSet,
-            List<PlannedHide> plannedHides,
-            List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
-            List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
-            int[] stats) {
-        for (PyramidResidencyCache.NodeEntry e : cache.allEntries()) {
-            if (containsKey(retireSet, e.tieredKey)) {
-                continue;
-            }
-            if (e.nodeShift == 0) {
-                reconcileShift0L0Precedence(e, cache, mask, retireSet, hideSet, unhideSet, plannedHides, stats);
-            } else if (e.childCount == 0) {
-                L0Coverage cov = classifyL0Coverage(e.canonicalKey, mask, dataSource);
-                if (cov == L0Coverage.ALL_L0) {
-                    if (e.state == PyramidResidencyCache.NodeResidencyState.ACTIVE) {
-                        recordHide(e, true, false, hideSet, plannedHides);
-                        stats[2]++;
-                    }
-                } else if (cov == L0Coverage.NONE) {
-                    if (e.state == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
-                        if (e.hiddenEmptyRefined) {
-                            if (dataRevisionChanged
-                                    && hasUncoveredNonL0SubCell(e, cache, mask, dataSource, retireSet)) {
-                                parentsWithVacatedL0.add(e);
-                            }
-                        } else {
-                            unhideSet.add(e.tieredKey);
-                            stats[3]++;
-                        }
-                    }
-                } else {
-                    urgentSplitNodes.add(e);
-                }
-            } else if ((e.hadL0SkippedChild || dataRevisionChanged)
-                    && hasUncoveredNonL0SubCell(e, cache, mask, dataSource, retireSet)) {
-                parentsWithVacatedL0.add(e);
-            }
-        }
-    }
-
-    private static void reconcileShift0L0Precedence(
-            PyramidResidencyCache.NodeEntry e,
-            PyramidResidencyCache cache,
-            ColumnEmptyMaskView mask,
-            PrimitiveLongHashSet retireSet,
-            PrimitiveLongHashSet hideSet,
-            PrimitiveLongHashSet unhideSet,
-            List<PlannedHide> plannedHides,
-            int[] stats) {
-        int sx = PackedNodeKey.originSectionX(e.canonicalKey);
-        int sy = PackedNodeKey.originSectionY(e.canonicalKey);
-        int sz = PackedNodeKey.originSectionZ(e.canonicalKey);
-        if (mask.isL0Known(sx, sy, sz)) {
-            if (e.tier == ResidencyTier.L1_1M) {
-                retireSet.add(e.tieredKey);
-                PyramidResidencyCache.NodeEntry l12mParent = cache.entry(e.parentTieredKey);
-                if (l12mParent != null && !retireSet.contains(l12mParent.tieredKey)) {
-                    recordHide(l12mParent, true, false, hideSet, plannedHides);
-                }
-                stats[2]++;
-            } else if (e.state == PyramidResidencyCache.NodeResidencyState.ACTIVE) {
-                recordHide(e, true, false, hideSet, plannedHides);
-                stats[2]++;
-            } else if (e.childCount == 0 && !e.hiddenByL0) {
-                recordHide(e, true, false, hideSet, plannedHides);
-            }
-        } else if (e.state == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN
-                && e.hiddenByL0
-                && !hasNonRetiredChild(e, retireSet)) {
-            unhideSet.add(e.tieredKey);
-            stats[3]++;
-        }
-    }
-
     private static int runZeroByteCoarsening(
             PyramidResidencyCache cache,
             LodDesiredField.CameraFieldInput camera,
@@ -484,7 +406,6 @@ public final class CutSetMaskSolver {
             PyramidDataSource dataSource,
             DualWatermarkPressureController.ControlDirective directive,
             CutSetSolverPacingState pacing,
-            long solveStartNanos,
             List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
             List<PyramidResidencyCache.NodeEntry> remainingVacatedParents,
             PrimitiveLongList descScratch,
@@ -521,10 +442,16 @@ public final class CutSetMaskSolver {
         if (pacing != null && !pacing.shouldRunFullCoarsenSweep(camera, radii, directive)) {
             return zoomExtraCount;
         }
-        List<CoarsenColumnGroup> coarsenGroups = groupCoarsenCandidatesByColumn(collectCoarsenCandidates(
-                cache, camera, radii, mask, dataSource, directive, descScratch, desiredScratch, retireSet, unhideSet));
+        List<CoarsenColumnGroup> coarsenGroups = groupCoarsenCandidatesByColumn(
+                CutSetTreeQueries.collectCoarsenCandidates(
+                        cache, camera, radii, mask, dataSource, directive, pacing,
+                        descScratch, desiredScratch, retireSet, unhideSet));
 
-        int maxCoarsenOps = Math.max(64, pressureRetireNeeded + 64);
+        int maxCoarsenOps = pacing != null
+                ? pacing.maxCoarsenOps(pressureRetireNeeded)
+                : Math.max(64, pressureRetireNeeded + 64);
+        long commitBudgetNs = pacing != null ? pacing.coarsenCommitBudgetNanos() : 0L;
+        long commitStartNs = commitBudgetNs > 0L ? System.nanoTime() : 0L;
         int coarsenOps = 0;
         boolean coarsenTruncated = false;
         for (CoarsenColumnGroup group : coarsenGroups) {
@@ -536,7 +463,8 @@ public final class CutSetMaskSolver {
             }
             if (retiredByCoarsen >= pressureRetireNeeded
                     && (coarsenOps >= maxCoarsenOps
-                            || (coarsenOps > 0 && pacing != null && pacing.isNonUrgentBudgetExceeded(solveStartNanos)))) {
+                            || (coarsenOps > 0 && commitBudgetNs > 0L
+                                    && (System.nanoTime() - commitStartNs) >= commitBudgetNs))) {
                 if (coarsenOps < maxCoarsenOps && pacing != null) {
                     pacing.recordSoftBudgetDeferral();
                 }
@@ -565,6 +493,9 @@ public final class CutSetMaskSolver {
             }
         }
         if (pacing != null) {
+            if (pacing.coarsenRemainingInCycle() > 0 && !pacing.isFastFlightActive()) {
+                pendingWork[0] = true;
+            }
             pacing.recordCoarsenSweep(camera, radii, coarsenTruncated);
         }
         return zoomExtraCount;
@@ -605,95 +536,6 @@ public final class CutSetMaskSolver {
             return Double.compare(b.maxDistMeters(), a.maxDistMeters());
         });
         return groups;
-    }
-
-    private static List<CoarsenCandidate> collectCoarsenCandidates(
-            PyramidResidencyCache cache,
-            LodDesiredField.CameraFieldInput camera,
-            LodDesiredField.BaselineRingRadii radii,
-            ColumnEmptyMaskView mask,
-            PyramidDataSource dataSource,
-            DualWatermarkPressureController.ControlDirective directive,
-            PrimitiveLongList descScratch,
-            LodDesiredField.MutableDesiredNodeResult desiredScratch,
-            PrimitiveLongHashSet retireSet,
-            PrimitiveLongHashSet unhideSet) {
-        List<CoarsenCandidate> candidates = new ArrayList<>();
-        PrimitiveLongHashSet blockedColumns = null;
-        for (PyramidResidencyCache.NodeEntry e : cache.allEntries()) {
-            if (e.state != PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN
-                    || e.childCount == 0
-                    || containsKey(retireSet, e.tieredKey)
-                    || containsKey(unhideSet, e.tieredKey)
-                    || !hasNonRetiredChild(e, retireSet)) {
-                continue;
-            }
-            if (e.nodeShift > 0 && classifyL0Coverage(e.canonicalKey, mask, dataSource) != L0Coverage.NONE) {
-                if (blockedColumns == null) {
-                    blockedColumns = new PrimitiveLongHashSet(8);
-                }
-                blockedColumns.add(horizontalColumnGroupKey(e.canonicalKey, false));
-                continue;
-            }
-            if (e.nodeShift == 0 && mask.isL0Known(
-                    PackedNodeKey.originSectionX(e.canonicalKey),
-                    PackedNodeKey.originSectionY(e.canonicalKey),
-                    PackedNodeKey.originSectionZ(e.canonicalKey))) {
-                continue;
-            }
-            // Fast conservative rejection when no pressure coarsen is needed and zoom is inactive:
-            // since concave deltaGain <= 1.25, nodes well inside ringR cannot coarsen by distance
-            // unless their farthest child extends past the outer ring cap.
-            if (directive.targetRetireSlots() == 0 && !camera.zoomActive()) {
-                double rawDist = nearestHorizDist(e.canonicalKey, camera);
-                double minDistToCoarsen = e.nodeShift == 0
-                        ? radii.r1Fine1mBlocks()
-                        : ringRadiusForLod(e.lodLevel - 1, radii);
-                if (rawDist <= minDistToCoarsen) {
-                    if (e.nodeShift == 0) {
-                        continue;
-                    }
-                    int childShift = e.nodeShift == 2 ? 0 : (e.nodeShift - 1);
-                    double maxFarChildOffset = ((1 << e.nodeShift) - (1 << childShift)) * 22.627416997969522;
-                    if (rawDist + maxFarChildOffset <= minDistToCoarsen * 1.25 + COARSEN_DISTANCE_HYSTERESIS_METERS) {
-                        continue;
-                    }
-                }
-            }
-            evaluateWithDataInto(camera, radii, e.canonicalKey, dataSource, desiredScratch);
-            double dist = desiredScratch.nearestDistMeters;
-            boolean distanceEligible;
-            if (e.nodeShift == 0) {
-                double thresh = radii.r1Fine1mBlocks()
-                        + (directive.admissionPaused() ? 0.0 : COARSEN_DISTANCE_HYSTERESIS_METERS);
-                distanceEligible = !desiredScratch.fine1mDesired && dist > thresh;
-            } else {
-                double ringR = ringRadiusForLod(e.lodLevel - 1, radii);
-                double hyst = directive.admissionPaused() ? 0.0 : COARSEN_DISTANCE_HYSTERESIS_METERS;
-                int childShift = e.nodeShift == 2 ? 0 : (e.nodeShift - 1);
-                boolean farChildOutOfRing = !desiredScratch.zoomBoosted
-                        && dist >= ringR - 16.0
-                        && farthestChildHorizDist(e.canonicalKey, childShift, camera)
-                                > ringR * 1.25 + COARSEN_DISTANCE_HYSTERESIS_METERS;
-                distanceEligible = farChildOutOfRing
-                        || (desiredScratch.desiredLod >= e.lodLevel && dist > ringR + hyst);
-            }
-            if (!distanceEligible && directive.targetRetireSlots() == 0 && cache.activeZoomExtraSlots() == 0) {
-                continue;
-            }
-            descScratch.clear();
-            CutSetTreeQueries.collectNonRetiredDescendants(e.tieredKey, cache, retireSet, descScratch);
-            if (descScratch.isEmpty()) {
-                continue;
-            }
-            boolean anyZoomChild = hasAnyZoomBoostedDescendant(descScratch, cache);
-            candidates.add(new CoarsenCandidate(e, dist, descScratch.size(), anyZoomChild, distanceEligible));
-        }
-        if (blockedColumns != null && !candidates.isEmpty()) {
-            PrimitiveLongHashSet blocked = blockedColumns;
-            candidates.removeIf(c -> blocked.contains(horizontalColumnGroupKey(c.parent().canonicalKey, false)));
-        }
-        return candidates;
     }
 
     private static int processUrgentRdEdgeUpdates(
@@ -1007,58 +849,23 @@ public final class CutSetMaskSolver {
                 return;
             }
         }
-        List<RefineCandidate> candidates = new ArrayList<>();
-        LodDesiredField.MutableDesiredNodeResult desiredScratch = new LodDesiredField.MutableDesiredNodeResult();
-        for (PyramidResidencyCache.NodeEntry e : cache.allEntries()) {
-            if (e.state != PyramidResidencyCache.NodeResidencyState.ACTIVE
-                    || containsKey(retireSet, e.tieredKey)
-                    || containsKey(hideSet, e.tieredKey)) {
-                continue;
-            }
-            if (e.nodeShift == 0 && (e.tier != ResidencyTier.L1_2M || e.derivedChild || !camera.allowFine1m())) {
-                continue;
-            }
-            // Fast conservative rejection when zoom is inactive: concave deltaGain <= 1.25.
-            if (!camera.zoomActive()) {
-                double maxRefineDist = (e.nodeShift == 0
-                        ? radii.r1Fine1mBlocks()
-                        : ringRadiusForLod(e.lodLevel - 1, radii)) * 1.26;
-                if (nearestHorizDistSq(e.canonicalKey, camera) > maxRefineDist * maxRefineDist) {
-                    continue;
-                }
-            }
-            evaluateWithDataInto(camera, radii, e.canonicalKey, dataSource, desiredScratch);
-            if (e.nodeShift == 0) {
-                if (e.tier == ResidencyTier.L1_2M
-                        && !e.derivedChild
-                        && desiredScratch.fine1mDesired
-                        && dataSource.hasNodeData(e.canonicalKey, ResidencyTier.L1_1M)) {
-                    candidates.add(new RefineCandidate(e, desiredScratch.toImmutable(), true));
-                }
-            } else if (desiredScratch.desiredLod < e.lodLevel) {
-                double ringR = ringRadiusForLod(e.lodLevel - 1, radii);
-                int childShift = e.nodeShift == 2 ? 0 : (e.nodeShift - 1);
-                boolean farChildWithinRingCap = desiredScratch.zoomBoosted
-                        || desiredScratch.nearestDistMeters < ringR - 16.0
-                        || farthestChildHorizDist(e.canonicalKey, childShift, camera) <= ringR * 1.25 + 16.0;
-                if (farChildWithinRingCap) {
-                    candidates.add(new RefineCandidate(e, desiredScratch.toImmutable(), false));
-                }
-            }
-        }
+        List<RefineCandidate> candidates = CutSetTreeQueries.collectRefineCandidates(
+                cache, camera, radii, dataSource, dataRev, pacing, retireSet, hideSet);
 
         List<RefineColumnGroup> groups = groupRefineCandidatesByColumn(candidates);
         int[] counters = {budget, physicalBudget, currentZoomExtra, 0}; // [remaining, remPhysical, zoomExtra, structuralCommitted]
         boolean[] refinePending = {false};
         boolean immediateBacklog = false;
         int beforeRefineUploads = uploads.size();
+        long commitBudgetNs = pacing != null ? pacing.refineCommitBudgetNanos() : 0L;
+        long commitStartNs = commitBudgetNs > 0L ? System.nanoTime() : 0L;
         for (RefineColumnGroup group : groups) {
             if (counters[0] <= 0) {
                 refinePending[0] = true;
                 immediateBacklog = true;
                 break;
             }
-            if (pacing != null && counters[3] > 0 && pacing.isNonUrgentBudgetExceeded(solveStartNanos)) {
+            if (commitBudgetNs > 0L && counters[3] > 0 && (System.nanoTime() - commitStartNs) >= commitBudgetNs) {
                 pacing.recordSoftBudgetDeferral();
                 refinePending[0] = true;
                 immediateBacklog = true;
@@ -1069,11 +876,12 @@ public final class CutSetMaskSolver {
                     uploads, plannedUploads, plannedReparents, uploadedKeySet, hideSet, plannedHides, retireSet,
                     stats, refinePending);
         }
-        if (refinePending[0]) {
+        boolean sliceRemaining = pacing != null && pacing.refineRemainingInCycle() > 0;
+        if (refinePending[0] || (sliceRemaining && !pacing.isFastFlightActive())) {
             pendingWork[0] = true;
         }
         if (pacing != null) {
-            boolean retryNextFrame = immediateBacklog || uploads.size() > beforeRefineUploads
+            boolean retryNextFrame = immediateBacklog || sliceRemaining || uploads.size() > beforeRefineUploads
                     || (refinePending[0] && (dataRev == 0L || cache.retiringQuarantineCount() > 0));
             pacing.recordRefineSweep(camera, radii, cache.mutationVersion(), dataRev, retryNextFrame);
         }
@@ -1841,7 +1649,7 @@ public final class CutSetMaskSolver {
         return desc.size();
     }
 
-    private static boolean hasNonRetiredChild(PyramidResidencyCache.NodeEntry e, PrimitiveLongHashSet retireSet) {
+    static boolean hasNonRetiredChild(PyramidResidencyCache.NodeEntry e, PrimitiveLongHashSet retireSet) {
         if (e.childCount == 0) {
             return false;
         }
@@ -1860,7 +1668,7 @@ public final class CutSetMaskSolver {
         return !set.isEmpty() && set.contains(key);
     }
 
-    private static boolean hasAnyZoomBoostedDescendant(PrimitiveLongList descKeys, PyramidResidencyCache cache) {
+    static boolean hasAnyZoomBoostedDescendant(PrimitiveLongList descKeys, PyramidResidencyCache cache) {
         for (int i = 0, n = descKeys.size(); i < n; i++) {
             PyramidResidencyCache.NodeEntry e = cache.entry(descKeys.get(i));
             if (e != null && e.zoomBoosted) {
@@ -1870,7 +1678,7 @@ public final class CutSetMaskSolver {
         return false;
     }
 
-    private static boolean hasUncoveredNonL0SubCell(
+    static boolean hasUncoveredNonL0SubCell(
             PyramidResidencyCache.NodeEntry parent,
             PyramidResidencyCache cache,
             ColumnEmptyMaskView mask,
@@ -1968,7 +1776,7 @@ public final class CutSetMaskSolver {
         return L0Coverage.NONE;
     }
 
-    private static void evaluateWithDataInto(
+    static void evaluateWithDataInto(
             LodDesiredField.CameraFieldInput camera,
             LodDesiredField.BaselineRingRadii radii,
             long canonicalKey,
@@ -1984,7 +1792,7 @@ public final class CutSetMaskSolver {
                 out);
     }
 
-    private static double ringRadiusForLod(int lodLevel, LodDesiredField.BaselineRingRadii radii) {
+    static double ringRadiusForLod(int lodLevel, LodDesiredField.BaselineRingRadii radii) {
         return switch (lodLevel) {
             case 1 -> radii.r1Blocks();
             case 2 -> radii.r2Blocks();
@@ -2001,7 +1809,7 @@ public final class CutSetMaskSolver {
         return dx * dx + dz * dz;
     }
 
-    private static double nearestHorizDistSq(long canonicalKey, LodDesiredField.CameraFieldInput camera) {
+    static double nearestHorizDistSq(long canonicalKey, LodDesiredField.CameraFieldInput camera) {
         return nearestHorizBoxDistSq(
                 PackedNodeKey.originSectionX(canonicalKey) * 16.0,
                 PackedNodeKey.originSectionZ(canonicalKey) * 16.0,
@@ -2010,11 +1818,7 @@ public final class CutSetMaskSolver {
                 camera.camZ());
     }
 
-    private static double nearestHorizDist(long canonicalKey, LodDesiredField.CameraFieldInput camera) {
-        return Math.sqrt(nearestHorizDistSq(canonicalKey, camera));
-    }
-
-    private static double farthestChildHorizDist(
+    static double farthestChildHorizDist(
             long parentCanonicalKey, int childShift, LodDesiredField.CameraFieldInput camera) {
         double minX = PackedNodeKey.originSectionX(parentCanonicalKey) * 16.0;
         double minZ = PackedNodeKey.originSectionZ(parentCanonicalKey) * 16.0;
@@ -2037,7 +1841,7 @@ public final class CutSetMaskSolver {
         return Math.max(0.0, Math.max(innerMax - cam, cam - innerMin));
     }
 
-    private static void recordHide(
+    static void recordHide(
             PyramidResidencyCache.NodeEntry e,
             boolean hiddenByL0,
             boolean forRefinement,
@@ -2050,7 +1854,7 @@ public final class CutSetMaskSolver {
         }
     }
 
-    private static long horizontalColumnGroupKey(long canonicalKey, boolean fine1mUpgrade) {
+    static long horizontalColumnGroupKey(long canonicalKey, boolean fine1mUpgrade) {
         return (PackedNodeKey.stripTier(canonicalKey) & ~0xFFL) | (fine1mUpgrade ? 1L : 0L);
     }
 }

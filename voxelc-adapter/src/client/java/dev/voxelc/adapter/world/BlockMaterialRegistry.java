@@ -354,6 +354,17 @@ public final class BlockMaterialRegistry {
         return id;
     }
 
+    synchronized int registerFaceForTest(
+            BlockState state, QuadDirection dir, int tintType, int tintIndex, String spriteKey) {
+        Objects.requireNonNull(state, "state");
+        Objects.requireNonNull(dir, "dir");
+        ResolvedFaceMaterial resolved = new ResolvedFaceMaterial(
+                tintType, tintIndex, false, 0,
+                List.of(MaterialTable.WeightedVariantInput.blockAtlas(0.0f, 0.0f, 1.0f, 1.0f, 0, 1)),
+                null, null, List.of(), spriteKey);
+        return registerOrGet(new Key(state, dir.dir()), resolved);
+    }
+
     private synchronized int registerOrGet(Key key, ResolvedFaceMaterial resolved) {
         Integer existing = idByKey.get(key);
         if (existing != null) {
@@ -385,7 +396,7 @@ public final class BlockMaterialRegistry {
         idByKey.put(key, id);
         VclodCodec.MaterialKey stableKey = buildStableMaterialKey(key, resolved, overlayMatId != 0);
         stableKeyById.put(id, stableKey);
-        idByStableKey.putIfAbsent(stableKey, id);
+        registerStableKeyMapping(stableKey, id, resolved.tintType());
         if (id >= 0) {
             VclodCodec.MaterialKey[] skArr = fastStableKeyById;
             if (id >= skArr.length) {
@@ -398,6 +409,20 @@ public final class BlockMaterialRegistry {
         notifyVariantSpritesIngestion(
                 id, MaterialTable.expandedVariantCounts(resolved.variants()), resolved.variantSprites(), isCutout);
         return id;
+    }
+
+    private void registerStableKeyMapping(VclodCodec.MaterialKey stableKey, int id, int tintType) {
+        Integer existingId = idByStableKey.get(stableKey);
+        if (existingId == null) {
+            idByStableKey.put(stableKey, id);
+            return;
+        }
+        if (tintType != MaterialEntryLayout.TINT_NONE) {
+            MaterialEntryLayout.MaterialEntry existingEntry = entry(existingId);
+            if (existingEntry != null && existingEntry.tintType() == MaterialEntryLayout.TINT_NONE) {
+                idByStableKey.put(stableKey, id);
+            }
+        }
     }
 
     /** Returns {@code true} strictly for pure fluid blocks ({@link LiquidBlock}), never waterlogged blocks. */
@@ -446,8 +471,8 @@ public final class BlockMaterialRegistry {
 
     private static VclodCodec.MaterialKey buildStableMaterialKey(
             Key key, ResolvedFaceMaterial resolved, boolean hasOverlay) {
-        String spriteKey = null;
-        if (resolved.variantSprites() != null) {
+        String spriteKey = resolved.explicitSpriteKey();
+        if ((spriteKey == null || spriteKey.isEmpty()) && resolved.variantSprites() != null) {
             for (TextureAtlasSprite s : resolved.variantSprites()) {
                 if (s != null && s.contents() != null) {
                     spriteKey = s.contents().name().toString();
@@ -892,12 +917,20 @@ public final class BlockMaterialRegistry {
             List<MaterialTable.WeightedVariantInput> variants,
             float[] overlayUv,
             TextureAtlasSprite overlaySprite,
-            List<TextureAtlasSprite> variantSprites
+            List<TextureAtlasSprite> variantSprites,
+            String explicitSpriteKey
     ) {
         ResolvedFaceMaterial(
                 int tintType, int tintIndex, boolean emissive, int lightEmission,
                 List<MaterialTable.WeightedVariantInput> variants, float[] overlayUv) {
-            this(tintType, tintIndex, emissive, lightEmission, variants, overlayUv, null, List.of());
+            this(tintType, tintIndex, emissive, lightEmission, variants, overlayUv, null, List.of(), null);
+        }
+
+        ResolvedFaceMaterial(
+                int tintType, int tintIndex, boolean emissive, int lightEmission,
+                List<MaterialTable.WeightedVariantInput> variants, float[] overlayUv,
+                TextureAtlasSprite overlaySprite, List<TextureAtlasSprite> variantSprites) {
+            this(tintType, tintIndex, emissive, lightEmission, variants, overlayUv, overlaySprite, variantSprites, null);
         }
     }
 

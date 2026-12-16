@@ -405,7 +405,7 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 let distSqW = dot(camRelPos, camRelPos);
                 let invSinElev = rcp(clamp(abs(camRelPos.y) * rsqrt(max(distSqW, 1.0e-6)), 0.24, 1.0));
                 let rayDepth = effDepth * invSinElev;
-                let seabedAtten = exp(-0.22 * rayDepth);
+                let seabedAtten = max(exp(-0.22 * rayDepth), 0.16);
                 let seabedLuma = float(unpackMacroAuxSeabedLuma4(surface.macroOpticalAux)) * (1.0 / 15.0);
                 let hue2 = unpackMacroAuxSeabedHue2(surface.macroOpticalAux);
                 let hueRgb = select(

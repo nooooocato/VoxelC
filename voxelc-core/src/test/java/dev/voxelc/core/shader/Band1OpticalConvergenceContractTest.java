@@ -221,8 +221,9 @@ final class Band1OpticalConvergenceContractTest {
         String blitVoxel = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_voxel.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(blitVoxel.contains("rayDepth") && blitVoxel.contains("exp(-0.22 * rayDepth)"),
-                "blit_voxel macro water must keep Beer-Lambert exp(-0.22 * rayDepth) attenuation");
+        assertTrue(blitVoxel.contains("rayDepth")
+                        && blitVoxel.contains("max(exp(-0.22 * rayDepth), 0.16)"),
+                "blit_voxel macro water must keep Beer-Lambert exp(-0.22 * rayDepth) with 0.16 ambient seabed floor");
         assertFalse(blitVoxel.contains("exp(-0.14 * effDepth)"),
                 "blit_voxel must drop extra exp(-0.14 * effDepth) multiplier for L0<->L1 parity");
         assertFalse(blitVoxel.contains("texLuma * 0.92"),

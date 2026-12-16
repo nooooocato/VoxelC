@@ -28,10 +28,23 @@ final class ConfigTableTest {
         assertEquals(ReloadImpact.POLICY, ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS.impact());
         assertTrue(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS.isSessionMutable());
 
+        assertEquals(ConfigKey.Kind.INT, ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.kind());
+        assertEquals("lodFine1mDiskCapMib", ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.apiKey());
+        assertEquals("lod.fine1mDiskCapMib", ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.jsonPath());
+        assertEquals(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, ConfigKey.byApiKey("lodFine1mDiskCapMib"));
+        assertEquals(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, ConfigKey.byJsonPath("lod.fine1mDiskCapMib"));
+        assertEquals(1024, ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.defaultInt());
+        assertEquals(128, ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.minBits());
+        assertEquals(4096, ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.maxBits());
+        assertEquals(ReloadImpact.POLICY, ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.impact());
+        assertTrue(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.isSessionMutable());
+        assertTrue(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.isPersistable());
+
         ConfigTable base = ConfigTable.defaults();
         ConfigTable edited = base.copy();
         assertEquals(256, edited.getInt(ConfigKey.HORIZON_MAX_DISTANCE));
         assertEquals(24, edited.getInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS));
+        assertEquals(1024, edited.getInt(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB));
         assertEquals(128, edited.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
 
         edited.setInt(ConfigKey.HORIZON_MAX_DISTANCE, 512, ConfigKey.LAYER_SESSION);
@@ -59,6 +72,17 @@ final class ConfigTableTest {
                 () -> edited.setInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS, -1, ConfigKey.LAYER_SESSION));
         assertThrows(IllegalArgumentException.class,
                 () -> edited.setInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS, 129, ConfigKey.LAYER_SESSION));
+
+        ConfigTable capEdited = base.copy();
+        capEdited.setInt(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, 128, ConfigKey.LAYER_SESSION);
+        assertEquals(128, capEdited.getInt(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB));
+        assertEquals(ReloadImpact.POLICY, base.diffImpact(capEdited));
+        capEdited.setInt(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, 4096, ConfigKey.LAYER_SESSION);
+        assertEquals(4096, capEdited.getInt(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB));
+        assertThrows(IllegalArgumentException.class,
+                () -> capEdited.setInt(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, 127, ConfigKey.LAYER_SESSION));
+        assertThrows(IllegalArgumentException.class,
+                () -> capEdited.setInt(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, 4097, ConfigKey.LAYER_SESSION));
     }
 
     @Test

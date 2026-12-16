@@ -305,10 +305,17 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     covered = testSubblockEdges8x4(g_TransBatch[q], sbOrigin);
                 }
             }
-            let mask = WaveActiveBallot(covered).x & 0xFFu;
-            if (laneId == 0u)
+            if (isWave32)
             {
-                g_TransBatchMask[q] = mask;
+                let mask = WaveActiveBallot(covered).x & 0xFFu;
+                if (laneId == 0u)
+                {
+                    g_TransBatchMask[q] = mask;
+                }
+            }
+            else if (covered)
+            {
+                InterlockedOr(g_TransBatchMask[q], 1u << laneId);
             }
         }
         GroupMemoryBarrierWithGroupSync();

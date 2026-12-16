@@ -8,7 +8,7 @@ import common.backend_config;
 // Maps 8 warps x 32 lanes directly to the 8x4 VisBuffer64 subblocks inside each 16x16 region:
 //   - 2-ALU coalesced address ((tileId << 10u) | (sb << 5u) | lane) -> 100% coalesced 256B LDG.E.64
 //   - Zero-LDS SHFL.XOR reduction for Mip 1 (2x2), Mip 2 (4x4), and 8x4 subblock min
-//   - 32 B LDS (8 floats on Wave32; 128 B SIMD16-safe fallback on BASELINE_SSBO) + 1 barrier
+//   - 32 B LDS (8 floats on Wave32; 1024 B SIMD8/generic-safe fallback on SubgroupGeneric) + 1 barrier
 //   - Preserves exact conservative odd-dimension border folding from read-only uVisBuffer.
 
 struct HiZBuildPushConstants
@@ -30,7 +30,7 @@ struct HiZBuildPushConstants
 [[vk::binding(4, 1)]] RWTexture2D<float> uDstMip3;
 [[vk::binding(5, 1)]] RWTexture2D<float> uDstMip4;
 
-static const uint kPassALdsFloats = ActiveSubgroupMath.kIsWave32Guaranteed ? 8u : 32u;
+static const uint kPassALdsFloats = ActiveSubgroupMath.kIsWave32Guaranteed ? 8u : 256u;
 groupshared float s_WarpMin[kPassALdsFloats];
 
 [ForceInline]
@@ -98,9 +98,27 @@ void hiZBuildPassAMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         uDstMip0[uint2(gx, gy)] = d0;
     }
 
-    // Mip 1 (8x8): 2x2 reduce inside each 8x4 subblock via SHFL.XOR 1, 8 (safe for Wave16/32/64).
-    var d1 = min(d0, WaveReadLaneAt(d0, hwLane ^ 1u));
-    d1 = min(d1, WaveReadLaneAt(d1, hwLane ^ 8u));
+    // Mip 1 (8x8): 2x2 reduce inside each 8x4 subblock.
+    // Wave16/32/64 uses zero-LDS SHFL.XOR 1, 8; SIMD8/smaller (WaveGetLaneCount() < 16) falls back to LDS
+    // so WaveReadLaneAt never indexes lanes >= WaveGetLaneCount().
+    var d1 = d0;
+    if (ActiveSubgroupMath.kIsWave32Guaranteed || WaveGetLaneCount() >= 16u)
+    {
+        d1 = min(d0, WaveReadLaneAt(d0, hwLane ^ 1u));
+        d1 = min(d1, WaveReadLaneAt(d1, hwLane ^ 8u));
+    }
+    else
+    {
+        s_WarpMin[gtid] = d0;
+        GroupMemoryBarrierWithGroupSync();
+        if ((lane & 9u) == 0u)
+        {
+            d1 = min(
+                min(d0, s_WarpMin[gtid ^ 1u]),
+                min(s_WarpMin[gtid ^ 8u], s_WarpMin[gtid ^ 9u]));
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
     let dstW1 = max(1u, pc.baseW >> 1u);
     let dstH1 = max(1u, pc.baseH >> 1u);
     if ((lane & 9u) == 0u)
@@ -198,24 +216,25 @@ void hiZBuildPassAMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     }
     else
     {
-        // Generic SIMD16+ fallback (never XORs with >= 16): stores 4x2 halves into 128 B LDS.
-        let d4x2 = min(d1, WaveReadLaneAt(d1, hwLane ^ 2u));
-        if ((lane & 11u) == 0u)
+        // Generic SIMD8/Wave16/Wave32/Wave64 LDS fallback (zero WaveReadLaneAt):
+        // stores all 64 Mip 1 texels (8x8) into s_WarpMin[0..63].
+        if ((lane & 9u) == 0u)
         {
-            let halfIdx = (warpId << 2u) | ((lane >> 3u) & 2u) | ((lane >> 2u) & 1u);
-            s_WarpMin[halfIdx] = d4x2;
+            let mx1 = lx >> 1u;
+            let my1 = ly >> 1u;
+            s_WarpMin[(my1 << 3u) | mx1] = d1;
         }
         GroupMemoryBarrierWithGroupSync();
 
-        // Threads 0..15 complete Mip 2 (4x4), write back into s_WarpMin[0..15] for Mip 3/4.
+        // Threads 0..15 complete Mip 2 (4x4), write into disjoint s_WarpMin[64..79] for Mip 3/4.
         if (gtid < 16u)
         {
             let mx2 = gtid & 3u;
             let my2 = gtid >> 2u;
-            let wId = (my2 << 1u) | (mx2 >> 1u);
-            let col = mx2 & 1u;
-            let baseIdx = (wId << 2u) | col;
-            var d2 = min(s_WarpMin[baseIdx], s_WarpMin[baseIdx | 2u]);
+            let r0 = ((my2 << 1u) << 3u) + (mx2 << 1u);
+            var d2 = min(
+                min(s_WarpMin[r0], s_WarpMin[r0 + 1u]),
+                min(s_WarpMin[r0 + 8u], s_WarpMin[r0 + 9u]));
             let tx2 = (wgid.x << 2u) | mx2;
             let ty2 = (wgid.y << 2u) | my2;
             if (tx2 < dstW2 && ty2 < dstH2)
@@ -230,7 +249,7 @@ void hiZBuildPassAMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             {
                 d2 = 1.0;
             }
-            s_WarpMin[16u + gtid] = d2;
+            s_WarpMin[64u + gtid] = d2;
         }
         GroupMemoryBarrierWithGroupSync();
 
@@ -238,7 +257,7 @@ void hiZBuildPassAMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         {
             let mx3 = gtid & 1u;
             let my3 = gtid >> 1u;
-            let r0 = 16u + ((my3 << 1u) << 2u) + (mx3 << 1u);
+            let r0 = 64u + ((my3 << 1u) << 2u) + (mx3 << 1u);
             var d3 = min(
                 min(s_WarpMin[r0], s_WarpMin[r0 + 1u]),
                 min(s_WarpMin[r0 + 4u], s_WarpMin[r0 + 5u]));

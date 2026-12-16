@@ -15,6 +15,7 @@ import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
+import dev.voxelc.testutil.SpirvTestAssertions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -31,7 +32,9 @@ import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -46,6 +49,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -70,8 +74,14 @@ final class ShaderStaticMetricsReportTest {
     private static final Pattern SMEM_PATTERN = Pattern.compile("(\\d+)\\s+bytes\\s+smem");
     private static final Pattern SM_NUMBER_PATTERN = Pattern.compile("sm_(\\d+)");
     private static final Pattern PTX_TARGET_PATTERN = Pattern.compile("^\\s*\\.target\\s+(sm_\\d+)", Pattern.MULTILINE);
+    private static final Pattern WAVE_READ_LANE_XOR_PATTERN =
+            Pattern.compile("WaveReadLaneAt\\s*\\([^;)]*\\^\\s*(\\d+)u?");
+    private static final Pattern WAVE_LANE_COUNT_GE_PATTERN =
+            Pattern.compile("WaveGetLaneCount\\s*\\(\\s*\\)\\s*>=\\s*(\\d+)u?");
+    private static final Pattern POSITIVE_WAVE32_GUARD_PATTERN =
+            Pattern.compile("(?<!\\!)\\b(?:ActiveSubgroupMath\\s*\\.\\s*)?(?:isWave32\\s*\\(\\s*\\)|isWave32|kIsWave32Guaranteed)\\b");
 
-    // Selected SPIR-V opcodes for static complexity profiling (SFU ops delegated to SpirvInspector).
+    // Selected SPIR-V opcodes and capability IDs for static complexity and cross-vendor subgroup lint.
     private static final int OP_BRANCH_CONDITIONAL = 250;
     private static final int OP_SWITCH = 251;
     private static final int OP_CONTROL_BARRIER = 224;
@@ -81,7 +91,23 @@ final class ShaderStaticMetricsReportTest {
     private static final int OP_IMAGE_READ = 98;
     private static final int OP_IMAGE_WRITE = 99;
     private static final int OP_ATOMIC_FIRST = 227;
+    private static final int OP_ATOMIC_OR = 241;
     private static final int OP_ATOMIC_LAST = 244;
+    private static final int OP_GROUP_NON_UNIFORM_SHUFFLE = 345;
+    private static final int OP_GROUP_NON_UNIFORM_SHUFFLE_XOR = 346;
+
+    private static final int CAPABILITY_FLOAT16 = 9;
+    private static final int CAPABILITY_INT16 = 22;
+    private static final int CAPABILITY_STORAGE_BUFFER_16BIT_ACCESS = 4433;
+    private static final int CAPABILITY_STORAGE_UNIFORM_16 = 4434;
+    private static final int CAPABILITY_STORAGE_PUSH_CONSTANT_16 = 4435;
+    private static final int CAPABILITY_STORAGE_INPUT_OUTPUT_16 = 4436;
+
+    private static final Set<ComputePassId> WAVE32_BALLOT_FALLBACK_PASSES = Set.of(
+            ComputePassId.RASTER_LARRABEE,
+            ComputePassId.RASTER_LARRABEE_CUTOUT,
+            ComputePassId.RASTER_TRANSLUCENT);
+    private static final Path SHADERS_ROOT = Path.of("src/main/resources/assets/voxelc/shaders");
 
     private static final Set<String> COLD_DEBUG_PASSES = Set.of("DEBUG_BLIT");
     /** Hot passes warn above 1.0x SPIR-V instruction/branch budget and hard-fail only on runaway inlining (>1.20x). */
@@ -239,6 +265,475 @@ final class ShaderStaticMetricsReportTest {
         SpirvStats blitVoxelStats = analyzeSpirv(blitVoxel.bytecode());
         assertTrue(blitVoxelStats.sfuOps() > 0,
                 "Expected non-zero SFU ops in blit_voxel SPIR-V (OpFDiv / GLSL Length/Distance/Normalize/Pow)");
+    }
+
+    @Test
+    void compilesAllPassesAcrossAllBackendProfilesAndSubgroupModesWithoutHazards() throws IOException {
+        BackendProfile[] profiles = BackendProfile.values();
+        ComputePassId[] passes = ComputePassId.values();
+        assertEquals(3, profiles.length, "Expected 3 BackendProfile entries");
+        assertEquals(18, passes.length, "Expected 18 ComputePassId compute passes");
+
+        List<String> violations = new ArrayList<>();
+        int compiledVariants = 0;
+        for (BackendProfile profile : profiles) {
+            boolean[] subgroupModes = {true, false};
+            for (boolean supportsWave32 : subgroupModes) {
+                boolean effectiveWave32 = profile.usesWave32FastPath() && supportsWave32;
+                VirtualShaderOverlay overlay = BackendConfigGenerator.generateOverlay(profile, supportsWave32, false);
+                String modeTag = "reqW32=" + supportsWave32 + "->" + (effectiveWave32 ? "Wave32" : "SubgroupGeneric");
+                for (ComputePassId pass : passes) {
+                    String moduleName = stripSlangSuffix(pass.shaderPath());
+                    String label = pass.name() + "[" + profile.name() + "/" + modeTag + "]";
+                    CompiledArtifact artifact = compiler.compile(CompileRequest.classpath(
+                            moduleName,
+                            pass.entryPoint(),
+                            ShaderStage.COMPUTE,
+                            ShaderCompileOptions.spirv15(pass.compileMacros(), overlay)));
+                    byte[] spirv = artifact.bytecode();
+                    SpirvTestAssertions.assertValidSpirv(spirv);
+                    SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
+                    assertFalse(SpirvTestAssertions.extractEntryPointNames(spirv).isEmpty(),
+                            "Missing SPIR-V OpEntryPoint for " + label);
+
+                    ShaderReflection reflection = SpirvInspector.inspect(spirv);
+                    assertFalse(reflection.workgroupSize().isEmpty(), "Missing LocalSize for " + label);
+                    assertFalse(reflection.bindings().isEmpty(), "Missing descriptor bindings for " + label);
+
+                    Set<Integer> capabilities = SpirvTestAssertions.extractCapabilities(spirv);
+                    violations.addAll(findCapabilityViolations(capabilities, profile, label));
+                    if (SpirvTestAssertions.countOpcode(spirv, SpirvTestAssertions.OP_GROUP_NON_UNIFORM_PARTITION_NV) > 0) {
+                        violations.add(label + ": forbidden OpGroupNonUniformPartitionNV");
+                    }
+                    violations.addAll(findSpirvSubgroupViolations(spirv, reflection, pass, effectiveWave32, label));
+                    compiledVariants++;
+                }
+            }
+        }
+        assertEquals(passes.length * profiles.length * 2, compiledVariants);
+
+        violations.addAll(lintShaderTreeForSubgroupHazards(SHADERS_ROOT));
+        assertTrue(violations.isEmpty(),
+                "Cross-vendor SPIR-V / subgroup static lint violations:\n - " + String.join("\n - ", violations));
+    }
+
+    @Test
+    void subgroupAndCapabilityLintRejectsPlantedHazards() {
+        List<String> unguardedBallot = findSubgroupSourceHazards("planted_ballot.slang", """
+                void main() {
+                    let mask = WaveActiveBallot(covered).x & 0xFFu;
+                }
+                """);
+        assertFalse(unguardedBallot.isEmpty(), "Must reject unguarded WaveActiveBallot");
+
+        List<String> negatedBallot = findSubgroupSourceHazards("negated_ballot.slang", """
+                void main() {
+                    if (!isWave32) {
+                        let mask = WaveActiveBallot(covered).x & 0xFFu;
+                    }
+                }
+                """);
+        assertFalse(negatedBallot.isEmpty(), "Must reject WaveActiveBallot inside negated !isWave32 branch");
+
+        List<String> guardedBallot = findSubgroupSourceHazards("guarded_ballot.slang", """
+                void main() {
+                    if (isWave32) {
+                        let mask = WaveActiveBallot(covered).x & 0xFFu;
+                    }
+                }
+                """);
+        assertTrue(guardedBallot.isEmpty(), "Guarded WaveActiveBallot should pass: " + guardedBallot);
+
+        List<String> singleLineGuardedBallot = findSubgroupSourceHazards("single_line_ballot.slang",
+                "void main() { if (isWave32) { let m = WaveActiveBallot(covered).x; } }");
+        assertTrue(singleLineGuardedBallot.isEmpty(),
+                "Single-line guarded WaveActiveBallot should pass: " + singleLineGuardedBallot);
+
+        List<String> unguardedXor8 = findSubgroupSourceHazards("planted_xor8.slang", """
+                void main() {
+                    d1 = min(d1, WaveReadLaneAt(d1, hwLane ^ 8u));
+                }
+                """);
+        assertFalse(unguardedXor8.isEmpty(), "Must reject unguarded WaveReadLaneAt(..., ^ 8u)");
+
+        List<String> weakGuardXor8 = findSubgroupSourceHazards("weak_guard_xor8.slang", """
+                void main() {
+                    if (WaveGetLaneCount() >= 8u) {
+                        d1 = min(d1, WaveReadLaneAt(d1, hwLane ^ 8u));
+                    }
+                }
+                """);
+        assertFalse(weakGuardXor8.isEmpty(), "Must reject ^ 8u under insufficient WaveGetLaneCount() >= 8u guard");
+
+        List<String> guardedXor8 = findSubgroupSourceHazards("guarded_xor8.slang", """
+                void main() {
+                    if (ActiveSubgroupMath.kIsWave32Guaranteed || WaveGetLaneCount() >= 16u) {
+                        d1 = min(d1, WaveReadLaneAt(d1, hwLane ^ 8u));
+                    }
+                }
+                """);
+        assertTrue(guardedXor8.isEmpty(), "Properly guarded ^ 8u should pass: " + guardedXor8);
+
+        assertFalse(findCapabilityViolations(Set.of(CAPABILITY_FLOAT16), BackendProfile.IMR_SSBO_MINMAX, "t").isEmpty());
+        assertFalse(findCapabilityViolations(Set.of(CAPABILITY_FLOAT16), BackendProfile.BASELINE_SSBO, "t").isEmpty());
+        assertTrue(findCapabilityViolations(Set.of(CAPABILITY_FLOAT16), BackendProfile.IMR_SSBO_MODERN_FP16, "t").isEmpty());
+        assertFalse(findCapabilityViolations(Set.of(CAPABILITY_INT16), BackendProfile.IMR_SSBO_MODERN_FP16, "t").isEmpty());
+        assertFalse(findCapabilityViolations(
+                Set.of(CAPABILITY_STORAGE_BUFFER_16BIT_ACCESS), BackendProfile.IMR_SSBO_MODERN_FP16, "t").isEmpty());
+    }
+
+    @Test
+    void emitsCiStaticOnlyBannerWhenOfflineIsaToolsAbsent() {
+        List<PassMetrics> sampleRows = List.of(new PassMetrics(
+                ComputePassId.CLEAR,
+                new SpirvStats(400, 100, 80, 4, 0, 0, 0, 0, 64, 0, 8, 0),
+                PtxStats.ptxOnly(512),
+                RgaStats.unavailable("no rga")));
+
+        String ciReport = formatMarkdownReport(
+                BackendProfile.IMR_SSBO_MINMAX, "sm_61", false, "gfx1100", false, sampleRows);
+        assertTrue(ciReport.contains("[CI_STATIC_ONLY]"),
+                "Report must emit explicit [CI_STATIC_ONLY] banner when both ptxas and rga are absent");
+
+        String localPtxReport = formatMarkdownReport(
+                BackendProfile.IMR_SSBO_MINMAX, "sm_61", true, "gfx1100", false, sampleRows);
+        assertFalse(localPtxReport.contains("[CI_STATIC_ONLY]"),
+                "Report must not emit [CI_STATIC_ONLY] banner when ptxas offline ISA verification is active");
+    }
+
+    @Test
+    void hiZPassASimd8LdsFallbackMatchesExactMinAcrossAll256PixelImpulses() {
+        // Exhaustively plant a single 0.0f minimum at every (px, py) in a 16x16 workgroup (all others 1.0f)
+        // and verify hiz_build_pass_a.slang's SIMD8/generic LDS index mapping routes it to the exact mip 1..4 ancestor.
+        float[] sWarpMin = new float[256];
+        float[] d1 = new float[256];
+        for (int py = 0; py < 16; py++) {
+            for (int px = 0; px < 16; px++) {
+                for (int gtid = 0; gtid < 256; gtid++) {
+                    int warpId = gtid >>> 5;
+                    int lane = gtid & 31;
+                    int lx = ((warpId & 1) << 3) | (lane & 7);
+                    int ly = ((warpId >>> 1) << 2) | (lane >>> 3);
+                    sWarpMin[gtid] = (lx == px && ly == py) ? 0.0f : 1.0f;
+                }
+                for (int gtid = 0; gtid < 256; gtid++) {
+                    if ((gtid & 9) == 0) {
+                        d1[gtid] = Math.min(
+                                Math.min(sWarpMin[gtid], sWarpMin[gtid ^ 1]),
+                                Math.min(sWarpMin[gtid ^ 8], sWarpMin[gtid ^ 9]));
+                    }
+                }
+                for (int gtid = 0; gtid < 256; gtid++) {
+                    if ((gtid & 9) == 0) {
+                        int warpId = gtid >>> 5;
+                        int lane = gtid & 31;
+                        int mx1 = (((warpId & 1) << 3) | (lane & 7)) >>> 1;
+                        int my1 = (((warpId >>> 1) << 2) | (lane >>> 3)) >>> 1;
+                        float expectedMip1 = (mx1 == (px >>> 1) && my1 == (py >>> 1)) ? 0.0f : 1.0f;
+                        assertEquals(expectedMip1, d1[gtid], "Mip 1 mismatch for impulse (" + px + "," + py + ")");
+                        sWarpMin[(my1 << 3) | mx1] = d1[gtid];
+                    }
+                }
+                for (int gtid = 0; gtid < 16; gtid++) {
+                    int mx2 = gtid & 3;
+                    int my2 = gtid >>> 2;
+                    int r0 = ((my2 << 1) << 3) + (mx2 << 1);
+                    float d2 = Math.min(
+                            Math.min(sWarpMin[r0], sWarpMin[r0 + 1]),
+                            Math.min(sWarpMin[r0 + 8], sWarpMin[r0 + 9]));
+                    float expectedMip2 = (mx2 == (px >>> 2) && my2 == (py >>> 2)) ? 0.0f : 1.0f;
+                    assertEquals(expectedMip2, d2, "Mip 2 mismatch for impulse (" + px + "," + py + ")");
+                    sWarpMin[64 + gtid] = d2;
+                }
+                for (int gtid = 0; gtid < 4; gtid++) {
+                    int mx3 = gtid & 1;
+                    int my3 = gtid >>> 1;
+                    int r0 = 64 + ((my3 << 1) << 2) + (mx3 << 1);
+                    float d3 = Math.min(
+                            Math.min(sWarpMin[r0], sWarpMin[r0 + 1]),
+                            Math.min(sWarpMin[r0 + 4], sWarpMin[r0 + 5]));
+                    float expectedMip3 = (mx3 == (px >>> 3) && my3 == (py >>> 3)) ? 0.0f : 1.0f;
+                    assertEquals(expectedMip3, d3, "Mip 3 mismatch for impulse (" + px + "," + py + ")");
+                    sWarpMin[gtid] = d3;
+                }
+                float d4 = Math.min(Math.min(sWarpMin[0], sWarpMin[1]), Math.min(sWarpMin[2], sWarpMin[3]));
+                assertEquals(0.0f, d4, "Mip 4 mismatch for impulse (" + px + "," + py + ")");
+            }
+        }
+    }
+
+    private static List<String> findCapabilityViolations(
+            Set<Integer> capabilities,
+            BackendProfile profile,
+            String label) {
+        List<String> violations = new ArrayList<>();
+        if (!profile.usesFastHalf() && capabilities.contains(CAPABILITY_FLOAT16)) {
+            violations.add(label + ": unexpected OpCapability Float16 (9) on FP32 profile");
+        }
+        if (capabilities.contains(CAPABILITY_INT16)) {
+            violations.add(label + ": unexpected OpCapability Int16 (22)");
+        }
+        if (capabilities.contains(CAPABILITY_STORAGE_BUFFER_16BIT_ACCESS)
+                || capabilities.contains(CAPABILITY_STORAGE_UNIFORM_16)
+                || capabilities.contains(CAPABILITY_STORAGE_PUSH_CONSTANT_16)
+                || capabilities.contains(CAPABILITY_STORAGE_INPUT_OUTPUT_16)) {
+            violations.add(label + ": unexpected 16-bit storage/IO SPIR-V capability");
+        }
+        if (capabilities.contains(SpirvTestAssertions.CAPABILITY_GROUP_NON_UNIFORM_PARTITIONED_NV)) {
+            violations.add(label + ": forbidden vendor OpCapability GroupNonUniformPartitionedNV (5297)");
+        }
+        return violations;
+    }
+
+    private static List<String> findSpirvSubgroupViolations(
+            byte[] spirv,
+            ShaderReflection reflection,
+            ComputePassId pass,
+            boolean effectiveWave32,
+            String label) {
+        List<String> violations = new ArrayList<>();
+        boolean usesSubgroupSize = SpirvTestAssertions.hasBuiltInDecoration(
+                spirv, SpirvTestAssertions.BUILT_IN_SUBGROUP_SIZE);
+        int shuffleOps = SpirvTestAssertions.countOpcode(spirv, OP_GROUP_NON_UNIFORM_SHUFFLE)
+                + SpirvTestAssertions.countOpcode(spirv, OP_GROUP_NON_UNIFORM_SHUFFLE_XOR);
+        int atomicOrOps = SpirvTestAssertions.countOpcode(spirv, OP_ATOMIC_OR);
+
+        if (!effectiveWave32) {
+            if (shuffleOps > 0 && !usesSubgroupSize) {
+                violations.add(label + ": SubgroupGeneric emits subgroup shuffle without BuiltIn SubgroupSize guard");
+            }
+            if (pass == ComputePassId.HIZ_BUILD_PASS_A && reflection.sharedMemoryBytes() < 512) {
+                violations.add(label + ": HIZ_BUILD_PASS_A SubgroupGeneric LDS too small for SIMD8 fallback ("
+                        + reflection.sharedMemoryBytes() + " B)");
+            }
+            if (WAVE32_BALLOT_FALLBACK_PASSES.contains(pass)) {
+                if (!usesSubgroupSize) {
+                    violations.add(label + ": SubgroupGeneric missing BuiltIn SubgroupSize guard for ballot fallback");
+                }
+                if (atomicOrOps == 0) {
+                    violations.add(label + ": SubgroupGeneric missing InterlockedOr (OpAtomicOr) mask fallback");
+                }
+            }
+        } else {
+            if (pass == ComputePassId.HIZ_BUILD_PASS_A) {
+                if (reflection.sharedMemoryBytes() > 32) {
+                    violations.add(label + ": HIZ_BUILD_PASS_A Wave32 LDS regressed ("
+                            + reflection.sharedMemoryBytes() + " B > 32 B)");
+                }
+                if (usesSubgroupSize) {
+                    violations.add(label + ": HIZ_BUILD_PASS_A Wave32 failed to DCE SubgroupSize runtime check");
+                }
+            }
+            if (pass == ComputePassId.RASTER_TRANSLUCENT && usesSubgroupSize) {
+                violations.add(label + ": RASTER_TRANSLUCENT Wave32 failed to DCE SubgroupSize runtime check");
+            }
+        }
+        return violations;
+    }
+
+    private static List<String> lintShaderTreeForSubgroupHazards(Path shadersRoot) throws IOException {
+        List<String> violations = new ArrayList<>();
+        try (Stream<Path> walk = Files.walk(shadersRoot)) {
+            List<Path> slangFiles = walk.filter(Files::isRegularFile)
+                    .filter(p -> p.getFileName().toString().endsWith(".slang"))
+                    .sorted()
+                    .toList();
+            for (Path file : slangFiles) {
+                String rel = shadersRoot.relativize(file).toString().replace('\\', '/');
+                if ("common/backend_interfaces.slang".equals(rel)) {
+                    continue;
+                }
+                String source = Files.readString(file, StandardCharsets.UTF_8);
+                violations.addAll(findSubgroupSourceHazards(rel, source));
+            }
+        }
+        return violations;
+    }
+
+    static List<String> findSubgroupSourceHazards(String fileLabel, String source) {
+        String stripped = stripSlangComments(source);
+        List<String> violations = new ArrayList<>();
+        Deque<String> scopeGuards = new ArrayDeque<>();
+        String pendingIfGuard = "";
+        int len = stripped.length();
+        int line = 1;
+        int segmentStart = 0;
+
+        for (int i = 0; i < len; i++) {
+            char c = stripped.charAt(i);
+            if (c == '\n') {
+                checkSubgroupSegmentHazards(
+                        fileLabel, line, stripped.substring(segmentStart, i), scopeGuards, pendingIfGuard, violations);
+                line++;
+                segmentStart = i + 1;
+                continue;
+            }
+            if (c == 'i' && i + 1 < len && stripped.charAt(i + 1) == 'f'
+                    && isWordBoundaryBefore(stripped, i) && isWordBoundaryAfter(stripped, i + 2)) {
+                int openParen = skipWhitespace(stripped, i + 2);
+                if (openParen < len && stripped.charAt(openParen) == '(') {
+                    int closeParen = findMatchingParen(stripped, openParen);
+                    if (closeParen > openParen) {
+                        pendingIfGuard = stripped.substring(openParen + 1, closeParen).replaceAll("\\s+", " ").trim();
+                    }
+                }
+            } else if (c == '{') {
+                checkSubgroupSegmentHazards(
+                        fileLabel, line, stripped.substring(segmentStart, i), scopeGuards, "", violations);
+                scopeGuards.push(pendingIfGuard);
+                pendingIfGuard = "";
+                segmentStart = i + 1;
+            } else if (c == '}') {
+                checkSubgroupSegmentHazards(
+                        fileLabel, line, stripped.substring(segmentStart, i), scopeGuards, pendingIfGuard, violations);
+                if (!scopeGuards.isEmpty()) {
+                    scopeGuards.pop();
+                }
+                pendingIfGuard = "";
+                segmentStart = i + 1;
+            } else if (c == ';') {
+                checkSubgroupSegmentHazards(
+                        fileLabel, line, stripped.substring(segmentStart, i), scopeGuards, pendingIfGuard, violations);
+                pendingIfGuard = "";
+                segmentStart = i + 1;
+            }
+        }
+        if (segmentStart < len) {
+            checkSubgroupSegmentHazards(
+                    fileLabel, line, stripped.substring(segmentStart), scopeGuards, pendingIfGuard, violations);
+        }
+        return violations;
+    }
+
+    private static void checkSubgroupSegmentHazards(
+            String fileLabel,
+            int lineNumber,
+            String segmentText,
+            Deque<String> scopeGuards,
+            String pendingIfGuard,
+            List<String> violations) {
+        if (segmentText.contains("WaveActiveBallot(") && !hasWave32Guard(scopeGuards, pendingIfGuard)) {
+            violations.add(fileLabel + ":" + lineNumber
+                    + ": unguarded WaveActiveBallot outside isWave32 / kIsWave32Guaranteed branch");
+        }
+        Matcher xorMatcher = WAVE_READ_LANE_XOR_PATTERN.matcher(segmentText);
+        while (xorMatcher.find()) {
+            int xorMask = Integer.parseInt(xorMatcher.group(1));
+            if (xorMask >= 4 && !hasLaneWidthGuardForXor(scopeGuards, pendingIfGuard, xorMask)) {
+                violations.add(fileLabel + ":" + lineNumber
+                        + ": unguarded WaveReadLaneAt(..., ^ " + xorMask + ") hazard for narrow subgroups");
+            }
+        }
+    }
+
+    private static boolean isPositiveWave32Guard(String guard) {
+        if (guard == null || guard.isEmpty()) {
+            return false;
+        }
+        String compact = guard.replaceAll("!\\s+", "!");
+        return POSITIVE_WAVE32_GUARD_PATTERN.matcher(compact).find();
+    }
+
+    private static boolean hasWave32Guard(Deque<String> scopeGuards, String pendingIfGuard) {
+        if (isPositiveWave32Guard(pendingIfGuard)) {
+            return true;
+        }
+        for (String guard : scopeGuards) {
+            if (isPositiveWave32Guard(guard)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean guardSatisfiesXor(String guard, int minRequiredLanes) {
+        if (guard == null || guard.isEmpty()) {
+            return false;
+        }
+        if (isPositiveWave32Guard(guard)) {
+            if (!guard.contains("||")) {
+                return true;
+            }
+            // For compound "kIsWave32Guaranteed || WaveGetLaneCount() >= N", also verify N >= minRequiredLanes.
+            Matcher m = WAVE_LANE_COUNT_GE_PATTERN.matcher(guard);
+            return m.find() && Integer.parseInt(m.group(1)) >= minRequiredLanes;
+        }
+        Matcher m = WAVE_LANE_COUNT_GE_PATTERN.matcher(guard);
+        return m.find() && Integer.parseInt(m.group(1)) >= minRequiredLanes;
+    }
+
+    private static boolean hasLaneWidthGuardForXor(Deque<String> scopeGuards, String pendingIfGuard, int xorMask) {
+        int minRequiredLanes = Integer.highestOneBit(xorMask) << 1;
+        if (guardSatisfiesXor(pendingIfGuard, minRequiredLanes)) {
+            return true;
+        }
+        for (String guard : scopeGuards) {
+            if (guardSatisfiesXor(guard, minRequiredLanes)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String stripSlangComments(String source) {
+        StringBuilder out = new StringBuilder(source.length());
+        int len = source.length();
+        for (int i = 0; i < len; i++) {
+            char c = source.charAt(i);
+            if (c == '/' && i + 1 < len && source.charAt(i + 1) == '/') {
+                i += 2;
+                while (i < len && source.charAt(i) != '\n') {
+                    i++;
+                }
+                if (i < len) {
+                    out.append('\n');
+                }
+            } else if (c == '/' && i + 1 < len && source.charAt(i + 1) == '*') {
+                i += 2;
+                while (i + 1 < len && !(source.charAt(i) == '*' && source.charAt(i + 1) == '/')) {
+                    if (source.charAt(i) == '\n') {
+                        out.append('\n');
+                    }
+                    i++;
+                }
+                i++;
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
+    private static boolean isWordBoundaryBefore(String text, int index) {
+        return index == 0 || !Character.isJavaIdentifierPart(text.charAt(index - 1));
+    }
+
+    private static boolean isWordBoundaryAfter(String text, int index) {
+        return index >= text.length() || !Character.isJavaIdentifierPart(text.charAt(index));
+    }
+
+    private static int skipWhitespace(String text, int index) {
+        int i = index;
+        while (i < text.length() && Character.isWhitespace(text.charAt(i))) {
+            i++;
+        }
+        return i;
+    }
+
+    private static int findMatchingParen(String text, int openIndex) {
+        int depth = 0;
+        for (int i = openIndex; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+                if (depth == 0) {
+                    return i;
+                }
+            }
+        }
+        return -1;
     }
 
     private static void assertBaselineMetrics(
@@ -751,6 +1246,11 @@ final class ShaderStaticMetricsReportTest {
 
         StringBuilder sb = new StringBuilder(4096);
         sb.append("\n# VoxelC Compute Shader Static Metrics Report\n\n");
+        if (!ptxasAvailable && !rgaAvailable) {
+            sb.append("> **[CI_STATIC_ONLY]** Offline ISA compilers (`ptxas` and `rga`) are absent on `PATH`. ")
+                    .append("This report verifies SPIR-V static compilation, capabilities, and subgroup guards only ")
+                    .append("and MUST NOT be treated as live GPU ISA / VGPR / spill verification.\n\n");
+        }
         sb.append("- Profile: `").append(profile.name()).append("`\n");
         sb.append("- `ptxas`: ").append(ptxasAvailable ? ("available (`" + ptxArch + "`)") : "not found on PATH").append('\n');
         sb.append("- `rga` (AMD Radeon GPU Analyzer): ")

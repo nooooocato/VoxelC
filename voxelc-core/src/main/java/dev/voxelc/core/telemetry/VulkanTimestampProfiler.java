@@ -116,6 +116,7 @@ public final class VulkanTimestampProfiler {
     private final int[] slotWrittenPassMask = new int[FRAMES_IN_FLIGHT];
     private final boolean[] slotActive = new boolean[FRAMES_IN_FLIGHT];
     private final long[] scratchResults = new long[QUERIES_PER_FRAME * 2];
+    private final double[] scratchTimings = new double[FrameTelemetryRecord.PASS_COUNT];
 
     /** Creates a timestamp profiler with the physical device's {@code limits.timestampPeriod} (ns/tick). */
     public VulkanTimestampProfiler(float timestampPeriodNs) {
@@ -202,7 +203,7 @@ public final class VulkanTimestampProfiler {
 
         int writtenMask = slotWrittenPassMask[slot];
         int measuredMask = 0;
-        double[] timings = new double[FrameTelemetryRecord.PASS_COUNT];
+        double[] timings = scratchTimings;
         Arrays.fill(timings, Double.NaN);
 
         double disjointSumMs = 0.0;

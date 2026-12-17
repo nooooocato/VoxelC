@@ -187,12 +187,17 @@ public final class AsyncTextureCompiler implements AutoCloseable {
         return submitInternal(Objects.requireNonNull(input, "input"), true);
     }
 
+    /** Returns {@code true} iff at least one progressive artifact awaits frame-boundary promotion. */
+    public boolean hasCompleted() {
+        return !completedProgressiveQueue.isEmpty();
+    }
+
     /**
      * Drains up to {@code maxCount} completed progressive compilation artifacts without blocking,
      * intended to be called at Stage-0 frame boundaries for atomic Tier B → Tier A handle swaps.
      */
     public List<CompiledTextureArtifact> drainCompleted(int maxCount) {
-        if (maxCount <= 0) {
+        if (maxCount <= 0 || completedProgressiveQueue.isEmpty()) {
             return List.of();
         }
         List<CompiledTextureArtifact> drained = new ArrayList<>(Math.min(maxCount, 32));

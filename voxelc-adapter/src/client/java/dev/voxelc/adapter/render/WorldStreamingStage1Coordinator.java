@@ -46,16 +46,21 @@ public final class WorldStreamingStage1Coordinator {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
     static final double HORIZON_NEAR_SEAM_LIMIT = 0.82;
-    /** Shared Stage-1 Render-Thread wall-clock envelope ({@code 0.48 ms}) on warm steady/moving frames. */
-    static final long STAGE1_RT_BUDGET_NANOS = 480_000L;
-    static final long STAGE1_SNAP_BUDGET_CAP_NANOS = 220_000L;
+    /** Shared Stage-1 Render-Thread wall-clock envelope ({@code 0.38 ms}) on warm steady/moving frames. */
+    static final long STAGE1_RT_BUDGET_NANOS = 380_000L;
+    /** Bounded fast-catchup Stage-1 wall-clock envelope ({@code 0.65 ms}) during post-teleport grace. */
+    static final long STAGE1_TELEPORT_RT_BUDGET_NANOS = 650_000L;
+    static final long STAGE1_SNAP_BUDGET_CAP_NANOS = 160_000L;
+    static final long STAGE1_TELEPORT_SNAP_BUDGET_CAP_NANOS = 240_000L;
     static final long STAGE1_BOOTSTRAP_SNAP_BUDGET_CAP_NANOS = 450_000L;
-    static final long STAGE1_UPLOAD_BUDGET_CAP_NANOS = 180_000L;
+    static final long STAGE1_UPLOAD_BUDGET_CAP_NANOS = 120_000L;
+    static final long STAGE1_TELEPORT_UPLOAD_BUDGET_CAP_NANOS = 200_000L;
     static final long STAGE1_BOOTSTRAP_UPLOAD_BUDGET_CAP_NANOS = 450_000L;
     static final int POST_TELEPORT_GRACE_FRAMES = 8;
-    private static final long STAGE1_SOLVER_BUDGET_MIN_NANOS = 50_000L;
-    private static final long STAGE1_SOLVER_BUDGET_MAX_NANOS = 180_000L;
-    private static final long STAGE1_RETENTION_DEFER_THRESHOLD_NANOS = 250_000L;
+    static final long STAGE1_SOLVER_BUDGET_MIN_NANOS = 40_000L;
+    static final long STAGE1_SOLVER_BUDGET_MAX_NANOS = 150_000L;
+    static final long STAGE1_TELEPORT_SOLVER_BUDGET_MAX_NANOS = 220_000L;
+    private static final long STAGE1_RETENTION_DEFER_THRESHOLD_NANOS = 200_000L;
     private static final int MAX_CONSECUTIVE_RETENTION_DEFERS = 4;
 
     private final VoxelCControlController controller;
@@ -501,18 +506,29 @@ public final class WorldStreamingStage1Coordinator {
 
     static long resolveStage1SnapshotBudgetNanos(
             boolean initialBootstrap, boolean inTeleportGrace, long remainingStage1Nanos) {
-        if (initialBootstrap || inTeleportGrace) {
+        if (initialBootstrap) {
             return STAGE1_BOOTSTRAP_SNAP_BUDGET_CAP_NANOS;
         }
-        return Math.clamp(remainingStage1Nanos, STAGE1_SOLVER_BUDGET_MIN_NANOS, STAGE1_SNAP_BUDGET_CAP_NANOS);
+        long cap = inTeleportGrace ? STAGE1_TELEPORT_SNAP_BUDGET_CAP_NANOS : STAGE1_SNAP_BUDGET_CAP_NANOS;
+        return Math.clamp(remainingStage1Nanos, STAGE1_SOLVER_BUDGET_MIN_NANOS, cap);
     }
 
     static long resolveStage1UploadBudgetNanos(
             boolean initialBootstrap, boolean inTeleportGrace, long remainingStage1Nanos) {
-        if (initialBootstrap || inTeleportGrace) {
+        if (initialBootstrap) {
             return STAGE1_BOOTSTRAP_UPLOAD_BUDGET_CAP_NANOS;
         }
-        return Math.clamp(remainingStage1Nanos, STAGE1_SOLVER_BUDGET_MIN_NANOS, STAGE1_UPLOAD_BUDGET_CAP_NANOS);
+        long cap = inTeleportGrace ? STAGE1_TELEPORT_UPLOAD_BUDGET_CAP_NANOS : STAGE1_UPLOAD_BUDGET_CAP_NANOS;
+        return Math.clamp(remainingStage1Nanos, STAGE1_SOLVER_BUDGET_MIN_NANOS, cap);
+    }
+
+    static long resolveStage1SolverBudgetNanos(
+            boolean initialBootstrap, boolean inTeleportGrace, long remainingStage1Nanos) {
+        if (initialBootstrap) {
+            return 0L;
+        }
+        long cap = inTeleportGrace ? STAGE1_TELEPORT_SOLVER_BUDGET_MAX_NANOS : STAGE1_SOLVER_BUDGET_MAX_NANOS;
+        return Math.clamp(remainingStage1Nanos, STAGE1_SOLVER_BUDGET_MIN_NANOS, cap);
     }
 
     void updateCoordinatorCameraState(RenderpearlCameraExtractor.CapturedCameraFrame camFrame) {
@@ -530,6 +546,7 @@ public final class WorldStreamingStage1Coordinator {
     }
 
     void executeActiveStage1(
+            long stage1StartNanos,
             long frameIndex,
             RenderpearlCameraExtractor.CapturedCameraFrame camFrame,
             FrameContext frameContext,
@@ -540,7 +557,6 @@ public final class WorldStreamingStage1Coordinator {
             boolean streamingFrozen,
             StreamingFreezeState freezeState,
             int uploadBudget) {
-        long stage1StartNanos = nanoTimeSupplier.getAsLong();
         syncVclodConfig(controller.config());
         updateCoordinatorCameraState(camFrame);
         if (!streamingFrozen && freezeState.consumeReconcilePending()) {
@@ -652,7 +668,6 @@ public final class WorldStreamingStage1Coordinator {
         }
         int camCx = Math.floorDiv((int) Math.floor(ringCamX), 16);
         int camCz = Math.floorDiv((int) Math.floor(ringCamZ), 16);
-        long stage1Deadline = stage1StartNanos + STAGE1_RT_BUDGET_NANOS;
         double maxArenaUtil = gpuSession.isArenaReady() ? gpuSession.maxArenaPoolUtilization() : 0.0;
         boolean isTeleport = lastCameraChunkX != Integer.MIN_VALUE
                 && Math.max(Math.abs(camCx - lastCameraChunkX), Math.abs(camCz - lastCameraChunkZ)) >= 4;
@@ -666,7 +681,8 @@ public final class WorldStreamingStage1Coordinator {
         boolean initialBootstrap = lastCameraChunkX == Integer.MIN_VALUE
                 || !gpuSession.isArenaReady()
                 || gpuSession.residentSections() < 256;
-        boolean bypassEnvelope = inTeleportGrace || initialBootstrap || maxArenaUtil >= VmaRegionArena.PRESSURE_HIGH_WATER;
+        long stage1Deadline = stage1StartNanos
+                + (inTeleportGrace ? STAGE1_TELEPORT_RT_BUDGET_NANOS : STAGE1_RT_BUDGET_NANOS);
 
         boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
         boolean hasHighPrioDirty = streamDriver.scheduler().residency().hasHighPriorityDirty();
@@ -697,10 +713,8 @@ public final class WorldStreamingStage1Coordinator {
             lastCameraChunkX = camCx;
             lastCameraChunkZ = camCz;
             lastEffectiveLiveRd = effectiveLiveRd;
-            long solverBudgetNanos = bypassEnvelope
-                    ? 0L
-                    : Math.clamp(stage1Deadline - nanoTimeSupplier.getAsLong(),
-                            STAGE1_SOLVER_BUDGET_MIN_NANOS, STAGE1_SOLVER_BUDGET_MAX_NANOS);
+            long solverBudgetNanos = resolveStage1SolverBudgetNanos(
+                    initialBootstrap, inTeleportGrace, stage1Deadline - nanoTimeSupplier.getAsLong());
             ClientLevel activeLevel = mc.level;
             NestedMonotoneResidencyController.StepResult step = retainedLod0Tracker.reconcileAndStepHorizon(
                     frameIndex,
@@ -724,7 +738,10 @@ public final class WorldStreamingStage1Coordinator {
             }
             if (!streamingFrozen && frameIndex != lastUnfreezeReconcileFrame) {
                 long stage1Elapsed = nanoTimeSupplier.getAsLong() - stage1StartNanos;
-                boolean deferRetention = !bypassEnvelope
+                boolean deferRetention = !initialBootstrap
+                        && !inTeleportGrace
+                        && maxArenaUtil < VmaRegionArena.PRESSURE_HIGH_WATER
+                        && retainedLod0Tracker.retainedCount() <= 64
                         && stage1Elapsed > STAGE1_RETENTION_DEFER_THRESHOLD_NANOS
                         && consecutiveRetentionDefers < MAX_CONSECUTIVE_RETENTION_DEFERS;
                 if (deferRetention) {

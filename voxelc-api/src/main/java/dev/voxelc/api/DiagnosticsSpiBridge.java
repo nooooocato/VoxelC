@@ -3,6 +3,9 @@ package dev.voxelc.api;
 import dev.voxelc.api.automation.AutomationHostBridge;
 import dev.voxelc.api.automation.ForeignAutomationHostBridge;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -38,6 +41,126 @@ final class DiagnosticsSpiBridge {
     private static volatile CachedAdapter<ControlHostBridge> cachedHost;
     private static volatile CachedAdapter<ShaderInspectionSink> cachedShaderSink;
     private static volatile CachedAdapter<AutomationHostBridge> cachedAutomationHost;
+    private static volatile ForeignRecordConverter cachedRecordConverter;
+
+    private static final MethodType RECORD_CTOR_TYPE = MethodType.methodType(
+            Object.class,
+            long.class, Object.class, double.class, double.class,
+            int.class, double[].class, int[].class,
+            double.class, double.class, int.class, int.class,
+            int.class, int.class, long.class,
+            int.class, int.class, long.class,
+            boolean.class, Object.class,
+            int.class, int.class);
+
+    private static final class ForeignRecordConverter {
+        final ClassLoader targetLoader;
+        final Class<?> targetRecordClass;
+        final Object[] foreignModes;
+        final Constructor<?> hwCtor;
+        final int hwParamCount;
+        final Constructor<?> recordCtor;
+        final MethodHandle recordCtorHandle;
+        private volatile HardwareSnapshot lastLocalHw;
+        private volatile Object lastForeignHw;
+
+        ForeignRecordConverter(ClassLoader targetLoader) throws ReflectiveOperationException {
+            this.targetLoader = targetLoader;
+            this.targetRecordClass = Class.forName(FrameTelemetryRecord.class.getName(), false, targetLoader);
+            Class<?> targetModeEnum = Class.forName(DebugViewMode.class.getName(), false, targetLoader);
+            DebugViewMode[] localModes = DebugViewMode.values();
+            this.foreignModes = new Object[localModes.length];
+            for (int i = 0; i < localModes.length; i++) {
+                this.foreignModes[i] = convertEnumByName(localModes[i], targetModeEnum);
+            }
+            Class<?> targetHwClass = Class.forName(HardwareSnapshot.class.getName(), false, targetLoader);
+            Constructor<?> resolvedHwCtor;
+            int resolvedHwParams;
+            try {
+                resolvedHwCtor = findRecordConstructor(targetHwClass, 19);
+                resolvedHwParams = 19;
+            } catch (NoSuchMethodException _) {
+                resolvedHwCtor = findRecordConstructor(targetHwClass, 18);
+                resolvedHwParams = 18;
+            }
+            this.hwCtor = resolvedHwCtor;
+            this.hwParamCount = resolvedHwParams;
+            this.recordCtor = findRecordConstructor(targetRecordClass, 21);
+            MethodHandle mh = null;
+            try {
+                mh = MethodHandles.publicLookup().unreflectConstructor(this.recordCtor).asType(RECORD_CTOR_TYPE);
+            } catch (IllegalAccessException | RuntimeException _) {
+                mh = null;
+            }
+            this.recordCtorHandle = mh;
+        }
+
+        Object convert(FrameTelemetryRecord rec) throws ReflectiveOperationException {
+            if (targetRecordClass.isInstance(rec)) {
+                return rec;
+            }
+            DebugViewMode mode = rec.viewMode();
+            Object foreignMode = mode != null ? foreignModes[mode.ordinal()] : null;
+            Object foreignHw = convertHardwareSnapshot(rec.hardwareSnapshot());
+            if (recordCtorHandle != null) {
+                try {
+                    return recordCtorHandle.invokeExact(
+                            rec.frameIndex(), foreignMode, rec.frameIntervalMs(), rec.cpuTotalMs(),
+                            rec.measuredPassesMask(), rec.passTimingsMs(), rec.diagnosticCounters(),
+                            rec.gpuTotalMs(), rec.gpuSpanMs(), rec.viewportWidth(), rec.viewportHeight(),
+                            rec.residentSections(), rec.activeSectionSlotBound(), rec.stagingUploadBytes(),
+                            rec.pcieCopyCount(), rec.pcieReadbackCopyCount(), rec.pcieReadbackBytes(),
+                            rec.rasterCountersAvailable(), foreignHw,
+                            rec.dynamicQuadCount(), rec.handQuadCount());
+                } catch (Throwable t) {
+                    if (t instanceof Error err) {
+                        throw err;
+                    }
+                    if (t instanceof RuntimeException re) {
+                        throw re;
+                    }
+                    if (t instanceof ReflectiveOperationException roe) {
+                        throw roe;
+                    }
+                    throw new IllegalStateException("Failed to invoke foreign FrameTelemetryRecord constructor", t);
+                }
+            }
+            return recordCtor.newInstance(
+                    rec.frameIndex(), foreignMode, rec.frameIntervalMs(), rec.cpuTotalMs(),
+                    rec.measuredPassesMask(), rec.passTimingsMs(), rec.diagnosticCounters(),
+                    rec.gpuTotalMs(), rec.gpuSpanMs(), rec.viewportWidth(), rec.viewportHeight(),
+                    rec.residentSections(), rec.activeSectionSlotBound(), rec.stagingUploadBytes(),
+                    rec.pcieCopyCount(), rec.pcieReadbackCopyCount(), rec.pcieReadbackBytes(),
+                    rec.rasterCountersAvailable(), foreignHw,
+                    rec.dynamicQuadCount(), rec.handQuadCount());
+        }
+
+        private Object convertHardwareSnapshot(HardwareSnapshot hw) throws ReflectiveOperationException {
+            if (hw == null) {
+                return null;
+            }
+            if (hw == lastLocalHw && lastForeignHw != null) {
+                return lastForeignHw;
+            }
+            Object converted = hwParamCount == 19
+                    ? hwCtor.newInstance(
+                            hw.gpuName(), hw.vendorId(), hw.architectureTier(), hw.vulkanApiVersion(),
+                            hw.computeUnits(), hw.subgroupSize(), hw.maxSharedMemoryBytes(), hw.dedicatedVramBytes(),
+                            hw.shaderBufferInt64Atomics(), hw.shaderSharedInt64Atomics(), hw.bindlessTextures(),
+                            hw.subgroupSizeControl(), hw.samplerFilterMinmax(), hw.hasPackedDp4a(),
+                            hw.microMaxPixels(), hw.microCutoutMaxPixels(),
+                            hw.heavyTileChunkQuads(), hw.rasterBatchSize(), hw.translucentBatchSize())
+                    : hwCtor.newInstance(
+                            hw.gpuName(), hw.vendorId(), hw.architectureTier(), hw.vulkanApiVersion(),
+                            hw.computeUnits(), hw.subgroupSize(), hw.maxSharedMemoryBytes(), hw.dedicatedVramBytes(),
+                            hw.shaderBufferInt64Atomics(), hw.shaderSharedInt64Atomics(), hw.bindlessTextures(),
+                            hw.subgroupSizeControl(), hw.samplerFilterMinmax(), hw.microMaxPixels(), hw.microCutoutMaxPixels(),
+                            hw.heavyTileChunkQuads(), hw.rasterBatchSize(), hw.translucentBatchSize());
+            lastForeignHw = converted;
+            lastLocalHw = hw;
+            return converted;
+        }
+    }
 
     private DiagnosticsSpiBridge() {
     }
@@ -49,6 +172,7 @@ final class DiagnosticsSpiBridge {
         cachedHost = null;
         cachedShaderSink = null;
         cachedAutomationHost = null;
+        cachedRecordConverter = null;
     }
 
     @SuppressWarnings("unchecked")
@@ -255,41 +379,15 @@ final class DiagnosticsSpiBridge {
 
     static Object convertRecordToForeignLoader(FrameTelemetryRecord rec, ClassLoader targetLoader)
             throws ReflectiveOperationException {
-        Class<?> targetRecordClass = Class.forName(FrameTelemetryRecord.class.getName(), false, targetLoader);
-        if (targetRecordClass.isInstance(rec)) {
+        if (targetLoader == FrameTelemetryRecord.class.getClassLoader()) {
             return rec;
         }
-        Class<?> targetModeEnum = Class.forName(DebugViewMode.class.getName(), false, targetLoader);
-        Class<?> targetHwClass = Class.forName(HardwareSnapshot.class.getName(), false, targetLoader);
-
-        Object foreignMode = convertEnumByName(rec.viewMode(), targetModeEnum);
-        HardwareSnapshot hw = rec.hardwareSnapshot();
-        Object foreignHw;
-        try {
-            foreignHw = findRecordConstructor(targetHwClass, 19).newInstance(
-                    hw.gpuName(), hw.vendorId(), hw.architectureTier(), hw.vulkanApiVersion(),
-                    hw.computeUnits(), hw.subgroupSize(), hw.maxSharedMemoryBytes(), hw.dedicatedVramBytes(),
-                    hw.shaderBufferInt64Atomics(), hw.shaderSharedInt64Atomics(), hw.bindlessTextures(),
-                    hw.subgroupSizeControl(), hw.samplerFilterMinmax(), hw.hasPackedDp4a(),
-                    hw.microMaxPixels(), hw.microCutoutMaxPixels(),
-                    hw.heavyTileChunkQuads(), hw.rasterBatchSize(), hw.translucentBatchSize());
-        } catch (NoSuchMethodException _) {
-            foreignHw = findRecordConstructor(targetHwClass, 18).newInstance(
-                    hw.gpuName(), hw.vendorId(), hw.architectureTier(), hw.vulkanApiVersion(),
-                    hw.computeUnits(), hw.subgroupSize(), hw.maxSharedMemoryBytes(), hw.dedicatedVramBytes(),
-                    hw.shaderBufferInt64Atomics(), hw.shaderSharedInt64Atomics(), hw.bindlessTextures(),
-                    hw.subgroupSizeControl(), hw.samplerFilterMinmax(), hw.microMaxPixels(), hw.microCutoutMaxPixels(),
-                    hw.heavyTileChunkQuads(), hw.rasterBatchSize(), hw.translucentBatchSize());
+        ForeignRecordConverter converter = cachedRecordConverter;
+        if (converter == null || converter.targetLoader != targetLoader) {
+            converter = new ForeignRecordConverter(targetLoader);
+            cachedRecordConverter = converter;
         }
-
-        return findRecordConstructor(targetRecordClass, 21).newInstance(
-                rec.frameIndex(), foreignMode, rec.frameIntervalMs(), rec.cpuTotalMs(),
-                rec.measuredPassesMask(), rec.passTimingsMs(), rec.diagnosticCounters(),
-                rec.gpuTotalMs(), rec.gpuSpanMs(), rec.viewportWidth(), rec.viewportHeight(),
-                rec.residentSections(), rec.activeSectionSlotBound(), rec.stagingUploadBytes(),
-                rec.pcieCopyCount(), rec.pcieReadbackCopyCount(), rec.pcieReadbackBytes(),
-                rec.rasterCountersAvailable(), foreignHw,
-                rec.dynamicQuadCount(), rec.handQuadCount());
+        return converter.convert(rec);
     }
 
     /**

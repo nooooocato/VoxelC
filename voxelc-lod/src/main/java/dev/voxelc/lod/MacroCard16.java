@@ -7,6 +7,7 @@ import dev.voxelc.schema.layout.QuadDirection;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
+import java.util.function.IntFunction;
 import java.util.function.IntUnaryOperator;
 
 /**
@@ -609,6 +610,7 @@ public final class MacroCard16 {
         final int[] counts = new int[1024];
         final int[] offsets = new int[1024];
         final float[] uvScratch = new float[4];
+        final int[] meta3 = new int[3];
         int[] cardIndices = new int[256];
         int[] keys = new int[256];
         int[] orderedIndices = new int[256];
@@ -641,12 +643,40 @@ public final class MacroCard16 {
      */
     public static ExpandedGeneralBytes expandToPackedGeneralBytes(
             int[] cards4, int cardCount, MacroVoxelDownsampler.MaterialUvLookup uvLookup) {
-        if (cards4 == null || cardCount <= 0) {
+        int[] meta = DIRECT_PACK_SCRATCH.get().meta3;
+        byte[][] outHolder = new byte[1][];
+        ByteBuffer dst = expandToPackedGeneralBuffer(cards4, cardCount, uvLookup, byteLen -> {
+            byte[] arr = new byte[byteLen];
+            outHolder[0] = arr;
+            return ByteBuffer.wrap(arr).order(ByteOrder.LITTLE_ENDIAN);
+        }, meta);
+        if (dst == null || meta[0] == 0) {
             return ExpandedGeneralBytes.EMPTY;
+        }
+        return new ExpandedGeneralBytes(outHolder[0], meta[0], meta[2] != 0, meta[1]);
+    }
+
+    /**
+     * Zero-allocation buffer variant expanding packed {@code MacroCard16} records into a caller-provided
+     * little-endian {@link ByteBuffer} supplied by {@code bufferProvider.apply(byteLen)}.
+     * Writes {@code outMeta3[0] = generalQuadCount}, {@code outMeta3[1] = p0Count}, and
+     * {@code outMeta3[2] = hasTranslucent ? 1 : 0}; returns the flipped buffer or {@code null} if empty.
+     */
+    public static ByteBuffer expandToPackedGeneralBuffer(
+            int[] cards4,
+            int cardCount,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            IntFunction<ByteBuffer> bufferProvider,
+            int[] outMeta3) {
+        outMeta3[0] = 0;
+        outMeta3[1] = 0;
+        outMeta3[2] = 0;
+        if (cards4 == null || cardCount <= 0) {
+            return null;
         }
         int clampedCount = Math.min(cardCount, cards4.length / INT_STRIDE);
         if (clampedCount <= 0) {
-            return ExpandedGeneralBytes.EMPTY;
+            return null;
         }
         DirectPackScratch sc = DIRECT_PACK_SCRATCH.get();
         sc.ensureCapacity(clampedCount);
@@ -696,7 +726,7 @@ public final class MacroCard16 {
             validCount++;
         }
         if (validCount == 0) {
-            return ExpandedGeneralBytes.EMPTY;
+            return null;
         }
         int[] emitOrder = validIdx;
         if (!alreadySorted && validCount > 1) {
@@ -712,8 +742,9 @@ public final class MacroCard16 {
             }
             emitOrder = ordered;
         }
-        byte[] outBytes = new byte[validCount * GeneralQuadLayout.BYTE_SIZE];
-        ByteBuffer dst = ByteBuffer.wrap(outBytes).order(ByteOrder.LITTLE_ENDIAN);
+        int byteLen = validCount * GeneralQuadLayout.BYTE_SIZE;
+        ByteBuffer dst = bufferProvider.apply(byteLen);
+        dst.position(0).limit(byteLen);
         float[] uvScratch = sc.uvScratch;
         for (int i = 0; i < validCount; i++) {
             int base = emitOrder[i] * INT_STRIDE;
@@ -723,7 +754,11 @@ public final class MacroCard16 {
             int w3 = cards4[base + 3];
             expandCardToGeneralQuadBuffer(w0, w1, w2, w3, unpackRuntimeMatId16(w1, w3), uvLookup, uvScratch, dst);
         }
-        return new ExpandedGeneralBytes(outBytes, validCount, hasTranslucent, p0Count);
+        dst.position(0).limit(byteLen);
+        outMeta3[0] = validCount;
+        outMeta3[1] = p0Count;
+        outMeta3[2] = hasTranslucent ? 1 : 0;
+        return dst;
     }
 
     /** Copies the active prefix {@code cardCount * 4} into a trimmed {@code int[]}. */

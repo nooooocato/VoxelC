@@ -63,19 +63,21 @@ public final class ShadingUniformsLayout {
     ) {
     }
 
+    private static final ShadingUniforms VANILLA_OVERWORLD_DEFAULTS = new ShadingUniforms(
+            0.75f, 0.84f, 1.0f, 1.0f,
+            192.0f, 256.0f, 192.0f, 256.0f,
+            256.0f, 384.0f, 1.0f, 0.05f,
+            0.60f, 0.60f, 1.00f, 0.50f,
+            0.80f, 0.80f, 512.0f, 0.0f
+    );
+
     /**
      * Returns the vanilla Overworld defaults defined in Spec Section 2.7.
      *
      * @return default {@link ShadingUniforms}
      */
     public static ShadingUniforms vanillaOverworldDefaults() {
-        return new ShadingUniforms(
-                0.75f, 0.84f, 1.0f, 1.0f,
-                192.0f, 256.0f, 192.0f, 256.0f,
-                256.0f, 384.0f, 1.0f, 0.05f,
-                0.60f, 0.60f, 1.00f, 0.50f,
-                0.80f, 0.80f, 512.0f, 0.0f
-        );
+        return VANILLA_OVERWORLD_DEFAULTS;
     }
 
     /**
@@ -87,31 +89,48 @@ public final class ShadingUniformsLayout {
      */
     public static void writeTo(ShadingUniforms u, ByteBuffer buf, int byteOffset) {
         Objects.requireNonNull(u, "u");
+        writeRaw(
+                u.fogR(), u.fogG(), u.fogB(), u.fogA(),
+                u.fogEnvStart(), u.fogEnvEnd(), u.fogRenderStart(), u.fogRenderEnd(),
+                u.skyEnd(), u.cloudEnd(), u.targetIsReversedZ(), u.nearClip(),
+                u.shadePosX(), u.shadeNegX(), u.shadePosY(), u.shadeNegY(),
+                u.shadePosZ(), u.shadeNegZ(), u.depthFar(), u.ambientMin(),
+                buf, byteOffset);
+    }
+
+    /** Zero-allocation primitive writer matching {@link #writeTo(ShadingUniforms, ByteBuffer, int)}. */
+    public static void writeRaw(
+            float fogR, float fogG, float fogB, float fogA,
+            float fogEnvStart, float fogEnvEnd, float fogRenderStart, float fogRenderEnd,
+            float skyEnd, float cloudEnd, float targetIsReversedZ, float nearClip,
+            float shadePosX, float shadeNegX, float shadePosY, float shadeNegY,
+            float shadePosZ, float shadeNegZ, float depthFar, float ambientMin,
+            ByteBuffer buf, int byteOffset) {
         LayoutBuffers.requireWritable(buf, byteOffset, BYTE_SIZE);
-        buf.putFloat(byteOffset + OFFSET_FOG_COLOR, u.fogR());
-        buf.putFloat(byteOffset + OFFSET_FOG_COLOR + 4, u.fogG());
-        buf.putFloat(byteOffset + OFFSET_FOG_COLOR + 8, u.fogB());
-        buf.putFloat(byteOffset + OFFSET_FOG_COLOR + 12, u.fogA());
+        buf.putFloat(byteOffset + OFFSET_FOG_COLOR, fogR);
+        buf.putFloat(byteOffset + OFFSET_FOG_COLOR + 4, fogG);
+        buf.putFloat(byteOffset + OFFSET_FOG_COLOR + 8, fogB);
+        buf.putFloat(byteOffset + OFFSET_FOG_COLOR + 12, fogA);
 
-        buf.putFloat(byteOffset + OFFSET_FOG_DISTANCES, u.fogEnvStart());
-        buf.putFloat(byteOffset + OFFSET_FOG_DISTANCES + 4, u.fogEnvEnd());
-        buf.putFloat(byteOffset + OFFSET_FOG_DISTANCES + 8, u.fogRenderStart());
-        buf.putFloat(byteOffset + OFFSET_FOG_DISTANCES + 12, u.fogRenderEnd());
+        buf.putFloat(byteOffset + OFFSET_FOG_DISTANCES, fogEnvStart);
+        buf.putFloat(byteOffset + OFFSET_FOG_DISTANCES + 4, fogEnvEnd);
+        buf.putFloat(byteOffset + OFFSET_FOG_DISTANCES + 8, fogRenderStart);
+        buf.putFloat(byteOffset + OFFSET_FOG_DISTANCES + 12, fogRenderEnd);
 
-        buf.putFloat(byteOffset + OFFSET_FOG_AND_SKY, u.skyEnd());
-        buf.putFloat(byteOffset + OFFSET_FOG_AND_SKY + 4, u.cloudEnd());
-        buf.putFloat(byteOffset + OFFSET_FOG_AND_SKY + 8, u.targetIsReversedZ());
-        buf.putFloat(byteOffset + OFFSET_FOG_AND_SKY + 12, u.nearClip());
+        buf.putFloat(byteOffset + OFFSET_FOG_AND_SKY, skyEnd);
+        buf.putFloat(byteOffset + OFFSET_FOG_AND_SKY + 4, cloudEnd);
+        buf.putFloat(byteOffset + OFFSET_FOG_AND_SKY + 8, targetIsReversedZ);
+        buf.putFloat(byteOffset + OFFSET_FOG_AND_SKY + 12, nearClip);
 
-        buf.putFloat(byteOffset + OFFSET_SHADE_XY, u.shadePosX());
-        buf.putFloat(byteOffset + OFFSET_SHADE_XY + 4, u.shadeNegX());
-        buf.putFloat(byteOffset + OFFSET_SHADE_XY + 8, u.shadePosY());
-        buf.putFloat(byteOffset + OFFSET_SHADE_XY + 12, u.shadeNegY());
+        buf.putFloat(byteOffset + OFFSET_SHADE_XY, shadePosX);
+        buf.putFloat(byteOffset + OFFSET_SHADE_XY + 4, shadeNegX);
+        buf.putFloat(byteOffset + OFFSET_SHADE_XY + 8, shadePosY);
+        buf.putFloat(byteOffset + OFFSET_SHADE_XY + 12, shadeNegY);
 
-        buf.putFloat(byteOffset + OFFSET_SHADE_Z_AND_DEPTH, u.shadePosZ());
-        buf.putFloat(byteOffset + OFFSET_SHADE_Z_AND_DEPTH + 4, u.shadeNegZ());
-        buf.putFloat(byteOffset + OFFSET_SHADE_Z_AND_DEPTH + 8, u.depthFar());
-        buf.putFloat(byteOffset + OFFSET_SHADE_Z_AND_DEPTH + 12, u.ambientMin());
+        buf.putFloat(byteOffset + OFFSET_SHADE_Z_AND_DEPTH, shadePosZ);
+        buf.putFloat(byteOffset + OFFSET_SHADE_Z_AND_DEPTH + 4, shadeNegZ);
+        buf.putFloat(byteOffset + OFFSET_SHADE_Z_AND_DEPTH + 8, depthFar);
+        buf.putFloat(byteOffset + OFFSET_SHADE_Z_AND_DEPTH + 12, ambientMin);
     }
 
     /**

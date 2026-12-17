@@ -17,10 +17,13 @@ import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.lod.storage.VclodSuperNodePageCache;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.ResidencyTier;
+import dev.voxelc.schema.layout.SectionMetaLayout;
 import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Objects;
+import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
 
 /**
  * Thin {@code :voxelc-adapter} implementation of {@code C-0}'s {@link HorizonArenaPort} translating
@@ -47,6 +50,11 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
     private double compileTimeEmaMs = 1.0;
     private byte[] uploadOutcomeScratch = new byte[64];
     private byte lastBuildMissOutcome = ApplyResult.OUTCOME_MISSING_LRU;
+    private final SectionPayloadPacker.DirectMacroPackScratch packScratch =
+            new SectionPayloadPacker.DirectMacroPackScratch();
+    private final Predicate<VmaRegionArena.SectionKey> alwaysInFrustum = _ -> true;
+    private final ToIntFunction<VmaRegionArena.SectionKey> camChebyshevDist =
+            k -> Math.max(Math.abs(k.sx() - camCx), Math.abs(k.sz() - camCz));
 
     public AdapterHorizonArenaPort() {
     }
@@ -215,14 +223,14 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
                     ? withStream0GlassFallback(entry)
                     : entry;
             boolean allowFine1m = ticket.fine1m() && uploadEntry.fine1m();
-            PackedSectionPayload packed = BackgroundSectionPacker.packVclodEntry(uploadEntry, uvLookup, allowFine1m);
-            if (packed.voxelQuadCount() <= 0 && packed.generalQuadCount() <= 0) {
+            SectionPayloadPacker.packVclodEntryInto(uploadEntry, uvLookup, allowFine1m, packScratch);
+            if (packScratch.voxelQuadCount() <= 0 && packScratch.generalQuadCount() <= 0) {
                 lastBuildMissOutcome = fallbackStream0Glass
                         ? ApplyResult.OUTCOME_EMPTY_SHED
                         : ApplyResult.OUTCOME_EMPTY_GEOMETRY;
                 return null;
             }
-            return toUploadPayload(sx, sy, sz, 0, 1, tier, packed, camCx, camCz, frameIndex);
+            return toUploadPayloadFromScratch(sx, sy, sz, 0, 1, tier, packScratch, frameIndex);
         }
 
         boolean allowLod2P3 = BackgroundSectionPacker.shouldAllowLod2P3(
@@ -247,15 +255,15 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
             lastBuildMissOutcome = ApplyResult.OUTCOME_EMPTY_GEOMETRY;
             return null;
         }
-        PackedSectionPayload packed = BackgroundSectionPacker.packSuperNodeEntry(entry, uvLookup, allowLod2P3);
-        if (packed.voxelQuadCount() <= 0 && packed.generalQuadCount() <= 0) {
+        SectionPayloadPacker.packSuperNodeEntryInto(entry, uvLookup, allowLod2P3, packScratch);
+        if (packScratch.voxelQuadCount() <= 0 && packScratch.generalQuadCount() <= 0) {
             lastBuildMissOutcome = (!allowLod2P3 && entry.packedVoxelQuads().length == 0
                     && entry.macroCards16().length > 0)
                     ? ApplyResult.OUTCOME_EMPTY_SHED
                     : ApplyResult.OUTCOME_EMPTY_GEOMETRY;
             return null;
         }
-        return toUploadPayload(sx, sy, sz, shift, shift, tier, packed, camCx, camCz, frameIndex);
+        return toUploadPayloadFromScratch(sx, sy, sz, shift, shift, tier, packScratch, frameIndex);
     }
 
     private SectionUploadPayload buildDerivedChildPayload(
@@ -279,16 +287,53 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
             ClipDerivedChildBuilder.ClipDerivedChild child = ClipDerivedChildBuilder.buildFromParent(
                     parentEntry, canonicalChildKey, ALL_HORIZONTAL_FACES_MASK);
             if (child.voxelQuadCount() > 0) {
-                PackedSectionPayload packed = packClipDerivedChild(child);
-                return toUploadPayload(
-                        sx, sy, sz, child.childNodeShift(), child.retainedLodLevel(), tier, packed,
-                        camCx, camCz, frameIndex);
+                SectionPayloadPacker.packMacroVoxelQuadsInto(
+                        child.retainedLodLevel(),
+                        child.packedVoxelQuads(),
+                        child.localBiomePalette(),
+                        SectionVisibilityBuilder.ALL_VISIBLE,
+                        child.uniformLight(),
+                        child.fine1m(),
+                        packScratch);
+                return toUploadPayloadFromScratch(
+                        sx, sy, sz, child.childNodeShift(), child.retainedLodLevel(), tier, packScratch, frameIndex);
             }
         }
         lastBuildMissOutcome = foundCachedParent
                 ? ApplyResult.OUTCOME_EMPTY_GEOMETRY
                 : ApplyResult.OUTCOME_MISSING_LRU;
         return null;
+    }
+
+    private SectionUploadPayload toUploadPayloadFromScratch(
+            int sx,
+            int sy,
+            int sz,
+            int nodeShift,
+            int lodLevel,
+            ResidencyTier residencyTier,
+            SectionPayloadPacker.DirectMacroPackScratch scratch,
+            long frameIndex) {
+        return new SectionUploadPayload(
+                new VmaRegionArena.SectionKey(sx, sy, sz),
+                scratch.voxelQuadsBuffer(),
+                scratch.voxelQuadCount(),
+                scratch.generalQuadsBuffer(),
+                scratch.generalQuadCount(),
+                null,
+                scratch.biomePaletteBufferOrNull(),
+                scratch.hasTranslucent(),
+                frameIndex,
+                alwaysInFrustum,
+                camChebyshevDist,
+                scratch.visibilityMask(),
+                SectionMetaLayout.Stream1Bounds.EMPTY,
+                scratch.stream0Hints(),
+                lodLevel,
+                nodeShift,
+                scratch.fine1mCells(),
+                scratch.p0GeneralQuadCount(),
+                residencyTier);
     }
 
     /** Packs a memory-only {@link ClipDerivedChildBuilder.ClipDerivedChild} preserving parent {@code cellShift}. */

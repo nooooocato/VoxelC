@@ -35,6 +35,7 @@ public final class ArenaRegionBuckets {
         public int maxEndSz;
         public int maxNodeShift;
         public int shiftGt0Count;
+        public int lod0Count;
         public int continuationOwnerCount;
         int activeIndex;
 
@@ -52,6 +53,7 @@ public final class ArenaRegionBuckets {
             this.rx = rx;
             this.rz = rz;
             this.count = 0;
+            this.lod0Count = 0;
             this.continuationOwnerCount = 0;
             resetBounds();
             this.activeIndex = activeIndex;
@@ -86,6 +88,9 @@ public final class ArenaRegionBuckets {
             packedPosLod[pos] = packed;
             nodeKeys[pos] = nodeKey;
             count = pos + 1;
+            if (ArenaResidentTracker.unpackLod(packed) == 0) {
+                lod0Count++;
+            }
             expandBounds(sx, sy, sz, PackedNodeKey.nodeShift(nodeKey));
             return pos;
         }
@@ -304,6 +309,7 @@ public final class ArenaRegionBuckets {
         }
         int pos = slotInBucketPos[slot];
         long removedNk = pos >= 0 ? bucket.nodeKeys[pos] : 0L;
+        long removedPacked = pos >= 0 ? bucket.packedPosLod[pos] : 1L;
         slotToBucket[slot] = null;
         slotInBucketPos[slot] = -1;
         int lastPos = --bucket.count;
@@ -313,6 +319,9 @@ public final class ArenaRegionBuckets {
             bucket.packedPosLod[pos] = bucket.packedPosLod[lastPos];
             bucket.nodeKeys[pos] = bucket.nodeKeys[lastPos];
             slotInBucketPos[movedSlot] = pos;
+        }
+        if (pos >= 0 && ArenaResidentTracker.unpackLod(removedPacked) == 0 && bucket.lod0Count > 0) {
+            bucket.lod0Count--;
         }
         int removedShift = PackedNodeKey.nodeShift(removedNk);
         if (removedShift > 0 && bucket.shiftGt0Count > 0) {

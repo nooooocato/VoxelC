@@ -345,6 +345,231 @@ public final class SectionPayloadPacker {
                 rawPalette, paletteLen, visibilityMask, uniformLight, false);
     }
 
+    /**
+     * Single-threaded reusable packing scratch eliminating per-upload {@code byte[]} allocations
+     * on the Render Thread when uploading macro {@code LOD >= 1} sections directly into staging memory.
+     */
+    public static final class DirectMacroPackScratch {
+        private static final ByteBuffer EMPTY_LE = ByteBuffer.allocate(0).order(ByteOrder.LITTLE_ENDIAN);
+
+        private ByteBuffer voxelBuf = ByteBuffer.allocate(512 * QuadData.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        private ByteBuffer generalBuf = ByteBuffer.allocate(128 * GeneralQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        private ByteBuffer paletteBuf = ByteBuffer.allocate(64 * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        private final int[] counts = new int[6];
+        private final int[] dirEnds = new int[6];
+        private final int[] cardMeta3 = new int[3];
+        private int voxelQuadCount;
+        private int generalQuadCount;
+        private int p0GeneralQuadCount;
+        private int biomePaletteBytes;
+        private boolean hasTranslucent;
+        private short visibilityMask;
+        private SectionMetaLayout.Stream0LayoutHints stream0Hints = SectionMetaLayout.Stream0LayoutHints.EMPTY;
+        private int lodLevel;
+        private boolean fine1mCells;
+
+        private ByteBuffer ensureVoxelCapacity(int bytes) {
+            if (voxelBuf.capacity() < bytes) {
+                voxelBuf = ByteBuffer.allocate(Math.max(bytes, voxelBuf.capacity() * 2)).order(ByteOrder.LITTLE_ENDIAN);
+            }
+            return voxelBuf;
+        }
+
+        private ByteBuffer ensureGeneralCapacity(int bytes) {
+            if (generalBuf.capacity() < bytes) {
+                generalBuf = ByteBuffer.allocate(Math.max(bytes, generalBuf.capacity() * 2)).order(ByteOrder.LITTLE_ENDIAN);
+            }
+            return generalBuf;
+        }
+
+        private ByteBuffer ensurePaletteCapacity(int bytes) {
+            if (paletteBuf.capacity() < bytes) {
+                paletteBuf = ByteBuffer.allocate(Math.max(bytes, paletteBuf.capacity() * 2)).order(ByteOrder.LITTLE_ENDIAN);
+            }
+            return paletteBuf;
+        }
+
+        public ByteBuffer voxelQuadsBuffer() { return voxelQuadCount > 0 ? voxelBuf : EMPTY_LE; }
+        public int voxelQuadCount() { return voxelQuadCount; }
+        public ByteBuffer generalQuadsBuffer() { return generalQuadCount > 0 ? generalBuf : EMPTY_LE; }
+        public int generalQuadCount() { return generalQuadCount; }
+        public int p0GeneralQuadCount() { return p0GeneralQuadCount; }
+        public ByteBuffer biomePaletteBufferOrNull() { return biomePaletteBytes > 0 ? paletteBuf : null; }
+        public int biomePaletteBytes() { return biomePaletteBytes; }
+        public boolean hasTranslucent() { return hasTranslucent; }
+        public short visibilityMask() { return visibilityMask; }
+        public SectionMetaLayout.Stream0LayoutHints stream0Hints() { return stream0Hints; }
+        public int lodLevel() { return lodLevel; }
+        public boolean fine1mCells() { return fine1mCells; }
+    }
+
+    /** Zero-allocation Render-Thread variant of {@link #packVclodEntry(VclodCodec.RegionEntry, MacroVoxelDownsampler.MaterialUvLookup, boolean)}. */
+    public static void packVclodEntryInto(
+            VclodCodec.RegionEntry entry,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            boolean allowFine1m,
+            DirectMacroPackScratch scratch) {
+        Objects.requireNonNull(entry, "entry");
+        Objects.requireNonNull(scratch, "scratch");
+        VclodCodec.RegionEntry effective = (entry.fine1m() && !allowFine1m)
+                ? VclodV5Codec.foldSingleFine1mTo2m(entry)
+                : entry;
+        int[] palette = effective.biomePalette();
+        packMacroCardsAndWordsIntoScratch(
+                effective.lodLevel() & 0xFF,
+                effective.packedVoxelQuads(),
+                effective.macroCards16(),
+                uvLookup,
+                palette,
+                palette.length,
+                effective.visibilityMask(),
+                effective.uniformLight(),
+                effective.fine1m(),
+                scratch);
+    }
+
+    /** Zero-allocation Render-Thread variant of {@link #packSuperNodeEntry(VclodV5Codec.PageNodeEntry, MacroVoxelDownsampler.MaterialUvLookup, boolean)}. */
+    public static void packSuperNodeEntryInto(
+            VclodV5Codec.PageNodeEntry entry,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            boolean allowLod2P3,
+            DirectMacroPackScratch scratch) {
+        Objects.requireNonNull(entry, "entry");
+        Objects.requireNonNull(scratch, "scratch");
+        int[] palette = entry.localBiomePalette();
+        int[] cards = entry.macroCards16();
+        if (entry.lodLevel() == 2 && cards != null && cards.length >= MacroCard16.INT_STRIDE) {
+            cards = MacroCard16.filterLod2P3Cards(
+                    cards,
+                    VclodV5Codec.LOD2_P3_MAX_CARDS_PER_NODE,
+                    allowLod2P3,
+                    MacroStream1ProxyExtractor.P3_EVEN_SURVIVAL_METERS);
+        }
+        packMacroCardsAndWordsIntoScratch(
+                entry.lodLevel() & 0xFF,
+                entry.packedVoxelQuads(),
+                cards,
+                uvLookup,
+                palette,
+                palette.length,
+                entry.visibilityMask(),
+                entry.uniformLight(),
+                false,
+                scratch);
+    }
+
+    /** Zero-allocation Render-Thread variant of {@link #packMacroVoxelQuads}. */
+    public static void packMacroVoxelQuadsInto(
+            int lodLevel,
+            int[] packedVoxelQuads,
+            int[] rawPalette,
+            short visibilityMask,
+            byte uniformLight,
+            boolean fine1mCells,
+            DirectMacroPackScratch scratch) {
+        Objects.requireNonNull(scratch, "scratch");
+        int palLen = rawPalette != null ? rawPalette.length : 0;
+        packMacroCardsAndWordsIntoScratch(
+                lodLevel, packedVoxelQuads, null, null, rawPalette, palLen,
+                visibilityMask, uniformLight, fine1mCells, scratch);
+    }
+
+    private static void packMacroCardsAndWordsIntoScratch(
+            int lodLevel,
+            int[] packedVoxelQuads,
+            int[] cards,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            int[] rawPalette,
+            int paletteLen,
+            short visibilityMask,
+            byte uniformLight,
+            boolean fine1mCells,
+            DirectMacroPackScratch scratch) {
+        int generalCount = 0;
+        int p0Count = 0;
+        boolean hasTranslucent = false;
+        if (cards != null && cards.length >= MacroCard16.INT_STRIDE) {
+            ByteBuffer genDst = MacroCard16.expandToPackedGeneralBuffer(
+                    cards, cards.length / MacroCard16.INT_STRIDE, uvLookup,
+                    scratch::ensureGeneralCapacity, scratch.cardMeta3);
+            if (genDst != null) {
+                generalCount = scratch.cardMeta3[0];
+                p0Count = scratch.cardMeta3[1];
+                hasTranslucent = scratch.cardMeta3[2] != 0;
+            }
+        }
+        int quadCount = packedVoxelQuads != null ? (packedVoxelQuads.length / 2) : 0;
+        boolean anyVoxelBiomeTint = false;
+        int[] dirEnds = null;
+        if (quadCount > 0) {
+            int voxelByteLen = quadCount * QuadData.BYTE_SIZE;
+            ByteBuffer view = scratch.ensureVoxelCapacity(voxelByteLen);
+            view.position(0).limit(voxelByteLen);
+            int flags = serializeVoxelQuadsAndBuildDirEnds(
+                    packedVoxelQuads, quadCount, view, scratch.counts, scratch.dirEnds);
+            anyVoxelBiomeTint = (flags & 1) != 0;
+            if ((flags & 2) != 0) {
+                dirEnds = scratch.dirEnds;
+            }
+        }
+        int boundedLen = Math.min(Math.max(0, paletteLen), rawPalette != null ? rawPalette.length : 0);
+        int effectivePalCount = (anyVoxelBiomeTint || generalCount > 0)
+                ? effectiveBiomePaletteCount(rawPalette, boundedLen)
+                : 0;
+        int paletteByteLen = effectivePalCount * Integer.BYTES;
+        if (effectivePalCount > 0) {
+            ByteBuffer palView = scratch.ensurePaletteCapacity(paletteByteLen);
+            palView.position(0).limit(paletteByteLen);
+            for (int i = 0; i < effectivePalCount; i++) {
+                palView.putInt(i * Integer.BYTES, rawPalette[i]);
+            }
+        }
+        scratch.voxelQuadCount = quadCount;
+        scratch.generalQuadCount = generalCount;
+        scratch.p0GeneralQuadCount = p0Count;
+        scratch.biomePaletteBytes = paletteByteLen;
+        scratch.hasTranslucent = hasTranslucent;
+        scratch.visibilityMask = visibilityMask;
+        scratch.stream0Hints = SectionMetaLayout.Stream0LayoutHints.of(
+                dirEnds, new SectionMetaLayout.LightUniformity(true, uniformLight & 0xFF));
+        scratch.lodLevel = Math.clamp(lodLevel, 1, SectionMetaLayout.LOD_MASK);
+        scratch.fine1mCells = fine1mCells;
+    }
+
+    private static int serializeVoxelQuadsAndBuildDirEnds(
+            int[] packedVoxelQuads, int quadCount, ByteBuffer view, int[] counts, int[] outDirEnds) {
+        Arrays.fill(counts, 0);
+        int prevDir = 0;
+        boolean sortedByDir = true;
+        boolean anyVoxelBiomeTint = false;
+        for (int i = 0; i < quadCount; i++) {
+            int w0 = packedVoxelQuads[i * 2];
+            int w1 = packedVoxelQuads[i * 2 + 1];
+            view.putInt(i * QuadData.BYTE_SIZE, w0);
+            view.putInt(i * QuadData.BYTE_SIZE + Integer.BYTES, w1);
+            if (!anyVoxelBiomeTint
+                    && ((w0 & QuadData.FLAG_BIOME_TINT) != 0 || ((w1 >>> 24) & 0xFF) != 0)) {
+                anyVoxelBiomeTint = true;
+            }
+            int dir = QuadData.unpackDirectionDir(w0);
+            if (dir < prevDir) {
+                sortedByDir = false;
+            }
+            prevDir = dir;
+            counts[dir]++;
+        }
+        int flags = anyVoxelBiomeTint ? 1 : 0;
+        if (sortedByDir && quadCount <= 0xFFFF) {
+            int accum = 0;
+            for (int d = 0; d < 6; d++) {
+                accum += counts[d];
+                outDirEnds[d] = accum;
+            }
+            flags |= 2;
+        }
+        return flags;
+    }
+
     private static PackedSectionPayload packMacroWordsPreExpanded(
             int lodLevel,
             int[] packedVoxelQuads,
@@ -365,31 +590,11 @@ public final class SectionPayloadPacker {
             voxelBytes = new byte[quadCount * QuadData.BYTE_SIZE];
             ByteBuffer view = ByteBuffer.wrap(voxelBytes).order(ByteOrder.LITTLE_ENDIAN);
             int[] counts = new int[6];
-            int prevDir = 0;
-            boolean sortedByDir = true;
-            for (int i = 0; i < quadCount; i++) {
-                int w0 = packedVoxelQuads[i * 2];
-                int w1 = packedVoxelQuads[i * 2 + 1];
-                view.putInt(i * QuadData.BYTE_SIZE, w0);
-                view.putInt(i * QuadData.BYTE_SIZE + Integer.BYTES, w1);
-                if (!anyVoxelBiomeTint
-                        && ((w0 & QuadData.FLAG_BIOME_TINT) != 0 || ((w1 >>> 24) & 0xFF) != 0)) {
-                    anyVoxelBiomeTint = true;
-                }
-                int dir = QuadData.unpackDirectionDir(w0);
-                if (dir < prevDir) {
-                    sortedByDir = false;
-                }
-                prevDir = dir;
-                counts[dir]++;
-            }
-            if (sortedByDir && quadCount <= 0xFFFF) {
-                dirEnds = new int[6];
-                int accum = 0;
-                for (int d = 0; d < 6; d++) {
-                    accum += counts[d];
-                    dirEnds[d] = accum;
-                }
+            int[] candidateDirEnds = new int[6];
+            int flags = serializeVoxelQuadsAndBuildDirEnds(packedVoxelQuads, quadCount, view, counts, candidateDirEnds);
+            anyVoxelBiomeTint = (flags & 1) != 0;
+            if ((flags & 2) != 0) {
+                dirEnds = candidateDirEnds;
             }
         }
 

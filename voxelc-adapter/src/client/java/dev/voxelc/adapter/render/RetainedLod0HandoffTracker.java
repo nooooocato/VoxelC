@@ -44,7 +44,7 @@ public final class RetainedLod0HandoffTracker {
     /** Raised swap-retry cap during active smooth flight ({@code cheb <= liveRd + 4}, VRAM {@code < 75%}) so L1 finishes VRAM upload first. */
     public static final int MOVING_MAX_SWAP_RETRY_ATTEMPTS = 32;
 
-    private static final int MAX_SWAP_CANDIDATES_PER_FRAME = 64;
+    private static final int MAX_SWAP_CANDIDATES_PER_FRAME = 128;
     private static final int MAX_PRESSURE_COLUMN_EVICTS_PER_FRAME = 16;
     private static final double TELEPORT_THRESHOLD_SQ = 64.0 * 64.0;
     private static final double ACTIVE_FLIGHT_SPEED_THRESHOLD = 4.0;

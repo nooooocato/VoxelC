@@ -68,4 +68,18 @@ final class VclodRegionScopeState {
     Path pyramidDir() {
         return cacheDir.resolve("pyramid_v5");
     }
+
+    void advanceRenderEpoch(long frameIndex, VclodAsyncIoWorker ioWorker) {
+        VclodPyramidDiskStore store = this.pyramidStore;
+        if (store == null) {
+            return;
+        }
+        store.advanceRenderEpoch(frameIndex);
+        if (frameIndex >= 3L) {
+            store.acknowledgeRenderEpoch(frameIndex - 3L);
+        }
+        if (store.pendingRetiredSegmentCount() > 0) {
+            ioWorker.submitFlush(store::reclaimQuiescedSegmentsOnIoThread);
+        }
+    }
 }

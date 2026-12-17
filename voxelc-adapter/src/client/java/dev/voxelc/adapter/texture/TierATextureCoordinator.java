@@ -1006,7 +1006,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
      * uploads, registers prebaked macro-masks and Plan-A animation slots, and atomically upgrades
      * bound {@link BlockMaterialRegistry} entries.
      */
-    public synchronized int drainAndPromoteAtStage0(
+    public int drainAndPromoteAtStage0(
             long frameIndex,
             int maxPromotions,
             BlockMaterialRegistry blockMaterials,
@@ -1015,36 +1015,50 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         AsyncTextureCompiler activeCompiler = this.compiler;
         TierATextureArrayPoolManager activePools = this.poolManager;
         TierAMipUploadSink activeSink = this.mipUploadSink;
-        if (closed || fatalLinkageDisabled.get() || activeCompiler == null || activePools == null || activeSink == null || maxPromotions <= 0) {
+        if (closed || fatalLinkageDisabled.get() || activeCompiler == null
+                || activePools == null || activeSink == null || maxPromotions <= 0) {
             return 0;
         }
-        activePools.setCurrentFrame(frameIndex);
-        long currentGen = reloadGeneration.get();
-        List<CompiledTextureArtifact> ready = new ArrayList<>(Math.min(maxPromotions, 32));
-        while (ready.size() < maxPromotions) {
-            CompiledTextureArtifact prewarmed = readyPrewarmQueue.poll();
-            if (prewarmed == null) {
-                break;
+        if (readyPrewarmQueue.isEmpty() && !activeCompiler.hasCompleted()) {
+            activePools.setCurrentFrame(frameIndex);
+            return 0;
+        }
+        synchronized (this) {
+            activeCompiler = this.compiler;
+            activePools = this.poolManager;
+            activeSink = this.mipUploadSink;
+            if (closed || fatalLinkageDisabled.get() || activeCompiler == null
+                    || activePools == null || activeSink == null) {
+                return 0;
             }
-            ready.add(prewarmed);
-        }
-        int remaining = maxPromotions - ready.size();
-        if (remaining > 0) {
-            ready.addAll(activeCompiler.drainCompleted(remaining));
-        }
+            activePools.setCurrentFrame(frameIndex);
+            long currentGen = reloadGeneration.get();
+            List<CompiledTextureArtifact> ready = new ArrayList<>(Math.min(maxPromotions, 32));
+            while (ready.size() < maxPromotions) {
+                CompiledTextureArtifact prewarmed = readyPrewarmQueue.poll();
+                if (prewarmed == null) {
+                    break;
+                }
+                ready.add(prewarmed);
+            }
+            int remaining = maxPromotions - ready.size();
+            if (remaining > 0) {
+                ready.addAll(activeCompiler.drainCompleted(remaining));
+            }
 
-        int promotedCount = 0;
-        for (CompiledTextureArtifact artifact : ready) {
-            Long gen = submittedGenerationByKey.get(artifact.spriteKey());
-            if (gen == null || gen != currentGen) {
-                continue;
+            int promotedCount = 0;
+            for (CompiledTextureArtifact artifact : ready) {
+                Long gen = submittedGenerationByKey.get(artifact.spriteKey());
+                if (gen == null || gen != currentGen) {
+                    continue;
+                }
+                if (promoteSingleArtifact(
+                        artifact, activePools, activeSink, blockMaterials, macroMaskRegistry, dynamicAnimRegistry)) {
+                    promotedCount++;
+                }
             }
-            if (promoteSingleArtifact(
-                    artifact, activePools, activeSink, blockMaterials, macroMaskRegistry, dynamicAnimRegistry)) {
-                promotedCount++;
-            }
+            return promotedCount;
         }
-        return promotedCount;
     }
 
     private boolean promoteSingleArtifact(

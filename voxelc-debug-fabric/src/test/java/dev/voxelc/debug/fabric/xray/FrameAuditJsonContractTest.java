@@ -170,6 +170,30 @@ final class FrameAuditJsonContractTest {
     }
 
     @Test
+    void retainedHandoffParityMatchesMovingUnloadLagUpToRdPlusSixAndRejectsStrictViolations() {
+        int rd = 8;
+        // Active-flight C2ME liveLoaded server-unload-lag window covers RD+3..RD+6 and strictly rejects RD+7.
+        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, true, rd + 4, rd));
+        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, true, rd + 5, rd));
+        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, true, rd + 6, rd));
+        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, true, rd + 7, rd),
+                "Active-flight liveLoaded beyond RD+6 must strictly fail");
+        // Settled (checkUnbakedMoats=false) and stationary liveLoaded strictly reject.
+        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(false, true, false, false, true, rd + 3, rd),
+                "Settled audit must never exempt stale L0");
+        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, false, rd + 3, rd),
+                "Stationary liveLoaded outside RD+2 must not be exempted");
+        // Untracked unloaded (!liveLoaded && !isRetainedColumn) strictly rejects even during active flight.
+        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, false, false, true, rd + 4, rd),
+                "Untracked unloaded column must strictly fail");
+        // Tracked unloaded column: unbaked up to RD+6, baked warm moving up to RD+4 only.
+        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, false, true, rd + 6, rd));
+        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, false, true, rd + 7, rd));
+        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, true, true, rd + 4, rd));
+        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, true, true, rd + 5, rd));
+    }
+
+    @Test
     void fault1EnclosedInteriorSkyHoleFailsBothProbeAndScenario(@TempDir Path tempDir) throws Exception {
         AuditFixture fx = new AuditFixture();
         fx.paintRect(24, 34, 31, 41, 0, 130, 180, 240);

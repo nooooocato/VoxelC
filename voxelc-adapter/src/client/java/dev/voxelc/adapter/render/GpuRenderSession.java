@@ -856,8 +856,6 @@ public final class GpuRenderSession implements AutoCloseable {
         boolean disableVanillaRenderFog = !diffCompare
                 && config.getInt(ConfigKey.CLIPMAP_MAX_LOD) > 0
                 && config.getBool(ConfigKey.CLIPMAP_DISABLE_VANILLA_FOG);
-        ShadingUniformsLayout.ShadingUniforms shadingUniforms =
-                RenderpearlCameraExtractor.buildShadingUniforms(camFrame, disableVanillaRenderFog);
         frameUniformsBuf.clear();
         int solidifyFarMeters = Math.round(assetContext.activeStream1LodConfig().solidifyFarMeters());
         RenderpearlCameraExtractor.writeWorldFrameUniforms(
@@ -867,7 +865,8 @@ public final class GpuRenderSession implements AutoCloseable {
         frameUniformsBuf.position(0).limit(FrameUniformsLayout.BYTE_SIZE);
 
         shadingUniformsBuf.clear();
-        ShadingUniformsLayout.writeTo(shadingUniforms, shadingUniformsBuf, 0);
+        RenderpearlCameraExtractor.writeWorldShadingUniforms(
+                camFrame, disableVanillaRenderFog, shadingUniformsBuf, 0);
         shadingUniformsBuf.position(0).limit(ShadingUniformsLayout.BYTE_SIZE);
     }
 
@@ -956,10 +955,8 @@ public final class GpuRenderSession implements AutoCloseable {
                 handScratchProj, handScratchCombined, handFrameUniformsBuf, 0);
         handFrameUniformsBuf.position(0).limit(FrameUniformsLayout.BYTE_SIZE);
 
-        ShadingUniformsLayout.ShadingUniforms handShadingUniforms =
-                RenderpearlCameraExtractor.buildHandShadingUniforms(camFrame);
         handShadingUniformsBuf.clear();
-        ShadingUniformsLayout.writeTo(handShadingUniforms, handShadingUniformsBuf, 0);
+        RenderpearlCameraExtractor.writeHandShadingUniforms(camFrame, handShadingUniformsBuf, 0);
         handShadingUniformsBuf.position(0).limit(ShadingUniformsLayout.BYTE_SIZE);
 
         HostGraphicsPort.SamplerImageHandles atlas = RenderpearlHandleUnwrapper.unwrapBlockAtlas();

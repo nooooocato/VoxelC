@@ -28,7 +28,7 @@ final class LodIntegrityAuditor {
     /** Matches {@code LodDesiredField} concave {@code (delta_xz, delta_y)} refinement reach ceiling ({@code +25%}). */
     private static final double MAX_CONCAVE_DELTA_GAIN = 1.25;
     /** Matches {@code RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS} during active cold-flight handoff. */
-    private static final int MAX_RETAINED_HANDOFF_MARGIN_CHUNKS = 6;
+    private static final int MAX_RETAINED_HANDOFF_MARGIN_CHUNKS = 12;
     private static final int MAX_SAMPLES = 16;
 
     private LodIntegrityAuditor() {

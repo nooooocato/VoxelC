@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import dev.voxelc.adapter.render.RetainedLod0HandoffTracker;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.schema.layout.SectionMetaLayout;
@@ -172,13 +173,14 @@ final class FrameAuditJsonContractTest {
     @Test
     void retainedHandoffParityMatchesMovingUnloadLagUpToRdPlusSixAndRejectsStrictViolations() {
         int rd = 8;
-        // Active-flight C2ME liveLoaded server-unload-lag window covers RD+3..RD+6 and strictly rejects RD+7.
+        int maxMargin = RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS;
+        // Active-flight C2ME liveLoaded server-unload-lag window covers RD+3..RD+maxMargin and strictly rejects beyond.
         assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, true, rd + 4, rd));
         assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, true, rd + 5, rd));
-        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, true, rd + 6, rd));
-        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, true, rd + 7, rd),
-                "Active-flight liveLoaded beyond RD+6 must strictly fail");
-        // Settled (checkUnbakedMoats=false) and stationary liveLoaded strictly reject.
+        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, true, rd + maxMargin, rd));
+        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, true, rd + maxMargin + 1, rd),
+                "Active-flight liveLoaded beyond RD+MAX_RETAIN_MARGIN_CHUNKS must strictly fail");
+        // Settled (activeFlightHandoff=false) and stationary liveLoaded strictly reject.
         assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(false, true, false, false, true, rd + 3, rd),
                 "Settled audit must never exempt stale L0");
         assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, false, rd + 3, rd),
@@ -186,9 +188,9 @@ final class FrameAuditJsonContractTest {
         // Untracked unloaded (!liveLoaded && !isRetainedColumn) strictly rejects even during active flight.
         assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, false, false, true, rd + 4, rd),
                 "Untracked unloaded column must strictly fail");
-        // Tracked unloaded column: unbaked up to RD+6, baked warm moving up to RD+4 only.
-        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, false, true, rd + 6, rd));
-        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, false, true, rd + 7, rd));
+        // Tracked unloaded column: unbaked up to RD+maxMargin, baked warm moving up to RD+4 only.
+        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, false, true, rd + maxMargin, rd));
+        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, false, true, rd + maxMargin + 1, rd));
         assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, true, true, rd + 4, rd));
         assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, true, true, rd + 5, rd));
     }

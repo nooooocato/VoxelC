@@ -207,13 +207,20 @@ public final class ProbeCommand {
         boolean runSteepSlope = all || which.contains("STEEP_SLOPE") || which.contains("STEEPSLOPE");
         boolean runBackwardFlight = all || which.contains("BACKWARD_FLIGHT") || which.contains("BACKWARDFLIGHT");
         boolean runColdBackward = all || which.contains("COLD_BACKWARD_FRONTIER") || which.contains("COLDBACKWARDFRONTIER");
+        boolean runColdRandom = which.contains("COLD_RANDOM_FLIGHT") || which.contains("COLDRANDOMFLIGHT");
         boolean runRadialLoad = all || which.contains("RADIAL_LOAD") || which.contains("RADIALLOAD");
+        boolean hasExplicitOrigin = !VoxelCDebugCli.parseStrOpt(args, "--origin", "").isBlank();
         double[] coldOrigin = ColdFrontierAndFlightCommand.parseOriginOpt(args, new double[]{
                 ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_X,
                 ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_Y,
                 ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_Z});
-        double coldSpeedMps = parseDoubleOpt(args, "--speed-mps", ColdFrontierAndFlightCommand.DEFAULT_COLD_SPEED_MPS);
-        double coldDurationSec = parseDoubleOpt(args, "--duration-sec", ColdFrontierAndFlightCommand.DEFAULT_COLD_DURATION_SEC);
+        double coldSpeedMps = parseDoubleOpt(args, "--speed-mps",
+                runColdRandom && !runColdBackward ? ColdRandomFlightOracle.DEFAULT_SPEED_MPS
+                        : ColdFrontierAndFlightCommand.DEFAULT_COLD_SPEED_MPS);
+        double coldDurationSec = parseDoubleOpt(args, "--duration-sec",
+                runColdRandom && !runColdBackward ? ColdRandomFlightOracle.DEFAULT_DURATION_SEC
+                        : ColdFrontierAndFlightCommand.DEFAULT_COLD_DURATION_SEC);
+        long randomSeed = ColdRandomFlightOracle.parseSeedOpt(args, ColdRandomFlightOracle.DEFAULT_SEED);
         String b1Json = "{\"id\":\"B1\",\"skipped\":true,\"passed\":true}";
         String b2Json = "{\"id\":\"B2\",\"skipped\":true,\"passed\":true}";
         String b3Json = "{\"id\":\"B3\",\"skipped\":true,\"passed\":true}";
@@ -223,10 +230,11 @@ public final class ProbeCommand {
         String slopeJson = "{\"id\":\"STEEP_SLOPE\",\"skipped\":true,\"passed\":true}";
         String backwardJson = "{\"id\":\"BACKWARD_FLIGHT\",\"skipped\":true,\"passed\":true}";
         String coldBackwardJson = "{\"id\":\"COLD_BACKWARD_FRONTIER\",\"skipped\":true,\"passed\":true}";
+        String coldRandomJson = "{\"id\":\"COLD_RANDOM_FLIGHT\",\"skipped\":true,\"passed\":true}";
         String radialLoadJson = "{\"id\":\"RADIAL_LOAD\",\"skipped\":true,\"passed\":true}";
         boolean b1Ok = true, b2Ok = true, b3Ok = true;
         boolean sprintOk = true, caveOk = true, albedoOk = true, slopeOk = true, backwardOk = true, coldBackwardOk = true;
-        boolean radialLoadOk = true;
+        boolean coldRandomOk = true, radialLoadOk = true;
         String initStatus = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
         int liveW = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportWidth", 1280));
         int liveH = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportHeight", 720));
@@ -298,6 +306,13 @@ public final class ProbeCommand {
                 coldBackwardOk = r.passed();
                 coldBackwardJson = r.json();
             }
+            if (runColdRandom) {
+                SemanticOutcome r = ColdRandomFlightOracle.runColdRandomFlightProbe(
+                        http, port, randomSeed, hasExplicitOrigin ? coldOrigin : null,
+                        coldSpeedMps, coldDurationSec, reportOnly, 100L);
+                coldRandomOk = r.passed();
+                coldRandomJson = r.json();
+            }
             if (runRadialLoad) {
                 SemanticOutcome r = ColdFrontierAndFlightCommand.runRadialLoadOrderProbe(
                         http, port, coldOrigin, rdChunks, reportOnly, 150L);
@@ -317,13 +332,14 @@ public final class ProbeCommand {
             }
         }
         boolean passed = b1Ok && b2Ok && b3Ok && sprintOk && caveOk && albedoOk && slopeOk
-                && backwardOk && coldBackwardOk && radialLoadOk;
+                && backwardOk && coldBackwardOk && coldRandomOk && radialLoadOk;
         String resp = "{\"ok\":" + passed + ",\"passed\":" + passed + ",\"reportOnly\":" + reportOnly
                 + ",\"B1\":" + b1Json + ",\"B2\":" + b2Json + ",\"B3\":" + b3Json
                 + ",\"SPRINT_FOV\":" + sprintJson + ",\"CAVE_BFS\":" + caveJson
                 + ",\"BASE_ALBEDO\":" + albedoJson + ",\"STEEP_SLOPE\":" + slopeJson
                 + ",\"BACKWARD_FLIGHT\":" + backwardJson
                 + ",\"COLD_BACKWARD_FRONTIER\":" + coldBackwardJson
+                + ",\"COLD_RANDOM_FLIGHT\":" + coldRandomJson
                 + ",\"RADIAL_LOAD\":" + radialLoadJson + "}";
         out.println(resp);
         if (!passed) {

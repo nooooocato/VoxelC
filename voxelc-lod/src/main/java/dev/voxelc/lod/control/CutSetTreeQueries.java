@@ -877,58 +877,12 @@ final class CutSetTreeQueries {
 
     static boolean hasNonRetiredFallbackRootInBounds(
             long boundsCanonicalKey, PyramidResidencyCache cache, PrimitiveLongHashSet retireSet) {
-        if (!cache.hasFallbackL1Roots()) {
-            return false;
-        }
-        int x0 = PackedNodeKey.originSectionX(boundsCanonicalKey);
-        int y0 = PackedNodeKey.originSectionY(boundsCanonicalKey);
-        int z0 = PackedNodeKey.originSectionZ(boundsCanonicalKey);
-        int ext = PackedNodeKey.extentSections(boundsCanonicalKey);
-        for (int i = 0, n = cache.rootCount(); i < n; i++) {
-            long rootKey = cache.rootAt(i);
-            if (CutSetMaskSolver.containsKey(retireSet, rootKey)) {
-                continue;
-            }
-            PyramidResidencyCache.NodeEntry root = cache.entry(rootKey);
-            if (root == null || root.nodeShift != 0 || root.tier != ResidencyTier.L1_2M) {
-                continue;
-            }
-            int rx = PackedNodeKey.originSectionX(root.canonicalKey);
-            int ry = PackedNodeKey.originSectionY(root.canonicalKey);
-            int rz = PackedNodeKey.originSectionZ(root.canonicalKey);
-            if (rx >= x0 && rx < x0 + ext && ry >= y0 && ry < y0 + ext && rz >= z0 && rz < z0 + ext) {
-                return true;
-            }
-        }
-        return false;
+        return cache.fallbackL1Index().hasNonRetiredInBounds(boundsCanonicalKey, cache, retireSet);
     }
 
     static void collectNonRetiredFallbackRootsInBounds(
             long boundsCanonicalKey, PyramidResidencyCache cache, PrimitiveLongHashSet retireSet, PrimitiveLongList out) {
-        if (!cache.hasFallbackL1Roots()) {
-            return;
-        }
-        int x0 = PackedNodeKey.originSectionX(boundsCanonicalKey);
-        int y0 = PackedNodeKey.originSectionY(boundsCanonicalKey);
-        int z0 = PackedNodeKey.originSectionZ(boundsCanonicalKey);
-        int ext = PackedNodeKey.extentSections(boundsCanonicalKey);
-        for (int i = 0, n = cache.rootCount(); i < n; i++) {
-            long rootKey = cache.rootAt(i);
-            if (CutSetMaskSolver.containsKey(retireSet, rootKey)) {
-                continue;
-            }
-            PyramidResidencyCache.NodeEntry root = cache.entry(rootKey);
-            if (root == null || root.nodeShift != 0 || root.tier != ResidencyTier.L1_2M) {
-                continue;
-            }
-            int rx = PackedNodeKey.originSectionX(root.canonicalKey);
-            int ry = PackedNodeKey.originSectionY(root.canonicalKey);
-            int rz = PackedNodeKey.originSectionZ(root.canonicalKey);
-            if (rx >= x0 && rx < x0 + ext && ry >= y0 && ry < y0 + ext && rz >= z0 && rz < z0 + ext) {
-                collectNonRetiredDescendants(rootKey, cache, retireSet, out);
-                out.add(rootKey);
-            }
-        }
+        cache.fallbackL1Index().collectNonRetiredInBounds(boundsCanonicalKey, cache, retireSet, out);
     }
 
     static void collectNonRetiredDescendants(

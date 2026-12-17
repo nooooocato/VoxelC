@@ -30,13 +30,13 @@ import java.util.function.LongSupplier;
 public final class RetainedLod0HandoffTracker {
 
     /** Maximum Chebyshev distance margin beyond {@code liveRd} for retaining unloaded {@code L0_LIVE} columns. */
-    public static final int MAX_RETAIN_MARGIN_CHUNKS = 6;
+    public static final int MAX_RETAIN_MARGIN_CHUNKS = 12;
     /** Active-flight ({@code >= 4 m/s}) Chebyshev margin beyond {@code liveRd} keeping baked {@code L0_LIVE} alive until {@code L1} uploads in VRAM. */
     public static final int MOVING_WARM_RETAIN_MARGIN_CHUNKS = 4;
     /** Maximum frames an unloaded {@code L0_LIVE} column may wait for async {@code L1} bake/handoff before clean eviction. */
     public static final long MAX_AWAIT_BAKE_FRAMES = 180L;
-    /** Extended async-bake wait ceiling during active smooth flight ({@code < 75%} VRAM, {@code ~1.5 s} at 320 FPS). */
-    public static final long MOVING_MAX_AWAIT_BAKE_FRAMES = 480L;
+    /** Extended async-bake wait ceiling during active smooth flight ({@code < 75%} VRAM, {@code ~6 s} at 120 FPS). */
+    public static final long MOVING_MAX_AWAIT_BAKE_FRAMES = 720L;
     /** Cooldown frames after an incomplete atomic swap attempt before retrying (prevents per-frame {@code l0Mask} thrash). */
     public static final long SWAP_RETRY_BACKOFF_FRAMES = 6L;
     /** Shorter retry cooldown when a partial-column atomic swap already retired covered surface sections. */

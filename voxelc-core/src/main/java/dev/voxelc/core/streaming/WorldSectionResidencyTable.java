@@ -56,6 +56,8 @@ public final class WorldSectionResidencyTable {
     public static final int STRICT_INNER_RADIAL_RINGS = 4;
     private static final int INITIAL_NEAR_RING_CAPACITY = 64;
     private static final int INITIAL_FAR_RING_CAPACITY = 128;
+    /** Hard per-poll cap on high-priority dirty visits during bounded radial polls (prevents O(N) stalls). */
+    public static final int MAX_HIGH_PRIO_VISITS_PER_BOUNDED_POLL = 256;
 
     private static final byte SLOT_EMPTY = 0;
     private static final byte SLOT_OCCUPIED = 1;
@@ -122,6 +124,7 @@ public final class WorldSectionResidencyTable {
     private int usedSlots;
     private int dirtyCount;
     private int highPrioDirtyCount;
+    private int highPrioScanCursor;
     private long dirtyVersion;
     private int dirtyScanCursor;
     private int reconcileScanCursor;
@@ -877,6 +880,44 @@ public final class WorldSectionResidencyTable {
         return highPrioDirtyCount > 0 && dirtyCount > 0;
     }
 
+    /** Returns the number of currently dirty sections tagged with {@link #DIRTY_HIGH_PRIORITY}. */
+    public int highPrioDirtyCount() {
+        drainPendingWorkerEvents();
+        return highPrioDirtyCount;
+    }
+
+    /**
+     * Demotes stale {@link #DIRTY_HIGH_PRIORITY} / {@link #DIRTY_SYNC_EDIT} dirty slots whose XZ
+     * Chebyshev distance from {@code (camSecX, camSecZ)} exceeds {@code maxChebXz} back to normal
+     * radial {@link #DIRTY_GEO} priority without dropping their dirty state.
+     */
+    public int demoteFarHighPriorityDirty(int camSecX, int camSecZ, int maxChebXz) {
+        drainPendingWorkerEvents();
+        if (highPrioDirtyCount == 0 || maxChebXz < 0) {
+            return 0;
+        }
+        int demoted = 0;
+        long[] keyArr = keys;
+        byte[] flagArr = dirtyFlags;
+        for (int i = highPrioDirtyCount - 1; i >= 0; i--) {
+            int idx = highPrioDirtySlotList[i];
+            long key = keyArr[idx];
+            int chebXz = Math.max(
+                    Math.abs(PackedNodeKey.originSectionX(key) - camSecX),
+                    Math.abs(PackedNodeKey.originSectionZ(key) - camSecZ));
+            if (chebXz > maxChebXz) {
+                int remainingFlags = (flagArr[idx] & 0xFF) & ~(DIRTY_HIGH_PRIORITY | DIRTY_SYNC_EDIT);
+                flagArr[idx] = (byte) (remainingFlags == 0 ? DIRTY_GEO : remainingFlags);
+                removeHighPrioSlot(idx);
+                demoted++;
+            }
+        }
+        if (highPrioDirtyCount == 0 || highPrioScanCursor >= highPrioDirtyCount) {
+            highPrioScanCursor = 0;
+        }
+        return demoted;
+    }
+
     public void forEachDirtyBounded(int maxEntries, DirtyEntryVisitor visitor) {
         drainPendingWorkerEvents();
         int count = dirtyCount;
@@ -1022,12 +1063,34 @@ public final class WorldSectionResidencyTable {
             byte[] lodArr = residentLods;
             byte[] gpuArr = gpuPresence;
             int hpCount = highPrioDirtyCount;
-            for (int i = 0; i < hpCount; i++) {
-                int idx = highPrioDirtySlotList[i];
-                if (directScheduler != null) {
-                    directScheduler.visitDirtyFromTable(idx, keyArr[idx], flagArr[idx] & 0xFF, lodArr[idx], gpuArr[idx] != 0);
+            if (hpCount > 0) {
+                boolean boundedPoll = maxTotalOuterVisits > 0 || outerEntryStop != null;
+                if (!boundedPoll || hpCount <= MAX_HIGH_PRIO_VISITS_PER_BOUNDED_POLL) {
+                    for (int i = 0; i < hpCount; i++) {
+                        int idx = highPrioDirtySlotList[i];
+                        if (directScheduler != null) {
+                            directScheduler.visitDirtyFromTable(
+                                    idx, keyArr[idx], flagArr[idx] & 0xFF, lodArr[idx], gpuArr[idx] != 0);
+                        } else {
+                            visitor.accept(keyArr[idx], flagArr[idx] & 0xFF, genArr[idx], lodArr[idx]);
+                        }
+                    }
                 } else {
-                    visitor.accept(keyArr[idx], flagArr[idx] & 0xFF, genArr[idx], lodArr[idx]);
+                    int start = highPrioScanCursor >= hpCount ? 0 : highPrioScanCursor;
+                    for (int k = 0; k < MAX_HIGH_PRIO_VISITS_PER_BOUNDED_POLL; k++) {
+                        int pos = start + k;
+                        if (pos >= hpCount) {
+                            pos -= hpCount;
+                        }
+                        int idx = highPrioDirtySlotList[pos];
+                        if (directScheduler != null) {
+                            directScheduler.visitDirtyFromTable(
+                                    idx, keyArr[idx], flagArr[idx] & 0xFF, lodArr[idx], gpuArr[idx] != 0);
+                        } else {
+                            visitor.accept(keyArr[idx], flagArr[idx] & 0xFF, genArr[idx], lodArr[idx]);
+                        }
+                    }
+                    highPrioScanCursor = (start + MAX_HIGH_PRIO_VISITS_PER_BOUNDED_POLL) % hpCount;
                 }
             }
             int maxDistWithDrift = maxChebDist >= RADIAL_OVERFLOW_BUCKET - anchorDrift
@@ -1370,6 +1433,7 @@ public final class WorldSectionResidencyTable {
         usedSlots = 0;
         dirtyCount = 0;
         highPrioDirtyCount = 0;
+        highPrioScanCursor = 0;
         dirtyScanCursor = 0;
         reconcileScanCursor = 0;
         residentCount = 0;
@@ -1576,6 +1640,7 @@ public final class WorldSectionResidencyTable {
         this.usedSlots = 0;
         this.dirtyCount = 0;
         this.highPrioDirtyCount = 0;
+        this.highPrioScanCursor = 0;
         this.dirtyScanCursor = 0;
         this.reconcileScanCursor = 0;
         this.residentCount = 0;

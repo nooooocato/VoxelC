@@ -287,9 +287,9 @@ public final class CutSetMaskSolver {
             int beforeRoots = uploads.size();
             pacedBudget = admitNewInHorizonRoots(
                     frameIndex, camera, radii, mask, dataSource, dataRevisionChanged, cache, rootScanner,
-                    pacedBudget, phase6Physical, missingFallbackRoots, rootPending,
-                    uploads, plannedUploads, plannedReparents, uploadedKeySet, hideSet, unhideSet, plannedHides, retireSet,
-                    stats);
+                    solveDeadlineNanos, pacedBudget, phase6Physical, missingFallbackRoots, rootPending,
+                    uploads, plannedUploads, plannedReparents, uploadedKeySet, hideSet, unhideSet, plannedHides,
+                    retireSet, stats);
             int addedRoots = uploads.size() - beforeRoots;
             hadPhase6RootUploads = addedRoots > 0;
             phase6Physical = Math.max(0, phase6Physical - addedRoots);
@@ -351,11 +351,11 @@ public final class CutSetMaskSolver {
         List<Long> evictRoots = new ArrayList<>();
         boolean anySurvivingFallbackL1 = false;
         for (int i = 0, n = cache.rootCount(); i < n; i++) {
-            long rootKey = cache.rootAt(i);
-            PyramidResidencyCache.NodeEntry root = cache.entry(rootKey);
+            PyramidResidencyCache.NodeEntry root = cache.rootEntryAt(i);
             if (root == null) {
                 continue;
             }
+            long rootKey = root.tieredKey;
             double distSq = nearestHorizDistSq(root.canonicalKey, camera);
             if (distSq > evictHorizonSq) {
                 evictRoots.add(rootKey);
@@ -576,27 +576,13 @@ public final class CutSetMaskSolver {
     }
 
     private static int admitNewInHorizonRoots(
-            long frameIndex,
-            LodDesiredField.CameraFieldInput camera,
-            LodDesiredField.BaselineRingRadii radii,
-            ColumnEmptyMaskView mask,
-            PyramidDataSource dataSource,
-            boolean dataRevisionChanged,
-            PyramidResidencyCache cache,
-            RootHorizonGridScanner rootScanner,
-            int budget,
-            int physicalBudget,
-            List<Long> missingRootBlocksForL1Fallback,
-            boolean[] rootPending,
-            List<UploadTicket> uploads,
-            List<PlannedUpload> plannedUploads,
-            List<PlannedReparent> plannedReparents,
-            PrimitiveLongHashSet uploadedKeySet,
-            PrimitiveLongHashSet hideSet,
-            PrimitiveLongHashSet unhideSet,
-            List<PlannedHide> plannedHides,
-            PrimitiveLongHashSet retireSet,
-            int[] stats) {
+            long frameIndex, LodDesiredField.CameraFieldInput camera, LodDesiredField.BaselineRingRadii radii,
+            ColumnEmptyMaskView mask, PyramidDataSource dataSource, boolean dataRevisionChanged,
+            PyramidResidencyCache cache, RootHorizonGridScanner rootScanner, long solveDeadlineNanos,
+            int budget, int physicalBudget, List<Long> missingRootBlocksForL1Fallback, boolean[] rootPending,
+            List<UploadTicket> uploads, List<PlannedUpload> plannedUploads, List<PlannedReparent> plannedReparents,
+            PrimitiveLongHashSet uploadedKeySet, PrimitiveLongHashSet hideSet, PrimitiveLongHashSet unhideSet,
+            List<PlannedHide> plannedHides, PrimitiveLongHashSet retireSet, int[] stats) {
         int rootShift = camera.maxActiveLod() <= 1 ? 0 : camera.maxActiveLod();
         ResidencyTier rootTier = rootShift == 0 ? ResidencyTier.L1_2M : ResidencyTier.SUPER;
         int rootExtSec = 1 << rootShift;
@@ -614,11 +600,15 @@ public final class CutSetMaskSolver {
 
         int remaining = budget;
         int remPhysical = physicalBudget;
+        int probed = 0;
         for (RootHorizonGridScanner.RootCandidate cand : candidates) {
-            if (remaining <= 0 && remPhysical <= 0) {
+            if ((remaining <= 0 && remPhysical <= 0)
+                    || (solveDeadlineNanos > 0L && probed >= 16 && (probed & 7) == 0
+                            && System.nanoTime() >= solveDeadlineNanos)) {
                 rootPending[0] = true;
                 break;
             }
+            probed++;
             if (cand.handoffFallbackL1()) {
                 int reparentCap = remPhysical;
                 if (reparentCap <= 0) {

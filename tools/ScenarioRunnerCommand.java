@@ -502,6 +502,21 @@ public final class ScenarioRunnerCommand {
                 yield ColdFrontierAndFlightCommand.runColdBackwardFrontierProbe(
                         http, port, origin, speedMps, durationSec, reportOnly, stepMs);
             }
+            case "COLDRANDOMFLIGHT", "RANDOMFLIGHT" -> {
+                List<Object> orig = asList(step.get("origin"));
+                double[] explicitOrigin = orig.size() >= 3
+                        ? new double[]{toDouble(orig.get(0), 0.0),
+                                toDouble(orig.get(1), ColdRandomFlightOracle.DEFAULT_ORIGIN_Y),
+                                toDouble(orig.get(2), 0.0)}
+                        : null;
+                long seed = step.get("seed") instanceof Number n
+                        ? n.longValue() : ColdRandomFlightOracle.DEFAULT_SEED;
+                double speedMps = num(step, "speedMps", ColdRandomFlightOracle.DEFAULT_SPEED_MPS);
+                double durationSec = num(step, "durationSec", ColdRandomFlightOracle.DEFAULT_DURATION_SEC);
+                long stepMs = Math.max(0L, integer(step, "stepMs", 100));
+                yield ColdRandomFlightOracle.runColdRandomFlightProbe(
+                        http, port, seed, explicitOrigin, speedMps, durationSec, reportOnly, stepMs);
+            }
             default -> {
                 failures.add("unknownLodOracle(" + oracle + ")");
                 yield new ProbeCommand.SemanticOutcome(false, "{\"id\":\"UNKNOWN\",\"passed\":false}");

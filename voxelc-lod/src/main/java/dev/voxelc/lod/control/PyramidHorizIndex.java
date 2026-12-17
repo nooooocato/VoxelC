@@ -1,5 +1,6 @@
 package dev.voxelc.lod.control;
 
+import dev.voxelc.schema.layout.PackedNodeKey;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -21,10 +22,15 @@ final class PyramidHorizIndex {
     private final ArrayList<PyramidResidencyCache.NodeEntry> derivedEntries = new ArrayList<>(16);
     private final long[] dirtyNodeRing = new long[DIRTY_NODE_RING_CAP];
     private long dirtyNodeWriteSeq;
+    private final FallbackL1RootSpatialIndex.PrimitiveLongCountMap l4ResidentCounts =
+            new FallbackL1RootSpatialIndex.PrimitiveLongCountMap();
+    private int oversizedShiftCount;
 
     void clear() {
         Arrays.fill(heads, null);
         columnCount = 0;
+        l4ResidentCounts.clear();
+        oversizedShiftCount = 0;
         for (int i = 0, n = dormantSuperEntries.size(); i < n; i++) {
             dormantSuperEntries.get(i).dormantSuperIndex = -1;
         }
@@ -58,7 +64,20 @@ final class PyramidHorizIndex {
         }
     }
 
+    int l4ResidentCount(long l4CanonicalKey) {
+        return l4ResidentCounts.get(l4CanonicalKey);
+    }
+
+    boolean hasOversizedNodes() {
+        return oversizedShiftCount > 0;
+    }
+
     void add(PyramidResidencyCache.NodeEntry entry) {
+        if (entry.nodeShift <= 4) {
+            l4ResidentCounts.increment(l4KeyOf(entry.canonicalKey));
+        } else {
+            oversizedShiftCount++;
+        }
         long hk = horizKeyOf(entry.canonicalKey);
         if ((columnCount + 1) * 2 >= keys.length) {
             rehash(keys.length * 2);
@@ -84,6 +103,11 @@ final class PyramidHorizIndex {
     }
 
     void remove(PyramidResidencyCache.NodeEntry entry) {
+        if (entry.nodeShift <= 4) {
+            l4ResidentCounts.decrement(l4KeyOf(entry.canonicalKey));
+        } else {
+            oversizedShiftCount = Math.max(0, oversizedShiftCount - 1);
+        }
         long hk = horizKeyOf(entry.canonicalKey);
         int mask = keys.length - 1;
         int slot = mixSlot(hk, mask);
@@ -223,6 +247,16 @@ final class PyramidHorizIndex {
             keys[slot] = k;
             heads[slot] = h;
         }
+    }
+
+    private static long l4KeyOf(long canonicalKey) {
+        return PackedNodeKey.nodeShift(canonicalKey) == 4
+                ? canonicalKey
+                : PackedNodeKey.fromSection(
+                        4,
+                        PackedNodeKey.originSectionX(canonicalKey),
+                        PackedNodeKey.originSectionY(canonicalKey),
+                        PackedNodeKey.originSectionZ(canonicalKey));
     }
 
     private static int mixSlot(long key, int mask) {

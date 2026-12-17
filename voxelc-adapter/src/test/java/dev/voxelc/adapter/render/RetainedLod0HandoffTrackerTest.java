@@ -377,10 +377,12 @@ final class RetainedLod0HandoffTrackerTest {
              SectionResidencyCoordinator coordinator = new SectionResidencyCoordinator(new SectionCompileHooks())) {
             coordinator.bindArenaForTest(arena);
             RetainedLod0HandoffTracker tracker = new RetainedLod0HandoffTracker();
-            // Explicitly track only columns (12, 0) [within liveRd+6] and (16, 0) [past liveRd+6];
+            // Explicitly track only columns (12, 0) [within liveRd+MAX_RETAIN_MARGIN_CHUNKS] and
+            // (22, 0) [past liveRd+MAX_RETAIN_MARGIN_CHUNKS];
             // leave ordinary L0_LIVE column (0, 12) [cheb=12 > liveRd+2] UNTRACKED!
+            int pastMaxRetainCx = 8 + RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS + 2;
             tracker.retainUnloadedColumn(12, 0);
-            tracker.retainUnloadedColumn(16, 0);
+            tracker.retainUnloadedColumn(pastMaxRetainCx, 0);
             coordinator.setStreamingOutcomeListeners(null, new SectionResidencyCoordinator.ArenaEvictionListener() {
                 @Override
                 public void onArenaSectionEvicted(int sx, int sy, int sz, VmaRegionArena.EvictionReason reason) {
@@ -395,20 +397,20 @@ final class RetainedLod0HandoffTrackerTest {
             // Upload all three at frame 1 so by frame 300 all exceed HOT_SECTION_PROTECTION_FRAMES (180).
             assertTrue(arena.uploadSection(makeLiveLod0Payload(0, 4, 12, 1L, 0, 0)) != null);
             assertTrue(arena.uploadSection(makeLiveLod0Payload(12, 4, 0, 1L, 0, 0)) != null);
-            assertTrue(arena.uploadSection(makeLiveLod0Payload(16, 4, 0, 1L, 0, 0)) != null);
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(pastMaxRetainCx, 4, 0, 1L, 0, 0)) != null);
             assertTrue(arena.maxPoolUtilization() < VmaRegionArena.PRESSURE_LOW_WATER);
 
             ConfigTable cfg = ConfigTable.defaults();
             cfg.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 64, ConfigKey.LAYER_SESSION);
-            // liveRdChunks = 8 -> maxLod0Dist = 10, maxRetainedLod0Dist = 14 (never blindly retentionDist = 67!).
+            // liveRdChunks = 8 -> maxLod0Dist = 10, maxRetainedLod0Dist = 8 + MAX_RETAIN_MARGIN_CHUNKS (never blindly retentionDist = 67!).
             coordinator.evictRetentionSectionsIfDue(300L, cfg, 8, null, 8.0, 72.0, 8.0, false);
 
             assertFalse(arena.containsSection(0, 4, 12),
                     "Ordinary untracked L0_LIVE at cheb=12 (> liveRd+2) must be evicted even below 75% VRAM");
             assertTrue(arena.containsSection(12, 4, 0),
-                    "Explicitly retained L0_LIVE at cheb=12 (<= liveRd+6) must be exempted below 75% VRAM");
-            assertFalse(arena.containsSection(16, 4, 0),
-                    "Even tracked retained L0_LIVE past liveRd+6 (cheb=16) must be evicted");
+                    "Explicitly retained L0_LIVE at cheb=12 (<= liveRd+MAX_RETAIN_MARGIN_CHUNKS) must be exempted below 75% VRAM");
+            assertFalse(arena.containsSection(pastMaxRetainCx, 4, 0),
+                    "Even tracked retained L0_LIVE past liveRd+MAX_RETAIN_MARGIN_CHUNKS must be evicted");
 
             // Hot in-frustum L0_LIVE must NOT be ripped before L1 handoff or grace expiry (avoiding visible moats),
             // while aging past HOT_SECTION_PROTECTION_FRAMES still evicts untracked outer L0_LIVE cleanly.
@@ -670,10 +672,11 @@ final class RetainedLod0HandoffTrackerTest {
                     8.0, 72.0, 8.0, 1.0, 0.0, 0.0, 70.0f, 70.0f, 720, 1.5f,
                     8, 32, false, 1.0f, 12.0f, 4, 0, 7, true, 1.0f);
 
-            // (1) C2ME-lagged liveLoaded=true column (-15, 0) at cheb = RD+7 (15) -> evicted atomically immediately!
-            assertTrue(arena.uploadSection(makeLiveLod0Payload(-15, 4, 0, 1L, 0, 0)) != null);
-            l0Mask.setSectionState(-15, 4, 0, true, false);
-            tracker.retainUnloadedColumn(-15, 0);
+            // (1) C2ME-lagged liveLoaded=true column at cheb = RD+MAX_RETAIN_MARGIN_CHUNKS+1 -> evicted atomically immediately!
+            int pastMaxMarginNegCx = -(8 + RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS + 1);
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(pastMaxMarginNegCx, 4, 0, 1L, 0, 0)) != null);
+            l0Mask.setSectionState(pastMaxMarginNegCx, 4, 0, true, false);
+            tracker.retainUnloadedColumn(pastMaxMarginNegCx, 0);
 
             // (2) In-frustum unbaked column (+12, 0) at cheb = RD+4 (12) awaiting bake -> MUST stay column-atomically retained!
             assertTrue(arena.uploadSection(makeLiveLod0Payload(12, 4, 0, 1L, 0, 0)) != null);
@@ -689,12 +692,12 @@ final class RetainedLod0HandoffTrackerTest {
             tracker.reconcileAndStepHorizon(
                     1L, cam, 8, 32, plusXFrustum, false, false, 45.0, 0L,
                     diskCache, l0Mask, bridge,
-                    (cx, _) -> cx == -15,
+                    (cx, _) -> cx == pastMaxMarginNegCx,
                     (cx, _) -> cx == 12);
 
-            assertFalse(arena.containsSection(-15, 4, 0),
-                    "Column at cheb > RD+6 must evict immediately even if liveLoaded=true");
-            assertFalse(l0Mask.isColumnLiveLoaded(-15, 0));
+            assertFalse(arena.containsSection(pastMaxMarginNegCx, 4, 0),
+                    "Column at cheb > RD+MAX_RETAIN_MARGIN_CHUNKS must evict immediately even if liveLoaded=true");
+            assertFalse(l0Mask.isColumnLiveLoaded(pastMaxMarginNegCx, 0));
             assertFalse(arena.containsSection(-10, 4, 0),
                     "Retained column with cleared l0Mask must evict orphaned L0_LIVE slots on the same frame");
             assertTrue(arena.containsSection(12, 4, 0) && arena.containsSection(12, 5, 0),

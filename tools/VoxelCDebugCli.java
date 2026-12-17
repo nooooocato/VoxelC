@@ -1178,7 +1178,7 @@ public final class VoxelCDebugCli {
                   e2a-plan [--base <sha> | --files f1,f2]Deterministic changed-file 4-lane E2A classifier (T-A/T-B/T-C/T-P)
                   e2a-run [--warm-iter] [--reuse-running] [--nonce U] [--rd N] [--scene a,b,...] [--no-fail-fast]
                                                          Orchestrated Lane-2 VVL E2A (fail-fast default; --warm-iter keeps warm client alive)
-                  semantic-probe [--oracles B1,B2,B3,BACKWARD_FLIGHT,COLD_BACKWARD_FRONTIER,RADIAL_LOAD] [--origin X,Y,Z] [--report-only]
+                  semantic-probe [--oracles B1,B2,B3,BACKWARD_FLIGHT,COLD_BACKWARD_FRONTIER,COLD_RANDOM_FLIGHT,RADIAL_LOAD] [--origin X,Y,Z] [--seed <N|random>] [--speed-mps N] [--duration-sec N] [--report-only]
                                                          Live Lane-2 semantic visual/material, unbaked moat, yaw-flash & radial-load oracles
                   flight-replay <name|path.json> [--probe] [--speed-scale 1.0]
                                                          Replay a recorded /voxelc flight track with optional temporal probe sweeps

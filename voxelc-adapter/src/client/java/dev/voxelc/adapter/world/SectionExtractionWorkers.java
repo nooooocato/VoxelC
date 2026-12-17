@@ -235,7 +235,7 @@ final class SectionExtractionWorkers {
                         Thread thread = new Thread(
                                 runnable, "voxelc-lod1-archiver-" + codecThreadIndex.getAndIncrement());
                         thread.setDaemon(true);
-                        thread.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 2));
+                        thread.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 1));
                         return thread;
                     });
             this.dedicatedCodecPool.allowCoreThreadTimeOut(true);

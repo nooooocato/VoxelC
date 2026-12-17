@@ -110,8 +110,28 @@ public final class FrameVramAuditAnalyzer {
             float[] lodRingRadiiBlocks,
             boolean strict360Eviction,
             boolean[] dormantHiddenSlots,
-            boolean detectUnbakedMoats
+            boolean detectUnbakedMoats,
+            boolean activeFlightHandoff
     ) {
+        /** Backwards-compatible 13-arg constructor defaulting {@code activeFlightHandoff = detectUnbakedMoats}. */
+        public AuditInput(
+                CaptureSnapshot snapshot,
+                double camX,
+                double camY,
+                double camZ,
+                int vanillaRdChunks,
+                double r0XzBlocks,
+                int activeMaxSlots,
+                List<ColumnAuditInfo> columns,
+                int maxAllowedLod,
+                float[] lodRingRadiiBlocks,
+                boolean strict360Eviction,
+                boolean[] dormantHiddenSlots,
+                boolean detectUnbakedMoats) {
+            this(snapshot, camX, camY, camZ, vanillaRdChunks, r0XzBlocks, activeMaxSlots, columns,
+                    maxAllowedLod, lodRingRadiiBlocks, strict360Eviction, dormantHiddenSlots,
+                    detectUnbakedMoats, detectUnbakedMoats);
+        }
         /** Backwards-compatible 8-arg constructor without LOD policy ceiling, ring radii, or strict360 checks. */
         public AuditInput(
                 CaptureSnapshot snapshot,
@@ -672,7 +692,7 @@ public final class FrameVramAuditAnalyzer {
                 renderedPixels, sumLuma, firstHitX, firstHitY,
                 input.camX(), input.camY(), input.camZ(), camCx, camCz,
                 input.vanillaRdChunks(), input.maxAllowedLod(), input.lodRingRadiiBlocks(),
-                insideRdEvictedSections, input.detectUnbakedMoats(), input.columns());
+                insideRdEvictedSections, input.detectUnbakedMoats() || input.activeFlightHandoff(), input.columns());
 
         boolean passed = insideRdMacroPixelCount == 0
                 && blackSections.isEmpty()

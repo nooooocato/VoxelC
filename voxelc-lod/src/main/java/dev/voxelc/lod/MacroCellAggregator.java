@@ -345,8 +345,13 @@ public final class MacroCellAggregator {
         Arrays.fill(macroOpaqueCells, 0, totalCells, false);
         int vol = slice * cellDim;
         int opaqueCellCount = 0;
-        SectionVisualIR waterTintIr = (snapshot instanceof SectionVisualIR irView && irView.hasPerCellWaterTintGrid())
-                ? irView : null;
+        SectionVisualIR irView = (snapshot instanceof SectionVisualIR ir) ? ir : null;
+        if (clampedLod == 1 && tryFastBuriedAllOpaqueSection(snapshot, irView, haloStates, descriptors)) {
+            grid.visibilityMask = 0;
+            grid.allOpaqueBuried = true;
+            return grid;
+        }
+        SectionVisualIR waterTintIr = (irView != null && irView.hasPerCellWaterTintGrid()) ? irView : null;
 
         for (int my = 0; my < cellsPerAxis; my++) {
             int baseY = my * cellDim;
@@ -359,7 +364,20 @@ public final class MacroCellAggregator {
                     int baseX = mx * cellDim;
                     int boundaryMask = yzBoundaryMask | (mx == 0 ? 1 : 0) | (mx == cellsPerAxis - 1 ? 2 : 0);
                     int cellIdx = grid.index(mx, my, mz);
-                    if (clampedLod == 1 && cellDim == 2 && tryWriteUniformSimpleOpaque2x2x2(
+                    if (clampedLod == 1 && cellDim == 1) {
+                        int i0 = (baseY + 1) * VoxelSectionSnapshot.HALO_SLICE
+                                + (baseZ + 1) * VoxelSectionSnapshot.HALO_DIM + (baseX + 1);
+                        int s0 = haloStates[i0];
+                        if (s0 <= 0) {
+                            continue;
+                        }
+                        if (tryWriteSimpleOpaque1x1x1(
+                                haloStates, s0, baseX, baseZ, aboveY, boundaryMask, descriptors, grid, cellIdx)) {
+                            macroOpaqueCells[cellIdx] = true;
+                            opaqueCellCount++;
+                            continue;
+                        }
+                    } else if (clampedLod == 1 && cellDim == 2 && tryWriteUniformSimpleOpaque2x2x2(
                             haloStates, baseX, baseY, baseZ, aboveY, boundaryMask, descriptors, grid, cellIdx)) {
                         macroOpaqueCells[cellIdx] = true;
                         opaqueCellCount++;
@@ -528,6 +546,46 @@ public final class MacroCellAggregator {
                 && desc.lightEmission(sid) < MacroVoxelDownsampler.NIGHT_VILLAGE_EMISSION_THRESHOLD;
     }
 
+    private static boolean tryFastBuriedAllOpaqueSection(
+            VoxelSectionView snapshot, SectionVisualIR irView, int[] halo, BlockStateDescriptorTable desc) {
+        if (irView != null && irView.octantFullOpaque8Hint() >= 0 && irView.octantFullOpaque8Hint() != 0xFF) {
+            return false;
+        }
+        if (!areAllOuterFacesOccluded(snapshot, halo, desc)) {
+            return false;
+        }
+        int dY = VoxelSectionSnapshot.HALO_SLICE;
+        int dZ = VoxelSectionSnapshot.HALO_DIM;
+        for (int y = 0; y < 16; y++) {
+            int yOff = (y + 1) * dY;
+            for (int z = 0; z < 16; z++) {
+                int rowOff = yOff + (z + 1) * dZ + 1;
+                for (int x = 0; x < 16; x++) {
+                    int sid = halo[rowOff + x];
+                    if (!isSimpleOpaqueTerrain(desc, sid) || desc.lightEmission(sid) != 0) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean tryWriteSimpleOpaque1x1x1(
+            int[] halo, int s0, int bx, int bz, int aboveY, int boundaryMask,
+            BlockStateDescriptorTable desc, MacroCellGridSoa out, int idx) {
+        if (!isSimpleOpaqueTerrain(desc, s0)) {
+            return false;
+        }
+        int a0 = (aboveY + 1) * VoxelSectionSnapshot.HALO_SLICE
+                + (bz + 1) * VoxelSectionSnapshot.HALO_DIM + (bx + 1);
+        if (!isOpaqueNonEmissiveAbove(desc, halo[a0])) {
+            return false;
+        }
+        writeUniformSimpleOpaqueCell(desc, s0, boundaryMask, out, idx);
+        return true;
+    }
+
     private static boolean tryWriteUniformSimpleOpaque2x2x2(
             int[] halo, int bx, int by, int bz, int aboveY, int boundaryMask,
             BlockStateDescriptorTable desc, MacroCellGridSoa out, int idx) {
@@ -550,6 +608,12 @@ public final class MacroCellAggregator {
                 || !isOpaqueNonEmissiveAbove(desc, halo[a0 + dZ + 1])) {
             return false;
         }
+        writeUniformSimpleOpaqueCell(desc, s0, boundaryMask, out, idx);
+        return true;
+    }
+
+    private static void writeUniformSimpleOpaqueCell(
+            BlockStateDescriptorTable desc, int s0, int boundaryMask, MacroCellGridSoa out, int idx) {
         int b = idx * 6;
         for (int d = 0; d < 6; d++) {
             out.faceMat6[b + d] = resolveDirMat(desc, s0, d);
@@ -560,7 +624,6 @@ public final class MacroCellAggregator {
                 0xFFFFFFFF, 0xFFFFFFFF, desc.proxyArgb(s0), 3, 0,
                 0, 0, 1.0f, 0.0f, 0f, 0f,
                 1.0f, 1.0f, 1.0f, 1.0f, 0.0f);
-        return true;
     }
 
     private static boolean isOpaqueNonEmissiveAbove(BlockStateDescriptorTable desc, int sid) {

@@ -73,6 +73,8 @@ public final class CowSectionStreamDriver {
     private static final long WARM_ROUND1_BREAK_BUDGET_NANOS = 160_000L;
     /** Bounded radial poll batch cap on warm moving frames (avoids scoring/cancelling 48 slots when 6-16 fit in budget). */
     private static final int WARM_STEADY_POLL_BATCH_CAP = 16;
+    /** Extra poll rounds permitted while {@code dispatched < minSnapshots} to drain skipped air/unlit/outer-LOD batches. */
+    private static final int MAX_EMPTY_DRAIN_POLL_ROUNDS = 6;
     /** Max non-sync-edit high-priority snapshots allowed past {@code captureBudgetNanos} on warm frames. */
     private static final int WARM_MAX_HIGH_PRIO_OVER_BUDGET = 1;
     /** Tighter unlit column drain cap on warm moving frames (prevents chunk-arrival bursts before snapshot budget). */
@@ -415,26 +417,80 @@ public final class CowSectionStreamDriver {
         if (pos == null) return;
         int bx = pos.getX(), by = pos.getY(), bz = pos.getZ();
         int sx = SectionPos.blockToSectionCoord(bx), sy = SectionPos.blockToSectionCoord(by), sz = SectionPos.blockToSectionCoord(bz);
+        if (sy < minSecY || sy > maxSecY) return;
+        boolean nearEdit = scheduler.isWithinImmediateEditRadius(sx, sy, sz);
+        if (!nearEdit && (!scheduler.isWithinStreamingRangeXz(sx, sz) || isColumnWaitingForLight(sx, sz))) {
+            return;
+        }
         int lx = bx & 15, ly = by & 15, lz = bz & 15;
-        int neighborFlags = WorldSectionResidencyTable.DIRTY_GEO | WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY;
-        int syncFlags = neighborFlags | WorldSectionResidencyTable.DIRTY_SYNC_EDIT;
-        for (int nsy = sy + (ly == 0 ? -1 : 0); nsy <= sy + (ly == 15 ? 1 : 0); nsy++) {
+        int neighborFlags = nearEdit
+                ? (WorldSectionResidencyTable.DIRTY_GEO | WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY)
+                : WorldSectionResidencyTable.DIRTY_GEO;
+        int centerFlags = nearEdit
+                ? (neighborFlags | WorldSectionResidencyTable.DIRTY_SYNC_EDIT)
+                : WorldSectionResidencyTable.DIRTY_GEO;
+        int minNsy = Math.max(minSecY, sy + (ly == 0 ? -1 : 0));
+        int maxNsy = Math.min(maxSecY, sy + (ly == 15 ? 1 : 0));
+        for (int nsy = minNsy; nsy <= maxNsy; nsy++) {
             for (int nsz = sz + (lz == 0 ? -1 : 0); nsz <= sz + (lz == 15 ? 1 : 0); nsz++) {
                 for (int nsx = sx + (lx == 0 ? -1 : 0); nsx <= sx + (lx == 15 ? 1 : 0); nsx++) {
-                    scheduler.onSectionDirty(nsx, nsy, nsz, (nsx == sx && nsy == sy && nsz == sz) ? syncFlags : neighborFlags);
+                    if (nsx == sx && nsy == sy && nsz == sz) {
+                        scheduler.onSectionDirty(nsx, nsy, nsz, centerFlags);
+                    } else if (nearEdit) {
+                        scheduler.onSectionDirty(nsx, nsy, nsz, neighborFlags);
+                    } else {
+                        scheduler.onTrackedSectionDirty(nsx, nsy, nsz, neighborFlags);
+                    }
                 }
             }
         }
     }
 
     public void onSectionDirtyWithNeighbors(int sx, int sy, int sz) {
-        int neighborFlags = WorldSectionResidencyTable.DIRTY_GEO | WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY;
-        scheduler.onSectionRangeDirty(sx - 1, sy - 1, sz - 1, sx + 1, sy + 1, sz + 1, neighborFlags);
-        scheduler.onSectionDirty(sx, sy, sz, neighborFlags | WorldSectionResidencyTable.DIRTY_SYNC_EDIT);
+        if (sy < minSecY || sy > maxSecY) return;
+        boolean nearEdit = scheduler.isWithinImmediateEditRadius(sx, sy, sz);
+        int minNsy = Math.max(minSecY, sy - 1);
+        int maxNsy = Math.min(maxSecY, sy + 1);
+        if (nearEdit) {
+            int neighborFlags = WorldSectionResidencyTable.DIRTY_GEO | WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY;
+            scheduler.onSectionRangeDirty(sx - 1, minNsy, sz - 1, sx + 1, maxNsy, sz + 1, neighborFlags);
+            scheduler.onSectionDirty(sx, sy, sz, neighborFlags | WorldSectionResidencyTable.DIRTY_SYNC_EDIT);
+            return;
+        }
+        if (!scheduler.isWithinStreamingRangeXz(sx, sz) || isColumnWaitingForLight(sx, sz)) {
+            return;
+        }
+        // Distant ClientLevel.setSectionDirtyWithNeighbors also fires for light/chunk rebuilds across all 24
+        // sections (including 14+ all-air sky sections): update only already-tracked sections at normal DIRTY_GEO.
+        for (int nsy = minNsy; nsy <= maxNsy; nsy++) {
+            for (int nsz = sz - 1; nsz <= sz + 1; nsz++) {
+                for (int nsx = sx - 1; nsx <= sx + 1; nsx++) {
+                    scheduler.onTrackedSectionDirty(nsx, nsy, nsz, WorldSectionResidencyTable.DIRTY_GEO);
+                }
+            }
+        }
     }
 
     public void onSectionRangeDirty(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
-        scheduler.onSectionRangeDirty(minX, minY, minZ, maxX, maxY, maxZ, WorldSectionResidencyTable.DIRTY_GEO);
+        int clampedMinY = Math.max(minSecY, minY);
+        int clampedMaxY = Math.min(maxSecY, maxY);
+        if (clampedMinY > clampedMaxY) {
+            return;
+        }
+        if (!scheduler.hasCameraPosition()) {
+            scheduler.onSectionRangeDirty(minX, clampedMinY, minZ, maxX, clampedMaxY, maxZ,
+                    WorldSectionResidencyTable.DIRTY_GEO);
+            return;
+        }
+        for (int sy = clampedMinY; sy <= clampedMaxY; sy++) {
+            for (int sz = minZ; sz <= maxZ; sz++) {
+                for (int sx = minX; sx <= maxX; sx++) {
+                    if (scheduler.isWithinStreamingRangeXz(sx, sz) && !isColumnWaitingForLight(sx, sz)) {
+                        scheduler.onTrackedSectionDirty(sx, sy, sz, WorldSectionResidencyTable.DIRTY_GEO);
+                    }
+                }
+            }
+        }
     }
 
     public int unlitLoadedColumnCount() { return unlitLoadedColumns.size(); }
@@ -578,9 +634,12 @@ public final class CowSectionStreamDriver {
         scheduler.updateCamera(camX, camY, camZ, dtSeconds, clipmapRingRadiiBlocks);
         boolean warmBudgetCapped = captureBudgetNanosOverride > 0L
                 && captureBudgetNanosOverride <= MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS;
+        long unlitDrainBudgetNanos = warmBudgetCapped
+                ? WARM_UNLIT_DRAIN_BUDGET_NANOS
+                : (captureBudgetNanosOverride > 0L ? Math.min(captureBudgetNanosOverride / 3L, 350_000L) : 0L);
         drainUnlitLoadedColumns(
                 level, camSecX, camSecZ, liveRd, resolveUnlitDrainCap(warmBudgetCapped),
-                compileStartNanos, warmBudgetCapped ? WARM_UNLIT_DRAIN_BUDGET_NANOS : 0L);
+                compileStartNanos, unlitDrainBudgetNanos);
 
         // Keep worker pool saturated during live LOD 0 streaming while bounding main-thread queue depth.
         int workerPacedCap = Math.min(
@@ -617,10 +676,13 @@ public final class CowSectionStreamDriver {
         long pollPacingHint = warmBudgetCapped ? 1L : 0L;
         FrameLightLayerCache.beginFrame();
         try {
-            for (int pollRound = 0; pollRound < 2 && dispatched < maxSnapshotsPerFrame; pollRound++) {
+            for (int pollRound = 0; pollRound < MAX_EMPTY_DRAIN_POLL_ROUNDS && dispatched < maxSnapshotsPerFrame; pollRound++) {
             long elapsedNanos = Util.getNanos() - compileStartNanos;
+            if (pollRound >= 2 && dispatched >= minSnapshots) {
+                break;
+            }
             if (pollRound > 0 && ((dispatched >= minSnapshots && elapsedNanos >= round1BreakNanos)
-                    || (warmBudgetCapped && elapsedNanos >= captureBudgetNanos))) {
+                    || elapsedNanos >= captureBudgetNanos)) {
                 break;
             }
             int remQueue = Math.max(0, workerPacedCap - coordinator.queuedCount());

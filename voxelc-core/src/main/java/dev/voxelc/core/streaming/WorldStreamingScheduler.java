@@ -22,6 +22,8 @@ public final class WorldStreamingScheduler {
 
     /** Near-camera Chebyshev radius (in sections) unconditionally promoted to immediate tier. */
     public static final int IMMEDIATE_EDIT_RADIUS_SECTIONS = 2;
+    /** Max XZ Chebyshev distance before stale {@code DIRTY_HIGH_PRIORITY} slots auto-demote to radial {@code DIRTY_GEO}. */
+    private static final int HIGH_PRIO_DEMOTE_RADIUS_SECTIONS = IMMEDIATE_EDIT_RADIUS_SECTIONS + 2;
 
     /** Minimum full-detail {@code LOD 0} radius (in blocks) around an underground / spectator camera. */
     public static final double UNDERGROUND_MIN_LOD0_RADIUS_BLOCKS = 192.0;
@@ -48,6 +50,10 @@ public final class WorldStreamingScheduler {
     private static final int BURST_FALLBACK_MAX_OUTER_VISITS = 1024;
     /** Resident-count threshold below which LOD reconciliation runs immediately in full (unit tests / small worlds). */
     private static final int FULL_RECONCILE_IMMEDIATE_RESIDENTS = 512;
+    /** Priority penalty keeping deep subsurface/cave sections ({@code sy < colTopSy - 2}) behind visible surface terrain when flying above ground. */
+    private static final long SUBSURFACE_CAVE_PENALTY = 4_200_000L;
+    /** Priority penalty keeping light-only updates on already-rendered sections behind missing in-frustum geometry. */
+    private static final long LIGHT_ONLY_RESIDENT_PENALTY = 4_500_000L;
     /** Max residency hash-table slots scanned per frame during incremental Clipmap LOD reconciliation. */
     private static final int INCREMENTAL_RECONCILE_TABLE_SLOTS_PER_FRAME = 2048;
     /** Max resident entries checked per frame during incremental Clipmap LOD reconciliation. */
@@ -76,6 +82,7 @@ public final class WorldStreamingScheduler {
     private volatile int camSecX;
     private volatile int camSecY;
     private volatile int camSecZ;
+    private volatile boolean hasCameraPosition;
     private volatile boolean cameraSubterranean;
     private volatile float[] lodRingRadiiBlocks = {192f, 384f, 768f, 1536f};
     private final float[] frustumPlanes = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
@@ -198,6 +205,31 @@ public final class WorldStreamingScheduler {
         this.maxStreamingDistanceSections = maxDistanceSections > 0 ? maxDistanceSections : Integer.MAX_VALUE;
     }
 
+    /** Returns {@code true} once {@link #updateCamera} has established a live camera position in the current world. */
+    public boolean hasCameraPosition() {
+        return hasCameraPosition;
+    }
+
+    /**
+     * Returns {@code true} iff section {@code (sx, sy, sz)} lies within {@link #IMMEDIATE_EDIT_RADIUS_SECTIONS}
+     * of the live camera (or when no camera position has been initialized yet, preserving unit-test semantics).
+     */
+    public boolean isWithinImmediateEditRadius(int sx, int sy, int sz) {
+        if (!hasCameraPosition) {
+            return true;
+        }
+        return Math.max(Math.abs(sx - camSecX), Math.max(Math.abs(sy - camSecY), Math.abs(sz - camSecZ)))
+                <= IMMEDIATE_EDIT_RADIUS_SECTIONS;
+    }
+
+    /** Returns {@code true} iff chunk column {@code (sx, sz)} lies within active streaming range. */
+    public boolean isWithinStreamingRangeXz(int sx, int sz) {
+        if (!hasCameraPosition || maxStreamingDistanceSections == Integer.MAX_VALUE) {
+            return true;
+        }
+        return Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxStreamingDistanceSections;
+    }
+
     private long cachedDirtyCountVersion = Long.MIN_VALUE;
     private int cachedDirtyCamX = Integer.MIN_VALUE;
     private int cachedDirtyCamZ = Integer.MIN_VALUE;
@@ -294,12 +326,19 @@ public final class WorldStreamingScheduler {
     /** Updates camera position, frame delta time, and optional Clipmap ring radii (in blocks). */
     public void updateCamera(
             double camX, double camY, double camZ, double dtSeconds, float[] clipmapRingRadiiBlocks) {
+        boolean hadCam = this.hasCameraPosition;
+        int prevSecX = this.camSecX;
+        int prevSecZ = this.camSecZ;
         this.camX = camX;
         this.camY = camY;
         this.camZ = camZ;
         this.camSecX = Math.floorDiv((int) Math.floor(camX), 16);
         this.camSecY = Math.floorDiv((int) Math.floor(camY), 16);
         this.camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
+        this.hasCameraPosition = true;
+        if (residency.hasHighPriorityDirty() && (!hadCam || prevSecX != this.camSecX || prevSecZ != this.camSecZ)) {
+            residency.demoteFarHighPriorityDirty(this.camSecX, this.camSecZ, HIGH_PRIO_DEMOTE_RADIUS_SECTIONS);
+        }
         int camColTopSy = residency.columnTopSectionY(this.camSecX, this.camSecZ);
         this.cameraSubterranean = camColTopSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
                 && this.camSecY < camColTopSy - 1;
@@ -457,6 +496,7 @@ public final class WorldStreamingScheduler {
     /** Resets residency and flight velocity predictor on world/dimension switch. */
     public long onWorldReset() {
         velocityPredictor.reset();
+        hasCameraPosition = false;
         hasFrustumPlanes = false;
         hasCamForward = false;
         cameraSubterranean = false;
@@ -640,15 +680,15 @@ public final class WorldStreamingScheduler {
         return (byte) maxFallback;
     }
 
-    private boolean isBatchAllInFrustum() {
-        return !hasFrustumPlanes || pollWorstScore < (10_000_000L + pollOutOfFrustumPenalty);
+    private boolean isBatchAllInFrustumSurface() {
+        return pollWorstScore < (10_000_000L + SUBSURFACE_CAVE_PENALTY);
     }
 
     private boolean shouldStopWithinOuterRing() {
         if (pollSelected < pollLimit) {
             return false;
         }
-        if (isBatchAllInFrustum()) {
+        if (isBatchAllInFrustumSurface()) {
             return pollVisitedAfterFull >= pollMaxExtraAfterFull;
         }
         return pollVisitedAfterFull >= MAX_OOF_SEARCH_EXTRA_ENTRIES;
@@ -662,7 +702,7 @@ public final class WorldStreamingScheduler {
         if (pollSelected < pollLimit || nextChebRing <= IMMEDIATE_EDIT_RADIUS_SECTIONS) {
             return false;
         }
-        if (!isBatchAllInFrustum()) {
+        if (!isBatchAllInFrustumSurface()) {
             return pollVisitedAfterFull >= MAX_OOF_SEARCH_EXTRA_ENTRIES;
         }
         if (pollVisitedAfterFull >= pollMaxExtraAfterFull) {
@@ -700,8 +740,10 @@ public final class WorldStreamingScheduler {
         double centerZ = (sz << 4) + 8.0;
 
         boolean highPrio = (flags & WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY) != 0;
+        boolean lightOnlyResident = hasGpuSlot
+                && (flags & ~WorldSectionResidencyTable.DIRTY_LIGHT) == 0;
         int chebCam = Math.max(chebXz, Math.abs(sy - camSecY));
-        boolean immediate = highPrio || chebCam <= IMMEDIATE_EDIT_RADIUS_SECTIONS;
+        boolean immediate = highPrio || (!lightOnlyResident && chebCam <= IMMEDIATE_EDIT_RADIUS_SECTIONS);
 
         // Exact branch-and-bound lower-bound prune BEFORE frustum/colTopSy/hasGpuSlot/targetLod!
         boolean inFrustumKnown = false;
@@ -740,15 +782,23 @@ public final class WorldStreamingScheduler {
             }
         }
 
+        // Evaluate column top early so deep subsurface caves (sy < colTopSy - 2) never preempt
+        // visible surface/cliff terrain in outer rings when flying above ground!
+        int colTopSy = cameraSubterranean ? WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
+                : residency.columnTopSectionY(sx, sz);
+        boolean subsurfaceDeprioritized = pollCameraOnOrAboveSurface
+                && !immediate
+                && chebXz > IMMEDIATE_EDIT_RADIUS_SECTIONS
+                && colTopSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
+                && sy < colTopSy - 2;
         long score = computePriorityScore(
-                sx, sy, sz, centerX, centerY, centerZ, immediate, inFrustumKnown, inFrustumVal);
+                sx, sy, sz, centerX, centerY, centerZ, immediate, lightOnlyResident,
+                subsurfaceDeprioritized, inFrustumKnown, inFrustumVal);
         if (pollSelected == pollLimit && score >= pollWorstScore) {
             return;
         }
 
-        // Only evaluate Surface-Before-Cave Gate, hasGpuSlot, and targetLod for top-K candidates (~50/frame vs 6,000)!
-        int colTopSy = cameraSubterranean ? WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
-                : residency.columnTopSectionY(sx, sz);
+        // Only evaluate Surface-Before-Cave Gate and targetLod for top-K candidates!
         if (pollCameraOnOrAboveSurface
                 && chebXz > IMMEDIATE_EDIT_RADIUS_SECTIONS
                 && !highPrio
@@ -795,6 +845,8 @@ public final class WorldStreamingScheduler {
             int sx, int sy, int sz,
             double centerX, double centerY, double centerZ,
             boolean immediate,
+            boolean lightOnlyResident,
+            boolean subsurfaceDeprioritized,
             boolean inFrustumKnown,
             boolean inFrustumVal
     ) {
@@ -833,7 +885,9 @@ public final class WorldStreamingScheduler {
         }
 
         long radialScore = Math.min(4_000_000L, (long) (horizDist * 64.0 * Math.clamp(directionalWeight, 0.55, 1.45)))
-                + topDownBias;
+                + topDownBias
+                + (subsurfaceDeprioritized ? SUBSURFACE_CAVE_PENALTY : 0L)
+                + (lightOnlyResident ? LIGHT_ONLY_RESIDENT_PENALTY : 0L);
         return 10_000_000L + (inFrustum ? 0L : pollOutOfFrustumPenalty) + radialScore;
     }
 

@@ -840,6 +840,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             out.addProperty("terrainInFlightCount", terrainCoordinator.currentEpochInFlightCount());
             out.addProperty("terrainPendingUploadCount", terrainCoordinator.pendingUploadCount());
             out.addProperty("terrainDirtyCount", sched.residency().dirtyCount());
+            out.addProperty("terrainHighPrioDirtyCount", sched.residency().highPrioDirtyCount());
             out.addProperty("horizonNearPending", framePipeline.isHorizonNearPending());
             out.addProperty("unlitLoadedColumnsCount", framePipeline.streamDriver().unlitLoadedColumnCount());
             out.addProperty("pressureEvictedCount", sched.residency().pressureEvictedCount());

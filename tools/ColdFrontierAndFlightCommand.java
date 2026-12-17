@@ -403,7 +403,7 @@ final class ColdFrontierAndFlightCommand {
         return probesClean && inFlightAuditsClean && settledClean && vvlErrors == 0;
     }
 
-    private static void awaitPostFlightPendingDrain(HttpClient http, int port, long stepMs) throws Exception {
+    static void awaitPostFlightPendingDrain(HttpClient http, int port, long stepMs) throws Exception {
         if (stepMs <= 0L) {
             return;
         }
@@ -428,11 +428,11 @@ final class ColdFrontierAndFlightCommand {
         }
     }
 
-    private record StartupWaitResult(
+    record StartupWaitResult(
             String statusBody, long waitMs, long timeoutMs, int residentSections, int rdChunks, int minTargetSections) {
     }
 
-    private static StartupWaitResult awaitColdStartTerrain(
+    static StartupWaitResult awaitColdStartTerrain(
             HttpClient http, int port, double ox, double oz, long stepMs) throws Exception {
         long startNs = System.nanoTime();
         if (stepMs > 0L) {
@@ -742,10 +742,10 @@ final class ColdFrontierAndFlightCommand {
         return ok ? 0 : 1;
     }
 
-    private record ProbeSample(boolean parsed, boolean failed, int abaFlicker, int flash, int rotationalHole) {
+    record ProbeSample(boolean parsed, boolean failed, int abaFlicker, int flash, int rotationalHole) {
     }
 
-    private record AuditSample(
+    record AuditSample(
             boolean parsed,
             boolean failed,
             int holePx,
@@ -774,7 +774,7 @@ final class ColdFrontierAndFlightCommand {
         return parseAuditResponse(httpResp, false);
     }
 
-    private static AuditSample parseAuditResponse(
+    static AuditSample parseAuditResponse(
             HttpResponse<String> httpResp, boolean inFlightAllowRearMissingCols) {
         if (httpResp == null || httpResp.statusCode() < 200 || httpResp.statusCode() >= 300) {
             return AuditSample.UNPARSED;
@@ -869,7 +869,7 @@ final class ColdFrontierAndFlightCommand {
         }
     }
 
-    private static ProbeSample parseProbeResponse(HttpResponse<String> httpResp) {
+    static ProbeSample parseProbeResponse(HttpResponse<String> httpResp) {
         if (httpResp == null || httpResp.statusCode() < 200 || httpResp.statusCode() >= 300) {
             return new ProbeSample(false, true, 0, 0, 0);
         }

@@ -50,7 +50,7 @@ import net.minecraft.world.level.lighting.LevelLightEngine;
  */
 public final class ClientFrameVramAuditService {
 
-    private static final int MAX_ACTIVE_TRAIL_COLUMNS = 4_096;
+    private static final int MAX_ACTIVE_TRAIL_COLUMNS = 8_192;
 
     private final ClientFramePipeline framePipeline;
     private final Supplier<FrameCaptureCoordinator> coordinatorSupplier;
@@ -87,6 +87,7 @@ public final class ClientFrameVramAuditService {
         final String safeLabel = label;
         final boolean strict360 = parseStrict360(req);
         final boolean checkUnbakedMoats = optionalBoolean(req, "checkUnbakedMoats");
+        final boolean activeFlightHandoff = optionalBoolean(req, "activeFlightHandoff") || checkUnbakedMoats;
 
         return runOnRenderThreadAsync(() -> Math.clamp(
                 Math.max(1, framePipeline.gpuSession().maxResidentSections()),
@@ -114,7 +115,8 @@ public final class ClientFrameVramAuditService {
                                 RenderpearlCameraExtractor.CapturedCameraFrame liveCam =
                                         framePipeline.frameContext().cameraFrame();
                                 boundMeta.set(collectWorldAuditMeta(
-                                        liveCam != null ? liveCam : cam, maxSlots, checkUnbakedMoats));
+                                        liveCam != null ? liveCam : cam, maxSlots,
+                                        checkUnbakedMoats, activeFlightHandoff));
                             })
                     .thenApplyAsync(snap -> {
                         WorldAuditMeta meta = boundMeta.get();
@@ -126,7 +128,7 @@ public final class ClientFrameVramAuditService {
                                         snap, meta.camX(), meta.camY(), meta.camZ(),
                                         meta.vanillaRdChunks(), meta.r0XzBlocks(), maxSlots, meta.columns(),
                                         meta.maxAllowedLod(), meta.lodRingRadiiBlocks(), strict360,
-                                        meta.dormantHiddenSlots(), checkUnbakedMoats));
+                                        meta.dormantHiddenSlots(), checkUnbakedMoats, activeFlightHandoff));
                     })
                     .thenCompose(report -> runOnRenderThreadAsync(() -> formatJson(report, buildDefectDetails(report))));
         }).exceptionally(ex -> errorJson("FRAME_AUDIT_FAILED", unwrapMessage(ex)));
@@ -186,7 +188,8 @@ public final class ClientFrameVramAuditService {
     }
 
     private WorldAuditMeta collectWorldAuditMeta(
-            RenderpearlCameraExtractor.CapturedCameraFrame cam, int cappedSlots, boolean checkUnbakedMoats) {
+            RenderpearlCameraExtractor.CapturedCameraFrame cam, int cappedSlots,
+            boolean checkUnbakedMoats, boolean activeFlightHandoff) {
         Minecraft mc = safeMinecraft();
         int rdChunks = 12;
         if (mc != null && mc.options != null) {
@@ -276,7 +279,7 @@ public final class ClientFrameVramAuditService {
                     }
                     boolean inBand = cheb >= minBand && cheb <= maxBand;
                     boolean retainedForUnbakedHandoff = isRetainedForUnbakedHandoff(
-                            checkUnbakedMoats, liveLoaded,
+                            activeFlightHandoff, liveLoaded,
                             !liveLoaded && framePipeline.isRetainedLod0Column(cx, cz),
                             hasLoadedLod1, activelyMoving, cheb, rdChunks);
                     boolean topSurfaceL0Known = topNonAirSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y

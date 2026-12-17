@@ -156,6 +156,12 @@ final class Stage1CruiseInterleavePolicyTest {
                 WorldStreamingStage1Coordinator.resolveStage1UploadBudgetNanos(false, true, true, 400_000L));
         assertEquals(WorldStreamingStage1Coordinator.STAGE1_BOOTSTRAP_UPLOAD_BUDGET_CAP_NANOS,
                 WorldStreamingStage1Coordinator.resolveStage1UploadBudgetNanos(true, false, true, 100_000L));
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_COLD_BURST_SNAP_BUDGET_CAP_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1SnapshotBudgetNanos(false, false, true, 1_500_000L));
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_COLD_BURST_UPLOAD_BUDGET_CAP_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1UploadBudgetNanos(false, false, false, true, 1_500_000L));
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_COLD_BURST_SOLVER_BUDGET_MAX_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1SolverBudgetNanos(false, false, true, 1_500_000L));
     }
 
     @Test

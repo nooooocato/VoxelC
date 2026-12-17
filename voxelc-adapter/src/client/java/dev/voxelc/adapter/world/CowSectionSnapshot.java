@@ -538,6 +538,13 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                                     ncx, nsy, ncz, sx, sy, sz, dx, dy, dz, edgeLightPos, packedLightHalo);
                             continue;
                         }
+                        if (manhattan == 2) {
+                            CowSectionLightHaloPacker.packEdgeLightFromCache(
+                                    lightCache, hasSkyLight, skyListener, blockListener,
+                                    skyAboveResolved, carriedSkyDl, carriedUniformSky,
+                                    ncx, nsy, ncz, sx, sy, sz, dx, dy, dz, edgeLightPos, packedLightHalo);
+                            continue;
+                        }
                         DataLayer directSky = (hasSkyLight && skyListener != null)
                                 ? CowSectionLightHaloPacker.getSkyLayerCached(lightCache, skyListener, ncx, nsy, ncz) : null;
                         DataLayer skyDl;
@@ -630,17 +637,24 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
         int residentMask = (1 << 2) | (1 << 3);
         int loadedColumnsMask = 0;
         FrameLightLayerCache lightCache = FrameLightLayerCache.currentActive();
+        BlockPos.MutableBlockPos edgeLightPos = lightCache != null
+                ? lightCache.scratchPos : new BlockPos.MutableBlockPos();
+        CowSectionLightHaloPacker.ColumnSkyCarry skyCarry = new CowSectionLightHaloPacker.ColumnSkyCarry();
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
-                if (level.getChunkSource().getChunk(sx + dx, sz + dz, ChunkStatus.FULL, false) == null) continue;
+                int ncx = sx + dx;
+                int ncz = sz + dz;
+                if (level.getChunkSource().getChunk(ncx, ncz, ChunkStatus.FULL, false) == null) continue;
                 loadedColumnsMask |= 1 << ((dz + 1) * 3 + (dx + 1));
                 if (dx == 1 && dz == 0) residentMask |= 1;
                 else if (dx == -1 && dz == 0) residentMask |= 2;
                 else if (dx == 0 && dz == 1) residentMask |= 16;
                 else if (dx == 0 && dz == -1) residentMask |= 32;
-                for (int dy = -1; dy <= 1; dy++) {
-                    CowSectionLightHaloPacker.packNeighborLightIntoHalo(lightCache, skyListener, blockListener, hasSkyLight,
-                            sx + dx, sy + dy, sz + dz, maxSectionY, dx, dy, dz, packedLightHalo);
+                skyCarry.reset();
+                for (int dy = 1; dy >= -1; dy--) {
+                    CowSectionLightHaloPacker.packColumnNeighborLight(
+                            lightCache, hasSkyLight, skyListener, blockListener, skyCarry,
+                            ncx, sy + dy, ncz, sx, sy, sz, maxSectionY, dx, dy, dz, edgeLightPos, packedLightHalo);
                 }
             }
         }

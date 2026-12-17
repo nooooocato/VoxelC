@@ -1125,10 +1125,10 @@ final class FrameVramAuditAnalyzerTest {
         assertFalse(overlapFail.passed(), "Retained L0 overlapping active LOD 1 in VRAM must strictly fail");
         assertEquals(1, overlapFail.lodIntegrity().outsideRdStaleLod0SlotCount());
 
-        // 5. Retained L0 beyond RD+6 margin (cheb=15 > 14) -> MUST STILL FAIL.
+        // 5. Retained L0 beyond RD+12 margin (cheb=21 > 20) -> MUST STILL FAIL.
         byte[] farMetas = metas.clone();
         writeMeta(ByteBuffer.wrap(farMetas).order(ByteOrder.LITTLE_ENDIAN),
-                2, 15, 3, 0, 8, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+                2, 21, 3, 0, 8, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
         CaptureSnapshot farSnap = new CaptureSnapshot(
                 "retained_too_far_test", CapturePreset.STAGE_STRIP, 1L, w, h,
                 ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
@@ -1137,11 +1137,11 @@ final class FrameVramAuditAnalyzerTest {
                 Map.of(FrameVramAuditAnalyzer.SLICE_SECTION_METAS, farMetas));
         List<FrameVramAuditAnalyzer.ColumnAuditInfo> farCols = List.of(
                 new FrameVramAuditAnalyzer.ColumnAuditInfo(2, 0, 3, true, true, false, 0, false, false),
-                new FrameVramAuditAnalyzer.ColumnAuditInfo(15, 0, 3, false, false, false, 0, false, true));
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(21, 0, 3, false, false, false, 0, false, true));
         FrameVramAuditAnalyzer.AuditReport farFail = FrameVramAuditAnalyzer.analyze(
                 new FrameVramAuditAnalyzer.AuditInput(
                         farSnap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots, farCols, 4, ringRadii, false, null, true));
-        assertFalse(farFail.passed(), "Retained L0 beyond RD+6 hard margin must still fail");
+        assertFalse(farFail.passed(), "Retained L0 beyond RD+12 hard margin must still fail");
         assertEquals(1, farFail.lodIntegrity().outsideRdStaleLod0SlotCount());
 
         // 6. Partial-column atomic swap (active LOD 1 at sy=4, retained L0 at sy=3, zero 3D overlap) -> PASSES!
@@ -1301,32 +1301,32 @@ final class FrameVramAuditAnalyzerTest {
         }
         float[] ringRadii = {144.0f, 360.0f, 720.0f, 1440.0f, 2048.0f};
 
-        // 1. Out-of-frustum (0 px) L0 at cheb = RD+7 (15) fails and exposes exact (sx,sy,sz,cheb,px) sample!
+        // 1. Out-of-frustum (0 px) L0 at cheb = RD+13 (21) fails and exposes exact (sx,sy,sz,cheb,px) sample!
         byte[] farOofMetas = new byte[slots * SectionMetaLayout.BYTE_SIZE];
         ByteBuffer fmb = ByteBuffer.wrap(farOofMetas).order(ByteOrder.LITTLE_ENDIAN);
         writeMeta(fmb, 1, 2, 3, 0, 16, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
-        writeMeta(fmb, 2, -15, 4, 0, 8, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        writeMeta(fmb, 2, -21, 4, 0, 8, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
         CaptureSnapshot farOofSnap = new CaptureSnapshot(
-                "oof_rd7_stale_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                "oof_rd13_stale_test", CapturePreset.STAGE_STRIP, 1L, w, h,
                 ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
                 Map.of(CaptureStage.AFTER_TRANSLUCENT, trans),
                 Map.of(), visBytes, null, Map.of(), Map.of(), null, null, 0L, null,
                 Map.of(FrameVramAuditAnalyzer.SLICE_SECTION_METAS, farOofMetas));
-        List<FrameVramAuditAnalyzer.ColumnAuditInfo> colsRd7 = List.of(
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> colsRd13 = List.of(
                 new FrameVramAuditAnalyzer.ColumnAuditInfo(2, 0, 3, true, true, false, 0, false, false),
-                new FrameVramAuditAnalyzer.ColumnAuditInfo(-15, 0, 4, true, true, false, 0, false, true));
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(-21, 0, 4, true, true, false, 0, false, true));
         FrameVramAuditAnalyzer.AuditReport farOofRep = FrameVramAuditAnalyzer.analyze(
                 new FrameVramAuditAnalyzer.AuditInput(
-                        farOofSnap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots, colsRd7, 4, ringRadii, false, null, true));
+                        farOofSnap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots, colsRd13, 4, ringRadii, false, null, true));
         assertFalse(farOofRep.passed());
         assertEquals(1, farOofRep.lodIntegrity().outsideRdStaleLod0SlotCount());
         assertEquals(0, farOofRep.lodIntegrity().outsideRdStaleLod0PixelCount());
         assertFalse(farOofRep.lodIntegrity().samples().isEmpty());
         FrameVramAuditAnalyzer.SectionAnomaly sample = farOofRep.lodIntegrity().samples().getFirst();
-        assertEquals(-15, sample.sx());
+        assertEquals(-21, sample.sx());
         assertEquals(4, sample.sy());
         assertEquals(0, sample.sz());
-        assertEquals(15, sample.chebDist());
+        assertEquals(21, sample.chebDist());
         assertEquals(0, sample.renderedPixels());
 
         // 2. Once stale L0 slot is evicted leaving active L1 at cheb = RD+3 (11), audit is 100% clean!
@@ -1383,6 +1383,60 @@ final class FrameVramAuditAnalyzerTest {
         assertFalse(activeLeakRep.passed(), "Truly active overlapping L0 + mixed LOD 1/2 must strictly fail");
         assertEquals(1, activeLeakRep.lodIntegrity().outsideRdStaleLod0SlotCount());
         assertEquals(1, activeLeakRep.lodIntegrity().mixedLodColumnCount());
+    }
+
+    @Test
+    void activeFlightHandoffDecouplesRetainedL0TrackingFromVirginBandAssumptionWhileCatchingTrailMoats() {
+        int w = 64, h = 64, slots = 8, rdChunks = 8;
+        byte[] visBytes = new byte[w * h * VisBuffer64.BYTE_SIZE];
+        ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
+        long lod0Vis = VisBuffer64.pack(0.5f, PrimId.packStaticVoxel40(1, 1));
+        for (int i = 0; i < w * h; i++) {
+            vb.putLong(i * VisBuffer64.BYTE_SIZE, lod0Vis);
+        }
+        byte[] trans = new byte[w * h * 4];
+        for (int i = 0; i < w * h; i++) {
+            trans[i * 4] = 95; trans[i * 4 + 1] = (byte) 145; trans[i * 4 + 2] = 95; trans[i * 4 + 3] = (byte) 255;
+        }
+        float[] ringRadii = {144.0f, 360.0f, 720.0f, 1440.0f, 2048.0f};
+        byte[] metas = new byte[slots * SectionMetaLayout.BYTE_SIZE];
+        ByteBuffer mb = ByteBuffer.wrap(metas).order(ByteOrder.LITTLE_ENDIAN);
+        writeMeta(mb, 1, 2, 3, 0, 16, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        writeMeta(mb, 2, 12, 3, 0, 8, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0); // retained L0 handoff at RD+4
+        CaptureSnapshot snap = new CaptureSnapshot(
+                "active_flight_handoff_decoupled_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_TRANSLUCENT, trans),
+                Map.of(), visBytes, null, Map.of(), Map.of(), null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_SECTION_METAS, metas));
+
+        // 1. detectUnbakedMoats=false + activeFlightHandoff=true:
+        //    - never-visited virgin column at cheb=RD+2 (10,0) (!inActiveTrail) is NOT a false unbaked moat
+        //    - retained L0 handoff column at cheb=RD+4 (12,0) IS tracked as handoff (0 stale L0)
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> virginAndHandoff = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(2, 0, 3, true, true, false, 0, false, false),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(10, 0, -2147483648, false, false, false, 0, false, false),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(12, 0, 3, false, false, false, 0, false, true));
+        FrameVramAuditAnalyzer.AuditReport passRep = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        snap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots, virginAndHandoff,
+                        4, ringRadii, false, null, false, true));
+        assertTrue(passRep.passed(), "Decoupled activeFlightHandoff must pass virgin frontier + tracked handoff");
+        assertEquals(0, passRep.transitionBand().unbakedMoatColumns());
+        assertEquals(0, passRep.lodIntegrity().outsideRdStaleLod0SlotCount());
+        assertEquals(1, passRep.lodIntegrity().retainedUnbakedHandoffLod0SlotCount());
+
+        // 2. Same mode MUST STILL strictly fail when a visited trail column (inActiveTrail=true) drops unbaked!
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> trailDrop = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(2, 0, 3, true, true, false, 0, false, false),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(10, 0, -2147483648, false, false, false, 0, true, false),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(12, 0, 3, false, false, false, 0, false, true));
+        FrameVramAuditAnalyzer.AuditReport trailFail = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        snap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots, trailDrop,
+                        4, ringRadii, false, null, false, true));
+        assertFalse(trailFail.passed(), "Visited trail column dropped without L0 or L1 must still strictly fail");
+        assertEquals(1, trailFail.transitionBand().unbakedMoatColumns());
     }
 
     private static void writeMeta(

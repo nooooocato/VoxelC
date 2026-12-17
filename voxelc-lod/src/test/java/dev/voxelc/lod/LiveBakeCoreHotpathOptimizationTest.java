@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -325,5 +326,63 @@ final class LiveBakeCoreHotpathOptimizationTest {
                 assertTrue(qd.y() < 3, "Must NOT emit phantom UP face inside solid rock ceiling at cell y=" + qd.y());
             }
         }
+    }
+
+    @Test
+    void buriedAllOpaqueFastExitAndFine1mSimpleOpaqueFastPathMatchExpectedOutputs() {
+        BlockStateDescriptorTable desc = descriptors();
+        // 1. Completely buried solid STONE+DEEPSLATE section hits tryFastBuriedAllOpaqueSection -> 0 quads, vis=0.
+        int[] buriedStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] buriedLight = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        int[] biomes = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        Arrays.fill(buriedStates, STONE);
+        for (int y = 0; y < 8; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    buriedStates[VoxelSectionSnapshot.index(x, y, z)] = DEEPSLATE;
+                }
+            }
+        }
+        VoxelSectionSnapshot buriedSnap = new VoxelSectionSnapshot(
+                0, -3, 0, 1L, 1L, false, 0x3F, true, buriedStates, buriedLight, biomes);
+        MacroCellAggregator.MacroCellGridSoa buriedGrid = MacroCellAggregator.buildGridSoaIntoScratch(
+                buriedSnap, 1, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB, null, -3, true);
+        assertTrue(buriedGrid.allOpaqueBuried, "Buried solid stone/deepslate section must take early buried exit");
+        assertEquals(0, buriedGrid.visibilityMask);
+        MacroVoxelDownsampler.DownsampledSection buriedSec = MacroVoxelDownsampler.downsampleLod1ForArchive(
+                buriedSnap, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB, null, -3, true);
+        assertEquals(0, buriedSec.quadCount());
+
+        // 2. Exposing one outer face MUST bail out of buried early exit and emit visible face quads.
+        int[] exposedStates = buriedStates.clone();
+        exposedStates[VoxelSectionSnapshot.index(8, 16, 8)] = AIR;
+        buriedLight[VoxelSectionSnapshot.index(8, 16, 8)] = (byte) 0xF0;
+        VoxelSectionSnapshot exposedSnap = new VoxelSectionSnapshot(
+                0, -3, 0, 1L, 1L, false, 0x3F, true, exposedStates, buriedLight, biomes);
+        MacroVoxelDownsampler.DownsampledSection exposedSec = MacroVoxelDownsampler.downsampleLod1ForArchive(
+                exposedSnap, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB, null, -3, true);
+        assertTrue(exposedSec.quadCount() > 0, "Exposed outer face must bail out of buried early exit");
+
+        // 3. Fine-1m (cellDim=1) mixed stone+air section exercises both air-skip and tryWriteSimpleOpaque1x1x1.
+        int[] fineStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] fineLight = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        Arrays.fill(fineLight, (byte) 0xF0);
+        for (int y = -1; y <= 7; y++) {
+            for (int z = -1; z <= 16; z++) {
+                for (int x = -1; x <= 16; x++) {
+                    fineStates[VoxelSectionSnapshot.index(x, y, z)] = STONE;
+                }
+            }
+        }
+        VoxelSectionSnapshot fineSnap = new VoxelSectionSnapshot(
+                0, 4, 0, 1L, 1L, false, 0x3F, true, fineStates, fineLight, biomes);
+        MacroCellAggregator.MacroCellGridSoa fineGrid = MacroCellAggregator.buildGridSoaIntoScratch(
+                fineSnap, 1, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB, null, 4, true);
+        assertEquals(16, fineGrid.cellsPerAxis);
+        assertTrue(fineGrid.isSolid(fineGrid.index(4, 3, 4)), "Buried fine1m stone voxel must be solid via fast path");
+        assertTrue(!fineGrid.isSolid(fineGrid.index(4, 10, 4)), "Fine1m air voxel must stay empty via air-skip path");
+        MacroVoxelDownsampler.DownsampledSection fineSec = MacroVoxelDownsampler.downsampleLod1ForArchive(
+                fineSnap, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB, null, 4, true);
+        assertTrue(fineSec.quadCount() > 0, "Fine1m stone slab top surface must emit UP quads");
     }
 }

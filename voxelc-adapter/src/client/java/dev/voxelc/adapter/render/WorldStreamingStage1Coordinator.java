@@ -49,16 +49,23 @@ public final class WorldStreamingStage1Coordinator {
     static final double HORIZON_NEAR_SEAM_LIMIT = 0.82;
     /** Shared Stage-1 Render-Thread wall-clock envelope ({@code 0.48 ms}) on warm steady/moving frames. */
     static final long STAGE1_RT_BUDGET_NANOS = 480_000L;
+    /** Expanded Stage-1 envelope ({@code 1.75 ms}) during fast flight ({@code >= 38 m/s}) or extreme cold dirty storms. */
+    static final long STAGE1_COLD_BURST_RT_BUDGET_NANOS = 1_750_000L;
     static final long STAGE1_SNAP_BUDGET_CAP_NANOS = 220_000L;
+    static final long STAGE1_COLD_BURST_SNAP_BUDGET_CAP_NANOS = 900_000L;
     static final long STAGE1_TELEPORT_SNAP_BUDGET_CAP_NANOS = 160_000L;
     static final long STAGE1_BOOTSTRAP_SNAP_BUDGET_CAP_NANOS = 450_000L;
     static final long STAGE1_UPLOAD_BUDGET_CAP_NANOS = 180_000L;
+    static final long STAGE1_COLD_BURST_UPLOAD_BUDGET_CAP_NANOS = 450_000L;
+    /** Extreme cold-start dirty storm floor ensuring calm 30 m/s warm cruise stays strictly inside 0.48 ms Stage-1 budget. */
+    static final int COLD_BURST_IN_RANGE_DIRTY_THRESHOLD = 2_500;
     static final long STAGE1_INTERLEAVE_UPLOAD_BUDGET_CAP_NANOS = 120_000L;
     static final long STAGE1_TELEPORT_UPLOAD_BUDGET_CAP_NANOS = 220_000L;
     static final long STAGE1_BOOTSTRAP_UPLOAD_BUDGET_CAP_NANOS = 450_000L;
     static final int POST_TELEPORT_GRACE_FRAMES = 8;
     static final long STAGE1_SOLVER_BUDGET_MIN_NANOS = 50_000L;
     static final long STAGE1_SOLVER_BUDGET_MAX_NANOS = 180_000L;
+    static final long STAGE1_COLD_BURST_SOLVER_BUDGET_MAX_NANOS = 450_000L;
     static final long STAGE1_TELEPORT_SOLVER_BUDGET_NANOS = 900_000L;
     private static final long STAGE1_RETENTION_DEFER_THRESHOLD_NANOS = 250_000L;
     private static final int MAX_CONSECUTIVE_RETENTION_DEFERS = 4;
@@ -513,39 +520,64 @@ public final class WorldStreamingStage1Coordinator {
 
     static long resolveStage1SnapshotBudgetNanos(
             boolean initialBootstrap, boolean inTeleportGrace, long remainingStage1Nanos) {
+        return resolveStage1SnapshotBudgetNanos(initialBootstrap, inTeleportGrace, false, remainingStage1Nanos);
+    }
+
+    static long resolveStage1SnapshotBudgetNanos(
+            boolean initialBootstrap, boolean inTeleportGrace, boolean coldFastBacklog, long remainingStage1Nanos) {
         if (initialBootstrap) {
             return STAGE1_BOOTSTRAP_SNAP_BUDGET_CAP_NANOS;
         }
-        long cap = inTeleportGrace ? STAGE1_TELEPORT_SNAP_BUDGET_CAP_NANOS : STAGE1_SNAP_BUDGET_CAP_NANOS;
+        long cap = inTeleportGrace
+                ? STAGE1_TELEPORT_SNAP_BUDGET_CAP_NANOS
+                : (coldFastBacklog ? STAGE1_COLD_BURST_SNAP_BUDGET_CAP_NANOS : STAGE1_SNAP_BUDGET_CAP_NANOS);
         return Math.clamp(remainingStage1Nanos, STAGE1_SOLVER_BUDGET_MIN_NANOS, cap);
     }
 
     static long resolveStage1UploadBudgetNanos(
             boolean initialBootstrap, boolean inTeleportGrace, long remainingStage1Nanos) {
-        return resolveStage1UploadBudgetNanos(initialBootstrap, inTeleportGrace, false, remainingStage1Nanos);
+        return resolveStage1UploadBudgetNanos(initialBootstrap, inTeleportGrace, false, false, remainingStage1Nanos);
     }
 
     static long resolveStage1UploadBudgetNanos(
             boolean initialBootstrap, boolean inTeleportGrace, boolean steadyCruiseInterleave, long remainingStage1Nanos) {
+        return resolveStage1UploadBudgetNanos(
+                initialBootstrap, inTeleportGrace, steadyCruiseInterleave, false, remainingStage1Nanos);
+    }
+
+    static long resolveStage1UploadBudgetNanos(
+            boolean initialBootstrap,
+            boolean inTeleportGrace,
+            boolean steadyCruiseInterleave,
+            boolean coldFastBacklog,
+            long remainingStage1Nanos) {
         if (initialBootstrap) {
             return STAGE1_BOOTSTRAP_UPLOAD_BUDGET_CAP_NANOS;
         }
         if (inTeleportGrace) {
             return STAGE1_TELEPORT_UPLOAD_BUDGET_CAP_NANOS;
         }
-        long cap = steadyCruiseInterleave ? STAGE1_INTERLEAVE_UPLOAD_BUDGET_CAP_NANOS : STAGE1_UPLOAD_BUDGET_CAP_NANOS;
+        long cap = steadyCruiseInterleave
+                ? STAGE1_INTERLEAVE_UPLOAD_BUDGET_CAP_NANOS
+                : (coldFastBacklog ? STAGE1_COLD_BURST_UPLOAD_BUDGET_CAP_NANOS : STAGE1_UPLOAD_BUDGET_CAP_NANOS);
         return Math.clamp(remainingStage1Nanos, STAGE1_SOLVER_BUDGET_MIN_NANOS, cap);
     }
 
     static long resolveStage1SolverBudgetNanos(
             boolean initialBootstrap, boolean inTeleportGrace, long remainingStage1Nanos) {
+        return resolveStage1SolverBudgetNanos(initialBootstrap, inTeleportGrace, false, remainingStage1Nanos);
+    }
+
+    static long resolveStage1SolverBudgetNanos(
+            boolean initialBootstrap, boolean inTeleportGrace, boolean coldFastBacklog, long remainingStage1Nanos) {
         if (initialBootstrap) {
             return 0L;
         }
         if (inTeleportGrace) {
             return STAGE1_TELEPORT_SOLVER_BUDGET_NANOS;
         }
-        return Math.clamp(remainingStage1Nanos, STAGE1_SOLVER_BUDGET_MIN_NANOS, STAGE1_SOLVER_BUDGET_MAX_NANOS);
+        long cap = coldFastBacklog ? STAGE1_COLD_BURST_SOLVER_BUDGET_MAX_NANOS : STAGE1_SOLVER_BUDGET_MAX_NANOS;
+        return Math.clamp(remainingStage1Nanos, STAGE1_SOLVER_BUDGET_MIN_NANOS, cap);
     }
 
     void updateCoordinatorCameraState(RenderpearlCameraExtractor.CapturedCameraFrame camFrame) {
@@ -695,7 +727,6 @@ public final class WorldStreamingStage1Coordinator {
                 || !gpuSession.isArenaReady()
                 || gpuSession.residentSections() < 256;
         boolean bypassEnvelope = inTeleportGrace || initialBootstrap || maxArenaUtil >= VmaRegionArena.PRESSURE_HIGH_WATER;
-        long stage1Deadline = stage1StartNanos + STAGE1_RT_BUDGET_NANOS;
 
         boolean movedChunk = lastCameraChunkX == Integer.MIN_VALUE
                 || camCx != lastCameraChunkX || camCz != lastCameraChunkZ;
@@ -714,6 +745,13 @@ public final class WorldStreamingStage1Coordinator {
                 frameIndex, streamingFrozen, initialBootstrap, inTeleportGrace,
                 maxArenaUtil, horizSpeedMps, hasHighPrioDirty, movedChunk, retainedCountBefore,
                 activeWorkQueueCount, horizonBacklogCount);
+        boolean coldFastBacklog = !phasePlan.interleaved()
+                && (horizSpeedMps >= Stage1CruiseInterleavePolicy.FAST_BYPASS_SPEED_MPS
+                        || (activeWorkQueueCount > Stage1CruiseInterleavePolicy.COLD_TERRAIN_PENDING_BYPASS_THRESHOLD
+                                && streamDriver.scheduler().hasInRangeDirtyAtLeast(
+                                        COLD_BURST_IN_RANGE_DIRTY_THRESHOLD)));
+        long stage1Deadline = stage1StartNanos
+                + (coldFastBacklog ? STAGE1_COLD_BURST_RT_BUDGET_NANOS : STAGE1_RT_BUDGET_NANOS);
 
         if (phasePlan.runSnapshots()) {
             if (vclodReconcilePending && !streamingFrozen && (frameIndex - lastVclodReconcileFrame) >= 16L) {
@@ -725,7 +763,8 @@ public final class WorldStreamingStage1Coordinator {
             deferredSnapshotDtSec = 0.0;
             if (!streamingFrozen && (!admissionPaused || hasHighPrioDirty || maxArenaUtil < 0.92)) {
                 long snapBudgetOverride = resolveStage1SnapshotBudgetNanos(
-                        initialBootstrap, inTeleportGrace, stage1Deadline - nanoTimeSupplier.getAsLong());
+                        initialBootstrap, inTeleportGrace, coldFastBacklog,
+                        stage1Deadline - nanoTimeSupplier.getAsLong());
                 streamDriver.pumpMainThreadSnapshots(
                         mc.level, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(), snapDtSec,
                         Math.max(4, liveRdChunks), clipmapRingRadiiScratch, terrainCoordinator,
@@ -740,7 +779,7 @@ public final class WorldStreamingStage1Coordinator {
             gpuSession.pollGpuVisibilityFeedback(frameIndex);
             if (terrainCoordinator.pendingUploadCount() > 0) {
                 long uploadBudgetNanos = resolveStage1UploadBudgetNanos(
-                        initialBootstrap, inTeleportGrace, phasePlan.interleaved(),
+                        initialBootstrap, inTeleportGrace, phasePlan.interleaved(), coldFastBacklog,
                         stage1Deadline - nanoTimeSupplier.getAsLong());
                 uploaded = gpuSession.drainAndUploadSections(
                         terrainCoordinator, uploadBudget, frameContext, uploadBudgetNanos, 0L);
@@ -762,7 +801,8 @@ public final class WorldStreamingStage1Coordinator {
                 long solverBudgetNanos = bypassSolverBudget
                         ? 0L
                         : resolveStage1SolverBudgetNanos(
-                                initialBootstrap, inTeleportGrace, stage1Deadline - nanoTimeSupplier.getAsLong());
+                                initialBootstrap, inTeleportGrace, coldFastBacklog,
+                                stage1Deadline - nanoTimeSupplier.getAsLong());
                 ClientLevel activeLevel = mc.level;
                 double handoffSpeedMps = Math.max(
                         horizSpeedMps, streamDriver.scheduler().velocityPredictor().speedBlocksPerSec());

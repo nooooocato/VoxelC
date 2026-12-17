@@ -14,6 +14,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -76,11 +77,19 @@ final class VclodSegmentCompactionPolicyTest {
     void liveCompactionEnforcesQuietWindowCooldownHigherThresholdsAndSingleSegmentCap(@TempDir Path tempDir)
             throws Exception {
         long segBytes = 64L * 1024L;
-        // Create 17 small low-utilization segments by mounting/writing 1 small page per session.
-        for (int s = 0; s < 17; s++) {
-            try (VclodPyramidDiskStore session = new VclodPyramidDiskStore(tempDir, segBytes, 3, 0x1234L)) {
-                assertTrue(session.writeLod1QuadrantUnbounded(
+        // Create 17 low-utilization segments (< 40% live each) by filling each 64 KiB segment with
+        // overwrites of a scratch key + 1 surviving page so rollover produces 17 distinct low-util segments.
+        try (VclodPyramidDiskStore seeder = new VclodPyramidDiskStore(
+                tempDir, segBytes, 3, 0x1234L, TestBlockCompressors.identity())) {
+            for (int s = 0; s < 17; s++) {
+                assertTrue(seeder.writeLod1QuadrantUnbounded(
                         s * 2, 0, makeNodesForPage(s, 0, s, 8), VclodCodec.IDENTITY_KEY_LOOKUP) > 0);
+                // Fill remaining capacity of this 64 KiB segment with overwrites of scratch key (999, 0)
+                // so the next iteration rolls into a new segment while leaving only 1 small live page here.
+                for (int w = 0; w < 36; w++) {
+                    seeder.writeLod1QuadrantUnbounded(
+                            999, 0, makeNodesForPage(999, 0, s * 100 + w, 200), VclodCodec.IDENTITY_KEY_LOOKUP);
+                }
             }
         }
 
@@ -252,6 +261,173 @@ final class VclodSegmentCompactionPolicyTest {
             double closeMs = (System.nanoTime() - closeStart) / 1_000_000.0;
             assertTrue(closeMs < 95.0,
                     "Bounded .vclod close() must complete in < 95 ms even with dirty backlog, took " + closeMs + " ms");
+        }
+    }
+
+    @Test
+    void zeroLiveDeadSegmentsReclaimInBulkWithZeroBytesCopiedBypassing60sCooldown(@TempDir Path tempDir)
+            throws Exception {
+        long segBytes = 64L * 1024L;
+        Path dir = tempDir.resolve("zero_live");
+        try (VclodPyramidDiskStore store = new VclodPyramidDiskStore(
+                dir, segBytes, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0x9999L, TestBlockCompressors.identity())) {
+            store.advanceRenderEpoch(10L);
+            // Repeatedly overwrite page (1,0,0) across >= 4 segments so older segments become 100% zeroLive.
+            for (int v = 0; v < 240; v++) {
+                assertTrue(store.writeLod1QuadrantUnbounded(
+                        0, 0, makeNodesForPage(0, 0, v, 192), VclodCodec.IDENTITY_KEY_LOOKUP) > 0);
+            }
+            assertTrue(store.liveSegmentCount() >= 4, "Fixture must spill >= 4 segments, got " + store.liveSegmentCount());
+            assertTrue(store.hasZeroLiveSegments(), "Older fully-overwritten segments must be detected as zeroLive");
+
+            // Even with default 60s cooldown + 5s quiet window active right after writes,
+            // zeroLive reclamation MUST run immediately in 1 bulk pass with 0 B copied!
+            long bytesBefore = store.totalBytesWritten();
+            int segsBefore = store.liveSegmentCount();
+            assertTrue(store.isCompactionDue(), "zeroLive segments must make compaction immediately due");
+            int retired = store.compactIfFragmented(false);
+            assertEquals(segsBefore - 1, retired, "All non-active zeroLive segments must retire in one bulk pass");
+            assertEquals(0L, store.totalCompactionBytesCopied(), "zeroLive purge must copy strictly 0 bytes");
+            assertEquals(bytesBefore, store.totalBytesWritten(), "zeroLive purge must add strictly 0 written bytes");
+            assertEquals(retired, store.totalZeroLiveSegmentsReclaimed());
+            assertEquals(1, store.liveSegmentCount(), "Only the active segment must remain live");
+
+            store.acknowledgeRenderEpoch(10L);
+            assertEquals(retired, store.reclaimQuiescedSegmentsOnIoThread());
+            assertEquals(retired, store.totalSegmentsDeleted());
+            assertTrue(store.hasPage(1, 0, 0), "Live page in active segment must stay intact");
+        }
+    }
+
+    @Test
+    void liveCopyVictimSelectionPrefersHighestDeadRatioForLowestWriteAmp() {
+        Path dummy = Path.of("ignored");
+        // Seg A: 16 MiB, 15.2 MiB dead, 0.8 MiB live (95% dead -> 0.05x write cost per freed byte!)
+        VclodPyramidDiskStore.MappedSegment segA = createSyntheticSegment(dummy, 16L * 1024L * 1024L, 800L * 1024L);
+        // Seg B: 32 MiB, 16.5 MiB dead, 15.5 MiB live (51.5% dead -> 0.94x write cost — 19x worse SSD wear!)
+        VclodPyramidDiskStore.MappedSegment segB = createSyntheticSegment(
+                dummy, 32L * 1024L * 1024L, 15_500L * 1024L);
+        VclodPyramidDiskStore.MappedSegment active = createSyntheticSegment(dummy, 4L * 1024L * 1024L, 4L * 1024L * 1024L);
+
+        List<VclodPyramidDiskStore.MappedSegment> picked = VclodSegmentCompactionPolicy.selectCandidates(
+                List.of(segB, segA, active), active, 16L * 1024L * 1024L, false, true);
+        assertEquals(1, picked.size());
+        assertTrue(picked.getFirst() == segA,
+                "Live-copy compaction must pick highest-dead-ratio segment (lowest write-amp) over raw dead bytes");
+    }
+
+    @Test
+    void idleDiskCachePollReclaimsZeroLiveSegmentsOnReopenAndSkipsRedundantFine1mProbes(@TempDir Path tempDir)
+            throws Exception {
+        // Seed a store with dead zeroLive segments (overwriting the same quadrant across multiple segments).
+        Path pyramidDir = tempDir.resolve("pyramid_v5");
+        BlockCompressor comp = TestBlockCompressors.identity();
+        try (VclodPyramidDiskStore seeder = new VclodPyramidDiskStore(
+                pyramidDir, 64L * 1024L, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L, comp)) {
+            for (int v = 0; v < 240; v++) {
+                seeder.writeLod1QuadrantUnbounded(0, 0, makeNodesForPage(0, 0, v, 192), VclodCodec.IDENTITY_KEY_LOOKUP);
+            }
+            assertTrue(seeder.liveSegmentCount() >= 4);
+        }
+
+        // Open via VclodRegionDiskCache: clean reopen must do 0 mount probes AND reclaim zeroLive segments via idle sweep!
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir, comp)) {
+            VclodPyramidDiskStore store = cache.pyramidStore();
+            assertNotNull(store);
+            assertEquals(0L, store.mountFine1mProbes(),
+                    "Clean v2 reopen of pure-2m store must perform 0 fine1m mmap probes");
+            long now = System.nanoTime();
+            long deadline = now + 2_000_000_000L;
+            long frame = 1L;
+            while (System.nanoTime() < deadline
+                    && (store.hasZeroLiveSegments() || store.pendingRetiredSegmentCount() > 0
+                            || store.totalSegmentsDeleted() < 3L)) {
+                cache.scheduleDueFlushesAsync(now + frame * 2_000_000_000L);
+                cache.onRenderFrameEpoch(frame++);
+                Thread.onSpinWait();
+            }
+            assertTrue(store.totalSegmentsDeleted() >= 3L,
+                    "Idle cache mount/poll must reclaim all zeroLive segments promptly, deleted="
+                            + store.totalSegmentsDeleted());
+            assertEquals(0L, store.totalCompactionBytesCopied(),
+                    "zeroLive reclamation must write 0 bytes to SSD");
+            assertEquals(0L, cache.totalBytesWritten(),
+                    "Idle zeroLive reclamation must report 0 written bytes");
+        }
+    }
+
+    @Test
+    void ssdAuditRegressionSuiteCleanIndexMountTailReuseNoFalseRollupAndWorldSwitchWatermark(@TempDir Path tempDir)
+            throws Exception {
+        BlockCompressor comp = TestBlockCompressors.identity();
+
+        // 1. Short sessions reuse under-filled tail segment (1 file instead of 17 files, 0 dead compaction!)
+        Path reuseDir = tempDir.resolve("tail_reuse");
+        for (int s = 0; s < 17; s++) {
+            try (VclodPyramidDiskStore session = new VclodPyramidDiskStore(
+                    reuseDir, 256L * 1024L, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0x1111L, comp)) {
+                assertTrue(session.writeLod1QuadrantUnbounded(
+                        s * 2, 0, makeNodesForPage(s, 0, s, 8), VclodCodec.IDENTITY_KEY_LOOKUP) > 0);
+            }
+        }
+        try (VclodPyramidDiskStore check = new VclodPyramidDiskStore(
+                reuseDir, 256L * 1024L, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0x1111L, comp)) {
+            assertEquals(1, check.liveSegmentCount(),
+                    "17 tiny sessions must reuse the single under-filled tail segment instead of creating 17 files");
+            assertEquals(0L, check.mountFine1mProbes(), "Clean v2 reopen must do 0 fine1m probes");
+            assertTrue(check.mountBytesScanned() < check.totalWrittenRecordBytes() / 2L,
+                    "Clean segment_dir.idx mount must avoid full-segment scan, scanned=" + check.mountBytesScanned()
+                            + " vs total=" + check.totalWrittenRecordBytes());
+        }
+
+        // 2. Downgrading fine1m -> 2m and compacting must NOT trigger false parent rollup or wipe beacons!
+        Path rollupDir = tempDir.resolve("no_false_rollup");
+        try (VclodRegionDiskCache seed = new VclodRegionDiskCache(rollupDir, comp)) {
+            long t0 = 1_000_000_000L;
+            for (int i = 0; i < 4; i++) {
+                int cx = i * 16;
+                seed.putEntry(makeWarmEntry(cx, 4, 0, i + 1, 32), t0);
+                seed.updateSectionBeacons(
+                        PackedNodeKey.packLod0(cx, 4, 0),
+                        List.of(new VclodV5Codec.PageBeacon(cx * 16 + 4, 80, 4, 0xFFEEDD)));
+            }
+            seed.flushAllSync();
+            VclodPyramidDiskStore ps = seed.pyramidStore();
+            assertNotNull(ps);
+            assertEquals(0, ps.findLod1PagesMissingParentRollup().length);
+            // Force compaction -> must NOT falsely flag rolled-up pages as missing parent rollup!
+            ps.compactIfFragmented(true);
+            assertEquals(0, ps.findLod1PagesMissingParentRollup().length,
+                    "Compacting already-rolled-up pages must NOT trigger reopen parent-rollup storms");
+        }
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(rollupDir, comp)) {
+            VclodPyramidDiskStore ps = reopened.pyramidStore();
+            assertNotNull(ps);
+            assertEquals(0, ps.findLod1PagesMissingParentRollup().length,
+                    "Clean reopen after compaction must find 0 missing parent rollups");
+            assertEquals(0L, ps.totalBytesWritten(), "Clean reopen must write 0 bytes");
+        }
+
+        // 3. World switch (retireActiveSegmentsBehindQuiescenceFence -> close()) must preserve v2 watermark (0 probes on reopen!)
+        Path switchDir = tempDir.resolve("world_switch");
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(switchDir, comp)) {
+            cache.switchWorldScope("world_a");
+            for (int p = 0; p < 5; p++) {
+                cache.putEntry(makeWarmEntry(p * 16, 4, 0, p + 5, 24), 1_000L);
+            }
+            cache.flushAllSync();
+            // Switch to world_b (retires world_a behind quiescence fence) and advance frames so old.close() runs!
+            cache.switchWorldScope("world_b");
+            for (long f = 1L; f <= 8L; f++) {
+                cache.onRenderFrameEpoch(f);
+            }
+        }
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(switchDir, comp)) {
+            reopened.switchWorldScope("world_a");
+            VclodPyramidDiskStore ps = reopened.pyramidStore();
+            assertNotNull(ps);
+            assertEquals(0L, ps.mountFine1mProbes(),
+                    "World switch must persist valid v2 watermark BEFORE clearing liveSegments (0 reopen probes)");
         }
     }
 }

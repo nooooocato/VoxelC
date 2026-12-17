@@ -218,6 +218,17 @@ final class VclodSegmentRecordIo {
         return false;
     }
 
+    /** Lists all {@code pack_*.vclod5} segment files in {@code storeDir} sorted ascending by segment id. */
+    static List<Path> listSortedPackFiles(Path storeDir) throws IOException {
+        try (var stream = Files.list(storeDir)) {
+            return stream
+                    .filter(p -> VclodV5SegmentFormat.isPackFileName(p.getFileName().toString()))
+                    .sorted(java.util.Comparator.comparingInt(
+                            p -> VclodV5SegmentFormat.parseSegmentId(p.getFileName().toString(), Integer.MAX_VALUE)))
+                    .toList();
+        }
+    }
+
     /** Executes independent shutdown unmap tasks across up to {@code maxThreads} threads without creating a pool. */
     static void runBoundedParallel(List<Runnable> tasks, int maxThreads) {
         int n = tasks.size();
@@ -255,17 +266,24 @@ final class VclodSegmentRecordIo {
         }
     }
 
-    /** Unmaps an FFM shared arena, truncates valid tail, closes channel, and deletes compacted/empty segments. */
+    /** Unmaps an FFM shared arena, optionally truncates valid tail, closes channel, and deletes compacted/empty segments. */
     static boolean closeSegmentResources(
             java.lang.foreign.Arena arena, FileChannel channel, Path path, long writeCursor, boolean deleteOnClose) {
+        return closeSegmentResources(arena, channel, path, writeCursor, deleteOnClose, false);
+    }
+
+    /** Unmaps an FFM shared arena; {@code skipTruncate == true} preserves an extended view mapped onto the same file. */
+    static boolean closeSegmentResources(
+            java.lang.foreign.Arena arena, FileChannel channel, Path path,
+            long writeCursor, boolean deleteOnClose, boolean skipTruncate) {
         try {
             if (arena.scope().isAlive()) {
                 arena.close();
             }
         } finally {
-            boolean shouldDelete = deleteOnClose || writeCursor <= 0L;
+            boolean shouldDelete = deleteOnClose || (!skipTruncate && writeCursor <= 0L);
             try {
-                if (!shouldDelete && channel.isOpen()) {
+                if (!shouldDelete && !skipTruncate && channel.isOpen()) {
                     long fileSize = channel.size();
                     if (writeCursor < fileSize) {
                         channel.truncate(writeCursor);

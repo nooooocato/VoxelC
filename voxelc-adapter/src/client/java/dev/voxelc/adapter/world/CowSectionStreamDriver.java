@@ -1098,9 +1098,7 @@ public final class CowSectionStreamDriver {
 
     private static boolean shouldLoadPersistedRegionInsteadOfRebake(
             VclodRegionDiskCache diskCache, int rx, int rz, boolean editOrBiome) {
-        return !editOrBiome
-                && diskCache.hasPersistedRegion(rx, rz)
-                && !diskCache.isRegionLoadedInRam(rx, rz);
+        return !editOrBiome && !diskCache.isLod1RegionLoadedInRam(rx, rz);
     }
 
     private static boolean isBuriedOpaqueStub(VclodCodec.RegionEntry entry) {
@@ -1269,7 +1267,7 @@ public final class CowSectionStreamDriver {
         }
         int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
         int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
-        if (diskCache.hasPersistedRegion(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
+        if (!diskCache.isLod1RegionLoadedInRam(rx, rz)) {
             diskCache.requestAsyncLod1RegionLoad(rx, rz);
             return false;
         }
@@ -1569,8 +1567,7 @@ public final class CowSectionStreamDriver {
         }
         int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
         int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
-        return !diskCache.isRegionLoadedInRam(rx, rz)
-                && (diskCache.hasLod1RegionData(rx, rz) || diskCache.hasPersistedRegion(rx, rz));
+        return !diskCache.isLod1RegionLoadedInRam(rx, rz);
     }
 
     private void proactiveArchiveOuterRingColumns(

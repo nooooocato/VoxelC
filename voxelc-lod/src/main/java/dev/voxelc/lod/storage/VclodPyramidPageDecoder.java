@@ -227,12 +227,34 @@ final class VclodPyramidPageDecoder {
     /** Reads all existing {@code LOD 1} entries across the 4 {@code 128 m} quadrants of {@code (pageX, pageZ)}. */
     List<VclodV5Codec.PageNodeEntry> readExistingLod1NodesForPage(
             VclodPyramidDiskStore store, VclodRegionScopeState scope, int pageX, int pageZ) {
+        return readExistingLod1NodesAndBeaconsForPage(store, scope, pageX, pageZ, null);
+    }
+
+    /** Reads existing {@code LOD 1} entries and collects any persisted sparse beacons across the 4 quadrants. */
+    List<VclodV5Codec.PageNodeEntry> readExistingLod1NodesAndBeaconsForPage(
+            VclodPyramidDiskStore store,
+            VclodRegionScopeState scope,
+            int pageX,
+            int pageZ,
+            List<VclodV5Codec.PageBeacon> outBeacons) {
         List<VclodV5Codec.PageNodeEntry> all = new ArrayList<>();
+        VclodPyramidDiskStore.ReaderScratch scratch = readerScratch.get();
         for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
             int rx = VclodQuadrantFraming.quadrantXFromPage(pageX, q);
             int rz = VclodQuadrantFraming.quadrantZFromPage(pageZ, q);
-            if (store.hasPage(1, rx, rz)) {
-                all.addAll(readExistingPageNodesMap(store, scope, 1, rx, rz, 64).values());
+            if (store.hasPage(1, rx, rz)
+                    && store.loadPageConcurrent(1, rx, rz, scope.idResolver, null, false, scratch)
+                    && scratch.outcome().hit()) {
+                Map<Long, VclodV5Codec.PageNodeEntry> qMap = new LinkedHashMap<>(64);
+                extractExistingPageNodesFromScratch(scratch.decoded(), qMap);
+                all.addAll(qMap.values());
+                if (outBeacons != null && scratch.decoded().decodedBeaconCount() > 0) {
+                    for (VclodV5Codec.PageBeacon b : scratch.decoded().copyDecodedBeacons()) {
+                        if (outBeacons.size() < 8 && !outBeacons.contains(b)) {
+                            outBeacons.add(b);
+                        }
+                    }
+                }
             }
         }
         return all;

@@ -323,4 +323,50 @@ final class Stage1CruiseInterleavePolicyTest {
                 settlePolicy.selectPhase(0L, false, false, false, 0.40, 0.0, false, false, 0, 0, 0),
                 "Active vertical dive must remain interleaved");
     }
+
+    @Test
+    void stationaryL0CatchupActivatesOnlyOnWorldJoinOrTeleportLatchNeverPostCruiseLegB() {
+        Stage1CruiseInterleavePolicy p = new Stage1CruiseInterleavePolicy();
+        long t = 1_000_000_000L;
+        // World join: armed by default -> engages when stationary with large in-range L0 backlog.
+        assertTrue(p.updateWorldJoinL0Catchup(t, false, 0.0, 0.40, 300, 4000, false, true),
+                "Armed world-join latch with large in-range L0 dirty backlog must engage catch-up");
+        assertFalse(p.updateWorldJoinL0Catchup(t, false, 0.0, 0.40, 300, 4000, false, false),
+                "Out-of-range dirty backlog must not engage catch-up");
+        assertFalse(p.updateWorldJoinL0Catchup(t, true, 0.0, 0.40, 300, 4000, false, true),
+                "Frozen streaming must not engage catch-up");
+        assertFalse(p.updateWorldJoinL0Catchup(t, false, 0.0, 0.80, 300, 4000, false, true),
+                "High arena utilization (>= 75%) must not engage catch-up");
+        // Converging L0 permanently latches catch-up OFF.
+        assertFalse(p.updateWorldJoinL0Catchup(t, false, 0.0, 0.40, 2000, 128, false, false));
+        // Post-cruise Leg B stationary yaw sweep (horizSpeed=0, dirty=800) must stay OFF!
+        assertFalse(p.updateWorldJoinL0Catchup(t, false, 0.0, 0.40, 2000, 800, false, true),
+                "Post-cruise stationary Leg B yaw sweep must never re-trigger world-join catch-up");
+
+        // Re-arm on teleport: survives brief dirty==0 gap while server sends destination chunks!
+        p.armWorldJoinL0Catchup(t);
+        assertFalse(p.updateWorldJoinL0Catchup(t + 100_000_000L, false, 0.0, 0.40, 3000, 0, false, false),
+                "Armed teleport latch waits cleanly while dirty==0 before destination chunks arrive");
+        assertTrue(p.updateWorldJoinL0Catchup(t + 500_000_000L, false, 0.0, 0.40, 3000, 6000, false, true),
+                "Once destination dirty backlog arrives, teleport latch must engage full catch-up");
+        assertFalse(p.updateWorldJoinL0Catchup(t + 600_000_000L, false, 30.0, 0.40, 3000, 6000, false, true),
+                "Warm 30 m/s cruise must disarm latch immediately");
+        assertFalse(p.updateWorldJoinL0Catchup(t + 700_000_000L, false, 0.0, 0.40, 3000, 6000, false, true),
+                "Once disarmed by movement, stopping must stay disarmed until next teleport/world join");
+
+        // Armed teleport with no incoming backlog expires cleanly after 4s timeout.
+        p.armWorldJoinL0Catchup(t);
+        assertFalse(p.updateWorldJoinL0Catchup(t + 4_500_000_000L, false, 0.0, 0.40, 2000, 0, false, false));
+        assertFalse(p.updateWorldJoinL0Catchup(t + 4_600_000_000L, false, 0.0, 0.40, 2000, 2000, false, true),
+                "Expired armed latch must not re-fire later");
+
+        // Active vertical dive (Leg C) suppresses catch-up even if armed.
+        p.armWorldJoinL0Catchup(t);
+        p.updateHorizontalSpeed(0.0, 0.0, t);
+        p.updateVerticalMotion(400.0, t);
+        p.updateHorizontalSpeed(0.0, 0.0, t + 100_000_000L);
+        p.updateVerticalMotion(390.0, t + 100_000_000L);
+        assertFalse(p.updateWorldJoinL0Catchup(t + 100_000_000L, false, 0.0, 0.40, 100, 3000, false, true),
+                "Leg C vertical dive must stay untouched by world-join L0 catch-up");
+    }
 }

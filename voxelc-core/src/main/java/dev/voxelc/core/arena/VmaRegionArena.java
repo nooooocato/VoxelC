@@ -264,28 +264,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     }
 
     static int computeFallbackUniformLightByte(ByteBuffer lightGrid) {
-        if (lightGrid == null || lightGrid.remaining() <= 0) {
-            return 0;
-        }
-        int pos = lightGrid.position();
-        int lim = lightGrid.limit();
-        long sumBlock = 0L;
-        long sumSky = 0L;
-        int nonZero = 0;
-        for (int i = pos; i < lim; i++) {
-            int val = lightGrid.get(i) & 0xFF;
-            if (val != 0) {
-                sumBlock += val & 0xF;
-                sumSky += (val >>> 4) & 0xF;
-                nonZero++;
-            }
-        }
-        if (nonZero == 0) {
-            return 0;
-        }
-        int avgBlock = Math.clamp(Math.round((float) sumBlock / nonZero), 0, 15);
-        int avgSky = Math.clamp(Math.round((float) sumSky / nonZero), 0, 15);
-        return avgBlock | (avgSky << 4);
+        return ArenaLightGridFallback.computeUniformLightByte(lightGrid);
     }
 
     private static boolean needsBiomePalette(SectionUploadPayload payload) {

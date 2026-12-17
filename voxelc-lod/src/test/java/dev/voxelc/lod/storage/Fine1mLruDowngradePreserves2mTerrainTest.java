@@ -168,6 +168,10 @@ final class Fine1mLruDowngradePreserves2mTerrainTest {
             VclodPyramidDiskStore reopenedStore = reopened.pyramidStore();
             assertNotNull(reopenedStore);
             assertTrue(reopenedStore.fine1mDiskLruBytes() <= capBytes);
+            assertEquals(0L, reopenedStore.mountFine1mProbes(),
+                    "Clean v2 watermark reopen must perform 0 redundant fine1m probes across downgraded 2m quadrants");
+            assertEquals(0L, reopenedStore.totalBytesWritten(),
+                    "Clean reopen under unchanged cap must write 0 bytes (no repeat downgrade thrashing)");
             VclodPyramidDiskStore.ReaderScratch scratch = new VclodPyramidDiskStore.ReaderScratch();
             for (int i = 0; i < 3; i++) {
                 int rx = i * 2;
@@ -188,10 +192,10 @@ final class Fine1mLruDowngradePreserves2mTerrainTest {
             @TempDir Path tempDir) throws Exception {
         BlockCompressor compressor = TestBlockCompressors.identity();
 
-        // 1. Default 1024 MiB cap & runtime setter clamping [128..4096] MiB.
+        // 1. Default 256 MiB cap & runtime setter clamping [128..4096] MiB.
         try (VclodRegionDiskCache defaults = new VclodRegionDiskCache(tempDir.resolve("defaults"), compressor)) {
-            assertEquals(1024L * 1024L * 1024L, defaults.fine1mBudgetBytes(),
-                    "Default 1m disk LRU cap must be 1024 MiB (1 GiB)");
+            assertEquals(256L * 1024L * 1024L, defaults.fine1mBudgetBytes(),
+                    "Default 1m disk LRU cap must be 256 MiB");
             defaults.setFine1mBudgetMiB(16);
             assertEquals(128L * 1024L * 1024L, defaults.fine1mBudgetBytes(), "Minimum clamp must be 128 MiB");
             defaults.setFine1mBudgetMiB(9999);

@@ -388,4 +388,67 @@ final class AdapterHorizonCutoverAndEmptyMaskTest {
                     "Obsolete temporary DERIVED proxy at (9,5,-11) in baked column (9,-11) must be retired (0 mixedCols)");
         }
     }
+
+    @Test
+    void worldJoinSkeletonPreloadIgnoresSkyAirBeforeLod1LoadsAndSkipsEmptyAirDerivedOctants(@TempDir Path tempDir) {
+        int[] pal = {0xFFFFFFFF};
+        int solidW1 = 1 | (3 << QuadData.POROSITY_AO2_SHIFT);
+        // Seed ocean/ground at sy=3 across page (0, 0) while sy=8..15 is pure sky air (0 terrain!).
+        try (VclodRegionDiskCache seeder = new VclodRegionDiskCache(tempDir, Lz4BlockCompressor.fast())) {
+            seeder.switchWorldScope("sp_skeleton_preload__minecraft:overworld");
+            for (int sx = 0; sx < 16; sx += 2) {
+                for (int sz = 0; sz < 16; sz += 2) {
+                    seeder.putEntry(new VclodCodec.RegionEntry(
+                            PackedNodeKey.packLod0(sx, 3, sz), (byte) 1,
+                            SectionVisibilityBuilder.ALL_VISIBLE, (byte) 0xF0,
+                            new int[]{(2 << 20) | (7 << 16) | (7 << 12), solidW1}, pal), 1L);
+                }
+            }
+            seeder.flushAllSync();
+        }
+
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir, Lz4BlockCompressor.fast());
+             VmaRegionArena arena = new VmaRegionArena(backend, 32_768, 512)) {
+            cache.switchWorldScope("sp_skeleton_preload__minecraft:overworld");
+            // Warm ONLY LOD 4 page (0, 0) — simulating world join where L4 loads first while L3/L2/L1 are still async!
+            cache.loadSuperNodePageSync(4, 0, 0);
+            assertFalse(cache.isRegionLoadedInRam(0, 0), "L1 quadrant (0, 0) must still be unloaded in RAM");
+
+            VclodPyramidDataSource source = new VclodPyramidDataSource(cache);
+            AdapterHorizonArenaPort port = new AdapterHorizonArenaPort(arena, source);
+            NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(port);
+            ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
+            // Simulate seedColumnEmptyMaskFromSections marking sky air sy=8..15 known-empty on chunk load
+            // BEFORE any L0 terrain section uploads!
+            for (int sx = 0; sx < 16; sx++) {
+                for (int sz = 0; sz < 16; sz++) {
+                    for (int sy = 8; sy < 16; sy++) {
+                        l0Mask.setSectionState(sx, sy, sz, true, true);
+                    }
+                }
+            }
+
+            assertFalse(source.hasNonEmptyTerrainInBounds(PackedNodeKey.packLod0(4, 15, 4)),
+                    "Unloaded L1 quadrant must consult cached L4 ancestor so empty sky air sy=15 returns false");
+            assertTrue(source.hasNonEmptyTerrainInBounds(PackedNodeKey.packLod0(4, 3, 4)),
+                    "Unloaded L1 quadrant must still report true for real terrain slice sy=3");
+
+            LodDesiredField.CameraFieldInput cam = new LodDesiredField.CameraFieldInput(
+                    128.0, 180.0, 128.0, 0.0, 0.0, 1.0,
+                    70.0f, 70.0f, 720, 1.5f, 16, 64, false, 1.0f, 12.0f, 4, -4, 19, false);
+            // Frame 1: L4(0, 0, 0) MUST admit immediately as ACTIVE Skeleton Preload despite sky air mask!
+            controller.stepFrame(1L, cam, l0Mask, source);
+            long l4Tiered = PackedNodeKey.withTier(PackedNodeKey.pack(4, 0, 0, 0), ResidencyTier.SUPER);
+            assertTrue(arena.findNodeSlot(l4Tiered) >= 0 && !arena.isNodeHidden(l4Tiered),
+                    "Frame 1 must immediately render ACTIVE L4 Skeleton Preload inside RD despite sky-air empty mask");
+
+            // Frame 2: First L0 terrain section (0, 3, 0) lands while L3/L2/L1 are still unloaded ->
+            // PARTIAL split must synthesize DERIVED children and skip empty-air octants (sy=8..15) instead of hiding L4 void!
+            l0Mask.setSectionState(0, 3, 0, true, false);
+            controller.stepFrame(2L, cam, l0Mask, source);
+            assertTrue(arena.residentCount() > 1,
+                    "Partial L0 upload while L3/L2 are unloaded must split into DERIVED Skeleton Preload children rather than going void");
+        }
+    }
 }

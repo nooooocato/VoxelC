@@ -21,6 +21,10 @@ final class Stage1CruiseInterleavePolicy {
     static final double FAST_BYPASS_SPEED_MPS = 38.0;
     /** Cold terrain streaming backlog ({@code > 512} pending sections) bypassing calm cruise interleaving to {@code RUN_BOTH + FULL}. */
     static final int COLD_TERRAIN_PENDING_BYPASS_THRESHOLD = 512;
+    /** Horizontal speed ceiling ({@code 4 m/s}) for stationary world-join/teleport {@code L0} catch-up bursts. */
+    static final double STATIONARY_L0_CATCHUP_MAX_SPEED_MPS = 4.0;
+    /** Minimum in-range dirty {@code L0} sections required alongside {@code dirtyCount > 512} to engage catch-up. */
+    static final int STATIONARY_L0_CATCHUP_DIRTY_THRESHOLD = 256;
     /** Cold horizon archive/near-ring backlog ({@code > 32} pending jobs) bypassing calm cruise interleaving to {@code RUN_BOTH + FULL}. */
     static final int COLD_HORIZON_BACKLOG_BYPASS_THRESHOLD = 32;
     /** Retained column count above which the solver/handoff phase takes immediate priority during cruise. */
@@ -42,6 +46,13 @@ final class Stage1CruiseInterleavePolicy {
     private static final double VERTICAL_MOVE_MIN_DELTA = 0.05;
     private static final long VERTICAL_MOVE_HOLD_NANOS = 500_000_000L;
     private static final double STATIONARY_HORIZ_SPEED_EPS = 0.5;
+    private static final long WORLD_JOIN_ARM_TIMEOUT_NANOS = 4_000_000_000L;
+
+    private enum CatchupLatchState {
+        IDLE,
+        ARMED,
+        DRAINING
+    }
 
     enum PhasePlan {
         RUN_BOTH(true, true, false),
@@ -89,6 +100,8 @@ final class Stage1CruiseInterleavePolicy {
     private int consecutiveCoarsenOnlyTicks;
     private boolean pendingMovedChunkForSolver;
     private boolean lastHorizonStepPendingWork;
+    private CatchupLatchState catchupLatchState = CatchupLatchState.ARMED;
+    private long catchupArmedAtNanos = Long.MIN_VALUE;
 
     void reset() {
         ringHead = 0;
@@ -106,11 +119,73 @@ final class Stage1CruiseInterleavePolicy {
         consecutiveCoarsenOnlyTicks = 0;
         pendingMovedChunkForSolver = false;
         lastHorizonStepPendingWork = false;
+        catchupLatchState = CatchupLatchState.ARMED;
+        catchupArmedAtNanos = Long.MIN_VALUE;
+    }
+
+    /** Arms the one-shot stationary {@code L0} catch-up latch on world join or long teleport. */
+    void armWorldJoinL0Catchup(long nowNanos) {
+        this.catchupLatchState = CatchupLatchState.ARMED;
+        this.catchupArmedAtNanos = nowNanos;
     }
 
     /** Records whether the latest solver step still has pending horizon work (used for stationary settle convergence). */
     void recordHorizonPendingWork(boolean hasPendingWork) {
         this.lastHorizonStepPendingWork = hasPendingWork;
+    }
+
+    /** Returns {@code true} while vertical motion hold is active (keeps Leg C dives interleaved). */
+    boolean isVerticalMoveActive() {
+        return verticalMoveUntilNanos != Long.MIN_VALUE
+                && lastSpeedSampleNanos != Long.MIN_VALUE
+                && lastSpeedSampleNanos < verticalMoveUntilNanos;
+    }
+
+    /**
+     * Stateful 3-state one-shot latch ({@code ARMED -> DRAINING -> IDLE}) accelerating stationary
+     * {@code L0} catch-up ONLY during initial world join or post-teleport bootstrap: survives the
+     * brief {@code dirty == 0} gap right after teleport while the server sends destination chunks,
+     * activates once backlog arrives, and permanently latches {@code IDLE} once converged or
+     * horizontal movement begins (never firing on warm Leg A cruise, Leg B yaw sweep, or Leg C dive).
+     */
+    boolean updateWorldJoinL0Catchup(
+            long nowNanos,
+            boolean streamingFrozen,
+            double horizSpeedMps,
+            double maxArenaUtil,
+            int l0ResidentCount,
+            int l0DirtyCount,
+            boolean hasUnlitBacklog,
+            boolean hasInRangeDirtyBacklog) {
+        if (catchupLatchState == CatchupLatchState.IDLE) {
+            return false;
+        }
+        if (horizSpeedMps >= STATIONARY_L0_CATCHUP_MAX_SPEED_MPS) {
+            catchupLatchState = CatchupLatchState.IDLE;
+            return false;
+        }
+        if (catchupLatchState == CatchupLatchState.ARMED) {
+            if (l0DirtyCount > COLD_TERRAIN_PENDING_BYPASS_THRESHOLD || hasUnlitBacklog) {
+                catchupLatchState = CatchupLatchState.DRAINING;
+            } else {
+                if (catchupArmedAtNanos == Long.MIN_VALUE) {
+                    catchupArmedAtNanos = nowNanos;
+                } else if ((nowNanos - catchupArmedAtNanos) >= WORLD_JOIN_ARM_TIMEOUT_NANOS) {
+                    catchupLatchState = CatchupLatchState.IDLE;
+                }
+                return false;
+            }
+        }
+        if (l0ResidentCount >= 512
+                && l0DirtyCount <= STATIONARY_L0_CATCHUP_DIRTY_THRESHOLD
+                && !hasUnlitBacklog) {
+            catchupLatchState = CatchupLatchState.IDLE;
+            return false;
+        }
+        if (streamingFrozen || isVerticalMoveActive() || maxArenaUtil >= VmaRegionArena.PRESSURE_LOW_WATER) {
+            return false;
+        }
+        return l0DirtyCount > COLD_TERRAIN_PENDING_BYPASS_THRESHOLD && hasInRangeDirtyBacklog;
     }
 
     /** Tracks vertical Y motion so vertical dives (e.g. Leg C Y=400->110) stay interleaved rather than triggering stationary settle bypass. */

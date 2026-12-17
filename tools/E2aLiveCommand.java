@@ -155,6 +155,13 @@ public final class E2aLiveCommand {
                             x, y, z),
                     30);
             CliSupport.awaitPoseDrain(http, livePort, settleMs);
+            if ("warm".equals(flightMode) && settleMs > 0L) {
+                long warmDeadline = System.nanoTime() + 15_000_000_000L;
+                while (CliSupport.queryLatestMetricFrame(http, livePort) < 2_500L
+                        && System.nanoTime() < warmDeadline) {
+                    Thread.sleep(250L);
+                }
+            }
             long seg1SkipUpTo = CliSupport.queryLatestMetricFrame(http, livePort);
 
             statusStart = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 15).body();

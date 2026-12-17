@@ -1204,9 +1204,8 @@ public final class CutSetMaskSolver {
                             ChildTicketOutcome derivedMid = buildChildTicketOrDerived(
                                     parentCanonicalKey, parentLod, childCanonical, childTier, childLod, childShift,
                                     frameIndex, mask, dataSource, localDerived);
-                            if (derivedMid.unavailable() || derivedMid.emptyAirSkip()) {
-                                return false;
-                            }
+                            if (derivedMid.unavailable()) { return false; }
+                            if (derivedMid.emptyAirSkip()) { continue; }
                             midTicket = derivedMid.ticket();
                         } else {
                             if (outMissingIntermediateSuper != null && !dataSource.isDataLoadPending(childCanonical, childTier)) {

@@ -473,6 +473,15 @@ public final class PyramidPageRecord {
         return lod1LoadedFromDisk || fullLoadedFromDisk;
     }
 
+    /** Wait-free check whether quadrant {@code q}'s persisted {@code LOD 1} record (if any) is already in RAM. */
+    public boolean isLod1QuadrantLoadedInRam(int q) {
+        int bit = 1 << q;
+        if ((persistedLodMask & (1 << 1)) == 0 || (persistedLod1QuadrantMask & bit) == 0) {
+            return true;
+        }
+        return lod1LoadedFromDisk || fullLoadedFromDisk;
+    }
+
     /** Registers one exact persisted {@code 128 m} {@code (lodLevel, q)} quadrant discovered or committed on disk. */
     public void recordPersistedQuadrant(int lodLevel, int quadrantIndex) {
         synchronized (stateLock) {
@@ -531,12 +540,14 @@ public final class PyramidPageRecord {
         SectionLodKey canonicalSubKey = new SectionLodKey(canonicalSecKey, subKey.lodLevel());
         VclodCodec.RegionEntry folded2m = QuadrantData.prefoldIfFine1m(canonicalEntry);
         synchronized (stateLock) {
-            boolean persisted = (persistedLodMask != 0) && ((persistedQuadrantMask & bit) != 0);
+            boolean isLod1 = (canonicalEntry.lodLevel() & 0xFF) == 1;
+            int relevantMask = isLod1 ? persistedLod1QuadrantMask : persistedQuadrantMask;
+            boolean persisted = (persistedLodMask != 0) && ((relevantMask & bit) != 0);
             if (!persisted) {
-                if ((canonicalEntry.lodLevel() & 0xFF) == 1 && (persistedLodMask & (1 << 1)) == 0) {
+                if (isLod1 && (persistedLodMask & (1 << 1)) == 0) {
                     lod1LoadedFromDisk = true;
                 }
-                if ((canonicalEntry.lodLevel() & 0xFF) == 1) {
+                if (isLod1) {
                     qd.fullLod1InRam = true;
                 }
             } else {
@@ -661,7 +672,7 @@ public final class PyramidPageRecord {
             }
         }
         synchronized (stateLock) {
-            boolean persisted = (persistedLodMask != 0) && ((persistedQuadrantMask & bit) != 0);
+            boolean persisted = (persistedLodMask != 0) && ((persistedLod1QuadrantMask & bit) != 0);
             if (!persisted) {
                 if ((persistedLodMask & (1 << 1)) == 0) {
                     lod1LoadedFromDisk = true;

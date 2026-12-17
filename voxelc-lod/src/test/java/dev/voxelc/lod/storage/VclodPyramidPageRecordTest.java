@@ -295,6 +295,10 @@ final class VclodPyramidPageRecordTest {
             assertFalse(reopened.hasLod1RegionData(0, 1), "Missing quadrant (0,1) must NOT falsify LOD 1 data");
             assertFalse(reopened.hasLod1RegionData(1, 1), "Missing quadrant (1,1) must NOT falsify LOD 1 data");
             assertTrue(reopened.hasPersistedRegion(1, 0), "LOD 2 super-node coverage still applies to (1,0)");
+            assertFalse(reopened.isLod1RegionLoadedInRam(0, 0), "Persisted LOD 1 quadrant (0,0) must await async load");
+            assertTrue(reopened.isLod1RegionLoadedInRam(1, 0), "Virgin sibling quadrant (1,0) must not deadlock LOD 1 archival/lookups");
+            assertTrue(reopened.isLod1RegionLoadedInRam(0, 1), "Virgin sibling quadrant (0,1) must not deadlock LOD 1 archival/lookups");
+            assertTrue(reopened.isLod1RegionLoadedInRam(1, 1), "Virgin sibling quadrant (1,1) must not deadlock LOD 1 archival/lookups");
         }
     }
 

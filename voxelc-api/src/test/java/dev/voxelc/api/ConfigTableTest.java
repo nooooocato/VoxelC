@@ -33,7 +33,7 @@ final class ConfigTableTest {
         assertEquals("lod.fine1mDiskCapMib", ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.jsonPath());
         assertEquals(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, ConfigKey.byApiKey("lodFine1mDiskCapMib"));
         assertEquals(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, ConfigKey.byJsonPath("lod.fine1mDiskCapMib"));
-        assertEquals(1024, ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.defaultInt());
+        assertEquals(256, ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.defaultInt());
         assertEquals(128, ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.minBits());
         assertEquals(4096, ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.maxBits());
         assertEquals(ReloadImpact.POLICY, ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.impact());
@@ -43,7 +43,7 @@ final class ConfigTableTest {
         ConfigTable base = ConfigTable.defaults();
         ConfigTable edited = base.copy();
         assertEquals(256, edited.getInt(ConfigKey.HORIZON_MAX_DISTANCE));
-        assertEquals(1024, edited.getInt(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB));
+        assertEquals(256, edited.getInt(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB));
         assertEquals(128, edited.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
 
         edited.setInt(ConfigKey.HORIZON_MAX_DISTANCE, 512, ConfigKey.LAYER_SESSION);

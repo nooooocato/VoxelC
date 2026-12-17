@@ -65,7 +65,7 @@ public enum ConfigKey {
     VEGETATION_QUALITY("vegetationQuality", "lod.vegetationQuality", Kind.INT, 1, 0, 2,
             ReloadImpact.POLICY, Layers.SOLVER_RUNTIME, false),
     LOD_FINE_1M_DISK_CAP_MIB("lodFine1mDiskCapMib", "lod.fine1mDiskCapMib",
-            Kind.INT, 1024, 128, 4096, ReloadImpact.POLICY, Layers.RUNTIME, false);
+            Kind.INT, 256, 128, 4096, ReloadImpact.POLICY, Layers.RUNTIME, false);
 
     public enum Kind { INT, FLOAT, BOOL, ENUM }
 

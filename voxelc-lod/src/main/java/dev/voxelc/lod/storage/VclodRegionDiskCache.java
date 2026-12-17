@@ -816,6 +816,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         PyramidPageRecord page = activeScope.getPage(regionX >> 1, regionZ >> 1);
         return page == null || page.isQuadrantLoadedInRam(PyramidPageRecord.quadrantIndex(regionX, regionZ));
     }
+    public boolean isLod1RegionLoadedInRam(int rx, int rz) { PyramidPageRecord p = activeScope.getPage(rx >> 1, rz >> 1); return p == null || p.isLod1QuadrantLoadedInRam(PyramidPageRecord.quadrantIndex(rx, rz)); }
 
     /** Queues a high-priority asynchronous disk load onto {@code LoadDeque} (strictly preempts flushes). */
     public void requestAsyncRegionLoad(int regionX, int regionZ) {
@@ -1233,9 +1234,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                     int scheduled = pageFlusher.scheduleDuePagesParallel(
                             scope, nowNanos, 4, ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS);
                     if (!closing.get() && scheduled > 0) {
-                        if (scope.pyramidStore != null && scope.pyramidStore.isCompactionDue()) {
-                            pageFlusher.tryCompactStoreOnIoThread(scope.pyramidStore);
-                        }
+                        pageFlusher.tryCompactIfDueOnIoThread(scope.pyramidStore, nowNanos, false);
                         if (pageFlusher.hasAnyDuePage(scope, nowNanos, ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS)) {
                             rescheduleContinuation = true;
                         }
@@ -1244,6 +1243,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 if (inboxPollDue && !closing.get() && pendingAsyncLoads.get() == 0) {
                     lastInboxPollNanos = nowNanos;
                     adoptInboxForScopeOnIoThread(scope, 16);
+                    pageFlusher.tryCompactIfDueOnIoThread(scope.pyramidStore, nowNanos, true);
                 }
             } finally {
                 dueSweepQueued.set(false);

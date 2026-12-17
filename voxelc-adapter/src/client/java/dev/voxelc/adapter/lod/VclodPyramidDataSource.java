@@ -28,6 +28,16 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
     private long lastDeltaGen = Long.MIN_VALUE;
     private Path lastDeltaCacheDir;
     private VclodSuperNodePageCache.CachedSuperNodePage lastDeltaPage;
+    private int lastAncMinShift = -1;
+    private int lastAncHitShift = -1;
+    private long lastAncNodeKey = Long.MIN_VALUE;
+    private long lastAncGen = Long.MIN_VALUE;
+    private Path lastAncCacheDir;
+    private VclodSuperNodePageCache.IndexedSuperNode lastAncIndexed;
+    private int lastLod1LoadRx = Integer.MIN_VALUE;
+    private int lastLod1LoadRz = Integer.MIN_VALUE;
+    private long lastLod1LoadGen = Long.MIN_VALUE;
+    private Path lastLod1LoadDir;
 
     public VclodPyramidDataSource(VclodRegionDiskCache diskCache) {
         this.diskCache = Objects.requireNonNull(diskCache, "diskCache");
@@ -46,10 +56,8 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         if (shift == 0) {
             int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
             int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
-            if (!diskCache.isRegionLoadedInRam(rx, rz)) {
-                if (diskCache.hasPersistedRegion(rx, rz)) {
-                    diskCache.requestAsyncLod1RegionLoad(rx, rz);
-                }
+            if (!diskCache.isLod1RegionLoadedInRam(rx, rz)) {
+                diskCache.requestAsyncLod1RegionLoad(rx, rz);
                 return false;
             }
             int sy = PackedNodeKey.originSectionY(canonical);
@@ -156,7 +164,7 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         if (shift == 0) {
             int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
             int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
-            if (!diskCache.isRegionLoadedInRam(rx, rz) && diskCache.hasPersistedRegion(rx, rz)) {
+            if (!diskCache.isLod1RegionLoadedInRam(rx, rz)) {
                 diskCache.requestAsyncLod1RegionLoad(rx, rz);
                 return true;
             }
@@ -183,10 +191,8 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
     public boolean hasAnyLod1InColumn(int sx, int sz) {
         int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
         int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
-        if (!diskCache.isRegionLoadedInRam(rx, rz)) {
-            if (diskCache.hasPersistedRegion(rx, rz)) {
-                diskCache.requestAsyncLod1RegionLoad(rx, rz);
-            }
+        if (!diskCache.isLod1RegionLoadedInRam(rx, rz)) {
+            diskCache.requestAsyncLod1RegionLoad(rx, rz);
             return false;
         }
         return diskCache.hasLoadedColumnLod1Data(sx, sz);
@@ -196,10 +202,8 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
     public boolean hasAnyLod1InColumnYRange(int sx, int sz, int minSyInclusive, int maxSyExclusive) {
         int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
         int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
-        if (!diskCache.isRegionLoadedInRam(rx, rz)) {
-            if (diskCache.hasPersistedRegion(rx, rz)) {
-                diskCache.requestAsyncLod1RegionLoad(rx, rz);
-            }
+        if (!diskCache.isLod1RegionLoadedInRam(rx, rz)) {
+            diskCache.requestAsyncLod1RegionLoad(rx, rz);
             return false;
         }
         return diskCache.mayHaveRenderableLod1InColumnRange(sx, sz, minSyInclusive, maxSyExclusive);
@@ -226,10 +230,8 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
 
     @Override
     public boolean hasAnyLod1InRegion(int regionX, int regionZ) {
-        if (!diskCache.isRegionLoadedInRam(regionX, regionZ)) {
-            if (diskCache.hasPersistedRegion(regionX, regionZ)) {
-                diskCache.requestAsyncLod1RegionLoad(regionX, regionZ);
-            }
+        if (!diskCache.isLod1RegionLoadedInRam(regionX, regionZ)) {
+            diskCache.requestAsyncLod1RegionLoad(regionX, regionZ);
             return false;
         }
         return diskCache.hasLod1RegionData(regionX, regionZ);
@@ -249,14 +251,16 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         if (shift == 0) {
             int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
             int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
-            if (!diskCache.isRegionLoadedInRam(rx, rz)) {
-                if (diskCache.hasPersistedRegion(rx, rz)) {
-                    diskCache.requestAsyncLod1RegionLoad(rx, rz);
-                    return true;
-                }
-                return diskCache.hasLod1RegionData(rx, rz);
-            }
             int sy = PackedNodeKey.originSectionY(canonical);
+            if (!diskCache.isLod1RegionLoadedInRam(rx, rz)) {
+                requestAsyncLod1RegionLoadOnce(rx, rz);
+                VclodSuperNodePageCache.IndexedSuperNode ancestor = findNearestCachedAncestorIndexed(canonical);
+                if (ancestor != null) {
+                    return ClipDerivedChildBuilder.hasClippedQuadsInChildBounds(
+                            ancestor.entry(), ancestor.subCellMask64(), ancestor.exactCellMask4096(), canonical);
+                }
+                return diskCache.mightHaveNonEmptyNy(PackedNodeKey.MAX_NODE_SHIFT, sx >> 4, sz >> 4, sy >> 4);
+            }
             if (diskCache.mayHaveRenderableLod1SectionInRam(sx, sy, sz)) {
                 if (sy >= -4 && sy < 60) {
                     return true;
@@ -360,15 +364,37 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         return idx != null ? idx.entry() : null;
     }
 
+    private void requestAsyncLod1RegionLoadOnce(int rx, int rz) {
+        long gen = diskCache.pyramidDataGeneration();
+        Path dir = diskCache.activeCacheDir();
+        if (rx == lastLod1LoadRx && rz == lastLod1LoadRz && gen == lastLod1LoadGen && dir == lastLod1LoadDir) {
+            return;
+        }
+        lastLod1LoadRx = rx;
+        lastLod1LoadRz = rz;
+        lastLod1LoadGen = gen;
+        lastLod1LoadDir = dir;
+        diskCache.requestAsyncLod1RegionLoad(rx, rz);
+    }
+
     private VclodSuperNodePageCache.IndexedSuperNode findNearestCachedAncestorIndexed(long childKey) {
         long canonical = PackedNodeKey.stripTier(childKey);
         int childShift = PackedNodeKey.nodeShift(canonical);
         int ox = PackedNodeKey.originSectionX(canonical);
         int oy = PackedNodeKey.originSectionY(canonical);
         int oz = PackedNodeKey.originSectionZ(canonical);
+        int startShift = childShift == 0 ? 2 : (childShift + 1);
+        long gen = diskCache.pyramidDataGeneration();
+        Path dir = diskCache.activeCacheDir();
+        if (lastAncIndexed != null
+                && startShift == lastAncMinShift
+                && gen == lastAncGen
+                && dir == lastAncCacheDir
+                && PackedNodeKey.fromSection(lastAncHitShift, ox, oy, oz) == lastAncNodeKey) {
+            return lastAncIndexed;
+        }
         int px = ox >> 4;
         int pz = oz >> 4;
-        int startShift = childShift == 0 ? 2 : (childShift + 1);
         for (int pShift = startShift; pShift <= PackedNodeKey.MAX_NODE_SHIFT; pShift++) {
             VclodSuperNodePageCache.CachedSuperNodePage page = diskCache.getCachedSuperNodePage(pShift, px, pz);
             if (page == null) {
@@ -377,6 +403,12 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
             long parentCanonical = PackedNodeKey.fromSection(pShift, ox, oy, oz);
             VclodSuperNodePageCache.IndexedSuperNode idx = page.findIndexed(parentCanonical);
             if (idx != null) {
+                lastAncMinShift = startShift;
+                lastAncHitShift = pShift;
+                lastAncNodeKey = parentCanonical;
+                lastAncGen = gen;
+                lastAncCacheDir = dir;
+                lastAncIndexed = idx;
                 return idx;
             }
         }

@@ -110,6 +110,59 @@ final class LightGridValveAndStream1AuditTest {
     }
 
     @Test
+    void lightGridValveFallbackPreservesFullSurfaceSkyLightForCardinalOceanSectionsAndDarkCaves() {
+        // 1. Open ocean section (y=48..63): py=16..17 air sky=15, py=15..1 underwater decaying sky=14..1.
+        // Previously flat averaging collapsed sky to 8-9 (~54% brightness) on N/S/E/W cardinal RD+1 edges!
+        ByteBuffer oceanGrid = ByteBuffer.allocate(SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION)
+                .order(ByteOrder.LITTLE_ENDIAN);
+        for (int py = 0; py < 18; py++) {
+            int sky = py >= 16 ? 15 : Math.max(1, py - 1);
+            byte packed = (byte) (sky << 4);
+            for (int pz = 0; pz < 18; pz++) {
+                for (int px = 0; px < 18; px++) {
+                    oceanGrid.put(py * 324 + pz * 18 + px, packed);
+                }
+            }
+        }
+        int oceanUniform = VmaRegionArena.computeFallbackUniformLightByte(oceanGrid);
+        assertEquals(15, (oceanUniform >>> 4) & 0xF,
+                "Cardinal ocean section fallback uniform sky light must stay 15 (matching inner L0 & outer L1)");
+        assertEquals(0, oceanUniform & 0xF);
+
+        // 2. Water right at top of section (py=16 water sky=14, py=17 air above sky=15) -> folds top halo to 15.
+        ByteBuffer topWaterGrid = ByteBuffer.allocate(SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION)
+                .order(ByteOrder.LITTLE_ENDIAN);
+        for (int py = 0; py < 18; py++) {
+            int sky = py == 17 ? 15 : Math.max(1, py - 2);
+            byte packed = (byte) (sky << 4);
+            for (int pz = 0; pz < 18; pz++) {
+                for (int px = 0; px < 18; px++) {
+                    topWaterGrid.put(py * 324 + pz * 18 + px, packed);
+                }
+            }
+        }
+        assertEquals(15, (VmaRegionArena.computeFallbackUniformLightByte(topWaterGrid) >>> 4) & 0xF,
+                "Sky-lit top-of-section water must fold py=17 halo sky=15 cleanly");
+
+        // 3. Buried torch-lit cave (core py=1..16 sky=0, block=10) even with sunlit surface at py=17 above ceiling!
+        ByteBuffer caveGrid = ByteBuffer.allocate(SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION)
+                .order(ByteOrder.LITTLE_ENDIAN);
+        for (int py = 0; py < 18; py++) {
+            byte packed = py == 17 ? (byte) 0xF0 : (byte) 0x0A;
+            for (int pz = 0; pz < 18; pz++) {
+                for (int px = 0; px < 18; px++) {
+                    caveGrid.put(py * 324 + pz * 18 + px, packed);
+                }
+            }
+        }
+        int caveUniform = VmaRegionArena.computeFallbackUniformLightByte(caveGrid);
+        assertEquals(0, (caveUniform >>> 4) & 0xF,
+                "Opaque cave ceiling (py=16 sky=0) must NEVER leak sunlit py=17 halo sky light into cave");
+        assertEquals(10, caveUniform & 0xF,
+                "Underground cave fallback must preserve torch block light");
+    }
+
+    @Test
     void stream1LodClassAuditSplitsLeavesShell0At109MetersAndUpdatesOnCowAndEviction() {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         VmaBufferFactory.ArenaCapacityConfig cap = new VmaBufferFactory.ArenaCapacityConfig(

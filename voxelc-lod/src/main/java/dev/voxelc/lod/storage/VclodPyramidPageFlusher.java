@@ -39,6 +39,8 @@ final class VclodPyramidPageFlusher {
     private static final long WARM_SYNC_EDIT_LIVE_MAX_AGE_NANOS = 60_000_000_000L;
     private static final long MIN_COMPACTION_INTERVAL_NANOS =
             VclodSegmentCompactionPolicy.DEFAULT_COMPACTION_COOLDOWN_NANOS;
+    /** Minimum dead bytes ({@code 96 MiB}) before a 0-write read-only session may trigger live-copy compaction. */
+    private static final long READONLY_LIVE_COMPACT_MIN_DEAD_BYTES = 96L * 1024L * 1024L;
     static final Comparator<VclodCodec.RegionEntry> DETERMINISTIC_ENTRY_ORDER =
             Comparator.comparingLong(VclodCodec.RegionEntry::sectionKey)
                     .thenComparingInt(e -> e.lodLevel() & 0xFF);
@@ -194,15 +196,21 @@ final class VclodPyramidPageFlusher {
         if (closing.get() || !store.hasAnyLod1QuadrantInPage(page.pageX, page.pageZ)) {
             return true;
         }
+        List<VclodV5Codec.PageBeacon> preservedBeacons = new ArrayList<>(8);
         List<VclodV5Codec.PageNodeEntry> lod1Nodes =
-                pageDecoder.readExistingLod1NodesForPage(store, scope, page.pageX, page.pageZ);
+                pageDecoder.readExistingLod1NodesAndBeaconsForPage(
+                        store, scope, page.pageX, page.pageZ, preservedBeacons);
         if (lod1Nodes.isEmpty()) {
+            store.markParentRollupSatisfied(page.pageX, page.pageZ);
             return true;
         }
         lod1Nodes.sort(Comparator.comparingLong(VclodV5Codec.PageNodeEntry::nodeKey));
         try {
             int levelsWritten = rollupAndWriteParentsSync(
-                    store, page, lod1Nodes, List.of(), scope.keyLookup);
+                    store, page, lod1Nodes, preservedBeacons, scope.keyLookup);
+            if (!closing.get()) {
+                store.markParentRollupSatisfied(page.pageX, page.pageZ);
+            }
             if (levelsWritten > 0) {
                 for (int lod = 2; lod <= 4; lod++) {
                     if (store.hasPage(lod, page.pageX, page.pageZ)) {
@@ -221,21 +229,41 @@ final class VclodPyramidPageFlusher {
         }
     }
 
+    void tryCompactIfDueOnIoThread(VclodPyramidDiskStore store, long nowNanos, boolean fastPoll) {
+        if (store == null || closing.get()) {
+            return;
+        }
+        if (fastPoll ? store.isCompactionLikelyDue(nowNanos) : store.isCompactionDue()) {
+            tryCompactStoreOnIoThread(store);
+        }
+    }
+
     void tryCompactStoreOnIoThread(VclodPyramidDiskStore store) {
         if (store == null || closing.get() || ioWorker.hasQueuedLoads() || pendingAsyncLoads.get() > 0) {
             return;
         }
+        boolean hasZeroLive = store.hasZeroLiveSegments();
+        if (!hasZeroLive && store.totalPagesWritten() == 0L
+                && (store.totalWrittenRecordBytes() - store.liveIndexedRecordBytes())
+                        < READONLY_LIVE_COMPACT_MIN_DEAD_BYTES) {
+            return;
+        }
         long now = System.nanoTime();
         long prev = lastCompactionNanos;
-        if (prev != 0L && (now - prev) < MIN_COMPACTION_INTERVAL_NANOS) {
+        if (!hasZeroLive && prev != 0L && (now - prev) < MIN_COMPACTION_INTERVAL_NANOS) {
             return;
         }
         try {
+            long copiedBefore = store.totalCompactionBytesCopied();
             int retired = store.compactIfFragmented();
-            if (retired > 0) {
+            long copiedDelta = store.totalCompactionBytesCopied() - copiedBefore;
+            if (copiedDelta > 0L) {
+                totalBytesWritten.addAndGet(copiedDelta);
                 lastCompactionNanos = System.nanoTime();
-                LOGGER.info("VoxelC compacted {} fragmented pyramid_v5 segment(s) (live={} KiB).",
-                        retired, store.liveIndexedRecordBytes() / 1024L);
+            }
+            if (retired > 0) {
+                LOGGER.info("VoxelC compacted {} pyramid_v5 segment(s) (copied={} KiB, live={} KiB).",
+                        retired, copiedDelta / 1024L, store.liveIndexedRecordBytes() / 1024L);
             }
         } catch (IOException ex) {
             LOGGER.warn("VoxelC pyramid_v5 compaction skipped: {}", ex.getMessage());
@@ -548,6 +576,9 @@ final class VclodPyramidPageFlusher {
             if ((batch.validLodBits() & (1 << lod)) != 0) {
                 page.setNonEmptyNyMask(lod, batch.nonEmptyNyMasksByLod()[lod - 2]);
             }
+        }
+        if (!closing.get() && (batch.validLodBits() & (1 << 2)) != 0) {
+            store.markParentRollupSatisfied(page.pageX, page.pageZ);
         }
         recordPageFlushMetadata(scope, store, page, snap,
                 store.totalPagesWritten() - writesBefore,
@@ -1005,25 +1036,34 @@ final class VclodPyramidPageFlusher {
         // while draining genuinely new quadrants/columns or heavily mutated in-RD pages in 1.5-4 s so they persist
         // and roll up into LOD 2..4 promptly rather than freezing for 180s or piling up until close().
         boolean virginFrontierPage = !pagePersisted || hasUnpersistedNewData;
+        boolean persistedInRdExpanding = pagePersisted && hasUnpersistedNewData && !dirtyOutsideRd && !page.hasSyncEdit;
+        long inRdExpandingQuietAge = 8_000_000_000L;
+        long inRdExpandingMaxAge = 25_000_000_000L;
         boolean inRdAsyncQuietSettled = liveAsyncMode
                 && liveRenderDistanceChunks >= 0
                 && !dirtyOutsideRd
                 && latestDirtyNanos != Long.MIN_VALUE
                 && !warmDeltaDeferred
                 && (!pagePersisted || hasUnpersistedNewData || totalDirtyBytes >= minWarmDirty || !warmAgeUnderCap)
-                && (nowNanos - latestDirtyNanos) >= (virginFrontierPage
-                        ? Math.min(flushAgeNanos, Math.max(asyncPartialQuietSettleNanos, 1_500_000_000L))
-                        : Math.max(flushAgeNanos, asyncPartialQuietSettleNanos * 2L));
+                && (nowNanos - latestDirtyNanos) >= (persistedInRdExpanding
+                        ? inRdExpandingQuietAge
+                        : (virginFrontierPage
+                                ? Math.min(flushAgeNanos, Math.max(asyncPartialQuietSettleNanos, 1_500_000_000L))
+                                : Math.max(flushAgeNanos, asyncPartialQuietSettleNanos * 2L)));
         boolean ageDue;
         if (liveRenderDistanceChunks >= 0) {
             boolean holdInRdLonger = liveAsyncMode && !dirtyOutsideRd && !page.hasSyncEdit;
-            long effectiveQuietAge = (liveAsyncMode && virginFrontierPage)
-                    ? Math.min(flushAgeNanos, Math.max(asyncPartialQuietSettleNanos, 1_500_000_000L))
-                    : flushAgeNanos;
+            long effectiveQuietAge = persistedInRdExpanding
+                    ? inRdExpandingQuietAge
+                    : ((liveAsyncMode && virginFrontierPage)
+                            ? Math.min(flushAgeNanos, Math.max(asyncPartialQuietSettleNanos, 1_500_000_000L))
+                            : flushAgeNanos);
             long maxAgeNanos = holdInRdLonger
-                    ? (virginFrontierPage
-                            ? Math.min(Math.max(flushAgeNanos, 3_500_000_000L), 4_000_000_000L)
-                            : Math.max(flushAgeNanos * 2L, 5_000_000_000L))
+                    ? (persistedInRdExpanding
+                            ? inRdExpandingMaxAge
+                            : (virginFrontierPage
+                                    ? Math.min(Math.max(flushAgeNanos, 3_500_000_000L), 4_000_000_000L)
+                                    : Math.max(flushAgeNanos * 2L, 5_000_000_000L)))
                     : Math.max(flushAgeNanos, flushAgeNanos * 4L);
             boolean quietAgeDue = latestDirtyNanos != Long.MIN_VALUE
                     && !warmDeltaDeferred

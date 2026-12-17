@@ -71,7 +71,8 @@ final class VclodFine1mDowngrader {
             VclodPyramidDiskStore store,
             VclodStatic1mDiskLru static1mLru,
             long keepPageKey,
-            LongConsumer onQuadrantEvicted) {
+            LongConsumer onQuadrantEvicted,
+            boolean flushStateImmediately) {
         long[] victims = static1mLru.drainVictimsOverCap(keepPageKey);
         if (victims.length == 0) {
             return;
@@ -79,17 +80,29 @@ final class VclodFine1mDowngrader {
         for (long victimKey : victims) {
             downgradeOrEvictVictimLocked(store, victimKey, onQuadrantEvicted);
         }
-        static1mLru.saveState(store.storeDir());
+        int wmSeg = store.currentWatermarkSegmentIdLocked();
+        long wmCursor = store.currentWatermarkWriteCursorLocked();
+        if (flushStateImmediately) {
+            static1mLru.saveState(store.storeDir(), wmSeg, wmCursor);
+        } else {
+            static1mLru.saveStateIfBatchDue(store.storeDir(), wmSeg, wmCursor);
+        }
     }
 
-    /** Restores {@link VclodStatic1mDiskLru} entries during segment mount, folding orphaned {@code fine1m} victims. */
+    /**
+     * Restores {@link VclodStatic1mDiskLru} entries during segment mount, using the v2 clean-append
+     * watermark to skip redundant mmap/LZ4 probing across pure-{@code 2 m} quadrants ({@code 0} read-amp
+     * on clean reopen) while still probing crash-appended records and folding overflow victims cleanly.
+     */
     static void restoreMounted1mDiskLruLocked(
             VclodPyramidDiskStore store,
             VclodStatic1mDiskLru static1mLru,
             Map<Long, long[]> lruHint,
-            boolean hasLruHint,
+            VclodStatic1mDiskLru.LoadedHint hint,
             boolean recoveredTornTail,
             LongConsumer onQuadrantEvicted) {
+        boolean trustWatermark = hint.valid() && hint.hasWatermark() && !recoveredTornTail;
+        boolean stateUpgradedOrRepaired = !trustWatermark && store.currentWatermarkSegmentIdLocked() >= 0;
         long[] allKeys = store.knownPageKeysSnapshot();
         for (long pageKey : allKeys) {
             if (VclodV5Codec.unpackLodLevel(pageKey) != 1) {
@@ -102,16 +115,46 @@ final class VclodFine1mDowngrader {
             long[] saved = lruHint.get(pageKey);
             if (saved != null) {
                 static1mLru.restoreEntry(pageKey, VclodV5SegmentFormat.totalRecordBytes(loc.compressedLen()), saved[1]);
-            } else if (probeLocationHasFine1mLocked(store, loc)) {
-                if (hasLruHint && !recoveredTornTail) {
-                    // Previously evicted from 1m LRU prior to clean state persistence: fold in-place to 2m.
+                continue;
+            }
+            if (trustWatermark && isBeforeWatermark(loc, hint)) {
+                // Record existed at clean v2 state save and was absent from 1m LRU -> guaranteed pure 2m.
+                continue;
+            }
+            if (probeLocationHasFine1mLocked(store, loc)) {
+                if (hint.valid() && !hint.hasWatermark() && !recoveredTornTail) {
+                    // Legacy v1 state: previously evicted from 1m LRU prior to clean save -> fold in-place to 2m.
                     downgradeOrEvictVictimLocked(store, pageKey, onQuadrantEvicted);
                 } else {
                     static1mLru.restoreEntry(pageKey, VclodV5SegmentFormat.totalRecordBytes(loc.compressedLen()), 0L);
+                    static1mLru.markDirty();
                 }
+                stateUpgradedOrRepaired = true;
+            } else if (trustWatermark) {
+                // Crash-appended pure-2m record newer than watermark: advance saved watermark once.
+                stateUpgradedOrRepaired = true;
             }
         }
-        evictOverflow1mVictimsLocked(store, static1mLru, -1L, onQuadrantEvicted);
+        evictOverflow1mVictimsLocked(store, static1mLru, -1L, onQuadrantEvicted, true);
+        if (stateUpgradedOrRepaired) {
+            static1mLru.saveState(
+                    store.storeDir(),
+                    store.currentWatermarkSegmentIdLocked(),
+                    store.currentWatermarkWriteCursorLocked());
+        }
+    }
+
+    private static boolean isBeforeWatermark(
+            VclodPyramidDiskStore.PageLocation loc,
+            VclodStatic1mDiskLru.LoadedHint hint) {
+        VclodPyramidDiskStore.MappedSegment seg = loc.segment();
+        if (seg == null) {
+            return false;
+        }
+        if (seg.segmentId != hint.watermarkSegmentId()) {
+            return seg.segmentId < hint.watermarkSegmentId();
+        }
+        return loc.recordOffset() < hint.watermarkWriteCursor();
     }
 
     /**
@@ -193,6 +236,7 @@ final class VclodFine1mDowngrader {
     private static boolean probeLocationHasFine1mLocked(
             VclodPyramidDiskStore store,
             VclodPyramidDiskStore.PageLocation loc) {
+        store.recordMountFine1mProbeLocked();
         VclodPyramidDiskStore.MappedSegment seg = loc.segment();
         if (seg == null || !seg.arena.scope().isAlive()) {
             return false;

@@ -516,7 +516,7 @@ final class VclodRegionDiskCacheTest {
         int[] pal = {0xFFFFFFFF, 0xFF33AA44, 0xFF887766, 0xFF2244AA};
         long t0 = 1_000_000_000L;
 
-        // Pre-seed an incompressible ~384 KB pre-existing warm region (0, 0) on disk across 48 distinct entries.
+        // Pre-seed an incompressible ~384 KB pre-existing warm LOD 1 quadrant (0, 0) on disk across 48 distinct entries.
         try (VclodRegionDiskCache writer = new VclodRegionDiskCache(tempDir)) {
             for (int e = 0; e < 48; e++) {
                 int[] quads = new int[2048];
@@ -528,10 +528,10 @@ final class VclodRegionDiskCacheTest {
                     quads[i] = seed;
                 }
                 long k = PackedNodeKey.packLod0(e & 7, (e >>> 3) - 2, (e >>> 3) & 7);
-                writer.putEntry(new VclodCodec.RegionEntry(k, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), t0);
+                writer.putEntry(new VclodCodec.RegionEntry(k, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), t0);
             }
             assertEquals(1, writer.flushAllSync());
-            assertTrue(writer.pyramidStore().pageCompressedBytes(2, 0, 0) > 200_000L);
+            assertTrue(writer.pyramidStore().sumLod1CompressedBytesForPage(0, 0) > 200_000L);
         }
 
         // Reopen warm cache, add ~135 KiB (> 128 KiB legacy threshold, but < pre-existing disk bytes) outside RD+2:

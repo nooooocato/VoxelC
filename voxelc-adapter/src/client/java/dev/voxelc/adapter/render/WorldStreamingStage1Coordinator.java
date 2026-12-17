@@ -211,8 +211,7 @@ public final class WorldStreamingStage1Coordinator {
             if (this.vclodDiskCache.hasLoadedColumnLod1Data(cx, cz)) {
                 return true;
             }
-            if (this.vclodDiskCache.hasPersistedRegion(rx, rz)
-                    && !this.vclodDiskCache.isRegionLoadedInRam(rx, rz)) {
+            if (!this.vclodDiskCache.isLod1RegionLoadedInRam(rx, rz)) {
                 this.vclodDiskCache.requestAsyncLod1RegionLoad(rx, rz);
                 return true;
             }
@@ -391,7 +390,7 @@ public final class WorldStreamingStage1Coordinator {
         boolean hasLoadedLod1 = vclodDiskCache.hasLoadedColumnLod1Data(cx, cz);
         boolean l1ReadyOrPending = hasLoadedLod1
                 || streamDriver.isColumnArchiveInFlight(cx, cz)
-                || (vclodDiskCache.hasPersistedRegion(rx, rz) && !vclodDiskCache.isRegionLoadedInRam(rx, rz));
+                || !vclodDiskCache.isLod1RegionLoadedInRam(rx, rz);
         boolean activelyMoving = streamDriver.scheduler().velocityPredictor().speedBlocksPerSec() >= 4.0
                 || retainedLod0Tracker.isActivelyMoving();
         int warmUnloadMargin = activelyMoving ? RetainedLod0HandoffTracker.MOVING_WARM_RETAIN_MARGIN_CHUNKS : 2;
@@ -718,14 +717,19 @@ public final class WorldStreamingStage1Coordinator {
         if (isTeleport) {
             postTeleportGraceFrames = POST_TELEPORT_GRACE_FRAMES;
             deferredSnapshotDtSec = 0.0;
+            cruiseInterleavePolicy.armWorldJoinL0Catchup(frameNowNanos);
+        } else if (lastCameraChunkX == Integer.MIN_VALUE) {
+            cruiseInterleavePolicy.armWorldJoinL0Catchup(frameNowNanos);
         }
         boolean inTeleportGrace = isTeleport || postTeleportGraceFrames > 0;
         if (!isTeleport && postTeleportGraceFrames > 0) {
             postTeleportGraceFrames--;
         }
+        int l0ResidentCount = streamDriver.scheduler().residency().residentCount();
+        int l0DirtyCount = streamDriver.scheduler().residency().dirtyCount();
         boolean initialBootstrap = lastCameraChunkX == Integer.MIN_VALUE
                 || !gpuSession.isArenaReady()
-                || gpuSession.residentSections() < 256;
+                || (l0ResidentCount < 256 && (l0DirtyCount > 0 || streamDriver.hasUnlitColumnDrainBacklog()));
         boolean bypassEnvelope = inTeleportGrace || initialBootstrap || maxArenaUtil >= VmaRegionArena.PRESSURE_HIGH_WATER;
 
         boolean movedChunk = lastCameraChunkX == Integer.MIN_VALUE
@@ -741,12 +745,27 @@ public final class WorldStreamingStage1Coordinator {
                 + terrainCoordinator.currentEpochInFlightCount();
         int horizonBacklogCount = Math.max(
                 streamDriver.inFlightArchiveCount(), terrainCoordinator.queuedCodecTaskCount());
+        boolean stationaryL0Catchup = cruiseInterleavePolicy.updateWorldJoinL0Catchup(
+                frameNowNanos,
+                streamingFrozen,
+                horizSpeedMps,
+                maxArenaUtil,
+                l0ResidentCount,
+                l0DirtyCount,
+                streamDriver.hasUnlitColumnDrainBacklog(),
+                l0DirtyCount > Stage1CruiseInterleavePolicy.COLD_TERRAIN_PENDING_BYPASS_THRESHOLD
+                        && streamDriver.scheduler().hasInRangeDirtyAtLeast(
+                                Stage1CruiseInterleavePolicy.STATIONARY_L0_CATCHUP_DIRTY_THRESHOLD));
+        int effectiveTerrainPending = stationaryL0Catchup
+                ? Math.max(activeWorkQueueCount, l0DirtyCount)
+                : activeWorkQueueCount;
         Stage1CruiseInterleavePolicy.PhasePlan phasePlan = cruiseInterleavePolicy.selectPhase(
                 frameIndex, streamingFrozen, initialBootstrap, inTeleportGrace,
                 maxArenaUtil, horizSpeedMps, hasHighPrioDirty, movedChunk, retainedCountBefore,
-                activeWorkQueueCount, horizonBacklogCount);
+                effectiveTerrainPending, horizonBacklogCount);
         boolean coldFastBacklog = !phasePlan.interleaved()
                 && (horizSpeedMps >= Stage1CruiseInterleavePolicy.FAST_BYPASS_SPEED_MPS
+                        || stationaryL0Catchup
                         || (activeWorkQueueCount > Stage1CruiseInterleavePolicy.COLD_TERRAIN_PENDING_BYPASS_THRESHOLD
                                 && streamDriver.scheduler().hasInRangeDirtyAtLeast(
                                         COLD_BURST_IN_RANGE_DIRTY_THRESHOLD)));
@@ -781,8 +800,11 @@ public final class WorldStreamingStage1Coordinator {
                 long uploadBudgetNanos = resolveStage1UploadBudgetNanos(
                         initialBootstrap, inTeleportGrace, phasePlan.interleaved(), coldFastBacklog,
                         stage1Deadline - nanoTimeSupplier.getAsLong());
+                int effectiveUploadBudget = (initialBootstrap || stationaryL0Catchup)
+                        ? Math.max(uploadBudget, CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME)
+                        : uploadBudget;
                 uploaded = gpuSession.drainAndUploadSections(
-                        terrainCoordinator, uploadBudget, frameContext, uploadBudgetNanos, 0L);
+                        terrainCoordinator, effectiveUploadBudget, frameContext, uploadBudgetNanos, 0L);
             }
         }
         float[] frustumPlanes = frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null;

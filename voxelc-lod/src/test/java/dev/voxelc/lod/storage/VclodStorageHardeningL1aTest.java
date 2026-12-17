@@ -95,7 +95,7 @@ final class VclodStorageHardeningL1aTest {
     @Test
     void static1mDiskLruEvictsOldestAccessedWithinCapAndPersistsAcrossReopen(@TempDir Path tempDir)
             throws Exception {
-        assertEquals(1024L * 1024L * 1024L, VclodStatic1mDiskLru.DEFAULT_MAX_BYTES);
+        assertEquals(256L * 1024L * 1024L, VclodStatic1mDiskLru.DEFAULT_MAX_BYTES);
         BlockCompressor compressor = TestBlockCompressors.identity();
 
         long capBytes;

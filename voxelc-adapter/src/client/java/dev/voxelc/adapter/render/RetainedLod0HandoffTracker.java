@@ -414,8 +414,7 @@ public final class RetainedLod0HandoffTracker {
             if (!diskCache.hasLoadedColumnLod1Data(cx, cz)) {
                 int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
                 int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
-                boolean persistedLoading = diskCache.hasPersistedRegion(rx, rz)
-                        && !diskCache.isRegionLoadedInRam(rx, rz);
+                boolean persistedLoading = !diskCache.isLod1RegionLoadedInRam(rx, rz);
                 if (persistedLoading) {
                     diskCache.requestAsyncLod1RegionLoad(rx, rz);
                 } else if (isArchiveInFlight == null || !isArchiveInFlight.test(cx, cz)) {

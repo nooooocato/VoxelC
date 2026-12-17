@@ -8,8 +8,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.Arrays;
-import java.util.concurrent.ConcurrentLinkedDeque;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.ToIntFunction;
 import net.minecraft.core.Holder;
 import net.minecraft.util.BitStorage;
@@ -40,10 +38,8 @@ final class PalettedSectionFastReader {
     private static final int POOLED_LONGS_CAP = 512; // covers bits <= 8 (4096 * 8 / 64 = 512 longs)
     private static final int POOLED_PALETTE_CAP = 256; // covers LinearPalette & HashMapPalette (bits <= 8)
 
-    private static final ConcurrentLinkedDeque<long[]> RAW_LONGS_512_POOL = new ConcurrentLinkedDeque<>();
-    private static final AtomicInteger RAW_LONGS_512_POOL_SIZE = new AtomicInteger();
-    private static final ConcurrentLinkedDeque<BlockState[]> PALETTE_256_POOL = new ConcurrentLinkedDeque<>();
-    private static final AtomicInteger PALETTE_256_POOL_SIZE = new AtomicInteger();
+    private static final BoundedArrayPool<long[]> RAW_LONGS_512_POOL = new BoundedArrayPool<>(MAX_POOLED_BUFFERS);
+    private static final BoundedArrayPool<BlockState[]> PALETTE_256_POOL = new BoundedArrayPool<>(MAX_POOLED_BUFFERS);
 
     private static final ThreadLocal<BlockState[]> BORDER_PALETTE_SCRATCH =
             ThreadLocal.withInitial(() -> new BlockState[POOLED_PALETTE_CAP]);
@@ -123,56 +119,32 @@ final class PalettedSectionFastReader {
 
     static void clearPoolsForTest() {
         RAW_LONGS_512_POOL.clear();
-        RAW_LONGS_512_POOL_SIZE.set(0);
         PALETTE_256_POOL.clear();
-        PALETTE_256_POOL_SIZE.set(0);
     }
 
     private static long[] acquirePooledRawLongs512() {
-        long[] buf = RAW_LONGS_512_POOL.pollFirst();
-        if (buf != null) {
-            RAW_LONGS_512_POOL_SIZE.decrementAndGet();
-            return buf;
-        }
-        return new long[POOLED_LONGS_CAP];
+        long[] buf = RAW_LONGS_512_POOL.poll();
+        return buf != null ? buf : new long[POOLED_LONGS_CAP];
     }
 
     private static void returnPooledRawLongs512(long[] buf) {
-        if (buf == null || buf.length != POOLED_LONGS_CAP) {
+        if (buf == null || buf.length != POOLED_LONGS_CAP || RAW_LONGS_512_POOL.isFull()) {
             return;
         }
-        if (RAW_LONGS_512_POOL_SIZE.get() >= MAX_POOLED_BUFFERS) {
-            return;
-        }
-        if (RAW_LONGS_512_POOL_SIZE.incrementAndGet() <= MAX_POOLED_BUFFERS) {
-            RAW_LONGS_512_POOL.offerFirst(buf);
-        } else {
-            RAW_LONGS_512_POOL_SIZE.decrementAndGet();
-        }
+        RAW_LONGS_512_POOL.offer(buf);
     }
 
     private static BlockState[] acquirePooledPalette256() {
-        BlockState[] buf = PALETTE_256_POOL.pollFirst();
-        if (buf != null) {
-            PALETTE_256_POOL_SIZE.decrementAndGet();
-            return buf;
-        }
-        return new BlockState[POOLED_PALETTE_CAP];
+        BlockState[] buf = PALETTE_256_POOL.poll();
+        return buf != null ? buf : new BlockState[POOLED_PALETTE_CAP];
     }
 
     private static void returnPooledPalette256(BlockState[] buf, int usedLen) {
-        if (buf == null || buf.length != POOLED_PALETTE_CAP) {
+        if (buf == null || buf.length != POOLED_PALETTE_CAP || PALETTE_256_POOL.isFull()) {
             return;
         }
         Arrays.fill(buf, 0, Math.min(usedLen, buf.length), null);
-        if (PALETTE_256_POOL_SIZE.get() >= MAX_POOLED_BUFFERS) {
-            return;
-        }
-        if (PALETTE_256_POOL_SIZE.incrementAndGet() <= MAX_POOLED_BUFFERS) {
-            PALETTE_256_POOL.offerFirst(buf);
-        } else {
-            PALETTE_256_POOL_SIZE.decrementAndGet();
-        }
+        PALETTE_256_POOL.offer(buf);
     }
 
     /** Immutable-after-publish raw bit-storage + palette snapshot released when {@link CowSectionSnapshot} drops. */

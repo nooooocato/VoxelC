@@ -5,7 +5,6 @@ import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
 import dev.voxelc.schema.streaming.VoxelSectionView;
 import java.util.Arrays;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
@@ -60,14 +59,10 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
     private static final int DEFAULT_BIOME_BLEND_RADIUS = 2;
     private static final int MAX_POOLED_BUFFERS = 512;
 
-    private static final ConcurrentLinkedDeque<byte[]> LIGHT_HALO_POOL = new ConcurrentLinkedDeque<>();
-    private static final AtomicInteger LIGHT_HALO_POOL_SIZE = new AtomicInteger();
-    private static final ConcurrentLinkedDeque<BlockState[]> BORDER_POOL = new ConcurrentLinkedDeque<>();
-    private static final AtomicInteger BORDER_POOL_SIZE = new AtomicInteger();
-    private static final ConcurrentLinkedDeque<BlockState[]> CENTER_POOL = new ConcurrentLinkedDeque<>();
-    private static final AtomicInteger CENTER_POOL_SIZE = new AtomicInteger();
-    private static final ConcurrentLinkedDeque<Holder<Biome>[]> BIOME_GRID_6_POOL = new ConcurrentLinkedDeque<>();
-    private static final AtomicInteger BIOME_GRID_6_POOL_SIZE = new AtomicInteger();
+    private static final BoundedArrayPool<byte[]> LIGHT_HALO_POOL = new BoundedArrayPool<>(MAX_POOLED_BUFFERS);
+    private static final BoundedArrayPool<BlockState[]> BORDER_POOL = new BoundedArrayPool<>(MAX_POOLED_BUFFERS);
+    private static final BoundedArrayPool<BlockState[]> CENTER_POOL = new BoundedArrayPool<>(MAX_POOLED_BUFFERS);
+    private static final BoundedArrayPool<Holder<Biome>[]> BIOME_GRID_6_POOL = new BoundedArrayPool<>(MAX_POOLED_BUFFERS);
 
     /** Drop-safe wrapper releasing {@link CowSectionSnapshot} on worker completion OR queue cancellation. */
     private static final class ReleasableSnapshotSupplier<R> implements Supplier<R>, AutoCloseable {
@@ -125,100 +120,57 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
     }
 
     private static byte[] acquirePooledLightHalo() {
-        byte[] buf = LIGHT_HALO_POOL.pollFirst();
-        if (buf != null) {
-            LIGHT_HALO_POOL_SIZE.decrementAndGet();
-            return buf;
-        }
-        return new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] buf = LIGHT_HALO_POOL.poll();
+        return buf != null ? buf : new byte[VoxelSectionSnapshot.HALO_VOLUME];
     }
 
     private static void returnPooledLightHalo(byte[] buf) {
-        if (buf == null || buf == EMPTY_LIGHT_HALO || buf.length != VoxelSectionSnapshot.HALO_VOLUME) {
-            return;
-        }
-        if (LIGHT_HALO_POOL_SIZE.get() >= MAX_POOLED_BUFFERS) {
+        if (buf == null || buf == EMPTY_LIGHT_HALO || buf.length != VoxelSectionSnapshot.HALO_VOLUME
+                || LIGHT_HALO_POOL.isFull()) {
             return;
         }
         Arrays.fill(buf, (byte) 0);
-        if (LIGHT_HALO_POOL_SIZE.incrementAndGet() <= MAX_POOLED_BUFFERS) {
-            LIGHT_HALO_POOL.offerFirst(buf);
-        } else {
-            LIGHT_HALO_POOL_SIZE.decrementAndGet();
-        }
+        LIGHT_HALO_POOL.offer(buf);
     }
 
     private static BlockState[] acquirePooledBorderArray() {
-        BlockState[] buf = BORDER_POOL.pollFirst();
-        if (buf != null) {
-            BORDER_POOL_SIZE.decrementAndGet();
-            return buf;
-        }
-        return new BlockState[BORDER_HALO_VOLUME];
+        BlockState[] buf = BORDER_POOL.poll();
+        return buf != null ? buf : new BlockState[BORDER_HALO_VOLUME];
     }
 
     private static void returnPooledBorderArray(BlockState[] buf) {
-        if (buf == null || buf.length != BORDER_HALO_VOLUME) {
+        if (buf == null || buf.length != BORDER_HALO_VOLUME || BORDER_POOL.isFull()) {
             return;
         }
         Arrays.fill(buf, null);
-        if (BORDER_POOL_SIZE.get() >= MAX_POOLED_BUFFERS) {
-            return;
-        }
-        if (BORDER_POOL_SIZE.incrementAndGet() <= MAX_POOLED_BUFFERS) {
-            BORDER_POOL.offerFirst(buf);
-        } else {
-            BORDER_POOL_SIZE.decrementAndGet();
-        }
+        BORDER_POOL.offer(buf);
     }
 
     private static BlockState[] acquirePooledCenterArray() {
-        BlockState[] buf = CENTER_POOL.pollFirst();
-        if (buf != null) {
-            CENTER_POOL_SIZE.decrementAndGet();
-            return buf;
-        }
-        return new BlockState[CENTER_VOLUME];
+        BlockState[] buf = CENTER_POOL.poll();
+        return buf != null ? buf : new BlockState[CENTER_VOLUME];
     }
 
     private static void returnPooledCenterArray(BlockState[] buf) {
-        if (buf == null || buf.length != CENTER_VOLUME) {
+        if (buf == null || buf.length != CENTER_VOLUME || CENTER_POOL.isFull()) {
             return;
         }
         Arrays.fill(buf, null);
-        if (CENTER_POOL_SIZE.get() >= MAX_POOLED_BUFFERS) {
-            return;
-        }
-        if (CENTER_POOL_SIZE.incrementAndGet() <= MAX_POOLED_BUFFERS) {
-            CENTER_POOL.offerFirst(buf);
-        } else {
-            CENTER_POOL_SIZE.decrementAndGet();
-        }
+        CENTER_POOL.offer(buf);
     }
 
     @SuppressWarnings("unchecked")
     private static Holder<Biome>[] acquirePooledBiomeGrid6() {
-        Holder<Biome>[] buf = BIOME_GRID_6_POOL.pollFirst();
-        if (buf != null) {
-            BIOME_GRID_6_POOL_SIZE.decrementAndGet();
-            return buf;
-        }
-        return new Holder[BIOME_GRID_6_VOLUME];
+        Holder<Biome>[] buf = BIOME_GRID_6_POOL.poll();
+        return buf != null ? buf : new Holder[BIOME_GRID_6_VOLUME];
     }
 
     private static void returnPooledBiomeGrid6(Holder<Biome>[] buf) {
-        if (buf == null || buf.length != BIOME_GRID_6_VOLUME) {
+        if (buf == null || buf.length != BIOME_GRID_6_VOLUME || BIOME_GRID_6_POOL.isFull()) {
             return;
         }
         Arrays.fill(buf, null);
-        if (BIOME_GRID_6_POOL_SIZE.get() >= MAX_POOLED_BUFFERS) {
-            return;
-        }
-        if (BIOME_GRID_6_POOL_SIZE.incrementAndGet() <= MAX_POOLED_BUFFERS) {
-            BIOME_GRID_6_POOL.offerFirst(buf);
-        } else {
-            BIOME_GRID_6_POOL_SIZE.decrementAndGet();
-        }
+        BIOME_GRID_6_POOL.offer(buf);
     }
 
     static int pooledLightHaloCount() {
@@ -235,13 +187,9 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
 
     static void clearHaloPoolForTest() {
         LIGHT_HALO_POOL.clear();
-        LIGHT_HALO_POOL_SIZE.set(0);
         BORDER_POOL.clear();
-        BORDER_POOL_SIZE.set(0);
         CENTER_POOL.clear();
-        CENTER_POOL_SIZE.set(0);
         BIOME_GRID_6_POOL.clear();
-        BIOME_GRID_6_POOL_SIZE.set(0);
         PalettedSectionFastReader.clearPoolsForTest();
     }
 

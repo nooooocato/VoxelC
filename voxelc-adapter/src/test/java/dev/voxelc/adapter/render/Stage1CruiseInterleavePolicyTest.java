@@ -1,0 +1,148 @@
+package dev.voxelc.adapter.render;
+
+import dev.voxelc.core.arena.VmaRegionArena;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * L0 unit tests for 2-phase Stage-1 frame-pacing interleaving ({@link Stage1CruiseInterleavePolicy})
+ * and warm interleaved upload budget clamping in {@link WorldStreamingStage1Coordinator}.
+ */
+final class Stage1CruiseInterleavePolicyTest {
+
+    @Test
+    void calmCruiseAlternatesEvenSnapshotsAndOddSolverWithoutStacking() {
+        Stage1CruiseInterleavePolicy policy = new Stage1CruiseInterleavePolicy();
+        for (long f = 0L; f < 20L; f++) {
+            Stage1CruiseInterleavePolicy.PhasePlan plan = policy.selectPhase(
+                    f, false, false, false, 0.40, 30.0, false, false, 12);
+            if ((f & 1L) == 0L) {
+                assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.SNAPSHOT_ONLY, plan, "Even frame " + f);
+                assertTrue(plan.runSnapshots());
+                assertFalse(plan.runSolver());
+                assertTrue(plan.interleaved());
+            } else {
+                assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.SOLVER_ONLY, plan, "Odd frame " + f);
+                assertFalse(plan.runSnapshots());
+                assertTrue(plan.runSolver());
+                assertTrue(plan.interleaved());
+            }
+        }
+    }
+
+    @Test
+    void criticalStatesBypassInterleaveImmediatelyToRunBoth() {
+        // High-priority player block edits run immediately on frame 0 with BOTH phases.
+        assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.RUN_BOTH,
+                Stage1CruiseInterleavePolicy.decidePhase(0L, false, false, false, 0.30, 0.0, true, false, 0));
+        // High-speed flight (>= 38 m/s: 45 m/s Lane 4B and 90 m/s Leg D sprint) bypasses interleaving.
+        assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.RUN_BOTH,
+                Stage1CruiseInterleavePolicy.decidePhase(0L, false, false, false, 0.30, 38.0, false, false, 0));
+        assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.RUN_BOTH,
+                Stage1CruiseInterleavePolicy.decidePhase(1L, false, false, false, 0.30, 45.0, false, false, 0));
+        assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.RUN_BOTH,
+                Stage1CruiseInterleavePolicy.decidePhase(0L, false, false, false, 0.30, 90.0, false, false, 0));
+        // Post-teleport grace, initial bootstrap, streaming freeze, and VRAM pressure >= 0.75 all run BOTH.
+        assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.RUN_BOTH,
+                Stage1CruiseInterleavePolicy.decidePhase(0L, false, false, true, 0.30, 0.0, false, false, 0));
+        assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.RUN_BOTH,
+                Stage1CruiseInterleavePolicy.decidePhase(0L, false, true, false, 0.30, 0.0, false, false, 0));
+        assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.RUN_BOTH,
+                Stage1CruiseInterleavePolicy.decidePhase(0L, true, false, false, 0.30, 0.0, false, false, 0));
+        assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.RUN_BOTH,
+                Stage1CruiseInterleavePolicy.decidePhase(0L, false, false, false, VmaRegionArena.PRESSURE_LOW_WATER, 0.0, false, false, 0));
+    }
+
+    @Test
+    void chunkCrossingAndHighRetainedCountPrioritizeSolverWithAntiStarvationCap() {
+        // Even frame on chunk crossing gives solver immediate 0-frame ownership without stacking snapshots.
+        assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.SOLVER_ONLY,
+                Stage1CruiseInterleavePolicy.decidePhase(2L, false, false, false, 0.30, 30.0, false, true, 0));
+        // Even frame with > 64 retained columns gives solver immediate ownership.
+        assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.SOLVER_ONLY,
+                Stage1CruiseInterleavePolicy.decidePhase(2L, false, false, false, 0.30, 30.0, false, false, 65));
+
+        // Pathological consecutive chunk-border oscillation caps skipped snapshot frames at MAX_CONSECUTIVE_SNAPSHOT_SKIPS.
+        Stage1CruiseInterleavePolicy policy = new Stage1CruiseInterleavePolicy();
+        for (int i = 0; i < Stage1CruiseInterleavePolicy.MAX_CONSECUTIVE_SNAPSHOT_SKIPS; i++) {
+            assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.SOLVER_ONLY,
+                    policy.selectPhase(i * 2L, false, false, false, 0.30, 10.0, false, true, 0));
+        }
+        assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.SNAPSHOT_ONLY,
+                policy.selectPhase(10L, false, false, false, 0.30, 10.0, false, true, 0),
+                "Anti-starvation cap must yield a snapshot frame after consecutive solver-only overrides");
+    }
+
+    @Test
+    void windowedSpeedTrackerSeparates30msCruiseFrom45msColdFlightAnd90msSprint() {
+        // (1) 30 m/s e2a-live cruise with discrete 10 Hz 3.0 m steps at ~115 FPS (8.7 ms/frame):
+        //     must NEVER trip >= 38 m/s bypass once settled!
+        Stage1CruiseInterleavePolicy cruise = new Stage1CruiseInterleavePolicy();
+        long nowNs = 1_000_000_000L;
+        double z = 0.0;
+        long nextStepNs = nowNs + 100_000_000L;
+        for (int f = 0; f < 300; f++) {
+            if (nowNs >= nextStepNs) {
+                z += 3.0;
+                nextStepNs += 100_000_000L;
+            }
+            double speed = cruise.updateHorizontalSpeed(0.0, z, nowNs);
+            if (f >= 60) {
+                assertTrue(speed >= 25.0 && speed < Stage1CruiseInterleavePolicy.FAST_BYPASS_SPEED_MPS,
+                        "30 m/s 10 Hz cruise must stay below 38 m/s bypass; got " + speed + " at frame " + f);
+            }
+            nowNs += 8_700_000L;
+        }
+
+        // (2) 45 m/s Lane 4B cold backward flight with 20 TPS 2.25 m ticks at ~300 FPS (3.33 ms/frame):
+        //     once the 500 ms window fills (>= 160 frames = 533 ms), must stay >= 38 m/s on 100% of frames!
+        Stage1CruiseInterleavePolicy cold45 = new Stage1CruiseInterleavePolicy();
+        nowNs = 1_000_000_000L;
+        z = 0.0;
+        nextStepNs = nowNs + 50_000_000L;
+        for (int f = 0; f < 500; f++) {
+            if (nowNs >= nextStepNs) {
+                z -= 2.25;
+                nextStepNs += 50_000_000L;
+            }
+            double speed = cold45.updateHorizontalSpeed(0.0, z, nowNs);
+            if (f >= 160) {
+                assertTrue(speed >= Stage1CruiseInterleavePolicy.FAST_BYPASS_SPEED_MPS,
+                        "45 m/s 20 TPS flight must bypass interleaving (>= 38 m/s); got " + speed + " at frame " + f);
+            }
+            nowNs += 3_333_333L;
+        }
+
+        // Stopping decays back below 38 m/s once the 500 ms window clears so calm/settled interleaving resumes.
+        for (int f = 0; f < 180; f++) {
+            cold45.updateHorizontalSpeed(0.0, z, nowNs);
+            nowNs += 3_333_333L;
+        }
+        assertTrue(cold45.horizontalSpeedBlocksPerSec() < Stage1CruiseInterleavePolicy.FAST_BYPASS_SPEED_MPS,
+                "Settled camera must decay back below 38 m/s");
+
+        // (3) 90 m/s Leg D sprint (9.0 m step) engages >= 38 m/s immediately on frame 0 and resets cleanly on teleport!
+        Stage1CruiseInterleavePolicy sprint90 = new Stage1CruiseInterleavePolicy();
+        assertEquals(0.0, sprint90.updateHorizontalSpeed(0.0, 0.0, 1_000_000_000L));
+        double firstSprintStep = sprint90.updateHorizontalSpeed(0.0, 9.0, 1_008_700_000L);
+        assertTrue(firstSprintStep >= Stage1CruiseInterleavePolicy.FAST_BYPASS_SPEED_MPS,
+                "90 m/s 9.0 m sprint step must bypass interleaving immediately on frame 0");
+        assertEquals(0.0, sprint90.updateHorizontalSpeed(500.0, 9.0, 1_017_400_000L),
+                "Teleport >= 64 m must reset horizontal speed tracker cleanly");
+    }
+
+    @Test
+    void interleavedUploadBudgetClampsTo120UsWhilePreservingNonInterleavedCaps() {
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_INTERLEAVE_UPLOAD_BUDGET_CAP_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1UploadBudgetNanos(false, false, true, 400_000L));
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_UPLOAD_BUDGET_CAP_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1UploadBudgetNanos(false, false, false, 400_000L));
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_TELEPORT_UPLOAD_BUDGET_CAP_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1UploadBudgetNanos(false, true, true, 400_000L));
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_BOOTSTRAP_UPLOAD_BUDGET_CAP_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1UploadBudgetNanos(true, false, true, 100_000L));
+    }
+}

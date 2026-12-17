@@ -1,0 +1,201 @@
+package dev.voxelc.adapter.render;
+
+import dev.voxelc.core.arena.VmaRegionArena;
+
+/**
+ * Pure 2-phase Stage-1 frame-pacing interleaving policy and wall-clock horizontal speed tracker for
+ * {@link WorldStreamingStage1Coordinator}.
+ *
+ * <p>On calm warm cruise frames ({@code < 38 m/s} horizontal speed, {@code VRAM < 75%}, no
+ * high-priority block edits, not bootstrapping/frozen/teleporting), separates
+ * {@code pumpMainThreadSnapshots} and {@code CutSetMaskSolver}/{@code RetainedLod0Handoff} across
+ * alternating even/odd frames (~58 Hz each at 115 FPS) so both keep their full unstarved budgets
+ * without stacking on the same Render-Thread frame. High-speed flight ({@code 45 m/s} cold frontier,
+ * {@code 90 m/s} Leg D sprint), teleports, bootstrap, arena pressure, and high-priority edits bypass
+ * immediately to {@link PhasePlan#RUN_BOTH}.
+ */
+final class Stage1CruiseInterleavePolicy {
+
+    /** Horizontal flight speed threshold ({@code 38 m/s}) separating calm cruise from fast/sprint flight. */
+    static final double FAST_BYPASS_SPEED_MPS = 38.0;
+    /** Retained column count above which the solver/handoff phase takes immediate priority during cruise. */
+    static final int RETAINED_SOLVER_PRIORITY_THRESHOLD = 64;
+    /** Maximum consecutive skipped snapshot frames before yielding one snapshot frame (prevents border-jiggle starvation). */
+    static final int MAX_CONSECUTIVE_SNAPSHOT_SKIPS = 3;
+
+    private static final int SPEED_RING_SLOTS = 6;
+    private static final long SPEED_BUCKET_NANOS = 100_000_000L;
+    private static final long MIN_WINDOW_NANOS = 80_000_000L;
+    private static final double TELEPORT_RESET_DIST_SQ = 64.0 * 64.0;
+    private static final double INSTANT_SPRINT_STEP_SQ = 5.0 * 5.0;
+    private static final long INSTANT_SPRINT_HOLD_NANOS = 500_000_000L;
+    private static final double INSTANT_SPRINT_FLOOR_MPS = 50.0;
+
+    enum PhasePlan {
+        RUN_BOTH(true, true, false),
+        SNAPSHOT_ONLY(true, false, true),
+        SOLVER_ONLY(false, true, true);
+
+        private final boolean runSnapshots;
+        private final boolean runSolver;
+        private final boolean interleaved;
+
+        PhasePlan(boolean runSnapshots, boolean runSolver, boolean interleaved) {
+            this.runSnapshots = runSnapshots;
+            this.runSolver = runSolver;
+            this.interleaved = interleaved;
+        }
+
+        boolean runSnapshots() {
+            return runSnapshots;
+        }
+
+        boolean runSolver() {
+            return runSolver;
+        }
+
+        boolean interleaved() {
+            return interleaved;
+        }
+    }
+
+    private final double[] ringX = new double[SPEED_RING_SLOTS];
+    private final double[] ringZ = new double[SPEED_RING_SLOTS];
+    private final long[] ringNanos = new long[SPEED_RING_SLOTS];
+    private int ringHead;
+    private int sampleCount;
+    private double lastX = Double.NaN;
+    private double lastZ = Double.NaN;
+    private long instantSprintUntilNanos = Long.MIN_VALUE;
+    private double cachedHorizSpeedMps;
+    private int consecutiveSnapshotSkips;
+
+    void reset() {
+        ringHead = 0;
+        sampleCount = 0;
+        lastX = Double.NaN;
+        lastZ = Double.NaN;
+        instantSprintUntilNanos = Long.MIN_VALUE;
+        cachedHorizSpeedMps = 0.0;
+        consecutiveSnapshotSkips = 0;
+    }
+
+    /**
+     * Updates the {@code 500 ms} wall-clock horizontal XZ speed estimate using {@code nowNanos}.
+     * Robust against 10 Hz / 20 TPS discrete pose steps where per-frame velocity predictors spike.
+     */
+    double updateHorizontalSpeed(double camX, double camZ, long nowNanos) {
+        if (sampleCount == 0 || Double.isNaN(lastX)) {
+            seedRing(camX, camZ, nowNanos);
+            return 0.0;
+        }
+        double dx = camX - lastX;
+        double dz = camZ - lastZ;
+        double stepDistSq = dx * dx + dz * dz;
+        lastX = camX;
+        lastZ = camZ;
+
+        if (stepDistSq >= TELEPORT_RESET_DIST_SQ) {
+            seedRing(camX, camZ, nowNanos);
+            return 0.0;
+        }
+        if (stepDistSq >= INSTANT_SPRINT_STEP_SQ) {
+            instantSprintUntilNanos = nowNanos + INSTANT_SPRINT_HOLD_NANOS;
+        } else if (instantSprintUntilNanos != Long.MIN_VALUE && nowNanos >= instantSprintUntilNanos) {
+            instantSprintUntilNanos = Long.MIN_VALUE;
+        }
+
+        long headDelta = nowNanos - ringNanos[ringHead];
+        if (headDelta < 0L) {
+            seedRing(camX, camZ, nowNanos);
+            return 0.0;
+        }
+        if (headDelta >= SPEED_BUCKET_NANOS) {
+            ringHead = (ringHead + 1) % SPEED_RING_SLOTS;
+            ringX[ringHead] = camX;
+            ringZ[ringHead] = camZ;
+            ringNanos[ringHead] = nowNanos;
+            if (sampleCount < SPEED_RING_SLOTS) {
+                sampleCount++;
+            }
+        }
+
+        int oldestIdx = sampleCount < SPEED_RING_SLOTS ? 0 : ((ringHead + 1) % SPEED_RING_SLOTS);
+        long spanNanos = nowNanos - ringNanos[oldestIdx];
+        double speed = spanNanos >= MIN_WINDOW_NANOS
+                ? Math.hypot(camX - ringX[oldestIdx], camZ - ringZ[oldestIdx]) / (spanNanos * 1e-9)
+                : 0.0;
+        if (instantSprintUntilNanos != Long.MIN_VALUE && nowNanos < instantSprintUntilNanos) {
+            speed = Math.max(speed, INSTANT_SPRINT_FLOOR_MPS);
+        }
+        cachedHorizSpeedMps = speed;
+        return speed;
+    }
+
+    double horizontalSpeedBlocksPerSec() {
+        return cachedHorizSpeedMps;
+    }
+
+    /** Stateless decision helper for Stage-1 cruise interleaving. */
+    static PhasePlan decidePhase(
+            long frameIndex,
+            boolean streamingFrozen,
+            boolean initialBootstrap,
+            boolean inTeleportGrace,
+            double maxArenaUtil,
+            double speedBlocksPerSec,
+            boolean hasHighPrioDirty,
+            boolean movedChunk,
+            int retainedCount) {
+        if (streamingFrozen
+                || initialBootstrap
+                || inTeleportGrace
+                || maxArenaUtil >= VmaRegionArena.PRESSURE_LOW_WATER
+                || speedBlocksPerSec >= FAST_BYPASS_SPEED_MPS
+                || hasHighPrioDirty) {
+            return PhasePlan.RUN_BOTH;
+        }
+        if (movedChunk || retainedCount > RETAINED_SOLVER_PRIORITY_THRESHOLD) {
+            return PhasePlan.SOLVER_ONLY;
+        }
+        return (frameIndex & 1L) == 0L ? PhasePlan.SNAPSHOT_ONLY : PhasePlan.SOLVER_ONLY;
+    }
+
+    /** Stateful wrapper enforcing {@link #MAX_CONSECUTIVE_SNAPSHOT_SKIPS} anti-starvation ceiling. */
+    PhasePlan selectPhase(
+            long frameIndex,
+            boolean streamingFrozen,
+            boolean initialBootstrap,
+            boolean inTeleportGrace,
+            double maxArenaUtil,
+            double speedBlocksPerSec,
+            boolean hasHighPrioDirty,
+            boolean movedChunk,
+            int retainedCount) {
+        PhasePlan plan = decidePhase(
+                frameIndex, streamingFrozen, initialBootstrap, inTeleportGrace,
+                maxArenaUtil, speedBlocksPerSec, hasHighPrioDirty, movedChunk, retainedCount);
+        if (plan == PhasePlan.SOLVER_ONLY && consecutiveSnapshotSkips >= MAX_CONSECUTIVE_SNAPSHOT_SKIPS) {
+            consecutiveSnapshotSkips = 0;
+            return PhasePlan.SNAPSHOT_ONLY;
+        }
+        if (plan.runSnapshots()) {
+            consecutiveSnapshotSkips = 0;
+        } else {
+            consecutiveSnapshotSkips++;
+        }
+        return plan;
+    }
+
+    private void seedRing(double camX, double camZ, long nowNanos) {
+        ringHead = 0;
+        sampleCount = 1;
+        ringX[0] = camX;
+        ringZ[0] = camZ;
+        ringNanos[0] = nowNanos;
+        lastX = camX;
+        lastZ = camZ;
+        instantSprintUntilNanos = Long.MIN_VALUE;
+        cachedHorizSpeedMps = 0.0;
+    }
+}

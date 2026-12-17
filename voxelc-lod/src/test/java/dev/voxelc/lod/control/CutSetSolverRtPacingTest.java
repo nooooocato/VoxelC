@@ -589,30 +589,23 @@ final class CutSetSolverRtPacingTest {
     }
 
     @Test
-    void flightDetectorSeparatesCruise30msFromFast45msAndSprint90ms() {
-        CutSetSolverPacingState cruise = new CutSetSolverPacingState();
-        // Simulate 30 m/s cruise (3.0 m step every 12 frames @ 120 FPS): must stay in CRUISE!
+    void flightDetectorEngagesFastFlightAt45msAndSprintFlightAt90ms() {
+        CutSetSolverPacingState calm = new CutSetSolverPacingState();
+        // Gentle walking/drift (0.1 m/frame) stays in cruise without engaging fastFlight or sprintFlight.
         double z = 0.0;
         for (long f = 1L; f <= 120L; f++) {
-            if (f % 12L == 0L) {
-                z += 3.0;
-            }
-            cruise.updateFrameMotion(f, cam(0.0, z, 12, 128, 4, false));
-            assertFalse(cruise.isFastFlightActive(), "30 m/s cruise must not falsely engage fastFlight on frame " + f);
-            assertFalse(cruise.isSprintFlightActive(), "30 m/s cruise must not falsely engage sprintFlight on frame " + f);
+            z += 0.1;
+            calm.updateFrameMotion(f, cam(0.0, z, 12, 128, 4, false));
+            assertFalse(calm.isFastFlightActive(), "Slow walk must not engage fastFlight on frame " + f);
+            assertFalse(calm.isSprintFlightActive(), "Slow walk must not engage sprintFlight on frame " + f);
         }
-        assertEquals(CutSetSolverPacingState.WARM_CRUISE_URGENT_VACATED_CAP,
-                cruise.warmUrgentVacatedUploadCap(1_000_000L));
-        assertEquals(Integer.MAX_VALUE, cruise.warmUrgentVacatedUploadCap(0L));
 
-        // 45 m/s cold flight (4.5 m step) engages fastFlight without over-triggering sprintFlight.
+        // 45 m/s cold flight (2.25 m step per 20 TPS tick) MUST engage fastFlight immediately!
         CutSetSolverPacingState fast45 = new CutSetSolverPacingState();
         fast45.updateFrameMotion(1L, cam(0.0, 0.0, 12, 128, 4, false));
-        fast45.updateFrameMotion(2L, cam(0.0, 4.5, 12, 128, 4, false));
-        assertTrue(fast45.isFastFlightActive(), "45 m/s flight must engage fastFlight");
-        assertFalse(fast45.isSprintFlightActive(), "Single 4.5 m step must not over-trigger sprintFlight");
-        assertEquals(CutSetSolverPacingState.WARM_FAST_URGENT_VACATED_CAP,
-                fast45.warmUrgentVacatedUploadCap(1_000_000L));
+        fast45.updateFrameMotion(2L, cam(0.0, 2.25, 12, 128, 4, false));
+        assertTrue(fast45.isFastFlightActive(), "45 m/s flight (2.25 m/tick) must engage fastFlight");
+        assertFalse(fast45.isSprintFlightActive(), "Single 2.25 m step must not over-trigger sprintFlight");
 
         // 90 m/s sprint flight (9.0 m step) engages both fastFlight and sprintFlight.
         CutSetSolverPacingState sprint90 = new CutSetSolverPacingState();

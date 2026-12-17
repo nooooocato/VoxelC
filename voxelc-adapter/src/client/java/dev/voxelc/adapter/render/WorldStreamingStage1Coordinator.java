@@ -233,6 +233,14 @@ public final class WorldStreamingStage1Coordinator {
         return retainedLod0Tracker;
     }
 
+    boolean isRetainedLod0Column(int cx, int cz) {
+        return retainedLod0Tracker.isRetained(cx, cz);
+    }
+
+    boolean isRetainedLod0ActivelyMoving() {
+        return retainedLod0Tracker.isActivelyMoving();
+    }
+
     float liveRadiusBlocks() {
         return clipmapRingRadiiScratch[0];
     }

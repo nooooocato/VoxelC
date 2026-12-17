@@ -865,6 +865,31 @@ public final class RootHorizonGridScanner {
             PrimitiveLongHashSet hideSet,
             PrimitiveLongHashSet retireSet,
             boolean[] pendingWork) {
+        return admitBoundedFallbackLod1RootsPaced(
+                missingRootBlocksForL1Fallback, rootShift, frameIndex, camera, radii, mask, dataSource,
+                dataRevisionChanged, cache, remaining, uploads, plannedUploads, uploadedKeySet,
+                hideSet, retireSet, pendingWork, fallbackTimeBudgetNanos);
+    }
+
+    /** Paced entry point accepting a per-frame remaining budget override (e.g. from shared solve deadline). */
+    int admitBoundedFallbackLod1RootsPaced(
+            List<Long> missingRootBlocksForL1Fallback,
+            int rootShift,
+            long frameIndex,
+            LodDesiredField.CameraFieldInput camera,
+            LodDesiredField.BaselineRingRadii radii,
+            ColumnEmptyMaskView mask,
+            PyramidDataSource dataSource,
+            boolean dataRevisionChanged,
+            PyramidResidencyCache cache,
+            int remaining,
+            List<UploadTicket> uploads,
+            List<CutSetMaskSolver.PlannedUpload> plannedUploads,
+            PrimitiveLongHashSet uploadedKeySet,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet retireSet,
+            boolean[] pendingWork,
+            long budgetOverrideNanos) {
         int camSx = Math.floorDiv((int) Math.floor(camera.camX()), 16);
         int camSz = Math.floorDiv((int) Math.floor(camera.camZ()), 16);
         long dataRev = dataSource.dataRevision();
@@ -910,12 +935,16 @@ public final class RootHorizonGridScanner {
             }
         }
         int startColIdx = (sameChunk && lastFallbackTruncated) ? fallbackResumeColIndex : 0;
+        long effectiveBudgetNs = budgetOverrideNanos > 0L
+                ? (fallbackTimeBudgetNanos > 0L ? Math.min(fallbackTimeBudgetNanos, budgetOverrideNanos) : budgetOverrideNanos)
+                : fallbackTimeBudgetNanos;
+        boolean strictWarmBudget = budgetOverrideNanos > 0L;
         int[] nextResumeIdx = {0};
         boolean[] truncated = {false};
         int outRemaining = admitBoundedFallbackLod1RootsInternal(
                 missingRootBlocksForL1Fallback, rootShift, frameIndex, camera, radii, mask, dataSource, cache,
                 remaining, uploads, plannedUploads, uploadedKeySet, hideSet, retireSet, pendingWork,
-                startColIdx, fallbackTimeBudgetNanos, nextResumeIdx, truncated,
+                startColIdx, effectiveBudgetNs, strictWarmBudget, nextResumeIdx, truncated,
                 hasPriorityHandoff ? priorityHandoffColsScratch : null, fallbackCandScratch);
         hasFallbackScan = true;
         lastFallbackCamSx = camSx;
@@ -955,7 +984,7 @@ public final class RootHorizonGridScanner {
         return admitBoundedFallbackLod1RootsInternal(
                 missingRootBlocksForL1Fallback, rootShift, frameIndex, camera, radii, mask, dataSource, cache,
                 remaining, uploads, plannedUploads, uploadedKeySet, hideSet, retireSet, pendingWork,
-                0, 0L, null, null, null, null);
+                0, 0L, false, null, null, null, null);
     }
 
     private static int admitBoundedFallbackLod1RootsInternal(
@@ -976,6 +1005,7 @@ public final class RootHorizonGridScanner {
             boolean[] pendingWork,
             int startColIdx,
             long timeBudgetNanos,
+            boolean strictWarmBudget,
             int[] outResumeColIdx,
             boolean[] outTruncated,
             PrimitiveLongHashSet priorityHandoffCols,
@@ -986,9 +1016,16 @@ public final class RootHorizonGridScanner {
         }
         double maxFallbackDist = radii.r1Blocks();
         double maxFallbackDistSq = maxFallbackDist * maxFallbackDist;
+        long loopStartNanos = (strictWarmBudget && timeBudgetNanos > 0L) ? System.nanoTime() : 0L;
         PrimitiveLongHashSet seenPrioCols = hasPrioSet ? new PrimitiveLongHashSet(priorityHandoffCols.size()) : null;
         FallbackCandBuffer colCandidates = scratchBuf != null ? scratchBuf : new FallbackCandBuffer();
         colCandidates.clear();
+        if (hasPrioSet) {
+            appendMissingPriorityHandoffColumns(
+                    priorityHandoffCols, seenPrioCols, rootShift, camera, maxFallbackDistSq,
+                    dataSource, cache, hideSet, retireSet, colCandidates);
+            priorityHandoffCols.forEach(seenPrioCols::add);
+        }
         for (int mIdx = 0, mLen = missingRootBlocksForL1Fallback.size(); mIdx < mLen; mIdx++) {
             long missingRoot = missingRootBlocksForL1Fallback.get(mIdx);
             boolean rootIsResident = false;
@@ -1015,6 +1052,8 @@ public final class RootHorizonGridScanner {
             if (y0 >= y1) {
                 continue;
             }
+            int ySpan = y1 - y0;
+            int fullYMask = ySpan <= 16 ? ((1 << ySpan) - 1) : 0;
             int minRx = x0 >> 3;
             int maxRx = (x0 + ext - 1) >> 3;
             int minRz = z0 >> 3;
@@ -1036,24 +1075,25 @@ public final class RootHorizonGridScanner {
                         for (int sz = szStart; sz < szEnd; sz++) {
                             double distSq = CutSetMaskSolver.nearestHorizBoxDistSq(
                                     sx * 16.0, sz * 16.0, 16.0, camera.camX(), camera.camZ());
-                            if (distSq > maxFallbackDistSq || !dataSource.hasAnyLod1InColumn(sx, sz)) {
+                            if (distSq > maxFallbackDistSq) {
+                                continue;
+                            }
+                            if (fullYMask != 0
+                                    && (mask.columnRangeKnownEmptyBits16(sx, sz, y0, ySpan) & fullYMask) == fullYMask) {
+                                continue;
+                            }
+                            if (!dataSource.hasAnyLod1InColumn(sx, sz)) {
                                 continue;
                             }
                             long colKey = ((long) sx << 32) | (sz & 0xFFFF_FFFFL);
-                            boolean isPrio = hasPrioSet && priorityHandoffCols.contains(colKey);
-                            if (isPrio) {
-                                seenPrioCols.add(colKey);
+                            if (hasPrioSet && seenPrioCols.contains(colKey)) {
+                                continue;
                             }
-                            colCandidates.add(sx, sz, y0, y1, distSq, rootIsResident, isPrio);
+                            colCandidates.add(sx, sz, y0, y1, distSq, rootIsResident, false);
                         }
                     }
                 }
             }
-        }
-        if (hasPrioSet) {
-            appendMissingPriorityHandoffColumns(
-                    priorityHandoffCols, seenPrioCols, rootShift, camera, maxFallbackDistSq,
-                    dataSource, cache, hideSet, retireSet, colCandidates);
         }
         int colTotal = colCandidates.size;
         if (colTotal == 0) {
@@ -1067,7 +1107,11 @@ public final class RootHorizonGridScanner {
         List<UploadTicket> colTickets = new ArrayList<>(8);
         int admittedColumns = 0;
         int scannedColumns = 0;
-        long loopStartNanos = timeBudgetNanos > 0L ? System.nanoTime() : 0L;
+        if (!strictWarmBudget && timeBudgetNanos > 0L) {
+            loopStartNanos = System.nanoTime();
+        }
+        int minColsBeforeTimeCap = strictWarmBudget ? 64 : 320;
+        int colCheckMask = strictWarmBudget ? 15 : 31;
         int beginIdx = (startColIdx > 0 && startColIdx < colTotal) ? startColIdx : 0;
         int[] cSx = colCandidates.sx;
         int[] cSz = colCandidates.sz;
@@ -1081,7 +1125,7 @@ public final class RootHorizonGridScanner {
             if (!prio
                     && timeBudgetNanos > 0L
                     && ((admittedColumns > 0 && (scannedColumns & 15) == 0)
-                            || (scannedColumns >= 320 && (scannedColumns & 31) == 0))
+                            || (scannedColumns >= minColsBeforeTimeCap && (scannedColumns & colCheckMask) == 0))
                     && (System.nanoTime() - loopStartNanos) >= timeBudgetNanos) {
                 pendingWork[0] = true;
                 if (outTruncated != null) {

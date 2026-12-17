@@ -190,6 +190,7 @@ public final class CutSetMaskSolver {
         Objects.requireNonNull(dataSource, "dataSource");
         Objects.requireNonNull(directive, "directive");
         long solveStartNanos = pacing != null ? System.nanoTime() : 0L;
+        long solveDeadlineNanos = pacing != null ? pacing.computeSolveDeadlineNanos(solveStartNanos) : 0L;
         if (pacing != null) {
             pacing.updateFrameMotion(frameIndex, camera);
         }
@@ -229,14 +230,15 @@ public final class CutSetMaskSolver {
         if (pacing == null || !pacing.canSkipL0Reconcile(
                 mask, cache.mutationVersion(), dataRev, dataRevisionChanged, !retireSet.isEmpty())) {
             CutSetTreeQueries.reconcileL0Precedence(
-                    cache, mask, dataSource, dataRev, dataRevisionChanged, pacing, retireSet, hideSet, unhideSet,
-                    plannedHides, urgentSplitNodes, parentsWithVacatedL0, stats);
+                    cache, mask, dataSource, dataRev, dataRevisionChanged, pacing, solveDeadlineNanos,
+                    retireSet, hideSet, unhideSet, plannedHides, urgentSplitNodes, parentsWithVacatedL0,
+                    stats, pendingWork);
         }
 
         // Phase 3: 0 B Coarsening (distance-based, zoom-exit, vacated-L0 full-coarsen, and pressure-driven).
         List<PyramidResidencyCache.NodeEntry> remainingVacatedParents = new ArrayList<>();
         int zoomExtraCount = runZeroByteCoarsening(
-                cache, camera, radii, mask, dataSource, directive, pacing,
+                cache, camera, radii, mask, dataSource, directive, pacing, solveDeadlineNanos,
                 parentsWithVacatedL0, remainingVacatedParents, primDescScratch, desiredScratch,
                 retireSet, unhideSet, hideSet, plannedHides, stats, pendingWork);
 
@@ -279,7 +281,7 @@ public final class CutSetMaskSolver {
             int beforeRoots = uploads.size();
             pacedBudget = admitNewInHorizonRoots(
                     frameIndex, camera, radii, mask, dataSource, dataRevisionChanged, cache, rootScanner,
-                    pacedBudget, phase6Physical,
+                    pacing, solveDeadlineNanos, pacedBudget, phase6Physical,
                     uploads, plannedUploads, plannedReparents, uploadedKeySet, hideSet, unhideSet, plannedHides, retireSet,
                     stats, pendingWork);
             int addedRoots = uploads.size() - beforeRoots;
@@ -290,7 +292,7 @@ public final class CutSetMaskSolver {
         if (directive.allowRefinement() && pacedBudget > 0) {
             admitPacedRefinements(
                     frameIndex, camera, radii, mask, dataSource, dataRev, dataRevisionChanged,
-                    cache, directive, pacing, solveStartNanos, hadPhase6RootUploads,
+                    cache, directive, pacing, solveStartNanos, solveDeadlineNanos, hadPhase6RootUploads,
                     pacedBudget, phase6Physical, zoomExtraCount, hasFallbackL1Roots,
                     uploads, plannedUploads, plannedReparents, uploadedKeySet, hideSet, plannedHides, retireSet,
                     stats, pendingWork);
@@ -401,6 +403,7 @@ public final class CutSetMaskSolver {
             PyramidDataSource dataSource,
             DualWatermarkPressureController.ControlDirective directive,
             CutSetSolverPacingState pacing,
+            long solveDeadlineNanos,
             List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
             List<PyramidResidencyCache.NodeEntry> remainingVacatedParents,
             PrimitiveLongList descScratch,
@@ -439,13 +442,17 @@ public final class CutSetMaskSolver {
         }
         List<CoarsenColumnGroup> coarsenGroups = groupCoarsenCandidatesByColumn(
                 CutSetTreeQueries.collectCoarsenCandidates(
-                        cache, camera, radii, mask, dataSource, directive, pacing,
+                        cache, camera, radii, mask, dataSource, directive, pacing, solveDeadlineNanos,
                         descScratch, desiredScratch, retireSet, unhideSet));
 
         int maxCoarsenOps = pacing != null
                 ? pacing.maxCoarsenOps(pressureRetireNeeded)
                 : Math.max(64, pressureRetireNeeded + 64);
-        long commitBudgetNs = pacing != null ? pacing.coarsenCommitBudgetNanos() : 0L;
+        long commitBudgetNs = pacing != null
+                ? (solveDeadlineNanos > 0L
+                        ? pacing.remainingPhaseBudgetNanos(solveDeadlineNanos, pacing.coarsenCommitBudgetNanos())
+                        : pacing.coarsenCommitBudgetNanos())
+                : 0L;
         long commitStartNs = commitBudgetNs > 0L ? System.nanoTime() : 0L;
         int coarsenOps = 0;
         boolean coarsenTruncated = false;
@@ -458,6 +465,7 @@ public final class CutSetMaskSolver {
             }
             if (retiredByCoarsen >= pressureRetireNeeded
                     && (coarsenOps >= maxCoarsenOps
+                            || commitBudgetNs < 0L
                             || (coarsenOps > 0 && commitBudgetNs > 0L
                                     && (System.nanoTime() - commitStartNs) >= commitBudgetNs))) {
                 if (coarsenOps < maxCoarsenOps && pacing != null) {
@@ -613,6 +621,8 @@ public final class CutSetMaskSolver {
             boolean dataRevisionChanged,
             PyramidResidencyCache cache,
             RootHorizonGridScanner rootScanner,
+            CutSetSolverPacingState pacing,
+            long solveDeadlineNanos,
             int budget,
             int physicalBudget,
             List<UploadTicket> uploads,
@@ -787,11 +797,15 @@ public final class CutSetMaskSolver {
 
         if (!missingRootBlocksForL1Fallback.isEmpty()
                 || (rootScanner != null && rootScanner.hasPendingRemovedColumns(mask))) {
+            long fbBudgetNs = (pacing != null && solveDeadlineNanos > 0L)
+                    ? Math.max(1L, pacing.remainingPhaseBudgetNanos(
+                            solveDeadlineNanos, RootHorizonGridScanner.DEFAULT_FALLBACK_TIME_BUDGET_NANOS))
+                    : 0L;
             remaining = rootScanner != null
                     ? rootScanner.admitBoundedFallbackLod1RootsPaced(
                             missingRootBlocksForL1Fallback, rootShift, frameIndex, camera, radii, mask,
                             dataSource, dataRevisionChanged, cache, remaining, uploads, plannedUploads,
-                            uploadedKeySet, hideSet, retireSet, rootPending)
+                            uploadedKeySet, hideSet, retireSet, rootPending, fbBudgetNs)
                     : RootHorizonGridScanner.admitBoundedFallbackLod1Roots(
                             missingRootBlocksForL1Fallback, rootShift, frameIndex, camera, radii, mask,
                             dataSource, cache, remaining, uploads, plannedUploads,
@@ -818,6 +832,7 @@ public final class CutSetMaskSolver {
             DualWatermarkPressureController.ControlDirective directive,
             CutSetSolverPacingState pacing,
             long solveStartNanos,
+            long solveDeadlineNanos,
             boolean hadPhase6RootUploads,
             int budget,
             int physicalBudget,
@@ -837,8 +852,9 @@ public final class CutSetMaskSolver {
                     camera, radii, cache.mutationVersion(), dataRev, dataRevisionChanged, hadPhase6RootUploads)) {
                 return;
             }
-            if (hadPhase6RootUploads && uploads.size() >= 16 && !camera.zoomActive()
-                    && pacing.isNonUrgentBudgetExceeded(solveStartNanos)) {
+            if (!camera.zoomActive()
+                    && ((hadPhase6RootUploads && uploads.size() >= 16 && pacing.isNonUrgentBudgetExceeded(solveStartNanos))
+                            || (solveDeadlineNanos > 0L && System.nanoTime() >= solveDeadlineNanos))) {
                 pacing.recordSoftBudgetDeferral();
                 pacing.markRefineDeferred();
                 pendingWork[0] = true;
@@ -846,14 +862,18 @@ public final class CutSetMaskSolver {
             }
         }
         List<RefineCandidate> candidates = CutSetTreeQueries.collectRefineCandidates(
-                cache, camera, radii, dataSource, dataRev, pacing, retireSet, hideSet);
+                cache, camera, radii, dataSource, dataRev, pacing, solveDeadlineNanos, retireSet, hideSet);
 
         List<RefineColumnGroup> groups = groupRefineCandidatesByColumn(candidates);
         int[] counters = {budget, physicalBudget, currentZoomExtra, 0}; // [remaining, remPhysical, zoomExtra, structuralCommitted]
         boolean[] refinePending = {false};
         boolean immediateBacklog = false;
         int beforeRefineUploads = uploads.size();
-        long commitBudgetNs = pacing != null ? pacing.refineCommitBudgetNanos() : 0L;
+        long commitBudgetNs = pacing != null
+                ? (solveDeadlineNanos > 0L
+                        ? pacing.remainingPhaseBudgetNanos(solveDeadlineNanos, pacing.refineCommitBudgetNanos())
+                        : pacing.refineCommitBudgetNanos())
+                : 0L;
         long commitStartNs = commitBudgetNs > 0L ? System.nanoTime() : 0L;
         for (RefineColumnGroup group : groups) {
             if (counters[0] <= 0) {
@@ -861,7 +881,8 @@ public final class CutSetMaskSolver {
                 immediateBacklog = true;
                 break;
             }
-            if (commitBudgetNs > 0L && counters[3] > 0 && (System.nanoTime() - commitStartNs) >= commitBudgetNs) {
+            if ((commitBudgetNs < 0L && !camera.zoomActive())
+                    || (commitBudgetNs > 0L && counters[3] > 0 && (System.nanoTime() - commitStartNs) >= commitBudgetNs)) {
                 pacing.recordSoftBudgetDeferral();
                 refinePending[0] = true;
                 immediateBacklog = true;
@@ -1674,42 +1695,6 @@ public final class CutSetMaskSolver {
         return false;
     }
 
-    static boolean hasUncoveredNonL0SubCell(
-            PyramidResidencyCache.NodeEntry parent,
-            PyramidResidencyCache cache,
-            ColumnEmptyMaskView mask,
-            PyramidDataSource dataSource,
-            PrimitiveLongHashSet retireSet) {
-        if (parent.nodeShift <= 0) {
-            return false;
-        }
-        int childShift = parent.nodeShift == 2 ? 0 : (parent.nodeShift - 1);
-        ResidencyTier childTier = childShift == 0 ? ResidencyTier.L1_2M : ResidencyTier.SUPER;
-        int x0 = PackedNodeKey.originSectionX(parent.canonicalKey);
-        int y0 = PackedNodeKey.originSectionY(parent.canonicalKey);
-        int z0 = PackedNodeKey.originSectionZ(parent.canonicalKey);
-        int ext = PackedNodeKey.extentSections(parent.canonicalKey);
-        int step = 1 << childShift;
-        for (int sx = x0; sx < x0 + ext; sx += step) {
-            for (int sy = y0; sy < y0 + ext; sy += step) {
-                for (int sz = z0; sz < z0 + ext; sz += step) {
-                    long subCanonical = PackedNodeKey.fromSection(childShift, sx, sy, sz);
-                    if (!dataSource.hasNonEmptyTerrainInBounds(subCanonical)) {
-                        continue;
-                    }
-                    if (classifyL0Coverage(subCanonical, mask, dataSource) == L0Coverage.ALL_L0) {
-                        continue;
-                    }
-                    long subTiered = PackedNodeKey.withTier(subCanonical, childTier);
-                    if (!cache.isResident(subTiered) || retireSet.contains(subTiered)) {
-                        return true;
-                    }
-                }
-            }
-        }
-        return false;
-    }
-
     enum L0Coverage {
         NONE,
         PARTIAL,
@@ -1718,58 +1703,7 @@ public final class CutSetMaskSolver {
 
     static L0Coverage classifyL0Coverage(
             long canonicalKey, ColumnEmptyMaskView mask, PyramidDataSource dataSource) {
-        long stripped = PackedNodeKey.stripTier(canonicalKey);
-        int x0 = PackedNodeKey.originSectionX(stripped);
-        int y0 = PackedNodeKey.originSectionY(stripped);
-        int z0 = PackedNodeKey.originSectionZ(stripped);
-        int ext = PackedNodeKey.extentSections(stripped);
-        if (!mask.mayIntersectL0Columns(x0, x0 + ext, z0, z0 + ext)) {
-            return L0Coverage.NONE;
-        }
-        boolean sawL0 = false;
-        boolean sawNonL0 = false;
-        for (int sx = x0; sx < x0 + ext; sx++) {
-            for (int sz = z0; sz < z0 + ext; sz++) {
-                boolean colLive = mask.isColumnLiveLoaded(sx, sz);
-                if (!colLive && sawNonL0) {
-                    continue;
-                }
-                for (int sy = y0; sy < y0 + ext; sy++) {
-                    if (colLive && mask.isL0Known(sx, sy, sz)) {
-                        if (!mask.isL0Empty(sx, sy, sz)) {
-                            sawL0 = true;
-                            if (sawNonL0) {
-                                return L0Coverage.PARTIAL;
-                            }
-                            continue;
-                        }
-                        if (sawL0) {
-                            continue;
-                        }
-                    } else if (sawNonL0) {
-                        continue;
-                    }
-                    if (!dataSource.hasNonEmptyTerrainInBounds(PackedNodeKey.packLod0(sx, sy, sz))) {
-                        continue;
-                    }
-                    if (colLive && mask.isL0Known(sx, sy, sz)) {
-                        sawL0 = true;
-                    } else {
-                        sawNonL0 = true;
-                    }
-                    if (sawL0 && sawNonL0) {
-                        return L0Coverage.PARTIAL;
-                    }
-                    if (!colLive) {
-                        break;
-                    }
-                }
-            }
-        }
-        if (sawL0) {
-            return L0Coverage.ALL_L0;
-        }
-        return L0Coverage.NONE;
+        return CutSetTreeQueries.classifyL0Coverage(canonicalKey, mask, dataSource);
     }
 
     static void evaluateWithDataInto(

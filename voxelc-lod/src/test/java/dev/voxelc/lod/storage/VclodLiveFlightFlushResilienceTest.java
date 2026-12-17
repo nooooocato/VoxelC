@@ -260,4 +260,134 @@ final class VclodLiveFlightFlushResilienceTest {
                     "Outer dirty quadrant (0,1) must flush even when sibling clean quadrant (0,0) touches RD+2");
         }
     }
+
+    @Test
+    void agedInRdBrandNewPagesFlushAsynchronouslyInThreeToSixSeconds(@TempDir Path tempDir) throws Exception {
+        long t0 = 1_000_000_000L;
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            cache.updateCameraBounds(8, 8, 12); // Page (0,0) and (1,0) are inside RD!
+            cache.putEntry(smallLod1Entry(2, 4, 2), t0);
+
+            // At +1s: still coalesced in RAM.
+            cache.scheduleDueFlushesAsync(t0 + 1_000_000_000L);
+            Thread.sleep(40L);
+            assertTrue(cache.hasDirtyRegionInPage(0, 0),
+                    "In-RD brand-new page within 3s quiet settle should remain coalesced");
+
+            // At +3.5s quiet: must flush asynchronously on I/O worker instead of waiting 9-18s!
+            cache.scheduleDueFlushesAsync(t0 + 3_500_000_000L);
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while (cache.hasDirtyRegionInPage(0, 0) && System.nanoTime() < deadline) {
+                Thread.sleep(10L);
+            }
+            assertFalse(cache.hasDirtyRegionInPage(0, 0),
+                    "Quiet in-RD brand-new page must flush asynchronously after 3s");
+            assertEquals(1L, cache.totalDiskWrites(), "Single coalesced write keeps write-amp ~1.0x");
+
+            // Continuous updates on page (1,0) inside RD must flush by 6.5s max-age (not 18s).
+            for (int sec = 0; sec <= 6; sec++) {
+                cache.putEntry(smallLod1Entry(18 + (sec & 3), 4 + (sec / 4), 2), t0 + sec * 1_000_000_000L);
+            }
+            cache.scheduleDueFlushesAsync(t0 + 6_500_000_000L);
+            long maxAgeDeadline = System.nanoTime() + 5_000_000_000L;
+            while (cache.hasDirtyRegionInPage(1, 0) && System.nanoTime() < maxAgeDeadline) {
+                Thread.sleep(10L);
+            }
+            assertFalse(cache.hasDirtyRegionInPage(1, 0),
+                    "Continuously updated in-RD brand-new page must flush by 6s max-age instead of piling up until close()");
+        }
+    }
+
+    @Test
+    void unloadFlushAllAsyncSkipsWarmPassiveDeltasAndFastCloseCompletesUnder65Ms(@TempDir Path tempDir) {
+        // Seed 4 warm pages in the 24..64 KiB compressed band (previously deferred in runtime but dumped at close()).
+        try (VclodRegionDiskCache seeder = new VclodRegionDiskCache(tempDir)) {
+            for (int px = 0; px < 4; px++) {
+                for (int cz = 0; cz < 16; cz++) {
+                    for (int cx = 0; cx < 12; cx++) {
+                        seeder.putEntry(variedLod1Entry((px << 4) + cx, 4, cz, px * 31 + cx * 7 + cz, 32), 1_000L);
+                    }
+                }
+            }
+            seeder.flushAllSync();
+            VclodPyramidDiskStore st = seeder.pyramidStore();
+            for (int px = 0; px < 4; px++) {
+                int diskBytes = st.sumLod1CompressedBytesForPage(px, 0)
+                        + st.pageCompressedBytes(2, px, 0)
+                        + st.pageCompressedBytes(3, px, 0)
+                        + st.pageCompressedBytes(4, px, 0);
+                assertTrue(diskBytes >= 24 * 1024, "Seeded warm page " + px + " must be >= 24 KiB, got " + diskBytes);
+            }
+        }
+
+        // Reopen warm cache: touch passive deltas on warm pages 0..2, real syncEdit on page 3, and brand-new page 5.
+        VclodRegionDiskCache warm = new VclodRegionDiskCache(tempDir);
+        warm.updateCameraBounds(8, 8, 12);
+        long now = System.nanoTime();
+        for (int px = 0; px < 3; px++) {
+            warm.putEntry(variedLod1Entry((px << 4) + 1, 4, 1, 900 + px, 16), now, false);
+        }
+        warm.putEntry(variedLod1Entry((3 << 4) + 1, 5, 1, 7777, 16), now, true); // real player syncEdit
+        warm.putEntry(smallLod1Entry((5 << 4) + 2, 4, 2), now, false); // brand-new unpersisted page
+
+        // Mimic ClientFramePipeline.resetGpuAndVisibility(true) immediately followed by shutdown close()!
+        warm.flushAllAsync();
+        long closeStart = System.nanoTime();
+        warm.close();
+        double closeMs = (System.nanoTime() - closeStart) / 1_000_000.0;
+        assertTrue(closeMs <= 65.0,
+                "Unload flushAllAsync() + close() with warm passive deltas must complete <= 65 ms, took " + closeMs + " ms");
+
+        // Reopen and verify brand-new page 5 and syncEdit page 3 both survived cleanly!
+        try (VclodRegionDiskCache verify = new VclodRegionDiskCache(tempDir)) {
+            assertTrue(verify.pyramidStore().hasPage(1, 5 * 2, 0),
+                    "Brand-new unpersisted page must survive fast unload+close");
+            List<VclodCodec.RegionEntry> syncRegion = verify.loadRegion(3 * 2, 0);
+            long expectedKey = PackedNodeKey.packLod0((3 << 4) + 1, 5, 1);
+            assertTrue(syncRegion.stream().anyMatch(e -> PackedNodeKey.stripTier(e.sectionKey()) == expectedKey),
+                    "Real player syncEdit on warm page must persist across unload+close");
+        }
+    }
+
+    @Test
+    void requestEarlyStopForCloseAbortsLiveCompactionCooperativelyWithoutDataLoss(@TempDir Path tempDir)
+            throws Exception {
+        Path pyramidDir = tempDir.resolve("pyramid_v5");
+        try (VclodPyramidDiskStore store = new VclodPyramidDiskStore(
+                pyramidDir, 256L * 1024L, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L, TestBlockCompressors.identity())) {
+            store.configureCompactionPacingForTest(0L, 0L);
+            for (int iter = 0; iter < 12; iter++) {
+                List<VclodV5Codec.PageNodeEntry> nodes = new ArrayList<>();
+                for (int cx = 0; cx < 4; cx++) {
+                    VclodCodec.RegionEntry e = variedLod1Entry(cx, 4, 0, iter * 17 + cx, 32);
+                    nodes.add(new VclodV5Codec.PageNodeEntry(
+                            PackedNodeKey.stripTier(e.sectionKey()), (byte) 1, (byte) 0, (byte) 0xF0,
+                            (short) 0x7FFF, (short) 64, (short) 79, e.packedVoxelQuads(), new int[0], e.biomePalette()));
+                }
+                store.writePageUnbounded(1, 0, 0, nodes, VclodCodec.IDENTITY_KEY_LOOKUP);
+            }
+            store.requestEarlyStopForClose();
+            assertEquals(0, store.compactIfFragmented(false),
+                    "Live compaction must abort immediately once requestEarlyStopForClose() is set");
+            assertEquals(0L, store.totalCompactions());
+        }
+        try (VclodPyramidDiskStore reopened = new VclodPyramidDiskStore(
+                pyramidDir, 256L * 1024L, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L, TestBlockCompressors.identity())) {
+            assertTrue(reopened.hasPage(1, 0, 0), "Aborted compaction must leave all live pages intact on reopen");
+        }
+    }
+
+    private static VclodCodec.RegionEntry variedLod1Entry(int sx, int sy, int sz, int salt, int quadCount) {
+        int[] quads = new int[quadCount * 2];
+        for (int i = 0; i < quadCount; i++) {
+            int x = (i + salt) & 7;
+            int y = ((i >>> 3) + salt) & 7;
+            int z = ((i >>> 6) + salt) & 7;
+            quads[i * 2] = (x << 20) | (y << 16) | (z << 12) | ((salt + i) & 0xFFF);
+            quads[i * 2 + 1] = ((salt * 31 + i) & 0x7FFF) | (3 << QuadData.POROSITY_AO2_SHIFT);
+        }
+        int[] pal = {0xFFFFFFFF, 0xFF79C05A};
+        return new VclodCodec.RegionEntry(
+                PackedNodeKey.packLod0(sx, sy, sz), (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal);
+    }
 }

@@ -34,6 +34,11 @@ public interface ColumnEmptyMaskView {
         }
 
         @Override
+        public int columnRangeKnownEmptyBits16(int cx, int cz, int y0, int count) {
+            return 0;
+        }
+
+        @Override
         public boolean mayIntersectL0Columns(int minCx, int maxCxExcl, int minCz, int maxCzExcl) {
             return false;
         }
@@ -115,6 +120,30 @@ public interface ColumnEmptyMaskView {
 
     /** Returns {@code true} iff {@code (sx, sy, sz)} is live-known {@code L0} with non-empty active geometry. */
     boolean isL0Occupied(int sx, int sy, int sz);
+
+    /**
+     * Single-lookup bitmask query for {@code sy in [y0, y0 + count)} ({@code 1 <= count <= 16}) in column
+     * {@code (cx, cz)}: low 16 bits are {@code isL0Known}, high 16 bits are {@code isL0Empty}.
+     */
+    default int columnRangeKnownEmptyBits16(int cx, int cz, int y0, int count) {
+        if (count <= 0 || !isColumnLiveLoaded(cx, cz)) {
+            return 0;
+        }
+        int clamped = Math.min(16, count);
+        int knownBits = 0;
+        int emptyBits = 0;
+        for (int i = 0; i < clamped; i++) {
+            int sy = y0 + i;
+            if (isL0Known(cx, sy, cz)) {
+                int bit = 1 << i;
+                knownBits |= bit;
+                if (isL0Empty(cx, sy, cz)) {
+                    emptyBits |= bit;
+                }
+            }
+        }
+        return (knownBits & 0xFFFF) | ((emptyBits & 0xFFFF) << 16);
+    }
 
     /** Returns {@code true} iff any section in {@code [minSx..maxSxExcl) x [minSy..maxSyExcl) x [minSz..maxSzExcl)} is {@code L0}-known. */
     default boolean hasAnyL0InBounds(

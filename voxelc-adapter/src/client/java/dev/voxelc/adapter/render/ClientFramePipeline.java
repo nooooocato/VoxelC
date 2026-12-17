@@ -196,23 +196,13 @@ public final class ClientFramePipeline implements AutoCloseable {
     WorldStreamingStage1Coordinator stage1Coordinator() { return stage1Coordinator; }
 
     /** Switches the active {@code .vclod} cache subdirectory to isolate worlds and dimensions. */
-    public void switchVclodWorldScope(String worldScopeId) {
-        if (!closed) {
-            vclodDiskCache.switchWorldScope(worldScopeId);
-        }
-    }
-
+    public void switchVclodWorldScope(String worldScopeId) { if (!closed) { vclodDiskCache.switchWorldScope(worldScopeId); } }
     /** Applies runtime configuration updates pushed by {@code ClientLifecycleBus#onConfigChanged}. */
-    public void onConfigChanged(ConfigTable updated) {
-        if (!closed) {
-            stage1Coordinator.onConfigChanged(updated);
-        }
-    }
-
+    public void onConfigChanged(ConfigTable updated) { if (!closed) { stage1Coordinator.onConfigChanged(updated); } }
     /** Returns whether near-ring ({@code <= R_1}) horizon tiles or cold disk loads are still settling. */
-    public boolean isHorizonNearPending() {
-        return stage1Coordinator.isHorizonNearPending();
-    }
+    public boolean isHorizonNearPending() { return stage1Coordinator.isHorizonNearPending(); }
+    public boolean isRetainedLod0Column(int cx, int cz) { return stage1Coordinator.isRetainedLod0Column(cx, cz); }
+    public boolean isRetainedLod0ActivelyMoving() { return stage1Coordinator.isRetainedLod0ActivelyMoving(); }
 
     static boolean isHorizonNearPending(
             boolean diffCompare, boolean admissionPaused, boolean horizonAdmissionPaused,

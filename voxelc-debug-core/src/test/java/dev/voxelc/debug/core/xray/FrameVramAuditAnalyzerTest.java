@@ -1039,6 +1039,112 @@ final class FrameVramAuditAnalyzerTest {
         assertEquals(1, bothRep.transitionBand().inFrustumMissingColumns());
     }
 
+    @Test
+    void activeColdFlightRetainedLod0HandoffExcusesUnbakedSlotWhileStillFailingSettledOverlappedOrLeaked() {
+        int w = 32;
+        int h = 32;
+        int slots = 8;
+        int rdChunks = 8; // stale cutoff is cheb >= RD+3 = 11; max retained margin is RD+6 = 14.
+
+        byte[] metas = new byte[slots * SectionMetaLayout.BYTE_SIZE];
+        ByteBuffer mb = ByteBuffer.wrap(metas).order(ByteOrder.LITTLE_ENDIAN);
+        // slot 1: healthy near LOD 0 at (2, 3, 0)
+        writeMeta(mb, 1, 2, 3, 0, 12, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        // slot 2: unloaded LOD 0 at (12, 3, 0) [cheb=12 in RD+3..RD+6], intentionally retained awaiting L1 bake
+        writeMeta(mb, 2, 12, 3, 0, 8, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+
+        int tilesX = (w + 31) >>> 5;
+        int tilesY = (h + 31) >>> 5;
+        byte[] visBytes = new byte[tilesX * tilesY * 1024 * VisBuffer64.BYTE_SIZE];
+        ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
+        byte[] trans = new byte[w * h * 4];
+        for (int sy = 0; sy < h; sy++) {
+            int gpuY = h - 1 - sy;
+            for (int x = 0; x < w; x++) {
+                int slot = sy < 16 ? 2 : 1;
+                int visIdx = VisBuffer64.tileSubblockIndex(x, gpuY, w);
+                vb.putLong(visIdx * VisBuffer64.BYTE_SIZE, VisBuffer64.pack(0.5f, PrimId.packStaticVoxel40(slot, 1)));
+                int cOff = (gpuY * w + x) * 4;
+                trans[cOff] = 90;
+                trans[cOff + 1] = (byte) 150;
+                trans[cOff + 2] = 90;
+                trans[cOff + 3] = (byte) 255;
+            }
+        }
+        CaptureSnapshot snap = new CaptureSnapshot(
+                "retained_handoff_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_TRANSLUCENT, trans),
+                Map.of(), visBytes, null, Map.of(), Map.of(), null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_SECTION_METAS, metas));
+        float[] ringRadii = {144.0f, 400.0f, 800.0f, 1600.0f};
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> retainedCols = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(2, 0, 3, true, true, false, 0, false, false),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(12, 0, 3, false, false, false, 0, false, true));
+
+        // 1. Active cold flight (detectUnbakedMoats=true), tracked handoff, no active macro in VRAM -> PASSES cleanly.
+        FrameVramAuditAnalyzer.AuditReport inFlightPass = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        snap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots, retainedCols, 4, ringRadii, false, null, true));
+        assertTrue(inFlightPass.passed(), "Actively retained unbaked L0 handoff slot during cold flight must pass");
+        assertEquals(0, inFlightPass.lodIntegrity().outsideRdStaleLod0SlotCount());
+        assertEquals(0, inFlightPass.lodIntegrity().outsideRdStaleLod0PixelCount());
+        assertEquals(1, inFlightPass.lodIntegrity().retainedUnbakedHandoffLod0SlotCount());
+
+        // 2. Settled audit (detectUnbakedMoats=false) -> MUST STILL FAIL (handoff must drain to 0 when settled).
+        FrameVramAuditAnalyzer.AuditReport settledFail = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        snap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots, retainedCols, 4, ringRadii, false, null, false));
+        assertFalse(settledFail.passed(), "Settled audit must fail if retained L0 did not drain outside RD");
+        assertEquals(1, settledFail.lodIntegrity().outsideRdStaleLod0SlotCount());
+        assertEquals(0, settledFail.lodIntegrity().retainedUnbakedHandoffLod0SlotCount());
+
+        // 3. Untracked / leaked L0 slot (retainedForUnbakedHandoff=false) during cold flight -> MUST STILL FAIL.
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> leakedCols = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(2, 0, 3, true, true, false, 0, false, false),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(12, 0, 3, false, false, false, 0, false, false));
+        FrameVramAuditAnalyzer.AuditReport leakedFail = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        snap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots, leakedCols, 4, ringRadii, false, null, true));
+        assertFalse(leakedFail.passed(), "Untracked stale L0 slot outside RD must still fail during cold flight");
+        assertEquals(1, leakedFail.lodIntegrity().outsideRdStaleLod0SlotCount());
+
+        // 4. Active LOD 1 already resident in VRAM on same column -> MUST STILL FAIL (double-render overlap!).
+        byte[] overlapMetas = metas.clone();
+        writeMeta(ByteBuffer.wrap(overlapMetas).order(ByteOrder.LITTLE_ENDIAN),
+                3, 12, 3, 0, 8, 1, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        CaptureSnapshot overlapSnap = new CaptureSnapshot(
+                "retained_overlap_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_TRANSLUCENT, trans),
+                Map.of(), visBytes, null, Map.of(), Map.of(), null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_SECTION_METAS, overlapMetas));
+        FrameVramAuditAnalyzer.AuditReport overlapFail = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        overlapSnap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots, retainedCols, 4, ringRadii, false, null, true));
+        assertFalse(overlapFail.passed(), "Retained L0 overlapping active LOD 1 in VRAM must strictly fail");
+        assertEquals(1, overlapFail.lodIntegrity().outsideRdStaleLod0SlotCount());
+
+        // 5. Retained L0 beyond RD+6 margin (cheb=15 > 14) -> MUST STILL FAIL.
+        byte[] farMetas = metas.clone();
+        writeMeta(ByteBuffer.wrap(farMetas).order(ByteOrder.LITTLE_ENDIAN),
+                2, 15, 3, 0, 8, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        CaptureSnapshot farSnap = new CaptureSnapshot(
+                "retained_too_far_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_TRANSLUCENT, trans),
+                Map.of(), visBytes, null, Map.of(), Map.of(), null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_SECTION_METAS, farMetas));
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> farCols = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(2, 0, 3, true, true, false, 0, false, false),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(15, 0, 3, false, false, false, 0, false, true));
+        FrameVramAuditAnalyzer.AuditReport farFail = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        farSnap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots, farCols, 4, ringRadii, false, null, true));
+        assertFalse(farFail.passed(), "Retained L0 beyond RD+6 hard margin must still fail");
+        assertEquals(1, farFail.lodIntegrity().outsideRdStaleLod0SlotCount());
+    }
+
     private static void writeMeta(
             ByteBuffer mb, int slot, int sx, int sy, int sz, int voxelQuads,
             int lod, int flags, int uniformLightByte) {

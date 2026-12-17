@@ -277,6 +277,28 @@ final class VclodPyramidPageFlusher {
         return scheduled;
     }
 
+    /**
+     * Non-blocking world-unload flush routed strictly through the parallel encode-&gt;write pipeline:
+     * skips warm passive deltas already persisted on disk and never runs segment compaction on the
+     * writer thread so an imminent {@link VclodRegionDiskCache#close()} cannot block behind it.
+     */
+    void scheduleScopeUnloadFlushParallel(VclodRegionScopeState scope) {
+        if (scope == null || scope.dirtyPages.isEmpty() || closing.get()) {
+            return;
+        }
+        for (PyramidPageRecord page : scope.dirtyPages.values()) {
+            if (closing.get()) {
+                break;
+            }
+            if (!page.hasSyncEdit && isWarmRewriteDeferred(scope, page)) {
+                continue;
+            }
+            if (!page.flushInFlight.get()) {
+                schedulePageParallelEncodeAndWrite(scope, page, false);
+            }
+        }
+    }
+
     /** Queues or coalesces a backpressure flush strictly through the page's single encode->write pipeline. */
     boolean scheduleBackpressurePageFlush(VclodRegionScopeState scope, PyramidPageRecord page) {
         if (closing.get() || page == null) {
@@ -405,6 +427,9 @@ final class VclodPyramidPageFlusher {
             @SuppressWarnings("unchecked")
             List<VclodV5Codec.PageNodeEntry>[] resolvedQuads = new List[PyramidPageRecord.QUADRANT_COUNT];
             for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
+                if (closing.get()) {
+                    return new PreEncodeBatch(List.of(), nyMasks, 0);
+                }
                 if ((snap.dirtyQuadrantMask() & (1 << q)) == 0 || deltaByQuad[q].isEmpty()) {
                     continue;
                 }
@@ -444,6 +469,9 @@ final class VclodPyramidPageFlusher {
         }
         List<VclodPyramidDiskStore.PreEncodedPage> out = new ArrayList<>(3);
         for (int lod = 2; lod <= 4; lod++) {
+            if (closing.get()) {
+                return new PreEncodeBatch(List.of(), nyMasks, 0);
+            }
             if ((snap.dirtyLodMask() & (1 << lod)) == 0 || byLod[lod] == null || byLod[lod].isEmpty()) {
                 continue;
             }
@@ -834,8 +862,10 @@ final class VclodPyramidPageFlusher {
         }
         maxPrevDiskBytes = resolveExistingDiskBytes(scope, page, maxPrevDiskBytes);
         // totalDirtyBytes is uncompressed raw bytes while maxPrevDiskBytes is LZ4-compressed on disk (~3-4x smaller).
+        // Match LIVE_WARM_DEFER_MIN_DISK_BYTES (24 KiB) so 24..64 KiB warm pages deferred during live flight
+        // are not dumped synchronously during world unload / close().
         long minWarmDirty = Math.max(WARM_CLOSE_DEFER_MIN_DISK_BYTES, maxPrevDiskBytes * 3L);
-        return maxPrevDiskBytes >= WARM_CLOSE_DEFER_MIN_DISK_BYTES && totalDirtyBytes < minWarmDirty;
+        return maxPrevDiskBytes >= LIVE_WARM_DEFER_MIN_DISK_BYTES && totalDirtyBytes < minWarmDirty;
     }
 
     private static long resolveExistingDiskBytes(
@@ -923,21 +953,22 @@ final class VclodPyramidPageFlusher {
                 && partialSettled
                 && !warmDeltaDeferred
                 && (!pagePersisted || totalDirtyBytes >= minWarmDirty || warmSmallArchiveOutsideRd);
-        // During live flight, defer small passive/ambient rewrites on warm pre-existing pages (>= 24 KiB compressed)
-        // and hold in-RD non-syncEdit pages longer so 16x16 pages coalesce into one flush upon leaving RD+2.
+        // During live flight, defer small passive/ambient rewrites on warm pre-existing pages (>= 24 KiB compressed),
+        // while draining genuinely new or heavily mutated in-RD pages in 3-6 s so they persist in the background
+        // (~1.0x write-amp) rather than accumulating a synchronous flush tail at close().
         boolean inRdAsyncQuietSettled = liveAsyncMode
                 && liveRenderDistanceChunks >= 0
                 && !dirtyOutsideRd
                 && latestDirtyNanos != Long.MIN_VALUE
                 && !warmDeltaDeferred
                 && (!pagePersisted || totalDirtyBytes >= minWarmDirty || !warmAgeUnderCap)
-                && (nowNanos - latestDirtyNanos) >= Math.max(flushAgeNanos * 3L, asyncPartialQuietSettleNanos * 6L);
+                && (nowNanos - latestDirtyNanos) >= Math.max(flushAgeNanos, asyncPartialQuietSettleNanos * 2L);
         boolean ageDue;
         if (liveRenderDistanceChunks >= 0) {
             boolean holdInRdLonger = liveAsyncMode && !dirtyOutsideRd && !page.hasSyncEdit;
-            long effectiveQuietAge = holdInRdLonger ? (flushAgeNanos * 3L) : flushAgeNanos;
+            long effectiveQuietAge = flushAgeNanos;
             long maxAgeNanos = holdInRdLonger
-                    ? Math.max(effectiveQuietAge, flushAgeNanos * 6L)
+                    ? Math.max(flushAgeNanos * 2L, 5_000_000_000L)
                     : Math.max(flushAgeNanos, flushAgeNanos * 4L);
             boolean quietAgeDue = latestDirtyNanos != Long.MIN_VALUE
                     && !warmDeltaDeferred
@@ -981,6 +1012,9 @@ final class VclodPyramidPageFlusher {
                     int rz = VclodQuadrantFraming.quadrantZFromPage(page.pageZ, q);
                     List<VclodV5Codec.PageNodeEntry> qMerged = resolveQuadrantLod1ForFlush(
                             store, scope, page.quadrant(q), rx, rz, deltaByQuad[q]);
+                    if (deadlineNanos > 0L && System.nanoTime() >= deadlineNanos) {
+                        return false;
+                    }
                     resolvedQuads[q] = qMerged;
                     if (qMerged.isEmpty()) {
                         if (store.hasPage(1, rx, rz)) {
@@ -1012,6 +1046,9 @@ final class VclodPyramidPageFlusher {
                     }
                     List<VclodV5Codec.PageNodeEntry> merged =
                             mergeWithExistingOnDiskPage(store, scope, lod, page.pageX, page.pageZ, byLod[lod]);
+                    if (deadlineNanos > 0L && System.nanoTime() >= deadlineNanos) {
+                        return false;
+                    }
                     store.writePageUnbounded(
                             lod, page.pageX, page.pageZ, merged, page.collectPageBeacons(), scope.keyLookup);
                     page.setNonEmptyNyMask(lod, PyramidPageRecord.computeNonEmptyNyMask(merged, lod));

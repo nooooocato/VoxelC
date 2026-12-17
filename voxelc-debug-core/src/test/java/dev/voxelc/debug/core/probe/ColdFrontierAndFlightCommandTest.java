@@ -641,6 +641,73 @@ final class ColdFrontierAndFlightCommandTest {
         }
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void coldBackwardFrontierReportsExactDefectCountersAndGatesRealDefectsStrictly() throws Exception {
+        try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+             MockServer srv = new MockServer()) {
+            srv.probeReply.set("{\"ok\":true,\"passed\":true,\"abaFlickerCount\":0,\"rotationalHoleCount\":0,\"flashCount\":0}");
+            // 1. Transient in-flight ringMismatch <= 24 with 0 hard defects and 0 settled -> PASSES + prints counters!
+            srv.auditResponder.set(req -> req.contains("cold_back_settled_audit")
+                    ? "{\"ok\":true,\"passed\":true,\"interiorSkyHolePixelCount\":0,\"seamMoatSkyPixelCount\":0,"
+                            + "\"insideRdMacroPixelCount\":0,\"blackSectionCount\":0,"
+                            + "\"transitionBand\":{\"missingColumns\":0,\"inFrustumMissingColumns\":0,\"unbakedMoatColumns\":0,\"insideRdVramMacroColumns\":0},"
+                            + "\"lodIntegrity\":{\"disallowedLodSlotCount\":0,\"outsideRdStaleLod0SlotCount\":0,"
+                            + "\"outsideRdStaleLod0PixelCount\":0,\"retainedUnbakedHandoffLod0SlotCount\":0,"
+                            + "\"mixedLodColumnCount\":0,\"lodRingMismatchSlotCount\":0,\"insideRdEvictedSectionCount\":0}}"
+                    : "{\"ok\":true,\"passed\":false,\"interiorSkyHolePixelCount\":0,\"seamMoatSkyPixelCount\":0,"
+                            + "\"insideRdMacroPixelCount\":0,\"blackSectionCount\":0,"
+                            + "\"transitionBand\":{\"missingColumns\":12,\"inFrustumMissingColumns\":0,\"unbakedMoatColumns\":0,\"insideRdVramMacroColumns\":0},"
+                            + "\"lodIntegrity\":{\"disallowedLodSlotCount\":0,\"outsideRdStaleLod0SlotCount\":0,"
+                            + "\"outsideRdStaleLod0PixelCount\":0,\"retainedUnbakedHandoffLod0SlotCount\":18,"
+                            + "\"mixedLodColumnCount\":0,\"lodRingMismatchSlotCount\":9,\"insideRdEvictedSectionCount\":0}}");
+            Object transientPass = runColdBackwardMethod.invoke(
+                    null, http, srv.port(), new double[]{35200.0, 140.0, 35200.0}, 45.0, 5.0, false, 0L);
+            assertTrue((boolean) outcomePassedMethod.invoke(transientPass),
+                    "In-flight transient ringMismatch<=24 + tracked handoff with 0 hard/settled defects must pass");
+            Map<String, Object> passMap = (Map<String, Object>) miniJsonParse.invoke(null, outcomeJsonMethod.invoke(transientPass));
+            assertEquals(18L, ((Number) passMap.get("auditRetainedHandoffLod0SlotsMax")).longValue());
+            assertEquals(9L, ((Number) passMap.get("auditRingMisSlotsMax")).longValue());
+            assertEquals(0L, ((Number) passMap.get("auditStaleLod0SlotsMax")).longValue());
+            assertEquals(0L, ((Number) passMap.get("settledRingMisSlots")).longValue());
+            assertEquals(0L, ((Number) passMap.get("settledStaleLod0Slots")).longValue());
+
+            // 2. Excess in-flight ringMismatch (> 24) -> MUST FAIL!
+            srv.auditResponder.set(req -> req.contains("cold_back_settled_audit")
+                    ? "{\"ok\":true,\"passed\":true,\"interiorSkyHolePixelCount\":0,\"seamMoatSkyPixelCount\":0,"
+                            + "\"transitionBand\":{\"missingColumns\":0,\"inFrustumMissingColumns\":0,\"unbakedMoatColumns\":0},"
+                            + "\"lodIntegrity\":{\"outsideRdStaleLod0SlotCount\":0,\"mixedLodColumnCount\":0,\"lodRingMismatchSlotCount\":0}}"
+                    : "{\"ok\":true,\"passed\":false,\"interiorSkyHolePixelCount\":0,\"seamMoatSkyPixelCount\":0,"
+                            + "\"transitionBand\":{\"missingColumns\":0,\"inFrustumMissingColumns\":0,\"unbakedMoatColumns\":0},"
+                            + "\"lodIntegrity\":{\"outsideRdStaleLod0SlotCount\":0,\"mixedLodColumnCount\":0,\"lodRingMismatchSlotCount\":25}}");
+            Object ringOverFail = runColdBackwardMethod.invoke(
+                    null, http, srv.port(), new double[]{35200.0, 140.0, 35200.0}, 45.0, 5.0, false, 0L);
+            assertFalse((boolean) outcomePassedMethod.invoke(ringOverFail),
+                    "In-flight ringMismatch > 24 must FAIL");
+            Map<String, Object> ringOverMap = (Map<String, Object>) miniJsonParse.invoke(null, outcomeJsonMethod.invoke(ringOverFail));
+            assertEquals(25L, ((Number) ringOverMap.get("auditRingMisSlotsMax")).longValue());
+
+            // 3. Leaked staleL0 OR mixedLodColumn OR settled ringMismatch -> MUST STRICTLY FAIL + report exact counters!
+            srv.auditResponder.set(req -> req.contains("cold_back_settled_audit")
+                    ? "{\"ok\":true,\"passed\":false,\"interiorSkyHolePixelCount\":0,\"seamMoatSkyPixelCount\":0,"
+                            + "\"transitionBand\":{\"missingColumns\":0,\"inFrustumMissingColumns\":0,\"unbakedMoatColumns\":0},"
+                            + "\"lodIntegrity\":{\"outsideRdStaleLod0SlotCount\":1,\"mixedLodColumnCount\":0,\"lodRingMismatchSlotCount\":2}}"
+                    : "{\"ok\":true,\"passed\":false,\"interiorSkyHolePixelCount\":0,\"seamMoatSkyPixelCount\":0,"
+                            + "\"transitionBand\":{\"missingColumns\":0,\"inFrustumMissingColumns\":0,\"unbakedMoatColumns\":0},"
+                            + "\"lodIntegrity\":{\"outsideRdStaleLod0SlotCount\":3,\"outsideRdStaleLod0PixelCount\":240,\"mixedLodColumnCount\":1,\"lodRingMismatchSlotCount\":0}}");
+            Object realDefectFail = runColdBackwardMethod.invoke(
+                    null, http, srv.port(), new double[]{35200.0, 140.0, 35200.0}, 45.0, 5.0, false, 0L);
+            assertFalse((boolean) outcomePassedMethod.invoke(realDefectFail),
+                    "Leaked stale L0, mixed LOD column, and settled ring mismatch must strictly FAIL");
+            Map<String, Object> defMap = (Map<String, Object>) miniJsonParse.invoke(null, outcomeJsonMethod.invoke(realDefectFail));
+            assertEquals(3L, ((Number) defMap.get("auditStaleLod0SlotsMax")).longValue());
+            assertEquals(240L, ((Number) defMap.get("auditStaleLod0PxMax")).longValue());
+            assertEquals(1L, ((Number) defMap.get("auditMixedLodColsMax")).longValue());
+            assertEquals(1L, ((Number) defMap.get("settledStaleLod0Slots")).longValue());
+            assertEquals(2L, ((Number) defMap.get("settledRingMisSlots")).longValue());
+        }
+    }
+
     private static final class MockServer implements AutoCloseable {
         private final HttpServer server;
         final List<String> posePosts = new CopyOnWriteArrayList<>();

@@ -703,16 +703,14 @@ public final class WorldStreamingStage1Coordinator {
         int retainedCountBefore = retainedLod0Tracker.retainedCount();
         boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
         boolean hasHighPrioDirty = streamDriver.scheduler().residency().hasHighPriorityDirty();
-        int terrainPendingCount = streamDriver.scheduler().inRangeDirtyCount()
-                + terrainCoordinator.queuedCount()
+        // Strictly O(1) active-queue safety floor (never O(N) dirtyCount/inRangeDirtyCount scans on RT).
+        int activeWorkQueueCount = terrainCoordinator.queuedCount()
                 + terrainCoordinator.pendingUploadCount()
                 + terrainCoordinator.currentEpochInFlightCount();
-        int horizonBacklogCount = Math.max(
-                streamDriver.inFlightArchiveCount(), terrainCoordinator.queuedCodecTaskCount());
         Stage1CruiseInterleavePolicy.PhasePlan phasePlan = cruiseInterleavePolicy.selectPhase(
                 frameIndex, streamingFrozen, initialBootstrap, inTeleportGrace,
                 maxArenaUtil, horizSpeedMps, hasHighPrioDirty, movedChunk, retainedCountBefore,
-                terrainPendingCount, horizonBacklogCount);
+                activeWorkQueueCount, 0);
 
         if (phasePlan.runSnapshots()) {
             if (vclodReconcilePending && !streamingFrozen && (frameIndex - lastVclodReconcileFrame) >= 16L) {

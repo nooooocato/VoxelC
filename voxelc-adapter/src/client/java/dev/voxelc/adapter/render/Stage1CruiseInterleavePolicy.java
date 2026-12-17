@@ -37,6 +37,8 @@ final class Stage1CruiseInterleavePolicy {
     private static final double INSTANT_SPRINT_STEP_SQ = 5.0 * 5.0;
     private static final long INSTANT_SPRINT_HOLD_NANOS = 500_000_000L;
     private static final double INSTANT_SPRINT_FLOOR_MPS = 50.0;
+    /** Holds {@code RUN_BOTH + FULL} for {@code 5.0 s} after {@code >= 38 m/s} flight so yaw-sweep/settle pauses stay unstarved at O(1) cost. */
+    static final long FAST_FLIGHT_HOLD_NANOS = 5_000_000_000L;
 
     enum PhasePlan {
         RUN_BOTH(true, true, false),
@@ -74,6 +76,8 @@ final class Stage1CruiseInterleavePolicy {
     private double lastX = Double.NaN;
     private double lastZ = Double.NaN;
     private long instantSprintUntilNanos = Long.MIN_VALUE;
+    private long fastFlightBypassUntilNanos = Long.MIN_VALUE;
+    private long lastSpeedSampleNanos = Long.MIN_VALUE;
     private double cachedHorizSpeedMps;
     private int consecutiveSnapshotSkips;
     private boolean nextSolverPhaseRefine;
@@ -85,6 +89,8 @@ final class Stage1CruiseInterleavePolicy {
         lastX = Double.NaN;
         lastZ = Double.NaN;
         instantSprintUntilNanos = Long.MIN_VALUE;
+        fastFlightBypassUntilNanos = Long.MIN_VALUE;
+        lastSpeedSampleNanos = Long.MIN_VALUE;
         cachedHorizSpeedMps = 0.0;
         consecutiveSnapshotSkips = 0;
         nextSolverPhaseRefine = false;
@@ -136,8 +142,14 @@ final class Stage1CruiseInterleavePolicy {
         double speed = spanNanos >= MIN_WINDOW_NANOS
                 ? Math.hypot(camX - ringX[oldestIdx], camZ - ringZ[oldestIdx]) / (spanNanos * 1e-9)
                 : 0.0;
+        lastSpeedSampleNanos = nowNanos;
         if (instantSprintUntilNanos != Long.MIN_VALUE && nowNanos < instantSprintUntilNanos) {
             speed = Math.max(speed, INSTANT_SPRINT_FLOOR_MPS);
+        }
+        if (speed >= FAST_BYPASS_SPEED_MPS) {
+            fastFlightBypassUntilNanos = nowNanos + FAST_FLIGHT_HOLD_NANOS;
+        } else if (fastFlightBypassUntilNanos != Long.MIN_VALUE && nowNanos >= fastFlightBypassUntilNanos) {
+            fastFlightBypassUntilNanos = Long.MIN_VALUE;
         }
         cachedHorizSpeedMps = speed;
         return speed;
@@ -221,9 +233,15 @@ final class Stage1CruiseInterleavePolicy {
             int retainedCount,
             int terrainPendingCount,
             int horizonBacklogCount) {
+        boolean cooldownActive = fastFlightBypassUntilNanos != Long.MIN_VALUE
+                && lastSpeedSampleNanos != Long.MIN_VALUE
+                && lastSpeedSampleNanos < fastFlightBypassUntilNanos;
+        double effectiveSpeed = cooldownActive
+                ? Math.max(speedBlocksPerSec, FAST_BYPASS_SPEED_MPS)
+                : speedBlocksPerSec;
         PhasePlan plan = decidePhase(
                 frameIndex, streamingFrozen, initialBootstrap, inTeleportGrace,
-                maxArenaUtil, speedBlocksPerSec, hasHighPrioDirty, movedChunk, retainedCount,
+                maxArenaUtil, effectiveSpeed, hasHighPrioDirty, movedChunk, retainedCount,
                 terrainPendingCount, horizonBacklogCount);
         if (plan == PhasePlan.SOLVER_ONLY && consecutiveSnapshotSkips >= MAX_CONSECUTIVE_SNAPSHOT_SKIPS) {
             consecutiveSnapshotSkips = 0;
@@ -314,6 +332,8 @@ final class Stage1CruiseInterleavePolicy {
         lastX = camX;
         lastZ = camZ;
         instantSprintUntilNanos = Long.MIN_VALUE;
+        fastFlightBypassUntilNanos = Long.MIN_VALUE;
+        lastSpeedSampleNanos = Long.MIN_VALUE;
         cachedHorizSpeedMps = 0.0;
     }
 }

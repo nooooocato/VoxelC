@@ -245,4 +245,40 @@ final class Stage1CruiseInterleavePolicyTest {
                 Stage1CruiseInterleavePolicy.decidePhase(
                         1L, false, false, false, 0.40, 30.0, false, false, 12, 200, 2));
     }
+
+    @Test
+    void fastFlightCooldownHoldsRunBothAndFullThroughYawSweepAndSettleAtZeroCost() {
+        Stage1CruiseInterleavePolicy policy = new Stage1CruiseInterleavePolicy();
+        long t = 1_000_000_000L;
+        double z = 0.0;
+        policy.updateHorizontalSpeed(0.0, z, t);
+        // Simulate 1s of 45 m/s backward flight (20 TPS, 2.25 m / 50 ms).
+        double speed = 0.0;
+        for (int i = 1; i <= 20; i++) {
+            t += 50_000_000L;
+            z += 2.25;
+            speed = policy.updateHorizontalSpeed(0.0, z, t);
+        }
+        assertTrue(speed >= Stage1CruiseInterleavePolicy.FAST_BYPASS_SPEED_MPS,
+                "45 m/s flight must trigger fast-flight bypass");
+
+        // Stop moving completely for 3.5 s (simulating yawSweep + post-flight settle):
+        // raw horizontal speed decays to 0, yet selectPhase MUST hold RUN_BOTH + FULL for 5.0 s!
+        for (int i = 1; i <= 7; i++) {
+            t += 500_000_000L;
+            double rawSpeed = policy.updateHorizontalSpeed(0.0, z, t);
+            Stage1CruiseInterleavePolicy.PhasePlan plan = policy.selectPhase(
+                    i, false, false, false, 0.40, rawSpeed, false, false, 0, 0, 0);
+            assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.RUN_BOTH, plan,
+                    "45 m/s fast-flight cooldown must hold RUN_BOTH during settle pause at +" + (i * 0.5) + "s");
+            assertEquals(CruiseSolverPhase.FULL, policy.selectSolverPhase(plan, false, 0));
+        }
+
+        // After 5.5 s stationary, cooldown expires and interleaving resumes cleanly.
+        t += 2_000_000_000L;
+        double cooledSpeed = policy.updateHorizontalSpeed(0.0, z, t);
+        assertTrue(cooledSpeed < Stage1CruiseInterleavePolicy.FAST_BYPASS_SPEED_MPS);
+        assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.SNAPSHOT_ONLY,
+                policy.selectPhase(0L, false, false, false, 0.40, cooledSpeed, false, false, 0, 0, 0));
+    }
 }

@@ -21,8 +21,8 @@ final class Stage1CruiseInterleavePolicy {
     static final double FAST_BYPASS_SPEED_MPS = 38.0;
     /** Cold terrain streaming backlog ({@code > 512} pending sections) bypassing calm cruise interleaving to {@code RUN_BOTH + FULL}. */
     static final int COLD_TERRAIN_PENDING_BYPASS_THRESHOLD = 512;
-    /** Cold horizon archive/near-ring backlog ({@code > 16} pending jobs) bypassing calm cruise interleaving to {@code RUN_BOTH + FULL}. */
-    static final int COLD_HORIZON_BACKLOG_BYPASS_THRESHOLD = 16;
+    /** Cold horizon archive/near-ring backlog ({@code > 32} pending jobs) bypassing calm cruise interleaving to {@code RUN_BOTH + FULL}. */
+    static final int COLD_HORIZON_BACKLOG_BYPASS_THRESHOLD = 32;
     /** Retained column count above which the solver/handoff phase takes immediate priority during cruise. */
     static final int RETAINED_SOLVER_PRIORITY_THRESHOLD = 64;
     /** Maximum consecutive skipped snapshot frames before yielding one snapshot frame (prevents border-jiggle starvation). */
@@ -34,11 +34,14 @@ final class Stage1CruiseInterleavePolicy {
     private static final long SPEED_BUCKET_NANOS = 100_000_000L;
     private static final long MIN_WINDOW_NANOS = 80_000_000L;
     private static final double TELEPORT_RESET_DIST_SQ = 64.0 * 64.0;
-    private static final double INSTANT_SPRINT_STEP_SQ = 5.0 * 5.0;
+    private static final double INSTANT_SPRINT_STEP_SQ = 4.0 * 4.0;
     private static final long INSTANT_SPRINT_HOLD_NANOS = 500_000_000L;
     private static final double INSTANT_SPRINT_FLOOR_MPS = 50.0;
-    /** Holds {@code RUN_BOTH + FULL} for {@code 5.0 s} after {@code >= 38 m/s} flight so yaw-sweep/settle pauses stay unstarved at O(1) cost. */
-    static final long FAST_FLIGHT_HOLD_NANOS = 5_000_000_000L;
+    /** Holds {@code RUN_BOTH + FULL} for {@code 12.0 s} after {@code >= 38 m/s} flight (or {@code >= 4.0 m} step) so cold-flight yaw-sweep/settle pauses stay unstarved at O(1) cost. */
+    static final long FAST_FLIGHT_HOLD_NANOS = 12_000_000_000L;
+    private static final double VERTICAL_MOVE_MIN_DELTA = 0.05;
+    private static final long VERTICAL_MOVE_HOLD_NANOS = 500_000_000L;
+    private static final double STATIONARY_HORIZ_SPEED_EPS = 0.5;
 
     enum PhasePlan {
         RUN_BOTH(true, true, false),
@@ -74,29 +77,50 @@ final class Stage1CruiseInterleavePolicy {
     private int ringHead;
     private int sampleCount;
     private double lastX = Double.NaN;
+    private double lastY = Double.NaN;
     private double lastZ = Double.NaN;
     private long instantSprintUntilNanos = Long.MIN_VALUE;
     private long fastFlightBypassUntilNanos = Long.MIN_VALUE;
+    private long verticalMoveUntilNanos = Long.MIN_VALUE;
     private long lastSpeedSampleNanos = Long.MIN_VALUE;
     private double cachedHorizSpeedMps;
     private int consecutiveSnapshotSkips;
     private boolean nextSolverPhaseRefine;
     private int consecutiveCoarsenOnlyTicks;
     private boolean pendingMovedChunkForSolver;
+    private boolean lastHorizonStepPendingWork;
 
     void reset() {
         ringHead = 0;
         sampleCount = 0;
         lastX = Double.NaN;
+        lastY = Double.NaN;
         lastZ = Double.NaN;
         instantSprintUntilNanos = Long.MIN_VALUE;
         fastFlightBypassUntilNanos = Long.MIN_VALUE;
+        verticalMoveUntilNanos = Long.MIN_VALUE;
         lastSpeedSampleNanos = Long.MIN_VALUE;
         cachedHorizSpeedMps = 0.0;
         consecutiveSnapshotSkips = 0;
         nextSolverPhaseRefine = false;
         consecutiveCoarsenOnlyTicks = 0;
         pendingMovedChunkForSolver = false;
+        lastHorizonStepPendingWork = false;
+    }
+
+    /** Records whether the latest solver step still has pending horizon work (used for stationary settle convergence). */
+    void recordHorizonPendingWork(boolean hasPendingWork) {
+        this.lastHorizonStepPendingWork = hasPendingWork;
+    }
+
+    /** Tracks vertical Y motion so vertical dives (e.g. Leg C Y=400->110) stay interleaved rather than triggering stationary settle bypass. */
+    void updateVerticalMotion(double camY, long nowNanos) {
+        if (!Double.isNaN(lastY) && Math.abs(camY - lastY) >= VERTICAL_MOVE_MIN_DELTA) {
+            verticalMoveUntilNanos = nowNanos + VERTICAL_MOVE_HOLD_NANOS;
+        } else if (verticalMoveUntilNanos != Long.MIN_VALUE && nowNanos >= verticalMoveUntilNanos) {
+            verticalMoveUntilNanos = Long.MIN_VALUE;
+        }
+        lastY = camY;
     }
 
     /**
@@ -238,7 +262,13 @@ final class Stage1CruiseInterleavePolicy {
         boolean cooldownActive = fastFlightBypassUntilNanos != Long.MIN_VALUE
                 && lastSpeedSampleNanos != Long.MIN_VALUE
                 && lastSpeedSampleNanos < fastFlightBypassUntilNanos;
-        double effectiveSpeed = cooldownActive
+        boolean verticalMoveActive = verticalMoveUntilNanos != Long.MIN_VALUE
+                && lastSpeedSampleNanos != Long.MIN_VALUE
+                && lastSpeedSampleNanos < verticalMoveUntilNanos;
+        boolean stationaryPendingHorizon = lastHorizonStepPendingWork
+                && !verticalMoveActive
+                && speedBlocksPerSec < STATIONARY_HORIZ_SPEED_EPS;
+        double effectiveSpeed = (cooldownActive || stationaryPendingHorizon)
                 ? Math.max(speedBlocksPerSec, FAST_BYPASS_SPEED_MPS)
                 : speedBlocksPerSec;
         PhasePlan plan = decidePhase(
@@ -340,7 +370,8 @@ final class Stage1CruiseInterleavePolicy {
         lastZ = camZ;
         instantSprintUntilNanos = Long.MIN_VALUE;
         fastFlightBypassUntilNanos = Long.MIN_VALUE;
-        lastSpeedSampleNanos = Long.MIN_VALUE;
+        verticalMoveUntilNanos = Long.MIN_VALUE;
+        lastSpeedSampleNanos = nowNanos;
         cachedHorizSpeedMps = 0.0;
     }
 }

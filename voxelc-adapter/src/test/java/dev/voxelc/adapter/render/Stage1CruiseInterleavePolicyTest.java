@@ -273,23 +273,48 @@ final class Stage1CruiseInterleavePolicyTest {
         assertTrue(speed >= Stage1CruiseInterleavePolicy.FAST_BYPASS_SPEED_MPS,
                 "45 m/s flight must trigger fast-flight bypass");
 
-        // Stop moving completely for 3.5 s (simulating yawSweep + post-flight settle):
-        // raw horizontal speed decays to 0, yet selectPhase MUST hold RUN_BOTH + FULL for 5.0 s!
-        for (int i = 1; i <= 7; i++) {
-            t += 500_000_000L;
+        // Stop moving completely for 9.0 s (simulating yawSweep + post-flight settle with ~7.6 s bakeLag):
+        // raw horizontal speed decays to 0, yet selectPhase MUST hold RUN_BOTH + FULL for 12.0 s!
+        for (int i = 1; i <= 9; i++) {
+            t += 1_000_000_000L;
             double rawSpeed = policy.updateHorizontalSpeed(0.0, z, t);
             Stage1CruiseInterleavePolicy.PhasePlan plan = policy.selectPhase(
                     i, false, false, false, 0.40, rawSpeed, false, false, 0, 0, 0);
             assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.RUN_BOTH, plan,
-                    "45 m/s fast-flight cooldown must hold RUN_BOTH during settle pause at +" + (i * 0.5) + "s");
+                    "45 m/s fast-flight cooldown must hold RUN_BOTH during settle pause at +" + i + "s");
             assertEquals(CruiseSolverPhase.FULL, policy.selectSolverPhase(plan, false, 0));
         }
 
-        // After 5.5 s stationary, cooldown expires and interleaving resumes cleanly.
-        t += 2_000_000_000L;
+        // After 13.0 s stationary, cooldown expires and interleaving resumes cleanly.
+        t += 4_000_000_000L;
         double cooledSpeed = policy.updateHorizontalSpeed(0.0, z, t);
         assertTrue(cooledSpeed < Stage1CruiseInterleavePolicy.FAST_BYPASS_SPEED_MPS);
         assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.SNAPSHOT_ONLY,
                 policy.selectPhase(0L, false, false, false, 0.40, cooledSpeed, false, false, 0, 0, 0));
+
+        // 4.5 m HTTP step (Lane 4B 45 m/s under C2ME jitter) engages RUN_BOTH immediately on step 0.
+        Stage1CruiseInterleavePolicy coldStepPolicy = new Stage1CruiseInterleavePolicy();
+        coldStepPolicy.updateHorizontalSpeed(0.0, 0.0, 1_000_000_000L);
+        double coldStepSpeed = coldStepPolicy.updateHorizontalSpeed(0.0, 4.5, 1_140_000_000L);
+        assertTrue(coldStepSpeed >= Stage1CruiseInterleavePolicy.FAST_BYPASS_SPEED_MPS,
+                "4.5 m cold-flight HTTP step must bypass interleaving even under 140 ms C2ME step jitter");
+
+        // Stationary pending horizon (e.g. Lane 2 post-teleport settle under VVL) bypasses to RUN_BOTH + FULL,
+        // while active vertical dive (Leg C Y=400->110) stays interleaved!
+        Stage1CruiseInterleavePolicy settlePolicy = new Stage1CruiseInterleavePolicy();
+        long st = 2_000_000_000L;
+        settlePolicy.updateHorizontalSpeed(0.0, 0.0, st);
+        settlePolicy.updateVerticalMotion(54.0, st);
+        settlePolicy.recordHorizonPendingWork(true);
+        assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.RUN_BOTH,
+                settlePolicy.selectPhase(0L, false, false, false, 0.40, 0.0, false, false, 0, 0, 0),
+                "Stationary post-teleport pending horizon must stay RUN_BOTH + FULL until converged");
+        // Vertical dive step keeps interleaving active even if horizon has pending work!
+        st += 100_000_000L;
+        settlePolicy.updateHorizontalSpeed(0.0, 0.0, st);
+        settlePolicy.updateVerticalMotion(44.0, st);
+        assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.SNAPSHOT_ONLY,
+                settlePolicy.selectPhase(0L, false, false, false, 0.40, 0.0, false, false, 0, 0, 0),
+                "Active vertical dive must remain interleaved");
     }
 }

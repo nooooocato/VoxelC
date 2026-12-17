@@ -700,17 +700,20 @@ public final class WorldStreamingStage1Coordinator {
         boolean movedChunk = lastCameraChunkX == Integer.MIN_VALUE
                 || camCx != lastCameraChunkX || camCz != lastCameraChunkZ;
         double horizSpeedMps = cruiseInterleavePolicy.updateHorizontalSpeed(ringCamX, ringCamZ, frameNowNanos);
+        cruiseInterleavePolicy.updateVerticalMotion(ringCamY, frameNowNanos);
         int retainedCountBefore = retainedLod0Tracker.retainedCount();
         boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
         boolean hasHighPrioDirty = streamDriver.scheduler().residency().hasHighPriorityDirty();
-        // Strictly O(1) active-queue safety floor (never O(N) dirtyCount/inRangeDirtyCount scans on RT).
+        // Strictly O(1) active-queue + cold-archive backlog safety floor (never O(N) dirtyCount/inRangeDirtyCount scans on RT).
         int activeWorkQueueCount = terrainCoordinator.queuedCount()
                 + terrainCoordinator.pendingUploadCount()
                 + terrainCoordinator.currentEpochInFlightCount();
+        int horizonBacklogCount = Math.max(
+                streamDriver.inFlightArchiveCount(), terrainCoordinator.queuedCodecTaskCount());
         Stage1CruiseInterleavePolicy.PhasePlan phasePlan = cruiseInterleavePolicy.selectPhase(
                 frameIndex, streamingFrozen, initialBootstrap, inTeleportGrace,
                 maxArenaUtil, horizSpeedMps, hasHighPrioDirty, movedChunk, retainedCountBefore,
-                activeWorkQueueCount, 0);
+                activeWorkQueueCount, horizonBacklogCount);
 
         if (phasePlan.runSnapshots()) {
             if (vclodReconcilePending && !streamingFrozen && (frameIndex - lastVclodReconcileFrame) >= 16L) {
@@ -801,6 +804,7 @@ public final class WorldStreamingStage1Coordinator {
                     }
                 }
                 horizonChanged = step != null && !step.emittedDelta().isEmpty();
+                cruiseInterleavePolicy.recordHorizonPendingWork(step != null && step.hasPendingWork());
             } else if (!streamingFrozen) {
                 // Even SNAPSHOT_ONLY frame: run offloaded L0 empty-mask pruning & retention eviction off REFINE_AND_RETENTION.
                 pruneL0MaskOutsideBounds(camCx, camCz, effectiveLiveRd, liveRdChunks);

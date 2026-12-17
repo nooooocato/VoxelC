@@ -12,7 +12,7 @@ import java.util.List;
  */
 final class CutSetCowReplacementPlanner {
 
-    private static final int MAX_UPGRADES_PER_FRAME = 64;
+    static final int MAX_UPGRADES_PER_FRAME = 64;
     private static final int MAX_SUPER_REFRESHES_PER_FRAME = 64;
 
     private CutSetCowReplacementPlanner() {
@@ -49,6 +49,7 @@ final class CutSetCowReplacementPlanner {
             long frameIndex,
             PyramidResidencyCache cache,
             PyramidDataSource dataSource,
+            int maxUpgradesPerFrame,
             PrimitiveLongHashSet retireSet,
             PrimitiveLongHashSet unhideSet,
             PrimitiveLongHashSet hideSet,
@@ -56,12 +57,15 @@ final class CutSetCowReplacementPlanner {
             List<UploadTicket> uploads,
             List<CutSetMaskSolver.PlannedUpload> plannedUploads,
             boolean[] pendingWork) {
-        if (cache.derivedCount() == 0) {
+        List<PyramidResidencyCache.NodeEntry> derived = cache.derivedEntries();
+        if (derived.isEmpty()) {
             return;
         }
+        int cap = Math.max(1, maxUpgradesPerFrame);
         int upgraded = 0;
         boolean retiredObsolete = false;
-        for (PyramidResidencyCache.NodeEntry e : cache.allEntries()) {
+        for (int i = 0, n = derived.size(); i < n; i++) {
+            PyramidResidencyCache.NodeEntry e = derived.get(i);
             if (!e.derivedChild || CutSetMaskSolver.containsKey(retireSet, e.tieredKey)) {
                 continue;
             }
@@ -79,7 +83,7 @@ final class CutSetCowReplacementPlanner {
                 }
                 continue;
             }
-            if (upgraded >= MAX_UPGRADES_PER_FRAME) {
+            if (upgraded >= cap) {
                 pendingWork[0] = true;
                 break;
             }

@@ -703,9 +703,16 @@ public final class WorldStreamingStage1Coordinator {
         int retainedCountBefore = retainedLod0Tracker.retainedCount();
         boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
         boolean hasHighPrioDirty = streamDriver.scheduler().residency().hasHighPriorityDirty();
+        int terrainPendingCount = streamDriver.scheduler().residency().dirtyCount()
+                + terrainCoordinator.queuedCount()
+                + terrainCoordinator.pendingUploadCount()
+                + terrainCoordinator.currentEpochInFlightCount();
+        int horizonBacklogCount = Math.max(
+                streamDriver.inFlightArchiveCount(), terrainCoordinator.queuedCodecTaskCount());
         Stage1CruiseInterleavePolicy.PhasePlan phasePlan = cruiseInterleavePolicy.selectPhase(
                 frameIndex, streamingFrozen, initialBootstrap, inTeleportGrace,
-                maxArenaUtil, horizSpeedMps, hasHighPrioDirty, movedChunk, retainedCountBefore);
+                maxArenaUtil, horizSpeedMps, hasHighPrioDirty, movedChunk, retainedCountBefore,
+                terrainPendingCount, horizonBacklogCount);
 
         if (phasePlan.runSnapshots()) {
             if (vclodReconcilePending && !streamingFrozen && (frameIndex - lastVclodReconcileFrame) >= 16L) {
@@ -770,15 +777,13 @@ public final class WorldStreamingStage1Coordinator {
                 } finally {
                     activeCruiseSolverPhase = CutSetSolverPacingState.CruiseSolverPhase.FULL;
                 }
-                if (!streamingFrozen && liveRdChunks > 0
-                        && solverPhase != CutSetSolverPacingState.CruiseSolverPhase.COARSEN_AND_HANDOFF) {
-                    int maxMaskCheb = Math.max(effectiveLiveRd, liveRdChunks)
-                            + RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS;
-                    streamDriver.pruneL0EmptyMaskOutsideRadius(camCx, camCz, maxMaskCheb);
+                int retainedAfter = retainedLod0Tracker.retainedCount();
+                if (!streamingFrozen
+                        && Stage1CruiseInterleavePolicy.shouldPruneL0MaskOnSolverFrame(solverPhase, retainedAfter)) {
+                    pruneL0MaskOutsideBounds(camCx, camCz, effectiveLiveRd, liveRdChunks);
                 }
                 if (!streamingFrozen && frameIndex != lastUnfreezeReconcileFrame) {
                     long stage1Elapsed = nanoTimeSupplier.getAsLong() - stage1StartNanos;
-                    int retainedAfter = retainedLod0Tracker.retainedCount();
                     if (Stage1CruiseInterleavePolicy.shouldDeferRetentionSweep(
                             solverPhase, bypassEnvelope, movedChunk, retainedCountBefore, retainedAfter,
                             stage1Elapsed, STAGE1_RETENTION_DEFER_THRESHOLD_NANOS,
@@ -792,10 +797,27 @@ public final class WorldStreamingStage1Coordinator {
                     }
                 }
                 horizonChanged = step != null && !step.emittedDelta().isEmpty();
+            } else if (!streamingFrozen) {
+                // Even SNAPSHOT_ONLY frame: run offloaded L0 empty-mask pruning & retention eviction off REFINE_AND_RETENTION.
+                pruneL0MaskOutsideBounds(camCx, camCz, effectiveLiveRd, liveRdChunks);
+                if (frameIndex != lastUnfreezeReconcileFrame) {
+                    consecutiveRetentionDefers = 0;
+                    gpuSession.evictRetentionSectionsIfDue(
+                            frameIndex, controller.config(), liveRdChunks,
+                            frustumPlanes, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ());
+                }
             }
             frameContext.markSectionsUploaded(uploaded || horizonChanged);
             frameContext.markSectionsDrained();
             telemetryState.updateResidencyCounts(gpuSession.residentSections(), gpuSession.allocatedQuadSlots());
+        }
+    }
+
+    private void pruneL0MaskOutsideBounds(int camCx, int camCz, int effectiveLiveRd, int liveRdChunks) {
+        if (liveRdChunks > 0) {
+            int maxMaskCheb = Math.max(effectiveLiveRd, liveRdChunks)
+                    + RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS;
+            streamDriver.pruneL0EmptyMaskOutsideRadius(camCx, camCz, maxMaskCheb);
         }
     }
 

@@ -115,6 +115,7 @@ public final class PyramidResidencyCache {
         int denseIndex = -1;
         NodeEntry horizNext;
         int dormantSuperIndex = -1;
+        int derivedIndex = -1;
         long missingFine1mRev = Long.MIN_VALUE;
         long cachedDeltaRev = Long.MIN_VALUE;
         int cachedPackedDelta;
@@ -332,6 +333,7 @@ public final class PyramidResidencyCache {
                 existing.derivedChild = false;
                 existing.lodLevel = ticket.lodLevel();
                 derivedCount = Math.max(0, derivedCount - 1);
+                horizIndex.trackDerived(existing, false);
             }
             // COW halo re-bake / in-place replacement preserves visibility state governed by unhideKeys/hideKeys.
             if (!ticket.replacesExistingSlot()) {
@@ -543,6 +545,10 @@ public final class PyramidResidencyCache {
 
     List<NodeEntry> dormantSuperEntries() {
         return horizIndex.dormantSuperEntries();
+    }
+
+    List<NodeEntry> derivedEntries() {
+        return horizIndex.derivedEntries();
     }
 
     long dirtyNodeWriteSeq() {
@@ -866,6 +872,7 @@ public final class PyramidResidencyCache {
     private void incrementCountersOnAdd(NodeEntry e) {
         if (e.derivedChild) {
             derivedCount++;
+            horizIndex.trackDerived(e, true);
         }
         if (e.state == NodeResidencyState.ACTIVE) {
             activeCount++;
@@ -882,6 +889,7 @@ public final class PyramidResidencyCache {
     private void decrementCountersOnRemove(NodeEntry e) {
         if (e.derivedChild) {
             derivedCount--;
+            horizIndex.trackDerived(e, false);
         }
         if (e.state == NodeResidencyState.ACTIVE) {
             activeCount--;

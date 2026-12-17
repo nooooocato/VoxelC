@@ -705,6 +705,51 @@ final class ColdFrontierAndFlightCommandTest {
             assertEquals(1L, ((Number) defMap.get("auditMixedLodColsMax")).longValue());
             assertEquals(1L, ((Number) defMap.get("settledStaleLod0Slots")).longValue());
             assertEquals(2L, ((Number) defMap.get("settledRingMisSlots")).longValue());
+
+            // 4. Rear uncompiled in-flight inside-RD placeholder (inFrustumInsideRdVramMacro=0, settled=0) passes,
+            //    while inFrustumInsideRdVramMacro > 0 OR settled insideRdVramMacro > 0 strictly fails!
+            srv.auditResponder.set(req -> req.contains("cold_back_settled_audit")
+                    ? "{\"ok\":true,\"passed\":true,\"interiorSkyHolePixelCount\":0,\"seamMoatSkyPixelCount\":0,"
+                            + "\"insideRdMacroPixelCount\":0,\"blackSectionCount\":0,"
+                            + "\"transitionBand\":{\"missingColumns\":0,\"inFrustumMissingColumns\":0,"
+                            + "\"unbakedMoatColumns\":0,\"insideRdVramMacroColumns\":0,\"inFrustumInsideRdVramMacroColumns\":0}}"
+                    : "{\"ok\":true,\"passed\":false,\"interiorSkyHolePixelCount\":0,\"seamMoatSkyPixelCount\":0,"
+                            + "\"insideRdMacroPixelCount\":0,\"blackSectionCount\":0,"
+                            + "\"transitionBand\":{\"missingColumns\":0,\"inFrustumMissingColumns\":0,"
+                            + "\"unbakedMoatColumns\":0,\"insideRdVramMacroColumns\":40,\"inFrustumInsideRdVramMacroColumns\":0}}");
+            Object rearMacroPass = runColdBackwardMethod.invoke(
+                    null, http, srv.port(), new double[]{35200.0, 140.0, 35200.0}, 45.0, 5.0, false, 0L);
+            assertTrue((boolean) outcomePassedMethod.invoke(rearMacroPass),
+                    "In-flight rear uncompiled placeholder (inFrustumInsideRdVramMacro=0, settled=0) must pass");
+            Map<String, Object> rearMacroMap = (Map<String, Object>) miniJsonParse.invoke(
+                    null, outcomeJsonMethod.invoke(rearMacroPass));
+            assertEquals(40L, ((Number) rearMacroMap.get("auditInsideRdVramMacroColsMax")).longValue());
+            assertEquals(0L, ((Number) rearMacroMap.get("auditInFrustumInsideRdVramMacroColsMax")).longValue());
+            assertEquals(0L, ((Number) rearMacroMap.get("settledInsideRdVramMacroCols")).longValue());
+
+            srv.auditResponder.set(req -> req.contains("cold_back_settled_audit")
+                    ? "{\"ok\":true,\"passed\":true,\"interiorSkyHolePixelCount\":0,\"seamMoatSkyPixelCount\":0,"
+                            + "\"transitionBand\":{\"missingColumns\":0,\"inFrustumMissingColumns\":0,"
+                            + "\"unbakedMoatColumns\":0,\"insideRdVramMacroColumns\":0,\"inFrustumInsideRdVramMacroColumns\":0}}"
+                    : "{\"ok\":true,\"passed\":false,\"interiorSkyHolePixelCount\":0,\"seamMoatSkyPixelCount\":0,"
+                            + "\"transitionBand\":{\"missingColumns\":0,\"inFrustumMissingColumns\":0,"
+                            + "\"unbakedMoatColumns\":0,\"insideRdVramMacroColumns\":4,\"inFrustumInsideRdVramMacroColumns\":1}}");
+            Object frontMacroFail = runColdBackwardMethod.invoke(
+                    null, http, srv.port(), new double[]{35200.0, 140.0, 35200.0}, 45.0, 5.0, false, 0L);
+            assertFalse((boolean) outcomePassedMethod.invoke(frontMacroFail),
+                    "In-frustum or L0-known insideRdVramMacro > 0 must strictly FAIL");
+
+            srv.auditResponder.set(req -> req.contains("cold_back_settled_audit")
+                    ? "{\"ok\":true,\"passed\":false,\"interiorSkyHolePixelCount\":0,\"seamMoatSkyPixelCount\":0,"
+                            + "\"transitionBand\":{\"missingColumns\":0,\"inFrustumMissingColumns\":0,"
+                            + "\"unbakedMoatColumns\":0,\"insideRdVramMacroColumns\":2,\"inFrustumInsideRdVramMacroColumns\":0}}"
+                    : "{\"ok\":true,\"passed\":false,\"interiorSkyHolePixelCount\":0,\"seamMoatSkyPixelCount\":0,"
+                            + "\"transitionBand\":{\"missingColumns\":0,\"inFrustumMissingColumns\":0,"
+                            + "\"unbakedMoatColumns\":0,\"insideRdVramMacroColumns\":4,\"inFrustumInsideRdVramMacroColumns\":0}}");
+            Object settledMacroFail = runColdBackwardMethod.invoke(
+                    null, http, srv.port(), new double[]{35200.0, 140.0, 35200.0}, 45.0, 5.0, false, 0L);
+            assertFalse((boolean) outcomePassedMethod.invoke(settledMacroFail),
+                    "Settled insideRdVramMacro > 0 must strictly FAIL");
         }
     }
 

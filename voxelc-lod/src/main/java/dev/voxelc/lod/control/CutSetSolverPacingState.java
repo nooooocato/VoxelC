@@ -47,6 +47,14 @@ public final class CutSetSolverPacingState {
     static final long FAST_FLIGHT_MIN_REFINE_SCAN_BUDGET_NANOS = 100_000L;
     /** Minimum guaranteed commit budget ({@code 120 us}) for mandatory ring refinement during fast flight. */
     static final long FAST_FLIGHT_MIN_REFINE_COMMIT_BUDGET_NANOS = 120_000L;
+    /** Max Phase-6 horizon uploads emitted per warm cruise frame (1 atomic structural group may still exceed). */
+    static final int WARM_CRUISE_PHASE6_UPLOAD_CAP = 24;
+    /** Max Phase-6 horizon uploads emitted per warm sprint/zoom frame (90 m/s fastFlight headroom without RT bursts). */
+    static final int WARM_SPRINT_PHASE6_UPLOAD_CAP = 48;
+    /** Max optional {@code L1_1M} fine-detail upgrades emitted per warm cruise frame. */
+    static final int WARM_CRUISE_FINE1M_UPLOAD_CAP = 4;
+    /** Max optional {@code L1_1M} fine-detail upgrades emitted per warm sprint frame. */
+    static final int WARM_SPRINT_FINE1M_UPLOAD_CAP = 8;
     private static final int MAX_MISSING_FINE1M_CACHE = 32_768;
     private static final double COARSEN_MIN_MOVE_SQ = 16.0; // 4.0 m
     private static final double REFINE_MIN_MOVE_SQ = 4.0;   // 2.0 m
@@ -75,6 +83,7 @@ public final class CutSetSolverPacingState {
     private boolean hasL0ReconcileState;
     private ColumnEmptyMaskView lastL0MaskInstance;
     private long lastL0MaskVersion;
+    private long lastL0MaskRemovalVersion;
     private long lastL0CacheVersion;
     private long lastL0DataRevision;
     private boolean lastL0HadUrgentRdEdge;
@@ -93,6 +102,12 @@ public final class CutSetSolverPacingState {
     final PrimitiveLongHashSet visitedHorizScratch = new PrimitiveLongHashSet(64);
     final PrimitiveLongHashSet visitedNodesScratch = new PrimitiveLongHashSet(128);
     final PrimitiveLongList dirtyNodesScratch = new PrimitiveLongList();
+    private final PrimitiveLongHashSet hideSetScratch = new PrimitiveLongHashSet(16);
+    private final PrimitiveLongHashSet unhideSetScratch = new PrimitiveLongHashSet(16);
+    private final PrimitiveLongHashSet retireSetScratch = new PrimitiveLongHashSet(16);
+    private final PrimitiveLongHashSet uploadedKeySetScratch = new PrimitiveLongHashSet(32);
+    private final PrimitiveLongHashSet seenKeysScratch = new PrimitiveLongHashSet(32);
+    private final PrimitiveLongHashSet completedColsScratch = new PrimitiveLongHashSet(16);
 
     // Super-node in-place refresh state
     private boolean hasSuperRefreshState;
@@ -519,8 +534,61 @@ public final class CutSetSolverPacingState {
         return hasL0ReconcileState && mask == lastL0MaskInstance && mask instanceof ColumnEmptyMaskTable;
     }
 
+    PrimitiveLongHashSet acquireHideSet() {
+        hideSetScratch.clearAndTrim(256);
+        return hideSetScratch;
+    }
+
+    PrimitiveLongHashSet acquireUnhideSet() {
+        unhideSetScratch.clearAndTrim(256);
+        return unhideSetScratch;
+    }
+
+    PrimitiveLongHashSet acquireRetireSet() {
+        retireSetScratch.clearAndTrim(256);
+        return retireSetScratch;
+    }
+
+    PrimitiveLongHashSet acquireUploadedKeySet() {
+        uploadedKeySetScratch.clearAndTrim(256);
+        return uploadedKeySetScratch;
+    }
+
+    PrimitiveLongHashSet acquireSeenKeys() {
+        seenKeysScratch.clearAndTrim(256);
+        return seenKeysScratch;
+    }
+
+    PrimitiveLongHashSet acquireCompletedCols() {
+        completedColsScratch.clearAndTrim(128);
+        return completedColsScratch;
+    }
+
+    /** Caps per-frame Phase-6 admission budget on warm non-bootstrap frames so GPU upload bursts stay bounded. */
+    int capWarmPhase6Budget(int budget, long solveDeadlineNanos, boolean zoomActive) {
+        if (solveDeadlineNanos <= 0L || budget <= 0) {
+            return budget;
+        }
+        int cap = (zoomActive || sprintFlightHoldFrames > 0)
+                ? WARM_SPRINT_PHASE6_UPLOAD_CAP
+                : WARM_CRUISE_PHASE6_UPLOAD_CAP;
+        return Math.min(budget, cap);
+    }
+
+    /** Caps optional {@code L1_1M} fine-detail uploads per warm frame while leaving bootstrap/zoom uncapped. */
+    int warmFine1mUploadCap(long solveDeadlineNanos, boolean zoomActive) {
+        if (solveDeadlineNanos <= 0L || zoomActive) {
+            return Integer.MAX_VALUE;
+        }
+        return sprintFlightHoldFrames > 0 ? WARM_SPRINT_FINE1M_UPLOAD_CAP : WARM_CRUISE_FINE1M_UPLOAD_CAP;
+    }
+
     long lastL0MaskDirtySeq() {
         return lastL0MaskDirtySeq;
+    }
+
+    long lastL0MaskRemovalVersion() {
+        return lastL0MaskRemovalVersion;
     }
 
     long lastL0CacheDirtySeq() {
@@ -597,6 +665,7 @@ public final class CutSetSolverPacingState {
         hasL0ReconcileState = true;
         lastL0MaskInstance = mask;
         lastL0MaskVersion = mask.mutationVersion();
+        lastL0MaskRemovalVersion = mask.removalVersion();
         lastL0CacheVersion = cache.mutationVersion();
         lastL0DataRevision = dataRev;
         lastL0HadUrgentRdEdge = hadUrgentOrMutations;

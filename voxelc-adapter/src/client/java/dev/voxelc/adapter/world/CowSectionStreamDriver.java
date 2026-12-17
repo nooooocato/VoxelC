@@ -74,7 +74,11 @@ public final class CowSectionStreamDriver {
     /** Bounded radial poll batch cap on warm moving frames (avoids scoring/cancelling 48 slots when 6-16 fit in budget). */
     private static final int WARM_STEADY_POLL_BATCH_CAP = 16;
     /** Max non-sync-edit high-priority snapshots allowed past {@code captureBudgetNanos} on warm frames. */
-    private static final int WARM_MAX_HIGH_PRIO_OVER_BUDGET = 4;
+    private static final int WARM_MAX_HIGH_PRIO_OVER_BUDGET = 2;
+    /** Tighter unlit column drain cap on warm moving frames (prevents chunk-arrival bursts before snapshot budget). */
+    private static final int WARM_MOVING_UNLIT_COLUMNS_PER_FRAME = 4;
+    /** Warm moving-frame time cap ({@code 80 us}) on unlit loaded-column draining after at least 1 column drains. */
+    private static final long WARM_UNLIT_DRAIN_BUDGET_NANOS = 80_000L;
     /** Strict Render-Thread time budget ({@code 0.14 ms}) for proactive in-RD L1 pre-baking on cold chunks. */
     private static final long PROACTIVE_LOD1_CAPTURE_BUDGET_NANOS = 140_000L;
     /** Minimum remaining snapshot budget ({@code 100 us}) required before attempting proactive outer-ring L1 pre-bake. */
@@ -567,10 +571,11 @@ public final class CowSectionStreamDriver {
         int liveRd = Math.max(4, seedRadiusChunks);
         scheduler.setMaxStreamingDistanceSections(liveRd + 1);
         scheduler.updateCamera(camX, camY, camZ, dtSeconds, clipmapRingRadiiBlocks);
-        int unlitDrainCap = scheduler.velocityPredictor().speedBlocksPerSec() < STATIONARY_UNLIT_DRAIN_SPEED_THRESHOLD
-                ? MAX_STATIONARY_UNLIT_COLUMNS_PER_FRAME
-                : MAX_UNLIT_COLUMNS_PER_FRAME;
-        drainUnlitLoadedColumns(level, camSecX, camSecZ, liveRd, unlitDrainCap);
+        boolean warmBudgetCapped = captureBudgetNanosOverride > 0L
+                && captureBudgetNanosOverride <= MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS;
+        drainUnlitLoadedColumns(
+                level, camSecX, camSecZ, liveRd, resolveUnlitDrainCap(warmBudgetCapped),
+                compileStartNanos, warmBudgetCapped ? WARM_UNLIT_DRAIN_BUDGET_NANOS : 0L);
 
         // Keep worker pool saturated during live LOD 0 streaming while bounding main-thread queue depth.
         int workerPacedCap = Math.min(
@@ -581,15 +586,8 @@ public final class CowSectionStreamDriver {
             return 0;
         }
         boolean burstBacklog = scheduler.hasInRangeDirtyAtLeast(BURST_DIRTY_BACKLOG_THRESHOLD + 1);
-        boolean heavyBurstBacklog = burstBacklog && scheduler.hasInRangeDirtyAtLeast(HEAVY_BURST_DIRTY_BACKLOG_THRESHOLD);
-        boolean warmBudgetCapped = captureBudgetNanosOverride > 0L
-                && captureBudgetNanosOverride <= MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS;
         int minSnapshots = (!warmBudgetCapped && burstBacklog) ? MIN_BURST_SNAPSHOTS_PER_FRAME : MIN_SNAPSHOTS_PER_FRAME;
-        long captureBudgetNanos = captureBudgetNanosOverride > 0L
-                ? captureBudgetNanosOverride
-                : (heavyBurstBacklog ? BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS
-                        : (burstBacklog ? MODERATE_BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS
-                                : MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS));
+        long captureBudgetNanos = resolveCaptureBudgetNanos(captureBudgetNanosOverride, burstBacklog);
         long round1BreakNanos = warmBudgetCapped
                 ? Math.min(WARM_ROUND1_BREAK_BUDGET_NANOS, captureBudgetNanos)
                 : captureBudgetNanos;
@@ -709,25 +707,7 @@ public final class CowSectionStreamDriver {
             }
 
             // Fast-path DIRTY_LIGHT: update LightGrid & SectionMeta in place with 0 geometry/GreedyMesher work!
-            // Fall through if an in-RAM .vclod LOD 1/2 entry has poisoned 0x00 light so macro horizon refreshes too.
-            VclodCodec.RegionEntry existingLod1ForLight = (diskCache != null && targetLod == 0)
-                    ? diskCache.findSectionInRam(vclodKey, (byte) 1) : null;
-            VclodCodec.RegionEntry existingLod2ForLight = (diskCache != null && targetLod == 0)
-                    ? diskCache.findSectionInRam(vclodKey, (byte) 2) : null;
-            boolean lightOnlyDirty = targetLod == 0
-                    && (flags & WorldSectionResidencyTable.DIRTY_LIGHT) != 0
-                    && (flags & (WorldSectionResidencyTable.DIRTY_GEO
-                            | WorldSectionResidencyTable.DIRTY_BIOME
-                            | WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY)) == 0
-                    && scheduler.residency().hasGpuSlot(key)
-                    && scheduler.residency().residentLodOf(key) == 0
-                    && (existingLod1ForLight == null
-                            || existingLod1ForLight.uniformLight() != 0
-                            || isBuriedOpaqueStub(existingLod1ForLight))
-                    && (existingLod2ForLight == null
-                            || existingLod2ForLight.uniformLight() != 0
-                            || isBuriedOpaqueStub(existingLod2ForLight));
-            if (lightOnlyDirty) {
+            if (isLightOnlyDirtyEligible(key, vclodKey, targetLod, flags, diskCache)) {
                 CowSectionSnapshot lightSnap = CowSectionSnapshot.captureLightOnly(level, sx, sy, sz, epoch, gen);
                 if (lightSnap != null) {
                     coordinator.enqueuePackedSection(
@@ -849,28 +829,76 @@ public final class CowSectionStreamDriver {
             }
                 dispatched++;
             }
-            if (hitBudgetLimit || polled < roundBudget || dispatched >= maxSnapshotsPerFrame) {
+            if (hitBudgetLimit || polled < roundBudget || dispatched >= maxSnapshotsPerFrame
+                    || (warmBudgetCapped && dispatched >= minSnapshots)) {
                 break;
             }
         }
-            long elapsedAfterPoll = Util.getNanos() - compileStartNanos;
-            long spareAfterPoll = (warmBudgetCapped ? round1BreakNanos : captureBudgetNanos) - elapsedAfterPoll;
-            long proactiveBudgetNanos = spareAfterPoll >= MIN_SPARE_NANOS_FOR_PROACTIVE_LOD1
-                    ? Math.min(PROACTIVE_LOD1_CAPTURE_BUDGET_NANOS, spareAfterPoll)
-                    : 0L;
-            if (diskCache != null
-                    && proactiveBudgetNanos > 0L
-                    && coordinator.queuedCodecTaskCount() < PROACTIVE_LOD1_LOW_QUEUE_THRESHOLD) {
-                proactiveArchiveOuterRingColumns(
-                        level, camSecX, camSecZ, outerRingMinCheb, Math.max(outerRingMinCheb, liveRd - 1),
-                        coordinator, assetContext, diskCache,
-                        MAX_PROACTIVE_LOD1_COLUMNS_PER_FRAME,
-                        Util.getNanos(), proactiveBudgetNanos);
-            }
+            maybeRunProactiveOuterRingArchive(
+                    level, camSecX, camSecZ, outerRingMinCheb, liveRd,
+                    coordinator, assetContext, diskCache, compileStartNanos,
+                    warmBudgetCapped ? round1BreakNanos : captureBudgetNanos);
         } finally {
             FrameLightLayerCache.endFrame();
         }
         return dispatched;
+    }
+
+    private int resolveUnlitDrainCap(boolean warmBudgetCapped) {
+        if (scheduler.velocityPredictor().speedBlocksPerSec() < STATIONARY_UNLIT_DRAIN_SPEED_THRESHOLD) {
+            return MAX_STATIONARY_UNLIT_COLUMNS_PER_FRAME;
+        }
+        return warmBudgetCapped ? WARM_MOVING_UNLIT_COLUMNS_PER_FRAME : MAX_UNLIT_COLUMNS_PER_FRAME;
+    }
+
+    private long resolveCaptureBudgetNanos(long overrideNanos, boolean burstBacklog) {
+        if (overrideNanos > 0L) {
+            return overrideNanos;
+        }
+        if (burstBacklog && scheduler.hasInRangeDirtyAtLeast(HEAVY_BURST_DIRTY_BACKLOG_THRESHOLD)) {
+            return BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS;
+        }
+        return burstBacklog ? MODERATE_BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS : MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS;
+    }
+
+    private boolean isLightOnlyDirtyEligible(
+            long key, long vclodKey, byte targetLod, int flags, VclodRegionDiskCache diskCache) {
+        if (targetLod != 0
+                || (flags & WorldSectionResidencyTable.DIRTY_LIGHT) == 0
+                || (flags & (WorldSectionResidencyTable.DIRTY_GEO
+                        | WorldSectionResidencyTable.DIRTY_BIOME
+                        | WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY)) != 0
+                || !scheduler.residency().hasGpuSlot(key)
+                || scheduler.residency().residentLodOf(key) != 0) {
+            return false;
+        }
+        if (diskCache == null) {
+            return true;
+        }
+        VclodCodec.RegionEntry l1 = diskCache.findSectionInRam(vclodKey, (byte) 1);
+        if (l1 != null && l1.uniformLight() == 0 && !isBuriedOpaqueStub(l1)) {
+            return false;
+        }
+        VclodCodec.RegionEntry l2 = diskCache.findSectionInRam(vclodKey, (byte) 2);
+        return l2 == null || l2.uniformLight() != 0 || isBuriedOpaqueStub(l2);
+    }
+
+    private void maybeRunProactiveOuterRingArchive(
+            ClientLevel level, int camSecX, int camSecZ, int outerRingMinCheb, int liveRd,
+            TerrainCoordinator coordinator, ResourcePackAssetContext assetContext, VclodRegionDiskCache diskCache,
+            long compileStartNanos, long budgetCeilingNanos) {
+        if (diskCache == null || coordinator.queuedCodecTaskCount() >= PROACTIVE_LOD1_LOW_QUEUE_THRESHOLD) {
+            return;
+        }
+        long spareAfterPoll = budgetCeilingNanos - (Util.getNanos() - compileStartNanos);
+        if (spareAfterPoll < MIN_SPARE_NANOS_FOR_PROACTIVE_LOD1) {
+            return;
+        }
+        long proactiveBudgetNanos = Math.min(PROACTIVE_LOD1_CAPTURE_BUDGET_NANOS, spareAfterPoll);
+        proactiveArchiveOuterRingColumns(
+                level, camSecX, camSecZ, outerRingMinCheb, Math.max(outerRingMinCheb, liveRd - 1),
+                coordinator, assetContext, diskCache, MAX_PROACTIVE_LOD1_COLUMNS_PER_FRAME,
+                Util.getNanos(), proactiveBudgetNanos);
     }
 
     @FunctionalInterface
@@ -884,9 +912,10 @@ public final class CowSectionStreamDriver {
     }
 
     private void drainUnlitLoadedColumns(
-            ClientLevel level, int camSecX, int camSecZ, int liveRdChunks, int maxColumns) {
+            ClientLevel level, int camSecX, int camSecZ, int liveRdChunks, int maxColumns,
+            long startNanos, long budgetNanos) {
         drainUnlitLoadedColumnsInternal(
-                camSecX, camSecZ, liveRdChunks, maxColumns,
+                camSecX, camSecZ, liveRdChunks, maxColumns, startNanos, budgetNanos,
                 (cx, cz) -> isColumnLightReady(level, cx, cz),
                 (cx, cz) -> onChunkLoaded(level, cx, cz));
     }
@@ -896,7 +925,7 @@ public final class CowSectionStreamDriver {
             int camSecX, int camSecZ, int liveRdChunks, int maxColumns,
             ColumnLightReadyPredicate lightReadyPredicate) {
         return drainUnlitLoadedColumnsInternal(
-                camSecX, camSecZ, liveRdChunks, maxColumns, lightReadyPredicate, (_, _) -> { });
+                camSecX, camSecZ, liveRdChunks, maxColumns, 0L, 0L, lightReadyPredicate, (_, _) -> { });
     }
 
     private boolean drainUnlitLoadedColumnsInternal(
@@ -904,6 +933,8 @@ public final class CowSectionStreamDriver {
             int camSecZ,
             int liveRdChunks,
             int maxColumns,
+            long startNanos,
+            long budgetNanos,
             ColumnLightReadyPredicate lightReadyPredicate,
             ReadyColumnConsumer onReady) {
         if (unlitLoadedColumns.isEmpty()) {
@@ -919,7 +950,8 @@ public final class CowSectionStreamDriver {
         boolean anyFreshInRangeUnlit = false;
         var it = unlitLoadedColumns.iterator();
         while (it.hasNext()) {
-            if (drained >= maxColumns) {
+            if (drained >= maxColumns
+                    || (drained >= 1 && budgetNanos > 0L && (Util.getNanos() - startNanos) >= budgetNanos)) {
                 hitCapWithMore = true;
                 break;
             }

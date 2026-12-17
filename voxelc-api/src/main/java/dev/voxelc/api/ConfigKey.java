@@ -82,6 +82,7 @@ public enum ConfigKey {
     }
 
     private static final ConfigKey[] VALUES = values();
+    private static final DebugViewMode[] VIEW_MODES = DebugViewMode.values();
     public static final int COUNT = VALUES.length;
     public static final long ALL_KEYS_MASK = allKeysMask(COUNT);
     public static final long ARENA_MASK = maskForImpact(ReloadImpact.ARENA);
@@ -126,7 +127,7 @@ public enum ConfigKey {
     public int defaultInt() { return defaultBits; }
     public float defaultFloat() { return Float.intBitsToFloat(defaultBits); }
     public boolean defaultBool() { return defaultBits != 0; }
-    public DebugViewMode defaultViewMode() { return DebugViewMode.values()[defaultBits]; }
+    public DebugViewMode defaultViewMode() { return VIEW_MODES[defaultBits]; }
 
     /** Canonicalizes raw bits ({@code -0.0f -> +0.0f} for floats, {@code 0/1} for booleans). */
     public int canonicalizeBits(int rawBits) {

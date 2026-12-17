@@ -59,20 +59,22 @@ public final class FrameVramAuditAnalyzer {
             boolean hasVclodData,
             int evictedSectionCount,
             boolean inActiveTrail,
-            boolean retainedForUnbakedHandoff
+            boolean retainedForUnbakedHandoff,
+            boolean topSurfaceL0Known
     ) {
         /** Backwards-compatible 6-arg constructor with zero pressure-evicted sections. */
         public ColumnAuditInfo(
                 int chunkX, int chunkZ, int topNonAirSy,
                 boolean liveLoaded, boolean lightReady, boolean hasVclodData) {
-            this(chunkX, chunkZ, topNonAirSy, liveLoaded, lightReady, hasVclodData, 0, false, false);
+            this(chunkX, chunkZ, topNonAirSy, liveLoaded, lightReady, hasVclodData, 0, false, false, false);
         }
 
         /** Backwards-compatible 7-arg constructor with {@code inActiveTrail = false}. */
         public ColumnAuditInfo(
                 int chunkX, int chunkZ, int topNonAirSy,
                 boolean liveLoaded, boolean lightReady, boolean hasVclodData, int evictedSectionCount) {
-            this(chunkX, chunkZ, topNonAirSy, liveLoaded, lightReady, hasVclodData, evictedSectionCount, false, false);
+            this(chunkX, chunkZ, topNonAirSy, liveLoaded, lightReady, hasVclodData,
+                    evictedSectionCount, false, false, false);
         }
 
         /** Backwards-compatible 8-arg constructor with {@code retainedForUnbakedHandoff = false}. */
@@ -81,7 +83,16 @@ public final class FrameVramAuditAnalyzer {
                 boolean liveLoaded, boolean lightReady, boolean hasVclodData,
                 int evictedSectionCount, boolean inActiveTrail) {
             this(chunkX, chunkZ, topNonAirSy, liveLoaded, lightReady, hasVclodData,
-                    evictedSectionCount, inActiveTrail, false);
+                    evictedSectionCount, inActiveTrail, false, false);
+        }
+
+        /** Backwards-compatible 9-arg constructor with {@code topSurfaceL0Known = false}. */
+        public ColumnAuditInfo(
+                int chunkX, int chunkZ, int topNonAirSy,
+                boolean liveLoaded, boolean lightReady, boolean hasVclodData,
+                int evictedSectionCount, boolean inActiveTrail, boolean retainedForUnbakedHandoff) {
+            this(chunkX, chunkZ, topNonAirSy, liveLoaded, lightReady, hasVclodData,
+                    evictedSectionCount, inActiveTrail, retainedForUnbakedHandoff, false);
         }
     }
 
@@ -235,7 +246,8 @@ public final class FrameVramAuditAnalyzer {
             int insideRdVramMacroColumns,
             List<ColumnDefect> defects,
             int unbakedMoatColumns,
-            int inFrustumMissingColumns
+            int inFrustumMissingColumns,
+            int inFrustumInsideRdVramMacroColumns
     ) {
         public TransitionBandSummary(
                 int minCheb, int maxCheb, int expectedColumns, int vramLod0Columns, int vramMacroColumns,
@@ -243,7 +255,7 @@ public final class FrameVramAuditAnalyzer {
                 int insideRdVramMacroColumns, List<ColumnDefect> defects) {
             this(minCheb, maxCheb, expectedColumns, vramLod0Columns, vramMacroColumns,
                     missingColumns, zeroLightSurfaceSections, unlitLiveColumns,
-                    insideRdVramMacroColumns, defects, 0, missingColumns);
+                    insideRdVramMacroColumns, defects, 0, missingColumns, insideRdVramMacroColumns);
         }
 
         public TransitionBandSummary(
@@ -252,7 +264,18 @@ public final class FrameVramAuditAnalyzer {
                 int insideRdVramMacroColumns, List<ColumnDefect> defects, int unbakedMoatColumns) {
             this(minCheb, maxCheb, expectedColumns, vramLod0Columns, vramMacroColumns,
                     missingColumns, zeroLightSurfaceSections, unlitLiveColumns,
-                    insideRdVramMacroColumns, defects, unbakedMoatColumns, missingColumns);
+                    insideRdVramMacroColumns, defects, unbakedMoatColumns, missingColumns, insideRdVramMacroColumns);
+        }
+
+        public TransitionBandSummary(
+                int minCheb, int maxCheb, int expectedColumns, int vramLod0Columns, int vramMacroColumns,
+                int missingColumns, int zeroLightSurfaceSections, int unlitLiveColumns,
+                int insideRdVramMacroColumns, List<ColumnDefect> defects,
+                int unbakedMoatColumns, int inFrustumMissingColumns) {
+            this(minCheb, maxCheb, expectedColumns, vramLod0Columns, vramMacroColumns,
+                    missingColumns, zeroLightSurfaceSections, unlitLiveColumns,
+                    insideRdVramMacroColumns, defects, unbakedMoatColumns, inFrustumMissingColumns,
+                    insideRdVramMacroColumns);
         }
     }
 
@@ -1292,6 +1315,7 @@ public final class FrameVramAuditAnalyzer {
         int zeroLightSurface = 0;
         int unlitLiveCols = 0;
         int insideRdVramMacroCols = 0;
+        int inFrustumInsideRdVramMacroCols = 0;
         List<ColumnDefect> defects = new ArrayList<>();
 
         for (ColumnAuditInfo col : columns) {
@@ -1362,6 +1386,9 @@ public final class FrameVramAuditAnalyzer {
                     }
                 } else if ((slotLod[topSlot] & 0xFF) >= 1) {
                     insideRdVramMacroCols++;
+                    if (colInFrustum || col.topSurfaceL0Known()) {
+                        inFrustumInsideRdVramMacroCols++;
+                    }
                     defects.add(new ColumnDefect(
                             col.chunkX(), col.chunkZ(), col.topNonAirSy(), cheb,
                             true, true, slotLod[topSlot] & 0xFF,
@@ -1391,7 +1418,7 @@ public final class FrameVramAuditAnalyzer {
         return new TransitionBandSummary(
                 minBand, maxBand, expectedBandCols, vramLod0Cols, vramMacroCols,
                 missingCols, zeroLightSurface, unlitLiveCols, insideRdVramMacroCols,
-                truncate(defects), unbakedMoatCols, inFrustumMissingCols);
+                truncate(defects), unbakedMoatCols, inFrustumMissingCols, inFrustumInsideRdVramMacroCols);
     }
 
     private static float[] decodeFrustumPlanes(byte[] uFrameBytes) {

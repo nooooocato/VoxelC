@@ -829,6 +829,62 @@ final class WorldStreamingAndSnapshotTest {
         }
     }
 
+    @Test
+    void stridedOuterRingPollCapsWarmVisitsAndIncrementalLodReconcileSweepsLargeTable() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        WorldSectionResidencyTable table = scheduler.residency();
+        scheduler.updateCamera(8.0, 96.0, 8.0, 0.016, new float[]{96f, 256f, 512f, 1024f});
+        scheduler.setMaxStreamingDistanceSections(16);
+
+        // Populate 4,000 dirty entries across outer rings 5..14 (400 per ring, negative-Z first, +Z at tail).
+        for (int r = 5; r <= 14; r++) {
+            for (int i = 0; i < 300; i++) {
+                table.markSectionDirty(PackedNodeKey.packLod0(-r + (i % (2 * r + 1)), (i / 25) % 12, -r),
+                        WorldSectionResidencyTable.DIRTY_GEO);
+            }
+            for (int i = 0; i < 100; i++) {
+                table.markSectionDirty(PackedNodeKey.packLod0(-4 + (i % 9), (i / 9) % 12, r),
+                        WorldSectionResidencyTable.DIRTY_GEO);
+            }
+        }
+        int[] visits = {0};
+        int[] plusZHits = {0};
+        table.forEachDirtyRadial(0, 0, 16, null, null, 32, 256, (k, f, g, l) -> {
+            visits[0]++;
+            if (PackedNodeKey.originSectionZ(k) > 0) {
+                plusZHits[0]++;
+            }
+        });
+        assertTrue(visits[0] <= 256, "Strided warm outer-ring scan must respect total outer visit cap, got " + visits[0]);
+        assertTrue(plusZHits[0] >= 16, "Strided 360-deg sampling must hit tail +Z entries on first pass, got " + plusZHits[0]);
+
+        // Populate >600 settled LOD 0 residents outside new R0=64m so incremental reconcile engages without a 1-frame sweep.
+        WorldStreamingScheduler recSched = new WorldStreamingScheduler();
+        WorldSectionResidencyTable recTable = recSched.residency();
+        recSched.updateCamera(8.0, 96.0, 8.0, 0.016, new float[]{512f, 768f, 1536f, 2048f});
+        int totalResidents = 0;
+        for (int cx = 6; cx <= 25; cx++) {
+            for (int cz = -15; cz <= 15; cz++) {
+                long k = PackedNodeKey.packLod0(cx, 4, cz);
+                recTable.markSectionDirty(k, WorldSectionResidencyTable.DIRTY_GEO);
+                long gen = recTable.markInFlight(k, (byte) 0);
+                assertTrue(recTable.markCompleted(k, recTable.worldEpoch(), gen, (byte) 0, false));
+                totalResidents++;
+            }
+        }
+        assertEquals(620, totalResidents);
+        // Shrink R0 to 48m: every resident (cx >= 6 -> dist >= 96m) needs LOD transition across bounded frames!
+        recSched.updateCamera(8.0, 96.0, 8.0, 0.016, new float[]{48f, 256f, 512f, 1024f});
+        int afterFirstFrame = recTable.dirtyCount();
+        assertTrue(afterFirstFrame > 0 && afterFirstFrame <= 256,
+                "First incremental reconcile slice must cap resident checks to <= 256, got " + afterFirstFrame);
+        for (int f = 0; f < 16 && recTable.dirtyCount() < totalResidents; f++) {
+            recSched.updateCamera(8.0, 96.0, 8.0, 0.016, new float[]{48f, 256f, 512f, 1024f});
+        }
+        assertEquals(totalResidents, recTable.dirtyCount(),
+                "Incremental LOD reconcile must converge all mismatched residents across bounded frame slices");
+    }
+
     private static int bruteForceCountDirtyWithin(
             WorldSectionResidencyTable table, int camSecX, int camSecZ, int maxCheb) {
         int[] count = {0};

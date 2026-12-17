@@ -188,7 +188,9 @@ public final class ClientFrameVramAuditService {
         int maxAllowedLod = gpuSession.activeMaxLod();
         float[] ringRadii = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
         gpuSession.copyBaselineRingRadiiBlocks(ringRadii);
-        var residency = framePipeline.streamDriver().scheduler().residency();
+        var streamDriver = framePipeline.streamDriver();
+        var residency = streamDriver.scheduler().residency();
+        var l0EmptyMask = streamDriver.l0EmptyMaskTable();
         List<FrameVramAuditAnalyzer.ColumnAuditInfo> cols = new ArrayList<>();
 
         ClientLevel level = mc != null ? mc.level : null;
@@ -256,15 +258,18 @@ public final class ClientFrameVramAuditService {
                     }
                     boolean inBand = cheb >= minBand && cheb <= maxBand;
                     boolean retainedForUnbakedHandoff = checkUnbakedMoats
-                            && !liveLoaded
-                            && framePipeline.isRetainedLod0Column(cx, cz)
-                            && ((!hasVclod && cheb <= rdChunks + retainMaxMargin)
-                                    || (activelyMoving && cheb <= rdChunks + movingWarmMargin));
+                            && ((!liveLoaded
+                                    && framePipeline.isRetainedLod0Column(cx, cz)
+                                    && ((!hasVclod && cheb <= rdChunks + retainMaxMargin)
+                                            || (activelyMoving && cheb <= rdChunks + movingWarmMargin)))
+                                    || (liveLoaded && activelyMoving && cheb <= rdChunks + movingWarmMargin));
+                    boolean topSurfaceL0Known = topNonAirSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
+                            && l0EmptyMask.isL0Known(cx, topNonAirSy, cz);
                     if (liveLoaded || hasVclod || inActiveTrail || retainedForUnbakedHandoff
                             || (checkUnbakedMoats && inBand)) {
                         cols.add(new FrameVramAuditAnalyzer.ColumnAuditInfo(
                                 cx, cz, topNonAirSy, liveLoaded, lightReady, hasVclod,
-                                evictedSections, inActiveTrail, retainedForUnbakedHandoff));
+                                evictedSections, inActiveTrail, retainedForUnbakedHandoff, topSurfaceL0Known));
                     }
                 }
             }
@@ -342,6 +347,7 @@ public final class ClientFrameVramAuditService {
         tbObj.addProperty("zeroLightSurfaceSections", tb.zeroLightSurfaceSections());
         tbObj.addProperty("unlitLiveColumns", tb.unlitLiveColumns());
         tbObj.addProperty("insideRdVramMacroColumns", tb.insideRdVramMacroColumns());
+        tbObj.addProperty("inFrustumInsideRdVramMacroColumns", tb.inFrustumInsideRdVramMacroColumns());
         JsonArray defectArr = new JsonArray();
         List<FrameVramAuditAnalyzer.ColumnDefect> defects = tb.defects();
         for (int i = 0; i < defects.size(); i++) {

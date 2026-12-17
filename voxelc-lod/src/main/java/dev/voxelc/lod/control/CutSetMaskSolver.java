@@ -202,10 +202,10 @@ public final class CutSetMaskSolver {
         List<PlannedUpload> plannedUploads = new ArrayList<>();
         List<PlannedHide> plannedHides = new ArrayList<>();
         List<PlannedReparent> plannedReparents = new ArrayList<>();
-        PrimitiveLongHashSet hideSet = new PrimitiveLongHashSet(4);
-        PrimitiveLongHashSet unhideSet = new PrimitiveLongHashSet(4);
-        PrimitiveLongHashSet retireSet = new PrimitiveLongHashSet(4);
-        PrimitiveLongHashSet uploadedKeySet = new PrimitiveLongHashSet(4);
+        PrimitiveLongHashSet hideSet = pacing != null ? pacing.acquireHideSet() : new PrimitiveLongHashSet(4);
+        PrimitiveLongHashSet unhideSet = pacing != null ? pacing.acquireUnhideSet() : new PrimitiveLongHashSet(4);
+        PrimitiveLongHashSet retireSet = pacing != null ? pacing.acquireRetireSet() : new PrimitiveLongHashSet(4);
+        PrimitiveLongHashSet uploadedKeySet = pacing != null ? pacing.acquireUploadedKeySet() : new PrimitiveLongHashSet(4);
 
         long retireReadyFrame = frameIndex + Math.max(1, quarantineFrames);
         double horizonMeters = camera.horizonRadiusChunks() * 16.0;
@@ -266,6 +266,9 @@ public final class CutSetMaskSolver {
                 uploads, plannedUploads, plannedReparents, uploadedKeySet, hideSet, unhideSet, plannedHides, retireSet,
                 stats, pendingWork);
         pacedBudget = Math.max(0, pacedBudget - usedUrgent);
+        if (pacing != null) {
+            pacedBudget = pacing.capWarmPhase6Budget(pacedBudget, solveDeadlineNanos, camera.zoomActive());
+        }
         int remainingPhysical = Math.max(0, physicalBudget - usedUrgent);
 
         // Phase 6: Paced new root admissions & top-down refinements (strictly gated by !admissionPaused & pacedBudget).
@@ -322,18 +325,9 @@ public final class CutSetMaskSolver {
                 : new CutSetDelta(frameIndex, worldEpoch, uploads, hideKeys, unhideKeys, retireKeys);
 
         return new SolvePlan(
-                delta,
-                List.copyOf(plannedUploads),
-                List.copyOf(plannedHides),
-                List.copyOf(plannedReparents),
-                unhideKeys,
-                retireKeys,
-                retireReadyFrame,
-                stats[0],
-                stats[1],
-                stats[2],
-                stats[3],
-                pendingWork[0]);
+                delta, List.copyOf(plannedUploads), List.copyOf(plannedHides), List.copyOf(plannedReparents),
+                unhideKeys, retireKeys, retireReadyFrame,
+                stats[0], stats[1], stats[2], stats[3], pendingWork[0]);
     }
 
     private static boolean evictOutOfHorizonRoots(
@@ -871,13 +865,15 @@ public final class CutSetMaskSolver {
             commitBudgetNs = CutSetSolverPacingState.FAST_FLIGHT_MIN_REFINE_COMMIT_BUDGET_NANOS;
         }
         long commitStartNs = commitBudgetNs > 0L ? System.nanoTime() : 0L;
+        int remFine1m = pacing != null ? pacing.warmFine1mUploadCap(solveDeadlineNanos, camera.zoomActive()) : Integer.MAX_VALUE;
         for (RefineColumnGroup group : groups) {
             if (counters[0] <= 0) {
                 refinePending[0] = true;
                 immediateBacklog = true;
                 break;
             }
-            if (group.fine1mUpgrade() && solveDeadlineNanos > 0L && System.nanoTime() >= solveDeadlineNanos) {
+            if (group.fine1mUpgrade()
+                    && (remFine1m <= 0 || (solveDeadlineNanos > 0L && System.nanoTime() >= solveDeadlineNanos))) {
                 if (pacing != null) {
                     pacing.recordSoftBudgetDeferral();
                 }
@@ -892,10 +888,14 @@ public final class CutSetMaskSolver {
                 immediateBacklog = true;
                 break;
             }
+            int preGroupUploads = uploads.size();
             tryCommitRefineColumnGroup(
                     group, frameIndex, radii, mask, dataSource, cache, directive, counters, hasFallbackL1Roots,
                     uploads, plannedUploads, plannedReparents, uploadedKeySet, hideSet, plannedHides, retireSet,
                     stats, refinePending);
+            if (group.fine1mUpgrade() && remFine1m < Integer.MAX_VALUE) {
+                remFine1m -= (uploads.size() - preGroupUploads);
+            }
         }
         boolean sliceRemaining = pacing != null && pacing.refineRemainingInCycle() > 0;
         if (refinePending[0] || (sliceRemaining && !pacing.isFastFlightActive())) {

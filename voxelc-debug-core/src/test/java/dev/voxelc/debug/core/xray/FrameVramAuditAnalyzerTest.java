@@ -1143,6 +1143,105 @@ final class FrameVramAuditAnalyzerTest {
                         farSnap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots, farCols, 4, ringRadii, false, null, true));
         assertFalse(farFail.passed(), "Retained L0 beyond RD+6 hard margin must still fail");
         assertEquals(1, farFail.lodIntegrity().outsideRdStaleLod0SlotCount());
+
+        // 6. Partial-column atomic swap (active LOD 1 at sy=4, retained L0 at sy=3, zero 3D overlap) -> PASSES!
+        byte[] partialSwapMetas = metas.clone();
+        writeMeta(ByteBuffer.wrap(partialSwapMetas).order(ByteOrder.LITTLE_ENDIAN),
+                3, 12, 4, 0, 8, 1, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        CaptureSnapshot partialSwapSnap = new CaptureSnapshot(
+                "retained_partial_swap_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_TRANSLUCENT, trans),
+                Map.of(), visBytes, null, Map.of(), Map.of(), null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_SECTION_METAS, partialSwapMetas));
+        FrameVramAuditAnalyzer.AuditReport partialSwapPass = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        partialSwapSnap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots, retainedCols, 4, ringRadii, false, null, true));
+        assertTrue(partialSwapPass.passed(),
+                "Partial-column swap with L1 at sy=4 and retained L0 at sy=3 (0 3D overlap) must pass");
+        assertEquals(0, partialSwapPass.lodIntegrity().outsideRdStaleLod0SlotCount());
+        assertEquals(1, partialSwapPass.lodIntegrity().retainedUnbakedHandoffLod0SlotCount());
+
+        // 7. Server-unload-lag liveLoaded=true column retained during active cold flight -> passes in-flight, fails settled!
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> unloadLagCols = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(2, 0, 3, true, true, false, 0, false, false),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(12, 0, 3, true, true, false, 0, false, true));
+        FrameVramAuditAnalyzer.AuditReport lagInFlightPass = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        snap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots, unloadLagCols, 4, ringRadii, false, null, true));
+        assertTrue(lagInFlightPass.passed(), "Server-unload-lag liveLoaded retained handoff at RD+4 must pass in-flight");
+        assertEquals(0, lagInFlightPass.lodIntegrity().outsideRdStaleLod0SlotCount());
+        assertEquals(1, lagInFlightPass.lodIntegrity().retainedUnbakedHandoffLod0SlotCount());
+        FrameVramAuditAnalyzer.AuditReport lagSettledFail = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        snap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots, unloadLagCols, 4, ringRadii, false, null, false));
+        assertFalse(lagSettledFail.passed(), "Settled audit must still fail liveLoaded L0 at RD+4");
+        assertEquals(1, lagSettledFail.lodIntegrity().outsideRdStaleLod0SlotCount());
+    }
+
+    @Test
+    void transitionBandSeparatesRearUncompiledInsideRdMacroFromInFrustumOrL0KnownLeak() {
+        int w = 64, h = 64, slots = 8;
+        byte[] uFrame = new byte[FrameUniformsLayout.BYTE_SIZE];
+        ByteBuffer fb = ByteBuffer.wrap(uFrame).order(ByteOrder.LITTLE_ENDIAN);
+        fb.putInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 12, 3);
+        // Frustum looking strictly north (-Z): plane 0 is -z >= 0; planes 1..5 pass all.
+        fb.putFloat(FrameUniformsLayout.OFFSET_FRUSTUM_PLANES + 8, -1.0f);
+        for (int p = 1; p < 6; p++) {
+            fb.putFloat(FrameUniformsLayout.OFFSET_FRUSTUM_PLANES + p * 16 + 12, 1_000_000.0f);
+        }
+        byte[] metas = new byte[slots * SectionMetaLayout.BYTE_SIZE];
+        ByteBuffer mb = ByteBuffer.wrap(metas).order(ByteOrder.LITTLE_ENDIAN);
+        writeMeta(mb, 1, 0, 4, 0, 16, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        // Slot 2: rear (+Z) LOD 1 placeholder inside RD=12 at (0, 4, 4)
+        writeMeta(mb, 2, 0, 4, 4, 16, 1, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        // Slot 3: front (-Z) LOD 1 leak inside RD=12 at (0, 4, -4)
+        writeMeta(mb, 3, 0, 4, -4, 16, 1, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        byte[] visBytes = new byte[w * h * VisBuffer64.BYTE_SIZE];
+        ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
+        long lod0Vis = VisBuffer64.pack(0.5f, PrimId.packStaticVoxel40(1, 1));
+        for (int i = 0; i < w * h; i++) {
+            vb.putLong(i * VisBuffer64.BYTE_SIZE, lod0Vis);
+        }
+        byte[] trans = new byte[w * h * 4];
+        for (int i = 0; i < w * h; i++) {
+            trans[i * 4] = 90; trans[i * 4 + 1] = (byte) 150; trans[i * 4 + 2] = 90; trans[i * 4 + 3] = (byte) 255;
+        }
+        CaptureSnapshot snap = new CaptureSnapshot(
+                "rear_inside_rd_macro_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_TRANSLUCENT, trans),
+                Map.of(), visBytes, null, Map.of(), Map.of(), null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_U_FRAME, uFrame,
+                        FrameVramAuditAnalyzer.SLICE_SECTION_METAS, metas));
+
+        // 1. Rear (+Z) uncompiled C2ME arrival (!topSurfaceL0Known): insideRdVramMacro=1, inFrustumInsideRdVramMacro=0!
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> rearPlaceholder = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(0, 0, 4, true, true, false, 0, false, false, true),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(0, 4, 4, true, true, true, 0, false, false, false));
+        FrameVramAuditAnalyzer.AuditReport rearRep = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(snap, 8.0, 80.0, 8.0, 12, 208.0, slots, rearPlaceholder));
+        assertFalse(rearRep.passed(), "Full 360/settled audit must still fail rear insideRdVramMacroColumns > 0");
+        assertEquals(1, rearRep.transitionBand().insideRdVramMacroColumns());
+        assertEquals(0, rearRep.transitionBand().inFrustumInsideRdVramMacroColumns());
+
+        // 2. Rear (+Z) macro where topSurfaceL0Known == true (CutSetMaskSolver leak!): counts in inFrustumInsideRdVramMacro=1!
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> rearL0KnownLeak = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(0, 0, 4, true, true, false, 0, false, false, true),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(0, 4, 4, true, true, true, 0, false, false, true));
+        FrameVramAuditAnalyzer.AuditReport leakRep = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(snap, 8.0, 80.0, 8.0, 12, 208.0, slots, rearL0KnownLeak));
+        assertEquals(1, leakRep.transitionBand().insideRdVramMacroColumns());
+        assertEquals(1, leakRep.transitionBand().inFrustumInsideRdVramMacroColumns());
+
+        // 3. In-frustum (-Z) inside-RD macro even with !topSurfaceL0Known: counts in inFrustumInsideRdVramMacro=1!
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> frontMacro = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(0, 0, 4, true, true, false, 0, false, false, true),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(0, -4, 4, true, true, true, 0, false, false, false));
+        FrameVramAuditAnalyzer.AuditReport frontRep = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(snap, 8.0, 80.0, 8.0, 12, 208.0, slots, frontMacro));
+        assertEquals(1, frontRep.transitionBand().insideRdVramMacroColumns());
+        assertEquals(1, frontRep.transitionBand().inFrustumInsideRdVramMacroColumns());
     }
 
     private static void writeMeta(

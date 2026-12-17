@@ -50,6 +50,11 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         default boolean isRetainedLod0Column(int cx, int cz) {
             return false;
         }
+
+        /** Fast O(1) guard allowing retention eviction to skip per-section retained-column checks when none exist. */
+        default boolean hasRetainedLod0Columns() {
+            return true;
+        }
     }
 
     private final SectionUploadController sectionUploadController;
@@ -614,8 +619,10 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         int maxRetainedLod0Dist = liveRdChunks <= 0
                 ? retentionDist
                 : Math.min(retentionDist, effectiveLiveRd + RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS);
+        ArenaEvictionListener listener = arenaEvictionListener;
         ArenaEvictionListener retainedChecker = (!inTeleportSweepWindow
-                && liveRdChunks > 0 && maxUtil < VmaRegionArena.PRESSURE_LOW_WATER) ? arenaEvictionListener : null;
+                && liveRdChunks > 0 && maxUtil < VmaRegionArena.PRESSURE_LOW_WATER
+                && listener != null && listener.hasRetainedLod0Columns()) ? listener : null;
         long graceFrames = inTeleportSweepWindow ? 0L : VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES;
         int evicted = arena.evictOutOfRetentionWithGraceByNode(
                 retentionDist,

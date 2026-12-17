@@ -124,6 +124,7 @@ public final class WorldSectionResidencyTable {
     private int highPrioDirtyCount;
     private long dirtyVersion;
     private int dirtyScanCursor;
+    private int reconcileScanCursor;
     private int residentCount;
     private int pressureEvictedCount;
     private volatile long worldEpoch;
@@ -160,6 +161,11 @@ public final class WorldSectionResidencyTable {
     public int size() {
         drainPendingWorkerEvents();
         return size;
+    }
+
+    /** Returns the current open-addressing hash-table capacity (for bounded incremental scans). */
+    public int tableCapacity() {
+        return keys.length;
     }
 
     public int dirtyCount() {
@@ -943,6 +949,25 @@ public final class WorldSectionResidencyTable {
             OuterRingEntryStopPredicate outerEntryStop,
             int maxEntriesPerOuterRing,
             DirtyEntryVisitor visitor) {
+        forEachDirtyRadial(
+                camSecX, camSecZ, maxChebDist, stopPredicate, outerEntryStop,
+                maxEntriesPerOuterRing, 0, visitor);
+    }
+
+    /**
+     * Entry-bounded radial dirty iterator with strided per-outer-ring sampling ({@code maxEntriesPerOuterRing > 0})
+     * and an optional total outer-ring visit ceiling ({@code maxTotalOuterVisits > 0}) so warm Render-Thread polls
+     * sample all 360 degrees of every outer ring in O(1) bounded work without scanning thousands of entries.
+     */
+    public void forEachDirtyRadial(
+            int camSecX,
+            int camSecZ,
+            int maxChebDist,
+            RingStopPredicate stopPredicate,
+            OuterRingEntryStopPredicate outerEntryStop,
+            int maxEntriesPerOuterRing,
+            int maxTotalOuterVisits,
+            DirtyEntryVisitor visitor) {
         drainPendingWorkerEvents();
         int count = dirtyCount;
         if (count == 0) {
@@ -964,6 +989,7 @@ public final class WorldSectionResidencyTable {
             int maxRing = maxChebDist >= RADIAL_OVERFLOW_BUCKET
                     ? RADIAL_OVERFLOW_BUCKET
                     : Math.max(0, maxChebDist);
+            int totalOuterVisited = 0;
             for (int r = 0; r <= maxRing; r++) {
                 if (stopPredicate != null && stopPredicate.canStopBeforeRing(r)) {
                     break;
@@ -973,7 +999,8 @@ public final class WorldSectionResidencyTable {
                     continue;
                 }
                 int[] bucket = radialRingBuckets[r];
-                if (r <= STRICT_INNER_RADIAL_RINGS || (outerEntryStop == null && maxEntriesPerOuterRing <= 0)) {
+                if (r <= STRICT_INNER_RADIAL_RINGS
+                        || (outerEntryStop == null && maxEntriesPerOuterRing <= 0 && maxTotalOuterVisits <= 0)) {
                     for (int i = 0; i < rCount; i++) {
                         int idx = bucket[i];
                         int flags = flagArr[idx] & 0xFF;
@@ -984,43 +1011,98 @@ public final class WorldSectionResidencyTable {
                     }
                     continue;
                 }
-                int cursor = radialRingCursors[r];
-                if (cursor < 0 || cursor >= rCount) {
-                    cursor = 0;
+                if (maxTotalOuterVisits > 0 && totalOuterVisited >= maxTotalOuterVisits) {
+                    break;
                 }
-                int visited = 0;
-                boolean sliceAdvanced = false;
-                for (int k = 0; k < rCount; k++) {
-                    int pos = cursor + k;
-                    if (pos >= rCount) {
-                        pos -= rCount;
-                    }
-                    int idx = bucket[pos];
-                    int flags = flagArr[idx] & 0xFF;
-                    if ((flags & DIRTY_HIGH_PRIORITY) != 0) {
-                        continue;
-                    }
-                    visitor.accept(keyArr[idx], flags, genArr[idx], lodArr[idx]);
-                    visited++;
-                    if (outerEntryStop != null && (visited & 15) == 0 && outerEntryStop.shouldStopNow()) {
-                        int nextCursor = pos + 1;
-                        radialRingCursors[r] = nextCursor >= rCount ? 0 : nextCursor;
-                        return;
-                    }
-                    if (maxEntriesPerOuterRing > 0 && visited >= maxEntriesPerOuterRing && k + 1 < rCount) {
-                        int nextCursor = pos + 1;
-                        radialRingCursors[r] = nextCursor >= rCount ? 0 : nextCursor;
-                        sliceAdvanced = true;
-                        break;
-                    }
+                int deltaVisited = (maxEntriesPerOuterRing > 0 && rCount > maxEntriesPerOuterRing)
+                        ? visitOuterRingStrided(
+                                r, bucket, rCount, keyArr, flagArr, genArr, lodArr,
+                                maxEntriesPerOuterRing, maxTotalOuterVisits - totalOuterVisited,
+                                maxTotalOuterVisits > 0, outerEntryStop, visitor)
+                        : visitOuterRingSequential(
+                                r, bucket, rCount, keyArr, flagArr, genArr, lodArr,
+                                maxEntriesPerOuterRing, maxTotalOuterVisits - totalOuterVisited,
+                                maxTotalOuterVisits > 0, outerEntryStop, visitor);
+                if (deltaVisited < 0) {
+                    return;
                 }
-                if (!sliceAdvanced) {
-                    radialRingCursors[r] = 0;
-                }
+                totalOuterVisited += deltaVisited;
             }
         } finally {
             iteratingDirty = false;
         }
+    }
+
+    private int visitOuterRingStrided(
+            int ring, int[] bucket, int rCount,
+            long[] keyArr, byte[] flagArr, long[] genArr, byte[] lodArr,
+            int maxPerRing, int remTotal, boolean hasTotalCap,
+            OuterRingEntryStopPredicate outerEntryStop, DirtyEntryVisitor visitor) {
+        int stride = Math.max(1, rCount / maxPerRing);
+        int phase = radialRingCursors[ring];
+        if (phase < 0 || phase >= stride) {
+            phase = 0;
+        }
+        int nextPhase = (phase + 1 < stride) ? (phase + 1) : 0;
+        int visited = 0;
+        for (int pos = phase; pos < rCount && visited < maxPerRing; pos += stride) {
+            int idx = bucket[pos];
+            int flags = flagArr[idx] & 0xFF;
+            if ((flags & DIRTY_HIGH_PRIORITY) != 0) {
+                continue;
+            }
+            visitor.accept(keyArr[idx], flags, genArr[idx], lodArr[idx]);
+            visited++;
+            if ((outerEntryStop != null && (visited & 15) == 0 && outerEntryStop.shouldStopNow())
+                    || (hasTotalCap && visited >= remTotal)) {
+                radialRingCursors[ring] = nextPhase;
+                return -1;
+            }
+        }
+        radialRingCursors[ring] = nextPhase;
+        return visited;
+    }
+
+    private int visitOuterRingSequential(
+            int ring, int[] bucket, int rCount,
+            long[] keyArr, byte[] flagArr, long[] genArr, byte[] lodArr,
+            int maxPerRing, int remTotal, boolean hasTotalCap,
+            OuterRingEntryStopPredicate outerEntryStop, DirtyEntryVisitor visitor) {
+        int cursor = radialRingCursors[ring];
+        if (cursor < 0 || cursor >= rCount) {
+            cursor = 0;
+        }
+        int visited = 0;
+        boolean sliceAdvanced = false;
+        for (int k = 0; k < rCount; k++) {
+            int pos = cursor + k;
+            if (pos >= rCount) {
+                pos -= rCount;
+            }
+            int idx = bucket[pos];
+            int flags = flagArr[idx] & 0xFF;
+            if ((flags & DIRTY_HIGH_PRIORITY) != 0) {
+                continue;
+            }
+            visitor.accept(keyArr[idx], flags, genArr[idx], lodArr[idx]);
+            visited++;
+            if ((outerEntryStop != null && (visited & 15) == 0 && outerEntryStop.shouldStopNow())
+                    || (hasTotalCap && visited >= remTotal)) {
+                int nextCursor = pos + 1;
+                radialRingCursors[ring] = nextCursor >= rCount ? 0 : nextCursor;
+                return -1;
+            }
+            if (maxPerRing > 0 && visited >= maxPerRing && k + 1 < rCount) {
+                int nextCursor = pos + 1;
+                radialRingCursors[ring] = nextCursor >= rCount ? 0 : nextCursor;
+                sliceAdvanced = true;
+                break;
+            }
+        }
+        if (!sliceAdvanced) {
+            radialRingCursors[ring] = 0;
+        }
+        return visited;
     }
 
     /** Counts {@code STATE_DIRTY} nodes within {@code maxChebDist} XZ chunks in O(33) when radially anchored. */
@@ -1166,6 +1248,53 @@ public final class WorldSectionResidencyTable {
                 requeued++;
             }
         }
+        reconcileScanCursor = 0;
+        return requeued;
+    }
+
+    /**
+     * Incrementally re-queues settled sections/nodes with mismatched Clipmap LOD targets using a
+     * persistent table cursor, bounding single-frame Render-Thread work on large residency tables.
+     */
+    public int reDirtyMismatchedLodsBounded(
+            ResidentLodPredicate predicate, int maxTableSlots, int maxCheckedResidents, int[] outSlotsScanned) {
+        drainPendingWorkerEvents();
+        if (outSlotsScanned != null && outSlotsScanned.length > 0) {
+            outSlotsScanned[0] = 0;
+        }
+        if (size == 0 || predicate == null || maxTableSlots <= 0 || maxCheckedResidents <= 0) {
+            return 0;
+        }
+        byte[] stateArr = states;
+        byte[] lodArr = residentLods;
+        long[] keyArr = keys;
+        int len = keyArr.length;
+        int limitSlots = Math.min(maxTableSlots, len);
+        int cursor = reconcileScanCursor;
+        if (cursor < 0 || cursor >= len) {
+            cursor = 0;
+        }
+        int requeued = 0;
+        int checked = 0;
+        int scanned = 0;
+        while (scanned < limitSlots && checked < maxCheckedResidents) {
+            byte st = stateArr[cursor];
+            if (st == STATE_RESIDENT || (st == STATE_EMPTY && (lodArr[cursor] & 0xFF) != 0)) {
+                checked++;
+                if (predicate.needsLodTransition(keyArr[cursor], lodArr[cursor], st == STATE_EMPTY)) {
+                    transitionToDirty(cursor, DIRTY_GEO);
+                    requeued++;
+                }
+            }
+            scanned++;
+            if (++cursor >= len) {
+                cursor = 0;
+            }
+        }
+        reconcileScanCursor = cursor;
+        if (outSlotsScanned != null && outSlotsScanned.length > 0) {
+            outSlotsScanned[0] = scanned;
+        }
         return requeued;
     }
 
@@ -1198,6 +1327,7 @@ public final class WorldSectionResidencyTable {
         dirtyCount = 0;
         highPrioDirtyCount = 0;
         dirtyScanCursor = 0;
+        reconcileScanCursor = 0;
         residentCount = 0;
         pressureEvictedCount = 0;
         columnTopTable.clear();
@@ -1400,6 +1530,7 @@ public final class WorldSectionResidencyTable {
         this.dirtyCount = 0;
         this.highPrioDirtyCount = 0;
         this.dirtyScanCursor = 0;
+        this.reconcileScanCursor = 0;
         this.residentCount = 0;
         this.pressureEvictedCount = 0;
     }

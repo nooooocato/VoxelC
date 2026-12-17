@@ -37,6 +37,8 @@ public final class RetainedLod0HandoffTracker {
     public static final long MOVING_MAX_AWAIT_BAKE_FRAMES = 480L;
     /** Cooldown frames after an incomplete atomic swap attempt before retrying (prevents per-frame {@code l0Mask} thrash). */
     public static final long SWAP_RETRY_BACKOFF_FRAMES = 6L;
+    /** Shorter retry cooldown when a partial-column atomic swap already retired covered surface sections. */
+    private static final long PARTIAL_SWAP_RETRY_BACKOFF_FRAMES = 2L;
     /** Maximum consecutive incomplete atomic swap attempts once {@code L1} data is already in RAM before clean eviction. */
     public static final int MAX_SWAP_RETRY_ATTEMPTS = 4;
     /** Raised swap-retry cap during active smooth flight ({@code cheb <= liveRd + 4}, VRAM {@code < 75%}) so L1 finishes VRAM upload first. */
@@ -668,7 +670,10 @@ public final class RetainedLod0HandoffTracker {
                 l0Mask.setColumnMasks128(
                         cx, cz, savedMinY, restoreKnownLo, restoreKnownHi, restoreEmptyLo, restoreEmptyHi);
                 swapRetryAttempts.put(colKey, attempts);
-                swapRetryNotBeforeFrame.put(colKey, frameIndex + SWAP_RETRY_BACKOFF_FRAMES);
+                long retryBackoff = partialCoveredCount > 0
+                        ? PARTIAL_SWAP_RETRY_BACKOFF_FRAMES
+                        : SWAP_RETRY_BACKOFF_FRAMES;
+                swapRetryNotBeforeFrame.put(colKey, frameIndex + retryBackoff);
             }
         }
     }

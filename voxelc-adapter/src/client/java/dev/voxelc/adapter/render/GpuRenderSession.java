@@ -8,6 +8,7 @@ import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlResolveBridge;
 import dev.voxelc.lod.CompiledLodPolicyTable;
 import dev.voxelc.lod.control.ColumnEmptyMaskView;
+import dev.voxelc.lod.control.CutSetSolverPacingState;
 import dev.voxelc.lod.control.LodDesiredField;
 import dev.voxelc.lod.control.NestedMonotoneResidencyController;
 import dev.voxelc.lod.control.PyramidResidencyCache;
@@ -610,22 +611,14 @@ public final class GpuRenderSession implements AutoCloseable {
             long frameIndex,
             LodDesiredField.CameraFieldInput camera,
             ColumnEmptyMaskView l0Mask,
-            boolean streamingFrozen) {
-        return stepHorizonResidency(diskCache, frameIndex, camera, l0Mask, streamingFrozen, 0L);
-    }
-
-    NestedMonotoneResidencyController.StepResult stepHorizonResidency(
-            VclodRegionDiskCache diskCache,
-            long frameIndex,
-            LodDesiredField.CameraFieldInput camera,
-            ColumnEmptyMaskView l0Mask,
             boolean streamingFrozen,
-            long nonUrgentBudgetNanos) {
+            long nonUrgentBudgetNanos,
+            CutSetSolverPacingState.CruiseSolverPhase cruiseSolverPhase) {
         if (runtime == null || closed) {
             return null;
         }
         return sectionResidency.stepHorizonResidency(
-                diskCache, frameIndex, camera, l0Mask, streamingFrozen, nonUrgentBudgetNanos);
+                diskCache, frameIndex, camera, l0Mask, streamingFrozen, nonUrgentBudgetNanos, cruiseSolverPhase);
     }
 
     public int horizonActiveNodeCount() {

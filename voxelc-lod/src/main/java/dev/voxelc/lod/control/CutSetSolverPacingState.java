@@ -49,12 +49,26 @@ public final class CutSetSolverPacingState {
     static final long FAST_FLIGHT_MIN_REFINE_SCAN_BUDGET_NANOS = 100_000L;
     /** Minimum guaranteed commit budget ({@code 120 us}) for mandatory ring refinement during fast flight. */
     static final long FAST_FLIGHT_MIN_REFINE_COMMIT_BUDGET_NANOS = 120_000L;
+    /** Calm-cruise 2-phase solver split across alternating {@code SOLVER_ONLY} ticks. */
+    public enum CruiseSolverPhase {
+        /** Full unsplit solver (bootstrap, teleport, pressure, {@code >= 38 m/s} flight, {@code > 64} retained, tests). */
+        FULL,
+        /** Calm cruise Phase A (chunk crossing / even solver tick): coarsen + urgent backfill + roots, skip non-urgent refine. */
+        COARSEN_AND_HANDOFF,
+        /** Calm cruise Phase B (odd solver tick, 2 frames later): urgent backfill + refine + retention, skip non-urgent coarsen. */
+        REFINE_AND_RETENTION
+    }
+
     /** Max Phase-6 horizon uploads emitted per warm cruise frame (1 atomic structural group may still exceed). */
     static final int WARM_CRUISE_PHASE6_UPLOAD_CAP = 24;
+    /** Max Phase-6 horizon uploads emitted per calm interleaved {@code SOLVER_ONLY} cruise tick. */
+    static final int WARM_INTERLEAVE_CRUISE_PHASE6_UPLOAD_CAP = 12;
     /** Max Phase-6 horizon uploads emitted per warm sprint/zoom frame (90 m/s fastFlight headroom without RT bursts). */
     static final int WARM_SPRINT_PHASE6_UPLOAD_CAP = 48;
     /** Max optional {@code L1_1M} fine-detail upgrades emitted per warm cruise frame. */
     static final int WARM_CRUISE_FINE1M_UPLOAD_CAP = 4;
+    /** Max optional {@code L1_1M} fine-detail upgrades emitted per calm interleaved {@code SOLVER_ONLY} cruise tick. */
+    static final int WARM_INTERLEAVE_CRUISE_FINE1M_UPLOAD_CAP = 2;
     /** Max optional {@code L1_1M} fine-detail upgrades emitted per warm sprint frame. */
     static final int WARM_SPRINT_FINE1M_UPLOAD_CAP = 8;
     private static final int MAX_MISSING_FINE1M_CACHE = 32_768;
@@ -70,6 +84,7 @@ public final class CutSetSolverPacingState {
 
     private long softNonUrgentBudgetNanos = DEFAULT_SOFT_NON_URGENT_BUDGET_NANOS;
     private boolean warmStrictDeadlineEnabled;
+    private CruiseSolverPhase cruiseSolverPhase = CruiseSolverPhase.FULL;
 
     // Frame-based horizontal flight velocity detector (deterministic across wall-clock/headless runs)
     private boolean hasPrevFramePos;
@@ -155,10 +170,12 @@ public final class CutSetSolverPacingState {
     private long skippedRefineSweeps;
     private long skippedMissingFine1mLookups;
     private long softBudgetDeferrals;
+    private long cruisePhaseDeferredRefines;
 
     /** Clears all pacing windows and counters (e.g. on world/dimension epoch reset). */
     public void reset() {
         invalidate();
+        cruiseSolverPhase = CruiseSolverPhase.FULL;
         hasPrevFramePos = false;
         moveWindowAccumMeters = 0.0;
         fastFlightHoldFrames = 0;
@@ -176,6 +193,7 @@ public final class CutSetSolverPacingState {
         skippedRefineSweeps = 0L;
         skippedMissingFine1mLookups = 0L;
         softBudgetDeferrals = 0L;
+        cruisePhaseDeferredRefines = 0L;
     }
 
     /** Invalidates cached sweep baselines (e.g. after rollback) while preserving counters. */
@@ -250,8 +268,26 @@ public final class CutSetSolverPacingState {
         return fastFlightHoldFrames > 0;
     }
 
+    /** Fast-flight deadline/scan override is active only in unsplit {@link CruiseSolverPhase#FULL} mode. */
+    boolean isFastFlightBudgetOverrideActive() {
+        return cruiseSolverPhase == CruiseSolverPhase.FULL && fastFlightHoldFrames > 0;
+    }
+
     boolean isSprintFlightActive() {
         return sprintFlightHoldFrames > 0;
+    }
+
+    /** Configures the active calm-cruise 2-phase split mode ({@code null} defaults to {@link CruiseSolverPhase#FULL}). */
+    void setCruiseSolverPhase(CruiseSolverPhase phase) {
+        this.cruiseSolverPhase = phase != null ? phase : CruiseSolverPhase.FULL;
+    }
+
+    public CruiseSolverPhase cruiseSolverPhase() {
+        return cruiseSolverPhase;
+    }
+
+    public long cruisePhaseDeferredRefines() {
+        return cruisePhaseDeferredRefines;
     }
 
     long coarsenScanBudgetNanos() {
@@ -345,6 +381,9 @@ public final class CutSetSolverPacingState {
     }
 
     int maxCoarsenOps(int pressureRetireNeeded) {
+        if (cruiseSolverPhase != CruiseSolverPhase.FULL) {
+            return Math.max(64, pressureRetireNeeded + 64);
+        }
         if (sprintFlightHoldFrames > 0) {
             return Math.max(256, pressureRetireNeeded + 256);
         }
@@ -582,9 +621,14 @@ public final class CutSetSolverPacingState {
         if (solveDeadlineNanos <= 0L || budget <= 0) {
             return budget;
         }
-        int cap = (zoomActive || sprintFlightHoldFrames > 0)
-                ? WARM_SPRINT_PHASE6_UPLOAD_CAP
-                : WARM_CRUISE_PHASE6_UPLOAD_CAP;
+        int cap;
+        if (zoomActive || (cruiseSolverPhase == CruiseSolverPhase.FULL && sprintFlightHoldFrames > 0)) {
+            cap = WARM_SPRINT_PHASE6_UPLOAD_CAP;
+        } else if (cruiseSolverPhase != CruiseSolverPhase.FULL) {
+            cap = WARM_INTERLEAVE_CRUISE_PHASE6_UPLOAD_CAP;
+        } else {
+            cap = WARM_CRUISE_PHASE6_UPLOAD_CAP;
+        }
         return Math.min(budget, cap);
     }
 
@@ -593,7 +637,32 @@ public final class CutSetSolverPacingState {
         if (solveDeadlineNanos <= 0L || zoomActive) {
             return Integer.MAX_VALUE;
         }
+        if (cruiseSolverPhase != CruiseSolverPhase.FULL) {
+            return WARM_INTERLEAVE_CRUISE_FINE1M_UPLOAD_CAP;
+        }
         return sprintFlightHoldFrames > 0 ? WARM_SPRINT_FINE1M_UPLOAD_CAP : WARM_CRUISE_FINE1M_UPLOAD_CAP;
+    }
+
+    /** Defers non-urgent refinement on calm Phase-A ticks or when the shared warm solve deadline is already exhausted. */
+    boolean shouldDeferRefineForCruisePhaseOrBudget(
+            boolean zoomActive,
+            boolean hadPhase6RootUploads,
+            int currentUploadCount,
+            long solveStartNanos,
+            long solveDeadlineNanos) {
+        if (!zoomActive && cruiseSolverPhase == CruiseSolverPhase.COARSEN_AND_HANDOFF) {
+            markRefineDeferred();
+            cruisePhaseDeferredRefines++;
+            return true;
+        }
+        if (!zoomActive && !isFastFlightBudgetOverrideActive()
+                && ((hadPhase6RootUploads && currentUploadCount >= 16 && isNonUrgentBudgetExceeded(solveStartNanos))
+                        || (solveDeadlineNanos > 0L && System.nanoTime() >= solveDeadlineNanos))) {
+            recordSoftBudgetDeferral();
+            markRefineDeferred();
+            return true;
+        }
+        return false;
     }
 
     long lastL0MaskDirtySeq() {
@@ -729,12 +798,17 @@ public final class CutSetSolverPacingState {
             LodDesiredField.CameraFieldInput camera,
             LodDesiredField.BaselineRingRadii radii,
             DualWatermarkPressureController.ControlDirective directive) {
-        boolean freshTrigger = !hasCoarsenState
-                || directive.pEvict() >= COARSEN_PRESSURE_THRESHOLD
+        boolean urgentCoarsen = directive.pEvict() >= COARSEN_PRESSURE_THRESHOLD
                 || directive.targetRetireSlots() > 0
                 || directive.admissionPaused()
                 || camera.zoomActive()
-                || lastCoarsenZoomActive
+                || lastCoarsenZoomActive;
+        if (cruiseSolverPhase == CruiseSolverPhase.REFINE_AND_RETENTION && !urgentCoarsen) {
+            skippedCoarsenSweeps++;
+            return false;
+        }
+        boolean freshTrigger = !hasCoarsenState
+                || urgentCoarsen
                 || computeRadiiHash(camera, radii) != lastCoarsenRadiiHash;
         if (!freshTrigger) {
             double distSq = horizMoveSq(camera.camX(), camera.camZ(), lastCoarsenCamX, lastCoarsenCamZ);
@@ -749,7 +823,7 @@ public final class CutSetSolverPacingState {
             coarsenRemainingInCycle = 0;
             return true;
         }
-        if (lastCoarsenTruncated || coarsenRemainingInCycle > 0 || fastFlightHoldFrames > 0) {
+        if (lastCoarsenTruncated || coarsenRemainingInCycle > 0 || isFastFlightBudgetOverrideActive()) {
             return true;
         }
         skippedCoarsenSweeps++;

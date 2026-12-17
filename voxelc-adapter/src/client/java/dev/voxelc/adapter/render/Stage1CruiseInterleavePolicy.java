@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.render;
 
 import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.lod.control.CutSetSolverPacingState;
 
 /**
  * Pure 2-phase Stage-1 frame-pacing interleaving policy and wall-clock horizontal speed tracker for
@@ -22,6 +23,8 @@ final class Stage1CruiseInterleavePolicy {
     static final int RETAINED_SOLVER_PRIORITY_THRESHOLD = 64;
     /** Maximum consecutive skipped snapshot frames before yielding one snapshot frame (prevents border-jiggle starvation). */
     static final int MAX_CONSECUTIVE_SNAPSHOT_SKIPS = 3;
+    /** Maximum consecutive Phase-A coarsen-only ticks before yielding a Phase-B refine tick (prevents border-jiggle starvation). */
+    static final int MAX_CONSECUTIVE_COARSEN_ONLY_TICKS = 2;
 
     private static final int SPEED_RING_SLOTS = 6;
     private static final long SPEED_BUCKET_NANOS = 100_000_000L;
@@ -69,6 +72,8 @@ final class Stage1CruiseInterleavePolicy {
     private long instantSprintUntilNanos = Long.MIN_VALUE;
     private double cachedHorizSpeedMps;
     private int consecutiveSnapshotSkips;
+    private boolean nextSolverPhaseRefine;
+    private int consecutiveCoarsenOnlyTicks;
 
     void reset() {
         ringHead = 0;
@@ -78,6 +83,8 @@ final class Stage1CruiseInterleavePolicy {
         instantSprintUntilNanos = Long.MIN_VALUE;
         cachedHorizSpeedMps = 0.0;
         consecutiveSnapshotSkips = 0;
+        nextSolverPhaseRefine = false;
+        consecutiveCoarsenOnlyTicks = 0;
     }
 
     /**
@@ -185,6 +192,61 @@ final class Stage1CruiseInterleavePolicy {
             consecutiveSnapshotSkips++;
         }
         return plan;
+    }
+
+    /**
+     * Selects the 2-phase calm-cruise solver split for a frame whose Stage-1 {@link PhasePlan} runs the solver:
+     * non-interleaved {@link PhasePlan#RUN_BOTH} frames and high retained backlogs ({@code > 64}) always
+     * run {@link CutSetSolverPacingState.CruiseSolverPhase#FULL}; calm {@link PhasePlan#SOLVER_ONLY} ticks
+     * alternate {@code COARSEN_AND_HANDOFF} (chunk crossing / even solver tick) with
+     * {@code REFINE_AND_RETENTION} on the very next solver tick.
+     */
+    CutSetSolverPacingState.CruiseSolverPhase selectSolverPhase(
+            PhasePlan plan, boolean movedChunk, int retainedCount) {
+        if (plan == null || !plan.runSolver()) {
+            return CutSetSolverPacingState.CruiseSolverPhase.FULL;
+        }
+        if (plan != PhasePlan.SOLVER_ONLY || retainedCount > RETAINED_SOLVER_PRIORITY_THRESHOLD) {
+            nextSolverPhaseRefine = false;
+            consecutiveCoarsenOnlyTicks = 0;
+            return CutSetSolverPacingState.CruiseSolverPhase.FULL;
+        }
+        boolean preferCoarsen = movedChunk || !nextSolverPhaseRefine;
+        if (preferCoarsen && consecutiveCoarsenOnlyTicks < MAX_CONSECUTIVE_COARSEN_ONLY_TICKS) {
+            nextSolverPhaseRefine = true;
+            consecutiveCoarsenOnlyTicks++;
+            return CutSetSolverPacingState.CruiseSolverPhase.COARSEN_AND_HANDOFF;
+        }
+        nextSolverPhaseRefine = false;
+        consecutiveCoarsenOnlyTicks = 0;
+        return CutSetSolverPacingState.CruiseSolverPhase.REFINE_AND_RETENTION;
+    }
+
+    /**
+     * Pure decision helper for deferring {@code evictRetentionSectionsIfDue} so calm chunk-crossing
+     * {@code COARSEN_AND_HANDOFF} frames hand the retention sweep cleanly to {@code REFINE_AND_RETENTION}.
+     */
+    static boolean shouldDeferRetentionSweep(
+            CutSetSolverPacingState.CruiseSolverPhase solverPhase,
+            boolean bypassEnvelope,
+            boolean movedChunk,
+            int retainedBefore,
+            int retainedAfter,
+            long stage1ElapsedNanos,
+            long deferThresholdNanos,
+            int consecutiveRetentionDefers,
+            int maxConsecutiveDefers) {
+        if (bypassEnvelope
+                || retainedAfter > RETAINED_SOLVER_PRIORITY_THRESHOLD
+                || consecutiveRetentionDefers >= maxConsecutiveDefers) {
+            return false;
+        }
+        if (solverPhase == CutSetSolverPacingState.CruiseSolverPhase.COARSEN_AND_HANDOFF) {
+            return true;
+        }
+        return retainedAfter == retainedBefore
+                && ((!movedChunk && stage1ElapsedNanos > deferThresholdNanos)
+                        || (movedChunk && retainedAfter == 0 && stage1ElapsedNanos > 350_000L));
     }
 
     private void seedRing(double camX, double camZ, long nowNanos) {

@@ -822,17 +822,14 @@ public final class CutSetMaskSolver {
             PrimitiveLongHashSet retireSet,
             int[] stats,
             boolean[] pendingWork) {
-        boolean fastFlight = pacing != null && pacing.isFastFlightActive();
+        boolean fastFlight = pacing != null && pacing.isFastFlightBudgetOverrideActive();
         if (pacing != null) {
             if (!pacing.shouldRunPacedRefineSweep(
                     camera, radii, cache.mutationVersion(), dataRev, dataRevisionChanged, hadPhase6RootUploads)) {
                 return;
             }
-            if (!camera.zoomActive() && !fastFlight
-                    && ((hadPhase6RootUploads && uploads.size() >= 16 && pacing.isNonUrgentBudgetExceeded(solveStartNanos))
-                            || (solveDeadlineNanos > 0L && System.nanoTime() >= solveDeadlineNanos))) {
-                pacing.recordSoftBudgetDeferral();
-                pacing.markRefineDeferred();
+            if (pacing.shouldDeferRefineForCruisePhaseOrBudget(
+                    camera.zoomActive(), hadPhase6RootUploads, uploads.size(), solveStartNanos, solveDeadlineNanos)) {
                 pendingWork[0] = true;
                 return;
             }

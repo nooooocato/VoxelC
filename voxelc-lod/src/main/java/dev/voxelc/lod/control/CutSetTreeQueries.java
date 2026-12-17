@@ -331,7 +331,7 @@ final class CutSetTreeQueries {
         int scanCap = pacing != null ? pacing.beginRefineSlice(n, zoomActive) : n;
         boolean rollingSlice = pacing != null && scanCap < n;
         int start = rollingSlice ? Math.floorMod(pacing.refineCursor(), n) : 0;
-        boolean fastFlight = pacing != null && pacing.isFastFlightActive();
+        boolean fastFlight = pacing != null && pacing.isFastFlightBudgetOverrideActive();
         long scanBudgetNs = rollingSlice
                 ? (solveDeadlineNanos > 0L
                         ? pacing.remainingPhaseBudgetNanos(solveDeadlineNanos, pacing.refineScanBudgetNanos())

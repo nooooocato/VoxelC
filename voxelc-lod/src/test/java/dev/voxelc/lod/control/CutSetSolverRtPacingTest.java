@@ -659,4 +659,157 @@ final class CutSetSolverRtPacingTest {
         assertTrue(set.add(999L));
         assertTrue(set.contains(999L));
     }
+
+    @Test
+    void calmCruiseTwoPhaseSplitSeparatesCoarsenFromRefineAndCapsInterleavedUploads() {
+        InMemoryHorizonArenaOracle arena = new InMemoryHorizonArenaOracle(
+                new InMemoryHorizonArenaOracle.PoolCapacities(1_200_000L, 120_000L, 16_384, 8_192, 16_384), 3, true);
+        NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(arena);
+        CutSetSolverPacingState pacing = controller.pacingState();
+        CountingDataSource ds = new CountingDataSource(4, 4);
+        ds.allowFine1mData = true;
+        ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
+        l0Mask.setSectionState(5, 4, 0, true, false);
+
+        // Use a compact clipmap scale (errorPx=8.0 -> r1Blocks ~ 160m inside horizon=32c=512m) so both
+        // inner refined L2->L1_2M and outer L2 rings exist cleanly within the test horizon.
+        java.util.function.BiFunction<Double, Boolean, LodDesiredField.CameraFieldInput> cruiseCam =
+                (z, allowFine1m) -> new LodDesiredField.CameraFieldInput(
+                        8.0, 96.0, z,
+                        0.0, 0.0, 1.0,
+                        70.0f, 70.0f, 1080, 8.0f,
+                        4, 32,
+                        false, 1.0f, 12.0f,
+                        2, 0, 7, allowFine1m);
+
+        // Bootstrap warm horizon at (8, 8) in FULL mode (allowFine1m=false so fine1m upgrades are pending later).
+        pacing.setSoftNonUrgentBudgetNanos(0L);
+        LodDesiredField.CameraFieldInput startCam = cruiseCam.apply(8.0, false);
+        long frame = 1L;
+        for (; frame <= 32L; frame++) {
+            if (!controller.stepFrame(frame, startCam, l0Mask, ds).hasPendingWork() && frame >= 4L) {
+                frame++;
+                break;
+            }
+        }
+        assertTrue(controller.cache().residentNodeCount() > 32);
+
+        // Engage warm strict deadline (generous 50 ms wall cap for deterministic cold-JIT execution).
+        pacing.setSoftNonUrgentBudgetNanos(50_000_000L);
+        pacing.setWarmStrictDeadlineEnabled(true);
+
+        // Simulate 3.0 m 10 Hz cruise step (which activates fastFlightHoldFrames > 0) + urgent L0 removal:
+        // Phase A (COARSEN_AND_HANDOFF) MUST skip non-urgent refine, keep urgent L0 backfill uncapped,
+        // and cap Phase-6 budgets to 12 / fine1m=2 / coarsenOps=64!
+        controller.setCruiseSolverPhase(CutSetSolverPacingState.CruiseSolverPhase.COARSEN_AND_HANDOFF);
+        l0Mask.removeColumn(5, 0);
+        long deferredBefore = pacing.cruisePhaseDeferredRefines();
+        LodDesiredField.CameraFieldInput cruiseStep1 = cruiseCam.apply(11.0, true);
+        NestedMonotoneResidencyController.StepResult step1Res =
+                controller.stepFrame(frame++, cruiseStep1, l0Mask, ds);
+        assertTrue(pacing.isFastFlightActive(), "3.0 m step activates frame-motion fastFlight detector");
+        assertFalse(pacing.isFastFlightBudgetOverrideActive(),
+                "Calm interleaved cruise phase must suppress fastFlight deadline override");
+        assertEquals(CutSetSolverPacingState.WARM_INTERLEAVE_CRUISE_PHASE6_UPLOAD_CAP,
+                pacing.capWarmPhase6Budget(64, 1L, false));
+        assertEquals(CutSetSolverPacingState.WARM_INTERLEAVE_CRUISE_FINE1M_UPLOAD_CAP,
+                pacing.warmFine1mUploadCap(1L, false));
+        assertEquals(64, pacing.maxCoarsenOps(0));
+        assertTrue(pacing.cruisePhaseDeferredRefines() > deferredBefore,
+                "COARSEN_AND_HANDOFF must defer non-urgent refine to REFINE_AND_RETENTION");
+        assertTrue(step1Res.emittedDelta().uploads().stream().noneMatch(UploadTicket::fine1m),
+                "COARSEN_AND_HANDOFF must emit 0 non-urgent fine1m upgrades");
+        long l1Backfill2m = PackedNodeKey.withTier(PackedNodeKey.packLod0(5, 4, 0), ResidencyTier.L1_2M);
+        assertTrue(arena.isActive(l1Backfill2m),
+                "Urgent L0 removal must immediately backfill L1_2M on COARSEN_AND_HANDOFF");
+        assertTrue(controller.cache().auditInvariants(l0Mask, ds).isClean());
+
+        // Move +160 m along Z in Phase A so trailing refined L2 parents cross past r1+24m while staying in horizon.
+        LodDesiredField.CameraFieldInput cruiseMoved = cruiseCam.apply(171.0, true);
+        NestedMonotoneResidencyController.StepResult phaseARes =
+                controller.stepFrame(frame++, cruiseMoved, l0Mask, ds);
+        assertTrue(phaseARes.coarsenCount() > 0, "COARSEN_AND_HANDOFF must execute trailing 0-B coarsening");
+        assertTrue(phaseARes.emittedDelta().uploads().size()
+                        <= CutSetSolverPacingState.WARM_INTERLEAVE_CRUISE_PHASE6_UPLOAD_CAP,
+                "COARSEN_AND_HANDOFF non-urgent Phase-6 root uploads must respect cap=12, got "
+                        + phaseARes.emittedDelta().uploads().size());
+        assertTrue(phaseARes.emittedDelta().uploads().stream().noneMatch(UploadTicket::fine1m),
+                "COARSEN_AND_HANDOFF must emit 0 non-urgent fine1m upgrades");
+
+        // Phase B (REFINE_AND_RETENTION): skips non-urgent coarsen even when fastFlightActive==true,
+        // still honors urgent VRAM pressure/zoom coarsen, and executes refine with fine1m <= 2!
+        controller.setCruiseSolverPhase(CutSetSolverPacingState.CruiseSolverPhase.REFINE_AND_RETENTION);
+        DualWatermarkPressureController.ControlDirective calmDir =
+                new DualWatermarkPressureController.ControlDirective(
+                        frame, false, false, false, 64, 0, true, true, 0.30, 0.30, 1.0);
+        DualWatermarkPressureController.ControlDirective pressureDir =
+                new DualWatermarkPressureController.ControlDirective(
+                        frame, false, true, false, 0, 16, false, false, 0.80, 0.80, 1.0);
+        assertFalse(pacing.shouldRunFullCoarsenSweep(
+                cruiseCam.apply(240.0, true),
+                LodDesiredField.solveBaselineRingRadii(cruiseMoved), calmDir),
+                "REFINE_AND_RETENTION must skip non-urgent coarsen sweep");
+        assertTrue(pacing.shouldRunFullCoarsenSweep(
+                cruiseMoved, LodDesiredField.solveBaselineRingRadii(cruiseMoved), pressureDir),
+                "REFINE_AND_RETENTION must still allow urgent pressure coarsen");
+
+        int totalFine1mPhaseB = 0;
+        int maxFine1mPhaseB = 0;
+        for (int i = 0; i < 6; i++) {
+            NestedMonotoneResidencyController.StepResult phaseBRes =
+                    controller.stepFrame(frame++, cruiseMoved, l0Mask, ds);
+            assertEquals(0, phaseBRes.coarsenCount(),
+                    "REFINE_AND_RETENTION must not run non-urgent coarsen sweeps");
+            int fineInFrame = 0;
+            for (UploadTicket ut : phaseBRes.emittedDelta().uploads()) {
+                if (ut.fine1m()) {
+                    fineInFrame++;
+                }
+            }
+            totalFine1mPhaseB += fineInFrame;
+            maxFine1mPhaseB = Math.max(maxFine1mPhaseB, fineInFrame);
+            assertTrue(controller.cache().auditInvariants(l0Mask, ds).isClean());
+        }
+        assertTrue(totalFine1mPhaseB > 0, "REFINE_AND_RETENTION must make forward refinement progress");
+        assertTrue(maxFine1mPhaseB <= CutSetSolverPacingState.WARM_INTERLEAVE_CRUISE_FINE1M_UPLOAD_CAP,
+                "REFINE_AND_RETENTION fine1m uploads must be <= 2, got " + maxFine1mPhaseB);
+
+        // Converge stationary camera under alternating Phase A <-> Phase B -> must settle to hasPendingWork()==false!
+        boolean reachedQuiescentPhaseA = false;
+        boolean reachedQuiescentPhaseB = false;
+        NestedMonotoneResidencyController.StepResult lastStep = null;
+        for (int i = 0; i < 600 && !(reachedQuiescentPhaseA && reachedQuiescentPhaseB); i++) {
+            CutSetSolverPacingState.CruiseSolverPhase phase = (i & 1) == 0
+                    ? CutSetSolverPacingState.CruiseSolverPhase.COARSEN_AND_HANDOFF
+                    : CutSetSolverPacingState.CruiseSolverPhase.REFINE_AND_RETENTION;
+            controller.setCruiseSolverPhase(phase);
+            lastStep = controller.stepFrame(frame++, cruiseMoved, l0Mask, ds);
+            if (!lastStep.hasPendingWork() && lastStep.emittedDelta().isEmpty()) {
+                if (phase == CutSetSolverPacingState.CruiseSolverPhase.COARSEN_AND_HANDOFF) {
+                    reachedQuiescentPhaseA = true;
+                } else {
+                    reachedQuiescentPhaseB = true;
+                }
+            }
+        }
+        assertTrue(reachedQuiescentPhaseA && reachedQuiescentPhaseB,
+                "Alternating COARSEN_AND_HANDOFF / REFINE_AND_RETENTION must converge cleanly to quiescent state: "
+                        + "phaseA=" + reachedQuiescentPhaseA + ", phaseB=" + reachedQuiescentPhaseB
+                        + ", lastPending=" + (lastStep != null && lastStep.hasPendingWork())
+                        + ", lastUploads=" + (lastStep != null ? lastStep.emittedDelta().uploads().size() : -1));
+
+        // FULL mode restores full 24 cruise / 48 sprint Phase-6 caps, 4/8 fine1m caps, and 128/256 coarsen caps.
+        controller.setCruiseSolverPhase(CutSetSolverPacingState.CruiseSolverPhase.FULL);
+        assertEquals(CutSetSolverPacingState.WARM_CRUISE_PHASE6_UPLOAD_CAP,
+                pacing.capWarmPhase6Budget(64, 1L, false));
+        assertEquals(CutSetSolverPacingState.WARM_CRUISE_FINE1M_UPLOAD_CAP,
+                pacing.warmFine1mUploadCap(1L, false));
+        pacing.updateFrameMotion(frame++, cruiseCam.apply(180.0, true)); // 9.0 m sprint step
+        assertTrue(pacing.isFastFlightBudgetOverrideActive());
+        assertEquals(CutSetSolverPacingState.WARM_SPRINT_PHASE6_UPLOAD_CAP,
+                pacing.capWarmPhase6Budget(64, 1L, false));
+        assertEquals(CutSetSolverPacingState.WARM_SPRINT_FINE1M_UPLOAD_CAP,
+                pacing.warmFine1mUploadCap(1L, false));
+        assertEquals(256, pacing.maxCoarsenOps(0));
+    }
 }

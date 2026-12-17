@@ -46,7 +46,9 @@ public final class RetainedLod0HandoffTracker {
     /** Raised swap-retry cap during active smooth flight ({@code cheb <= liveRd + 4}, VRAM {@code < 75%}) so L1 finishes VRAM upload first. */
     public static final int MOVING_MAX_SWAP_RETRY_ATTEMPTS = 32;
 
-    private static final int MAX_SWAP_CANDIDATES_PER_FRAME = 128;
+    static final int MAX_SWAP_CANDIDATES_PER_FRAME = 128;
+    /** Paced calm-cruise swap cap (~4 cols/solver-tick = ~260 cols/s, draining a 25-col chunk edge in ~100 ms with zero RT spike). */
+    static final int CALM_CRUISE_SWAP_CANDIDATES_PER_FRAME = 4;
     private static final int MAX_PRESSURE_COLUMN_EVICTS_PER_FRAME = 16;
     private static final double TELEPORT_THRESHOLD_SQ = 64.0 * 64.0;
     private static final double ACTIVE_FLIGHT_SPEED_THRESHOLD = 4.0;
@@ -97,6 +99,7 @@ public final class RetainedLod0HandoffTracker {
     private final long[] swapSavedKnownHi = new long[MAX_SWAP_CANDIDATES_PER_FRAME];
     private final long[] swapSavedEmptyLo = new long[MAX_SWAP_CANDIDATES_PER_FRAME];
     private final long[] swapSavedEmptyHi = new long[MAX_SWAP_CANDIDATES_PER_FRAME];
+    private int maxSwapCandidatesOverride = MAX_SWAP_CANDIDATES_PER_FRAME;
     private final long[] pressureEvictKeys = new long[MAX_PRESSURE_COLUMN_EVICTS_PER_FRAME];
     private final long[] pressureEvictScores = new long[MAX_PRESSURE_COLUMN_EVICTS_PER_FRAME];
     private final LongSupplier nanoTimeSupplier;
@@ -157,7 +160,13 @@ public final class RetainedLod0HandoffTracker {
         return false;
     }
 
+    /** Configures the per-frame swap candidate cap (active only during calm moving cruise with {@code <= 64} retained columns). */
+    void setMaxSwapCandidatesPerFrame(int cap) {
+        this.maxSwapCandidatesOverride = Math.clamp(cap, 1, MAX_SWAP_CANDIDATES_PER_FRAME);
+    }
+
     public void clear() {
+        maxSwapCandidatesOverride = MAX_SWAP_CANDIDATES_PER_FRAME;
         retainedFirstFrame.clear();
         swapRetryNotBeforeFrame.clear();
         swapRetryAttempts.clear();
@@ -285,7 +294,11 @@ public final class RetainedLod0HandoffTracker {
                 evictRetainedUnderVramPressure(
                         frameIndex, liveRdDist, camCx, camCz, fieldInput, frustumPlanes, l0Mask, arenaBridge);
                 if (diskCache.hasAnyKnownHorizonData()) {
-                    swapCount = prepareReadySwapCandidates(frameIndex, minSecY, maxSecY, diskCache, l0Mask);
+                    int swapCap = (teleported || !activelyMoving
+                            || retainedFirstFrame.size() > Stage1CruiseInterleavePolicy.RETAINED_SOLVER_PRIORITY_THRESHOLD)
+                            ? MAX_SWAP_CANDIDATES_PER_FRAME
+                            : maxSwapCandidatesOverride;
+                    swapCount = prepareReadySwapCandidates(frameIndex, minSecY, maxSecY, swapCap, diskCache, l0Mask);
                 }
             }
         }
@@ -550,11 +563,12 @@ public final class RetainedLod0HandoffTracker {
     }
 
     private int prepareReadySwapCandidates(
-            long frameIndex, int minSecY, int maxSecY, VclodRegionDiskCache diskCache, ColumnEmptyMaskTable l0Mask) {
+            long frameIndex, int minSecY, int maxSecY, int maxSwapCandidates,
+            VclodRegionDiskCache diskCache, ColumnEmptyMaskTable l0Mask) {
         int count = 0;
         int span = Math.min(128, Math.max(1, maxSecY - minSecY + 1));
         LongIterator it = retainedFirstFrame.keySet().iterator();
-        while (it.hasNext() && count < MAX_SWAP_CANDIDATES_PER_FRAME) {
+        while (it.hasNext() && count < maxSwapCandidates) {
             long colKey = it.nextLong();
             if (frameIndex < swapRetryNotBeforeFrame.get(colKey)) {
                 continue;

@@ -763,6 +763,10 @@ public final class WorldStreamingStage1Coordinator {
                 ClientLevel activeLevel = mc.level;
                 double handoffSpeedMps = Math.max(
                         horizSpeedMps, streamDriver.scheduler().velocityPredictor().speedBlocksPerSec());
+                int swapCap = solverPhase == CutSetSolverPacingState.CruiseSolverPhase.FULL
+                        ? RetainedLod0HandoffTracker.MAX_SWAP_CANDIDATES_PER_FRAME
+                        : RetainedLod0HandoffTracker.CALM_CRUISE_SWAP_CANDIDATES_PER_FRAME;
+                retainedLod0Tracker.setMaxSwapCandidatesPerFrame(swapCap);
                 activeCruiseSolverPhase = solverPhase;
                 NestedMonotoneResidencyController.StepResult step;
                 try {
@@ -773,6 +777,8 @@ public final class WorldStreamingStage1Coordinator {
                             (cx, cz) -> activeLevel.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false) != null,
                             streamDriver::isColumnArchiveInFlight);
                 } finally {
+                    retainedLod0Tracker.setMaxSwapCandidatesPerFrame(
+                            RetainedLod0HandoffTracker.MAX_SWAP_CANDIDATES_PER_FRAME);
                     activeCruiseSolverPhase = CutSetSolverPacingState.CruiseSolverPhase.FULL;
                 }
                 int retainedAfter = retainedLod0Tracker.retainedCount();

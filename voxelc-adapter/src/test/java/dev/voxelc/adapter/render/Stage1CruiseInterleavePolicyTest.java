@@ -58,22 +58,33 @@ final class Stage1CruiseInterleavePolicyTest {
     }
 
     @Test
-    void chunkCrossingAndHighRetainedCountPrioritizeSolverWithAntiStarvationCap() {
-        // Even frame on chunk crossing gives solver immediate 0-frame ownership without stacking snapshots.
-        assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.SOLVER_ONLY,
-                Stage1CruiseInterleavePolicy.decidePhase(2L, false, false, false, 0.30, 30.0, false, true, 0));
+    void chunkCrossingLatchesForNextOddSolverAndHighRetainedCountPrioritizesSolverWithAntiStarvationCap() {
+        // Even frame on calm chunk crossing stays SNAPSHOT_ONLY (prevents back-to-back SOLVER_ONLY spikes on f & f+1),
+        // and latches movedChunk so the immediately following odd SOLVER_ONLY frame runs COARSEN_AND_HANDOFF.
+        Stage1CruiseInterleavePolicy latchPolicy = new Stage1CruiseInterleavePolicy();
+        assertEquals(CruiseSolverPhase.COARSEN_AND_HANDOFF,
+                latchPolicy.selectSolverPhase(Stage1CruiseInterleavePolicy.PhasePlan.SOLVER_ONLY, false, 0));
+        // Next solver phase would normally be REFINE_AND_RETENTION; crossing on an even frame latches COARSEN_AND_HANDOFF.
+        assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.SNAPSHOT_ONLY,
+                latchPolicy.selectPhase(2L, false, false, false, 0.30, 30.0, false, true, 0));
+        Stage1CruiseInterleavePolicy.PhasePlan nextOdd = latchPolicy.selectPhase(
+                3L, false, false, false, 0.30, 30.0, false, false, 0);
+        assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.SOLVER_ONLY, nextOdd);
+        assertEquals(CruiseSolverPhase.COARSEN_AND_HANDOFF,
+                latchPolicy.selectSolverPhase(nextOdd, false, 0));
+
         // Even frame with > 64 retained columns gives solver immediate ownership.
         assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.SOLVER_ONLY,
                 Stage1CruiseInterleavePolicy.decidePhase(2L, false, false, false, 0.30, 30.0, false, false, 65));
 
-        // Pathological consecutive chunk-border oscillation caps skipped snapshot frames at MAX_CONSECUTIVE_SNAPSHOT_SKIPS.
+        // Consecutive high-retained solver overrides cap skipped snapshot frames at MAX_CONSECUTIVE_SNAPSHOT_SKIPS.
         Stage1CruiseInterleavePolicy policy = new Stage1CruiseInterleavePolicy();
         for (int i = 0; i < Stage1CruiseInterleavePolicy.MAX_CONSECUTIVE_SNAPSHOT_SKIPS; i++) {
             assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.SOLVER_ONLY,
-                    policy.selectPhase(i * 2L, false, false, false, 0.30, 10.0, false, true, 0));
+                    policy.selectPhase(i * 2L, false, false, false, 0.30, 10.0, false, false, 65));
         }
         assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.SNAPSHOT_ONLY,
-                policy.selectPhase(10L, false, false, false, 0.30, 10.0, false, true, 0),
+                policy.selectPhase(10L, false, false, false, 0.30, 10.0, false, false, 65),
                 "Anti-starvation cap must yield a snapshot frame after consecutive solver-only overrides");
     }
 

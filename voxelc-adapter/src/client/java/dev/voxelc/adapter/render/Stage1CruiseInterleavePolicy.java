@@ -82,6 +82,7 @@ final class Stage1CruiseInterleavePolicy {
     private int consecutiveSnapshotSkips;
     private boolean nextSolverPhaseRefine;
     private int consecutiveCoarsenOnlyTicks;
+    private boolean pendingMovedChunkForSolver;
 
     void reset() {
         ringHead = 0;
@@ -95,6 +96,7 @@ final class Stage1CruiseInterleavePolicy {
         consecutiveSnapshotSkips = 0;
         nextSolverPhaseRefine = false;
         consecutiveCoarsenOnlyTicks = 0;
+        pendingMovedChunkForSolver = false;
     }
 
     /**
@@ -198,7 +200,7 @@ final class Stage1CruiseInterleavePolicy {
                 || horizonBacklogCount > COLD_HORIZON_BACKLOG_BYPASS_THRESHOLD) {
             return PhasePlan.RUN_BOTH;
         }
-        if (movedChunk || retainedCount > RETAINED_SOLVER_PRIORITY_THRESHOLD) {
+        if (retainedCount > RETAINED_SOLVER_PRIORITY_THRESHOLD) {
             return PhasePlan.SOLVER_ONLY;
         }
         return (frameIndex & 1L) == 0L ? PhasePlan.SNAPSHOT_ONLY : PhasePlan.SOLVER_ONLY;
@@ -252,6 +254,9 @@ final class Stage1CruiseInterleavePolicy {
         } else {
             consecutiveSnapshotSkips++;
         }
+        if (movedChunk && !plan.runSolver()) {
+            pendingMovedChunkForSolver = true;
+        }
         return plan;
     }
 
@@ -267,12 +272,14 @@ final class Stage1CruiseInterleavePolicy {
         if (plan == null || !plan.runSolver()) {
             return CutSetSolverPacingState.CruiseSolverPhase.FULL;
         }
+        boolean effectiveMovedChunk = movedChunk || pendingMovedChunkForSolver;
+        pendingMovedChunkForSolver = false;
         if (plan != PhasePlan.SOLVER_ONLY || retainedCount > RETAINED_SOLVER_PRIORITY_THRESHOLD) {
             nextSolverPhaseRefine = false;
             consecutiveCoarsenOnlyTicks = 0;
             return CutSetSolverPacingState.CruiseSolverPhase.FULL;
         }
-        boolean preferCoarsen = movedChunk || !nextSolverPhaseRefine;
+        boolean preferCoarsen = effectiveMovedChunk || !nextSolverPhaseRefine;
         if (preferCoarsen && consecutiveCoarsenOnlyTicks < MAX_CONSECUTIVE_COARSEN_ONLY_TICKS) {
             nextSolverPhaseRefine = true;
             consecutiveCoarsenOnlyTicks++;

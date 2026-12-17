@@ -47,17 +47,30 @@ final class BiomePaletteDedupIndex {
     /** Zero-allocation lookup probe matching {@link PaletteKey} directly against a {@link ByteBuffer}. */
     private static final class BufferProbe {
         private ByteBuffer buf;
+        private byte[] arr;
         private int pos;
         private int len;
         private int hash;
 
         void reset(ByteBuffer buffer) {
             this.buf = buffer;
-            this.pos = buffer.position();
             this.len = buffer.remaining();
             int h = 1;
-            for (int i = 0; i < this.len; i++) {
-                h = 31 * h + buffer.get(this.pos + i);
+            if (buffer.hasArray()) {
+                byte[] a = buffer.array();
+                int base = buffer.arrayOffset() + buffer.position();
+                this.arr = a;
+                this.pos = base;
+                for (int i = base, end = base + this.len; i < end; i++) {
+                    h = 31 * h + a[i];
+                }
+            } else {
+                this.arr = null;
+                int p = buffer.position();
+                this.pos = p;
+                for (int i = 0; i < this.len; i++) {
+                    h = 31 * h + buffer.get(p + i);
+                }
             }
             this.hash = h;
         }
@@ -66,9 +79,12 @@ final class BiomePaletteDedupIndex {
             if (this.hash != key.hash || this.len != key.bytes.length) {
                 return false;
             }
-            byte[] arr = key.bytes;
+            byte[] keyBytes = key.bytes;
+            if (this.arr != null) {
+                return Arrays.equals(this.arr, this.pos, this.pos + this.len, keyBytes, 0, keyBytes.length);
+            }
             for (int i = 0; i < this.len; i++) {
-                if (this.buf.get(this.pos + i) != arr[i]) {
+                if (this.buf.get(this.pos + i) != keyBytes[i]) {
                     return false;
                 }
             }
@@ -137,10 +153,19 @@ final class BiomePaletteDedupIndex {
         int len = paletteBuf.remaining();
         byte[] copy = new byte[len];
         int h = 1;
-        for (int i = 0; i < len; i++) {
-            byte b = paletteBuf.get(pos + i);
-            copy[i] = b;
-            h = 31 * h + b;
+        if (paletteBuf.hasArray()) {
+            byte[] a = paletteBuf.array();
+            int base = paletteBuf.arrayOffset() + pos;
+            System.arraycopy(a, base, copy, 0, len);
+            for (int i = 0; i < len; i++) {
+                h = 31 * h + copy[i];
+            }
+        } else {
+            for (int i = 0; i < len; i++) {
+                byte b = paletteBuf.get(pos + i);
+                copy[i] = b;
+                h = 31 * h + b;
+            }
         }
         PaletteKey key = new PaletteKey(copy, h);
         keyBySlot[slot] = key;

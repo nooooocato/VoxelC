@@ -158,6 +158,20 @@ final class PrimitiveLongHashSet {
         size = 0;
     }
 
+    /** Clears all entries and shrinks back to {@code maxRetainedCapacity} if a spike previously grew the table. */
+    void clearAndTrim(int maxRetainedCapacity) {
+        int targetCap = capacityFor(Math.max(4, maxRetainedCapacity >>> 1));
+        if (keys.length > targetCap) {
+            this.keys = new long[targetCap];
+            Arrays.fill(this.keys, EMPTY);
+            this.mask = targetCap - 1;
+            this.hasEmptySentinel = false;
+            this.size = 0;
+        } else {
+            clear();
+        }
+    }
+
     void forEach(LongConsumer consumer) {
         if (size == 0) {
             return;

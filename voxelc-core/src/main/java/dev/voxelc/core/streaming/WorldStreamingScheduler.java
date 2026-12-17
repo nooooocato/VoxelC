@@ -31,13 +31,27 @@ public final class WorldStreamingScheduler {
     /** Max extra dirty entries scanned after an all-in-frustum top-K fills before stopping. */
     private static final int MAX_POLL_EXTRA_ENTRIES_AFTER_FULL = 256;
     /** Tighter outer-ring extra-entry cap for small warm-frame poll batches ({@code limit <= 16}). */
-    private static final int WARM_POLL_EXTRA_ENTRIES_AFTER_FULL = 64;
-    /** Per-outer-ring rolling slice cap on warm polls so rings {@code 5..liveRd} all get visited every frame. */
-    private static final int WARM_MAX_ENTRIES_PER_OUTER_RING = 64;
-    /** Per-outer-ring rolling slice cap on burst polls so dense mid-rings never starve forward in-frustum rings. */
-    private static final int BURST_MAX_ENTRIES_PER_OUTER_RING = 128;
+    private static final int WARM_POLL_EXTRA_ENTRIES_AFTER_FULL = 48;
+    /** Strided per-outer-ring sample cap on warm polls (360-deg coverage across outer rings in <= 256 visits). */
+    private static final int WARM_MAX_ENTRIES_PER_OUTER_RING = 32;
+    /** Strided per-outer-ring sample cap on burst polls (360-deg coverage across outer rings in <= 512 visits). */
+    private static final int BURST_MAX_ENTRIES_PER_OUTER_RING = 64;
+    /** Hard total outer-ring visit cap for warm single-pass radial polls. */
+    private static final int WARM_MAX_TOTAL_OUTER_VISITS = 256;
+    /** Hard total outer-ring visit cap for burst single-pass radial polls. */
+    private static final int BURST_MAX_TOTAL_OUTER_VISITS = 512;
     /** Upper cap on extra entries scanned when searching for in-frustum replacements behind a full out-of-frustum batch. */
-    private static final int MAX_OOF_SEARCH_EXTRA_ENTRIES = 1024;
+    private static final int MAX_OOF_SEARCH_EXTRA_ENTRIES = 256;
+    /** Hard total outer-ring visit cap for the zero-starvation cave-gated fallback sweep on warm frames. */
+    private static final int WARM_FALLBACK_MAX_OUTER_VISITS = 512;
+    /** Hard total outer-ring visit cap for the zero-starvation fallback sweep on burst frames. */
+    private static final int BURST_FALLBACK_MAX_OUTER_VISITS = 1024;
+    /** Resident-count threshold below which LOD reconciliation runs immediately in full (unit tests / small worlds). */
+    private static final int FULL_RECONCILE_IMMEDIATE_RESIDENTS = 512;
+    /** Max residency hash-table slots scanned per frame during incremental Clipmap LOD reconciliation. */
+    private static final int INCREMENTAL_RECONCILE_TABLE_SLOTS_PER_FRAME = 2048;
+    /** Max resident entries checked per frame during incremental Clipmap LOD reconciliation. */
+    private static final int INCREMENTAL_RECONCILE_RESIDENTS_PER_FRAME = 256;
 
     /** Hysteresis-aware Clipmap LOD selector callback (decouples {@code core.streaming} from {@code core.lod}). */
     @FunctionalInterface
@@ -114,6 +128,8 @@ public final class WorldStreamingScheduler {
     private double lastReconcileCamY = Double.NaN;
     private double lastReconcileCamZ = Double.NaN;
     private float lastReconcileR0 = Float.NaN;
+    private int pendingReconcileTableSlots;
+    private final int[] reconcileScannedScratch = new int[1];
 
     public WorldStreamingScheduler() {
         this(new WorldSectionResidencyTable(), new VelocityPredictor());
@@ -306,17 +322,44 @@ public final class WorldStreamingScheduler {
             movedEnough = (dx * dx + dy * dy + dz * dz) >= 64.0;
         }
         if (!ringsChanged && !movedEnough) {
-            return 0;
+            return pendingReconcileTableSlots > 0 ? stepPendingLodReconcile() : 0;
         }
         lastReconcileCamX = camX;
         lastReconcileCamY = camY;
         lastReconcileCamZ = camZ;
         lastReconcileR0 = currentR0;
-        return residency.reDirtyMismatchedLods(lodReconcilePredicate);
+        if (residency.residentCount() <= FULL_RECONCILE_IMMEDIATE_RESIDENTS) {
+            pendingReconcileTableSlots = 0;
+            return residency.reDirtyMismatchedLods(lodReconcilePredicate);
+        }
+        pendingReconcileTableSlots = Math.max(pendingReconcileTableSlots, residency.tableCapacity());
+        return stepPendingLodReconcile();
     }
 
-    /** Forces immediate LOD reconciliation (e.g., when an async {@code .vclod} region load finishes). */
+    /** Schedules an incremental time-sliced LOD reconciliation sweep across large residency tables. */
+    public int scheduleIncrementalLodReconcile() {
+        if (residency.residentCount() <= FULL_RECONCILE_IMMEDIATE_RESIDENTS) {
+            pendingReconcileTableSlots = 0;
+            return residency.reDirtyMismatchedLods(lodReconcilePredicate);
+        }
+        pendingReconcileTableSlots = Math.max(pendingReconcileTableSlots, residency.tableCapacity());
+        return stepPendingLodReconcile();
+    }
+
+    private int stepPendingLodReconcile() {
+        int requeued = residency.reDirtyMismatchedLodsBounded(
+                lodReconcilePredicate,
+                INCREMENTAL_RECONCILE_TABLE_SLOTS_PER_FRAME,
+                INCREMENTAL_RECONCILE_RESIDENTS_PER_FRAME,
+                reconcileScannedScratch);
+        int scanned = reconcileScannedScratch[0];
+        pendingReconcileTableSlots = scanned > 0 ? Math.max(0, pendingReconcileTableSlots - scanned) : 0;
+        return requeued;
+    }
+
+    /** Forces immediate full LOD reconciliation (e.g., on unfreeze or synchronous policy verification). */
     public int forceReconcileResidentLods() {
+        pendingReconcileTableSlots = 0;
         return residency.reDirtyMismatchedLods(lodReconcilePredicate);
     }
 
@@ -422,6 +465,7 @@ public final class WorldStreamingScheduler {
         lastReconcileCamY = Double.NaN;
         lastReconcileCamZ = Double.NaN;
         lastReconcileR0 = Float.NaN;
+        pendingReconcileTableSlots = 0;
         return residency.resetWorld();
     }
 
@@ -473,6 +517,7 @@ public final class WorldStreamingScheduler {
         boolean warmPaced = scanBudgetNanos > 0L || limit <= 16;
         pollMaxExtraAfterFull = warmPaced ? WARM_POLL_EXTRA_ENTRIES_AFTER_FULL : MAX_POLL_EXTRA_ENTRIES_AFTER_FULL;
         int perOuterRingCap = warmPaced ? WARM_MAX_ENTRIES_PER_OUTER_RING : BURST_MAX_ENTRIES_PER_OUTER_RING;
+        int maxOuterVisits = warmPaced ? WARM_MAX_TOTAL_OUTER_VISITS : BURST_MAX_TOTAL_OUTER_VISITS;
         pollWorstScore = Long.MIN_VALUE;
         pollWorstIdx = 0;
         pollFastFlight = velocityPredictor.speedBlocksPerSec() >= FAST_FLIGHT_SPEED_THRESHOLD;
@@ -508,32 +553,19 @@ public final class WorldStreamingScheduler {
         pollFallbackPass = false;
         residency.forEachDirtyRadial(
                 camSecX, camSecZ, maxStreamingDistanceSections,
-                ringStopPredicate, outerEntryStopPredicate, perOuterRingCap, pollVisitor);
-
-        // If the first sliced pass filled only with out-of-frustum sections while budget remains,
-        // continue one bounded outer-ring sweep from the advanced cursors to pull in forward in-frustum work.
-        if (hasFrustumPlanes && pollSelected >= limit && !isBatchAllInFrustum()
-                && pollVisitedAfterFull < MAX_OOF_SEARCH_EXTRA_ENTRIES) {
-            pollFallbackPass = true;
-            try {
-                residency.forEachDirtyRadial(
-                        camSecX, camSecZ, maxStreamingDistanceSections,
-                        ringStopPredicate, outerEntryStopPredicate, perOuterRingCap * 2, pollVisitor);
-            } finally {
-                pollFallbackPass = false;
-            }
-        }
+                ringStopPredicate, outerEntryStopPredicate, perOuterRingCap, maxOuterVisits, pollVisitor);
 
         // Zero-starvation fallback: if dense surface-gated outer slices yielded fewer than min(limit, 4)
-        // ready sections, continue scanning from the advanced per-ring cursors until ready work is found.
+        // ready sections, continue a bounded sequential scan from the per-ring cursors without stalling RT.
         int fallbackTarget = Math.min(limit, 4);
         if (pollSelected < fallbackTarget) {
+            int fallbackMaxOuter = warmPaced ? WARM_FALLBACK_MAX_OUTER_VISITS : BURST_FALLBACK_MAX_OUTER_VISITS;
             pollFallbackMinSelected = fallbackTarget;
             pollFallbackPass = true;
             try {
                 residency.forEachDirtyRadial(
                         camSecX, camSecZ, maxStreamingDistanceSections,
-                        null, fallbackEntryStopPredicate, 0, pollVisitor);
+                        null, fallbackEntryStopPredicate, 0, fallbackMaxOuter, pollVisitor);
             } finally {
                 pollFallbackPass = false;
             }

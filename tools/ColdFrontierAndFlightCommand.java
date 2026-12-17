@@ -160,6 +160,7 @@ final class ColdFrontierAndFlightCommand {
         int auditInsideRdMacroPxMax = 0;
         int auditBlackSectionsMax = 0;
         int auditInsideRdVramMacroColsMax = 0;
+        int auditInFrustumInsideRdVramMacroColsMax = 0;
         int auditDisallowedLodSlotsMax = 0;
         int auditInsideRdEvictedMax = 0;
         int stepsSampled = 0;
@@ -253,6 +254,8 @@ final class ColdFrontierAndFlightCommand {
                     auditBlackSectionsMax = Math.max(auditBlackSectionsMax, audit.blackSections());
                     auditInsideRdVramMacroColsMax = Math.max(
                             auditInsideRdVramMacroColsMax, audit.insideRdVramMacroCols());
+                    auditInFrustumInsideRdVramMacroColsMax = Math.max(
+                            auditInFrustumInsideRdVramMacroColsMax, audit.inFrustumInsideRdVramMacroCols());
                     auditDisallowedLodSlotsMax = Math.max(auditDisallowedLodSlotsMax, audit.disallowedLodSlots());
                     auditInsideRdEvictedMax = Math.max(auditInsideRdEvictedMax, audit.insideRdEvictedSections());
                 }
@@ -310,6 +313,7 @@ final class ColdFrontierAndFlightCommand {
         int settledStaleLod0Slots = settledAuditChecked ? settledAudit.staleLod0Slots() : -1;
         int settledRingMisSlots = settledAuditChecked ? settledAudit.ringMisSlots() : -1;
         int settledMixedLodCols = settledAuditChecked ? settledAudit.mixedLodCols() : -1;
+        int settledInsideRdVramMacroCols = settledAuditChecked ? settledAudit.insideRdVramMacroCols() : -1;
 
         long bakeLagMs = firstLagMs >= 0L ? Math.max(0L, lastLagMs - firstLagMs) : 0L;
         int vvlErrors = Math.max(0, vvlMax - vvlStart);
@@ -319,9 +323,9 @@ final class ColdFrontierAndFlightCommand {
         boolean strictPassed = evaluateColdBackwardStrictPassed(
                 stepsSampled, totalSteps, probesChecked, probeFailures, abaMax, flashMax, rotHoleMax,
                 auditsChecked, auditFailures, auditHolePxMax, auditMoatPxMax,
-                auditInFrustumMissingColsMax, auditUnbakedMoatColsMax,
-                settledAuditChecked, settledAuditFailed, settledMissingCols, settledUnbakedMoatCols, settledHolePx,
-                vvlErrors);
+                auditInFrustumMissingColsMax, auditInFrustumInsideRdVramMacroColsMax, auditUnbakedMoatColsMax,
+                settledAuditChecked, settledAuditFailed, settledMissingCols, settledUnbakedMoatCols,
+                settledHolePx, settledInsideRdVramMacroCols, vvlErrors);
         boolean passed = reportOnly ? (stepsSampled > 0 && probesChecked > 0) : strictPassed;
         String json = String.format(Locale.ROOT,
                 "{\"id\":\"COLD_BACKWARD_FRONTIER\",\"passed\":%s,\"strictPassed\":%s,\"reportOnly\":%s,"
@@ -337,10 +341,12 @@ final class ColdFrontierAndFlightCommand {
                         + "\"auditRetainedHandoffLod0SlotsMax\":%d,\"auditMixedLodColsMax\":%d,"
                         + "\"auditRingMisSlotsMax\":%d,\"auditInsideRdMacroPxMax\":%d,"
                         + "\"auditBlackSectionsMax\":%d,\"auditInsideRdVramMacroColsMax\":%d,"
+                        + "\"auditInFrustumInsideRdVramMacroColsMax\":%d,"
                         + "\"auditDisallowedLodSlotsMax\":%d,\"auditInsideRdEvictedMax\":%d,"
                         + "\"settledAuditChecked\":%s,\"settledMissingCols\":%d,"
                         + "\"settledUnbakedMoatCols\":%d,\"settledHolePx\":%d,"
                         + "\"settledStaleLod0Slots\":%d,\"settledRingMisSlots\":%d,\"settledMixedLodCols\":%d,"
+                        + "\"settledInsideRdVramMacroCols\":%d,"
                         + "\"abaFlickerMax\":%d,\"flashMax\":%d,\"rotHoleMax\":%d,"
                         + "\"maxOverdueLod1\":%d,\"minResidentSections\":%d,\"maxDirtyRegions\":%d,"
                         + "\"pendingStart\":%d,\"pendingPeak\":%d,\"pendingEnd\":%d,\"pendingTrend\":%s,"
@@ -357,9 +363,11 @@ final class ColdFrontierAndFlightCommand {
                 auditRetainedHandoffLod0SlotsMax, auditMixedLodColsMax,
                 auditRingMisSlotsMax, auditInsideRdMacroPxMax,
                 auditBlackSectionsMax, auditInsideRdVramMacroColsMax,
+                auditInFrustumInsideRdVramMacroColsMax,
                 auditDisallowedLodSlotsMax, auditInsideRdEvictedMax,
                 settledAuditChecked, settledMissingCols, settledUnbakedMoatCols, settledHolePx,
                 settledStaleLod0Slots, settledRingMisSlots, settledMixedLodCols,
+                settledInsideRdVramMacroCols,
                 abaMax, flashMax, rotHoleMax, maxOverdueLod1, minResident, maxDirtyRegions,
                 pendingStart, pendingPeak, pendingEnd, VoxelCDebugCli.quote(pendingTrend),
                 bakeLagMs, maxResidentDrop, vvlErrors);
@@ -370,17 +378,18 @@ final class ColdFrontierAndFlightCommand {
             int stepsSampled, int totalSteps, int probesChecked, int probeFailures,
             int abaMax, int flashMax, int rotHoleMax,
             int auditsChecked, int auditFailures, int auditHolePxMax, int auditMoatPxMax,
-            int auditInFrustumMissingColsMax, int auditUnbakedMoatColsMax,
+            int auditInFrustumMissingColsMax, int auditInFrustumInsideRdVramMacroColsMax, int auditUnbakedMoatColsMax,
             boolean settledAuditChecked, boolean settledAuditFailed,
             int settledMissingCols, int settledUnbakedMoatCols, int settledHolePx,
-            int vvlErrors) {
+            int settledInsideRdVramMacroCols, int vvlErrors) {
         boolean probesClean = stepsSampled >= totalSteps && probesChecked >= 3 && probeFailures == 0
                 && abaMax == 0 && flashMax == 0 && rotHoleMax == 0;
         boolean inFlightAuditsClean = auditsChecked >= 2 && auditFailures == 0
                 && auditHolePxMax == 0 && auditMoatPxMax == 0
-                && auditInFrustumMissingColsMax == 0 && auditUnbakedMoatColsMax == 0;
+                && auditInFrustumMissingColsMax == 0 && auditInFrustumInsideRdVramMacroColsMax == 0
+                && auditUnbakedMoatColsMax == 0;
         boolean settledClean = settledAuditChecked && !settledAuditFailed && settledMissingCols == 0
-                && settledUnbakedMoatCols == 0 && settledHolePx == 0;
+                && settledUnbakedMoatCols == 0 && settledHolePx == 0 && settledInsideRdVramMacroCols == 0;
         return probesClean && inFlightAuditsClean && settledClean && vvlErrors == 0;
     }
 
@@ -742,11 +751,12 @@ final class ColdFrontierAndFlightCommand {
             int insideRdMacroPx,
             int blackSections,
             int insideRdVramMacroCols,
+            int inFrustumInsideRdVramMacroCols,
             int disallowedLodSlots,
             int disallowedLodPx,
             int insideRdEvictedSections) {
         static final AuditSample UNPARSED = new AuditSample(
-                false, true, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                false, true, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     }
 
     private static AuditSample parseAuditResponse(HttpResponse<String> httpResp) {
@@ -778,13 +788,16 @@ final class ColdFrontierAndFlightCommand {
         int insideRdMacroPx = Math.max(0, VoxelCDebugCli.extractInt(body, "insideRdMacroPixelCount", 0));
         int blackSections = Math.max(0, VoxelCDebugCli.extractInt(body, "blackSectionCount", 0));
         int insideRdVramMacroCols = Math.max(0, VoxelCDebugCli.extractInt(body, "insideRdVramMacroColumns", 0));
+        int inFrustumInsideRdVramMacroCols = body.contains("\"inFrustumInsideRdVramMacroColumns\"")
+                ? Math.max(0, VoxelCDebugCli.extractInt(
+                        body, "inFrustumInsideRdVramMacroColumns", insideRdVramMacroCols))
+                : insideRdVramMacroCols;
         int disallowedLodSlots = Math.max(0, VoxelCDebugCli.extractInt(body, "disallowedLodSlotCount", 0));
         int disallowedLodPx = Math.max(0, VoxelCDebugCli.extractInt(body, "disallowedLodPixelCount", 0));
         int insideRdEvictedSections = Math.max(0, VoxelCDebugCli.extractInt(body, "insideRdEvictedSectionCount", 0));
         boolean rawPassed = CliSupport.extractBool(body, "passed", true);
         boolean hardOtherDefects = insideRdMacroPx > 0
                 || blackSections > 0
-                || insideRdVramMacroCols > 0
                 || disallowedLodSlots > 0
                 || disallowedLodPx > 0
                 || staleLod0Slots > 0
@@ -794,20 +807,21 @@ final class ColdFrontierAndFlightCommand {
         boolean failed;
         if (inFlightAllowRearMissingCols) {
             boolean ringExceeded = ringMisSlots > COLD_IN_FLIGHT_MAX_RING_MISMATCH_SLOTS;
-            boolean otherDefects = hardOtherDefects || ringExceeded;
+            boolean otherDefects = hardOtherDefects || inFrustumInsideRdVramMacroCols > 0 || ringExceeded;
             boolean explainedByAllowedTransient = missingCols > 0
+                    || insideRdVramMacroCols > 0
                     || (ringMisSlots > 0 && !ringExceeded);
             failed = (!rawPassed && (!explainedByAllowedTransient || otherDefects))
                     || holePx > 0 || moatPx > 0 || inFrustumMissingCols > 0 || unbakedMoatCols > 0 || otherDefects;
         } else {
             failed = !rawPassed || holePx > 0 || moatPx > 0 || missingCols > 0 || unbakedMoatCols > 0
-                    || hardOtherDefects || ringMisSlots > 0;
+                    || insideRdVramMacroCols > 0 || hardOtherDefects || ringMisSlots > 0;
         }
         return new AuditSample(
                 true, failed, holePx, moatPx, missingCols, inFrustumMissingCols, unbakedMoatCols,
                 staleLod0Slots, staleLod0Px, retainedHandoffLod0Slots, mixedLodCols, ringMisSlots,
-                insideRdMacroPx, blackSections, insideRdVramMacroCols, disallowedLodSlots, disallowedLodPx,
-                insideRdEvictedSections);
+                insideRdMacroPx, blackSections, insideRdVramMacroCols, inFrustumInsideRdVramMacroCols,
+                disallowedLodSlots, disallowedLodPx, insideRdEvictedSections);
     }
 
     private static ProbeSample parseProbeResponse(HttpResponse<String> httpResp) {

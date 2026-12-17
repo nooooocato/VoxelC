@@ -66,7 +66,7 @@ final class LodIntegrityAuditor {
         Set<Long> retainedHandoffCols = null;
         if (detectUnbakedMoats && columns != null && !columns.isEmpty()) {
             for (FrameVramAuditAnalyzer.ColumnAuditInfo col : columns) {
-                if (col.retainedForUnbakedHandoff() && !col.liveLoaded()) {
+                if (col.retainedForUnbakedHandoff()) {
                     int cheb = Math.max(Math.abs(col.chunkX() - camCx), Math.abs(col.chunkZ() - camCz));
                     if (cheb <= retainedHandoffMaxCheb) {
                         if (retainedHandoffCols == null) {
@@ -87,6 +87,8 @@ final class LodIntegrityAuditor {
         Map<Long, Integer> colMinMacroLod = new HashMap<>(256);
         Map<Long, Integer> colMaxMacroLod = new HashMap<>(256);
         Map<Long, Integer> colSampleSlot = new HashMap<>(256);
+        Set<Long> activeMacroShift0Sections = retainedHandoffCols != null ? new HashSet<>(256) : null;
+        List<Integer> activeMacroSuperSlots = null;
         List<Integer> candidateRetainedLod0Slots = null;
         List<FrameVramAuditAnalyzer.SectionAnomaly> samples = new ArrayList<>();
 
@@ -127,6 +129,16 @@ final class LodIntegrityAuditor {
 
             if (lod >= 1) {
                 int span = 1 << Math.clamp(shift, 0, 4);
+                if (activeMacroShift0Sections != null) {
+                    if (shift == 0) {
+                        activeMacroShift0Sections.add(PackedNodeKey.packLod0(sx, sy, sz));
+                    } else {
+                        if (activeMacroSuperSlots == null) {
+                            activeMacroSuperSlots = new ArrayList<>(64);
+                        }
+                        activeMacroSuperSlots.add(s);
+                    }
+                }
                 for (int dz = 0; dz < span; dz++) {
                     for (int dx = 0; dx < span; dx++) {
                         long colKey = PackedNodeKey.columnKey(0, sx + dx, sz + dz);
@@ -152,13 +164,16 @@ final class LodIntegrityAuditor {
             }
         }
 
-        // Only exempt retained handoff L0 slots when the column genuinely lacks any active macro LOD in VRAM!
+        // Only exempt retained handoff L0 slots when the exact 3D section lacks an overlapping active macro LOD
+        // in VRAM (allowing non-overlapping partial-column atomic swaps while strictly catching true overlaps).
         if (candidateRetainedLod0Slots != null) {
             for (int s : candidateRetainedLod0Slots) {
                 int sx = slotSx[s];
+                int sy = slotSy[s];
                 int sz = slotSz[s];
-                long colKey = PackedNodeKey.columnKey(0, sx, sz);
-                if (colMinMacroLod.containsKey(colKey)) {
+                if (overlapsActiveMacroSection(
+                        sx, sy, sz, activeMacroShift0Sections, activeMacroSuperSlots,
+                        slotSx, slotSy, slotSz, slotNodeShift)) {
                     int px = renderedPixels[s];
                     staleLod0Slots++;
                     staleLod0Pixels += px;
@@ -166,7 +181,7 @@ final class LodIntegrityAuditor {
                         double avgLuma = px > 0 ? (sumLuma[s] / px) : 0.0;
                         int cheb = Math.max(Math.abs(sx - camCx), Math.abs(sz - camCz));
                         samples.add(new FrameVramAuditAnalyzer.SectionAnomaly(
-                                s, sx, slotSy[s], sz, 0, cheb, px, avgLuma,
+                                s, sx, sy, sz, 0, cheb, px, avgLuma,
                                 slotUniformLight[s], slotUniformLightByte[s],
                                 submittedSlot[s], occludedSlot[s], firstHitX[s], firstHitY[s]));
                     }
@@ -212,6 +227,31 @@ final class LodIntegrityAuditor {
                 insideRdEvictedSectionCount,
                 capped,
                 retainedHandoffLod0Slots);
+    }
+
+    private static boolean overlapsActiveMacroSection(
+            int sx, int sy, int sz,
+            Set<Long> activeMacroShift0Sections,
+            List<Integer> activeMacroSuperSlots,
+            int[] slotSx, int[] slotSy, int[] slotSz, byte[] slotNodeShift) {
+        if (activeMacroShift0Sections != null
+                && activeMacroShift0Sections.contains(PackedNodeKey.packLod0(sx, sy, sz))) {
+            return true;
+        }
+        if (activeMacroSuperSlots != null) {
+            for (int i = 0, n = activeMacroSuperSlots.size(); i < n; i++) {
+                int ms = activeMacroSuperSlots.get(i);
+                int shift = slotNodeShift != null && ms < slotNodeShift.length ? (slotNodeShift[ms] & 0xFF) : 0;
+                int span = 1 << Math.clamp(shift, 0, 4);
+                int mx = slotSx[ms];
+                int my = slotSy[ms];
+                int mz = slotSz[ms];
+                if (sx >= mx && sx < mx + span && sy >= my && sy < my + span && sz >= mz && sz < mz + span) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static boolean isRingMismatch(

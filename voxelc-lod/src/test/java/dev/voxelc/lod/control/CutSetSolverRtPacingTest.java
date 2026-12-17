@@ -512,4 +512,60 @@ final class CutSetSolverRtPacingTest {
         assertEquals(0, skyFallbackYRangeChecks[0],
                 "Confirmed-empty sky slices (ny=+1) must never enter fallback L1 column scanning");
     }
+
+    @Test
+    void warmPhase6PacingBoundsCruiseUploadsAndL0RemovalStillBackfillsAfterPureAdditions() {
+        InMemoryHorizonArenaOracle arena = new InMemoryHorizonArenaOracle(
+                new InMemoryHorizonArenaOracle.PoolCapacities(1_200_000L, 120_000L, 16_384, 8_192, 16_384), 3, true);
+        NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(arena);
+        CountingDataSource ds = new CountingDataSource(4, 4);
+        ds.allowFine1mData = true;
+        ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
+
+        // Bootstrap stationary horizon with RD=4, horizon=16, maxLod=2 until L2 -> L1_2M converges completely.
+        controller.pacingState().setSoftNonUrgentBudgetNanos(0L);
+        LodDesiredField.CameraFieldInput startCam = cam(8.0, 8.0, 4, 16, 2, false);
+        long frame = 1L;
+        for (; frame <= 20L; frame++) {
+            if (!controller.stepFrame(frame, startCam, l0Mask, ds).hasPendingWork() && frame >= 4L) {
+                frame++;
+                break;
+            }
+        }
+
+        // Now enable warm strict deadline + allowFine1m: optional fine1m upgrades must stay capped per frame!
+        controller.pacingState().setSoftNonUrgentBudgetNanos(CutSetSolverPacingState.DEFAULT_SOFT_NON_URGENT_BUDGET_NANOS);
+        controller.pacingState().setWarmStrictDeadlineEnabled(true);
+        LodDesiredField.CameraFieldInput fineCam = cam(8.0, 9.0, 4, 16, 2, true);
+        int maxFine1mInSingleFrame = 0;
+        int totalFine1m = 0;
+        for (int i = 0; i < 16; i++, frame++) {
+            NestedMonotoneResidencyController.StepResult step = controller.stepFrame(frame, fineCam, l0Mask, ds);
+            int fineInFrame = 0;
+            for (UploadTicket ut : step.emittedDelta().uploads()) {
+                if (ut.fine1m()) {
+                    fineInFrame++;
+                }
+            }
+            maxFine1mInSingleFrame = Math.max(maxFine1mInSingleFrame, fineInFrame);
+            totalFine1m += fineInFrame;
+        }
+        assertTrue(totalFine1m > 0, "Warm paced fine1m upgrades must still make forward progress");
+        assertTrue(maxFine1mInSingleFrame <= CutSetSolverPacingState.WARM_CRUISE_FINE1M_UPLOAD_CAP,
+                "Warm cruise fine1m uploads per frame must be <= "
+                        + CutSetSolverPacingState.WARM_CRUISE_FINE1M_UPLOAD_CAP + ", got " + maxFine1mInSingleFrame);
+
+        // Verify pure L0 addition hides L1 without breaking subsequent L0 removal unhide/backfill!
+        l0Mask.setSectionState(5, 4, 0, true, false);
+        controller.stepFrame(frame++, fineCam, l0Mask, ds);
+        long l1Key2m = PackedNodeKey.withTier(PackedNodeKey.packLod0(5, 4, 0), ResidencyTier.L1_2M);
+        long l1Key1m = PackedNodeKey.withTier(PackedNodeKey.packLod0(5, 4, 0), ResidencyTier.L1_1M);
+        assertFalse(arena.isActive(l1Key2m) || arena.isActive(l1Key1m),
+                "L0 addition must suppress overlapping L1 immediately");
+
+        l0Mask.setSectionState(5, 4, 0, false, false);
+        controller.stepFrame(frame, fineCam, l0Mask, ds);
+        assertTrue(arena.isActive(l1Key2m) || arena.isActive(l1Key1m),
+                "L0 removal after pure additions must still immediately unhide/backfill L1 with zero hole");
+    }
 }

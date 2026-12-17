@@ -142,7 +142,9 @@ public final class SectionVisibilityTraverser {
         int effectiveMaxFrustumDist = Math.max(effectiveBfsDist, view.maxFrustumDistance());
         int outCount = 0;
 
-        if (view.bypassCaveCulling()) {
+        if (view.bypassCaveCulling()
+                || (!view.cameraUnderSolidRoofHint()
+                        && !isCameraUnderSolidRoofDirect(arena, bound, camSecX, camSecY, camSecZ))) {
             int camSlot = arena.findSectionSlot(camSecX, camSecY, camSecZ);
             if (camSlot >= 0 && camSlot < bound) {
                 outCount = emitSlotWithContinuations(arena, bound, camSlot, stamp, renderFilter, outSlots, outCount);
@@ -328,6 +330,26 @@ public final class SectionVisibilityTraverser {
         }
         int ideal = camSecY - (WINDOW_DIM_Y / 2);
         return Math.clamp(ideal, resMinY, resMaxY - WINDOW_DIM_Y + 1);
+    }
+
+    private static boolean isCameraUnderSolidRoofDirect(
+            VmaRegionArena arena, int bound, int camSecX, int camSecY, int camSecZ) {
+        boolean hasOpaqueEmpty = arena.opaqueEmptyCount() > 0;
+        for (int dy = 1; dy < WINDOW_DIM_Y; dy++) {
+            int sy = camSecY + dy;
+            int slot = arena.findSectionSlot(camSecX, sy, camSecZ);
+            if (slot >= 0 && slot < bound) {
+                if (!arena.isSlotHidden(slot)
+                        && arena.visibilityMask(slot) == SectionVisibilityBuilder.NONE_VISIBLE) {
+                    return true;
+                }
+            } else if (hasOpaqueEmpty
+                    && arena.emptySectionVisibilityMask(camSecX, sy, camSecZ)
+                            == SectionVisibilityBuilder.NONE_VISIBLE) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean isCameraUnderSolidRoof(VmaRegionArena arena, int camLy) {

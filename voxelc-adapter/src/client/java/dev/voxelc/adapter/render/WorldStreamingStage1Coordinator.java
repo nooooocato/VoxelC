@@ -222,6 +222,11 @@ public final class WorldStreamingStage1Coordinator {
                     public boolean isRetainedLod0Column(int cx, int cz) {
                         return retainedLod0Tracker.isRetained(cx, cz);
                     }
+
+                    @Override
+                    public boolean hasRetainedLod0Columns() {
+                        return retainedLod0Tracker.retainedCount() > 0;
+                    }
                 });
     }
 
@@ -643,7 +648,7 @@ public final class WorldStreamingStage1Coordinator {
         if (vclodReconcilePending && !streamingFrozen && (frameIndex - lastVclodReconcileFrame) >= 16L) {
             vclodReconcilePending = false;
             lastVclodReconcileFrame = frameIndex;
-            streamDriver.scheduler().forceReconcileResidentLods();
+            streamDriver.scheduler().scheduleIncrementalLodReconcile();
         }
         int camCx = Math.floorDiv((int) Math.floor(ringCamX), 16);
         int camCz = Math.floorDiv((int) Math.floor(ringCamZ), 16);

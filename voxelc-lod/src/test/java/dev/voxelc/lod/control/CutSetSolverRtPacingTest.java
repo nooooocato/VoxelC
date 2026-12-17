@@ -445,7 +445,71 @@ final class CutSetSolverRtPacingTest {
         pacing.setSoftNonUrgentBudgetNanos(150_000L);
         pacing.setWarmStrictDeadlineEnabled(true);
         long deadline = pacing.computeSolveDeadlineNanos(now);
-        assertTrue(deadline > now && (deadline - now) <= CutSetSolverPacingState.MAX_SHARED_WARM_SOLVE_BUDGET_NANOS);
+        assertTrue(deadline > now && (deadline - now) <= 150_000L,
+                "Warm solve deadline must honor softNonUrgentBudgetNanos directly without 2x doubling");
         assertEquals(-1L, pacing.remainingPhaseBudgetNanos(now - 1L, 100_000L));
+    }
+
+    @Test
+    void fastFlightMandatoryRingRefineRunsBeforeFallbackAndSkipsConfirmedEmptySkyRoots() {
+        InMemoryHorizonArenaOracle arena = new InMemoryHorizonArenaOracle(
+                new InMemoryHorizonArenaOracle.PoolCapacities(800_000L, 120_000L, 8_192, 4_096, 8_192), 3, true);
+        NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(arena);
+
+        int[] skyFallbackYRangeChecks = {0};
+        CountingDataSource base = new CountingDataSource(0, 3);
+        PyramidDataSource ds = new PyramidDataSource() {
+            @Override
+            public boolean hasNodeData(long k, ResidencyTier tier) {
+                return base.hasNodeData(k, tier);
+            }
+            @Override public int deltaXzU8(long k) { return 0; }
+            @Override public int deltaYU8(long k) { return 0; }
+            @Override public int estimatedVoxelQuads(long k, ResidencyTier t) { return 8; }
+            @Override public int estimatedGeneralQuads(long k, ResidencyTier t) { return 0; }
+            @Override public VclodV5Codec.PageNodeEntry cachedParentEntry(long k) { return base.cachedParentEntry(k); }
+            @Override
+            public boolean hasNonEmptyTerrainInBounds(long k) {
+                return base.hasNonEmptyTerrainInBounds(k);
+            }
+            @Override
+            public boolean isSuperRootConfirmedEmptyAtSlice(long k) {
+                return PackedNodeKey.nodeShift(k) == 4 && PackedNodeKey.ny(k) != 0;
+            }
+            @Override
+            public boolean hasAnyLod1InColumnYRange(int sx, int sz, int minSyInc, int maxSyExc) {
+                if (minSyInc >= 16) {
+                    skyFallbackYRangeChecks[0]++;
+                    return false;
+                }
+                return minSyInc <= 3 && maxSyExc > 0;
+            }
+            @Override public long dataRevision() { return base.revision; }
+        };
+
+        // Warm up resident L4/L3/L2 horizon at (8, 8), then sprint forward at 90 m/s under tight 60 us warm budget.
+        LodDesiredField.CameraFieldInput startCam = cam(8.0, 8.0, 4, 64, 4, false);
+        for (long f = 1L; f <= 8L; f++) {
+            controller.stepFrame(f, startCam, ColumnEmptyMaskView.EMPTY, ds);
+        }
+        assertTrue(controller.cache().residentNodeCount() > 16);
+
+        controller.setFrameNonUrgentBudgetNanos(60_000L);
+        boolean refinedForwardToLod1 = false;
+        for (int step = 1; step <= 12; step++) {
+            LodDesiredField.CameraFieldInput sprintCam = cam(8.0, 8.0 + step * 16.0, 4, 64, 4, false);
+            NestedMonotoneResidencyController.StepResult res = controller.stepFrame(
+                    8L + step, sprintCam, ColumnEmptyMaskView.EMPTY, ds);
+            for (UploadTicket ut : res.emittedDelta().uploads()) {
+                if (ut.lodLevel() == 1 && PackedNodeKey.originSectionZ(ut.tieredNodeKey()) >= step) {
+                    refinedForwardToLod1 = true;
+                }
+            }
+        }
+        assertTrue(controller.pacingState().isFastFlightActive(), "Fast flight detector must engage during 90 m/s sprint");
+        assertTrue(refinedForwardToLod1,
+                "Mandatory forward-cone LOD refinement to L1 must commit during fast flight even under tight 60 us warm budget");
+        assertEquals(0, skyFallbackYRangeChecks[0],
+                "Confirmed-empty sky slices (ny=+1) must never enter fallback L1 column scanning");
     }
 }

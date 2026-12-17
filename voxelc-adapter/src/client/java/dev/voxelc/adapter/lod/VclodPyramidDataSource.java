@@ -174,6 +174,33 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
     }
 
     @Override
+    public boolean hasAnyLod1InColumnYRange(int sx, int sz, int minSyInclusive, int maxSyExclusive) {
+        int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
+        int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
+        if (!diskCache.isRegionLoadedInRam(rx, rz)) {
+            if (diskCache.hasPersistedRegion(rx, rz)) {
+                diskCache.requestAsyncLod1RegionLoad(rx, rz);
+            }
+            return false;
+        }
+        return diskCache.mayHaveRenderableLod1InColumnRange(sx, sz, minSyInclusive, maxSyExclusive);
+    }
+
+    @Override
+    public boolean isSuperRootConfirmedEmptyAtSlice(long canonicalRootKey) {
+        long canonical = PackedNodeKey.stripTier(canonicalRootKey);
+        int shift = PackedNodeKey.nodeShift(canonical);
+        if (shift < 2) {
+            return false;
+        }
+        int px = PackedNodeKey.originSectionX(canonical) >> 4;
+        int pz = PackedNodeKey.originSectionZ(canonical) >> 4;
+        return diskCache.hasPyramidPage(shift, px, pz)
+                && !diskCache.mightHaveNonEmptyNy(shift, px, pz, PackedNodeKey.ny(canonical))
+                && !diskCache.hasDirtyLod1Page(px, pz);
+    }
+
+    @Override
     public boolean hasAnyDataInPage(int pageX, int pageZ) {
         return diskCache.hasAnyDataInPage(pageX, pageZ);
     }

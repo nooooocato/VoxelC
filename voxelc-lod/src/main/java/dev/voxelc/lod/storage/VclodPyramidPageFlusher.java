@@ -437,6 +437,9 @@ final class VclodPyramidPageFlusher {
                 int rz = VclodQuadrantFraming.quadrantZFromPage(pageZ, q);
                 List<VclodV5Codec.PageNodeEntry> qMerged = resolveQuadrantLod1ForFlush(
                         store, scope, page.quadrant(q), rx, rz, deltaByQuad[q]);
+                if (closing.get()) {
+                    return new PreEncodeBatch(List.of(), nyMasks, 0);
+                }
                 resolvedQuads[q] = qMerged;
                 if (qMerged.isEmpty()) {
                     if (store.hasPage(1, rx, rz)) {
@@ -618,6 +621,33 @@ final class VclodPyramidPageFlusher {
         return flushed;
     }
 
+    /** Prioritized close-time LOD 1 sync flush strictly bounded by {@code flushDeadlineNs}; returns dropped quadrant count. */
+    int flushScopeOnClose(VclodRegionScopeState scope, long flushDeadlineNs) {
+        if (scope == null || scope.dirtyPages.isEmpty()) {
+            return 0;
+        }
+        List<PyramidPageRecord> prioritized = new ArrayList<>(scope.dirtyPages.values());
+        prioritized.sort((a, b) -> {
+            int syncCmp = Boolean.compare(b.hasSyncEdit, a.hasSyncEdit);
+            return syncCmp != 0 ? syncCmp : Long.compare(a.earliestDirtyNanos(), b.earliestDirtyNanos());
+        });
+        int droppedTail = 0;
+        for (PyramidPageRecord page : prioritized) {
+            if (!page.hasSyncEdit && isWarmRewriteDeferred(scope, page)) {
+                continue;
+            }
+            if (System.nanoTime() >= flushDeadlineNs) {
+                droppedTail += page.dirtyQuadrantCount();
+                continue;
+            }
+            flushPageSyncWithinDeadline(scope, page, true, true, flushDeadlineNs);
+            if (page.isAnyDirty()) {
+                droppedTail += page.dirtyQuadrantCount();
+            }
+        }
+        return droppedTail;
+    }
+
     int flushPageSync(
             VclodRegionScopeState scope,
             PyramidPageRecord page,
@@ -664,6 +694,12 @@ final class VclodPyramidPageFlusher {
                 long skippedBefore = store.totalPagesSkippedUnchanged();
                 long bytesBefore = store.totalBytesWritten();
                 if (!writeSnapshotToStore(scope, store, page, snap, lod1OnlyExitMode, deadlineNanos)) {
+                    long partialWrites = store.totalPagesWritten() - writesBefore;
+                    long partialBytes = store.totalBytesWritten() - bytesBefore;
+                    if (partialWrites > 0L) {
+                        totalDiskWrites.addAndGet(partialWrites);
+                        totalBytesWritten.addAndGet(partialBytes);
+                    }
                     return 0;
                 }
                 boolean rollupComplete = !lod1OnlyExitMode && (allowWhileClosing || !closing.get());
@@ -956,19 +992,26 @@ final class VclodPyramidPageFlusher {
         // During live flight, defer small passive/ambient rewrites on warm pre-existing pages (>= 24 KiB compressed),
         // while draining genuinely new or heavily mutated in-RD pages in 3-6 s so they persist in the background
         // (~1.0x write-amp) rather than accumulating a synchronous flush tail at close().
+        boolean virginFrontierPage = !pagePersisted;
         boolean inRdAsyncQuietSettled = liveAsyncMode
                 && liveRenderDistanceChunks >= 0
                 && !dirtyOutsideRd
                 && latestDirtyNanos != Long.MIN_VALUE
                 && !warmDeltaDeferred
                 && (!pagePersisted || totalDirtyBytes >= minWarmDirty || !warmAgeUnderCap)
-                && (nowNanos - latestDirtyNanos) >= Math.max(flushAgeNanos, asyncPartialQuietSettleNanos * 2L);
+                && (nowNanos - latestDirtyNanos) >= (virginFrontierPage
+                        ? Math.min(flushAgeNanos, Math.max(asyncPartialQuietSettleNanos, 1_500_000_000L))
+                        : Math.max(flushAgeNanos, asyncPartialQuietSettleNanos * 2L));
         boolean ageDue;
         if (liveRenderDistanceChunks >= 0) {
             boolean holdInRdLonger = liveAsyncMode && !dirtyOutsideRd && !page.hasSyncEdit;
-            long effectiveQuietAge = flushAgeNanos;
+            long effectiveQuietAge = (liveAsyncMode && virginFrontierPage)
+                    ? Math.min(flushAgeNanos, Math.max(asyncPartialQuietSettleNanos, 1_500_000_000L))
+                    : flushAgeNanos;
             long maxAgeNanos = holdInRdLonger
-                    ? Math.max(flushAgeNanos * 2L, 5_000_000_000L)
+                    ? (virginFrontierPage
+                            ? Math.min(Math.max(flushAgeNanos, 3_500_000_000L), 4_000_000_000L)
+                            : Math.max(flushAgeNanos * 2L, 5_000_000_000L))
                     : Math.max(flushAgeNanos, flushAgeNanos * 4L);
             boolean quietAgeDue = latestDirtyNanos != Long.MIN_VALUE
                     && !warmDeltaDeferred
@@ -1228,6 +1271,9 @@ final class VclodPyramidPageFlusher {
             PyramidPageRecord page, List<VclodV5Codec.PageNodeEntry>[] alreadyResolved) {
         List<VclodV5Codec.PageNodeEntry> all = new ArrayList<>();
         for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
+            if (closing.get()) {
+                return List.of();
+            }
             if (alreadyResolved[q] != null) {
                 for (VclodV5Codec.PageNodeEntry n : alreadyResolved[q]) {
                     if (!CanonicalColumnSectionCarrier.isTombstone(n)) {

@@ -114,7 +114,7 @@ public final class CutSetMaskSolver {
     ) {
     }
 
-    private record RefineColumnGroup(
+    record RefineColumnGroup(
             List<RefineCandidate> members,
             boolean fine1mUpgrade,
             boolean anyZoomBoosted,
@@ -277,25 +277,37 @@ public final class CutSetMaskSolver {
         int safePauseBoundedCap = (int) Math.floor(physicalBudget * (safeHeadroomFrac / totalHeadroomFrac));
         int phase6Physical = Math.min(remainingPhysical, Math.max(pacedBudget, safePauseBoundedCap));
         boolean hadPhase6RootUploads = false;
+        List<Long> missingFallbackRoots = new ArrayList<>(8);
+        boolean[] rootPending = {false};
         if (!directive.admissionPaused() && pacedBudget > 0) {
             int beforeRoots = uploads.size();
             pacedBudget = admitNewInHorizonRoots(
                     frameIndex, camera, radii, mask, dataSource, dataRevisionChanged, cache, rootScanner,
-                    pacing, solveDeadlineNanos, pacedBudget, phase6Physical,
+                    pacedBudget, phase6Physical, missingFallbackRoots, rootPending,
                     uploads, plannedUploads, plannedReparents, uploadedKeySet, hideSet, unhideSet, plannedHides, retireSet,
-                    stats, pendingWork);
+                    stats);
             int addedRoots = uploads.size() - beforeRoots;
             hadPhase6RootUploads = addedRoots > 0;
             phase6Physical = Math.max(0, phase6Physical - addedRoots);
         }
 
         if (directive.allowRefinement() && pacedBudget > 0) {
+            int beforeRefine = uploads.size();
             admitPacedRefinements(
                     frameIndex, camera, radii, mask, dataSource, dataRev, dataRevisionChanged,
                     cache, directive, pacing, solveStartNanos, solveDeadlineNanos, hadPhase6RootUploads,
                     pacedBudget, phase6Physical, zoomExtraCount, hasFallbackL1Roots,
                     uploads, plannedUploads, plannedReparents, uploadedKeySet, hideSet, plannedHides, retireSet,
                     stats, pendingWork);
+            pacedBudget = Math.max(0, pacedBudget - (uploads.size() - beforeRefine));
+        }
+
+        if (!directive.admissionPaused()) {
+            int rootShift = camera.maxActiveLod() <= 1 ? 0 : camera.maxActiveLod();
+            RootHorizonGridScanner.admitDeferredFallbackLod1Roots(
+                    rootScanner, missingFallbackRoots, rootShift, frameIndex, camera, radii, mask,
+                    dataSource, dataRevisionChanged, cache, pacing, solveDeadlineNanos, pacedBudget,
+                    uploads, plannedUploads, uploadedKeySet, hideSet, retireSet, rootPending, pendingWork);
         }
 
         CutSetCowReplacementPlanner.pruneUploadsUnderRetiredAncestors(
@@ -621,10 +633,10 @@ public final class CutSetMaskSolver {
             boolean dataRevisionChanged,
             PyramidResidencyCache cache,
             RootHorizonGridScanner rootScanner,
-            CutSetSolverPacingState pacing,
-            long solveDeadlineNanos,
             int budget,
             int physicalBudget,
+            List<Long> missingRootBlocksForL1Fallback,
+            boolean[] rootPending,
             List<UploadTicket> uploads,
             List<PlannedUpload> plannedUploads,
             List<PlannedReparent> plannedReparents,
@@ -633,15 +645,12 @@ public final class CutSetMaskSolver {
             PrimitiveLongHashSet unhideSet,
             List<PlannedHide> plannedHides,
             PrimitiveLongHashSet retireSet,
-            int[] stats,
-            boolean[] pendingWork) {
+            int[] stats) {
         int rootShift = camera.maxActiveLod() <= 1 ? 0 : camera.maxActiveLod();
         ResidencyTier rootTier = rootShift == 0 ? ResidencyTier.L1_2M : ResidencyTier.SUPER;
         int rootExtSec = 1 << rootShift;
 
         List<RootHorizonGridScanner.RootCandidate> candidates = new ArrayList<>();
-        List<Long> missingRootBlocksForL1Fallback = new ArrayList<>(8);
-        boolean[] rootPending = {false};
         if (rootScanner != null) {
             rootScanner.scanCandidates(
                     rootShift, rootTier, rootExtSec, camera, radii, mask, dataSource, dataRevisionChanged,
@@ -795,27 +804,10 @@ public final class CutSetMaskSolver {
             }
         }
 
-        if (!missingRootBlocksForL1Fallback.isEmpty()
-                || (rootScanner != null && rootScanner.hasPendingRemovedColumns(mask))) {
-            long fbBudgetNs = (pacing != null && solveDeadlineNanos > 0L)
-                    ? Math.max(1L, pacing.remainingPhaseBudgetNanos(
-                            solveDeadlineNanos, RootHorizonGridScanner.DEFAULT_FALLBACK_TIME_BUDGET_NANOS))
-                    : 0L;
-            remaining = rootScanner != null
-                    ? rootScanner.admitBoundedFallbackLod1RootsPaced(
-                            missingRootBlocksForL1Fallback, rootShift, frameIndex, camera, radii, mask,
-                            dataSource, dataRevisionChanged, cache, remaining, uploads, plannedUploads,
-                            uploadedKeySet, hideSet, retireSet, rootPending, fbBudgetNs)
-                    : RootHorizonGridScanner.admitBoundedFallbackLod1Roots(
-                            missingRootBlocksForL1Fallback, rootShift, frameIndex, camera, radii, mask,
-                            dataSource, cache, remaining, uploads, plannedUploads,
-                            uploadedKeySet, hideSet, retireSet, rootPending);
-        }
-        if (rootPending[0]) {
-            pendingWork[0] = true;
-        }
-        if (rootScanner != null) {
-            rootScanner.finishRootAdmissionPass(!rootPending[0]);
+        if (rootScanner != null && remaining > 0 && rootScanner.hasPendingRemovedColumns(mask)) {
+            remaining = rootScanner.admitPriorityHandoffLod1Roots(
+                    rootShift, frameIndex, camera, radii, mask, dataSource, cache, remaining,
+                    uploads, plannedUploads, uploadedKeySet, hideSet, retireSet, rootPending);
         }
         return remaining;
     }
@@ -847,12 +839,13 @@ public final class CutSetMaskSolver {
             PrimitiveLongHashSet retireSet,
             int[] stats,
             boolean[] pendingWork) {
+        boolean fastFlight = pacing != null && pacing.isFastFlightActive();
         if (pacing != null) {
             if (!pacing.shouldRunPacedRefineSweep(
                     camera, radii, cache.mutationVersion(), dataRev, dataRevisionChanged, hadPhase6RootUploads)) {
                 return;
             }
-            if (!camera.zoomActive()
+            if (!camera.zoomActive() && !fastFlight
                     && ((hadPhase6RootUploads && uploads.size() >= 16 && pacing.isNonUrgentBudgetExceeded(solveStartNanos))
                             || (solveDeadlineNanos > 0L && System.nanoTime() >= solveDeadlineNanos))) {
                 pacing.recordSoftBudgetDeferral();
@@ -864,7 +857,7 @@ public final class CutSetMaskSolver {
         List<RefineCandidate> candidates = CutSetTreeQueries.collectRefineCandidates(
                 cache, camera, radii, dataSource, dataRev, pacing, solveDeadlineNanos, retireSet, hideSet);
 
-        List<RefineColumnGroup> groups = groupRefineCandidatesByColumn(candidates);
+        List<RefineColumnGroup> groups = CutSetTreeQueries.groupRefineCandidatesByColumn(candidates);
         int[] counters = {budget, physicalBudget, currentZoomExtra, 0}; // [remaining, remPhysical, zoomExtra, structuralCommitted]
         boolean[] refinePending = {false};
         boolean immediateBacklog = false;
@@ -874,6 +867,9 @@ public final class CutSetMaskSolver {
                         ? pacing.remainingPhaseBudgetNanos(solveDeadlineNanos, pacing.refineCommitBudgetNanos())
                         : pacing.refineCommitBudgetNanos())
                 : 0L;
+        if (fastFlight && commitBudgetNs < CutSetSolverPacingState.FAST_FLIGHT_MIN_REFINE_COMMIT_BUDGET_NANOS) {
+            commitBudgetNs = CutSetSolverPacingState.FAST_FLIGHT_MIN_REFINE_COMMIT_BUDGET_NANOS;
+        }
         long commitStartNs = commitBudgetNs > 0L ? System.nanoTime() : 0L;
         for (RefineColumnGroup group : groups) {
             if (counters[0] <= 0) {
@@ -881,7 +877,15 @@ public final class CutSetMaskSolver {
                 immediateBacklog = true;
                 break;
             }
-            if ((commitBudgetNs < 0L && !camera.zoomActive())
+            if (group.fine1mUpgrade() && solveDeadlineNanos > 0L && System.nanoTime() >= solveDeadlineNanos) {
+                if (pacing != null) {
+                    pacing.recordSoftBudgetDeferral();
+                }
+                refinePending[0] = true;
+                immediateBacklog = true;
+                break;
+            }
+            if ((commitBudgetNs < 0L && !camera.zoomActive() && !fastFlight)
                     || (commitBudgetNs > 0L && counters[3] > 0 && (System.nanoTime() - commitStartNs) >= commitBudgetNs)) {
                 pacing.recordSoftBudgetDeferral();
                 refinePending[0] = true;
@@ -902,42 +906,6 @@ public final class CutSetMaskSolver {
                     || (refinePending[0] && (dataRev == 0L || cache.retiringQuarantineCount() > 0));
             pacing.recordRefineSweep(camera, radii, cache.mutationVersion(), dataRev, retryNextFrame);
         }
-    }
-
-    private static List<RefineColumnGroup> groupRefineCandidatesByColumn(List<RefineCandidate> candidates) {
-        if (candidates.isEmpty()) {
-            return List.of();
-        }
-        Map<Long, List<RefineCandidate>> byCol = new LinkedHashMap<>();
-        for (RefineCandidate cand : candidates) {
-            long groupKey = horizontalColumnGroupKey(cand.node().canonicalKey, cand.fine1mUpgrade());
-            byCol.computeIfAbsent(groupKey, _ -> new ArrayList<>(4)).add(cand);
-        }
-        List<RefineColumnGroup> groups = new ArrayList<>(byCol.size());
-        for (List<RefineCandidate> members : byCol.values()) {
-            boolean fine1m = members.get(0).fine1mUpgrade();
-            boolean anyZoom = false;
-            double minDist = Double.POSITIVE_INFINITY;
-            for (RefineCandidate c : members) {
-                anyZoom |= c.desired().zoomBoosted();
-                if (c.desired().nearestDistMeters() < minDist) {
-                    minDist = c.desired().nearestDistMeters();
-                }
-            }
-            groups.add(new RefineColumnGroup(members, fine1m, anyZoom, minDist));
-        }
-        groups.sort((a, b) -> {
-            // Mandatory LOD-ring refinements (L4->L3->L2->L1) strictly precede optional L1_2M->L1_1M polish
-            // so close fine1m upgrades never starve approaching L2->L1 ring boundaries during 90 m/s flight.
-            if (a.fine1mUpgrade() != b.fine1mUpgrade()) {
-                return a.fine1mUpgrade() ? 1 : -1;
-            }
-            if (a.anyZoomBoosted() != b.anyZoomBoosted()) {
-                return a.anyZoomBoosted() ? -1 : 1;
-            }
-            return Double.compare(a.minDistMeters(), b.minDistMeters());
-        });
-        return groups;
     }
 
     private static void tryCommitRefineColumnGroup(

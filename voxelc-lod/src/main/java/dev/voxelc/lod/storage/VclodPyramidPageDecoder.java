@@ -279,6 +279,9 @@ final class VclodPyramidPageDecoder {
         int decodedMask = 0;
         boolean hasAnyLod1Quadrant = false;
         for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
+            if (closing.get()) {
+                return;
+            }
             int rx = VclodQuadrantFraming.quadrantXFromPage(page.pageX, q);
             int rz = VclodQuadrantFraming.quadrantZFromPage(page.pageZ, q);
             if (store.hasPage(1, rx, rz)) {
@@ -292,6 +295,9 @@ final class VclodPyramidPageDecoder {
         }
         if (fullMultiLod) {
             for (int lod = 2; lod <= 4; lod++) {
+                if (closing.get()) {
+                    return;
+                }
                 if (store.hasPage(lod, page.pageX, page.pageZ)
                         && store.loadPageConcurrent(lod, page.pageX, page.pageZ, scope.idResolver, null, false, scratch)
                         && scratch.outcome().hit()) {

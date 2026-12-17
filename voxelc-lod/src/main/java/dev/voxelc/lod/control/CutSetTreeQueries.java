@@ -3,7 +3,9 @@ package dev.voxelc.lod.control;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.ResidencyTier;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Pure stateless residency-tree queries, union-AABB L0 reconciliation, and rolling-slice
@@ -301,14 +303,26 @@ final class CutSetTreeQueries {
         int scanCap = pacing != null ? pacing.beginRefineSlice(n, zoomActive) : n;
         boolean rollingSlice = pacing != null && scanCap < n;
         int start = rollingSlice ? Math.floorMod(pacing.refineCursor(), n) : 0;
+        boolean fastFlight = pacing != null && pacing.isFastFlightActive();
         long scanBudgetNs = rollingSlice
                 ? (solveDeadlineNanos > 0L
                         ? pacing.remainingPhaseBudgetNanos(solveDeadlineNanos, pacing.refineScanBudgetNanos())
                         : pacing.refineScanBudgetNanos())
                 : 0L;
+        boolean skipOptionalFine1m = false;
         if (scanBudgetNs < 0L) {
-            pacing.recordSoftBudgetDeferral();
-            return List.of();
+            if (!fastFlight && !zoomActive) {
+                pacing.recordSoftBudgetDeferral();
+                return List.of();
+            }
+            // During fast flight or zoom, guarantee a bounded mandatory LOD-ring scan (L4->L3->L2->L1)
+            // while skipping optional fine1m upgrades so forward-cone rings never lag.
+            scanBudgetNs = CutSetSolverPacingState.FAST_FLIGHT_MIN_REFINE_SCAN_BUDGET_NANOS;
+            skipOptionalFine1m = true;
+        } else if (fastFlight && scanBudgetNs > 0L
+                && scanBudgetNs < CutSetSolverPacingState.FAST_FLIGHT_MIN_REFINE_SCAN_BUDGET_NANOS) {
+            scanBudgetNs = CutSetSolverPacingState.FAST_FLIGHT_MIN_REFINE_SCAN_BUDGET_NANOS;
+            skipOptionalFine1m = true;
         }
         long scanStartNs = scanBudgetNs > 0L ? System.nanoTime() : 0L;
 
@@ -318,7 +332,7 @@ final class CutSetTreeQueries {
         PrimitiveLongHashSet completedCols = rollingSlice ? new PrimitiveLongHashSet(16) : null;
         boolean retireEmpty = retireSet.isEmpty();
         boolean hideEmpty = hideSet.isEmpty();
-        boolean allowFine1m = camera.allowFine1m();
+        boolean allowFine1m = camera.allowFine1m() && !skipOptionalFine1m;
         double r1FineMax = Math.min(radii.r1Fine1mBlocks(), radii.r0Blocks() + 96.0);
         double r1FineMaxSq = r1FineMax * r1FineMax;
 
@@ -996,5 +1010,42 @@ final class CutSetTreeQueries {
             }
         }
         return sawL0 ? CutSetMaskSolver.L0Coverage.ALL_L0 : CutSetMaskSolver.L0Coverage.NONE;
+    }
+
+    static List<CutSetMaskSolver.RefineColumnGroup> groupRefineCandidatesByColumn(
+            List<CutSetMaskSolver.RefineCandidate> candidates) {
+        if (candidates.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, List<CutSetMaskSolver.RefineCandidate>> byCol = new LinkedHashMap<>();
+        for (CutSetMaskSolver.RefineCandidate cand : candidates) {
+            long groupKey = CutSetMaskSolver.horizontalColumnGroupKey(cand.node().canonicalKey, cand.fine1mUpgrade());
+            byCol.computeIfAbsent(groupKey, _ -> new ArrayList<>(4)).add(cand);
+        }
+        List<CutSetMaskSolver.RefineColumnGroup> groups = new ArrayList<>(byCol.size());
+        for (List<CutSetMaskSolver.RefineCandidate> members : byCol.values()) {
+            boolean fine1m = members.get(0).fine1mUpgrade();
+            boolean anyZoom = false;
+            double minDist = Double.POSITIVE_INFINITY;
+            for (CutSetMaskSolver.RefineCandidate c : members) {
+                anyZoom |= c.desired().zoomBoosted();
+                if (c.desired().nearestDistMeters() < minDist) {
+                    minDist = c.desired().nearestDistMeters();
+                }
+            }
+            groups.add(new CutSetMaskSolver.RefineColumnGroup(members, fine1m, anyZoom, minDist));
+        }
+        groups.sort((a, b) -> {
+            // Mandatory LOD-ring refinements (L4->L3->L2->L1) strictly precede optional L1_2M->L1_1M polish
+            // so close fine1m upgrades never starve approaching L2->L1 ring boundaries during 90 m/s flight.
+            if (a.fine1mUpgrade() != b.fine1mUpgrade()) {
+                return a.fine1mUpgrade() ? 1 : -1;
+            }
+            if (a.anyZoomBoosted() != b.anyZoomBoosted()) {
+                return a.anyZoomBoosted() ? -1 : 1;
+            }
+            return Double.compare(a.minDistMeters(), b.minDistMeters());
+        });
+        return groups;
     }
 }

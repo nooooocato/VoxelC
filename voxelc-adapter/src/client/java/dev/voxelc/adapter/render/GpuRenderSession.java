@@ -241,6 +241,11 @@ public final class GpuRenderSession implements AutoCloseable {
         return sectionResidency.isSlotHidden(ownerSlot);
     }
 
+    /** Returns {@code true} iff {@code ownerSlot} is currently active on CPU (false for free and N+3 quarantined slots). */
+    public boolean isSlotActive(int ownerSlot) {
+        return !closed && sectionResidency.isSlotActive(ownerSlot);
+    }
+
     /** Iterates active primary VRAM section slots for read-only diagnostics. */
     public void forEachActivePrimarySlot(IntConsumer consumer) {
         sectionResidency.forEachActivePrimarySlot(consumer);

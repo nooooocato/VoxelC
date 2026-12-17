@@ -85,6 +85,9 @@ final class CowSectionLightHaloPacker {
             boolean hasSkyLight,
             LayerLightEventListener skyListener,
             LayerLightEventListener blockListener,
+            boolean skyAboveResolved,
+            DataLayer carriedSkyDl,
+            int carriedUniformSky,
             int ncx, int nsy, int ncz,
             int sx, int sy, int sz,
             int dx, int dy, int dz,
@@ -114,6 +117,8 @@ final class CowSectionLightHaloPacker {
             sky = 0;
         } else if (cachedSky != null) {
             sky = cachedSky.get(sxLocal, syLocal, szLocal) & 0xF;
+        } else if (skyHit && skyAboveResolved) {
+            sky = carriedSkyDl != null ? (carriedSkyDl.get(sxLocal, 0, szLocal) & 0xF) : carriedUniformSky;
         } else {
             pos.set((sx << 4) + lx, (sy << 4) + ly, (sz << 4) + lz);
             sky = skyListener.getLightValue(pos) & 0xF;
@@ -211,35 +216,48 @@ final class CowSectionLightHaloPacker {
             byte[] skyBytes, boolean extrudeSky, int uniformBlk,
             int lx0, int lx1, int ly0, int ly1, int lz0, int lz1, byte[] outHalo) {
         if (lx0 == 0 && lx1 == 15) {
-            if (uniformBlk == 0) {
-                for (int ly = ly0; ly <= ly1; ly++) {
-                    int skyYOff = (extrudeSky ? 0 : (ly & 15)) << 7;
-                    int yBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE;
-                    for (int lz = lz0; lz <= lz1; lz++) {
-                        int srcBase = skyYOff | ((lz & 15) << 3);
-                        int dst = yBase + (lz + 1) * VoxelSectionSnapshot.HALO_DIM + 1;
-                        for (int b = 0; b < 8; b++) {
-                            int pair = skyBytes[srcBase + b] & 0xFF;
-                            outHalo[dst] = (byte) ((pair & 0x0F) << 4);
-                            outHalo[dst + 1] = (byte) (pair & 0xF0);
-                            dst += 2;
+            byte fullSkyByte = (byte) (0xF0 | uniformBlk);
+            byte zeroSkyByte = (byte) uniformBlk;
+            for (int ly = ly0; ly <= ly1; ly++) {
+                int skyYOff = (extrudeSky ? 0 : (ly & 15)) << 7;
+                int yBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE;
+                for (int lz = lz0; lz <= lz1; lz++) {
+                    int srcBase = skyYOff | ((lz & 15) << 3);
+                    int dst = yBase + (lz + 1) * VoxelSectionSnapshot.HALO_DIM + 1;
+                    int b0 = skyBytes[srcBase] & 0xFF;
+                    int b1 = skyBytes[srcBase + 1] & 0xFF;
+                    int b2 = skyBytes[srcBase + 2] & 0xFF;
+                    int b3 = skyBytes[srcBase + 3] & 0xFF;
+                    int b4 = skyBytes[srcBase + 4] & 0xFF;
+                    int b5 = skyBytes[srcBase + 5] & 0xFF;
+                    int b6 = skyBytes[srcBase + 6] & 0xFF;
+                    int b7 = skyBytes[srcBase + 7] & 0xFF;
+                    if ((b0 | b1 | b2 | b3 | b4 | b5 | b6 | b7) == 0) {
+                        if (uniformBlk != 0) {
+                            Arrays.fill(outHalo, dst, dst + 16, zeroSkyByte);
                         }
+                        continue;
                     }
-                }
-            } else {
-                for (int ly = ly0; ly <= ly1; ly++) {
-                    int skyYOff = (extrudeSky ? 0 : (ly & 15)) << 7;
-                    int yBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE;
-                    for (int lz = lz0; lz <= lz1; lz++) {
-                        int srcBase = skyYOff | ((lz & 15) << 3);
-                        int dst = yBase + (lz + 1) * VoxelSectionSnapshot.HALO_DIM + 1;
-                        for (int b = 0; b < 8; b++) {
-                            int pair = skyBytes[srcBase + b] & 0xFF;
-                            outHalo[dst] = (byte) (((pair & 0x0F) << 4) | uniformBlk);
-                            outHalo[dst + 1] = (byte) ((pair & 0xF0) | uniformBlk);
-                            dst += 2;
-                        }
+                    if ((b0 & b1 & b2 & b3 & b4 & b5 & b6 & b7) == 0xFF) {
+                        Arrays.fill(outHalo, dst, dst + 16, fullSkyByte);
+                        continue;
                     }
+                    outHalo[dst] = (byte) (((b0 & 0x0F) << 4) | uniformBlk);
+                    outHalo[dst + 1] = (byte) ((b0 & 0xF0) | uniformBlk);
+                    outHalo[dst + 2] = (byte) (((b1 & 0x0F) << 4) | uniformBlk);
+                    outHalo[dst + 3] = (byte) ((b1 & 0xF0) | uniformBlk);
+                    outHalo[dst + 4] = (byte) (((b2 & 0x0F) << 4) | uniformBlk);
+                    outHalo[dst + 5] = (byte) ((b2 & 0xF0) | uniformBlk);
+                    outHalo[dst + 6] = (byte) (((b3 & 0x0F) << 4) | uniformBlk);
+                    outHalo[dst + 7] = (byte) ((b3 & 0xF0) | uniformBlk);
+                    outHalo[dst + 8] = (byte) (((b4 & 0x0F) << 4) | uniformBlk);
+                    outHalo[dst + 9] = (byte) ((b4 & 0xF0) | uniformBlk);
+                    outHalo[dst + 10] = (byte) (((b5 & 0x0F) << 4) | uniformBlk);
+                    outHalo[dst + 11] = (byte) ((b5 & 0xF0) | uniformBlk);
+                    outHalo[dst + 12] = (byte) (((b6 & 0x0F) << 4) | uniformBlk);
+                    outHalo[dst + 13] = (byte) ((b6 & 0xF0) | uniformBlk);
+                    outHalo[dst + 14] = (byte) (((b7 & 0x0F) << 4) | uniformBlk);
+                    outHalo[dst + 15] = (byte) ((b7 & 0xF0) | uniformBlk);
                 }
             }
             return;
@@ -280,7 +298,9 @@ final class CowSectionLightHaloPacker {
                     int b6 = blkBytes[srcBase + 6];
                     int b7 = blkBytes[srcBase + 7];
                     if ((b0 | b1 | b2 | b3 | b4 | b5 | b6 | b7) == 0) {
-                        Arrays.fill(outHalo, dst, dst + 16, skyByte);
+                        if (skyByte != 0) {
+                            Arrays.fill(outHalo, dst, dst + 16, skyByte);
+                        }
                         continue;
                     }
                     outHalo[dst] = (byte) (skyHi | (b0 & 0x0F));

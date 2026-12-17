@@ -32,6 +32,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -87,8 +88,9 @@ public final class ClientFrameVramAuditService {
         final boolean strict360 = parseStrict360(req);
         final boolean checkUnbakedMoats = optionalBoolean(req, "checkUnbakedMoats");
 
-        return runOnRenderThreadAsync(() -> collectWorldAuditMeta(cam, checkUnbakedMoats)).thenCompose(meta -> {
-            int maxSlots = Math.clamp(meta.activeMaxSlots(), 1, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS);
+        return runOnRenderThreadAsync(() -> Math.clamp(
+                Math.max(1, framePipeline.gpuSession().maxResidentSections()),
+                1, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS)).thenCompose(maxSlots -> {
             CaptureRequest capReq = CaptureRequest.stageStripWithSlices(
                     safeLabel, false,
                     List.of(
@@ -105,12 +107,27 @@ public final class ClientFrameVramAuditService {
                                     EngineGraphResource.SECTION_METAS,
                                     0L, (long) maxSlots * SectionMetaLayout.BYTE_SIZE)));
 
-            return coordinator.armCapture(capReq).thenApplyAsync(snap -> FrameVramAuditAnalyzer.analyze(
-                    new FrameVramAuditAnalyzer.AuditInput(
-                            snap, meta.camX(), meta.camY(), meta.camZ(),
-                            meta.vanillaRdChunks(), meta.r0XzBlocks(), maxSlots, meta.columns(),
-                            meta.maxAllowedLod(), meta.lodRingRadiiBlocks(), strict360,
-                            meta.dormantHiddenSlots(), checkUnbakedMoats)))
+            AtomicReference<WorldAuditMeta> boundMeta = new AtomicReference<>();
+            return coordinator.armCapture(
+                            capReq,
+                            () -> {
+                                RenderpearlCameraExtractor.CapturedCameraFrame liveCam =
+                                        framePipeline.frameContext().cameraFrame();
+                                boundMeta.set(collectWorldAuditMeta(
+                                        liveCam != null ? liveCam : cam, maxSlots, checkUnbakedMoats));
+                            })
+                    .thenApplyAsync(snap -> {
+                        WorldAuditMeta meta = boundMeta.get();
+                        if (meta == null) {
+                            throw new IllegalStateException("Audit metadata was not captured on bound GPU frame");
+                        }
+                        return FrameVramAuditAnalyzer.analyze(
+                                new FrameVramAuditAnalyzer.AuditInput(
+                                        snap, meta.camX(), meta.camY(), meta.camZ(),
+                                        meta.vanillaRdChunks(), meta.r0XzBlocks(), maxSlots, meta.columns(),
+                                        meta.maxAllowedLod(), meta.lodRingRadiiBlocks(), strict360,
+                                        meta.dormantHiddenSlots(), checkUnbakedMoats));
+                    })
                     .thenCompose(report -> runOnRenderThreadAsync(() -> formatJson(report, buildDefectDetails(report))));
         }).exceptionally(ex -> errorJson("FRAME_AUDIT_FAILED", unwrapMessage(ex)));
     }
@@ -169,19 +186,19 @@ public final class ClientFrameVramAuditService {
     }
 
     private WorldAuditMeta collectWorldAuditMeta(
-            RenderpearlCameraExtractor.CapturedCameraFrame cam, boolean checkUnbakedMoats) {
+            RenderpearlCameraExtractor.CapturedCameraFrame cam, int cappedSlots, boolean checkUnbakedMoats) {
         Minecraft mc = safeMinecraft();
         int rdChunks = 12;
         if (mc != null && mc.options != null) {
             rdChunks = Math.max(2, mc.options.getEffectiveRenderDistance());
         }
         double r0Xz = rdChunks * 16.0 + 16.0;
-        int maxSlots = Math.max(1, framePipeline.gpuSession().maxResidentSections());
-        int cappedSlots = Math.clamp(maxSlots, 1, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS);
         boolean[] dormantHiddenSlots = new boolean[cappedSlots];
         var gpuSession = framePipeline.gpuSession();
+        // Exclude both dormant hidden parents AND already-evicted slots waiting in N+3 deferredFreeRing
+        // whose GPU SECTION_METAS entry still carries FLAG_ACTIVE until 3-frame GPU-safe zeroing drains.
         for (int s = 0; s < cappedSlots; s++) {
-            if (gpuSession.isSlotHidden(s)) {
+            if (!gpuSession.isSlotActive(s) || gpuSession.isSlotHidden(s)) {
                 dormantHiddenSlots[s] = true;
             }
         }
@@ -240,7 +257,9 @@ public final class ClientFrameVramAuditService {
                                 && !CowSectionStreamDriver.isColumnSkyAboveZero(level, cx, cz);
                     }
                     boolean hasVclod = false;
+                    boolean hasLoadedLod1 = false;
                     if (diskCache != null) {
+                        hasLoadedLod1 = diskCache.hasLoadedColumnLod1Data(cx, cz);
                         int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
                         int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
                         if (diskCache.isRegionLoadedInRam(rx, rz)) {
@@ -259,7 +278,7 @@ public final class ClientFrameVramAuditService {
                     boolean retainedForUnbakedHandoff = isRetainedForUnbakedHandoff(
                             checkUnbakedMoats, liveLoaded,
                             !liveLoaded && framePipeline.isRetainedLod0Column(cx, cz),
-                            hasVclod, activelyMoving, cheb, rdChunks);
+                            hasLoadedLod1, activelyMoving, cheb, rdChunks);
                     boolean topSurfaceL0Known = topNonAirSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
                             && l0EmptyMask.isL0Known(cx, topNonAirSy, cz);
                     if (liveLoaded || hasVclod || inActiveTrail || retainedForUnbakedHandoff
@@ -273,7 +292,7 @@ public final class ClientFrameVramAuditService {
         }
         return new WorldAuditMeta(
                 cam.camPosX(), cam.camPosY(), cam.camPosZ(), rdChunks, r0Xz,
-                maxSlots, maxAllowedLod, ringRadii, dormantHiddenSlots, cols);
+                cappedSlots, maxAllowedLod, ringRadii, dormantHiddenSlots, cols);
     }
 
     /**

@@ -1583,22 +1583,21 @@ public final class WorldSectionResidencyTable {
     }
 
     private int findSlot(long key) {
-        int slot = mixHash(key) & mask;
+        byte[] occArr = slotOccupancy;
+        long[] keyArr = keys;
+        int m = mask;
+        int slot = mixHash(key) & m;
         while (true) {
-            byte occ = slotOccupancy[slot];
-            if (occ == SLOT_EMPTY) {
-                return -1;
-            }
-            if (occ == SLOT_OCCUPIED && keys[slot] == key) {
-                return slot;
-            }
-            slot = (slot + 1) & mask;
+            byte occ = occArr[slot];
+            if (occ == SLOT_EMPTY) return -1;
+            if (occ == SLOT_OCCUPIED && keyArr[slot] == key) return slot;
+            slot = (slot + 1) & m;
         }
     }
 
     private int findOrInsertSlot(long key) {
-        if ((usedSlots + 1) * 10 >= keys.length * 7) {
-            rehash(size * 2 >= keys.length ? keys.length * 2 : keys.length);
+        if ((usedSlots + 1) * 2 >= keys.length) {
+            rehash(size * 3 >= keys.length ? keys.length * 2 : keys.length);
         }
         int slot = mixHash(key) & mask;
         int firstTombstone = -1;
@@ -1685,7 +1684,7 @@ public final class WorldSectionResidencyTable {
     }
 
     static int mixHash(long k) {
-        long h = k * 0x9E3779B97F4A7C15L;
-        return (int) (h ^ (h >>> 32));
+        long h = (k ^ (k >>> 33)) * 0xff51afd7ed558ccdL;
+        return (int) (h ^ (h >>> 33));
     }
 }

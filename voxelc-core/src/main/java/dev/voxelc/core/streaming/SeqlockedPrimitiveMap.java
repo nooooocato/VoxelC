@@ -108,14 +108,16 @@ final class SeqlockedPrimitiveMap {
     }
 
     private static int findSlot(BucketArrays t, long key) {
+        byte[] occArr = t.occupancy;
+        long[] keyArr = t.keys;
         int m = t.mask;
         int slot = WorldSectionResidencyTable.mixHash(key) & m;
         for (int probes = 0; probes <= m; probes++) {
-            byte occ = t.occupancy[slot];
+            byte occ = occArr[slot];
             if (occ == SLOT_EMPTY) {
                 return -1;
             }
-            if (occ == SLOT_OCCUPIED && t.keys[slot] == key) {
+            if (occ == SLOT_OCCUPIED && keyArr[slot] == key) {
                 return slot;
             }
             slot = (slot + 1) & m;
@@ -125,8 +127,8 @@ final class SeqlockedPrimitiveMap {
 
     private int findOrInsertSlot(long key) {
         BucketArrays t = table;
-        if ((usedSlots + 1) * 10 >= t.keys.length * 7) {
-            t = rehash(size * 2 >= t.keys.length ? t.keys.length * 2 : t.keys.length);
+        if ((usedSlots + 1) * 2 >= t.keys.length) {
+            t = rehash(size * 3 >= t.keys.length ? t.keys.length * 2 : t.keys.length);
         }
         int m = t.mask;
         int slot = WorldSectionResidencyTable.mixHash(key) & m;

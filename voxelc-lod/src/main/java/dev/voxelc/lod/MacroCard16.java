@@ -73,6 +73,9 @@ public final class MacroCard16 {
 
     /** MaterialKey suffix for {@code K3a} reload-baked {@code 1.0 m} wooden fence cutout panels. */
     public static final String FENCE_LOD1_SUFFIX = "#fence_lod1";
+    private static final int DIAG_A_OCT16_SHIFTED = Oct16NormalCodec.encodeOct16(0.7071f, 0.0f, -0.7071f) << 16;
+    private static final int DIAG_B_OCT16_SHIFTED = Oct16NormalCodec.encodeOct16(0.7071f, 0.0f, 0.7071f) << 16;
+    private static final float[] INV_POW2 = {1.0f, 0.5f, 0.25f, 0.125f};
 
     private MacroCard16() {
     }
@@ -307,6 +310,22 @@ public final class MacroCard16 {
     public static void expandCardToGeneralQuadBuffer(
             int w0, int w1, int w2, int w3, int runtimeMatId,
             MacroVoxelDownsampler.MaterialUvLookup uvLookup, float[] uvScratch4, ByteBuffer dst) {
+        float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;
+        if (uvLookup != null && runtimeMatId > 0) {
+            float[] uv = uvScratch4 != null && uvScratch4.length >= 4 ? uvScratch4 : new float[4];
+            if (uvLookup.resolveAtlasUv(runtimeMatId, uv)) {
+                u0 = uv[0];
+                v0 = uv[1];
+                u1 = uv[2];
+                v1 = uv[3];
+            }
+        }
+        expandCardWithResolvedUv(w0, w1, w2, w3, runtimeMatId, u0, v0, u1, v1, dst);
+    }
+
+    private static void expandCardWithResolvedUv(
+            int w0, int w1, int w2, int w3, int runtimeMatId,
+            float u0, float v0, float u1, float v1, ByteBuffer dst) {
         int orient = unpackOrient3(w0);
         int biasMode = unpackBiasMode2(w0);
         float ox = unpackOxQ(w0) * QUARTER_METER;
@@ -378,49 +397,30 @@ public final class MacroCard16 {
                 | (unpackEmissive(w3) ? GeneralQuadLayout.META_EMISSIVE_PROTECT : 0)
                 | ((runtimeMatId & 0xFFFF) << GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT);
 
-        // Preserve full-range MacroCard16 dSurv8 (exp2(code * 0.0625), 0 -> 0xFF always-keep, 1..254 up to ~62 km)
-        // directly in the GPU survival slot so P2 (520 m) and P3 even (650 m) are never truncated at 512 m.
         int rawSurv8 = unpackDSurv8(w2);
         int gpuSurvKey = rawSurv8 == 0 ? BskSurvivalCodec.KEY_ALWAYS_KEEP : Math.clamp(rawSurv8, 1, 254);
         int tint = unpackTintRgb24(w2);
         int r = (tint >>> 16) & 0xFF;
         int g = (tint >>> 8) & 0xFF;
         int b = tint & 0xFF;
-        int packedColor = 0xFF000000 | (b << 16) | (g << 8) | r; // little-endian RGBA8
+        int packedColor = 0xFF000000 | (b << 16) | (g << 8) | r;
         if (layer2 != GeneralQuadLayout.LAYER_TRANSLUCENT) {
             packedColor = BskSurvivalCodec.packNonTranslucentColorWithKey(packedColor, gpuSurvKey);
         }
 
         int sky4 = unpackSky4(w3);
         int blk4 = unpackBlk4(w3);
-        // GeneralQuad packedLight format: low byte = block light [0..240], high byte = sky light [0..240].
         int packedLight = ((blk4 & 0xF) << 4) | (((sky4 & 0xF) << 4) << 8);
         if (orient >= ORIENT_DIAGONAL_A) {
-            int oct16 = Oct16NormalCodec.encodeOct16(0.7071f, 0.0f,
-                    orient == ORIENT_DIAGONAL_A ? -0.7071f : 0.7071f);
-            packedLight |= (oct16 << 16);
+            packedLight |= (orient == ORIENT_DIAGONAL_A ? DIAG_A_OCT16_SHIFTED : DIAG_B_OCT16_SHIFTED);
         } else if (layer2 == GeneralQuadLayout.LAYER_TRANSLUCENT) {
             packedLight = BskSurvivalCodec.packCardinalTranslucentLightWithKey(packedLight, gpuSurvKey);
         }
 
-        float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;
-        if (uvLookup != null && runtimeMatId > 0) {
-            float[] uv = uvScratch4 != null && uvScratch4.length >= 4 ? uvScratch4 : new float[4];
-            if (uvLookup.resolveAtlasUv(runtimeMatId, uv)) {
-                u0 = uv[0];
-                v0 = uv[1];
-                u1 = uv[2];
-                v1 = uv[3];
-            }
-        }
-        // Vertical cards sweep +Y (bottom v1 -> top v0); UP sweeps -Z (south v1 -> north v0);
-        // DOWN sweeps +Z matching QuadDirection.DOWN blitStSignY=-1 (north v1 -> south v0).
         float uvOriginV = v1;
         float uvAxisVV = v0 - v1;
-        float tileScaleU = 1.0f / (float) (1 << unpackTilePitchLog2U(w3));
-        float tileScaleV = 1.0f / (float) (1 << unpackTilePitchLog2V(w3));
-        int tileSpanU = Math.clamp(Math.round(spanU * tileScaleU), 1, 255);
-        int tileSpanV = Math.clamp(Math.round(spanV * tileScaleV), 1, 255);
+        int tileSpanU = Math.clamp(Math.round(spanU * INV_POW2[unpackTilePitchLog2U(w3)]), 1, 255);
+        int tileSpanV = Math.clamp(Math.round(spanV * INV_POW2[unpackTilePitchLog2V(w3)]), 1, 255);
         int bakedShadeOrAux = (tileSpanU & 0xFF) | ((tileSpanV & 0xFF) << 8);
         int auxFlags = (unpackDepthBias2(w3) & 0xF) << 24;
 
@@ -496,27 +496,38 @@ public final class MacroCard16 {
         int clamped = Math.min(cardCount, cards4.length / INT_STRIDE);
         DirectPackScratch sc = DIRECT_PACK_SCRATCH.get();
         sc.ensureCapacity(clamped);
-        int[] counts = sc.counts;
-        Arrays.fill(counts, 0);
-        int[] validIdx = sc.cardIndices;
         int[] ranks = sc.keys;
         int p0Count = 0;
+        boolean alreadySorted = true;
+        int prevRank = -1;
+        int minRank = 1024;
+        int maxRank = -1;
         for (int i = 0; i < clamped; i++) {
             int base = i * INT_STRIDE;
-            int rank = ((255 - gpuSurvKey(cards4[base + 2])) << 2) | unpackPrio2(cards4[base + 3]);
-            validIdx[i] = i;
+            int prio2 = unpackPrio2(cards4[base + 3]);
+            int rank = ((255 - gpuSurvKey(cards4[base + 2])) << 2) | prio2;
             ranks[i] = rank;
-            counts[rank]++;
-            if (unpackPrio2(cards4[base + 3]) == PRIO_P0_GLASS_PORTAL) {
+            if (rank < prevRank) {
+                alreadySorted = false;
+            }
+            if (rank < minRank) minRank = rank;
+            if (rank > maxRank) maxRank = rank;
+            prevRank = rank;
+            if (prio2 == PRIO_P0_GLASS_PORTAL) {
                 p0Count++;
             }
         }
-        if (clamped > 1) {
+        if (!alreadySorted && clamped > 1) {
+            int[] counts = sc.counts;
             int[] offsets = sc.offsets;
+            for (int i = 0; i < clamped; i++) {
+                counts[ranks[i]]++;
+            }
             int pos = 0;
-            for (int r = 0; r < counts.length; r++) {
+            for (int r = minRank; r <= maxRank; r++) {
                 offsets[r] = pos;
                 pos += counts[r];
+                counts[r] = 0;
             }
             int[] sorted = sc.sortedCardScratch(clamped * INT_STRIDE);
             for (int i = 0; i < clamped; i++) {
@@ -680,14 +691,14 @@ public final class MacroCard16 {
         }
         DirectPackScratch sc = DIRECT_PACK_SCRATCH.get();
         sc.ensureCapacity(clampedCount);
-        int[] counts = sc.counts;
-        Arrays.fill(counts, 0);
         int[] validIdx = sc.cardIndices;
         int[] keys = sc.keys;
         int validCount = 0;
         boolean hasTranslucent = false;
         boolean alreadySorted = true;
         int prevRank = -1;
+        int minRank = 1024;
+        int maxRank = -1;
         int p0Count = 0;
 
         for (int i = 0; i < clampedCount; i++) {
@@ -705,12 +716,9 @@ public final class MacroCard16 {
                 hasTranslucent = true;
             }
             int orient = unpackOrient3(w0);
-            int key;
-            if (layer2 == GeneralQuadLayout.LAYER_TRANSLUCENT && orient >= ORIENT_DIAGONAL_A) {
-                key = BskSurvivalCodec.KEY_ALWAYS_KEEP;
-            } else {
-                key = gpuSurvKey(w2);
-            }
+            int key = (layer2 == GeneralQuadLayout.LAYER_TRANSLUCENT && orient >= ORIENT_DIAGONAL_A)
+                    ? BskSurvivalCodec.KEY_ALWAYS_KEEP
+                    : gpuSurvKey(w2);
             int prio2 = unpackPrio2(w3);
             if (prio2 == PRIO_P0_GLASS_PORTAL) {
                 p0Count++;
@@ -718,10 +726,11 @@ public final class MacroCard16 {
             int rank = ((255 - key) << 2) | prio2;
             validIdx[validCount] = i;
             keys[validCount] = rank;
-            counts[rank]++;
             if (rank < prevRank) {
                 alreadySorted = false;
             }
+            if (rank < minRank) minRank = rank;
+            if (rank > maxRank) maxRank = rank;
             prevRank = rank;
             validCount++;
         }
@@ -730,29 +739,66 @@ public final class MacroCard16 {
         }
         int[] emitOrder = validIdx;
         if (!alreadySorted && validCount > 1) {
-            int[] offsets = sc.offsets;
-            int pos = 0;
-            for (int r = 0; r < counts.length; r++) {
-                offsets[r] = pos;
-                pos += counts[r];
+            if (validCount <= 32) {
+                for (int i = 1; i < validCount; i++) {
+                    int rk = keys[i];
+                    int ci = validIdx[i];
+                    int j = i - 1;
+                    while (j >= 0 && keys[j] > rk) {
+                        keys[j + 1] = keys[j];
+                        validIdx[j + 1] = validIdx[j];
+                        j--;
+                    }
+                    keys[j + 1] = rk;
+                    validIdx[j + 1] = ci;
+                }
+            } else {
+                int[] counts = sc.counts;
+                int[] offsets = sc.offsets;
+                for (int i = 0; i < validCount; i++) {
+                    counts[keys[i]]++;
+                }
+                int pos = 0;
+                for (int r = minRank; r <= maxRank; r++) {
+                    offsets[r] = pos;
+                    pos += counts[r];
+                    counts[r] = 0;
+                }
+                int[] ordered = sc.orderedIndices;
+                for (int i = 0; i < validCount; i++) {
+                    ordered[offsets[keys[i]]++] = validIdx[i];
+                }
+                emitOrder = ordered;
             }
-            int[] ordered = sc.orderedIndices;
-            for (int i = 0; i < validCount; i++) {
-                ordered[offsets[keys[i]]++] = validIdx[i];
-            }
-            emitOrder = ordered;
         }
         int byteLen = validCount * GeneralQuadLayout.BYTE_SIZE;
         ByteBuffer dst = bufferProvider.apply(byteLen);
         dst.position(0).limit(byteLen);
         float[] uvScratch = sc.uvScratch;
+        int cachedMatId = -1;
+        float cU0 = 0.0f, cV0 = 0.0f, cU1 = 1.0f, cV1 = 1.0f;
         for (int i = 0; i < validCount; i++) {
             int base = emitOrder[i] * INT_STRIDE;
             int w0 = cards4[base];
             int w1 = cards4[base + 1];
             int w2 = cards4[base + 2];
             int w3 = cards4[base + 3];
-            expandCardToGeneralQuadBuffer(w0, w1, w2, w3, unpackRuntimeMatId16(w1, w3), uvLookup, uvScratch, dst);
+            int matId = unpackRuntimeMatId16(w1, w3);
+            if (uvLookup != null && matId != cachedMatId) {
+                cachedMatId = matId;
+                if (uvLookup.resolveAtlasUv(matId, uvScratch)) {
+                    cU0 = uvScratch[0];
+                    cV0 = uvScratch[1];
+                    cU1 = uvScratch[2];
+                    cV1 = uvScratch[3];
+                } else {
+                    cU0 = 0.0f;
+                    cV0 = 0.0f;
+                    cU1 = 1.0f;
+                    cV1 = 1.0f;
+                }
+            }
+            expandCardWithResolvedUv(w0, w1, w2, w3, matId, cU0, cV0, cU1, cV1, dst);
         }
         dst.position(0).limit(byteLen);
         outMeta3[0] = validCount;

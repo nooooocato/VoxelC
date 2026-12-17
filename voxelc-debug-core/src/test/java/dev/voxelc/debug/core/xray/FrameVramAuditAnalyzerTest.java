@@ -1349,6 +1349,40 @@ final class FrameVramAuditAnalyzerTest {
         assertTrue(cleanRep.passed(), "Clean L1 replacement without overlapping stale L0 must pass");
         assertEquals(0, cleanRep.lodIntegrity().outsideRdStaleLod0SlotCount());
         assertEquals(0, cleanRep.lodIntegrity().outsideRdStaleLod0PixelCount());
+
+        // 3. Evicted N+3 quarantined slots (still FLAG_ACTIVE in GPU SECTION_METAS for 3 frames with px=0)
+        //    excluded via dormantHiddenSlots produce 0 false staleL0 and 0 false mixedLod, while
+        //    leaving the exact same slots active (unmasked) strictly fails BOTH invariants!
+        byte[] quarantinedMetas = new byte[slots * SectionMetaLayout.BYTE_SIZE];
+        ByteBuffer qmb = ByteBuffer.wrap(quarantinedMetas).order(ByteOrder.LITTLE_ENDIAN);
+        writeMeta(qmb, 1, 2, 3, 0, 16, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        writeMeta(qmb, 2, -11, 3, 0, 8, 1, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        writeMeta(qmb, 3, -11, 3, 0, 8, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0); // quarantined evicted L0
+        writeMeta(qmb, 4, -11, 4, 0, 8, 2, SectionMetaLayout.FLAG_ACTIVE, 0xF0); // quarantined evicted LOD 2
+        CaptureSnapshot quarantinedSnap = new CaptureSnapshot(
+                "quarantined_n_plus_3_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_TRANSLUCENT, trans),
+                Map.of(), visBytes, null, Map.of(), Map.of(), null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_SECTION_METAS, quarantinedMetas));
+        boolean[] dormantOrQuarantined = new boolean[slots];
+        dormantOrQuarantined[3] = true;
+        dormantOrQuarantined[4] = true;
+        FrameVramAuditAnalyzer.AuditReport maskedRep = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        quarantinedSnap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots,
+                        colsClean, 4, ringRadii, false, dormantOrQuarantined, true));
+        assertTrue(maskedRep.passed(), "N+3 quarantined dead slots excluded by dormantHiddenSlots must pass cleanly");
+        assertEquals(0, maskedRep.lodIntegrity().outsideRdStaleLod0SlotCount());
+        assertEquals(0, maskedRep.lodIntegrity().mixedLodColumnCount());
+
+        FrameVramAuditAnalyzer.AuditReport activeLeakRep = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        quarantinedSnap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots,
+                        colsClean, 4, ringRadii, false, null, true));
+        assertFalse(activeLeakRep.passed(), "Truly active overlapping L0 + mixed LOD 1/2 must strictly fail");
+        assertEquals(1, activeLeakRep.lodIntegrity().outsideRdStaleLod0SlotCount());
+        assertEquals(1, activeLeakRep.lodIntegrity().mixedLodColumnCount());
     }
 
     private static void writeMeta(

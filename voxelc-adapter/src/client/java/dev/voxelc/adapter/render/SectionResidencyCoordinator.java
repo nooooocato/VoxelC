@@ -61,6 +61,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private final SectionSortOrder sectionSortOrder = new SectionSortOrder();
     private final VanillaVisibilityBridge vanillaVisibilityBridge;
     private final GpuVisibilityFeedbackController gpuVisibilityFeedback = new GpuVisibilityFeedbackController();
+    private final BlockPos.MutableBlockPos caveProbePos = new BlockPos.MutableBlockPos();
+    private final ReusableSectionOrderSink sectionOrderSink = new ReusableSectionOrderSink();
     private static final DualWatermarkPressureController.ControlConfig LIVE_HORIZON_CONTROL_CONFIG =
             new DualWatermarkPressureController.ControlConfig(
                     DualWatermarkPressureController.DEFAULT_PAUSE_ADMIT_THRESHOLD,
@@ -195,6 +197,10 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
 
     boolean isSlotHidden(int ownerSlot) {
         return arena != null && arena.isSlotHidden(ownerSlot);
+    }
+
+    boolean isSlotActive(int ownerSlot) {
+        return arena != null && arena.isActive(ownerSlot);
     }
 
     boolean isNodeActiveInArena(long tieredNodeKey) {
@@ -600,13 +606,9 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
                 || camSecX != lastRetentionCamSecX || camSecZ != lastRetentionCamSecZ;
         boolean periodicSweepDue = lastRetentionSweepFrame == Long.MIN_VALUE
                 || (frameIndex - lastRetentionSweepFrame) >= 120L;
-        ArenaEvictionListener listener = arenaEvictionListener;
-        boolean retainedSweepDue = liveRdChunks > 0
-                && (frameIndex - lastRetentionSweepFrame) >= 8L
-                && listener != null && listener.hasRetainedLod0Columns();
         lastRetentionCamX = camX;
         lastRetentionCamZ = camZ;
-        if (!inTeleportSweepWindow && !movedChunk && !periodicSweepDue && !retainedSweepDue) {
+        if (!inTeleportSweepWindow && !movedChunk && !periodicSweepDue) {
             return;
         }
         lastRetentionSweepFrame = frameIndex;
@@ -625,6 +627,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         int maxRetainedLod0Dist = liveRdChunks <= 0
                 ? retentionDist
                 : Math.min(retentionDist, effectiveLiveRd + RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS);
+        ArenaEvictionListener listener = arenaEvictionListener;
         ArenaEvictionListener retainedChecker = (!inTeleportSweepWindow
                 && liveRdChunks > 0 && maxUtil < VmaRegionArena.PRESSURE_LOW_WATER
                 && listener != null && listener.hasRetainedLod0Columns()) ? listener : null;
@@ -641,8 +644,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
                 (sx, sy, sz) -> {
                     int rawCheb = Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
                     if (retainedChecker != null && rawCheb > maxLod0Dist && rawCheb <= maxRetainedLod0Dist
-                            && retainedChecker.isRetainedLod0Column(sx, sz)
-                            && !hasActiveLod1AtSection(sx, sy, sz)) {
+                            && retainedChecker.isRetainedLod0Column(sx, sz)) {
                         return maxLod0Dist;
                     }
                     return rawCheb;
@@ -651,12 +653,6 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
             sectionSortDirty = true;
         }
-    }
-
-    private boolean hasActiveLod1AtSection(int sx, int sy, int sz) {
-        long canon = PackedNodeKey.packLod0(sx, sy, sz);
-        return isNodeActiveInArena(PackedNodeKey.withTier(canon, ResidencyTier.L1_2M))
-                || isNodeActiveInArena(PackedNodeKey.withTier(canon, ResidencyTier.L1_1M));
     }
 
     int prepareSectionDispatch(
@@ -769,13 +765,23 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             return;
         }
         if (pendingUploadHybridSlots) {
-            sectionSortOrder.uploadFilteredSlots(
-                    runtime.activeSectionOrder().buffer(), compactDispatchSlots,
-                    dispatchedSections, pciRecordingSink(cmd, runtime));
+            sectionOrderSink.bind(cmd, runtime);
+            try {
+                sectionSortOrder.uploadFilteredSlots(
+                        runtime.activeSectionOrder().buffer(), compactDispatchSlots,
+                        dispatchedSections, sectionOrderSink);
+            } finally {
+                sectionOrderSink.unbind();
+            }
         } else if (pendingUploadFallbackSort) {
-            sectionSortOrder.updateAndUpload(
-                    runtime.activeSectionOrder().buffer(), camX, camY, camZ,
-                    dispatchedSections, arena, pendingPrevSortDirty, pciRecordingSink(cmd, runtime));
+            sectionOrderSink.bind(cmd, runtime);
+            try {
+                sectionSortOrder.updateAndUpload(
+                        runtime.activeSectionOrder().buffer(), camX, camY, camZ,
+                        dispatchedSections, arena, pendingPrevSortDirty, sectionOrderSink);
+            } finally {
+                sectionOrderSink.unbind();
+            }
         }
     }
 
@@ -832,18 +838,38 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         }
     }
 
-    private static SectionSortOrder.ChunkUploadSink pciRecordingSink(
-            VkCommandBuffer cmd, VmaVulkanRuntime runtime) {
-        return (dstBuf, dstOff, data) -> runtime.writeBufferOrUpdate(cmd, runtime.activeSectionOrder(), dstOff, data);
+    private static final class ReusableSectionOrderSink implements SectionSortOrder.ChunkUploadSink {
+        private VkCommandBuffer cmd;
+        private VmaVulkanRuntime runtime;
+
+        void bind(VkCommandBuffer cmd, VmaVulkanRuntime runtime) {
+            this.cmd = cmd;
+            this.runtime = runtime;
+        }
+
+        void unbind() {
+            this.cmd = null;
+            this.runtime = null;
+        }
+
+        @Override
+        public void updateBuffer(long dstBuffer, long dstOffset, java.nio.ByteBuffer data) {
+            runtime.writeBufferOrUpdate(cmd, runtime.activeSectionOrder(), dstOffset, data);
+        }
     }
 
-    private static boolean shouldBypassCaveCulling(Minecraft mc, double camX, double camY, double camZ) {
+    private boolean shouldBypassCaveCulling(Minecraft mc, double camX, double camY, double camZ) {
         if (mc == null || mc.level == null) {
             return false;
         }
         if (!mc.smartCull || (mc.player != null && mc.player.isSpectator())) {
             return true;
         }
-        return mc.level.getBlockState(BlockPos.containing(camX, camY, camZ)).isSolidRender();
+        int by = (int) Math.floor(camY);
+        if (by < mc.level.getMinY() || by >= mc.level.getMaxY()) {
+            return false;
+        }
+        caveProbePos.set((int) Math.floor(camX), by, (int) Math.floor(camZ));
+        return mc.level.getBlockState(caveProbePos).isSolidRender();
     }
 }

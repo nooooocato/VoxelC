@@ -13,9 +13,16 @@ final class PrimitiveLongHashSet {
     private static final long EMPTY = Long.MIN_VALUE;
     private static final long[] EMPTY_ARRAY = new long[0];
 
+    private final int initialTableCap;
+    private long k0;
+    private long k1;
+    private long k2;
+    private long k3;
     private long[] keys;
     private int mask;
     private int size;
+    private long bloomMask;
+    private boolean tableActive;
     private boolean hasEmptySentinel;
 
     PrimitiveLongHashSet() {
@@ -23,10 +30,7 @@ final class PrimitiveLongHashSet {
     }
 
     PrimitiveLongHashSet(int expectedElements) {
-        int cap = capacityFor(expectedElements);
-        this.keys = new long[cap];
-        Arrays.fill(this.keys, EMPTY);
-        this.mask = cap - 1;
+        this.initialTableCap = Math.min(64, capacityFor(Math.max(4, expectedElements)));
     }
 
     boolean isEmpty() {
@@ -38,15 +42,25 @@ final class PrimitiveLongHashSet {
     }
 
     boolean contains(long key) {
-        if (size == 0) {
+        int n = size;
+        if (n == 0) {
             return false;
+        }
+        if (!tableActive) {
+            return key == k0
+                    || (n > 1 && (key == k1 || (n > 2 && (key == k2 || (n > 3 && key == k3)))));
         }
         if (key == EMPTY) {
             return hasEmptySentinel;
         }
+        int h = mix(key);
+        long bloom = (1L << (h >>> 26)) | (1L << (h >>> 20));
+        if ((bloomMask & bloom) != bloom) {
+            return false;
+        }
         long[] ks = keys;
         int m = mask;
-        int slot = mix(key) & m;
+        int slot = h & m;
         while (true) {
             long k = ks[slot];
             if (k == key) {
@@ -60,6 +74,47 @@ final class PrimitiveLongHashSet {
     }
 
     boolean add(long key) {
+        if (!tableActive) {
+            int n = size;
+            if (n > 0 && (key == k0
+                    || (n > 1 && (key == k1 || (n > 2 && (key == k2 || (n > 3 && key == k3))))))) {
+                return false;
+            }
+            if (n < 4) {
+                switch (n) {
+                    case 0 -> k0 = key;
+                    case 1 -> k1 = key;
+                    case 2 -> k2 = key;
+                    default -> k3 = key;
+                }
+                size = n + 1;
+                return true;
+            }
+            promoteToTableAndAdd(key);
+            return true;
+        }
+        return addToTable(key);
+    }
+
+    private void promoteToTableAndAdd(long key) {
+        if (keys == null) {
+            keys = new long[initialTableCap];
+            Arrays.fill(keys, EMPTY);
+            mask = initialTableCap - 1;
+        }
+        long s0 = k0, s1 = k1, s2 = k2, s3 = k3;
+        size = 0;
+        bloomMask = 0L;
+        hasEmptySentinel = false;
+        tableActive = true;
+        addToTable(s0);
+        addToTable(s1);
+        addToTable(s2);
+        addToTable(s3);
+        addToTable(key);
+    }
+
+    private boolean addToTable(long key) {
         if (key == EMPTY) {
             if (hasEmptySentinel) {
                 return false;
@@ -73,7 +128,8 @@ final class PrimitiveLongHashSet {
         }
         long[] ks = keys;
         int m = mask;
-        int slot = mix(key) & m;
+        int h = mix(key);
+        int slot = h & m;
         while (true) {
             long k = ks[slot];
             if (k == key) {
@@ -82,6 +138,7 @@ final class PrimitiveLongHashSet {
             if (k == EMPTY) {
                 ks[slot] = key;
                 size++;
+                bloomMask |= (1L << (h >>> 26)) | (1L << (h >>> 20));
                 return true;
             }
             slot = (slot + 1) & m;
@@ -95,15 +152,45 @@ final class PrimitiveLongHashSet {
     }
 
     boolean remove(long key) {
-        if (size == 0) {
+        int n = size;
+        if (n == 0) {
             return false;
+        }
+        if (!tableActive) {
+            int found = -1;
+            if (key == k0) found = 0;
+            else if (n > 1 && key == k1) found = 1;
+            else if (n > 2 && key == k2) found = 2;
+            else if (n > 3 && key == k3) found = 3;
+            if (found < 0) {
+                return false;
+            }
+            int lastIdx = n - 1;
+            long lastVal = switch (lastIdx) {
+                case 0 -> k0;
+                case 1 -> k1;
+                case 2 -> k2;
+                default -> k3;
+            };
+            if (found != lastIdx) {
+                switch (found) {
+                    case 0 -> k0 = lastVal;
+                    case 1 -> k1 = lastVal;
+                    default -> k2 = lastVal;
+                }
+            }
+            size = lastIdx;
+            return true;
         }
         if (key == EMPTY) {
             if (!hasEmptySentinel) {
                 return false;
             }
             hasEmptySentinel = false;
-            size--;
+            if (--size == 0) {
+                tableActive = false;
+                bloomMask = 0L;
+            }
             return true;
         }
         long[] ks = keys;
@@ -126,7 +213,12 @@ final class PrimitiveLongHashSet {
                     next = (next + 1) & m;
                 }
                 ks[cur] = EMPTY;
-                size--;
+                if (--size == 0) {
+                    tableActive = false;
+                    bloomMask = 0L;
+                } else {
+                    bloomMask = -1L;
+                }
                 return true;
             }
             slot = (slot + 1) & m;
@@ -135,6 +227,14 @@ final class PrimitiveLongHashSet {
 
     void removeAll(PrimitiveLongHashSet other) {
         if (other == null || other.isEmpty() || this.isEmpty()) {
+            return;
+        }
+        if (!other.tableActive) {
+            int n = other.size;
+            remove(other.k0);
+            if (n > 1) remove(other.k1);
+            if (n > 2) remove(other.k2);
+            if (n > 3) remove(other.k3);
             return;
         }
         if (other.hasEmptySentinel) {
@@ -153,19 +253,24 @@ final class PrimitiveLongHashSet {
         if (size == 0) {
             return;
         }
-        Arrays.fill(keys, EMPTY);
+        if (tableActive) {
+            Arrays.fill(keys, EMPTY);
+            tableActive = false;
+        }
         hasEmptySentinel = false;
+        bloomMask = 0L;
         size = 0;
     }
 
-    /** Clears all entries and shrinks back to {@code maxRetainedCapacity} if a spike previously grew the table. */
+    /** Clears all entries and drops oversized backing tables if a spike previously grew the table. */
     void clearAndTrim(int maxRetainedCapacity) {
         int targetCap = capacityFor(Math.max(4, maxRetainedCapacity >>> 1));
-        if (keys.length > targetCap) {
-            this.keys = new long[targetCap];
-            Arrays.fill(this.keys, EMPTY);
-            this.mask = targetCap - 1;
+        if (keys != null && keys.length > targetCap) {
+            this.keys = null;
+            this.mask = 0;
+            this.tableActive = false;
             this.hasEmptySentinel = false;
+            this.bloomMask = 0L;
             this.size = 0;
         } else {
             clear();
@@ -173,7 +278,15 @@ final class PrimitiveLongHashSet {
     }
 
     void forEach(LongConsumer consumer) {
-        if (size == 0) {
+        int n = size;
+        if (n == 0) {
+            return;
+        }
+        if (!tableActive) {
+            consumer.accept(k0);
+            if (n > 1) consumer.accept(k1);
+            if (n > 2) consumer.accept(k2);
+            if (n > 3) consumer.accept(k3);
             return;
         }
         if (hasEmptySentinel) {
@@ -189,10 +302,18 @@ final class PrimitiveLongHashSet {
     }
 
     long[] toArray() {
-        if (size == 0) {
+        int n = size;
+        if (n == 0) {
             return EMPTY_ARRAY;
         }
-        long[] out = new long[size];
+        long[] out = new long[n];
+        if (!tableActive) {
+            out[0] = k0;
+            if (n > 1) out[1] = k1;
+            if (n > 2) out[2] = k2;
+            if (n > 3) out[3] = k3;
+            return out;
+        }
         int idx = 0;
         if (hasEmptySentinel) {
             out[idx++] = EMPTY;
@@ -212,10 +333,13 @@ final class PrimitiveLongHashSet {
         long[] next = new long[newCap];
         Arrays.fill(next, EMPTY);
         int m = newCap - 1;
+        long newBloom = 0L;
         for (int i = 0; i < old.length; i++) {
             long k = old[i];
             if (k != EMPTY) {
-                int slot = mix(k) & m;
+                int h = mix(k);
+                newBloom |= (1L << (h >>> 26)) | (1L << (h >>> 20));
+                int slot = h & m;
                 while (next[slot] != EMPTY) {
                     slot = (slot + 1) & m;
                 }
@@ -224,6 +348,7 @@ final class PrimitiveLongHashSet {
         }
         this.keys = next;
         this.mask = m;
+        this.bloomMask = newBloom;
     }
 
     private static int capacityFor(int expected) {

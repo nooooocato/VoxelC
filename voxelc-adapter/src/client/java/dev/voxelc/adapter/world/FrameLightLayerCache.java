@@ -1,7 +1,9 @@
 package dev.voxelc.adapter.world;
 
 import java.util.Arrays;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.lighting.LayerLightEventListener;
 
@@ -26,9 +28,11 @@ final class FrameLightLayerCache {
     private int depth;
     private LayerLightEventListener boundSkyListener;
     private LayerLightEventListener boundBlockListener;
-    private final DataLayerTable skyTable = new DataLayerTable(256);
-    private final DataLayerTable blockTable = new DataLayerTable(256);
-    private final ColumnReadyTable columnReadyTable = new ColumnReadyTable(128);
+    private final DataLayerTable skyTable = new DataLayerTable(1024);
+    private final DataLayerTable blockTable = new DataLayerTable(1024);
+    private final ColumnReadyTable columnReadyTable = new ColumnReadyTable(256);
+    final BlockState[] borderPaletteScratch = new BlockState[256];
+    final BlockPos.MutableBlockPos scratchPos = new BlockPos.MutableBlockPos();
 
     private FrameLightLayerCache() {
     }

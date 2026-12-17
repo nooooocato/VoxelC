@@ -205,7 +205,7 @@ final class VanillaVisibilityBridge {
         long arenaVer = arena.mutationVersion();
         if (lastCleanBypassCaveCulling == bypassCaveCulling
                 && lastCleanUnderSolidRoof == cameraUnderSolidRoof
-                && lastCleanRenderFilter.equals(effectiveFilter)
+                && (lastCleanRenderFilter == effectiveFilter || lastCleanRenderFilter.equals(effectiveFilter))
                 && !isDispatchDirty(frustumPlanes, maxFrustumDistance, camX, camY, camZ, arenaVer)
                 && lastDispatchedCount >= 0) {
             lastDispatchWasClean = true;

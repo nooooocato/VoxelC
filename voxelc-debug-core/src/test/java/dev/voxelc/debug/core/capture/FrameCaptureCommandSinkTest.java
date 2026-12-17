@@ -60,9 +60,12 @@ final class FrameCaptureCommandSinkTest {
         EventRecordingSink sink = new EventRecordingSink(sizing, copyRecorder);
 
         try (FrameCaptureCoordinator coordinator = new FrameCaptureCoordinator(stagingOps, 3)) {
+            int[] boundCallbackCount = {0};
             CompletableFuture<CaptureSnapshot> future = coordinator.armCapture(
-                    CaptureRequest.stageStrip("test-world-hand", true));
+                    CaptureRequest.stageStrip("test-world-hand", true),
+                    () -> boundCallbackCount[0]++);
             assertTrue(coordinator.hasArmedCapture());
+            assertEquals(0, boundCallbackCount[0], "onFrameBound must not run until World frame actually binds");
 
             long captureFrame = 10L;
             ComputeOutputTarget target = ComputeOutputTarget.externalDirect(
@@ -73,6 +76,7 @@ final class FrameCaptureCommandSinkTest {
 
             // Bind World frame on frame N
             coordinator.beginWorldFrame(captureFrame, sizing, target, copyRecorder, executor);
+            assertEquals(1, boundCallbackCount[0], "onFrameBound must run exactly once when World frame binds");
             executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
                     DebugViewMode.SHADED, 4, 8, 0,
                     FramePassActivation.worldMask(DebugViewMode.SHADED, true, 8, true, true, true),

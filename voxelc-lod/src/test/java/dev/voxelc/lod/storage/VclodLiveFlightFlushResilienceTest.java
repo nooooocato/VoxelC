@@ -453,6 +453,62 @@ final class VclodLiveFlightFlushResilienceTest {
         }
     }
 
+    @Test
+    void partiallyPersistedFrontierPageStillFlushesNewlyBakedVirginQuadrantAndColumnsPromptly(@TempDir Path tempDir)
+            throws Exception {
+        long t0 = 1_000_000_000L;
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            // Seed Quadrant (0,0) of page (0,0) with >= 24 KiB compressed data and flush to disk,
+            // leaving Quadrant (1,0) [cx=8..15, cz=0..7] unpersisted (virgin frontier half of the 16x16 page).
+            cache.updateCameraBounds(4, 4, 12);
+            for (int cx = 0; cx < 8; cx++) {
+                for (int cz = 0; cz < 8; cz++) {
+                    cache.putEntry(variedLod1Entry(cx, 4, cz, cx * 19 + cz * 7, 96), t0, false);
+                    cache.putEntry(variedLod1Entry(cx, 5, cz, cx * 23 + cz * 11, 96), t0, false);
+                }
+            }
+            assertTrue(cache.flushAllSync() >= 1);
+            int diskBytes = cache.pyramidStore().sumLod1CompressedBytesForPage(0, 0)
+                    + cache.pyramidStore().pageCompressedBytes(2, 0, 0)
+                    + cache.pyramidStore().pageCompressedBytes(3, 0, 0)
+                    + cache.pyramidStore().pageCompressedBytes(4, 0, 0);
+            assertTrue(diskBytes >= 24 * 1024, "Seeded Quadrant 0 must exceed 24 KiB warm-defer floor, got " + diskBytes);
+            assertFalse(cache.hasPersistedRegion(1, 0), "Quadrant (1,0) must still be unpersisted");
+
+            // Fly into Quadrant (1,0): stage brand-new virgin columns whose raw bytes (< 3 * diskBytes)
+            // previously tripped page-level warmDeltaDeferred for 180 seconds!
+            long t1 = t0 + 1_000_000_000L;
+            cache.putEntry(smallLod1Entry(10, 4, 2), t1, false);
+            cache.putEntry(smallLod1Entry(14, 4, 6), t1, false);
+            assertTrue(cache.hasDirtyRegionInPage(0, 0));
+
+            // Move camera outside RD+2 and schedule async due flushes after 3.5s quiet settle.
+            cache.updateCameraBounds(40, 4, 12);
+            cache.scheduleDueFlushesAsync(t1 + 3_500_000_000L);
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while (cache.hasDirtyRegionInPage(0, 0) && System.nanoTime() < deadline) {
+                Thread.sleep(10L);
+            }
+            assertFalse(cache.hasDirtyRegionInPage(0, 0),
+                    "Newly-baked virgin Quadrant (1,0) on a partially-persisted page must NOT be deferred 180s by warmDeltaDeferred");
+            assertTrue(cache.hasPersistedRegion(1, 0),
+                    "Quadrant (1,0) must be persisted and rolled up into LOD 2..4 promptly");
+            assertTrue(cache.loadSuperNodePageSync(2, 0, 0).stream()
+                            .anyMatch(n -> PackedNodeKey.originSectionX(n.nodeKey()) == 8
+                                    || PackedNodeKey.originSectionX(n.nodeKey()) == 12),
+                    "LOD 2 page (0,0) must include rolled-up super-nodes for newly baked Quadrant (1,0)");
+
+            // Contrast: a small passive rewrite on ALREADY-persisted column (2, 2) must STILL stay deferred!
+            long t2 = t1 + 10_000_000_000L;
+            cache.putEntry(variedLod1Entry(2, 4, 2, 999, 8), t2, false);
+            assertTrue(cache.hasDirtyRegionInPage(0, 0));
+            cache.scheduleDueFlushesAsync(t2 + 5_000_000_000L);
+            Thread.sleep(50L);
+            assertTrue(cache.hasDirtyRegionInPage(0, 0),
+                    "Passive rewrite of an already-persisted column must still remain warmDeltaDeferred");
+        }
+    }
+
     private static VclodCodec.RegionEntry variedLod1Entry(int sx, int sy, int sz, int salt, int quadCount) {
         int[] quads = new int[quadCount * 2];
         for (int i = 0; i < quadCount; i++) {

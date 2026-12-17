@@ -135,6 +135,9 @@ public final class RootHorizonGridScanner {
     private long lastFallbackDataRevision;
     private long lastFallbackMaskRemovalVersion;
     private long lastFallbackMaskRemovedSeq;
+    private long lastCheckedCoarseSplitSeq;
+    private boolean pendingCoarseSplitInR1;
+    private final PrimitiveLongList recentCoarseSplitsScratch = new PrimitiveLongList();
     private long lastFallbackFrame;
     private PyramidDataSource lastFallbackDataSource;
     private ColumnEmptyMaskView lastFallbackMaskInstance;
@@ -160,6 +163,9 @@ public final class RootHorizonGridScanner {
         lastFallbackDataSource = null;
         lastFallbackMaskInstance = null;
         lastFallbackMaskRemovedSeq = 0L;
+        lastCheckedCoarseSplitSeq = 0L;
+        pendingCoarseSplitInR1 = false;
+        recentCoarseSplitsScratch.clear();
         priorityHandoffColsScratch.clear();
         skippedAllL0Count = 0;
         pendingSkippedAllL0Count = 0;
@@ -208,6 +214,10 @@ public final class RootHorizonGridScanner {
     /** Number of frames that executed a full root-grid scan. */
     public long fullScans() {
         return fullScans;
+    }
+
+    void markFallbackDeferred() {
+        lastFallbackTruncated = true;
     }
 
     /**
@@ -337,6 +347,10 @@ public final class RootHorizonGridScanner {
                     copyPreviousMissingR1ToPending();
                 }
             }
+            if (rootShift > 0 && (pendingCoarseSplitInR1 || cache.coarseSuperSplitWriteSeq() != lastCheckedCoarseSplitSeq)) {
+                appendRecentlySplitCoarseRootsWithinR1(
+                        rootShift, rootExtSec, camera, r1BlocksSq, cache, missingRootBlocksForL1Fallback);
+            }
             if (rootShift > 0 && cache.hasFallbackL1Roots()) {
                 checkOwningSuperRootsForFallbackL1(
                         rootShift, rootTier, rootExtSec, camera, horizonMetersSq, r1BlocksSq,
@@ -373,6 +387,10 @@ public final class RootHorizonGridScanner {
             if (cachedMissingR1Count > 0) {
                 retainInR1CachedMissingRoots(
                         rootShift, rootExtSec, camera, r1BlocksSq, missingRootBlocksForL1Fallback);
+            }
+            if (rootShift > 0 && (pendingCoarseSplitInR1 || cache.coarseSuperSplitWriteSeq() != lastCheckedCoarseSplitSeq)) {
+                appendRecentlySplitCoarseRootsWithinR1(
+                        rootShift, rootExtSec, camera, r1BlocksSq, cache, missingRootBlocksForL1Fallback);
             }
             if (rootShift > 0 && cache.hasFallbackL1Roots()) {
                 checkOwningSuperRootsForFallbackL1(
@@ -521,6 +539,73 @@ public final class RootHorizonGridScanner {
                 recordMissingR1Root(k);
                 missingRootBlocksForL1Fallback.add(k);
             }
+        }
+    }
+
+    /**
+     * Checks strictly coarse super-nodes ({@code shift >= 3}) that transitioned to {@code DORMANT_HIDDEN}
+     * since the last check; on warm cruise (where {@code L4/L3} split at {@code r3/r2 >> r1}), rejects all
+     * entries in O(1) without touching {@code missingRootBlocksForL1Fallback} or scanning {@code cache.rootCount()}.
+     */
+    private void appendRecentlySplitCoarseRootsWithinR1(
+            int rootShift,
+            int rootExtSec,
+            LodDesiredField.CameraFieldInput camera,
+            double r1BlocksSq,
+            PyramidResidencyCache cache,
+            List<Long> missingRootBlocksForL1Fallback) {
+        double boxExt = rootExtSec * 16.0;
+        recentCoarseSplitsScratch.clear();
+        long currentSeq = cache.coarseSuperSplitWriteSeq();
+        boolean copied = cache.copyCoarseSuperSplitsSince(lastCheckedCoarseSplitSeq, recentCoarseSplitsScratch);
+        boolean addedAny = false;
+        if (!copied) {
+            for (int i = 0, n = cache.rootCount(); i < n; i++) {
+                PyramidResidencyCache.NodeEntry r = cache.rootEntryAt(i);
+                if (r == null || r.nodeShift != rootShift
+                        || r.state != PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
+                    continue;
+                }
+                long ck = r.canonicalKey;
+                double colMinX = (PackedNodeKey.nx(ck) << rootShift) * 16.0;
+                double colMinZ = (PackedNodeKey.nz(ck) << rootShift) * 16.0;
+                if (CutSetMaskSolver.nearestHorizBoxDistSq(colMinX, colMinZ, boxExt, camera.camX(), camera.camZ())
+                        <= r1BlocksSq) {
+                    missingRootBlocksForL1Fallback.add(ck);
+                    addedAny = true;
+                }
+            }
+        } else {
+            for (int i = 0, n = recentCoarseSplitsScratch.size(); i < n; i++) {
+                long splitCanon = recentCoarseSplitsScratch.get(i);
+                long rootCanon = PackedNodeKey.nodeShift(splitCanon) == rootShift
+                        ? splitCanon
+                        : PackedNodeKey.fromSection(
+                                rootShift,
+                                PackedNodeKey.originSectionX(splitCanon),
+                                PackedNodeKey.originSectionY(splitCanon),
+                                PackedNodeKey.originSectionZ(splitCanon));
+                long rootTiered = PackedNodeKey.withTier(rootCanon, ResidencyTier.SUPER);
+                PyramidResidencyCache.NodeEntry rootEntry = cache.entry(rootTiered);
+                if (rootEntry == null || rootEntry.state != PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
+                    continue;
+                }
+                double colMinX = (PackedNodeKey.nx(rootCanon) << rootShift) * 16.0;
+                double colMinZ = (PackedNodeKey.nz(rootCanon) << rootShift) * 16.0;
+                if (CutSetMaskSolver.nearestHorizBoxDistSq(colMinX, colMinZ, boxExt, camera.camX(), camera.camZ())
+                        <= r1BlocksSq) {
+                    if (!missingRootBlocksForL1Fallback.contains(rootCanon)) {
+                        missingRootBlocksForL1Fallback.add(rootCanon);
+                    }
+                    addedAny = true;
+                }
+            }
+        }
+        if (addedAny) {
+            pendingCoarseSplitInR1 = true;
+        } else {
+            lastCheckedCoarseSplitSeq = currentSeq;
+            pendingCoarseSplitInR1 = false;
         }
     }
 
@@ -909,8 +994,12 @@ public final class RootHorizonGridScanner {
             if (pacing != null && solveDeadlineNanos > 0L) {
                 long remNs = pacing.remainingPhaseBudgetNanos(solveDeadlineNanos, WARM_FALLBACK_TIME_BUDGET_NANOS);
                 if (remNs <= 0L) {
+                    // Preserve the completed root-grid scan window so the next frame skips scanGrid in O(1)
+                    // and hands the full warm budget to admitPacedRefinements + deferred fallback instead of livelocking.
+                    pendingWork[0] = true;
                     if (rootScanner != null) {
-                        rootScanner.finishRootAdmissionPass(false);
+                        rootScanner.markFallbackDeferred();
+                        rootScanner.finishRootAdmissionPass(!rootPending[0]);
                     }
                     return remaining;
                 }
@@ -995,12 +1084,15 @@ public final class RootHorizonGridScanner {
             lastFallbackMaskInstance = mask;
             hasFallbackScan = false;
             lastFallbackTruncated = false;
+            pendingCoarseSplitInR1 = false;
+            lastCheckedCoarseSplitSeq = cache.coarseSuperSplitWriteSeq();
             fallbackResumeColIndex = 0;
             skippedFallbackScans++;
             return remaining;
         }
         boolean sameInputs = hasFallbackScan
                 && !hasPriorityHandoff
+                && !pendingCoarseSplitInR1
                 && !(dataRevisionChanged && dataRev == 0L)
                 && dataRev == lastFallbackDataRevision
                 && maskRemovalVer == lastFallbackMaskRemovalVersion
@@ -1051,6 +1143,10 @@ public final class RootHorizonGridScanner {
         lastFallbackDataSource = dataSource;
         lastFallbackMaskInstance = mask;
         lastFallbackTruncated = truncated[0];
+        if (!truncated[0]) {
+            pendingCoarseSplitInR1 = false;
+            lastCheckedCoarseSplitSeq = cache.coarseSuperSplitWriteSeq();
+        }
         fallbackResumeColIndex = truncated[0] ? nextResumeIdx[0] : 0;
         return outRemaining;
     }
@@ -1162,6 +1258,13 @@ public final class RootHorizonGridScanner {
                     int sxEnd = Math.min(x0 + ext, (rx + 1) << 3);
                     int szStart = Math.max(z0, rz << 3);
                     int szEnd = Math.min(z0 + ext, (rz + 1) << 3);
+                    if (rootIsResident && rootShift >= 2) {
+                        collectUncoveredResidentRootColumns(
+                                sxStart, sxEnd, szStart, szEnd, y0, y1, rootShift, camera, maxFallbackDistSq,
+                                mask, dataSource, cache, uploadedKeySet, hideSet, retireSet,
+                                hasPrioSet, seenPrioCols, colCandidates);
+                        continue;
+                    }
                     for (int sx = sxStart; sx < sxEnd; sx++) {
                         for (int sz = szStart; sz < szEnd; sz++) {
                             double distSq = CutSetMaskSolver.nearestHorizBoxDistSq(
@@ -1388,6 +1491,75 @@ public final class RootHorizonGridScanner {
                 }
             }
         });
+    }
+
+    private static void collectUncoveredResidentRootColumns(
+            int sxStart,
+            int sxEnd,
+            int szStart,
+            int szEnd,
+            int y0,
+            int y1,
+            int rootShift,
+            LodDesiredField.CameraFieldInput camera,
+            double maxFallbackDistSq,
+            ColumnEmptyMaskView mask,
+            PyramidDataSource dataSource,
+            PyramidResidencyCache cache,
+            PrimitiveLongHashSet uploadedKeySet,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet retireSet,
+            boolean hasPrioSet,
+            PrimitiveLongHashSet seenPrioCols,
+            FallbackCandBuffer out) {
+        for (int bx = sxStart; bx < sxEnd; bx += 4) {
+            int bxEnd = Math.min(sxEnd, bx + 4);
+            for (int bz = szStart; bz < szEnd; bz += 4) {
+                int bzEnd = Math.min(szEnd, bz + 4);
+                int uncovY0 = Integer.MAX_VALUE;
+                int uncovY1 = Integer.MIN_VALUE;
+                for (int sy4 = y0 & ~3; sy4 < y1; sy4 += 4) {
+                    int sliceY0 = Math.max(y0, sy4);
+                    int sliceY1 = Math.min(y1, sy4 + 4);
+                    if (!isCoveredByActiveSuperAncestorOrSplitL2(
+                            bx, sliceY0, bz, rootShift, cache, uploadedKeySet, hideSet, retireSet)) {
+                        if (sliceY0 < uncovY0) {
+                            uncovY0 = sliceY0;
+                        }
+                        if (sliceY1 > uncovY1) {
+                            uncovY1 = sliceY1;
+                        }
+                    }
+                }
+                if (uncovY0 >= uncovY1) {
+                    continue;
+                }
+                int uncovSpan = uncovY1 - uncovY0;
+                int uncovFullMask = uncovSpan <= 16 ? ((1 << uncovSpan) - 1) : 0;
+                for (int sx = bx; sx < bxEnd; sx++) {
+                    for (int sz = bz; sz < bzEnd; sz++) {
+                        double distSq = CutSetMaskSolver.nearestHorizBoxDistSq(
+                                sx * 16.0, sz * 16.0, 16.0, camera.camX(), camera.camZ());
+                        if (distSq > maxFallbackDistSq) {
+                            continue;
+                        }
+                        if (uncovFullMask != 0
+                                && (mask.columnRangeKnownEmptyBits16(sx, sz, uncovY0, uncovSpan)
+                                        & uncovFullMask) == uncovFullMask) {
+                            continue;
+                        }
+                        if (!dataSource.hasAnyLod1InColumnYRange(sx, sz, uncovY0, uncovY1)) {
+                            continue;
+                        }
+                        long colKey = ((long) sx << 32) | (sz & 0xFFFF_FFFFL);
+                        if (hasPrioSet && seenPrioCols.contains(colKey)) {
+                            continue;
+                        }
+                        out.add(sx, sz, uncovY0, uncovY1, distSq, true, false);
+                    }
+                }
+            }
+        }
     }
 
     private static boolean isCoveredByActiveSuperAncestorOrSplitL2(

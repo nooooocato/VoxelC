@@ -216,7 +216,7 @@ public final class CutSetMaskSolver {
         List<Long> descScratch = new ArrayList<>();
         PrimitiveLongList primDescScratch = new PrimitiveLongList();
         LodDesiredField.MutableDesiredNodeResult desiredScratch = new LodDesiredField.MutableDesiredNodeResult();
-        boolean hasFallbackL1Roots = evictOutOfHorizonRoots(
+        boolean hasFallbackL1Roots = CutSetTreeQueries.evictOutOfHorizonRoots(
                 cache, camera, radii, dataSource, directive, evictHorizonMeters, descScratch, retireSet);
         if (!retireSet.isEmpty() && rootScanner != null) {
             rootScanner.invalidate();
@@ -334,77 +334,6 @@ public final class CutSetMaskSolver {
                 stats[0], stats[1], stats[2], stats[3], pendingWork[0]);
     }
 
-    private static boolean evictOutOfHorizonRoots(
-            PyramidResidencyCache cache,
-            LodDesiredField.CameraFieldInput camera,
-            LodDesiredField.BaselineRingRadii radii,
-            PyramidDataSource dataSource,
-            DualWatermarkPressureController.ControlDirective directive,
-            double evictHorizonMeters,
-            List<Long> descScratch,
-            PrimitiveLongHashSet retireSet) {
-        int rootShift = camera.maxActiveLod() <= 1 ? 0 : camera.maxActiveLod();
-        double fallbackMaxDist = radii.r1Blocks() + COARSEN_DISTANCE_HYSTERESIS_METERS;
-        double evictHorizonSq = evictHorizonMeters * evictHorizonMeters;
-        double fallbackMaxDistSq = fallbackMaxDist * fallbackMaxDist;
-        boolean vramPressure = directive.pEvict() >= 0.75;
-        List<Long> evictRoots = new ArrayList<>();
-        boolean anySurvivingFallbackL1 = false;
-        for (int i = 0, n = cache.rootCount(); i < n; i++) {
-            PyramidResidencyCache.NodeEntry root = cache.rootEntryAt(i);
-            if (root == null) {
-                continue;
-            }
-            long rootKey = root.tieredKey;
-            double distSq = nearestHorizDistSq(root.canonicalKey, camera);
-            if (distSq > evictHorizonSq) {
-                evictRoots.add(rootKey);
-                continue;
-            }
-            if (rootShift > 0 && root.nodeShift == 0 && root.tier == ResidencyTier.L1_2M) {
-                if (isOverlappedByResidentSuperNode(root.canonicalKey, rootShift, cache)) {
-                    evictRoots.add(rootKey);
-                    continue;
-                }
-                if (distSq > fallbackMaxDistSq) {
-                    long owningSuperCanonical = PackedNodeKey.fromSection(
-                            rootShift,
-                            PackedNodeKey.originSectionX(root.canonicalKey),
-                            PackedNodeKey.originSectionY(root.canonicalKey),
-                            PackedNodeKey.originSectionZ(root.canonicalKey));
-                    if (vramPressure || dataSource.hasNodeData(owningSuperCanonical, ResidencyTier.SUPER)) {
-                        evictRoots.add(rootKey);
-                        continue;
-                    }
-                }
-                anySurvivingFallbackL1 = true;
-            }
-        }
-        for (long rootKey : evictRoots) {
-            descScratch.clear();
-            cache.collectDescendants(rootKey, descScratch);
-            retireSet.addAll(descScratch);
-            retireSet.add(rootKey);
-        }
-        return anySurvivingFallbackL1;
-    }
-
-    private static boolean isOverlappedByResidentSuperNode(
-            long canonicalSecKey, int rootShift, PyramidResidencyCache cache) {
-        int sx = PackedNodeKey.originSectionX(canonicalSecKey);
-        int sy = PackedNodeKey.originSectionY(canonicalSecKey);
-        int sz = PackedNodeKey.originSectionZ(canonicalSecKey);
-        for (int pShift = 2; pShift <= rootShift; pShift++) {
-            long ancTiered = PackedNodeKey.withTier(
-                    PackedNodeKey.fromSection(pShift, sx, sy, sz), ResidencyTier.SUPER);
-            PyramidResidencyCache.NodeEntry anc = cache.entry(ancTiered);
-            if (anc != null && (anc.state == PyramidResidencyCache.NodeResidencyState.ACTIVE || pShift == 2)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private static int runZeroByteCoarsening(
             PyramidResidencyCache cache,
             LodDesiredField.CameraFieldInput camera,
@@ -487,7 +416,8 @@ public final class CutSetMaskSolver {
             }
             int groupFreed = 0;
             for (CoarsenCandidate cand : group.members()) {
-                if (retireSet.contains(cand.parent().tieredKey) || !hasNonRetiredChild(cand.parent(), retireSet)) {
+                if (retireSet.contains(cand.parent().tieredKey)
+                        || (!hasNonRetiredChild(cand.parent(), retireSet) && !cand.parent().hiddenEmptyRefined)) {
                     continue;
                 }
                 int freed = coarsenParent(cand.parent(), cache, descScratch, retireSet, unhideSet, hideSet, plannedHides);
@@ -537,6 +467,8 @@ public final class CutSetMaskSolver {
                 if (cov == L0Coverage.NONE) {
                     if (coarsenParent(parent, cache, new PrimitiveLongList(), retireSet, unhideSet, hideSet, plannedHides) > 0) {
                         stats[0]++;
+                    } else {
+                        pendingWork[0] = true;
                     }
                 } else {
                     // Straddling parent waiting on N+3 quarantine or async disk load; retry next frame.
@@ -635,7 +567,7 @@ public final class CutSetMaskSolver {
                         cand.tieredKey(), cand.canonicalKey(), rootShift, camera.maxActiveLod(),
                         frameIndex, cache, mask, dataSource, reparentCap, false, true,
                         subUploads, subPlanned, subHides, subReparents, subHiddenL0FallbackRetires,
-                        uploadedKeySet, retireSet, localDerived, missingIntermediateSuper);
+                        uploadedKeySet, retireSet, localDerived, missingIntermediateSuper, null);
                 if (reparentOk && subUploads.size() <= reparentCap) {
                     for (int ri = 0, rn = subHiddenL0FallbackRetires.size(); ri < rn; ri++) {
                         long fk = subHiddenL0FallbackRetires.get(ri);
@@ -718,7 +650,7 @@ public final class CutSetMaskSolver {
                         cand.tieredKey(), cand.canonicalKey(), rootShift, camera.maxActiveLod(),
                         frameIndex, cache, mask, dataSource, straddleCap, false, true,
                         subUploads, subPlanned, subHides, subReparents, subHiddenRetires,
-                        uploadedKeySet, retireSet, localDerived, null);
+                        uploadedKeySet, retireSet, localDerived, null, null);
                 if (ok && subUploads.size() <= straddleCap) {
                     for (int ri = 0, rn = subHiddenRetires.size(); ri < rn; ri++) {
                         long fk = subHiddenRetires.get(ri);
@@ -798,6 +730,7 @@ public final class CutSetMaskSolver {
         List<RefineColumnGroup> groups = CutSetTreeQueries.groupRefineCandidatesByColumn(candidates);
         int[] counters = {budget, physicalBudget, currentZoomExtra, 0}; // [remaining, remPhysical, zoomExtra, structuralCommitted]
         boolean[] refinePending = {false};
+        boolean[] refineAsyncLoadPending = {false};
         boolean immediateBacklog = false;
         int beforeRefineUploads = uploads.size();
         long commitBudgetNs = pacing != null
@@ -836,7 +769,7 @@ public final class CutSetMaskSolver {
             tryCommitRefineColumnGroup(
                     group, frameIndex, radii, mask, dataSource, cache, directive, counters, hasFallbackL1Roots,
                     uploads, plannedUploads, plannedReparents, uploadedKeySet, hideSet, plannedHides, retireSet,
-                    stats, refinePending);
+                    stats, refinePending, refineAsyncLoadPending);
             if (group.fine1mUpgrade() && remFine1m < Integer.MAX_VALUE) {
                 remFine1m -= (uploads.size() - preGroupUploads);
             }
@@ -847,7 +780,8 @@ public final class CutSetMaskSolver {
         }
         if (pacing != null) {
             boolean retryNextFrame = immediateBacklog || sliceRemaining || uploads.size() > beforeRefineUploads
-                    || (refinePending[0] && (dataRev == 0L || cache.retiringQuarantineCount() > 0));
+                    || (refinePending[0]
+                            && (refineAsyncLoadPending[0] || dataRev == 0L || cache.retiringQuarantineCount() > 0));
             pacing.recordRefineSweep(camera, radii, cache.mutationVersion(), dataRev, retryNextFrame);
         }
     }
@@ -870,7 +804,8 @@ public final class CutSetMaskSolver {
             List<PlannedHide> plannedHides,
             PrimitiveLongHashSet retireSet,
             int[] stats,
-            boolean[] pendingWork) {
+            boolean[] pendingWork,
+            boolean[] asyncLoadPending) {
         List<UploadTicket> groupUploads = new ArrayList<>();
         List<PlannedUpload> groupPlanned = new ArrayList<>();
         List<PlannedHide> groupHides = new ArrayList<>();
@@ -917,7 +852,7 @@ public final class CutSetMaskSolver {
                         zoomDriven, frameIndex, cache, mask, dataSource,
                         groupUploads, groupPlanned, groupHides, groupReparents,
                         uploadedKeySet, retireSet, groupFallbackRetires,
-                        localDerived, skippedAnyL0, pendingWork);
+                        localDerived, skippedAnyL0, pendingWork, asyncLoadPending);
                 if (!ready) {
                     return;
                 }
@@ -1011,7 +946,8 @@ public final class CutSetMaskSolver {
             PrimitiveLongList outFallbackRetires,
             int[] outDerivedCount,
             boolean[] outSkippedAnyL0,
-            boolean[] pendingWork) {
+            boolean[] pendingWork,
+            boolean[] asyncLoadPending) {
         int childShift = parentShift == 2 ? 0 : (parentShift - 1);
         int childLod = childShift == 0 ? 1 : childShift;
         ResidencyTier childTier = childShift == 0 ? ResidencyTier.L1_2M : ResidencyTier.SUPER;
@@ -1068,6 +1004,7 @@ public final class CutSetMaskSolver {
                             PrimitiveLongList subRet = new PrimitiveLongList();
                             int[] subDer = {0};
                             boolean[] missInterm = {false};
+                            boolean[] subSkippedL0 = {false};
                             UploadTicket midTicket = buildNativeTicket(
                                     childCanonical, childTier, childLod, childShift, false, frameIndex, dataSource);
                             subU.add(midTicket);
@@ -1078,12 +1015,13 @@ public final class CutSetMaskSolver {
                             if (collectRecursiveSplitForBootstrap(
                                     childTiered, childCanonical, childShift, childLod,
                                     frameIndex, cache, mask, dataSource, 512, false, true,
-                                    subU, subP, subH, subR, subRet, uploadedKeySet, retireSet, subDer, missInterm)) {
+                                    subU, subP, subH, subR, subRet, uploadedKeySet, retireSet,
+                                    subDer, missInterm, subSkippedL0)) {
                                 outUploads.addAll(subU);
                                 outPlanned.addAll(subP);
                                 outReparents.addAll(subR);
                                 for (long hk : subH) {
-                                    outHides.add(new PlannedHide(hk, false, true, false, false, false));
+                                    outHides.add(new PlannedHide(hk, false, true, false, false, subSkippedL0[0]));
                                 }
                                 if (outFallbackRetires != null) {
                                     outFallbackRetires.addAll(subRet);
@@ -1108,6 +1046,7 @@ public final class CutSetMaskSolver {
                                 zoomBoosted, false, false));
                     } else if (dataSource.isDataLoadPending(childCanonical, childTier)) {
                         pendingWork[0] = true;
+                        asyncLoadPending[0] = true;
                         return false;
                     } else {
                         ChildTicketOutcome outcome = buildChildTicketOrDerived(
@@ -1161,7 +1100,7 @@ public final class CutSetMaskSolver {
                 parentTieredKey, parentCanonicalKey, parentShift, parentLod,
                 frameIndex, cache, mask, dataSource, budget, true, true,
                 subUploads, subPlanned, subHides, subReparents, subHiddenRetires,
-                uploadedKeySet, retireSet, localDerived, null);
+                uploadedKeySet, retireSet, localDerived, null, null);
         if (!ok || subUploads.size() > budget) {
             return -1;
         }
@@ -1207,7 +1146,8 @@ public final class CutSetMaskSolver {
             PrimitiveLongHashSet globalUploadedKeys,
             PrimitiveLongHashSet retireSet,
             int[] localDerived,
-            boolean[] outMissingIntermediateSuper) {
+            boolean[] outMissingIntermediateSuper,
+            boolean[] outSkippedAnyL0) {
         int childShift = parentShift == 2 ? 0 : (parentShift - 1);
         int childLod = childShift == 0 ? 1 : childShift;
         ResidencyTier childTier = childShift == 0 ? ResidencyTier.L1_2M : ResidencyTier.SUPER;
@@ -1228,6 +1168,9 @@ public final class CutSetMaskSolver {
                     }
                     L0Coverage cov = classifyL0Coverage(childCanonical, mask, dataSource);
                     if (cov == L0Coverage.ALL_L0) {
+                        if (outSkippedAnyL0 != null) {
+                            outSkippedAnyL0[0] = true;
+                        }
                         if (hasFallback && subHiddenL0FallbackRetires != null) {
                             CutSetTreeQueries.collectNonRetiredFallbackRootsInBounds(
                                     childCanonical, cache, retireSet, subHiddenL0FallbackRetires);
@@ -1282,7 +1225,7 @@ public final class CutSetMaskSolver {
                                 frameIndex, cache, mask, dataSource, budgetLimit, allowQuarantinedChildren,
                                 allowFallbackReparent, subUploads, subPlanned, subHides, subReparents,
                                 subHiddenL0FallbackRetires, globalUploadedKeys, retireSet, localDerived,
-                                outMissingIntermediateSuper)) {
+                                outMissingIntermediateSuper, outSkippedAnyL0)) {
                             return false;
                         }
                     } else {
@@ -1409,7 +1352,7 @@ public final class CutSetMaskSolver {
                                 childTiered, childCanonical, childShift, childLod,
                                 frameIndex, cache, mask, dataSource, colBudget, false, true,
                                 colUploads, colPlanned, colHides, colReparents, colFallbackRetires,
-                                uploadedKeySet, retireSet, colDerived, null);
+                                uploadedKeySet, retireSet, colDerived, null, null);
                         if (!ok || colUploads.size() > colBudget) {
                             colComplete = false;
                             break;
@@ -1564,7 +1507,13 @@ public final class CutSetMaskSolver {
             CutSetTreeQueries.collectNonRetiredFallbackRootsInBounds(parent.canonicalKey, cache, retireSet, desc);
         }
         if (desc.isEmpty()) {
-            return 0;
+            if (!parent.hiddenEmptyRefined || parent.childCount != 0) {
+                return 0;
+            }
+            hideSet.remove(parent.tieredKey);
+            plannedHides.removeIf(h -> h.tieredKey() == parent.tieredKey);
+            unhideSet.add(parent.tieredKey);
+            return 1;
         }
         for (int i = 0, n = desc.size(); i < n; i++) {
             long dk = desc.get(i);

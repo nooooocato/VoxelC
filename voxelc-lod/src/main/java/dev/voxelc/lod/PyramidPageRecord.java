@@ -60,6 +60,8 @@ public final class PyramidPageRecord {
         public volatile boolean fullLod1InRam;
         public volatile boolean hasSyncEdit;
         public volatile long lastFlushedDiskBytes;
+        /** Highest {@code ramMutationSeq} at which a brand-new unpersisted quadrant or column was staged. */
+        public volatile long newUnpersistedSeq;
 
         public QuadrantData(int quadrantIndex, int regionX, int regionZ) {
             this.quadrantIndex = quadrantIndex;
@@ -87,6 +89,7 @@ public final class PyramidPageRecord {
             lastDirtyNanos = 0L;
             fullLod1InRam = false;
             hasSyncEdit = false;
+            newUnpersistedSeq = 0L;
         }
 
         /** Packs canonical 55-bit section key and 3-bit LOD level into one collision-free primitive {@code long}. */
@@ -550,6 +553,7 @@ public final class PyramidPageRecord {
             int sy = PackedNodeKey.ny(canonicalSecKey);
             int sz = PackedNodeKey.nz(canonicalSecKey);
             long colBit = QuadrantData.colMaskBit(sx, sz);
+            boolean hadLod1ColBefore = (qd.populatedLod1ColMask64 & colBit) != 0L;
             qd.populatedColMask64 |= colBit;
             if ((canonicalEntry.lodLevel() & 0xFF) == 1) {
                 if (folded2m != null) {
@@ -602,6 +606,11 @@ public final class PyramidPageRecord {
             dirtyQuadrantMask |= bit;
             rollupBackfillAttempted = false;
             ramMutationSeq++;
+            if ((canonicalEntry.lodLevel() & 0xFF) == 1
+                    && !canonicalEntry.isTombstone()
+                    && (!persisted || (qd.fullLod1InRam && !hadLod1ColBefore))) {
+                qd.newUnpersistedSeq = ramMutationSeq;
+            }
             return Integer.bitCount(dirtyQuadrantMask);
         }
     }
@@ -663,6 +672,8 @@ public final class PyramidPageRecord {
             }
             ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> colMap =
                     qd.byColumn.computeIfAbsent(canonicalColKey, _ -> new ConcurrentHashMap<>());
+            long colBit = QuadrantData.colMaskBit(chunkX, chunkZ);
+            boolean hadLod1ColBefore = (qd.populatedLod1ColMask64 & colBit) != 0L;
             // Demolish any previously cached LOD 1 strata outside the newly committed span or missing from bySy.
             for (SectionLodKey existingKey : List.copyOf(colMap.keySet())) {
                 if ((existingKey.lodLevel() & 0xFF) == 1) {
@@ -711,6 +722,9 @@ public final class PyramidPageRecord {
             dirtyQuadrantMask |= bit;
             rollupBackfillAttempted = false;
             ramMutationSeq++;
+            if (!bySy.isEmpty() && (!persisted || (qd.fullLod1InRam && !hadLod1ColBefore))) {
+                qd.newUnpersistedSeq = ramMutationSeq;
+            }
             return Integer.bitCount(dirtyQuadrantMask);
         }
     }
@@ -818,6 +832,7 @@ public final class PyramidPageRecord {
                     qd.dirtyLodMask = 0;
                     qd.estimatedDirtyBytes = 0;
                     qd.hasSyncEdit = false;
+                    qd.newUnpersistedSeq = 0L;
                 }
                 dirtyQuadrantMask = 0;
                 backpressureQueued = false;

@@ -874,6 +874,7 @@ final class VclodPyramidPageFlusher {
             return false;
         }
         boolean anyPreExisting = false;
+        boolean hasUnpersistedNewData = false;
         long maxPrevDiskBytes = 0L;
         long totalDirtyBytes = 0L;
         synchronized (page.stateLock) {
@@ -885,12 +886,18 @@ final class VclodPyramidPageFlusher {
                 if (!qd.dirty) {
                     continue;
                 }
+                if (!qd.hasPreExistingDiskData || qd.newUnpersistedSeq > page.flushedSeq) {
+                    hasUnpersistedNewData = true;
+                }
                 if (qd.hasPreExistingDiskData) {
                     anyPreExisting = true;
                     maxPrevDiskBytes = Math.max(maxPrevDiskBytes, qd.lastFlushedDiskBytes);
                 }
                 totalDirtyBytes += qd.estimatedDirtyBytes;
             }
+        }
+        if (hasUnpersistedNewData) {
+            return false;
         }
         boolean pagePersisted = anyPreExisting || page.hasAnyPersistedPage();
         if (!pagePersisted) {
@@ -932,6 +939,7 @@ final class VclodPyramidPageFlusher {
             long nowNanos,
             long asyncPartialQuietSettleNanos) {
         boolean anyPreExisting = false;
+        boolean hasUnpersistedNewData = false;
         long maxPrevDiskBytes = 0L;
         long totalDirtyBytes = 0L;
         long earliestDirtyNanos = Long.MAX_VALUE;
@@ -945,6 +953,9 @@ final class VclodPyramidPageFlusher {
                 QuadrantData qd = page.quadrant(q);
                 if (!qd.dirty) {
                     continue;
+                }
+                if (!qd.hasPreExistingDiskData || qd.newUnpersistedSeq > page.flushedSeq) {
+                    hasUnpersistedNewData = true;
                 }
                 if (qd.hasPreExistingDiskData) {
                     anyPreExisting = true;
@@ -972,6 +983,7 @@ final class VclodPyramidPageFlusher {
         boolean warmAgeUnderCap = earliestDirtyNanos == Long.MAX_VALUE
                 || (nowNanos - earliestDirtyNanos) < warmMaxAgeNanos;
         boolean warmDeltaDeferred = pagePersisted
+                && !hasUnpersistedNewData
                 && (liveAsyncMode || !page.hasSyncEdit)
                 && maxPrevDiskBytes >= warmDeferDiskFloor
                 && totalDirtyBytes < minWarmDirty
@@ -988,17 +1000,17 @@ final class VclodPyramidPageFlusher {
         boolean quiescentOutsideRd = dirtyOutsideRd
                 && partialSettled
                 && !warmDeltaDeferred
-                && (!pagePersisted || totalDirtyBytes >= minWarmDirty || warmSmallArchiveOutsideRd);
+                && (!pagePersisted || hasUnpersistedNewData || totalDirtyBytes >= minWarmDirty || warmSmallArchiveOutsideRd);
         // During live flight, defer small passive/ambient rewrites on warm pre-existing pages (>= 24 KiB compressed),
-        // while draining genuinely new or heavily mutated in-RD pages in 3-6 s so they persist in the background
-        // (~1.0x write-amp) rather than accumulating a synchronous flush tail at close().
-        boolean virginFrontierPage = !pagePersisted;
+        // while draining genuinely new quadrants/columns or heavily mutated in-RD pages in 1.5-4 s so they persist
+        // and roll up into LOD 2..4 promptly rather than freezing for 180s or piling up until close().
+        boolean virginFrontierPage = !pagePersisted || hasUnpersistedNewData;
         boolean inRdAsyncQuietSettled = liveAsyncMode
                 && liveRenderDistanceChunks >= 0
                 && !dirtyOutsideRd
                 && latestDirtyNanos != Long.MIN_VALUE
                 && !warmDeltaDeferred
-                && (!pagePersisted || totalDirtyBytes >= minWarmDirty || !warmAgeUnderCap)
+                && (!pagePersisted || hasUnpersistedNewData || totalDirtyBytes >= minWarmDirty || !warmAgeUnderCap)
                 && (nowNanos - latestDirtyNanos) >= (virginFrontierPage
                         ? Math.min(flushAgeNanos, Math.max(asyncPartialQuietSettleNanos, 1_500_000_000L))
                         : Math.max(flushAgeNanos, asyncPartialQuietSettleNanos * 2L));

@@ -203,6 +203,9 @@ public final class PyramidResidencyCache {
     private int activeL1_1mCount;
     private int activeL1_2mCount;
     private int activeSuperCount;
+    private static final int COARSE_SPLIT_RING_MASK = 63;
+    private final long[] coarseSuperSplitRing = new long[COARSE_SPLIT_RING_MASK + 1];
+    private long coarseSuperSplitWriteSeq;
     private long mutationVersion;
 
     /** Clears all tracked residency state for a new world/dimension epoch. */
@@ -224,7 +227,34 @@ public final class PyramidResidencyCache {
         this.activeL1_1mCount = 0;
         this.activeL1_2mCount = 0;
         this.activeSuperCount = 0;
+        this.coarseSuperSplitWriteSeq = 0L;
         this.mutationVersion++;
+    }
+
+    /** Monotonic sequence incremented strictly when a coarse super-node ({@code shift >= 3}) becomes {@code DORMANT_HIDDEN}. */
+    long coarseSuperSplitWriteSeq() {
+        return coarseSuperSplitWriteSeq;
+    }
+
+    /** Copies canonical keys of coarse super-nodes ({@code shift >= 3}) hidden since {@code sinceSeq}; returns {@code false} on ring overflow. */
+    boolean copyCoarseSuperSplitsSince(long sinceSeq, PrimitiveLongList outCanonicalKeys) {
+        long cur = coarseSuperSplitWriteSeq;
+        if (sinceSeq >= cur) {
+            return true;
+        }
+        if (sinceSeq < 0L || (cur - sinceSeq) > coarseSuperSplitRing.length) {
+            return false;
+        }
+        for (long seq = sinceSeq; seq < cur; seq++) {
+            outCanonicalKeys.add(coarseSuperSplitRing[(int) (seq & COARSE_SPLIT_RING_MASK)]);
+        }
+        return true;
+    }
+
+    private void recordCoarseSuperSplit(long canonicalKey) {
+        long seq = coarseSuperSplitWriteSeq;
+        coarseSuperSplitRing[(int) (seq & COARSE_SPLIT_RING_MASK)] = canonicalKey;
+        coarseSuperSplitWriteSeq = seq + 1L;
     }
 
     /** Monotonic version bumped on any register, retire, reparent, or visibility state mutation. */
@@ -362,8 +392,14 @@ public final class PyramidResidencyCache {
             }
             // COW halo re-bake / in-place replacement preserves visibility state governed by unhideKeys/hideKeys.
             if (!ticket.replacesExistingSlot()) {
+                boolean newlyDormantCoarse = existing.nodeShift >= 3
+                        && existing.state != NodeResidencyState.DORMANT_HIDDEN
+                        && initialState == NodeResidencyState.DORMANT_HIDDEN;
                 setEntryState(existing, initialState, hiddenByL0);
                 setEntryZoomBoosted(existing, zoomBoosted);
+                if (newlyDormantCoarse) {
+                    recordCoarseSuperSplit(existing.canonicalKey);
+                }
             }
             mutationVersion++;
             horizIndex.recordDirtyNode(tieredKey);
@@ -392,6 +428,9 @@ public final class PyramidResidencyCache {
         }
         putEntry(entry);
         incrementCountersOnAdd(entry);
+        if (initialState == NodeResidencyState.DORMANT_HIDDEN && entry.nodeShift >= 3) {
+            recordCoarseSuperSplit(entry.canonicalKey);
+        }
         mutationVersion++;
         horizIndex.recordDirtyNode(tieredKey);
     }
@@ -405,7 +444,11 @@ public final class PyramidResidencyCache {
         if (e.state == NodeResidencyState.DORMANT_HIDDEN && e.hiddenByL0 == hiddenByL0) {
             return false;
         }
+        boolean newlyDormantCoarse = e.nodeShift >= 3 && e.state != NodeResidencyState.DORMANT_HIDDEN;
         setEntryState(e, NodeResidencyState.DORMANT_HIDDEN, hiddenByL0);
+        if (newlyDormantCoarse) {
+            recordCoarseSuperSplit(e.canonicalKey);
+        }
         mutationVersion++;
         horizIndex.recordDirtyNode(tieredKey);
         return true;
@@ -845,7 +888,7 @@ public final class PyramidResidencyCache {
         ResidencyTier childTier = childShift == 0 ? ResidencyTier.L1_2M : ResidencyTier.SUPER;
         int childExt = 1 << childShift;
         boolean mayHitL0 = l0Mask.mayIntersectL0Columns(x0, x0 + ext, z0, z0 + ext);
-        if (!mayHitL0 && !node.hadL0SkippedChild && node.childCount > 0) {
+        if (!mayHitL0 && !node.hadL0SkippedChild && dataSource == null && node.childCount > 0) {
             return;
         }
         for (int sy = y0; sy < y0 + ext; sy += childExt) {

@@ -1286,6 +1286,71 @@ final class FrameVramAuditAnalyzerTest {
         assertEquals(1, frontRep.transitionBand().inFrustumInsideRdVramMacroColumns());
     }
 
+    @Test
+    void outOfFrustumStaleLod0BeyondRdPlusSixAndOverlappingL1ReportExactSamplesAndClearWhenEvicted() {
+        int w = 64, h = 64, slots = 8, rdChunks = 8;
+        byte[] visBytes = new byte[w * h * VisBuffer64.BYTE_SIZE];
+        ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
+        long lod0Vis = VisBuffer64.pack(0.5f, PrimId.packStaticVoxel40(1, 1));
+        for (int i = 0; i < w * h; i++) {
+            vb.putLong(i * VisBuffer64.BYTE_SIZE, lod0Vis);
+        }
+        byte[] trans = new byte[w * h * 4];
+        for (int i = 0; i < w * h; i++) {
+            trans[i * 4] = 95; trans[i * 4 + 1] = (byte) 145; trans[i * 4 + 2] = 95; trans[i * 4 + 3] = (byte) 255;
+        }
+        float[] ringRadii = {144.0f, 360.0f, 720.0f, 1440.0f, 2048.0f};
+
+        // 1. Out-of-frustum (0 px) L0 at cheb = RD+7 (15) fails and exposes exact (sx,sy,sz,cheb,px) sample!
+        byte[] farOofMetas = new byte[slots * SectionMetaLayout.BYTE_SIZE];
+        ByteBuffer fmb = ByteBuffer.wrap(farOofMetas).order(ByteOrder.LITTLE_ENDIAN);
+        writeMeta(fmb, 1, 2, 3, 0, 16, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        writeMeta(fmb, 2, -15, 4, 0, 8, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        CaptureSnapshot farOofSnap = new CaptureSnapshot(
+                "oof_rd7_stale_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_TRANSLUCENT, trans),
+                Map.of(), visBytes, null, Map.of(), Map.of(), null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_SECTION_METAS, farOofMetas));
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> colsRd7 = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(2, 0, 3, true, true, false, 0, false, false),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(-15, 0, 4, true, true, false, 0, false, true));
+        FrameVramAuditAnalyzer.AuditReport farOofRep = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        farOofSnap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots, colsRd7, 4, ringRadii, false, null, true));
+        assertFalse(farOofRep.passed());
+        assertEquals(1, farOofRep.lodIntegrity().outsideRdStaleLod0SlotCount());
+        assertEquals(0, farOofRep.lodIntegrity().outsideRdStaleLod0PixelCount());
+        assertFalse(farOofRep.lodIntegrity().samples().isEmpty());
+        FrameVramAuditAnalyzer.SectionAnomaly sample = farOofRep.lodIntegrity().samples().getFirst();
+        assertEquals(-15, sample.sx());
+        assertEquals(4, sample.sy());
+        assertEquals(0, sample.sz());
+        assertEquals(15, sample.chebDist());
+        assertEquals(0, sample.renderedPixels());
+
+        // 2. Once stale L0 slot is evicted leaving active L1 at cheb = RD+3 (11), audit is 100% clean!
+        byte[] cleanHandoffMetas = new byte[slots * SectionMetaLayout.BYTE_SIZE];
+        ByteBuffer cmb = ByteBuffer.wrap(cleanHandoffMetas).order(ByteOrder.LITTLE_ENDIAN);
+        writeMeta(cmb, 1, 2, 3, 0, 16, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        writeMeta(cmb, 3, -11, 4, 0, 8, 1, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        CaptureSnapshot cleanSnap = new CaptureSnapshot(
+                "oof_rd3_clean_l1_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_TRANSLUCENT, trans),
+                Map.of(), visBytes, null, Map.of(), Map.of(), null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_SECTION_METAS, cleanHandoffMetas));
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> colsClean = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(2, 0, 3, true, true, false, 0, false, false),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(-11, 0, 4, false, false, true, 0, false, false));
+        FrameVramAuditAnalyzer.AuditReport cleanRep = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        cleanSnap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots, colsClean, 4, ringRadii, false, null, true));
+        assertTrue(cleanRep.passed(), "Clean L1 replacement without overlapping stale L0 must pass");
+        assertEquals(0, cleanRep.lodIntegrity().outsideRdStaleLod0SlotCount());
+        assertEquals(0, cleanRep.lodIntegrity().outsideRdStaleLod0PixelCount());
+    }
+
     private static void writeMeta(
             ByteBuffer mb, int slot, int sx, int sy, int sz, int voxelQuads,
             int lod, int flags, int uniformLightByte) {

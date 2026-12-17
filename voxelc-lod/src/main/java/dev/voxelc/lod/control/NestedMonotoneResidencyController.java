@@ -252,11 +252,26 @@ public final class NestedMonotoneResidencyController {
      * shared across non-urgent coarsen/refine rolling slices and fallback L1 scans.
      */
     public void setFrameNonUrgentBudgetNanos(long budgetNanos) {
+        setFrameSolveBudgetNanos(budgetNanos, false);
+    }
+
+    /**
+     * Configures the per-frame shared solve budget: steady warm frames clamp strictly to
+     * {@link CutSetSolverPacingState#MAX_SHARED_WARM_SOLVE_BUDGET_NANOS}, while post-teleport grace
+     * frames ({@code teleportGrace == true}) permit up to
+     * {@link CutSetSolverPacingState#MAX_TELEPORT_SOLVE_BUDGET_NANOS} so VVL ring catchup converges
+     * cleanly without multi-millisecond unbounded solver spikes.
+     */
+    public void setFrameSolveBudgetNanos(long budgetNanos, boolean teleportGrace) {
         if (budgetNanos > 0L) {
-            long bounded = Math.min(CutSetSolverPacingState.MAX_SHARED_WARM_SOLVE_BUDGET_NANOS, budgetNanos);
+            long ceiling = teleportGrace
+                    ? CutSetSolverPacingState.MAX_TELEPORT_SOLVE_BUDGET_NANOS
+                    : CutSetSolverPacingState.MAX_SHARED_WARM_SOLVE_BUDGET_NANOS;
+            long bounded = Math.min(ceiling, budgetNanos);
             pacingState.setSoftNonUrgentBudgetNanos(bounded);
             pacingState.setWarmStrictDeadlineEnabled(true);
-            rootScanner.setFallbackTimeBudgetNanos(Math.min(RootHorizonGridScanner.DEFAULT_FALLBACK_TIME_BUDGET_NANOS, bounded));
+            rootScanner.setFallbackTimeBudgetNanos(
+                    Math.min(RootHorizonGridScanner.DEFAULT_FALLBACK_TIME_BUDGET_NANOS, bounded));
         } else {
             pacingState.setSoftNonUrgentBudgetNanos(CutSetSolverPacingState.DEFAULT_SOFT_NON_URGENT_BUDGET_NANOS);
             pacingState.setWarmStrictDeadlineEnabled(false);

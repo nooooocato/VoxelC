@@ -25,6 +25,10 @@ public interface TelemetrySink {
         @Override
         public void recordCounter(String counterName, long delta) {
         }
+
+        @Override
+        public void recordProbeExit(int slotId, String probeId, long durationNanos) {
+        }
     };
 
     /**
@@ -58,4 +62,13 @@ public interface TelemetrySink {
      * @param delta       increment or decrement amount
      */
     void recordCounter(String counterName, long delta);
+
+    /**
+     * Fast-path combined span + counter exit hook indexed by constant probe {@code slotId}
+     * registered at class-transform time, avoiding hot-path {@code String} hash lookups.
+     */
+    default void recordProbeExit(int slotId, String probeId, long durationNanos) {
+        recordSpan(probeId, durationNanos);
+        recordCounter(probeId, 1L);
+    }
 }

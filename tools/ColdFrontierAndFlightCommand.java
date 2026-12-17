@@ -154,6 +154,7 @@ final class ColdFrontierAndFlightCommand {
         int auditUnbakedMoatColsMax = 0;
         int auditStaleLod0SlotsMax = 0;
         int auditStaleLod0PxMax = 0;
+        String firstStaleLod0Sample = "";
         int auditRetainedHandoffLod0SlotsMax = 0;
         int auditMixedLodColsMax = 0;
         int auditRingMisSlotsMax = 0;
@@ -246,6 +247,14 @@ final class ColdFrontierAndFlightCommand {
                     auditUnbakedMoatColsMax = Math.max(auditUnbakedMoatColsMax, audit.unbakedMoatCols());
                     auditStaleLod0SlotsMax = Math.max(auditStaleLod0SlotsMax, audit.staleLod0Slots());
                     auditStaleLod0PxMax = Math.max(auditStaleLod0PxMax, audit.staleLod0Px());
+                    if (audit.staleLod0Slots() > 0 && !audit.firstStaleSample().isEmpty()) {
+                        if (firstStaleLod0Sample.isEmpty()) {
+                            firstStaleLod0Sample = audit.firstStaleSample();
+                        }
+                        System.err.printf(Locale.ROOT,
+                                "[COLD_BACKWARD_FRONTIER] cp=%d auditStaleLod0Slots=%d firstAnomaly=(%s)%n",
+                                i, audit.staleLod0Slots(), audit.firstStaleSample());
+                    }
                     auditRetainedHandoffLod0SlotsMax = Math.max(
                             auditRetainedHandoffLod0SlotsMax, audit.retainedHandoffLod0Slots());
                     auditMixedLodColsMax = Math.max(auditMixedLodColsMax, audit.mixedLodCols());
@@ -338,6 +347,7 @@ final class ColdFrontierAndFlightCommand {
                         + "\"auditMissingColsMax\":%d,\"auditInFrustumMissingColsMax\":%d,"
                         + "\"auditUnbakedMoatColsMax\":%d,"
                         + "\"auditStaleLod0SlotsMax\":%d,\"auditStaleLod0PxMax\":%d,"
+                        + "\"firstStaleLod0Sample\":%s,"
                         + "\"auditRetainedHandoffLod0SlotsMax\":%d,\"auditMixedLodColsMax\":%d,"
                         + "\"auditRingMisSlotsMax\":%d,\"auditInsideRdMacroPxMax\":%d,"
                         + "\"auditBlackSectionsMax\":%d,\"auditInsideRdVramMacroColsMax\":%d,"
@@ -359,7 +369,7 @@ final class ColdFrontierAndFlightCommand {
                 auditHolePxMax, auditMoatPxMax,
                 auditMissingColsMax, auditInFrustumMissingColsMax,
                 auditUnbakedMoatColsMax,
-                auditStaleLod0SlotsMax, auditStaleLod0PxMax,
+                auditStaleLod0SlotsMax, auditStaleLod0PxMax, VoxelCDebugCli.quote(firstStaleLod0Sample),
                 auditRetainedHandoffLod0SlotsMax, auditMixedLodColsMax,
                 auditRingMisSlotsMax, auditInsideRdMacroPxMax,
                 auditBlackSectionsMax, auditInsideRdVramMacroColsMax,
@@ -754,9 +764,10 @@ final class ColdFrontierAndFlightCommand {
             int inFrustumInsideRdVramMacroCols,
             int disallowedLodSlots,
             int disallowedLodPx,
-            int insideRdEvictedSections) {
+            int insideRdEvictedSections,
+            String firstStaleSample) {
         static final AuditSample UNPARSED = new AuditSample(
-                false, true, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                false, true, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "");
     }
 
     private static AuditSample parseAuditResponse(HttpResponse<String> httpResp) {
@@ -817,11 +828,45 @@ final class ColdFrontierAndFlightCommand {
             failed = !rawPassed || holePx > 0 || moatPx > 0 || missingCols > 0 || unbakedMoatCols > 0
                     || insideRdVramMacroCols > 0 || hardOtherDefects || ringMisSlots > 0;
         }
+        String firstStaleSample = staleLod0Slots > 0 ? extractFirstStaleLod0Sample(body) : "";
         return new AuditSample(
                 true, failed, holePx, moatPx, missingCols, inFrustumMissingCols, unbakedMoatCols,
                 staleLod0Slots, staleLod0Px, retainedHandoffLod0Slots, mixedLodCols, ringMisSlots,
                 insideRdMacroPx, blackSections, insideRdVramMacroCols, inFrustumInsideRdVramMacroCols,
-                disallowedLodSlots, disallowedLodPx, insideRdEvictedSections);
+                disallowedLodSlots, disallowedLodPx, insideRdEvictedSections, firstStaleSample);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String extractFirstStaleLod0Sample(String body) {
+        try {
+            Map<String, Object> root = CliSupport.parseJsonObject(body);
+            Map<String, Object> li = CliSupport.jsonObj(root, "lodIntegrity");
+            List<Object> samples = CliSupport.jsonList(li, "samples");
+            Map<String, Object> chosen = null;
+            for (Object item : samples) {
+                if (item instanceof Map<?, ?> raw) {
+                    Map<String, Object> m = (Map<String, Object>) raw;
+                    if (chosen == null) {
+                        chosen = m;
+                    }
+                    if (CliSupport.jsonInt(m, "lod", -1) == 0) {
+                        chosen = m;
+                        break;
+                    }
+                }
+            }
+            if (chosen == null) {
+                return "";
+            }
+            return String.format(Locale.ROOT, "sx=%d,sy=%d,sz=%d,cheb=%d,px=%d",
+                    CliSupport.jsonInt(chosen, "sx", 0),
+                    CliSupport.jsonInt(chosen, "sy", 0),
+                    CliSupport.jsonInt(chosen, "sz", 0),
+                    CliSupport.jsonInt(chosen, "cheb", 0),
+                    CliSupport.jsonInt(chosen, "pixels", 0));
+        } catch (RuntimeException _) {
+            return "";
+        }
     }
 
     private static ProbeSample parseProbeResponse(HttpResponse<String> httpResp) {

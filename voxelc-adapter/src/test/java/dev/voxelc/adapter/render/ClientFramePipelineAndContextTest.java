@@ -50,6 +50,8 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -730,5 +732,49 @@ final class ClientFramePipelineAndContextTest {
             assertEquals(2048L * 1024L * 1024L, pipeline.vclodDiskCache().fine1mBudgetBytes(),
                     "ClientFramePipeline.onConfigChanged must refresh VclodRegionDiskCache fine1m budget live");
         }
+    }
+
+    @Test
+    void pipelineTelemetryStateTracksThreadCpuVsWallSplitWithoutAlteringWallAccounting() {
+        long[] fakeThreadCpu = {10_000_000L};
+        PipelineTelemetryState state = new PipelineTelemetryState(0L, () -> fakeThreadCpu[0]);
+        FrameContext ctx = new FrameContext();
+
+        for (int i = 0; i < 20; i++) {
+            long baseWall = (i + 1) * 16_000_000L;
+            ctx.beginFrame(i + 1L, 1280, 720, false, DebugViewMode.SHADED, false, i * 0.016f);
+            state.beginStage1Timing(baseWall);
+            // Simulate 400 us Stage 1 thread CPU inside 1.0 ms Stage 1 wall clock (600 us OS preemption)
+            fakeThreadCpu[0] += 400_000L;
+            state.endStage1Timing(ctx, baseWall + 1_000_000L);
+            assertEquals(1_000_000L, ctx.stage1CpuNanos(), "Wall Stage 1 accounting must remain unchanged");
+
+            long stage2Start = baseWall + 2_000_000L;
+            state.beginStage2Timing(stage2Start, false);
+            // Simulate 300 us Stage 2 thread CPU inside 0.8 ms Stage 2 wall clock
+            fakeThreadCpu[0] += 300_000L;
+            double wallTotalMs = state.endStage2Timing(ctx, stage2Start, stage2Start + 800_000L);
+            assertEquals(1.8, wallTotalMs, 1e-6, "cpuTotalMs must remain pure wall-clock Stage1+Stage2");
+            state.recordStageSplit(ctx.stage1CpuNanos(), wallTotalMs);
+        }
+
+        String summary = state.buildStageSplitSummaryOrNull();
+        assertNotNull(summary);
+        assertTrue(summary.contains("stage1[p50=1.000ms, p99=1.000ms, max=1.000ms]"), summary);
+        assertTrue(summary.contains("stage2[p50=0.800ms, p99=0.800ms, max=0.800ms]"), summary);
+        assertTrue(summary.contains("threadCpu[p50=0.700ms, p99=0.700ms, max=0.700ms]"), summary);
+        assertTrue(summary.contains("vs wall[p50=1.800ms, p99=1.800ms, max=1.800ms]"), summary);
+
+        state.resetWorldResidency();
+        assertNull(state.buildStageSplitSummaryOrNull(), "resetWorldResidency must clear diagnostic ring");
+
+        PipelineTelemetryState unsupported = new PipelineTelemetryState(0L, null);
+        for (int i = 0; i < 16; i++) {
+            unsupported.recordStageSplit(500_000L, 1.0);
+        }
+        String unsupportedSummary = unsupported.buildStageSplitSummaryOrNull();
+        assertNotNull(unsupportedSummary);
+        assertTrue(unsupportedSummary.contains("threadCpu[unsupported]"), unsupportedSummary);
+        assertTrue(unsupportedSummary.contains("vs wall[p50=1.000ms, p99=1.000ms, max=1.000ms]"), unsupportedSummary);
     }
 }

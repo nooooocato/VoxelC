@@ -154,6 +154,19 @@ final class ColdFrontierAndFlightCommandTest {
             Map<String, Object> moatMap = (Map<String, Object>) miniJsonParse.invoke(null, outcomeJsonMethod.invoke(moatFailOut));
             assertEquals(640L, ((Number) moatMap.get("auditMoatPxMax")).longValue());
             assertEquals(4L, ((Number) moatMap.get("auditUnbakedMoatColsMax")).longValue());
+
+            // Stale L0 sample must surface exact (sx,sy,sz,cheb,px) diagnostics when outsideRdStaleLod0SlotCount > 0!
+            srv.auditReply.set("{\"ok\":true,\"passed\":false,\"interiorSkyHolePixelCount\":0,"
+                    + "\"seamMoatSkyPixelCount\":0,\"transitionBand\":{\"missingColumns\":0,\"unbakedMoatColumns\":0},"
+                    + "\"lodIntegrity\":{\"outsideRdStaleLod0SlotCount\":10,\"outsideRdStaleLod0PixelCount\":0,"
+                    + "\"samples\":[{\"sx\":132,\"sy\":4,\"sz\":170,\"lod\":0,\"cheb\":23,\"pixels\":0}]}}");
+            Object staleFailOut = runColdBackwardMethod.invoke(
+                    null, http, srv.port(), new double[]{2400.0, 140.0, 2400.0}, 75.0, 2.0, false, 0L);
+            assertFalse((boolean) outcomePassedMethod.invoke(staleFailOut));
+            Map<String, Object> staleMap = (Map<String, Object>) miniJsonParse.invoke(null, outcomeJsonMethod.invoke(staleFailOut));
+            assertEquals(10L, ((Number) staleMap.get("auditStaleLod0SlotsMax")).longValue());
+            assertEquals("sx=132,sy=4,sz=170,cheb=23,px=0", staleMap.get("firstStaleLod0Sample"));
+
             srv.auditReply.set("{\"ok\":true,\"passed\":true,\"interiorSkyHolePixelCount\":0,"
                     + "\"seamMoatSkyPixelCount\":0,\"transitionBand\":{\"missingColumns\":0,\"unbakedMoatColumns\":0}}");
 

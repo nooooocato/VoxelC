@@ -8,8 +8,12 @@ import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.function.DoubleUnaryOperator;
+import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -23,14 +27,29 @@ final class PipelineTelemetryState {
     static final double MAX_FRAME_INTERVAL_MS = 2_000.0;
     private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
     private static final int STAGE_SPLIT_RING_SIZE = 256;
+    private static final ThreadMXBean THREAD_MX_BEAN = ManagementFactory.getThreadMXBean();
+    private static final boolean THREAD_CPU_SUPPORTED =
+            THREAD_MX_BEAN != null && THREAD_MX_BEAN.isCurrentThreadCpuTimeSupported();
 
     private final long startNanos;
+    private final LongSupplier threadCpuNanosSupplier;
     private final float[] stage1RingMs = new float[STAGE_SPLIT_RING_SIZE];
     private final float[] stage2RingMs = new float[STAGE_SPLIT_RING_SIZE];
+    private final float[] wallTotalRingMs = new float[STAGE_SPLIT_RING_SIZE];
+    private final float[] threadCpuRingMs = new float[STAGE_SPLIT_RING_SIZE];
     private int stageSplitCursor;
     private int stageSplitCount;
     private float stage1PeakMs;
     private float stage2PeakMs;
+    private float wallTotalPeakMs;
+    private int threadCpuCursor;
+    private int threadCpuCount;
+    private float threadCpuPeakMs;
+    private long stage1WallStartNanos;
+    private long stage1ThreadCpuStartNanos = -1L;
+    private long stage1ThreadCpuNanos = -1L;
+    private long stage2ThreadCpuStartNanos = -1L;
+    private long stage2ThreadCpuNanos = -1L;
     private long lastFrameNanos = -1L;
     private long frameIndex;
 
@@ -48,7 +67,59 @@ final class PipelineTelemetryState {
     private boolean loggedUncompiledBundleWarning;
 
     PipelineTelemetryState(long startNanos) {
+        this(startNanos, THREAD_CPU_SUPPORTED ? PipelineTelemetryState::currentThreadCpuTimeNanos : null);
+    }
+
+    PipelineTelemetryState(long startNanos, LongSupplier threadCpuNanosSupplier) {
         this.startNanos = startNanos;
+        this.threadCpuNanosSupplier = threadCpuNanosSupplier;
+    }
+
+    private static long currentThreadCpuTimeNanos() {
+        return THREAD_MX_BEAN.getCurrentThreadCpuTime();
+    }
+
+    private long sampleThreadCpuNanos() {
+        return threadCpuNanosSupplier != null ? threadCpuNanosSupplier.getAsLong() : -1L;
+    }
+
+    void beginStage1Timing(long nowNanos) {
+        this.stage1WallStartNanos = nowNanos;
+        this.stage1ThreadCpuStartNanos = sampleThreadCpuNanos();
+        this.stage1ThreadCpuNanos = -1L;
+    }
+
+    void endStage1Timing(FrameContext frameContext, long nowNanos) {
+        frameContext.setStage1CpuNanos(nowNanos - stage1WallStartNanos);
+        long cpuStart = stage1ThreadCpuStartNanos;
+        if (cpuStart >= 0L) {
+            long cpuEnd = sampleThreadCpuNanos();
+            stage1ThreadCpuNanos = cpuEnd >= cpuStart ? (cpuEnd - cpuStart) : -1L;
+        }
+        stage1ThreadCpuStartNanos = -1L;
+    }
+
+    double beginStage2Timing(long nowNanos, boolean standaloneCall) {
+        double intervalMs = sampleWallIntervalMs(nowNanos);
+        recordFrameIntervalMs(intervalMs);
+        if (standaloneCall) {
+            stage1ThreadCpuStartNanos = -1L;
+            stage1ThreadCpuNanos = -1L;
+        }
+        stage2ThreadCpuStartNanos = sampleThreadCpuNanos();
+        stage2ThreadCpuNanos = -1L;
+        return intervalMs;
+    }
+
+    double endStage2Timing(FrameContext frameContext, long stage2WallStartNanos, long nowNanos) {
+        long stage2WallNanos = Math.max(0L, nowNanos - stage2WallStartNanos);
+        long cpuStart = stage2ThreadCpuStartNanos;
+        if (cpuStart >= 0L) {
+            long cpuEnd = sampleThreadCpuNanos();
+            stage2ThreadCpuNanos = cpuEnd >= cpuStart ? (cpuEnd - cpuStart) : -1L;
+        }
+        stage2ThreadCpuStartNanos = -1L;
+        return (frameContext.stage1CpuNanos() + stage2WallNanos) / 1_000_000.0;
     }
 
     long advanceFrameIndex() {
@@ -115,14 +186,17 @@ final class PipelineTelemetryState {
         this.allocatedQuadSlots = 0;
     }
 
-    private void recordStageSplit(long stage1CpuNanos, double cpuTotalMs) {
+    void recordStageSplit(long stage1CpuNanos, double cpuTotalMs) {
+        long threadCpuNanos = consumeStageThreadCpuNanos(stage1CpuNanos);
         if (!Double.isFinite(cpuTotalMs) || cpuTotalMs < 0.0) {
             return;
         }
         float s1 = (float) (Math.max(0L, stage1CpuNanos) / 1_000_000.0);
         float s2 = (float) Math.max(0.0, cpuTotalMs - s1);
+        float wall = (float) cpuTotalMs;
         stage1RingMs[stageSplitCursor] = s1;
         stage2RingMs[stageSplitCursor] = s2;
+        wallTotalRingMs[stageSplitCursor] = wall;
         stageSplitCursor = (stageSplitCursor + 1) & (STAGE_SPLIT_RING_SIZE - 1);
         if (stageSplitCount < STAGE_SPLIT_RING_SIZE) {
             stageSplitCount++;
@@ -133,31 +207,79 @@ final class PipelineTelemetryState {
         if (s2 > stage2PeakMs) {
             stage2PeakMs = s2;
         }
+        if (wall > wallTotalPeakMs) {
+            wallTotalPeakMs = wall;
+        }
+        if (threadCpuNanos >= 0L) {
+            float threadCpuMs = (float) (threadCpuNanos / 1_000_000.0);
+            threadCpuRingMs[threadCpuCursor] = threadCpuMs;
+            threadCpuCursor = (threadCpuCursor + 1) & (STAGE_SPLIT_RING_SIZE - 1);
+            if (threadCpuCount < STAGE_SPLIT_RING_SIZE) {
+                threadCpuCount++;
+            }
+            if (threadCpuMs > threadCpuPeakMs) {
+                threadCpuPeakMs = threadCpuMs;
+            }
+        }
+    }
+
+    private long consumeStageThreadCpuNanos(long stage1WallNanos) {
+        long s1 = stage1ThreadCpuNanos;
+        long s2 = stage2ThreadCpuNanos;
+        stage1ThreadCpuNanos = -1L;
+        stage2ThreadCpuNanos = -1L;
+        if (s2 < 0L) {
+            return -1L;
+        }
+        if (s1 >= 0L) {
+            return s1 + s2;
+        }
+        return stage1WallNanos <= 0L ? s2 : -1L;
+    }
+
+    String buildStageSplitSummaryOrNull() {
+        int n = stageSplitCount;
+        if (n < 16) {
+            return null;
+        }
+        String s1Stats = formatRingStats(stage1RingMs, n, stage1PeakMs);
+        String s2Stats = formatRingStats(stage2RingMs, n, stage2PeakMs);
+        String wallStats = formatRingStats(wallTotalRingMs, n, wallTotalPeakMs);
+        String threadCpuStats = threadCpuCount >= 16
+                ? formatRingStats(threadCpuRingMs, threadCpuCount, threadCpuPeakMs)
+                : "unsupported";
+        return "VoxelC RT CPU split summary (window=" + n + "): stage1[" + s1Stats
+                + "], stage2[" + s2Stats
+                + "], threadCpu[" + threadCpuStats
+                + "] vs wall[" + wallStats + "]";
+    }
+
+    private static String formatRingStats(float[] ring, int count, float peakMs) {
+        float[] copy = Arrays.copyOf(ring, count);
+        Arrays.sort(copy);
+        int p50Idx = Math.min(count - 1, Math.max(0, (int) Math.ceil(0.50 * count) - 1));
+        int p99Idx = Math.min(count - 1, Math.max(0, (int) Math.ceil(0.99 * count) - 1));
+        return String.format(Locale.ROOT, "p50=%.3fms, p99=%.3fms, max=%.3fms",
+                copy[p50Idx], copy[p99Idx], peakMs);
     }
 
     private void logStageSplitSummaryAndReset() {
-        int n = stageSplitCount;
-        if (n >= 16) {
-            float[] s1Copy = Arrays.copyOf(stage1RingMs, n);
-            float[] s2Copy = Arrays.copyOf(stage2RingMs, n);
-            Arrays.sort(s1Copy);
-            Arrays.sort(s2Copy);
-            int p50Idx = Math.min(n - 1, Math.max(0, (int) Math.ceil(0.50 * n) - 1));
-            int p99Idx = Math.min(n - 1, Math.max(0, (int) Math.ceil(0.99 * n) - 1));
-            LOGGER.info(
-                    "VoxelC RT CPU split summary (window={}): stage1[p50={}ms, p99={}ms, max={}ms], stage2[p50={}ms, p99={}ms, max={}ms]",
-                    n,
-                    String.format(java.util.Locale.ROOT, "%.3f", s1Copy[p50Idx]),
-                    String.format(java.util.Locale.ROOT, "%.3f", s1Copy[p99Idx]),
-                    String.format(java.util.Locale.ROOT, "%.3f", stage1PeakMs),
-                    String.format(java.util.Locale.ROOT, "%.3f", s2Copy[p50Idx]),
-                    String.format(java.util.Locale.ROOT, "%.3f", s2Copy[p99Idx]),
-                    String.format(java.util.Locale.ROOT, "%.3f", stage2PeakMs));
+        String summary = buildStageSplitSummaryOrNull();
+        if (summary != null) {
+            LOGGER.info(summary);
         }
         stageSplitCursor = 0;
         stageSplitCount = 0;
         stage1PeakMs = 0.0f;
         stage2PeakMs = 0.0f;
+        wallTotalPeakMs = 0.0f;
+        threadCpuCursor = 0;
+        threadCpuCount = 0;
+        threadCpuPeakMs = 0.0f;
+        stage1ThreadCpuStartNanos = -1L;
+        stage1ThreadCpuNanos = -1L;
+        stage2ThreadCpuStartNanos = -1L;
+        stage2ThreadCpuNanos = -1L;
     }
 
     boolean markInactiveWarningLogged() {

@@ -90,6 +90,7 @@ public final class WorldStreamingScheduler {
 
     // Zero-allocation top-K selection scratch buffers and per-poll state (main thread only).
     private final long[] bestKeys = new long[MAX_POLL_BATCH];
+    private final int[] bestSlots = new int[MAX_POLL_BATCH];
     private final byte[] bestLods = new byte[MAX_POLL_BATCH];
     private final int[] bestFlags = new int[MAX_POLL_BATCH];
     private final long[] bestScores = new long[MAX_POLL_BATCH];
@@ -117,7 +118,6 @@ public final class WorldStreamingScheduler {
     private long pollOutOfFrustumPenalty;
     private double pollLeadDistBlocks;
     private boolean pollCameraOnOrAboveSurface;
-    private final WorldSectionResidencyTable.DirtyEntryVisitor pollVisitor = this::visitDirtyForPoll;
     private final WorldSectionResidencyTable.RingStopPredicate ringStopPredicate = this::canStopBeforeRing;
     private final WorldSectionResidencyTable.OuterRingEntryStopPredicate outerEntryStopPredicate =
             this::shouldStopWithinOuterRing;
@@ -551,9 +551,9 @@ public final class WorldStreamingScheduler {
         }
 
         pollFallbackPass = false;
-        residency.forEachDirtyRadial(
+        residency.forEachDirtyRadialDirect(
                 camSecX, camSecZ, maxStreamingDistanceSections,
-                ringStopPredicate, outerEntryStopPredicate, perOuterRingCap, maxOuterVisits, pollVisitor);
+                ringStopPredicate, outerEntryStopPredicate, perOuterRingCap, maxOuterVisits, this);
 
         // Zero-starvation fallback: if dense surface-gated outer slices yielded fewer than min(limit, 4)
         // ready sections, continue a bounded sequential scan from the per-ring cursors without stalling RT.
@@ -563,9 +563,9 @@ public final class WorldStreamingScheduler {
             pollFallbackMinSelected = fallbackTarget;
             pollFallbackPass = true;
             try {
-                residency.forEachDirtyRadial(
+                residency.forEachDirtyRadialDirect(
                         camSecX, camSecZ, maxStreamingDistanceSections,
-                        null, fallbackEntryStopPredicate, 0, fallbackMaxOuter, pollVisitor);
+                        null, fallbackEntryStopPredicate, 0, fallbackMaxOuter, this);
             } finally {
                 pollFallbackPass = false;
             }
@@ -575,25 +575,28 @@ public final class WorldStreamingScheduler {
         for (int i = 1; i < count; i++) {
             long sk = bestScores[i];
             long kk = bestKeys[i];
+            int slk = bestSlots[i];
             byte lk = bestLods[i];
             int fk = bestFlags[i];
             int j = i - 1;
             while (j >= 0 && bestScores[j] > sk) {
                 bestScores[j + 1] = bestScores[j];
                 bestKeys[j + 1] = bestKeys[j];
+                bestSlots[j + 1] = bestSlots[j];
                 bestLods[j + 1] = bestLods[j];
                 bestFlags[j + 1] = bestFlags[j];
                 j--;
             }
             bestScores[j + 1] = sk;
             bestKeys[j + 1] = kk;
+            bestSlots[j + 1] = slk;
             bestLods[j + 1] = lk;
             bestFlags[j + 1] = fk;
         }
 
         int emitted = 0;
         for (int i = 0; i < count; i++) {
-            long gen = residency.markInFlight(bestKeys[i], bestLods[i]);
+            long gen = residency.markInFlightAtSlotNoDrain(bestSlots[i], bestKeys[i], bestLods[i]);
             if (gen >= 0L) {
                 outKeys[emitted] = bestKeys[i];
                 outTargetLods[emitted] = bestLods[i];
@@ -670,7 +673,7 @@ public final class WorldStreamingScheduler {
         return pollWorstScore <= minRingScore;
     }
 
-    private void visitDirtyForPoll(long key, int flags, long gen, byte residentLod) {
+    void visitDirtyFromTable(int slotIdx, long key, int flags, byte residentLod, boolean hasGpuSlot) {
         if (pollSelected >= pollLimit) {
             pollVisitedAfterFull++;
         }
@@ -755,12 +758,13 @@ public final class WorldStreamingScheduler {
             return;
         }
 
-        int currentLodForHysteresis = residency.hasGpuSlot(key) ? (residentLod & 0x7) : -1;
+        int currentLodForHysteresis = hasGpuSlot ? (residentLod & 0x7) : -1;
         byte targetLod = currentTargetLodWithColumnTop(sx, sy, sz, currentLodForHysteresis, colTopSy);
 
         if (pollSelected < pollLimit) {
             int idx = pollSelected++;
             bestKeys[idx] = key;
+            bestSlots[idx] = slotIdx;
             bestLods[idx] = targetLod;
             bestFlags[idx] = flags;
             bestScores[idx] = score;
@@ -770,6 +774,7 @@ public final class WorldStreamingScheduler {
             }
         } else {
             bestKeys[pollWorstIdx] = key;
+            bestSlots[pollWorstIdx] = slotIdx;
             bestLods[pollWorstIdx] = targetLod;
             bestFlags[pollWorstIdx] = flags;
             bestScores[pollWorstIdx] = score;

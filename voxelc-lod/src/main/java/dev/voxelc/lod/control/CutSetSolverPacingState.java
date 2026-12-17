@@ -42,7 +42,9 @@ public final class CutSetSolverPacingState {
     /** Dedicated Render-Thread time cap ({@code 100 us}) for incremental dormant super-node dataRev sweeps. */
     static final long DORMANT_RECONCILE_BUDGET_NANOS = 100_000L;
     /** Shared total warm-frame solve ceiling ({@code 220 us}) across all non-urgent phases combined. */
-    static final long MAX_SHARED_WARM_SOLVE_BUDGET_NANOS = 220_000L;
+    public static final long MAX_SHARED_WARM_SOLVE_BUDGET_NANOS = 220_000L;
+    /** Shared total post-teleport grace solve ceiling ({@code 1000 us}) preventing multi-ms teleport spikes without starving VVL catchup. */
+    public static final long MAX_TELEPORT_SOLVE_BUDGET_NANOS = 1_000_000L;
     /** Minimum guaranteed scan budget ({@code 100 us}) for mandatory ring refinement during fast flight. */
     static final long FAST_FLIGHT_MIN_REFINE_SCAN_BUDGET_NANOS = 100_000L;
     /** Minimum guaranteed commit budget ({@code 120 us}) for mandatory ring refinement during fast flight. */

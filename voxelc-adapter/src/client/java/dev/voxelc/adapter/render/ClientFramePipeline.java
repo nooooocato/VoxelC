@@ -286,7 +286,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         if (closed) {
             return;
         }
-        long stage1StartNanos = nanoTimeSupplier.getAsLong();
+        telemetryState.beginStage1Timing(nanoTimeSupplier.getAsLong());
         boolean stage1FrameInitialized = false;
         try {
             boolean vulkanActive = isVulkanBackendActiveSafe();
@@ -351,7 +351,7 @@ public final class ClientFramePipeline implements AutoCloseable {
             stage1Coordinator.emitHorizonBeaconBeams(camFrame);
         } finally {
             if (stage1FrameInitialized) {
-                frameContext.setStage1CpuNanos(nanoTimeSupplier.getAsLong() - stage1StartNanos);
+                telemetryState.endStage1Timing(frameContext, nanoTimeSupplier.getAsLong());
             }
         }
     }
@@ -390,10 +390,9 @@ public final class ClientFramePipeline implements AutoCloseable {
             return;
         }
         long frameStartNanos = nanoTimeSupplier.getAsLong();
-        double frameIntervalMs = telemetryState.sampleWallIntervalMs(frameStartNanos);
-        telemetryState.recordFrameIntervalMs(frameIntervalMs);
-
         boolean standaloneTestCall = !frameContext.isStage1Prepared();
+        double frameIntervalMs = telemetryState.beginStage2Timing(frameStartNanos, standaloneTestCall);
+
         DebugViewMode activeMode = controller.viewMode();
         boolean diffCompare = FrameContext.isDiffCompareActive(activeMode, controller.config());
         float elapsedSeconds = telemetryState.computeElapsedSeconds(frameStartNanos);
@@ -472,8 +471,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                 triggerAsyncShaderCompile();
             }
             executeWorldGpuStep(activeMode, viewportWidth, viewportHeight, preparedFrame);
-            long stage2Nanos = Math.max(0L, nanoTimeSupplier.getAsLong() - frameStartNanos);
-            return (frameContext.stage1CpuNanos() + stage2Nanos) / 1_000_000.0;
+            return telemetryState.endStage2Timing(frameContext, frameStartNanos, nanoTimeSupplier.getAsLong());
         } catch (Throwable t) {
             recordFailure(t);
             return Double.NaN;

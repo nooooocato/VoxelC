@@ -457,6 +457,10 @@ final class CutSetSolverRtPacingTest {
         long clampedDeadline = capCtrl.pacingState().computeSolveDeadlineNanos(now);
         assertEquals(CutSetSolverPacingState.MAX_SHARED_WARM_SOLVE_BUDGET_NANOS, clampedDeadline - now,
                 "setFrameNonUrgentBudgetNanos must clamp warm solve deadline to MAX_SHARED_WARM_SOLVE_BUDGET_NANOS");
+        capCtrl.setFrameSolveBudgetNanos(900_000L, true);
+        long teleportDeadline = capCtrl.pacingState().computeSolveDeadlineNanos(now);
+        assertEquals(900_000L, teleportDeadline - now,
+                "setFrameSolveBudgetNanos(900us, true) must allow bounded teleport grace deadline up to 1 ms");
     }
 
     @Test

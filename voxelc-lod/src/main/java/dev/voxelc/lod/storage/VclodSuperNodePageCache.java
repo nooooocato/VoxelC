@@ -230,12 +230,14 @@ public final class VclodSuperNodePageCache {
 
         /** O(1) wait-free, zero-allocation max column delta lookup across all vertical {@code ny} slices. */
         public int maxColumnDelta(int nx, int nz, boolean horizontal) {
-            Integer packed = columnMaxDeltaPacked.get(packColKey(nx, nz));
-            if (packed == null) {
-                return 0;
-            }
-            int v = packed;
+            int v = maxColumnDeltaPacked(nx, nz);
             return horizontal ? (v & 0xFF) : ((v >>> 8) & 0xFF);
+        }
+
+        /** O(1) wait-free, zero-allocation packed {@code (deltaXzU8 & 0xFF) | ((deltaYU8 & 0xFF) << 8)} lookup. */
+        public int maxColumnDeltaPacked(int nx, int nz) {
+            Integer packed = columnMaxDeltaPacked.get(packColKey(nx, nz));
+            return packed != null ? packed : 0;
         }
 
         @Override

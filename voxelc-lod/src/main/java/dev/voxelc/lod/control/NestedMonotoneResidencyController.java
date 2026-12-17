@@ -253,9 +253,10 @@ public final class NestedMonotoneResidencyController {
      */
     public void setFrameNonUrgentBudgetNanos(long budgetNanos) {
         if (budgetNanos > 0L) {
-            pacingState.setSoftNonUrgentBudgetNanos(budgetNanos);
+            long bounded = Math.min(CutSetSolverPacingState.MAX_SHARED_WARM_SOLVE_BUDGET_NANOS, budgetNanos);
+            pacingState.setSoftNonUrgentBudgetNanos(bounded);
             pacingState.setWarmStrictDeadlineEnabled(true);
-            rootScanner.setFallbackTimeBudgetNanos(Math.min(RootHorizonGridScanner.DEFAULT_FALLBACK_TIME_BUDGET_NANOS, budgetNanos));
+            rootScanner.setFallbackTimeBudgetNanos(Math.min(RootHorizonGridScanner.DEFAULT_FALLBACK_TIME_BUDGET_NANOS, bounded));
         } else {
             pacingState.setSoftNonUrgentBudgetNanos(CutSetSolverPacingState.DEFAULT_SOFT_NON_URGENT_BUDGET_NANOS);
             pacingState.setWarmStrictDeadlineEnabled(false);

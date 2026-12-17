@@ -21,6 +21,14 @@ public interface PyramidDataSource {
     /** Returns quantized vertical error {@code delta_y} ({@code 0..255}) for {@code canonicalNodeKey}. */
     int deltaYU8(long canonicalNodeKey);
 
+    /**
+     * Returns packed {@code (deltaXzU8 & 0xFF) | ((deltaYU8 & 0xFF) << 8)} in a single lookup so
+     * implementations avoid redundant page probes on the Render Thread.
+     */
+    default int packedDeltaXzYU16(long canonicalNodeKey) {
+        return (deltaXzU8(canonicalNodeKey) & 0xFF) | ((deltaYU8(canonicalNodeKey) & 0xFF) << 8);
+    }
+
     /** Returns estimated Stream-0 voxel quad count for admission headroom checks. */
     int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier);
 

@@ -47,21 +47,21 @@ public final class CutSetSolverPacingState {
     static final long FAST_FLIGHT_MIN_REFINE_SCAN_BUDGET_NANOS = 100_000L;
     /** Minimum guaranteed commit budget ({@code 120 us}) for mandatory ring refinement during fast flight. */
     static final long FAST_FLIGHT_MIN_REFINE_COMMIT_BUDGET_NANOS = 120_000L;
-    /** Max Phase-6 horizon uploads emitted per warm cruise frame (1 atomic structural group may still exceed). */
-    static final int WARM_CRUISE_PHASE6_UPLOAD_CAP = 24;
+    /** Max Phase-6 horizon uploads emitted per warm cruise frame (matches 1 atomic 4x4 L2->L1 group). */
+    static final int WARM_CRUISE_PHASE6_UPLOAD_CAP = 16;
     /** Max Phase-6 horizon uploads emitted per warm sprint/zoom frame (90 m/s fastFlight headroom without RT bursts). */
-    static final int WARM_SPRINT_PHASE6_UPLOAD_CAP = 48;
+    static final int WARM_SPRINT_PHASE6_UPLOAD_CAP = 32;
     /** Max optional {@code L1_1M} fine-detail upgrades emitted per warm cruise frame. */
-    static final int WARM_CRUISE_FINE1M_UPLOAD_CAP = 4;
+    static final int WARM_CRUISE_FINE1M_UPLOAD_CAP = 2;
     /** Max optional {@code L1_1M} fine-detail upgrades emitted per warm sprint frame. */
-    static final int WARM_SPRINT_FINE1M_UPLOAD_CAP = 8;
+    static final int WARM_SPRINT_FINE1M_UPLOAD_CAP = 4;
     private static final int MAX_MISSING_FINE1M_CACHE = 32_768;
     private static final double COARSEN_MIN_MOVE_SQ = 16.0; // 4.0 m
     private static final double REFINE_MIN_MOVE_SQ = 4.0;   // 2.0 m
     private static final double FAST_FLIGHT_STEP_METERS = 2.0;
     private static final double SPRINT_FLIGHT_STEP_METERS = 4.0;
     private static final double FAST_FLIGHT_WINDOW_METERS = 2.4;
-    private static final double SPRINT_FLIGHT_WINDOW_METERS = 3.5;
+    private static final double SPRINT_FLIGHT_WINDOW_METERS = 6.5;
     private static final int COARSEN_MAX_SKIP_FRAMES = 8;
     private static final int REFINE_MAX_SKIP_FRAMES = 4;
     private static final double COARSEN_PRESSURE_THRESHOLD = 0.70;
@@ -273,8 +273,7 @@ public final class CutSetSolverPacingState {
         if (!warmStrictDeadlineEnabled || softNonUrgentBudgetNanos <= 0L || solveStartNanos == 0L) {
             return 0L;
         }
-        long totalBudget = Math.min(MAX_SHARED_WARM_SOLVE_BUDGET_NANOS, softNonUrgentBudgetNanos);
-        return solveStartNanos + totalBudget;
+        return solveStartNanos + softNonUrgentBudgetNanos;
     }
 
     /** Enables or disables the shared warm-frame total solve deadline (active on warm non-bootstrap frames). */

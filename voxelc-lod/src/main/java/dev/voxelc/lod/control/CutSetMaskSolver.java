@@ -1681,12 +1681,11 @@ public final class CutSetMaskSolver {
             PyramidDataSource dataSource,
             LodDesiredField.MutableDesiredNodeResult out) {
         long stripped = PackedNodeKey.stripTier(canonicalKey);
-        int dxz = dataSource.deltaXzU8(stripped);
-        int dy = dataSource.deltaYU8(stripped);
+        int packedDelta = dataSource.packedDeltaXzYU16(stripped);
         LodDesiredField.evaluateNodeMetersInto(
                 camera, radii, stripped,
-                VclodV5Codec.decodeDeltaMeters(dxz),
-                VclodV5Codec.decodeDeltaMeters(dy),
+                VclodV5Codec.decodeDeltaMeters(packedDelta & 0xFF),
+                VclodV5Codec.decodeDeltaMeters((packedDelta >>> 8) & 0xFF),
                 out);
     }
 

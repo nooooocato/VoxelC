@@ -448,6 +448,15 @@ final class CutSetSolverRtPacingTest {
         assertTrue(deadline > now && (deadline - now) <= 150_000L,
                 "Warm solve deadline must honor softNonUrgentBudgetNanos directly without 2x doubling");
         assertEquals(-1L, pacing.remainingPhaseBudgetNanos(now - 1L, 100_000L));
+
+        // Controller-level warm budget strictly clamps production deadlines to MAX_SHARED_WARM_SOLVE_BUDGET_NANOS.
+        InMemoryHorizonArenaOracle capArena = new InMemoryHorizonArenaOracle(
+                new InMemoryHorizonArenaOracle.PoolCapacities(200_000L, 40_000L, 1_024, 1_024, 1_024), 3, true);
+        NestedMonotoneResidencyController capCtrl = new NestedMonotoneResidencyController(capArena);
+        capCtrl.setFrameNonUrgentBudgetNanos(500_000L);
+        long clampedDeadline = capCtrl.pacingState().computeSolveDeadlineNanos(now);
+        assertEquals(CutSetSolverPacingState.MAX_SHARED_WARM_SOLVE_BUDGET_NANOS, clampedDeadline - now,
+                "setFrameNonUrgentBudgetNanos must clamp warm solve deadline to MAX_SHARED_WARM_SOLVE_BUDGET_NANOS");
     }
 
     @Test
@@ -533,11 +542,13 @@ final class CutSetSolverRtPacingTest {
             }
         }
 
-        // Now enable warm strict deadline + allowFine1m: optional fine1m upgrades must stay capped per frame!
-        controller.pacingState().setSoftNonUrgentBudgetNanos(CutSetSolverPacingState.DEFAULT_SOFT_NON_URGENT_BUDGET_NANOS);
+        // Now enable warm strict deadline + allowFine1m with generous wall-clock budget (50 ms) so
+        // cold un-JITted JVM forks deterministically verify per-frame upload count caps without wall-clock flakes!
+        controller.pacingState().setSoftNonUrgentBudgetNanos(50_000_000L);
         controller.pacingState().setWarmStrictDeadlineEnabled(true);
         LodDesiredField.CameraFieldInput fineCam = cam(8.0, 9.0, 4, 16, 2, true);
         int maxFine1mInSingleFrame = 0;
+        int maxTotalInSingleFrame = 0;
         int totalFine1m = 0;
         for (int i = 0; i < 16; i++, frame++) {
             NestedMonotoneResidencyController.StepResult step = controller.stepFrame(frame, fineCam, l0Mask, ds);
@@ -548,12 +559,16 @@ final class CutSetSolverRtPacingTest {
                 }
             }
             maxFine1mInSingleFrame = Math.max(maxFine1mInSingleFrame, fineInFrame);
+            maxTotalInSingleFrame = Math.max(maxTotalInSingleFrame, step.emittedDelta().uploads().size());
             totalFine1m += fineInFrame;
         }
         assertTrue(totalFine1m > 0, "Warm paced fine1m upgrades must still make forward progress");
         assertTrue(maxFine1mInSingleFrame <= CutSetSolverPacingState.WARM_CRUISE_FINE1M_UPLOAD_CAP,
                 "Warm cruise fine1m uploads per frame must be <= "
                         + CutSetSolverPacingState.WARM_CRUISE_FINE1M_UPLOAD_CAP + ", got " + maxFine1mInSingleFrame);
+        assertTrue(maxTotalInSingleFrame <= CutSetSolverPacingState.WARM_CRUISE_PHASE6_UPLOAD_CAP,
+                "Warm cruise total Phase-6 uploads per frame must be <= "
+                        + CutSetSolverPacingState.WARM_CRUISE_PHASE6_UPLOAD_CAP + ", got " + maxTotalInSingleFrame);
 
         // Verify pure L0 addition hides L1 without breaking subsequent L0 removal unhide/backfill!
         l0Mask.setSectionState(5, 4, 0, true, false);

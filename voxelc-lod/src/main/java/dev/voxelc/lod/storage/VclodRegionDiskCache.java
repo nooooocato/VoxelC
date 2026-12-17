@@ -461,16 +461,14 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         if (closing.get()) {
             return;
         }
-        for (VclodRegionScopeState scope : scopesById.values()) {
-            VclodPyramidDiskStore store = scope.pyramidStore;
-            if (store != null) {
-                store.advanceRenderEpoch(frameIndex);
-                if (frameIndex >= 3L) {
-                    store.acknowledgeRenderEpoch(frameIndex - 3L);
-                }
-                if (store.pendingRetiredSegmentCount() > 0) {
-                    ioWorker.submitFlush(store::reclaimQuiescedSegmentsOnIoThread);
-                }
+        VclodRegionScopeState active = this.activeScope;
+        if (scopesById.size() <= 1 || (frameIndex & 15L) != 0L) {
+            if (active != null) {
+                active.advanceRenderEpoch(frameIndex, ioWorker);
+            }
+        } else {
+            for (VclodRegionScopeState scope : scopesById.values()) {
+                scope.advanceRenderEpoch(frameIndex, ioWorker);
             }
         }
         if (!retiredPyramidStores.isEmpty()) {

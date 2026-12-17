@@ -335,7 +335,13 @@ public final class SectionVisibilityTraverser {
     private static boolean isCameraUnderSolidRoofDirect(
             VmaRegionArena arena, int bound, int camSecX, int camSecY, int camSecZ) {
         boolean hasOpaqueEmpty = arena.opaqueEmptyCount() > 0;
-        for (int dy = 1; dy < WINDOW_DIM_Y; dy++) {
+        int maxDy = hasOpaqueEmpty
+                ? (WINDOW_DIM_Y - 1)
+                : Math.min(WINDOW_DIM_Y - 1, arena.maxResidentY() - camSecY);
+        if (maxDy < 1) {
+            return false;
+        }
+        for (int dy = 1; dy <= maxDy; dy++) {
             int sy = camSecY + dy;
             int slot = arena.findSectionSlot(camSecX, sy, camSecZ);
             if (slot >= 0 && slot < bound) {
@@ -528,8 +534,15 @@ public final class SectionVisibilityTraverser {
     private int emitImmediateNeighbors(
             VmaRegionArena arena, int bound, int camSecX, int camSecY, int camSecZ,
             int stamp, RenderDebugFilter renderFilter, int[] outSlots, int outCount) {
+        int resMinY = arena.minResidentY();
+        int resMaxY = arena.maxResidentY();
+        int dyStart = Math.max(-1, resMinY - camSecY);
+        int dyEnd = Math.min(1, resMaxY - camSecY);
+        if (dyStart > dyEnd) {
+            return outCount;
+        }
         for (int pass = 0; pass < 2 && outCount < outSlots.length; pass++) {
-            for (int dy = -1; dy <= 1 && outCount < outSlots.length; dy++) {
+            for (int dy = dyStart; dy <= dyEnd && outCount < outSlots.length; dy++) {
                 for (int dz = -1; dz <= 1 && outCount < outSlots.length; dz++) {
                     for (int dx = -1; dx <= 1 && outCount < outSlots.length; dx++) {
                         int manh = Math.abs(dx) + Math.abs(dy) + Math.abs(dz);
@@ -569,15 +582,22 @@ public final class SectionVisibilityTraverser {
 
         int emittedRadiusXz = minExclusiveChebXz >= 0 ? WINDOW_RADIUS_XZ : 1;
         int outLimit = outSlots.length;
+        // Hoist the 6 inflated frustum planes once for register-resident coarse region culling.
+        float p0x = frustumPlanes[0], p0y = frustumPlanes[1], p0z = frustumPlanes[2], p0d = frustumPlanes[3];
+        float p1x = frustumPlanes[4], p1y = frustumPlanes[5], p1z = frustumPlanes[6], p1d = frustumPlanes[7];
+        float p2x = frustumPlanes[8], p2y = frustumPlanes[9], p2z = frustumPlanes[10], p2d = frustumPlanes[11];
+        float p3x = frustumPlanes[12], p3y = frustumPlanes[13], p3z = frustumPlanes[14], p3d = frustumPlanes[15];
+        float p4x = frustumPlanes[16], p4y = frustumPlanes[17], p4z = frustumPlanes[18], p4d = frustumPlanes[19];
+        float p5x = frustumPlanes[20], p5y = frustumPlanes[21], p5z = frustumPlanes[22], p5d = frustumPlanes[23];
         for (int r = 0; r < regionCount && outCount < outLimit; r++) {
             ArenaRegionBuckets.RegionBucket bucket = regions[r];
             int count = bucket.count;
             if (count <= 0) continue;
 
-            int regMinSx = Math.min(bucket.rx << ArenaRegionBuckets.REGION_SHIFT, bucket.minOriginSx);
-            int regMaxSx = Math.max((bucket.rx << ArenaRegionBuckets.REGION_SHIFT) + (ArenaRegionBuckets.REGION_SECTIONS - 1), bucket.maxEndSx - 1);
-            int regMinSz = Math.min(bucket.rz << ArenaRegionBuckets.REGION_SHIFT, bucket.minOriginSz);
-            int regMaxSz = Math.max((bucket.rz << ArenaRegionBuckets.REGION_SHIFT) + (ArenaRegionBuckets.REGION_SECTIONS - 1), bucket.maxEndSz - 1);
+            int regMinSx = bucket.minOriginSx;
+            int regMaxSx = bucket.maxEndSx - 1;
+            int regMinSz = bucket.minOriginSz;
+            int regMaxSz = bucket.maxEndSz - 1;
             int nearestDx = camSecX < regMinSx ? (regMinSx - camSecX) : (camSecX > regMaxSx ? (camSecX - regMaxSx) : 0);
             int nearestDz = camSecZ < regMinSz ? (regMinSz - camSecZ) : (camSecZ > regMaxSz ? (camSecZ - regMaxSz) : 0);
             int nearestCheb = Math.max(nearestDx, nearestDz);
@@ -589,7 +609,10 @@ public final class SectionVisibilityTraverser {
             float rMaxY = ((bucket.maxEndSy - camSecY) << 4) - camFracY;
             float rMinZ = ((regMinSz - camSecZ) << 4) - camFracZ;
             float rMaxZ = ((regMaxSz + 1 - camSecZ) << 4) - camFracZ;
-            int rState = classifyRelativeAabb(frustumPlanes, rMinX, rMinY, rMinZ, rMaxX, rMaxY, rMaxZ);
+            int rState = classifyRelativeAabbHoisted(
+                    p0x, p0y, p0z, p0d, p1x, p1y, p1z, p1d, p2x, p2y, p2z, p2d,
+                    p3x, p3y, p3z, p3d, p4x, p4y, p4z, p4d, p5x, p5y, p5z, p5d,
+                    rMinX, rMinY, rMinZ, rMaxX, rMaxY, rMaxZ);
             if (rState == 0) continue; // ~75-80% of 128c horizon skipped in 1 check!
 
             boolean fullyInside = (rState == 2);
@@ -649,13 +672,33 @@ public final class SectionVisibilityTraverser {
             int camSecX, int camSecY, int camSecZ,
             float[] p0, float[] p1,
             int[] outSlots, int outCount, int outLimit) {
+        // p0 and p1 share identical normals (nx, ny, nz); only plane constants d0..d5 differ by the 4m LOD1 skirt.
+        float n0x = p0[0], n0y = p0[1], n0z = p0[2], d00 = p0[3], d10 = p1[3];
+        float n1x = p0[4], n1y = p0[5], n1z = p0[6], d01 = p0[7], d11 = p1[7];
+        float n2x = p0[8], n2y = p0[9], n2z = p0[10], d02 = p0[11], d12 = p1[11];
+        float n3x = p0[12], n3y = p0[13], n3z = p0[14], d03 = p0[15], d13 = p1[15];
+        float n4x = p0[16], n4y = p0[17], n4z = p0[18], d04 = p0[19], d14 = p1[19];
+        float n5x = p0[20], n5y = p0[21], n5z = p0[22], d05 = p0[23], d15 = p1[23];
         for (int i = 0; i < count && outCount < outLimit; i++) {
             long packed = bPacked[i];
             float fx = (float) (VmaRegionArena.unpackPackedX(packed) - camSecX);
             float fy = (float) (VmaRegionArena.unpackPackedY(packed) - camSecY);
             float fz = (float) (VmaRegionArena.unpackPackedZ(packed) - camSecZ);
-            float[] planes = VmaRegionArena.unpackPackedLod(packed) == 0 ? p0 : p1;
-            if (intersectsFoldedBox(planes, fx, fy, fz)) {
+            if (VmaRegionArena.unpackPackedLod(packed) == 0) {
+                if (Math.fma(n0x, fx, Math.fma(n0y, fy, Math.fma(n0z, fz, d00))) >= 0.0f
+                        && Math.fma(n1x, fx, Math.fma(n1y, fy, Math.fma(n1z, fz, d01))) >= 0.0f
+                        && Math.fma(n2x, fx, Math.fma(n2y, fy, Math.fma(n2z, fz, d02))) >= 0.0f
+                        && Math.fma(n3x, fx, Math.fma(n3y, fy, Math.fma(n3z, fz, d03))) >= 0.0f
+                        && Math.fma(n4x, fx, Math.fma(n4y, fy, Math.fma(n4z, fz, d04))) >= 0.0f
+                        && Math.fma(n5x, fx, Math.fma(n5y, fy, Math.fma(n5z, fz, d05))) >= 0.0f) {
+                    outSlots[outCount++] = bSlots[i];
+                }
+            } else if (Math.fma(n0x, fx, Math.fma(n0y, fy, Math.fma(n0z, fz, d10))) >= 0.0f
+                    && Math.fma(n1x, fx, Math.fma(n1y, fy, Math.fma(n1z, fz, d11))) >= 0.0f
+                    && Math.fma(n2x, fx, Math.fma(n2y, fy, Math.fma(n2z, fz, d12))) >= 0.0f
+                    && Math.fma(n3x, fx, Math.fma(n3y, fy, Math.fma(n3z, fz, d13))) >= 0.0f
+                    && Math.fma(n4x, fx, Math.fma(n4y, fy, Math.fma(n4z, fz, d14))) >= 0.0f
+                    && Math.fma(n5x, fx, Math.fma(n5y, fy, Math.fma(n5z, fz, d15))) >= 0.0f) {
                 outSlots[outCount++] = bSlots[i];
             }
         }
@@ -793,23 +836,43 @@ public final class SectionVisibilityTraverser {
         return outCount;
     }
 
-    /** Returns {@code 0}=fully outside, {@code 1}=straddling, {@code 2}=fully inside all 6 frustum planes. */
-    private static int classifyRelativeAabb(
-            float[] planes, float minX, float minY, float minZ, float maxX, float maxY, float maxZ) {
-        int state = 2;
-        for (int p = 0; p < 6; p++) {
-            int b = p << 2;
-            float nx = planes[b], ny = planes[b + 1], nz = planes[b + 2], d = planes[b + 3];
-            float px = nx >= 0.0f ? maxX : minX, py = ny >= 0.0f ? maxY : minY, pz = nz >= 0.0f ? maxZ : minZ;
-            if (Math.fma(nx, px, Math.fma(ny, py, Math.fma(nz, pz, d))) < 0.0f) {
-                return 0;
-            }
-            float qx = nx >= 0.0f ? minX : maxX, qy = ny >= 0.0f ? minY : maxY, qz = nz >= 0.0f ? minZ : maxZ;
-            if (Math.fma(nx, qx, Math.fma(ny, qy, Math.fma(nz, qz, d))) < 0.0f) {
-                state = 1;
-            }
+    /** Returns {@code 0}=fully outside, {@code 1}=straddling, {@code 2}=fully inside all 6 hoisted frustum planes. */
+    private static int classifyRelativeAabbHoisted(
+            float p0x, float p0y, float p0z, float p0d,
+            float p1x, float p1y, float p1z, float p1d,
+            float p2x, float p2y, float p2z, float p2d,
+            float p3x, float p3y, float p3z, float p3d,
+            float p4x, float p4y, float p4z, float p4d,
+            float p5x, float p5y, float p5z, float p5d,
+            float minX, float minY, float minZ, float maxX, float maxY, float maxZ) {
+        int s0 = classifyPlaneAabb(p0x, p0y, p0z, p0d, minX, minY, minZ, maxX, maxY, maxZ);
+        if (s0 == 0) return 0;
+        int s1 = classifyPlaneAabb(p1x, p1y, p1z, p1d, minX, minY, minZ, maxX, maxY, maxZ);
+        if (s1 == 0) return 0;
+        int s2 = classifyPlaneAabb(p2x, p2y, p2z, p2d, minX, minY, minZ, maxX, maxY, maxZ);
+        if (s2 == 0) return 0;
+        int s3 = classifyPlaneAabb(p3x, p3y, p3z, p3d, minX, minY, minZ, maxX, maxY, maxZ);
+        if (s3 == 0) return 0;
+        int s4 = classifyPlaneAabb(p4x, p4y, p4z, p4d, minX, minY, minZ, maxX, maxY, maxZ);
+        if (s4 == 0) return 0;
+        int s5 = classifyPlaneAabb(p5x, p5y, p5z, p5d, minX, minY, minZ, maxX, maxY, maxZ);
+        if (s5 == 0) return 0;
+        return (s0 & s1 & s2 & s3 & s4 & s5) == 2 ? 2 : 1;
+    }
+
+    private static int classifyPlaneAabb(
+            float nx, float ny, float nz, float d,
+            float minX, float minY, float minZ, float maxX, float maxY, float maxZ) {
+        float px = nx >= 0.0f ? maxX : minX;
+        float py = ny >= 0.0f ? maxY : minY;
+        float pz = nz >= 0.0f ? maxZ : minZ;
+        if (Math.fma(nx, px, Math.fma(ny, py, Math.fma(nz, pz, d))) < 0.0f) {
+            return 0;
         }
-        return state;
+        float qx = nx >= 0.0f ? minX : maxX;
+        float qy = ny >= 0.0f ? minY : maxY;
+        float qz = nz >= 0.0f ? minZ : maxZ;
+        return Math.fma(nx, qx, Math.fma(ny, qy, Math.fma(nz, qz, d))) < 0.0f ? 1 : 2;
     }
 
     public static void foldBoxExtentIntoPlanes(float[] src, float[] dst, float extent) {

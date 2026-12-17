@@ -1177,6 +1177,48 @@ final class FrameVramAuditAnalyzerTest {
                         snap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots, unloadLagCols, 4, ringRadii, false, null, false));
         assertFalse(lagSettledFail.passed(), "Settled audit must still fail liveLoaded L0 at RD+4");
         assertEquals(1, lagSettledFail.lodIntegrity().outsideRdStaleLod0SlotCount());
+
+        // 8. Active-flight liveLoaded C2ME server-unload-lag at cheb = RD+6 (14) passes with 0 overlap,
+        //    while settled / 3D-overlapped / untracked / cheb = RD+7 (15) STILL strictly fail!
+        byte[] rd6Metas = metas.clone();
+        writeMeta(ByteBuffer.wrap(rd6Metas).order(ByteOrder.LITTLE_ENDIAN),
+                2, 14, 3, 0, 8, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        CaptureSnapshot rd6Snap = new CaptureSnapshot(
+                "unload_lag_rd6_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_TRANSLUCENT, trans),
+                Map.of(), visBytes, null, Map.of(), Map.of(), null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_SECTION_METAS, rd6Metas));
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> rd6LagCols = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(2, 0, 3, true, true, false, 0, false, false),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(14, 0, 3, true, true, false, 0, false, true));
+        FrameVramAuditAnalyzer.AuditReport rd6Pass = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        rd6Snap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots, rd6LagCols, 4, ringRadii, false, null, true));
+        assertTrue(rd6Pass.passed(), "Active-flight liveLoaded unload-lag at cheb=RD+6 with 0 overlap must pass");
+        assertEquals(0, rd6Pass.lodIntegrity().outsideRdStaleLod0SlotCount());
+        assertEquals(1, rd6Pass.lodIntegrity().retainedUnbakedHandoffLod0SlotCount());
+
+        FrameVramAuditAnalyzer.AuditReport rd6SettledFail = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        rd6Snap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots, rd6LagCols, 4, ringRadii, false, null, false));
+        assertFalse(rd6SettledFail.passed(), "Settled audit must strictly reject liveLoaded L0 at cheb=RD+6");
+        assertEquals(1, rd6SettledFail.lodIntegrity().outsideRdStaleLod0SlotCount());
+
+        byte[] rd6OverlapMetas = rd6Metas.clone();
+        writeMeta(ByteBuffer.wrap(rd6OverlapMetas).order(ByteOrder.LITTLE_ENDIAN),
+                3, 14, 3, 0, 8, 1, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        CaptureSnapshot rd6OverlapSnap = new CaptureSnapshot(
+                "unload_lag_rd6_overlap_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_TRANSLUCENT, trans),
+                Map.of(), visBytes, null, Map.of(), Map.of(), null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_SECTION_METAS, rd6OverlapMetas));
+        FrameVramAuditAnalyzer.AuditReport rd6OverlapFail = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        rd6OverlapSnap, 8.0, 64.0, 8.0, rdChunks, 144.0, slots, rd6LagCols, 4, ringRadii, false, null, true));
+        assertFalse(rd6OverlapFail.passed(), "3D-overlapping L0 + L1 at cheb=RD+6 must strictly fail even in flight");
+        assertEquals(1, rd6OverlapFail.lodIntegrity().outsideRdStaleLod0SlotCount());
     }
 
     @Test

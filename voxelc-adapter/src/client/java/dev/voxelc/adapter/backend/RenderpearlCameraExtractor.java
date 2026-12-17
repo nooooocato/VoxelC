@@ -683,22 +683,29 @@ public final class RenderpearlCameraExtractor {
     }
 
     /**
+     * Zero-allocation writer populating 80-byte {@link ShadingUniformsLayout} for the first-person
+     * hand sub-frame (same cardinal directional lighting as world, with distance fog disabled).
+     */
+    public static void writeHandShadingUniforms(CapturedCameraFrame frame, ByteBuffer dst, int byteOffset) {
+        writeShadingUniformsInternal(frame, false, true, dst, byteOffset);
+    }
+
+    /**
+     * Zero-allocation writer populating 80-byte {@link ShadingUniformsLayout} directly into {@code dst}.
+     */
+    public static void writeWorldShadingUniforms(
+            CapturedCameraFrame frame, boolean disableVanillaRenderFog, ByteBuffer dst, int byteOffset) {
+        writeShadingUniformsInternal(frame, disableVanillaRenderFog, false, dst, byteOffset);
+    }
+
+    /**
      * Builds an 80-byte {@link ShadingUniformsLayout.ShadingUniforms} for the first-person hand
      * sub-frame (same cardinal directional lighting as world, with distance fog disabled).
      */
     public static ShadingUniformsLayout.ShadingUniforms buildHandShadingUniforms(CapturedCameraFrame frame) {
-        ShadingUniformsLayout.ShadingUniforms world = buildShadingUniforms(frame);
-        return new ShadingUniformsLayout.ShadingUniforms(
-                world.fogR(), world.fogG(), world.fogB(), 0.0f,
-                1_000_000.0f, 10_000_000.0f,
-                1_000_000.0f, 10_000_000.0f,
-                10_000_000.0f, 10_000_000.0f,
-                1.0f, 0.05f,
-                world.shadePosX(), world.shadeNegX(),
-                world.shadePosY(), world.shadeNegY(),
-                world.shadePosZ(), world.shadeNegZ(),
-                world.depthFar(), world.ambientMin()
-        );
+        ByteBuffer tmp = ByteBuffer.allocate(ShadingUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        writeHandShadingUniforms(frame, tmp, 0);
+        return ShadingUniformsLayout.readFrom(tmp, 0);
     }
 
     /** Large fog distance sentinel effectively disabling Vanilla render-distance fog when Clipmap LOD is active. */
@@ -721,6 +728,17 @@ public final class RenderpearlCameraExtractor {
      */
     public static ShadingUniformsLayout.ShadingUniforms buildShadingUniforms(
             CapturedCameraFrame frame, boolean disableVanillaRenderFog) {
+        ByteBuffer tmp = ByteBuffer.allocate(ShadingUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        writeWorldShadingUniforms(frame, disableVanillaRenderFog, tmp, 0);
+        return ShadingUniformsLayout.readFrom(tmp, 0);
+    }
+
+    private static void writeShadingUniformsInternal(
+            CapturedCameraFrame frame,
+            boolean disableVanillaRenderFog,
+            boolean handSubFrame,
+            ByteBuffer dst,
+            int byteOffset) {
         Objects.requireNonNull(frame, "frame");
         ShadingUniformsLayout.ShadingUniforms defaults = ShadingUniformsLayout.vanillaOverworldDefaults();
         float shadePosX = defaults.shadePosX();
@@ -748,6 +766,16 @@ public final class RenderpearlCameraExtractor {
         } catch (Throwable _) {
             // Headless unit test without Minecraft client singleton.
         }
+        if (handSubFrame) {
+            ShadingUniformsLayout.writeRaw(
+                    frame.fogR(), frame.fogG(), frame.fogB(), 0.0f,
+                    1_000_000.0f, 10_000_000.0f, 1_000_000.0f, 10_000_000.0f,
+                    10_000_000.0f, 10_000_000.0f, 1.0f, 0.05f,
+                    shadePosX, shadeNegX, shadePosY, shadeNegY,
+                    shadePosZ, shadeNegZ, frame.depthFar(), defaults.ambientMin(),
+                    dst, byteOffset);
+            return;
+        }
         float fogEnvStart = frame.fogEnvStart();
         float fogEnvEnd = frame.fogEnvEnd();
         float fogRenderStart = frame.fogRenderStart();
@@ -760,13 +788,13 @@ public final class RenderpearlCameraExtractor {
                 fogEnvEnd = LOD_SUPPRESSED_FOG_DISTANCE;
             }
         }
-        return new ShadingUniformsLayout.ShadingUniforms(
+        ShadingUniformsLayout.writeRaw(
                 frame.fogR(), frame.fogG(), frame.fogB(), frame.fogA(),
                 fogEnvStart, fogEnvEnd, fogRenderStart, fogRenderEnd,
                 frame.skyEnd(), frame.cloudEnd(), 1.0f, defaults.nearClip(),
                 shadePosX, shadeNegX, shadePosY, shadeNegY,
-                shadePosZ, shadeNegZ, frame.depthFar(), defaults.ambientMin()
-        );
+                shadePosZ, shadeNegZ, frame.depthFar(), defaults.ambientMin(),
+                dst, byteOffset);
     }
 
     /**

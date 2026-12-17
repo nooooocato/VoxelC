@@ -440,16 +440,26 @@ final class SectionUploadControllerTest {
     void stage1BudgetsStayBoundedAndMinTwoUploadsPreventsStarvation() throws Exception {
         assertEquals(WorldStreamingStage1Coordinator.STAGE1_SNAP_BUDGET_CAP_NANOS,
                 WorldStreamingStage1Coordinator.resolveStage1SnapshotBudgetNanos(false, false, 400_000L));
-        assertEquals(50_000L,
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_SOLVER_BUDGET_MIN_NANOS,
                 WorldStreamingStage1Coordinator.resolveStage1SnapshotBudgetNanos(false, false, -10_000L));
         assertEquals(WorldStreamingStage1Coordinator.STAGE1_BOOTSTRAP_SNAP_BUDGET_CAP_NANOS,
                 WorldStreamingStage1Coordinator.resolveStage1SnapshotBudgetNanos(true, false, 100_000L));
-        assertEquals(WorldStreamingStage1Coordinator.STAGE1_BOOTSTRAP_SNAP_BUDGET_CAP_NANOS,
-                WorldStreamingStage1Coordinator.resolveStage1SnapshotBudgetNanos(false, true, 100_000L));
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_TELEPORT_SNAP_BUDGET_CAP_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1SnapshotBudgetNanos(false, true, 500_000L));
         assertEquals(WorldStreamingStage1Coordinator.STAGE1_UPLOAD_BUDGET_CAP_NANOS,
                 WorldStreamingStage1Coordinator.resolveStage1UploadBudgetNanos(false, false, 400_000L));
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_TELEPORT_UPLOAD_BUDGET_CAP_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1UploadBudgetNanos(false, true, 500_000L));
         assertEquals(WorldStreamingStage1Coordinator.STAGE1_BOOTSTRAP_UPLOAD_BUDGET_CAP_NANOS,
                 WorldStreamingStage1Coordinator.resolveStage1UploadBudgetNanos(true, false, 100_000L));
+        assertEquals(0L,
+                WorldStreamingStage1Coordinator.resolveStage1SolverBudgetNanos(true, false, 100_000L),
+                "Cold initial bootstrap retains unbounded solver budget");
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_TELEPORT_SOLVER_BUDGET_MAX_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1SolverBudgetNanos(false, true, 500_000L),
+                "Post-teleport grace must stay bounded (no 5-7 ms unbounded spikes)");
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_SOLVER_BUDGET_MAX_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1SolverBudgetNanos(false, false, 500_000L));
 
         PackedSectionPayload emptyPayload = SectionPayloadPacker.emptyAirPayload(0);
         try (TerrainCoordinator coordinator = new TerrainCoordinator(1, 1024L * 1024L, 16)) {

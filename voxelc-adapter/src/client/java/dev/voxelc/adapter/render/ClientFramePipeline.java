@@ -334,7 +334,7 @@ public final class ClientFramePipeline implements AutoCloseable {
 
             if (activeMode.isEnabled() && vulkanActive) {
                 stage1Coordinator.executeActiveStage1(
-                        currentFrame, camFrame, frameContext, telemetryState,
+                        stage1StartNanos, currentFrame, camFrame, frameContext, telemetryState,
                         viewportWidth, viewportHeight, diffCompare, streamingFrozen, freezeState,
                         currentUploadBudget());
             }

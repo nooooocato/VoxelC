@@ -409,6 +409,22 @@ final class RetainedLod0HandoffTrackerTest {
                     "Explicitly retained L0_LIVE at cheb=12 (<= liveRd+6) must be exempted below 75% VRAM");
             assertFalse(arena.containsSection(16, 4, 0),
                     "Even tracked retained L0_LIVE past liveRd+6 (cheb=16) must be evicted");
+
+            // Hard spatial L0 ceiling: moving 1 chunk backward (-X) puts hot 9-frame-old in-frustum L0
+            // at (14, 4, 0) [cheb=15 = liveRd+7] past RD+6 and MUST evict it immediately bypassing 180f hot protection,
+            // while tracked retained (13, 4, 0) [cheb=14 = liveRd+6] stays protected within the hard ceiling!
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(14, 4, 0, 301L, 0, 0)) != null);
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(13, 4, 0, 301L, 0, 0)) != null);
+            tracker.retainUnloadedColumn(13, 0);
+            float[] allInFrustumPlanes = new float[24];
+            for (int p = 0; p < 6; p++) {
+                allInFrustumPlanes[p * 4 + 3] = 1_000_000.0f;
+            }
+            coordinator.evictRetentionSectionsIfDue(310L, cfg, 8, allInFrustumPlanes, -8.0, 72.0, 8.0, false);
+            assertFalse(arena.containsSection(14, 4, 0),
+                    "Hot in-frustum L0_LIVE strictly past liveRd+6 (cheb=15) must evict immediately bypassing 180f hot protection");
+            assertTrue(arena.containsSection(13, 4, 0),
+                    "Tracked retained L0_LIVE at cheb=liveRd+6 (14) must remain protected within hard ceiling");
         }
     }
 

@@ -204,7 +204,6 @@ public final class ClientFrameVramAuditService {
             int minBand = Math.max(1, rdChunks - 2);
             int maxBand = rdChunks + 2;
             int retainMaxMargin = RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS;
-            int movingWarmMargin = RetainedLod0HandoffTracker.MOVING_WARM_RETAIN_MARGIN_CHUNKS;
             boolean activelyMoving = framePipeline.isRetainedLod0ActivelyMoving();
             int scanRadius = Math.min(rdChunks + retainMaxMargin, 44);
             for (int dz = -scanRadius; dz <= scanRadius; dz++) {
@@ -257,12 +256,10 @@ public final class ClientFrameVramAuditService {
                         }
                     }
                     boolean inBand = cheb >= minBand && cheb <= maxBand;
-                    boolean retainedForUnbakedHandoff = checkUnbakedMoats
-                            && ((!liveLoaded
-                                    && framePipeline.isRetainedLod0Column(cx, cz)
-                                    && ((!hasVclod && cheb <= rdChunks + retainMaxMargin)
-                                            || (activelyMoving && cheb <= rdChunks + movingWarmMargin)))
-                                    || (liveLoaded && activelyMoving && cheb <= rdChunks + movingWarmMargin));
+                    boolean retainedForUnbakedHandoff = isRetainedForUnbakedHandoff(
+                            checkUnbakedMoats, liveLoaded,
+                            !liveLoaded && framePipeline.isRetainedLod0Column(cx, cz),
+                            hasVclod, activelyMoving, cheb, rdChunks);
                     boolean topSurfaceL0Known = topNonAirSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
                             && l0EmptyMask.isL0Known(cx, topNonAirSy, cz);
                     if (liveLoaded || hasVclod || inActiveTrail || retainedForUnbakedHandoff
@@ -277,6 +274,33 @@ public final class ClientFrameVramAuditService {
         return new WorldAuditMeta(
                 cam.camPosX(), cam.camPosY(), cam.camPosZ(), rdChunks, r0Xz,
                 maxSlots, maxAllowedLod, ringRadii, dormantHiddenSlots, cols);
+    }
+
+    /**
+     * Determines whether an outer {@code L0_LIVE} column during active mid-flight audit
+     * ({@code checkUnbakedMoats == true}) belongs to the bounded {@code L0 -> L1} handoff or C2ME
+     * server-unload-lag window (strictly bounded to {@code cheb <= rdChunks + MAX_RETAIN_MARGIN_CHUNKS}
+     * and always {@code false} when settled).
+     */
+    static boolean isRetainedForUnbakedHandoff(
+            boolean checkUnbakedMoats,
+            boolean liveLoaded,
+            boolean isRetainedColumn,
+            boolean hasVclod,
+            boolean activelyMoving,
+            int cheb,
+            int rdChunks) {
+        if (!checkUnbakedMoats) {
+            return false;
+        }
+        int retainMaxMargin = RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS;
+        if (liveLoaded) {
+            return activelyMoving && cheb <= rdChunks + retainMaxMargin;
+        }
+        int movingWarmMargin = RetainedLod0HandoffTracker.MOVING_WARM_RETAIN_MARGIN_CHUNKS;
+        return isRetainedColumn
+                && ((!hasVclod && cheb <= rdChunks + retainMaxMargin)
+                        || (activelyMoving && cheb <= rdChunks + movingWarmMargin));
     }
 
     private List<String> buildDefectDetails(FrameVramAuditAnalyzer.AuditReport report) {

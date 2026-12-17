@@ -46,6 +46,7 @@ final class ArenaResidentTracker {
     private int continuationOwnerCount;
     private int evictionClockHand;
     private int rehydrateScanCursor;
+    private int retentionMacroBucketCursor;
 
     // Flat per-slot primitive arrays indexed by ownerSlot [0 .. maxSections - 1].
     private final long[] slotPackedPosLod;
@@ -1366,40 +1367,83 @@ final class ArenaResidentTracker {
                 maxFrustumDist,
                 Math.max(outOfFrustumRetentionDist, Math.max(0, minRetentionFloorDist)));
         int effectiveMaxLod0Dist = maxLod0Dist > 0 ? Math.min(maxFrustumDist, maxLod0Dist) : maxFrustumDist;
-        opaqueEmptyIndex.pruneOutsideChebyshev(chebyshevDistFn, effectiveMaxLod0Dist + 4);
+        int hardMaxLod0Dist = Math.min(maxFrustumDist, effectiveMaxLod0Dist + 4);
+        if (opaqueEmptyIndex.size() > 0) {
+            opaqueEmptyIndex.pruneOutsideChebyshev(chebyshevDistFn, effectiveMaxLod0Dist + 4);
+        }
         int curFrame32 = (int) currentFrame;
+        int regionCount = regionBuckets.activeBucketCount();
+        ArenaRegionBuckets.RegionBucket[] buckets = regionBuckets.activeBucketsArray();
+        boolean sliceMacroBuckets = regionCount > 64 && outOfFrustumGraceFrames > 0L;
+        int macroBudget = sliceMacroBuckets ? 32 : regionCount;
+        int startBucket = sliceMacroBuckets ? Math.floorMod(retentionMacroBucketCursor, regionCount) : 0;
+        int macroScanned = 0;
+        int nextMacroCursor = startBucket;
         int count = 0;
-        for (int i = 0; i < residentCount; i++) {
-            int slot = activeSlots[i];
-            if (regionBuckets.isSlotHidden(slot)) {
+        for (int b = 0; b < regionCount; b++) {
+            int bucketIdx = startBucket + b;
+            if (bucketIdx >= regionCount) {
+                bucketIdx -= regionCount;
+            }
+            ArenaRegionBuckets.RegionBucket bucket = buckets[bucketIdx];
+            int bCount = bucket.count;
+            if (bCount <= 0) {
                 continue;
             }
-            long packed = activePackedPosLod[i];
-            long nk = activeNodeKeys[i];
-            int ox = unpackX(packed);
-            int oy = unpackY(packed);
-            int oz = unpackZ(packed);
-            int dist = computeNodeChebyshevDist(nk, ox, oy, oz, chebyshevDistFn);
-            if (dist > maxFrustumDist) {
-                count = appendEvictionSlot(count, slot);
-                continue;
+            boolean hasLod0 = bucket.lod0Count > 0;
+            if (!hasLod0) {
+                if (macroScanned >= macroBudget) {
+                    continue;
+                }
+                macroScanned++;
+                nextMacroCursor = bucketIdx + 1;
+                if (nextMacroCursor >= regionCount) {
+                    nextMacroCursor = 0;
+                }
             }
-            boolean lod0OverLimit = unpackLod(packed) == 0 && dist > effectiveMaxLod0Dist;
-            if (!lod0OverLimit && dist <= effectiveRetentionDist) {
-                continue;
+            int[] bSlots = bucket.slots;
+            long[] bPacked = bucket.packedPosLod;
+            long[] bNodeKeys = bucket.nodeKeys;
+            for (int i = 0; i < bCount; i++) {
+                int slot = bSlots[i];
+                long packed = bPacked[i];
+                long nk = bNodeKeys[i];
+                int ox = unpackX(packed);
+                int oy = unpackY(packed);
+                int oz = unpackZ(packed);
+                int dist = computeNodeChebyshevDist(nk, ox, oy, oz, chebyshevDistFn);
+                if (dist > maxFrustumDist) {
+                    count = appendEvictionSlot(count, slot);
+                    continue;
+                }
+                boolean isLod0 = hasLod0 && unpackLod(packed) == 0;
+                boolean lod0OverLimit = isLod0 && dist > effectiveMaxLod0Dist;
+                if (!lod0OverLimit && dist <= effectiveRetentionDist) {
+                    continue;
+                }
+                if (isLod0 && dist > hardMaxLod0Dist) {
+                    count = appendEvictionSlot(count, slot);
+                    continue;
+                }
+                int denseIdx = slotToDenseIdx[slot];
+                long idleFrames = denseIdx >= 0
+                        ? Integer.toUnsignedLong(curFrame32 - activeLastUsedFrame[denseIdx])
+                        : outOfFrustumGraceFrames;
+                boolean inFrustum = inFrustumNodeFn != null && inFrustumNodeFn.test(nk);
+                if (lod0OverLimit && (!inFrustum || idleFrames >= outOfFrustumGraceFrames)) {
+                    count = appendEvictionSlot(count, slot);
+                    continue;
+                }
+                if (ArenaEvictionHelper.shouldRetain(inFrustum, dist, maxFrustumDist, effectiveRetentionDist)) {
+                    continue;
+                }
+                if (idleFrames >= outOfFrustumGraceFrames) {
+                    count = appendEvictionSlot(count, slot);
+                }
             }
-            long idleFrames = Integer.toUnsignedLong(curFrame32 - activeLastUsedFrame[i]);
-            boolean inFrustum = inFrustumNodeFn != null && inFrustumNodeFn.test(nk);
-            if (lod0OverLimit && (!inFrustum || idleFrames >= outOfFrustumGraceFrames)) {
-                count = appendEvictionSlot(count, slot);
-                continue;
-            }
-            if (ArenaEvictionHelper.shouldRetain(inFrustum, dist, maxFrustumDist, effectiveRetentionDist)) {
-                continue;
-            }
-            if (idleFrames >= outOfFrustumGraceFrames) {
-                count = appendEvictionSlot(count, slot);
-            }
+        }
+        if (sliceMacroBuckets) {
+            retentionMacroBucketCursor = nextMacroCursor;
         }
         return count;
     }
@@ -1477,7 +1521,7 @@ final class ArenaResidentTracker {
             clearContinuationEntries(slot);
             clearPrimaryMetadata(slot);
         }
-        residentCount = continuationOwnerCount = evictionClockHand = rehydrateScanCursor = 0;
+        residentCount = continuationOwnerCount = evictionClockHand = rehydrateScanCursor = retentionMacroBucketCursor = 0;
         lod0GeneralQuads = lod12GeneralQuads = stream1StrippedCount = residentFine1mSlots = 0;
         Arrays.fill(slotP0Count, (short) 0);
         Arrays.fill(slotP0GeneralBytes, null);

@@ -366,7 +366,7 @@ public final class TerrainCoordinator implements AutoCloseable {
      * Purges all queued, completed, and in-flight entries for unloaded chunk column {@code (chunkX, chunkZ)}
      * and removes per-section sequence map entries so stale workers neither resurrect chunks nor leak memory.
      */
-    public synchronized void onChunkUnload(int chunkX, int chunkZ) {
+    public void onChunkUnload(int chunkX, int chunkZ) {
         uploadQueues.purgeChunkColumn(chunkX, chunkZ, priorityQueue);
     }
 

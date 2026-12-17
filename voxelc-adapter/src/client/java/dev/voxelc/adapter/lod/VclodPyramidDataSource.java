@@ -8,6 +8,7 @@ import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.lod.storage.VclodSuperNodePageCache;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.ResidencyTier;
+import java.nio.file.Path;
 import java.util.Objects;
 
 /**
@@ -21,6 +22,12 @@ import java.util.Objects;
 public final class VclodPyramidDataSource implements PyramidDataSource {
 
     private final VclodRegionDiskCache diskCache;
+    private int lastDeltaShift = -1;
+    private int lastDeltaPx;
+    private int lastDeltaPz;
+    private long lastDeltaGen = Long.MIN_VALUE;
+    private Path lastDeltaCacheDir;
+    private VclodSuperNodePageCache.CachedSuperNodePage lastDeltaPage;
 
     public VclodPyramidDataSource(VclodRegionDiskCache diskCache) {
         this.diskCache = Objects.requireNonNull(diskCache, "diskCache");
@@ -69,20 +76,21 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
 
     @Override
     public int deltaXzU8(long canonicalNodeKey) {
-        return maxColumnDeltaInPage(canonicalNodeKey, true);
+        return packedDeltaXzYU16(canonicalNodeKey) & 0xFF;
     }
 
     @Override
     public int deltaYU8(long canonicalNodeKey) {
-        return maxColumnDeltaInPage(canonicalNodeKey, false);
+        return (packedDeltaXzYU16(canonicalNodeKey) >>> 8) & 0xFF;
     }
 
     /**
-     * Returns the maximum quantized geometric error across all vertical {@code ny} slices sharing
-     * the same {@code (shift, nx, nz)} column in the cached super-node page so stacked vertical
-     * nodes refine and coarsen in lockstep (preventing single-column vertical LOD patchwork).
+     * Returns packed {@code (deltaXzU8 & 0xFF) | ((deltaYU8 & 0xFF) << 8)} across all vertical
+     * {@code ny} slices sharing {@code (shift, nx, nz)} with a single-entry last-page cache so
+     * stacked vertical nodes and adjacent siblings avoid redundant map lookups.
      */
-    private int maxColumnDeltaInPage(long canonicalNodeKey, boolean horizontal) {
+    @Override
+    public int packedDeltaXzYU16(long canonicalNodeKey) {
         long canonical = PackedNodeKey.stripTier(canonicalNodeKey);
         int shift = PackedNodeKey.nodeShift(canonical);
         if (shift <= 0) {
@@ -90,11 +98,22 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         }
         int px = PackedNodeKey.originSectionX(canonical) >> 4;
         int pz = PackedNodeKey.originSectionZ(canonical) >> 4;
-        VclodSuperNodePageCache.CachedSuperNodePage page = diskCache.getCachedSuperNodePage(shift, px, pz);
-        if (page == null) {
-            return 0;
+        long gen = diskCache.pyramidDataGeneration();
+        Path dir = diskCache.activeCacheDir();
+        VclodSuperNodePageCache.CachedSuperNodePage page;
+        if (shift == lastDeltaShift && px == lastDeltaPx && pz == lastDeltaPz
+                && gen == lastDeltaGen && dir == lastDeltaCacheDir) {
+            page = lastDeltaPage;
+        } else {
+            page = diskCache.getCachedSuperNodePage(shift, px, pz);
+            lastDeltaShift = shift;
+            lastDeltaPx = px;
+            lastDeltaPz = pz;
+            lastDeltaGen = gen;
+            lastDeltaCacheDir = dir;
+            lastDeltaPage = page;
         }
-        return page.maxColumnDelta(PackedNodeKey.nx(canonical), PackedNodeKey.nz(canonical), horizontal);
+        return page != null ? page.maxColumnDeltaPacked(PackedNodeKey.nx(canonical), PackedNodeKey.nz(canonical)) : 0;
     }
 
     @Override

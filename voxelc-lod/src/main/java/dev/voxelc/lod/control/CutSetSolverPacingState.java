@@ -50,24 +50,20 @@ public final class CutSetSolverPacingState {
     /** Minimum guaranteed commit budget ({@code 120 us}) for mandatory ring refinement during fast flight. */
     static final long FAST_FLIGHT_MIN_REFINE_COMMIT_BUDGET_NANOS = 120_000L;
     /** Max Phase-6 horizon uploads emitted per warm cruise frame (1 atomic structural group may still exceed). */
-    static final int WARM_CRUISE_PHASE6_UPLOAD_CAP = 20;
+    static final int WARM_CRUISE_PHASE6_UPLOAD_CAP = 24;
     /** Max Phase-6 horizon uploads emitted per warm sprint/zoom frame (90 m/s fastFlight headroom without RT bursts). */
     static final int WARM_SPRINT_PHASE6_UPLOAD_CAP = 48;
     /** Max optional {@code L1_1M} fine-detail upgrades emitted per warm cruise frame. */
-    static final int WARM_CRUISE_FINE1M_UPLOAD_CAP = 2;
+    static final int WARM_CRUISE_FINE1M_UPLOAD_CAP = 4;
     /** Max optional {@code L1_1M} fine-detail upgrades emitted per warm sprint frame. */
     static final int WARM_SPRINT_FINE1M_UPLOAD_CAP = 8;
-    /** Max warm-frame vacated-L0 backfill uploads in cruise before spreading remaining parents to frame F+1. */
-    static final int WARM_CRUISE_URGENT_VACATED_CAP = 16;
-    /** Max warm-frame vacated-L0 backfill uploads during fast/sprint flight. */
-    static final int WARM_FAST_URGENT_VACATED_CAP = 48;
     private static final int MAX_MISSING_FINE1M_CACHE = 32_768;
     private static final double COARSEN_MIN_MOVE_SQ = 16.0; // 4.0 m
     private static final double REFINE_MIN_MOVE_SQ = 4.0;   // 2.0 m
-    private static final double FAST_FLIGHT_STEP_METERS = 3.6;
-    private static final double SPRINT_FLIGHT_STEP_METERS = 5.0;
-    private static final double FAST_FLIGHT_WINDOW_METERS = 4.0;
-    private static final double SPRINT_FLIGHT_WINDOW_METERS = 6.5;
+    private static final double FAST_FLIGHT_STEP_METERS = 2.0;
+    private static final double SPRINT_FLIGHT_STEP_METERS = 4.0;
+    private static final double FAST_FLIGHT_WINDOW_METERS = 2.4;
+    private static final double SPRINT_FLIGHT_WINDOW_METERS = 3.5;
     private static final int COARSEN_MAX_SKIP_FRAMES = 8;
     private static final int REFINE_MAX_SKIP_FRAMES = 4;
     private static final double COARSEN_PRESSURE_THRESHOLD = 0.70;
@@ -543,37 +539,37 @@ public final class CutSetSolverPacingState {
     }
 
     PrimitiveLongHashSet acquireHideSet() {
-        hideSetScratch.clearAndTrim(64);
+        hideSetScratch.clearAndTrim(256);
         return hideSetScratch;
     }
 
     PrimitiveLongHashSet acquireUnhideSet() {
-        unhideSetScratch.clearAndTrim(64);
+        unhideSetScratch.clearAndTrim(256);
         return unhideSetScratch;
     }
 
     PrimitiveLongHashSet acquireRetireSet() {
-        retireSetScratch.clearAndTrim(128);
+        retireSetScratch.clearAndTrim(512);
         return retireSetScratch;
     }
 
     PrimitiveLongHashSet acquireUploadedKeySet() {
-        uploadedKeySetScratch.clearAndTrim(128);
+        uploadedKeySetScratch.clearAndTrim(512);
         return uploadedKeySetScratch;
     }
 
     PrimitiveLongHashSet acquireSeenKeys() {
-        seenKeysScratch.clearAndTrim(128);
+        seenKeysScratch.clearAndTrim(512);
         return seenKeysScratch;
     }
 
     PrimitiveLongHashSet acquireCompletedCols() {
-        completedColsScratch.clearAndTrim(64);
+        completedColsScratch.clearAndTrim(256);
         return completedColsScratch;
     }
 
     PrimitiveLongHashSet acquireBlockedCols() {
-        blockedColsScratch.clearAndTrim(64);
+        blockedColsScratch.clearAndTrim(256);
         return blockedColsScratch;
     }
 
@@ -598,16 +594,6 @@ public final class CutSetSolverPacingState {
             return Integer.MAX_VALUE;
         }
         return sprintFlightHoldFrames > 0 ? WARM_SPRINT_FINE1M_UPLOAD_CAP : WARM_CRUISE_FINE1M_UPLOAD_CAP;
-    }
-
-    /** Caps warm-frame vacated-L0 backfill bursts across consecutive frames (bootstrap/teleport remain uncapped). */
-    int warmUrgentVacatedUploadCap(long solveDeadlineNanos) {
-        if (solveDeadlineNanos <= 0L) {
-            return Integer.MAX_VALUE;
-        }
-        return (fastFlightHoldFrames > 0 || sprintFlightHoldFrames > 0)
-                ? WARM_FAST_URGENT_VACATED_CAP
-                : WARM_CRUISE_URGENT_VACATED_CAP;
     }
 
     long lastL0MaskDirtySeq() {

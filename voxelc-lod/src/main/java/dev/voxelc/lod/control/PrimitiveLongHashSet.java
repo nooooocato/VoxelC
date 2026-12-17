@@ -21,7 +21,6 @@ final class PrimitiveLongHashSet {
     private long[] keys;
     private int mask;
     private int size;
-    private long bloomMask;
     private boolean tableActive;
     private boolean hasEmptySentinel;
 
@@ -53,15 +52,22 @@ final class PrimitiveLongHashSet {
         if (key == EMPTY) {
             return hasEmptySentinel;
         }
-        int h = mix(key);
-        long bloom = (1L << (h >>> 26)) | (1L << (h >>> 20));
-        if ((bloomMask & bloom) != bloom) {
-            return false;
-        }
         long[] ks = keys;
         int m = mask;
-        int slot = h & m;
+        int slot = mix(key) & m;
+        long k = ks[slot];
+        if (k == key) {
+            return true;
+        }
+        if (k == EMPTY) {
+            return false;
+        }
+        return containsCollision(ks, m, slot, key);
+    }
+
+    private static boolean containsCollision(long[] ks, int m, int slot, long key) {
         while (true) {
+            slot = (slot + 1) & m;
             long k = ks[slot];
             if (k == key) {
                 return true;
@@ -69,7 +75,6 @@ final class PrimitiveLongHashSet {
             if (k == EMPTY) {
                 return false;
             }
-            slot = (slot + 1) & m;
         }
     }
 
@@ -104,7 +109,6 @@ final class PrimitiveLongHashSet {
         }
         long s0 = k0, s1 = k1, s2 = k2, s3 = k3;
         size = 0;
-        bloomMask = 0L;
         hasEmptySentinel = false;
         tableActive = true;
         addToTable(s0);
@@ -128,8 +132,7 @@ final class PrimitiveLongHashSet {
         }
         long[] ks = keys;
         int m = mask;
-        int h = mix(key);
-        int slot = h & m;
+        int slot = mix(key) & m;
         while (true) {
             long k = ks[slot];
             if (k == key) {
@@ -138,7 +141,6 @@ final class PrimitiveLongHashSet {
             if (k == EMPTY) {
                 ks[slot] = key;
                 size++;
-                bloomMask |= (1L << (h >>> 26)) | (1L << (h >>> 20));
                 return true;
             }
             slot = (slot + 1) & m;
@@ -189,7 +191,6 @@ final class PrimitiveLongHashSet {
             hasEmptySentinel = false;
             if (--size == 0) {
                 tableActive = false;
-                bloomMask = 0L;
             }
             return true;
         }
@@ -215,9 +216,6 @@ final class PrimitiveLongHashSet {
                 ks[cur] = EMPTY;
                 if (--size == 0) {
                     tableActive = false;
-                    bloomMask = 0L;
-                } else {
-                    bloomMask = -1L;
                 }
                 return true;
             }
@@ -258,7 +256,6 @@ final class PrimitiveLongHashSet {
             tableActive = false;
         }
         hasEmptySentinel = false;
-        bloomMask = 0L;
         size = 0;
     }
 
@@ -270,7 +267,6 @@ final class PrimitiveLongHashSet {
             this.mask = 0;
             this.tableActive = false;
             this.hasEmptySentinel = false;
-            this.bloomMask = 0L;
             this.size = 0;
         } else {
             clear();
@@ -333,13 +329,10 @@ final class PrimitiveLongHashSet {
         long[] next = new long[newCap];
         Arrays.fill(next, EMPTY);
         int m = newCap - 1;
-        long newBloom = 0L;
         for (int i = 0; i < old.length; i++) {
             long k = old[i];
             if (k != EMPTY) {
-                int h = mix(k);
-                newBloom |= (1L << (h >>> 26)) | (1L << (h >>> 20));
-                int slot = h & m;
+                int slot = mix(k) & m;
                 while (next[slot] != EMPTY) {
                     slot = (slot + 1) & m;
                 }
@@ -348,7 +341,6 @@ final class PrimitiveLongHashSet {
         }
         this.keys = next;
         this.mask = m;
-        this.bloomMask = newBloom;
     }
 
     private static int capacityFor(int expected) {

@@ -260,9 +260,8 @@ public final class CutSetMaskSolver {
         // Phase 5: Urgent RD-edge splits & missing-sibling fills (uses ClipDerivedChildBuilder when native L1 absent).
         int physicalBudget = Math.max(0, physicalSlotHeadroom);
         int pacedBudget = directive.admissionPaused() ? 0 : Math.min(directive.maxNewAdmissionSlots(), physicalBudget);
-        int urgentCap = pacing != null ? pacing.warmUrgentVacatedUploadCap(solveDeadlineNanos) : Integer.MAX_VALUE;
         int usedUrgent = processUrgentRdEdgeUpdates(
-                frameIndex, cache, mask, dataSource, physicalBudget, urgentCap, remainingVacatedParents, urgentSplitNodes,
+                frameIndex, cache, mask, dataSource, physicalBudget, remainingVacatedParents, urgentSplitNodes,
                 uploads, plannedUploads, plannedReparents, uploadedKeySet, hideSet, unhideSet, plannedHides, retireSet,
                 stats, pendingWork);
         pacedBudget = Math.max(0, pacedBudget - usedUrgent);
@@ -549,7 +548,7 @@ public final class CutSetMaskSolver {
 
     private static int processUrgentRdEdgeUpdates(
             long frameIndex, PyramidResidencyCache cache, ColumnEmptyMaskView mask, PyramidDataSource dataSource,
-            int physicalBudget, int urgentVacatedCap,
+            int physicalBudget,
             List<PyramidResidencyCache.NodeEntry> remainingVacatedParents,
             List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
             List<UploadTicket> uploads, List<PlannedUpload> plannedUploads, List<PlannedReparent> plannedReparents,
@@ -560,10 +559,6 @@ public final class CutSetMaskSolver {
         for (PyramidResidencyCache.NodeEntry parent : remainingVacatedParents) {
             if (retireSet.contains(parent.tieredKey) || unhideSet.contains(parent.tieredKey)) {
                 continue;
-            }
-            if (totalUsed >= urgentVacatedCap) {
-                pendingWork[0] = true;
-                break;
             }
             int used = fillMissingSubCells(
                     parent, frameIndex, cache, mask, dataSource, remaining,

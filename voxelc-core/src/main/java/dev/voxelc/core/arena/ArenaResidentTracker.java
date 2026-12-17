@@ -1367,7 +1367,6 @@ final class ArenaResidentTracker {
                 maxFrustumDist,
                 Math.max(outOfFrustumRetentionDist, Math.max(0, minRetentionFloorDist)));
         int effectiveMaxLod0Dist = maxLod0Dist > 0 ? Math.min(maxFrustumDist, maxLod0Dist) : maxFrustumDist;
-        int hardMaxLod0Dist = Math.min(maxFrustumDist, effectiveMaxLod0Dist + 4);
         if (opaqueEmptyIndex.size() > 0) {
             opaqueEmptyIndex.pruneOutsideChebyshev(chebyshevDistFn, effectiveMaxLod0Dist + 4);
         }
@@ -1416,13 +1415,8 @@ final class ArenaResidentTracker {
                     count = appendEvictionSlot(count, slot);
                     continue;
                 }
-                boolean isLod0 = hasLod0 && unpackLod(packed) == 0;
-                boolean lod0OverLimit = isLod0 && dist > effectiveMaxLod0Dist;
+                boolean lod0OverLimit = hasLod0 && unpackLod(packed) == 0 && dist > effectiveMaxLod0Dist;
                 if (!lod0OverLimit && dist <= effectiveRetentionDist) {
-                    continue;
-                }
-                if (isLod0 && dist > hardMaxLod0Dist) {
-                    count = appendEvictionSlot(count, slot);
                     continue;
                 }
                 int denseIdx = slotToDenseIdx[slot];

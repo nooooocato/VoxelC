@@ -142,14 +142,22 @@ public final class AgentDiagnosticsProvider implements DiagnosticsProvider {
         @Override
         public void recordSpan(String spanName, long durationNanos) {
             if (spanName != null && durationNanos >= 0L) {
-                spanTotalsNanos.computeIfAbsent(spanName, _ -> new LongAdder()).add(durationNanos);
+                LongAdder adder = spanTotalsNanos.get(spanName);
+                if (adder == null) {
+                    adder = spanTotalsNanos.computeIfAbsent(spanName, _ -> new LongAdder());
+                }
+                adder.add(durationNanos);
             }
         }
 
         @Override
         public void recordCounter(String counterName, long delta) {
             if (counterName != null) {
-                counters.computeIfAbsent(counterName, _ -> new LongAdder()).add(delta);
+                LongAdder adder = counters.get(counterName);
+                if (adder == null) {
+                    adder = counters.computeIfAbsent(counterName, _ -> new LongAdder());
+                }
+                adder.add(delta);
             }
         }
     }

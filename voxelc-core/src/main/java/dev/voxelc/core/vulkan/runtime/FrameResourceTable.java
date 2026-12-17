@@ -73,6 +73,12 @@ final class FrameResourceTable implements RuntimeResourceStateTracker.ResourceHa
         return (absentMask & (1L << res.ordinal())) != 0L;
     }
 
+    void resetMasks() {
+        hizMipViews = null;
+        populatedMask = 0L;
+        absentMask = 0L;
+    }
+
     void reset() {
         Arrays.fill(bufferHandles, 0L);
         Arrays.fill(barrierHandles, 0L);
@@ -103,6 +109,8 @@ final class FrameResourceTable implements RuntimeResourceStateTracker.ResourceHa
         imageViews[ord] = 0L;
         samplers[ord] = 0L;
         imageLayouts[ord] = VK10.VK_IMAGE_LAYOUT_UNDEFINED;
+        mipLevels[ord] = 1;
+        aspectMasks[ord] = VK10.VK_IMAGE_ASPECT_COLOR_BIT;
         populatedMask |= bit;
         absentMask &= ~bit;
     }

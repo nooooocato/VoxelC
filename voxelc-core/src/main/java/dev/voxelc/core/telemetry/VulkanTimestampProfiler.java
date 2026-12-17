@@ -110,6 +110,7 @@ public final class VulkanTimestampProfiler {
     }
 
     private static final double NANOS_PER_MS = 1_000_000.0;
+    private static final GpuPassId[] ALL_PASSES = GpuPassId.values();
 
     private final float timestampPeriodNs;
     private final long[] slotFrameIndex = new long[FRAMES_IN_FLIGHT];
@@ -209,7 +210,7 @@ public final class VulkanTimestampProfiler {
         double disjointSumMs = 0.0;
         boolean anyDisjointMeasured = false;
 
-        for (GpuPassId pass : GpuPassId.values()) {
+        for (GpuPassId pass : ALL_PASSES) {
             if (!pass.hasHardwareQueries() || (writtenMask & pass.bit()) == 0) {
                 continue;
             }

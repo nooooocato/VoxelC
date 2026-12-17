@@ -6,8 +6,12 @@ import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.HardwareSnapshot;
+import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
+import java.util.Arrays;
 import java.util.function.DoubleUnaryOperator;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Zero-allocation frame telemetry, timing, viewport, residency counter, and HUD snapshot state
@@ -17,8 +21,16 @@ final class PipelineTelemetryState {
 
     /** Pause clamp threshold in milliseconds per Spec Section 4.4 &amp; 5.3. */
     static final double MAX_FRAME_INTERVAL_MS = 2_000.0;
+    private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
+    private static final int STAGE_SPLIT_RING_SIZE = 256;
 
     private final long startNanos;
+    private final float[] stage1RingMs = new float[STAGE_SPLIT_RING_SIZE];
+    private final float[] stage2RingMs = new float[STAGE_SPLIT_RING_SIZE];
+    private int stageSplitCursor;
+    private int stageSplitCount;
+    private float stage1PeakMs;
+    private float stage2PeakMs;
     private long lastFrameNanos = -1L;
     private long frameIndex;
 
@@ -98,8 +110,54 @@ final class PipelineTelemetryState {
     }
 
     void resetWorldResidency() {
+        logStageSplitSummaryAndReset();
         this.residentSections = 0;
         this.allocatedQuadSlots = 0;
+    }
+
+    private void recordStageSplit(long stage1CpuNanos, double cpuTotalMs) {
+        if (!Double.isFinite(cpuTotalMs) || cpuTotalMs < 0.0) {
+            return;
+        }
+        float s1 = (float) (Math.max(0L, stage1CpuNanos) / 1_000_000.0);
+        float s2 = (float) Math.max(0.0, cpuTotalMs - s1);
+        stage1RingMs[stageSplitCursor] = s1;
+        stage2RingMs[stageSplitCursor] = s2;
+        stageSplitCursor = (stageSplitCursor + 1) & (STAGE_SPLIT_RING_SIZE - 1);
+        if (stageSplitCount < STAGE_SPLIT_RING_SIZE) {
+            stageSplitCount++;
+        }
+        if (s1 > stage1PeakMs) {
+            stage1PeakMs = s1;
+        }
+        if (s2 > stage2PeakMs) {
+            stage2PeakMs = s2;
+        }
+    }
+
+    private void logStageSplitSummaryAndReset() {
+        int n = stageSplitCount;
+        if (n >= 16) {
+            float[] s1Copy = Arrays.copyOf(stage1RingMs, n);
+            float[] s2Copy = Arrays.copyOf(stage2RingMs, n);
+            Arrays.sort(s1Copy);
+            Arrays.sort(s2Copy);
+            int p50Idx = Math.min(n - 1, Math.max(0, (int) Math.ceil(0.50 * n) - 1));
+            int p99Idx = Math.min(n - 1, Math.max(0, (int) Math.ceil(0.99 * n) - 1));
+            LOGGER.info(
+                    "VoxelC RT CPU split summary (window={}): stage1[p50={}ms, p99={}ms, max={}ms], stage2[p50={}ms, p99={}ms, max={}ms]",
+                    n,
+                    String.format(java.util.Locale.ROOT, "%.3f", s1Copy[p50Idx]),
+                    String.format(java.util.Locale.ROOT, "%.3f", s1Copy[p99Idx]),
+                    String.format(java.util.Locale.ROOT, "%.3f", stage1PeakMs),
+                    String.format(java.util.Locale.ROOT, "%.3f", s2Copy[p50Idx]),
+                    String.format(java.util.Locale.ROOT, "%.3f", s2Copy[p99Idx]),
+                    String.format(java.util.Locale.ROOT, "%.3f", stage2PeakMs));
+        }
+        stageSplitCursor = 0;
+        stageSplitCount = 0;
+        stage1PeakMs = 0.0f;
+        stage2PeakMs = 0.0f;
     }
 
     boolean markInactiveWarningLogged() {
@@ -216,6 +274,9 @@ final class PipelineTelemetryState {
             BackendCapabilityState capabilityState,
             GpuRenderSession gpuSession) {
         DebugViewMode activeMode = frameContext.activeMode();
+        if (activeMode.isEnabled()) {
+            recordStageSplit(frameContext.stage1CpuNanos(), frameContext.cpuTotalMs());
+        }
         int viewportWidth = frameContext.viewportWidth();
         int viewportHeight = frameContext.viewportHeight();
         int dispatchedSlotBound = activeMode.isEnabled()

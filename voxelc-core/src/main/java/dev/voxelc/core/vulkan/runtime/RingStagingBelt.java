@@ -48,6 +48,21 @@ public final class RingStagingBelt implements AutoCloseable {
         void flushSlabRange(SlabBuffer slab, long offset, long size);
 
         void cmdCopyRegions(long srcBuffer, long dstBuffer, List<CopyRegion> regions);
+
+        /** Zero-allocation primitive-array overload for production Vulkan copy submission. */
+        default void cmdCopyRegions(
+                long srcBuffer,
+                long dstBuffer,
+                long[] srcOffsets,
+                long[] dstOffsets,
+                long[] sizes,
+                int count) {
+            List<CopyRegion> list = new ArrayList<>(count);
+            for (int i = 0; i < count; i++) {
+                list.add(new CopyRegion(srcOffsets[i], dstOffsets[i], sizes[i]));
+            }
+            cmdCopyRegions(srcBuffer, dstBuffer, list);
+        }
     }
 
     private record OverflowCopy(long srcBuffer, long dstBuffer, CopyRegion region) {
@@ -59,8 +74,58 @@ public final class RingStagingBelt implements AutoCloseable {
     }
 
     private static final class DstRegionList {
-        final List<CopyRegion> regions = new ArrayList<>();
+        long[] srcOffsets = new long[8];
+        long[] dstOffsets = new long[8];
+        long[] sizes = new long[8];
+        int count;
         long maxDstEnd;
+
+        void clear() {
+            count = 0;
+            maxDstEnd = 0L;
+        }
+
+        void ensureCapacity(int minCap) {
+            if (minCap <= srcOffsets.length) {
+                return;
+            }
+            int next = Math.max(minCap, srcOffsets.length << 1);
+            srcOffsets = Arrays.copyOf(srcOffsets, next);
+            dstOffsets = Arrays.copyOf(dstOffsets, next);
+            sizes = Arrays.copyOf(sizes, next);
+        }
+
+        void append(long srcOff, long dstOff, long len) {
+            ensureCapacity(count + 1);
+            int idx = count++;
+            srcOffsets[idx] = srcOff;
+            dstOffsets[idx] = dstOff;
+            sizes[idx] = len;
+        }
+
+        void insertAt(int idx, long srcOff, long dstOff, long len) {
+            ensureCapacity(count + 1);
+            int tail = count - idx;
+            if (tail > 0) {
+                System.arraycopy(srcOffsets, idx, srcOffsets, idx + 1, tail);
+                System.arraycopy(dstOffsets, idx, dstOffsets, idx + 1, tail);
+                System.arraycopy(sizes, idx, sizes, idx + 1, tail);
+            }
+            srcOffsets[idx] = srcOff;
+            dstOffsets[idx] = dstOff;
+            sizes[idx] = len;
+            count++;
+        }
+
+        void removeAt(int idx) {
+            int last = --count;
+            int tail = last - idx;
+            if (tail > 0) {
+                System.arraycopy(srcOffsets, idx + 1, srcOffsets, idx, tail);
+                System.arraycopy(dstOffsets, idx + 1, dstOffsets, idx, tail);
+                System.arraycopy(sizes, idx + 1, sizes, idx, tail);
+            }
+        }
     }
 
     private final long slabBytes;
@@ -130,8 +195,8 @@ public final class RingStagingBelt implements AutoCloseable {
             if (dstIdx >= 0) {
                 DstRegionList list = dstRegionLists[dstIdx];
                 if (dstOffset < list.maxDstEnd) {
-                    carveOutOverlap(list.regions, dstOffset, dstEnd);
-                    if (list.regions.isEmpty()) {
+                    carveOutOverlap(list, dstOffset, dstEnd);
+                    if (list.count == 0) {
                         list.maxDstEnd = 0L;
                     }
                 }
@@ -172,9 +237,11 @@ public final class RingStagingBelt implements AutoCloseable {
                 ops.flushSlabRange(slab, 0L, headOffset);
             }
             for (int i = 0; i < dstCount; i++) {
-                List<CopyRegion> regions = dstRegionLists[i].regions;
-                if (!regions.isEmpty()) {
-                    ops.cmdCopyRegions(slab.buffer(), dstBufferHandles[i], regions);
+                DstRegionList list = dstRegionLists[i];
+                if (list.count > 0) {
+                    ops.cmdCopyRegions(
+                            slab.buffer(), dstBufferHandles[i],
+                            list.srcOffsets, list.dstOffsets, list.sizes, list.count);
                     copyCommands++;
                 }
             }
@@ -245,8 +312,7 @@ public final class RingStagingBelt implements AutoCloseable {
             list = new DstRegionList();
             dstRegionLists[n] = list;
         } else {
-            list.regions.clear();
-            list.maxDstEnd = 0L;
+            list.clear();
         }
         dstBufferHandles[n] = dstBuffer;
         dstCount = n + 1;
@@ -255,9 +321,7 @@ public final class RingStagingBelt implements AutoCloseable {
 
     private void clearSlabCopies() {
         for (int i = 0; i < dstCount; i++) {
-            DstRegionList list = dstRegionLists[i];
-            list.regions.clear();
-            list.maxDstEnd = 0L;
+            dstRegionLists[i].clear();
         }
         dstCount = 0;
     }
@@ -266,34 +330,56 @@ public final class RingStagingBelt implements AutoCloseable {
         DstRegionList list = getOrCreateDstList(dstBuffer);
         long dstEnd = dstOffset + len;
         if (dstOffset < list.maxDstEnd) {
-            carveOutOverlap(list.regions, dstOffset, dstEnd);
+            carveOutOverlap(list, dstOffset, dstEnd);
         }
-        List<CopyRegion> regions = list.regions;
-        if (!regions.isEmpty()) {
-            CopyRegion prev = regions.getLast();
-            if (prev.srcOffset() + prev.size() == srcOffset
-                    && prev.dstOffset() + prev.size() == dstOffset) {
-                regions.set(regions.size() - 1,
-                        new CopyRegion(prev.srcOffset(), prev.dstOffset(), prev.size() + len));
-                list.maxDstEnd = Math.max(list.maxDstEnd, dstEnd);
+        int n = list.count;
+        if (n > 0) {
+            int last = n - 1;
+            long prevSize = list.sizes[last];
+            if (list.srcOffsets[last] + prevSize == srcOffset
+                    && list.dstOffsets[last] + prevSize == dstOffset) {
+                list.sizes[last] = prevSize + len;
+                if (dstEnd > list.maxDstEnd) {
+                    list.maxDstEnd = dstEnd;
+                }
                 return;
             }
         }
-        regions.add(new CopyRegion(srcOffset, dstOffset, len));
-        list.maxDstEnd = Math.max(list.maxDstEnd, dstEnd);
+        list.append(srcOffset, dstOffset, len);
+        if (dstEnd > list.maxDstEnd) {
+            list.maxDstEnd = dstEnd;
+        }
     }
 
-    private void carveOutOverlap(List<CopyRegion> regions, long cutStart, long cutEnd) {
+    private void carveOutOverlap(DstRegionList list, long cutStart, long cutEnd) {
         overlapScanCount++;
         currentFlushOverlapScanCount++;
-        carveOutIntervals(
-                regions,
-                -1L,
-                cutStart,
-                cutEnd,
-                null,
-                r -> r,
-                (_, srcOff, dstOff, size) -> new CopyRegion(srcOff, dstOff, size));
+        for (int i = 0; i < list.count; ) {
+            long rStart = list.dstOffsets[i];
+            long rEnd = rStart + list.sizes[i];
+            if (rEnd <= cutStart || rStart >= cutEnd) {
+                i++;
+                continue;
+            }
+            long rSrc = list.srcOffsets[i];
+            boolean hasLeft = rStart < cutStart;
+            boolean hasRight = rEnd > cutEnd;
+            if (hasLeft && hasRight) {
+                list.sizes[i] = cutStart - rStart;
+                list.insertAt(i + 1, rSrc + (cutEnd - rStart), cutEnd, rEnd - cutEnd);
+                i += 2;
+            } else if (hasLeft) {
+                list.sizes[i] = cutStart - rStart;
+                i++;
+            } else if (hasRight) {
+                list.srcOffsets[i] = rSrc + (cutEnd - rStart);
+                list.dstOffsets[i] = cutEnd;
+                list.sizes[i] = rEnd - cutEnd;
+                i++;
+            } else {
+                list.removeAt(i);
+            }
+        }
     }
 
     private void carveOutOverflowOverlap(long dstBuffer, long cutStart, long cutEnd) {

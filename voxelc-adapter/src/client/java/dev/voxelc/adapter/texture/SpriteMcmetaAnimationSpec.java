@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.voxelc.core.layout.DynamicAnimFrameLayout;
+import dev.voxelc.core.material.DynamicAnimRegistry;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -144,25 +145,50 @@ public final class SpriteMcmetaAnimationSpec {
             int f = frameIndices.length == 1 ? frameIndices[0] : 0;
             return DynamicAnimFrameLayout.DynamicAnimFrame.ofLayerMode(f, f, 0.0f, false, false);
         }
-        float totalTicks = Math.max(0.0f, elapsedSeconds) * TICKS_PER_SECOND;
-        float posInCycle = totalTicks % totalDurationTicks;
+        float posInCycle = (Math.max(0.0f, elapsedSeconds) * TICKS_PER_SECOND) % totalDurationTicks;
+        int entryIdx = findEntryIndex(posInCycle);
+        int nextEntryIdx = (entryIdx + 1) % frameIndices.length;
+        return DynamicAnimFrameLayout.DynamicAnimFrame.ofLayerMode(
+                frameIndices[entryIdx], frameIndices[nextEntryIdx],
+                computeBlend(posInCycle, entryIdx), interpolate, false);
+    }
+
+    /** Zero-allocation per-frame evaluation updating {@code registry} directly without allocating a record. */
+    public void updateLayerFrameAt(float elapsedSeconds, DynamicAnimRegistry registry, int animSlot) {
+        if (frameIndices.length <= 1) {
+            int f = frameIndices.length == 1 ? frameIndices[0] : 0;
+            registry.updateLayerFrame(animSlot, f, f, 0.0f, false, false);
+            return;
+        }
+        float posInCycle = (Math.max(0.0f, elapsedSeconds) * TICKS_PER_SECOND) % totalDurationTicks;
+        int entryIdx = findEntryIndex(posInCycle);
+        int nextEntryIdx = (entryIdx + 1) % frameIndices.length;
+        registry.updateLayerFrame(
+                animSlot, frameIndices[entryIdx], frameIndices[nextEntryIdx],
+                computeBlend(posInCycle, entryIdx), interpolate, false);
+    }
+
+    private int findEntryIndex(float posInCycle) {
         float accum = 0.0f;
-        int entryIdx = 0;
         for (int i = 0; i < frameDurationsTicks.length; i++) {
             float end = accum + frameDurationsTicks[i];
             if (posInCycle < end || i == frameDurationsTicks.length - 1) {
-                entryIdx = i;
-                break;
+                return i;
             }
             accum = end;
         }
-        int nextEntryIdx = (entryIdx + 1) % frameIndices.length;
-        int layerA = frameIndices[entryIdx];
-        int layerB = frameIndices[nextEntryIdx];
-        float blend = interpolate
-                ? Math.clamp((posInCycle - accum) / Math.max(1.0f, frameDurationsTicks[entryIdx]), 0.0f, 1.0f)
-                : 0.0f;
-        return DynamicAnimFrameLayout.DynamicAnimFrame.ofLayerMode(layerA, layerB, blend, interpolate, false);
+        return 0;
+    }
+
+    private float computeBlend(float posInCycle, int entryIdx) {
+        if (!interpolate) {
+            return 0.0f;
+        }
+        float accum = 0.0f;
+        for (int i = 0; i < entryIdx; i++) {
+            accum += frameDurationsTicks[i];
+        }
+        return Math.clamp((posInCycle - accum) / Math.max(1.0f, frameDurationsTicks[entryIdx]), 0.0f, 1.0f);
     }
 
     private static int getInt(JsonObject obj, String key, int def) {

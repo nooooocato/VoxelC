@@ -450,12 +450,17 @@ final class PalettedSectionFastReader {
     }
 
     private static int readRawIndex(long[] raw, int bits, int valuesPerLong, long mask, int idx) {
-        if (bits == 4) {
-            return (int) ((raw[idx >>> 4] >>> ((idx & 15) << 2)) & 0xFL);
-        }
-        int longIdx = idx / valuesPerLong;
-        int bitOff = (idx - longIdx * valuesPerLong) * bits;
-        return (int) ((raw[longIdx] >>> bitOff) & mask);
+        return switch (bits) {
+            case 4 -> (int) ((raw[idx >>> 4] >>> ((idx & 15) << 2)) & 0xFL);
+            case 2 -> (int) ((raw[idx >>> 5] >>> ((idx & 31) << 1)) & 3L);
+            case 1 -> (int) ((raw[idx >>> 6] >>> (idx & 63)) & 1L);
+            case 8 -> (int) ((raw[idx >>> 3] >>> ((idx & 7) << 3)) & 0xFFL);
+            default -> {
+                int longIdx = idx / valuesPerLong;
+                int bitOff = (idx - longIdx * valuesPerLong) * bits;
+                yield (int) ((raw[longIdx] >>> bitOff) & mask);
+            }
+        };
     }
 
     private static void copyFaceBorderRaw(
@@ -523,44 +528,75 @@ final class PalettedSectionFastReader {
 
     private static void copyFaceBorderBits4(
             long[] raw, BlockState[] palTable, int palSize, int dx, int dy, int dz, BlockState[] dst) {
+        if (palTable != null && palSize < 16) {
+            Arrays.fill(palTable, palSize, 16, AIR_STATE);
+        }
         if (dx != 0) {
             int base = dx < 0 ? 0 : 256;
             boolean high = dx < 0; // sx == 15 -> top nibble (>>> 60); sx == 0 -> low nibble (& 0xF)
             for (int ly = 0; ly < 16; ly++) {
                 int row = base + (ly << 4);
                 int yWord = ly << 4;
-                if (high) {
+                if (palTable != null) {
+                    if (high) {
+                        for (int lz = 0; lz < 16; lz++) {
+                            dst[row + lz] = palTable[(int) (raw[yWord | lz] >>> 60)];
+                        }
+                    } else {
+                        for (int lz = 0; lz < 16; lz++) {
+                            dst[row + lz] = palTable[(int) (raw[yWord | lz] & 0xFL)];
+                        }
+                    }
+                } else if (high) {
                     for (int lz = 0; lz < 16; lz++) {
-                        int id = (int) (raw[yWord | lz] >>> 60);
-                        dst[row + lz] = resolveBorderId(palTable, palSize, id);
+                        dst[row + lz] = Block.BLOCK_STATE_REGISTRY.byId((int) (raw[yWord | lz] >>> 60));
                     }
                 } else {
                     for (int lz = 0; lz < 16; lz++) {
-                        int id = (int) (raw[yWord | lz] & 0xFL);
-                        dst[row + lz] = resolveBorderId(palTable, palSize, id);
+                        dst[row + lz] = Block.BLOCK_STATE_REGISTRY.byId((int) (raw[yWord | lz] & 0xFL));
                     }
                 }
             }
         } else if (dy != 0) {
             int base = dy < 0 ? 512 : 768;
             int yWord = (dy < 0 ? 15 : 0) << 4;
+            BlockState pal0 = palTable != null ? palTable[0] : Block.BLOCK_STATE_REGISTRY.byId(0);
             for (int lz = 0; lz < 16; lz++) {
                 int row = base + (lz << 4);
                 long word = raw[yWord | lz];
-                for (int lx = 0; lx < 16; lx++) {
-                    dst[row + lx] = resolveBorderId(palTable, palSize, (int) (word & 0xFL));
-                    word >>>= 4;
+                if (word == 0L) {
+                    Arrays.fill(dst, row, row + 16, pal0);
+                } else if (palTable != null) {
+                    for (int lx = 0; lx < 16; lx++) {
+                        dst[row + lx] = palTable[(int) (word & 0xFL)];
+                        word >>>= 4;
+                    }
+                } else {
+                    for (int lx = 0; lx < 16; lx++) {
+                        dst[row + lx] = Block.BLOCK_STATE_REGISTRY.byId((int) (word & 0xFL));
+                        word >>>= 4;
+                    }
                 }
             }
         } else {
             int base = dz < 0 ? 1024 : 1280;
             int zWord = dz < 0 ? 15 : 0;
+            BlockState pal0 = palTable != null ? palTable[0] : Block.BLOCK_STATE_REGISTRY.byId(0);
             for (int ly = 0; ly < 16; ly++) {
                 int row = base + (ly << 4);
                 long word = raw[(ly << 4) | zWord];
-                for (int lx = 0; lx < 16; lx++) {
-                    dst[row + lx] = resolveBorderId(palTable, palSize, (int) (word & 0xFL));
-                    word >>>= 4;
+                if (word == 0L) {
+                    Arrays.fill(dst, row, row + 16, pal0);
+                } else if (palTable != null) {
+                    for (int lx = 0; lx < 16; lx++) {
+                        dst[row + lx] = palTable[(int) (word & 0xFL)];
+                        word >>>= 4;
+                    }
+                } else {
+                    for (int lx = 0; lx < 16; lx++) {
+                        dst[row + lx] = Block.BLOCK_STATE_REGISTRY.byId((int) (word & 0xFL));
+                        word >>>= 4;
+                    }
                 }
             }
         }
@@ -573,14 +609,19 @@ final class PalettedSectionFastReader {
         int ly0 = dy < 0 ? -1 : (dy > 0 ? 16 : 0), ly1 = dy < 0 ? -1 : (dy > 0 ? 16 : 15);
         int lz0 = dz < 0 ? -1 : (dz > 0 ? 16 : 0), lz1 = dz < 0 ? -1 : (dz > 0 ? 16 : 15);
         boolean global = palette instanceof GlobalPalette<?>;
+        int lastId = -1;
+        BlockState lastState = AIR_STATE;
         for (int ly = ly0; ly <= ly1; ly++) {
             int yOff = (ly & 15) << 8;
             for (int lz = lz0; lz <= lz1; lz++) {
                 int yzOff = yOff | ((lz & 15) << 4);
                 for (int lx = lx0; lx <= lx1; lx++) {
                     int id = readRawIndex(raw, bits, valuesPerLong, mask, yzOff | (lx & 15));
-                    dst[CowSectionSnapshot.borderIndex(lx, ly, lz)] =
-                            global ? Block.BLOCK_STATE_REGISTRY.byId(id) : palette.valueFor(id);
+                    if (id != lastId) {
+                        lastId = id;
+                        lastState = global ? Block.BLOCK_STATE_REGISTRY.byId(id) : palette.valueFor(id);
+                    }
+                    dst[CowSectionSnapshot.borderIndex(lx, ly, lz)] = lastState;
                 }
             }
         }
@@ -645,6 +686,8 @@ final class PalettedSectionFastReader {
             long[] raw = sbs.getRaw();
             int valuesPerLong = 64 / bits;
             long mask = (1L << bits) - 1L;
+            int lastId = -1;
+            Holder<Biome> lastBiome = null;
             for (int qy = qy0; qy <= qy1; qy++) {
                 int yBase = (qy + 1) * slice;
                 int yOff = (qy & 3) << 4;
@@ -653,7 +696,11 @@ final class PalettedSectionFastReader {
                     int yzOff = yOff | ((qz & 3) << 2);
                     for (int qx = qx0; qx <= qx1; qx++) {
                         int id = readRawIndex(raw, bits, valuesPerLong, mask, yzOff | (qx & 3));
-                        dst[rowBase + (qx + offXz)] = palette.valueFor(id);
+                        if (id != lastId) {
+                            lastId = id;
+                            lastBiome = palette.valueFor(id);
+                        }
+                        dst[rowBase + (qx + offXz)] = lastBiome;
                     }
                 }
             }

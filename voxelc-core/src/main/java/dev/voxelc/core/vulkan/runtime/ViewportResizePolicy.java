@@ -123,6 +123,27 @@ public final class ViewportResizePolicy {
         return new Decision(Action.REUSE_SSBOS, capWidth, capHeight);
     }
 
+    /**
+     * Zero-allocation fast path checking whether {@code (width, height, budgets)} matches the active
+     * steady-state 64px high-water bucket without growing or advancing shrink debounce.
+     */
+    boolean isStableReuse(int width, int height, int maxSetupQuads, int maxIndicesPerBin, int maxResidentSections) {
+        if (width <= 0 || height <= 0 || capWidth == 0 || capHeight == 0) {
+            return false;
+        }
+        int alignedW = (width + (ALIGNMENT_PX - 1)) & ~(ALIGNMENT_PX - 1);
+        int alignedH = (height + (ALIGNMENT_PX - 1)) & ~(ALIGNMENT_PX - 1);
+        if (alignedW == capWidth
+                && alignedH == capHeight
+                && maxSetupQuads <= capMaxSetupQuads
+                && maxIndicesPerBin <= capMaxIndicesPerBin
+                && maxResidentSections <= capMaxResidentSections) {
+            resetShrinkDebounce();
+            return true;
+        }
+        return false;
+    }
+
     /** Resets all tracked capacity state (e.g., when viewport resources are explicitly destroyed). */
     public void reset() {
         capWidth = 0;

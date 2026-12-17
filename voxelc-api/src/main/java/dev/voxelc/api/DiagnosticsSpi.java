@@ -39,8 +39,9 @@ public final class DiagnosticsSpi {
             }
             state.put(DiagnosticsSpiBridge.KEY_PROVIDER, provider);
             state.put(DiagnosticsSpiBridge.KEY_PROVIDER_ID, providerId);
-            state.put(DiagnosticsSpiBridge.KEY_TELEMETRY_SINK,
-                    Objects.requireNonNullElse(provider.telemetrySink(), TelemetrySink.NO_OP));
+            Object sink = Objects.requireNonNullElse(provider.telemetrySink(), TelemetrySink.NO_OP);
+            state.put(DiagnosticsSpiBridge.KEY_TELEMETRY_SINK, sink);
+            DiagnosticsSpiBridge.telemetrySinkRef(state).set(sink);
             state.put(DiagnosticsSpiBridge.KEY_DETAILED_HUD,
                     Objects.requireNonNullElse(provider.detailedHudProvider(), DetailedHudProvider.NO_OP));
             state.put(DiagnosticsSpiBridge.KEY_GPU_READER,
@@ -195,8 +196,7 @@ public final class DiagnosticsSpi {
      * @return telemetry sink
      */
     public static TelemetrySink telemetrySink() {
-        return DiagnosticsSpiBridge.adaptTelemetrySink(
-                DiagnosticsSpiBridge.sharedState().get(DiagnosticsSpiBridge.KEY_TELEMETRY_SINK));
+        return DiagnosticsSpiBridge.fastTelemetrySink();
     }
 
     /**
@@ -268,6 +268,7 @@ public final class DiagnosticsSpi {
             Object previous = state.remove(DiagnosticsSpiBridge.KEY_PROVIDER);
             state.remove(DiagnosticsSpiBridge.KEY_PROVIDER_ID);
             state.remove(DiagnosticsSpiBridge.KEY_TELEMETRY_SINK);
+            DiagnosticsSpiBridge.telemetrySinkRef(state).set(null);
             state.remove(DiagnosticsSpiBridge.KEY_DETAILED_HUD);
             state.remove(DiagnosticsSpiBridge.KEY_GPU_READER);
             state.remove(DiagnosticsSpiBridge.KEY_SHADER_ISA_ENABLED);

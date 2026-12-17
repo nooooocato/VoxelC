@@ -33,12 +33,15 @@ public final class ProbeHooks {
      */
     public static void onMethodExit(String probeId, long startNanos) {
         long elapsed = Math.max(0L, System.nanoTime() - startNanos);
-        ProbeStats stats = STATS.computeIfAbsent(probeId, _ -> new ProbeStats());
+        ProbeStats stats = STATS.get(probeId);
+        if (stats == null) {
+            stats = STATS.computeIfAbsent(probeId, _ -> new ProbeStats());
+        }
         stats.invocations.increment();
         stats.totalNanos.add(elapsed);
 
         TelemetrySink sink = DiagnosticsSpi.telemetrySink();
-        if (sink.isEnabled()) {
+        if (sink != TelemetrySink.NO_OP && sink.isEnabled()) {
             sink.recordSpan(probeId, elapsed);
             sink.recordCounter(probeId, 1L);
         }

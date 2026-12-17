@@ -186,12 +186,12 @@ public final class Sync2BarrierEmitter {
                 .newLayout(newLayout)
                 .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
                 .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
-                .image(handle)
-                .subresourceRange(r -> r
-                        .aspectMask(aspectMask)
-                        .baseMipLevel(0)
-                        .levelCount(mipLevels)
-                        .baseArrayLayer(0)
-                        .layerCount(1));
+                .image(handle);
+        dst.subresourceRange()
+                .aspectMask(aspectMask)
+                .baseMipLevel(0)
+                .levelCount(mipLevels)
+                .baseArrayLayer(0)
+                .layerCount(1);
     }
 }

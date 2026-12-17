@@ -209,15 +209,35 @@ public final class DynamicAnimFrameLayout {
      */
     public static void writeTo(DynamicAnimFrame frame, ByteBuffer buf, int byteOffset) {
         Objects.requireNonNull(frame, "frame");
+        writeRaw(
+                buf, byteOffset,
+                frame.offsetBitsAX(), frame.offsetBitsAY(),
+                frame.offsetBitsBX(), frame.offsetBitsBY(),
+                frame.uvSizeU(), frame.uvSizeV(),
+                frame.blendFactor(), frame.flags());
+    }
+
+    /** Zero-allocation primitive {@code std430} serializer for {@code DynamicAnimFrame}. */
+    public static void writeRaw(
+            ByteBuffer buf,
+            int byteOffset,
+            int offsetBitsAX,
+            int offsetBitsAY,
+            int offsetBitsBX,
+            int offsetBitsBY,
+            float uvSizeU,
+            float uvSizeV,
+            float blendFactor,
+            int flags) {
         LayoutBuffers.requireWritable(buf, byteOffset, BYTE_SIZE);
-        buf.putInt(byteOffset + OFFSET_UV_OFFSET_A, frame.offsetBitsAX());
-        buf.putInt(byteOffset + OFFSET_UV_OFFSET_A + 4, frame.offsetBitsAY());
-        buf.putInt(byteOffset + OFFSET_UV_OFFSET_B, frame.offsetBitsBX());
-        buf.putInt(byteOffset + OFFSET_UV_OFFSET_B + 4, frame.offsetBitsBY());
-        buf.putFloat(byteOffset + OFFSET_UV_SIZE, frame.uvSizeU());
-        buf.putFloat(byteOffset + OFFSET_UV_SIZE + 4, frame.uvSizeV());
-        buf.putFloat(byteOffset + OFFSET_BLEND_FACTOR, frame.blendFactor());
-        buf.putInt(byteOffset + OFFSET_FLAGS, frame.flags());
+        buf.putInt(byteOffset + OFFSET_UV_OFFSET_A, offsetBitsAX);
+        buf.putInt(byteOffset + OFFSET_UV_OFFSET_A + 4, offsetBitsAY);
+        buf.putInt(byteOffset + OFFSET_UV_OFFSET_B, offsetBitsBX);
+        buf.putInt(byteOffset + OFFSET_UV_OFFSET_B + 4, offsetBitsBY);
+        buf.putFloat(byteOffset + OFFSET_UV_SIZE, uvSizeU);
+        buf.putFloat(byteOffset + OFFSET_UV_SIZE + 4, uvSizeV);
+        buf.putFloat(byteOffset + OFFSET_BLEND_FACTOR, blendFactor);
+        buf.putInt(byteOffset + OFFSET_FLAGS, flags);
     }
 
     /**

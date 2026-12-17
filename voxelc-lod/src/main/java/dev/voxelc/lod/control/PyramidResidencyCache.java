@@ -116,6 +116,8 @@ public final class PyramidResidencyCache {
         NodeEntry horizNext;
         int dormantSuperIndex = -1;
         long missingFine1mRev = Long.MIN_VALUE;
+        long cachedDeltaRev = Long.MIN_VALUE;
+        int cachedPackedDelta;
 
         NodeEntry(
                 long tieredKey,

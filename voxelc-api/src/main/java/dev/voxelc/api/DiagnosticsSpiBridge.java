@@ -11,6 +11,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Cross-ClassLoader bridge for {@link DiagnosticsSpi} using JVM-wide {@link System#getProperties()}
@@ -24,6 +25,7 @@ final class DiagnosticsSpiBridge {
     static final String KEY_PROVIDER = "provider";
     static final String KEY_PROVIDER_ID = "providerId";
     static final String KEY_TELEMETRY_SINK = "telemetrySink";
+    static final String KEY_TELEMETRY_SINK_REF = "telemetrySinkRef";
     static final String KEY_DETAILED_HUD = "detailedHudProvider";
     static final String KEY_GPU_READER = "gpuDiagnosticsReader";
     static final String KEY_SHADER_ISA_ENABLED = "shaderIsaInspectionEnabled";
@@ -35,6 +37,8 @@ final class DiagnosticsSpiBridge {
     private record CachedAdapter<T>(Object source, T proxy) {
     }
 
+    private static volatile ConcurrentHashMap<String, Object> cachedSharedState;
+    private static volatile AtomicReference<Object> cachedTelemetrySinkRef;
     private static volatile CachedAdapter<TelemetrySink> cachedSink;
     private static volatile CachedAdapter<DetailedHudProvider> cachedHud;
     private static volatile CachedAdapter<GpuDiagnosticsReader> cachedReader;
@@ -177,36 +181,70 @@ final class DiagnosticsSpiBridge {
 
     @SuppressWarnings("unchecked")
     static ConcurrentHashMap<String, Object> sharedState() {
+        ConcurrentHashMap<String, Object> cached = cachedSharedState;
+        if (cached != null) {
+            return cached;
+        }
         Properties props = System.getProperties();
         Object existing = props.get(REGISTRY_KEY);
         if (existing instanceof ConcurrentHashMap<?, ?> map) {
-            return (ConcurrentHashMap<String, Object>) map;
+            ConcurrentHashMap<String, Object> typed = (ConcurrentHashMap<String, Object>) map;
+            cachedSharedState = typed;
+            return typed;
         }
         synchronized (props) {
             existing = props.get(REGISTRY_KEY);
             if (existing instanceof ConcurrentHashMap<?, ?> map) {
-                return (ConcurrentHashMap<String, Object>) map;
+                ConcurrentHashMap<String, Object> typed = (ConcurrentHashMap<String, Object>) map;
+                cachedSharedState = typed;
+                return typed;
             }
             ConcurrentHashMap<String, Object> created = new ConcurrentHashMap<>();
             props.put(REGISTRY_KEY, created);
+            cachedSharedState = created;
             return created;
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    static AtomicReference<Object> telemetrySinkRef(ConcurrentHashMap<String, Object> state) {
+        AtomicReference<Object> ref = cachedTelemetrySinkRef;
+        if (ref != null) {
+            return ref;
+        }
+        AtomicReference<Object> resolved = (AtomicReference<Object>) state.computeIfAbsent(
+                KEY_TELEMETRY_SINK_REF, _ -> new AtomicReference<>(state.get(KEY_TELEMETRY_SINK)));
+        cachedTelemetrySinkRef = resolved;
+        return resolved;
+    }
+
+    static TelemetrySink fastTelemetrySink() {
+        AtomicReference<Object> ref = cachedTelemetrySinkRef;
+        if (ref == null) {
+            ref = telemetrySinkRef(sharedState());
+        }
+        Object raw = ref.get();
+        if (raw == null) {
+            return TelemetrySink.NO_OP;
+        }
+        CachedAdapter<TelemetrySink> cached = cachedSink;
+        if (cached != null && cached.source() == raw) {
+            return cached.proxy();
+        }
+        return adaptTelemetrySink(raw);
     }
 
     static TelemetrySink adaptTelemetrySink(Object raw) {
         if (raw == null) {
             return TelemetrySink.NO_OP;
         }
-        if (raw instanceof TelemetrySink local) {
-            return local;
-        }
         CachedAdapter<TelemetrySink> cached = cachedSink;
         if (cached != null && cached.source() == raw) {
             return cached.proxy();
         }
-        TelemetrySink proxy = new ForeignTelemetrySink(raw);
-        cachedSink = new CachedAdapter<>(raw, proxy);
-        return proxy;
+        TelemetrySink adapted = (raw instanceof TelemetrySink local) ? local : new ForeignTelemetrySink(raw);
+        cachedSink = new CachedAdapter<>(raw, adapted);
+        return adapted;
     }
 
     static DetailedHudProvider adaptDetailedHud(Object raw) {

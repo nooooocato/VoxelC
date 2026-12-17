@@ -319,9 +319,17 @@ final class PyramidPageLifecycleFuzzTest {
             controller.stepFrame(2L, tick27Cam, l0Mask, withDelayedLod2(source, true));
             assertZeroActiveCrossShift3dOverlap(arena, "Deterministic tick-27 L0 arrival");
 
-            // Frame 3..10: Once LOD 2 & LOD 1 pages load and settle, still 0 overlap AND 0 cache holes!
+            // Frame 3..10: Once LOD 2 & LOD 1 pages load into RAM and settle, still 0 overlap AND 0 cache holes!
+            // Note: loadRegion() is a read-only direct disk decode into a temp buffer and does NOT populate cache RAM;
+            // collectColumnBestLodEntries() synchronously loads page (-1,-1) into RAM (serialized on page.ioMonitor).
             cache.loadSuperNodePageSync(2, -1, -1);
-            cache.loadRegion(-1, -1);
+            cache.collectColumnBestLodEntries(-4, -8, (byte) 1, new java.util.ArrayList<>());
+            long asyncDeadlineNs = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            while (cache.hasPendingAsyncLoads() && System.nanoTime() < asyncDeadlineNs) {
+                Thread.onSpinWait();
+            }
+            assertTrue(cache.isSuperNodePageLoaded(2, -1, -1), "LOD 2 page (-1,-1) must be loaded in RAM");
+            assertTrue(cache.isRegionLoadedInRam(-1, -1), "LOD 1 region (-1,-1) must be loaded in RAM");
             for (long f = 3L; f <= 8L; f++) {
                 controller.stepFrame(f, tick27Cam, l0Mask, source);
                 assertZeroActiveCrossShift3dOverlap(arena, "Post-load settle frame " + f);

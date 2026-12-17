@@ -264,18 +264,41 @@ final class CowSectionLightHaloPacker {
             int lx0, int lx1, int ly0, int ly1, int lz0, int lz1, byte[] outHalo) {
         int skyHi = uniformSky << 4;
         if (lx0 == 0 && lx1 == 15) {
+            byte skyByte = (byte) skyHi;
             for (int ly = ly0; ly <= ly1; ly++) {
                 int blkYOff = (ly & 15) << 7;
                 int yBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE;
                 for (int lz = lz0; lz <= lz1; lz++) {
                     int srcBase = blkYOff | ((lz & 15) << 3);
                     int dst = yBase + (lz + 1) * VoxelSectionSnapshot.HALO_DIM + 1;
-                    for (int b = 0; b < 8; b++) {
-                        int pair = blkBytes[srcBase + b] & 0xFF;
-                        outHalo[dst] = (byte) (skyHi | (pair & 0x0F));
-                        outHalo[dst + 1] = (byte) (skyHi | ((pair >>> 4) & 0x0F));
-                        dst += 2;
+                    int b0 = blkBytes[srcBase];
+                    int b1 = blkBytes[srcBase + 1];
+                    int b2 = blkBytes[srcBase + 2];
+                    int b3 = blkBytes[srcBase + 3];
+                    int b4 = blkBytes[srcBase + 4];
+                    int b5 = blkBytes[srcBase + 5];
+                    int b6 = blkBytes[srcBase + 6];
+                    int b7 = blkBytes[srcBase + 7];
+                    if ((b0 | b1 | b2 | b3 | b4 | b5 | b6 | b7) == 0) {
+                        Arrays.fill(outHalo, dst, dst + 16, skyByte);
+                        continue;
                     }
+                    outHalo[dst] = (byte) (skyHi | (b0 & 0x0F));
+                    outHalo[dst + 1] = (byte) (skyHi | ((b0 >>> 4) & 0x0F));
+                    outHalo[dst + 2] = (byte) (skyHi | (b1 & 0x0F));
+                    outHalo[dst + 3] = (byte) (skyHi | ((b1 >>> 4) & 0x0F));
+                    outHalo[dst + 4] = (byte) (skyHi | (b2 & 0x0F));
+                    outHalo[dst + 5] = (byte) (skyHi | ((b2 >>> 4) & 0x0F));
+                    outHalo[dst + 6] = (byte) (skyHi | (b3 & 0x0F));
+                    outHalo[dst + 7] = (byte) (skyHi | ((b3 >>> 4) & 0x0F));
+                    outHalo[dst + 8] = (byte) (skyHi | (b4 & 0x0F));
+                    outHalo[dst + 9] = (byte) (skyHi | ((b4 >>> 4) & 0x0F));
+                    outHalo[dst + 10] = (byte) (skyHi | (b5 & 0x0F));
+                    outHalo[dst + 11] = (byte) (skyHi | ((b5 >>> 4) & 0x0F));
+                    outHalo[dst + 12] = (byte) (skyHi | (b6 & 0x0F));
+                    outHalo[dst + 13] = (byte) (skyHi | ((b6 >>> 4) & 0x0F));
+                    outHalo[dst + 14] = (byte) (skyHi | (b7 & 0x0F));
+                    outHalo[dst + 15] = (byte) (skyHi | ((b7 >>> 4) & 0x0F));
                 }
             }
             return;

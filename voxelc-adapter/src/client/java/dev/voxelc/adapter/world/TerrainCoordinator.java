@@ -11,6 +11,9 @@ import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -214,6 +217,16 @@ public final class TerrainCoordinator implements AutoCloseable {
 
     private final AtomicInteger outOfFrustumThisFrame = new AtomicInteger(0);
     private volatile boolean closed;
+    private final LongSupplier epochSupplier = worldEpoch::get;
+    private final BooleanSupplier closedSupplier = () -> closed;
+    private final Runnable pumpQueuedCallback = this::pumpQueuedSections;
+    private final Consumer<QueuedSection> decrementTrackedConsumer =
+            q -> uploadQueues.decrementTracked(q.epoch(), q.sectionX(), q.sectionY(), q.sectionZ());
+    private final Consumer<QueuedSection> notifyDroppedConsumer =
+            q -> uploadQueues.notifySectionDropped(q.sectionX(), q.sectionY(), q.sectionZ());
+    private final Consumer<QueuedSection> incrementTrackedConsumer =
+            q -> uploadQueues.incrementTracked(
+                    q.epoch(), new SectionCoordKey(q.sectionX(), q.sectionY(), q.sectionZ()));
 
     /**
      * Creates a coordinator backed by a unified priority {@code voxelc-mesher-*} pool capped at
@@ -539,7 +552,7 @@ public final class TerrainCoordinator implements AutoCloseable {
         }
         workers.runSyncPackedTracked(
                 sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, packedTask,
-                worldEpoch::get, () -> closed, uploadQueues);
+                epochSupplier, closedSupplier, uploadQueues);
     }
 
     /**
@@ -571,9 +584,9 @@ public final class TerrainCoordinator implements AutoCloseable {
             List<QueuedSection> batch = priorityQueue.popBatch(
                     budget,
                     worldEpoch.get(),
-                    () -> closed,
-                    q -> uploadQueues.decrementTracked(q.epoch(), q.sectionX(), q.sectionY(), q.sectionZ()),
-                    q -> uploadQueues.notifySectionDropped(q.sectionX(), q.sectionY(), q.sectionZ()));
+                    closedSupplier,
+                    decrementTrackedConsumer,
+                    notifyDroppedConsumer);
             if (batch.isEmpty()) {
                 return 0;
             }
@@ -589,9 +602,7 @@ public final class TerrainCoordinator implements AutoCloseable {
                 } else if (res == SubmitResult.REJECTED_IN_FLIGHT_CAP
                         || res == SubmitResult.REJECTED_PENDING_UPLOAD_CAP) {
                     priorityQueue.requeueTail(
-                            batch, i, worldEpoch::get, () -> closed,
-                            q -> uploadQueues.incrementTracked(
-                                    q.epoch(), new SectionCoordKey(q.sectionX(), q.sectionY(), q.sectionZ())));
+                            batch, i, epochSupplier, closedSupplier, incrementTrackedConsumer);
                     break;
                 }
             }
@@ -655,11 +666,11 @@ public final class TerrainCoordinator implements AutoCloseable {
             if (packedTask != null) {
                 workers.submitBackgroundPackedSection(
                         sx, sy, sz, capturedEpoch, capturedSeq, compileStartNanos, sourceKind, packedTask,
-                        worldEpoch::get, () -> closed, uploadQueues, priorityQueue, this::pumpQueuedSections);
+                        epochSupplier, closedSupplier, uploadQueues, priorityQueue, pumpQueuedCallback);
             } else {
                 workers.submitBackgroundSection(
                         sx, sy, sz, capturedEpoch, capturedSeq, compileStartNanos, sourceKind, task,
-                        worldEpoch::get, () -> closed, uploadQueues, priorityQueue, this::pumpQueuedSections);
+                        epochSupplier, closedSupplier, uploadQueues, priorityQueue, pumpQueuedCallback);
             }
         }
         return SubmitResult.ACCEPTED;

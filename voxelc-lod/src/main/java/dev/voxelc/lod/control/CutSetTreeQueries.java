@@ -99,7 +99,7 @@ final class CutSetTreeQueries {
             if (!pressureOrZoom && canFastRejectCoarsenByDistance(e, camera, radii, mask, r1FineSq)) {
                 continue;
             }
-            if (seenKeys != null && !seenKeys.isEmpty() && seenKeys.contains(e.tieredKey)) {
+            if (e.nodeShift > 0 && seenKeys != null && !seenKeys.isEmpty() && seenKeys.contains(e.tieredKey)) {
                 continue;
             }
             if ((!retireEmpty && retireSet.contains(e.tieredKey))
@@ -107,8 +107,7 @@ final class CutSetTreeQueries {
                     || !CutSetMaskSolver.hasNonRetiredChild(e, retireSet)) {
                 continue;
             }
-            if (e.nodeShift > 0 && classifyL0Coverage(e.canonicalKey, mask, dataSource)
-                    != CutSetMaskSolver.L0Coverage.NONE) {
+            if (e.nodeShift > 0 && hasAnyL0Overlap(e.canonicalKey, mask, dataSource)) {
                 if (blockedColumns == null) {
                     blockedColumns = pacing != null ? pacing.acquireBlockedCols() : new PrimitiveLongHashSet(8);
                 }
@@ -127,10 +126,10 @@ final class CutSetTreeQueries {
                 continue;
             }
             candidates.add(cand);
-            if (seenKeys != null) {
-                seenKeys.add(e.tieredKey);
-            }
             if (rollingSlice && e.nodeShift > 0) {
+                if (seenKeys != null) {
+                    seenKeys.add(e.tieredKey);
+                }
                 long colKey = CutSetMaskSolver.horizontalColumnGroupKey(e.canonicalKey, false);
                 if (completedCols.add(colKey)) {
                     boolean blocked = completeSiblingNyCoarsen(
@@ -284,8 +283,7 @@ final class CutSetTreeQueries {
                     || !CutSetMaskSolver.hasNonRetiredChild(sib, retireSet)) {
                 continue;
             }
-            if (classifyL0Coverage(sib.canonicalKey, mask, dataSource)
-                    != CutSetMaskSolver.L0Coverage.NONE) {
+            if (hasAnyL0Overlap(sib.canonicalKey, mask, dataSource)) {
                 return true;
             }
             if (seenKeys.contains(sibTiered)) {
@@ -401,14 +399,27 @@ final class CutSetTreeQueries {
                         || (!hideEmpty && hideSet.contains(e.tieredKey))) {
                     continue;
                 }
-                evaluateEntryWithDataInto(camera, radii, e, dataSource, dataRev, desiredScratch);
-                if (!desiredScratch.fine1mDesired) {
-                    continue;
-                }
-                if (dataSource.hasNodeData(e.canonicalKey, ResidencyTier.L1_1M)) {
-                    candidates.add(new CutSetMaskSolver.RefineCandidate(e, desiredScratch.toImmutable(), true));
-                } else if (dataRev > 0L && !dataSource.isDataLoadPending(e.canonicalKey, ResidencyTier.L1_1M)) {
-                    e.missingFine1mRev = dataRev;
+                if (!zoomActive) {
+                    // When !zoomActive and distSq <= r1FineMaxSq <= r1Fine1mBlocks^2, fine1mDesired is guaranteed true:
+                    // probe L1_1M presence first so 99% missing-fine1m entries skip evaluateEntryWithDataInto entirely!
+                    if (dataSource.hasNodeData(e.canonicalKey, ResidencyTier.L1_1M)) {
+                        evaluateEntryWithDataInto(camera, radii, e, dataSource, dataRev, desiredScratch);
+                        if (desiredScratch.fine1mDesired) {
+                            candidates.add(new CutSetMaskSolver.RefineCandidate(e, desiredScratch.toImmutable(), true));
+                        }
+                    } else if (dataRev > 0L && !dataSource.isDataLoadPending(e.canonicalKey, ResidencyTier.L1_1M)) {
+                        e.missingFine1mRev = dataRev;
+                    }
+                } else {
+                    evaluateEntryWithDataInto(camera, radii, e, dataSource, dataRev, desiredScratch);
+                    if (!desiredScratch.fine1mDesired) {
+                        continue;
+                    }
+                    if (dataSource.hasNodeData(e.canonicalKey, ResidencyTier.L1_1M)) {
+                        candidates.add(new CutSetMaskSolver.RefineCandidate(e, desiredScratch.toImmutable(), true));
+                    } else if (dataRev > 0L && !dataSource.isDataLoadPending(e.canonicalKey, ResidencyTier.L1_1M)) {
+                        e.missingFine1mRev = dataRev;
+                    }
                 }
             } else {
                 if (!zoomActive) {
@@ -991,6 +1002,58 @@ final class CutSetTreeQueries {
                         continue;
                     }
                     return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Exact equivalence to {@code classifyL0Coverage(canonicalKey, mask, dataSource) != NONE}
+     * clamped strictly to the live L0 XZ AABB so straddling super-nodes skip out-of-AABB columns
+     * without invoking {@link ColumnEmptyMaskView#columnRangeKnownEmptyBits16}.
+     */
+    static boolean hasAnyL0Overlap(
+            long canonicalKey, ColumnEmptyMaskView mask, PyramidDataSource dataSource) {
+        long stripped = PackedNodeKey.stripTier(canonicalKey);
+        int x0 = PackedNodeKey.originSectionX(stripped);
+        int y0 = PackedNodeKey.originSectionY(stripped);
+        int z0 = PackedNodeKey.originSectionZ(stripped);
+        int ext = PackedNodeKey.extentSections(stripped);
+        if (!mask.mayIntersectL0Columns(x0, x0 + ext, z0, z0 + ext)) {
+            return false;
+        }
+        int sxStart = x0;
+        int sxEnd = x0 + ext;
+        int szStart = z0;
+        int szEnd = z0 + ext;
+        if (mask.hasLiveL0Bounds()) {
+            sxStart = Math.max(sxStart, mask.minL0Cx());
+            sxEnd = Math.min(sxEnd, mask.maxL0Cx() + 1);
+            szStart = Math.max(szStart, mask.minL0Cz());
+            szEnd = Math.min(szEnd, mask.maxL0Cz() + 1);
+            if (sxStart >= sxEnd || szStart >= szEnd) {
+                return false;
+            }
+        }
+        for (int sx = sxStart; sx < sxEnd; sx++) {
+            for (int sz = szStart; sz < szEnd; sz++) {
+                int bits = mask.columnRangeKnownEmptyBits16(sx, sz, y0, ext);
+                int knownBits = bits & 0xFFFF;
+                if (knownBits == 0) {
+                    continue;
+                }
+                int emptyBits = (bits >>> 16) & 0xFFFF;
+                if ((knownBits & ~emptyBits) != 0) {
+                    return true;
+                }
+                int ke = knownBits & emptyBits;
+                while (ke != 0) {
+                    int off = Integer.numberOfTrailingZeros(ke);
+                    ke &= ke - 1;
+                    if (dataSource.hasNonEmptyTerrainInBounds(PackedNodeKey.packLod0(sx, y0 + off, sz))) {
+                        return true;
+                    }
                 }
             }
         }

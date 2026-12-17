@@ -256,7 +256,8 @@ public final class RetainedLod0HandoffTracker {
             } else {
                 pruneReloadedStrandedAndExpired(
                         frameIndex, fieldInput, camCx, camCz, minSecY, maxSecY, liveRdDist, horizonMaxDist,
-                        teleported, activelyMoving, diskCache, l0Mask, arenaBridge, isLiveLoadedInWorld, isArchiveInFlight);
+                        frustumPlanes, teleported, activelyMoving, diskCache, l0Mask, arenaBridge,
+                        isLiveLoadedInWorld, isArchiveInFlight);
                 evictRetainedUnderVramPressure(
                         frameIndex, liveRdDist, camCx, camCz, fieldInput, frustumPlanes, l0Mask, arenaBridge);
                 if (diskCache.hasAnyKnownHorizonData()) {
@@ -302,6 +303,7 @@ public final class RetainedLod0HandoffTracker {
             int maxSecY,
             int liveRdDist,
             int horizonMaxDist,
+            float[] frustumPlanes,
             boolean teleported,
             boolean activelyMoving,
             VclodRegionDiskCache diskCache,
@@ -335,13 +337,23 @@ public final class RetainedLod0HandoffTracker {
             }
             int cx = unpackColX(colKey);
             int cz = unpackColZ(colKey);
+            int cheb = Math.max(Math.abs(cx - camCx), Math.abs(cz - camCz));
             if (isLiveLoadedInWorld != null && isLiveLoadedInWorld.test(cx, cz)) {
                 it.remove();
                 swapRetryNotBeforeFrame.remove(colKey);
                 swapRetryAttempts.remove(colKey);
+                boolean outOfFrustum = frustumPlanes != null && !isColumnInFrustum(
+                        frustumPlanes, cx, minSecY, maxSecY, cz,
+                        fieldInput.camX(), fieldInput.camY(), fieldInput.camZ());
+                if (outOfFrustum
+                        && (cheb > maxKeepCheb
+                                || (cheb > liveRdDist + 2
+                                        && hasAnyActiveLod1InColumn(arenaBridge, cx, minSecY, maxSecY, cz)))) {
+                    l0Mask.removeColumn(cx, cz);
+                    arenaBridge.evictChunkColumn(cx, cz);
+                }
                 continue;
             }
-            int cheb = Math.max(Math.abs(cx - camCx), Math.abs(cz - camCz));
             if (cheb > maxKeepCheb
                     || (teleported && cheb > teleportMaxKeepCheb)
                     || (frameIndex - firstFrame) >= maxAwaitFrames) {
@@ -356,6 +368,20 @@ public final class RetainedLod0HandoffTracker {
                 it.remove();
                 swapRetryNotBeforeFrame.remove(colKey);
                 swapRetryAttempts.remove(colKey);
+                arenaBridge.evictChunkColumn(cx, cz);
+                continue;
+            }
+            if (cheb > liveRdDist + 2
+                    && frustumPlanes != null
+                    && !isColumnInFrustum(
+                            frustumPlanes, cx, minSecY, maxSecY, cz,
+                            fieldInput.camX(), fieldInput.camY(), fieldInput.camZ())
+                    && hasAnyActiveLod1InColumn(arenaBridge, cx, minSecY, maxSecY, cz)) {
+                it.remove();
+                swapRetryNotBeforeFrame.remove(colKey);
+                swapRetryAttempts.remove(colKey);
+                l0Mask.removeColumn(cx, cz);
+                arenaBridge.evictChunkColumn(cx, cz);
                 continue;
             }
             double colDistSq = nearestColHorizDistSq(cx, cz, fieldInput.camX(), fieldInput.camZ());
@@ -662,8 +688,10 @@ public final class RetainedLod0HandoffTracker {
                         boolean wasKnown = isBitSet(savedKnownLo, savedKnownHi, off);
                         boolean wasEmpty = isBitSet(savedEmptyLo, savedEmptyHi, off);
                         boolean restoredKnown = isBitSet(restoreKnownLo, restoreKnownHi, off);
-                        if (wasKnown && !wasEmpty && !restoredKnown) {
-                            arenaBridge.evictLod0Section(cx, savedMinY + off, cz);
+                        int sy = savedMinY + off;
+                        if (!restoredKnown && ((wasKnown && !wasEmpty)
+                                || hasActiveHorizonCovering(arenaBridge, cx, sy, cz))) {
+                            arenaBridge.evictLod0Section(cx, sy, cz);
                         }
                     }
                 }
@@ -729,6 +757,29 @@ public final class RetainedLod0HandoffTracker {
         VclodCodec.RegionEntry entry = diskCache.findSectionInRam(PackedNodeKey.packLod0(cx, sy, cz), (byte) 1);
         return entry == null
                 || (entry.packedVoxelQuads().length == 0 && entry.macroCards16().length == 0);
+    }
+
+    private static boolean isColumnInFrustum(
+            float[] frustumPlanes, int cx, int minSecY, int maxSecY, int cz,
+            double camX, double camY, double camZ) {
+        float minX = (float) (((long) cx << 4) - camX);
+        float minY = (float) (((long) minSecY << 4) - camY);
+        float minZ = (float) (((long) cz << 4) - camZ);
+        float maxY = (float) (((long) (maxSecY + 1) << 4) - camY);
+        return SectionFrustumCuller.intersectsRelativeAabb(
+                frustumPlanes, minX, minY, minZ, minX + 16.0f, maxY, minZ + 16.0f);
+    }
+
+    private static boolean hasAnyActiveLod1InColumn(
+            ArenaBridge arenaBridge, int cx, int minSecY, int maxSecY, int cz) {
+        for (int sy = minSecY; sy <= maxSecY; sy++) {
+            long l0Canon = PackedNodeKey.packLod0(cx, sy, cz);
+            if (arenaBridge.isNodeActiveInArena(PackedNodeKey.withTier(l0Canon, ResidencyTier.L1_2M))
+                    || arenaBridge.isNodeActiveInArena(PackedNodeKey.withTier(l0Canon, ResidencyTier.L1_1M))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean hasActiveHorizonCovering(ArenaBridge arenaBridge, int cx, int sy, int cz) {

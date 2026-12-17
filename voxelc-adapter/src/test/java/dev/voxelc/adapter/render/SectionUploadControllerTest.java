@@ -448,16 +448,16 @@ final class SectionUploadControllerTest {
                 WorldStreamingStage1Coordinator.resolveStage1SnapshotBudgetNanos(false, true, 500_000L));
         assertEquals(WorldStreamingStage1Coordinator.STAGE1_UPLOAD_BUDGET_CAP_NANOS,
                 WorldStreamingStage1Coordinator.resolveStage1UploadBudgetNanos(false, false, 400_000L));
-        assertEquals(WorldStreamingStage1Coordinator.STAGE1_BOOTSTRAP_UPLOAD_BUDGET_CAP_NANOS,
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_TELEPORT_UPLOAD_BUDGET_CAP_NANOS,
                 WorldStreamingStage1Coordinator.resolveStage1UploadBudgetNanos(false, true, 500_000L));
         assertEquals(WorldStreamingStage1Coordinator.STAGE1_BOOTSTRAP_UPLOAD_BUDGET_CAP_NANOS,
                 WorldStreamingStage1Coordinator.resolveStage1UploadBudgetNanos(true, false, 100_000L));
         assertEquals(0L,
                 WorldStreamingStage1Coordinator.resolveStage1SolverBudgetNanos(true, false, 100_000L),
                 "Cold initial bootstrap retains unbounded solver budget");
-        assertEquals(0L,
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_TELEPORT_SOLVER_BUDGET_NANOS,
                 WorldStreamingStage1Coordinator.resolveStage1SolverBudgetNanos(false, true, 500_000L),
-                "Post-teleport grace retains unbounded CutSetMaskSolver catchup so coarsening never starves");
+                "Post-teleport grace bounds solver to 900 us (4x Pass #11) to stop multi-ms spikes without starving VVL catchup");
         assertEquals(WorldStreamingStage1Coordinator.STAGE1_SOLVER_BUDGET_MAX_NANOS,
                 WorldStreamingStage1Coordinator.resolveStage1SolverBudgetNanos(false, false, 500_000L));
 

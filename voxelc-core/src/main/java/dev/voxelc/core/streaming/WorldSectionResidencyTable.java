@@ -623,7 +623,15 @@ public final class WorldSectionResidencyTable {
     /** Transitions a {@code DIRTY} entry to {@code IN_FLIGHT} recording {@code targetLod}. */
     public long markInFlight(long nodeKey, byte targetLod) {
         drainPendingWorkerEvents();
-        int idx = findSlot(nodeKey);
+        return markInFlightAtSlotNoDrain(findSlot(nodeKey), nodeKey, targetLod);
+    }
+
+    /** Fast-path {@link #markInFlight} for {@link WorldStreamingScheduler} right after radial poll drain. */
+    long markInFlightAtSlotNoDrain(int slotHint, long nodeKey, byte targetLod) {
+        int idx = (slotHint >= 0 && slotHint < keys.length
+                && slotOccupancy[slotHint] == SLOT_OCCUPIED && keys[slotHint] == nodeKey)
+                ? slotHint
+                : findSlot(nodeKey);
         if (idx < 0 || states[idx] != STATE_DIRTY) {
             return -1L;
         }
@@ -968,6 +976,36 @@ public final class WorldSectionResidencyTable {
             int maxEntriesPerOuterRing,
             int maxTotalOuterVisits,
             DirtyEntryVisitor visitor) {
+        forEachDirtyRadialCore(
+                camSecX, camSecZ, maxChebDist, stopPredicate, outerEntryStop,
+                maxEntriesPerOuterRing, maxTotalOuterVisits, visitor, null);
+    }
+
+    /** Monomorphic direct-dispatch radial poll entry point for {@link WorldStreamingScheduler}. */
+    void forEachDirtyRadialDirect(
+            int camSecX,
+            int camSecZ,
+            int maxChebDist,
+            RingStopPredicate stopPredicate,
+            OuterRingEntryStopPredicate outerEntryStop,
+            int maxEntriesPerOuterRing,
+            int maxTotalOuterVisits,
+            WorldStreamingScheduler directScheduler) {
+        forEachDirtyRadialCore(
+                camSecX, camSecZ, maxChebDist, stopPredicate, outerEntryStop,
+                maxEntriesPerOuterRing, maxTotalOuterVisits, null, directScheduler);
+    }
+
+    private void forEachDirtyRadialCore(
+            int camSecX,
+            int camSecZ,
+            int maxChebDist,
+            RingStopPredicate stopPredicate,
+            OuterRingEntryStopPredicate outerEntryStop,
+            int maxEntriesPerOuterRing,
+            int maxTotalOuterVisits,
+            DirtyEntryVisitor visitor,
+            WorldStreamingScheduler directScheduler) {
         drainPendingWorkerEvents();
         int count = dirtyCount;
         if (count == 0) {
@@ -982,10 +1020,15 @@ public final class WorldSectionResidencyTable {
             byte[] flagArr = dirtyFlags;
             long[] genArr = generations;
             byte[] lodArr = residentLods;
+            byte[] gpuArr = gpuPresence;
             int hpCount = highPrioDirtyCount;
             for (int i = 0; i < hpCount; i++) {
                 int idx = highPrioDirtySlotList[i];
-                visitor.accept(keyArr[idx], flagArr[idx] & 0xFF, genArr[idx], lodArr[idx]);
+                if (directScheduler != null) {
+                    directScheduler.visitDirtyFromTable(idx, keyArr[idx], flagArr[idx] & 0xFF, lodArr[idx], gpuArr[idx] != 0);
+                } else {
+                    visitor.accept(keyArr[idx], flagArr[idx] & 0xFF, genArr[idx], lodArr[idx]);
+                }
             }
             int maxDistWithDrift = maxChebDist >= RADIAL_OVERFLOW_BUCKET - anchorDrift
                     ? RADIAL_OVERFLOW_BUCKET
@@ -1003,13 +1046,24 @@ public final class WorldSectionResidencyTable {
                 int[] bucket = radialRingBuckets[r];
                 if (r <= strictInnerLimit
                         || (outerEntryStop == null && maxEntriesPerOuterRing <= 0 && maxTotalOuterVisits <= 0)) {
-                    for (int i = 0; i < rCount; i++) {
-                        int idx = bucket[i];
-                        int flags = flagArr[idx] & 0xFF;
-                        if ((flags & DIRTY_HIGH_PRIORITY) != 0) {
-                            continue;
+                    if (directScheduler != null) {
+                        for (int i = 0; i < rCount; i++) {
+                            int idx = bucket[i];
+                            int flags = flagArr[idx] & 0xFF;
+                            if ((flags & DIRTY_HIGH_PRIORITY) != 0) {
+                                continue;
+                            }
+                            directScheduler.visitDirtyFromTable(idx, keyArr[idx], flags, lodArr[idx], gpuArr[idx] != 0);
                         }
-                        visitor.accept(keyArr[idx], flags, genArr[idx], lodArr[idx]);
+                    } else {
+                        for (int i = 0; i < rCount; i++) {
+                            int idx = bucket[i];
+                            int flags = flagArr[idx] & 0xFF;
+                            if ((flags & DIRTY_HIGH_PRIORITY) != 0) {
+                                continue;
+                            }
+                            visitor.accept(keyArr[idx], flags, genArr[idx], lodArr[idx]);
+                        }
                     }
                     continue;
                 }
@@ -1018,13 +1072,13 @@ public final class WorldSectionResidencyTable {
                 }
                 int deltaVisited = (maxEntriesPerOuterRing > 0 && rCount > maxEntriesPerOuterRing)
                         ? visitOuterRingStrided(
-                                r, bucket, rCount, keyArr, flagArr, genArr, lodArr,
+                                r, bucket, rCount, keyArr, flagArr, genArr, lodArr, gpuArr,
                                 maxEntriesPerOuterRing, maxTotalOuterVisits - totalOuterVisited,
-                                maxTotalOuterVisits > 0, outerEntryStop, visitor)
+                                maxTotalOuterVisits > 0, outerEntryStop, visitor, directScheduler)
                         : visitOuterRingSequential(
-                                r, bucket, rCount, keyArr, flagArr, genArr, lodArr,
+                                r, bucket, rCount, keyArr, flagArr, genArr, lodArr, gpuArr,
                                 maxEntriesPerOuterRing, maxTotalOuterVisits - totalOuterVisited,
-                                maxTotalOuterVisits > 0, outerEntryStop, visitor);
+                                maxTotalOuterVisits > 0, outerEntryStop, visitor, directScheduler);
                 if (deltaVisited < 0) {
                     return;
                 }
@@ -1037,9 +1091,10 @@ public final class WorldSectionResidencyTable {
 
     private int visitOuterRingStrided(
             int ring, int[] bucket, int rCount,
-            long[] keyArr, byte[] flagArr, long[] genArr, byte[] lodArr,
+            long[] keyArr, byte[] flagArr, long[] genArr, byte[] lodArr, byte[] gpuArr,
             int maxPerRing, int remTotal, boolean hasTotalCap,
-            OuterRingEntryStopPredicate outerEntryStop, DirtyEntryVisitor visitor) {
+            OuterRingEntryStopPredicate outerEntryStop, DirtyEntryVisitor visitor,
+            WorldStreamingScheduler directScheduler) {
         int stride = Math.max(1, rCount / maxPerRing);
         int phase = radialRingCursors[ring];
         if (phase < 0 || phase >= stride) {
@@ -1053,7 +1108,11 @@ public final class WorldSectionResidencyTable {
             if ((flags & DIRTY_HIGH_PRIORITY) != 0) {
                 continue;
             }
-            visitor.accept(keyArr[idx], flags, genArr[idx], lodArr[idx]);
+            if (directScheduler != null) {
+                directScheduler.visitDirtyFromTable(idx, keyArr[idx], flags, lodArr[idx], gpuArr[idx] != 0);
+            } else {
+                visitor.accept(keyArr[idx], flags, genArr[idx], lodArr[idx]);
+            }
             visited++;
             if ((outerEntryStop != null && (visited & 15) == 0 && outerEntryStop.shouldStopNow())
                     || (hasTotalCap && visited >= remTotal)) {
@@ -1067,9 +1126,10 @@ public final class WorldSectionResidencyTable {
 
     private int visitOuterRingSequential(
             int ring, int[] bucket, int rCount,
-            long[] keyArr, byte[] flagArr, long[] genArr, byte[] lodArr,
+            long[] keyArr, byte[] flagArr, long[] genArr, byte[] lodArr, byte[] gpuArr,
             int maxPerRing, int remTotal, boolean hasTotalCap,
-            OuterRingEntryStopPredicate outerEntryStop, DirtyEntryVisitor visitor) {
+            OuterRingEntryStopPredicate outerEntryStop, DirtyEntryVisitor visitor,
+            WorldStreamingScheduler directScheduler) {
         int cursor = radialRingCursors[ring];
         if (cursor < 0 || cursor >= rCount) {
             cursor = 0;
@@ -1086,7 +1146,11 @@ public final class WorldSectionResidencyTable {
             if ((flags & DIRTY_HIGH_PRIORITY) != 0) {
                 continue;
             }
-            visitor.accept(keyArr[idx], flags, genArr[idx], lodArr[idx]);
+            if (directScheduler != null) {
+                directScheduler.visitDirtyFromTable(idx, keyArr[idx], flags, lodArr[idx], gpuArr[idx] != 0);
+            } else {
+                visitor.accept(keyArr[idx], flags, genArr[idx], lodArr[idx]);
+            }
             visited++;
             if ((outerEntryStop != null && (visited & 15) == 0 && outerEntryStop.shouldStopNow())
                     || (hasTotalCap && visited >= remTotal)) {
@@ -1109,29 +1173,63 @@ public final class WorldSectionResidencyTable {
 
     /** Counts {@code STATE_DIRTY} nodes within {@code maxChebDist} XZ chunks in O(33) when radially anchored. */
     public int countDirtyWithinChebyshevXz(int camSecX, int camSecZ, int maxChebDist) {
+        return countDirtyWithinChebyshevXzCapped(camSecX, camSecZ, maxChebDist, Integer.MAX_VALUE);
+    }
+
+    /** Returns {@code true} if at least one {@code STATE_DIRTY} node lies within {@code maxChebDist} XZ chunks. */
+    public boolean hasDirtyWithinChebyshevXz(int camSecX, int camSecZ, int maxChebDist) {
+        return hasDirtyWithinChebyshevXzAtLeast(camSecX, camSecZ, maxChebDist, 1);
+    }
+
+    /** Returns {@code true} if at least {@code threshold} {@code STATE_DIRTY} nodes lie within {@code maxChebDist} XZ chunks (early-exit). */
+    public boolean hasDirtyWithinChebyshevXzAtLeast(int camSecX, int camSecZ, int maxChebDist, int threshold) {
+        if (threshold <= 0) {
+            return true;
+        }
+        return countDirtyWithinChebyshevXzCapped(camSecX, camSecZ, maxChebDist, threshold) >= threshold;
+    }
+
+    private int countDirtyWithinChebyshevXzCapped(int camSecX, int camSecZ, int maxChebDist, int stopAt) {
         drainPendingWorkerEvents();
         int count = dirtyCount;
         if (count == 0 || maxChebDist < 0) {
             return 0;
         }
-        if (ringBucketsInitialized && camSecX == ringAnchorCamX && camSecZ == ringAnchorCamZ) {
+        if (stopAt != Integer.MAX_VALUE && count < stopAt) {
+            return 0;
+        }
+        if (ringBucketsInitialized) {
+            int drift = Math.max(Math.abs(camSecX - ringAnchorCamX), Math.abs(camSecZ - ringAnchorCamZ));
             int matched = 0;
-            int directLimit = Math.min(maxChebDist, RADIAL_OVERFLOW_BUCKET - 1);
-            for (int r = 0; r <= directLimit; r++) {
+            // Triangle inequality: every slot in ring r <= maxChebDist - drift is guaranteed <= maxChebDist.
+            int guaranteedMax = Math.min(maxChebDist - drift, RADIAL_OVERFLOW_BUCKET - 1);
+            for (int r = 0; r <= guaranteedMax; r++) {
                 matched += radialRingCounts[r];
+                if (matched >= stopAt) {
+                    return matched;
+                }
             }
-            if (maxChebDist < RADIAL_OVERFLOW_BUCKET) {
-                return matched;
-            }
-            int overflowCount = radialRingCounts[RADIAL_OVERFLOW_BUCKET];
-            int[] overflow = radialRingBuckets[RADIAL_OVERFLOW_BUCKET];
+            // Only inspect boundary rings [max(0, maxChebDist - drift + 1) .. min(OVERFLOW, maxChebDist + drift)].
+            int bandStart = Math.max(0, guaranteedMax + 1);
+            int bandEnd = maxChebDist >= RADIAL_OVERFLOW_BUCKET - drift
+                    ? RADIAL_OVERFLOW_BUCKET
+                    : Math.min(RADIAL_OVERFLOW_BUCKET, maxChebDist + drift);
             long[] keyArr = keys;
-            for (int i = 0; i < overflowCount; i++) {
-                long key = keyArr[overflow[i]];
-                int sx = PackedNodeKey.originSectionX(key);
-                int sz = PackedNodeKey.originSectionZ(key);
-                if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxChebDist) {
-                    matched++;
+            for (int r = bandStart; r <= bandEnd; r++) {
+                int rCount = radialRingCounts[r];
+                if (rCount == 0) {
+                    continue;
+                }
+                int[] bucket = radialRingBuckets[r];
+                for (int i = 0; i < rCount; i++) {
+                    long key = keyArr[bucket[i]];
+                    int sx = PackedNodeKey.originSectionX(key);
+                    int sz = PackedNodeKey.originSectionZ(key);
+                    if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxChebDist) {
+                        if (++matched >= stopAt) {
+                            return matched;
+                        }
+                    }
                 }
             }
             return matched;
@@ -1144,68 +1242,12 @@ public final class WorldSectionResidencyTable {
             int sx = PackedNodeKey.originSectionX(key);
             int sz = PackedNodeKey.originSectionZ(key);
             if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxChebDist) {
-                matched++;
+                if (++matched >= stopAt) {
+                    return matched;
+                }
             }
         }
         return matched;
-    }
-
-    /** Returns {@code true} if at least one {@code STATE_DIRTY} node lies within {@code maxChebDist} XZ chunks. */
-    public boolean hasDirtyWithinChebyshevXz(int camSecX, int camSecZ, int maxChebDist) {
-        return hasDirtyWithinChebyshevXzAtLeast(camSecX, camSecZ, maxChebDist, 1);
-    }
-
-    /** Returns {@code true} if at least {@code threshold} {@code STATE_DIRTY} nodes lie within {@code maxChebDist} XZ chunks (early-exit). */
-    public boolean hasDirtyWithinChebyshevXzAtLeast(int camSecX, int camSecZ, int maxChebDist, int threshold) {
-        drainPendingWorkerEvents();
-        if (threshold <= 0) {
-            return true;
-        }
-        int count = dirtyCount;
-        if (count < threshold) {
-            return false;
-        }
-        if (ringBucketsInitialized && camSecX == ringAnchorCamX && camSecZ == ringAnchorCamZ) {
-            int matched = 0;
-            int directLimit = Math.min(maxChebDist, RADIAL_OVERFLOW_BUCKET - 1);
-            for (int r = 0; r <= directLimit; r++) {
-                matched += radialRingCounts[r];
-                if (matched >= threshold) {
-                    return true;
-                }
-            }
-            if (maxChebDist < RADIAL_OVERFLOW_BUCKET) {
-                return false;
-            }
-            int overflowCount = radialRingCounts[RADIAL_OVERFLOW_BUCKET];
-            int[] overflow = radialRingBuckets[RADIAL_OVERFLOW_BUCKET];
-            long[] keyArr = keys;
-            for (int i = 0; i < overflowCount; i++) {
-                long key = keyArr[overflow[i]];
-                int sx = PackedNodeKey.originSectionX(key);
-                int sz = PackedNodeKey.originSectionZ(key);
-                if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxChebDist) {
-                    if (++matched >= threshold) {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        }
-        int[] list = dirtySlotList;
-        long[] keyArr = keys;
-        int matched = 0;
-        for (int i = 0; i < count; i++) {
-            long key = keyArr[list[i]];
-            int sx = PackedNodeKey.originSectionX(key);
-            int sz = PackedNodeKey.originSectionZ(key);
-            if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxChebDist) {
-                if (++matched >= threshold) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     public void forEachDirty(DirtyEntryVisitor visitor) {

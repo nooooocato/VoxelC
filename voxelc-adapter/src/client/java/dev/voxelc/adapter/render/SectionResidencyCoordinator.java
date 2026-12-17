@@ -422,7 +422,9 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         int camCz = Math.floorDiv((int) Math.floor(camera.camZ()), 16);
         horizonArenaPort.updateCameraChunk(camCx, camCz);
         horizonController.setStreamingFrozen(streamingFrozen);
-        horizonController.setFrameNonUrgentBudgetNanos(nonUrgentBudgetNanos);
+        boolean teleportBudget = nonUrgentBudgetNanos
+                > dev.voxelc.lod.control.CutSetSolverPacingState.MAX_SHARED_WARM_SOLVE_BUDGET_NANOS;
+        horizonController.setFrameSolveBudgetNanos(nonUrgentBudgetNanos, teleportBudget);
 
         long dataRev = pyramidDataSource.dataRevision();
         long maskVer = l0Mask != null ? l0Mask.mutationVersion() : 0L;
@@ -598,9 +600,13 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
                 || camSecX != lastRetentionCamSecX || camSecZ != lastRetentionCamSecZ;
         boolean periodicSweepDue = lastRetentionSweepFrame == Long.MIN_VALUE
                 || (frameIndex - lastRetentionSweepFrame) >= 120L;
+        ArenaEvictionListener listener = arenaEvictionListener;
+        boolean retainedSweepDue = liveRdChunks > 0
+                && (frameIndex - lastRetentionSweepFrame) >= 8L
+                && listener != null && listener.hasRetainedLod0Columns();
         lastRetentionCamX = camX;
         lastRetentionCamZ = camZ;
-        if (!inTeleportSweepWindow && !movedChunk && !periodicSweepDue) {
+        if (!inTeleportSweepWindow && !movedChunk && !periodicSweepDue && !retainedSweepDue) {
             return;
         }
         lastRetentionSweepFrame = frameIndex;
@@ -619,7 +625,6 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         int maxRetainedLod0Dist = liveRdChunks <= 0
                 ? retentionDist
                 : Math.min(retentionDist, effectiveLiveRd + RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS);
-        ArenaEvictionListener listener = arenaEvictionListener;
         ArenaEvictionListener retainedChecker = (!inTeleportSweepWindow
                 && liveRdChunks > 0 && maxUtil < VmaRegionArena.PRESSURE_LOW_WATER
                 && listener != null && listener.hasRetainedLod0Columns()) ? listener : null;
@@ -636,7 +641,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
                 (sx, sy, sz) -> {
                     int rawCheb = Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
                     if (retainedChecker != null && rawCheb > maxLod0Dist && rawCheb <= maxRetainedLod0Dist
-                            && retainedChecker.isRetainedLod0Column(sx, sz)) {
+                            && retainedChecker.isRetainedLod0Column(sx, sz)
+                            && !hasActiveLod1AtSection(sx, sy, sz)) {
                         return maxLod0Dist;
                     }
                     return rawCheb;
@@ -645,6 +651,12 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
             sectionSortDirty = true;
         }
+    }
+
+    private boolean hasActiveLod1AtSection(int sx, int sy, int sz) {
+        long canon = PackedNodeKey.packLod0(sx, sy, sz);
+        return isNodeActiveInArena(PackedNodeKey.withTier(canon, ResidencyTier.L1_2M))
+                || isNodeActiveInArena(PackedNodeKey.withTier(canon, ResidencyTier.L1_1M));
     }
 
     int prepareSectionDispatch(

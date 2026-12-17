@@ -154,6 +154,7 @@ final class FrameAuditJsonContractTest {
         assertEquals(0, li.get("disallowedLodPixelCount").getAsInt());
         assertEquals(0, li.get("outsideRdStaleLod0SlotCount").getAsInt());
         assertEquals(0, li.get("outsideRdStaleLod0PixelCount").getAsInt());
+        assertEquals(0, li.get("retainedUnbakedHandoffLod0SlotCount").getAsInt());
         assertEquals(0, li.get("mixedLodColumnCount").getAsInt());
         assertEquals(0, li.get("lodRingMismatchSlotCount").getAsInt());
         assertEquals(0, li.get("insideRdEvictedSectionCount").getAsInt());

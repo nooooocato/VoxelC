@@ -28,6 +28,24 @@ final class CutSetTreeQueries {
             LodDesiredField.MutableDesiredNodeResult desiredScratch,
             PrimitiveLongHashSet retireSet,
             PrimitiveLongHashSet unhideSet) {
+        return collectCoarsenCandidates(
+                cache, camera, radii, mask, dataSource, directive, pacing, 0L,
+                descScratch, desiredScratch, retireSet, unhideSet);
+    }
+
+    static List<CutSetMaskSolver.CoarsenCandidate> collectCoarsenCandidates(
+            PyramidResidencyCache cache,
+            LodDesiredField.CameraFieldInput camera,
+            LodDesiredField.BaselineRingRadii radii,
+            ColumnEmptyMaskView mask,
+            PyramidDataSource dataSource,
+            DualWatermarkPressureController.ControlDirective directive,
+            CutSetSolverPacingState pacing,
+            long solveDeadlineNanos,
+            PrimitiveLongList descScratch,
+            LodDesiredField.MutableDesiredNodeResult desiredScratch,
+            PrimitiveLongHashSet retireSet,
+            PrimitiveLongHashSet unhideSet) {
         List<PyramidResidencyCache.NodeEntry> entries = cache.allEntries();
         int n = entries.size();
         if (n == 0) {
@@ -39,7 +57,15 @@ final class CutSetTreeQueries {
         int scanCap = pacing != null ? pacing.beginCoarsenSlice(n, pressureOrZoom) : n;
         boolean rollingSlice = pacing != null && scanCap < n;
         int start = rollingSlice ? Math.floorMod(pacing.coarsenCursor(), n) : 0;
-        long scanBudgetNs = rollingSlice ? pacing.coarsenScanBudgetNanos() : 0L;
+        long scanBudgetNs = rollingSlice
+                ? (solveDeadlineNanos > 0L
+                        ? pacing.remainingPhaseBudgetNanos(solveDeadlineNanos, pacing.coarsenScanBudgetNanos())
+                        : pacing.coarsenScanBudgetNanos())
+                : 0L;
+        if (scanBudgetNs < 0L) {
+            pacing.recordSoftBudgetDeferral();
+            return List.of();
+        }
         long scanStartNs = scanBudgetNs > 0L ? System.nanoTime() : 0L;
 
         List<CutSetMaskSolver.CoarsenCandidate> candidates = new ArrayList<>();
@@ -50,9 +76,11 @@ final class CutSetTreeQueries {
         boolean unhideEmpty = unhideSet.isEmpty();
         double r1FineSq = radii.r1Fine1mBlocks() * radii.r1Fine1mBlocks();
 
+        int checkFloor = solveDeadlineNanos > 0L ? 64 : 256;
+        int checkMask = solveDeadlineNanos > 0L ? 63 : 255;
         int scanned = 0;
         for (; scanned < scanCap; scanned++) {
-            if (scanBudgetNs > 0L && scanned >= 256 && (scanned & 127) == 0
+            if (scanBudgetNs > 0L && scanned >= checkFloor && (scanned & checkMask) == 0
                     && (System.nanoTime() - scanStartNs) >= scanBudgetNs) {
                 break;
             }
@@ -75,7 +103,7 @@ final class CutSetTreeQueries {
                     || !CutSetMaskSolver.hasNonRetiredChild(e, retireSet)) {
                 continue;
             }
-            if (e.nodeShift > 0 && CutSetMaskSolver.classifyL0Coverage(e.canonicalKey, mask, dataSource)
+            if (e.nodeShift > 0 && classifyL0Coverage(e.canonicalKey, mask, dataSource)
                     != CutSetMaskSolver.L0Coverage.NONE) {
                 if (blockedColumns == null) {
                     blockedColumns = new PrimitiveLongHashSet(8);
@@ -224,7 +252,7 @@ final class CutSetTreeQueries {
                     || !CutSetMaskSolver.hasNonRetiredChild(sib, retireSet)) {
                 continue;
             }
-            if (CutSetMaskSolver.classifyL0Coverage(sib.canonicalKey, mask, dataSource)
+            if (classifyL0Coverage(sib.canonicalKey, mask, dataSource)
                     != CutSetMaskSolver.L0Coverage.NONE) {
                 return true;
             }
@@ -250,6 +278,20 @@ final class CutSetTreeQueries {
             CutSetSolverPacingState pacing,
             PrimitiveLongHashSet retireSet,
             PrimitiveLongHashSet hideSet) {
+        return collectRefineCandidates(
+                cache, camera, radii, dataSource, dataRev, pacing, 0L, retireSet, hideSet);
+    }
+
+    static List<CutSetMaskSolver.RefineCandidate> collectRefineCandidates(
+            PyramidResidencyCache cache,
+            LodDesiredField.CameraFieldInput camera,
+            LodDesiredField.BaselineRingRadii radii,
+            PyramidDataSource dataSource,
+            long dataRev,
+            CutSetSolverPacingState pacing,
+            long solveDeadlineNanos,
+            PrimitiveLongHashSet retireSet,
+            PrimitiveLongHashSet hideSet) {
         List<PyramidResidencyCache.NodeEntry> entries = cache.allEntries();
         int n = entries.size();
         if (n == 0) {
@@ -259,7 +301,15 @@ final class CutSetTreeQueries {
         int scanCap = pacing != null ? pacing.beginRefineSlice(n, zoomActive) : n;
         boolean rollingSlice = pacing != null && scanCap < n;
         int start = rollingSlice ? Math.floorMod(pacing.refineCursor(), n) : 0;
-        long scanBudgetNs = rollingSlice ? pacing.refineScanBudgetNanos() : 0L;
+        long scanBudgetNs = rollingSlice
+                ? (solveDeadlineNanos > 0L
+                        ? pacing.remainingPhaseBudgetNanos(solveDeadlineNanos, pacing.refineScanBudgetNanos())
+                        : pacing.refineScanBudgetNanos())
+                : 0L;
+        if (scanBudgetNs < 0L) {
+            pacing.recordSoftBudgetDeferral();
+            return List.of();
+        }
         long scanStartNs = scanBudgetNs > 0L ? System.nanoTime() : 0L;
 
         List<CutSetMaskSolver.RefineCandidate> candidates = new ArrayList<>();
@@ -272,9 +322,11 @@ final class CutSetTreeQueries {
         double r1FineMax = Math.min(radii.r1Fine1mBlocks(), radii.r0Blocks() + 96.0);
         double r1FineMaxSq = r1FineMax * r1FineMax;
 
+        int checkFloor = solveDeadlineNanos > 0L ? 64 : 256;
+        int checkMask = solveDeadlineNanos > 0L ? 63 : 255;
         int scanned = 0;
         for (; scanned < scanCap; scanned++) {
-            if (scanBudgetNs > 0L && scanned >= 128 && (scanned & 63) == 0
+            if (scanBudgetNs > 0L && scanned >= checkFloor && (scanned & checkMask) == 0
                     && (System.nanoTime() - scanStartNs) >= scanBudgetNs) {
                 break;
             }
@@ -414,21 +466,23 @@ final class CutSetTreeQueries {
             long dataRev,
             boolean dataRevisionChanged,
             CutSetSolverPacingState pacing,
+            long solveDeadlineNanos,
             PrimitiveLongHashSet retireSet,
             PrimitiveLongHashSet hideSet,
             PrimitiveLongHashSet unhideSet,
             List<CutSetMaskSolver.PlannedHide> plannedHides,
             List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
             List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
-            int[] stats) {
+            int[] stats,
+            boolean[] pendingWork) {
         if (pacing != null && pacing.hasIncrementalL0Baseline(mask)
                 && mask instanceof ColumnEmptyMaskTable maskTable
                 && tryIncrementalL0Reconcile(
-                        cache, maskTable, dataSource, dataRevisionChanged, pacing,
+                        cache, maskTable, dataSource, dataRev, dataRevisionChanged, pacing, solveDeadlineNanos,
                         retireSet, hideSet, unhideSet, plannedHides,
-                        urgentSplitNodes, parentsWithVacatedL0, stats)) {
+                        urgentSplitNodes, parentsWithVacatedL0, stats, pendingWork)) {
             boolean hadUrgentOrDelta = !urgentSplitNodes.isEmpty() || !parentsWithVacatedL0.isEmpty()
-                    || stats[2] > 0 || stats[3] > 0;
+                    || stats[2] > 0 || stats[3] > 0 || pacing.hasDormantDataRevRemaining();
             pacing.recordL0Reconcile(mask, cache, dataRev, urgentSplitNodes, parentsWithVacatedL0, hadUrgentOrDelta);
             return;
         }
@@ -447,15 +501,18 @@ final class CutSetTreeQueries {
             PyramidResidencyCache cache,
             ColumnEmptyMaskTable maskTable,
             PyramidDataSource dataSource,
+            long dataRev,
             boolean dataRevisionChanged,
             CutSetSolverPacingState pacing,
+            long solveDeadlineNanos,
             PrimitiveLongHashSet retireSet,
             PrimitiveLongHashSet hideSet,
             PrimitiveLongHashSet unhideSet,
             List<CutSetMaskSolver.PlannedHide> plannedHides,
             List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
             List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
-            int[] stats) {
+            int[] stats,
+            boolean[] pendingWork) {
         PrimitiveLongHashSet dirtyCols = pacing.dirtyColsScratch;
         PrimitiveLongList dirtyNodes = pacing.dirtyNodesScratch;
         dirtyCols.clear();
@@ -512,13 +569,42 @@ final class CutSetTreeQueries {
                 }
             });
         }
-        if (dataRevisionChanged) {
+        if (dataRevisionChanged || pacing.hasDormantDataRevRemaining()) {
             List<PyramidResidencyCache.NodeEntry> dormantSupers = cache.dormantSuperEntries();
-            for (int i = 0, n = dormantSupers.size(); i < n; i++) {
-                reconcileEntryIfUnvisited(
-                        dormantSupers.get(i), cache, maskTable, dataSource, true,
-                        retireSet, hideSet, unhideSet, plannedHides, urgentSplitNodes, parentsWithVacatedL0,
-                        visitedNodes, stats);
+            int totalDormant = dormantSupers.size();
+            int sliceCap = pacing.beginDormantDataRevSlice(dataRev, dataRevisionChanged, totalDormant);
+            if (sliceCap > 0) {
+                long dormantBudgetNs = solveDeadlineNanos > 0L
+                        ? pacing.remainingPhaseBudgetNanos(
+                                solveDeadlineNanos, CutSetSolverPacingState.DORMANT_RECONCILE_BUDGET_NANOS)
+                        : 0L;
+                if (dormantBudgetNs < 0L) {
+                    pacing.recordSoftBudgetDeferral();
+                    pendingWork[0] = true;
+                } else {
+                    int start = Math.floorMod(pacing.dormantDataRevCursor(), totalDormant);
+                    long startNs = dormantBudgetNs > 0L ? System.nanoTime() : 0L;
+                    int scanned = 0;
+                    for (; scanned < sliceCap; scanned++) {
+                        if (dormantBudgetNs > 0L && scanned >= 8 && (scanned & 7) == 0
+                                && (System.nanoTime() - startNs) >= dormantBudgetNs) {
+                            pacing.recordSoftBudgetDeferral();
+                            break;
+                        }
+                        int idx = start + scanned;
+                        if (idx >= totalDormant) {
+                            idx -= totalDormant;
+                        }
+                        reconcileEntryIfUnvisited(
+                                dormantSupers.get(idx), cache, maskTable, dataSource, true,
+                                retireSet, hideSet, unhideSet, plannedHides, urgentSplitNodes, parentsWithVacatedL0,
+                                visitedNodes, stats);
+                    }
+                    pacing.advanceDormantDataRevCursor(start, scanned, totalDormant);
+                    if (pacing.hasDormantDataRevRemaining()) {
+                        pendingWork[0] = true;
+                    }
+                }
             }
         }
         int skipped = Math.max(0, cache.residentNodeCount() - visitedNodes.size());
@@ -663,7 +749,7 @@ final class CutSetTreeQueries {
         if (e.nodeShift == 0) {
             reconcileShift0L0Precedence(e, cache, mask, retireSet, hideSet, unhideSet, plannedHides, stats);
         } else if (e.childCount == 0) {
-            CutSetMaskSolver.L0Coverage cov = CutSetMaskSolver.classifyL0Coverage(e.canonicalKey, mask, dataSource);
+            CutSetMaskSolver.L0Coverage cov = classifyL0Coverage(e.canonicalKey, mask, dataSource);
             if (cov == CutSetMaskSolver.L0Coverage.ALL_L0) {
                 if (e.state == PyramidResidencyCache.NodeResidencyState.ACTIVE) {
                     CutSetMaskSolver.recordHide(e, true, false, hideSet, plannedHides);
@@ -673,7 +759,7 @@ final class CutSetTreeQueries {
                 if (e.state == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
                     if (e.hiddenEmptyRefined) {
                         if (dataRevisionChanged
-                                && CutSetMaskSolver.hasUncoveredNonL0SubCell(e, cache, mask, dataSource, retireSet)) {
+                                && hasUncoveredNonL0SubCell(e, cache, mask, dataSource, retireSet)) {
                             parentsWithVacatedL0.add(e);
                         }
                     } else {
@@ -685,7 +771,7 @@ final class CutSetTreeQueries {
                 urgentSplitNodes.add(e);
             }
         } else if ((e.hadL0SkippedChild || dataRevisionChanged)
-                && CutSetMaskSolver.hasUncoveredNonL0SubCell(e, cache, mask, dataSource, retireSet)) {
+                && hasUncoveredNonL0SubCell(e, cache, mask, dataSource, retireSet)) {
             parentsWithVacatedL0.add(e);
         }
     }
@@ -794,5 +880,121 @@ final class CutSetTreeQueries {
                 out.add(ck);
             }
         }
+    }
+
+    static boolean hasUncoveredNonL0SubCell(
+            PyramidResidencyCache.NodeEntry parent,
+            PyramidResidencyCache cache,
+            ColumnEmptyMaskView mask,
+            PyramidDataSource dataSource,
+            PrimitiveLongHashSet retireSet) {
+        if (parent.nodeShift <= 0) {
+            return false;
+        }
+        int childShift = parent.nodeShift == 2 ? 0 : (parent.nodeShift - 1);
+        ResidencyTier childTier = childShift == 0 ? ResidencyTier.L1_2M : ResidencyTier.SUPER;
+        int x0 = PackedNodeKey.originSectionX(parent.canonicalKey);
+        int y0 = PackedNodeKey.originSectionY(parent.canonicalKey);
+        int z0 = PackedNodeKey.originSectionZ(parent.canonicalKey);
+        int ext = PackedNodeKey.extentSections(parent.canonicalKey);
+        int step = 1 << childShift;
+        boolean retireEmpty = retireSet.isEmpty();
+        for (int sx = x0; sx < x0 + ext; sx += step) {
+            for (int sy = y0; sy < y0 + ext; sy += step) {
+                for (int sz = z0; sz < z0 + ext; sz += step) {
+                    long subCanonical = PackedNodeKey.fromSection(childShift, sx, sy, sz);
+                    long subTiered = PackedNodeKey.withTier(subCanonical, childTier);
+                    if (cache.isResident(subTiered) && (retireEmpty || !retireSet.contains(subTiered))) {
+                        continue;
+                    }
+                    if (childShift == 0 && mask.isL0Known(sx, sy, sz)) {
+                        continue;
+                    }
+                    if (!dataSource.hasNonEmptyTerrainInBounds(subCanonical)) {
+                        continue;
+                    }
+                    if (childShift > 0
+                            && classifyL0Coverage(subCanonical, mask, dataSource) == CutSetMaskSolver.L0Coverage.ALL_L0) {
+                        continue;
+                    }
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    static CutSetMaskSolver.L0Coverage classifyL0Coverage(
+            long canonicalKey, ColumnEmptyMaskView mask, PyramidDataSource dataSource) {
+        long stripped = PackedNodeKey.stripTier(canonicalKey);
+        int x0 = PackedNodeKey.originSectionX(stripped);
+        int y0 = PackedNodeKey.originSectionY(stripped);
+        int z0 = PackedNodeKey.originSectionZ(stripped);
+        int ext = PackedNodeKey.extentSections(stripped);
+        if (!mask.mayIntersectL0Columns(x0, x0 + ext, z0, z0 + ext)) {
+            return CutSetMaskSolver.L0Coverage.NONE;
+        }
+        int fullRangeMask = (1 << ext) - 1;
+        boolean sawL0 = false;
+        boolean sawNonL0 = false;
+        for (int sx = x0; sx < x0 + ext; sx++) {
+            for (int sz = z0; sz < z0 + ext; sz++) {
+                int bits = mask.columnRangeKnownEmptyBits16(sx, sz, y0, ext);
+                int knownBits = bits & 0xFFFF;
+                if (knownBits == 0) {
+                    if (sawNonL0) {
+                        continue;
+                    }
+                    for (int sy = y0; sy < y0 + ext; sy++) {
+                        if (dataSource.hasNonEmptyTerrainInBounds(PackedNodeKey.packLod0(sx, sy, sz))) {
+                            sawNonL0 = true;
+                            if (sawL0) {
+                                return CutSetMaskSolver.L0Coverage.PARTIAL;
+                            }
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                int emptyBits = (bits >>> 16) & 0xFFFF;
+                if ((knownBits & ~emptyBits) != 0) {
+                    sawL0 = true;
+                    if (sawNonL0) {
+                        return CutSetMaskSolver.L0Coverage.PARTIAL;
+                    }
+                }
+                int unknownBits = fullRangeMask & ~knownBits;
+                if (unknownBits != 0 && !sawNonL0) {
+                    int u = unknownBits;
+                    while (u != 0) {
+                        int off = Integer.numberOfTrailingZeros(u);
+                        u &= u - 1;
+                        if (dataSource.hasNonEmptyTerrainInBounds(PackedNodeKey.packLod0(sx, y0 + off, sz))) {
+                            sawNonL0 = true;
+                            if (sawL0) {
+                                return CutSetMaskSolver.L0Coverage.PARTIAL;
+                            }
+                            break;
+                        }
+                    }
+                }
+                int knownEmptyBits = knownBits & emptyBits;
+                if (!sawL0 && knownEmptyBits != 0) {
+                    int ke = knownEmptyBits;
+                    while (ke != 0) {
+                        int off = Integer.numberOfTrailingZeros(ke);
+                        ke &= ke - 1;
+                        if (dataSource.hasNonEmptyTerrainInBounds(PackedNodeKey.packLod0(sx, y0 + off, sz))) {
+                            sawL0 = true;
+                            if (sawNonL0) {
+                                return CutSetMaskSolver.L0Coverage.PARTIAL;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        return sawL0 ? CutSetMaskSolver.L0Coverage.ALL_L0 : CutSetMaskSolver.L0Coverage.NONE;
     }
 }

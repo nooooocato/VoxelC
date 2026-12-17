@@ -39,6 +39,10 @@ public final class CutSetSolverPacingState {
     static final long COARSEN_SCAN_BUDGET_NANOS = 150_000L;
     /** Dedicated Render-Thread time cap ({@code 200 us}) for committing 0-B coarsen transitions. */
     static final long COARSEN_COMMIT_BUDGET_NANOS = 200_000L;
+    /** Dedicated Render-Thread time cap ({@code 100 us}) for incremental dormant super-node dataRev sweeps. */
+    static final long DORMANT_RECONCILE_BUDGET_NANOS = 100_000L;
+    /** Shared total warm-frame solve ceiling ({@code 400 us}) across all non-urgent phases combined. */
+    static final long MAX_SHARED_WARM_SOLVE_BUDGET_NANOS = 400_000L;
     private static final int MAX_MISSING_FINE1M_CACHE = 32_768;
     private static final double COARSEN_MIN_MOVE_SQ = 16.0; // 4.0 m
     private static final double REFINE_MIN_MOVE_SQ = 4.0;   // 2.0 m
@@ -51,6 +55,7 @@ public final class CutSetSolverPacingState {
     private static final double COARSEN_PRESSURE_THRESHOLD = 0.70;
 
     private long softNonUrgentBudgetNanos = DEFAULT_SOFT_NON_URGENT_BUDGET_NANOS;
+    private boolean warmStrictDeadlineEnabled;
 
     // Frame-based horizontal flight velocity detector (deterministic across wall-clock/headless runs)
     private boolean hasPrevFramePos;
@@ -71,6 +76,9 @@ public final class CutSetSolverPacingState {
     private boolean lastL0HadUrgentRdEdge;
     private long lastL0MaskDirtySeq;
     private long lastL0CacheDirtySeq;
+    private long lastDormantDataRev = Long.MIN_VALUE;
+    private int dormantDataRevCursor;
+    private int dormantDataRevRemaining;
     private boolean hasPrevL0Bounds;
     private int prevL0MinCx = Integer.MAX_VALUE;
     private int prevL0MaxCx = Integer.MIN_VALUE;
@@ -133,6 +141,9 @@ public final class CutSetSolverPacingState {
         sprintFlightHoldFrames = 0;
         coarsenCursor = 0;
         refineCursor = 0;
+        lastDormantDataRev = Long.MIN_VALUE;
+        dormantDataRevCursor = 0;
+        dormantDataRevRemaining = 0;
         skippedL0Reconciles = 0L;
         incrementalL0Reconciles = 0L;
         fullL0Reconciles = 0L;
@@ -148,6 +159,9 @@ public final class CutSetSolverPacingState {
         hasL0ReconcileState = false;
         lastL0MaskInstance = null;
         lastL0HadUrgentRdEdge = true;
+        lastDormantDataRev = Long.MIN_VALUE;
+        dormantDataRevCursor = 0;
+        dormantDataRevRemaining = 0;
         deferredL0UrgentKeys.clear();
         hasPrevL0Bounds = false;
         prevL0MinCx = Integer.MAX_VALUE;
@@ -230,6 +244,83 @@ public final class CutSetSolverPacingState {
 
     long refineCommitBudgetNanos() {
         return softNonUrgentBudgetNanos > 0L ? Math.min(REFINE_COMMIT_BUDGET_NANOS, softNonUrgentBudgetNanos) : 0L;
+    }
+
+    /**
+     * Computes the shared wall-clock deadline across all non-urgent phases of a single warm
+     * non-bootstrap solve ({@code 0L} when strict warm-frame deadline is inactive).
+     */
+    long computeSolveDeadlineNanos(long solveStartNanos) {
+        if (!warmStrictDeadlineEnabled || softNonUrgentBudgetNanos <= 0L || solveStartNanos == 0L) {
+            return 0L;
+        }
+        long totalBudget = Math.min(
+                MAX_SHARED_WARM_SOLVE_BUDGET_NANOS,
+                Math.max(softNonUrgentBudgetNanos, Math.min(MAX_SHARED_WARM_SOLVE_BUDGET_NANOS, softNonUrgentBudgetNanos * 2L)));
+        return solveStartNanos + totalBudget;
+    }
+
+    /** Enables or disables the shared warm-frame total solve deadline (active on warm non-bootstrap frames). */
+    void setWarmStrictDeadlineEnabled(boolean enabled) {
+        this.warmStrictDeadlineEnabled = enabled;
+    }
+
+    /**
+     * Returns the effective nanosecond budget for a non-urgent phase under {@code solveDeadlineNanos}:
+     * {@code 0L} when unbounded, {@code -1L} when the shared frame budget is already exhausted,
+     * otherwise a positive cap bounded by both {@code phaseCapNanos} and remaining frame budget.
+     */
+    long remainingPhaseBudgetNanos(long solveDeadlineNanos, long phaseCapNanos) {
+        if (solveDeadlineNanos <= 0L) {
+            return 0L;
+        }
+        long remaining = solveDeadlineNanos - System.nanoTime();
+        if (remaining <= 0L) {
+            return -1L;
+        }
+        return phaseCapNanos > 0L ? Math.min(phaseCapNanos, remaining) : remaining;
+    }
+
+    int beginDormantDataRevSlice(long dataRev, boolean dataRevisionChanged, int totalDormant) {
+        if (totalDormant <= 0) {
+            dormantDataRevRemaining = 0;
+            dormantDataRevCursor = 0;
+            if (dataRev > 0L) {
+                lastDormantDataRev = dataRev;
+            }
+            return 0;
+        }
+        boolean newRev = dataRev > 0L ? (dataRev != lastDormantDataRev) : dataRevisionChanged;
+        if (newRev) {
+            if (dataRev > 0L) {
+                lastDormantDataRev = dataRev;
+            }
+            dormantDataRevRemaining = totalDormant;
+            if (dormantDataRevCursor >= totalDormant) {
+                dormantDataRevCursor = 0;
+            }
+        } else if (dormantDataRevRemaining > totalDormant) {
+            dormantDataRevRemaining = totalDormant;
+        }
+        return dormantDataRevRemaining;
+    }
+
+    int dormantDataRevCursor() {
+        return dormantDataRevCursor;
+    }
+
+    boolean hasDormantDataRevRemaining() {
+        return dormantDataRevRemaining > 0;
+    }
+
+    void advanceDormantDataRevCursor(int start, int scanned, int totalDormant) {
+        if (totalDormant <= 0) {
+            dormantDataRevCursor = 0;
+            dormantDataRevRemaining = 0;
+            return;
+        }
+        dormantDataRevCursor = (start + scanned) % totalDormant;
+        dormantDataRevRemaining = Math.max(0, dormantDataRevRemaining - scanned);
     }
 
     int maxCoarsenOps(int pressureRetireNeeded) {
@@ -475,7 +566,8 @@ public final class CutSetSolverPacingState {
             boolean dataRevisionChanged,
             boolean phase1RetiredAny) {
         boolean effectiveDataChange = (dataRev != lastL0DataRevision) || (dataRevisionChanged && dataRev == 0L);
-        if (!hasL0ReconcileState || effectiveDataChange || phase1RetiredAny || lastL0HadUrgentRdEdge) {
+        if (!hasL0ReconcileState || effectiveDataChange || phase1RetiredAny
+                || lastL0HadUrgentRdEdge || dormantDataRevRemaining > 0) {
             return false;
         }
         if (mask != lastL0MaskInstance) {

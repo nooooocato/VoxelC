@@ -447,36 +447,22 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     private volatile long compactionCooldownNanos = VclodSegmentCompactionPolicy.DEFAULT_COMPACTION_COOLDOWN_NANOS;
     private volatile long compactionQuietWindowNanos = VclodSegmentCompactionPolicy.DEFAULT_QUIET_WRITE_WINDOW_NANOS;
     private volatile boolean closed;
+    private volatile boolean closingRequested;
 
-    public VclodPyramidDiskStore(Path storeDir, int expectedGeometryEpoch, long expectedOpticalPolicyHash)
-            throws IOException {
-        this(storeDir, DEFAULT_SEGMENT_BYTES, expectedGeometryEpoch, expectedOpticalPolicyHash,
-                BlockCompressors.discoverFast(), VclodStatic1mDiskLru.DEFAULT_MAX_BYTES);
+    public VclodPyramidDiskStore(Path storeDir, int expectedGeometryEpoch, long expectedOpticalPolicyHash) throws IOException {
+        this(storeDir, DEFAULT_SEGMENT_BYTES, expectedGeometryEpoch, expectedOpticalPolicyHash, BlockCompressors.discoverFast(), VclodStatic1mDiskLru.DEFAULT_MAX_BYTES);
     }
 
-    public VclodPyramidDiskStore(
-            Path storeDir, int expectedGeometryEpoch, long expectedOpticalPolicyHash, BlockCompressor compressor)
-            throws IOException {
-        this(storeDir, DEFAULT_SEGMENT_BYTES, expectedGeometryEpoch, expectedOpticalPolicyHash,
-                compressor, VclodStatic1mDiskLru.DEFAULT_MAX_BYTES);
+    public VclodPyramidDiskStore(Path storeDir, int expectedGeometryEpoch, long expectedOpticalPolicyHash, BlockCompressor compressor) throws IOException {
+        this(storeDir, DEFAULT_SEGMENT_BYTES, expectedGeometryEpoch, expectedOpticalPolicyHash, compressor, VclodStatic1mDiskLru.DEFAULT_MAX_BYTES);
     }
 
-    public VclodPyramidDiskStore(
-            Path storeDir, long segmentSizeBytes, int expectedGeometryEpoch, long expectedOpticalPolicyHash)
-            throws IOException {
-        this(storeDir, segmentSizeBytes, expectedGeometryEpoch, expectedOpticalPolicyHash,
-                BlockCompressors.discoverFast(), VclodStatic1mDiskLru.DEFAULT_MAX_BYTES);
+    public VclodPyramidDiskStore(Path storeDir, long segmentSizeBytes, int expectedGeometryEpoch, long expectedOpticalPolicyHash) throws IOException {
+        this(storeDir, segmentSizeBytes, expectedGeometryEpoch, expectedOpticalPolicyHash, BlockCompressors.discoverFast(), VclodStatic1mDiskLru.DEFAULT_MAX_BYTES);
     }
 
-    public VclodPyramidDiskStore(
-            Path storeDir,
-            long segmentSizeBytes,
-            int expectedGeometryEpoch,
-            long expectedOpticalPolicyHash,
-            BlockCompressor compressor)
-            throws IOException {
-        this(storeDir, segmentSizeBytes, expectedGeometryEpoch, expectedOpticalPolicyHash,
-                compressor, VclodStatic1mDiskLru.DEFAULT_MAX_BYTES);
+    public VclodPyramidDiskStore(Path storeDir, long segmentSizeBytes, int expectedGeometryEpoch, long expectedOpticalPolicyHash, BlockCompressor compressor) throws IOException {
+        this(storeDir, segmentSizeBytes, expectedGeometryEpoch, expectedOpticalPolicyHash, compressor, VclodStatic1mDiskLru.DEFAULT_MAX_BYTES);
     }
 
     public VclodPyramidDiskStore(
@@ -1347,7 +1333,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
 
     public int compactIfFragmented(boolean force) throws IOException {
         synchronized (ioOwnerLock) {
-            if (closed || liveSegments.isEmpty()) {
+            if (closed || liveSegments.isEmpty() || (!force && closingRequested)) {
                 return 0;
             }
             if (!force && !VclodSegmentCompactionPolicy.isLiveCompactionEligible(
@@ -1381,6 +1367,11 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 activeWriteSegment = null;
             }
             for (LiveCopyRef ref : toCopy) {
+                if (!force && closingRequested) {
+                    // Abort cooperatively before retiring candidate segments: already-copied records
+                    // live in dst with higher segmentId; uncopied records remain intact in candidates.
+                    return 0;
+                }
                 PageLocation oldLoc = ref.loc();
                 long recBytes = recordTotalBytes(oldLoc.compressedLen);
                 if (activeWriteSegment == null
@@ -1583,8 +1574,12 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         return sum > 0 ? sum : pageCompressedBytes(1, pageX, pageZ);
     }
 
+    /** Signals any in-flight live background compaction to abort cooperatively before {@link #close()}. */
+    void requestEarlyStopForClose() { closingRequested = true; }
+
     @Override
     public void close() {
+        closingRequested = true;
         synchronized (ioOwnerLock) {
             if (closed) {
                 return;

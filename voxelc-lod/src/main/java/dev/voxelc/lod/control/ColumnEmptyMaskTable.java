@@ -87,6 +87,37 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
             }
             return false;
         }
+
+        int rangeKnownEmptyBits16(int y0, int count) {
+            int clamped = Math.min(16, count);
+            int startOff = y0 - minSecY;
+            int endOff = startOff + clamped;
+            int totalBits = knownWords.length << 6;
+            if (endOff <= 0 || startOff >= totalBits) {
+                return 0;
+            }
+            int shiftLeft = 0;
+            int clampedStart = startOff;
+            if (clampedStart < 0) {
+                shiftLeft = -clampedStart;
+                clampedStart = 0;
+            }
+            int clampedEnd = Math.min(endOff, totalBits);
+            int clampedLen = clampedEnd - clampedStart;
+            int mask = (1 << clampedLen) - 1;
+            int wordIdx = clampedStart >>> 6;
+            int bitOff = clampedStart & 63;
+            long kWord = knownWords[wordIdx] >>> bitOff;
+            long eWord = emptyWords[wordIdx] >>> bitOff;
+            if (bitOff + clampedLen > 64 && wordIdx + 1 < knownWords.length) {
+                int hiShift = 64 - bitOff;
+                kWord |= knownWords[wordIdx + 1] << hiShift;
+                eWord |= emptyWords[wordIdx + 1] << hiShift;
+            }
+            int kBits = (((int) kWord) & mask) << shiftLeft;
+            int eBits = (((int) eWord) & mask) << shiftLeft;
+            return (kBits & 0xFFFF) | ((eBits & 0xFFFF) << 16);
+        }
     }
 
     private static final int DIRTY_RING_CAP = 1024;
@@ -436,6 +467,15 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
         }
         ColumnMask mask = getMask(packColumnKey(sx, sz));
         return mask != null && mask.isKnown(sy) && !mask.isEmpty(sy);
+    }
+
+    @Override
+    public int columnRangeKnownEmptyBits16(int cx, int cz, int y0, int count) {
+        if (size == 0 || count <= 0 || cx < minCx || cx > maxCx || cz < minCz || cz > maxCz) {
+            return 0;
+        }
+        ColumnMask mask = getMask(packColumnKey(cx, cz));
+        return mask != null ? mask.rangeKnownEmptyBits16(y0, count) : 0;
     }
 
     private ColumnMask getMask(long colKey) {

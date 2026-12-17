@@ -52,6 +52,8 @@ public final class WorldSectionResidencyTable {
     public static final int RADIAL_RING_BUCKET_COUNT = 33;
     /** Overflow bucket index holding dirty nodes at Chebyshev XZ distance {@code >= 32}. */
     public static final int RADIAL_OVERFLOW_BUCKET = RADIAL_RING_BUCKET_COUNT - 1;
+    /** Inner Chebyshev rings ({@code 0..4}) always scanned in full for strict radial ordering. */
+    public static final int STRICT_INNER_RADIAL_RINGS = 4;
     private static final int INITIAL_NEAR_RING_CAPACITY = 64;
     private static final int INITIAL_FAR_RING_CAPACITY = 128;
 
@@ -79,6 +81,12 @@ public final class WorldSectionResidencyTable {
         boolean canStopBeforeRing(int nextChebRing);
     }
 
+    /** Zero-allocation mid-ring early-stop predicate checked periodically inside outer rings ({@code r > 4}). */
+    @FunctionalInterface
+    public interface OuterRingEntryStopPredicate {
+        boolean shouldStopNow();
+    }
+
     /** Zero-allocation predicate deciding whether a settled node needs a Clipmap LOD transition. */
     @FunctionalInterface
     public interface ResidentLodPredicate {
@@ -103,6 +111,7 @@ public final class WorldSectionResidencyTable {
     private int[] slotToHighPrioIdx;
     private int[][] radialRingBuckets;
     private int[] radialRingCounts;
+    private final int[] radialRingCursors = new int[RADIAL_RING_BUCKET_COUNT];
     private byte[] slotRingBucket;
     private int[] slotToRingIdx;
     private int ringAnchorCamX;
@@ -903,6 +912,21 @@ public final class WorldSectionResidencyTable {
             int maxChebDist,
             RingStopPredicate stopPredicate,
             DirtyEntryVisitor visitor) {
+        forEachDirtyRadial(camSecX, camSecZ, maxChebDist, stopPredicate, null, visitor);
+    }
+
+    /**
+     * Time/entry-bounded radial dirty iterator: inner rings ({@code 0..4}) always visit every dirty
+     * entry in strict concentric order, while outer rings ({@code r > 4}) use a per-ring rolling
+     * cursor and honor {@code outerEntryStop} mid-ring so large outer-ring bursts never stall RT.
+     */
+    public void forEachDirtyRadial(
+            int camSecX,
+            int camSecZ,
+            int maxChebDist,
+            RingStopPredicate stopPredicate,
+            OuterRingEntryStopPredicate outerEntryStop,
+            DirtyEntryVisitor visitor) {
         drainPendingWorkerEvents();
         int count = dirtyCount;
         if (count == 0) {
@@ -933,14 +957,40 @@ public final class WorldSectionResidencyTable {
                     continue;
                 }
                 int[] bucket = radialRingBuckets[r];
-                for (int i = 0; i < rCount; i++) {
-                    int idx = bucket[i];
+                if (r <= STRICT_INNER_RADIAL_RINGS || outerEntryStop == null) {
+                    for (int i = 0; i < rCount; i++) {
+                        int idx = bucket[i];
+                        int flags = flagArr[idx] & 0xFF;
+                        if ((flags & DIRTY_HIGH_PRIORITY) != 0) {
+                            continue;
+                        }
+                        visitor.accept(keyArr[idx], flags, genArr[idx], lodArr[idx]);
+                    }
+                    continue;
+                }
+                int cursor = radialRingCursors[r];
+                if (cursor < 0 || cursor >= rCount) {
+                    cursor = 0;
+                }
+                int visited = 0;
+                for (int k = 0; k < rCount; k++) {
+                    int pos = cursor + k;
+                    if (pos >= rCount) {
+                        pos -= rCount;
+                    }
+                    int idx = bucket[pos];
                     int flags = flagArr[idx] & 0xFF;
                     if ((flags & DIRTY_HIGH_PRIORITY) != 0) {
                         continue;
                     }
                     visitor.accept(keyArr[idx], flags, genArr[idx], lodArr[idx]);
+                    if ((++visited & 15) == 0 && outerEntryStop.shouldStopNow()) {
+                        int nextCursor = pos + 1;
+                        radialRingCursors[r] = nextCursor >= rCount ? 0 : nextCursor;
+                        return;
+                    }
                 }
+                radialRingCursors[r] = 0;
             }
         } finally {
             iteratingDirty = false;
@@ -1115,6 +1165,7 @@ public final class WorldSectionResidencyTable {
         Arrays.fill(slotRingBucket, (byte) -1);
         Arrays.fill(slotToRingIdx, -1);
         Arrays.fill(radialRingCounts, 0);
+        Arrays.fill(radialRingCursors, 0);
         ringBucketsInitialized = false;
         size = 0;
         usedSlots = 0;
@@ -1168,6 +1219,7 @@ public final class WorldSectionResidencyTable {
             return;
         }
         Arrays.fill(radialRingCounts, 0);
+        Arrays.fill(radialRingCursors, 0);
         ringAnchorCamX = camSecX;
         ringAnchorCamZ = camSecZ;
         ringBucketsInitialized = true;

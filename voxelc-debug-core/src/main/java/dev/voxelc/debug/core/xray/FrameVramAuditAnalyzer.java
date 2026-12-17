@@ -58,20 +58,30 @@ public final class FrameVramAuditAnalyzer {
             boolean lightReady,
             boolean hasVclodData,
             int evictedSectionCount,
-            boolean inActiveTrail
+            boolean inActiveTrail,
+            boolean retainedForUnbakedHandoff
     ) {
         /** Backwards-compatible 6-arg constructor with zero pressure-evicted sections. */
         public ColumnAuditInfo(
                 int chunkX, int chunkZ, int topNonAirSy,
                 boolean liveLoaded, boolean lightReady, boolean hasVclodData) {
-            this(chunkX, chunkZ, topNonAirSy, liveLoaded, lightReady, hasVclodData, 0, false);
+            this(chunkX, chunkZ, topNonAirSy, liveLoaded, lightReady, hasVclodData, 0, false, false);
         }
 
         /** Backwards-compatible 7-arg constructor with {@code inActiveTrail = false}. */
         public ColumnAuditInfo(
                 int chunkX, int chunkZ, int topNonAirSy,
                 boolean liveLoaded, boolean lightReady, boolean hasVclodData, int evictedSectionCount) {
-            this(chunkX, chunkZ, topNonAirSy, liveLoaded, lightReady, hasVclodData, evictedSectionCount, false);
+            this(chunkX, chunkZ, topNonAirSy, liveLoaded, lightReady, hasVclodData, evictedSectionCount, false, false);
+        }
+
+        /** Backwards-compatible 8-arg constructor with {@code retainedForUnbakedHandoff = false}. */
+        public ColumnAuditInfo(
+                int chunkX, int chunkZ, int topNonAirSy,
+                boolean liveLoaded, boolean lightReady, boolean hasVclodData,
+                int evictedSectionCount, boolean inActiveTrail) {
+            this(chunkX, chunkZ, topNonAirSy, liveLoaded, lightReady, hasVclodData,
+                    evictedSectionCount, inActiveTrail, false);
         }
     }
 
@@ -264,10 +274,27 @@ public final class FrameVramAuditAnalyzer {
             int mixedLodColumnCount,
             int lodRingMismatchSlotCount,
             int insideRdEvictedSectionCount,
-            List<SectionAnomaly> samples
+            List<SectionAnomaly> samples,
+            int retainedUnbakedHandoffLod0SlotCount
     ) {
         public static final LodIntegritySummary EMPTY =
-                new LodIntegritySummary(-1, 0, 0, 0, 0, 0, 0, 0, List.of());
+                new LodIntegritySummary(-1, 0, 0, 0, 0, 0, 0, 0, List.of(), 0);
+
+        public LodIntegritySummary(
+                int maxAllowedLod,
+                int disallowedLodSlotCount,
+                int disallowedLodPixelCount,
+                int outsideRdStaleLod0SlotCount,
+                int outsideRdStaleLod0PixelCount,
+                int mixedLodColumnCount,
+                int lodRingMismatchSlotCount,
+                int insideRdEvictedSectionCount,
+                List<SectionAnomaly> samples) {
+            this(maxAllowedLod, disallowedLodSlotCount, disallowedLodPixelCount,
+                    outsideRdStaleLod0SlotCount, outsideRdStaleLod0PixelCount,
+                    mixedLodColumnCount, lodRingMismatchSlotCount, insideRdEvictedSectionCount,
+                    samples, 0);
+        }
 
         public boolean isClean() {
             return disallowedLodSlotCount == 0
@@ -622,7 +649,7 @@ public final class FrameVramAuditAnalyzer {
                 renderedPixels, sumLuma, firstHitX, firstHitY,
                 input.camX(), input.camY(), input.camZ(), camCx, camCz,
                 input.vanillaRdChunks(), input.maxAllowedLod(), input.lodRingRadiiBlocks(),
-                insideRdEvictedSections);
+                insideRdEvictedSections, input.detectUnbakedMoats(), input.columns());
 
         boolean passed = insideRdMacroPixelCount == 0
                 && blackSections.isEmpty()

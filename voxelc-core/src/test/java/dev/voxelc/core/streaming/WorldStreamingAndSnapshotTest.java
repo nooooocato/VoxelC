@@ -674,6 +674,56 @@ final class WorldStreamingAndSnapshotTest {
                 "Re-anchored ring-count path must remain exact after chunk crossing");
     }
 
+    @Test
+    void boundedOuterRingRadialPollKeepsInnerRingsStrictAndAdvancesOuterRollingCursor() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        WorldSectionResidencyTable table = scheduler.residency();
+        scheduler.updateCamera(8.0, 96.0, 8.0, 0.016, new float[]{512f, 768f, 1536f, 2048f});
+        scheduler.setMaxStreamingDistanceSections(20);
+
+        // Populate 2,000 dirty entries in outer ring 12 (cheb=12 > STRICT_INNER_RADIAL_RINGS=4)
+        for (int i = 0; i < 2_000; i++) {
+            int cz = -12 + (i % 25);
+            int sy = (i / 25) % 16;
+            int cx = ((i / 400) & 1) == 0 ? 12 : -12;
+            table.markSectionDirty(PackedNodeKey.packLod0(cx, sy, cz), WorldSectionResidencyTable.DIRTY_GEO);
+        }
+        // Plus one inner-ring entry at ring 3: MUST still be selected first even with a 1 ns outer scan budget!
+        long innerKey = PackedNodeKey.packLod0(3, 6, 0);
+        table.markSectionDirty(innerKey, WorldSectionResidencyTable.DIRTY_GEO);
+
+        long[] keys = new long[16];
+        byte[] lods = new byte[16];
+        int[] flags = new int[16];
+        long[] gens = new long[16];
+        int n1 = scheduler.pollNextBatch(16, keys, lods, flags, gens, 1L);
+        assertTrue(n1 >= 1, "Must select inner-ring entry even under 1 ns outer-ring scan cap");
+        assertEquals(innerKey, keys[0], "Inner ring (r <= 4) must always drain ahead of outer rings");
+
+        // Now inner rings are empty: verify outer-ring mid-ring stop caps visited entries and advances rolling cursor!
+        int[] visitedFirst = {0};
+        long[] firstRing12Key = {Long.MIN_VALUE};
+        table.forEachDirtyRadial(0, 0, 20, null, () -> visitedFirst[0] >= 32, (k, f, g, l) -> {
+            if (visitedFirst[0] == 0) {
+                firstRing12Key[0] = k;
+            }
+            visitedFirst[0]++;
+        });
+        assertEquals(32, visitedFirst[0], "Outer-ring entry stop predicate must halt mid-ring instead of scanning all 2,000 entries");
+
+        int[] visitedSecond = {0};
+        long[] secondRing12Key = {Long.MIN_VALUE};
+        table.forEachDirtyRadial(0, 0, 20, null, () -> visitedSecond[0] >= 32, (k, f, g, l) -> {
+            if (visitedSecond[0] == 0) {
+                secondRing12Key[0] = k;
+            }
+            visitedSecond[0]++;
+        });
+        assertEquals(32, visitedSecond[0]);
+        assertTrue(secondRing12Key[0] != firstRing12Key[0],
+                "Per-ring rolling cursor must advance across consecutive outer-ring polls");
+    }
+
     private static int bruteForceCountDirtyWithin(
             WorldSectionResidencyTable table, int camSecX, int camSecZ, int maxCheb) {
         int[] count = {0};

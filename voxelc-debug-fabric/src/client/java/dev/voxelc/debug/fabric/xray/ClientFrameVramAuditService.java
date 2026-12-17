@@ -10,6 +10,7 @@ import com.google.gson.JsonObject;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.FrameContext;
+import dev.voxelc.adapter.render.RetainedLod0HandoffTracker;
 import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.adapter.world.CowSectionStreamDriver;
 import dev.voxelc.core.layout.FrameUniformsLayout;
@@ -200,7 +201,10 @@ public final class ClientFrameVramAuditService {
             List<VclodCodec.RegionEntry> scratch = new ArrayList<>(16);
             int minBand = Math.max(1, rdChunks - 2);
             int maxBand = rdChunks + 2;
-            int scanRadius = Math.min(rdChunks + 4, 40);
+            int retainMaxMargin = RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS;
+            int movingWarmMargin = RetainedLod0HandoffTracker.MOVING_WARM_RETAIN_MARGIN_CHUNKS;
+            boolean activelyMoving = framePipeline.isRetainedLod0ActivelyMoving();
+            int scanRadius = Math.min(rdChunks + retainMaxMargin, 44);
             for (int dz = -scanRadius; dz <= scanRadius; dz++) {
                 for (int dx = -scanRadius; dx <= scanRadius; dx++) {
                     int cx = camCx + dx;
@@ -251,9 +255,16 @@ public final class ClientFrameVramAuditService {
                         }
                     }
                     boolean inBand = cheb >= minBand && cheb <= maxBand;
-                    if (liveLoaded || hasVclod || inActiveTrail || (checkUnbakedMoats && inBand)) {
+                    boolean retainedForUnbakedHandoff = checkUnbakedMoats
+                            && !liveLoaded
+                            && framePipeline.isRetainedLod0Column(cx, cz)
+                            && ((!hasVclod && cheb <= rdChunks + retainMaxMargin)
+                                    || (activelyMoving && cheb <= rdChunks + movingWarmMargin));
+                    if (liveLoaded || hasVclod || inActiveTrail || retainedForUnbakedHandoff
+                            || (checkUnbakedMoats && inBand)) {
                         cols.add(new FrameVramAuditAnalyzer.ColumnAuditInfo(
-                                cx, cz, topNonAirSy, liveLoaded, lightReady, hasVclod, evictedSections, inActiveTrail));
+                                cx, cz, topNonAirSy, liveLoaded, lightReady, hasVclod,
+                                evictedSections, inActiveTrail, retainedForUnbakedHandoff));
                     }
                 }
             }
@@ -368,6 +379,7 @@ public final class ClientFrameVramAuditService {
         liObj.addProperty("disallowedLodPixelCount", li.disallowedLodPixelCount());
         liObj.addProperty("outsideRdStaleLod0SlotCount", li.outsideRdStaleLod0SlotCount());
         liObj.addProperty("outsideRdStaleLod0PixelCount", li.outsideRdStaleLod0PixelCount());
+        liObj.addProperty("retainedUnbakedHandoffLod0SlotCount", li.retainedUnbakedHandoffLod0SlotCount());
         liObj.addProperty("mixedLodColumnCount", li.mixedLodColumnCount());
         liObj.addProperty("lodRingMismatchSlotCount", li.lodRingMismatchSlotCount());
         liObj.addProperty("insideRdEvictedSectionCount", li.insideRdEvictedSectionCount());

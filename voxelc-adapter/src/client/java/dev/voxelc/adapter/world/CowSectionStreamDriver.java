@@ -71,6 +71,8 @@ public final class CowSectionStreamDriver {
     private static final long BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS = 650_000L;
     /** Warm moving-frame round-1 cutoff ({@code 180 us}): avoids entering a 2nd radial dirty poll when already near cap. */
     private static final long WARM_ROUND1_BREAK_BUDGET_NANOS = 180_000L;
+    /** Tight outer-ring radial dirty scan budget ({@code 80 us}) on warm/moving frames before snapshot capture. */
+    private static final long WARM_POLL_SCAN_BUDGET_NANOS = 80_000L;
     /** Bounded radial poll batch cap on warm moving frames (avoids scoring/cancelling 48 slots when 4-12 fit in 250 us). */
     private static final int WARM_STEADY_POLL_BATCH_CAP = 16;
     /** Strict Render-Thread time budget ({@code 0.25 ms}) for proactive in-RD L1 pre-baking on cold chunks. */
@@ -607,11 +609,15 @@ public final class CowSectionStreamDriver {
         int outerRingMinCheb = Math.max(2, liveRd - 4);
         int dispatched = 0;
 
+        long pollScanBudgetNanos = warmBudgetCapped
+                ? Math.min(WARM_POLL_SCAN_BUDGET_NANOS, Math.max(40_000L, captureBudgetNanos / 3L))
+                : 0L;
         FrameLightLayerCache.beginFrame();
         try {
             for (int pollRound = 0; pollRound < 2 && dispatched < maxSnapshotsPerFrame; pollRound++) {
-            if (pollRound > 0 && dispatched >= minSnapshots
-                    && (Util.getNanos() - compileStartNanos) >= round1BreakNanos) {
+            long elapsedNanos = Util.getNanos() - compileStartNanos;
+            if (pollRound > 0 && ((dispatched >= minSnapshots && elapsedNanos >= round1BreakNanos)
+                    || (warmBudgetCapped && elapsedNanos >= captureBudgetNanos))) {
                 break;
             }
             int remQueue = Math.max(0, workerPacedCap - coordinator.queuedCount());
@@ -622,7 +628,11 @@ public final class CowSectionStreamDriver {
             if (roundBudget <= 0) {
                 break;
             }
-            int polled = scheduler.pollNextBatch(roundBudget, batchKeys, batchLods, batchFlags, batchGens);
+            long roundScanBudget = pollScanBudgetNanos > 0L
+                    ? Math.max(25_000L, Math.min(pollScanBudgetNanos, captureBudgetNanos - elapsedNanos))
+                    : 0L;
+            int polled = scheduler.pollNextBatch(
+                    roundBudget, batchKeys, batchLods, batchFlags, batchGens, roundScanBudget);
             if (polled == 0) {
                 break;
             }

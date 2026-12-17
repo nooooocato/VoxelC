@@ -399,4 +399,53 @@ final class CutSetSolverRtPacingTest {
         assertEquals(8, rem);
         assertEquals(skipsBefore + 1L, scanner.skippedFallbackScans());
     }
+
+    @Test
+    void columnRangeKnownEmptyBits16MatchesPerSectionQueriesAndDormantDataRevScansOnce() {
+        ColumnEmptyMaskTable table = new ColumnEmptyMaskTable();
+        // Exercise negative sections (-4..19) spanning a 64-bit word boundary (-64..63).
+        table.setSectionState(7, -4, -3, true, false);
+        table.setSectionState(7, -1, -3, true, true);
+        table.setSectionState(7, 0, -3, true, false);
+        table.setSectionState(7, 3, -3, true, true);
+        table.setSectionState(7, 11, -3, true, false);
+
+        for (int y0 : new int[]{-8, -4, -2, 0, 4, 16}) {
+            for (int count : new int[]{1, 4, 8, 16}) {
+                int packed = table.columnRangeKnownEmptyBits16(7, -3, y0, count);
+                int kBits = packed & 0xFFFF;
+                int eBits = (packed >>> 16) & 0xFFFF;
+                for (int i = 0; i < count; i++) {
+                    int sy = y0 + i;
+                    assertEquals(table.isL0Known(7, sy, -3), ((kBits >>> i) & 1) != 0,
+                            "known mismatch at y0=" + y0 + " i=" + i);
+                    assertEquals(table.isL0Empty(7, sy, -3), ((eBits >>> i) & 1) != 0,
+                            "empty mismatch at y0=" + y0 + " i=" + i);
+                }
+            }
+        }
+        assertEquals(0, table.columnRangeKnownEmptyBits16(99, 99, -4, 16));
+
+        // Verify dormant dataRev rolling slice scans a fixed dataRev exactly once instead of rescanning every frame.
+        CutSetSolverPacingState pacing = new CutSetSolverPacingState();
+        assertEquals(100, pacing.beginDormantDataRevSlice(42L, true, 100));
+        pacing.advanceDormantDataRevCursor(0, 40, 100);
+        assertTrue(pacing.hasDormantDataRevRemaining());
+        assertEquals(60, pacing.beginDormantDataRevSlice(42L, true, 100));
+        pacing.advanceDormantDataRevCursor(40, 60, 100);
+        assertFalse(pacing.hasDormantDataRevRemaining());
+        assertEquals(0, pacing.beginDormantDataRevSlice(42L, true, 100),
+                "Same dataRev must not restart full dormant-super scan while hasPendingWork keeps dataRevisionChanged=true");
+        assertEquals(100, pacing.beginDormantDataRevSlice(43L, true, 100),
+                "New dataRev must start a fresh rolling dormant-super scan");
+
+        // Shared warm solve deadline is inactive by default (bootstrap/tests) and engages on warm frames.
+        long now = System.nanoTime();
+        assertEquals(0L, pacing.computeSolveDeadlineNanos(now));
+        pacing.setSoftNonUrgentBudgetNanos(150_000L);
+        pacing.setWarmStrictDeadlineEnabled(true);
+        long deadline = pacing.computeSolveDeadlineNanos(now);
+        assertTrue(deadline > now && (deadline - now) <= CutSetSolverPacingState.MAX_SHARED_WARM_SOLVE_BUDGET_NANOS);
+        assertEquals(-1L, pacing.remainingPhaseBudgetNanos(now - 1L, 100_000L));
+    }
 }

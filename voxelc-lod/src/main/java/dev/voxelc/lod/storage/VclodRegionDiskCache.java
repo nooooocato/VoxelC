@@ -1251,15 +1251,10 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     }
 
     public void flushAllAsync() {
-        VclodRegionScopeState scope = this.activeScope;
-        if (!scope.dirtyPages.isEmpty()) {
-            ioWorker.submitFlush(() -> pageFlusher.flushScopeAll(scope, false));
-        }
+        pageFlusher.scheduleScopeUnloadFlushParallel(this.activeScope);
     }
 
-    public int flushDueRegions(long nowNanos) {
-        return pageFlusher.flushDueRegionsInternal(this.activeScope, nowNanos, Integer.MAX_VALUE, 0L);
-    }
+    public int flushDueRegions(long nowNanos) { return pageFlusher.flushDueRegionsInternal(this.activeScope, nowNanos, Integer.MAX_VALUE, 0L); }
 
     public int flushAllSync() {
         ioWorker.drainPendingSync();
@@ -1277,9 +1272,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     public Path pyramidDir() { return activeScope.pyramidDir(); }
 
-    public int pendingDirtyRegionCount() {
-        return countNonBackpressureDirtyQuadrants(activeScope);
-    }
+    public int pendingDirtyRegionCount() { return countNonBackpressureDirtyQuadrants(activeScope); }
 
     boolean isSyncEditPendingInPageForTest(int pageX, int pageZ) {
         PyramidPageRecord page = activeScope.getPage(pageX, pageZ);
@@ -1331,6 +1324,13 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             return;
         }
         long startNs = System.nanoTime();
+        for (VclodRegionScopeState scope : scopesById.values()) {
+            VclodPyramidDiskStore ps = scope.pyramidStore;
+            if (ps != null) { ps.requestEarlyStopForClose(); }
+        }
+        for (VclodPyramidDiskStore old : retiredPyramidStores) {
+            old.requestEarlyStopForClose();
+        }
         long workerStopBudgetNs = 10_000_000L;
         long flushDeadlineNs = startNs + 32_000_000L;
         ioWorker.closeWithin(workerStopBudgetNs);
@@ -1351,11 +1351,9 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 }
                 pageFlusher.flushPageSyncWithinDeadline(scope, page, true, true, flushDeadlineNs);
             }
-            VclodPyramidDiskStore ps = scope.pyramidStore;
-            if (ps != null) {
-                ps.close();
-                scope.pyramidStore = null;
-            }
+            VclodPyramidDiskStore ps;
+            synchronized (scopeAdminLock) { ps = scope.pyramidStore; scope.pyramidStore = null; }
+            if (ps != null) { ps.close(); }
         }
         for (VclodPyramidDiskStore old = retiredPyramidStores.poll(); old != null; old = retiredPyramidStores.poll()) {
             old.close();

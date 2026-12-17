@@ -5,8 +5,10 @@ import dev.voxelc.lod.LodParameterSolver;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Pure-Java structural LOD integrity auditor backing {@link FrameVramAuditAnalyzer}.
@@ -25,6 +27,8 @@ final class LodIntegrityAuditor {
     private static final float RING_HYSTERESIS_MARGIN_BLOCKS = LodParameterSolver.HYSTERESIS_BLOCKS + 16.0f;
     /** Matches {@code LodDesiredField} concave {@code (delta_xz, delta_y)} refinement reach ceiling ({@code +25%}). */
     private static final double MAX_CONCAVE_DELTA_GAIN = 1.25;
+    /** Matches {@code RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS} during active cold-flight handoff. */
+    private static final int MAX_RETAINED_HANDOFF_MARGIN_CHUNKS = 6;
     private static final int MAX_SAMPLES = 16;
 
     private LodIntegrityAuditor() {
@@ -54,17 +58,36 @@ final class LodIntegrityAuditor {
             int vanillaRdChunks,
             int maxAllowedLod,
             float[] lodRingRadiiBlocks,
-            int insideRdEvictedSectionCount) {
+            int insideRdEvictedSectionCount,
+            boolean detectUnbakedMoats,
+            List<FrameVramAuditAnalyzer.ColumnAuditInfo> columns) {
         int staleLod0MinCheb = vanillaRdChunks + 3;
+        int retainedHandoffMaxCheb = vanillaRdChunks + MAX_RETAINED_HANDOFF_MARGIN_CHUNKS;
+        Set<Long> retainedHandoffCols = null;
+        if (detectUnbakedMoats && columns != null && !columns.isEmpty()) {
+            for (FrameVramAuditAnalyzer.ColumnAuditInfo col : columns) {
+                if (col.retainedForUnbakedHandoff() && !col.liveLoaded()) {
+                    int cheb = Math.max(Math.abs(col.chunkX() - camCx), Math.abs(col.chunkZ() - camCz));
+                    if (cheb <= retainedHandoffMaxCheb) {
+                        if (retainedHandoffCols == null) {
+                            retainedHandoffCols = new HashSet<>(64);
+                        }
+                        retainedHandoffCols.add(PackedNodeKey.columnKey(0, col.chunkX(), col.chunkZ()));
+                    }
+                }
+            }
+        }
         int disallowedSlots = 0;
         int disallowedPixels = 0;
         int staleLod0Slots = 0;
         int staleLod0Pixels = 0;
+        int retainedHandoffLod0Slots = 0;
         int ringMismatchSlots = 0;
 
         Map<Long, Integer> colMinMacroLod = new HashMap<>(256);
         Map<Long, Integer> colMaxMacroLod = new HashMap<>(256);
         Map<Long, Integer> colSampleSlot = new HashMap<>(256);
+        List<Integer> candidateRetainedLod0Slots = null;
         List<FrameVramAuditAnalyzer.SectionAnomaly> samples = new ArrayList<>();
 
         for (int s = 0; s < slotCap; s++) {
@@ -87,16 +110,31 @@ final class LodIntegrityAuditor {
             }
 
             if (lod == 0 && cheb >= staleLod0MinCheb) {
-                staleLod0Slots++;
-                staleLod0Pixels += px;
-                flagged = true;
+                long colKey = PackedNodeKey.columnKey(0, sx, sz);
+                if (retainedHandoffCols != null
+                        && cheb <= retainedHandoffMaxCheb
+                        && retainedHandoffCols.contains(colKey)) {
+                    if (candidateRetainedLod0Slots == null) {
+                        candidateRetainedLod0Slots = new ArrayList<>(32);
+                    }
+                    candidateRetainedLod0Slots.add(s);
+                } else {
+                    staleLod0Slots++;
+                    staleLod0Pixels += px;
+                    flagged = true;
+                }
             }
 
             if (lod >= 1) {
-                long colKey = PackedNodeKey.columnKey(0, sx, sz);
-                colMinMacroLod.merge(colKey, lod, Math::min);
-                colMaxMacroLod.merge(colKey, lod, Math::max);
-                colSampleSlot.putIfAbsent(colKey, s);
+                int span = 1 << Math.clamp(shift, 0, 4);
+                for (int dz = 0; dz < span; dz++) {
+                    for (int dx = 0; dx < span; dx++) {
+                        long colKey = PackedNodeKey.columnKey(0, sx + dx, sz + dz);
+                        colMinMacroLod.merge(colKey, lod, Math::min);
+                        colMaxMacroLod.merge(colKey, lod, Math::max);
+                        colSampleSlot.putIfAbsent(colKey, s);
+                    }
+                }
 
                 if (lodRingRadiiBlocks != null && lodRingRadiiBlocks.length >= 2
                         && isRingMismatch(sx, sy, sz, lod, shift, camX, camY, camZ, maxAllowedLod, lodRingRadiiBlocks)) {
@@ -111,6 +149,30 @@ final class LodIntegrityAuditor {
                         s, sx, sy, sz, lod, cheb, px, avgLuma,
                         slotUniformLight[s], slotUniformLightByte[s],
                         submittedSlot[s], occludedSlot[s], firstHitX[s], firstHitY[s]));
+            }
+        }
+
+        // Only exempt retained handoff L0 slots when the column genuinely lacks any active macro LOD in VRAM!
+        if (candidateRetainedLod0Slots != null) {
+            for (int s : candidateRetainedLod0Slots) {
+                int sx = slotSx[s];
+                int sz = slotSz[s];
+                long colKey = PackedNodeKey.columnKey(0, sx, sz);
+                if (colMinMacroLod.containsKey(colKey)) {
+                    int px = renderedPixels[s];
+                    staleLod0Slots++;
+                    staleLod0Pixels += px;
+                    if (samples.size() < MAX_SAMPLES * 2) {
+                        double avgLuma = px > 0 ? (sumLuma[s] / px) : 0.0;
+                        int cheb = Math.max(Math.abs(sx - camCx), Math.abs(sz - camCz));
+                        samples.add(new FrameVramAuditAnalyzer.SectionAnomaly(
+                                s, sx, slotSy[s], sz, 0, cheb, px, avgLuma,
+                                slotUniformLight[s], slotUniformLightByte[s],
+                                submittedSlot[s], occludedSlot[s], firstHitX[s], firstHitY[s]));
+                    }
+                } else {
+                    retainedHandoffLod0Slots++;
+                }
             }
         }
 
@@ -148,7 +210,8 @@ final class LodIntegrityAuditor {
                 mixedMacroCols,
                 ringMismatchSlots,
                 insideRdEvictedSectionCount,
-                capped);
+                capped,
+                retainedHandoffLod0Slots);
     }
 
     private static boolean isRingMismatch(

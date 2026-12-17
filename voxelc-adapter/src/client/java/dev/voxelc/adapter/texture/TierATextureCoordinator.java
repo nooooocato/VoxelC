@@ -197,6 +197,8 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
     private volatile AsyncTextureCompiler compiler;
     private volatile TierATextureArrayPoolManager poolManager;
     private volatile TierAMipUploadSink mipUploadSink;
+    private static final AnimatedTierASprite[] EMPTY_ANIMATED_SPRITES = new AnimatedTierASprite[0];
+    private volatile AnimatedTierASprite[] animatedSpritesSnapshot = EMPTY_ANIMATED_SPRITES;
     private volatile GpuTextureFormatNegotiator formatNegotiator =
             new GpuTextureFormatNegotiator(GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED);
     private volatile boolean closed;
@@ -477,6 +479,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         submittedGenerationByKey.clear();
         materialBindingsByKey.clear();
         animatedSprites.clear();
+        animatedSpritesSnapshot = EMPTY_ANIMATED_SPRITES;
         pendingFutures.clear();
 
         TierATextureArrayPoolManager activePools = this.poolManager;
@@ -520,6 +523,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         readyPrewarmQueue.clear();
         materialBindingsByKey.clear();
         animatedSprites.clear();
+        animatedSpritesSnapshot = EMPTY_ANIMATED_SPRITES;
         pendingFutures.clear();
         submittedGenerationByKey.clear();
         for (String key : prewarmedArtifacts.keySet()) {
@@ -1206,6 +1210,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             slot = dynamicAnimRegistry.register(artifact.spriteKey(), initial);
         }
         animatedSprites.put(artifact.spriteKey(), new AnimatedTierASprite(artifact.spriteKey(), slot, spec));
+        animatedSpritesSnapshot = animatedSprites.values().toArray(EMPTY_ANIMATED_SPRITES);
         return slot;
     }
 
@@ -1229,12 +1234,17 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
 
     /** Advances all active Tier A animated sprites in {@link DynamicAnimRegistry} via Plan A layer mode. */
     public void advanceAnimations(float elapsedSeconds, DynamicAnimRegistry dynamicAnimRegistry) {
-        if (closed || fatalLinkageDisabled.get() || dynamicAnimRegistry == null || animatedSprites.isEmpty()) {
+        if (closed || fatalLinkageDisabled.get() || dynamicAnimRegistry == null) {
+            return;
+        }
+        AnimatedTierASprite[] snapshot = this.animatedSpritesSnapshot;
+        if (snapshot.length == 0) {
             return;
         }
         synchronized (dynamicAnimRegistry) {
-            for (AnimatedTierASprite anim : animatedSprites.values()) {
-                dynamicAnimRegistry.updateFrame(anim.animSlot(), anim.spec().evaluateAt(elapsedSeconds));
+            for (int i = 0; i < snapshot.length; i++) {
+                AnimatedTierASprite anim = snapshot[i];
+                anim.spec().updateLayerFrameAt(elapsedSeconds, dynamicAnimRegistry, anim.animSlot());
             }
         }
     }
@@ -1307,6 +1317,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         submittedGenerationByKey.clear();
         materialBindingsByKey.clear();
         animatedSprites.clear();
+        animatedSpritesSnapshot = EMPTY_ANIMATED_SPRITES;
         pendingFutures.clear();
     }
 }

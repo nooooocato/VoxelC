@@ -89,6 +89,8 @@ public final class SectionVisibilityTraverser {
             new float[PackedNodeKey.MAX_NODE_SHIFT + 1][SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
     private final float[][] scaledPlanesByShift =
             new float[PackedNodeKey.MAX_NODE_SHIFT + 1][SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
+    private final float[][] planeDByPlaneAndClass =
+            new float[6][PackedNodeKey.MAX_NODE_SHIFT + 1];
     private final float[] foldedFrustumPlanes = foldedPlanesByShift[0];
     private final float[] scaledShift0Lod0Planes = scaledPlanesByShift[0];
     private final float[] scaledShift0Lod1Planes = scaledPlanesByShift[1];
@@ -579,6 +581,15 @@ public final class SectionVisibilityTraverser {
         for (int s = 2; s <= PackedNodeKey.MAX_NODE_SHIFT; s++) {
             buildScaledFoldedPlanes(foldedPlanesByShift[s], camFracX, camFracY, camFracZ, scaledPlanesByShift[s]);
         }
+        for (int p = 0; p < 6; p++) {
+            int dOff = (p << 2) + 3;
+            float[] dRow = planeDByPlaneAndClass[p];
+            dRow[0] = scaledShift0Lod0Planes[dOff];
+            dRow[1] = scaledShift0Lod1Planes[dOff];
+            for (int s = 2; s <= PackedNodeKey.MAX_NODE_SHIFT; s++) {
+                dRow[s] = scaledPlanesByShift[s][dOff];
+            }
+        }
 
         int emittedRadiusXz = minExclusiveChebXz >= 0 ? WINDOW_RADIUS_XZ : 1;
         int outLimit = outSlots.length;
@@ -609,13 +620,13 @@ public final class SectionVisibilityTraverser {
             float rMaxY = ((bucket.maxEndSy - camSecY) << 4) - camFracY;
             float rMinZ = ((regMinSz - camSecZ) << 4) - camFracZ;
             float rMaxZ = ((regMaxSz + 1 - camSecZ) << 4) - camFracZ;
-            int rState = classifyRelativeAabbHoisted(
+            int straddleMask = classifyRelativeAabbMask(
                     p0x, p0y, p0z, p0d, p1x, p1y, p1z, p1d, p2x, p2y, p2z, p2d,
                     p3x, p3y, p3z, p3d, p4x, p4y, p4z, p4d, p5x, p5y, p5z, p5d,
                     rMinX, rMinY, rMinZ, rMaxX, rMaxY, rMaxZ);
-            if (rState == 0) continue; // ~75-80% of 128c horizon skipped in 1 check!
+            if (straddleMask < 0) continue; // ~75-80% of 128c horizon skipped in 1 check!
 
-            boolean fullyInside = (rState == 2);
+            boolean fullyInside = (straddleMask == 0);
             boolean regOutsideEmitted = nearestCheb > emittedRadiusXz;
             int farthestDx = Math.max(Math.abs(regMinSx - camSecX), Math.abs(regMaxSx - camSecX));
             int farthestDz = Math.max(Math.abs(regMinSz - camSecZ), Math.abs(regMaxSz - camSecZ));
@@ -631,12 +642,14 @@ public final class SectionVisibilityTraverser {
                     && filterAll && !bucketHasContinuations && minExclusiveChebXz < 0) {
                 if (bucket.maxNodeShift == 0) {
                     outCount = emitStraddlingShift0Bucket(
-                            bucket.slots, bucket.packedPosLod, count, camSecX, camSecY, camSecZ,
+                            bucket.slots, bucket.packedPosLod, count, bucket.lod0Count, straddleMask,
+                            camSecX, camSecY, camSecZ,
                             scaledShift0Lod0Planes, scaledShift0Lod1Planes, outSlots, outCount, outLimit);
                 } else {
                     outCount = emitStraddlingMixedShiftBucket(
-                            bucket.slots, bucket.packedPosLod, bucket.nodeKeys, count, camSecX, camSecY, camSecZ,
-                            scaledPlanesByShift, outSlots, outCount, outLimit);
+                            bucket.slots, bucket.packedPosLod, bucket.nodeKeys, count, straddleMask,
+                            camSecX, camSecY, camSecZ,
+                            scaledShift0Lod0Planes, planeDByPlaneAndClass, outSlots, outCount, outLimit);
                 }
                 continue;
             }
@@ -668,11 +681,23 @@ public final class SectionVisibilityTraverser {
     }
 
     private static int emitStraddlingShift0Bucket(
-            int[] bSlots, long[] bPacked, int count,
+            int[] bSlots, long[] bPacked, int count, int lod0Count, int straddleMask,
             int camSecX, int camSecY, int camSecZ,
             float[] p0, float[] p1,
             int[] outSlots, int outCount, int outLimit) {
-        // p0 and p1 share identical normals (nx, ny, nz); only plane constants d0..d5 differ by the 4m LOD1 skirt.
+        int remMask = straddleMask & (straddleMask - 1);
+        if (remMask == 0) {
+            return emitStraddlingShift0SinglePlane(
+                    bSlots, bPacked, count, lod0Count, Integer.numberOfTrailingZeros(straddleMask),
+                    camSecX, camSecY, camSecZ, p0, p1, outSlots, outCount, outLimit);
+        }
+        if ((remMask & (remMask - 1)) == 0) {
+            return emitStraddlingShift0TwoPlanes(
+                    bSlots, bPacked, count, lod0Count,
+                    Integer.numberOfTrailingZeros(straddleMask), Integer.numberOfTrailingZeros(remMask),
+                    camSecX, camSecY, camSecZ, p0, p1, outSlots, outCount, outLimit);
+        }
+        // 3+ straddling planes (rare): p0 and p1 share identical normals; only d0..d5 differ by the 4m LOD1 skirt.
         float n0x = p0[0], n0y = p0[1], n0z = p0[2], d00 = p0[3], d10 = p1[3];
         float n1x = p0[4], n1y = p0[5], n1z = p0[6], d01 = p0[7], d11 = p1[7];
         float n2x = p0[8], n2y = p0[9], n2z = p0[10], d02 = p0[11], d12 = p1[11];
@@ -684,22 +709,76 @@ public final class SectionVisibilityTraverser {
             float fx = (float) (VmaRegionArena.unpackPackedX(packed) - camSecX);
             float fy = (float) (VmaRegionArena.unpackPackedY(packed) - camSecY);
             float fz = (float) (VmaRegionArena.unpackPackedZ(packed) - camSecZ);
-            if (VmaRegionArena.unpackPackedLod(packed) == 0) {
-                if (Math.fma(n0x, fx, Math.fma(n0y, fy, Math.fma(n0z, fz, d00))) >= 0.0f
-                        && Math.fma(n1x, fx, Math.fma(n1y, fy, Math.fma(n1z, fz, d01))) >= 0.0f
-                        && Math.fma(n2x, fx, Math.fma(n2y, fy, Math.fma(n2z, fz, d02))) >= 0.0f
-                        && Math.fma(n3x, fx, Math.fma(n3y, fy, Math.fma(n3z, fz, d03))) >= 0.0f
-                        && Math.fma(n4x, fx, Math.fma(n4y, fy, Math.fma(n4z, fz, d04))) >= 0.0f
-                        && Math.fma(n5x, fx, Math.fma(n5y, fy, Math.fma(n5z, fz, d05))) >= 0.0f) {
+            boolean isLod0 = lod0Count == count || (lod0Count != 0 && VmaRegionArena.unpackPackedLod(packed) == 0);
+            if (Math.fma(n0x, fx, Math.fma(n0y, fy, Math.fma(n0z, fz, isLod0 ? d00 : d10))) >= 0.0f
+                    && Math.fma(n1x, fx, Math.fma(n1y, fy, Math.fma(n1z, fz, isLod0 ? d01 : d11))) >= 0.0f
+                    && Math.fma(n2x, fx, Math.fma(n2y, fy, Math.fma(n2z, fz, isLod0 ? d02 : d12))) >= 0.0f
+                    && Math.fma(n3x, fx, Math.fma(n3y, fy, Math.fma(n3z, fz, isLod0 ? d03 : d13))) >= 0.0f
+                    && Math.fma(n4x, fx, Math.fma(n4y, fy, Math.fma(n4z, fz, isLod0 ? d04 : d14))) >= 0.0f
+                    && Math.fma(n5x, fx, Math.fma(n5y, fy, Math.fma(n5z, fz, isLod0 ? d05 : d15))) >= 0.0f) {
+                outSlots[outCount++] = bSlots[i];
+            }
+        }
+        return outCount;
+    }
+
+    private static int emitStraddlingShift0SinglePlane(
+            int[] bSlots, long[] bPacked, int count, int lod0Count, int planeIdx,
+            int camSecX, int camSecY, int camSecZ,
+            float[] p0, float[] p1,
+            int[] outSlots, int outCount, int outLimit) {
+        int b = planeIdx << 2;
+        float nx = p0[b], ny = p0[b + 1], nz = p0[b + 2], d0 = p0[b + 3], d1 = p1[b + 3];
+        if (lod0Count == 0 || lod0Count == count) {
+            float d = lod0Count == 0 ? d1 : d0;
+            for (int i = 0; i < count && outCount < outLimit; i++) {
+                long packed = bPacked[i];
+                float fx = (float) (VmaRegionArena.unpackPackedX(packed) - camSecX);
+                float fy = (float) (VmaRegionArena.unpackPackedY(packed) - camSecY);
+                float fz = (float) (VmaRegionArena.unpackPackedZ(packed) - camSecZ);
+                if (Math.fma(nx, fx, Math.fma(ny, fy, Math.fma(nz, fz, d))) >= 0.0f) {
                     outSlots[outCount++] = bSlots[i];
                 }
-            } else if (Math.fma(n0x, fx, Math.fma(n0y, fy, Math.fma(n0z, fz, d10))) >= 0.0f
-                    && Math.fma(n1x, fx, Math.fma(n1y, fy, Math.fma(n1z, fz, d11))) >= 0.0f
-                    && Math.fma(n2x, fx, Math.fma(n2y, fy, Math.fma(n2z, fz, d12))) >= 0.0f
-                    && Math.fma(n3x, fx, Math.fma(n3y, fy, Math.fma(n3z, fz, d13))) >= 0.0f
-                    && Math.fma(n4x, fx, Math.fma(n4y, fy, Math.fma(n4z, fz, d14))) >= 0.0f
-                    && Math.fma(n5x, fx, Math.fma(n5y, fy, Math.fma(n5z, fz, d15))) >= 0.0f) {
+            }
+            return outCount;
+        }
+        for (int i = 0; i < count && outCount < outLimit; i++) {
+            long packed = bPacked[i];
+            float fx = (float) (VmaRegionArena.unpackPackedX(packed) - camSecX);
+            float fy = (float) (VmaRegionArena.unpackPackedY(packed) - camSecY);
+            float fz = (float) (VmaRegionArena.unpackPackedZ(packed) - camSecZ);
+            float d = VmaRegionArena.unpackPackedLod(packed) == 0 ? d0 : d1;
+            if (Math.fma(nx, fx, Math.fma(ny, fy, Math.fma(nz, fz, d))) >= 0.0f) {
                 outSlots[outCount++] = bSlots[i];
+            }
+        }
+        return outCount;
+    }
+
+    private static int emitStraddlingShift0TwoPlanes(
+            int[] bSlots, long[] bPacked, int count, int lod0Count, int planeA, int planeB,
+            int camSecX, int camSecY, int camSecZ,
+            float[] p0, float[] p1,
+            int[] outSlots, int outCount, int outLimit) {
+        int bA = planeA << 2;
+        int bB = planeB << 2;
+        float nAx = p0[bA], nAy = p0[bA + 1], nAz = p0[bA + 2], dA0 = p0[bA + 3], dA1 = p1[bA + 3];
+        float nBx = p0[bB], nBy = p0[bB + 1], nBz = p0[bB + 2], dB0 = p0[bB + 3], dB1 = p1[bB + 3];
+        boolean uniform = lod0Count == 0 || lod0Count == count;
+        float uDA = lod0Count == 0 ? dA1 : dA0;
+        float uDB = lod0Count == 0 ? dB1 : dB0;
+        for (int i = 0; i < count && outCount < outLimit; i++) {
+            long packed = bPacked[i];
+            float fx = (float) (VmaRegionArena.unpackPackedX(packed) - camSecX);
+            float fy = (float) (VmaRegionArena.unpackPackedY(packed) - camSecY);
+            float fz = (float) (VmaRegionArena.unpackPackedZ(packed) - camSecZ);
+            boolean isLod0 = uniform ? (lod0Count != 0) : (VmaRegionArena.unpackPackedLod(packed) == 0);
+            float dA = uniform ? uDA : (isLod0 ? dA0 : dA1);
+            if (Math.fma(nAx, fx, Math.fma(nAy, fy, Math.fma(nAz, fz, dA))) >= 0.0f) {
+                float dB = uniform ? uDB : (isLod0 ? dB0 : dB1);
+                if (Math.fma(nBx, fx, Math.fma(nBy, fy, Math.fma(nBz, fz, dB))) >= 0.0f) {
+                    outSlots[outCount++] = bSlots[i];
+                }
             }
         }
         return outCount;
@@ -718,22 +797,73 @@ public final class SectionVisibilityTraverser {
     }
 
     private static int emitStraddlingMixedShiftBucket(
-            int[] bSlots, long[] bPacked, long[] bNodeKeys, int count,
+            int[] bSlots, long[] bPacked, long[] bNodeKeys, int count, int straddleMask,
             int camSecX, int camSecY, int camSecZ,
-            float[][] scaledByShift,
+            float[] p0, float[][] dByPlaneAndClass,
             int[] outSlots, int outCount, int outLimit) {
-        float[] p0 = scaledByShift[0];
-        float[] p1 = scaledByShift[1];
+        int remMask = straddleMask & (straddleMask - 1);
+        if (remMask == 0) {
+            int p = Integer.numberOfTrailingZeros(straddleMask);
+            int b = p << 2;
+            float nx = p0[b], ny = p0[b + 1], nz = p0[b + 2];
+            float[] dArr = dByPlaneAndClass[p];
+            for (int i = 0; i < count && outCount < outLimit; i++) {
+                long packed = bPacked[i];
+                int nodeShift = PackedNodeKey.nodeShift(bNodeKeys[i]);
+                int cls = nodeShift == 0 ? (VmaRegionArena.unpackPackedLod(packed) == 0 ? 0 : 1) : nodeShift;
+                float fx = (float) (VmaRegionArena.unpackPackedX(packed) - camSecX);
+                float fy = (float) (VmaRegionArena.unpackPackedY(packed) - camSecY);
+                float fz = (float) (VmaRegionArena.unpackPackedZ(packed) - camSecZ);
+                if (Math.fma(nx, fx, Math.fma(ny, fy, Math.fma(nz, fz, dArr[cls]))) >= 0.0f) {
+                    outSlots[outCount++] = bSlots[i];
+                }
+            }
+            return outCount;
+        }
+        if ((remMask & (remMask - 1)) == 0) {
+            int pA = Integer.numberOfTrailingZeros(straddleMask);
+            int pB = Integer.numberOfTrailingZeros(remMask);
+            int bA = pA << 2;
+            int bB = pB << 2;
+            float nAx = p0[bA], nAy = p0[bA + 1], nAz = p0[bA + 2];
+            float nBx = p0[bB], nBy = p0[bB + 1], nBz = p0[bB + 2];
+            float[] dA = dByPlaneAndClass[pA];
+            float[] dB = dByPlaneAndClass[pB];
+            for (int i = 0; i < count && outCount < outLimit; i++) {
+                long packed = bPacked[i];
+                int nodeShift = PackedNodeKey.nodeShift(bNodeKeys[i]);
+                int cls = nodeShift == 0 ? (VmaRegionArena.unpackPackedLod(packed) == 0 ? 0 : 1) : nodeShift;
+                float fx = (float) (VmaRegionArena.unpackPackedX(packed) - camSecX);
+                float fy = (float) (VmaRegionArena.unpackPackedY(packed) - camSecY);
+                float fz = (float) (VmaRegionArena.unpackPackedZ(packed) - camSecZ);
+                if (Math.fma(nAx, fx, Math.fma(nAy, fy, Math.fma(nAz, fz, dA[cls]))) >= 0.0f
+                        && Math.fma(nBx, fx, Math.fma(nBy, fy, Math.fma(nBz, fz, dB[cls]))) >= 0.0f) {
+                    outSlots[outCount++] = bSlots[i];
+                }
+            }
+            return outCount;
+        }
+        float n0x = p0[0], n0y = p0[1], n0z = p0[2];
+        float n1x = p0[4], n1y = p0[5], n1z = p0[6];
+        float n2x = p0[8], n2y = p0[9], n2z = p0[10];
+        float n3x = p0[12], n3y = p0[13], n3z = p0[14];
+        float n4x = p0[16], n4y = p0[17], n4z = p0[18];
+        float n5x = p0[20], n5y = p0[21], n5z = p0[22];
+        float[] d0 = dByPlaneAndClass[0], d1 = dByPlaneAndClass[1], d2 = dByPlaneAndClass[2];
+        float[] d3 = dByPlaneAndClass[3], d4 = dByPlaneAndClass[4], d5 = dByPlaneAndClass[5];
         for (int i = 0; i < count && outCount < outLimit; i++) {
             long packed = bPacked[i];
             int nodeShift = PackedNodeKey.nodeShift(bNodeKeys[i]);
+            int cls = nodeShift == 0 ? (VmaRegionArena.unpackPackedLod(packed) == 0 ? 0 : 1) : nodeShift;
             float fx = (float) (VmaRegionArena.unpackPackedX(packed) - camSecX);
             float fy = (float) (VmaRegionArena.unpackPackedY(packed) - camSecY);
             float fz = (float) (VmaRegionArena.unpackPackedZ(packed) - camSecZ);
-            float[] planes = nodeShift == 0
-                    ? (VmaRegionArena.unpackPackedLod(packed) == 0 ? p0 : p1)
-                    : scaledByShift[nodeShift];
-            if (intersectsFoldedBox(planes, fx, fy, fz)) {
+            if (Math.fma(n0x, fx, Math.fma(n0y, fy, Math.fma(n0z, fz, d0[cls]))) >= 0.0f
+                    && Math.fma(n1x, fx, Math.fma(n1y, fy, Math.fma(n1z, fz, d1[cls]))) >= 0.0f
+                    && Math.fma(n2x, fx, Math.fma(n2y, fy, Math.fma(n2z, fz, d2[cls]))) >= 0.0f
+                    && Math.fma(n3x, fx, Math.fma(n3y, fy, Math.fma(n3z, fz, d3[cls]))) >= 0.0f
+                    && Math.fma(n4x, fx, Math.fma(n4y, fy, Math.fma(n4z, fz, d4[cls]))) >= 0.0f
+                    && Math.fma(n5x, fx, Math.fma(n5y, fy, Math.fma(n5z, fz, d5[cls]))) >= 0.0f) {
                 outSlots[outCount++] = bSlots[i];
             }
         }
@@ -836,8 +966,12 @@ public final class SectionVisibilityTraverser {
         return outCount;
     }
 
-    /** Returns {@code 0}=fully outside, {@code 1}=straddling, {@code 2}=fully inside all 6 hoisted frustum planes. */
-    private static int classifyRelativeAabbHoisted(
+    /**
+     * Classifies an AABB against 6 hoisted frustum planes: returns {@code -1} if fully outside,
+     * {@code 0} if fully inside all 6 planes, or a 6-bit mask with bit {@code p} set for each
+     * plane straddled by the AABB.
+     */
+    private static int classifyRelativeAabbMask(
             float p0x, float p0y, float p0z, float p0d,
             float p1x, float p1y, float p1z, float p1d,
             float p2x, float p2y, float p2z, float p2d,
@@ -846,18 +980,19 @@ public final class SectionVisibilityTraverser {
             float p5x, float p5y, float p5z, float p5d,
             float minX, float minY, float minZ, float maxX, float maxY, float maxZ) {
         int s0 = classifyPlaneAabb(p0x, p0y, p0z, p0d, minX, minY, minZ, maxX, maxY, maxZ);
-        if (s0 == 0) return 0;
+        if (s0 == 0) return -1;
         int s1 = classifyPlaneAabb(p1x, p1y, p1z, p1d, minX, minY, minZ, maxX, maxY, maxZ);
-        if (s1 == 0) return 0;
+        if (s1 == 0) return -1;
         int s2 = classifyPlaneAabb(p2x, p2y, p2z, p2d, minX, minY, minZ, maxX, maxY, maxZ);
-        if (s2 == 0) return 0;
+        if (s2 == 0) return -1;
         int s3 = classifyPlaneAabb(p3x, p3y, p3z, p3d, minX, minY, minZ, maxX, maxY, maxZ);
-        if (s3 == 0) return 0;
+        if (s3 == 0) return -1;
         int s4 = classifyPlaneAabb(p4x, p4y, p4z, p4d, minX, minY, minZ, maxX, maxY, maxZ);
-        if (s4 == 0) return 0;
+        if (s4 == 0) return -1;
         int s5 = classifyPlaneAabb(p5x, p5y, p5z, p5d, minX, minY, minZ, maxX, maxY, maxZ);
-        if (s5 == 0) return 0;
-        return (s0 & s1 & s2 & s3 & s4 & s5) == 2 ? 2 : 1;
+        if (s5 == 0) return -1;
+        return (s0 & 1) | ((s1 & 1) << 1) | ((s2 & 1) << 2)
+                | ((s3 & 1) << 3) | ((s4 & 1) << 4) | ((s5 & 1) << 5);
     }
 
     private static int classifyPlaneAabb(

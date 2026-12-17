@@ -324,6 +324,7 @@ public final class SectionSortOrder {
             int activeSlotBound,
             ChunkUploadSink uploadSink
     ) {
+        MemoryStack stack = MemoryStack.stackGet();
         int offsetInts = 0;
         while (offsetInts < activeSlotBound) {
             int countInts = Math.min(CHUNK_INTS, activeSlotBound - offsetInts);
@@ -331,11 +332,9 @@ public final class SectionSortOrder {
             long byteOffset = (long) offsetInts * Integer.BYTES;
 
             // Isolate every 16 KiB chunk in its own MemoryStack frame (Spec Section 5.3).
-            try (MemoryStack stack = MemoryStack.stackPush()) {
-                ByteBuffer chunk = stack.malloc(byteSize).order(ByteOrder.LITTLE_ENDIAN);
-                for (int i = 0; i < countInts; i++) {
-                    chunk.putInt(i * Integer.BYTES, sortedSlots[offsetInts + i]);
-                }
+            try (MemoryStack frame = stack.push()) {
+                ByteBuffer chunk = frame.malloc(byteSize).order(ByteOrder.LITTLE_ENDIAN);
+                chunk.asIntBuffer().put(sortedSlots, offsetInts, countInts);
                 chunk.position(0).limit(byteSize);
                 uploadSink.updateBuffer(sectionOrderBuffer, byteOffset, chunk);
             }

@@ -975,6 +975,7 @@ public final class WorldSectionResidencyTable {
             return;
         }
         ensureRadialAnchor(camSecX, camSecZ);
+        int anchorDrift = Math.max(Math.abs(camSecX - ringAnchorCamX), Math.abs(camSecZ - ringAnchorCamZ));
         iteratingDirty = true;
         try {
             long[] keyArr = keys;
@@ -986,12 +987,13 @@ public final class WorldSectionResidencyTable {
                 int idx = highPrioDirtySlotList[i];
                 visitor.accept(keyArr[idx], flagArr[idx] & 0xFF, genArr[idx], lodArr[idx]);
             }
-            int maxRing = maxChebDist >= RADIAL_OVERFLOW_BUCKET
+            int maxDistWithDrift = maxChebDist >= RADIAL_OVERFLOW_BUCKET - anchorDrift
                     ? RADIAL_OVERFLOW_BUCKET
-                    : Math.max(0, maxChebDist);
+                    : Math.max(0, maxChebDist + anchorDrift);
+            int strictInnerLimit = STRICT_INNER_RADIAL_RINGS + anchorDrift;
             int totalOuterVisited = 0;
-            for (int r = 0; r <= maxRing; r++) {
-                if (stopPredicate != null && stopPredicate.canStopBeforeRing(r)) {
+            for (int r = 0; r <= maxDistWithDrift; r++) {
+                if (stopPredicate != null && stopPredicate.canStopBeforeRing(Math.max(0, r - anchorDrift))) {
                     break;
                 }
                 int rCount = radialRingCounts[r];
@@ -999,7 +1001,7 @@ public final class WorldSectionResidencyTable {
                     continue;
                 }
                 int[] bucket = radialRingBuckets[r];
-                if (r <= STRICT_INNER_RADIAL_RINGS
+                if (r <= strictInnerLimit
                         || (outerEntryStop == null && maxEntriesPerOuterRing <= 0 && maxTotalOuterVisits <= 0)) {
                     for (int i = 0; i < rCount; i++) {
                         int idx = bucket[i];
@@ -1371,8 +1373,11 @@ public final class WorldSectionResidencyTable {
     }
 
     private void ensureRadialAnchor(int camSecX, int camSecZ) {
-        if (ringBucketsInitialized && ringAnchorCamX == camSecX && ringAnchorCamZ == camSecZ) {
-            return;
+        if (ringBucketsInitialized) {
+            int drift = Math.max(Math.abs(camSecX - ringAnchorCamX), Math.abs(camSecZ - ringAnchorCamZ));
+            if (drift == 0 || (dirtyCount > 256 && drift <= 2)) {
+                return;
+            }
         }
         Arrays.fill(radialRingCounts, 0);
         Arrays.fill(radialRingCursors, 0);

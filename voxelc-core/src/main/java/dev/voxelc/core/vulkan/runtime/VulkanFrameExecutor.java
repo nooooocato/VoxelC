@@ -183,8 +183,8 @@ public final class VulkanFrameExecutor {
         }
         long byteSize = VmaVulkanRuntime.SECTION_VISIBLE_BITS_BYTES;
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkBufferMemoryBarrier2.Buffer preCopy = VkBufferMemoryBarrier2.calloc(2, stack);
-            preCopy.get(0)
+            VkBufferMemoryBarrier2.Buffer barriers = VkBufferMemoryBarrier2.calloc(2, stack);
+            barriers.get(0)
                     .sType(VK13.VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2)
                     .srcStageMask(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT)
                     .srcAccessMask(VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT)
@@ -195,7 +195,7 @@ public final class VulkanFrameExecutor {
                     .buffer(srcBuf)
                     .offset(0L)
                     .size(byteSize);
-            preCopy.get(1)
+            barriers.get(1)
                     .sType(VK13.VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2)
                     .srcStageMask(VK13.VK_PIPELINE_STAGE_2_COPY_BIT | VK13.VK_PIPELINE_STAGE_2_HOST_BIT)
                     .srcAccessMask(VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT | VK13.VK_ACCESS_2_HOST_READ_BIT)
@@ -206,41 +206,27 @@ public final class VulkanFrameExecutor {
                     .buffer(dstRing.buffer())
                     .offset(0L)
                     .size(byteSize);
-            VulkanSync2.cmdPipelineBarrier2(cmd, VkDependencyInfo.calloc(stack)
+            VkDependencyInfo dep = VkDependencyInfo.calloc(stack)
                     .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
-                    .pBufferMemoryBarriers(preCopy));
+                    .pBufferMemoryBarriers(barriers);
+            VulkanSync2.cmdPipelineBarrier2(cmd, dep);
 
-            VkBufferCopy.Buffer copy = VkBufferCopy.calloc(1, stack)
+            VkBufferCopy.Buffer copy = VkBufferCopy.malloc(1, stack)
                     .srcOffset(0L).dstOffset(0L).size(byteSize);
             VK10.vkCmdCopyBuffer(cmd, srcBuf, dstRing.buffer(), copy);
             runtime.transferStats().recordReadback(byteSize, 1);
 
-            VkBufferMemoryBarrier2.Buffer postCopy = VkBufferMemoryBarrier2.calloc(2, stack);
-            postCopy.get(0)
-                    .sType(VK13.VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2)
+            barriers.get(0)
                     .srcStageMask(VK13.VK_PIPELINE_STAGE_2_COPY_BIT)
                     .srcAccessMask(VK13.VK_ACCESS_2_TRANSFER_READ_BIT)
                     .dstStageMask(VK13.VK_PIPELINE_STAGE_2_CLEAR_BIT | VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT)
-                    .dstAccessMask(VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT)
-                    .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
-                    .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
-                    .buffer(srcBuf)
-                    .offset(0L)
-                    .size(byteSize);
-            postCopy.get(1)
-                    .sType(VK13.VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2)
+                    .dstAccessMask(VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            barriers.get(1)
                     .srcStageMask(VK13.VK_PIPELINE_STAGE_2_COPY_BIT)
                     .srcAccessMask(VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT)
                     .dstStageMask(VK13.VK_PIPELINE_STAGE_2_HOST_BIT)
-                    .dstAccessMask(VK13.VK_ACCESS_2_HOST_READ_BIT)
-                    .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
-                    .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
-                    .buffer(dstRing.buffer())
-                    .offset(0L)
-                    .size(byteSize);
-            VulkanSync2.cmdPipelineBarrier2(cmd, VkDependencyInfo.calloc(stack)
-                    .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
-                    .pBufferMemoryBarriers(postCopy));
+                    .dstAccessMask(VK13.VK_ACCESS_2_HOST_READ_BIT);
+            VulkanSync2.cmdPipelineBarrier2(cmd, dep);
         }
     }
 

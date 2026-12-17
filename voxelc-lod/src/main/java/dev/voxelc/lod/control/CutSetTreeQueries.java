@@ -1,5 +1,6 @@
 package dev.voxelc.lod.control;
 
+import dev.voxelc.lod.VclodV5Codec;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.ResidencyTier;
 import java.util.ArrayList;
@@ -74,6 +75,7 @@ final class CutSetTreeQueries {
         PrimitiveLongHashSet blockedColumns = null;
         PrimitiveLongHashSet seenKeys = rollingSlice ? pacing.acquireSeenKeys() : null;
         PrimitiveLongHashSet completedCols = rollingSlice ? pacing.acquireCompletedCols() : null;
+        long dataRev = dataSource.dataRevision();
         boolean retireEmpty = retireSet.isEmpty();
         boolean unhideEmpty = unhideSet.isEmpty();
         double r1FineSq = radii.r1Fine1mBlocks() * radii.r1Fine1mBlocks();
@@ -108,7 +110,7 @@ final class CutSetTreeQueries {
             if (e.nodeShift > 0 && classifyL0Coverage(e.canonicalKey, mask, dataSource)
                     != CutSetMaskSolver.L0Coverage.NONE) {
                 if (blockedColumns == null) {
-                    blockedColumns = new PrimitiveLongHashSet(8);
+                    blockedColumns = pacing != null ? pacing.acquireBlockedCols() : new PrimitiveLongHashSet(8);
                 }
                 blockedColumns.add(CutSetMaskSolver.horizontalColumnGroupKey(e.canonicalKey, false));
                 continue;
@@ -120,7 +122,7 @@ final class CutSetTreeQueries {
                 continue;
             }
             CutSetMaskSolver.CoarsenCandidate cand = evaluateCoarsenEntry(
-                    e, cache, camera, radii, dataSource, directive, descScratch, desiredScratch, retireSet);
+                    e, cache, camera, radii, dataSource, dataRev, directive, descScratch, desiredScratch, retireSet);
             if (cand == null) {
                 continue;
             }
@@ -132,11 +134,11 @@ final class CutSetTreeQueries {
                 long colKey = CutSetMaskSolver.horizontalColumnGroupKey(e.canonicalKey, false);
                 if (completedCols.add(colKey)) {
                     boolean blocked = completeSiblingNyCoarsen(
-                            e, cache, camera, radii, mask, dataSource, directive, descScratch, desiredScratch,
+                            e, cache, camera, radii, mask, dataSource, dataRev, directive, descScratch, desiredScratch,
                             retireSet, unhideSet, retireEmpty, unhideEmpty, seenKeys, candidates);
                     if (blocked) {
                         if (blockedColumns == null) {
-                            blockedColumns = new PrimitiveLongHashSet(8);
+                            blockedColumns = pacing != null ? pacing.acquireBlockedCols() : new PrimitiveLongHashSet(8);
                         }
                         blockedColumns.add(colKey);
                     }
@@ -178,17 +180,44 @@ final class CutSetTreeQueries {
                 && CutSetMaskSolver.nearestHorizDistSq(e.canonicalKey, camera) <= rejectDist * rejectDist;
     }
 
+    private static void evaluateEntryWithDataInto(
+            LodDesiredField.CameraFieldInput camera,
+            LodDesiredField.BaselineRingRadii radii,
+            PyramidResidencyCache.NodeEntry e,
+            PyramidDataSource dataSource,
+            long dataRev,
+            LodDesiredField.MutableDesiredNodeResult out) {
+        int packedDelta;
+        if (e.nodeShift <= 0) {
+            packedDelta = 0;
+        } else if (dataRev > 0L && e.cachedDeltaRev == dataRev) {
+            packedDelta = e.cachedPackedDelta;
+        } else {
+            packedDelta = dataSource.packedDeltaXzYU16(e.canonicalKey);
+            if (dataRev > 0L) {
+                e.cachedPackedDelta = packedDelta;
+                e.cachedDeltaRev = dataRev;
+            }
+        }
+        LodDesiredField.evaluateNodeMetersInto(
+                camera, radii, e.canonicalKey,
+                VclodV5Codec.decodeDeltaMeters(packedDelta & 0xFF),
+                VclodV5Codec.decodeDeltaMeters((packedDelta >>> 8) & 0xFF),
+                out);
+    }
+
     private static CutSetMaskSolver.CoarsenCandidate evaluateCoarsenEntry(
             PyramidResidencyCache.NodeEntry e,
             PyramidResidencyCache cache,
             LodDesiredField.CameraFieldInput camera,
             LodDesiredField.BaselineRingRadii radii,
             PyramidDataSource dataSource,
+            long dataRev,
             DualWatermarkPressureController.ControlDirective directive,
             PrimitiveLongList descScratch,
             LodDesiredField.MutableDesiredNodeResult desiredScratch,
             PrimitiveLongHashSet retireSet) {
-        CutSetMaskSolver.evaluateWithDataInto(camera, radii, e.canonicalKey, dataSource, desiredScratch);
+        evaluateEntryWithDataInto(camera, radii, e, dataSource, dataRev, desiredScratch);
         double dist = desiredScratch.nearestDistMeters;
         boolean distanceEligible;
         if (e.nodeShift == 0) {
@@ -225,6 +254,7 @@ final class CutSetTreeQueries {
             LodDesiredField.BaselineRingRadii radii,
             ColumnEmptyMaskView mask,
             PyramidDataSource dataSource,
+            long dataRev,
             DualWatermarkPressureController.ControlDirective directive,
             PrimitiveLongList descScratch,
             LodDesiredField.MutableDesiredNodeResult desiredScratch,
@@ -262,7 +292,7 @@ final class CutSetTreeQueries {
                 continue;
             }
             CutSetMaskSolver.CoarsenCandidate sibCand = evaluateCoarsenEntry(
-                    sib, cache, camera, radii, dataSource, directive, descScratch, desiredScratch, retireSet);
+                    sib, cache, camera, radii, dataSource, dataRev, directive, descScratch, desiredScratch, retireSet);
             if (sibCand != null) {
                 seenKeys.add(sibTiered);
                 candidates.add(sibCand);
@@ -327,7 +357,9 @@ final class CutSetTreeQueries {
         long scanStartNs = scanBudgetNs > 0L ? System.nanoTime() : 0L;
 
         List<CutSetMaskSolver.RefineCandidate> candidates = new ArrayList<>();
-        LodDesiredField.MutableDesiredNodeResult desiredScratch = new LodDesiredField.MutableDesiredNodeResult();
+        LodDesiredField.MutableDesiredNodeResult desiredScratch = pacing != null
+                ? pacing.acquireRefineDesiredScratch()
+                : new LodDesiredField.MutableDesiredNodeResult();
         PrimitiveLongHashSet seenKeys = rollingSlice ? pacing.acquireSeenKeys() : null;
         PrimitiveLongHashSet completedCols = rollingSlice ? pacing.acquireCompletedCols() : null;
         boolean retireEmpty = retireSet.isEmpty();
@@ -369,7 +401,7 @@ final class CutSetTreeQueries {
                         || (!hideEmpty && hideSet.contains(e.tieredKey))) {
                     continue;
                 }
-                CutSetMaskSolver.evaluateWithDataInto(camera, radii, e.canonicalKey, dataSource, desiredScratch);
+                evaluateEntryWithDataInto(camera, radii, e, dataSource, dataRev, desiredScratch);
                 if (!desiredScratch.fine1mDesired) {
                     continue;
                 }
@@ -392,12 +424,12 @@ final class CutSetTreeQueries {
                 if (seenKeys != null && !seenKeys.isEmpty() && seenKeys.contains(e.tieredKey)) {
                     continue;
                 }
-                if (tryAddSuperRefineCandidate(e, camera, radii, dataSource, desiredScratch, seenKeys, candidates)
+                if (tryAddSuperRefineCandidate(e, camera, radii, dataSource, dataRev, desiredScratch, seenKeys, candidates)
                         && rollingSlice) {
                     long colKey = CutSetMaskSolver.horizontalColumnGroupKey(e.canonicalKey, false);
                     if (completedCols.add(colKey)) {
                         completeSiblingNyRefine(
-                                e, cache, camera, radii, dataSource, desiredScratch,
+                                e, cache, camera, radii, dataSource, dataRev, desiredScratch,
                                 retireSet, hideSet, retireEmpty, hideEmpty, seenKeys, candidates);
                     }
                 }
@@ -414,10 +446,11 @@ final class CutSetTreeQueries {
             LodDesiredField.CameraFieldInput camera,
             LodDesiredField.BaselineRingRadii radii,
             PyramidDataSource dataSource,
+            long dataRev,
             LodDesiredField.MutableDesiredNodeResult desiredScratch,
             PrimitiveLongHashSet seenKeys,
             List<CutSetMaskSolver.RefineCandidate> candidates) {
-        CutSetMaskSolver.evaluateWithDataInto(camera, radii, e.canonicalKey, dataSource, desiredScratch);
+        evaluateEntryWithDataInto(camera, radii, e, dataSource, dataRev, desiredScratch);
         if (desiredScratch.desiredLod >= e.lodLevel) {
             return false;
         }
@@ -442,6 +475,7 @@ final class CutSetTreeQueries {
             LodDesiredField.CameraFieldInput camera,
             LodDesiredField.BaselineRingRadii radii,
             PyramidDataSource dataSource,
+            long dataRev,
             LodDesiredField.MutableDesiredNodeResult desiredScratch,
             PrimitiveLongHashSet retireSet,
             PrimitiveLongHashSet hideSet,
@@ -468,7 +502,7 @@ final class CutSetTreeQueries {
             }
             PyramidResidencyCache.NodeEntry sib = cache.entry(sibTiered);
             if (sib != null && sib.state == PyramidResidencyCache.NodeResidencyState.ACTIVE) {
-                tryAddSuperRefineCandidate(sib, camera, radii, dataSource, desiredScratch, seenKeys, candidates);
+                tryAddSuperRefineCandidate(sib, camera, radii, dataSource, dataRev, desiredScratch, seenKeys, candidates);
             }
         }
     }
@@ -1039,26 +1073,53 @@ final class CutSetTreeQueries {
 
     static List<CutSetMaskSolver.RefineColumnGroup> groupRefineCandidatesByColumn(
             List<CutSetMaskSolver.RefineCandidate> candidates) {
-        if (candidates.isEmpty()) {
+        int n = candidates.size();
+        if (n == 0) {
             return List.of();
         }
-        Map<Long, List<CutSetMaskSolver.RefineCandidate>> byCol = new LinkedHashMap<>();
-        for (CutSetMaskSolver.RefineCandidate cand : candidates) {
-            long groupKey = CutSetMaskSolver.horizontalColumnGroupKey(cand.node().canonicalKey, cand.fine1mUpgrade());
-            byCol.computeIfAbsent(groupKey, _ -> new ArrayList<>(4)).add(cand);
+        if (n == 1) {
+            CutSetMaskSolver.RefineCandidate c = candidates.get(0);
+            return List.of(new CutSetMaskSolver.RefineColumnGroup(
+                    List.of(c), c.fine1mUpgrade(), c.desired().zoomBoosted(), c.desired().nearestDistMeters()));
         }
-        List<CutSetMaskSolver.RefineColumnGroup> groups = new ArrayList<>(byCol.size());
-        for (List<CutSetMaskSolver.RefineCandidate> members : byCol.values()) {
-            boolean fine1m = members.get(0).fine1mUpgrade();
-            boolean anyZoom = false;
-            double minDist = Double.POSITIVE_INFINITY;
-            for (CutSetMaskSolver.RefineCandidate c : members) {
-                anyZoom |= c.desired().zoomBoosted();
-                if (c.desired().nearestDistMeters() < minDist) {
-                    minDist = c.desired().nearestDistMeters();
+        List<CutSetMaskSolver.RefineColumnGroup> groups;
+        if (n <= 64) {
+            long[] groupKeys = new long[n];
+            @SuppressWarnings("unchecked")
+            List<CutSetMaskSolver.RefineCandidate>[] buckets = new List[n];
+            int gCount = 0;
+            for (int i = 0; i < n; i++) {
+                CutSetMaskSolver.RefineCandidate cand = candidates.get(i);
+                long gk = CutSetMaskSolver.horizontalColumnGroupKey(cand.node().canonicalKey, cand.fine1mUpgrade());
+                int found = -1;
+                for (int g = 0; g < gCount; g++) {
+                    if (groupKeys[g] == gk) {
+                        found = g;
+                        break;
+                    }
                 }
+                if (found < 0) {
+                    found = gCount++;
+                    groupKeys[found] = gk;
+                    buckets[found] = new ArrayList<>(4);
+                }
+                buckets[found].add(cand);
             }
-            groups.add(new CutSetMaskSolver.RefineColumnGroup(members, fine1m, anyZoom, minDist));
+            groups = new ArrayList<>(gCount);
+            for (int g = 0; g < gCount; g++) {
+                groups.add(toRefineColumnGroup(buckets[g]));
+            }
+        } else {
+            Map<Long, List<CutSetMaskSolver.RefineCandidate>> byCol = new LinkedHashMap<>();
+            for (int i = 0; i < n; i++) {
+                CutSetMaskSolver.RefineCandidate cand = candidates.get(i);
+                long groupKey = CutSetMaskSolver.horizontalColumnGroupKey(cand.node().canonicalKey, cand.fine1mUpgrade());
+                byCol.computeIfAbsent(groupKey, _ -> new ArrayList<>(4)).add(cand);
+            }
+            groups = new ArrayList<>(byCol.size());
+            for (List<CutSetMaskSolver.RefineCandidate> members : byCol.values()) {
+                groups.add(toRefineColumnGroup(members));
+            }
         }
         groups.sort((a, b) -> {
             // Mandatory LOD-ring refinements (L4->L3->L2->L1) strictly precede optional L1_2M->L1_1M polish
@@ -1072,5 +1133,20 @@ final class CutSetTreeQueries {
             return Double.compare(a.minDistMeters(), b.minDistMeters());
         });
         return groups;
+    }
+
+    private static CutSetMaskSolver.RefineColumnGroup toRefineColumnGroup(
+            List<CutSetMaskSolver.RefineCandidate> members) {
+        boolean fine1m = members.get(0).fine1mUpgrade();
+        boolean anyZoom = false;
+        double minDist = Double.POSITIVE_INFINITY;
+        for (int i = 0, m = members.size(); i < m; i++) {
+            CutSetMaskSolver.RefineCandidate c = members.get(i);
+            anyZoom |= c.desired().zoomBoosted();
+            if (c.desired().nearestDistMeters() < minDist) {
+                minDist = c.desired().nearestDistMeters();
+            }
+        }
+        return new CutSetMaskSolver.RefineColumnGroup(members, fine1m, anyZoom, minDist);
     }
 }

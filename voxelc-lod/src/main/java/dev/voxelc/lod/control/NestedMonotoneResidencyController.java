@@ -247,6 +247,11 @@ public final class NestedMonotoneResidencyController {
         return pacingState;
     }
 
+    /** Configures the active calm-cruise 2-phase solver split mode ({@code null} defaults to {@code FULL}). */
+    public void setCruiseSolverPhase(CutSetSolverPacingState.CruiseSolverPhase phase) {
+        pacingState.setCruiseSolverPhase(phase);
+    }
+
     /**
      * Configures the per-frame soft Render-Thread time budget ({@code <= 0} restores default caps)
      * shared across non-urgent coarsen/refine rolling slices and fallback L1 scans.

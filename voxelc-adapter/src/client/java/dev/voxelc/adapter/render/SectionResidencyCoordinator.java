@@ -3,6 +3,7 @@ package dev.voxelc.adapter.render;
 import dev.voxelc.adapter.lod.AdapterHorizonArenaPort;
 import dev.voxelc.adapter.lod.VclodPyramidDataSource;
 import dev.voxelc.lod.control.ColumnEmptyMaskView;
+import dev.voxelc.lod.control.CutSetSolverPacingState;
 import dev.voxelc.lod.control.DualWatermarkPressureController;
 import dev.voxelc.lod.control.LodDesiredField;
 import dev.voxelc.lod.control.NestedMonotoneResidencyController;
@@ -406,7 +407,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             LodDesiredField.CameraFieldInput camera,
             ColumnEmptyMaskView l0Mask,
             boolean streamingFrozen) {
-        return stepHorizonResidency(diskCache, frameIndex, camera, l0Mask, streamingFrozen, 0L);
+        return stepHorizonResidency(
+                diskCache, frameIndex, camera, l0Mask, streamingFrozen, 0L, CutSetSolverPacingState.CruiseSolverPhase.FULL);
     }
 
     /** Executes one closed-loop {@code L-1a} horizon residency step bounded by {@code nonUrgentBudgetNanos}. */
@@ -416,7 +418,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             LodDesiredField.CameraFieldInput camera,
             ColumnEmptyMaskView l0Mask,
             boolean streamingFrozen,
-            long nonUrgentBudgetNanos) {
+            long nonUrgentBudgetNanos,
+            CutSetSolverPacingState.CruiseSolverPhase cruiseSolverPhase) {
         if (arena == null || closed || diskCache == null || camera == null) {
             return null;
         }
@@ -428,9 +431,9 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         int camCz = Math.floorDiv((int) Math.floor(camera.camZ()), 16);
         horizonArenaPort.updateCameraChunk(camCx, camCz);
         horizonController.setStreamingFrozen(streamingFrozen);
-        boolean teleportBudget = nonUrgentBudgetNanos
-                > dev.voxelc.lod.control.CutSetSolverPacingState.MAX_SHARED_WARM_SOLVE_BUDGET_NANOS;
+        boolean teleportBudget = nonUrgentBudgetNanos > CutSetSolverPacingState.MAX_SHARED_WARM_SOLVE_BUDGET_NANOS;
         horizonController.setFrameSolveBudgetNanos(nonUrgentBudgetNanos, teleportBudget);
+        horizonController.setCruiseSolverPhase(cruiseSolverPhase);
 
         long dataRev = pyramidDataSource.dataRevision();
         long maskVer = l0Mask != null ? l0Mask.mutationVersion() : 0L;

@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.render;
 
 import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.lod.control.CutSetSolverPacingState.CruiseSolverPhase;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -144,5 +145,59 @@ final class Stage1CruiseInterleavePolicyTest {
                 WorldStreamingStage1Coordinator.resolveStage1UploadBudgetNanos(false, true, true, 400_000L));
         assertEquals(WorldStreamingStage1Coordinator.STAGE1_BOOTSTRAP_UPLOAD_BUDGET_CAP_NANOS,
                 WorldStreamingStage1Coordinator.resolveStage1UploadBudgetNanos(true, false, true, 100_000L));
+    }
+
+    @Test
+    void calmCruiseSolverSubPhaseSplitsChunkCrossingCoarsenAndNextTickRefineWithFullBypasses() {
+        Stage1CruiseInterleavePolicy policy = new Stage1CruiseInterleavePolicy();
+
+        // Steady calm SOLVER_ONLY ticks alternate COARSEN_AND_HANDOFF <-> REFINE_AND_RETENTION cleanly.
+        assertEquals(CruiseSolverPhase.COARSEN_AND_HANDOFF,
+                policy.selectSolverPhase(Stage1CruiseInterleavePolicy.PhasePlan.SOLVER_ONLY, false, 12));
+        assertEquals(CruiseSolverPhase.REFINE_AND_RETENTION,
+                policy.selectSolverPhase(Stage1CruiseInterleavePolicy.PhasePlan.SOLVER_ONLY, false, 12));
+        assertEquals(CruiseSolverPhase.COARSEN_AND_HANDOFF,
+                policy.selectSolverPhase(Stage1CruiseInterleavePolicy.PhasePlan.SOLVER_ONLY, false, 12));
+
+        // Chunk crossing triggers COARSEN_AND_HANDOFF first even when the next tick was scheduled for refine,
+        // and the VERY NEXT calm solver tick ALWAYS executes REFINE_AND_RETENTION (zero starvation!).
+        assertEquals(CruiseSolverPhase.COARSEN_AND_HANDOFF,
+                policy.selectSolverPhase(Stage1CruiseInterleavePolicy.PhasePlan.SOLVER_ONLY, true, 12));
+        assertEquals(CruiseSolverPhase.REFINE_AND_RETENTION,
+                policy.selectSolverPhase(Stage1CruiseInterleavePolicy.PhasePlan.SOLVER_ONLY, false, 12));
+
+        // Pathological consecutive chunk-border oscillation yields REFINE_AND_RETENTION after anti-starvation ceiling.
+        for (int i = 0; i < Stage1CruiseInterleavePolicy.MAX_CONSECUTIVE_COARSEN_ONLY_TICKS; i++) {
+            assertEquals(CruiseSolverPhase.COARSEN_AND_HANDOFF,
+                    policy.selectSolverPhase(Stage1CruiseInterleavePolicy.PhasePlan.SOLVER_ONLY, true, 0));
+        }
+        assertEquals(CruiseSolverPhase.REFINE_AND_RETENTION,
+                policy.selectSolverPhase(Stage1CruiseInterleavePolicy.PhasePlan.SOLVER_ONLY, true, 0),
+                "Repeated chunk-border oscillation must yield a REFINE_AND_RETENTION tick");
+
+        // Non-interleaved RUN_BOTH (45 m/s, 90 m/s, teleport, bootstrap, pressure) and >64 retained ALWAYS run FULL.
+        assertEquals(CruiseSolverPhase.FULL,
+                policy.selectSolverPhase(Stage1CruiseInterleavePolicy.PhasePlan.RUN_BOTH, true, 0));
+        assertEquals(CruiseSolverPhase.FULL,
+                policy.selectSolverPhase(Stage1CruiseInterleavePolicy.PhasePlan.RUN_BOTH, false, 0));
+        assertEquals(CruiseSolverPhase.FULL,
+                policy.selectSolverPhase(Stage1CruiseInterleavePolicy.PhasePlan.SOLVER_ONLY, true, 65));
+        assertEquals(CruiseSolverPhase.FULL,
+                policy.selectSolverPhase(Stage1CruiseInterleavePolicy.PhasePlan.SOLVER_ONLY, false, 65));
+
+        // Retention sweep deferral: Phase A defers to Phase B even when retainedCount changed on chunk crossing,
+        // while bypassEnvelope, retained > 64, max defer cap, and light Phase B / FULL ticks run immediately.
+        assertTrue(Stage1CruiseInterleavePolicy.shouldDeferRetentionSweep(
+                CruiseSolverPhase.COARSEN_AND_HANDOFF, false, true, 20, 12, 100_000L, 250_000L, 0, 4));
+        assertFalse(Stage1CruiseInterleavePolicy.shouldDeferRetentionSweep(
+                CruiseSolverPhase.COARSEN_AND_HANDOFF, true, true, 20, 12, 100_000L, 250_000L, 0, 4));
+        assertFalse(Stage1CruiseInterleavePolicy.shouldDeferRetentionSweep(
+                CruiseSolverPhase.COARSEN_AND_HANDOFF, false, true, 70, 65, 100_000L, 250_000L, 0, 4));
+        assertFalse(Stage1CruiseInterleavePolicy.shouldDeferRetentionSweep(
+                CruiseSolverPhase.COARSEN_AND_HANDOFF, false, true, 20, 12, 100_000L, 250_000L, 4, 4));
+        assertFalse(Stage1CruiseInterleavePolicy.shouldDeferRetentionSweep(
+                CruiseSolverPhase.REFINE_AND_RETENTION, false, false, 12, 12, 120_000L, 250_000L, 1, 4));
+        assertFalse(Stage1CruiseInterleavePolicy.shouldDeferRetentionSweep(
+                CruiseSolverPhase.FULL, false, true, 20, 12, 400_000L, 250_000L, 0, 4));
     }
 }

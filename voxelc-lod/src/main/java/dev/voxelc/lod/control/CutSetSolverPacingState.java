@@ -227,24 +227,6 @@ public final class CutSetSolverPacingState {
         }
     }
 
-    /**
-     * Invalidates coarsen/refine/super-refresh baselines after an outcome retry (e.g. {@code OUTCOME_MISSING_LRU})
-     * while preserving the incremental L0 dirty-ring baseline so {@code tryIncrementalL0Reconcile} does not fall
-     * back to a synchronous full-cache scan on calm-cruise frames.
-     */
-    void invalidateRetryPreservingIncrementalL0() {
-        lastL0HadUrgentRdEdge = true;
-        hasSuperRefreshState = false;
-        hasCoarsenState = false;
-        lastCoarsenTruncated = false;
-        framesSinceLastCoarsen = 0;
-        coarsenRemainingInCycle = 0;
-        hasRefineState = false;
-        lastRefineHadPending = true;
-        framesSinceLastRefine = 0;
-        refineRemainingInCycle = 0;
-    }
-
     /** Updates deterministic frame-window camera flight speed detectors at the start of each solve. */
     void updateFrameMotion(long frameIndex, LodDesiredField.CameraFieldInput camera) {
         if (fastFlightHoldFrames > 0) {

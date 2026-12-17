@@ -703,7 +703,7 @@ public final class WorldStreamingStage1Coordinator {
         int retainedCountBefore = retainedLod0Tracker.retainedCount();
         boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
         boolean hasHighPrioDirty = streamDriver.scheduler().residency().hasHighPriorityDirty();
-        int terrainPendingCount = streamDriver.scheduler().residency().dirtyCount()
+        int terrainPendingCount = streamDriver.scheduler().inRangeDirtyCount()
                 + terrainCoordinator.queuedCount()
                 + terrainCoordinator.pendingUploadCount()
                 + terrainCoordinator.currentEpochInFlightCount();

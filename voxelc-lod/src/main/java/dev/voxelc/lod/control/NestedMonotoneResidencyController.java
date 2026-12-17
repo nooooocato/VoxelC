@@ -189,7 +189,7 @@ public final class NestedMonotoneResidencyController {
                 pacingState.invalidate();
             } else if (outcomeRetryNeeded) {
                 rootScanner.invalidate();
-                pacingState.invalidateRetryPreservingIncrementalL0();
+                pacingState.invalidate();
             }
             if (sawFailedCap) {
                 lastFailedCapacityCount = Math.max(1, applyResult.failedCapacityCount());

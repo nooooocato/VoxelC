@@ -895,21 +895,5 @@ final class CutSetSolverRtPacingTest {
         assertEquals(CutSetSolverPacingState.WARM_INTERLEAVE_CRUISE_DERIVED_UPGRADE_CAP, calmUploads.size(),
                 "Calm interleaved cruise must cap derived->native upgrades at 4/tick");
         assertTrue(calmPending[0], "Capped derived->native upgrades must mark pendingWork=true");
-
-        // 4. Outcome-retry invalidation preserves incremental L0 dirty ring (0 extra fullL0Reconciles).
-        InMemoryHorizonArenaOracle arena = new InMemoryHorizonArenaOracle(
-                new InMemoryHorizonArenaOracle.PoolCapacities(400_000L, 60_000L, 4_096, 2_048, 4_096), 3, true);
-        NestedMonotoneResidencyController ctrl = new NestedMonotoneResidencyController(arena);
-        ColumnEmptyMaskTable mask = new ColumnEmptyMaskTable();
-        LodDesiredField.CameraFieldInput c = cam(8.0, 8.0, 4, 24, 2, false);
-        ctrl.stepFrame(1L, c, mask, ds);
-        long fullBefore = ctrl.pacingState().fullL0Reconciles();
-        long incBefore = ctrl.pacingState().incrementalL0Reconciles();
-        ctrl.pacingState().invalidateRetryPreservingIncrementalL0();
-        mask.setSectionState(2, 4, 0, true, false);
-        ctrl.stepFrame(2L, c, mask, ds);
-        assertEquals(fullBefore, ctrl.pacingState().fullL0Reconciles(),
-                "Retry invalidation preserving incremental L0 must not force a full L0 scan");
-        assertTrue(ctrl.pacingState().incrementalL0Reconciles() > incBefore);
     }
 }

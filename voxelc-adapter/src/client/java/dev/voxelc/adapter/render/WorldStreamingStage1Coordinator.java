@@ -746,11 +746,12 @@ public final class WorldStreamingStage1Coordinator {
             }
             if (!streamingFrozen && frameIndex != lastUnfreezeReconcileFrame) {
                 long stage1Elapsed = nanoTimeSupplier.getAsLong() - stage1StartNanos;
+                int retainedAfter = retainedLod0Tracker.retainedCount();
                 boolean deferRetention = !bypassEnvelope
-                        && !movedChunk
-                        && retainedLod0Tracker.retainedCount() == retainedCountBefore
-                        && retainedLod0Tracker.retainedCount() <= 64
-                        && stage1Elapsed > STAGE1_RETENTION_DEFER_THRESHOLD_NANOS
+                        && retainedAfter == retainedCountBefore
+                        && retainedAfter <= 64
+                        && ((!movedChunk && stage1Elapsed > STAGE1_RETENTION_DEFER_THRESHOLD_NANOS)
+                                || (movedChunk && retainedAfter == 0 && stage1Elapsed > 350_000L))
                         && consecutiveRetentionDefers < MAX_CONSECUTIVE_RETENTION_DEFERS;
                 if (deferRetention) {
                     consecutiveRetentionDefers++;

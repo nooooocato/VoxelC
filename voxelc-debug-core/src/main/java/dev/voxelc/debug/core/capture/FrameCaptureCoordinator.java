@@ -62,11 +62,21 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
 
     /** Arms a new cold-path capture session to execute on the next rendered World (+ optional Hand) frame. */
     public synchronized CompletableFuture<CaptureSnapshot> armCapture(CaptureRequest request) {
+        return armCapture(request, null);
+    }
+
+    /**
+     * Arms a new cold-path capture session with an optional Render-Thread callback invoked at the
+     * exact moment the capture binds to its World frame (strictly after Stage 1 residency updates
+     * and before GPU buffer/image copies, guaranteeing 0-frame CPU/GPU audit skew).
+     */
+    public synchronized CompletableFuture<CaptureSnapshot> armCapture(
+            CaptureRequest request, Runnable onFrameBound) {
         Objects.requireNonNull(request, "request");
         if (closed) {
             return CompletableFuture.failedFuture(new IllegalStateException("FrameCaptureCoordinator is closed"));
         }
-        CaptureSession session = new CaptureSession(request);
+        CaptureSession session = new CaptureSession(request, onFrameBound);
         armedQueue.addLast(session);
         hasArmed = true;
         return session.future();
@@ -176,6 +186,7 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
             return;
         }
         session.bindFrame(frameIndex, sizing.width(), sizing.height(), target.colorPrecision(), sizing.hiZMipCount());
+        session.runOnFrameBound();
         CapturePassTimestampRecorder.TimestampSlot tsSlot =
                 passTimestampRecorder.beginWorldFrame(cmd, stagingPool, frameIndex);
         session.setTimestampSlot(tsSlot);
@@ -248,6 +259,7 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
             return;
         }
         session.bindFrame(frameIndex, sizing.width(), sizing.height(), target.colorPrecision(), sizing.hiZMipCount());
+        session.runOnFrameBound();
         captureSink.bind(session, sizing, target, copyRecorder);
         activeFrameSession = session;
         executor.setCaptureHook(captureSink);

@@ -74,7 +74,7 @@ public final class CowSectionStreamDriver {
     /** Bounded radial poll batch cap on warm moving frames (avoids scoring/cancelling 48 slots when 6-16 fit in budget). */
     private static final int WARM_STEADY_POLL_BATCH_CAP = 16;
     /** Max non-sync-edit high-priority snapshots allowed past {@code captureBudgetNanos} on warm frames. */
-    private static final int WARM_MAX_HIGH_PRIO_OVER_BUDGET = 2;
+    private static final int WARM_MAX_HIGH_PRIO_OVER_BUDGET = 1;
     /** Tighter unlit column drain cap on warm moving frames (prevents chunk-arrival bursts before snapshot budget). */
     private static final int WARM_MOVING_UNLIT_COLUMNS_PER_FRAME = 4;
     /** Warm moving-frame time cap ({@code 80 us}) on unlit loaded-column draining after at least 1 column drains. */

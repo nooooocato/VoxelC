@@ -132,12 +132,20 @@ final class SectionUploadQueues {
         }
     }
 
+    private static long mixedColumnKey(int cx, int cz) {
+        // Bijective SplitMix64 on packed column key eliminates diagonal cx == cz XOR-hash treeification in CHM.
+        long z = PackedNodeKey.columnKey(0, cx, cz);
+        z = (z ^ (z >>> 30)) * 0xbf58476d1ce4e5b9L;
+        z = (z ^ (z >>> 27)) * 0x94d049bb133111ebL;
+        return z ^ (z >>> 31);
+    }
+
     long assignSectionSeq(long epoch, TerrainCoordinator.SectionCoordKey key) {
         EpochTracker tracker = currentTracker;
         if (tracker.epoch != epoch) {
             return -1L;
         }
-        long colKey = PackedNodeKey.columnKey(0, key.x(), key.z());
+        long colKey = mixedColumnKey(key.x(), key.z());
         long seq = enqueueSeq.incrementAndGet();
         ColumnSeqs col = tracker.latestSeqByColumn.get(colKey);
         if (col == null) {
@@ -155,7 +163,7 @@ final class SectionUploadQueues {
         if (seq <= 0L) {
             return true;
         }
-        ColumnSeqs col = tracker.latestSeqByColumn.get(PackedNodeKey.columnKey(0, key.x(), key.z()));
+        ColumnSeqs col = tracker.latestSeqByColumn.get(mixedColumnKey(key.x(), key.z()));
         return col != null && col.get(key.y()) == seq;
     }
 
@@ -285,7 +293,7 @@ final class SectionUploadQueues {
 
     void purgeChunkColumn(int chunkX, int chunkZ, CameraSectionPriorityQueue priorityQueue) {
         EpochTracker tracker = currentTracker;
-        tracker.latestSeqByColumn.remove(PackedNodeKey.columnKey(0, chunkX, chunkZ));
+        tracker.latestSeqByColumn.remove(mixedColumnKey(chunkX, chunkZ));
         priorityQueue.removeChunkColumn(
                 chunkX, chunkZ, q -> decrementTracked(q.epoch(), q.sectionX(), q.sectionY(), q.sectionZ()));
         purgeColumnFromQueue(syncPendingUploads, syncPendingUploadCount, null, chunkX, chunkZ);

@@ -390,9 +390,16 @@ final class PalettedSectionFastReader {
     }
 
     /** Fast border slice copy avoiding volatile {@code data} reloads, edge/corner palette copies, and per-voxel division. */
-    @SuppressWarnings("unchecked")
     static boolean tryCopyNeighborBorderStates(
             PalettedContainer<BlockState> src, int dx, int dy, int dz, BlockState[] dst) {
+        return tryCopyNeighborBorderStates(src, dx, dy, dz, dst, null);
+    }
+
+    /** Fast border slice copy avoiding volatile {@code data} reloads, edge/corner palette copies, and ThreadLocal hits. */
+    @SuppressWarnings("unchecked")
+    static boolean tryCopyNeighborBorderStates(
+            PalettedContainer<BlockState> src, int dx, int dy, int dz,
+            BlockState[] dst, BlockState[] paletteScratch) {
         if (!AVAILABLE || src == null) {
             return false;
         }
@@ -421,7 +428,7 @@ final class PalettedSectionFastReader {
             long mask = (1L << bits) - 1L;
             if (sum >= 2) {
                 // Edges (16 voxels) and corners (1 voxel): never copy up to 256 palette entries!
-                copyEdgeOrCornerBorderRaw(raw, bits, valuesPerLong, mask, palette, dx, dy, dz, dst);
+                copyEdgeOrCornerBorderRaw(raw, bits, valuesPerLong, mask, palette, dx, dy, dz, sum, dst);
                 return true;
             }
             BlockState[] palTable = null;
@@ -431,7 +438,8 @@ final class PalettedSectionFastReader {
                 if (palSize > POOLED_PALETTE_CAP) {
                     return false;
                 }
-                palTable = BORDER_PALETTE_SCRATCH.get();
+                palTable = (paletteScratch != null && paletteScratch.length >= POOLED_PALETTE_CAP)
+                        ? paletteScratch : BORDER_PALETTE_SCRATCH.get();
                 for (int i = 0; i < palSize; i++) {
                     palTable[i] = palette.valueFor(i);
                 }
@@ -604,27 +612,82 @@ final class PalettedSectionFastReader {
 
     private static void copyEdgeOrCornerBorderRaw(
             long[] raw, int bits, int valuesPerLong, long mask,
-            Palette<BlockState> palette, int dx, int dy, int dz, BlockState[] dst) {
-        int lx0 = dx < 0 ? -1 : (dx > 0 ? 16 : 0), lx1 = dx < 0 ? -1 : (dx > 0 ? 16 : 15);
-        int ly0 = dy < 0 ? -1 : (dy > 0 ? 16 : 0), ly1 = dy < 0 ? -1 : (dy > 0 ? 16 : 15);
-        int lz0 = dz < 0 ? -1 : (dz > 0 ? 16 : 0), lz1 = dz < 0 ? -1 : (dz > 0 ? 16 : 15);
+            Palette<BlockState> palette, int dx, int dy, int dz, int sum, BlockState[] dst) {
         boolean global = palette instanceof GlobalPalette<?>;
+        if (sum == 3) {
+            int srcIdx = ((dy < 0 ? 15 : 0) << 8) | ((dz < 0 ? 15 : 0) << 4) | (dx < 0 ? 15 : 0);
+            int id = readRawIndex(raw, bits, valuesPerLong, mask, srcIdx);
+            dst[1728 + ((dx > 0 ? 4 : 0) | (dy > 0 ? 2 : 0) | (dz > 0 ? 1 : 0))] =
+                    resolvePaletteDirect(palette, global, id);
+            return;
+        }
+        int dstBase;
+        int srcStart;
+        int srcStride;
+        if (dx == 0) {
+            int yLocal = dy < 0 ? 15 : 0;
+            int zLocal = dz < 0 ? 15 : 0;
+            dstBase = 1536 + (((dy < 0 ? 0 : 2) + (dz < 0 ? 0 : 1)) << 4);
+            if (bits == 4) {
+                copyEdgeXBits4(raw[(yLocal << 4) | zLocal], palette, global, dst, dstBase);
+                return;
+            }
+            srcStart = (yLocal << 8) | (zLocal << 4);
+            srcStride = 1;
+        } else if (dy == 0) {
+            dstBase = 1536 + ((4 + (dx < 0 ? 0 : 2) + (dz < 0 ? 0 : 1)) << 4);
+            srcStart = ((dz < 0 ? 15 : 0) << 4) | (dx < 0 ? 15 : 0);
+            srcStride = 256;
+        } else {
+            dstBase = 1536 + ((8 + (dx < 0 ? 0 : 2) + (dy < 0 ? 0 : 1)) << 4);
+            srcStart = ((dy < 0 ? 15 : 0) << 8) | (dx < 0 ? 15 : 0);
+            srcStride = 16;
+        }
+        BlockState pal0 = null;
         int lastId = -1;
         BlockState lastState = AIR_STATE;
-        for (int ly = ly0; ly <= ly1; ly++) {
-            int yOff = (ly & 15) << 8;
-            for (int lz = lz0; lz <= lz1; lz++) {
-                int yzOff = yOff | ((lz & 15) << 4);
-                for (int lx = lx0; lx <= lx1; lx++) {
-                    int id = readRawIndex(raw, bits, valuesPerLong, mask, yzOff | (lx & 15));
-                    if (id != lastId) {
-                        lastId = id;
-                        lastState = global ? Block.BLOCK_STATE_REGISTRY.byId(id) : palette.valueFor(id);
-                    }
-                    dst[CowSectionSnapshot.borderIndex(lx, ly, lz)] = lastState;
+        for (int i = 0, srcIdx = srcStart; i < 16; i++, srcIdx += srcStride) {
+            int id = readRawIndex(raw, bits, valuesPerLong, mask, srcIdx);
+            if (id == 0) {
+                if (pal0 == null) pal0 = resolvePaletteDirect(palette, global, 0);
+                dst[dstBase + i] = pal0;
+            } else {
+                if (id != lastId) {
+                    lastId = id;
+                    lastState = resolvePaletteDirect(palette, global, id);
                 }
+                dst[dstBase + i] = lastState;
             }
         }
+    }
+
+    private static void copyEdgeXBits4(
+            long word, Palette<BlockState> palette, boolean global, BlockState[] dst, int dstBase) {
+        if (word == 0L) {
+            Arrays.fill(dst, dstBase, dstBase + 16, resolvePaletteDirect(palette, global, 0));
+            return;
+        }
+        BlockState pal0 = null;
+        int lastId = -1;
+        BlockState lastState = AIR_STATE;
+        for (int lx = 0; lx < 16; lx++) {
+            int id = (int) (word & 0xFL);
+            word >>>= 4;
+            if (id == 0) {
+                if (pal0 == null) pal0 = resolvePaletteDirect(palette, global, 0);
+                dst[dstBase + lx] = pal0;
+            } else {
+                if (id != lastId) {
+                    lastId = id;
+                    lastState = resolvePaletteDirect(palette, global, id);
+                }
+                dst[dstBase + lx] = lastState;
+            }
+        }
+    }
+
+    private static BlockState resolvePaletteDirect(Palette<BlockState> palette, boolean global, int id) {
+        return global ? Block.BLOCK_STATE_REGISTRY.byId(id) : palette.valueFor(id);
     }
 
     private static void fillBorderUniform(BlockState u, int dx, int dy, int dz, int sum, BlockState[] dst) {
@@ -634,16 +697,16 @@ final class PalettedSectionFastReader {
             Arrays.fill(dst, base, base + 256, u);
             return;
         }
-        int lx0 = dx < 0 ? -1 : (dx > 0 ? 16 : 0), lx1 = dx < 0 ? -1 : (dx > 0 ? 16 : 15);
-        int ly0 = dy < 0 ? -1 : (dy > 0 ? 16 : 0), ly1 = dy < 0 ? -1 : (dy > 0 ? 16 : 15);
-        int lz0 = dz < 0 ? -1 : (dz > 0 ? 16 : 0), lz1 = dz < 0 ? -1 : (dz > 0 ? 16 : 15);
-        for (int ly = ly0; ly <= ly1; ly++) {
-            for (int lz = lz0; lz <= lz1; lz++) {
-                for (int lx = lx0; lx <= lx1; lx++) {
-                    dst[CowSectionSnapshot.borderIndex(lx, ly, lz)] = u;
-                }
-            }
+        if (sum == 2) {
+            int base = dx == 0
+                    ? 1536 + (((dy < 0 ? 0 : 2) + (dz < 0 ? 0 : 1)) << 4)
+                    : (dy == 0
+                            ? 1536 + ((4 + (dx < 0 ? 0 : 2) + (dz < 0 ? 0 : 1)) << 4)
+                            : 1536 + ((8 + (dx < 0 ? 0 : 2) + (dy < 0 ? 0 : 1)) << 4));
+            Arrays.fill(dst, base, base + 16, u);
+            return;
         }
+        dst[1728 + ((dx > 0 ? 4 : 0) | (dy > 0 ? 2 : 0) | (dz > 0 ? 1 : 0))] = u;
     }
 
     /** Fast-path biome copy handling both uniform sections and direct {@link SimpleBitStorage} unpacking. */
@@ -671,11 +734,27 @@ final class PalettedSectionFastReader {
             int bits = storage.getBits();
             if (bits == 0 || (!(palette instanceof GlobalPalette<?>) && palette.getSize() == 1)) {
                 Holder<Biome> u = palette.valueFor(0);
+                if (qx0 == qx1) {
+                    int xCol = qx0 + offXz;
+                    if (qy0 == qy1 && qz0 == qz1) {
+                        dst[(qy0 + 1) * slice + (qz0 + offXz) * dimXz + xCol] = u;
+                    } else {
+                        for (int qy = qy0; qy <= qy1; qy++) {
+                            int yBase = (qy + 1) * slice + xCol;
+                            for (int qz = qz0; qz <= qz1; qz++) {
+                                dst[yBase + (qz + offXz) * dimXz] = u;
+                            }
+                        }
+                    }
+                    return true;
+                }
+                int xStart = qx0 + offXz;
+                int xEnd = qx1 + offXz + 1;
                 for (int qy = qy0; qy <= qy1; qy++) {
                     int yBase = (qy + 1) * slice;
                     for (int qz = qz0; qz <= qz1; qz++) {
                         int rowBase = yBase + (qz + offXz) * dimXz;
-                        Arrays.fill(dst, rowBase + qx0 + offXz, rowBase + qx1 + offXz + 1, u);
+                        Arrays.fill(dst, rowBase + xStart, rowBase + xEnd, u);
                     }
                 }
                 return true;
@@ -686,6 +765,7 @@ final class PalettedSectionFastReader {
             long[] raw = sbs.getRaw();
             int valuesPerLong = 64 / bits;
             long mask = (1L << bits) - 1L;
+            Holder<Biome> pal0 = null;
             int lastId = -1;
             Holder<Biome> lastBiome = null;
             for (int qy = qy0; qy <= qy1; qy++) {
@@ -696,11 +776,18 @@ final class PalettedSectionFastReader {
                     int yzOff = yOff | ((qz & 3) << 2);
                     for (int qx = qx0; qx <= qx1; qx++) {
                         int id = readRawIndex(raw, bits, valuesPerLong, mask, yzOff | (qx & 3));
-                        if (id != lastId) {
+                        Holder<Biome> b;
+                        if (id == 0) {
+                            if (pal0 == null) pal0 = palette.valueFor(0);
+                            b = pal0;
+                        } else if (id == lastId) {
+                            b = lastBiome;
+                        } else {
                             lastId = id;
                             lastBiome = palette.valueFor(id);
+                            b = lastBiome;
                         }
-                        dst[rowBase + (qx + offXz)] = lastBiome;
+                        dst[rowBase + (qx + offXz)] = b;
                     }
                 }
             }

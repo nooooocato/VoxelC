@@ -17,6 +17,8 @@ import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.LongSupplier;
 
 /**
  * Zero-allocation primitive state machine tracking unloaded {@code L0_LIVE} chunk columns retained in
@@ -50,6 +52,8 @@ public final class RetainedLod0HandoffTracker {
     private static final double ACTIVE_FLIGHT_SPEED_THRESHOLD = 4.0;
     private static final double ACTIVE_FLIGHT_MIN_STEP_SQ = 0.06 * 0.06;
     private static final int ACTIVE_FLIGHT_HOLD_FRAMES = 60;
+    /** Rate-independent wall-clock active-flight hold floor ({@code 1.5 s}) bridging 300+ FPS probe/audit gaps. */
+    static final long ACTIVE_FLIGHT_HOLD_NANOS = 1_500_000_000L;
     private static final long ABSENT_FRAME = Long.MIN_VALUE;
     private static final long UNSTAMPED_FRAME = Long.MIN_VALUE + 1L;
 
@@ -95,11 +99,18 @@ public final class RetainedLod0HandoffTracker {
     private final long[] swapSavedEmptyHi = new long[MAX_SWAP_CANDIDATES_PER_FRAME];
     private final long[] pressureEvictKeys = new long[MAX_PRESSURE_COLUMN_EVICTS_PER_FRAME];
     private final long[] pressureEvictScores = new long[MAX_PRESSURE_COLUMN_EVICTS_PER_FRAME];
+    private final LongSupplier nanoTimeSupplier;
     private double lastCamX = Double.NaN;
     private double lastCamZ = Double.NaN;
     private int movingFlightHoldFrames;
+    private long movingFlightHoldDeadlineNanos = Long.MIN_VALUE;
 
     public RetainedLod0HandoffTracker() {
+        this(System::nanoTime);
+    }
+
+    RetainedLod0HandoffTracker(LongSupplier nanoTimeSupplier) {
+        this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier");
         retainedFirstFrame.defaultReturnValue(ABSENT_FRAME);
         swapRetryNotBeforeFrame.defaultReturnValue(Long.MIN_VALUE);
         swapRetryAttempts.defaultReturnValue(0);
@@ -126,7 +137,9 @@ public final class RetainedLod0HandoffTracker {
 
     /** Returns {@code true} while smooth-flight retention hold is active (cleared immediately on teleport). */
     public boolean isActivelyMoving() {
-        return movingFlightHoldFrames > 0;
+        return movingFlightHoldFrames > 0
+                || (movingFlightHoldDeadlineNanos != Long.MIN_VALUE
+                        && nanoTimeSupplier.getAsLong() < movingFlightHoldDeadlineNanos);
     }
 
     /** Returns {@code true} iff at least one retained column already has RAM-loaded {@code L1} data ready to swap. */
@@ -151,6 +164,7 @@ public final class RetainedLod0HandoffTracker {
         lastCamX = Double.NaN;
         lastCamZ = Double.NaN;
         movingFlightHoldFrames = 0;
+        movingFlightHoldDeadlineNanos = Long.MIN_VALUE;
     }
 
     /**
@@ -230,16 +244,26 @@ public final class RetainedLod0HandoffTracker {
                 ? 0.0
                 : ((fieldInput.camX() - lastCamX) * (fieldInput.camX() - lastCamX)
                         + (fieldInput.camZ() - lastCamZ) * (fieldInput.camZ() - lastCamZ));
+        long nowNanos = nanoTimeSupplier.getAsLong();
         boolean teleported = !Double.isNaN(lastCamX) && moveDistSq >= TELEPORT_THRESHOLD_SQ;
         if (teleported) {
             movingFlightHoldFrames = 0;
+            movingFlightHoldDeadlineNanos = Long.MIN_VALUE;
         } else if (cameraSpeedBlocksPerSec >= ACTIVE_FLIGHT_SPEED_THRESHOLD
                 || (cameraSpeedBlocksPerSec < 0.0 && moveDistSq >= ACTIVE_FLIGHT_MIN_STEP_SQ)) {
             movingFlightHoldFrames = ACTIVE_FLIGHT_HOLD_FRAMES;
-        } else if (movingFlightHoldFrames > 0) {
-            movingFlightHoldFrames--;
+            movingFlightHoldDeadlineNanos = nowNanos + ACTIVE_FLIGHT_HOLD_NANOS;
+        } else {
+            if (movingFlightHoldFrames > 0) {
+                movingFlightHoldFrames--;
+            }
+            if (movingFlightHoldDeadlineNanos != Long.MIN_VALUE && nowNanos >= movingFlightHoldDeadlineNanos) {
+                movingFlightHoldDeadlineNanos = Long.MIN_VALUE;
+            }
         }
-        boolean activelyMoving = !teleported && movingFlightHoldFrames > 0
+        boolean holdActive = movingFlightHoldFrames > 0
+                || (movingFlightHoldDeadlineNanos != Long.MIN_VALUE && nowNanos < movingFlightHoldDeadlineNanos);
+        boolean activelyMoving = !teleported && holdActive
                 && arenaBridge.maxArenaPoolUtilization() < VmaRegionArena.PRESSURE_LOW_WATER;
         int warmMaxKeepCheb = Math.min(
                 Math.max(2, horizonMaxDist) + 2,
@@ -256,7 +280,7 @@ public final class RetainedLod0HandoffTracker {
             } else {
                 pruneReloadedStrandedAndExpired(
                         frameIndex, fieldInput, camCx, camCz, minSecY, maxSecY, liveRdDist, horizonMaxDist,
-                        frustumPlanes, teleported, activelyMoving, diskCache, l0Mask, arenaBridge,
+                        teleported, activelyMoving, diskCache, l0Mask, arenaBridge,
                         isLiveLoadedInWorld, isArchiveInFlight);
                 evictRetainedUnderVramPressure(
                         frameIndex, liveRdDist, camCx, camCz, fieldInput, frustumPlanes, l0Mask, arenaBridge);
@@ -303,7 +327,6 @@ public final class RetainedLod0HandoffTracker {
             int maxSecY,
             int liveRdDist,
             int horizonMaxDist,
-            float[] frustumPlanes,
             boolean teleported,
             boolean activelyMoving,
             VclodRegionDiskCache diskCache,
@@ -342,13 +365,7 @@ public final class RetainedLod0HandoffTracker {
                 it.remove();
                 swapRetryNotBeforeFrame.remove(colKey);
                 swapRetryAttempts.remove(colKey);
-                boolean outOfFrustum = frustumPlanes != null && !isColumnInFrustum(
-                        frustumPlanes, cx, minSecY, maxSecY, cz,
-                        fieldInput.camX(), fieldInput.camY(), fieldInput.camZ());
-                if (outOfFrustum
-                        && (cheb > maxKeepCheb
-                                || (cheb > liveRdDist + 2
-                                        && hasAnyActiveLod1InColumn(arenaBridge, cx, minSecY, maxSecY, cz)))) {
+                if (cheb > maxKeepCheb) {
                     l0Mask.removeColumn(cx, cz);
                     arenaBridge.evictChunkColumn(cx, cz);
                 }
@@ -368,19 +385,6 @@ public final class RetainedLod0HandoffTracker {
                 it.remove();
                 swapRetryNotBeforeFrame.remove(colKey);
                 swapRetryAttempts.remove(colKey);
-                arenaBridge.evictChunkColumn(cx, cz);
-                continue;
-            }
-            if (cheb > liveRdDist + 2
-                    && frustumPlanes != null
-                    && !isColumnInFrustum(
-                            frustumPlanes, cx, minSecY, maxSecY, cz,
-                            fieldInput.camX(), fieldInput.camY(), fieldInput.camZ())
-                    && hasAnyActiveLod1InColumn(arenaBridge, cx, minSecY, maxSecY, cz)) {
-                it.remove();
-                swapRetryNotBeforeFrame.remove(colKey);
-                swapRetryAttempts.remove(colKey);
-                l0Mask.removeColumn(cx, cz);
                 arenaBridge.evictChunkColumn(cx, cz);
                 continue;
             }
@@ -688,10 +692,8 @@ public final class RetainedLod0HandoffTracker {
                         boolean wasKnown = isBitSet(savedKnownLo, savedKnownHi, off);
                         boolean wasEmpty = isBitSet(savedEmptyLo, savedEmptyHi, off);
                         boolean restoredKnown = isBitSet(restoreKnownLo, restoreKnownHi, off);
-                        int sy = savedMinY + off;
-                        if (!restoredKnown && ((wasKnown && !wasEmpty)
-                                || hasActiveHorizonCovering(arenaBridge, cx, sy, cz))) {
-                            arenaBridge.evictLod0Section(cx, sy, cz);
+                        if (wasKnown && !wasEmpty && !restoredKnown) {
+                            arenaBridge.evictLod0Section(cx, savedMinY + off, cz);
                         }
                     }
                 }
@@ -757,29 +759,6 @@ public final class RetainedLod0HandoffTracker {
         VclodCodec.RegionEntry entry = diskCache.findSectionInRam(PackedNodeKey.packLod0(cx, sy, cz), (byte) 1);
         return entry == null
                 || (entry.packedVoxelQuads().length == 0 && entry.macroCards16().length == 0);
-    }
-
-    private static boolean isColumnInFrustum(
-            float[] frustumPlanes, int cx, int minSecY, int maxSecY, int cz,
-            double camX, double camY, double camZ) {
-        float minX = (float) (((long) cx << 4) - camX);
-        float minY = (float) (((long) minSecY << 4) - camY);
-        float minZ = (float) (((long) cz << 4) - camZ);
-        float maxY = (float) (((long) (maxSecY + 1) << 4) - camY);
-        return SectionFrustumCuller.intersectsRelativeAabb(
-                frustumPlanes, minX, minY, minZ, minX + 16.0f, maxY, minZ + 16.0f);
-    }
-
-    private static boolean hasAnyActiveLod1InColumn(
-            ArenaBridge arenaBridge, int cx, int minSecY, int maxSecY, int cz) {
-        for (int sy = minSecY; sy <= maxSecY; sy++) {
-            long l0Canon = PackedNodeKey.packLod0(cx, sy, cz);
-            if (arenaBridge.isNodeActiveInArena(PackedNodeKey.withTier(l0Canon, ResidencyTier.L1_2M))
-                    || arenaBridge.isNodeActiveInArena(PackedNodeKey.withTier(l0Canon, ResidencyTier.L1_1M))) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static boolean hasActiveHorizonCovering(ArenaBridge arenaBridge, int cx, int sy, int cz) {

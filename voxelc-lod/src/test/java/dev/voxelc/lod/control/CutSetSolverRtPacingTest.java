@@ -587,4 +587,83 @@ final class CutSetSolverRtPacingTest {
         assertTrue(arena.isActive(l1Key2m) || arena.isActive(l1Key1m),
                 "L0 removal after pure additions must still immediately unhide/backfill L1 with zero hole");
     }
+
+    @Test
+    void flightDetectorSeparatesCruise30msFromFast45msAndSprint90ms() {
+        CutSetSolverPacingState cruise = new CutSetSolverPacingState();
+        // Simulate 30 m/s cruise (3.0 m step every 12 frames @ 120 FPS): must stay in CRUISE!
+        double z = 0.0;
+        for (long f = 1L; f <= 120L; f++) {
+            if (f % 12L == 0L) {
+                z += 3.0;
+            }
+            cruise.updateFrameMotion(f, cam(0.0, z, 12, 128, 4, false));
+            assertFalse(cruise.isFastFlightActive(), "30 m/s cruise must not falsely engage fastFlight on frame " + f);
+            assertFalse(cruise.isSprintFlightActive(), "30 m/s cruise must not falsely engage sprintFlight on frame " + f);
+        }
+        assertEquals(CutSetSolverPacingState.WARM_CRUISE_URGENT_VACATED_CAP,
+                cruise.warmUrgentVacatedUploadCap(1_000_000L));
+        assertEquals(Integer.MAX_VALUE, cruise.warmUrgentVacatedUploadCap(0L));
+
+        // 45 m/s cold flight (4.5 m step) engages fastFlight without over-triggering sprintFlight.
+        CutSetSolverPacingState fast45 = new CutSetSolverPacingState();
+        fast45.updateFrameMotion(1L, cam(0.0, 0.0, 12, 128, 4, false));
+        fast45.updateFrameMotion(2L, cam(0.0, 4.5, 12, 128, 4, false));
+        assertTrue(fast45.isFastFlightActive(), "45 m/s flight must engage fastFlight");
+        assertFalse(fast45.isSprintFlightActive(), "Single 4.5 m step must not over-trigger sprintFlight");
+        assertEquals(CutSetSolverPacingState.WARM_FAST_URGENT_VACATED_CAP,
+                fast45.warmUrgentVacatedUploadCap(1_000_000L));
+
+        // 90 m/s sprint flight (9.0 m step) engages both fastFlight and sprintFlight.
+        CutSetSolverPacingState sprint90 = new CutSetSolverPacingState();
+        sprint90.updateFrameMotion(1L, cam(0.0, 0.0, 12, 128, 4, false));
+        sprint90.updateFrameMotion(2L, cam(0.0, 9.0, 12, 128, 4, false));
+        assertTrue(sprint90.isFastFlightActive());
+        assertTrue(sprint90.isSprintFlightActive());
+    }
+
+    @Test
+    void primitiveLongHashSetScalarPromotionBloomAndRemovePreserveExactSemantics() {
+        PrimitiveLongHashSet set = new PrimitiveLongHashSet(8);
+        assertTrue(set.isEmpty());
+        // Scalar mode (size <= 4) including Long.MIN_VALUE sentinel.
+        assertTrue(set.add(10L));
+        assertTrue(set.add(Long.MIN_VALUE));
+        assertTrue(set.add(30L));
+        assertFalse(set.add(10L));
+        assertTrue(set.contains(10L) && set.contains(Long.MIN_VALUE) && set.contains(30L));
+        assertFalse(set.contains(40L));
+        assertTrue(set.remove(10L));
+        assertFalse(set.contains(10L));
+        assertEquals(2, set.size());
+
+        // Promote past 4 elements into hash table + Bloom filter.
+        for (long k = 100L; k < 200L; k++) {
+            assertTrue(set.add(k));
+        }
+        assertTrue(set.contains(Long.MIN_VALUE));
+        assertTrue(set.contains(30L));
+        for (long k = 100L; k < 200L; k++) {
+            assertTrue(set.contains(k));
+        }
+        for (long k = 300L; k < 400L; k++) {
+            assertFalse(set.contains(k));
+        }
+        // Remove invalidates Bloom cleanly with zero false negatives on remaining keys.
+        for (long k = 100L; k < 150L; k++) {
+            assertTrue(set.remove(k));
+            assertFalse(set.contains(k));
+        }
+        for (long k = 150L; k < 200L; k++) {
+            assertTrue(set.contains(k));
+        }
+        assertTrue(set.remove(Long.MIN_VALUE));
+        assertFalse(set.contains(Long.MIN_VALUE));
+        assertEquals(51, set.size());
+        set.clearAndTrim(16);
+        assertTrue(set.isEmpty());
+        assertFalse(set.contains(175L));
+        assertTrue(set.add(999L));
+        assertTrue(set.contains(999L));
+    }
 }

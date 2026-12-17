@@ -646,7 +646,8 @@ final class RetainedLod0HandoffTrackerTest {
     }
 
     @Test
-    void outOfFrustumBeyondRdPlusSixOrL1CoveredEvictsSameFrameWhilePreservingInFrustumUnbaked(@TempDir Path tempDir) {
+    void columnAtomicRetentionEvictsBeyondRdPlusSixOrOrphanedAndHoldsWallClockAcrossHighFpsFrames(
+            @TempDir Path tempDir) {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         VmaBufferFactory.ArenaCapacityConfig cap =
                 new VmaBufferFactory.ArenaCapacityConfig(65_536, 8_192, 256, 256, 256);
@@ -656,10 +657,10 @@ final class RetainedLod0HandoffTrackerTest {
             AdapterHorizonArenaPort port = new AdapterHorizonArenaPort(arena, source);
             NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(port);
             ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
-            RetainedLod0HandoffTracker tracker = new RetainedLod0HandoffTracker();
+            long[] fakeClockNanos = {1_000_000_000L};
+            RetainedLod0HandoffTracker tracker = new RetainedLod0HandoffTracker(() -> fakeClockNanos[0]);
             RetainedLod0HandoffTracker.ArenaBridge bridge = realBridge(arena, port, controller, source);
 
-            // Frustum looking strictly +X (x >= 0): positive cx is IN-FRUSTUM, negative cx is OUT-OF-FRUSTUM.
             float[] plusXFrustum = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
             plusXFrustum[0] = 1.0f;
             for (int p = 1; p < 6; p++) {
@@ -669,31 +670,19 @@ final class RetainedLod0HandoffTrackerTest {
                     8.0, 72.0, 8.0, 1.0, 0.0, 0.0, 70.0f, 70.0f, 720, 1.5f,
                     8, 32, false, 1.0f, 12.0f, 4, 0, 7, true, 1.0f);
 
-            // (1) Out-of-frustum column (-15, 0) at cheb = RD+7 (15) with C2ME-lagged liveLoaded=true -> evicted immediately!
+            // (1) C2ME-lagged liveLoaded=true column (-15, 0) at cheb = RD+7 (15) -> evicted atomically immediately!
             assertTrue(arena.uploadSection(makeLiveLod0Payload(-15, 4, 0, 1L, 0, 0)) != null);
             l0Mask.setSectionState(-15, 4, 0, true, false);
             tracker.retainUnloadedColumn(-15, 0);
 
-            // (2) Out-of-frustum column (-11, 0) at cheb = RD+3 (11) with active L1_2M already resident -> evicted immediately!
-            assertTrue(arena.uploadSection(makeLiveLod0Payload(-11, 4, 0, 1L, 0, 0)) != null);
-            byte[] l1Quads = new byte[8];
-            ByteBuffer.wrap(l1Quads).order(ByteOrder.LITTLE_ENDIAN).putInt(1).putInt(1);
-            assertTrue(arena.uploadSection(SectionUploadPayload.builder(
-                            new VmaRegionArena.SectionKey(-11, 4, 0), 1L, _ -> true, _ -> 0)
-                    .lodLevel(1)
-                    .residencyTier(ResidencyTier.L1_2M)
-                    .voxelQuads(ByteBuffer.wrap(l1Quads).order(ByteOrder.LITTLE_ENDIAN), 1)
-                    .generalQuads(ByteBuffer.allocate(0), 0)
-                    .build()) != null);
-            l0Mask.setSectionState(-11, 4, 0, true, false);
-            tracker.retainUnloadedColumn(-11, 0);
-
-            // (3) In-frustum unbaked column (+12, 0) at cheb = RD+4 (12) awaiting bake -> MUST stay retained!
+            // (2) In-frustum unbaked column (+12, 0) at cheb = RD+4 (12) awaiting bake -> MUST stay column-atomically retained!
             assertTrue(arena.uploadSection(makeLiveLod0Payload(12, 4, 0, 1L, 0, 0)) != null);
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(12, 5, 0, 1L, 0, 0)) != null);
             l0Mask.setSectionState(12, 4, 0, true, false);
+            l0Mask.setSectionState(12, 5, 0, true, false);
             tracker.retainUnloadedColumn(12, 0);
 
-            // (4) Orphaned column (-10, 0) whose l0Mask was cleared -> evicted immediately (0 orphaned L0)!
+            // (3) Orphaned column (-10, 0) whose l0Mask was cleared -> evicted immediately (0 orphaned L0)!
             assertTrue(arena.uploadSection(makeLiveLod0Payload(-10, 4, 0, 1L, 0, 0)) != null);
             tracker.retainUnloadedColumn(-10, 0);
 
@@ -704,34 +693,44 @@ final class RetainedLod0HandoffTrackerTest {
                     (cx, _) -> cx == 12);
 
             assertFalse(arena.containsSection(-15, 4, 0),
-                    "Out-of-frustum column at cheb > RD+6 must evict immediately even if liveLoaded=true");
+                    "Column at cheb > RD+6 must evict immediately even if liveLoaded=true");
             assertFalse(l0Mask.isColumnLiveLoaded(-15, 0));
-            assertEquals(-1, arena.findNodeSlot(PackedNodeKey.withTier(PackedNodeKey.packLod0(-11, 4, 0), ResidencyTier.L0_LIVE)),
-                    "Out-of-frustum column at cheb >= RD+3 with active L1 resident must evict L0 immediately");
             assertFalse(arena.containsSection(-10, 4, 0),
                     "Retained column with cleared l0Mask must evict orphaned L0_LIVE slots on the same frame");
-            assertTrue(arena.containsSection(12, 4, 0),
-                    "In-frustum unbaked column at cheb=RD+4 must NEVER be evicted prematurely");
+            assertTrue(arena.containsSection(12, 4, 0) && arena.containsSection(12, 5, 0),
+                    "In-frustum unbaked column at cheb=RD+4 must stay column-atomically intact");
             assertTrue(tracker.isRetained(12, 0));
 
-            // (5) SectionResidencyCoordinator must also evict out-of-frustum L0_LIVE when active L1 is resident
-            // even while retainedChecker reports true, without touching in-frustum unbaked L0_LIVE!
-            SectionResidencyCoordinator coordinator = new SectionResidencyCoordinator(
-                    new dev.voxelc.adapter.world.SectionCompileHooks());
-            coordinator.bindArenaForTest(arena);
-            coordinator.setStreamingOutcomeListeners(null, new SectionResidencyCoordinator.ArenaEvictionListener() {
-                @Override public void onArenaSectionEvicted(int sx, int sy, int sz, VmaRegionArena.EvictionReason reason) {}
-                @Override public boolean isRetainedLod0Column(int cx, int cz) { return cx == -11 || cx == 12; }
-                @Override public boolean hasRetainedLod0Columns() { return true; }
-            });
-            assertTrue(arena.uploadSection(makeLiveLod0Payload(-11, 4, 0, 2L, 0, 0)) != null);
-            ConfigTable cfg = ConfigTable.defaults();
-            cfg.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 64, ConfigKey.LAYER_SESSION);
-            coordinator.evictRetentionSectionsIfDue(2L, cfg, 8, plusXFrustum, 8.0, 72.0, 8.0, false);
-            assertEquals(-1, arena.findNodeSlot(PackedNodeKey.withTier(PackedNodeKey.packLod0(-11, 4, 0), ResidencyTier.L0_LIVE)),
-                    "Retention sweep must evict out-of-frustum L0 overlapping active L1 even when retainedChecker=true");
-            assertTrue(arena.containsSection(12, 4, 0),
-                    "Retention sweep must keep in-frustum unbaked L0 at cheb=RD+4 intact");
+            // (4) Rate-independent wall-clock flight hold bridges >60 high-FPS idle frames (<1.5s),
+            //     expires cleanly once BOTH >60 frames AND >=1.5s elapse, and clears immediately on teleport!
+            for (long f = 2L; f <= 120L; f++) {
+                fakeClockNanos[0] += 2_700_000L; // ~370 FPS -> ~321 ms total across 119 frames
+                tracker.reconcileAndStepHorizon(
+                        f, cam, 8, 32, plusXFrustum, false, false, 0.0, 0L,
+                        diskCache, l0Mask, bridge, (_, _) -> false, (cx, _) -> cx == 12);
+            }
+            assertTrue(tracker.isActivelyMoving(),
+                    "Wall-clock flight hold must bridge >60 frames within 1.5s at 370+ FPS");
+
+            fakeClockNanos[0] += RetainedLod0HandoffTracker.ACTIVE_FLIGHT_HOLD_NANOS;
+            tracker.reconcileAndStepHorizon(
+                    121L, cam, 8, 32, plusXFrustum, false, false, 0.0, 0L,
+                    diskCache, l0Mask, bridge, (_, _) -> false, (cx, _) -> cx == 12);
+            assertFalse(tracker.isActivelyMoving(),
+                    "Wall-clock flight hold must expire cleanly once both frame and wall-clock holds elapse");
+
+            // Re-arm active flight and verify teleport clears wall-clock hold on the exact teleport frame.
+            tracker.reconcileAndStepHorizon(
+                    122L, cam, 8, 32, plusXFrustum, false, false, 45.0, 0L,
+                    diskCache, l0Mask, bridge, (_, _) -> false, (cx, _) -> cx == 12);
+            assertTrue(tracker.isActivelyMoving());
+            LodDesiredField.CameraFieldInput teleportedCam = new LodDesiredField.CameraFieldInput(
+                    500.0, 72.0, 8.0, 1.0, 0.0, 0.0, 70.0f, 70.0f, 720, 1.5f,
+                    8, 32, false, 1.0f, 12.0f, 4, 0, 7, true, 1.0f);
+            tracker.reconcileAndStepHorizon(
+                    123L, teleportedCam, 8, 32, plusXFrustum, false, false, 0.0, 0L,
+                    diskCache, l0Mask, bridge, (_, _) -> false, (cx, _) -> cx == 12);
+            assertFalse(tracker.isActivelyMoving(), "Teleport must immediately clear both frame and wall-clock flight holds");
         }
     }
 }

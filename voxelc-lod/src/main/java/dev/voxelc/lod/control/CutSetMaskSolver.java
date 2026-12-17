@@ -5,9 +5,8 @@ import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.schema.layout.ResidencyTier;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -98,7 +97,7 @@ public final class CutSetMaskSolver {
     ) {
     }
 
-    private record CoarsenColumnGroup(
+    record CoarsenColumnGroup(
             List<CoarsenCandidate> members,
             boolean distanceEligible,
             int nodeShift,
@@ -245,8 +244,11 @@ public final class CutSetMaskSolver {
         // Phase 4: Pass-through COW halo re-bake, DERIVED->NATIVE upgrades, and re-rolled super-node COW refreshes.
         CutSetCowReplacementPlanner.passThroughCowReplacements(
                 cowReplacementTickets, cache, retireSet, unhideSet, hideSet, uploads, plannedUploads);
+        int maxDerivedUpgrades = pacing != null
+                ? pacing.maxDerivedUpgradesPerFrame(CutSetCowReplacementPlanner.MAX_UPGRADES_PER_FRAME)
+                : CutSetCowReplacementPlanner.MAX_UPGRADES_PER_FRAME;
         CutSetCowReplacementPlanner.upgradeDerivedNodesToNative(
-                frameIndex, cache, dataSource, retireSet, unhideSet, hideSet, plannedHides,
+                frameIndex, cache, dataSource, maxDerivedUpgrades, retireSet, unhideSet, hideSet, plannedHides,
                 uploads, plannedUploads, pendingWork);
         if (pacing == null ? dataRevisionChanged : pacing.shouldRefreshUpdatedSuperNodes(dataRev, dataRevisionChanged)) {
             boolean done = CutSetCowReplacementPlanner.refreshUpdatedSuperNodesInPlace(
@@ -324,7 +326,10 @@ public final class CutSetMaskSolver {
                 : new CutSetDelta(frameIndex, worldEpoch, uploads, hideKeys, unhideKeys, retireKeys);
 
         return new SolvePlan(
-                delta, List.copyOf(plannedUploads), List.copyOf(plannedHides), List.copyOf(plannedReparents),
+                delta,
+                plannedUploads.isEmpty() ? List.of() : Collections.unmodifiableList(plannedUploads),
+                plannedHides.isEmpty() ? List.of() : Collections.unmodifiableList(plannedHides),
+                plannedReparents.isEmpty() ? List.of() : Collections.unmodifiableList(plannedReparents),
                 unhideKeys, retireKeys, retireReadyFrame,
                 stats[0], stats[1], stats[2], stats[3], pendingWork[0]);
     }
@@ -445,7 +450,7 @@ public final class CutSetMaskSolver {
         if (pacing != null && !pacing.shouldRunFullCoarsenSweep(camera, radii, directive)) {
             return zoomExtraCount;
         }
-        List<CoarsenColumnGroup> coarsenGroups = groupCoarsenCandidatesByColumn(
+        List<CoarsenColumnGroup> coarsenGroups = CutSetTreeQueries.groupCoarsenCandidatesByColumn(
                 CutSetTreeQueries.collectCoarsenCandidates(
                         cache, camera, radii, mask, dataSource, directive, pacing, solveDeadlineNanos,
                         descScratch, desiredScratch, retireSet, unhideSet));
@@ -507,43 +512,6 @@ public final class CutSetMaskSolver {
             pacing.recordCoarsenSweep(camera, radii, coarsenTruncated);
         }
         return zoomExtraCount;
-    }
-
-    private static List<CoarsenColumnGroup> groupCoarsenCandidatesByColumn(List<CoarsenCandidate> candidates) {
-        if (candidates.isEmpty()) {
-            return List.of();
-        }
-        Map<Long, List<CoarsenCandidate>> byCol = new LinkedHashMap<>();
-        for (CoarsenCandidate cand : candidates) {
-            long colKey = horizontalColumnGroupKey(cand.parent().canonicalKey, false);
-            byCol.computeIfAbsent(colKey, _ -> new ArrayList<>(4)).add(cand);
-        }
-        List<CoarsenColumnGroup> groups = new ArrayList<>(byCol.size());
-        for (List<CoarsenCandidate> members : byCol.values()) {
-            boolean anyDist = false;
-            boolean anyZoom = false;
-            double maxDist = Double.NEGATIVE_INFINITY;
-            int shift = members.get(0).parent().nodeShift;
-            for (CoarsenCandidate c : members) {
-                anyDist |= c.distanceEligible();
-                anyZoom |= c.zoomBoosted();
-                if (c.distMeters() > maxDist) {
-                    maxDist = c.distMeters();
-                }
-            }
-            groups.add(new CoarsenColumnGroup(members, anyDist, shift, maxDist, anyZoom));
-        }
-        groups.sort((a, b) -> {
-            if (a.distanceEligible() != b.distanceEligible()) {
-                return a.distanceEligible() ? -1 : 1;
-            }
-            int cmpShift = Integer.compare(a.nodeShift(), b.nodeShift());
-            if (cmpShift != 0) {
-                return cmpShift;
-            }
-            return Double.compare(b.maxDistMeters(), a.maxDistMeters());
-        });
-        return groups;
     }
 
     private static int processUrgentRdEdgeUpdates(

@@ -184,9 +184,12 @@ public final class NestedMonotoneResidencyController {
             rollbackExecuted = (flags & OUTCOME_FLAG_ROLLBACK) != 0;
             boolean sawFailedCap = (flags & OUTCOME_FLAG_FAILED_CAPACITY) != 0;
             outcomeRetryNeeded = (flags & OUTCOME_FLAG_RETRY_NEEDED) != 0;
-            if (rollbackExecuted || outcomeRetryNeeded) {
+            if (rollbackExecuted) {
                 rootScanner.invalidate();
                 pacingState.invalidate();
+            } else if (outcomeRetryNeeded) {
+                rootScanner.invalidate();
+                pacingState.invalidateRetryPreservingIncrementalL0();
             }
             if (sawFailedCap) {
                 lastFailedCapacityCount = Math.max(1, applyResult.failedCapacityCount());

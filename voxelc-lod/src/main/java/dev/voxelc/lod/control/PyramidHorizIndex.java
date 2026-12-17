@@ -11,13 +11,14 @@ import java.util.List;
  */
 final class PyramidHorizIndex {
 
-    private static final int DIRTY_NODE_RING_CAP = 1024;
+    private static final int DIRTY_NODE_RING_CAP = 4096;
     private static final int DIRTY_NODE_RING_MASK = DIRTY_NODE_RING_CAP - 1;
 
     private long[] keys = new long[128];
     private PyramidResidencyCache.NodeEntry[] heads = new PyramidResidencyCache.NodeEntry[128];
     private int columnCount;
     private final ArrayList<PyramidResidencyCache.NodeEntry> dormantSuperEntries = new ArrayList<>(64);
+    private final ArrayList<PyramidResidencyCache.NodeEntry> derivedEntries = new ArrayList<>(16);
     private final long[] dirtyNodeRing = new long[DIRTY_NODE_RING_CAP];
     private long dirtyNodeWriteSeq;
 
@@ -28,6 +29,10 @@ final class PyramidHorizIndex {
             dormantSuperEntries.get(i).dormantSuperIndex = -1;
         }
         dormantSuperEntries.clear();
+        for (int i = 0, n = derivedEntries.size(); i < n; i++) {
+            derivedEntries.get(i).derivedIndex = -1;
+        }
+        derivedEntries.clear();
         dirtyNodeWriteSeq += DIRTY_NODE_RING_CAP + 1L;
     }
 
@@ -139,6 +144,29 @@ final class PyramidHorizIndex {
 
     List<PyramidResidencyCache.NodeEntry> dormantSuperEntries() {
         return dormantSuperEntries;
+    }
+
+    void trackDerived(PyramidResidencyCache.NodeEntry e, boolean shouldTrack) {
+        if (shouldTrack) {
+            if (e.derivedIndex < 0) {
+                e.derivedIndex = derivedEntries.size();
+                derivedEntries.add(e);
+            }
+        } else if (e.derivedIndex >= 0) {
+            int idx = e.derivedIndex;
+            int lastIdx = derivedEntries.size() - 1;
+            if (idx != lastIdx) {
+                PyramidResidencyCache.NodeEntry moved = derivedEntries.get(lastIdx);
+                derivedEntries.set(idx, moved);
+                moved.derivedIndex = idx;
+            }
+            derivedEntries.remove(lastIdx);
+            e.derivedIndex = -1;
+        }
+    }
+
+    List<PyramidResidencyCache.NodeEntry> derivedEntries() {
+        return derivedEntries;
     }
 
     void recordDirtyNode(long tieredKey) {

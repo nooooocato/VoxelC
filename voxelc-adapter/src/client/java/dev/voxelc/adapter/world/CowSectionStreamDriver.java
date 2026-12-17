@@ -401,6 +401,11 @@ public final class CowSectionStreamDriver {
         return inFlightArchiveColumns.contains(PackedNodeKey.columnKey(0, chunkX, chunkZ));
     }
 
+    /** Returns the number of live chunk columns currently queued/running for column-atomic {@code L1} archiving. */
+    public int inFlightArchiveCount() {
+        return inFlightArchiveColumns.size();
+    }
+
     /**
      * Marks the containing section (and any {@code ±1} face/edge/corner neighbor sections when the
      * edited block lies on a {@code 0} or {@code 15} section boundary) as high-priority dirty so

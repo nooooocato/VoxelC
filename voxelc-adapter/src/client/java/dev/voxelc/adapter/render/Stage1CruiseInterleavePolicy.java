@@ -19,6 +19,10 @@ final class Stage1CruiseInterleavePolicy {
 
     /** Horizontal flight speed threshold ({@code 38 m/s}) separating calm cruise from fast/sprint flight. */
     static final double FAST_BYPASS_SPEED_MPS = 38.0;
+    /** Cold terrain streaming backlog ({@code > 512} pending sections) bypassing calm cruise interleaving to {@code RUN_BOTH + FULL}. */
+    static final int COLD_TERRAIN_PENDING_BYPASS_THRESHOLD = 512;
+    /** Cold horizon archive/near-ring backlog ({@code > 16} pending jobs) bypassing calm cruise interleaving to {@code RUN_BOTH + FULL}. */
+    static final int COLD_HORIZON_BACKLOG_BYPASS_THRESHOLD = 16;
     /** Retained column count above which the solver/handoff phase takes immediate priority during cruise. */
     static final int RETAINED_SOLVER_PRIORITY_THRESHOLD = 64;
     /** Maximum consecutive skipped snapshot frames before yielding one snapshot frame (prevents border-jiggle starvation). */
@@ -143,7 +147,7 @@ final class Stage1CruiseInterleavePolicy {
         return cachedHorizSpeedMps;
     }
 
-    /** Stateless decision helper for Stage-1 cruise interleaving. */
+    /** Stateless decision helper for Stage-1 cruise interleaving (zero cold-backlog convenience overload). */
     static PhasePlan decidePhase(
             long frameIndex,
             boolean streamingFrozen,
@@ -154,12 +158,32 @@ final class Stage1CruiseInterleavePolicy {
             boolean hasHighPrioDirty,
             boolean movedChunk,
             int retainedCount) {
+        return decidePhase(
+                frameIndex, streamingFrozen, initialBootstrap, inTeleportGrace,
+                maxArenaUtil, speedBlocksPerSec, hasHighPrioDirty, movedChunk, retainedCount, 0, 0);
+    }
+
+    /** Stateless decision helper for Stage-1 cruise interleaving with cold streaming backlog bypass. */
+    static PhasePlan decidePhase(
+            long frameIndex,
+            boolean streamingFrozen,
+            boolean initialBootstrap,
+            boolean inTeleportGrace,
+            double maxArenaUtil,
+            double speedBlocksPerSec,
+            boolean hasHighPrioDirty,
+            boolean movedChunk,
+            int retainedCount,
+            int terrainPendingCount,
+            int horizonBacklogCount) {
         if (streamingFrozen
                 || initialBootstrap
                 || inTeleportGrace
                 || maxArenaUtil >= VmaRegionArena.PRESSURE_LOW_WATER
                 || speedBlocksPerSec >= FAST_BYPASS_SPEED_MPS
-                || hasHighPrioDirty) {
+                || hasHighPrioDirty
+                || terrainPendingCount > COLD_TERRAIN_PENDING_BYPASS_THRESHOLD
+                || horizonBacklogCount > COLD_HORIZON_BACKLOG_BYPASS_THRESHOLD) {
             return PhasePlan.RUN_BOTH;
         }
         if (movedChunk || retainedCount > RETAINED_SOLVER_PRIORITY_THRESHOLD) {
@@ -179,9 +203,28 @@ final class Stage1CruiseInterleavePolicy {
             boolean hasHighPrioDirty,
             boolean movedChunk,
             int retainedCount) {
+        return selectPhase(
+                frameIndex, streamingFrozen, initialBootstrap, inTeleportGrace,
+                maxArenaUtil, speedBlocksPerSec, hasHighPrioDirty, movedChunk, retainedCount, 0, 0);
+    }
+
+    /** Stateful wrapper enforcing {@link #MAX_CONSECUTIVE_SNAPSHOT_SKIPS} with cold streaming backlog bypass. */
+    PhasePlan selectPhase(
+            long frameIndex,
+            boolean streamingFrozen,
+            boolean initialBootstrap,
+            boolean inTeleportGrace,
+            double maxArenaUtil,
+            double speedBlocksPerSec,
+            boolean hasHighPrioDirty,
+            boolean movedChunk,
+            int retainedCount,
+            int terrainPendingCount,
+            int horizonBacklogCount) {
         PhasePlan plan = decidePhase(
                 frameIndex, streamingFrozen, initialBootstrap, inTeleportGrace,
-                maxArenaUtil, speedBlocksPerSec, hasHighPrioDirty, movedChunk, retainedCount);
+                maxArenaUtil, speedBlocksPerSec, hasHighPrioDirty, movedChunk, retainedCount,
+                terrainPendingCount, horizonBacklogCount);
         if (plan == PhasePlan.SOLVER_ONLY && consecutiveSnapshotSkips >= MAX_CONSECUTIVE_SNAPSHOT_SKIPS) {
             consecutiveSnapshotSkips = 0;
             return PhasePlan.SNAPSHOT_ONLY;
@@ -223,8 +266,21 @@ final class Stage1CruiseInterleavePolicy {
     }
 
     /**
-     * Pure decision helper for deferring {@code evictRetentionSectionsIfDue} so calm chunk-crossing
-     * {@code COARSEN_AND_HANDOFF} frames hand the retention sweep cleanly to {@code REFINE_AND_RETENTION}.
+     * Returns {@code true} when {@code pruneL0EmptyMaskOutsideRadius} should run on the solver frame
+     * ({@code FULL} or {@code retainedAfter > 64}); calm interleaved {@code COARSEN_AND_HANDOFF} and
+     * {@code REFINE_AND_RETENTION} ticks offload pruning to the alternating even {@code SNAPSHOT_ONLY} frame.
+     */
+    static boolean shouldPruneL0MaskOnSolverFrame(
+            CutSetSolverPacingState.CruiseSolverPhase solverPhase, int retainedAfter) {
+        return solverPhase == CutSetSolverPacingState.CruiseSolverPhase.FULL
+                || retainedAfter > RETAINED_SOLVER_PRIORITY_THRESHOLD;
+    }
+
+    /**
+     * Pure decision helper for deferring {@code evictRetentionSectionsIfDue} off calm interleaved
+     * {@code COARSEN_AND_HANDOFF} and {@code REFINE_AND_RETENTION} frames onto the alternating even
+     * {@link PhasePlan#SNAPSHOT_ONLY} frame while keeping {@code FULL}, bypass, high-retained, and
+     * anti-starvation sweeps immediate.
      */
     static boolean shouldDeferRetentionSweep(
             CutSetSolverPacingState.CruiseSolverPhase solverPhase,
@@ -241,7 +297,7 @@ final class Stage1CruiseInterleavePolicy {
                 || consecutiveRetentionDefers >= maxConsecutiveDefers) {
             return false;
         }
-        if (solverPhase == CutSetSolverPacingState.CruiseSolverPhase.COARSEN_AND_HANDOFF) {
+        if (solverPhase != CutSetSolverPacingState.CruiseSolverPhase.FULL) {
             return true;
         }
         return retainedAfter == retainedBefore

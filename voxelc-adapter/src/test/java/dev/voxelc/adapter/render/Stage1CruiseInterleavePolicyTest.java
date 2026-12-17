@@ -185,19 +185,64 @@ final class Stage1CruiseInterleavePolicyTest {
         assertEquals(CruiseSolverPhase.FULL,
                 policy.selectSolverPhase(Stage1CruiseInterleavePolicy.PhasePlan.SOLVER_ONLY, false, 65));
 
-        // Retention sweep deferral: Phase A defers to Phase B even when retainedCount changed on chunk crossing,
-        // while bypassEnvelope, retained > 64, max defer cap, and light Phase B / FULL ticks run immediately.
+        // Retention sweep deferral: BOTH calm interleaved phases (COARSEN_AND_HANDOFF and REFINE_AND_RETENTION)
+        // defer retention sweeps & L0 mask pruning onto the alternating even SNAPSHOT_ONLY frame, while
+        // bypassEnvelope, retained > 64, max defer cap, and FULL ticks run immediately.
         assertTrue(Stage1CruiseInterleavePolicy.shouldDeferRetentionSweep(
                 CruiseSolverPhase.COARSEN_AND_HANDOFF, false, true, 20, 12, 100_000L, 250_000L, 0, 4));
+        assertTrue(Stage1CruiseInterleavePolicy.shouldDeferRetentionSweep(
+                CruiseSolverPhase.REFINE_AND_RETENTION, false, false, 12, 12, 120_000L, 250_000L, 1, 4));
         assertFalse(Stage1CruiseInterleavePolicy.shouldDeferRetentionSweep(
                 CruiseSolverPhase.COARSEN_AND_HANDOFF, true, true, 20, 12, 100_000L, 250_000L, 0, 4));
         assertFalse(Stage1CruiseInterleavePolicy.shouldDeferRetentionSweep(
-                CruiseSolverPhase.COARSEN_AND_HANDOFF, false, true, 70, 65, 100_000L, 250_000L, 0, 4));
+                CruiseSolverPhase.REFINE_AND_RETENTION, false, false, 70, 65, 100_000L, 250_000L, 0, 4));
         assertFalse(Stage1CruiseInterleavePolicy.shouldDeferRetentionSweep(
-                CruiseSolverPhase.COARSEN_AND_HANDOFF, false, true, 20, 12, 100_000L, 250_000L, 4, 4));
-        assertFalse(Stage1CruiseInterleavePolicy.shouldDeferRetentionSweep(
-                CruiseSolverPhase.REFINE_AND_RETENTION, false, false, 12, 12, 120_000L, 250_000L, 1, 4));
+                CruiseSolverPhase.REFINE_AND_RETENTION, false, false, 20, 12, 100_000L, 250_000L, 4, 4));
         assertFalse(Stage1CruiseInterleavePolicy.shouldDeferRetentionSweep(
                 CruiseSolverPhase.FULL, false, true, 20, 12, 400_000L, 250_000L, 0, 4));
+
+        assertFalse(Stage1CruiseInterleavePolicy.shouldPruneL0MaskOnSolverFrame(
+                CruiseSolverPhase.COARSEN_AND_HANDOFF, 12));
+        assertFalse(Stage1CruiseInterleavePolicy.shouldPruneL0MaskOnSolverFrame(
+                CruiseSolverPhase.REFINE_AND_RETENTION, 64));
+        assertTrue(Stage1CruiseInterleavePolicy.shouldPruneL0MaskOnSolverFrame(
+                CruiseSolverPhase.REFINE_AND_RETENTION, 65));
+        assertTrue(Stage1CruiseInterleavePolicy.shouldPruneL0MaskOnSolverFrame(
+                CruiseSolverPhase.FULL, 0));
+    }
+
+    @Test
+    void coldStreamingBacklogForcesRunBothAndFullEvenAtZeroSpeedWhileWarmCruiseStaysInterleaved() {
+        Stage1CruiseInterleavePolicy policy = new Stage1CruiseInterleavePolicy();
+
+        // Cold RD=16 C2ME yawSweep / post-flight settle: horizSpeed == 0, terrainPendingCount > 512 -> RUN_BOTH + FULL!
+        for (int pending : new int[]{Stage1CruiseInterleavePolicy.COLD_TERRAIN_PENDING_BYPASS_THRESHOLD + 1, 14_937}) {
+            Stage1CruiseInterleavePolicy.PhasePlan planEven = policy.selectPhase(
+                    0L, false, false, false, 0.40, 0.0, false, false, 0, pending, 0);
+            Stage1CruiseInterleavePolicy.PhasePlan planOdd = policy.selectPhase(
+                    1L, false, false, false, 0.40, 0.0, false, false, 0, pending, 0);
+            assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.RUN_BOTH, planEven);
+            assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.RUN_BOTH, planOdd);
+            assertEquals(CruiseSolverPhase.FULL, policy.selectSolverPhase(planEven, false, 0));
+            assertEquals(CruiseSolverPhase.FULL, policy.selectSolverPhase(planOdd, false, 0));
+        }
+
+        // Cold horizon archive / near-ring backlog (> 16) at zero speed -> RUN_BOTH + FULL!
+        for (int horizonBacklog : new int[]{Stage1CruiseInterleavePolicy.COLD_HORIZON_BACKLOG_BYPASS_THRESHOLD + 1, 64}) {
+            Stage1CruiseInterleavePolicy.PhasePlan plan = policy.selectPhase(
+                    2L, false, false, false, 0.40, 0.0, false, false, 0, 0, horizonBacklog);
+            assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.RUN_BOTH, plan);
+            assertEquals(CruiseSolverPhase.FULL, policy.selectSolverPhase(plan, false, 0));
+        }
+
+        // Warm e2a-live seg1 cruise (30 m/s, terrainPending <= 512, horizonBacklog <= 16) remains 100% interleaved!
+        assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.SNAPSHOT_ONLY,
+                Stage1CruiseInterleavePolicy.decidePhase(
+                        0L, false, false, false, 0.40, 30.0, false, false, 12,
+                        Stage1CruiseInterleavePolicy.COLD_TERRAIN_PENDING_BYPASS_THRESHOLD,
+                        Stage1CruiseInterleavePolicy.COLD_HORIZON_BACKLOG_BYPASS_THRESHOLD));
+        assertEquals(Stage1CruiseInterleavePolicy.PhasePlan.SOLVER_ONLY,
+                Stage1CruiseInterleavePolicy.decidePhase(
+                        1L, false, false, false, 0.40, 30.0, false, false, 12, 200, 2));
     }
 }

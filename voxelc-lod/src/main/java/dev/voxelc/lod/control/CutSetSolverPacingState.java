@@ -62,9 +62,11 @@ public final class CutSetSolverPacingState {
     /** Max Phase-6 horizon uploads emitted per warm cruise frame (1 atomic structural group may still exceed). */
     static final int WARM_CRUISE_PHASE6_UPLOAD_CAP = 24;
     /** Max Phase-6 horizon uploads emitted per calm interleaved {@code SOLVER_ONLY} cruise tick. */
-    static final int WARM_INTERLEAVE_CRUISE_PHASE6_UPLOAD_CAP = 12;
+    static final int WARM_INTERLEAVE_CRUISE_PHASE6_UPLOAD_CAP = 6;
     /** Max Phase-6 horizon uploads emitted per warm sprint/zoom frame (90 m/s fastFlight headroom without RT bursts). */
     static final int WARM_SPRINT_PHASE6_UPLOAD_CAP = 48;
+    /** Max {@code DERIVED -> NATIVE} COW upgrades emitted per calm interleaved {@code SOLVER_ONLY} cruise tick. */
+    static final int WARM_INTERLEAVE_CRUISE_DERIVED_UPGRADE_CAP = 4;
     /** Max optional {@code L1_1M} fine-detail upgrades emitted per warm cruise frame. */
     static final int WARM_CRUISE_FINE1M_UPLOAD_CAP = 4;
     /** Max optional {@code L1_1M} fine-detail upgrades emitted per calm interleaved {@code SOLVER_ONLY} cruise tick. */
@@ -223,6 +225,24 @@ public final class CutSetSolverPacingState {
         if (missingFine1mKeys != null) {
             missingFine1mKeys.clear();
         }
+    }
+
+    /**
+     * Invalidates coarsen/refine/super-refresh baselines after an outcome retry (e.g. {@code OUTCOME_MISSING_LRU})
+     * while preserving the incremental L0 dirty-ring baseline so {@code tryIncrementalL0Reconcile} does not fall
+     * back to a synchronous full-cache scan on calm-cruise frames.
+     */
+    void invalidateRetryPreservingIncrementalL0() {
+        lastL0HadUrgentRdEdge = true;
+        hasSuperRefreshState = false;
+        hasCoarsenState = false;
+        lastCoarsenTruncated = false;
+        framesSinceLastCoarsen = 0;
+        coarsenRemainingInCycle = 0;
+        hasRefineState = false;
+        lastRefineHadPending = true;
+        framesSinceLastRefine = 0;
+        refineRemainingInCycle = 0;
     }
 
     /** Updates deterministic frame-window camera flight speed detectors at the start of each solve. */
@@ -630,6 +650,13 @@ public final class CutSetSolverPacingState {
             cap = WARM_CRUISE_PHASE6_UPLOAD_CAP;
         }
         return Math.min(budget, cap);
+    }
+
+    /** Caps {@code DERIVED -> NATIVE} COW upgrades on calm interleaved cruise ticks while leaving {@code FULL} uncapped. */
+    int maxDerivedUpgradesPerFrame(int defaultCap) {
+        return cruiseSolverPhase != CruiseSolverPhase.FULL
+                ? Math.min(defaultCap, WARM_INTERLEAVE_CRUISE_DERIVED_UPGRADE_CAP)
+                : defaultCap;
     }
 
     /** Caps optional {@code L1_1M} fine-detail uploads per warm frame while leaving bootstrap/zoom uncapped. */

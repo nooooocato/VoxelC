@@ -4,9 +4,8 @@ import dev.voxelc.lod.VclodV5Codec;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.ResidencyTier;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
+import java.util.function.ToLongFunction;
 
 /**
  * Pure stateless residency-tree queries, union-AABB L0 reconciliation, and rolling-slice
@@ -1134,6 +1133,49 @@ final class CutSetTreeQueries {
         return sawL0 ? CutSetMaskSolver.L0Coverage.ALL_L0 : CutSetMaskSolver.L0Coverage.NONE;
     }
 
+    static List<CutSetMaskSolver.CoarsenColumnGroup> groupCoarsenCandidatesByColumn(
+            List<CutSetMaskSolver.CoarsenCandidate> candidates) {
+        int n = candidates.size();
+        if (n == 0) {
+            return List.of();
+        }
+        if (n == 1) {
+            CutSetMaskSolver.CoarsenCandidate c = candidates.get(0);
+            return List.of(new CutSetMaskSolver.CoarsenColumnGroup(
+                    List.of(c), c.distanceEligible(), c.parent().nodeShift, c.distMeters(), c.zoomBoosted()));
+        }
+        List<List<CutSetMaskSolver.CoarsenCandidate>> buckets = groupByColumnKeySplitMix(
+                candidates, c -> CutSetMaskSolver.horizontalColumnGroupKey(c.parent().canonicalKey, false));
+        List<CutSetMaskSolver.CoarsenColumnGroup> groups = new ArrayList<>(buckets.size());
+        for (int b = 0, bn = buckets.size(); b < bn; b++) {
+            List<CutSetMaskSolver.CoarsenCandidate> members = buckets.get(b);
+            boolean anyDist = false;
+            boolean anyZoom = false;
+            double maxDist = Double.NEGATIVE_INFINITY;
+            int shift = members.get(0).parent().nodeShift;
+            for (int i = 0, m = members.size(); i < m; i++) {
+                CutSetMaskSolver.CoarsenCandidate c = members.get(i);
+                anyDist |= c.distanceEligible();
+                anyZoom |= c.zoomBoosted();
+                if (c.distMeters() > maxDist) {
+                    maxDist = c.distMeters();
+                }
+            }
+            groups.add(new CutSetMaskSolver.CoarsenColumnGroup(members, anyDist, shift, maxDist, anyZoom));
+        }
+        groups.sort((a, b) -> {
+            if (a.distanceEligible() != b.distanceEligible()) {
+                return a.distanceEligible() ? -1 : 1;
+            }
+            int cmpShift = Integer.compare(a.nodeShift(), b.nodeShift());
+            if (cmpShift != 0) {
+                return cmpShift;
+            }
+            return Double.compare(b.maxDistMeters(), a.maxDistMeters());
+        });
+        return groups;
+    }
+
     static List<CutSetMaskSolver.RefineColumnGroup> groupRefineCandidatesByColumn(
             List<CutSetMaskSolver.RefineCandidate> candidates) {
         int n = candidates.size();
@@ -1145,44 +1187,11 @@ final class CutSetTreeQueries {
             return List.of(new CutSetMaskSolver.RefineColumnGroup(
                     List.of(c), c.fine1mUpgrade(), c.desired().zoomBoosted(), c.desired().nearestDistMeters()));
         }
-        List<CutSetMaskSolver.RefineColumnGroup> groups;
-        if (n <= 64) {
-            long[] groupKeys = new long[n];
-            @SuppressWarnings("unchecked")
-            List<CutSetMaskSolver.RefineCandidate>[] buckets = new List[n];
-            int gCount = 0;
-            for (int i = 0; i < n; i++) {
-                CutSetMaskSolver.RefineCandidate cand = candidates.get(i);
-                long gk = CutSetMaskSolver.horizontalColumnGroupKey(cand.node().canonicalKey, cand.fine1mUpgrade());
-                int found = -1;
-                for (int g = 0; g < gCount; g++) {
-                    if (groupKeys[g] == gk) {
-                        found = g;
-                        break;
-                    }
-                }
-                if (found < 0) {
-                    found = gCount++;
-                    groupKeys[found] = gk;
-                    buckets[found] = new ArrayList<>(4);
-                }
-                buckets[found].add(cand);
-            }
-            groups = new ArrayList<>(gCount);
-            for (int g = 0; g < gCount; g++) {
-                groups.add(toRefineColumnGroup(buckets[g]));
-            }
-        } else {
-            Map<Long, List<CutSetMaskSolver.RefineCandidate>> byCol = new LinkedHashMap<>();
-            for (int i = 0; i < n; i++) {
-                CutSetMaskSolver.RefineCandidate cand = candidates.get(i);
-                long groupKey = CutSetMaskSolver.horizontalColumnGroupKey(cand.node().canonicalKey, cand.fine1mUpgrade());
-                byCol.computeIfAbsent(groupKey, _ -> new ArrayList<>(4)).add(cand);
-            }
-            groups = new ArrayList<>(byCol.size());
-            for (List<CutSetMaskSolver.RefineCandidate> members : byCol.values()) {
-                groups.add(toRefineColumnGroup(members));
-            }
+        List<List<CutSetMaskSolver.RefineCandidate>> buckets = groupByColumnKeySplitMix(
+                candidates, c -> CutSetMaskSolver.horizontalColumnGroupKey(c.node().canonicalKey, c.fine1mUpgrade()));
+        List<CutSetMaskSolver.RefineColumnGroup> groups = new ArrayList<>(buckets.size());
+        for (int b = 0, bn = buckets.size(); b < bn; b++) {
+            groups.add(toRefineColumnGroup(buckets.get(b)));
         }
         groups.sort((a, b) -> {
             // Mandatory LOD-ring refinements (L4->L3->L2->L1) strictly precede optional L1_2M->L1_1M polish
@@ -1196,6 +1205,42 @@ final class CutSetTreeQueries {
             return Double.compare(a.minDistMeters(), b.minDistMeters());
         });
         return groups;
+    }
+
+    /**
+     * Zero-boxing open-addressing SplitMix64 column grouper preserving first-seen bucket order without
+     * {@code HashMap.treeifyBin} bucket collisions along straight-Z packed column keys.
+     */
+    private static <T> List<List<T>> groupByColumnKeySplitMix(List<T> items, ToLongFunction<T> keyFn) {
+        int n = items.size();
+        int cap = Math.max(8, Integer.highestOneBit(Math.max(4, n * 2) - 1) << 1);
+        int mask = cap - 1;
+        long[] tableKeys = new long[cap];
+        int[] tableGroupPlusOne = new int[cap];
+        List<List<T>> buckets = new ArrayList<>(Math.min(n, 32));
+        for (int i = 0; i < n; i++) {
+            T item = items.get(i);
+            long gk = keyFn.applyAsLong(item);
+            int slot = PrimitiveLongHashSet.mix(gk) & mask;
+            int gIdx;
+            while (true) {
+                int encoded = tableGroupPlusOne[slot];
+                if (encoded == 0) {
+                    gIdx = buckets.size();
+                    tableKeys[slot] = gk;
+                    tableGroupPlusOne[slot] = gIdx + 1;
+                    buckets.add(new ArrayList<>(4));
+                    break;
+                }
+                if (tableKeys[slot] == gk) {
+                    gIdx = encoded - 1;
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+            buckets.get(gIdx).add(item);
+        }
+        return buckets;
     }
 
     private static CutSetMaskSolver.RefineColumnGroup toRefineColumnGroup(

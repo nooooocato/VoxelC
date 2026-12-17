@@ -700,7 +700,7 @@ final class CutSetSolverRtPacingTest {
 
         // Simulate 3.0 m 10 Hz cruise step (which activates fastFlightHoldFrames > 0) + urgent L0 removal:
         // Phase A (COARSEN_AND_HANDOFF) MUST skip non-urgent refine, keep urgent L0 backfill uncapped,
-        // and cap Phase-6 budgets to 12 / fine1m=2 / coarsenOps=64!
+        // and cap Phase-6 budgets to 6 / fine1m=2 / derivedUpgrades=4 / coarsenOps=64!
         controller.setCruiseSolverPhase(CutSetSolverPacingState.CruiseSolverPhase.COARSEN_AND_HANDOFF);
         l0Mask.removeColumn(5, 0);
         long deferredBefore = pacing.cruisePhaseDeferredRefines();
@@ -710,10 +710,13 @@ final class CutSetSolverRtPacingTest {
         assertTrue(pacing.isFastFlightActive(), "3.0 m step activates frame-motion fastFlight detector");
         assertFalse(pacing.isFastFlightBudgetOverrideActive(),
                 "Calm interleaved cruise phase must suppress fastFlight deadline override");
+        assertEquals(6, CutSetSolverPacingState.WARM_INTERLEAVE_CRUISE_PHASE6_UPLOAD_CAP);
         assertEquals(CutSetSolverPacingState.WARM_INTERLEAVE_CRUISE_PHASE6_UPLOAD_CAP,
                 pacing.capWarmPhase6Budget(64, 1L, false));
         assertEquals(CutSetSolverPacingState.WARM_INTERLEAVE_CRUISE_FINE1M_UPLOAD_CAP,
                 pacing.warmFine1mUploadCap(1L, false));
+        assertEquals(CutSetSolverPacingState.WARM_INTERLEAVE_CRUISE_DERIVED_UPGRADE_CAP,
+                pacing.maxDerivedUpgradesPerFrame(CutSetCowReplacementPlanner.MAX_UPGRADES_PER_FRAME));
         assertEquals(64, pacing.maxCoarsenOps(0));
         assertTrue(pacing.cruisePhaseDeferredRefines() > deferredBefore,
                 "COARSEN_AND_HANDOFF must defer non-urgent refine to REFINE_AND_RETENTION");
@@ -731,7 +734,7 @@ final class CutSetSolverRtPacingTest {
         assertTrue(phaseARes.coarsenCount() > 0, "COARSEN_AND_HANDOFF must execute trailing 0-B coarsening");
         assertTrue(phaseARes.emittedDelta().uploads().size()
                         <= CutSetSolverPacingState.WARM_INTERLEAVE_CRUISE_PHASE6_UPLOAD_CAP,
-                "COARSEN_AND_HANDOFF non-urgent Phase-6 root uploads must respect cap=12, got "
+                "COARSEN_AND_HANDOFF non-urgent Phase-6 root uploads must respect cap=6, got "
                         + phaseARes.emittedDelta().uploads().size());
         assertTrue(phaseARes.emittedDelta().uploads().stream().noneMatch(UploadTicket::fine1m),
                 "COARSEN_AND_HANDOFF must emit 0 non-urgent fine1m upgrades");
@@ -755,7 +758,7 @@ final class CutSetSolverRtPacingTest {
 
         int totalFine1mPhaseB = 0;
         int maxFine1mPhaseB = 0;
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < 24; i++) {
             NestedMonotoneResidencyController.StepResult phaseBRes =
                     controller.stepFrame(frame++, cruiseMoved, l0Mask, ds);
             assertEquals(0, phaseBRes.coarsenCount(),
@@ -798,12 +801,14 @@ final class CutSetSolverRtPacingTest {
                         + ", lastPending=" + (lastStep != null && lastStep.hasPendingWork())
                         + ", lastUploads=" + (lastStep != null ? lastStep.emittedDelta().uploads().size() : -1));
 
-        // FULL mode restores full 24 cruise / 48 sprint Phase-6 caps, 4/8 fine1m caps, and 128/256 coarsen caps.
+        // FULL mode restores full 24 cruise / 48 sprint Phase-6 caps, 4/8 fine1m caps, 64 derived cap, and 128/256 coarsen caps.
         controller.setCruiseSolverPhase(CutSetSolverPacingState.CruiseSolverPhase.FULL);
         assertEquals(CutSetSolverPacingState.WARM_CRUISE_PHASE6_UPLOAD_CAP,
                 pacing.capWarmPhase6Budget(64, 1L, false));
         assertEquals(CutSetSolverPacingState.WARM_CRUISE_FINE1M_UPLOAD_CAP,
                 pacing.warmFine1mUploadCap(1L, false));
+        assertEquals(CutSetCowReplacementPlanner.MAX_UPGRADES_PER_FRAME,
+                pacing.maxDerivedUpgradesPerFrame(CutSetCowReplacementPlanner.MAX_UPGRADES_PER_FRAME));
         pacing.updateFrameMotion(frame++, cruiseCam.apply(180.0, true)); // 9.0 m sprint step
         assertTrue(pacing.isFastFlightBudgetOverrideActive());
         assertEquals(CutSetSolverPacingState.WARM_SPRINT_PHASE6_UPLOAD_CAP,
@@ -811,5 +816,100 @@ final class CutSetSolverRtPacingTest {
         assertEquals(CutSetSolverPacingState.WARM_SPRINT_FINE1M_UPLOAD_CAP,
                 pacing.warmFine1mUploadCap(1L, false));
         assertEquals(256, pacing.maxCoarsenOps(0));
+    }
+
+    @Test
+    void splitMixHashSetAndStraightZColumnGroupersEliminateProbeClusteringAndDerivedUpgradeBurst() {
+        // 1. PrimitiveLongHashSet with SplitMix64 + <= 0.50 load factor on straight-Z / RD-edge packed keys:
+        PrimitiveLongHashSet rdEdgeSet = new PrimitiveLongHashSet(16);
+        for (int sx = 250; sx < 314; sx++) {
+            for (int sy = 0; sy < 4; sy++) {
+                assertTrue(rdEdgeSet.add(PackedNodeKey.withTier(PackedNodeKey.packLod0(sx, sy, 300), ResidencyTier.L1_2M)));
+            }
+        }
+        assertEquals(256, rdEdgeSet.size());
+        assertTrue(rdEdgeSet.maxProbeDistance() <= 8,
+                "SplitMix64 RD-edge set must avoid linear-probe clustering; maxProbe=" + rdEdgeSet.maxProbeDistance());
+        for (int sx = 250; sx < 314; sx++) {
+            for (int sy = 0; sy < 4; sy++) {
+                assertTrue(rdEdgeSet.contains(
+                        PackedNodeKey.withTier(PackedNodeKey.packLod0(sx, sy, 300), ResidencyTier.L1_2M)));
+            }
+            assertFalse(rdEdgeSet.contains(
+                    PackedNodeKey.withTier(PackedNodeKey.packLod0(sx, 4, 300), ResidencyTier.L1_2M)));
+        }
+
+        // 2. Straight-Z column grouping (constant sx, 256 consecutive sz x 4 vertical sy = 1024 candidates):
+        //    zero HashMap.treeifyBin collisions, exact 256 groups with 4 members each, sorted by distance.
+        PyramidResidencyCache cache = new PyramidResidencyCache();
+        List<CutSetMaskSolver.RefineCandidate> refineCands = new ArrayList<>(1_024);
+        List<CutSetMaskSolver.CoarsenCandidate> coarsenCands = new ArrayList<>(256);
+        for (int sz = 0; sz < 256; sz++) {
+            for (int sy = 0; sy < 4; sy++) {
+                long canon = PackedNodeKey.packLod0(260, sy, sz);
+                long tiered = PackedNodeKey.withTier(canon, ResidencyTier.L1_2M);
+                cache.registerResident(new UploadTicket(tiered, 1, 0, false, false, false, 8, 0, 1L),
+                        PyramidResidencyCache.NO_PARENT, PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false);
+                PyramidResidencyCache.NodeEntry entry = cache.entry(tiered);
+                LodDesiredField.DesiredNodeResult desired =
+                        new LodDesiredField.DesiredNodeResult(1, true, false, 0.0, 2.0, 50.0 + (255 - sz), 1.0);
+                refineCands.add(new CutSetMaskSolver.RefineCandidate(entry, desired, true));
+            }
+            long l2Canon = PackedNodeKey.pack(2, 65, sz, 0);
+            long l2Tiered = PackedNodeKey.withTier(l2Canon, ResidencyTier.SUPER);
+            cache.registerResident(new UploadTicket(l2Tiered, 2, 2, false, false, false, 8, 0, 1L),
+                    PyramidResidencyCache.NO_PARENT, PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN, false, false);
+            coarsenCands.add(new CutSetMaskSolver.CoarsenCandidate(
+                    cache.entry(l2Tiered), 200.0 + sz, 4, false, true));
+        }
+        List<CutSetMaskSolver.RefineColumnGroup> refGroups =
+                CutSetTreeQueries.groupRefineCandidatesByColumn(refineCands);
+        assertEquals(256, refGroups.size(), "Straight-Z refine grouping must produce 256 unique columns");
+        double prevDist = -1.0;
+        for (CutSetMaskSolver.RefineColumnGroup g : refGroups) {
+            assertEquals(4, g.members().size());
+            assertTrue(g.minDistMeters() >= prevDist, "Refine groups must sort ascending by distance");
+            prevDist = g.minDistMeters();
+        }
+        List<CutSetMaskSolver.CoarsenColumnGroup> coarseGroups =
+                CutSetTreeQueries.groupCoarsenCandidatesByColumn(coarsenCands);
+        assertEquals(256, coarseGroups.size(), "Straight-Z coarsen grouping must produce 256 unique columns");
+        assertTrue(coarseGroups.getFirst().maxDistMeters() > coarseGroups.getLast().maxDistMeters());
+
+        // 3. Derived-to-native upgrade cap: compact derivedEntries() caps REFINE_AND_RETENTION to <= 4/tick!
+        PyramidResidencyCache derivedCache = new PyramidResidencyCache();
+        for (int i = 0; i < 12; i++) {
+            long tiered = PackedNodeKey.withTier(PackedNodeKey.packLod0(i, 4, 0), ResidencyTier.L1_2M);
+            derivedCache.registerResident(new UploadTicket(tiered, 1, 0, false, true, false, 8, 0, 1L),
+                    PyramidResidencyCache.NO_PARENT, PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false);
+        }
+        assertEquals(12, derivedCache.derivedEntries().size());
+        CountingDataSource ds = new CountingDataSource(4, 4);
+        List<UploadTicket> calmUploads = new ArrayList<>();
+        List<CutSetMaskSolver.PlannedUpload> calmPlanned = new ArrayList<>();
+        boolean[] calmPending = {false};
+        CutSetCowReplacementPlanner.upgradeDerivedNodesToNative(
+                10L, derivedCache, ds, CutSetSolverPacingState.WARM_INTERLEAVE_CRUISE_DERIVED_UPGRADE_CAP,
+                new PrimitiveLongHashSet(4), new PrimitiveLongHashSet(4), new PrimitiveLongHashSet(4),
+                new ArrayList<>(), calmUploads, calmPlanned, calmPending);
+        assertEquals(CutSetSolverPacingState.WARM_INTERLEAVE_CRUISE_DERIVED_UPGRADE_CAP, calmUploads.size(),
+                "Calm interleaved cruise must cap derived->native upgrades at 4/tick");
+        assertTrue(calmPending[0], "Capped derived->native upgrades must mark pendingWork=true");
+
+        // 4. Outcome-retry invalidation preserves incremental L0 dirty ring (0 extra fullL0Reconciles).
+        InMemoryHorizonArenaOracle arena = new InMemoryHorizonArenaOracle(
+                new InMemoryHorizonArenaOracle.PoolCapacities(400_000L, 60_000L, 4_096, 2_048, 4_096), 3, true);
+        NestedMonotoneResidencyController ctrl = new NestedMonotoneResidencyController(arena);
+        ColumnEmptyMaskTable mask = new ColumnEmptyMaskTable();
+        LodDesiredField.CameraFieldInput c = cam(8.0, 8.0, 4, 24, 2, false);
+        ctrl.stepFrame(1L, c, mask, ds);
+        long fullBefore = ctrl.pacingState().fullL0Reconciles();
+        long incBefore = ctrl.pacingState().incrementalL0Reconciles();
+        ctrl.pacingState().invalidateRetryPreservingIncrementalL0();
+        mask.setSectionState(2, 4, 0, true, false);
+        ctrl.stepFrame(2L, c, mask, ds);
+        assertEquals(fullBefore, ctrl.pacingState().fullL0Reconciles(),
+                "Retry invalidation preserving incremental L0 must not force a full L0 scan");
+        assertTrue(ctrl.pacingState().incrementalL0Reconciles() > incBefore);
     }
 }

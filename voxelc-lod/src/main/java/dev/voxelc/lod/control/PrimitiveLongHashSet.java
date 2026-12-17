@@ -20,6 +20,7 @@ final class PrimitiveLongHashSet {
     private long k3;
     private long[] keys;
     private int mask;
+    private int threshold;
     private int size;
     private boolean tableActive;
     private boolean hasEmptySentinel;
@@ -106,6 +107,7 @@ final class PrimitiveLongHashSet {
             keys = new long[initialTableCap];
             Arrays.fill(keys, EMPTY);
             mask = initialTableCap - 1;
+            threshold = initialTableCap >>> 1;
         }
         long s0 = k0, s1 = k1, s2 = k2, s3 = k3;
         size = 0;
@@ -127,8 +129,8 @@ final class PrimitiveLongHashSet {
             size++;
             return true;
         }
-        if ((size + 1) * 2 >= keys.length) {
-            rehash(keys.length * 2);
+        if (size >= threshold) {
+            rehash(keys.length << 1);
         }
         long[] ks = keys;
         int m = mask;
@@ -265,6 +267,7 @@ final class PrimitiveLongHashSet {
         if (keys != null && keys.length > targetCap) {
             this.keys = null;
             this.mask = 0;
+            this.threshold = 0;
             this.tableActive = false;
             this.hasEmptySentinel = false;
             this.size = 0;
@@ -341,6 +344,26 @@ final class PrimitiveLongHashSet {
         }
         this.keys = next;
         this.mask = m;
+        this.threshold = newCap >>> 1;
+    }
+
+    /** Package-private diagnostic returning worst-case linear-probe displacement in the active hash table. */
+    int maxProbeDistance() {
+        if (!tableActive || keys == null) {
+            return 0;
+        }
+        int m = mask;
+        int worst = 0;
+        for (int i = 0; i < keys.length; i++) {
+            long k = keys[i];
+            if (k != EMPTY) {
+                int dist = (i - (mix(k) & m)) & m;
+                if (dist > worst) {
+                    worst = dist;
+                }
+            }
+        }
+        return worst;
     }
 
     private static int capacityFor(int expected) {
@@ -348,10 +371,14 @@ final class PrimitiveLongHashSet {
         return Math.max(8, Integer.highestOneBit(needed - 1) << 1);
     }
 
-    private static int mix(long key) {
-        long h = key ^ (key >>> 33);
-        h *= 0xff51afd7ed558ccdL;
-        h ^= (h >>> 33);
+    /** Bijective SplitMix64 finalizer eliminating linear-probe clustering on packed spatial keys. */
+    static int mix(long key) {
+        long h = key;
+        h ^= (h >>> 30);
+        h *= 0xbf58476d1ce4e5b9L;
+        h ^= (h >>> 27);
+        h *= 0x94d049bb133111ebL;
+        h ^= (h >>> 31);
         return (int) h;
     }
 }

@@ -46,15 +46,15 @@ public final class WorldStreamingStage1Coordinator {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
     static final double HORIZON_NEAR_SEAM_LIMIT = 0.82;
-    /** Shared Stage-1 Render-Thread wall-clock envelope ({@code 0.50 ms}) on warm steady/moving frames. */
-    static final long STAGE1_RT_BUDGET_NANOS = 500_000L;
-    static final long STAGE1_SNAP_BUDGET_CAP_NANOS = 250_000L;
+    /** Shared Stage-1 Render-Thread wall-clock envelope ({@code 0.48 ms}) on warm steady/moving frames. */
+    static final long STAGE1_RT_BUDGET_NANOS = 480_000L;
+    static final long STAGE1_SNAP_BUDGET_CAP_NANOS = 220_000L;
     static final long STAGE1_BOOTSTRAP_SNAP_BUDGET_CAP_NANOS = 450_000L;
-    static final long STAGE1_UPLOAD_BUDGET_CAP_NANOS = 250_000L;
+    static final long STAGE1_UPLOAD_BUDGET_CAP_NANOS = 180_000L;
     static final long STAGE1_BOOTSTRAP_UPLOAD_BUDGET_CAP_NANOS = 450_000L;
     static final int POST_TELEPORT_GRACE_FRAMES = 8;
     private static final long STAGE1_SOLVER_BUDGET_MIN_NANOS = 50_000L;
-    private static final long STAGE1_SOLVER_BUDGET_MAX_NANOS = 200_000L;
+    private static final long STAGE1_SOLVER_BUDGET_MAX_NANOS = 180_000L;
     private static final long STAGE1_RETENTION_DEFER_THRESHOLD_NANOS = 250_000L;
     private static final int MAX_CONSECUTIVE_RETENTION_DEFERS = 4;
 
@@ -535,6 +535,7 @@ public final class WorldStreamingStage1Coordinator {
             boolean streamingFrozen,
             StreamingFreezeState freezeState,
             int uploadBudget) {
+        long stage1StartNanos = nanoTimeSupplier.getAsLong();
         syncVclodConfig(controller.config());
         updateCoordinatorCameraState(camFrame);
         if (!streamingFrozen && freezeState.consumeReconcilePending()) {
@@ -553,7 +554,7 @@ public final class WorldStreamingStage1Coordinator {
         Minecraft mc = safeMinecraft();
         if (mc != null && mc.level != null && camFrame != null) {
             pumpWorldStreamingStage1(
-                    mc, frameIndex, frameContext, telemetryState, camFrame, dtSec, omegaDegPerSec,
+                    mc, stage1StartNanos, frameIndex, frameContext, telemetryState, camFrame, dtSec, omegaDegPerSec,
                     viewportWidth, viewportHeight, diffCompare, streamingFrozen, freezeState, uploadBudget);
         } else if (gpuSession.isArenaReady() && !streamingFrozen) {
             boolean uploaded = gpuSession.drainAndUploadSections(terrainCoordinator, uploadBudget, frameContext);
@@ -565,6 +566,7 @@ public final class WorldStreamingStage1Coordinator {
 
     private void pumpWorldStreamingStage1(
             Minecraft mc,
+            long stage1StartNanos,
             long frameIndex,
             FrameContext frameContext,
             PipelineTelemetryState telemetryState,
@@ -645,7 +647,7 @@ public final class WorldStreamingStage1Coordinator {
         }
         int camCx = Math.floorDiv((int) Math.floor(ringCamX), 16);
         int camCz = Math.floorDiv((int) Math.floor(ringCamZ), 16);
-        long stage1Deadline = frameNowNanos + STAGE1_RT_BUDGET_NANOS;
+        long stage1Deadline = stage1StartNanos + STAGE1_RT_BUDGET_NANOS;
         double maxArenaUtil = gpuSession.isArenaReady() ? gpuSession.maxArenaPoolUtilization() : 0.0;
         boolean isTeleport = lastCameraChunkX != Integer.MIN_VALUE
                 && Math.max(Math.abs(camCx - lastCameraChunkX), Math.abs(camCz - lastCameraChunkZ)) >= 4;
@@ -659,7 +661,7 @@ public final class WorldStreamingStage1Coordinator {
         boolean initialBootstrap = lastCameraChunkX == Integer.MIN_VALUE
                 || !gpuSession.isArenaReady()
                 || gpuSession.residentSections() < 256;
-        boolean bypassEnvelope = inTeleportGrace || initialBootstrap || maxArenaUtil >= VmaRegionArena.PRESSURE_LOW_WATER;
+        boolean bypassEnvelope = inTeleportGrace || initialBootstrap || maxArenaUtil >= VmaRegionArena.PRESSURE_HIGH_WATER;
 
         boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
         boolean hasHighPrioDirty = streamDriver.scheduler().residency().hasHighPriorityDirty();
@@ -716,7 +718,7 @@ public final class WorldStreamingStage1Coordinator {
                 streamDriver.pruneL0EmptyMaskOutsideRadius(camCx, camCz, maxMaskCheb);
             }
             if (!streamingFrozen && frameIndex != lastUnfreezeReconcileFrame) {
-                long stage1Elapsed = nanoTimeSupplier.getAsLong() - frameNowNanos;
+                long stage1Elapsed = nanoTimeSupplier.getAsLong() - stage1StartNanos;
                 boolean deferRetention = !bypassEnvelope
                         && stage1Elapsed > STAGE1_RETENTION_DEFER_THRESHOLD_NANOS
                         && consecutiveRetentionDefers < MAX_CONSECUTIVE_RETENTION_DEFERS;

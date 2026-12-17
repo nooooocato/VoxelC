@@ -582,14 +582,14 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                         }
                     }
                     if (chunk != null) {
-                        if (manhattan >= 2) {
-                            packEdgeOrCornerLightFromCache(
+                        if (manhattan >= 3) {
+                            CowSectionLightHaloPacker.packCornerLightFromCache(
                                     lightCache, hasSkyLight, skyListener, blockListener,
                                     ncx, nsy, ncz, sx, sy, sz, dx, dy, dz, edgeLightPos, packedLightHalo);
                             continue;
                         }
                         DataLayer directSky = (hasSkyLight && skyListener != null)
-                                ? getSkyLayerCached(lightCache, skyListener, ncx, nsy, ncz) : null;
+                                ? CowSectionLightHaloPacker.getSkyLayerCached(lightCache, skyListener, ncx, nsy, ncz) : null;
                         DataLayer skyDl;
                         boolean extrudeSky = false;
                         int uniformSky = 0;
@@ -600,7 +600,8 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                                 skyAboveResolved = true;
                             } else {
                                 if (!skyAboveResolved) {
-                                    carriedSkyDl = findSkyLayerAbove(lightCache, skyListener, ncx, nsy, ncz, maxSectionY);
+                                    carriedSkyDl = CowSectionLightHaloPacker.findSkyLayerAbove(
+                                            lightCache, skyListener, ncx, nsy, ncz, maxSectionY);
                                     carriedUniformSky = carriedSkyDl == null ? 15 : 0;
                                     skyAboveResolved = true;
                                 }
@@ -608,14 +609,14 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                                 extrudeSky = skyDl != null;
                                 uniformSky = carriedUniformSky;
                             }
-                            if (skyDl != null) {
-                                if (skyDl.isDefinitelyFilledWith(15)) { uniformSky = 15; skyDl = null; }
-                                else if (skyDl.isDefinitelyFilledWith(0)) { uniformSky = 0; skyDl = null; }
+                            if (skyDl != null && skyDl.isDefinitelyHomogenous()) {
+                                uniformSky = skyDl.get(0, 0, 0) & 0xF;
+                                skyDl = null;
                             }
                         } else {
                             skyDl = null;
                         }
-                        packNeighborLightResolved(
+                        CowSectionLightHaloPacker.packNeighborLightResolved(
                                 lightCache, skyDl, extrudeSky, uniformSky, blockListener, ncx, nsy, ncz, dx, dy, dz, packedLightHalo);
                     }
                 }
@@ -688,7 +689,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                 else if (dx == 0 && dz == 1) residentMask |= 16;
                 else if (dx == 0 && dz == -1) residentMask |= 32;
                 for (int dy = -1; dy <= 1; dy++) {
-                    packNeighborLightIntoHalo(lightCache, skyListener, blockListener, hasSkyLight,
+                    CowSectionLightHaloPacker.packNeighborLightIntoHalo(lightCache, skyListener, blockListener, hasSkyLight,
                             sx + dx, sy + dy, sz + dz, maxSectionY, dx, dy, dz, packedLightHalo);
                 }
             }
@@ -779,7 +780,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
     private static void copyNeighborBiomesIntoGrid(
             PalettedContainerRO<Holder<Biome>> src, int dx, int dy, int dz,
             int dimXz, int offXz, Holder<Biome>[] dst) {
-        if (PalettedSectionFastReader.tryCopyNeighborBiomesUniform(src, dx, dy, dz, dimXz, offXz, dst)) {
+        if (PalettedSectionFastReader.tryCopyNeighborBiomesFast(src, dx, dy, dz, dimXz, offXz, dst)) {
             return;
         }
         int qx0 = dx < 0 ? -offXz : (dx > 0 ? 4 : 0), qx1 = dx < 0 ? -1 : (dx > 0 ? 3 + offXz : 3);
@@ -830,58 +831,6 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
         return grid;
     }
 
-    private static DataLayer getSkyLayerCached(
-            FrameLightLayerCache lightCache, LayerLightEventListener skyListener, int cx, int sy, int cz) {
-        return lightCache != null
-                ? lightCache.getSkyLayerFast(skyListener, cx, sy, cz)
-                : FrameLightLayerCache.getSkyLayer(skyListener, cx, sy, cz);
-    }
-
-    private static DataLayer getBlockLayerCached(
-            FrameLightLayerCache lightCache, LayerLightEventListener blockListener, int cx, int sy, int cz) {
-        return lightCache != null
-                ? lightCache.getBlockLayerFast(blockListener, cx, sy, cz)
-                : FrameLightLayerCache.getBlockLayer(blockListener, cx, sy, cz);
-    }
-
-    private static DataLayer findSkyLayerAbove(
-            FrameLightLayerCache lightCache, LayerLightEventListener skyListener, int ncx, int nsy, int ncz, int maxSectionY) {
-        int searchTop = Math.max(nsy, maxSectionY + 1);
-        for (int upY = nsy + 1; upY <= searchTop; upY++) {
-            DataLayer above = getSkyLayerCached(lightCache, skyListener, ncx, upY, ncz);
-            if (above != null) {
-                return above;
-            }
-        }
-        return null;
-    }
-
-    private static void packNeighborLightIntoHalo(
-            FrameLightLayerCache lightCache,
-            LayerLightEventListener skyListener, LayerLightEventListener blockListener,
-            boolean hasSkyLight, int ncx, int nsy, int ncz, int maxSectionY,
-            int dx, int dy, int dz, byte[] outHalo) {
-        DataLayer skyDl = null;
-        boolean extrudeSky = false;
-        int uniformSky = 0;
-        if (hasSkyLight && skyListener != null) {
-            skyDl = getSkyLayerCached(lightCache, skyListener, ncx, nsy, ncz);
-            if (skyDl == null) {
-                int searchTop = Math.max(nsy, maxSectionY + 1);
-                for (int upY = nsy + 1; upY <= searchTop; upY++) {
-                    DataLayer above = getSkyLayerCached(lightCache, skyListener, ncx, upY, ncz);
-                    if (above != null) { skyDl = above; extrudeSky = true; break; }
-                }
-                if (skyDl == null) uniformSky = 15;
-            }
-            if (skyDl != null) {
-                if (skyDl.isDefinitelyFilledWith(15)) { uniformSky = 15; skyDl = null; }
-                else if (skyDl.isDefinitelyFilledWith(0)) { uniformSky = 0; skyDl = null; }
-            }
-        }
-        packNeighborLightResolved(lightCache, skyDl, extrudeSky, uniformSky, blockListener, ncx, nsy, ncz, dx, dy, dz, outHalo);
-    }
-
     private static BlockState[] copyCenterStatesFallback(PalettedContainer<BlockState> srcCenter) {
         BlockState[] flatCenter = acquirePooledCenterArray();
         for (int ly = 0; ly < 16; ly++) {
@@ -894,123 +843,6 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
             }
         }
         return flatCenter;
-    }
-
-    private static void packEdgeOrCornerLightFromCache(
-            FrameLightLayerCache lightCache,
-            boolean hasSkyLight,
-            LayerLightEventListener skyListener,
-            LayerLightEventListener blockListener,
-            int ncx, int nsy, int ncz,
-            int sx, int sy, int sz,
-            int dx, int dy, int dz,
-            BlockPos.MutableBlockPos pos,
-            byte[] outHalo) {
-        Object peekSky = (hasSkyLight && lightCache != null)
-                ? lightCache.peekSkyLayerFast(skyListener, ncx, nsy, ncz)
-                : FrameLightLayerCache.CACHE_MISS;
-        Object peekBlk = lightCache != null
-                ? lightCache.peekBlockLayerFast(blockListener, ncx, nsy, ncz)
-                : FrameLightLayerCache.CACHE_MISS;
-        packEdgeOrCornerLightZeroAlloc(
-                hasSkyLight, skyListener, blockListener, peekSky, peekBlk,
-                sx, sy, sz, dx, dy, dz, pos, outHalo);
-    }
-
-    private static void packEdgeOrCornerLightZeroAlloc(
-            boolean hasSkyLight,
-            LayerLightEventListener skyListener,
-            LayerLightEventListener blockListener,
-            Object peekSky,
-            Object peekBlk,
-            int sx, int sy, int sz,
-            int dx, int dy, int dz,
-            BlockPos.MutableBlockPos pos,
-            byte[] outHalo) {
-        boolean skyHit = peekSky != FrameLightLayerCache.CACHE_MISS;
-        DataLayer cachedSky = skyHit ? (DataLayer) peekSky : null;
-        boolean blkHit = peekBlk != FrameLightLayerCache.CACHE_MISS;
-        DataLayer cachedBlk = blkHit ? (DataLayer) peekBlk : null;
-        if (cachedBlk != null && cachedBlk.isDefinitelyFilledWith(0)) {
-            cachedBlk = null;
-        }
-        int baseX = sx << 4;
-        int baseY = sy << 4;
-        int baseZ = sz << 4;
-        int lx0 = dx < 0 ? -1 : (dx > 0 ? 16 : 0), lx1 = dx < 0 ? -1 : (dx > 0 ? 16 : 15);
-        int ly0 = dy < 0 ? -1 : (dy > 0 ? 16 : 0), ly1 = dy < 0 ? -1 : (dy > 0 ? 16 : 15);
-        int lz0 = dz < 0 ? -1 : (dz > 0 ? 16 : 0), lz1 = dz < 0 ? -1 : (dz > 0 ? 16 : 15);
-        for (int ly = ly0; ly <= ly1; ly++) {
-            int syLocal = ly & 15;
-            int wy = baseY + ly;
-            int yBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE;
-            for (int lz = lz0; lz <= lz1; lz++) {
-                int szLocal = lz & 15;
-                int wz = baseZ + lz;
-                int rowBase = yBase + (lz + 1) * VoxelSectionSnapshot.HALO_DIM;
-                for (int lx = lx0; lx <= lx1; lx++) {
-                    int sxLocal = lx & 15;
-                    int sky;
-                    if (!hasSkyLight || skyListener == null) {
-                        sky = 0;
-                    } else if (cachedSky != null) {
-                        sky = cachedSky.get(sxLocal, syLocal, szLocal) & 0xF;
-                    } else {
-                        pos.set(baseX + lx, wy, wz);
-                        sky = skyListener.getLightValue(pos) & 0xF;
-                    }
-                    int blk;
-                    if (blockListener == null) {
-                        blk = 0;
-                    } else if (blkHit) {
-                        blk = cachedBlk != null ? (cachedBlk.get(sxLocal, syLocal, szLocal) & 0xF) : 0;
-                    } else {
-                        pos.set(baseX + lx, wy, wz);
-                        blk = blockListener.getLightValue(pos) & 0xF;
-                    }
-                    outHalo[rowBase + lx + 1] = (byte) ((sky << 4) | blk);
-                }
-            }
-        }
-    }
-
-    private static void packNeighborLightResolved(
-            FrameLightLayerCache lightCache,
-            DataLayer skyDl, boolean extrudeSky, int uniformSky,
-            LayerLightEventListener blockListener, int ncx, int nsy, int ncz,
-            int dx, int dy, int dz, byte[] outHalo) {
-        DataLayer blkDl = blockListener != null ? getBlockLayerCached(lightCache, blockListener, ncx, nsy, ncz) : null;
-        if (blkDl != null && blkDl.isDefinitelyFilledWith(0)) blkDl = null;
-        if (skyDl == null && blkDl == null && uniformSky == 0) return;
-
-        int lx0 = dx < 0 ? -1 : (dx > 0 ? 16 : 0), lx1 = dx < 0 ? -1 : (dx > 0 ? 16 : 15);
-        int ly0 = dy < 0 ? -1 : (dy > 0 ? 16 : 0), ly1 = dy < 0 ? -1 : (dy > 0 ? 16 : 15);
-        int lz0 = dz < 0 ? -1 : (dz > 0 ? 16 : 0), lz1 = dz < 0 ? -1 : (dz > 0 ? 16 : 15);
-        if (skyDl == null && blkDl == null) {
-            byte val = (byte) (uniformSky << 4);
-            for (int ly = ly0; ly <= ly1; ly++) {
-                int yBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE;
-                for (int lz = lz0; lz <= lz1; lz++) {
-                    int rowBase = yBase + (lz + 1) * VoxelSectionSnapshot.HALO_DIM;
-                    Arrays.fill(outHalo, rowBase + lx0 + 1, rowBase + lx1 + 2, val);
-                }
-            }
-            return;
-        }
-        for (int ly = ly0; ly <= ly1; ly++) {
-            int syLocal = ly & 15, skyY = extrudeSky ? 0 : syLocal;
-            int yBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE;
-            for (int lz = lz0; lz <= lz1; lz++) {
-                int szLocal = lz & 15;
-                int rowBase = yBase + (lz + 1) * VoxelSectionSnapshot.HALO_DIM;
-                for (int lx = lx0; lx <= lx1; lx++) {
-                    int sxLocal = lx & 15;
-                    int sky = skyDl != null ? (skyDl.get(sxLocal, skyY, szLocal) & 0xF) : uniformSky;
-                    int blk = blkDl != null ? (blkDl.get(sxLocal, syLocal, szLocal) & 0xF) : 0;
-                    outHalo[rowBase + lx + 1] = (byte) ((sky << 4) | blk);
-                }
-            }
-        }
     }
 
     static void fillUnloadedHorizontalLightHalo(

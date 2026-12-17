@@ -927,6 +927,22 @@ public final class WorldSectionResidencyTable {
             RingStopPredicate stopPredicate,
             OuterRingEntryStopPredicate outerEntryStop,
             DirtyEntryVisitor visitor) {
+        forEachDirtyRadial(camSecX, camSecZ, maxChebDist, stopPredicate, outerEntryStop, 0, visitor);
+    }
+
+    /**
+     * Time/entry-bounded radial dirty iterator with optional per-outer-ring slice cap
+     * ({@code maxEntriesPerOuterRing > 0} saves the ring's rolling cursor and advances to the next
+     * Chebyshev ring so outer rings {@code r+1..maxChebDist} are never starved behind one dense ring).
+     */
+    public void forEachDirtyRadial(
+            int camSecX,
+            int camSecZ,
+            int maxChebDist,
+            RingStopPredicate stopPredicate,
+            OuterRingEntryStopPredicate outerEntryStop,
+            int maxEntriesPerOuterRing,
+            DirtyEntryVisitor visitor) {
         drainPendingWorkerEvents();
         int count = dirtyCount;
         if (count == 0) {
@@ -957,7 +973,7 @@ public final class WorldSectionResidencyTable {
                     continue;
                 }
                 int[] bucket = radialRingBuckets[r];
-                if (r <= STRICT_INNER_RADIAL_RINGS || outerEntryStop == null) {
+                if (r <= STRICT_INNER_RADIAL_RINGS || (outerEntryStop == null && maxEntriesPerOuterRing <= 0)) {
                     for (int i = 0; i < rCount; i++) {
                         int idx = bucket[i];
                         int flags = flagArr[idx] & 0xFF;
@@ -973,6 +989,7 @@ public final class WorldSectionResidencyTable {
                     cursor = 0;
                 }
                 int visited = 0;
+                boolean sliceAdvanced = false;
                 for (int k = 0; k < rCount; k++) {
                     int pos = cursor + k;
                     if (pos >= rCount) {
@@ -984,13 +1001,22 @@ public final class WorldSectionResidencyTable {
                         continue;
                     }
                     visitor.accept(keyArr[idx], flags, genArr[idx], lodArr[idx]);
-                    if ((++visited & 15) == 0 && outerEntryStop.shouldStopNow()) {
+                    visited++;
+                    if (outerEntryStop != null && (visited & 15) == 0 && outerEntryStop.shouldStopNow()) {
                         int nextCursor = pos + 1;
                         radialRingCursors[r] = nextCursor >= rCount ? 0 : nextCursor;
                         return;
                     }
+                    if (maxEntriesPerOuterRing > 0 && visited >= maxEntriesPerOuterRing && k + 1 < rCount) {
+                        int nextCursor = pos + 1;
+                        radialRingCursors[r] = nextCursor >= rCount ? 0 : nextCursor;
+                        sliceAdvanced = true;
+                        break;
+                    }
                 }
-                radialRingCursors[r] = 0;
+                if (!sliceAdvanced) {
+                    radialRingCursors[r] = 0;
+                }
             }
         } finally {
             iteratingDirty = false;

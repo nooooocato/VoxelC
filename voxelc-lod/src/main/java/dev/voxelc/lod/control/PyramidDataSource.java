@@ -69,6 +69,23 @@ public interface PyramidDataSource {
     }
 
     /**
+     * Wait-free O(1) vertical-slice {@code [minSyInclusive, maxSyExclusive)} column {@code LOD 1} hint.
+     * Eliminates empty-sky / below-bedrock false positives during fallback scanning.
+     */
+    default boolean hasAnyLod1InColumnYRange(int sx, int sz, int minSyInclusive, int maxSyExclusive) {
+        return hasAnyLod1InColumn(sx, sz);
+    }
+
+    /**
+     * Returns {@code true} when a persisted super-node page at {@code canonicalRootKey} has already
+     * proven this {@code ny} slice empty with no dirty un-rolled RAM edits, so fallback {@code L1}
+     * scanning can skip it in O(1).
+     */
+    default boolean isSuperRootConfirmedEmptyAtSlice(long canonicalRootKey) {
+        return false;
+    }
+
+    /**
      * Fast O(1) {@code 256 m} page presence check: returns {@code false} when page {@code (pageX, pageZ)}
      * has zero persisted or RAM data across all LODs.
      */

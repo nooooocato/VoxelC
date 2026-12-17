@@ -377,6 +377,82 @@ final class VclodLiveFlightFlushResilienceTest {
         }
     }
 
+    @Test
+    void heavyConcurrentFlushAllAsyncFollowedImmediatelyByCloseStaysUnder80MsWithZeroLockStall(@TempDir Path tempDir)
+            throws Exception {
+        // 1) Pre-seed a multi-segment store (>= 5 segments) so reopen exercises FileChannel scanAndVerifyChannel
+        //    and shutdown exercises bounded parallel unmap without Windows PTE teardown spikes.
+        Path pyramidDir = tempDir.resolve("pyramid_v5");
+        BlockCompressor comp = TestBlockCompressors.identity();
+        try (VclodPyramidDiskStore seeder = new VclodPyramidDiskStore(
+                pyramidDir, 256L * 1024L, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L, comp)) {
+            for (int px = 0; px < 14; px++) {
+                List<VclodV5Codec.PageNodeEntry> nodes = new ArrayList<>();
+                for (int cx = 0; cx < 8; cx++) {
+                    for (int cz = 0; cz < 8; cz++) {
+                        VclodCodec.RegionEntry e = variedLod1Entry((px << 4) + cx, 4, cz, px * 53 + cx * 11 + cz, 192);
+                        nodes.add(new VclodV5Codec.PageNodeEntry(
+                                PackedNodeKey.stripTier(e.sectionKey()), (byte) 1, (byte) 0, (byte) 0xF0,
+                                (short) 0x7FFF, (short) 64, (short) 79, e.packedVoxelQuads(), new int[0], e.biomePalette()));
+                    }
+                }
+                seeder.writeLod1QuadrantUnbounded(px << 1, 0, nodes, VclodCodec.IDENTITY_KEY_LOOKUP);
+            }
+            assertTrue(seeder.liveSegmentCount() >= 5,
+                    "Expected >= 5 segments to exercise channel scan + parallel close, got " + seeder.liveSegmentCount());
+        }
+
+        // 2) Open VclodRegionDiskCache, hammer concurrent async reads + 12 dirty virgin pages, call flushAllAsync()
+        //    and IMMEDIATELY call close(): must NEVER stall on page.ioMonitor / ioOwnerLock and finish <= 80 ms!
+        VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir, comp);
+        cache.updateCameraBounds(0, 0, 12);
+        long now = System.nanoTime();
+        for (int px = 0; px < 14; px++) {
+            cache.requestAsyncLod1RegionLoad(px << 1, 0);
+        }
+        for (int p = 20; p < 32; p++) {
+            for (int q = 0; q < 4; q++) {
+                int cx = (p << 4) + ((q & 1) << 3) + 1;
+                int cz = ((q >>> 1) << 3) + 1;
+                cache.putEntry(variedLod1Entry(cx, 4, cz, p * 97 + q, 24), now, false);
+            }
+        }
+        cache.flushAllAsync();
+        long closeStart = System.nanoTime();
+        cache.close();
+        double closeMs = (System.nanoTime() - closeStart) / 1_000_000.0;
+        assertTrue(closeMs <= 80.0,
+                "Concurrent flushAllAsync() + immediate close() under heavy dirty/read load must finish <= 80 ms, took "
+                        + closeMs + " ms");
+
+        // 3) Reopen via scanAndVerifyChannel and confirm pre-seeded segments + flushed data are 100% readable!
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir, comp)) {
+            for (int px = 0; px < 14; px++) {
+                assertTrue(reopened.pyramidStore().hasPage(1, px << 1, 0),
+                        "Pre-seeded multi-segment page " + px + " must survive channel-scan mount and parallel close");
+            }
+        }
+    }
+
+    @Test
+    void virginFrontierInRdPagesFlushAtShortQuietWindowWhileWarmPagesStayDeferred(@TempDir Path tempDir)
+            throws Exception {
+        long t0 = 1_000_000_000L;
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            cache.updateCameraBounds(8, 8, 12);
+            cache.putEntry(smallLod1Entry(2, 4, 2), t0);
+
+            // Virgin frontier page (0 disk bytes): quiet for 1.6s -> must flush asynchronously BEFORE close()!
+            cache.scheduleDueFlushesAsync(t0 + 1_600_000_000L);
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while (cache.hasDirtyRegionInPage(0, 0) && System.nanoTime() < deadline) {
+                Thread.sleep(10L);
+            }
+            assertFalse(cache.hasDirtyRegionInPage(0, 0),
+                    "Newly-baked virgin frontier page (existingDiskBytes==0) must flush at ~1.5s quiet age");
+        }
+    }
+
     private static VclodCodec.RegionEntry variedLod1Entry(int sx, int sy, int sz, int salt, int quadCount) {
         int[] quads = new int[quadCount * 2];
         for (int i = 0; i < quadCount; i++) {

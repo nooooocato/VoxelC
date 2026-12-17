@@ -152,6 +152,9 @@ final class SectionUploadController {
         // empty tombstones, DIRTY_LIGHT updates, and visible in-frustum LOD 0 sections never stall
         // behind a full 128-item pendingUpload queue (VmaRegionArena still rejects non-urgent items).
         int bgBudget = arena.isAdmissionPaused() ? Math.min(16, maxUploads) : maxUploads;
+        int minUploads = (uploadTimeBudgetNanos > 0L
+                && uploadTimeBudgetNanos <= WorldStreamingStage1Coordinator.STAGE1_UPLOAD_BUDGET_CAP_NANOS)
+                ? 1 : MIN_UPLOADS_BEFORE_TIME_BUDGET;
         int uploadedCount = drainWithDualBudget(
                 coordinator,
                 bgBudget,
@@ -161,7 +164,7 @@ final class SectionUploadController {
                 runtime::stagingSlabUsedBytes,
                 System::nanoTime,
                 () -> false,
-                MIN_UPLOADS_BEFORE_TIME_BUDGET,
+                minUploads,
                 sec -> {
                     if (uploadCompletedSection(
                             arena, sec, camSecX, camSecZ, frameIndex,

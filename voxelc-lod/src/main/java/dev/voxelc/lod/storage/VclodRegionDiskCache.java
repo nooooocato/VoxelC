@@ -1118,6 +1118,14 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         QuadrantData qd = activeScope.findQuadrantForRegion(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT);
         return qd != null && qd.mayHaveRenderableLod1Section(chunkX, sy, chunkZ);
     }
+    public boolean mayHaveRenderableLod1InColumnRange(int chunkX, int chunkZ, int minSyInc, int maxSyExc) {
+        QuadrantData qd = activeScope.findQuadrantForRegion(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT);
+        return qd != null && qd.mayHaveRenderableLod1InYRange(chunkX, chunkZ, minSyInc, maxSyExc);
+    }
+    public boolean hasDirtyLod1Page(int pageX, int pageZ) {
+        PyramidPageRecord page = activeScope.getPage(pageX, pageZ);
+        return page != null && page.isAnyDirty();
+    }
 
     /** Wait-free zero-allocation O(1) check whether column {@code (chunkX, chunkZ)} has any cached entries in RAM. */
     public boolean hasLoadedColumnData(int chunkX, int chunkZ) {
@@ -1332,25 +1340,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             old.requestEarlyStopForClose();
         }
         long workerStopBudgetNs = 10_000_000L;
-        long flushDeadlineNs = startNs + 32_000_000L;
+        long flushDeadlineNs = startNs + 42_000_000L;
         ioWorker.closeWithin(workerStopBudgetNs);
         int droppedTail = 0;
         for (VclodRegionScopeState scope : scopesById.values()) {
-            List<PyramidPageRecord> prioritized = new ArrayList<>(scope.dirtyPages.values());
-            prioritized.sort((a, b) -> {
-                int syncCmp = Boolean.compare(b.hasSyncEdit, a.hasSyncEdit);
-                return syncCmp != 0 ? syncCmp : Long.compare(a.earliestDirtyNanos(), b.earliestDirtyNanos());
-            });
-            for (PyramidPageRecord page : prioritized) {
-                if (!page.hasSyncEdit && VclodPyramidPageFlusher.isWarmRewriteDeferred(scope, page)) {
-                    continue;
-                }
-                if (System.nanoTime() >= flushDeadlineNs) {
-                    droppedTail += page.dirtyQuadrantCount();
-                    continue;
-                }
-                pageFlusher.flushPageSyncWithinDeadline(scope, page, true, true, flushDeadlineNs);
-            }
+            droppedTail += pageFlusher.flushScopeOnClose(scope, flushDeadlineNs);
             VclodPyramidDiskStore ps;
             synchronized (scopeAdminLock) { ps = scope.pyramidStore; scope.pyramidStore = null; }
             if (ps != null) { ps.close(); }

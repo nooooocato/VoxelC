@@ -123,6 +123,29 @@ public final class PyramidPageRecord {
             return (columnNonEmptyLod1SyMask.getAcquire(colIdx) & (1L << syIdx)) != 0L;
         }
 
+        /** Wait-free O(1) vertical-slice {@code [minSyInclusive, maxSyExclusive)} renderable {@code LOD 1} test. */
+        public boolean mayHaveRenderableLod1InYRange(int chunkX, int chunkZ, int minSyInclusive, int maxSyExclusive) {
+            if (minSyInclusive >= maxSyExclusive || (populatedLod1ColMask64 & colMaskBit(chunkX, chunkZ)) == 0L) {
+                return false;
+            }
+            int lo = minSyInclusive + 4;
+            int hi = maxSyExclusive + 4;
+            if (lo < 0 || hi > 64) {
+                if (hasOutOfRangeSyLod1) {
+                    return true;
+                }
+                lo = Math.max(0, lo);
+                hi = Math.min(64, hi);
+                if (lo >= hi) {
+                    return false;
+                }
+            }
+            int len = hi - lo;
+            long rangeMask = len >= 64 ? -1L : (((1L << len) - 1L) << lo);
+            int colIdx = ((chunkZ & 7) << 3) | (chunkX & 7);
+            return (columnNonEmptyLod1SyMask.getAcquire(colIdx) & rangeMask) != 0L;
+        }
+
         /** Returns {@code true} iff {@code entry} carries renderable Stream-0 or Stream-1 quads. */
         public static boolean hasRenderableGeometry(VclodCodec.RegionEntry entry) {
             return entry != null && !entry.isTombstone()

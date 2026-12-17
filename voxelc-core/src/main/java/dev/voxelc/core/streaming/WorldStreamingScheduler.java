@@ -28,12 +28,16 @@ public final class WorldStreamingScheduler {
 
     /** Maximum batch size supported by internal zero-allocation selection scratch arrays. */
     public static final int MAX_POLL_BATCH = 64;
-    /** Max extra dirty entries scanned after top-K fills before stopping at the next Chebyshev ring boundary. */
-    private static final int MAX_POLL_EXTRA_ENTRIES_AFTER_FULL = 384;
+    /** Max extra dirty entries scanned after an all-in-frustum top-K fills before stopping. */
+    private static final int MAX_POLL_EXTRA_ENTRIES_AFTER_FULL = 256;
     /** Tighter outer-ring extra-entry cap for small warm-frame poll batches ({@code limit <= 16}). */
-    private static final int WARM_POLL_EXTRA_ENTRIES_AFTER_FULL = 128;
-    /** Minimum outer-ring entries visited before a non-zero scan time budget may stop when {@code pollSelected == 0}. */
-    private static final int MIN_OUTER_RING_ENTRIES_BEFORE_TIME_CAP = 128;
+    private static final int WARM_POLL_EXTRA_ENTRIES_AFTER_FULL = 64;
+    /** Per-outer-ring rolling slice cap on warm polls so rings {@code 5..liveRd} all get visited every frame. */
+    private static final int WARM_MAX_ENTRIES_PER_OUTER_RING = 64;
+    /** Per-outer-ring rolling slice cap on burst polls so dense mid-rings never starve forward in-frustum rings. */
+    private static final int BURST_MAX_ENTRIES_PER_OUTER_RING = 128;
+    /** Upper cap on extra entries scanned when searching for in-frustum replacements behind a full out-of-frustum batch. */
+    private static final int MAX_OOF_SEARCH_EXTRA_ENTRIES = 1024;
 
     /** Hysteresis-aware Clipmap LOD selector callback (decouples {@code core.streaming} from {@code core.lod}). */
     @FunctionalInterface
@@ -79,9 +83,9 @@ public final class WorldStreamingScheduler {
     private int pollLimit;
     private int pollSelected;
     private int pollVisitedAfterFull;
-    private int pollOuterVisited;
     private int pollMaxExtraAfterFull;
-    private long pollScanDeadlineNanos;
+    private int pollFallbackMinSelected;
+    private boolean pollFallbackPass;
     private long pollWorstScore;
     private int pollWorstIdx;
     private boolean pollFastFlight;
@@ -103,6 +107,8 @@ public final class WorldStreamingScheduler {
     private final WorldSectionResidencyTable.RingStopPredicate ringStopPredicate = this::canStopBeforeRing;
     private final WorldSectionResidencyTable.OuterRingEntryStopPredicate outerEntryStopPredicate =
             this::shouldStopWithinOuterRing;
+    private final WorldSectionResidencyTable.OuterRingEntryStopPredicate fallbackEntryStopPredicate =
+            this::shouldStopFallbackScan;
     private final WorldSectionResidencyTable.ResidentLodPredicate lodReconcilePredicate = this::needsLodTransition;
     private double lastReconcileCamX = Double.NaN;
     private double lastReconcileCamY = Double.NaN;
@@ -437,8 +443,9 @@ public final class WorldStreamingScheduler {
     }
 
     /**
-     * Time-bounded radial batch selector ({@code scanBudgetNanos <= 0} disables the wall-clock cap
-     * while keeping outer-ring extra-entry bounds active; inner rings {@code 0..4} always scan in full).
+     * Entry-bounded radial batch selector with per-outer-ring rolling slices ({@code scanBudgetNanos > 0}
+     * engages tighter warm per-ring slices without ever blindly aborting with {@code 0} ready candidates;
+     * inner rings {@code 0..4} always scan in full).
      */
     public int pollNextBatch(
             int maxCount,
@@ -463,9 +470,9 @@ public final class WorldStreamingScheduler {
         pollLimit = limit;
         pollSelected = 0;
         pollVisitedAfterFull = 0;
-        pollOuterVisited = 0;
-        pollMaxExtraAfterFull = limit <= 16 ? WARM_POLL_EXTRA_ENTRIES_AFTER_FULL : MAX_POLL_EXTRA_ENTRIES_AFTER_FULL;
-        pollScanDeadlineNanos = scanBudgetNanos > 0L ? (System.nanoTime() + scanBudgetNanos) : 0L;
+        boolean warmPaced = scanBudgetNanos > 0L || limit <= 16;
+        pollMaxExtraAfterFull = warmPaced ? WARM_POLL_EXTRA_ENTRIES_AFTER_FULL : MAX_POLL_EXTRA_ENTRIES_AFTER_FULL;
+        int perOuterRingCap = warmPaced ? WARM_MAX_ENTRIES_PER_OUTER_RING : BURST_MAX_ENTRIES_PER_OUTER_RING;
         pollWorstScore = Long.MIN_VALUE;
         pollWorstIdx = 0;
         pollFastFlight = velocityPredictor.speedBlocksPerSec() >= FAST_FLIGHT_SPEED_THRESHOLD;
@@ -498,8 +505,39 @@ public final class WorldStreamingScheduler {
             prepareFoldedPollPlanes();
         }
 
+        pollFallbackPass = false;
         residency.forEachDirtyRadial(
-                camSecX, camSecZ, maxStreamingDistanceSections, ringStopPredicate, outerEntryStopPredicate, pollVisitor);
+                camSecX, camSecZ, maxStreamingDistanceSections,
+                ringStopPredicate, outerEntryStopPredicate, perOuterRingCap, pollVisitor);
+
+        // If the first sliced pass filled only with out-of-frustum sections while budget remains,
+        // continue one bounded outer-ring sweep from the advanced cursors to pull in forward in-frustum work.
+        if (hasFrustumPlanes && pollSelected >= limit && !isBatchAllInFrustum()
+                && pollVisitedAfterFull < MAX_OOF_SEARCH_EXTRA_ENTRIES) {
+            pollFallbackPass = true;
+            try {
+                residency.forEachDirtyRadial(
+                        camSecX, camSecZ, maxStreamingDistanceSections,
+                        ringStopPredicate, outerEntryStopPredicate, perOuterRingCap * 2, pollVisitor);
+            } finally {
+                pollFallbackPass = false;
+            }
+        }
+
+        // Zero-starvation fallback: if dense surface-gated outer slices yielded fewer than min(limit, 4)
+        // ready sections, continue scanning from the advanced per-ring cursors until ready work is found.
+        int fallbackTarget = Math.min(limit, 4);
+        if (pollSelected < fallbackTarget) {
+            pollFallbackMinSelected = fallbackTarget;
+            pollFallbackPass = true;
+            try {
+                residency.forEachDirtyRadial(
+                        camSecX, camSecZ, maxStreamingDistanceSections,
+                        null, fallbackEntryStopPredicate, 0, pollVisitor);
+            } finally {
+                pollFallbackPass = false;
+            }
+        }
 
         int count = pollSelected;
         for (int i = 1; i < count; i++) {
@@ -567,24 +605,30 @@ public final class WorldStreamingScheduler {
         return (byte) maxFallback;
     }
 
+    private boolean isBatchAllInFrustum() {
+        return !hasFrustumPlanes || pollWorstScore < (10_000_000L + pollOutOfFrustumPenalty);
+    }
+
     private boolean shouldStopWithinOuterRing() {
-        if (pollSelected >= pollLimit && pollVisitedAfterFull >= pollMaxExtraAfterFull) {
-            return true;
+        if (pollSelected < pollLimit) {
+            return false;
         }
-        return pollScanDeadlineNanos > 0L
-                && (pollSelected > 0 || pollOuterVisited >= MIN_OUTER_RING_ENTRIES_BEFORE_TIME_CAP)
-                && System.nanoTime() >= pollScanDeadlineNanos;
+        if (isBatchAllInFrustum()) {
+            return pollVisitedAfterFull >= pollMaxExtraAfterFull;
+        }
+        return pollVisitedAfterFull >= MAX_OOF_SEARCH_EXTRA_ENTRIES;
+    }
+
+    private boolean shouldStopFallbackScan() {
+        return pollSelected >= pollFallbackMinSelected;
     }
 
     private boolean canStopBeforeRing(int nextChebRing) {
-        if (nextChebRing > WorldSectionResidencyTable.STRICT_INNER_RADIAL_RINGS
-                && pollScanDeadlineNanos > 0L
-                && (pollSelected > 0 || pollOuterVisited >= MIN_OUTER_RING_ENTRIES_BEFORE_TIME_CAP)
-                && System.nanoTime() >= pollScanDeadlineNanos) {
-            return true;
-        }
         if (pollSelected < pollLimit || nextChebRing <= IMMEDIATE_EDIT_RADIUS_SECTIONS) {
             return false;
+        }
+        if (!isBatchAllInFrustum()) {
+            return pollVisitedAfterFull >= MAX_OOF_SEARCH_EXTRA_ENTRIES;
         }
         if (pollVisitedAfterFull >= pollMaxExtraAfterFull) {
             return true;
@@ -602,11 +646,19 @@ public final class WorldStreamingScheduler {
         int sy = PackedNodeKey.originSectionY(key);
         int sz = PackedNodeKey.originSectionZ(key);
         int chebXz = Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
-        if (chebXz > WorldSectionResidencyTable.STRICT_INNER_RADIAL_RINGS) {
-            pollOuterVisited++;
-        }
         if (chebXz > maxStreamingDistanceSections) {
             return;
+        }
+        if (pollFallbackPass) {
+            if ((flags & WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY) != 0
+                    || chebXz <= WorldSectionResidencyTable.STRICT_INNER_RADIAL_RINGS) {
+                return;
+            }
+            for (int k = 0; k < pollSelected; k++) {
+                if (bestKeys[k] == key) {
+                    return;
+                }
+            }
         }
         double centerX = (sx << 4) + 8.0;
         double centerY = (sy << 4) + 8.0;

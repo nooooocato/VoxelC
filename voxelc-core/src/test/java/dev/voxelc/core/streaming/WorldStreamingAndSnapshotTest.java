@@ -724,6 +724,111 @@ final class WorldStreamingAndSnapshotTest {
                 "Per-ring rolling cursor must advance across consecutive outer-ring polls");
     }
 
+    @Test
+    void pollNextBatchNeverStarvesInFrustumReadySectionsBehind15000OuterDirtyEntries() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        WorldSectionResidencyTable table = scheduler.residency();
+        scheduler.updateCamera(8.0, 96.0, 8.0, 0.016, new float[]{512f, 768f, 1536f, 2048f});
+        scheduler.setMaxStreamingDistanceSections(16);
+        // Frustum half-space strictly looking toward +Z (z >= 0) so all negative-Z sections are out of frustum.
+        float[] plusZFrustum = new float[24];
+        for (int p = 0; p < 6; p++) {
+            plusZFrustum[p * 4] = 0f;
+            plusZFrustum[p * 4 + 1] = 0f;
+            plusZFrustum[p * 4 + 2] = 1f;
+            plusZFrustum[p * 4 + 3] = 0f;
+        }
+        scheduler.updateCameraViewState(plusZFrustum, 0f, 0f, 1f, 0f);
+
+        // 1) Populate 15,000 dirty sections across outer rings 5..16, with dense out-of-frustum (-Z) entries in rings 5..16
+        //    and ready in-frustum (+Z) sections in rings 8..16.
+        int added = 0;
+        for (int r = 5; r <= 16 && added < 15_000; r++) {
+            for (int cx = -r; cx <= r && added < 15_000; cx++) {
+                for (int sy = -4; sy <= 19 && added < 15_000; sy++) {
+                    table.markSectionDirty(PackedNodeKey.packLod0(cx, sy, -r), WorldSectionResidencyTable.DIRTY_GEO);
+                    added++;
+                }
+            }
+            for (int cz = -r + 1; cz < r && added < 15_000; cz++) {
+                for (int sy = -4; sy <= 19 && added < 15_000; sy++) {
+                    if (cz < 0) {
+                        table.markSectionDirty(PackedNodeKey.packLod0(-r, sy, cz), WorldSectionResidencyTable.DIRTY_GEO);
+                        table.markSectionDirty(PackedNodeKey.packLod0(r, sy, cz), WorldSectionResidencyTable.DIRTY_GEO);
+                        added += 2;
+                    } else if (r >= 8) {
+                        table.markSectionDirty(PackedNodeKey.packLod0(-r, sy, cz), WorldSectionResidencyTable.DIRTY_GEO);
+                        added++;
+                    }
+                }
+            }
+            if (r >= 8) {
+                for (int cx = -4; cx <= 4 && added < 15_000; cx++) {
+                    for (int sy = -4; sy <= 19 && added < 15_000; sy++) {
+                        table.markSectionDirty(PackedNodeKey.packLod0(cx, sy, r), WorldSectionResidencyTable.DIRTY_GEO);
+                        added++;
+                    }
+                }
+            }
+        }
+        assertTrue(table.dirtyCount() >= 15_000, "Must populate >= 15,000 outer dirty entries, got " + table.dirtyCount());
+
+        long[] keys = new long[16];
+        byte[] lods = new byte[16];
+        int[] flags = new int[16];
+        long[] gens = new long[16];
+        int inFrustumFound = 0;
+        for (int p = 0; p < 8; p++) {
+            int polled = scheduler.pollNextBatch(16, keys, lods, flags, gens, 1L);
+            assertEquals(16, polled, "Warm poll #" + p + " must fill full batch despite 15,000 outer dirty entries");
+            for (int i = 0; i < polled; i++) {
+                if (PackedNodeKey.originSectionZ(keys[i]) >= 0) {
+                    inFrustumFound++;
+                }
+            }
+        }
+        assertTrue(inFrustumFound >= 16,
+                "Per-outer-ring rolling slices must reach past 14,000+ behind-camera entries to select in-frustum +Z sections, got "
+                        + inFrustumFound);
+
+        // 2) Extreme surface-before-cave starvation test: 4,000 cave-gated entries precede 4 ready sections in ring 12!
+        WorldStreamingScheduler caveSched = new WorldStreamingScheduler();
+        WorldSectionResidencyTable caveTable = caveSched.residency();
+        caveSched.updateCamera(8.0, 128.0, 8.0, 0.016, new float[]{512f, 768f, 1536f, 2048f});
+        caveSched.setMaxStreamingDistanceSections(16);
+        for (int cx = -12; cx <= 12; cx++) {
+            // Mark surface cap at sy=10 as DIRTY (pending), so sy=-4..8 are all cave-gated!
+            caveTable.setColumnTopSectionY(cx, -12, 10);
+            caveTable.markSectionDirty(PackedNodeKey.packLod0(cx, 10, -12), WorldSectionResidencyTable.DIRTY_GEO);
+            for (int sy = -4; sy <= 8; sy++) {
+                caveTable.markSectionDirty(PackedNodeKey.packLod0(cx, sy, -12), WorldSectionResidencyTable.DIRTY_GEO);
+            }
+        }
+        // Complete all surface caps as RESIDENT? No, leave them DIRTY except move 4 ready surface sections to ring 12 +Z.
+        // Clear the -12 surface caps into IN_FLIGHT (so isColumnSurfaceCapPending stays true while they are NOT dirty!).
+        for (int cx = -12; cx <= 12; cx++) {
+            caveTable.markInFlight(PackedNodeKey.packLod0(cx, 10, -12));
+        }
+        long[] expectedReady = {
+                PackedNodeKey.packLod0(0, 6, 12),
+                PackedNodeKey.packLod0(1, 6, 12),
+                PackedNodeKey.packLod0(2, 6, 12),
+                PackedNodeKey.packLod0(3, 6, 12)
+        };
+        for (long rk : expectedReady) {
+            caveTable.markSectionDirty(rk, WorldSectionResidencyTable.DIRTY_GEO);
+        }
+        int cavePolled = caveSched.pollNextBatch(16, keys, lods, flags, gens, 1L);
+        assertEquals(4, cavePolled, "Zero-starvation fallback must find all 4 ready sections behind cave-gated outer entries");
+        java.util.Set<Long> unique = new java.util.HashSet<>();
+        for (int i = 0; i < cavePolled; i++) {
+            assertTrue(unique.add(keys[i]), "Fallback pass must never emit duplicate keys");
+        }
+        for (long rk : expectedReady) {
+            assertTrue(unique.contains(rk), "Every ready in-range section must be selected without starvation");
+        }
+    }
+
     private static int bruteForceCountDirtyWithin(
             WorldSectionResidencyTable table, int camSecX, int camSecZ, int maxCheb) {
         int[] count = {0};

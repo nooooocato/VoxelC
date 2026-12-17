@@ -723,7 +723,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             List<VclodV5Codec.PageNodeEntry> nodes,
             List<VclodV5Codec.PageBeacon> beacons,
             VclodCodec.MaterialKeyLookup keyLookup) {
-        if (closed || nodes == null || nodes.isEmpty() || lodLevel < 1 || lodLevel > 4) {
+        if (closed || closingRequested || nodes == null || nodes.isEmpty() || lodLevel < 1 || lodLevel > 4) {
             return null;
         }
         VclodFine1mDowngrader.GateResult gated = VclodFine1mDowngrader.applyFine1mWriteGate(
@@ -731,6 +731,9 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         List<VclodV5Codec.PageNodeEntry> effectiveNodes = gated.nodes();
         EncoderScratch scratch = THREAD_ENCODER_SCRATCH.get();
         int rawLen = VclodV5Codec.encodeRawPage(effectiveNodes, beacons, keyLookup, scratch.rawScratch);
+        if (closed || closingRequested) {
+            return null;
+        }
         byte[] rawArr = scratch.rawScratch.array();
         ByteBuffer rawWrap = ByteBuffer.wrap(rawArr, 0, rawLen).order(ByteOrder.LITTLE_ENDIAN);
         int crc32 = VclodV5Codec.computeCrc32(rawWrap, 0, rawLen);
@@ -1415,9 +1418,13 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
      * @return number of segments safely unmapped and closed
      */
     public int reclaimQuiescedSegmentsOnIoThread() {
+        return reclaimQuiescedSegmentsInternal(false);
+    }
+
+    private int reclaimQuiescedSegmentsInternal(boolean parallelClose) {
+        List<MappedSegment> ready = null;
         synchronized (ioOwnerLock) {
             long ackEpoch = acknowledgedRenderEpoch.get();
-            int closedCount = 0;
             int pending = retiredAwaitingQuiescence.size();
             for (int i = 0; i < pending; i++) {
                 MappedSegment seg = retiredAwaitingQuiescence.pollFirst();
@@ -1426,15 +1433,33 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 }
                 if (seg.activeReaders.get() == 0 && ackEpoch >= seg.retiredAtRenderEpoch) {
                     retiredSegmentCount.decrementAndGet();
-                    closeSegmentResources(seg);
-                    totalSegmentsUnmapped.incrementAndGet();
-                    closedCount++;
+                    if (parallelClose) {
+                        if (ready == null) { ready = new ArrayList<>(pending); }
+                        ready.add(seg);
+                    } else {
+                        closeSegmentResources(seg);
+                        totalSegmentsUnmapped.incrementAndGet();
+                    }
                 } else {
                     retiredAwaitingQuiescence.addLast(seg);
                 }
             }
-            return closedCount;
+            if (!parallelClose) {
+                return pending - retiredAwaitingQuiescence.size();
+            }
         }
+        if (ready == null || ready.isEmpty()) {
+            return 0;
+        }
+        List<Runnable> closeTasks = new ArrayList<>(ready.size());
+        for (MappedSegment seg : ready) {
+            closeTasks.add(() -> {
+                closeSegmentResources(seg);
+                totalSegmentsUnmapped.incrementAndGet();
+            });
+        }
+        VclodSegmentRecordIo.runBoundedParallel(closeTasks, 4);
+        return ready.size();
     }
 
     /** Wait-free count of retired segments awaiting Render-Thread quiescence (0 lock contention on RT). */
@@ -1592,12 +1617,10 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         // Release ioOwnerLock while waiting for in-flight readers to unwind (prevents AB-BA deadlock).
         long deadline = System.nanoTime() + 10_000_000L;
         while (retiredSegmentCount.get() > 0 && System.nanoTime() < deadline) {
-            reclaimQuiescedSegmentsOnIoThread();
-            if (retiredSegmentCount.get() > 0) {
-                Thread.onSpinWait();
-            }
+            reclaimQuiescedSegmentsInternal(true);
+            if (retiredSegmentCount.get() > 0) { Thread.onSpinWait(); }
         }
-        reclaimQuiescedSegmentsOnIoThread();
+        reclaimQuiescedSegmentsInternal(true);
     }
 
     private void mountExistingSegments() throws IOException {
@@ -1605,6 +1628,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         boolean hasLruHint = static1mLru.loadStateHint(storeDir, lruHint);
         boolean recoveredTornTail = false;
         record ScannedRec(long pageKey, long offset, int compLen, VclodV5Codec.PageHeader parsed) {}
+        byte[] scanScratch = new byte[1024 * 1024];
 
         try (var stream = Files.list(storeDir)) {
             List<Path> segFiles = stream
@@ -1616,33 +1640,23 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 int parsedId = VclodV5SegmentFormat.parseSegmentId(p.getFileName().toString(), nextSegmentId);
                 nextSegmentId = Math.max(nextSegmentId, parsedId + 1);
                 long fileSize = Files.size(p);
-                if (fileSize < VclodV5SegmentFormat.RECORD_HEADER_TOTAL_BYTES) {
-                    continue;
-                }
+                if (fileSize < VclodV5SegmentFormat.RECORD_HEADER_TOTAL_BYTES) { continue; }
                 FileChannel ch = FileChannel.open(p, StandardOpenOption.READ, StandardOpenOption.WRITE);
-                Arena arena = Arena.ofShared();
-                MemorySegment seg = ch.map(FileChannel.MapMode.READ_WRITE, 0L, fileSize, arena);
                 List<ScannedRec> scanned = new ArrayList<>();
-                VclodSegmentRecordIo.ScanResult scan = VclodSegmentRecordIo.scanAndVerifySegment(
-                        seg, fileSize, expectedGeometryEpoch, expectedOpticalPolicyHash,
+                VclodSegmentRecordIo.ScanResult scan = VclodSegmentRecordIo.scanAndVerifyChannel(
+                        ch, fileSize, expectedGeometryEpoch, expectedOpticalPolicyHash, scanScratch,
                         (pageKey, off, compLen, parsed) -> scanned.add(new ScannedRec(pageKey, off, compLen, parsed)));
 
                 long validEnd = scan.validEndOffset();
+                long mapLen = fileSize;
                 if (scan.hasNonZeroTail()) {
                     recoveredTornTail = true;
-                    arena.close();
-                    if (validEnd < fileSize) {
-                        ch.truncate(validEnd);
-                    }
-                    if (validEnd <= 0L) {
-                        ch.close();
-                        Files.deleteIfExists(p);
-                        continue;
-                    }
-                    arena = Arena.ofShared();
-                    seg = ch.map(FileChannel.MapMode.READ_WRITE, 0L, validEnd, arena);
+                    if (validEnd < fileSize) { ch.truncate(validEnd); }
+                    if (validEnd <= 0L) { ch.close(); Files.deleteIfExists(p); continue; }
+                    mapLen = validEnd;
                 }
-
+                Arena arena = Arena.ofShared();
+                MemorySegment seg = ch.map(FileChannel.MapMode.READ_WRITE, 0L, mapLen, arena);
                 MappedSegment ms = new MappedSegment(parsedId, p, ch, arena, seg, validEnd);
                 liveSegments.add(ms);
                 for (ScannedRec rec : scanned) {
@@ -1701,38 +1715,9 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     }
 
     private void closeSegmentResources(MappedSegment seg) {
-        try {
-            if (seg.arena.scope().isAlive()) {
-                seg.arena.close();
-            }
-        } finally {
-            boolean shouldDelete = seg.deleteOnClose || seg.writeCursor <= 0L;
-            try {
-                if (!shouldDelete && seg.channel.isOpen()) {
-                    long fileSize = seg.channel.size();
-                    if (seg.writeCursor < fileSize) {
-                        seg.channel.truncate(seg.writeCursor);
-                    }
-                    // Safe <= 100 ms exit flush: skip expensive FileChannel.force(false) metadata fsync on close;
-                    // trailing CRC32 + magic-last commit guarantees crash-safe recovery on next mount.
-                }
-            } catch (IOException _) {
-                // Best-effort tail truncation & dirty flush after unmap.
-            }
-            try {
-                seg.channel.close();
-            } catch (IOException _) {
-                // Best-effort close after unmap
-            }
-            if (shouldDelete) {
-                try {
-                    if (Files.deleteIfExists(seg.path)) {
-                        totalSegmentsDeleted.incrementAndGet();
-                    }
-                } catch (IOException _) {
-                    // Best-effort deletion of compacted/empty segment.
-                }
-            }
+        if (VclodSegmentRecordIo.closeSegmentResources(
+                seg.arena, seg.channel, seg.path, seg.writeCursor, seg.deleteOnClose)) {
+            totalSegmentsDeleted.incrementAndGet();
         }
     }
 

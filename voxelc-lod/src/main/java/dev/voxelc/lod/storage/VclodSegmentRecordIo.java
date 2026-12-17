@@ -2,11 +2,17 @@ package dev.voxelc.lod.storage;
 
 import dev.voxelc.lod.VclodV5Codec;
 import dev.voxelc.lod.VclodV5SegmentFormat;
+import java.io.IOException;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.CRC32;
 
 /**
@@ -101,47 +107,184 @@ final class VclodSegmentRecordIo {
     }
 
     /**
-     * Scans a mapped segment from offset {@code 0}, verifying both magic and trailing CRC32 per
-     * record, and cleanly halting at the first partial, uncommitted, or corrupt tail record.
+     * Scans a segment file via buffered {@link FileChannel#read(ByteBuffer, long)} before mmap so
+     * mounting never faults untouched segment pages into the process working set (avoiding tens of
+     * milliseconds of Windows {@code UnmapViewOfFile} PTE teardown on {@code close()}).
      */
-    static ScanResult scanAndVerifySegment(
-            MemorySegment segment,
+    static ScanResult scanAndVerifyChannel(
+            FileChannel channel,
             long fileSize,
             int expectedGeometryEpoch,
             long expectedOpticalPolicyHash,
-            IndexedRecordConsumer consumer) {
+            byte[] ioScratch,
+            IndexedRecordConsumer consumer) throws IOException {
         CRC32 crc = new CRC32();
+        ByteBuffer winBuf = ByteBuffer.wrap(ioScratch).order(ByteOrder.LITTLE_ENDIAN);
+        int winCap = ioScratch.length;
+        long winStart = 0L;
+        int winLen = 0;
         long off = 0L;
         while (off + VclodV5SegmentFormat.RECORD_HEADER_TOTAL_BYTES <= fileSize) {
-            ByteBuffer prefixBuf = segment.asSlice(off, VclodV5SegmentFormat.RECORD_PREFIX_BYTES)
-                    .asByteBuffer().order(ByteOrder.LITTLE_ENDIAN);
-            VclodV5SegmentFormat.RecordPrefix prefix = VclodV5SegmentFormat.readRecordPrefix(prefixBuf, 0);
+            if (off < winStart || off + VclodV5SegmentFormat.RECORD_PREFIX_BYTES > winStart + winLen) {
+                winStart = off;
+                winLen = readChunkAt(channel, winStart, ioScratch,
+                        (int) Math.min(winCap, fileSize - winStart));
+                if (winLen < VclodV5SegmentFormat.RECORD_PREFIX_BYTES) {
+                    break;
+                }
+            }
+            int rel = (int) (off - winStart);
+            winBuf.limit(winLen).position(0);
+            VclodV5SegmentFormat.RecordPrefix prefix = VclodV5SegmentFormat.readRecordPrefix(winBuf, rel);
             if (prefix == null || off + prefix.totalRecordBytes() > fileSize) {
                 break;
             }
-            ByteBuffer recSlice = segment.asSlice(off, prefix.totalRecordBytes())
-                    .asByteBuffer().order(ByteOrder.LITTLE_ENDIAN);
-            if (!VclodV5SegmentFormat.verifyRecordTrailerCrc32(recSlice, 0, prefix.compressedLen(), crc)) {
+            int recLen = (int) prefix.totalRecordBytes();
+            ByteBuffer recBuf;
+            int recRel;
+            if (recLen <= winCap) {
+                if (off + recLen > winStart + winLen) {
+                    winStart = off;
+                    winLen = readChunkAt(channel, winStart, ioScratch,
+                            (int) Math.min(winCap, fileSize - winStart));
+                    if (winLen < recLen) {
+                        break;
+                    }
+                }
+                recBuf = winBuf;
+                recBuf.limit(winLen).position(0);
+                recRel = (int) (off - winStart);
+            } else {
+                byte[] big = new byte[recLen];
+                if (readChunkAt(channel, off, big, recLen) < recLen) {
+                    break;
+                }
+                recBuf = ByteBuffer.wrap(big).order(ByteOrder.LITTLE_ENDIAN);
+                recRel = 0;
+            }
+            if (!VclodV5SegmentFormat.verifyRecordTrailerCrc32(recBuf, recRel, prefix.compressedLen(), crc)) {
                 break;
             }
             VclodV5Codec.PageHeader parsed = VclodV5Codec.parseAndValidateHeader(
-                    recSlice, VclodV5SegmentFormat.RECORD_PREFIX_BYTES,
+                    recBuf, recRel + VclodV5SegmentFormat.RECORD_PREFIX_BYTES,
                     expectedGeometryEpoch, expectedOpticalPolicyHash);
             if (parsed.status() == VclodV5Codec.HeaderStatus.INVALID_HEADER) {
                 break;
             }
             consumer.onValidRecord(prefix.pageKey(), off, prefix.compressedLen(), parsed);
-            off += prefix.totalRecordBytes();
+            off += recLen;
         }
-        boolean hasNonZeroTail = detectNonZeroTail(segment, off, fileSize);
+        boolean hasNonZeroTail = detectNonZeroTailChannel(channel, off, fileSize, ioScratch, winStart, winLen);
         return new ScanResult(off, hasNonZeroTail);
     }
 
-    private static boolean detectNonZeroTail(MemorySegment segment, long off, long fileSize) {
-        long checkEnd = Math.min(fileSize, off + 64L);
-        for (long p = off; p < checkEnd; p++) {
-            if (segment.get(ValueLayout.JAVA_BYTE, p) != 0) {
+    private static int readChunkAt(FileChannel ch, long pos, byte[] dst, int len) throws IOException {
+        ByteBuffer wrap = ByteBuffer.wrap(dst, 0, len);
+        long cur = pos;
+        int total = 0;
+        while (total < len) {
+            int n = ch.read(wrap, cur);
+            if (n <= 0) {
+                break;
+            }
+            total += n;
+            cur += n;
+        }
+        return total;
+    }
+
+    private static boolean detectNonZeroTailChannel(
+            FileChannel ch, long off, long fileSize, byte[] ioScratch, long winStart, int winLen) throws IOException {
+        int checkLen = (int) Math.min(64L, Math.max(0L, fileSize - off));
+        if (checkLen <= 0) {
+            return false;
+        }
+        if (off >= winStart && off + checkLen <= winStart + winLen) {
+            int rel = (int) (off - winStart);
+            for (int i = 0; i < checkLen; i++) {
+                if (ioScratch[rel + i] != 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        byte[] tail = new byte[checkLen];
+        int read = readChunkAt(ch, off, tail, checkLen);
+        for (int i = 0; i < read; i++) {
+            if (tail[i] != 0) {
                 return true;
+            }
+        }
+        return false;
+    }
+
+    /** Executes independent shutdown unmap tasks across up to {@code maxThreads} threads without creating a pool. */
+    static void runBoundedParallel(List<Runnable> tasks, int maxThreads) {
+        int n = tasks.size();
+        if (n == 0) {
+            return;
+        }
+        int workers = Math.min(Math.max(1, maxThreads), n);
+        if (workers == 1 || n < 4) {
+            for (int i = 0; i < n; i++) {
+                tasks.get(i).run();
+            }
+            return;
+        }
+        AtomicInteger next = new AtomicInteger(0);
+        Runnable loop = () -> {
+            for (;;) {
+                int i = next.getAndIncrement();
+                if (i >= n) {
+                    return;
+                }
+                tasks.get(i).run();
+            }
+        };
+        Thread[] helpers = new Thread[workers - 1];
+        for (int w = 0; w < helpers.length; w++) {
+            helpers[w] = Thread.ofPlatform().daemon(true).name("voxelc-unmap-" + w).start(loop);
+        }
+        loop.run();
+        for (Thread helper : helpers) {
+            try {
+                helper.join();
+            } catch (InterruptedException _) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /** Unmaps an FFM shared arena, truncates valid tail, closes channel, and deletes compacted/empty segments. */
+    static boolean closeSegmentResources(
+            java.lang.foreign.Arena arena, FileChannel channel, Path path, long writeCursor, boolean deleteOnClose) {
+        try {
+            if (arena.scope().isAlive()) {
+                arena.close();
+            }
+        } finally {
+            boolean shouldDelete = deleteOnClose || writeCursor <= 0L;
+            try {
+                if (!shouldDelete && channel.isOpen()) {
+                    long fileSize = channel.size();
+                    if (writeCursor < fileSize) {
+                        channel.truncate(writeCursor);
+                    }
+                }
+            } catch (IOException _) {
+                // Best-effort tail truncation after unmap.
+            }
+            try {
+                channel.close();
+            } catch (IOException _) {
+                // Best-effort close after unmap.
+            }
+            if (shouldDelete) {
+                try {
+                    return Files.deleteIfExists(path);
+                } catch (IOException _) {
+                    // Best-effort deletion of compacted/empty segment.
+                }
             }
         }
         return false;

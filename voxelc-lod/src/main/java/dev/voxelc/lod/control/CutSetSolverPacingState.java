@@ -41,8 +41,12 @@ public final class CutSetSolverPacingState {
     static final long COARSEN_COMMIT_BUDGET_NANOS = 200_000L;
     /** Dedicated Render-Thread time cap ({@code 100 us}) for incremental dormant super-node dataRev sweeps. */
     static final long DORMANT_RECONCILE_BUDGET_NANOS = 100_000L;
-    /** Shared total warm-frame solve ceiling ({@code 400 us}) across all non-urgent phases combined. */
-    static final long MAX_SHARED_WARM_SOLVE_BUDGET_NANOS = 400_000L;
+    /** Shared total warm-frame solve ceiling ({@code 220 us}) across all non-urgent phases combined. */
+    static final long MAX_SHARED_WARM_SOLVE_BUDGET_NANOS = 220_000L;
+    /** Minimum guaranteed scan budget ({@code 100 us}) for mandatory ring refinement during fast flight. */
+    static final long FAST_FLIGHT_MIN_REFINE_SCAN_BUDGET_NANOS = 100_000L;
+    /** Minimum guaranteed commit budget ({@code 120 us}) for mandatory ring refinement during fast flight. */
+    static final long FAST_FLIGHT_MIN_REFINE_COMMIT_BUDGET_NANOS = 120_000L;
     private static final int MAX_MISSING_FINE1M_CACHE = 32_768;
     private static final double COARSEN_MIN_MOVE_SQ = 16.0; // 4.0 m
     private static final double REFINE_MIN_MOVE_SQ = 4.0;   // 2.0 m
@@ -254,9 +258,7 @@ public final class CutSetSolverPacingState {
         if (!warmStrictDeadlineEnabled || softNonUrgentBudgetNanos <= 0L || solveStartNanos == 0L) {
             return 0L;
         }
-        long totalBudget = Math.min(
-                MAX_SHARED_WARM_SOLVE_BUDGET_NANOS,
-                Math.max(softNonUrgentBudgetNanos, Math.min(MAX_SHARED_WARM_SOLVE_BUDGET_NANOS, softNonUrgentBudgetNanos * 2L)));
+        long totalBudget = Math.min(MAX_SHARED_WARM_SOLVE_BUDGET_NANOS, softNonUrgentBudgetNanos);
         return solveStartNanos + totalBudget;
     }
 

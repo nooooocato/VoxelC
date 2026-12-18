@@ -199,4 +199,15 @@ final class SnowyGrassAndGroundedRollupStripingTest {
         assertTrue(countHorizontalQuadsWithMat(l2.packedVoxelQuads(), l2.packedVoxelQuads().length / 2, MAT_DIRT) > 0,
                 "Expected clean MAT_DIRT horizontal cliff walls at L2");
     }
+
+    @Test
+    void isSnowyRimmedSoilStateRejectsAnisotropicMultiFaceTintedBlocks() {
+        BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(4);
+        long flags = BlockStateFlagBit.FULL_OPAQUE_CUBE.mask() | BlockStateFlagBit.BIOME_TINTED.mask();
+        b.set(1, flags, 0, 0, 1.0f, new int[]{101, 102, 103, 104, 105, 106},
+                (1 << 0) | (1 << 2) | (1 << 4), 0, 0xFF88AA66, 0f, 0f, -1L);
+        BlockStateDescriptorTable table = b.build();
+        assertEquals(false, MacroCellAggregator.isSnowyRimmedSoilState(table, 1, flags),
+                "Anisotropic 6-face tinted block must never be classified as snowy rimmed soil");
+    }
 }

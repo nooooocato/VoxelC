@@ -935,9 +935,21 @@ public final class MacroCellAggregator {
      * already at {@code L1 (2 m)}.
      */
     static boolean isSnowyRimmedSoilState(BlockStateDescriptorTable descriptors, int sid, long flags) {
-        return BlockStateFlagBit.BIOME_TINTED.isSet(flags)
-                && !BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(flags)
-                && isTopRimmedSoilState(descriptors, sid, flags);
+        if (!BlockStateFlagBit.BIOME_TINTED.isSet(flags)
+                || BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(flags)
+                || !isTopRimmedSoilState(descriptors, sid, flags)) {
+            return false;
+        }
+        int side = descriptors.faceMat(sid, 0);
+        return descriptors.faceMat(sid, 1) == side
+                && descriptors.faceMat(sid, 4) == side
+                && descriptors.faceMat(sid, 5) == side
+                && descriptors.isFaceTinted(sid, 2)
+                && !descriptors.isFaceTinted(sid, 0)
+                && !descriptors.isFaceTinted(sid, 1)
+                && !descriptors.isFaceTinted(sid, 3)
+                && !descriptors.isFaceTinted(sid, 4)
+                && !descriptors.isFaceTinted(sid, 5);
     }
 
     /**

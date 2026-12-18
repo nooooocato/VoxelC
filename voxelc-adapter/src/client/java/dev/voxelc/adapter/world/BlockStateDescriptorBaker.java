@@ -50,6 +50,7 @@ import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.HalfTransparentBlock;
+import net.minecraft.world.level.block.IceBlock;
 import net.minecraft.world.level.block.IronBarsBlock;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.LiquidBlock;
@@ -336,6 +337,7 @@ public final class BlockStateDescriptorBaker {
         boolean isStaticCutout = (flags & BlockStateFlagBit.CUTOUT.mask()) != 0L
                 || (profile != null && profile.renderLayer() == GeneralQuadLayout.LAYER_CUTOUT);
         boolean needsSpriteArgb = isStaticCutout
+                || state.getBlock() instanceof IceBlock
                 || (flags & (BlockStateFlagBit.SURFACE_FLORA.mask()
                         | BlockStateFlagBit.SUBMERGED_FLORA.mask()
                         | BlockStateFlagBit.FOLIAGE_CANOPY.mask()
@@ -810,7 +812,11 @@ public final class BlockStateDescriptorBaker {
 
     private static long classifyTransparentAndEntityFlags(Block block, Identifier blockId) {
         long flags = 0L;
-        if (block instanceof StainedGlassBlock || block instanceof TransparentBlock
+        if (block instanceof IceBlock) {
+            // Unify natural ice/frosted_ice into Stream 0 across LOD 1..4 (matching packed_ice/blue_ice/water
+            // without mixed Stream-0/P0 seams or Z-fighting), while preserving TRANSLUCENT & L0 CUBE_GLASS.
+            flags |= BlockStateFlagBit.TRANSLUCENT.mask();
+        } else if (block instanceof StainedGlassBlock || block instanceof TransparentBlock
                 || block instanceof HalfTransparentBlock) {
             flags |= BlockStateFlagBit.GLASS_SHELL.mask() | BlockStateFlagBit.TRANSLUCENT.mask();
         }
@@ -982,6 +988,9 @@ public final class BlockStateDescriptorBaker {
             BlockMaterialRegistry materials, MacroMaskRegistry macroMasks) {
         if ((flags & BlockStateFlagBit.FULL_OPAQUE_CUBE.mask()) != 0L) {
             return 1.0f;
+        }
+        if (state.getBlock() instanceof IceBlock) {
+            return 0.65f;
         }
         if (macroMasks != null && proxyMatId > 0 && materials != null) {
             var matEntry = materials.entry(proxyMatId);

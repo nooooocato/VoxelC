@@ -371,12 +371,27 @@ final class BlockStateDescriptorBakerTest {
         }
 
         int iceId = Block.BLOCK_STATE_REGISTRY.getId(ice);
+        int frostedIceId = Block.BLOCK_STATE_REGISTRY.getId(frostedIce);
         int clearGlassId = Block.BLOCK_STATE_REGISTRY.getId(clearGlass);
+        int stainedGlassId = Block.BLOCK_STATE_REGISTRY.getId(stainedGlass);
+        int slimeId = Block.BLOCK_STATE_REGISTRY.getId(slime);
+        int honeyId = Block.BLOCK_STATE_REGISTRY.getId(honey);
         int packedIceId = Block.BLOCK_STATE_REGISTRY.getId(packedIce);
         int copperGrateId = Block.BLOCK_STATE_REGISTRY.getId(copperGrate);
         int leavesId = Block.BLOCK_STATE_REGISTRY.getId(oakLeaves);
 
-        assertTrue(table.hasFlag(iceId, BlockStateFlagBit.GLASS_SHELL), "ICE must carry GLASS_SHELL");
+        // Ice unifies cleanly into Stream 0 across LOD 1..4 (eliminating mixed ice/packed_ice/water P0 seams)
+        // while retaining LAYER_TRANSLUCENT and FM-1a CUBE_GLASS inner-wall culling at L0.
+        assertFalse(table.hasFlag(iceId, BlockStateFlagBit.GLASS_SHELL),
+                "ICE must NOT carry GLASS_SHELL (unifies into Stream 0 across LOD 1..4)");
+        assertFalse(table.hasFlag(frostedIceId, BlockStateFlagBit.GLASS_SHELL),
+                "FROSTED_ICE must NOT carry GLASS_SHELL");
+        assertTrue(table.hasFlag(iceId, BlockStateFlagBit.TRANSLUCENT), "ICE must keep TRANSLUCENT");
+        assertTrue(table.hasFlag(iceId, BlockStateFlagBit.BLOCKS_MOTION), "ICE must keep BLOCKS_MOTION");
+        assertTrue(table.opaqueRatio(iceId) >= 0.45f,
+                "ICE opaqueRatio must be >= 0.45f so MacroCellAggregator routes it to Stream 0");
+        assertTrue(BlockStateDescriptorBaker.isStrictFullCubeGlass(ice),
+                "ICE must keep FM-1a isStrictFullCubeGlass for L0 CUBE_GLASS inner-wall culling");
         assertFalse(table.hasFlag(iceId, BlockStateFlagBit.PERFORATED_SOLID), "ICE must NOT carry PERFORATED_SOLID");
         assertFalse(table.hasFlag(iceId, BlockStateFlagBit.VOLUMETRIC_HIGH_FILL_CUTOUT),
                 "ICE must NOT carry VOLUMETRIC_HIGH_FILL_CUTOUT");
@@ -385,6 +400,9 @@ final class BlockStateDescriptorBakerTest {
                 "ICE must never be classified as VOLUMETRIC_HIGH_FILL_CUTOUT");
 
         assertTrue(table.hasFlag(clearGlassId, BlockStateFlagBit.GLASS_SHELL), "GLASS must carry GLASS_SHELL");
+        assertTrue(table.hasFlag(stainedGlassId, BlockStateFlagBit.GLASS_SHELL), "STAINED_GLASS must carry GLASS_SHELL");
+        assertTrue(table.hasFlag(slimeId, BlockStateFlagBit.GLASS_SHELL), "SLIME_BLOCK must carry GLASS_SHELL");
+        assertTrue(table.hasFlag(honeyId, BlockStateFlagBit.GLASS_SHELL), "HONEY_BLOCK must carry GLASS_SHELL");
         assertFalse(table.hasFlag(clearGlassId, BlockStateFlagBit.PERFORATED_SOLID),
                 "GLASS must NOT carry PERFORATED_SOLID");
         assertFalse(BlockStateDescriptorBaker.isVolumetricHighFillCutout(

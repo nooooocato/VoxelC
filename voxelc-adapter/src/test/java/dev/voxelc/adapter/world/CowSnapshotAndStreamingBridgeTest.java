@@ -6,6 +6,7 @@ import dev.voxelc.adapter.VoxelCClientRuntime;
 import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.lod.CanonicalColumnSectionCarrier;
 import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
@@ -36,6 +37,7 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.PalettedContainerRO;
 import net.minecraft.world.level.chunk.Strategy;
+import net.minecraft.world.level.lighting.LayerLightEventListener;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -698,5 +700,133 @@ final class CowSnapshotAndStreamingBridgeTest {
         } finally {
             rawUni.release();
         }
+    }
+
+    @Test
+    void scalableLuxUnlitNullSkyColumnIsRejectedUntilSkyLayerPopulates() {
+        DataLayer litSurface = new DataLayer(0);
+        litSurface.set(0, 15, 0, 15);
+        DataLayer zeroAbove = new DataLayer(0);
+
+        // 1. ScalableLux INIT_STATE_NULL race: lightOnInColumn=true, occluding terrain present,
+        //    but ALL sky DataLayers in [minSectionY..topNonAirSy] return null -> MUST return false!
+        assertFalse(CowSectionLightHaloPacker.isColumnLightReady(
+                        true, true, -4, 19, 4, true, _ -> null),
+                "Unlit ScalableLux column with occluding terrain and all-null sky layers must NOT be ready");
+        assertFalse(CowSectionLightHaloPacker.isColumnLightReady(
+                        true, true, -4, 19, 19, true, _ -> null),
+                "Unlit ScalableLux column reaching maxSectionY with all-null sky layers must NOT be ready");
+
+        // 2. Once surface section sy=4 has a non-null DataLayer (and sy=5 is null or non-zero) -> ready!
+        assertTrue(CowSectionLightHaloPacker.isColumnLightReady(
+                        true, true, -4, 19, 4, true, sy -> sy == 4 ? litSurface : null),
+                "Lit column with non-null surface sky DataLayer must be ready");
+
+        // 3. Above-surface section filled with uniform 0 sky light still rejects (vanilla unlit sky guard).
+        assertFalse(CowSectionLightHaloPacker.isColumnLightReady(
+                        true, true, -4, 19, 4, true, sy -> sy == 5 ? zeroAbove : (sy == 4 ? litSurface : null)),
+                "Column whose open-sky section above topNonAirSy is uniform 0 must NOT be ready");
+
+        // 4. Glass-only skyblock (no occluding blocks) and Nether/End (hasSkyLight=false) stay ready.
+        assertTrue(CowSectionLightHaloPacker.isColumnLightReady(true, true, -4, 19, 4, false, _ -> null));
+        assertTrue(CowSectionLightHaloPacker.isColumnLightReady(false, true, -4, 19, 4, true, _ -> null));
+        assertFalse(CowSectionLightHaloPacker.isColumnLightReady(true, false, -4, 19, 4, true, sy -> litSurface));
+    }
+
+    @Test
+    void bedrockSubFloorSkyLightNeverLeaksFullFifteenWhenNull() {
+        LayerLightEventListener allNullSky = new LayerLightEventListener() {
+            @Override
+            public DataLayer getDataLayerData(SectionPos pos) {
+                return null;
+            }
+
+            @Override
+            public int getLightValue(BlockPos pos) {
+                return 0;
+            }
+
+            @Override
+            public void checkBlock(BlockPos pos) {
+            }
+
+            @Override
+            public boolean hasLightWork() {
+                return false;
+            }
+
+            @Override
+            public int runLightUpdates() {
+                return 0;
+            }
+
+            @Override
+            public void setLightEnabled(net.minecraft.world.level.ChunkPos pos, boolean enabled) {
+            }
+
+            @Override
+            public void propagateLightSources(net.minecraft.world.level.ChunkPos pos) {
+            }
+
+            @Override
+            public void updateSectionStatus(SectionPos pos, boolean isEmpty) {
+            }
+        };
+        byte[] halo = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        CowSectionLightHaloPacker.ColumnSkyCarry carry = new CowSectionLightHaloPacker.ColumnSkyCarry();
+        BlockPos.MutableBlockPos scratch = new BlockPos.MutableBlockPos();
+
+        // Simulate sy = -4 (minSectionY) iterating dy = +1, 0, -1 (nsy = -3, -4, -5) with all-null sky layers:
+        // nsy = -5 (< minSectionY = -4) MUST pack sky == 0 at ly = -1, never leaking sky == 15!
+        for (int dy = 1; dy >= -1; dy--) {
+            CowSectionLightHaloPacker.packColumnNeighborLight(
+                    null, true, allNullSky, null, carry,
+                    0, -4 + dy, 0, 0, -4, 0, -4, 19, 0, dy, 0, scratch, halo);
+        }
+        int subFloorIdx = (0) * VoxelSectionSnapshot.HALO_SLICE
+                + (8 + 1) * VoxelSectionSnapshot.HALO_DIM + (8 + 1); // ly = -1 -> ly+1 = 0
+        assertEquals(0, (halo[subFloorIdx] >>> 4) & 0xF,
+                "Sub-bedrock halo (nsy < minSectionY) with null sky layers must pack sky=0, never sky=15");
+
+        // Also test packNeighborLightIntoHalo directly at nsy = -5 < minSectionY = -4:
+        byte[] directHalo = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        CowSectionLightHaloPacker.packNeighborLightIntoHalo(
+                null, allNullSky, null, true, 0, -5, 0, -4, 19, 0, -1, 0, directHalo);
+        assertEquals(0, (directHalo[subFloorIdx] >>> 4) & 0xF,
+                "packNeighborLightIntoHalo at nsy < minSectionY must clamp null sky to 0");
+    }
+
+    @Test
+    void unlitSubterraneanFullSkyGuardRejectsSky15BedrockUnderOpaqueTerrain() {
+        int[] sky15BedrockQuads = {
+                QuadData.packWord0Raw(0, 0, 0, 8, 8, 3, 0xF0, false),
+                QuadData.packWord1Raw(1, false, false, 0, 3, 0)
+        };
+        int[] darkBedrockQuads = {
+                QuadData.packWord0Raw(0, 0, 0, 8, 8, 3, 0x00, false),
+                QuadData.packWord1Raw(1, false, false, 0, 3, 0)
+        };
+        VclodCodec.RegionEntry sky15Floor = new VclodCodec.RegionEntry(
+                PackedNodeKey.packLod0(10, -4, 20), (byte) 1, (short) 0, (byte) 0xF0,
+                sky15BedrockQuads, new int[]{0xFFFFFFFF}, new int[0], (byte) 0xFF, new byte[0], false);
+        VclodCodec.RegionEntry darkFloor = new VclodCodec.RegionEntry(
+                PackedNodeKey.packLod0(10, -4, 20), (byte) 1, (short) 0, (byte) 0x00,
+                darkBedrockQuads, new int[]{0xFFFFFFFF}, new int[0], (byte) 0xFF, new byte[0], false);
+        VclodCodec.RegionEntry midOpaque1 = new VclodCodec.RegionEntry(
+                PackedNodeKey.packLod0(10, -3, 20), (byte) 1, (short) 0, (byte) 0x00,
+                new int[0], new int[]{0xFFFFFFFF}, new int[0], (byte) 0xFF, new byte[0], false);
+        VclodCodec.RegionEntry midOpaque2 = new VclodCodec.RegionEntry(
+                PackedNodeKey.packLod0(10, -2, 20), (byte) 1, (short) 0, (byte) 0x00,
+                new int[0], new int[]{0xFFFFFFFF}, new int[0], (byte) 0xFF, new byte[0], false);
+
+        assertTrue(CowSectionLightHaloPacker.hasUnlitSubterraneanFullSky(
+                        List.of(sky15Floor, midOpaque1, midOpaque2), -4),
+                "Column with >=2 opaque subterranean sections above sky=15 bedrock underside must be rejected");
+        assertFalse(CowSectionLightHaloPacker.hasUnlitSubterraneanFullSky(
+                        List.of(darkFloor, midOpaque1, midOpaque2), -4),
+                "Properly lit column with sky=0 bedrock underside must be accepted");
+        assertFalse(CowSectionLightHaloPacker.hasUnlitSubterraneanFullSky(
+                        List.of(sky15Floor), -4),
+                "Thin 1-section void/superflat column (<2 opaque sections above) must not false-positive");
     }
 }

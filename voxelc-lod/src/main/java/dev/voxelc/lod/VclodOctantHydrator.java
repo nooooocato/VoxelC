@@ -102,7 +102,8 @@ final class VclodOctantHydrator {
                 scratch.childGrid, 1, parentGrid, 0, 0, 0, scratch.opaqueCells);
         parentGrid.visibilityMask = SectionVisibilityBuilder.buildFromCellOpaque(8, scratch.opaqueCells);
         MacroVoxelDownsampler.DownsampledSection meshed = MacroSectionMesher.emitMacroSectionSoa(
-                1, parentGrid, null, null, null, 0xFF79C05A, 0xFF59AE30, false, scratch.foldBoundaryOracle);
+                1, parentGrid, null, null, null, 0xFF79C05A, 0xFF59AE30, false, scratch.foldBoundaryOracle,
+                hasUnclippedP0Cards(entry.macroCards16(), 1));
         int[] pal = Arrays.copyOf(meshed.biomePalette(), meshed.biomePaletteCount());
         return new PageNodeEntry(
                 PackedNodeKey.stripTier(entry.nodeKey()), (byte) 1, entry.nodeFullOpaque8(),
@@ -546,6 +547,17 @@ final class VclodOctantHydrator {
             int targetLod,
             int pageFluidFallbackMat,
             MacroSectionMesher.CrossNodeBoundaryOracle boundaryOracle) {
+        return foldVolumetricOctantsViaPorterDuff(
+                kids8, shift0Kids64, targetLod, pageFluidFallbackMat, null, boundaryOracle);
+    }
+
+    static MacroVoxelDownsampler.DownsampledSection foldVolumetricOctantsViaPorterDuff(
+            PageNodeEntry[] kids8,
+            PageNodeEntry[] shift0Kids64,
+            int targetLod,
+            int pageFluidFallbackMat,
+            int[] parentCards,
+            MacroSectionMesher.CrossNodeBoundaryOracle boundaryOracle) {
         int clampedLod = Math.clamp(targetLod, 2, 4);
         RollupScratch scratch = ROLLUP_SCRATCH.get();
         MacroCellAggregator.MacroCellGridSoa parentGrid = scratch.parentGrid;
@@ -589,8 +601,22 @@ final class VclodOctantHydrator {
             }
         }
         parentGrid.visibilityMask = SectionVisibilityBuilder.buildFromCellOpaque(16, scratch.opaqueCells);
+        boolean offloadP0Glass = hasUnclippedP0Cards(parentCards, clampedLod);
         return MacroSectionMesher.emitMacroSectionSoa(
-                clampedLod, parentGrid, null, null, null, 0xFF79C05A, 0xFF59AE30, false, boundaryOracle);
+                clampedLod, parentGrid, null, null, null, 0xFF79C05A, 0xFF59AE30, false, boundaryOracle, offloadP0Glass);
+    }
+
+    static boolean hasUnclippedP0Cards(int[] cards, int lodLevel) {
+        if (cards == null || cards.length == 0 || (lodLevel != 1 && lodLevel != 2)) {
+            return false;
+        }
+        int p0Count = 0;
+        for (int i = 0; i + 3 < cards.length; i += MacroCard16.INT_STRIDE) {
+            if (MacroCard16.unpackPrio2(cards[i + 3]) == MacroCard16.PRIO_P0_GLASS_PORTAL) {
+                p0Count++;
+            }
+        }
+        return p0Count > 0 && p0Count < MacroStream1ProxyExtractor.maxCardsForLod(lodLevel);
     }
 
     private static int findFirstCleanSolidMat(PageNodeEntry[] kids8, PageNodeEntry[] shift0Kids64) {

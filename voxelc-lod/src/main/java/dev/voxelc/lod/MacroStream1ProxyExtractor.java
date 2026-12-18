@@ -176,6 +176,12 @@ public final class MacroStream1ProxyExtractor {
                     int spanY = maxY - minY + 1;
                     long flags = desc.flags(repSid);
                     boolean isPortal = BlockStateFlagBit.PORTAL_EMISSIVE.isSet(flags);
+                    int hIdx = hull.index(x / hull.cellDim, y / hull.cellDim, z / hull.cellDim);
+                    boolean mixedNonGlassOverlap = false;
+                    if (!isPortal && hull.isSolid(hIdx) && !hull.isGlass(hIdx)) {
+                        int hullDropBlocks = (hull.topDrop4(hIdx) * hull.cellDim) >>> 4;
+                        mixedNonGlassOverlap = (y + hull.cellDim - hullDropBlocks) > minY;
+                    }
                     boolean isThinPane = isPortal || !BlockStateFlagBit.BLOCKS_MOTION.isSet(flags)
                             || BlockStateFlagBit.STRUCTURAL_LATTICE.isSet(flags);
                     int matId = desc.lodProxyMaterialId(repSid);
@@ -184,12 +190,17 @@ public final class MacroStream1ProxyExtractor {
                     }
                     // Texture already carries glass/portal color; never double-multiply proxyArgb.
                     int tint = 0xFFFFFF;
-                    int packedL = snapshot.packedLight(x, maxY, z);
-                    int sky = (packedL >>> 4) & 0xF;
-                    int blk = Math.max(packedL & 0xF, desc.lightEmission(repSid));
-                    int emit1 = isPortal || desc.lightEmission(repSid) >= 8 ? 1 : 0;
+                    int selfEmit = desc.lightEmission(repSid);
+                    int emit1 = isPortal || selfEmit >= 8 ? 1 : 0;
 
                     for (int d = 0; d < 6; d++) {
+                        boolean isHorizontalFace = (d == 2 || d == 3);
+                        // Mixed non-glass cells already emit a Stream-0 solid/fluid face at the same Y;
+                        // skip coplanar BIAS_NONE horizontal P0 faces to eliminate top/bottom Z-fighting
+                        // while preserving BIAS_HULL_OUTSET vertical window facades (+1/16 m).
+                        if (mixedNonGlassOverlap && isHorizontalFace) {
+                            continue;
+                        }
                         if (isP0FaceOccluded(snapshot, halo, hull, x, y, minY, maxY, z, step, d, isPortal, desc)) {
                             continue;
                         }
@@ -197,7 +208,9 @@ public final class MacroStream1ProxyExtractor {
                         if (lodLevel == 2 && isThinPane && !isPortal && isInteriorPartitionAtLod2(snapshot, halo, x, y, z, d, desc)) {
                             continue;
                         }
-                        boolean isHorizontalFace = (d == 2 || d == 3);
+                        int faceLight = sampleP0FaceLight(snapshot, halo, x, minY, maxY, z, step, d, desc, selfEmit);
+                        int sky = (faceLight >>> 4) & 0xF;
+                        int blk = faceLight & 0xF;
                         int oxQ = (x + (d == 0 ? step : 0)) * MacroCard16.UNITS_PER_METER;
                         int oyQ = (d == 2 ? (maxY + 1) : minY) * MacroCard16.UNITS_PER_METER;
                         int ozQ = (z + (d == 4 ? step : 0)) * MacroCard16.UNITS_PER_METER;
@@ -651,6 +664,62 @@ public final class MacroStream1ProxyExtractor {
         int p0Kept = MacroCard16.sortCardsBySurvivalAndPrio(out, outIdx);
         return new ExtractionResult(out, outIdx, p0Kept, keptSoFar[1], keptSoFar[2], keptSoFar[3],
                 trimmed, p0Fallback);
+    }
+
+    private static int sampleP0FaceLight(
+            VoxelSectionView snapshot, int[] halo, int x, int minY, int maxY, int z,
+            int step, int dir, BlockStateDescriptorTable desc, int selfEmit) {
+        int x0 = dir == 0 ? Math.min(16, x + step) : (dir == 1 ? Math.max(-1, x - 1) : x);
+        int x1 = (dir == 0 || dir == 1) ? x0 : x + step - 1;
+        int y0 = dir == 2 ? Math.min(16, maxY + 1) : (dir == 3 ? Math.max(-1, minY - 1) : minY);
+        int y1 = (dir == 2 || dir == 3) ? y0 : maxY;
+        int z0 = dir == 4 ? Math.min(16, z + step) : (dir == 5 ? Math.max(-1, z - 1) : z);
+        int z1 = (dir == 4 || dir == 5) ? z0 : z + step - 1;
+        boolean outsideUnloaded = ((dir == 0 && x0 > 15) || (dir == 1 && x0 < 0)
+                || (dir == 4 && z0 > 15) || (dir == 5 && z0 < 0))
+                && (snapshot.residentCardinalMask() & (1 << dir)) == 0;
+        int sampled = outsideUnloaded ? -1 : sampleNonOpaqueSliceLight(snapshot, halo, x0, x1, y0, y1, z0, z1, desc);
+        if (sampled < 0) {
+            sampled = sampleNonOpaqueSliceLight(snapshot, halo, x, x + step - 1, minY, maxY, z, z + step - 1, desc);
+        }
+        int packed = sampled >= 0 ? sampled : snapshot.packedLight(x, maxY, z);
+        int sky = (packed >>> 4) & 0xF;
+        int blk = Math.max(packed & 0xF, selfEmit);
+        return (sky << 4) | blk;
+    }
+
+    private static int sampleNonOpaqueSliceLight(
+            VoxelSectionView snapshot, int[] halo, int x0, int x1, int y0, int y1, int z0, int z1,
+            BlockStateDescriptorTable desc) {
+        int sSum = 0;
+        int bSum = 0;
+        int bMax = 0;
+        int count = 0;
+        for (int ly = y0; ly <= y1; ly++) {
+            for (int lz = z0; lz <= z1; lz++) {
+                for (int lx = x0; lx <= x1; lx++) {
+                    int sid = stateAt(snapshot, halo, lx, ly, lz);
+                    if (sid > 0 && BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(desc.flags(sid))) {
+                        continue;
+                    }
+                    int packedL = snapshot.packedLight(lx, ly, lz);
+                    sSum += (packedL >>> 4) & 0xF;
+                    int blk = packedL & 0xF;
+                    bSum += blk;
+                    if (blk > bMax) {
+                        bMax = blk;
+                    }
+                    count++;
+                }
+            }
+        }
+        if (count == 0) {
+            return -1;
+        }
+        int sL = Math.clamp((sSum + (count >> 1)) / count, 0, 15);
+        int bAvg = Math.clamp((bSum + (count >> 1)) / count, 0, 15);
+        int bL = bMax > 2 ? Math.max(bAvg, bMax - 1) : bAvg;
+        return (sL << 4) | bL;
     }
 
     private static boolean isP0State(long flags) {

@@ -1,7 +1,13 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.core.streaming.WorldSectionResidencyTable;
+import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
 import java.util.Arrays;
+import java.util.List;
+import java.util.function.IntFunction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.lighting.LayerLightEventListener;
@@ -52,10 +58,82 @@ final class CowSectionLightHaloPacker {
         return null;
     }
 
+    static boolean isColumnLightReady(
+            boolean hasSkyLight,
+            boolean lightOnInColumn,
+            int minSectionY,
+            int maxSectionY,
+            int topNonAirSy,
+            boolean hasOccludingBlocks,
+            IntFunction<DataLayer> skyLayerAtSy) {
+        if (!lightOnInColumn) {
+            return false;
+        }
+        if (!hasSkyLight || skyLayerAtSy == null) {
+            return true;
+        }
+        int probeSy = topNonAirSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
+                ? minSectionY : (topNonAirSy + 1);
+        if (probeSy <= maxSectionY) {
+            DataLayer skyAbove = skyLayerAtSy.apply(probeSy);
+            if (skyAbove != null && skyAbove.isDefinitelyFilledWith(0)) {
+                return false;
+            }
+        }
+        if (topNonAirSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y || !hasOccludingBlocks) {
+            return true;
+        }
+        // ScalableLux race guard: lightOnInColumn can return true while all skyNibbles are still
+        // INIT_STATE_NULL (getDataLayerData == null). Any column containing occluding terrain blocks
+        // MUST expose at least one non-null sky DataLayer in [minSectionY .. topNonAirSy] once lit.
+        int topClamped = Math.min(topNonAirSy, maxSectionY);
+        for (int sy = topClamped; sy >= minSectionY; sy--) {
+            if (skyLayerAtSy.apply(sy) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean hasUnlitSubterraneanFullSky(List<VclodCodec.RegionEntry> occupiedBottomUp, int levelMinSecY) {
+        if (occupiedBottomUp == null || occupiedBottomUp.isEmpty()) {
+            return false;
+        }
+        int opaqueSectionsAbove = 0;
+        VclodCodec.RegionEntry floorEntry = null;
+        for (int i = 0; i < occupiedBottomUp.size(); i++) {
+            VclodCodec.RegionEntry e = occupiedBottomUp.get(i);
+            int sy = PackedNodeKey.ny(e.sectionKey());
+            if (sy == levelMinSecY) {
+                floorEntry = e;
+            } else if (sy > levelMinSecY && e.octantFullOpaque8() != 0) {
+                opaqueSectionsAbove++;
+            }
+        }
+        if (floorEntry == null || opaqueSectionsAbove < 2) {
+            return false;
+        }
+        int[] vq = floorEntry.packedVoxelQuads();
+        int downCount = 0;
+        int sky15Count = 0;
+        for (int i = 0; i + 1 < vq.length; i += 2) {
+            int w0 = vq[i];
+            int dir = (w0 >>> 20) & 7;
+            int y = (w0 >>> 4) & 0xF;
+            if (dir == 3 && y == 0) {
+                downCount++;
+                if (QuadData.unpackMacroSky4(w0) == 15) {
+                    sky15Count++;
+                }
+            }
+        }
+        return downCount > 0 && sky15Count * 2 >= downCount;
+    }
+
     static void packNeighborLightIntoHalo(
             FrameLightLayerCache lightCache,
             LayerLightEventListener skyListener, LayerLightEventListener blockListener,
-            boolean hasSkyLight, int ncx, int nsy, int ncz, int maxSectionY,
+            boolean hasSkyLight, int ncx, int nsy, int ncz, int minSectionY, int maxSectionY,
             int dx, int dy, int dz, byte[] outHalo) {
         DataLayer skyDl = null;
         boolean extrudeSky = false;
@@ -67,7 +145,7 @@ final class CowSectionLightHaloPacker {
                 if (skyDl != null) {
                     extrudeSky = true;
                 } else {
-                    uniformSky = 15;
+                    uniformSky = nsy >= minSectionY ? 15 : 0;
                 }
             }
             if (skyDl != null && skyDl.isDefinitelyHomogenous()) {
@@ -101,6 +179,7 @@ final class CowSectionLightHaloPacker {
             ColumnSkyCarry carry,
             int ncx, int nsy, int ncz,
             int sx, int sy, int sz,
+            int minSectionY,
             int maxSectionY,
             int dx, int dy, int dz,
             BlockPos.MutableBlockPos scratchPos,
@@ -110,7 +189,7 @@ final class CowSectionLightHaloPacker {
             packCornerLightFromCache(
                     lightCache, hasSkyLight, skyListener, blockListener,
                     carry.resolved, carry.skyDl, carry.uniformSky,
-                    ncx, nsy, ncz, sx, sy, sz, dx, dy, dz, scratchPos, outHalo);
+                    ncx, nsy, ncz, sx, sy, sz, minSectionY, dx, dy, dz, scratchPos, outHalo);
             return;
         }
         DataLayer directSky = (hasSkyLight && skyListener != null)
@@ -126,12 +205,12 @@ final class CowSectionLightHaloPacker {
             } else {
                 if (!carry.resolved) {
                     carry.skyDl = findSkyLayerAbove(lightCache, skyListener, ncx, nsy, ncz, maxSectionY);
-                    carry.uniformSky = carry.skyDl == null ? 15 : 0;
+                    carry.uniformSky = (carry.skyDl == null && nsy >= minSectionY) ? 15 : 0;
                     carry.resolved = true;
                 }
                 skyDl = carry.skyDl;
                 extrudeSky = skyDl != null;
-                uniformSky = carry.uniformSky;
+                uniformSky = (skyDl == null && nsy < minSectionY) ? 0 : carry.uniformSky;
             }
             if (skyDl != null && skyDl.isDefinitelyHomogenous()) {
                 uniformSky = skyDl.get(0, 0, 0) & 0xF;
@@ -153,6 +232,7 @@ final class CowSectionLightHaloPacker {
             int carriedUniformSky,
             int ncx, int nsy, int ncz,
             int sx, int sy, int sz,
+            int minSectionY,
             int dx, int dy, int dz,
             BlockPos.MutableBlockPos pos,
             byte[] outHalo) {
@@ -181,7 +261,10 @@ final class CowSectionLightHaloPacker {
         } else if (cachedSky != null) {
             sky = cachedSky.get(sxLocal, syLocal, szLocal) & 0xF;
         } else if (skyHit && skyAboveResolved) {
-            sky = carriedSkyDl != null ? (carriedSkyDl.get(sxLocal, 0, szLocal) & 0xF) : carriedUniformSky;
+            sky = carriedSkyDl != null ? (carriedSkyDl.get(sxLocal, 0, szLocal) & 0xF)
+                    : (nsy < minSectionY ? 0 : carriedUniformSky);
+        } else if (nsy < minSectionY) {
+            sky = 0;
         } else {
             pos.set((sx << 4) + lx, (sy << 4) + ly, (sz << 4) + lz);
             sky = skyListener.getLightValue(pos) & 0xF;

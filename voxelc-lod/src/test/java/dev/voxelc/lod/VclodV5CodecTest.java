@@ -1148,10 +1148,10 @@ final class VclodV5CodecTest {
 
     @Test
     void geometryEpoch5DeltaXzYQuantizationRoundTripsAndStripsTierBits() {
-        assertEquals(9, VclodV5Codec.CURRENT_GEOMETRY_EPOCH,
-                "Epoch-9 water drop4 sky, translation-invariant crease AO, snow-canopy & LOD3 P0 ice/boundary hydration must bump CURRENT_GEOMETRY_EPOCH to 9");
+        assertEquals(10, VclodV5Codec.CURRENT_GEOMETRY_EPOCH,
+                "Epoch-10 Stream-0 ice unification, LOD2 P0 offload, shore water inset, overhang anti-flap & ScalableLux light guard must bump CURRENT_GEOMETRY_EPOCH to 10");
         ByteBuffer legacyHdr = ByteBuffer.allocate(VclodV5Codec.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
-        VclodV5Codec.writeHeader(legacyHdr, 0, 8, 0x1111L, 1, 64, 0x2222);
+        VclodV5Codec.writeHeader(legacyHdr, 0, 9, 0x1111L, 1, 64, 0x2222);
         assertEquals(VclodV5Codec.HeaderStatus.HARD_DROP_GEOMETRY_EPOCH,
                 VclodV5Codec.parseAndValidateHeader(legacyHdr, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0x1111L).status());
 

@@ -536,7 +536,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                             CowSectionLightHaloPacker.packCornerLightFromCache(
                                     lightCache, hasSkyLight, skyListener, blockListener,
                                     skyAboveResolved, carriedSkyDl, carriedUniformSky,
-                                    ncx, nsy, ncz, sx, sy, sz, dx, dy, dz, edgeLightPos, packedLightHalo);
+                                    ncx, nsy, ncz, sx, sy, sz, minSectionY, dx, dy, dz, edgeLightPos, packedLightHalo);
                             continue;
                         }
                         DataLayer directSky = (hasSkyLight && skyListener != null)
@@ -553,12 +553,12 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                                 if (!skyAboveResolved) {
                                     carriedSkyDl = CowSectionLightHaloPacker.findSkyLayerAbove(
                                             lightCache, skyListener, ncx, nsy, ncz, maxSectionY);
-                                    carriedUniformSky = carriedSkyDl == null ? 15 : 0;
+                                    carriedUniformSky = (carriedSkyDl == null && nsy >= minSectionY) ? 15 : 0;
                                     skyAboveResolved = true;
                                 }
                                 skyDl = carriedSkyDl;
                                 extrudeSky = skyDl != null;
-                                uniformSky = carriedUniformSky;
+                                uniformSky = (skyDl == null && nsy < minSectionY) ? 0 : carriedUniformSky;
                             }
                             if (skyDl != null && skyDl.isDefinitelyHomogenous()) {
                                 uniformSky = skyDl.get(0, 0, 0) & 0xF;
@@ -626,6 +626,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
         LayerLightEventListener skyListener = lightEngine.getLayerListener(LightLayer.SKY);
         LayerLightEventListener blockListener = lightEngine.getLayerListener(LightLayer.BLOCK);
         boolean hasSkyLight = level.dimensionType().hasSkyLight();
+        int minSectionY = level.getMinSectionY();
         int maxSectionY = level.getMaxSectionY();
         byte[] packedLightHalo = acquirePooledLightHalo();
         int residentMask = (1 << 2) | (1 << 3);
@@ -648,7 +649,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                 for (int dy = 1; dy >= -1; dy--) {
                     CowSectionLightHaloPacker.packColumnNeighborLight(
                             lightCache, hasSkyLight, skyListener, blockListener, skyCarry,
-                            ncx, sy + dy, ncz, sx, sy, sz, maxSectionY, dx, dy, dz, edgeLightPos, packedLightHalo);
+                            ncx, sy + dy, ncz, sx, sy, sz, minSectionY, maxSectionY, dx, dy, dz, edgeLightPos, packedLightHalo);
                 }
             }
         }

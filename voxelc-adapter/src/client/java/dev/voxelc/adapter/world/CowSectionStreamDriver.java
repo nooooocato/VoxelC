@@ -263,19 +263,29 @@ public final class CowSectionStreamDriver {
         if (chunk == null) {
             return true;
         }
+        LevelChunkSection[] sections = chunk.getSections();
         int minSectionY = level.getMinSectionY();
-        int topNonAirSy = resolveTopNonAirSy(chunk.getSections(), minSectionY);
-        int probeSy = topNonAirSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
-                ? minSectionY : (topNonAirSy + 1);
-        if (probeSy > level.getMaxSectionY()) {
-            FrameLightLayerCache.putCachedColumnLightReady(chunkX, chunkZ, true);
-            return true;
-        }
+        int maxSectionY = level.getMaxSectionY();
+        int topNonAirSy = resolveTopNonAirSy(sections, minSectionY);
         var skyListener = lightEngine.getLayerListener(LightLayer.SKY);
-        DataLayer skyAbove = skyListener != null ? FrameLightLayerCache.getSkyLayer(skyListener, chunkX, probeSy, chunkZ) : null;
-        boolean ready = skyAbove == null || !skyAbove.isDefinitelyFilledWith(0);
+        boolean ready = CowSectionLightHaloPacker.isColumnLightReady(
+                true, true, minSectionY, maxSectionY, topNonAirSy, hasAnyOccludingSection(sections),
+                skyListener != null ? sy -> FrameLightLayerCache.getSkyLayer(skyListener, chunkX, sy, chunkZ) : null);
         FrameLightLayerCache.putCachedColumnLightReady(chunkX, chunkZ, ready);
         return ready;
+    }
+
+    private static boolean hasAnyOccludingSection(LevelChunkSection[] sections) {
+        if (sections == null) {
+            return false;
+        }
+        for (int i = 0; i < sections.length; i++) {
+            LevelChunkSection sec = sections[i];
+            if (sec != null && !sec.hasOnlyAir() && sec.maybeHas(BlockState::canOcclude)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static int resolveTopNonAirSy(LevelChunkSection[] sections, int levelMinSecY) {
@@ -1353,7 +1363,9 @@ public final class CowSectionStreamDriver {
                                 diskCache.updateSectionBeacons(sectionKey, extracted.beacons());
                             }
                         }
-                        if (occupied.isEmpty() || (hasSkyLight && hasZeroTopSurfaceSkyLight(occupied))) {
+                        if (occupied.isEmpty() || (hasSkyLight
+                                && (hasZeroTopSurfaceSkyLight(occupied)
+                                        || CowSectionLightHaloPacker.hasUnlitSubterraneanFullSky(occupied, levelMinSecY)))) {
                             return;
                         }
                         diskCache.putColumnAtomic(

@@ -112,6 +112,17 @@ public final class MacroSectionMesher {
             MacroVoxelDownsampler.MaterialUvLookup uvLookup,
             int grassTintArgb, int foliageTintArgb, boolean expandGeneralQuads,
             CrossNodeBoundaryOracle boundaryOracle) {
+        return emitMacroSectionSoa(
+                lodLevel, grid, snapshot, descriptors, uvLookup,
+                grassTintArgb, foliageTintArgb, expandGeneralQuads, boundaryOracle, false);
+    }
+
+    static MacroVoxelDownsampler.DownsampledSection emitMacroSectionSoa(
+            int lodLevel, MacroCellAggregator.MacroCellGridSoa grid,
+            VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            int grassTintArgb, int foliageTintArgb, boolean expandGeneralQuads,
+            CrossNodeBoundaryOracle boundaryOracle, boolean forceOffloadP0Glass) {
         Objects.requireNonNull(grid, "grid");
         if (grid.allOpaqueBuried && grid.presentProxyMask == 0 && !grid.hasBeaconEmitter) {
             return new MacroVoxelDownsampler.DownsampledSection(
@@ -132,8 +143,8 @@ public final class MacroSectionMesher {
             proxyCards = MacroStream1ProxyExtractor.extract(
                     lodLevel, snapshot, grid, descriptors, grassTintArgb, foliageTintArgb);
         }
-        boolean offloadP0GlassToStream1 = (lodLevel == 1 || lodLevel == 2)
-                && proxyCards.p0Count() > 0 && proxyCards.p0Stream0FallbackCount() == 0;
+        boolean offloadP0GlassToStream1 = forceOffloadP0Glass || ((lodLevel == 1 || lodLevel == 2)
+                && proxyCards.p0Count() > 0 && proxyCards.p0Stream0FallbackCount() == 0);
         long[] s0Mask = scratch.s0Mask;
         for (int d = 0; d < 6; d++) {
             emitDirectionSlices(state, grid, d, interner, s0Mask, offloadP0GlassToStream1);
@@ -406,13 +417,14 @@ public final class MacroSectionMesher {
             }
             int nbDrop4 = grid.topDrop4(nbIdx);
             int nbDrop = integerDropBlocks(grid, nbIdx);
-            if (dy == 0 && (nbDrop4 > selfDrop4 || nbDrop > selfDrop)) {
+            boolean nbTransFluid = grid.isTranslucentFluid(nbIdx);
+            if (dy == 0 && (nbDrop4 > selfDrop4 || nbDrop > selfDrop
+                    || (selfFluid && nbTransFluid && !grid.isFluidInset(selfIdx) && grid.isFluidInset(nbIdx)))) {
                 return false;
             }
             if (dy < 0 && nbDrop4 > 0) {
                 return false;
             }
-            boolean nbTransFluid = grid.isTranslucentFluid(nbIdx);
             boolean nbGlass = grid.isGlass(nbIdx);
             boolean nbTrans = nbTransFluid || nbGlass;
             return selfTrans
@@ -488,27 +500,52 @@ public final class MacroSectionMesher {
         };
     }
 
-    private static boolean hasHaloSolidBelow(EmitState st, int x, int z) {
-        if (st.snapshot == null) {
+    private static boolean isSolidFloorTerrainSupport(int sid, BlockStateDescriptorTable desc) {
+        if (sid <= 0 || desc == null) {
+            return false;
+        }
+        long flags = desc.flags(sid);
+        return BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags)
+                || (BlockStateFlagBit.BLOCKS_MOTION.isSet(flags)
+                        && !BlockStateFlagBit.FLUID.isSet(flags)
+                        && !BlockStateFlagBit.FOLIAGE_CANOPY.isSet(flags)
+                        && !BlockStateFlagBit.GLASS_SHELL.isSet(flags)
+                        && desc.opaqueRatio(sid) >= 0.45f);
+    }
+
+    private static boolean hasHaloSolidBelow(EmitState st, int d, int x, int z) {
+        if (st.snapshot == null || st.descriptors == null) {
             return false;
         }
         int x0 = x * st.cellDim;
         int z0 = z * st.cellDim;
-        for (int lz = z0; lz < z0 + st.cellDim; lz++) {
+        int xEnd = x0 + st.cellDim - 1;
+        int zEnd = z0 + st.cellDim - 1;
+        int solidTotal = 0;
+        int outerEdgeSolid = 0;
+        for (int lz = z0; lz <= zEnd; lz++) {
             int rowBase = (lz + 1) * VoxelSectionSnapshot.HALO_DIM + 1;
-            for (int lx = x0; lx < x0 + st.cellDim; lx++) {
+            for (int lx = x0; lx <= xEnd; lx++) {
                 int sid = st.haloStates != null ? st.haloStates[rowBase + lx] : st.snapshot.blockStateId(lx, -1, lz);
-                if (sid > 0 && st.descriptors != null
-                        && !BlockStateFlagBit.AIR.isSet(st.descriptors.flags(sid))
-                        && !BlockStateFlagBit.FLUID.isSet(st.descriptors.flags(sid))) {
-                    return true;
+                if (isSolidFloorTerrainSupport(sid, st.descriptors)) {
+                    solidTotal++;
+                    boolean onOuterEdge = switch (d) {
+                        case 0 -> lx == xEnd;
+                        case 1 -> lx == x0;
+                        case 4 -> lz == zEnd;
+                        case 5 -> lz == z0;
+                        default -> false;
+                    };
+                    if (onOuterEdge) {
+                        outerEdgeSolid++;
+                    }
                 }
             }
         }
-        return false;
+        return solidTotal * 2 >= st.cellDim * st.cellDim && outerEdgeSolid * 2 >= st.cellDim;
     }
 
-    private static boolean isLowerSectionFaceCulledOrCollapsed(EmitState st, int x, int z, long s0Key) {
+    private static boolean isLowerSectionFaceCulledOrCollapsed(EmitState st, int d, int x, int z, long s0Key) {
         if (st.snapshot == null || isFloorBelowOpaque(st, x, z)) {
             return false;
         }
@@ -516,7 +553,7 @@ public final class MacroSectionMesher {
             return false;
         }
         return !st.isNeighborResident(QuadDirection.DOWN.dir())
-                || hasHaloSolidBelow(st, x, z);
+                || hasHaloSolidBelow(st, d, x, z);
     }
 
     private static void emitCliffAndShoreSkirts(
@@ -532,12 +569,13 @@ public final class MacroSectionMesher {
                 int x = coordX(d, slice, u, v), z = coordZ(d, slice, u, v);
                 int topIdx = grid.index(x, v, z);
                 boolean selfFloorSolid = !grid.isFluid(topIdx)
+                        && !grid.isCanopy(topIdx)
                         && (grid.isTerrainSolid(topIdx) || grid.hasBoundarySolidAnchor(topIdx));
                 if (!selfFloorSolid) {
                     continue;
                 }
                 if (v == 0) {
-                    if (!isOuterSolidOccluded(st, d, x, 0, z) && isLowerSectionFaceCulledOrCollapsed(st, x, z, key)) {
+                    if (!isOuterSolidOccluded(st, d, x, 0, z) && isLowerSectionFaceCulledOrCollapsed(st, d, x, z, key)) {
                         s0Mask[u] = key | KEY_FLOOR_SKIRT_DOWN;
                     }
                     continue;
@@ -554,7 +592,6 @@ public final class MacroSectionMesher {
                     continue;
                 }
                 int ix = x - dx, iz = z - dz;
-                int selfDrop = integerDropBlocks(grid, topIdx);
                 for (int step = 1; step <= 2; step++) {
                     int tv = v - step;
                     if (tv < 0) {
@@ -565,13 +602,13 @@ public final class MacroSectionMesher {
                         break;
                     }
                     boolean hasInteriorSupport = ix >= 0 && ix < dim && iz >= 0 && iz < dim
-                            && grid.isSolid(grid.index(ix, tv, iz));
-                    if (!hasInteriorSupport && !grid.isFluid(belowIdx) && !(step == 1 && selfDrop > 0)) {
+                            && grid.isTerrainSolid(grid.index(ix, tv, iz));
+                    if (!hasInteriorSupport && !grid.isFluid(belowIdx)) {
                         break;
                     }
                     if (s0Mask[tv * dim + u] == 0L) {
                         long skirtKey = key & ~0x0000_0000_F800_0000L;
-                        if (tv == 0 && isLowerSectionFaceCulledOrCollapsed(st, x, z, key)) {
+                        if (tv == 0 && isLowerSectionFaceCulledOrCollapsed(st, d, x, z, key)) {
                             skirtKey |= KEY_FLOOR_SKIRT_DOWN;
                         }
                         s0Mask[tv * dim + u] = skirtKey;

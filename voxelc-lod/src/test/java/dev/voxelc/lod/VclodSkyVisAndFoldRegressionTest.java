@@ -305,13 +305,13 @@ final class VclodSkyVisAndFoldRegressionTest {
     }
 
     @Test
-    void geometryEpochBumpedToNineAndRejectsEpochEightPages() {
-        assertEquals(9, VclodV5Codec.CURRENT_GEOMETRY_EPOCH);
+    void geometryEpochBumpedToTenAndRejectsEpochNinePages() {
+        assertEquals(10, VclodV5Codec.CURRENT_GEOMETRY_EPOCH);
         ByteBuffer hdr = ByteBuffer.allocate(VclodV5Codec.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
-        VclodV5Codec.writeHeader(hdr, 0, 8, 0L, 1, 64, 0);
-        VclodV5Codec.PageHeader parsed8 = VclodV5Codec.parseAndValidateHeader(
+        VclodV5Codec.writeHeader(hdr, 0, 9, 0L, 1, 64, 0);
+        VclodV5Codec.PageHeader parsed9 = VclodV5Codec.parseAndValidateHeader(
                 hdr, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L);
-        assertEquals(VclodV5Codec.HeaderStatus.HARD_DROP_GEOMETRY_EPOCH, parsed8.status());
+        assertEquals(VclodV5Codec.HeaderStatus.HARD_DROP_GEOMETRY_EPOCH, parsed9.status());
     }
 
     private static boolean isOuterBoundaryQuad(QuadData qd, int dim) {

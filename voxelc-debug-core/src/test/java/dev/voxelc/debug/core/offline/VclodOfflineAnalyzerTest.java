@@ -532,6 +532,66 @@ final class VclodOfflineAnalyzerTest {
                         + audit.toJson());
     }
 
+    @Test
+    void auditIgnoresTinyOneByOneLushCaveBorderOpeningsWhileFlaggingSolidUnloadRimWalls(@TempDir Path dir)
+            throws Exception {
+        Path pyramid = dir.resolve("pyramid_v5");
+        List<VclodV5Codec.PageNodeEntry> tinyCaveL1 = new ArrayList<>();
+        List<VclodV5Codec.PageNodeEntry> solidRimL1 = new ArrayList<>();
+
+        for (int cz = 0; cz < 8; cz++) {
+            for (int cx = 0; cx < 8; cx++) {
+                // Page (0,0): fine1m lush-cave border nibbles (4 x 1x1m = 4 m^2/sec, 256 m^2 total) on loaded EAST vs 0 WEST
+                tinyCaveL1.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.packLod0(cx, -2, cz), (byte) 1, (byte) 0xFF, (byte) 0x00, (short) 0,
+                        (short) -32, (short) -17, new int[0], new int[0], new int[]{0}, new byte[0], false));
+                tinyCaveL1.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.packLod0(cx, -1, cz), (byte) 1, (byte) 0xFF, (byte) 0x00, (short) 0,
+                        (short) -16, (short) -1, new int[0], new int[0], new int[]{0}, new byte[0], false));
+                tinyCaveL1.add(makeSectionNode(1, 0, cx, 4, cz, (byte) 0xF0, false, false, 7));
+                int[] nibbleVq = new int[4 * 2];
+                for (int k = 0; k < 4; k++) {
+                    nibbleVq[k * 2] = QuadData.packWord0Raw(15, k * 2, k, 1, 1, QuadDirection.EAST.dir(), 0x00, false);
+                    nibbleVq[k * 2 + 1] = QuadData.packWord1Raw(1, false, false, 0, 0);
+                }
+                tinyCaveL1.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.packLod0(cx, -3, cz), (byte) 1, (byte) 0x00, (byte) 0x00, (short) 0x7FFF,
+                        (short) -48, (short) -33, nibbleVq, new int[0], new int[]{0, 0xFF808080}, new byte[0], true));
+
+                // Page (1,0): true solid unload-rim walls (4 x 2x2 at 2m = 64 m^2/sec, 4096 m^2 total) on WEST vs 0 EAST
+                int ox = 16 + cx;
+                solidRimL1.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.packLod0(ox, -2, cz), (byte) 1, (byte) 0xFF, (byte) 0x00, (short) 0,
+                        (short) -32, (short) -17, new int[0], new int[0], new int[]{0}, new byte[0], false));
+                solidRimL1.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.packLod0(ox, -1, cz), (byte) 1, (byte) 0xFF, (byte) 0x00, (short) 0,
+                        (short) -16, (short) -1, new int[0], new int[0], new int[]{0}, new byte[0], false));
+                solidRimL1.add(makeSectionNode(1, 0, ox, 4, cz, (byte) 0xF0, false, false, 7));
+                int[] wallVq = new int[4 * 2];
+                for (int k = 0; k < 4; k++) {
+                    wallVq[k * 2] = QuadData.packWord0Raw(0, k * 2, 0, 2, 2, QuadDirection.WEST.dir(), 0x00, false);
+                    wallVq[k * 2 + 1] = QuadData.packWord1Raw(1, false, false, 0, 0);
+                }
+                solidRimL1.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.packLod0(ox, -3, cz), (byte) 1, (byte) 0x00, (byte) 0x00, (short) 0x7FFF,
+                        (short) -48, (short) -33, wallVq, new int[0], new int[]{0, 0xFF808080}, new byte[0], false));
+            }
+        }
+
+        writePackFile(pyramid, "pack_0000.vclod5", List.of(
+                encodeSegmentRecord(1, 0, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, tinyCaveL1),
+                encodeSegmentRecord(1, 1, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, solidRimL1),
+                encodeSegmentRecord(2, 0, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L,
+                        List.of(makeSectionNode(2, 2, 0, 0, 0, (byte) 0xF0, false, false, 15))),
+                encodeSegmentRecord(2, 1, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L,
+                        List.of(makeSectionNode(2, 2, 16, 0, 0, (byte) 0xF0, false, false, 15)))));
+
+        VclodOfflineAnalyzer.AuditReport audit = VclodOfflineAnalyzer.audit(VclodPackReader.readDirectory(dir), 1L);
+        assertEquals(1, audit.unloadedRimWallAsymmetryCount(),
+                "Tiny 1x1 lush-cave openings on loaded E border (page 0,0) must pass while solid 64 m^2/sec unload walls (page 1,0) fail: "
+                        + audit.toJson());
+    }
+
     private static VclodV5Codec.PageNodeEntry makeSectionNodeWithDelta(
             int lodLevel, int nodeShift, int ox, int oy, int oz,
             int deltaXzU8, int deltaYU8, boolean hasDeltaFields) {

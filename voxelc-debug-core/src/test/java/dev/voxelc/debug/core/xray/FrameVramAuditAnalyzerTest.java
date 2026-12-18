@@ -1287,6 +1287,52 @@ final class FrameVramAuditAnalyzerTest {
     }
 
     @Test
+    void hysteresisBandMacroWithinR0Minus32IsAllowedWhileInnerMacroFails() {
+        int w = 64, h = 64, slots = 8;
+        byte[] visBytes = new byte[w * h * VisBuffer64.BYTE_SIZE];
+        ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
+        long lod0Vis = VisBuffer64.pack(0.5f, PrimId.packStaticVoxel40(1, 1));
+        for (int i = 0; i < w * h; i++) {
+            vb.putLong(i * VisBuffer64.BYTE_SIZE, lod0Vis);
+        }
+        byte[] trans = new byte[w * h * 4];
+        for (int i = 0; i < w * h; i++) {
+            trans[i * 4] = 90; trans[i * 4 + 1] = (byte) 150; trans[i * 4 + 2] = 90; trans[i * 4 + 3] = (byte) 255;
+        }
+        byte[] metas = new byte[slots * SectionMetaLayout.BYTE_SIZE];
+        ByteBuffer mb = ByteBuffer.wrap(metas).order(ByteOrder.LITTLE_ENDIAN);
+        writeMeta(mb, 1, 0, 4, 0, 16, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        // Column (13, -8) at cam=(8,80,8) has horizDist = sqrt(208^2 + 128^2) = 244.2 m,
+        // inside [r0 - 32 = 240.0 m, r0 = 272.0 m] anti-ping-pong hysteresis band at RD=16.
+        writeMeta(mb, 2, 13, 4, -8, 16, 1, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        // Column (10, 0) has horizDist = 160.0 m < 240.0 m -> must still strictly fail!
+        writeMeta(mb, 3, 10, 4, 0, 16, 1, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+
+        CaptureSnapshot snap = new CaptureSnapshot(
+                "hysteresis_band_macro_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_TRANSLUCENT, trans),
+                Map.of(), visBytes, null, Map.of(), Map.of(), null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_SECTION_METAS, metas));
+
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> hystOnly = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(0, 0, 4, true, true, false, 0, false, false, true),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(13, -8, 4, true, true, true, 0, false, false, false));
+        FrameVramAuditAnalyzer.AuditReport hystRep = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(snap, 8.0, 80.0, 8.0, 16, 272.0, slots, hystOnly));
+        assertEquals(0, hystRep.transitionBand().insideRdVramMacroColumns(),
+                "L1 macro held inside [r0 - 32m, r0] hysteresis band must not false-fail INSIDE_RD_VRAM_MACRO_LOD");
+
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> innerMacro = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(0, 0, 4, true, true, false, 0, false, false, true),
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(10, 0, 4, true, true, true, 0, false, false, false));
+        FrameVramAuditAnalyzer.AuditReport innerRep = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(snap, 8.0, 80.0, 8.0, 16, 272.0, slots, innerMacro));
+        assertEquals(1, innerRep.transitionBand().insideRdVramMacroColumns(),
+                "L1 macro strictly inside r0 - 32m (160m < 240m) must still strictly fail");
+    }
+
+    @Test
     void outOfFrustumStaleLod0BeyondRdPlusSixAndOverlappingL1ReportExactSamplesAndClearWhenEvicted() {
         int w = 64, h = 64, slots = 8, rdChunks = 8;
         byte[] visBytes = new byte[w * h * VisBuffer64.BYTE_SIZE];

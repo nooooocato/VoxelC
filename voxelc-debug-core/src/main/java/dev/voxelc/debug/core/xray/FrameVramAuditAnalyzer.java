@@ -11,6 +11,7 @@ import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.debug.core.capture.CaptureSnapshot;
 import dev.voxelc.debug.core.capture.CaptureStage;
+import dev.voxelc.lod.LodParameterSolver;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -1321,7 +1322,9 @@ public final class FrameVramAuditAnalyzer {
         int minBand = Math.max(1, vanillaRdChunks - 2);
         int maxBand = vanillaRdChunks + 2;
         int insideRdMaxCheb = Math.max(1, vanillaRdChunks - 1);
-        double insideRdMaxEuclidean = Math.max(16.0, Math.min(vanillaRdChunks * 16.0 - 8.0, r0XzBlocks - 16.0));
+        double insideRdMaxEuclidean = Math.max(
+                16.0,
+                Math.min(vanillaRdChunks * 16.0 - 8.0, r0XzBlocks - LodParameterSolver.HYSTERESIS_BLOCKS));
         // At high RD (>= 24) on 8 GB GPUs under the 1.8 GiB Arena cap, VmaRegionArena may evict
         // out-of-frustum sections behind/under the camera unless strict360Eviction disables the waiver.
         boolean frustumScopedEviction = !strict360Eviction && vanillaRdChunks >= 24 && frustumPlanes != null;

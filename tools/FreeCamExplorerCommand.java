@@ -89,12 +89,12 @@ final class FreeCamExplorerCommand {
                         86.0 + rng.nextDouble(34.0),
                         anchorZ + rng.nextDouble(-48.0, 48.0),
                         sideYaw, 32.0 + rng.nextDouble(22.0)),
-                // 3. Adversarial bedrock underside / steep cliff overhang inspection
+                // 3. Adversarial bedrock underside inspection (always below y=-64 looking up!)
                 new VistaPose("underside",
                         anchorX + rng.nextDouble(-24.0, 24.0),
-                        rng.nextBoolean() ? -78.0 : 72.0,
+                        -78.0,
                         anchorZ + rng.nextDouble(-24.0, 24.0),
-                        underYaw, -58.0 + rng.nextDouble(24.0))
+                        underYaw, -58.0 + rng.nextDouble(20.0))
         );
     }
 

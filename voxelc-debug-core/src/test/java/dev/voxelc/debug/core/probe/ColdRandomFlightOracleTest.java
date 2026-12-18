@@ -264,6 +264,30 @@ final class ColdRandomFlightOracleTest {
         }
     }
 
+    @Test
+    void planFreeCamVistasAlwaysPlacesUndersideBelowBedrock() throws Exception {
+        Class<?> explorerClass = Class.forName("FreeCamExplorerCommand", true, toolLoader);
+        Method planVistas = explorerClass.getDeclaredMethod(
+                "planFreeCamVistas", double.class, double.class, double.class, double.class, java.util.SplittableRandom.class);
+        planVistas.setAccessible(true);
+        java.util.SplittableRandom rng = new java.util.SplittableRandom(12345L);
+        for (int i = 0; i < 20; i++) {
+            List<?> vistas = (List<?>) planVistas.invoke(null, 1000.0, 180.0, 2000.0, i * 18.0, rng);
+            Object under = vistas.get(2);
+            Method tagM = under.getClass().getDeclaredMethod("tag");
+            Method yM = under.getClass().getDeclaredMethod("y");
+            Method pitchM = under.getClass().getDeclaredMethod("pitch");
+            tagM.setAccessible(true);
+            yM.setAccessible(true);
+            pitchM.setAccessible(true);
+            assertEquals("underside", tagM.invoke(under));
+            assertTrue((double) yM.invoke(under) < -64.0,
+                    "Underside vista must always sit beneath y=-64 bedrock, got y=" + yM.invoke(under));
+            assertTrue((double) pitchM.invoke(under) < 0.0,
+                    "Underside vista must look upward at bedrock, got pitch=" + pitchM.invoke(under));
+        }
+    }
+
     private static final class MockStressServer implements AutoCloseable {
         private final HttpServer server;
         final AtomicReference<Double> cpuMs = new AtomicReference<>(1.8);

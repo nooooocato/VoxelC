@@ -263,6 +263,7 @@ public final class PorterDuffPyramidRollup {
         int canopyChildren = 0;
         int fluidChildren = 0;
         int exposedFluidChildren = 0;
+        int sideExposedFluidChildren = 0;
         int boundaryAnchored = 0;
         int maxWaterTopSky = 0;
         int occupiedColumnsMask4 = 0;
@@ -332,6 +333,13 @@ public final class PorterDuffPyramidRollup {
                         exposedFluidMaxTopY16 = childTopY16;
                     }
                 }
+                boolean coveredAboveByNonFluid = cy == 0
+                        && src.isSolid(idx8[(oct & 3) | 4])
+                        && !src.isFluid(idx8[(oct & 3) | 4]);
+                if (!coveredAboveByNonFluid
+                        && (src.isFluidSideExposed(ci) || (src.faceQuadMask[ci] & 0b110011) != 0)) {
+                    sideExposedFluidChildren++;
+                }
                 maxWaterTopSky = Math.max(maxWaterTopSky, src.exposedWaterTopSky(ci));
             } else if (childTopY16 > solidMaxTopY16) {
                 solidMaxTopY16 = childTopY16;
@@ -358,7 +366,8 @@ public final class PorterDuffPyramidRollup {
                 && (hasGroundedColumn || solidChildren >= 2 || maxDirAlpha >= 0.25f || avgVolFill >= CAVITY_SOLID_FILL_FLOOR);
         boolean hasStructure = (structureChildren > 0 || glassChildren > 0) && maxDirAlpha >= STRUCTURE_SURVIVAL_FLOOR;
         boolean hasCanopy = canopyChildren > 0 && canopySurvival >= tau;
-        boolean hasFluid = fluidChildren > 0 && (maxDirAlpha >= 0.25f || avgVolFill >= 0.25f || exposedFluidChildren > 0);
+        boolean hasFluid = fluidChildren > 0
+                && (maxDirAlpha >= 0.25f || avgVolFill >= 0.25f || exposedFluidChildren > 0 || sideExposedFluidChildren > 0);
         boolean hasTerrain = solidChildren > 0
                 && (avgVolFill >= CAVITY_SOLID_FILL_FLOOR || maxDirAlpha >= 0.25f || hasGroundedColumn || groundedAnchor);
         boolean decayLoneOnTerrain = (hasTerrain || hasStructure) && emissiveClusterSum < 3;
@@ -394,7 +403,7 @@ public final class PorterDuffPyramidRollup {
 
         boolean preferFluid = MacroVoxelDownsampler.shouldFluidWinSurface(
                 hasFluid, fluidMaxTopY16, solidMaxTopY16, exposedFluidChildren,
-                fluidChildren, solidChildren - fluidChildren);
+                fluidChildren, solidChildren - fluidChildren, sideExposedFluidChildren);
         int winnerIdx = pickBestChild(src, idx8, childDim, hasStructure,
                 hasCanopy && !hasStructure && !hasTerrain, preferFluid, false);
         if (winnerIdx < 0) {
@@ -413,6 +422,9 @@ public final class PorterDuffPyramidRollup {
                 rolledSelfEmit, rolledHalo, clampedCluster, maxWaterTopSky,
                 alphaX, alphaY, alphaZ, avgVolFill, (float) (canopySigmaSum * 0.25),
                 winnerCanopy, winnerStructure, winnerGlass, fluidInset, groundedAnchor, out, dstIdx);
+        if (winnerFluid && sideExposedFluidChildren > 0) {
+            out.flags[dstIdx] |= (short) MacroCellAggregator.FLAG_FLUID_SIDE_EXPOSED;
+        }
 
         if (outDeltaXzY2 != null && outDeltaXzY2.length >= 2) {
             int colCount = Integer.bitCount(occupiedColumnsMask4);
@@ -501,7 +513,8 @@ public final class PorterDuffPyramidRollup {
             }
             int oy = (oct >>> 2) & 1;
             boolean isFluid = src.isFluid(ci);
-            boolean exposedFluid = isFluid && (src.hasExposedWaterTop(ci) || src.isFluidInset(ci));
+            boolean exposedFluid = isFluid && (src.hasExposedWaterTop(ci) || src.isFluidInset(ci)
+                    || src.isFluidSideExposed(ci) || (src.faceQuadMask[ci] & 0b110011) != 0);
             int childTopY16 = ((oy + 1) * childDim << 4) - (src.topDrop4(ci) * childDim);
             // When fluid wins the surface tie-break (fluidMaxTopY16 >= solidMaxTopY16), never let
             // submerged riverbed solid cells outvote exposed surface fluid cells by count.

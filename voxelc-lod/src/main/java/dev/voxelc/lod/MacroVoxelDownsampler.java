@@ -268,9 +268,31 @@ public final class MacroVoxelDownsampler {
             int exposedFluidChildren,
             int fluidChildren,
             int nonFluidSolidChildren) {
-        return hasFluid
-                && fluidMaxTopY16 >= solidMaxTopY16
+        return shouldFluidWinSurface(
+                hasFluid, fluidMaxTopY16, solidMaxTopY16,
+                exposedFluidChildren, fluidChildren, nonFluidSolidChildren, 0);
+    }
+
+    /**
+     * Authoritative fluid-winner predicate across {@code L1 -> L4} pyramid rollups: preserves both
+     * exposed surface water over submerged beds and exterior air-facing waterfalls/cascades hugging cliffs.
+     */
+    public static boolean shouldFluidWinSurface(
+            boolean hasFluid,
+            int fluidMaxTopY16,
+            int solidMaxTopY16,
+            int exposedFluidChildren,
+            int fluidChildren,
+            int nonFluidSolidChildren,
+            int sideExposedFluidChildren) {
+        if (!hasFluid) {
+            return false;
+        }
+        boolean surfaceTieBreak = fluidMaxTopY16 >= solidMaxTopY16
                 && (exposedFluidChildren > 0 || fluidChildren >= nonFluidSolidChildren);
+        boolean exteriorWaterfall = sideExposedFluidChildren >= 2
+                || (sideExposedFluidChildren > 0 && exposedFluidChildren > 0);
+        return surfaceTieBreak || exteriorWaterfall;
     }
 
     static int multiplyArgb(int baseArgb, int tintArgb) {

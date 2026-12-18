@@ -35,6 +35,7 @@ public final class MacroCellAggregator {
     static final int FLAG_STRUCTURE = 1 << 11;
     static final int FLAG_FLUID_INSET = 1 << 12;
     static final int FLAG_VERTICAL_LOG = 1 << 13;
+    static final int FLAG_FLUID_SIDE_EXPOSED = 1 << 14;
 
     static final int PROXY_P0 = 1;
     static final int PROXY_P1 = 1 << 1;
@@ -263,6 +264,7 @@ public final class MacroCellAggregator {
         boolean isStructure(int i) { return (flags[i] & FLAG_STRUCTURE) != 0; }
         boolean isFluidInset(int i) { return (flags[i] & FLAG_FLUID_INSET) != 0; }
         boolean isVerticalLog(int i) { return (flags[i] & FLAG_VERTICAL_LOG) != 0; }
+        boolean isFluidSideExposed(int i) { return (flags[i] & FLAG_FLUID_SIDE_EXPOSED) != 0; }
         int topDrop4(int i) { return topDrop4[i] & 0xF; }
         int exposedWaterTopSky(int i) { return exposedWaterTopSky[i] & 0xF; }
         int emittedLight(int i) { return emittedLight[i] & 0xF; }
@@ -531,8 +533,8 @@ public final class MacroCellAggregator {
             throw new IllegalArgumentException("stateIds length " + stateIds.length + " < " + acc.vol);
         }
         int proxyMask = accumulateInteriorVoxels(
-                acc, snapshot, baseX, baseY, baseZ, stateIds, exposedFlags, aboveStateIds, lodLevel, boundaryMask, descriptors,
-                grassTintArgb, foliageTintArgb, waterTintArgb);
+                acc, snapshot, outGrid.haloStates, baseX, baseY, baseZ, stateIds, exposedFlags, aboveStateIds,
+                lodLevel, boundaryMask, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb);
         outGrid.presentProxyMask |= proxyMask;
         outGrid.hasBeaconEmitter |= acc.sawBeaconEmitter;
         boolean aboveHasFluid = accumulateAboveLayer(acc, aboveStateIds, descriptors, grassTintArgb);
@@ -1068,7 +1070,7 @@ public final class MacroCellAggregator {
         final boolean[] solidOuterExposed = new boolean[6 * 256];
         final VoteChannel solid = new VoteChannel(), fluid = new VoteChannel();
         final VoteChannel canopy = new VoteChannel(), column = new VoteChannel();
-        int glassCount, portalCount, staticBeCount, maxEmit, maxHaloBlk, emissiveCount, maxVerticalCol, maxSpecialY, fluidExposedToAir;
+        int glassCount, portalCount, staticBeCount, maxEmit, maxHaloBlk, emissiveCount, maxVerticalCol, maxSpecialY, fluidExposedToAir, fluidSideExposedToAir;
         int solidFillCount, maxSolidY, fallbackArgb, aboveFullOpaqueCount, aboveWaterSealCount;
         int floraColCount, thinOverlayColCount, overlayBucketCount;
         final int[] fallbackMats6 = new int[6], specialMats6 = new int[6];
@@ -1099,7 +1101,7 @@ public final class MacroCellAggregator {
             Arrays.fill(fallbackMats6, 0);
             Arrays.fill(specialMats6, 0);
             solid.reset(); fluid.reset(); canopy.reset(); column.reset();
-            glassCount = portalCount = staticBeCount = maxEmit = maxHaloBlk = emissiveCount = maxVerticalCol = fluidExposedToAir = 0;
+            glassCount = portalCount = staticBeCount = maxEmit = maxHaloBlk = emissiveCount = maxVerticalCol = fluidExposedToAir = fluidSideExposedToAir = 0;
             solidFillCount = fallbackTintMask = fallbackTranslucentMask = specialTintMask = aboveFullOpaqueCount = aboveWaterSealCount = 0;
             translucentSubstrateRgb = pendingTranslucentSubstrateRgb;
             pendingTranslucentSubstrateRgb = 0;
@@ -1250,7 +1252,7 @@ public final class MacroCellAggregator {
     }
 
     private static int accumulateInteriorVoxels(
-            CellAccum acc, VoxelSectionView snapshot, int baseX, int baseY, int baseZ,
+            CellAccum acc, VoxelSectionView snapshot, int[] haloStates, int baseX, int baseY, int baseZ,
             int[] stateIds, boolean[] exposedFlags, int[] aboveStateIds, int lodLevel, int boundaryMask,
             BlockStateDescriptorTable descriptors, int grassTintArgb, int foliageTintArgb, int waterTintArgb) {
         boolean checkBoundary = boundaryMask != 0;
@@ -1281,6 +1283,10 @@ public final class MacroCellAggregator {
                         proxyMask |= proxyCategoryBits(flags);
                         boolean onBoundary = boundYZ || (checkBoundary && (((boundaryMask & 1) != 0 && x == 0) || ((boundaryMask & 2) != 0 && x == acc.n - 1)));
                         boolean topAir = isAboveFluidAir(stateIds, aboveStateIds, acc.n, acc.slice, y, z * acc.n + x, descriptors);
+                        if (BlockStateFlagBit.FLUID.isSet(flags)
+                                && isSideFluidAir(haloStates, stateIds, baseX, baseY, baseZ, x, y, z, acc.n, acc.slice, descriptors)) {
+                            acc.fluidSideExposedToAir++;
+                        }
                         if (snapshot != null && topAir) {
                             int aboveBlk = snapshot.packedLight(baseX + x, Math.min(16, baseY + y + 1), baseZ + z) & 0xF;
                             if (aboveBlk >= MacroVoxelDownsampler.NIGHT_HALO_EMISSION_THRESHOLD && aboveBlk > acc.maxHaloBlk) {
@@ -1294,6 +1300,36 @@ public final class MacroCellAggregator {
             }
         }
         return proxyMask;
+    }
+
+    private static boolean isSideFluidAir(
+            int[] haloStates, int[] stateIds, int baseX, int baseY, int baseZ,
+            int x, int y, int z, int n, int slice, BlockStateDescriptorTable descriptors) {
+        if (haloStates != null) {
+            int center = (baseY + y + 1) * VoxelSectionSnapshot.HALO_SLICE
+                    + (baseZ + z + 1) * VoxelSectionSnapshot.HALO_DIM + (baseX + x + 1);
+            int dZ = VoxelSectionSnapshot.HALO_DIM;
+            return isFluidAirNeighbor(haloStates[center + 1], descriptors)
+                    || isFluidAirNeighbor(haloStates[center - 1], descriptors)
+                    || isFluidAirNeighbor(haloStates[center + dZ], descriptors)
+                    || isFluidAirNeighbor(haloStates[center - dZ], descriptors);
+        }
+        int base = y * slice + z * n + x;
+        return (x + 1 < n && isFluidAirNeighbor(stateIds[base + 1], descriptors))
+                || (x > 0 && isFluidAirNeighbor(stateIds[base - 1], descriptors))
+                || (z + 1 < n && isFluidAirNeighbor(stateIds[base + n], descriptors))
+                || (z > 0 && isFluidAirNeighbor(stateIds[base - n], descriptors));
+    }
+
+    private static boolean isFluidAirNeighbor(int sid, BlockStateDescriptorTable descriptors) {
+        if (sid <= 0) {
+            return true;
+        }
+        long f = descriptors.flags(sid);
+        return !BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(f)
+                && !BlockStateFlagBit.FLUID.isSet(f)
+                && !BlockStateFlagBit.GLASS_SHELL.isSet(f)
+                && descriptors.opaqueRatio(sid) < 0.45f;
     }
 
     private static boolean isAboveFluidAir(
@@ -1563,12 +1599,17 @@ public final class MacroCellAggregator {
         if (!dustSpeck && (acc.solidFillCount > 0 || acc.fluid.samples > 0)
                 && (solidFill >= 0.25f || maxDirAlpha >= 0.25f || acc.hasBoundarySolid
                         || denseLogStructure || (structureSurvives && acc.solidFillCount > 0)
-                        || (acc.fluid.samples > 0 && acc.fluidExposedToAir >= acc.n))) {
+                        || (acc.fluid.samples > 0
+                                && (acc.fluidExposedToAir >= acc.n || acc.fluidSideExposedToAir > 0)))) {
             boolean fluidNotOvertoppedBySolid = acc.fluid.maxY >= acc.maxSolidY;
-            boolean preferFluid = acc.fluid.samples > 0 && fluidNotOvertoppedBySolid && !aboveHasFluid
-                    && (acc.fluidExposedToAir >= acc.n
-                            || acc.fluid.samples >= acc.solidFillCount
-                            || acc.fluid.topLayerCount > acc.solid.topLayerCount);
+            boolean exteriorFluidCurtain = (acc.fluidSideExposedToAir >= acc.n && acc.fluid.samples >= acc.n)
+                    || (acc.fluidSideExposedToAir > 0 && acc.fluidExposedToAir > 0);
+            boolean preferFluid = acc.fluid.samples > 0
+                    && ((fluidNotOvertoppedBySolid && !aboveHasFluid
+                                && (acc.fluidExposedToAir >= acc.n
+                                        || acc.fluid.samples >= acc.solidFillCount
+                                        || acc.fluid.topLayerCount > acc.solid.topLayerCount))
+                            || exteriorFluidCurtain);
             if (preferFluid) {
                 writeFluidCell(acc, solidFill, lodLevel, waterTintArgb, aboveHasFluid, waterDepthBlocks, seabedRgb,
                         alphaX, alphaY, alphaZ, out, idx);
@@ -1678,7 +1719,9 @@ public final class MacroCellAggregator {
         boolean translucent = acc.fluid.anyTranslucent;
         boolean sealedAbove = aboveHasFluid || acc.aboveWaterSealCount >= acc.slice;
         boolean exposedTop = (acc.fluid.maxY < acc.n - 1) || !sealedAbove;
-        int effectiveMaxY = Math.max(acc.fluid.maxY, acc.maxBoundarySolidY);
+        int effectiveMaxY = (acc.fluidSideExposedToAir > 0 && acc.fluid.maxY < acc.maxBoundarySolidY)
+                ? acc.fluid.maxY
+                : Math.max(acc.fluid.maxY, acc.maxBoundarySolidY);
         boolean allowFluidInset = exposedTop;
         float alphaNorm = acc.fluid.avgAlphaNorm();
         float lumaNorm = acc.fluid.avgRawLumaNorm();
@@ -1693,6 +1736,7 @@ public final class MacroCellAggregator {
                 | (translucent ? FLAG_TRANSLUCENT_FLUID : 0)
                 | (exposedTop ? FLAG_EXPOSED_WATER_TOP : 0)
                 | (allowFluidInset ? FLAG_FLUID_INSET : 0)
+                | (acc.fluidSideExposedToAir > 0 ? FLAG_FLUID_SIDE_EXPOSED : 0)
                 | (acc.hasBoundarySolid ? FLAG_BOUNDARY_SOLID_ANCHOR : 0);
         out.setCellMetrics(idx, cellFlags,
                 faceTint, faceTint, acc.fluid.avgArgb(), macroWaterHueOrAo, acc.maxEmit,

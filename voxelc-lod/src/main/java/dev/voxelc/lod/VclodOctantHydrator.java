@@ -1483,6 +1483,14 @@ final class VclodOctantHydrator {
                         if (exposedWater) {
                             flags |= MacroCellAggregator.FLAG_EXPOSED_WATER_TOP | MacroCellAggregator.FLAG_FLUID_INSET;
                         }
+                        long occLayer = solid8[cy] | fluid8[cy];
+                        boolean sideAir = (cx < 7 && (occLayer & (1L << ((cz << 3) | (cx + 1)))) == 0L)
+                                || (cx > 0 && (occLayer & (1L << ((cz << 3) | (cx - 1)))) == 0L)
+                                || (cz < 7 && (occLayer & (1L << (((cz + 1) << 3) | cx))) == 0L)
+                                || (cz > 0 && (occLayer & (1L << (((cz - 1) << 3) | cx))) == 0L);
+                        if (sideAir) {
+                            flags |= MacroCellAggregator.FLAG_FLUID_SIDE_EXPOSED;
+                        }
                     } else if (role == VolumetricSidecar.ROLE_GLASS) {
                         flags |= MacroCellAggregator.FLAG_STRUCTURE | MacroCellAggregator.FLAG_GLASS;
                         exposedGlass = (cy == 7)
@@ -1550,11 +1558,13 @@ final class VclodOctantHydrator {
             int dir, int matId, int argb, boolean biomeTint, boolean floraSplat,
             boolean isFluid, boolean isFluidInset, int topDrop4, int porosityAo, int blk4, int sky4) {
         float skyVis = sky4 / 15.0f;
+        boolean sideExposedFluid = isFluid && (dir == 0 || dir == 1 || dir == 4 || dir == 5);
         int roleMask = isFluid
                 ? (MacroCellAggregator.FLAG_FLUID | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID
                         | (isFluidInset
                                 ? (MacroCellAggregator.FLAG_EXPOSED_WATER_TOP | MacroCellAggregator.FLAG_FLUID_INSET)
-                                : 0))
+                                : 0)
+                        | (sideExposedFluid ? MacroCellAggregator.FLAG_FLUID_SIDE_EXPOSED : 0))
                 : MacroCellAggregator.FLAG_TERRAIN_SOLID;
         int dropScore = (topDrop4 << 1) + (isFluid ? 1 : 0);
         int prevFlags = grid.flags[idx];
@@ -1615,8 +1625,10 @@ final class VclodOctantHydrator {
                 grid.setFaceQuadStamped(idx, 2);
                 int cleared = prevFlags & ~(MacroCellAggregator.FLAG_FLUID | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID
                         | MacroCellAggregator.FLAG_FLUID_INSET | MacroCellAggregator.FLAG_EXPOSED_WATER_TOP
+                        | MacroCellAggregator.FLAG_FLUID_SIDE_EXPOSED
                         | MacroCellAggregator.FLAG_TERRAIN_SOLID | MacroCellAggregator.FLAG_FLORA_SPLATTED);
-                grid.flags[idx] = (short) (cleared | preserveFlags | roleMask
+                int keepSideExposed = isFluid ? (prevFlags & MacroCellAggregator.FLAG_FLUID_SIDE_EXPOSED) : 0;
+                grid.flags[idx] = (short) (cleared | preserveFlags | roleMask | keepSideExposed
                         | (floraSplat ? MacroCellAggregator.FLAG_FLORA_SPLATTED : 0));
                 if (!biomeTint || !isWhiteRgb(argb) || isWhiteRgb(grid.topArgb[idx])) {
                     grid.topArgb[idx] = argb;
@@ -1638,6 +1650,9 @@ final class VclodOctantHydrator {
                     grid.setFaceTinted(idx, dir, biomeTint);
                 }
                 grid.setFaceQuadStamped(idx, dir);
+                if (sideExposedFluid) {
+                    grid.flags[idx] |= (short) MacroCellAggregator.FLAG_FLUID_SIDE_EXPOSED;
+                }
                 if (biomeTint) {
                     if (!isWhiteRgb(argb) || isWhiteRgb(grid.sideArgb[idx])) {
                         grid.sideArgb[idx] = argb;

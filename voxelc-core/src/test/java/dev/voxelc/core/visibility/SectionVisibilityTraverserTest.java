@@ -174,13 +174,31 @@ class SectionVisibilityTraverserTest {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 32)) {
             uploadSection(arena, 0, -2, 0, SectionVisibilityBuilder.ALL_VISIBLE);
+            uploadSection(arena, 1, -2, 0, SectionVisibilityBuilder.ALL_VISIBLE);
             uploadSection(arena, 0, 5, 0, SectionVisibilityBuilder.ALL_VISIBLE);
             uploadSection(arena, 0, 11, 0, SectionVisibilityBuilder.ALL_VISIBLE);
             assertEquals(-2, arena.minResidentY());
             assertEquals(11, arena.maxResidentY());
 
-            arena.evictSection(new SectionKey(0, 11, 0));
+            // Evicting one of two sections at minResidentY keeps minResidentY == -2 (O(1) histogram hit).
+            arena.evictSection(new SectionKey(0, -2, 0));
             assertEquals(-2, arena.minResidentY());
+            // Evicting the remaining section at -2 advances minResidentY to 5.
+            arena.evictSection(new SectionKey(1, -2, 0));
+            assertEquals(5, arena.minResidentY());
+
+            arena.evictSection(new SectionKey(0, 11, 0));
+            assertEquals(5, arena.minResidentY());
+            assertEquals(5, arena.maxResidentY());
+
+            // Extreme legal L0 section Y endpoints (-128 and +127) stay exact across upload and eviction.
+            uploadSection(arena, 0, -128, 0, SectionVisibilityBuilder.ALL_VISIBLE);
+            uploadSection(arena, 0, 127, 0, SectionVisibilityBuilder.ALL_VISIBLE);
+            assertEquals(-128, arena.minResidentY());
+            assertEquals(127, arena.maxResidentY());
+            arena.evictSection(new SectionKey(0, -128, 0));
+            arena.evictSection(new SectionKey(0, 127, 0));
+            assertEquals(5, arena.minResidentY());
             assertEquals(5, arena.maxResidentY());
 
             arena.reset();

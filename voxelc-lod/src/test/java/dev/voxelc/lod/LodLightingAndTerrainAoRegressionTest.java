@@ -513,6 +513,69 @@ final class LodLightingAndTerrainAoRegressionTest {
         assertEquals(0, darkCaveBlk, "Dark unlit cave octant must stay blk4 == 0");
     }
 
+    @Test
+    void rollupDirectionalSky4PartialMaskUniform15Uniform0AndMixedMatchExactSemantics() {
+        MacroCellAggregator.MacroCellGridSoa src = new MacroCellAggregator.MacroCellGridSoa(8 * 8 * 8);
+        src.reset(1, 8, 2);
+        int solid = MacroCellAggregator.FLAG_SOLID;
+
+        // Octant (0,0,0): sunlit surface cells with ONLY UP face stamped to sky=15 (partial mask 0x04, not 0x3F).
+        for (int cy = 0; cy < 2; cy++) {
+            for (int cz = 0; cz < 2; cz++) {
+                for (int cx = 0; cx < 2; cx++) {
+                    int idx = src.index(cx, cy, cz);
+                    src.setUniformMats(idx, MAT_STONE, MAT_STONE, 0);
+                    src.setCellMetrics(idx, solid, 0xFFFFFFFF, 0xFFFFFFFF, 0xFF7F7F7F, 3,
+                            15, 0, 0, 0, 0, 1.0f, 0.0f, 0f, 0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f);
+                    src.recordFaceSky4(idx, QuadDirection.UP.dir(), 15);
+                }
+            }
+        }
+        // Octant (1,0,0): buried cave cells with ONLY UP + NORTH faces stamped to sky=0.
+        for (int cy = 0; cy < 2; cy++) {
+            for (int cz = 0; cz < 2; cz++) {
+                for (int cx = 2; cx < 4; cx++) {
+                    int idx = src.index(cx, cy, cz);
+                    src.setUniformMats(idx, MAT_STONE, MAT_STONE, 0);
+                    src.setCellMetrics(idx, solid, 0xFFFFFFFF, 0xFFFFFFFF, 0xFF7F7F7F, 3,
+                            0, 0, 0, 0, 0, 1.0f, 0.0f, 0f, 0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f);
+                    src.recordFaceSky4(idx, QuadDirection.UP.dir(), 0);
+                    src.recordFaceSky4(idx, QuadDirection.NORTH.dir(), 0);
+                }
+            }
+        }
+        // Octant (2,0,0): mixed UP=15 and DOWN=0 must bypass uniform fast path and preserve directional contrast.
+        for (int cy = 0; cy < 2; cy++) {
+            for (int cz = 0; cz < 2; cz++) {
+                for (int cx = 4; cx < 6; cx++) {
+                    int idx = src.index(cx, cy, cz);
+                    src.setUniformMats(idx, MAT_STONE, MAT_STONE, 0);
+                    src.setCellMetrics(idx, solid, 0xFFFFFFFF, 0xFFFFFFFF, 0xFF7F7F7F, 3,
+                            cy == 1 ? 15 : 0, 0, 0, 0, 0, 1.0f, 0.0f, 0f, 0f, 1.0f, 1.0f, 1.0f, 1.0f,
+                            cy == 1 ? 1.0f : 0.0f);
+                    if (cy == 1) {
+                        src.recordFaceSky4(idx, QuadDirection.UP.dir(), 15);
+                    } else {
+                        src.recordFaceSky4(idx, QuadDirection.DOWN.dir(), 0);
+                    }
+                }
+            }
+        }
+        // Octant (3,0,0) left completely empty -> must remain empty after empty-octant fast path.
+        MacroCellAggregator.MacroCellGridSoa dst = PorterDuffPyramidRollup.rollup2x2x2(src, 2);
+        int sunlitIdx = dst.index(0, 0, 0);
+        int caveIdx = dst.index(1, 0, 0);
+        int mixedIdx = dst.index(2, 0, 0);
+        int emptyIdx = dst.index(3, 0, 0);
+        for (int d = 0; d < 6; d++) {
+            assertEquals(15, dst.faceSky4(sunlitIdx, d), "Partial-mask sunlit octant must fold all faces to sky=15");
+            assertEquals(0, dst.faceSky4(caveIdx, d), "Partial-mask cave octant must fold all faces to sky=0");
+        }
+        assertEquals(15, dst.faceSky4(mixedIdx, QuadDirection.UP.dir()), "Mixed octant UP must retain sky=15");
+        assertEquals(0, dst.faceSky4(mixedIdx, QuadDirection.DOWN.dir()), "Mixed octant DOWN must retain sky=0");
+        assertTrue(!dst.isSolid(emptyIdx), "Empty octant fast path must leave destination empty");
+    }
+
     private static void fillMacroCell(int[] states, int cx, int cy, int cz, int stateId) {
         for (int dy = 0; dy < 2; dy++) {
             for (int dz = 0; dz < 2; dz++) {

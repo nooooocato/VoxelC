@@ -80,8 +80,14 @@ final class ArenaResidentTracker {
     private long[] buddyHasLod0Bits = new long[0];
     private long[] buddyMinIdleInBlock = new long[0];
 
+    private static final int Y_HIST_OFFSET = 256;
+    private static final int Y_HIST_LEN = 512;
+    private static final int Y_HIST_MASK = Y_HIST_LEN - 1;
+
     private final long[] deltaPackedPos = new long[MUTATION_DELTA_CAP];
     private final int[] deltaCellValue = new int[MUTATION_DELTA_CAP];
+    private final int[] ySectionCounts = new int[Y_HIST_LEN];
+    private int outOfRangeYCount;
     private long mutationVersion;
     private int minResidentY = Integer.MAX_VALUE;
     private int maxResidentY = Integer.MIN_VALUE;
@@ -540,16 +546,23 @@ final class ArenaResidentTracker {
             slotToMeta[cs] = continuationMetas[i];
         }
 
+        int addSy = key.sy();
+        int addYIdx = addSy + Y_HIST_OFFSET;
+        if ((addYIdx & ~Y_HIST_MASK) == 0) {
+            ySectionCounts[addYIdx]++;
+        } else {
+            outOfRangeYCount++;
+        }
         if (residentCount == 1) {
-            minResidentY = key.sy();
-            maxResidentY = key.sy();
+            minResidentY = addSy;
+            maxResidentY = addSy;
             yBoundsDirty = false;
         } else if (!yBoundsDirty) {
-            if (key.sy() < minResidentY) {
-                minResidentY = key.sy();
+            if (addSy < minResidentY) {
+                minResidentY = addSy;
             }
-            if (key.sy() > maxResidentY) {
-                maxResidentY = key.sy();
+            if (addSy > maxResidentY) {
+                maxResidentY = addSy;
             }
         }
         if (ArenaTierKeys.isL0Live(nodeKey)) {
@@ -1552,6 +1565,8 @@ final class ArenaResidentTracker {
         regionBuckets.clear();
         slotIndex.clear();
         opaqueEmptyIndex.clear();
+        Arrays.fill(ySectionCounts, 0);
+        outOfRangeYCount = 0;
         minResidentY = Integer.MAX_VALUE;
         maxResidentY = Integer.MIN_VALUE;
         yBoundsDirty = false;
@@ -1559,11 +1574,20 @@ final class ArenaResidentTracker {
     }
 
     private void markYBoundsAfterRemoval(int removedSy) {
+        int remYIdx = removedSy + Y_HIST_OFFSET;
+        boolean stillPresent = false;
+        if ((remYIdx & ~Y_HIST_MASK) == 0) {
+            int rem = ySectionCounts[remYIdx] - 1;
+            ySectionCounts[remYIdx] = Math.max(0, rem);
+            stillPresent = rem > 0;
+        } else {
+            outOfRangeYCount = Math.max(0, outOfRangeYCount - 1);
+        }
         if (residentCount == 0) {
             minResidentY = Integer.MAX_VALUE;
             maxResidentY = Integer.MIN_VALUE;
             yBoundsDirty = false;
-        } else if (removedSy == minResidentY || removedSy == maxResidentY) {
+        } else if (!stillPresent && (removedSy == minResidentY || removedSy == maxResidentY)) {
             yBoundsDirty = true;
         }
     }
@@ -1574,13 +1598,25 @@ final class ArenaResidentTracker {
         }
         int min = Integer.MAX_VALUE;
         int max = Integer.MIN_VALUE;
-        for (int i = 0; i < residentCount; i++) {
-            int sy = unpackY(activePackedPosLod[i]);
-            if (sy < min) {
-                min = sy;
+        if (outOfRangeYCount == 0) {
+            for (int i = 0; i < Y_HIST_LEN; i++) {
+                if (ySectionCounts[i] > 0) {
+                    int sy = i - Y_HIST_OFFSET;
+                    if (min == Integer.MAX_VALUE) {
+                        min = sy;
+                    }
+                    max = sy;
+                }
             }
-            if (sy > max) {
-                max = sy;
+        } else {
+            for (int i = 0; i < residentCount; i++) {
+                int sy = unpackY(activePackedPosLod[i]);
+                if (sy < min) {
+                    min = sy;
+                }
+                if (sy > max) {
+                    max = sy;
+                }
             }
         }
         minResidentY = min;

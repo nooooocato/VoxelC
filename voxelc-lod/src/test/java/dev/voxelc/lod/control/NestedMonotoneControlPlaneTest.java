@@ -813,6 +813,33 @@ final class NestedMonotoneControlPlaneTest {
         assertFalse(repeatRefresh, "Once refreshed, unchanged resident L2 must not churn COW uploads");
     }
 
+    @Test
+    void columnEmptyMaskTableLazyRemoveAndSinglePassPruneMaintainExactBounds() {
+        ColumnEmptyMaskTable table = new ColumnEmptyMaskTable();
+        for (int cz = -2; cz <= 2; cz++) {
+            table.setSectionState(-10, 4, cz, true, false);
+            table.setSectionState(10, 4, cz, true, false);
+        }
+        table.setSectionState(0, 4, 0, true, false);
+        assertEquals(-10, table.minL0Cx());
+        assertEquals(10, table.maxL0Cx());
+
+        // Remove all trailing-edge cx=-10 columns without eager O(N^2) rescans; getters must tighten lazily.
+        for (int cz = -2; cz <= 2; cz++) {
+            table.removeColumn(-10, cz);
+        }
+        assertEquals(0, table.minL0Cx());
+        assertEquals(10, table.maxL0Cx());
+
+        // Single-pass pruneOutsideChebyshev drops cx=10 columns and tightens bounds to (0, 0).
+        int pruned = table.pruneOutsideChebyshev(0, 0, 4);
+        assertEquals(5, pruned);
+        assertEquals(0, table.minL0Cx());
+        assertEquals(0, table.maxL0Cx());
+        assertEquals(0, table.minL0Cz());
+        assertEquals(0, table.maxL0Cz());
+    }
+
     private static void assertZeroMixedMacroColumns(PyramidResidencyCache cache, String context) {
         Map<Long, Integer> lodByCol = new HashMap<>();
         for (PyramidResidencyCache.NodeSnapshot sn : cache.inspectAllResidentNodes()) {

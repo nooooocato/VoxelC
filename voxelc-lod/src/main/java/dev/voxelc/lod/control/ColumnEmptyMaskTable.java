@@ -132,6 +132,7 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
     private int maxCx = Integer.MIN_VALUE;
     private int minCz = Integer.MAX_VALUE;
     private int maxCz = Integer.MIN_VALUE;
+    private boolean boundsDirty;
     private long mutationVersion;
     private long removalVersion;
     private final long[] dirtyColRing = new long[DIRTY_RING_CAP];
@@ -256,7 +257,7 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
                 if (size == 0) {
                     resetBounds();
                 } else if (cx == minCx || cx == maxCx || cz == minCz || cz == maxCz) {
-                    recomputeBounds();
+                    boundsDirty = true;
                 }
                 return;
             }
@@ -297,6 +298,10 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
         }
         int removed = 0;
         int mask = keys.length - 1;
+        int newMinCx = Integer.MAX_VALUE;
+        int newMaxCx = Integer.MIN_VALUE;
+        int newMinCz = Integer.MAX_VALUE;
+        int newMaxCz = Integer.MIN_VALUE;
         int i = 0;
         while (i < values.length) {
             ColumnMask v = values[i];
@@ -308,17 +313,27 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
                 recordDirtyColumn(removedKey);
                 recordRemovedColumn(removedKey);
             } else {
+                if (v != null) {
+                    if (v.cx < newMinCx) newMinCx = v.cx;
+                    if (v.cx > newMaxCx) newMaxCx = v.cx;
+                    if (v.cz < newMinCz) newMinCz = v.cz;
+                    if (v.cz > newMaxCz) newMaxCz = v.cz;
+                }
                 i++;
             }
+        }
+        if (size == 0) {
+            resetBounds();
+        } else {
+            minCx = newMinCx;
+            maxCx = newMaxCx;
+            minCz = newMinCz;
+            maxCz = newMaxCz;
+            boundsDirty = false;
         }
         if (removed > 0) {
             mutationVersion++;
             removalVersion++;
-            if (size == 0) {
-                resetBounds();
-            } else {
-                recomputeBounds();
-            }
         }
         return removed;
     }
@@ -409,21 +424,25 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
 
     @Override
     public int minL0Cx() {
+        ensureBounds();
         return minCx;
     }
 
     @Override
     public int maxL0Cx() {
+        ensureBounds();
         return maxCx;
     }
 
     @Override
     public int minL0Cz() {
+        ensureBounds();
         return minCz;
     }
 
     @Override
     public int maxL0Cz() {
+        ensureBounds();
         return maxCz;
     }
 
@@ -572,6 +591,13 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
         maxCx = Integer.MIN_VALUE;
         minCz = Integer.MAX_VALUE;
         maxCz = Integer.MIN_VALUE;
+        boundsDirty = false;
+    }
+
+    private void ensureBounds() {
+        if (boundsDirty) {
+            recomputeBounds();
+        }
     }
 
     private void recomputeBounds() {

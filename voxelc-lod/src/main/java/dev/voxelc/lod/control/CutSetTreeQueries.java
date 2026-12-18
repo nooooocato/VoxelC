@@ -748,6 +748,16 @@ final class CutSetTreeQueries {
             int superStart = rollingSuper ? Math.floorMod(pacing.superRefineCursor(), superCount) : 0;
             PrimitiveLongHashSet seenKeys = rollingSuper ? pacing.acquireSeenKeys() : null;
             PrimitiveLongHashSet completedCols = rollingSuper ? pacing.acquireCompletedCols() : null;
+            double r1RefSq = radii.r1Blocks() * 1.26;
+            r1RefSq *= r1RefSq;
+            double r2RefSq = radii.r2Blocks() * 1.26;
+            r2RefSq *= r2RefSq;
+            double r3RefSq = radii.r3Blocks() * 1.26;
+            r3RefSq *= r3RefSq;
+            double rMaxRefSq = radii.rMaxBlocks() * 1.26;
+            rMaxRefSq *= rMaxRefSq;
+            double camX = camera.camX();
+            double camZ = camera.camZ();
             int superScanned = 0;
             for (; superScanned < superCap; superScanned++) {
                 if (scanBudgetNs > 0L && superScanned >= checkFloor && (superScanned & checkMask) == 0
@@ -763,8 +773,18 @@ final class CutSetTreeQueries {
                     continue;
                 }
                 if (!zoomActive) {
-                    double maxRefineDist = CutSetMaskSolver.ringRadiusForLod(e.lodLevel - 1, radii) * 1.26;
-                    if (CutSetMaskSolver.nearestHorizDistSq(e.canonicalKey, camera) > maxRefineDist * maxRefineDist) {
+                    double maxRefineDistSq = switch (e.lodLevel - 1) {
+                        case 1 -> r1RefSq;
+                        case 2 -> r2RefSq;
+                        case 3 -> r3RefSq;
+                        default -> rMaxRefSq;
+                    };
+                    long ck = e.canonicalKey;
+                    if (CutSetMaskSolver.nearestHorizBoxDistSq(
+                            PackedNodeKey.originSectionX(ck) * 16.0,
+                            PackedNodeKey.originSectionZ(ck) * 16.0,
+                            PackedNodeKey.extentMeters(ck),
+                            camX, camZ) > maxRefineDistSq) {
                         continue;
                     }
                 }

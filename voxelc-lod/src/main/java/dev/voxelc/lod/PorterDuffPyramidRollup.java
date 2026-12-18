@@ -29,6 +29,21 @@ public final class PorterDuffPyramidRollup {
     private static final int VOTE_NORMAL = 2;
     private static final int VOTE_STRUCTURE = 5; // exact 2.5x boost over normal terrain
     private static final int VOTE_QUAD_STAMPED = 100; // authoritative quad face always beats sidecar/fallback
+    private static final int[] MASK6_TO_NIBBLE24 = buildMask6ToNibble24();
+
+    private static int[] buildMask6ToNibble24() {
+        int[] table = new int[64];
+        for (int mask = 0; mask < 64; mask++) {
+            int nib = 0;
+            for (int d = 0; d < 6; d++) {
+                if ((mask & (1 << d)) != 0) {
+                    nib |= 0xF << (d << 2);
+                }
+            }
+            table[mask] = nib;
+        }
+        return table;
+    }
 
     private PorterDuffPyramidRollup() {
     }
@@ -205,6 +220,15 @@ public final class PorterDuffPyramidRollup {
         return f + (1.0f - f) * b;
     }
 
+    private static boolean isOctantCompletelyEmpty(MacroCellAggregator.MacroCellGridSoa src, int[] idx8) {
+        int mask = 0;
+        for (int oct = 0; oct < 8; oct++) {
+            int ci = idx8[oct];
+            mask |= (src.flags[ci] & 0xFFFF) | (src.emittedLight[ci] & 0xFF) | (src.haloBlkLight[ci] & 0xFF);
+        }
+        return mask == 0;
+    }
+
     private static void foldOctantChildren(
             MacroCellAggregator.MacroCellGridSoa src,
             int[] idx8,
@@ -213,6 +237,9 @@ public final class PorterDuffPyramidRollup {
             MacroCellAggregator.MacroCellGridSoa out,
             int dstIdx,
             float[] outDeltaXzY2) {
+        if (isOctantCompletelyEmpty(src, idx8)) {
+            return;
+        }
         int childDim = src.cellDim;
         float alphaX = computeAxisPorterDuff(src, idx8, 0);
         float alphaY = computeAxisPorterDuff(src, idx8, 1);
@@ -725,16 +752,32 @@ public final class PorterDuffPyramidRollup {
         int quadSkyVisCount = 0;
         float fallbackSkyVisSum = 0.0f;
         int fallbackSkyVisCount = 0;
+        boolean allSolidSkyZero = true;
+        boolean allSolidSkyFull = true;
         for (int oct = 0; oct < 8; oct++) {
             int ci = idx8[oct];
-            if (!src.isSolid(ci) || src.isFluid(ci) != winnerFluid) {
+            if (!src.isSolid(ci)) {
+                continue;
+            }
+            int skyMask = src.faceSkyStampedMask[ci] & 0x3F;
+            if (skyMask != 0 && (allSolidSkyZero || allSolidSkyFull)) {
+                int packedSky = src.faceSky4Packed[ci] & 0x00FFFFFF;
+                if (packedSky != 0) {
+                    allSolidSkyZero = false;
+                }
+                int nibMask = MASK6_TO_NIBBLE24[skyMask];
+                if ((packedSky & nibMask) != nibMask) {
+                    allSolidSkyFull = false;
+                }
+            }
+            if (src.isFluid(ci) != winnerFluid) {
                 continue;
             }
             float sv = src.skyVis[ci];
             fallbackSkyVisSum += sv;
             fallbackSkyVisCount++;
-            if (src.hasAnyFaceSky4(ci)) {
-                int cellAvg = src.avgStampedFaceSky4(ci);
+            if (skyMask != 0) {
+                int cellAvg = allSolidSkyZero ? 0 : (allSolidSkyFull ? 15 : src.avgStampedFaceSky4(ci));
                 if (cellAvg >= 0) {
                     globalQuadSkySum += cellAvg;
                     globalQuadSkyCount++;
@@ -761,6 +804,18 @@ public final class PorterDuffPyramidRollup {
         if (globalQuadAvgSky4 < 0) {
             return;
         }
+        if (allSolidSkyZero || allSolidSkyFull) {
+            int uniformVal = allSolidSkyZero ? 0 : 15;
+            if (out.faceSkyStampedMask[dstIdx] == 0) {
+                out.faceSky4Packed[dstIdx] = allSolidSkyZero ? 0 : 0x00FFFFFF;
+                out.faceSkyStampedMask[dstIdx] = 0x3F;
+            } else {
+                for (int d = 0; d < 6; d++) {
+                    out.recordFaceSky4(dstIdx, d, uniformVal);
+                }
+            }
+            return;
+        }
         for (int d = 0; d < 6; d++) {
             out.recordFaceSky4(dstIdx, d, resolveDirectionalLight4(src, idx8, winnerFluid, d, globalQuadAvgSky4, true));
         }
@@ -772,12 +827,18 @@ public final class PorterDuffPyramidRollup {
         int globalQuadBlkSum = 0;
         int globalQuadBlkCount = 0;
         int globalQuadBlkMax = 0;
+        int allSolidBlkOr = 0;
         for (int oct = 0; oct < 8; oct++) {
             int ci = idx8[oct];
-            if (!src.isSolid(ci) || src.isFluid(ci) != winnerFluid || !src.hasAnyFaceBlk4(ci)) {
+            if (!src.isSolid(ci) || !src.hasAnyFaceBlk4(ci)) {
                 continue;
             }
-            int cellAvg = src.avgStampedFaceBlk4(ci);
+            int packedBlk = src.faceBlk4Packed[ci] & 0x00FFFFFF;
+            allSolidBlkOr |= packedBlk;
+            if (src.isFluid(ci) != winnerFluid) {
+                continue;
+            }
+            int cellAvg = packedBlk == 0 ? 0 : src.avgStampedFaceBlk4(ci);
             if (cellAvg >= 0) {
                 globalQuadBlkSum += cellAvg;
                 globalQuadBlkCount++;
@@ -787,6 +848,17 @@ public final class PorterDuffPyramidRollup {
             }
         }
         if (globalQuadBlkCount <= 0) {
+            return;
+        }
+        if (allSolidBlkOr == 0) {
+            if (out.faceBlkStampedMask[dstIdx] == 0) {
+                out.faceBlk4Packed[dstIdx] = 0;
+                out.faceBlkStampedMask[dstIdx] = 0x3F;
+            } else {
+                for (int d = 0; d < 6; d++) {
+                    out.recordFaceBlk4(dstIdx, d, 0);
+                }
+            }
             return;
         }
         int globalQuadBlk4 = mergeDirectionalLight4(globalQuadBlkSum, globalQuadBlkCount, globalQuadBlkMax, false);

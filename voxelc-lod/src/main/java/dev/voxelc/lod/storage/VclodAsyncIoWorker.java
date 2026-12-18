@@ -580,16 +580,19 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
 
     private static int effectiveBand(PrioritizedReadTask task, int camCx, int camCz, int urgentNearRadiusChunks) {
         int tier = task.priorityTier;
-        if (tier > BAND_URGENT
-                && tier <= BAND_HORIZON_LOD1
-                && task.hasSpatialCoord
-                && urgentNearRadiusChunks > 0) {
-            int chebCam = Math.max(Math.abs(task.targetChunkX - camCx), Math.abs(task.targetChunkZ - camCz));
-            if (chebCam <= urgentNearRadiusChunks) {
-                return BAND_URGENT;
-            }
+        if (tier <= BAND_URGENT) {
+            return BAND_URGENT;
         }
-        return tier;
+        if (tier <= BAND_HORIZON_LOD1) {
+            boolean nearCam = task.hasSpatialCoord
+                    && urgentNearRadiusChunks > 0
+                    && Math.max(Math.abs(task.targetChunkX - camCx), Math.abs(task.targetChunkZ - camCz))
+                            <= urgentNearRadiusChunks;
+            // Near-camera tasks preempt outer horizon to protect the L0<->L1 seam, while preserving
+            // strict top-down LOD4 > LOD3 > LOD2 > LOD1 skeleton-first ordering inside both zones.
+            return nearCam ? tier : (BAND_HORIZON_LOD1 + tier);
+        }
+        return (BAND_HORIZON_LOD1 << 1) + 1 + (tier - BAND_SPECULATIVE_PREFETCH);
     }
 
     private static boolean isHigherPriority(

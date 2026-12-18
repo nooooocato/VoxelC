@@ -896,4 +896,114 @@ final class CutSetSolverRtPacingTest {
                 "Calm interleaved cruise must cap derived->native upgrades at 4/tick");
         assertTrue(calmPending[0], "Capped derived->native upgrades must mark pendingWork=true");
     }
+
+    @Test
+    void zoomExitUnderTightWarmBudgetNeverDeadlocksAndDrainsActiveZoomSlotsToZero() {
+        InMemoryHorizonArenaOracle arena = new InMemoryHorizonArenaOracle(
+                new InMemoryHorizonArenaOracle.PoolCapacities(2_000_000L, 200_000L, 16_384, 8_192, 16_384), 3, true);
+        NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(arena);
+        CountingDataSource ds = new CountingDataSource(4, 4);
+        ds.revision = 1L;
+        ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
+
+        // 1. Converge baseline ring around (0, 0) at RD=4, horizon=64c.
+        LodDesiredField.CameraFieldInput baseCam = cam(8.0, 8.0, 4, 64, 4, false);
+        long frame = 1L;
+        for (int i = 0; i < 60; i++, frame++) {
+            controller.stepFrame(frame, baseCam, l0Mask, ds);
+        }
+
+        // 2. Activate Spyglass zoom (8x east) to admit zoomBoosted far slots.
+        LodDesiredField.CameraFieldInput zoomCam = new LodDesiredField.CameraFieldInput(
+                8.0, 80.0, 8.0, 1.0, 0.0, 0.0,
+                70.0f, 10.0f, 1080, 1.5f, 4, 64, true, 8.0f, 12.0f, 4, 4, 4, false);
+        for (int i = 0; i < 40; i++, frame++) {
+            controller.stepFrame(frame, zoomCam, l0Mask, ds);
+            assertTrue(controller.cache().auditInvariants(l0Mask, ds).isClean());
+        }
+        int peakZoomSlots = controller.cache().activeZoomExtraSlots();
+        assertTrue(peakZoomSlots > 0, "Spyglass zoom must admit activeZoomExtraSlots > 0");
+        assertEquals(peakZoomSlots, controller.cache().zoomBoostedEntries().size(),
+                "Compact zoomBoostedEntries() must stay strictly in sync with activeZoomExtraSlots");
+
+        // 3. Exit zoom under an extreme 1 ns warm solve deadline (forcing commitBudgetNs < 0 every frame!)
+        //    AND cover one zoom-boosted slot with L0 so its parent cannot coarsen:
+        //    must NEVER deadlock at 0 coarsens, must drain activeZoomExtraSlots to 0, and must settle to !hasPendingWork.
+        long blockedZoomKey = controller.cache().zoomBoostedEntries().getFirst().canonicalKey;
+        l0Mask.setSectionState(
+                PackedNodeKey.originSectionX(blockedZoomKey),
+                PackedNodeKey.originSectionY(blockedZoomKey),
+                PackedNodeKey.originSectionZ(blockedZoomKey), true, false);
+        controller.setFrameNonUrgentBudgetNanos(1L);
+
+        int totalCoarsensAfterExit = 0;
+        for (int i = 0; i < 60; i++, frame++) {
+            NestedMonotoneResidencyController.StepResult step = controller.stepFrame(frame, baseCam, l0Mask, ds);
+            totalCoarsensAfterExit += step.coarsenCount();
+            assertTrue(controller.cache().auditInvariants(l0Mask, ds).isClean());
+            if (controller.cache().activeZoomExtraSlots() == 0) {
+                break;
+            }
+        }
+        assertTrue(totalCoarsensAfterExit > 0,
+                "Zoom exit under exhausted 1 ns warm commit budget must still commit >=1 coarsen group/frame (no 0-progress deadlock)");
+        assertEquals(0, controller.cache().activeZoomExtraSlots(),
+                "All zoomBoosted slots (including L0-blocked ones) must drain to 0 after zoom exit");
+        assertEquals(0, controller.cache().zoomBoostedEntries().size());
+
+        // 4. Under realistic warm solve budget (220 us), stationary camera must settle to hasPendingWork()==false.
+        controller.setFrameNonUrgentBudgetNanos(CutSetSolverPacingState.MAX_SHARED_WARM_SOLVE_BUDGET_NANOS);
+        boolean settledQuiescent = false;
+        for (int i = 0; i < 60; i++, frame++) {
+            NestedMonotoneResidencyController.StepResult step = controller.stepFrame(frame, baseCam, l0Mask, ds);
+            assertTrue(controller.cache().auditInvariants(l0Mask, ds).isClean());
+            if (!step.hasPendingWork() && step.emittedDelta().isEmpty()) {
+                settledQuiescent = true;
+                break;
+            }
+        }
+        assertTrue(settledQuiescent,
+                "Stationary camera after zoom exit must converge cleanly to hasPendingWork()==false");
+    }
+
+    @Test
+    void asymmetricTwoPassRollingCyclesTerminateWithoutPingPong() {
+        CutSetSolverPacingState pacing = new CutSetSolverPacingState();
+        // Dormant supers (500 <= 1024) finish on slice 1 while denseEntries (3000) need 3 slices:
+        // Pass 1 must return 0 on slices 2..3 instead of restarting and ping-ponging against Pass 2.
+        assertEquals(500, pacing.beginDormantSuperCoarsenSlice(500, false));
+        pacing.advanceDormantSuperCoarsenCursor(0, 500, 500);
+        assertEquals(1_024, pacing.beginCoarsenSlice(3_000, false));
+        pacing.advanceCoarsenCursor(0, 1_024, 3_000);
+        assertTrue(pacing.hasCoarsenRemainingInCycle());
+
+        assertEquals(0, pacing.beginDormantSuperCoarsenSlice(500, false),
+                "Completed Pass 1 must stay 0 while Pass 2 finishes the current coarsen cycle");
+        assertEquals(1_024, pacing.beginCoarsenSlice(3_000, false));
+        pacing.advanceCoarsenCursor(1_024, 1_024, 3_000);
+
+        assertEquals(0, pacing.beginDormantSuperCoarsenSlice(500, false));
+        assertEquals(952, pacing.beginCoarsenSlice(3_000, false));
+        pacing.advanceCoarsenCursor(2_048, 952, 3_000);
+        assertFalse(pacing.hasCoarsenRemainingInCycle(),
+                "Coarsen cycle must terminate cleanly when both passes hit 0");
+
+        // Symmetric check for activeSupers (400 <= 1024) vs fine1m denseEntries (2000 > 768).
+        assertEquals(400, pacing.beginSuperRefineSlice(400, false));
+        pacing.advanceSuperRefineCursor(0, 400, 400);
+        assertEquals(768, pacing.beginRefineSlice(2_000, false));
+        pacing.advanceRefineCursor(0, 768, 2_000);
+        assertTrue(pacing.hasRefineRemainingInCycle());
+
+        assertEquals(0, pacing.beginSuperRefineSlice(400, false),
+                "Completed super-refine Pass A must stay 0 while fine1m Pass B finishes the cycle");
+        assertEquals(768, pacing.beginRefineSlice(2_000, false));
+        pacing.advanceRefineCursor(768, 768, 2_000);
+
+        assertEquals(0, pacing.beginSuperRefineSlice(400, false));
+        assertEquals(464, pacing.beginRefineSlice(2_000, false));
+        pacing.advanceRefineCursor(1_536, 464, 2_000);
+        assertFalse(pacing.hasRefineRemainingInCycle(),
+                "Refine cycle must terminate cleanly when both passes hit 0");
+    }
 }

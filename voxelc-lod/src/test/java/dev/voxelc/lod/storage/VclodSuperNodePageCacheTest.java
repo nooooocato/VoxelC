@@ -107,6 +107,66 @@ final class VclodSuperNodePageCacheTest {
         }
     }
 
+    @Test
+    void trimIfNeededProtectsRecentlyTouchedAndNearCameraSuperNodePages(@TempDir Path tempDir) {
+        VclodRegionScopeState scope = new VclodRegionScopeState(
+                "test", tempDir, 0L, VclodCodec.IDENTITY_KEY_LOOKUP, VclodCodec.IDENTITY_ID_RESOLVER);
+        VclodSuperNodePageCache.CachedSuperNodePage nearPage = syntheticCachedPage(0, 0);
+        VclodSuperNodePageCache.CachedSuperNodePage farTouched = syntheticCachedPage(20, 0);
+        VclodSuperNodePageCache.CachedSuperNodePage farUntouched = syntheticCachedPage(30, 0);
+        long nearKey = VclodV5Codec.packPageKey(4, 0, 0);
+        long farTouchedKey = VclodV5Codec.packPageKey(4, 20, 0);
+        long farUntouchedKey = VclodV5Codec.packPageKey(4, 30, 0);
+        scope.superNodePages.put(nearKey, nearPage);
+        scope.superNodePages.put(farTouchedKey, farTouched);
+        scope.superNodePages.put(farUntouchedKey, farUntouched);
+        scope.superNodeCacheBytes.set(nearPage.estimatedBytes() + farTouched.estimatedBytes() + farUntouched.estimatedBytes());
+
+        // Camera at page (0,0), maxPages = 2 -> must evict farthest page (30,0) while preserving near (0,0).
+        VclodSuperNodePageCache.trimIfNeeded(scope, -1L, 8, 8, 2, Long.MAX_VALUE);
+        assertTrue(scope.superNodePages.containsKey(nearKey), "Near-camera super-node page must survive trim");
+        assertFalse(scope.superNodePages.containsKey(farUntouchedKey), "Farthest page must evict first");
+    }
+
+    @Test
+    void asyncIoWorkerPreservesTopDownLod4SkeletonOrderWithinNearAndOuterZones() throws Exception {
+        try (VclodAsyncIoWorker worker = new VclodAsyncIoWorker(1)) {
+            worker.updateReadAnchor(0, 0, 0, 0, 512, 16);
+            java.util.concurrent.CountDownLatch gate = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(4);
+            java.util.List<String> order = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+
+            // Hold single reader thread briefly so all 4 prioritized tasks queue before dequeue sorting.
+            assertTrue(worker.submitPrioritizedLoad(VclodAsyncIoWorker.BAND_URGENT, 0, 0, () -> false, () -> {
+                try {
+                    gate.await(2, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+            }, () -> {}));
+            assertTrue(worker.submitPrioritizedLoad(VclodAsyncIoWorker.BAND_HORIZON_LOD1, 2, 2, () -> false, () -> {
+                order.add("NEAR_L1");
+                done.countDown();
+            }, () -> {}));
+            assertTrue(worker.submitPrioritizedLoad(VclodAsyncIoWorker.BAND_HORIZON_LOD4, 8, 8, () -> false, () -> {
+                order.add("NEAR_L4");
+                done.countDown();
+            }, () -> {}));
+            assertTrue(worker.submitPrioritizedLoad(VclodAsyncIoWorker.BAND_HORIZON_LOD4, 80, 80, () -> false, () -> {
+                order.add("FAR_L4");
+                done.countDown();
+            }, () -> {}));
+            assertTrue(worker.submitPrioritizedLoad(VclodAsyncIoWorker.BAND_URGENT, 1, 1, () -> false, () -> {
+                order.add("URGENT");
+                done.countDown();
+            }, () -> {}));
+            gate.countDown();
+            assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(List.of("URGENT", "NEAR_L4", "NEAR_L1", "FAR_L4"), order,
+                    "Priority must enforce URGENT > NEAR_L4 skeleton > NEAR_L1 seam > FAR_L4 horizon");
+        }
+    }
+
     private static VclodSuperNodePageCache.CachedSuperNodePage syntheticCachedPage(int px, int pz) {
         int[] quads = new int[64];
         for (int i = 0; i < 32; i++) {

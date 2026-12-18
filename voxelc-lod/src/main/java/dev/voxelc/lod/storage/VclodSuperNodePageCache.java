@@ -65,6 +65,7 @@ public final class VclodSuperNodePageCache {
         private final PrimitiveLongObjectMap<Integer> columnMaxDeltaPacked;
         private final int nonEmptyNyMask;
         private final long estimatedBytes;
+        private volatile long lastAccessNanos = System.nanoTime();
 
         public CachedSuperNodePage(
                 List<VclodV5Codec.PageNodeEntry> entries,
@@ -159,11 +160,21 @@ public final class VclodSuperNodePageCache {
         }
 
         public List<VclodV5Codec.PageNodeEntry> entries() {
+            this.lastAccessNanos = System.nanoTime();
             return entries;
         }
 
         public List<PrepackedSuperNode> prepacked() {
+            this.lastAccessNanos = System.nanoTime();
             return prepacked;
+        }
+
+        long lastAccessNanos() {
+            return lastAccessNanos;
+        }
+
+        public void touch() {
+            this.lastAccessNanos = System.nanoTime();
         }
 
         public long uvEpoch() {
@@ -213,6 +224,7 @@ public final class VclodSuperNodePageCache {
 
         /** O(1) wait-free, zero-allocation lookup by canonical (tier-stripped) node key. */
         public IndexedSuperNode findIndexed(long canonicalKey) {
+            this.lastAccessNanos = System.nanoTime();
             return byCanonicalKey.get(canonicalKey);
         }
 
@@ -482,18 +494,32 @@ public final class VclodSuperNodePageCache {
         int victimCount = 0;
         int projectedSize = currentSize;
         long projectedBytes = currentBytes;
-        for (int i = n - 1; i >= 0 && (projectedSize > targetPages || projectedBytes > targetBytes); i--) {
-            long victimKey = keysArr[(int) packedDistIdx[i]];
-            if (victimKey == keepPageKey) {
-                continue;
+        long nowNanos = System.nanoTime();
+        long recentGuardNanos = 2_000_000_000L;
+        for (int pass = 0; pass < 2 && (projectedSize > targetPages || projectedBytes > targetBytes); pass++) {
+            boolean skipProtected = pass == 0;
+            for (int i = n - 1; i >= 0 && (projectedSize > targetPages || projectedBytes > targetBytes); i--) {
+                long packed = packedDistIdx[i];
+                if (packed < 0L) {
+                    continue;
+                }
+                long dist = packed >>> 32;
+                long victimKey = keysArr[(int) packed];
+                if (victimKey == keepPageKey) {
+                    continue;
+                }
+                CachedSuperNodePage victimPage = scope.superNodePages.get(victimKey);
+                if (victimPage == null) {
+                    continue;
+                }
+                if (skipProtected && (dist <= 3L || (nowNanos - victimPage.lastAccessNanos()) < recentGuardNanos)) {
+                    continue;
+                }
+                packedDistIdx[i] = -1L;
+                victims[victimCount++] = victimKey;
+                projectedSize--;
+                projectedBytes = Math.max(0L, projectedBytes - victimPage.estimatedBytes());
             }
-            CachedSuperNodePage victimPage = scope.superNodePages.get(victimKey);
-            if (victimPage == null) {
-                continue;
-            }
-            victims[victimCount++] = victimKey;
-            projectedSize--;
-            projectedBytes = Math.max(0L, projectedBytes - victimPage.estimatedBytes());
         }
         if (victimCount > 0) {
             int removed = scope.superNodePages.removeBatch(victims, victimCount);

@@ -114,8 +114,10 @@ public final class PyramidResidencyCache {
         int childCount;
         int denseIndex = -1;
         NodeEntry horizNext;
+        int activeSuperIndex = -1;
         int dormantSuperIndex = -1;
         int derivedIndex = -1;
+        int zoomBoostedIndex = -1;
         long missingFine1mRev = Long.MIN_VALUE;
         long cachedDeltaRev = Long.MIN_VALUE;
         int cachedPackedDelta;
@@ -598,12 +600,30 @@ public final class PyramidResidencyCache {
         return horizIndex.head(horizColumnKey);
     }
 
+    List<NodeEntry> activeSuperEntries() {
+        return horizIndex.activeSuperEntries();
+    }
+
     List<NodeEntry> dormantSuperEntries() {
         return horizIndex.dormantSuperEntries();
     }
 
     List<NodeEntry> derivedEntries() {
         return horizIndex.derivedEntries();
+    }
+
+    List<NodeEntry> zoomBoostedEntries() {
+        return horizIndex.zoomBoostedEntries();
+    }
+
+    boolean clearZoomBoosted(long tieredKey) {
+        NodeEntry e = getEntry(tieredKey);
+        if (e == null || !e.zoomBoosted) {
+            return false;
+        }
+        setEntryZoomBoosted(e, false);
+        mutationVersion++;
+        return true;
     }
 
     long dirtyNodeWriteSeq() {
@@ -959,8 +979,10 @@ public final class PyramidResidencyCache {
         if (e.state == NodeResidencyState.ACTIVE) {
             activeCount++;
             adjustActiveTierCount(e.tier, 1);
+            horizIndex.trackActiveSuper(e, true);
             if (e.zoomBoosted) {
                 activeZoomExtraSlots++;
+                horizIndex.trackZoomBoosted(e, true);
             }
         } else if (e.state == NodeResidencyState.DORMANT_HIDDEN) {
             dormantHiddenCount++;
@@ -976,8 +998,10 @@ public final class PyramidResidencyCache {
         if (e.state == NodeResidencyState.ACTIVE) {
             activeCount--;
             adjustActiveTierCount(e.tier, -1);
+            horizIndex.trackActiveSuper(e, false);
             if (e.zoomBoosted) {
                 activeZoomExtraSlots--;
+                horizIndex.trackZoomBoosted(e, false);
             }
         } else if (e.state == NodeResidencyState.DORMANT_HIDDEN) {
             dormantHiddenCount--;
@@ -994,8 +1018,10 @@ public final class PyramidResidencyCache {
         if (old == NodeResidencyState.ACTIVE) {
             activeCount--;
             adjustActiveTierCount(e.tier, -1);
+            horizIndex.trackActiveSuper(e, false);
             if (e.zoomBoosted) {
                 activeZoomExtraSlots--;
+                horizIndex.trackZoomBoosted(e, false);
             }
         } else if (old == NodeResidencyState.DORMANT_HIDDEN) {
             dormantHiddenCount--;
@@ -1005,8 +1031,10 @@ public final class PyramidResidencyCache {
         if (newState == NodeResidencyState.ACTIVE) {
             activeCount++;
             adjustActiveTierCount(e.tier, 1);
+            horizIndex.trackActiveSuper(e, true);
             if (e.zoomBoosted) {
                 activeZoomExtraSlots++;
+                horizIndex.trackZoomBoosted(e, true);
             }
         } else if (newState == NodeResidencyState.DORMANT_HIDDEN) {
             dormantHiddenCount++;
@@ -1020,6 +1048,7 @@ public final class PyramidResidencyCache {
         }
         if (e.state == NodeResidencyState.ACTIVE) {
             activeZoomExtraSlots += newZoomBoosted ? 1 : -1;
+            horizIndex.trackZoomBoosted(e, newZoomBoosted);
         }
         e.zoomBoosted = newZoomBoosted;
     }

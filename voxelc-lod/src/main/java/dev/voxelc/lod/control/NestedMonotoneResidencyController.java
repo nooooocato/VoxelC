@@ -376,6 +376,7 @@ public final class NestedMonotoneResidencyController {
         }
 
         PrimitiveLongHashSet failedGroups = new PrimitiveLongHashSet(8);
+        PrimitiveLongHashSet capacityFailedGroups = new PrimitiveLongHashSet(8);
         boolean sawFailedCap = applyResult.failedCapacityCount() > 0;
         boolean sawRetryNeeded = false;
 
@@ -397,6 +398,7 @@ public final class NestedMonotoneResidencyController {
             long gRoot = resolveGroupRoot(pu.ticket().tieredNodeKey(), newUploadParentMap);
             if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_FAILED_CAPACITY) {
                 failedGroups.add(gRoot);
+                capacityFailedGroups.add(gRoot);
                 sawFailedCap = true;
                 sawRetryNeeded = true;
             } else if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_MISSING_LRU) {
@@ -456,7 +458,8 @@ public final class NestedMonotoneResidencyController {
                 if (applyResult.outcomeAt(i) == HorizonArenaPort.ApplyResult.OUTCOME_UPLOADED) {
                     rollbackRetires.add(pu.ticket().tieredNodeKey());
                 }
-                if (pu.urgentRdEdge() && pu.parentTieredKey() != PyramidResidencyCache.NO_PARENT
+                if (pu.urgentRdEdge() && capacityFailedGroups.contains(gRoot)
+                        && pu.parentTieredKey() != PyramidResidencyCache.NO_PARENT
                         && cache.isResident(pu.parentTieredKey())) {
                     retireOwningRootInCache(pu.parentTieredKey(), plan.retireReadyFrame(), rollbackRetires);
                 }
@@ -470,7 +473,13 @@ public final class NestedMonotoneResidencyController {
                     continue;
                 }
                 if (ph.urgentRdEdge() || ph.hadL0SkippedChild()) {
-                    retireOwningRootInCache(ph.tieredKey(), plan.retireReadyFrame(), rollbackRetires);
+                    if (capacityFailedGroups.contains(gRoot)) {
+                        retireOwningRootInCache(ph.tieredKey(), plan.retireReadyFrame(), rollbackRetires);
+                    } else {
+                        // Transient MISSING_LRU on an L0-straddling split: hide ONLY the straddling parent
+                        // (zero L0/LOD overlap) without nuking the owning 256 m L4 root and innocent siblings.
+                        cache.markHidden(ph.tieredKey(), true);
+                    }
                 } else if (ph.wasActive() && !rollbackRetires.contains(ph.tieredKey())) {
                     rollbackUnhides.add(ph.tieredKey());
                     cache.markActive(ph.tieredKey());

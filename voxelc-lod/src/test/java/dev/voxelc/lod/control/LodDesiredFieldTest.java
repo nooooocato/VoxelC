@@ -169,11 +169,17 @@ final class LodDesiredFieldTest {
             }
         }
 
-        // Small 480p window at RD=12 must preserve concentric LOD 1 & LOD 2 rings without jumping to LOD 2.
+        // Small 480p window at RD=12 must enforce the 720p minimum effective viewport height floor so
+        // LOD 1..3 rings stay well-spaced instead of bunching up against L0.
         LodDesiredField.CameraFieldInput cam480 = LodDesiredField.CameraFieldInput.standard(
                 0.0, 128.0, 0.0, 1.0, 0.0, 0.0,
                 70.0f, 70.0f, 480, 12, 128, false, 1.0f, 4);
+        LodDesiredField.CameraFieldInput cam720 = LodDesiredField.CameraFieldInput.standard(
+                0.0, 128.0, 0.0, 1.0, 0.0, 0.0,
+                70.0f, 70.0f, 720, 12, 128, false, 1.0f, 4);
         LodDesiredField.BaselineRingRadii r480 = LodDesiredField.solveBaselineRingRadii(cam480);
+        LodDesiredField.BaselineRingRadii r720Ref = LodDesiredField.solveBaselineRingRadii(cam720);
+        assertEquals(r720Ref, r480, "480p small window must inherit the 720p minimum effective focal height floor");
         assertTrue(r480.r1Blocks() >= r480.r0Blocks() + 96.0 - 1e-6,
                 "480p RD=12 must preserve >= 6-chunk (96m) LOD 1 ring outside R0");
         assertTrue(r480.r2Blocks() >= r480.r1Blocks() + 192.0 - 1e-6,

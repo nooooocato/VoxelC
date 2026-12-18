@@ -33,6 +33,8 @@ public final class LodDesiredField {
     public static final float DEFAULT_CONCAVE_CAP_METERS = 4.0f;
     /** Default narrow Spyglass zoom cone half-angle in degrees. */
     public static final float DEFAULT_ZOOM_HALF_ANGLE_DEG = 12.0f;
+    /** Minimum effective viewport height ({@code 720 px}) so small dev windows keep realistic concentric LOD rings. */
+    public static final int MIN_EFFECTIVE_VIEWPORT_HEIGHT = 720;
     /** Bounded radial refinement gain per clamped error meter ({@code max +25% at 4 m cap}). */
     private static final double DELTA_DISTANCE_BOOST_PER_METER = 0.0625;
 
@@ -210,14 +212,15 @@ public final class LodDesiredField {
         }
     }
 
-    /** Computes screen-space vertical focal length in pixels strictly from {@code baselineFovDeg}. */
+    /** Computes screen-space vertical focal length in pixels strictly from {@code baselineFovDeg} with a {@code 720p} floor. */
     public static float baselineFocalPixelsY(int viewportHeight, float baselineFovDeg) {
         if (viewportHeight <= 0 || !Float.isFinite(baselineFovDeg) || baselineFovDeg <= 1.0f || baselineFovDeg >= 179.0f) {
             return 1028.3f;
         }
+        int effectiveHeight = Math.max(viewportHeight, MIN_EFFECTIVE_VIEWPORT_HEIGHT);
         double halfRad = Math.toRadians(baselineFovDeg) * 0.5;
         double p11 = 1.0 / Math.tan(halfRad);
-        return (float) (0.5 * viewportHeight * p11);
+        return (float) (0.5 * effectiveHeight * p11);
     }
 
     /**

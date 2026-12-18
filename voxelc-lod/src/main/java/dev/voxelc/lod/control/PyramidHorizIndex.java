@@ -18,8 +18,10 @@ final class PyramidHorizIndex {
     private long[] keys = new long[128];
     private PyramidResidencyCache.NodeEntry[] heads = new PyramidResidencyCache.NodeEntry[128];
     private int columnCount;
+    private final ArrayList<PyramidResidencyCache.NodeEntry> activeSuperEntries = new ArrayList<>(64);
     private final ArrayList<PyramidResidencyCache.NodeEntry> dormantSuperEntries = new ArrayList<>(64);
     private final ArrayList<PyramidResidencyCache.NodeEntry> derivedEntries = new ArrayList<>(16);
+    private final ArrayList<PyramidResidencyCache.NodeEntry> zoomBoostedEntries = new ArrayList<>(16);
     private final long[] dirtyNodeRing = new long[DIRTY_NODE_RING_CAP];
     private long dirtyNodeWriteSeq;
     private final FallbackL1RootSpatialIndex.PrimitiveLongCountMap l4ResidentCounts =
@@ -31,6 +33,10 @@ final class PyramidHorizIndex {
         columnCount = 0;
         l4ResidentCounts.clear();
         oversizedShiftCount = 0;
+        for (int i = 0, n = activeSuperEntries.size(); i < n; i++) {
+            activeSuperEntries.get(i).activeSuperIndex = -1;
+        }
+        activeSuperEntries.clear();
         for (int i = 0, n = dormantSuperEntries.size(); i < n; i++) {
             dormantSuperEntries.get(i).dormantSuperIndex = -1;
         }
@@ -39,6 +45,10 @@ final class PyramidHorizIndex {
             derivedEntries.get(i).derivedIndex = -1;
         }
         derivedEntries.clear();
+        for (int i = 0, n = zoomBoostedEntries.size(); i < n; i++) {
+            zoomBoostedEntries.get(i).zoomBoostedIndex = -1;
+        }
+        zoomBoostedEntries.clear();
         dirtyNodeWriteSeq += DIRTY_NODE_RING_CAP + 1L;
     }
 
@@ -147,6 +157,29 @@ final class PyramidHorizIndex {
         }
     }
 
+    void trackActiveSuper(PyramidResidencyCache.NodeEntry e, boolean shouldTrack) {
+        if (shouldTrack) {
+            if (e.nodeShift > 0 && e.activeSuperIndex < 0) {
+                e.activeSuperIndex = activeSuperEntries.size();
+                activeSuperEntries.add(e);
+            }
+        } else if (e.activeSuperIndex >= 0) {
+            int idx = e.activeSuperIndex;
+            int lastIdx = activeSuperEntries.size() - 1;
+            if (idx != lastIdx) {
+                PyramidResidencyCache.NodeEntry moved = activeSuperEntries.get(lastIdx);
+                activeSuperEntries.set(idx, moved);
+                moved.activeSuperIndex = idx;
+            }
+            activeSuperEntries.remove(lastIdx);
+            e.activeSuperIndex = -1;
+        }
+    }
+
+    List<PyramidResidencyCache.NodeEntry> activeSuperEntries() {
+        return activeSuperEntries;
+    }
+
     void trackDormantSuper(PyramidResidencyCache.NodeEntry e, boolean shouldTrack) {
         if (shouldTrack) {
             if (e.nodeShift > 0 && e.dormantSuperIndex < 0) {
@@ -191,6 +224,29 @@ final class PyramidHorizIndex {
 
     List<PyramidResidencyCache.NodeEntry> derivedEntries() {
         return derivedEntries;
+    }
+
+    void trackZoomBoosted(PyramidResidencyCache.NodeEntry e, boolean shouldTrack) {
+        if (shouldTrack) {
+            if (e.zoomBoostedIndex < 0) {
+                e.zoomBoostedIndex = zoomBoostedEntries.size();
+                zoomBoostedEntries.add(e);
+            }
+        } else if (e.zoomBoostedIndex >= 0) {
+            int idx = e.zoomBoostedIndex;
+            int lastIdx = zoomBoostedEntries.size() - 1;
+            if (idx != lastIdx) {
+                PyramidResidencyCache.NodeEntry moved = zoomBoostedEntries.get(lastIdx);
+                zoomBoostedEntries.set(idx, moved);
+                moved.zoomBoostedIndex = idx;
+            }
+            zoomBoostedEntries.remove(lastIdx);
+            e.zoomBoostedIndex = -1;
+        }
+    }
+
+    List<PyramidResidencyCache.NodeEntry> zoomBoostedEntries() {
+        return zoomBoostedEntries;
     }
 
     void recordDirtyNode(long tieredKey) {

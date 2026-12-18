@@ -2,7 +2,6 @@ package dev.voxelc.lod.control;
 
 import dev.voxelc.lod.VclodV5Codec;
 import dev.voxelc.schema.layout.PackedNodeKey;
-import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.schema.layout.ResidencyTier;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -121,7 +120,7 @@ public final class CutSetMaskSolver {
     ) {
     }
 
-    private record ChildTicketOutcome(
+    record ChildTicketOutcome(
             UploadTicket ticket,
             boolean emptyAirSkip,
             boolean unavailable
@@ -263,7 +262,8 @@ public final class CutSetMaskSolver {
         int physicalBudget = Math.max(0, physicalSlotHeadroom);
         int pacedBudget = directive.admissionPaused() ? 0 : Math.min(directive.maxNewAdmissionSlots(), physicalBudget);
         int usedUrgent = processUrgentRdEdgeUpdates(
-                frameIndex, cache, mask, dataSource, physicalBudget, remainingVacatedParents, urgentSplitNodes,
+                frameIndex, cache, camera, radii, mask, dataSource, directive, desiredScratch, physicalBudget,
+                remainingVacatedParents, urgentSplitNodes,
                 uploads, plannedUploads, plannedReparents, uploadedKeySet, hideSet, unhideSet, plannedHides, retireSet,
                 stats, pendingWork);
         pacedBudget = Math.max(0, pacedBudget - usedUrgent);
@@ -295,7 +295,7 @@ public final class CutSetMaskSolver {
             phase6Physical = Math.max(0, phase6Physical - addedRoots);
         }
 
-        if (directive.allowRefinement() && pacedBudget > 0) {
+        if (directive.allowRefinement() && pacedBudget > 0 && !(rootPending[0] && hadPhase6RootUploads)) {
             int beforeRefine = uploads.size();
             admitPacedRefinements(
                     frameIndex, camera, radii, mask, dataSource, dataRev, dataRevisionChanged,
@@ -376,13 +376,15 @@ public final class CutSetMaskSolver {
         }
 
         int zoomExtraCount = cache.activeZoomExtraSlots();
-        if (pacing != null && !pacing.shouldRunFullCoarsenSweep(camera, radii, directive)) {
+        boolean hasZoomCleanup = zoomExtraCount > 0
+                && (!camera.zoomActive() || zoomExtraCount > LodDesiredField.MAX_EXTRA_ZOOM_SLOTS);
+        if (pacing != null && !pacing.shouldRunFullCoarsenSweep(camera, radii, directive, hasZoomCleanup)) {
             return zoomExtraCount;
         }
         List<CoarsenColumnGroup> coarsenGroups = CutSetTreeQueries.groupCoarsenCandidatesByColumn(
                 CutSetTreeQueries.collectCoarsenCandidates(
                         cache, camera, radii, mask, dataSource, directive, pacing, solveDeadlineNanos,
-                        descScratch, desiredScratch, retireSet, unhideSet));
+                        descScratch, desiredScratch, retireSet, unhideSet, pendingWork));
 
         int maxCoarsenOps = pacing != null
                 ? pacing.maxCoarsenOps(pressureRetireNeeded)
@@ -404,9 +406,9 @@ public final class CutSetMaskSolver {
             }
             if (retiredByCoarsen >= pressureRetireNeeded
                     && (coarsenOps >= maxCoarsenOps
-                            || commitBudgetNs < 0L
-                            || (coarsenOps > 0 && commitBudgetNs > 0L
-                                    && (System.nanoTime() - commitStartNs) >= commitBudgetNs))) {
+                            || (coarsenOps > 0 && (commitBudgetNs < 0L
+                                    || (commitBudgetNs > 0L
+                                            && (System.nanoTime() - commitStartNs) >= commitBudgetNs))))) {
                 if (coarsenOps < maxCoarsenOps && pacing != null) {
                     pacing.recordSoftBudgetDeferral();
                 }
@@ -436,7 +438,8 @@ public final class CutSetMaskSolver {
             }
         }
         if (pacing != null) {
-            if (pacing.coarsenRemainingInCycle() > 0 && !pacing.isFastFlightActive()) {
+            if (pacing.dormantCoarsenRemainingInCycle() > 0
+                    || (pacing.coarsenRemainingInCycle() > 0 && !pacing.isFastFlightActive())) {
                 pendingWork[0] = true;
             }
             pacing.recordCoarsenSweep(camera, radii, coarsenTruncated);
@@ -445,8 +448,11 @@ public final class CutSetMaskSolver {
     }
 
     private static int processUrgentRdEdgeUpdates(
-            long frameIndex, PyramidResidencyCache cache, ColumnEmptyMaskView mask, PyramidDataSource dataSource,
-            int physicalBudget,
+            long frameIndex, PyramidResidencyCache cache,
+            LodDesiredField.CameraFieldInput camera, LodDesiredField.BaselineRingRadii radii,
+            ColumnEmptyMaskView mask, PyramidDataSource dataSource,
+            DualWatermarkPressureController.ControlDirective directive,
+            LodDesiredField.MutableDesiredNodeResult desiredScratch, int physicalBudget,
             List<PyramidResidencyCache.NodeEntry> remainingVacatedParents,
             List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
             List<UploadTicket> uploads, List<PlannedUpload> plannedUploads, List<PlannedReparent> plannedReparents,
@@ -458,20 +464,20 @@ public final class CutSetMaskSolver {
             if (retireSet.contains(parent.tieredKey) || unhideSet.contains(parent.tieredKey)) {
                 continue;
             }
+            boolean coarsenEligible = CutSetTreeQueries.isVacatedParentCoarsenEligible(
+                    parent, camera, radii, dataSource, directive, desiredScratch);
             int used = fillMissingSubCells(
-                    parent, frameIndex, cache, mask, dataSource, remaining,
+                    parent, !coarsenEligible, frameIndex, cache, mask, dataSource, remaining,
                     uploads, plannedUploads, plannedReparents, uploadedKeySet, hideSet, unhideSet, plannedHides, retireSet,
                     stats, pendingWork);
             if (used < 0) {
                 L0Coverage cov = classifyL0Coverage(parent.canonicalKey, mask, dataSource);
-                if (cov == L0Coverage.NONE) {
-                    if (coarsenParent(parent, cache, new PrimitiveLongList(), retireSet, unhideSet, hideSet, plannedHides) > 0) {
-                        stats[0]++;
-                    } else {
-                        pendingWork[0] = true;
-                    }
+                if (cov == L0Coverage.NONE && coarsenEligible
+                        && coarsenParent(parent, cache, new PrimitiveLongList(), retireSet, unhideSet, hideSet, plannedHides) > 0) {
+                    stats[0]++;
                 } else {
-                    // Straddling parent waiting on N+3 quarantine or async disk load; retry next frame.
+                    // Never panic-coarsen a close-range L4/L3/L2 parent back to coarse ACTIVE when desiredLod < lodLevel:
+                    // keep surviving fine children visible and retry the quarantined/missing sub-column next frame.
                     pendingWork[0] = true;
                 }
             } else {
@@ -774,7 +780,7 @@ public final class CutSetMaskSolver {
                 remFine1m -= (uploads.size() - preGroupUploads);
             }
         }
-        boolean sliceRemaining = pacing != null && pacing.refineRemainingInCycle() > 0;
+        boolean sliceRemaining = pacing != null && pacing.hasRefineRemainingInCycle();
         if (refinePending[0] || (sliceRemaining && !pacing.isFastFlightActive())) {
             pendingWork[0] = true;
         }
@@ -1049,7 +1055,7 @@ public final class CutSetMaskSolver {
                         asyncLoadPending[0] = true;
                         return false;
                     } else {
-                        ChildTicketOutcome outcome = buildChildTicketOrDerived(
+                        ChildTicketOutcome outcome = CutSetTreeQueries.buildChildTicketOrDerived(
                                 parentCanonicalKey, parentLod, childCanonical, childTier, childLod, childShift,
                                 frameIndex, mask, dataSource, outDerivedCount);
                         if (outcome.unavailable()) {
@@ -1200,8 +1206,8 @@ public final class CutSetMaskSolver {
                         if (dataSource.hasNodeData(childCanonical, childTier)) {
                             midTicket = buildNativeTicket(
                                     childCanonical, childTier, childLod, childShift, false, frameIndex, dataSource);
-                        } else if (!hasFallback && cov == L0Coverage.PARTIAL) {
-                            ChildTicketOutcome derivedMid = buildChildTicketOrDerived(
+                        } else if (cov == L0Coverage.PARTIAL) {
+                            ChildTicketOutcome derivedMid = CutSetTreeQueries.buildChildTicketOrDerived(
                                     parentCanonicalKey, parentLod, childCanonical, childTier, childLod, childShift,
                                     frameIndex, mask, dataSource, localDerived);
                             if (derivedMid.unavailable()) { return false; }
@@ -1228,7 +1234,7 @@ public final class CutSetMaskSolver {
                             return false;
                         }
                     } else {
-                        ChildTicketOutcome outcome = buildChildTicketOrDerived(
+                        ChildTicketOutcome outcome = CutSetTreeQueries.buildChildTicketOrDerived(
                                 parentCanonicalKey, parentLod, childCanonical, childTier, childLod, childShift,
                                 frameIndex, mask, dataSource, localDerived);
                         if (outcome.unavailable()) {
@@ -1252,6 +1258,7 @@ public final class CutSetMaskSolver {
 
     private static int fillMissingSubCells(
             PyramidResidencyCache.NodeEntry parent,
+            boolean preferFineBackfill,
             long frameIndex,
             PyramidResidencyCache cache,
             ColumnEmptyMaskView mask,
@@ -1278,7 +1285,8 @@ public final class CutSetMaskSolver {
         int z0 = PackedNodeKey.originSectionZ(parent.canonicalKey);
         int ext = PackedNodeKey.extentSections(parent.canonicalKey);
         int step = 1 << childShift;
-        boolean allowPartialColumns = classifyL0Coverage(parent.canonicalKey, mask, dataSource) != L0Coverage.NONE;
+        boolean allowPartialColumns = preferFineBackfill
+                || classifyL0Coverage(parent.canonicalKey, mask, dataSource) != L0Coverage.NONE;
 
         List<UploadTicket> localUploads = new ArrayList<>();
         List<PlannedUpload> localPlanned = new ArrayList<>();
@@ -1336,19 +1344,28 @@ public final class CutSetMaskSolver {
                         break;
                     }
                     if ((cov == L0Coverage.PARTIAL || hasFallback) && childShift > 0) {
-                        if (!dataSource.hasNodeData(childCanonical, childTier)) {
+                        UploadTicket mid;
+                        if (dataSource.hasNodeData(childCanonical, childTier)) {
+                            mid = buildNativeTicket(
+                                    childCanonical, childTier, childLod, childShift, false, frameIndex, dataSource);
+                        } else if (cov == L0Coverage.PARTIAL) {
+                            ChildTicketOutcome derivedMid = CutSetTreeQueries.buildChildTicketOrDerived(
+                                    parent.canonicalKey, parent.lodLevel, childCanonical, childTier, childLod, childShift,
+                                    frameIndex, mask, dataSource, colDerived);
+                            if (derivedMid.unavailable()) { colComplete = false; break; }
+                            if (derivedMid.emptyAirSkip()) { continue; }
+                            mid = derivedMid.ticket();
+                        } else {
                             colComplete = false;
                             break;
                         }
-                        UploadTicket mid = buildNativeTicket(
-                                childCanonical, childTier, childLod, childShift, false, frameIndex, dataSource);
                         colUploads.add(mid);
                         colPlanned.add(new PlannedUpload(
                                 mid, parent.tieredKey,
                                 PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN, false, false, true));
                         colHides.add(childTiered);
                         boolean ok = collectRecursiveSplitForBootstrap(
-                                childTiered, childCanonical, childShift, childLod,
+                                childTiered, childCanonical, childShift, mid.lodLevel(),
                                 frameIndex, cache, mask, dataSource, colBudget, false, true,
                                 colUploads, colPlanned, colHides, colReparents, colFallbackRetires,
                                 uploadedKeySet, retireSet, colDerived, null, null);
@@ -1357,7 +1374,7 @@ public final class CutSetMaskSolver {
                             break;
                         }
                     } else {
-                        ChildTicketOutcome outcome = buildChildTicketOrDerived(
+                        ChildTicketOutcome outcome = CutSetTreeQueries.buildChildTicketOrDerived(
                                 parent.canonicalKey, parent.lodLevel, childCanonical, childTier, childLod, childShift,
                                 frameIndex, mask, dataSource, colDerived);
                         if (outcome.unavailable()) {
@@ -1416,59 +1433,6 @@ public final class CutSetMaskSolver {
         }
         stats[1] += totalLocalDerived;
         return localUploads.size();
-    }
-
-    private static ChildTicketOutcome buildChildTicketOrDerived(
-            long parentCanonicalKey,
-            int parentLod,
-            long childCanonicalKey,
-            ResidencyTier childTier,
-            int childLod,
-            int childShift,
-            long frameIndex,
-            ColumnEmptyMaskView mask,
-            PyramidDataSource dataSource,
-            int[] outDerivedCount) {
-        long strippedChild = PackedNodeKey.stripTier(childCanonicalKey);
-        if (dataSource.hasNodeData(strippedChild, childTier)) {
-            return ChildTicketOutcome.ready(buildNativeTicket(
-                    strippedChild, childTier, childLod, childShift, false, frameIndex, dataSource));
-        }
-        // Missing native L1 sibling: synthesize memory-only DERIVED Clip-Derived Child from RAM-cached parent!
-        long strippedParent = PackedNodeKey.stripTier(parentCanonicalKey);
-        VclodV5Codec.PageNodeEntry parentEntry = dataSource.cachedParentEntry(strippedParent);
-        if (parentEntry == null) {
-            return ChildTicketOutcome.UNAVAILABLE;
-        }
-        int exposedFaceMask6 = computeExposedSiblingFaceMask6(strippedChild, mask);
-        ClipDerivedChildBuilder.ClipDerivedChild derived =
-                ClipDerivedChildBuilder.buildFromParent(parentEntry, strippedChild, exposedFaceMask6);
-        if (derived.voxelQuadCount() <= 0) {
-            return ChildTicketOutcome.EMPTY_AIR;
-        }
-        outDerivedCount[0]++;
-        return ChildTicketOutcome.ready(derived.toUploadTicket(frameIndex, false));
-    }
-
-    private static int computeExposedSiblingFaceMask6(long childCanonicalKey, ColumnEmptyMaskView mask) {
-        int sx = PackedNodeKey.originSectionX(childCanonicalKey);
-        int sy = PackedNodeKey.originSectionY(childCanonicalKey);
-        int sz = PackedNodeKey.originSectionZ(childCanonicalKey);
-        int ext = PackedNodeKey.extentSections(childCanonicalKey);
-        int faceMask = 0;
-        if (mask.hasAnyL0InBounds(sx + ext, sx + ext + 1, sy, sy + ext, sz, sz + ext)) {
-            faceMask |= (1 << QuadDirection.EAST.dir());
-        }
-        if (mask.hasAnyL0InBounds(sx - 1, sx, sy, sy + ext, sz, sz + ext)) {
-            faceMask |= (1 << QuadDirection.WEST.dir());
-        }
-        if (mask.hasAnyL0InBounds(sx, sx + ext, sy, sy + ext, sz + ext, sz + ext + 1)) {
-            faceMask |= (1 << QuadDirection.SOUTH.dir());
-        }
-        if (mask.hasAnyL0InBounds(sx, sx + ext, sy, sy + ext, sz - 1, sz)) {
-            faceMask |= (1 << QuadDirection.NORTH.dir());
-        }
-        return faceMask;
     }
 
     static UploadTicket buildNativeTicket(
@@ -1605,29 +1569,6 @@ public final class CutSetMaskSolver {
                 PackedNodeKey.extentMeters(canonicalKey),
                 camera.camX(),
                 camera.camZ());
-    }
-
-    static double farthestChildHorizDist(
-            long parentCanonicalKey, int childShift, LodDesiredField.CameraFieldInput camera) {
-        double minX = PackedNodeKey.originSectionX(parentCanonicalKey) * 16.0;
-        double minZ = PackedNodeKey.originSectionZ(parentCanonicalKey) * 16.0;
-        double ext = PackedNodeKey.extentMeters(parentCanonicalKey);
-        double childExt = 16.0 * (1 << childShift);
-        double farDx = farthestAxisChildDist(camera.camX(), minX, minX + ext, childExt);
-        double farDz = farthestAxisChildDist(camera.camZ(), minZ, minZ + ext, childExt);
-        return Math.sqrt(farDx * farDx + farDz * farDz);
-    }
-
-    private static double farthestAxisChildDist(double cam, double min, double max, double childExt) {
-        double innerMin = min + childExt;
-        double innerMax = max - childExt;
-        if (cam < min) {
-            return innerMax - cam;
-        }
-        if (cam > max) {
-            return cam - innerMin;
-        }
-        return Math.max(0.0, Math.max(innerMax - cam, cam - innerMin));
     }
 
     static void recordHide(

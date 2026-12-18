@@ -27,6 +27,10 @@ public final class CutSetSolverPacingState {
     static final int MAX_REFINE_SCAN_PER_FRAME = 768;
     /** Expanded refine slice during sprint flight ({@code >= 35 m/s}) bounded by {@link #REFINE_SCAN_BUDGET_NANOS}. */
     static final int SPRINT_REFINE_SCAN_PER_FRAME = 3_072;
+    /** Dedicated per-frame scan cap over compact {@code ACTIVE SUPER} ({@code L2..L4}) nodes before optional {@code fine1m}. */
+    static final int MAX_ACTIVE_SUPER_SCAN_PER_FRAME = 1_024;
+    /** Expanded {@code ACTIVE SUPER} scan cap during sprint flight ({@code >= 35 m/s}). */
+    static final int SPRINT_ACTIVE_SUPER_SCAN_PER_FRAME = 4_096;
     /** Max resident nodes inspected per frame during cruise rolling {@code collectCoarsenCandidates} scan. */
     static final int MAX_COARSEN_SCAN_PER_FRAME = 1_024;
     /** Expanded coarsen slice during sprint flight ({@code >= 35 m/s}) bounded by {@link #COARSEN_SCAN_BUDGET_NANOS}. */
@@ -146,6 +150,10 @@ public final class CutSetSolverPacingState {
     private int framesSinceLastCoarsen;
     private int coarsenCursor;
     private int coarsenRemainingInCycle;
+    private int dormantCoarsenCursor;
+    private int dormantCoarsenRemainingInCycle;
+    private boolean dormantCoarsenDoneInCycle;
+    private boolean fine1mCoarsenDoneInCycle;
 
     // Rolling paced refinement sweep state + negative L1_1M lookup cache
     private boolean hasRefineState;
@@ -160,6 +168,10 @@ public final class CutSetSolverPacingState {
     private int framesSinceLastRefine;
     private int refineCursor;
     private int refineRemainingInCycle;
+    private int superRefineCursor;
+    private int superRefineRemainingInCycle;
+    private boolean superRefineDoneInCycle;
+    private boolean fine1mRefineDoneInCycle;
     private long missingFine1mDataRev = Long.MIN_VALUE;
     private PrimitiveLongHashSet missingFine1mKeys;
 
@@ -183,7 +195,9 @@ public final class CutSetSolverPacingState {
         fastFlightHoldFrames = 0;
         sprintFlightHoldFrames = 0;
         coarsenCursor = 0;
+        dormantCoarsenCursor = 0;
         refineCursor = 0;
+        superRefineCursor = 0;
         lastDormantDataRev = Long.MIN_VALUE;
         dormantDataRevCursor = 0;
         dormantDataRevRemaining = 0;
@@ -217,10 +231,16 @@ public final class CutSetSolverPacingState {
         lastCoarsenTruncated = false;
         framesSinceLastCoarsen = 0;
         coarsenRemainingInCycle = 0;
+        dormantCoarsenRemainingInCycle = 0;
+        dormantCoarsenDoneInCycle = false;
+        fine1mCoarsenDoneInCycle = false;
         hasRefineState = false;
         lastRefineHadPending = false;
         framesSinceLastRefine = 0;
         refineRemainingInCycle = 0;
+        superRefineRemainingInCycle = 0;
+        superRefineDoneInCycle = false;
+        fine1mRefineDoneInCycle = false;
         missingFine1mDataRev = Long.MIN_VALUE;
         if (missingFine1mKeys != null) {
             missingFine1mKeys.clear();
@@ -411,16 +431,70 @@ public final class CutSetSolverPacingState {
         return coarsenRemainingInCycle;
     }
 
-    int beginCoarsenSlice(int totalEntries, boolean forceFullScan) {
-        if (totalEntries <= 0) {
-            coarsenRemainingInCycle = 0;
+    int dormantCoarsenCursor() {
+        return dormantCoarsenCursor;
+    }
+
+    int dormantCoarsenRemainingInCycle() {
+        return dormantCoarsenRemainingInCycle;
+    }
+
+    boolean hasCoarsenRemainingInCycle() {
+        return dormantCoarsenRemainingInCycle > 0 || coarsenRemainingInCycle > 0;
+    }
+
+    int beginDormantSuperCoarsenSlice(int totalDormantSupers, boolean forceFullScan) {
+        if (totalDormantSupers <= 0) {
+            dormantCoarsenRemainingInCycle = 0;
+            dormantCoarsenDoneInCycle = true;
             return 0;
         }
         int cap = maxCoarsenScanPerFrame();
-        if (forceFullScan || totalEntries <= cap) {
+        if (forceFullScan) {
+            dormantCoarsenDoneInCycle = false;
+            dormantCoarsenRemainingInCycle = totalDormantSupers;
+            return totalDormantSupers;
+        }
+        if (dormantCoarsenDoneInCycle && coarsenRemainingInCycle > 0) {
+            return 0;
+        }
+        dormantCoarsenDoneInCycle = false;
+        if (dormantCoarsenRemainingInCycle <= 0 || dormantCoarsenRemainingInCycle > totalDormantSupers) {
+            dormantCoarsenRemainingInCycle = totalDormantSupers;
+        }
+        return Math.min(cap, dormantCoarsenRemainingInCycle);
+    }
+
+    void advanceDormantSuperCoarsenCursor(int start, int scanned, int totalDormantSupers) {
+        if (totalDormantSupers <= 0) {
+            dormantCoarsenCursor = 0;
+            dormantCoarsenRemainingInCycle = 0;
+            dormantCoarsenDoneInCycle = true;
+            return;
+        }
+        dormantCoarsenCursor = (start + scanned) % totalDormantSupers;
+        dormantCoarsenRemainingInCycle = Math.max(0, dormantCoarsenRemainingInCycle - scanned);
+        if (dormantCoarsenRemainingInCycle == 0) {
+            dormantCoarsenDoneInCycle = true;
+        }
+    }
+
+    int beginCoarsenSlice(int totalEntries, boolean forceFullScan) {
+        if (totalEntries <= 0) {
+            coarsenRemainingInCycle = 0;
+            fine1mCoarsenDoneInCycle = true;
+            return 0;
+        }
+        int cap = maxCoarsenScanPerFrame();
+        if (forceFullScan) {
+            fine1mCoarsenDoneInCycle = false;
             coarsenRemainingInCycle = totalEntries;
             return totalEntries;
         }
+        if (fine1mCoarsenDoneInCycle && dormantCoarsenRemainingInCycle > 0) {
+            return 0;
+        }
+        fine1mCoarsenDoneInCycle = false;
         if (coarsenRemainingInCycle <= 0 || coarsenRemainingInCycle > totalEntries) {
             coarsenRemainingInCycle = totalEntries;
         }
@@ -431,10 +505,14 @@ public final class CutSetSolverPacingState {
         if (totalEntries <= 0) {
             coarsenCursor = 0;
             coarsenRemainingInCycle = 0;
+            fine1mCoarsenDoneInCycle = true;
             return;
         }
         coarsenCursor = (start + scanned) % totalEntries;
         coarsenRemainingInCycle = Math.max(0, coarsenRemainingInCycle - scanned);
+        if (coarsenRemainingInCycle == 0) {
+            fine1mCoarsenDoneInCycle = true;
+        }
     }
 
     int refineCursor() {
@@ -445,16 +523,73 @@ public final class CutSetSolverPacingState {
         return refineRemainingInCycle;
     }
 
+    boolean hasRefineRemainingInCycle() {
+        return refineRemainingInCycle > 0 || superRefineRemainingInCycle > 0;
+    }
+
+    void clearFine1mRefineCycle() {
+        refineRemainingInCycle = 0;
+        fine1mRefineDoneInCycle = true;
+    }
+
+    int superRefineCursor() {
+        return superRefineCursor;
+    }
+
+    int beginSuperRefineSlice(int totalActiveSupers, boolean forceFullScan) {
+        if (totalActiveSupers <= 0) {
+            superRefineRemainingInCycle = 0;
+            superRefineDoneInCycle = true;
+            return 0;
+        }
+        int cap = sprintFlightHoldFrames > 0
+                ? SPRINT_ACTIVE_SUPER_SCAN_PER_FRAME
+                : MAX_ACTIVE_SUPER_SCAN_PER_FRAME;
+        if (forceFullScan) {
+            superRefineDoneInCycle = false;
+            superRefineRemainingInCycle = totalActiveSupers;
+            return totalActiveSupers;
+        }
+        if (superRefineDoneInCycle && refineRemainingInCycle > 0) {
+            return 0;
+        }
+        superRefineDoneInCycle = false;
+        if (superRefineRemainingInCycle <= 0 || superRefineRemainingInCycle > totalActiveSupers) {
+            superRefineRemainingInCycle = totalActiveSupers;
+        }
+        return Math.min(cap, superRefineRemainingInCycle);
+    }
+
+    void advanceSuperRefineCursor(int start, int scanned, int totalActiveSupers) {
+        if (totalActiveSupers <= 0) {
+            superRefineCursor = 0;
+            superRefineRemainingInCycle = 0;
+            superRefineDoneInCycle = true;
+            return;
+        }
+        superRefineCursor = (start + scanned) % totalActiveSupers;
+        superRefineRemainingInCycle = Math.max(0, superRefineRemainingInCycle - scanned);
+        if (superRefineRemainingInCycle == 0) {
+            superRefineDoneInCycle = true;
+        }
+    }
+
     int beginRefineSlice(int totalEntries, boolean forceFullScan) {
         if (totalEntries <= 0) {
             refineRemainingInCycle = 0;
+            fine1mRefineDoneInCycle = true;
             return 0;
         }
         int cap = maxRefineScanPerFrame();
-        if (forceFullScan || totalEntries <= cap) {
+        if (forceFullScan) {
+            fine1mRefineDoneInCycle = false;
             refineRemainingInCycle = totalEntries;
             return totalEntries;
         }
+        if (fine1mRefineDoneInCycle && superRefineRemainingInCycle > 0) {
+            return 0;
+        }
+        fine1mRefineDoneInCycle = false;
         if (refineRemainingInCycle <= 0 || refineRemainingInCycle > totalEntries) {
             refineRemainingInCycle = totalEntries;
         }
@@ -465,10 +600,14 @@ public final class CutSetSolverPacingState {
         if (totalEntries <= 0) {
             refineCursor = 0;
             refineRemainingInCycle = 0;
+            fine1mRefineDoneInCycle = true;
             return;
         }
         refineCursor = (start + scanned) % totalEntries;
         refineRemainingInCycle = Math.max(0, refineRemainingInCycle - scanned);
+        if (refineRemainingInCycle == 0) {
+            fine1mRefineDoneInCycle = true;
+        }
     }
 
     void recordSkippedMissingFine1mLookup() {
@@ -807,11 +946,21 @@ public final class CutSetSolverPacingState {
             LodDesiredField.CameraFieldInput camera,
             LodDesiredField.BaselineRingRadii radii,
             DualWatermarkPressureController.ControlDirective directive) {
+        return shouldRunFullCoarsenSweep(camera, radii, directive, false);
+    }
+
+    /** Returns {@code true} when rolling/full {@code collectCoarsenCandidates} should execute this frame. */
+    boolean shouldRunFullCoarsenSweep(
+            LodDesiredField.CameraFieldInput camera,
+            LodDesiredField.BaselineRingRadii radii,
+            DualWatermarkPressureController.ControlDirective directive,
+            boolean hasZoomCleanup) {
         boolean urgentCoarsen = directive.pEvict() >= COARSEN_PRESSURE_THRESHOLD
                 || directive.targetRetireSlots() > 0
                 || directive.admissionPaused()
                 || camera.zoomActive()
-                || lastCoarsenZoomActive;
+                || lastCoarsenZoomActive
+                || hasZoomCleanup;
         if (cruiseSolverPhase == CruiseSolverPhase.REFINE_AND_RETENTION && !urgentCoarsen) {
             skippedCoarsenSweeps++;
             return false;
@@ -830,9 +979,12 @@ public final class CutSetSolverPacingState {
         }
         if (freshTrigger) {
             coarsenRemainingInCycle = 0;
+            dormantCoarsenRemainingInCycle = 0;
+            dormantCoarsenDoneInCycle = false;
+            fine1mCoarsenDoneInCycle = false;
             return true;
         }
-        if (lastCoarsenTruncated || coarsenRemainingInCycle > 0 || isFastFlightBudgetOverrideActive()) {
+        if (lastCoarsenTruncated || hasCoarsenRemainingInCycle() || isFastFlightBudgetOverrideActive()) {
             return true;
         }
         skippedCoarsenSweeps++;
@@ -880,9 +1032,17 @@ public final class CutSetSolverPacingState {
         if (freshTrigger) {
             // Restart full-ring coverage count on a fresh trigger while preserving refineCursor fairness.
             refineRemainingInCycle = 0;
+            superRefineRemainingInCycle = 0;
+            superRefineDoneInCycle = false;
+            fine1mRefineDoneInCycle = false;
             return true;
         }
-        if (lastRefineHadPending || refineRemainingInCycle > 0 || cacheVersion != lastRefineCacheVersion) {
+        if (cacheVersion != lastRefineCacheVersion) {
+            superRefineDoneInCycle = false;
+            fine1mRefineDoneInCycle = false;
+            return true;
+        }
+        if (lastRefineHadPending || hasRefineRemainingInCycle()) {
             return true;
         }
         skippedRefineSweeps++;

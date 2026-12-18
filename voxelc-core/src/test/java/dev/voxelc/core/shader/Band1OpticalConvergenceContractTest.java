@@ -192,23 +192,24 @@ final class Band1OpticalConvergenceContractTest {
                 StandardCharsets.UTF_8);
         assertTrue(rt.contains("MAT_CLASS_WATER")
                         && rt.contains("useGeneralSmoothLightGrid(gq)")
+                        && rt.contains("camRelPos.y < 0.0")
+                        && rt.contains("gq.edgeU.z * gq.edgeV.x - gq.edgeU.x * gq.edgeV.z")
                         && rt.contains("xzSq + camRelPos.y * camRelPos.y")
                         && rt.contains("exp(-0.16 * rayThickness)")
-                        && rt.contains("seabedScale = lerp(1.0, seabedAtten, convT)")
-                        && rt.contains("src.a * src.rgb + ((1.0 - src.a) * seabedScale) * accum.rgb"),
-                "raster_translucent must converge static water monotonically in post-SrcOver space using 3D rayThickness and src.a-matched weighting");
+                        && rt.contains("0.30 * src.rgb + (0.70 * fogW) * uShading.fogColor.rgb")
+                        && rt.contains("lerp(deepBodyRgb, accum.rgb, waterTransmit)"),
+                "raster_translucent must apply distance-independent Beer-Lambert radiative transfer on downward-viewed water surfaces with fog-commuting 0.30 deep-body scatter");
         // Verify zero off-pixel RWTexture2D reads (only uOutDepth[uint2(px, py)], uOutColor[pixelCoord], uOutDepth[pixelCoord])
         assertFalse(rt.contains("+ 1") && rt.contains("uOutDepth["),
                 "raster_translucent must never issue off-pixel RWTexture2D reads");
-        assertTrue(rt.contains("smoothstep(0.65 * rLive, 0.88 * rLive, waterHorizDist * rcp(gain))"),
-                "raster_translucent must converge water across [0.65, 0.88] * R_live so cardinal L0 borders hit convT=1.0");
         assertTrue(rt.contains("FRAME_FLAG_CAMERA_SUBMERGED")
                         && rt.contains("uShading.fogDistances.x")
                         && rt.contains("uShading.fogDistances.y")
-                        && rt.contains("convT *= (1.0 - max(envFog, renderFog) * fogAlpha)"),
-                "raster_translucent must bypass convergence when camera is submerged and preserve fog energy in heavy fog");
-        assertFalse(rt.contains("0.22 * rLive") || rt.contains("0.52 * rLive"),
-                "raster_translucent must not retain premature near/mid-L0 opaque water ring ramps");
+                        && rt.contains("blendSrcOver(accum, src)"),
+                "raster_translucent must bypass radiative transfer when camera is submerged and preserve fog energy in heavy fog");
+        assertFalse(rt.contains("0.22 * rLive") || rt.contains("0.52 * rLive")
+                        || rt.contains("0.65 * rLive") || rt.contains("0.88 * rLive"),
+                "raster_translucent must not gate water turbidity behind artificial L0 distance rings");
         assertFalse(rt.contains("0.74 * src.rgb") || rt.contains("lerp(src.rgb, convergedRgb, convT)"),
                 "raster_translucent must not apply quadratic pre-SrcOver or hardcoded 0.74 water convergence");
 
@@ -222,8 +223,12 @@ final class Band1OpticalConvergenceContractTest {
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_voxel.slang"),
                 StandardCharsets.UTF_8);
         assertTrue(blitVoxel.contains("rayDepth")
-                        && blitVoxel.contains("max(exp(-0.22 * rayDepth), 0.16)"),
-                "blit_voxel macro water must keep Beer-Lambert exp(-0.22 * rayDepth) with 0.16 ambient seabed floor");
+                        && blitVoxel.contains("seabedTransmit = exp(-0.22 * rayDepth)")
+                        && blitVoxel.contains("(0.797 - 0.087 * seabedTransmit) * surface.baseAlbedo")
+                        && blitVoxel.contains("((0.29 * seabedTransmit) * seabedLuma) * hueRgb"),
+                "blit_voxel macro water must share unified 0.30 deep-body radiative transfer with exp(-0.22 * rayDepth)");
+        assertFalse(blitVoxel.contains("max(exp(-0.22 * rayDepth), 0.16)"),
+                "blit_voxel must replace hardcoded 0.16 seabed floor with unified 0.30 deep-body in-scatter");
         assertFalse(blitVoxel.contains("exp(-0.14 * effDepth)"),
                 "blit_voxel must drop extra exp(-0.14 * effDepth) multiplier for L0<->L1 parity");
         assertFalse(blitVoxel.contains("texLuma * 0.92"),
@@ -231,45 +236,28 @@ final class Band1OpticalConvergenceContractTest {
         assertTrue(blitVoxel.contains("select(matTintType != TINT_NONE, 0.25, 0.85)"),
                 "blit_voxel untinted farmland FLAG_FLORA_SPLAT must use tuned 0.85 blend weight");
 
+        String quadSetup = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(quadSetup.contains("submergedMacro")
+                        && quadSetup.contains("allowSubmergedWater")
+                        && quadSetup.contains("isQuadMacroFluidInset(q)")
+                        && quadSetup.contains("FRAME_FLAG_CAMERA_SUBMERGED"),
+                "quad_setup.slang must preserve dir==2 macro water underside visibility when CAMERA_SUBMERGED is set");
+
         CompiledArtifact rtSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/raster_translucent", "rasterTranslucentMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(rtSpirv.bytecode());
         CompiledArtifact blitSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/blit_voxel", "blitVoxelMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(blitSpirv.bytecode());
+        CompiledArtifact setupSpirv = compiler.compile(CompileRequest.classpath(
+                "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        SpirvTestAssertions.assertValidSpirv(setupSpirv.bytecode());
     }
 
     @Test
     void waterConvergenceIsStrictlyMonotonicWithZeroHaloAnd3dRayThickness() {
-        // 1. Outer-frontier ramp [0.65, 0.88] * R_live: strictly 0.0 across all near/mid L0 water,
-        //    and reaches 1.0 before cardinal L0 borders ((RD - 1) * 16) for RD >= 12.
-        for (int rd : new int[]{5, 8, 12, 16, 32}) {
-            double rLive = rd * 16.0;
-            assertEquals(0.0, evalWaterConvT(0.0, rLive, 1.0), 1e-9);
-            assertEquals(0.0, evalWaterConvT(0.50 * rLive, rLive, 1.0), 1e-9);
-            assertEquals(0.0, evalWaterConvT(0.65 * rLive, rLive, 1.0), 1e-9);
-            assertTrue(evalWaterConvT(0.765 * rLive, rLive, 1.0) > 0.49
-                    && evalWaterConvT(0.765 * rLive, rLive, 1.0) < 0.51);
-            assertEquals(1.0, evalWaterConvT(0.88 * rLive, rLive, 1.0), 1e-9);
-            assertEquals(1.0, evalWaterConvT(rLive, rLive, 1.0), 1e-9);
-            if (rd >= 12) {
-                assertEquals(1.0, evalWaterConvT((rd - 1) * 16.0, rLive, 1.0), 1e-9,
-                        "Cardinal L0 outer boundary (RD-1)*16 at RD=" + rd + " must reach convT == 1.0");
-            }
-            // Wide FOV (gain < 1.0) must never pull the convergence ring inward into mid-L0.
-            assertEquals(0.0, evalWaterConvT(0.64 * rLive, rLive, 0.49), 1e-9);
-            // Spyglass zoom (gain = 10.0) restores crystal-clear underwater detail across L0.
-            assertEquals(0.0, evalWaterConvT(0.95 * rLive, rLive, 10.0), 1e-9);
-        }
-        // Regression guard for Bug 1a coral reef repro distances (RD=12: 20m, 65m, 70m, 106m; RD=8: 20m, 70m).
-        for (double dist : new double[]{20.0, 65.0, 70.0, 106.0}) {
-            assertEquals(0.0, evalWaterConvT(dist, 12 * 16.0, 1.0), 1e-9,
-                    "RD=12 near/mid L0 coral reef at " + dist + "m must have convT == 0.0");
-        }
-        assertEquals(0.0, evalWaterConvT(70.0, 8 * 16.0, 1.0), 1e-9,
-                "RD=8 reef after moving 50m back (70m) must stay at convT == 0.0");
-
-        // 2. Strict per-channel RGB monotonicity with zero mid-ramp bright cyan halo bump.
         double[][] waterColors = {
                 {0.20, 0.62, 0.70}, // warm coral ocean
                 {0.18, 0.36, 0.72}, // cold deep ocean
@@ -282,34 +270,34 @@ final class Band1OpticalConvergenceContractTest {
                 {0.05, 0.06, 0.07}, // deep ocean gravel
                 {0.18, 0.36, 0.20}  // seagrass/kelp
         };
-        double[] alphas = {0.60, 0.68, 0.74, 0.80, 0.85};
-        double[] thicknesses = {0.5, 2.0, 5.0, 10.0, 20.0, 32.0};
+        double[] fogRgb = {0.58, 0.72, 0.96};
+        double[] fogWeights = {0.0, 0.25, 0.50, 0.80, 1.0};
+        double[] alphas = {0.60, 0.68, 0.71, 0.80, 0.85};
 
-        for (double[] srcRgb : waterColors) {
+        // 1. Strict per-channel RGB monotonicity in rayThickness with zero halo overshoot at every fog level.
+        for (double[] waterSurf : waterColors) {
             for (double[] bgRgb : seabedColors) {
-                for (double srcA : alphas) {
-                    for (double rayThickness : thicknesses) {
-                        double seabedAtten = Math.exp(-0.16 * rayThickness);
-                        double[] out0 = evalPostSrcOverWaterRgb(srcRgb, srcA, bgRgb, seabedAtten, 0.0);
-                        double[] out1 = evalPostSrcOverWaterRgb(srcRgb, srcA, bgRgb, seabedAtten, 1.0);
-                        double[] prev = out0;
-                        for (int step = 1; step <= 100; step++) {
-                            double convT = step / 100.0;
-                            double[] cur = evalPostSrcOverWaterRgb(srcRgb, srcA, bgRgb, seabedAtten, convT);
+                for (double fogW : fogWeights) {
+                    double[] srcFogged = lerpRgb(waterSurf, fogRgb, fogW);
+                    double[] bgFogged = lerpRgb(bgRgb, fogRgb, fogW);
+                    for (double srcA : alphas) {
+                        double[] outShallow = evalUnifiedL0WaterRgb(srcFogged, srcA, bgFogged, fogRgb, fogW, 0.0);
+                        double[] outDeep = evalUnifiedL0WaterRgb(srcFogged, srcA, bgFogged, fogRgb, fogW, 1e6);
+                        double[] prev = outShallow;
+                        for (int step = 1; step <= 64; step++) {
+                            double rayThickness = step * 0.5;
+                            double[] cur = evalUnifiedL0WaterRgb(srcFogged, srcA, bgFogged, fogRgb, fogW, rayThickness);
                             for (int c = 0; c < 3; c++) {
-                                double expectedLinear = out0[c] + (out1[c] - out0[c]) * convT;
-                                assertEquals(expectedLinear, cur[c], 1e-9,
-                                        "Post-SrcOver convergence must be strictly linear in convT");
-                                double lo = Math.min(out0[c], out1[c]) - 1e-9;
-                                double hi = Math.max(out0[c], out1[c]) + 1e-9;
+                                double lo = Math.min(outShallow[c], outDeep[c]) - 1e-9;
+                                double hi = Math.max(outShallow[c], outDeep[c]) + 1e-9;
                                 assertTrue(cur[c] >= lo && cur[c] <= hi,
-                                        "Channel " + c + " overshot endpoint bounds (halo bump)");
-                                if (out1[c] <= out0[c]) {
+                                        "Channel " + c + " overshot shallow/deep bounds (halo bump)");
+                                if (outDeep[c] <= outShallow[c]) {
                                     assertTrue(cur[c] <= prev[c] + 1e-9,
-                                            "Channel " + c + " must be monotonically non-increasing");
+                                            "Channel " + c + " must be monotonically non-increasing in rayThickness");
                                 } else {
                                     assertTrue(cur[c] >= prev[c] - 1e-9,
-                                            "Channel " + c + " must be monotonically non-decreasing");
+                                            "Channel " + c + " must be monotonically non-decreasing in rayThickness");
                                 }
                             }
                             prev = cur;
@@ -319,17 +307,19 @@ final class Band1OpticalConvergenceContractTest {
             }
         }
 
-        // Verify legacy quadratic pre-SrcOver formula DID produce a mid-ramp overshoot bump on cyan water.
-        double[] legacySrc = {0.20, 0.62, 0.70};
-        double[] legacyBg = {0.02, 0.02, 0.02};
-        double legacyA = 0.74;
-        double legacyAtten = Math.exp(-0.22 * 12.0);
-        double legacyB0 = legacySrc[2] * legacyA + legacyBg[2] * (1.0 - legacyA);
-        double legacyConvB = 0.74 * legacySrc[2] + 0.26 * legacyAtten * legacyBg[2];
-        double legacyMidB = (legacySrc[2] + (legacyConvB - legacySrc[2]) * 0.5) * (legacyA + (1.0 - legacyA) * 0.5)
-                + legacyBg[2] * (1.0 - (legacyA + (1.0 - legacyA) * 0.5));
-        assertTrue(legacyMidB > Math.max(legacyB0, legacyConvB) + 0.005,
-                "Sanity check: legacy pre-SrcOver formula overshoots endpoints at convT=0.5");
+        // 2. Exact fog-commuting L0 <-> L1 deep-water identity across every fog density fogW in [0, 1].
+        for (double[] waterSurf : waterColors) {
+            for (double fogW : fogWeights) {
+                double[] srcFogged = lerpRgb(waterSurf, fogRgb, fogW);
+                double[] l0Deep = evalUnifiedL0WaterRgb(srcFogged, 0.71, new double[]{0.9, 0.1, 0.1}, fogRgb, fogW, 1e6);
+                double[] l1DeepBase = {0.797 * waterSurf[0], 0.797 * waterSurf[1], 0.797 * waterSurf[2]};
+                double[] l1Deep = lerpRgb(l1DeepBase, fogRgb, fogW);
+                for (int c = 0; c < 3; c++) {
+                    assertEquals(l1Deep[c], l0Deep[c], 1e-9,
+                            "Deep/oblique L0 and L1 water must commute identically with fog at fogW=" + fogW);
+                }
+            }
+        }
 
         // 3. 3D rayThickness matches exact geometric slant depth dVert / sin(pitch) across all viewing angles.
         double nearPlane = 0.05;
@@ -341,7 +331,6 @@ final class Band1OpticalConvergenceContractTest {
                 double rayDist3d = camHeight / sinP;
                 double horizDist = rayDist3d * cosP;
                 double exactSlantDepth = dVert / sinP;
-                // Reversed-Z ratio along the same pixel ray equals (rayDist3d + exactSlantDepth) / rayDist3d.
                 double waterRevZ = nearPlane / rayDist3d;
                 double bgRevZ = nearPlane / (rayDist3d + exactSlantDepth);
                 double computed3d = Math.clamp(rayDist3d * (waterRevZ / bgRevZ - 1.0), 0.0, 32.0);
@@ -355,58 +344,67 @@ final class Band1OpticalConvergenceContractTest {
             }
         }
 
-        // 4. L0 outer-rim (convT = 1.0) vs L1 Pack-0 macro water optical parity across shallow & deep water.
-        for (double sinElev : new double[]{0.30, 0.70}) {
+        // 4. L0 vs L1 optical parity across shallow, mid, deep, and oblique viewing angles.
+        double[] oceanBase = {0.20, 0.42, 0.75};
+        double[] sandSeabed = {0.53, 0.52, 0.48};
+        for (double sinElev : new double[]{0.30, 0.50, 0.70}) {
             double invSinElev = 1.0 / Math.clamp(sinElev, 0.24, 1.0);
             for (int depthBlocks : new int[]{1, 2, 3, 5, 12}) {
-                // Approximate MC underwater skyLight darkening (-1 skyLight/m) on L0 seabed radiance.
                 int sky = Math.max(0, 15 - depthBlocks);
                 double mcSkyNorm = (sky / 15.0) / (4.0 - 3.0 * (sky / 15.0));
                 double mcUnderWaterFactor = 0.08 + 0.92 * Math.pow(mcSkyNorm, 0.75);
                 double rayThickness = Math.clamp(depthBlocks * invSinElev, 0.0, 32.0);
-                double l0SeabedTerm = 0.29 * Math.exp(-0.16 * rayThickness) * mcUnderWaterFactor;
+                double[] l0Bg = {
+                        sandSeabed[0] * mcUnderWaterFactor,
+                        sandSeabed[1] * mcUnderWaterFactor,
+                        sandSeabed[2] * mcUnderWaterFactor
+                };
+                double[] l0Rgb = evalUnifiedL0WaterRgb(oceanBase, 0.71, l0Bg, fogRgb, 0.0, rayThickness);
 
                 double effDepth = depthBlocks + depthBlocks * depthBlocks * 0.0625;
-                double l1SeabedTerm = 0.29 * Math.exp(-0.22 * (effDepth * invSinElev));
-                assertTrue(Math.abs(l0SeabedTerm - l1SeabedTerm) <= 0.025,
-                        "L0/L1 seabed transmission parity must stay within 0.025 RGB (depth="
-                                + depthBlocks + ", sinElev=" + sinElev + "): L0=" + l0SeabedTerm + ", L1=" + l1SeabedTerm);
+                double t1 = Math.exp(-0.22 * (effDepth * invSinElev));
+                double[] l1Rgb = {
+                        (0.797 - 0.087 * t1) * oceanBase[0] + (0.29 * t1) * sandSeabed[0],
+                        (0.797 - 0.087 * t1) * oceanBase[1] + (0.29 * t1) * sandSeabed[1],
+                        (0.797 - 0.087 * t1) * oceanBase[2] + (0.29 * t1) * sandSeabed[2]
+                };
+                for (int c = 0; c < 3; c++) {
+                    double maxDelta = depthBlocks >= 12 ? 0.004 : 0.025;
+                    assertTrue(Math.abs(l0Rgb[c] - l1Rgb[c]) <= maxDelta,
+                            "L0/L1 water RGB parity exceeded " + maxDelta + " (depth=" + depthBlocks
+                                    + ", sinElev=" + sinElev + ", ch=" + c + "): L0=" + l0Rgb[c] + ", L1=" + l1Rgb[c]);
+                }
             }
         }
 
-        // 5. Underwater submerged gate & heavy-fog energy preservation (zero -29% dark navy horizon band).
-        double[] fogRgb = {0.078, 0.431, 1.000};
-        double vanillaWaterA = 181.0 / 255.0; // 0.7098 live water_still.png alpha
-        // Submerged camera: convT forced to 0 -> seabedScale == 1.0 -> 100% fog conservation.
-        double[] submergedOut = evalPostSrcOverWaterRgb(fogRgb, vanillaWaterA, fogRgb, 0.0, 0.0);
-        // Full environmental fog above water: convT * (1 - fogWeight) == 0 -> seabedScale == 1.0 -> 100% fog conservation.
-        double fogAttenuatedConvT = evalWaterConvT(180.0, 192.0, 1.0) * (1.0 - 1.0);
-        double[] heavyFogOut = evalPostSrcOverWaterRgb(fogRgb, vanillaWaterA, fogRgb, 0.0, fogAttenuatedConvT);
+        // 5. Underwater submerged gate & full heavy-fog energy preservation (zero -29% dark navy horizon band).
+        double[] underwaterFog = {0.078, 0.431, 1.000};
+        double vanillaWaterA = 181.0 / 255.0;
+        double[] heavyFogOut = evalUnifiedL0WaterRgb(underwaterFog, vanillaWaterA, underwaterFog, underwaterFog, 1.0, 32.0);
         for (int c = 0; c < 3; c++) {
-            assertEquals(fogRgb[c], submergedOut[c], 1e-9,
-                    "Submerged camera must preserve 100% underwater fog energy");
-            assertEquals(fogRgb[c], heavyFogOut[c], 1e-9,
+            assertEquals(underwaterFog[c], heavyFogOut[c], 1e-9,
                     "Full environmental fog must preserve 100% fog energy (zero dark navy band)");
         }
     }
 
-    private static double evalWaterConvT(double waterHorizDist, double rLive, double focalGain) {
-        double gain = Math.max(focalGain, 1.0);
-        double edge0 = 0.65 * rLive;
-        double edge1 = 0.88 * rLive;
-        double x = waterHorizDist / gain;
-        double t = Math.clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
-        return t * t * (3.0 - 2.0 * t);
+    private static double[] lerpRgb(double[] a, double[] b, double t) {
+        return new double[]{
+                a[0] + (b[0] - a[0]) * t,
+                a[1] + (b[1] - a[1]) * t,
+                a[2] + (b[2] - a[2]) * t
+        };
     }
 
-    private static double[] evalPostSrcOverWaterRgb(
-            double[] srcRgb, double srcA, double[] bgRgb, double seabedAtten, double convT) {
-        double seabedScale = 1.0 + (seabedAtten - 1.0) * convT;
-        return new double[]{
-                srcA * srcRgb[0] + ((1.0 - srcA) * seabedScale) * bgRgb[0],
-                srcA * srcRgb[1] + ((1.0 - srcA) * seabedScale) * bgRgb[1],
-                srcA * srcRgb[2] + ((1.0 - srcA) * seabedScale) * bgRgb[2]
-        };
+    private static double[] evalUnifiedL0WaterRgb(
+            double[] srcRgb, double srcA, double[] bgRgb, double[] fogRgb, double fogW, double rayThickness) {
+        double t = Math.exp(-0.16 * rayThickness);
+        double[] out = new double[3];
+        for (int c = 0; c < 3; c++) {
+            double deepBody = 0.30 * srcRgb[c] + (0.70 * fogW) * fogRgb[c];
+            double underwater = deepBody + (bgRgb[c] - deepBody) * t;
+            out[c] = srcA * srcRgb[c] + (1.0 - srcA) * underwater;
+        }
+        return out;
     }
 
     @Test
@@ -514,7 +512,7 @@ final class Band1OpticalConvergenceContractTest {
         assertTrue(blitVoxel.contains("CanvasSurface surface;")
                         && blitVoxel.contains("surface.baseAlbedo = select(applyBiomeTint, texRgb * biomeRgba.rgb, texRgb);")
                         && blitVoxel.contains("pack0Albedo = lerp(surface.baseAlbedo, texturedFlora, blendW);")
-                        && blitVoxel.contains("pack0Albedo = 0.71 * surface.baseAlbedo + (0.29 * seabedAtten) * seabedLuma * hueRgb;"),
+                        && blitVoxel.contains("pack0Albedo = (0.797 - 0.087 * seabedTransmit) * surface.baseAlbedo"),
                 "blit_voxel.slang must keep CanvasSurface.baseAlbedo strictly tex * biomeTint and apply floraSplat/water Beer-Lambert only to downstream pack0Albedo");
         assertTrue(blitVoxel.contains("unpackMacroAuxWaterDepth4(surface.macroOpticalAux)")
                         && blitVoxel.contains("unpackMacroAuxSeabedLuma4(surface.macroOpticalAux)")
@@ -525,6 +523,9 @@ final class Band1OpticalConvergenceContractTest {
                         && blitVoxel.contains("surface.emissive = select(isMatEmissive, 1.0, selfEmit * (1.0 / 15.0));")
                         && blitVoxel.contains("surface.ao = smoothAo;"),
                 "blit_voxel.slang must route macro blk4 -> blockLight, porosityAo2 -> ao, and MaterialEntry.lightEmission -> emissive (never promoting blk4)");
+        assertTrue(blitVoxel.contains("let aoFloor = select(isMacro, 0.67, centerOccluded ? 0.20 : 0.40);")
+                        && blitVoxel.contains("let aoStep = select(isMacro, 0.11, 0.20);"),
+                "blit_voxel.slang must map flat per-quad macro porosityAo2 via [0.67..1.00] (no dead-black 0.40/0.60 ridge crushing) while preserving L0 [0.40..1.00] corner AO");
     }
 
     private static int packMacroOpticalAuxMirror(

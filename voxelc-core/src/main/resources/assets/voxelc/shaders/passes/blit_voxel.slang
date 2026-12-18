@@ -405,14 +405,17 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 let distSqW = dot(camRelPos, camRelPos);
                 let invSinElev = rcp(clamp(abs(camRelPos.y) * rsqrt(max(distSqW, 1.0e-6)), 0.24, 1.0));
                 let rayDepth = effDepth * invSinElev;
-                let seabedAtten = max(exp(-0.22 * rayDepth), 0.16);
+                let seabedTransmit = exp(-0.22 * rayDepth);
                 let seabedLuma = float(unpackMacroAuxSeabedLuma4(surface.macroOpticalAux)) * (1.0 / 15.0);
                 let hue2 = unpackMacroAuxSeabedHue2(surface.macroOpticalAux);
                 let hueRgb = select(
                     hue2 == 0u,
                     float3(0.96, 0.94, 0.88),
                     select(hue2 == 1u, float3(0.86, 0.93, 0.84), select(hue2 == 2u, float3(0.86, 0.89, 0.93), float3(0.80, 0.83, 0.88))));
-                pack0Albedo = 0.71 * surface.baseAlbedo + (0.29 * seabedAtten) * seabedLuma * hueRgb;
+                // Unified radiative transfer matching raster_translucent.slang (0.30 deep-body in-scatter):
+                // 0.71 * base + 0.29 * lerp(0.30 * base, seabedLuma * hueRgb, seabedTransmit)
+                pack0Albedo = (0.797 - 0.087 * seabedTransmit) * surface.baseAlbedo
+                    + ((0.29 * seabedTransmit) * seabedLuma) * hueRgb;
             }
         }
     }
@@ -493,17 +496,18 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 
     let isLightEmitter = isMatEmissive || selfEmit > 0.0;
     let centerOccluded = !isMacro & isQuadCenterOccluded(q);
-    let aoFloor = centerOccluded ? 0.20 : 0.40;
+    let aoFloor = select(isMacro, 0.67, centerOccluded ? 0.20 : 0.40);
+    let aoStep = select(isMacro, 0.11, 0.20);
     var smoothAo = 1.0;
     if (!isLightEmitter)
     {
         let aoCorners = unpackCornerAo(unpackQuadCornerAoBits(q));
         let porAo = select(isMacroWater, 3.0, float(unpackQuadMacroPorosityAo2(q)));
         let cornerW = select(isMacro, float4(porAo, porAo, porAo, porAo), aoCorners);
-        let aoS00 = clamp(aoFloor + 0.20 * cornerW.x, aoFloor, 1.0);
-        let aoS10 = clamp(aoFloor + 0.20 * cornerW.y, aoFloor, 1.0);
-        let aoS11 = clamp(aoFloor + 0.20 * cornerW.z, aoFloor, 1.0);
-        let aoS01 = clamp(aoFloor + 0.20 * cornerW.w, aoFloor, 1.0);
+        let aoS00 = clamp(aoFloor + aoStep * cornerW.x, aoFloor, 1.0);
+        let aoS10 = clamp(aoFloor + aoStep * cornerW.y, aoFloor, 1.0);
+        let aoS11 = clamp(aoFloor + aoStep * cornerW.z, aoFloor, 1.0);
+        let aoS01 = clamp(aoFloor + aoStep * cornerW.w, aoFloor, 1.0);
         smoothAo = evalSmoothAo4(aoS00, aoS10, aoS11, aoS01, localFrac);
     }
     surface.ao = smoothAo;

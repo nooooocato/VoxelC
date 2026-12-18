@@ -147,10 +147,12 @@ float4 shadeKBufferQuad(
         gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y
     };
     let matBinding = resolveGeneralMaterialBinding(gq, uMaterials);
-    let isWater = !resolved.isDynamic
+    let isWaterSurface = !resolved.isDynamic
         && (matBinding.pbrClass == MAT_CLASS_WATER
-            || (useGeneralSmoothLightGrid(gq) && !hasBakedVertexLight(gq)));
-    if (isWater)
+            || (useGeneralSmoothLightGrid(gq) && !hasBakedVertexLight(gq)))
+        && (camRelPos.y < 0.0)
+        && (abs(gq.edgeU.z * gq.edgeV.x - gq.edgeU.x * gq.edgeV.z) > 1.0e-4);
+    if (isWaterSurface)
     {
         let xzSq = dot(camRelPos.xz, camRelPos.xz);
         let horizDist = sqrt(xzSq);
@@ -441,40 +443,35 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 uint waterDistPacked = 0u;
                 let src = shadeKBufferQuad(
                     quadIdx, quarterIdx, s, pixelCoord, isDynamicLayer, waterDistPacked);
-                var seabedScale = 1.0;
-                var convT = 0.0;
                 if (waterDistPacked != 0u && (uFrame.binAndDebug.z & FRAME_FLAG_CAMERA_SUBMERGED) == 0u)
                 {
                     let waterHorizDist = float(waterDistPacked & 0xFFFFu) * (1.0 / 16.0);
-                    let rLive = max(decodeFrameLiveLod0Radius(uFrame), 1.0);
-                    let gain = max(decodeFrameLodFocalGain(uFrame), 1.0);
-                    convT = smoothstep(0.65 * rLive, 0.88 * rLive, waterHorizDist * rcp(gain));
-                    if (convT > 0.0)
-                    {
-                        let waterRayDist = float(waterDistPacked >> 16u) * (1.0 / 16.0);
-                        let fogAlpha = saturate(uShading.fogColor.a);
-                        let envFog = saturate(
-                            (waterRayDist - uShading.fogDistances.x)
-                            * rcp(max(uShading.fogDistances.y - uShading.fogDistances.x, 1.0e-4)));
-                        let renderFog = saturate(
-                            (waterHorizDist - uShading.fogDistances.z)
-                            * rcp(max(uShading.fogDistances.w - uShading.fogDistances.z, 1.0e-4)));
-                        convT *= (1.0 - max(envFog, renderFog) * fogAlpha);
-                        let waterRevZ = g_KDepth[s][quarterIdx];
-                        let rayThickness = (bgDepth <= 1.0e-6)
-                            ? 16.0
-                            : clamp(waterRayDist * (waterRevZ / max(bgDepth, 1.0e-6) - 1.0), 0.0, 32.0);
-                        let seabedAtten = exp(-0.16 * rayThickness);
-                        seabedScale = lerp(1.0, seabedAtten, convT);
-                    }
+                    let waterRayDist = float(waterDistPacked >> 16u) * (1.0 / 16.0);
+                    let fogAlpha = saturate(uShading.fogColor.a);
+                    let envFog = saturate(
+                        (waterRayDist - uShading.fogDistances.x)
+                        * rcp(max(uShading.fogDistances.y - uShading.fogDistances.x, 1.0e-4)));
+                    let renderFog = saturate(
+                        (waterHorizDist - uShading.fogDistances.z)
+                        * rcp(max(uShading.fogDistances.w - uShading.fogDistances.z, 1.0e-4)));
+                    let fogW = max(envFog, renderFog) * fogAlpha;
+                    let waterRevZ = g_KDepth[s][quarterIdx];
+                    let rayThickness = (bgDepth <= 1.0e-6)
+                        ? 32.0
+                        : clamp(waterRayDist * (waterRevZ / max(bgDepth, 1.0e-6) - 1.0), 0.0, 32.0);
+                    let waterTransmit = exp(-0.16 * rayThickness);
+                    // Distance-independent radiative transfer with exact fog-commuting deep-body in-scatter
+                    // matching blit_voxel.slang's 0.30 deep-body scatter across L0 <-> L1 at every angle and fog level.
+                    let deepBodyRgb = 0.30 * src.rgb + (0.70 * fogW) * uShading.fogColor.rgb;
+                    let underwaterRgb = lerp(deepBodyRgb, accum.rgb, waterTransmit);
+                    accum = float4(
+                        src.a * src.rgb + (1.0 - src.a) * underwaterRgb,
+                        1.0 - (1.0 - src.a) * (1.0 - accum.a) * waterTransmit);
                 }
-                // Strictly monotonic post-SrcOver linear convergence:
-                //   srcOverRgb   = src.a * src.rgb + (1.0 - src.a) * accum.rgb
-                //   convergedRgb = src.a * src.rgb + ((1.0 - src.a) * seabedAtten) * accum.rgb
-                //   lerp(srcOverRgb, convergedRgb, convT) == src.a * src.rgb + ((1.0 - src.a) * seabedScale) * accum.rgb
-                accum = float4(
-                    src.a * src.rgb + ((1.0 - src.a) * seabedScale) * accum.rgb,
-                    lerp(src.a + accum.a * (1.0 - src.a), 1.0, convT));
+                else
+                {
+                    accum = blendSrcOver(accum, src);
+                }
                 if (src.a >= 0.5 && isDynamicLayer)
                 {
                     frontDepth = max(frontDepth, g_KDepth[s][quarterIdx]);

@@ -737,26 +737,50 @@ public final class PorterDuffPyramidRollup {
 
     private static int findAnyUntintedSolidFaceMat(
             MacroCellAggregator.MacroCellGridSoa src, int[] idx8, boolean winnerFluid) {
-        int fallback = 0;
+        int downUnstamped = 0;
+        int uniformStamped = 0;
+        int uniformUnstamped = 0;
+        int anyFallback = 0;
         for (int oct = 0; oct < 8; oct++) {
             int ci = idx8[oct];
             if (!src.isSolid(ci) || src.isFluid(ci) != winnerFluid) {
                 continue;
             }
+            int upMat = src.faceMat(ci, 2);
             for (int d = 0; d < 6; d++) {
                 int m = src.faceMat(ci, d);
                 if (m <= 0 || src.isFaceTinted(ci, d)) {
                     continue;
                 }
-                if (src.isFaceQuadStamped(ci, d)) {
-                    return m;
+                boolean stamped = src.isFaceQuadStamped(ci, d);
+                if (d == 3) {
+                    if (stamped) {
+                        return m;
+                    }
+                    if (downUnstamped == 0) {
+                        downUnstamped = m;
+                    }
+                    continue;
                 }
-                if (fallback == 0) {
-                    fallback = m;
+                boolean uniformCell = (d != 2) && (upMat == 0 || upMat == m);
+                if (uniformCell) {
+                    if (stamped && uniformStamped == 0) {
+                        uniformStamped = m;
+                    } else if (uniformUnstamped == 0) {
+                        uniformUnstamped = m;
+                    }
+                } else if (anyFallback == 0) {
+                    anyFallback = m;
                 }
             }
         }
-        return fallback;
+        if (downUnstamped != 0) {
+            return downUnstamped;
+        }
+        if (uniformStamped != 0) {
+            return uniformStamped;
+        }
+        return uniformUnstamped != 0 ? uniformUnstamped : anyFallback;
     }
 
     private static void rollupDirectionalSky4(

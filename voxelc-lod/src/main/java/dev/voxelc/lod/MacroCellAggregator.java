@@ -930,6 +930,17 @@ public final class MacroCellAggregator {
     }
 
     /**
+     * Returns {@code true} for snowy biome-tinted top-rimmed soil ({@code grass_block[snowy=true]}),
+     * whose high-contrast untinted white-rim/brown-dirt side repeats into vertical zebra stripes
+     * already at {@code L1 (2 m)}.
+     */
+    static boolean isSnowyRimmedSoilState(BlockStateDescriptorTable descriptors, int sid, long flags) {
+        return BlockStateFlagBit.BIOME_TINTED.isSet(flags)
+                && !BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(flags)
+                && isTopRimmedSoilState(descriptors, sid, flags);
+    }
+
+    /**
      * Returns {@code true} iff {@code dir} is one of the two horizontal cross-section end-cap faces of a
      * horizontal rotated pillar ({@code axis=x} or {@code axis=z} logs/stems/basalt/pillars), whose
      * {@code UP == DOWN == bark} and symmetric opposite sides isolate pillars with zero false positives
@@ -1472,7 +1483,14 @@ public final class MacroCellAggregator {
                 acc.hasFallbackSolid = true;
                 int fMask = 0;
                 for (int d = 0; d < 6; d++) {
-                    int effDir = (acc.n >= 2 && isHorizontalPillarEndCapFace(descriptors, sid, flags, d)) ? 2 : d;
+                    int effDir = d;
+                    if (acc.n >= 2 && d != 2 && d != 3) {
+                        if (isSnowyRimmedSoilState(descriptors, sid, flags)) {
+                            effDir = 3;
+                        } else if (isHorizontalPillarEndCapFace(descriptors, sid, flags, d)) {
+                            effDir = 2;
+                        }
+                    }
                     acc.fallbackMats6[d] = resolveDirMat(descriptors, sid, effDir);
                     if (resolveDirTinted(descriptors, sid, flags, effDir)) {
                         fMask |= (1 << d);
@@ -1810,7 +1828,8 @@ public final class MacroCellAggregator {
                 }
                 long vf = descriptors.flags(sid);
                 boolean isTransSolid = MacroOpticalTintHelper.isStream0TranslucentSolid(vf);
-                if (lodLevel >= 2 && isHorizontalSide && isTopRimmedSoilState(descriptors, sid, vf)) {
+                if (isHorizontalSide && ((lodLevel >= 2 && isTopRimmedSoilState(descriptors, sid, vf))
+                        || (acc.n >= 2 && isSnowyRimmedSoilState(descriptors, sid, vf)))) {
                     acc.solid.recordDirVote(d, resolveDirMat(descriptors, sid, 3), 2,
                             resolveDirTinted(descriptors, sid, vf, 3), false, isTransSolid);
                 } else if (acc.n >= 2 && isHorizontalSide && isHorizontalPillarEndCapFace(descriptors, sid, vf, d)) {

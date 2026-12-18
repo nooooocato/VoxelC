@@ -723,18 +723,66 @@ final class VclodOctantHydrator {
             return 0;
         }
         int[] vq = child.packedVoxelQuads();
+        int nonRimmedFallback = 0;
         for (int q = 0; q + 1 < vq.length; q += 2) {
             int w0 = vq[q];
             int w1 = vq[q + 1];
-            if ((w0 & QuadData.FLAG_BIOME_TINT) == 0
-                    && (w1 & (QuadData.FLAG_MACRO_FLUID_INSET | QuadData.FLAG_FLORA_SPLAT)) == 0) {
-                int m = w1 & 0xFFFF;
-                if (m > 0) {
-                    return m;
-                }
+            if ((w0 & QuadData.FLAG_BIOME_TINT) != 0
+                    || (w1 & (QuadData.FLAG_MACRO_FLUID_INSET | QuadData.FLAG_FLORA_SPLAT)) != 0) {
+                continue;
+            }
+            int m = w1 & 0xFFFF;
+            if (m <= 0) {
+                continue;
+            }
+            int dir = (w0 >>> 20) & 0x7;
+            if (dir == 3) {
+                return m;
+            }
+            if (nonRimmedFallback == 0 && dir != 2 && !overlapsContrastingUpQuad(vq, w0, dir, m)) {
+                nonRimmedFallback = m;
             }
         }
-        return 0;
+        return nonRimmedFallback;
+    }
+
+    /**
+     * Returns {@code true} iff a horizontal quad ({@code dir in {0,1,4,5}}) intersects an {@code UP}
+     * quad carrying a different material, identifying a differentiated top-rimmed soil/bark side
+     * (e.g. {@code podzol_side}, {@code mycelium_side}, {@code grass_block_side_snowed}) so it is
+     * never promoted to the clean substrate {@code DOWN} fallback.
+     */
+    private static boolean overlapsContrastingUpQuad(int[] vq, int sideW0, int dir, int sideMat) {
+        int sx0 = sideW0 & 0xF;
+        int sy0 = (sideW0 >>> 4) & 0xF;
+        int sz0 = (sideW0 >>> 8) & 0xF;
+        int w = ((sideW0 >>> 12) & 0xF) + 1;
+        int h = ((sideW0 >>> 16) & 0xF) + 1;
+        int sx1 = sx0 + ((dir == 0 || dir == 1) ? 1 : w);
+        int sy1 = sy0 + h;
+        int sz1 = sz0 + ((dir == 0 || dir == 1) ? w : 1);
+        for (int q = 0; q + 1 < vq.length; q += 2) {
+            int uw0 = vq[q];
+            if (((uw0 >>> 20) & 0x7) != 2) {
+                continue;
+            }
+            int uMat = vq[q + 1] & 0xFFFF;
+            if (uMat <= 0 || uMat == sideMat) {
+                continue;
+            }
+            int uy = (uw0 >>> 4) & 0xF;
+            if (uy < sy0 || uy >= sy1) {
+                continue;
+            }
+            int ux0 = uw0 & 0xF;
+            int uz0 = (uw0 >>> 8) & 0xF;
+            int ux1 = ux0 + ((uw0 >>> 12) & 0xF) + 1;
+            int uz1 = uz0 + ((uw0 >>> 16) & 0xF) + 1;
+            if (sx0 < ux1 && ux0 < sx1 && sz0 < uz1 && uz0 < sz1) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static int findFirstPageFluidMat(List<PageNodeEntry> nodes, RollupScratch scratch) {

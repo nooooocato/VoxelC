@@ -5,6 +5,7 @@ import dev.voxelc.adapter.lod.VclodPyramidDataSource;
 import dev.voxelc.adapter.storage.Lz4BlockCompressor;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.core.streaming.StreamingFreezeState;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.streaming.WorldStreamingScheduler;
 import dev.voxelc.lod.VclodCodec;
@@ -246,6 +247,87 @@ final class LiveColumnArchivePolicyTest {
             // Re-archiving already-present column (-7, 13) without syncEdit must not churn generation.
             diskCache.putColumnAtomic(-7, 13, -4, 15, List.of(colB), 3_000L);
             assertEquals(gen2, diskCache.pyramidDataGeneration());
+        }
+    }
+
+    @Test
+    void frozenUnloadArchivesColumnIntoDiskCacheWhileDeferringGpuEvictionUntilUnfreeze(@TempDir Path tempDir) {
+        LiveColumnArchivePolicy.UnloadDisposition frozenHorizon =
+                LiveColumnArchivePolicy.classifyUnloadingColumn(true, true, 4);
+        assertTrue(frozenHorizon.archiveColumn(),
+                "Frozen unload with horizon enabled must still archive L1 before MC destroys LevelChunk");
+        assertTrue(frozenHorizon.deferGpuUnload(), "Frozen unload must defer VRAM/cut-set eviction");
+        assertFalse(frozenHorizon.hardEvictNow());
+
+        LiveColumnArchivePolicy.UnloadDisposition frozenDisabled =
+                LiveColumnArchivePolicy.classifyUnloadingColumn(true, false, 4);
+        assertFalse(frozenDisabled.archiveColumn());
+        assertTrue(frozenDisabled.deferGpuUnload());
+        assertFalse(frozenDisabled.hardEvictNow());
+
+        LiveColumnArchivePolicy.UnloadDisposition liveHorizon =
+                LiveColumnArchivePolicy.classifyUnloadingColumn(false, true, 4);
+        assertTrue(liveHorizon.archiveColumn());
+        assertFalse(liveHorizon.deferGpuUnload());
+        assertFalse(liveHorizon.hardEvictNow());
+
+        LiveColumnArchivePolicy.UnloadDisposition liveDisabled =
+                LiveColumnArchivePolicy.classifyUnloadingColumn(false, false, 4);
+        assertFalse(liveDisabled.archiveColumn());
+        assertFalse(liveDisabled.deferGpuUnload());
+        assertTrue(liveDisabled.hardEvictNow());
+
+        // End-to-end freeze -> unload -> unfreeze handoff: VRAM stays frozen while RAM L1 is captured,
+        // then unfreeze evicts L0_LIVE and immediately promotes archived L1 with 0 black void chasms.
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        StreamingFreezeState freezeState = new StreamingFreezeState();
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir, Lz4BlockCompressor.fast());
+             VmaRegionArena arena = new VmaRegionArena(backend, 16_384, 512)) {
+            int cx = -18;
+            int sy = 4;
+            int cz = -16;
+            ByteBuffer voxelBuf = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+            voxelBuf.putInt(QuadData.packWord0Raw(0, 4, 0, 4, 4, QuadDirection.UP.dir(), 0xF0, false));
+            voxelBuf.putInt(QuadData.packWord1Raw(5, false, false, 0, 3, 0));
+            voxelBuf.flip();
+            SectionUploadPayload l0Payload = SectionUploadPayload.builder(
+                            new VmaRegionArena.SectionKey(cx, sy, cz), 1L, _ -> true, k -> 0)
+                    .residencyTier(ResidencyTier.L0_LIVE).lodLevel(0)
+                    .voxelQuads(voxelBuf, 1)
+                    .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE).build();
+            assertTrue(arena.uploadSection(l0Payload) != null);
+
+            freezeState.freeze(0.0, 96.0, 0.0, 1L);
+            if (frozenHorizon.archiveColumn()) {
+                int w0 = QuadData.packWord0Raw(0, 4, 0, 4, 4, QuadDirection.UP.dir(), 0xF0, false);
+                int w1 = QuadData.packWord1Raw(5, false, false, 0, 3, 0);
+                VclodCodec.RegionEntry entry = new VclodCodec.RegionEntry(
+                        PackedNodeKey.packLod0(cx, sy, cz), (byte) 1,
+                        SectionVisibilityBuilder.ALL_VISIBLE, (byte) 0xF0,
+                        new int[]{w0, w1}, new int[]{0xFFFFFFFF, 0xFF79C05A});
+                diskCache.putColumnAtomic(cx, cz, -4, 15, List.of(entry), 1_000L, false);
+            }
+            if (frozenHorizon.deferGpuUnload()) {
+                freezeState.recordDeferredUnload(cx, cz);
+            }
+            // While frozen, L0 stays untouched in VRAM AND L1 is safely captured in RAM diskCache!
+            assertTrue(arena.findNodeSlot(PackedNodeKey.withTier(PackedNodeKey.packLod0(cx, sy, cz), ResidencyTier.L0_LIVE)) >= 0);
+            assertTrue(diskCache.hasLoadedColumnLod1Data(cx, cz));
+
+            // Unfreeze drains deferred unloads, evicts L0_LIVE, and promotes archived L1 immediately!
+            freezeState.unfreeze(2L);
+            freezeState.drainDeferredUnloads(arena::evictChunkColumn);
+            VclodPyramidDataSource source = new VclodPyramidDataSource(diskCache);
+            AdapterHorizonArenaPort port = new AdapterHorizonArenaPort(arena, source);
+            port.updateCameraChunk(-6, -9);
+            NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(port);
+            LodDesiredField.CameraFieldInput field = new LodDesiredField.CameraFieldInput(
+                    -95.0, 54.0, -135.0, -0.5736, -0.5736, -0.8192,
+                    70.0f, 70.0f, 720, 1.5f, 12, 64, false, 1.0f, 12.0f, 4, -4, 15, true);
+            controller.stepFrame(2L, field, new ColumnEmptyMaskTable(), source);
+            long tieredL1 = PackedNodeKey.withTier(PackedNodeKey.packLod0(cx, sy, cz), ResidencyTier.L1_2M);
+            assertTrue(arena.findNodeSlot(tieredL1) >= 0,
+                    "After unfreeze, frozen-unloaded column must immediately promote from archived L1 without chasm");
         }
     }
 }

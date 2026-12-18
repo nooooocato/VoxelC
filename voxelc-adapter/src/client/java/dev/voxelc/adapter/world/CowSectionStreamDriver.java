@@ -1292,7 +1292,7 @@ public final class CowSectionStreamDriver {
             return false;
         }
         BlockStateDescriptorTable descriptors = assetContext.blockStateDescriptors();
-        if (descriptors == null || !coordinator.hasCodecQueueHeadroom()) {
+        if (descriptors == null || !coordinator.hasCodecQueueHeadroom(!requireAllFourNeighbors)) {
             return false;
         }
         long colKey = PackedNodeKey.columnKey(0, cx, cz);
@@ -1343,7 +1343,7 @@ public final class CowSectionStreamDriver {
             return false;
         }
         return coordinator.trySubmitCodecTask(
-                epoch,
+                epoch, !requireAllFourNeighbors,
                 () -> {
                     try {
                         List<VclodCodec.RegionEntry> occupied = new ArrayList<>(finalSnapCount);

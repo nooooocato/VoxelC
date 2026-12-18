@@ -66,6 +66,8 @@ public final class TerrainCoordinator implements AutoCloseable {
 
     /** Hard cap on queued {@code LANE_CODEC} live {@code LOD 1} archive tasks (~360 chunks headroom under fast flight). */
     public static final int MAX_QUEUED_CODEC_TASKS = 4096;
+    /** Dedicated burst ceiling for last-chance unloading-chunk {@code LANE_CODEC} archival before MC drops the chunk. */
+    public static final int MAX_UNLOAD_CODEC_TASKS = MAX_QUEUED_CODEC_TASKS * 2;
 
     /**
      * Section extraction result queued for GPU upload.
@@ -750,7 +752,16 @@ public final class TerrainCoordinator implements AutoCloseable {
 
     /** Returns {@code true} iff the bounded {@code LANE_CODEC} archive queue has headroom. */
     public boolean hasCodecQueueHeadroom() {
-        return !closed && workers.queuedCodecCount() < MAX_QUEUED_CODEC_TASKS;
+        return hasCodecQueueHeadroom(false);
+    }
+
+    /**
+     * Returns {@code true} iff {@code LANE_CODEC} has headroom for either proactive archiving
+     * ({@link #MAX_QUEUED_CODEC_TASKS}) or last-chance unloading-chunk archival ({@link #MAX_UNLOAD_CODEC_TASKS}).
+     */
+    public boolean hasCodecQueueHeadroom(boolean urgentUnload) {
+        int cap = urgentUnload ? MAX_UNLOAD_CODEC_TASKS : MAX_QUEUED_CODEC_TASKS;
+        return !closed && workers.queuedCodecCount() < cap;
     }
 
     /**
@@ -759,9 +770,19 @@ public final class TerrainCoordinator implements AutoCloseable {
      * Always invokes {@code onDrop} if rejected, invalidated by {@link #onWorldSwitch()}, or closed.
      */
     public boolean trySubmitCodecTask(long expectedEpoch, Runnable task, Runnable onDrop) {
+        return trySubmitCodecTask(expectedEpoch, false, task, onDrop);
+    }
+
+    /**
+     * Enqueues a {@code LANE_CODEC} task using {@link #MAX_UNLOAD_CODEC_TASKS} when {@code urgentUnload}
+     * is {@code true} (last-chance unload/pre-teleport capture before Minecraft destroys {@code LevelChunk}),
+     * or {@link #MAX_QUEUED_CODEC_TASKS} for proactive speculative archiving.
+     */
+    public boolean trySubmitCodecTask(long expectedEpoch, boolean urgentUnload, Runnable task, Runnable onDrop) {
         Objects.requireNonNull(task, "task");
+        int cap = urgentUnload ? MAX_UNLOAD_CODEC_TASKS : MAX_QUEUED_CODEC_TASKS;
         return workers.trySubmitCodecTask(
-                expectedEpoch, MAX_QUEUED_CODEC_TASKS, worldEpoch::get, () -> closed, task, onDrop);
+                expectedEpoch, cap, worldEpoch::get, () -> closed, task, onDrop);
     }
 
     /** @return current monotonic {@code worldEpoch}. */

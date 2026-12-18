@@ -313,14 +313,20 @@ public final class WorldStreamingStage1Coordinator {
         LOGGER.debug("VoxelC chunk unloaded: ({}, {}).", chunkX, chunkZ);
     }
 
+    private boolean isHorizonEnabled() {
+        return controller.viewMode().isEnabled()
+                && !FrameContext.isDiffCompareActive(controller.viewMode(), controller.config());
+    }
+
+    private int activeHorizonMaxLod() {
+        return gpuSession.lodPolicyTable().clampActiveLod(
+                controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD));
+    }
+
     private void onArenaSectionEvicted(int sx, int sy, int sz, VmaRegionArena.EvictionReason reason) {
         streamDriver.onArenaSectionEvicted(sx, sy, sz, reason);
-        boolean horizonEnabled = controller.viewMode().isEnabled()
-                && !FrameContext.isDiffCompareActive(controller.viewMode(), controller.config());
-        int activeMaxLod = gpuSession.lodPolicyTable().clampActiveLod(
-                controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD));
         if (!LiveColumnArchivePolicy.shouldArchiveRetentionEvictedColumn(
-                horizonEnabled, activeMaxLod, reason, vclodDiskCache.hasLoadedColumnLod1Data(sx, sz))) {
+                isHorizonEnabled(), activeHorizonMaxLod(), reason, vclodDiskCache.hasLoadedColumnLod1Data(sx, sz))) {
             return;
         }
         Minecraft mc = safeMinecraft();
@@ -335,14 +341,8 @@ public final class WorldStreamingStage1Coordinator {
     }
 
     void onLiveChunkPreTeleportArchive(ClientLevel level, LevelChunk chunk) {
-        if (chunk == null || controller.streamingFreezeState().isFrozen()) {
-            return;
-        }
-        boolean horizonEnabled = controller.viewMode().isEnabled()
-                && !FrameContext.isDiffCompareActive(controller.viewMode(), controller.config());
-        int activeMaxLod = gpuSession.lodPolicyTable().clampActiveLod(
-                controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD));
-        if (!LiveColumnArchivePolicy.shouldArchiveUnloadingColumn(horizonEnabled, activeMaxLod)) {
+        if (chunk == null || !LiveColumnArchivePolicy.shouldArchiveUnloadingColumn(
+                isHorizonEnabled(), activeHorizonMaxLod())) {
             return;
         }
         streamDriver.archiveColumnAtomicIfMissing(
@@ -366,15 +366,17 @@ public final class WorldStreamingStage1Coordinator {
         }
         int cx = chunk.getPos().x();
         int cz = chunk.getPos().z();
-        if (controller.streamingFreezeState().isFrozen()) {
+        LiveColumnArchivePolicy.UnloadDisposition disp = LiveColumnArchivePolicy.classifyUnloadingColumn(
+                controller.streamingFreezeState().isFrozen(), isHorizonEnabled(), activeHorizonMaxLod());
+        if (disp.deferGpuUnload()) {
+            if (disp.archiveColumn()) {
+                streamDriver.archiveColumnAtomicIfMissing(
+                        level, chunk, terrainCoordinator, assetContext, vclodDiskCache, false);
+            }
             controller.streamingFreezeState().recordDeferredUnload(cx, cz);
             return;
         }
-        boolean horizonEnabled = controller.viewMode().isEnabled()
-                && !FrameContext.isDiffCompareActive(controller.viewMode(), controller.config());
-        int activeMaxLod = gpuSession.lodPolicyTable().clampActiveLod(
-                controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD));
-        if (!LiveColumnArchivePolicy.shouldArchiveUnloadingColumn(horizonEnabled, activeMaxLod)) {
+        if (disp.hardEvictNow()) {
             retainedLod0Tracker.removeRetainedColumn(cx, cz);
             hardEvictor.evict(cx, cz);
             telemetryState.setResidentSections(gpuSession.residentSections());

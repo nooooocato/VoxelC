@@ -177,7 +177,8 @@ final class LiveBakeAdapterDecouplingTest {
             assertEquals(List.of("GATE", "EDIT", "CODEC"), order,
                     "LANE_EDIT must preempt LANE_CODEC strictly on unified worker pool");
 
-            // Backpressure cap: saturate MAX_QUEUED_CODEC_TASKS and verify excess drops immediately release guard.
+            // Backpressure cap: saturate MAX_QUEUED_CODEC_TASKS and verify excess proactive drops release guard,
+            // while urgent unloading-chunk tasks still use dedicated burst headroom up to MAX_UNLOAD_CODEC_TASKS!
             CountDownLatch bpEntered = new CountDownLatch(1);
             CountDownLatch bpRelease = new CountDownLatch(1);
             coordinator.enqueuePackedSection(2, 0, 0, true, 0L, () -> {
@@ -202,18 +203,38 @@ final class LiveBakeAdapterDecouplingTest {
             }
             assertEquals(TerrainCoordinator.MAX_QUEUED_CODEC_TASKS, accepted,
                     "Codec lane must enforce hard MAX_QUEUED_CODEC_TASKS backpressure cap");
+            assertFalse(coordinator.hasCodecQueueHeadroom(),
+                    "Proactive codec headroom must report false at MAX_QUEUED_CODEC_TASKS");
             assertEquals(10, dropped.get(),
                     "Rejected codec tasks must synchronously invoke dropGuard (zero snapshot leaks)");
+
+            assertTrue(coordinator.hasCodecQueueHeadroom(true),
+                    "Urgent unload archival must retain burst headroom above MAX_QUEUED_CODEC_TASKS");
+            int unloadAccepted = 0;
+            int unloadExtraCap = TerrainCoordinator.MAX_UNLOAD_CODEC_TASKS - TerrainCoordinator.MAX_QUEUED_CODEC_TASKS;
+            for (int i = 0; i < unloadExtraCap + 5; i++) {
+                boolean ok = coordinator.trySubmitCodecTask(
+                        epoch, true, executed::incrementAndGet, dropped::incrementAndGet);
+                if (ok) {
+                    unloadAccepted++;
+                }
+            }
+            assertEquals(unloadExtraCap, unloadAccepted,
+                    "Urgent unload codec tasks must accept up to MAX_UNLOAD_CODEC_TASKS when proactive lane is saturated");
+            assertFalse(coordinator.hasCodecQueueHeadroom(true));
+            assertEquals(15, dropped.get(),
+                    "Overflow urgent unload tasks must synchronously release dropGuard");
 
             // World switch invalidates queued stale-epoch codec tasks: they must invoke dropGuard, NOT execute!
             coordinator.onWorldSwitch();
             bpRelease.countDown();
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-            while (dropped.get() < accepted + 10 && System.nanoTime() < deadline) {
+            int totalSubmitted = accepted + unloadAccepted + 15;
+            while (dropped.get() < totalSubmitted && System.nanoTime() < deadline) {
                 Thread.sleep(5);
             }
             assertEquals(0, executed.get(), "Stale-epoch codec tasks must never execute after onWorldSwitch");
-            assertEquals(accepted + 10, dropped.get(),
+            assertEquals(totalSubmitted, dropped.get(),
                     "Every stale-epoch codec task must release its dropGuard cleanly");
         }
     }

@@ -72,11 +72,29 @@ public final class LiveColumnArchivePolicy {
                 && !hasLoadedColumnLod1;
     }
 
+    /** Pure decision record for an unloading live chunk column. */
+    public record UnloadDisposition(boolean archiveColumn, boolean deferGpuUnload, boolean hardEvictNow) {
+    }
+
     /**
      * Returns {@code true} when an unloading live chunk should be archived column-atomically into
      * {@code VclodRegionDiskCache} (preserving {@code L1} even across long teleports {@code > horizon}).
      */
     public static boolean shouldArchiveUnloadingColumn(boolean horizonEnabled, int activeMaxLod) {
         return horizonEnabled && activeMaxLod > 0;
+    }
+
+    /**
+     * Classifies side effects for an unloading live chunk column, separating canonical {@code L1}
+     * RAM archival (which must run before Minecraft destroys the {@code LevelChunk} even during
+     * streaming freeze) from GPU/cut-set eviction (which stays deferred while frozen).
+     */
+    public static UnloadDisposition classifyUnloadingColumn(
+            boolean streamingFrozen, boolean horizonEnabled, int activeMaxLod) {
+        boolean archive = shouldArchiveUnloadingColumn(horizonEnabled, activeMaxLod);
+        if (streamingFrozen) {
+            return new UnloadDisposition(archive, true, false);
+        }
+        return new UnloadDisposition(archive, false, !archive);
     }
 }

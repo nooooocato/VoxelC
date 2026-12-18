@@ -112,6 +112,9 @@ public final class VclodOfflineAnalyzer {
             int zeroLightSurfaceCount,
             int isolatedEmptyColumnCount,
             int crcMismatchCount,
+            int subterraneanFullSkyCount,
+            int unloadedRimWallAsymmetryCount,
+            int l2CheckerboardSkyGridCount,
             List<AuditDefect> sampleDefects,
             long durationMs
     ) {
@@ -129,6 +132,9 @@ public final class VclodOfflineAnalyzer {
             o.addProperty("zeroLightSurfaceCount", zeroLightSurfaceCount);
             o.addProperty("isolatedEmptyColumnCount", isolatedEmptyColumnCount);
             o.addProperty("crcMismatchCount", crcMismatchCount);
+            o.addProperty("subterraneanFullSkyCount", subterraneanFullSkyCount);
+            o.addProperty("unloadedRimWallAsymmetryCount", unloadedRimWallAsymmetryCount);
+            o.addProperty("l2CheckerboardSkyGridCount", l2CheckerboardSkyGridCount);
             o.addProperty("durationMs", durationMs);
             JsonArray arr = new JsonArray();
             for (AuditDefect d : sampleDefects) {
@@ -476,6 +482,26 @@ public final class VclodOfflineAnalyzer {
         Map<Long, Set<Integer>> explicitTombstonesByCol = new HashMap<>(256);
         Set<Long> coveredByHigherLod256Pages = new HashSet<>(512);
         Set<Long> nonEmptyLod1256Pages = new HashSet<>(512);
+        List<VclodSubterraneanAuditHelper.BuriedCandidate> buriedCandidates = new ArrayList<>(1024);
+        VclodSubterraneanAuditHelper.DefectSink subSink = new VclodSubterraneanAuditHelper.DefectSink() {
+            @Override
+            public void onSubterraneanFullSky(int cx, int sy, int cz, String detail) {
+                acc.subterraneanFullSky++;
+                acc.addSample("SUBTERRANEAN_FULL_SKY", 1, cx, sy, cz, detail);
+            }
+
+            @Override
+            public void onUnloadedRimWallAsymmetry(int pageX, int pageZ, String detail) {
+                acc.unloadedRimWallAsymmetry++;
+                acc.addSample("UNLOADED_RIM_WALL_ASYMMETRY", 1, pageX << 3, 0, pageZ << 3, detail);
+            }
+
+            @Override
+            public void onL2CheckerboardSkyGrid(int ox, int oy, int oz, String detail) {
+                acc.l2CheckerboardSkyGrid++;
+                acc.addSample("L2_CHECKERBOARD_SKY_GRID", 2, ox, oy, oz, detail);
+            }
+        };
 
         for (PageRecord rec : index.latestPages().values()) {
             if (!rec.isEpochCurrent()
@@ -494,6 +520,18 @@ public final class VclodOfflineAnalyzer {
             accumulatePageIntoColumns(
                     dec.page(), columns, explicitTombstonesByCol,
                     coveredByHigherLod256Pages, nonEmptyLod1256Pages);
+            for (VclodV5Codec.PageNodeEntry node : dec.page().nodes()) {
+                int lod = node.lodLevel() & 0x7F;
+                if (lod == 1 && PackedNodeKey.nodeShift(node.nodeKey()) == 0) {
+                    VclodSubterraneanAuditHelper.BuriedCandidate cand =
+                            VclodSubterraneanAuditHelper.inspectL1Node(rec.pageX(), rec.pageZ(), node);
+                    if (cand != null) {
+                        buriedCandidates.add(cand);
+                    }
+                } else if (lod == 2) {
+                    VclodSubterraneanAuditHelper.inspectL2Checkerboard(node, subSink);
+                }
+            }
         }
         attachExplicitTombstones(columns, explicitTombstonesByCol);
 
@@ -508,18 +546,23 @@ public final class VclodOfflineAnalyzer {
         }
 
         evaluateColumnDefects(columns, acc);
+        evaluateSubterraneanDefects(columns, buriedCandidates, subSink);
         boolean passed = acc.staleEpochs == 0
                 && acc.verticalStrataBreaks == 0
                 && acc.waterSteps == 0
                 && acc.rollupOrphans == 0
                 && acc.zeroLightSurfaces == 0
                 && acc.isolatedEmptyCols == 0
-                && acc.crcMismatches == 0;
+                && acc.crcMismatches == 0
+                && acc.subterraneanFullSky == 0
+                && acc.unloadedRimWallAsymmetry == 0
+                && acc.l2CheckerboardSkyGrid == 0;
         long ms = (System.nanoTime() - t0) / 1_000_000L;
         return new AuditReport(
                 passed, index.resolvedPackDir().toString(), index.latestPages().size(), columns.size(),
                 acc.staleEpochs, acc.verticalStrataBreaks, acc.waterSteps, acc.rollupOrphans,
                 acc.zeroLightSurfaces, acc.isolatedEmptyCols, acc.crcMismatches,
+                acc.subterraneanFullSky, acc.unloadedRimWallAsymmetry, acc.l2CheckerboardSkyGrid,
                 List.copyOf(acc.samples), ms);
     }
 
@@ -794,6 +837,35 @@ public final class VclodOfflineAnalyzer {
             acc.addSample("ISOLATED_EMPTY_COLUMN", 1, cx, 0, cz,
                     "Empty column surrounded by populated cardinal neighbors");
         }
+    }
+
+    private static void evaluateSubterraneanDefects(
+            Map<Long, ColData> columns,
+            List<VclodSubterraneanAuditHelper.BuriedCandidate> buriedCandidates,
+            VclodSubterraneanAuditHelper.DefectSink sink) {
+        if (buriedCandidates.isEmpty()) {
+            return;
+        }
+        Map<Long, Integer> capsAboveByColSy = new HashMap<>(buriedCandidates.size() * 2);
+        Map<Long, Integer> minSyByCol = new HashMap<>(columns.size() * 2);
+        for (ColData col : columns.values()) {
+            if (col.lod1SyList.isEmpty()) {
+                continue;
+            }
+            col.lod1SyList.sort(Comparator.comparingInt(SyInfo::sy));
+            minSyByCol.put(packCoord2(col.cx, col.cz), col.lod1SyList.getFirst().sy());
+            int capsAbove = 0;
+            for (int i = col.lod1SyList.size() - 1; i >= 0; i--) {
+                SyInfo info = col.lod1SyList.get(i);
+                capsAboveByColSy.put(
+                        VclodSubterraneanAuditHelper.packColSyKey(col.cx, info.sy(), col.cz),
+                        capsAbove);
+                if (info.nodeFullOpaque8() == 0xFF) {
+                    capsAbove++;
+                }
+            }
+        }
+        VclodSubterraneanAuditHelper.evaluateBuriedCandidates(buriedCandidates, capsAboveByColSy, minSyByCol, sink);
     }
 
     private static JsonObject encodeDecodedNodeForColumn(
@@ -1111,6 +1183,9 @@ public final class VclodOfflineAnalyzer {
         int zeroLightSurfaces;
         int isolatedEmptyCols;
         int crcMismatches;
+        int subterraneanFullSky;
+        int unloadedRimWallAsymmetry;
+        int l2CheckerboardSkyGrid;
         final List<AuditDefect> samples = new ArrayList<>();
         final Map<String, Integer> sampleCountByKind = new HashMap<>();
 

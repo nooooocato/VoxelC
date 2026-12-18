@@ -509,8 +509,8 @@ public final class ScenarioRunnerCommand {
                                 toDouble(orig.get(1), ColdRandomFlightOracle.DEFAULT_ORIGIN_Y),
                                 toDouble(orig.get(2), 0.0)}
                         : null;
-                long seed = step.get("seed") instanceof Number n
-                        ? n.longValue() : ColdRandomFlightOracle.DEFAULT_SEED;
+                long seed = ColdRandomFlightOracle.parseSeedValue(
+                        step.get("seed"), ColdRandomFlightOracle.DEFAULT_SEED);
                 double speedMps = num(step, "speedMps", ColdRandomFlightOracle.DEFAULT_SPEED_MPS);
                 double durationSec = num(step, "durationSec", ColdRandomFlightOracle.DEFAULT_DURATION_SEC);
                 long stepMs = Math.max(0L, integer(step, "stepMs", 100));

@@ -1,10 +1,19 @@
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.SplittableRandom;
+import java.util.stream.Stream;
 
 /**
  * Long seeded pseudo-random curving/zig-zag/reversing high-speed backward flight stress oracle
@@ -40,16 +49,27 @@ final class ColdRandomFlightOracle {
 
     static long parseSeedOpt(List<String> args, long defaultSeed) {
         String raw = VoxelCDebugCli.parseStrOpt(args, "--seed", "");
-        if (raw.isBlank()) {
+        return parseSeedValue(raw, defaultSeed);
+    }
+
+    static long parseSeedValue(Object raw, long defaultSeed) {
+        if (raw == null) {
             return defaultSeed;
         }
-        if ("random".equalsIgnoreCase(raw.trim())) {
-            return System.nanoTime() ^ 0x9E37_79B9_7F4A_7C15L;
+        if (raw instanceof Number n) {
+            return n.longValue();
         }
-        String trimmed = raw.trim();
-        return trimmed.startsWith("0x") || trimmed.startsWith("0X")
-                ? Long.parseUnsignedLong(trimmed.substring(2), 16)
-                : Long.parseLong(trimmed);
+        String text = raw.toString().trim();
+        if (text.isEmpty()) {
+            return defaultSeed;
+        }
+        if ("random".equalsIgnoreCase(text)) {
+            long mixed = System.nanoTime() ^ (System.currentTimeMillis() << 21) ^ 0x9E37_79B9_7F4A_7C15L;
+            return mixed == defaultSeed ? (mixed ^ 0xBF58_476D_1CE4_E5B9L) : mixed;
+        }
+        return text.startsWith("0x") || text.startsWith("0X")
+                ? Long.parseUnsignedLong(text.substring(2), 16)
+                : Long.parseLong(text);
     }
 
     static double[] deriveVirginOrigin(long seed) {
@@ -61,6 +81,95 @@ final class ColdRandomFlightOracle {
         double ox = signX * (rx * 512.0 + 128.0);
         double oz = signZ * (rz * 512.0 + 128.0);
         return new double[]{ox, DEFAULT_ORIGIN_Y, oz};
+    }
+
+    /**
+     * Picks a virgin far-field origin with zero overlapping pre-baked {@code L1} pages inside
+     * {@code ±3} pages of the start footprint, stepping deterministically if prior runs left cache data.
+     */
+    static double[] pickUncachedVirginOrigin(long seed, Set<Long> cachedLod1PageKeys) {
+        if (cachedLod1PageKeys == null || cachedLod1PageKeys.isEmpty()) {
+            return deriveVirginOrigin(seed);
+        }
+        for (int attempt = 0; attempt < 32; attempt++) {
+            double[] cand = deriveVirginOrigin(seed + attempt * 0x9E37_79B9_7F4A_7C15L);
+            if (countOverlappingCachedLod1Pages(cand[0], cand[2], cachedLod1PageKeys, 3) == 0) {
+                return cand;
+            }
+        }
+        return deriveVirginOrigin(seed ^ 0x94D0_49BB_1331_11EBL);
+    }
+
+    static int countOverlappingCachedLod1Pages(double worldX, double worldZ, Set<Long> cachedLod1PageKeys, int radiusPages) {
+        if (cachedLod1PageKeys == null || cachedLod1PageKeys.isEmpty()) {
+            return 0;
+        }
+        int basePx = Math.floorDiv((int) Math.floor(worldX / 16.0), 8);
+        int basePz = Math.floorDiv((int) Math.floor(worldZ / 16.0), 8);
+        int hits = 0;
+        for (int dz = -radiusPages; dz <= radiusPages; dz++) {
+            for (int dx = -radiusPages; dx <= radiusPages; dx++) {
+                long pk = (((long) (basePx + dx)) << 32) | ((basePz + dz) & 0xFFFF_FFFFL);
+                if (cachedLod1PageKeys.contains(pk)) {
+                    hits++;
+                }
+            }
+        }
+        return hits;
+    }
+
+    /** Fast header-only scan of live {@code .vclod5} segment files collecting existing {@code L1} page keys. */
+    static Set<Long> loadCachedLod1PageKeys(Path lodCacheRoot) {
+        Set<Long> keys = new HashSet<>();
+        if (lodCacheRoot == null || !Files.isDirectory(lodCacheRoot)) {
+            return keys;
+        }
+        try (Stream<Path> walk = Files.walk(lodCacheRoot, 4)) {
+            List<Path> segments = walk
+                    .filter(p -> Files.isRegularFile(p) && p.getFileName().toString().endsWith(".vclod5"))
+                    .toList();
+            ByteBuffer hdr = ByteBuffer.allocate(52).order(ByteOrder.LITTLE_ENDIAN);
+            for (Path seg : segments) {
+                try (FileChannel ch = FileChannel.open(seg, StandardOpenOption.READ)) {
+                    long size = ch.size();
+                    long pos = 0L;
+                    while (pos + 52 <= size) {
+                        hdr.clear();
+                        if (ch.read(hdr, pos) < 52) {
+                            break;
+                        }
+                        hdr.flip();
+                        int magic = hdr.getInt(0);
+                        int flags = hdr.getInt(4);
+                        long packedPageKey = hdr.getLong(8);
+                        int compLen = hdr.getInt(16);
+                        if (magic != 0x5643_5035 || compLen < 0) {
+                            break;
+                        }
+                        int epoch = hdr.getInt(24);
+                        int trailer = epoch >= 5 ? 4 : 0;
+                        long recLen = 52L + compLen + trailer;
+                        if (pos + recLen > size) {
+                            break;
+                        }
+                        if ((flags & 1) == 0) { // live record
+                            int lod = (int) ((packedPageKey >>> 56) & 0xFFL);
+                            if (lod == 1) {
+                                int px = (int) ((packedPageKey << 8) >> 36);
+                                int pz = (int) ((packedPageKey << 36) >> 36);
+                                keys.add((((long) px) << 32) | (pz & 0xFFFF_FFFFL));
+                            }
+                        }
+                        pos += recLen;
+                    }
+                } catch (Exception _) {
+                    // Best-effort cold-cache scanner
+                }
+            }
+        } catch (Exception _) {
+            // Best-effort cold-cache scanner
+        }
+        return keys;
     }
 
     static RandomRoutePlan generateRoute(long seed, double[] explicitOrigin, double speedMps, double durationSec) {
@@ -130,7 +239,13 @@ final class ColdRandomFlightOracle {
     static ProbeCommand.SemanticOutcome runColdRandomFlightProbe(
             HttpClient http, int port, long seed, double[] explicitOrigin,
             double speedMps, double durationSec, boolean reportOnly, long stepMs) throws Exception {
-        RandomRoutePlan route = generateRoute(seed, explicitOrigin, speedMps, durationSec);
+        Set<Long> cachedPages = loadCachedLod1PageKeys(Path.of("voxelc-adapter/run/cache/voxelc/lod"));
+        double[] resolvedOrigin = (explicitOrigin != null && explicitOrigin.length >= 3)
+                ? explicitOrigin
+                : pickUncachedVirginOrigin(seed, cachedPages);
+        int preFlightOverlap = countOverlappingCachedLod1Pages(resolvedOrigin[0], resolvedOrigin[2], cachedPages, 3);
+        boolean coldCacheVerified = preFlightOverlap == 0;
+        RandomRoutePlan route = generateRoute(seed, resolvedOrigin, speedMps, durationSec);
         double ox = route.origin()[0];
         double oy = route.origin()[1];
         double oz = route.origin()[2];
@@ -324,6 +439,7 @@ final class ColdRandomFlightOracle {
 
         String json = String.format(Locale.ROOT,
                 "{\"id\":\"COLD_RANDOM_FLIGHT\",\"passed\":%s,\"strictPassed\":%s,\"reportOnly\":%s,"
+                        + "\"coldCacheVerified\":%s,\"preFlightCachedPagesOverlapping\":%d,"
                         + "\"seed\":%d,\"origin\":[%.1f,%.1f,%.1f],\"speedMps\":%.1f,\"durationSec\":%.1f,"
                         + "\"rdChunks\":%d,\"stepsSampled\":%d,\"residentSectionsPeak\":%d,"
                         + "\"terrainPendingPeak\":%d,\"terrainDirtyPeak\":%d,"
@@ -339,7 +455,7 @@ final class ColdRandomFlightOracle {
                         + "\"settledAuditChecked\":%s,\"settledMissingCols\":%d,"
                         + "\"settledUnbakedMoatCols\":%d,\"settledHolePx\":%d,\"settledNaturalArchSkyPx\":%d,"
                         + "\"settledInsideRdVramMacroCols\":%d,\"vvlErrors\":%d}",
-                passed, strictPassed, reportOnly,
+                passed, strictPassed, reportOnly, coldCacheVerified, preFlightOverlap,
                 route.seed(), ox, oy, oz, route.speedMps(), route.durationSec(),
                 startup.rdChunks(), stepsSampled, residentPeak,
                 pendingPeak, dirtyPeak, highPrioDirtyMax, starvationStreakMax,

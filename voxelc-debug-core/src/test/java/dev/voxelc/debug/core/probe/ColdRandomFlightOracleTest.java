@@ -64,6 +64,7 @@ final class ColdRandomFlightOracleTest {
                 repoRoot.resolve("tools/VoxelCDebugCli.java").toString(),
                 repoRoot.resolve("tools/ColdFrontierAndFlightCommand.java").toString(),
                 repoRoot.resolve("tools/ColdRandomFlightOracle.java").toString(),
+                repoRoot.resolve("tools/FreeCamExplorerCommand.java").toString(),
                 repoRoot.resolve("tools/ProbeCommand.java").toString(),
                 repoRoot.resolve("tools/ScenarioRunnerCommand.java").toString());
         assertEquals(0, rc, "tools compilation failed: " + errBuf.toString(StandardCharsets.UTF_8));
@@ -200,6 +201,58 @@ final class ColdRandomFlightOracleTest {
         }
     }
 
+    @Test
+    void parseSeedValueSupportsRandomAndPickUncachedOriginAvoidsCachedPages() throws Exception {
+        Class<?> oracleClass = Class.forName("ColdRandomFlightOracle", true, toolLoader);
+        Method parseSeedVal = oracleClass.getDeclaredMethod("parseSeedValue", Object.class, long.class);
+        parseSeedVal.setAccessible(true);
+        assertEquals(999L, (long) parseSeedVal.invoke(null, 999L, 7L));
+        assertEquals(0x2AL, (long) parseSeedVal.invoke(null, "0x2A", 7L));
+        long rSeed = (long) parseSeedVal.invoke(null, "random", 7L);
+        assertNotEquals(7L, rSeed, "\"random\" seed string must resolve a fresh runtime seed");
+
+        Method pickUncached = oracleClass.getDeclaredMethod(
+                "pickUncachedVirginOrigin", long.class, java.util.Set.class);
+        pickUncached.setAccessible(true);
+        Method deriveOrigin = oracleClass.getDeclaredMethod("deriveVirginOrigin", long.class);
+        deriveOrigin.setAccessible(true);
+
+        long seed = 123456L;
+        double[] baseOrigin = (double[]) deriveOrigin.invoke(null, seed);
+        int basePx = Math.floorDiv((int) Math.floor(baseOrigin[0] / 16.0), 8);
+        int basePz = Math.floorDiv((int) Math.floor(baseOrigin[2] / 16.0), 8);
+        long cachedPageKey = (((long) basePx) << 32) | (basePz & 0xFFFF_FFFFL);
+
+        double[] uncached = (double[]) pickUncached.invoke(null, seed, java.util.Set.of(cachedPageKey));
+        int newPx = Math.floorDiv((int) Math.floor(uncached[0] / 16.0), 8);
+        int newPz = Math.floorDiv((int) Math.floor(uncached[2] / 16.0), 8);
+        assertTrue(Math.abs(newPx - basePx) > 3 || Math.abs(newPz - basePz) > 3,
+                "pickUncachedVirginOrigin must step away from already-cached L1 pages");
+    }
+
+    @Test
+    void freeCamExplorerUsesFreezeAndFreeCamAndWritesManifest(@TempDir Path outDir) throws Exception {
+        Class<?> explorerClass = Class.forName("FreeCamExplorerCommand", true, toolLoader);
+        Method runExplore = explorerClass.getDeclaredMethod(
+                "runExplore",
+                HttpClient.class, int.class, long.class, int.class, double.class, double.class,
+                List.class, Path.class, long.class);
+        runExplore.setAccessible(true);
+
+        try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+             MockStressServer srv = new MockStressServer()) {
+            srv.registerFreeCamEndpoints(outDir);
+            Object report = runExplore.invoke(
+                    null, http, srv.port(), 42L, 2, 60.0, 1.0, List.of(), outDir, 0L);
+            assertNotNull(report);
+            assertTrue(srv.freezeCalls.get() >= 4, "Must freeze and unfreeze for each FreeCam stop");
+            assertTrue(srv.freecamCalls.get() >= 6, "Must move detached FreeCam across 3 vistas per stop");
+            assertTrue(srv.captureCalls.get() >= 6, "Must capture shaded screenshot for every FreeCam vista");
+            assertTrue(Files.isRegularFile(outDir.resolve("manifest.json")),
+                    "FreeCam explorer must emit manifest.json for Visual QA subagent");
+        }
+    }
+
     private static final class MockStressServer implements AutoCloseable {
         private final HttpServer server;
         final AtomicReference<Double> cpuMs = new AtomicReference<>(1.8);
@@ -211,6 +264,9 @@ final class ColdRandomFlightOracleTest {
                 "{\"ok\":true,\"passed\":true,\"interiorSkyHolePixelCount\":0,\"seamMoatSkyPixelCount\":0,"
                         + "\"transitionBand\":{\"missingColumns\":0,\"inFrustumMissingColumns\":0,\"unbakedMoatColumns\":0}}");
         final AtomicReference<String> xrayDiagnosis = new AtomicReference<>("NO_FAILURE_DETECTED");
+        final AtomicInteger freezeCalls = new AtomicInteger();
+        final AtomicInteger freecamCalls = new AtomicInteger();
+        final AtomicInteger captureCalls = new AtomicInteger();
         private final AtomicInteger statusCalls = new AtomicInteger();
 
         MockStressServer() throws IOException {
@@ -241,6 +297,25 @@ final class ColdRandomFlightOracleTest {
 
         int port() {
             return server.getAddress().getPort();
+        }
+
+        void registerFreeCamEndpoints(Path outDir) {
+            server.createContext("/api/control/freeze", ex -> {
+                freezeCalls.incrementAndGet();
+                reply(ex, "{\"ok\":true,\"frozen\":true}");
+            });
+            server.createContext("/api/control/freecam", ex -> {
+                freecamCalls.incrementAndGet();
+                reply(ex, "{\"ok\":true,\"enabled\":true}");
+            });
+            server.createContext("/api/automation/bookmarks", ex -> reply(ex, "{\"ok\":true}"));
+            server.createContext("/api/capture/run", ex -> {
+                int idx = captureCalls.incrementAndGet();
+                Path capDir = outDir.resolve("mock_cap_" + idx);
+                Files.createDirectories(capDir);
+                Files.write(capDir.resolve("shaded.png"), new byte[]{(byte) 0x89, 'P', 'N', 'G'});
+                reply(ex, "{\"ok\":true,\"captureDir\":" + "\"" + capDir.toString().replace("\\", "\\\\") + "\"}");
+            });
         }
 
         private static void reply(HttpExchange ex, String body) throws IOException {

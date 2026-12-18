@@ -137,6 +137,9 @@ final class VclodOfflineAnalyzerTest {
         assertEquals(0, audit.rollupOrphanCount());
         assertEquals(0, audit.zeroLightSurfaceCount());
         assertEquals(0, audit.isolatedEmptyColumnCount());
+        assertEquals(0, audit.subterraneanFullSkyCount());
+        assertEquals(0, audit.unloadedRimWallAsymmetryCount());
+        assertEquals(0, audit.l2CheckerboardSkyGridCount());
 
         // Column inspect
         String colJson = VclodOfflineAnalyzer.inspectColumnJson(index, 1, 1);
@@ -400,6 +403,73 @@ final class VclodOfflineAnalyzerTest {
         assertFalse(legacyRep.schemaHasDeltaFields(), "Legacy Epoch-4 cache must report schemaHasDeltaFields=false");
         assertEquals(1, legacyRep.legacyNodeCount());
         assertFalse(legacyRep.l3GoNoGo().go());
+    }
+
+    @Test
+    void auditDetectsSubterraneanFullSkyUnloadedRimAsymmetryAndL2CheckerboardGrid(@TempDir Path dir) throws Exception {
+        Path pyramid = dir.resolve("pyramid_v5");
+        List<VclodV5Codec.PageNodeEntry> l1Nodes = new ArrayList<>();
+
+        // 1. Buried columns (cx=0..7, cz=0..7) with >=2 airtight 0xFF strata (sy=-3,-2) above sy=-4:
+        //    - column (0,0) sy=-4 carries poisoned sky4=15 on an UP quad -> SUBTERRANEAN_FULL_SKY
+        //    - page (0,0) buried sy=-4 has 256 WEST quads vs 0 EAST quads -> UNLOADED_RIM_WALL_ASYMMETRY
+        for (int cz = 0; cz < 8; cz++) {
+            for (int cx = 0; cx < 8; cx++) {
+                // Airtight buried strata at sy=-3 and sy=-2
+                l1Nodes.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.packLod0(cx, -3, cz), (byte) 1, (byte) 0xFF, (byte) 0x00, (short) 0,
+                        (short) -48, (short) -33, new int[0], new int[0], new int[]{0}, new byte[0], false));
+                l1Nodes.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.packLod0(cx, -2, cz), (byte) 1, (byte) 0xFF, (byte) 0x00, (short) 0,
+                        (short) -32, (short) -17, new int[0], new int[0], new int[]{0}, new byte[0], false));
+                l1Nodes.add(makeSectionNode(1, 0, cx, 4, cz, (byte) 0xF0, false, false, 7));
+
+                // sy=-4: add 4 WEST wall quads per column (64 * 4 = 256 WEST quads vs 0 EAST quads),
+                // and for (0,0) add a poisoned sky=15 UP quad.
+                int qCount = (cx == 0 && cz == 0) ? 5 : 4;
+                int[] vq = new int[qCount * 2];
+                for (int k = 0; k < 4; k++) {
+                    vq[k * 2] = QuadData.packWord0Raw(0, k * 2, 0, 2, 2, QuadDirection.WEST.dir(), 0x00, false);
+                    vq[k * 2 + 1] = QuadData.packWord1Raw(1, false, false, 0, 0);
+                }
+                if (cx == 0 && cz == 0) {
+                    vq[8] = QuadData.packWord0Raw(0, 0, 0, 8, 8, QuadDirection.UP.dir(), 0xF0, false);
+                    vq[9] = QuadData.packWord1Raw(1, false, false, 0, 0);
+                }
+                l1Nodes.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.packLod0(cx, -4, cz), (byte) 1, (byte) 0x00, (byte) 0x00, (short) 0x7FFF,
+                        (short) -64, (short) -49, vq, new int[0], new int[]{0, 0xFF808080}, new byte[0], false));
+            }
+        }
+
+        // 2. L2 super-node (shift=2, oy=-4) with 16m checkerboard UP sky grid at cy=0:
+        //    border cells (cx % 4 == 0 || cz % 4 == 0) have sky=15; interior cells have sky=0.
+        int[] checkerQuads = new int[16 * 16 * 2];
+        int qi = 0;
+        for (int cz = 0; cz < 16; cz++) {
+            for (int cx = 0; cx < 16; cx++) {
+                boolean border = (cx % 4 == 0) || (cz % 4 == 0);
+                int packedLight = border ? 0xF0 : 0x00;
+                checkerQuads[qi++] = QuadData.packWord0Raw(cx, 0, cz, 1, 1, QuadDirection.UP.dir(), packedLight, false);
+                checkerQuads[qi++] = QuadData.packWord1Raw(1, false, false, 0, 0);
+            }
+        }
+        VclodV5Codec.PageNodeEntry l2Checker = new VclodV5Codec.PageNodeEntry(
+                PackedNodeKey.pack(2, 0, 0, -1), (byte) 2, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
+                (short) -64, (short) -1, checkerQuads, new int[0], new int[]{0, 0xFF808080}, new byte[0], false);
+
+        writePackFile(pyramid, "pack_0000.vclod5", List.of(
+                encodeSegmentRecord(1, 0, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, l1Nodes),
+                encodeSegmentRecord(2, 0, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, List.of(l2Checker))));
+
+        VclodOfflineAnalyzer.AuditReport audit = VclodOfflineAnalyzer.audit(VclodPackReader.readDirectory(dir), 1L);
+        assertTrue(audit.subterraneanFullSkyCount() >= 1,
+                "Must detect poisoned sky=15 at sy=-4 under >=2 0xFF strata: " + audit.toJson());
+        assertTrue(audit.unloadedRimWallAsymmetryCount() >= 1,
+                "Must detect unilateral 256 WEST vs 0 EAST buried unload-rim wall explosion: " + audit.toJson());
+        assertTrue(audit.l2CheckerboardSkyGridCount() >= 1,
+                "Must detect L2 16m checkerboard border-sky=15 / interior-sky=0 grid: " + audit.toJson());
+        assertFalse(audit.passed(), "Audit must fail when any of the 3 subterranean/checkerboard defects occur");
     }
 
     private static VclodV5Codec.PageNodeEntry makeSectionNodeWithDelta(

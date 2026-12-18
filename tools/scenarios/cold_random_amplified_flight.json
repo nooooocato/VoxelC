@@ -13,7 +13,7 @@
       "id": "cold_random_amplified_flight_stress",
       "action": "lod-oracle-probe",
       "oracle": "COLD_RANDOM_FLIGHT",
-      "seed": 94847034975284,
+      "seed": "random",
       "speedMps": 50.0,
       "durationSec": 25.0,
       "reportOnly": false

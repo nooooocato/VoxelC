@@ -190,6 +190,7 @@ public final class VoxelCDebugCli {
                 case "e2a-run" -> ProbeCommand.handleE2aRun(http, port, inst, instanceFile, repoRoot, subArgs, out, err);
                 case "e2a-live" -> E2aLiveCommand.handleE2aLive(http, port, inst, instanceFile, repoRoot, subArgs, out, err);
                 case "run-scenario" -> ScenarioRunnerCommand.handleRunScenario(http, port, inst, instanceFile, repoRoot, subArgs, out, err);
+                case "freecam-explore" -> FreeCamExplorerCommand.handleFreeCamExplore(http, port, subArgs, out, err);
                 case "flight-replay" -> ColdFrontierAndFlightCommand.handleFlightReplay(http, port, repoRoot, subArgs, out, err);
                 case "export-repro" -> handleExportRepro(http, port, subArgs, out, err);
                 case "rollback" -> postAndCheck(http, port, "/api/automation/rollback", "{}", 50, out, err);
@@ -1189,6 +1190,8 @@ public final class VoxelCDebugCli {
                                                          Orchestrated Lane-4 VVL-free moving-world perf gate (pre-flight fail-fast; --quick = 10s flight)
                   run-scenario <file.json|preset> [--list] [--only id1,id2] [--launch] [--rd N] [--seed N] [--export-repro-on-fail] [--debug-view-on-fail VIEW]
                                                          JSON-driven on-demand test runner reusing bookmarks, scenarios, roundtrip flights, seeded fuzz-walk & failure repro/debug-view capture
+                  freecam-explore [--seed <N|random>] [--stops N] [--speed-mps N] [--flight-sec N] [--bookmarks b1,b2] [--out-dir DIR]
+                                                         Cold-flight + Freeze + Detached FreeCam multi-angle Visual QA capture & frame-audit explorer
                   verify-verdict [path] --nonce U [--allow-dirty]
                                                          Mechanically verify e2a_live_verdict.json (+ frames.csv/env.json recompute) or e2a_verdict.json
                   export-repro [--label L] [--mode SCRUBBED_CI|LOCAL_EXACT] [--hiz-mode SINGLE_FRAME_HIZ0|TWO_FRAME_WARMUP]

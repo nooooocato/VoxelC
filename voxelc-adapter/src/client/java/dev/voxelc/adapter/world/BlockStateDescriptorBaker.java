@@ -1058,12 +1058,14 @@ public final class BlockStateDescriptorBaker {
 
     static int resolveFallbackArgb(Block block, long flags, int bakedSpriteArgb) {
         if (bakedSpriteArgb != 0
-                && BlockStateFlagBit.FLUID.isSet(flags)
-                && BlockStateFlagBit.TRANSLUCENT.isSet(flags)) {
+                && BlockStateFlagBit.TRANSLUCENT.isSet(flags)
+                && !BlockStateFlagBit.GLASS_SHELL.isSet(flags)) {
             return bakedSpriteArgb;
         }
         int alpha = (flags & BlockStateFlagBit.SURFACE_FLORA.mask()) != 0L ? 0xCC
-                : (flags & BlockStateFlagBit.GLASS_SHELL.mask()) != 0L ? 0x55 : 0xFF;
+                : (flags & BlockStateFlagBit.GLASS_SHELL.mask()) != 0L ? 0x55
+                : (BlockStateFlagBit.TRANSLUCENT.isSet(flags) && !BlockStateFlagBit.FLUID.isSet(flags)) ? 0xBE
+                : 0xFF;
         if (bakedSpriteArgb != 0) {
             return (alpha << 24) | (bakedSpriteArgb & 0xFFFFFF);
         }

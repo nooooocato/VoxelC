@@ -59,7 +59,8 @@ public final class MacroCellAggregator {
                     | BlockStateFlagBit.STATIC_BE_PROXY.mask()
                     | BlockStateFlagBit.WOODEN_FENCE.mask()
                     | BlockStateFlagBit.STRUCTURAL_LATTICE.mask()
-                    | BlockStateFlagBit.PERFORATED_SOLID.mask();
+                    | BlockStateFlagBit.PERFORATED_SOLID.mask()
+                    | BlockStateFlagBit.TRANSLUCENT.mask();
 
     private static final ThreadLocal<MacroScratch> SCRATCH = ThreadLocal.withInitial(MacroScratch::new);
 
@@ -451,6 +452,13 @@ public final class MacroCellAggregator {
                     int cellWaterTintArgb = waterTintIr != null
                             ? waterTintIr.waterTintForLocalXz(baseX + (cellDim >>> 1), baseZ + (cellDim >>> 1))
                             : waterTintArgb;
+                    int translucentSubstrateRgb = MacroOpticalTintHelper.containsStream0TranslucentSolid(
+                            cellStates, vol, descriptors)
+                            ? MacroOpticalTintHelper.resolveTranslucentSolidSubstrateRgb(
+                                    haloStates, cellStates, baseX, baseY, baseZ, cellDim, sectionY,
+                                    descriptors, submergedCarrier, grassTintArgb, cellWaterTintArgb)
+                            : 0;
+                    scratch.accum.pendingTranslucentSubstrateRgb = translucentSubstrateRgb;
                     downsampleCellIntoSoa(
                             scratch.accum, snapshot, baseX, baseY, baseZ,
                             cellStates, cellExposed, aboveStates, cellDim, clampedLod, boundaryMask,
@@ -498,6 +506,12 @@ public final class MacroCellAggregator {
         scratch.singleCellScratch.reset(lodLevel, 1, Math.max(1, cellDim));
         int n = Math.max(1, cellDim);
         computeArrayExposure(stateIds, aboveStateIds, n, descriptors, scratch.cellExposed);
+        int vol = n * n * n;
+        scratch.accum.pendingTranslucentSubstrateRgb = MacroOpticalTintHelper.containsStream0TranslucentSolid(
+                stateIds, Math.min(vol, stateIds.length), descriptors)
+                ? MacroOpticalTintHelper.resolveTranslucentSolidSubstrateRgb(
+                        null, stateIds, 0, 0, 0, n, 0, descriptors, null, grassTintArgb, waterTintArgb)
+                : 0;
         downsampleCellIntoSoa(
                 scratch.accum, null, 0, 0, 0,
                 stateIds, scratch.cellExposed, aboveStateIds, cellDim, lodLevel, 0, descriptors,
@@ -971,6 +985,11 @@ public final class MacroCellAggregator {
         }
 
         void recordDirVote(int d, int mat, int weight, boolean isTinted, boolean grassBoost) {
+            recordDirVote(d, mat, weight, isTinted, grassBoost, false);
+        }
+
+        void recordDirVote(
+                int d, int mat, int weight, boolean isTinted, boolean grassBoost, boolean translucentSolid) {
             int base = d * MAX_DIR_BUCKETS;
             int cnt = dirBucketCount[d];
             for (int i = 0; i < cnt; i++) {
@@ -979,6 +998,7 @@ public final class MacroCellAggregator {
                     dirWeights[slot] += weight;
                     if (isTinted) dirTintFlags[slot] |= 1;
                     if (grassBoost) dirTintFlags[slot] |= 2;
+                    if (translucentSolid) dirTintFlags[slot] |= 4;
                     return;
                 }
             }
@@ -987,7 +1007,7 @@ public final class MacroCellAggregator {
                 dirBucketCount[d] = cnt + 1;
                 dirMats[slot] = mat;
                 dirWeights[slot] = weight;
-                dirTintFlags[slot] = (byte) ((isTinted ? 1 : 0) | (grassBoost ? 2 : 0));
+                dirTintFlags[slot] = (byte) ((isTinted ? 1 : 0) | (grassBoost ? 2 : 0) | (translucentSolid ? 4 : 0));
             }
         }
 
@@ -1052,7 +1072,9 @@ public final class MacroCellAggregator {
         int solidFillCount, maxSolidY, fallbackArgb, aboveFullOpaqueCount, aboveWaterSealCount;
         int floraColCount, thinOverlayColCount, overlayBucketCount;
         final int[] fallbackMats6 = new int[6], specialMats6 = new int[6];
-        int fallbackTintMask, specialTintMask;
+        int fallbackTintMask, fallbackTranslucentMask, specialTintMask;
+        int pendingTranslucentSubstrateRgb, translucentSubstrateRgb, translucentSolidSamples;
+        long translucentR, translucentG, translucentB, translucentA;
         boolean hasFallbackSolid, hasSpecialMat, hasBoundarySolid, sawBeaconEmitter;
         int naturalLeafSamples, verticalLogCount, structureCount, maxBoundarySolidY;
         int specialArgb;
@@ -1078,7 +1100,11 @@ public final class MacroCellAggregator {
             Arrays.fill(specialMats6, 0);
             solid.reset(); fluid.reset(); canopy.reset(); column.reset();
             glassCount = portalCount = staticBeCount = maxEmit = maxHaloBlk = emissiveCount = maxVerticalCol = fluidExposedToAir = 0;
-            solidFillCount = fallbackTintMask = specialTintMask = aboveFullOpaqueCount = aboveWaterSealCount = 0;
+            solidFillCount = fallbackTintMask = fallbackTranslucentMask = specialTintMask = aboveFullOpaqueCount = aboveWaterSealCount = 0;
+            translucentSubstrateRgb = pendingTranslucentSubstrateRgb;
+            pendingTranslucentSubstrateRgb = 0;
+            translucentSolidSamples = 0;
+            translucentR = translucentG = translucentB = translucentA = 0L;
             floraColCount = thinOverlayColCount = overlayBucketCount = 0;
             naturalLeafSamples = verticalLogCount = structureCount = 0;
             maxSolidY = maxSpecialY = maxBoundarySolidY = -1;
@@ -1194,6 +1220,26 @@ public final class MacroCellAggregator {
             int count = Math.max(1, thinOverlayColCount);
             return packRgb((int) Math.round(overlayR / count),
                     (int) Math.round(overlayG / count), (int) Math.round(overlayB / count));
+        }
+
+        void recordTranslucentSolidProxy(int rawArgb) {
+            translucentSolidSamples++;
+            translucentA += (rawArgb >>> 24) & 0xFF;
+            translucentR += (rawArgb >>> 16) & 0xFF;
+            translucentG += (rawArgb >>> 8) & 0xFF;
+            translucentB += rawArgb & 0xFF;
+        }
+
+        int averageTranslucentSolidProxyArgb() {
+            if (translucentSolidSamples <= 0) {
+                return 0;
+            }
+            int d = translucentSolidSamples;
+            int a = (int) Math.clamp((translucentA + (d >>> 1)) / d, 0L, 255L);
+            int r = (int) Math.clamp((translucentR + (d >>> 1)) / d, 0L, 255L);
+            int g = (int) Math.clamp((translucentG + (d >>> 1)) / d, 0L, 255L);
+            int b = (int) Math.clamp((translucentB + (d >>> 1)) / d, 0L, 255L);
+            return (a << 24) | (r << 16) | (g << 8) | b;
         }
     }
 
@@ -1347,6 +1393,10 @@ public final class MacroCellAggregator {
                 }
             }
             int tintedArgb = tinted ? MacroVoxelDownsampler.multiplyArgb(rawArgb, grassTintArgb) : rawArgb;
+            boolean isTransSolid = MacroOpticalTintHelper.isStream0TranslucentSolid(flags);
+            if (isTransSolid) {
+                acc.recordTranslucentSolidProxy(rawArgb);
+            }
             if (!acc.hasFallbackSolid || y >= acc.maxSolidY) {
                 acc.hasFallbackSolid = true;
                 int fMask = 0;
@@ -1357,6 +1407,7 @@ public final class MacroCellAggregator {
                     }
                 }
                 acc.fallbackTintMask = fMask;
+                acc.fallbackTranslucentMask = isTransSolid ? 0x3F : 0;
                 acc.fallbackArgb = tintedArgb;
             }
             int rX = y * acc.n + z;
@@ -1657,6 +1708,7 @@ public final class MacroCellAggregator {
         int rayLen = Math.min(acc.slice, 256);
         int dstBase = idx * 6;
         int tintMask = 0;
+        int translucentFaceMask = 0;
         int exposedTopSolidCols = 0;
         for (int d = 0; d < 6; d++) {
             boolean isHorizontalSide = (d == 0 || d == 1 || d == 4 || d == 5);
@@ -1677,14 +1729,15 @@ public final class MacroCellAggregator {
                     exposedTopSolidCols++;
                 }
                 long vf = descriptors.flags(sid);
+                boolean isTransSolid = MacroOpticalTintHelper.isStream0TranslucentSolid(vf);
                 if (lodLevel >= 2 && isHorizontalSide && isTopRimmedSoilState(descriptors, sid, vf)) {
                     acc.solid.recordDirVote(d, resolveDirMat(descriptors, sid, 3), 2,
-                            resolveDirTinted(descriptors, sid, vf, 3), false);
+                            resolveDirTinted(descriptors, sid, vf, 3), false, isTransSolid);
                 } else {
                     boolean gs = BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(vf);
                     int w = BlockStateFlagBit.STRUCTURE.isSet(vf) ? 5 : (gs ? 4 : 2);
                     acc.solid.recordDirVote(d, resolveDirMat(descriptors, sid, d), w,
-                            resolveDirTinted(descriptors, sid, vf, d), d != 3 && gs);
+                            resolveDirTinted(descriptors, sid, vf, d), d != 3 && gs, isTransSolid);
                 }
             }
             int win = acc.solid.winSlot(d);
@@ -1693,9 +1746,13 @@ public final class MacroCellAggregator {
                 if ((acc.solid.dirTintFlags[win] & 3) != 0) {
                     tintMask |= (1 << d);
                 }
+                if ((acc.solid.dirTintFlags[win] & 4) != 0) {
+                    translucentFaceMask |= (1 << d);
+                }
             } else {
                 out.faceMat6[dstBase + d] = acc.fallbackMats6[d];
                 tintMask |= (acc.fallbackTintMask & (1 << d));
+                translucentFaceMask |= (acc.fallbackTranslucentMask & (1 << d));
             }
         }
         boolean hasExposed = acc.solid.samples > 0;
@@ -1734,6 +1791,26 @@ public final class MacroCellAggregator {
                     topColor = (covAlpha << 24) | (splatRgb & 0x00FFFFFF);
                     tintMask |= (1 << 2);
                     splatted = true;
+                }
+            }
+        }
+        if (translucentFaceMask != 0 && acc.translucentSubstrateRgb != 0) {
+            int transTint = MacroOpticalTintHelper.computeTranslucentSolidTintArgb(
+                    acc.averageTranslucentSolidProxyArgb(), acc.translucentSubstrateRgb);
+            if (transTint != 0xFFFFFFFF) {
+                if (promotedOverlayMat == 0 && !splatted
+                        && (translucentFaceMask & (1 << 2)) != 0
+                        && (tintMask & (1 << 2)) == 0) {
+                    topColor = transTint;
+                    tintMask |= (1 << 2);
+                }
+                int transSideMask = translucentFaceMask & 0b111011;
+                if (transSideMask != 0 && (tintMask & 0b111011) == 0) {
+                    sideColor = transTint;
+                    tintMask |= transSideMask;
+                }
+                if (acc.translucentSolidSamples * 2 >= acc.solidFillCount) {
+                    volumeAlbedo = MacroVoxelDownsampler.multiplyArgb(volumeAlbedo, transTint);
                 }
             }
         }

@@ -114,6 +114,7 @@ public final class SubmergedColumnCarrier {
                         kelpTopY[col] = (short) worldY;
                         kelpRgb565[col] = packRgb565(descriptors.proxyArgb(sid));
                     } else if (!BlockStateFlagBit.FLUID.isSet(flags)
+                            && !BlockStateFlagBit.TRANSLUCENT.isSet(flags)
                             && (BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags)
                                     || descriptors.opaqueRatio(sid) >= 0.45f)) {
                         seabedY[col] = (short) worldY;

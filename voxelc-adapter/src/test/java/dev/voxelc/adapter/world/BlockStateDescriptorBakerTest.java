@@ -423,4 +423,29 @@ final class BlockStateDescriptorBakerTest {
                         oakLeaves, profiles.resolve(oakLeaves), table.flags(leavesId), 0.70f),
                 "OAK_LEAVES must remain VOLUMETRIC_HIGH_FILL_CUTOUT");
     }
+
+    @Test
+    void resolveFallbackArgbPreservesRealSpriteAlphaForTranslucentSolidsLikeIce() {
+        long iceFlags = BlockStateFlagBit.TRANSLUCENT.mask()
+                | BlockStateFlagBit.BLOCKS_MOTION.mask()
+                | BlockStateFlagBit.LIGHT_PERMEABLE.mask();
+        int sampledIceSprite = 0xBE92B8FE; // vanilla ice.png alpha=190 (0xBE), RGB=(146,184,254)
+        assertEquals(sampledIceSprite,
+                BlockStateDescriptorBaker.resolveFallbackArgb(Blocks.ICE, iceFlags, sampledIceSprite),
+                "Stream-0 translucent solid (ICE) must preserve real sprite alpha 0xBE for L0/L1 optical matching");
+
+        int headlessIceFallback = BlockStateDescriptorBaker.resolveFallbackArgb(Blocks.ICE, iceFlags, 0);
+        assertEquals(0xBE, (headlessIceFallback >>> 24) & 0xFF,
+                "Headless ICE fallback without sprite must default to vanilla 0xBE translucency");
+
+        long glassFlags = BlockStateFlagBit.TRANSLUCENT.mask() | BlockStateFlagBit.GLASS_SHELL.mask();
+        assertEquals(0x55FFFFFF,
+                BlockStateDescriptorBaker.resolveFallbackArgb(Blocks.GLASS, glassFlags, 0x30FFFFFF),
+                "GLASS_SHELL must continue using 0x55 alpha");
+
+        long stoneFlags = BlockStateFlagBit.FULL_OPAQUE_CUBE.mask() | BlockStateFlagBit.BLOCKS_MOTION.mask();
+        assertEquals(0xFF7F7F7F,
+                BlockStateDescriptorBaker.resolveFallbackArgb(Blocks.STONE, stoneFlags, 0x807F7F7F),
+                "Opaque blocks must continue forcing 0xFF alpha");
+    }
 }

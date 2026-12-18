@@ -770,6 +770,27 @@ public final class PyramidResidencyCache {
                 activeSuperCount);
     }
 
+    /** Populates {@code outL2L3L4} ({@code [0]=LOD2, [1]=LOD3, [2]=LOD4+}) over currently active super-nodes. */
+    public void fillActiveSuperLodCounts(int[] outL2L3L4) {
+        if (outL2L3L4 == null || outL2L3L4.length < 3) {
+            return;
+        }
+        outL2L3L4[0] = 0;
+        outL2L3L4[1] = 0;
+        outL2L3L4[2] = 0;
+        List<NodeEntry> supers = horizIndex.activeSuperEntries();
+        for (int i = 0, n = supers.size(); i < n; i++) {
+            int lod = supers.get(i).lodLevel;
+            if (lod <= 2) {
+                outL2L3L4[0]++;
+            } else if (lod == 3) {
+                outL2L3L4[1]++;
+            } else {
+                outL2L3L4[2]++;
+            }
+        }
+    }
+
     /**
      * Audits every hard residency invariant across the cache: {@code 0} holes, {@code 0} tier
      * overlaps, {@code 0} ghost proxies over {@code l0CpuEmptyMask}, {@code 0} orphaned children,

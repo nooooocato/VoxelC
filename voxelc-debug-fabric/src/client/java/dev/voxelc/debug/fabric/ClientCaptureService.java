@@ -1,6 +1,9 @@
 package dev.voxelc.debug.fabric;
 
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.decodeFloatArrayTopLeft;
 import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.errorJson;
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.resolveCapturesRoot;
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.toJsonArray;
 import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.unwrapMessage;
 
 import com.google.gson.JsonArray;
@@ -32,8 +35,6 @@ import net.minecraft.client.Minecraft;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -67,6 +68,7 @@ public final class ClientCaptureService {
     private final ClientDebugViewExporter debugViewExporter;
     private final ClientPassProfiler passProfiler;
     private final ClientVanillaReferenceCapturer vanillaCapturer;
+    private final ClientWatchService watchService;
     private volatile ClientDiagnosticBundleService diagnosticBundleService;
     private volatile Supplier<ClientPixelXRayService> xraySupplier;
     private final Path capturesRoot;
@@ -98,6 +100,8 @@ public final class ClientCaptureService {
                 this.captureDirectoryManager, this.vvlTracker, () -> this.captureCoordinator);
         this.passProfiler = new ClientPassProfiler(this.vvlTracker, () -> this.captureCoordinator);
         this.vanillaCapturer = new ClientVanillaReferenceCapturer(this.controlController, this.steadyCoordinator);
+        this.watchService = new ClientWatchService(
+                this.controlController, this.framePipeline, this.captureDirectoryManager, () -> this.captureCoordinator);
         this.framePipeline.gpuSession().setFrameLifecycleHook(new GpuFrameLifecycleHook() {
             @Override
             public void onGpuInitialized(VmaVulkanRuntime runtime) {
@@ -105,6 +109,7 @@ public final class ClientCaptureService {
                     vvlTracker.attachDebugMessengerIfSupported(runtime.device());
                     if (!syncValCaptureDisabled && captureCoordinator == null) {
                         captureCoordinator = FrameCaptureCoordinator.forVmaAllocator(runtime.allocatorHandle());
+                        watchService.onGpuInitialized(captureCoordinator);
                     }
                 }
             }
@@ -117,7 +122,8 @@ public final class ClientCaptureService {
                 FrameCaptureCoordinator c = captureCoordinator;
                 if (c != null) {
                     c.pollCompleted(frameIndex);
-                    c.beginWorldFrame(frameIndex, cmd, runtime, sizing, target, ClientCaptureService.this::snapshotBurstTelemetry);
+                    c.beginWorldFrame(frameIndex, cmd, runtime, sizing, target,
+                            ClientCaptureService.this::snapshotBurstTelemetry);
                 }
             }
 
@@ -180,9 +186,16 @@ public final class ClientCaptureService {
                 () -> this.captureCoordinator, xraySupplier);
     }
 
-    /** Dispatches pass capture, DebugView export, sub-pass GPU profiling, diagnose, or dual-oracle comparison. */
+    void setAutomationHost(ClientAutomationController host) {
+        this.watchService.setAutomationHost(host);
+    }
+
+    /** Dispatches pass capture, DebugView export, sub-pass GPU profiling, diagnose, watch, or comparison. */
     public CompletableFuture<String> handleCaptureRun(JsonObject req) {
         String mode = req.has("mode") && !req.get("mode").isJsonNull() ? req.get("mode").getAsString() : "capture";
+        if ("watch".equalsIgnoreCase(mode)) {
+            return watchService.handleWatch(req);
+        }
         if ("compare".equalsIgnoreCase(mode) || req.has("oracle")) {
             return runCompare(req);
         }
@@ -750,43 +763,6 @@ public final class ClientCaptureService {
             return byBinding;
         }
         return EngineGraphResource.valueOf(name.trim().toUpperCase(Locale.ROOT));
-    }
-
-    /** Decodes raw bottom-up GPU {@code R32_SFLOAT} depth bytes into top-left row order matching PNGs. */
-    private static float[] decodeFloatArrayTopLeft(byte[] bytes, int width, int height) {
-        if (bytes == null || bytes.length < Float.BYTES || width <= 0 || height <= 0) {
-            return null;
-        }
-        int count = Math.min(width * height, bytes.length / Float.BYTES);
-        float[] out = new float[width * height];
-        ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-        for (int i = 0; i < count; i++) {
-            int x = i % width;
-            int gpuY = i / width;
-            int imgY = height - 1 - gpuY;
-            out[imgY * width + x] = bb.getFloat(i * Float.BYTES);
-        }
-        return out;
-    }
-
-    private static Path resolveCapturesRoot(Path gameDir) {
-        Path normalized = gameDir.toAbsolutePath().normalize();
-        // If running inside voxelc-adapter/run, place artifacts in repo-root build/reports/agent-captures
-        if (normalized.getFileName() != null && "run".equalsIgnoreCase(normalized.getFileName().toString())
-                && normalized.getParent() != null
-                && "voxelc-adapter".equalsIgnoreCase(normalized.getParent().getFileName().toString())
-                && normalized.getParent().getParent() != null) {
-            return normalized.getParent().getParent().resolve("build").resolve("reports").resolve("agent-captures");
-        }
-        return normalized.resolve("build").resolve("reports").resolve("agent-captures");
-    }
-
-    private static JsonArray toJsonArray(List<String> items) {
-        JsonArray arr = new JsonArray();
-        for (String item : items) {
-            arr.add(item);
-        }
-        return arr;
     }
 
     /** Returns the active {@link DebugViewMode} from {@link VoxelCControlController}. */

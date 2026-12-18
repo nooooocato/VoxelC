@@ -1055,6 +1055,30 @@ public final class GpuRenderSession implements AutoCloseable {
         return skyCloudUniformsBuf;
     }
 
+    /** Read-only per-frame horizon telemetry snapshot for dev-only black-box flight recorder. */
+    public record HorizonWatchTelemetry(
+            long worldEpoch,
+            int activeNodes,
+            int dormantNodes,
+            int retiringNodes,
+            int activeL1_1m,
+            int activeL1_2m,
+            int activeL2,
+            int activeL3,
+            int activeL4,
+            int lastUploads,
+            int lastHides,
+            int lastUnhides,
+            int lastRetires,
+            boolean capacityRollback,
+            boolean admissionPaused
+    ) {
+    }
+
+    public HorizonWatchTelemetry snapshotHorizonWatchTelemetry() {
+        return sectionResidency.snapshotHorizonWatchTelemetry();
+    }
+
     public int residentSections() {
         return sectionResidency.residentSections();
     }

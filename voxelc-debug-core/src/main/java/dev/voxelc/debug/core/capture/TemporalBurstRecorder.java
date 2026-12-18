@@ -205,9 +205,9 @@ public final class TemporalBurstRecorder implements AutoCloseable {
         }
         int slot = recordedCount;
         long baseOff = slot * frameStride;
-        copyTailImage(EngineGraphResource.OUT_COLOR, 0, width, height, baseOff, copyRecorder, tracker, sink);
-        copyTailImage(EngineGraphResource.OUT_DEPTH, 0, width, height, baseOff + colorBytes, copyRecorder, tracker, sink);
-        copyTailImage(EngineGraphResource.HIZ_PYRAMID, hizMip, hizW, hizH,
+        copyTailImage(slab.bufferHandle(), EngineGraphResource.OUT_COLOR, 0, width, height, baseOff, copyRecorder, tracker, sink);
+        copyTailImage(slab.bufferHandle(), EngineGraphResource.OUT_DEPTH, 0, width, height, baseOff + colorBytes, copyRecorder, tracker, sink);
+        copyTailImage(slab.bufferHandle(), EngineGraphResource.HIZ_PYRAMID, hizMip, hizW, hizH,
                 baseOff + colorBytes + depthBytes, copyRecorder, tracker, sink);
         metas[slot] = meta;
         if (firstFrameIndex < 0L) {
@@ -217,7 +217,9 @@ public final class TemporalBurstRecorder implements AutoCloseable {
         recordedCount++;
     }
 
-    private void copyTailImage(
+    /** Shared readback-barrier + single-mip image-to-buffer tail copy helper reused by black-box watch. */
+    public static void copyTailImage(
+            long dstBufferHandle,
             EngineGraphResource res, int mip, int mw, int mh, long dstOffset,
             FrameCaptureCommandSink.CopyRecorder copyRecorder,
             RuntimeResourceStateTracker tracker, RenderGraphCommandSink sink) {
@@ -235,7 +237,7 @@ public final class TemporalBurstRecorder implements AutoCloseable {
             return;
         }
         copyRecorder.copyImageSingleMipToBuffer(srcHandle, VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                slab.bufferHandle(), dstOffset, mip, mw, mh, handles.aspectMask(ord));
+                dstBufferHandle, dstOffset, mip, mw, mh, handles.aspectMask(ord));
         tracker.restoreImageAfterReadback(sink, handles, res, prevLayout, prevStage, prevAccess, prevWrite, true);
     }
 

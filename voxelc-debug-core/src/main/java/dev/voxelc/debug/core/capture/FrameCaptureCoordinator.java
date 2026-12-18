@@ -1,6 +1,7 @@
 package dev.voxelc.debug.core.capture;
 
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.PassBoundaryCaptureHook;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
 import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
@@ -25,8 +26,29 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
 
     public static final int DEFAULT_COMPLETION_DELAY_FRAMES = 3;
 
+    /**
+     * Passive background frame recorder (e.g. rolling black-box watch) attached only when neither a
+     * temporal burst nor a cold-path capture session is active on the current frame.
+     */
+    public interface BackgroundRecorder extends AutoCloseable {
+        boolean isArmed();
+
+        void pollCompleted(long currentFrameIndex);
+
+        PassBoundaryCaptureHook bindFrame(
+                long frameIndex,
+                ViewportSizing sizing,
+                ComputeOutputTarget target,
+                FrameCaptureCommandSink.CopyRecorder copyRecorder);
+
+        @Override
+        void close();
+    }
+
+    private final CaptureStagingPool.StagingOps stagingOps;
     private final CaptureStagingPool stagingPool;
     private final TemporalBurstRecorder temporalBurstRecorder;
+    private volatile BackgroundRecorder backgroundRecorder;
     private final FrameCaptureCommandSink captureSink;
     private final FrameCaptureCommandSink.VulkanCopyRecorder vulkanCopyRecorder =
             new FrameCaptureCommandSink.VulkanCopyRecorder();
@@ -36,6 +58,7 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
     private final List<CaptureSession> inFlightSessions = new ArrayList<>();
 
     private CaptureSession activeFrameSession;
+    private boolean attachedNonSessionHook;
     private volatile boolean hasArmed;
     private volatile boolean hasInFlight;
     private volatile boolean hasRetiredStaging;
@@ -54,6 +77,7 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
         if (completionDelayFrames < 0) {
             throw new IllegalArgumentException("completionDelayFrames must be >= 0: " + completionDelayFrames);
         }
+        this.stagingOps = Objects.requireNonNull(stagingOps, "stagingOps");
         this.stagingPool = new CaptureStagingPool(stagingOps, Math.max(1, completionDelayFrames));
         this.temporalBurstRecorder = new TemporalBurstRecorder(stagingOps, Math.max(1, completionDelayFrames));
         this.captureSink = new FrameCaptureCommandSink(stagingPool);
@@ -92,6 +116,21 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
         return temporalBurstRecorder;
     }
 
+    /** @return underlying staging buffer allocator ops shared with companion background recorders. */
+    public CaptureStagingPool.StagingOps stagingOps() {
+        return stagingOps;
+    }
+
+    /** @return configured N+k async readback completion delay in frames. */
+    public int completionDelayFrames() {
+        return completionDelayFrames;
+    }
+
+    /** Registers or clears an optional passive {@link BackgroundRecorder} (closed with this coordinator). */
+    public void setBackgroundRecorder(BackgroundRecorder recorder) {
+        this.backgroundRecorder = recorder;
+    }
+
     /** @return {@code true} if any capture session is awaiting N+3 GPU completion. */
     public boolean hasInFlightCapture() {
         return hasInFlight;
@@ -103,6 +142,10 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
      */
     public void pollCompleted(long currentFrameIndex) {
         temporalBurstRecorder.pollCompleted(currentFrameIndex);
+        BackgroundRecorder bg = backgroundRecorder;
+        if (bg != null) {
+            bg.pollCompleted(currentFrameIndex);
+        }
         if (!hasInFlight && !hasRetiredStaging) {
             return;
         }
@@ -163,7 +206,7 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
         beginWorldFrame(frameIndex, cmd, runtime, sizing, target, null);
     }
 
-    /** Production World-frame entry point supporting both cold-path captures and zero-stall temporal bursts. */
+    /** Production World-frame entry point supporting cold-path captures, temporal bursts, and background watch. */
     public void beginWorldFrame(
             long frameIndex,
             VkCommandBuffer cmd,
@@ -172,36 +215,49 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
             ComputeOutputTarget target,
             TemporalBurstRecorder.FrameTelemetrySupplier burstTelemetry
     ) {
+        attachedNonSessionHook = false;
         if (temporalBurstRecorder.isRecording()) {
             vulkanCopyRecorder.bind(cmd, null);
             temporalBurstRecorder.bindLiveFrame(frameIndex, sizing, target, vulkanCopyRecorder, burstTelemetry);
             runtime.setPassBoundaryCaptureHook(temporalBurstRecorder.captureHook());
+            attachedNonSessionHook = true;
             return;
         }
-        if (!hasArmed) {
-            return;
+        if (hasArmed) {
+            CaptureSession session = dequeueArmed();
+            if (session != null) {
+                session.bindFrame(frameIndex, sizing.width(), sizing.height(), target.colorPrecision(), sizing.hiZMipCount());
+                session.runOnFrameBound();
+                CapturePassTimestampRecorder.TimestampSlot tsSlot =
+                        passTimestampRecorder.beginWorldFrame(cmd, stagingPool, frameIndex);
+                session.setTimestampSlot(tsSlot);
+                vulkanCopyRecorder.bind(cmd, passTimestampRecorder);
+                captureSink.bind(session, sizing, target, vulkanCopyRecorder);
+                activeFrameSession = session;
+                runtime.setPassBoundaryCaptureHook(captureSink);
+                return;
+            }
         }
-        CaptureSession session = dequeueArmed();
-        if (session == null) {
-            return;
+        BackgroundRecorder bg = backgroundRecorder;
+        if (bg != null && bg.isArmed()) {
+            vulkanCopyRecorder.bind(cmd, null);
+            PassBoundaryCaptureHook bgHook = bg.bindFrame(frameIndex, sizing, target, vulkanCopyRecorder);
+            if (bgHook != null) {
+                runtime.setPassBoundaryCaptureHook(bgHook);
+                attachedNonSessionHook = true;
+            } else {
+                vulkanCopyRecorder.unbind();
+            }
         }
-        session.bindFrame(frameIndex, sizing.width(), sizing.height(), target.colorPrecision(), sizing.hiZMipCount());
-        session.runOnFrameBound();
-        CapturePassTimestampRecorder.TimestampSlot tsSlot =
-                passTimestampRecorder.beginWorldFrame(cmd, stagingPool, frameIndex);
-        session.setTimestampSlot(tsSlot);
-        vulkanCopyRecorder.bind(cmd, passTimestampRecorder);
-        captureSink.bind(session, sizing, target, vulkanCopyRecorder);
-        activeFrameSession = session;
-        runtime.setPassBoundaryCaptureHook(captureSink);
     }
 
     /** Production World-frame completion point detaching the capture hook and moving the session in-flight. */
     public void endWorldFrame(long frameIndex, VmaVulkanRuntime runtime) {
         if (activeFrameSession == null || !activeFrameSession.isBoundToFrame(frameIndex)) {
-            if (temporalBurstRecorder.isBusy()) {
+            if (attachedNonSessionHook || temporalBurstRecorder.isBusy()) {
                 runtime.setPassBoundaryCaptureHook(null);
                 vulkanCopyRecorder.unbind();
+                attachedNonSessionHook = false;
             }
             return;
         }
@@ -351,6 +407,11 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
             inFlightSessions.clear();
             activeFrameSession = null;
             temporalBurstRecorder.close();
+            BackgroundRecorder bg = backgroundRecorder;
+            backgroundRecorder = null;
+            if (bg != null) {
+                bg.close();
+            }
             hasArmed = false;
             hasInFlight = false;
             hasRetiredStaging = false;

@@ -239,6 +239,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         this.frameVramAuditService = new ClientFrameVramAuditService(
                 this.framePipeline, this.captureService::captureCoordinator);
         this.captureService.setDiagnosticCollaborators(this::statusJson, () -> this.pixelXRayService);
+        this.captureService.setAutomationHost(this);
         this.reproExportService = new ClientReproExportService(
                 gameDir, this.framePipeline, this.captureService::captureCoordinator, resourcePackAssets);
         this.actionDispatcher = new AutomationActionDispatcher(this);

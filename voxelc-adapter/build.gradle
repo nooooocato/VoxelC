@@ -193,6 +193,10 @@ def applyAutomationRunConfig = { runCfg ->
     if (!e2aParentPidProp.isEmpty()) {
         runCfg.property('voxelc.e2a.parentPid', e2aParentPidProp)
     }
+    String debugWatchProp = propOrSys('voxelc.debug.watch', 'debugWatch', '').trim()
+    if (!debugWatchProp.isEmpty()) {
+        runCfg.property('voxelc.debug.watch', debugWatchProp)
+    }
     if (automationEnabled) {
         runCfg.property('voxelc.automation', 'true')
         runCfg.property('voxelc.automationSize', "${autoWidth}x${autoHeight}")

@@ -3,6 +3,7 @@ package dev.voxelc.adapter.render;
 import dev.voxelc.adapter.lod.AdapterHorizonArenaPort;
 import dev.voxelc.adapter.lod.VclodPyramidDataSource;
 import dev.voxelc.lod.control.ColumnEmptyMaskView;
+import dev.voxelc.lod.control.CutSetDelta;
 import dev.voxelc.lod.control.CutSetSolverPacingState;
 import dev.voxelc.lod.control.DualWatermarkPressureController;
 import dev.voxelc.lod.control.LodDesiredField;
@@ -95,6 +96,11 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private int lastHorizonStepViewportH = -1;
     private boolean lastHorizonStepZoomActive;
     private float lastHorizonStepClipmapLodScale = Float.NaN;
+    private volatile int lastCutSetUploads;
+    private volatile int lastCutSetHides;
+    private volatile int lastCutSetUnhides;
+    private volatile int lastCutSetRetires;
+    private volatile boolean lastCapacityRollback;
 
     private VmaRegionArena arena;
     private int allocatedQuadSlots;
@@ -458,8 +464,19 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         NestedMonotoneResidencyController.StepResult step = null;
         if (canSkipSteadyStep) {
             arena.drainDeferredFrees(frameIndex);
+            lastCutSetUploads = 0;
+            lastCutSetHides = 0;
+            lastCutSetUnhides = 0;
+            lastCutSetRetires = 0;
+            lastCapacityRollback = false;
         } else {
             step = horizonController.stepFrame(frameIndex, camera, l0Mask, pyramidDataSource);
+            CutSetDelta emitted = step.emittedDelta();
+            lastCutSetUploads = emitted.uploads().size();
+            lastCutSetHides = emitted.hideCount();
+            lastCutSetUnhides = emitted.unhideCount();
+            lastCutSetRetires = emitted.retireCount();
+            lastCapacityRollback = step.capacityRollbackExecuted();
             lastHorizonStepCamX = camera.camX();
             lastHorizonStepCamZ = camera.camZ();
             lastHorizonStepDataRev = dataRev;
@@ -510,6 +527,29 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
 
     int horizonDormantParentCount() {
         return horizonController.cache().telemetrySnapshot().dormantHiddenNodeCount();
+    }
+
+    GpuRenderSession.HorizonWatchTelemetry snapshotHorizonWatchTelemetry() {
+        PyramidResidencyCache cache = horizonController.cache();
+        PyramidResidencyCache.CacheTelemetrySnapshot snap = cache.telemetrySnapshot();
+        int[] lodCounts = new int[3];
+        cache.fillActiveSuperLodCounts(lodCounts);
+        return new GpuRenderSession.HorizonWatchTelemetry(
+                snap.worldEpoch(),
+                snap.activeNodeCount(),
+                snap.dormantHiddenNodeCount(),
+                snap.retiringQuarantineNodeCount(),
+                snap.activeL1_1mCount(),
+                snap.activeL1_2mCount(),
+                lodCounts[0],
+                lodCounts[1],
+                lodCounts[2],
+                lastCutSetUploads,
+                lastCutSetHides,
+                lastCutSetUnhides,
+                lastCutSetRetires,
+                lastCapacityRollback,
+                isHorizonAdmissionPaused());
     }
 
     boolean isHorizonAdmissionPaused() {

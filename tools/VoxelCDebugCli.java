@@ -183,6 +183,7 @@ public final class VoxelCDebugCli {
                 case "diagnose" -> handleDiagnose(http, port, subArgs, out, err);
                 case "xray" -> handleXRay(http, port, subArgs, out, err);
                 case "frame-audit" -> ProbeCommand.handleFrameAudit(http, port, subArgs, out, err);
+                case "watch" -> WatchCommand.handleWatch(http, port, subArgs, out, err);
                 case "probe" -> ProbeCommand.handleProbe(http, port, subArgs, out, err);
                 case "semantic-probe" -> ProbeCommand.handleSemanticProbe(http, port, subArgs, out, err);
                 case "watertight-probe" -> ProbeCommand.handleWatertightProbe(http, port, subArgs, out, err);
@@ -1176,6 +1177,8 @@ public final class VoxelCDebugCli {
                   frame-audit [--label L] [--strict] [--strict360] [--xray-first]
                                                          Single-frame full-screen VIS_BUFFER, VRAM & R0_xz audit (--strict360 disables RD>=24 waiver)
                   probe [--spec F | --frames N --yaw-rate D ...] Zero-stall 720p single-slab temporal burst oscilloscope
+                  watch arm|status|dump|wait|stop [--preset world_join|anomaly] [--triggers t1,t2] [--stride N] [--frames N] [--auto-freeze]
+                                                         Always-on circular black-box flight recorder & oscilloscope trigger filmstrip exporter
                   e2a-plan [--base <sha> | --files f1,f2]Deterministic changed-file 4-lane E2A classifier (T-A/T-B/T-C/T-P)
                   e2a-run [--warm-iter] [--reuse-running] [--nonce U] [--rd N] [--scene a,b,...] [--no-fail-fast]
                                                          Orchestrated Lane-2 VVL E2A (fail-fast default; --warm-iter keeps warm client alive)

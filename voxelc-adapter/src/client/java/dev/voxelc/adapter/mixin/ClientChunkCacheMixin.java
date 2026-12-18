@@ -30,6 +30,9 @@ public abstract class ClientChunkCacheMixin {
     private ClientLevel level;
 
     @Unique
+    private boolean voxelc$hasViewCenter;
+
+    @Unique
     private int voxelc$lastViewCenterX;
 
     @Unique
@@ -73,6 +76,12 @@ public abstract class ClientChunkCacheMixin {
      */
     @Inject(method = "updateViewCenter", at = @At("HEAD"))
     private void voxelc$beforeUpdateViewCenter(int newX, int newZ, CallbackInfo ci) {
+        if (!this.voxelc$hasViewCenter) {
+            this.voxelc$hasViewCenter = true;
+            this.voxelc$lastViewCenterX = newX;
+            this.voxelc$lastViewCenterZ = newZ;
+            return;
+        }
         int prevX = this.voxelc$lastViewCenterX;
         int prevZ = this.voxelc$lastViewCenterZ;
         this.voxelc$lastViewCenterX = newX;

@@ -24,35 +24,64 @@ public final class LiveColumnArchivePolicy {
     }
 
     /**
-     * Minimum Chebyshev chunk jump in {@code ClientChunkCache.updateViewCenter} treated as a true
-     * teleport (ignoring normal 1..4-chunk server catch-up steps during 90 m/s continuous flight).
+     * Minimum Chebyshev chunk shift in {@code ClientChunkCache.updateViewCenter} that can push
+     * loaded trailing columns outside {@code storage.inRange(cx, cz)} before Vanilla {@code drop()}
+     * runs (causing {@code drop()} to return early without {@code ClientLevel.unload()} while
+     * {@code queueLightRemoval()} still wipes lighting).
      */
-    public static final int VIEW_CENTER_TELEPORT_MIN_CHEB = 8;
+    public static final int VIEW_CENTER_TELEPORT_MIN_CHEB = 1;
 
     /**
-     * Returns {@code true} when a {@code ClientChunkCache.updateViewCenter} jump represents a true
-     * teleport that will push loaded chunks outside {@code storage.inRange(cx, cz)} before
-     * {@code ClientChunkCache.drop()} and {@code queueLightRemoval()} run.
+     * Returns {@code true} for any non-zero {@code ClientChunkCache.updateViewCenter} shift so
+     * trailing columns leaving {@code storage.inRange(cx, cz)} are archived read-only before
+     * {@code viewCenterX/Z} mutates.
      */
     public static boolean shouldArchiveOnViewCenterShift(int prevX, int prevZ, int newX, int newZ) {
         return Math.max(Math.abs(newX - prevX), Math.abs(newZ - prevZ)) >= VIEW_CENTER_TELEPORT_MIN_CHEB;
     }
 
     /**
-     * Visits every column inside the previous {@code storageRadius} square that will fall strictly
+     * Visits every column inside the previous {@code storageRadius} square that falls strictly
      * outside the new {@code storageRadius} square once {@code updateViewCenter(newX, newZ)} writes
-     * {@code viewCenterX/Z}.
+     * {@code viewCenterX/Z}, in strict {@code O(shift * storageRadius)} time with zero duplicates.
      */
     public static void forEachOutOfRangeColumnOnViewCenterShift(
             int prevX, int prevZ, int newX, int newZ, int storageRadius, ChunkCoordConsumer consumer) {
         if (consumer == null || storageRadius <= 0 || !shouldArchiveOnViewCenterShift(prevX, prevZ, newX, newZ)) {
             return;
         }
-        for (int cz = prevZ - storageRadius; cz <= prevZ + storageRadius; cz++) {
-            for (int cx = prevX - storageRadius; cx <= prevX + storageRadius; cx++) {
-                if (Math.max(Math.abs(cx - newX), Math.abs(cz - newZ)) > storageRadius) {
+        int minX = prevX - storageRadius;
+        int maxX = prevX + storageRadius;
+        int minZ = prevZ - storageRadius;
+        int maxZ = prevZ + storageRadius;
+        int overlapMinX = Math.max(minX, newX - storageRadius);
+        int overlapMaxX = Math.min(maxX, newX + storageRadius);
+        int overlapMinZ = Math.max(minZ, newZ - storageRadius);
+        int overlapMaxZ = Math.min(maxZ, newZ + storageRadius);
+        if (overlapMinX > overlapMaxX || overlapMinZ > overlapMaxZ) {
+            for (int cz = minZ; cz <= maxZ; cz++) {
+                for (int cx = minX; cx <= maxX; cx++) {
                     consumer.accept(cx, cz);
                 }
+            }
+            return;
+        }
+        for (int cz = minZ; cz <= maxZ; cz++) {
+            for (int cx = minX; cx < overlapMinX; cx++) {
+                consumer.accept(cx, cz);
+            }
+            for (int cx = overlapMaxX + 1; cx <= maxX; cx++) {
+                consumer.accept(cx, cz);
+            }
+        }
+        for (int cz = minZ; cz < overlapMinZ; cz++) {
+            for (int cx = overlapMinX; cx <= overlapMaxX; cx++) {
+                consumer.accept(cx, cz);
+            }
+        }
+        for (int cz = overlapMaxZ + 1; cz <= maxZ; cz++) {
+            for (int cx = overlapMinX; cx <= overlapMaxX; cx++) {
+                consumer.accept(cx, cz);
             }
         }
     }

@@ -48,13 +48,34 @@ final class LiveColumnArchivePolicyTest {
         int storageRadius = LiveColumnArchivePolicy.calculateClientStorageRadius(12);
         assertEquals(15, storageRadius);
 
-        // Normal 1..4-chunk walk/flight server catch-ups do not trigger teleport sweep.
-        assertFalse(LiveColumnArchivePolicy.shouldArchiveOnViewCenterShift(0, 0, 1, 0));
-        assertFalse(LiveColumnArchivePolicy.shouldArchiveOnViewCenterShift(0, 0, 4, 0));
-        Set<Long> walkCols = new HashSet<>();
-        LiveColumnArchivePolicy.forEachOutOfRangeColumnOnViewCenterShift(
-                0, 0, 4, 0, storageRadius, (cx, cz) -> walkCols.add(PackedNodeKey.columnKey(0, cx, cz)));
-        assertTrue(walkCols.isEmpty());
+        // Zero-move is a no-op; ANY >= 1-chunk view-center shift (including 1..7-chunk fast-flight server
+        // catch-ups) MUST enumerate the exact trailing strip leaving storage.inRange() before drop() skips it!
+        assertFalse(LiveColumnArchivePolicy.shouldArchiveOnViewCenterShift(0, 0, 0, 0));
+        assertTrue(LiveColumnArchivePolicy.shouldArchiveOnViewCenterShift(0, 0, 1, 0));
+        assertTrue(LiveColumnArchivePolicy.shouldArchiveOnViewCenterShift(0, 0, -3, 0));
+        assertTrue(LiveColumnArchivePolicy.shouldArchiveOnViewCenterShift(0, 0, -6, 0));
+
+        // Exhaustive exact-partition + 0-duplicate parity against naive O(R^2) across 1, 3, 6, diagonal, and teleport shifts.
+        int[][] shifts = {{0, 0, 1, 0}, {0, 0, -3, 0}, {0, 0, -6, 0}, {5, -7, 3, -4}, {0, 56, 0, 0}};
+        for (int[] s : shifts) {
+            Set<Long> actual = new HashSet<>();
+            int[] visitCount = {0};
+            LiveColumnArchivePolicy.forEachOutOfRangeColumnOnViewCenterShift(
+                    s[0], s[1], s[2], s[3], storageRadius, (cx, cz) -> {
+                        visitCount[0]++;
+                        actual.add(PackedNodeKey.columnKey(0, cx, cz));
+                    });
+            Set<Long> expected = new HashSet<>();
+            for (int cz = s[1] - storageRadius; cz <= s[1] + storageRadius; cz++) {
+                for (int cx = s[0] - storageRadius; cx <= s[0] + storageRadius; cx++) {
+                    if (Math.max(Math.abs(cx - s[2]), Math.abs(cz - s[3])) > storageRadius) {
+                        expected.add(PackedNodeKey.columnKey(0, cx, cz));
+                    }
+                }
+            }
+            assertEquals(expected.size(), visitCount[0], "Must visit each out-of-range column exactly once");
+            assertEquals(expected, actual, "Out-of-range strip must match exact storage.inRange() complement");
+        }
 
         // Teleport from Leg C (0, 56) back to Leg D (0, 0) visits every column in the (0, 56) +/- 15 square.
         assertTrue(LiveColumnArchivePolicy.shouldArchiveOnViewCenterShift(0, 56, 0, 0));

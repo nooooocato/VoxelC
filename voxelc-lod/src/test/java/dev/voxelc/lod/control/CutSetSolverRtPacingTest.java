@@ -1005,5 +1005,31 @@ final class CutSetSolverRtPacingTest {
         pacing.advanceRefineCursor(1_536, 464, 2_000);
         assertFalse(pacing.hasRefineRemainingInCycle(),
                 "Refine cycle must terminate cleanly when both passes hit 0");
+
+        // Regression: when Pass 1 finishes in 1 slice while Pass 2 still has entries remaining,
+        // a truncated commit (lastCoarsenTruncated / lastRefineHadPending) MUST re-enable Pass 1
+        // on the next frame instead of silently abandoning uncommitted dormant-super coarsens/refines!
+        LodDesiredField.CameraFieldInput c = cam(0.0, 0.0, 8, 128, 4, false);
+        LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(c);
+        DualWatermarkPressureController.ControlDirective normalDir =
+                new DualWatermarkPressureController.ControlDirective(
+                        1L, false, false, false, 64, 0, true, true, 0.3, 0.3, 1.0);
+        assertEquals(500, pacing.beginDormantSuperCoarsenSlice(500, false));
+        pacing.advanceDormantSuperCoarsenCursor(0, 500, 500);
+        assertEquals(1_024, pacing.beginCoarsenSlice(3_000, false));
+        pacing.advanceCoarsenCursor(0, 1_024, 3_000);
+        pacing.recordCoarsenSweep(c, radii, true); // commit phase truncated!
+        assertTrue(pacing.shouldRunFullCoarsenSweep(c, radii, normalDir, false));
+        assertEquals(500, pacing.beginDormantSuperCoarsenSlice(500, false),
+                "Truncated coarsen commit must re-enable Pass 1 dormantSupers on the next frame");
+
+        assertEquals(400, pacing.beginSuperRefineSlice(400, false));
+        pacing.advanceSuperRefineCursor(0, 400, 400);
+        assertEquals(768, pacing.beginRefineSlice(2_000, false));
+        pacing.advanceRefineCursor(0, 768, 2_000);
+        pacing.recordRefineSweep(c, radii, 1L, 1L, true); // commit phase had pending!
+        assertTrue(pacing.shouldRunPacedRefineSweep(c, radii, 1L, 1L, false, false));
+        assertEquals(400, pacing.beginSuperRefineSlice(400, false),
+                "Pending refine commit must re-enable Pass A activeSupers on the next frame");
     }
 }

@@ -984,7 +984,12 @@ public final class CutSetSolverPacingState {
             fine1mCoarsenDoneInCycle = false;
             return true;
         }
-        if (lastCoarsenTruncated || hasCoarsenRemainingInCycle() || isFastFlightBudgetOverrideActive()) {
+        if (lastCoarsenTruncated) {
+            dormantCoarsenDoneInCycle = false;
+            fine1mCoarsenDoneInCycle = false;
+            return true;
+        }
+        if (hasCoarsenRemainingInCycle() || isFastFlightBudgetOverrideActive()) {
             return true;
         }
         skippedCoarsenSweeps++;
@@ -1037,12 +1042,12 @@ public final class CutSetSolverPacingState {
             fine1mRefineDoneInCycle = false;
             return true;
         }
-        if (cacheVersion != lastRefineCacheVersion) {
+        if (cacheVersion != lastRefineCacheVersion || lastRefineHadPending) {
             superRefineDoneInCycle = false;
             fine1mRefineDoneInCycle = false;
             return true;
         }
-        if (lastRefineHadPending || hasRefineRemainingInCycle()) {
+        if (hasRefineRemainingInCycle()) {
             return true;
         }
         skippedRefineSweeps++;

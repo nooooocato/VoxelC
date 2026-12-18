@@ -42,7 +42,7 @@ public final class VclodV5Codec {
     /** Binary v5 schema version. */
     public static final int FORMAT_VERSION = 5;
     /** Current topology / binary geometry epoch (bump only on breaking geometry layout changes). */
-    public static final int CURRENT_GEOMETRY_EPOCH = 11;
+    public static final int CURRENT_GEOMETRY_EPOCH = 12;
     /** Linear quantization step for 2 B {@code (delta_xz, delta_y)} geometric error ({@code 0.125 m}). */
     public static final float DELTA_QUANT_STEP_METERS = 0.125f;
     /** Maximum representable quantized geometric error in meters ({@code 255 * 0.125 = 31.875 m}). */

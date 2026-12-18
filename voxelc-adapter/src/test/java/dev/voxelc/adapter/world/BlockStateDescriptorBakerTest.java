@@ -5,6 +5,7 @@ import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.schema.world.BlockStateDescriptorTable;
 import dev.voxelc.schema.world.BlockStateFlagBit;
+import dev.voxelc.schema.world.DecoArchetype;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -447,5 +448,36 @@ final class BlockStateDescriptorBakerTest {
         assertEquals(0xFF7F7F7F,
                 BlockStateDescriptorBaker.resolveFallbackArgb(Blocks.STONE, stoneFlags, 0x807F7F7F),
                 "Opaque blocks must continue forcing 0xFF alpha");
+    }
+
+    @Test
+    void powderSnowClassifiesAsFullOpaqueCubeAndNeverSurfaceFloraOrTallRibbon() {
+        ResourcePackAssetContext assets = ResourcePackAssetContext.createDefault();
+        BlockStateDescriptorTable table = BlockStateDescriptorBaker.bakeFromRegistry(
+                assets.blockMaterials(), null, assets.activeStream1LodConfig(), assets.blockStateLookups());
+
+        int powderSnowId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.POWDER_SNOW.defaultBlockState());
+        assertTrue(table.hasFlag(powderSnowId, BlockStateFlagBit.FULL_OPAQUE_CUBE),
+                "POWDER_SNOW is a full 1x1x1 opaque snow cube and must set FULL_OPAQUE_CUBE");
+        assertTrue(table.hasFlag(powderSnowId, BlockStateFlagBit.FLUID_SOLID_OCCLUDES),
+                "POWDER_SNOW must set FLUID_SOLID_OCCLUDES");
+        assertTrue(table.hasFlag(powderSnowId, BlockStateFlagBit.SOIL_SUPPORT),
+                "POWDER_SNOW must set SOIL_SUPPORT");
+        assertFalse(table.hasFlag(powderSnowId, BlockStateFlagBit.SURFACE_FLORA),
+                "POWDER_SNOW must NEVER fall into the SURFACE_FLORA catch-all (causes white snow X-sheets)");
+        assertFalse(table.hasFlag(powderSnowId, BlockStateFlagBit.CUTOUT),
+                "POWDER_SNOW must NEVER carry CUTOUT");
+        assertEquals(DecoArchetype.NONE, DecoArchetype.fromFlags(table.flags(powderSnowId)),
+                "POWDER_SNOW must classify as DecoArchetype.NONE, never TALL_RIBBON");
+        assertEquals(1.0f, table.opaqueRatio(powderSnowId), 1e-4f,
+                "POWDER_SNOW must have opaqueRatio == 1.0f");
+        assertEquals(-1L, table.modelMask4x4x4(powderSnowId),
+                "POWDER_SNOW must have full 4x4x4 model mask (-1L) to avoid snowy-slope strata breaks");
+        assertEquals(0, table.faceTintMask6(powderSnowId),
+                "POWDER_SNOW must remain untinted across all 6 faces");
+        for (int d = 0; d < 6; d++) {
+            assertTrue(table.faceMat(powderSnowId, d) > 0,
+                    "POWDER_SNOW faceMat[" + d + "] must resolve to non-zero powder_snow sprite");
+        }
     }
 }

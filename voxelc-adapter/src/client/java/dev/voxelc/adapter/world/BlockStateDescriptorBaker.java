@@ -55,6 +55,7 @@ import net.minecraft.world.level.block.IronBarsBlock;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.NetherPortalBlock;
+import net.minecraft.world.level.block.PowderSnowBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.ScaffoldingBlock;
 import net.minecraft.world.level.block.SlabBlock;
@@ -578,7 +579,8 @@ public final class BlockStateDescriptorBaker {
     private static long classifyBlockFlags(
             BlockState state, Block block, Identifier blockId, BlockMaterialRegistry materials) {
         long flags = 0L;
-        if (state.canOcclude() && state.isCollisionShapeFullBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) {
+        if ((state.canOcclude() && state.isCollisionShapeFullBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO))
+                || block instanceof PowderSnowBlock) {
             flags |= BlockStateFlagBit.FULL_OPAQUE_CUBE.mask();
         }
         if (state.hasBlockEntity()) {
@@ -587,7 +589,7 @@ public final class BlockStateDescriptorBaker {
         if (state.isLightPermeable()) {
             flags |= BlockStateFlagBit.LIGHT_PERMEABLE.mask();
         }
-        if (state.isSolid()) {
+        if (state.isSolid() || block instanceof PowderSnowBlock) {
             flags |= BlockStateFlagBit.FLUID_SOLID_OCCLUDES.mask();
         }
         if (!state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty()) {

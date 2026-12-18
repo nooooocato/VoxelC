@@ -1148,10 +1148,10 @@ final class VclodV5CodecTest {
 
     @Test
     void geometryEpoch5DeltaXzYQuantizationRoundTripsAndStripsTierBits() {
-        assertEquals(11, VclodV5Codec.CURRENT_GEOMETRY_EPOCH,
-                "Epoch-11 unload pre-drop hook, ScalableLux hidden-sky & subterranean unloaded-rim fix must bump CURRENT_GEOMETRY_EPOCH to 11");
+        assertEquals(12, VclodV5Codec.CURRENT_GEOMETRY_EPOCH,
+                "Epoch-12 PowderSnowBlock solid-cube classification fix must bump CURRENT_GEOMETRY_EPOCH to 12");
         ByteBuffer legacyHdr = ByteBuffer.allocate(VclodV5Codec.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
-        VclodV5Codec.writeHeader(legacyHdr, 0, 9, 0x1111L, 1, 64, 0x2222);
+        VclodV5Codec.writeHeader(legacyHdr, 0, 11, 0x1111L, 1, 64, 0x2222);
         assertEquals(VclodV5Codec.HeaderStatus.HARD_DROP_GEOMETRY_EPOCH,
                 VclodV5Codec.parseAndValidateHeader(legacyHdr, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0x1111L).status());
 

@@ -113,13 +113,6 @@ final class CowSectionLightHaloPacker {
                     ncx, nsy, ncz, sx, sy, sz, dx, dy, dz, scratchPos, outHalo);
             return;
         }
-        if (manhattan == 2) {
-            packEdgeLightFromCache(
-                    lightCache, hasSkyLight, skyListener, blockListener,
-                    carry.resolved, carry.skyDl, carry.uniformSky,
-                    ncx, nsy, ncz, sx, sy, sz, dx, dy, dz, scratchPos, outHalo);
-            return;
-        }
         DataLayer directSky = (hasSkyLight && skyListener != null)
                 ? getSkyLayerCached(lightCache, skyListener, ncx, nsy, ncz) : null;
         DataLayer skyDl = null;
@@ -205,81 +198,6 @@ final class CowSectionLightHaloPacker {
         int idx = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE
                 + (lz + 1) * VoxelSectionSnapshot.HALO_DIM + lx + 1;
         outHalo[idx] = (byte) ((sky << 4) | blk);
-    }
-
-    /**
-     * Zero-allocation 16-voxel section-edge light lookup ({@code manhattan == 2}): reuses any
-     * already-cached {@link DataLayer} in {@link FrameLightLayerCache} and falls back to direct
-     * {@link LayerLightEventListener#getLightValue} on cache miss instead of forcing ScalableLux
-     * {@code SWMRNibbleArray.toVanillaNibble()} {@code byte[2048]} copies for 16 border voxels.
-     */
-    static void packEdgeLightFromCache(
-            FrameLightLayerCache lightCache,
-            boolean hasSkyLight,
-            LayerLightEventListener skyListener,
-            LayerLightEventListener blockListener,
-            boolean skyAboveResolved,
-            DataLayer carriedSkyDl,
-            int carriedUniformSky,
-            int ncx, int nsy, int ncz,
-            int sx, int sy, int sz,
-            int dx, int dy, int dz,
-            BlockPos.MutableBlockPos pos,
-            byte[] outHalo) {
-        Object peekSky = (hasSkyLight && lightCache != null)
-                ? lightCache.peekSkyLayerFast(skyListener, ncx, nsy, ncz)
-                : FrameLightLayerCache.CACHE_MISS;
-        Object peekBlk = lightCache != null
-                ? lightCache.peekBlockLayerFast(blockListener, ncx, nsy, ncz)
-                : FrameLightLayerCache.CACHE_MISS;
-        boolean skyHit = peekSky != FrameLightLayerCache.CACHE_MISS;
-        DataLayer cachedSky = skyHit ? (DataLayer) peekSky : null;
-        boolean blkHit = peekBlk != FrameLightLayerCache.CACHE_MISS;
-        DataLayer cachedBlk = blkHit ? (DataLayer) peekBlk : null;
-        if (cachedBlk != null && cachedBlk.isDefinitelyFilledWith(0)) {
-            cachedBlk = null;
-        }
-        int lx0 = dx < 0 ? -1 : (dx > 0 ? 16 : 0);
-        int lx1 = dx < 0 ? -1 : (dx > 0 ? 16 : 15);
-        int ly0 = dy < 0 ? -1 : (dy > 0 ? 16 : 0);
-        int ly1 = dy < 0 ? -1 : (dy > 0 ? 16 : 15);
-        int lz0 = dz < 0 ? -1 : (dz > 0 ? 16 : 0);
-        int lz1 = dz < 0 ? -1 : (dz > 0 ? 16 : 15);
-        int baseX = sx << 4;
-        int baseY = sy << 4;
-        int baseZ = sz << 4;
-        for (int ly = ly0; ly <= ly1; ly++) {
-            int syLocal = ly & 15;
-            int yBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE;
-            for (int lz = lz0; lz <= lz1; lz++) {
-                int szLocal = lz & 15;
-                int rowBase = yBase + (lz + 1) * VoxelSectionSnapshot.HALO_DIM;
-                for (int lx = lx0; lx <= lx1; lx++) {
-                    int sxLocal = lx & 15;
-                    int sky;
-                    if (!hasSkyLight || skyListener == null) {
-                        sky = 0;
-                    } else if (cachedSky != null) {
-                        sky = cachedSky.get(sxLocal, syLocal, szLocal) & 0xF;
-                    } else if (skyHit && skyAboveResolved) {
-                        sky = carriedSkyDl != null ? (carriedSkyDl.get(sxLocal, 0, szLocal) & 0xF) : carriedUniformSky;
-                    } else {
-                        pos.set(baseX + lx, baseY + ly, baseZ + lz);
-                        sky = skyListener.getLightValue(pos) & 0xF;
-                    }
-                    int blk;
-                    if (blockListener == null) {
-                        blk = 0;
-                    } else if (blkHit) {
-                        blk = cachedBlk != null ? (cachedBlk.get(sxLocal, syLocal, szLocal) & 0xF) : 0;
-                    } else {
-                        pos.set(baseX + lx, baseY + ly, baseZ + lz);
-                        blk = blockListener.getLightValue(pos) & 0xF;
-                    }
-                    outHalo[rowBase + lx + 1] = (byte) ((sky << 4) | blk);
-                }
-            }
-        }
     }
 
     static void packNeighborLightResolved(

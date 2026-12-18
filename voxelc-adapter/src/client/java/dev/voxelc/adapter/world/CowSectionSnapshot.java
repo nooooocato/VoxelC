@@ -21,6 +21,7 @@ import net.minecraft.world.level.CardinalLighting;
 import net.minecraft.world.level.ColorResolver;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeSpecialEffects;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -533,13 +534,6 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                     if (chunk != null) {
                         if (manhattan >= 3) {
                             CowSectionLightHaloPacker.packCornerLightFromCache(
-                                    lightCache, hasSkyLight, skyListener, blockListener,
-                                    skyAboveResolved, carriedSkyDl, carriedUniformSky,
-                                    ncx, nsy, ncz, sx, sy, sz, dx, dy, dz, edgeLightPos, packedLightHalo);
-                            continue;
-                        }
-                        if (manhattan == 2) {
-                            CowSectionLightHaloPacker.packEdgeLightFromCache(
                                     lightCache, hasSkyLight, skyListener, blockListener,
                                     skyAboveResolved, carriedSkyDl, carriedUniformSky,
                                     ncx, nsy, ncz, sx, sy, sz, dx, dy, dz, edgeLightPos, packedLightHalo);
@@ -1407,17 +1401,36 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
         if (r == 0) {
             return sampleSingleBlockTint(wx, wy, wz, colorResolver);
         }
-        if (colorResolver == BiomeColors.FOLIAGE_COLOR_RESOLVER
-                || colorResolver == BiomeColors.WATER_COLOR_RESOLVER) {
-            int ly = wy - minBlockY;
-            Holder<Biome> h00 = sampleBiomeLocal(wx - r - minBlockX, ly, wz - r - minBlockZ);
-            Holder<Biome> h10 = sampleBiomeLocal(wx + r - minBlockX, ly, wz - r - minBlockZ);
-            Holder<Biome> h01 = sampleBiomeLocal(wx - r - minBlockX, ly, wz + r - minBlockZ);
-            Holder<Biome> h11 = sampleBiomeLocal(wx + r - minBlockX, ly, wz + r - minBlockZ);
-            if (h00 == h10 && h00 == h01 && h00 == h11) {
-                return (h00 != null && h00.isBound())
-                        ? colorResolver.getColor(h00.value(), wx, wz)
-                        : 0xFFFFFF;
+        if ((biomeDimXz == 1 || r <= 2)
+                && (colorResolver == BiomeColors.FOLIAGE_COLOR_RESOLVER
+                        || colorResolver == BiomeColors.WATER_COLOR_RESOLVER
+                        || colorResolver == BiomeColors.GRASS_COLOR_RESOLVER)) {
+            Holder<Biome> uniformBiome = null;
+            boolean uniform = false;
+            if (biomeDimXz == 1) {
+                uniformBiome = biomeGrid != null ? biomeGrid[0] : null;
+                uniform = true;
+            } else {
+                int ly = wy - minBlockY;
+                Holder<Biome> h00 = sampleBiomeLocal(wx - r - minBlockX, ly, wz - r - minBlockZ);
+                Holder<Biome> h10 = sampleBiomeLocal(wx + r - minBlockX, ly, wz - r - minBlockZ);
+                Holder<Biome> h01 = sampleBiomeLocal(wx - r - minBlockX, ly, wz + r - minBlockZ);
+                Holder<Biome> h11 = sampleBiomeLocal(wx + r - minBlockX, ly, wz + r - minBlockZ);
+                if (h00 == h10 && h00 == h01 && h00 == h11) {
+                    uniformBiome = h00;
+                    uniform = true;
+                }
+            }
+            if (uniform) {
+                if (uniformBiome == null || !uniformBiome.isBound()) {
+                    return 0xFFFFFF;
+                }
+                Biome biome = uniformBiome.value();
+                if (colorResolver != BiomeColors.GRASS_COLOR_RESOLVER
+                        || biome.getSpecialEffects().grassColorModifier()
+                                != BiomeSpecialEffects.GrassColorModifier.SWAMP) {
+                    return colorResolver.getColor(biome, wx, wz);
+                }
             }
         }
         int sumR = 0;

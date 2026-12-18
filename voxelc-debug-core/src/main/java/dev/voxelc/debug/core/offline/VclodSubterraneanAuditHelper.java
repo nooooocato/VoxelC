@@ -59,6 +59,8 @@ final class VclodSubterraneanAuditHelper {
         int cx = PackedNodeKey.originSectionX(nk);
         int sy = PackedNodeKey.originSectionY(nk);
         int cz = PackedNodeKey.originSectionZ(nk);
+        int gridDim = node.fine1m() ? 16 : 8;
+        int outerMax = gridDim - 1;
         boolean nonBottomSky15 = false;
         int east = 0;
         int west = 0;
@@ -70,11 +72,29 @@ final class VclodSubterraneanAuditHelper {
             if (dir != QuadDirection.DOWN.dir() && QuadData.unpackMacroSky4(w0) == 15) {
                 nonBottomSky15 = true;
             }
+            int cx0 = w0 & 0xF;
+            int cz0 = (w0 >>> 8) & 0xF;
             switch (dir) {
-                case 0 -> east++;
-                case 1 -> west++;
-                case 4 -> south++;
-                case 5 -> north++;
+                case 0 -> {
+                    if (cx0 == outerMax) {
+                        east++;
+                    }
+                }
+                case 1 -> {
+                    if (cx0 == 0) {
+                        west++;
+                    }
+                }
+                case 4 -> {
+                    if (cz0 == outerMax) {
+                        south++;
+                    }
+                }
+                case 5 -> {
+                    if (cz0 == 0) {
+                        north++;
+                    }
+                }
                 default -> { }
             }
         }

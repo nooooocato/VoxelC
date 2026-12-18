@@ -250,6 +250,17 @@ final class ColdRandomFlightOracleTest {
             assertTrue(srv.captureCalls.get() >= 6, "Must capture shaded screenshot for every FreeCam vista");
             assertTrue(Files.isRegularFile(outDir.resolve("manifest.json")),
                     "FreeCam explorer must emit manifest.json for Visual QA subagent");
+            String manifestText = Files.readString(outDir.resolve("manifest.json"), StandardCharsets.UTF_8);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> manifest = (Map<String, Object>) miniJsonParse.invoke(null, manifestText);
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> captures = (List<Map<String, Object>>) manifest.get("captures");
+            assertEquals(6, captures.size());
+            for (Map<String, Object> cap : captures) {
+                String imgPath = String.valueOf(cap.get("imagePath"));
+                assertFalse(imgPath.isBlank(), "manifest.json must copy and record non-empty imagePath from outputDir");
+                assertTrue(Files.isRegularFile(Path.of(imgPath)), "Copied FreeCam screenshot must exist: " + imgPath);
+            }
         }
     }
 
@@ -314,7 +325,7 @@ final class ColdRandomFlightOracleTest {
                 Path capDir = outDir.resolve("mock_cap_" + idx);
                 Files.createDirectories(capDir);
                 Files.write(capDir.resolve("shaded.png"), new byte[]{(byte) 0x89, 'P', 'N', 'G'});
-                reply(ex, "{\"ok\":true,\"captureDir\":" + "\"" + capDir.toString().replace("\\", "\\\\") + "\"}");
+                reply(ex, "{\"ok\":true,\"outputDir\":" + "\"" + capDir.toString().replace("\\", "\\\\") + "\"}");
             });
         }
 

@@ -472,6 +472,66 @@ final class VclodOfflineAnalyzerTest {
         assertFalse(audit.passed(), "Audit must fail when any of the 3 subterranean/checkerboard defects occur");
     }
 
+    @Test
+    void auditIgnoresInteriorSlantedCaveWallsWhileStillFlaggingOuterBorderRimAsymmetry(@TempDir Path dir)
+            throws Exception {
+        Path pyramid = dir.resolve("pyramid_v5");
+        List<VclodV5Codec.PageNodeEntry> interiorCaveL1 = new ArrayList<>();
+        List<VclodV5Codec.PageNodeEntry> outerRimL1 = new ArrayList<>();
+
+        for (int cz = 0; cz < 8; cz++) {
+            for (int cx = 0; cx < 8; cx++) {
+                // Page (0,0): slanted interior lush-cave walls at cx0=3 (strictly interior, NOT chunk border cx0==0)
+                interiorCaveL1.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.packLod0(cx, -2, cz), (byte) 1, (byte) 0xFF, (byte) 0x00, (short) 0,
+                        (short) -32, (short) -17, new int[0], new int[0], new int[]{0}, new byte[0], false));
+                interiorCaveL1.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.packLod0(cx, -1, cz), (byte) 1, (byte) 0xFF, (byte) 0x00, (short) 0,
+                        (short) -16, (short) -1, new int[0], new int[0], new int[]{0}, new byte[0], false));
+                interiorCaveL1.add(makeSectionNode(1, 0, cx, 4, cz, (byte) 0xF0, false, false, 7));
+                int[] interiorVq = new int[4 * 2];
+                for (int k = 0; k < 4; k++) {
+                    interiorVq[k * 2] = QuadData.packWord0Raw(3, k * 2, 2, 2, 2, QuadDirection.WEST.dir(), 0x00, false);
+                    interiorVq[k * 2 + 1] = QuadData.packWord1Raw(1, false, false, 0, 0);
+                }
+                interiorCaveL1.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.packLod0(cx, -3, cz), (byte) 1, (byte) 0x00, (byte) 0x00, (short) 0x7FFF,
+                        (short) -48, (short) -33, interiorVq, new int[0], new int[]{0, 0xFF808080}, new byte[0], false));
+
+                // Page (1,0): true unilateral outer chunk-border EAST walls at cx0=7 (gridDim - 1)
+                int ox = 16 + cx;
+                outerRimL1.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.packLod0(ox, -2, cz), (byte) 1, (byte) 0xFF, (byte) 0x00, (short) 0,
+                        (short) -32, (short) -17, new int[0], new int[0], new int[]{0}, new byte[0], false));
+                outerRimL1.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.packLod0(ox, -1, cz), (byte) 1, (byte) 0xFF, (byte) 0x00, (short) 0,
+                        (short) -16, (short) -1, new int[0], new int[0], new int[]{0}, new byte[0], false));
+                outerRimL1.add(makeSectionNode(1, 0, ox, 4, cz, (byte) 0xF0, false, false, 7));
+                int[] rimVq = new int[4 * 2];
+                for (int k = 0; k < 4; k++) {
+                    rimVq[k * 2] = QuadData.packWord0Raw(7, k * 2, 2, 2, 2, QuadDirection.EAST.dir(), 0x00, false);
+                    rimVq[k * 2 + 1] = QuadData.packWord1Raw(1, false, false, 0, 0);
+                }
+                outerRimL1.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.packLod0(ox, -3, cz), (byte) 1, (byte) 0x00, (byte) 0x00, (short) 0x7FFF,
+                        (short) -48, (short) -33, rimVq, new int[0], new int[]{0, 0xFF808080}, new byte[0], false));
+            }
+        }
+
+        writePackFile(pyramid, "pack_0000.vclod5", List.of(
+                encodeSegmentRecord(1, 0, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, interiorCaveL1),
+                encodeSegmentRecord(1, 1, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, outerRimL1),
+                encodeSegmentRecord(2, 0, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L,
+                        List.of(makeSectionNode(2, 2, 0, 0, 0, (byte) 0xF0, false, false, 15))),
+                encodeSegmentRecord(2, 1, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L,
+                        List.of(makeSectionNode(2, 2, 16, 0, 0, (byte) 0xF0, false, false, 15)))));
+
+        VclodOfflineAnalyzer.AuditReport audit = VclodOfflineAnalyzer.audit(VclodPackReader.readDirectory(dir), 1L);
+        assertEquals(1, audit.unloadedRimWallAsymmetryCount(),
+                "Interior slanted cave walls (page 0,0) must not false-positive, while outer-border EAST rim (page 1,0) must fail: "
+                        + audit.toJson());
+    }
+
     private static VclodV5Codec.PageNodeEntry makeSectionNodeWithDelta(
             int lodLevel, int nodeShift, int ox, int oy, int oz,
             int deltaXzU8, int deltaYU8, boolean hasDeltaFields) {

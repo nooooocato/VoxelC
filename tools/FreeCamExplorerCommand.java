@@ -244,7 +244,10 @@ final class FreeCamExplorerCommand {
         }
         try {
             Map<String, Object> root = CliSupport.parseJsonObject(captureResponseBody);
-            String capDirStr = CliSupport.jsonStr(root, "captureDir", "");
+            String capDirStr = CliSupport.jsonStr(root, "outputDir", "");
+            if (capDirStr.isBlank()) {
+                capDirStr = CliSupport.jsonStr(root, "captureDir", "");
+            }
             if (capDirStr.isBlank()) {
                 return "";
             }

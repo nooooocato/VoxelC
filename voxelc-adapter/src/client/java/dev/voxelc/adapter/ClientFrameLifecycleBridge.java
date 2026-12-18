@@ -239,6 +239,14 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
+    /** Proactively triggers background {@code L4} skeleton pre-warm when the initial view center packet arrives. */
+    public static void onInitialViewCenter(int chunkX, int chunkZ) {
+        VoxelCClientRuntime rt = activeRuntime;
+        if (rt != null) {
+            rt.onInitialViewCenter(chunkX, chunkZ);
+        }
+    }
+
     /** Synchronously resets VoxelC GPU state upon {@code GameRenderer.resetData} or level change. */
     public static void onClientLevelChanged(ClientLevel level) {
         VoxelCClientRuntime rt = activeRuntime;

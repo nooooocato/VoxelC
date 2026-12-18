@@ -63,6 +63,7 @@ final class VclodPyramidPageDecoder {
             ThreadLocal.withInitial(VclodPyramidDiskStore.ReaderScratch::new);
     private final AtomicBoolean closing;
     private final AtomicLong pyramidDataGeneration;
+    private final AtomicLong ramLoadGeneration;
     private final AtomicLong lod1PageDecodeCount = new AtomicLong();
     private final VclodEventQueue eventQueue;
     private final StoreProvider storeProvider;
@@ -70,10 +71,12 @@ final class VclodPyramidPageDecoder {
     VclodPyramidPageDecoder(
             AtomicBoolean closing,
             AtomicLong pyramidDataGeneration,
+            AtomicLong ramLoadGeneration,
             VclodEventQueue eventQueue,
             StoreProvider storeProvider) {
         this.closing = closing;
         this.pyramidDataGeneration = pyramidDataGeneration;
+        this.ramLoadGeneration = ramLoadGeneration;
         this.eventQueue = eventQueue;
         this.storeProvider = storeProvider;
     }
@@ -160,6 +163,9 @@ final class VclodPyramidPageDecoder {
         }
         VclodSuperNodePageCache.CachedSuperNodePage page = VclodSuperNodePageCache.loadPage(
                 scope, store, lodLevel, pageX, pageZ, readerScratch.get(), uvLookup, uvEpoch, camChunkX, camChunkZ);
+        if (page != null && page != VclodSuperNodePageCache.CachedSuperNodePage.EMPTY) {
+            ramLoadGeneration.incrementAndGet();
+        }
         eventQueue.recordSuperNodePageLoaded(VclodV5Codec.packPageKey(lodLevel, pageX, pageZ));
         return page;
     }
@@ -217,6 +223,7 @@ final class VclodPyramidPageDecoder {
                 if (fullMultiLod) {
                     page.fullLoadQueued.set(false);
                 }
+                ramLoadGeneration.incrementAndGet();
                 for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
                     eventQueue.recordRegionLoaded(page.quadrant(q).regionKey);
                 }

@@ -301,6 +301,129 @@ final class CutSetFallbackHandoffPlanner {
         }
     }
 
+    /**
+     * Atomically admits a {@code PARTIAL}-L0 straddling root and its recursive bootstrap subtree.
+     * Returns the number of uploaded nodes committed, or {@code 0} when deferred.
+     */
+    static int admitStraddlingPartialRoot(
+            RootHorizonGridScanner.RootCandidate cand,
+            int rootShift,
+            ResidencyTier rootTier,
+            int rootLod,
+            long frameIndex,
+            LodDesiredField.CameraFieldInput camera,
+            LodDesiredField.BaselineRingRadii radii,
+            ColumnEmptyMaskView mask,
+            PyramidDataSource dataSource,
+            PyramidResidencyCache cache,
+            int straddleCap,
+            boolean[] rootPending,
+            List<UploadTicket> uploads,
+            List<CutSetMaskSolver.PlannedUpload> plannedUploads,
+            List<CutSetMaskSolver.PlannedReparent> plannedReparents,
+            List<CutSetMaskSolver.PlannedHandoffRetire> plannedHandoffRetires,
+            PrimitiveLongHashSet uploadedKeySet,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
+            List<CutSetMaskSolver.PlannedHide> plannedHides,
+            PrimitiveLongHashSet retireSet,
+            int[] stats) {
+        if (straddleCap <= 1) {
+            rootPending[0] = true;
+            return 0;
+        }
+        List<UploadTicket> subUploads = new ArrayList<>();
+        List<CutSetMaskSolver.PlannedUpload> subPlanned = new ArrayList<>();
+        List<Long> subHides = new ArrayList<>();
+        List<CutSetMaskSolver.PlannedReparent> subReparents = new ArrayList<>();
+        PrimitiveLongList subHiddenRetires = new PrimitiveLongList();
+        List<CutSetMaskSolver.PlannedHandoffRetire> subHandoffRetires = new ArrayList<>();
+        int[] localDerived = {0};
+        UploadTicket rootTicket = CutSetMaskSolver.buildNativeTicket(
+                cand.canonicalKey(), rootTier, rootLod, rootShift, false, frameIndex, dataSource);
+        subUploads.add(rootTicket);
+        subPlanned.add(new CutSetMaskSolver.PlannedUpload(
+                rootTicket, PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN, false, false, true));
+        subHides.add(cand.tieredKey());
+
+        boolean ok = collectRecursiveSplitForBootstrap(
+                cand.tieredKey(), cand.canonicalKey(), rootShift, rootLod,
+                frameIndex, camera, radii, cache, mask, dataSource, straddleCap, false, true,
+                subUploads, subPlanned, subHides, subReparents, subHiddenRetires, subHandoffRetires,
+                uploadedKeySet, retireSet, localDerived, null, null, null);
+        if (!ok || subUploads.size() > straddleCap) {
+            rootPending[0] = true;
+            return 0;
+        }
+        for (int ri = 0, rn = subHiddenRetires.size(); ri < rn; ri++) {
+            long fk = subHiddenRetires.get(ri);
+            retireSet.add(fk);
+            hideSet.remove(fk);
+            unhideSet.remove(fk);
+        }
+        for (CutSetMaskSolver.PlannedHandoffRetire phr : subHandoffRetires) {
+            plannedHandoffRetires.add(phr);
+            long fk = phr.fallbackTieredKey();
+            retireSet.add(fk);
+            hideSet.remove(fk);
+            unhideSet.remove(fk);
+        }
+        uploads.addAll(subUploads);
+        for (UploadTicket ut : subUploads) {
+            uploadedKeySet.add(ut.tieredNodeKey());
+        }
+        plannedUploads.addAll(subPlanned);
+        plannedReparents.addAll(subReparents);
+        for (long hk : subHides) {
+            hideSet.add(hk);
+            plannedHides.add(new CutSetMaskSolver.PlannedHide(hk, false, true, false, true, true));
+        }
+        stats[1] += localDerived[0];
+        return subUploads.size();
+    }
+
+    /**
+     * Reorders root candidates so pure-skeleton horizontal columns (every {@code ny} slice has
+     * {@code cov == NONE && !handoffFallbackL1}, costing 1 slot each) admit ahead of heavy
+     * {@code PARTIAL} straddler/fallback columns while strictly preserving per-column top-down
+     * multi-{@code ny} lockstep order.
+     */
+    static List<RootHorizonGridScanner.RootCandidate> orderSkeletonColumnsFirst(
+            List<RootHorizonGridScanner.RootCandidate> candidates, int rootShift) {
+        if (candidates.size() <= 1) {
+            return candidates;
+        }
+        PrimitiveLongHashSet nonSkeletonCols = null;
+        for (int i = 0, n = candidates.size(); i < n; i++) {
+            RootHorizonGridScanner.RootCandidate c = candidates.get(i);
+            if (c.handoffFallbackL1() || c.cov() != CutSetMaskSolver.L0Coverage.NONE) {
+                if (nonSkeletonCols == null) {
+                    nonSkeletonCols = new PrimitiveLongHashSet(8);
+                }
+                nonSkeletonCols.add(PackedNodeKey.columnKey(
+                        rootShift, PackedNodeKey.nx(c.canonicalKey()), PackedNodeKey.nz(c.canonicalKey())));
+            }
+        }
+        if (nonSkeletonCols == null) {
+            return candidates;
+        }
+        List<RootHorizonGridScanner.RootCandidate> ordered = new ArrayList<>(candidates.size());
+        List<RootHorizonGridScanner.RootCandidate> complex = new ArrayList<>(candidates.size());
+        for (int i = 0, n = candidates.size(); i < n; i++) {
+            RootHorizonGridScanner.RootCandidate c = candidates.get(i);
+            long colKey = PackedNodeKey.columnKey(
+                    rootShift, PackedNodeKey.nx(c.canonicalKey()), PackedNodeKey.nz(c.canonicalKey()));
+            if (nonSkeletonCols.contains(colKey)) {
+                complex.add(c);
+            } else {
+                ordered.add(c);
+            }
+        }
+        ordered.addAll(complex);
+        return ordered;
+    }
+
     static boolean collectRecursiveSplitForBootstrap(
             long parentTieredKey,
             long parentCanonicalKey,

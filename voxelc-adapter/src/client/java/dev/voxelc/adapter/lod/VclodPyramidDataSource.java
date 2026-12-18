@@ -188,6 +188,11 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
     }
 
     @Override
+    public long ramLoadGeneration() {
+        return diskCache.ramLoadGeneration();
+    }
+
+    @Override
     public boolean hasAnyLod1InColumn(int sx, int sz) {
         int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
         int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;

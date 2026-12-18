@@ -80,6 +80,7 @@ public abstract class ClientChunkCacheMixin {
             this.voxelc$hasViewCenter = true;
             this.voxelc$lastViewCenterX = newX;
             this.voxelc$lastViewCenterZ = newZ;
+            ClientFrameLifecycleBridge.onInitialViewCenter(newX, newZ);
             return;
         }
         int prevX = this.voxelc$lastViewCenterX;

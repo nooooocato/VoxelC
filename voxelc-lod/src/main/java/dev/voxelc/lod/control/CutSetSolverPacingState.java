@@ -164,6 +164,7 @@ public final class CutSetSolverPacingState {
     private long lastRefineRadiiHash;
     private long lastRefineCacheVersion;
     private long lastRefineDataRevision;
+    private long lastRefineRamLoadGeneration;
     private boolean lastRefineZoomActive;
     private boolean lastRefineHadPending;
     private int framesSinceLastRefine;
@@ -1015,7 +1016,7 @@ public final class CutSetSolverPacingState {
         framesSinceLastCoarsen = 0;
     }
 
-    /** Returns {@code true} when rolling/full {@code admitPacedRefinements} should execute this frame. */
+    /** Backwards-compatible overload defaulting {@code ramLoadGen = dataRev}. */
     boolean shouldRunPacedRefineSweep(
             LodDesiredField.CameraFieldInput camera,
             LodDesiredField.BaselineRingRadii radii,
@@ -1023,7 +1024,22 @@ public final class CutSetSolverPacingState {
             long dataRev,
             boolean dataRevisionChanged,
             boolean hadPhase6RootUploads) {
-        boolean effectiveDataChange = (dataRev != lastRefineDataRevision) || (dataRevisionChanged && dataRev == 0L);
+        return shouldRunPacedRefineSweep(
+                camera, radii, cacheVersion, dataRev, dataRev, dataRevisionChanged, hadPhase6RootUploads);
+    }
+
+    /** Returns {@code true} when rolling/full {@code admitPacedRefinements} should execute this frame. */
+    boolean shouldRunPacedRefineSweep(
+            LodDesiredField.CameraFieldInput camera,
+            LodDesiredField.BaselineRingRadii radii,
+            long cacheVersion,
+            long dataRev,
+            long ramLoadGen,
+            boolean dataRevisionChanged,
+            boolean hadPhase6RootUploads) {
+        boolean effectiveDataChange = (dataRev != lastRefineDataRevision)
+                || (ramLoadGen != lastRefineRamLoadGeneration)
+                || (dataRevisionChanged && dataRev == 0L);
         boolean freshTrigger = !hasRefineState
                 || effectiveDataChange
                 || hadPhase6RootUploads
@@ -1065,6 +1081,16 @@ public final class CutSetSolverPacingState {
             long cacheVersion,
             long dataRev,
             boolean hadPending) {
+        recordRefineSweep(camera, radii, cacheVersion, dataRev, dataRev, hadPending);
+    }
+
+    void recordRefineSweep(
+            LodDesiredField.CameraFieldInput camera,
+            LodDesiredField.BaselineRingRadii radii,
+            long cacheVersion,
+            long dataRev,
+            long ramLoadGen,
+            boolean hadPending) {
         hasRefineState = true;
         lastRefineCamX = camera.camX();
         lastRefineCamY = camera.camY();
@@ -1072,6 +1098,7 @@ public final class CutSetSolverPacingState {
         lastRefineRadiiHash = computeRadiiHash(camera, radii);
         lastRefineCacheVersion = cacheVersion;
         lastRefineDataRevision = dataRev;
+        lastRefineRamLoadGeneration = ramLoadGen;
         lastRefineZoomActive = camera.zoomActive();
         lastRefineHadPending = hadPending;
         framesSinceLastRefine = 0;

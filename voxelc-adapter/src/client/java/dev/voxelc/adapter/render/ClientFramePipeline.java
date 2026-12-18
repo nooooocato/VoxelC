@@ -197,6 +197,7 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     /** Switches the active {@code .vclod} cache subdirectory to isolate worlds and dimensions. */
     public void switchVclodWorldScope(String worldScopeId) { if (!closed) { vclodDiskCache.switchWorldScope(worldScopeId); } }
+    public void prefetchHorizonSkeletonAt(int chunkX, int chunkZ) { if (!closed) { stage1Coordinator.prefetchHorizonSkeletonAt(chunkX, chunkZ); } }
     /** Applies runtime configuration updates pushed by {@code ClientLifecycleBus#onConfigChanged}. */
     public void onConfigChanged(ConfigTable updated) { if (!closed) { stage1Coordinator.onConfigChanged(updated); } }
     /** Returns whether near-ring ({@code <= R_1}) horizon tiles or cold disk loads are still settling. */
@@ -531,7 +532,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         }
 
         ensureGpuSessionReadyForFrame(vkDevice, bundle);
-        ensureFrame0SectionsDrained();
+        ensureFrame0SectionsDrained(viewportWidth, viewportHeight);
 
         Minecraft mc = safeMinecraft();
         RenderTarget mainTarget =
@@ -602,9 +603,19 @@ public final class ClientFramePipeline implements AutoCloseable {
         gpuSession.setDirectDepthStorageSupported(r32SfloatStorage);
     }
 
-    private void ensureFrame0SectionsDrained() {
+    private void ensureFrame0SectionsDrained(int viewportWidth, int viewportHeight) {
         if (!frameContext.sectionsDrainedThisFrame()) {
-            stage1Coordinator.updateCoordinatorCameraState(frameContext.cameraFrame());
+            Minecraft mc = safeMinecraft();
+            var camFrame = frameContext.cameraFrame();
+            if (mc != null && mc.level != null && camFrame != null && controller.viewMode().isEnabled()) {
+                var freezeState = controller.streamingFreezeState();
+                stage1Coordinator.executeActiveStage1(
+                        telemetryState.frameIndex(), camFrame, frameContext, telemetryState,
+                        viewportWidth, viewportHeight, frameContext.diffCompare(),
+                        freezeState.isFrozen(), freezeState, currentUploadBudget());
+                return;
+            }
+            stage1Coordinator.updateCoordinatorCameraState(camFrame);
             boolean uploaded = gpuSession.drainAndUploadSections(
                     terrainCoordinator, currentUploadBudget(), frameContext);
             frameContext.markSectionsUploaded(uploaded);

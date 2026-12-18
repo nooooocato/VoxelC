@@ -591,7 +591,9 @@ public final class CutSetMaskSolver {
         int remPhysical = physicalBudget;
         int probed = 0;
         PrimitiveLongHashSet deferredRootColumns = null;
-        for (RootHorizonGridScanner.RootCandidate cand : candidates) {
+        List<RootHorizonGridScanner.RootCandidate> orderedCandidates =
+                CutSetFallbackHandoffPlanner.orderSkeletonColumnsFirst(candidates, rootShift);
+        for (RootHorizonGridScanner.RootCandidate cand : orderedCandidates) {
             if ((remaining <= 0 && remPhysical <= 0)
                     || (solveDeadlineNanos > 0L && probed >= 16 && (probed & 7) == 0
                             && System.nanoTime() >= solveDeadlineNanos)) {
@@ -638,68 +640,18 @@ public final class CutSetMaskSolver {
                 remaining--;
                 remPhysical--;
             } else {
-                int straddleCap = remPhysical;
-                if (straddleCap <= 1) {
-                    rootPending[0] = true;
+                int used = CutSetFallbackHandoffPlanner.admitStraddlingPartialRoot(
+                        cand, rootShift, rootTier, camera.maxActiveLod(), frameIndex, camera, radii, mask, dataSource,
+                        cache, remPhysical, rootPending, uploads, plannedUploads, plannedReparents,
+                        plannedHandoffRetires, uploadedKeySet, hideSet, unhideSet, plannedHides, retireSet, stats);
+                if (used == 0) {
                     if (deferredRootColumns == null) {
                         deferredRootColumns = new PrimitiveLongHashSet(8);
                     }
                     deferredRootColumns.add(rootColKey);
-                    continue;
-                }
-                List<UploadTicket> subUploads = new ArrayList<>();
-                List<PlannedUpload> subPlanned = new ArrayList<>();
-                List<Long> subHides = new ArrayList<>();
-                List<PlannedReparent> subReparents = new ArrayList<>();
-                PrimitiveLongList subHiddenRetires = new PrimitiveLongList();
-                List<PlannedHandoffRetire> subHandoffRetires = new ArrayList<>();
-                int[] localDerived = {0};
-                UploadTicket rootTicket = buildNativeTicket(
-                        cand.canonicalKey(), rootTier, camera.maxActiveLod(), rootShift, false, frameIndex, dataSource);
-                subUploads.add(rootTicket);
-                subPlanned.add(new PlannedUpload(
-                        rootTicket, PyramidResidencyCache.NO_PARENT,
-                        PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN, false, false, true));
-                subHides.add(cand.tieredKey());
-
-                boolean ok = CutSetFallbackHandoffPlanner.collectRecursiveSplitForBootstrap(
-                        cand.tieredKey(), cand.canonicalKey(), rootShift, camera.maxActiveLod(),
-                        frameIndex, camera, radii, cache, mask, dataSource, straddleCap, false, true,
-                        subUploads, subPlanned, subHides, subReparents, subHiddenRetires, subHandoffRetires,
-                        uploadedKeySet, retireSet, localDerived, null, null, null);
-                if (ok && subUploads.size() <= straddleCap) {
-                    for (int ri = 0, rn = subHiddenRetires.size(); ri < rn; ri++) {
-                        long fk = subHiddenRetires.get(ri);
-                        retireSet.add(fk);
-                        hideSet.remove(fk);
-                        unhideSet.remove(fk);
-                    }
-                    for (PlannedHandoffRetire phr : subHandoffRetires) {
-                        plannedHandoffRetires.add(phr);
-                        long fk = phr.fallbackTieredKey();
-                        retireSet.add(fk);
-                        hideSet.remove(fk);
-                        unhideSet.remove(fk);
-                    }
-                    uploads.addAll(subUploads);
-                    for (UploadTicket ut : subUploads) {
-                        uploadedKeySet.add(ut.tieredNodeKey());
-                    }
-                    plannedUploads.addAll(subPlanned);
-                    plannedReparents.addAll(subReparents);
-                    for (long hk : subHides) {
-                        hideSet.add(hk);
-                        plannedHides.add(new PlannedHide(hk, false, true, false, true, true));
-                    }
-                    stats[1] += localDerived[0];
-                    remaining = Math.max(0, remaining - subUploads.size());
-                    remPhysical = Math.max(0, remPhysical - subUploads.size());
                 } else {
-                    rootPending[0] = true;
-                    if (deferredRootColumns == null) {
-                        deferredRootColumns = new PrimitiveLongHashSet(8);
-                    }
-                    deferredRootColumns.add(rootColKey);
+                    remaining = Math.max(0, remaining - used);
+                    remPhysical = Math.max(0, remPhysical - used);
                 }
             }
         }
@@ -741,9 +693,10 @@ public final class CutSetMaskSolver {
             int[] stats,
             boolean[] pendingWork) {
         boolean fastFlight = pacing != null && pacing.isFastFlightBudgetOverrideActive();
+        long ramLoadGen = dataSource.ramLoadGeneration();
         if (pacing != null) {
             if (!pacing.shouldRunPacedRefineSweep(
-                    camera, radii, cache.mutationVersion(), dataRev, dataRevisionChanged, hadPhase6RootUploads)) {
+                    camera, radii, cache.mutationVersion(), dataRev, ramLoadGen, dataRevisionChanged, hadPhase6RootUploads)) {
                 return;
             }
             if (pacing.shouldDeferRefineForCruisePhaseOrBudget(
@@ -811,7 +764,7 @@ public final class CutSetMaskSolver {
             boolean retryNextFrame = immediateBacklog || sliceRemaining || uploads.size() > beforeRefineUploads
                     || (refinePending[0]
                             && (refineAsyncLoadPending[0] || dataRev == 0L || cache.retiringQuarantineCount() > 0));
-            pacing.recordRefineSweep(camera, radii, cache.mutationVersion(), dataRev, retryNextFrame);
+            pacing.recordRefineSweep(camera, radii, cache.mutationVersion(), dataRev, ramLoadGen, retryNextFrame);
         }
     }
 

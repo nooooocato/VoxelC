@@ -794,6 +794,13 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         }
     }
 
+    /** Proactively pre-warms nearby {@code L4} skeleton pages as soon as the initial chunk center packet lands. */
+    public void onInitialViewCenter(int chunkX, int chunkZ) {
+        if (!closed && graphicsPort.isVulkanBackendActive()) {
+            framePipeline.prefetchHorizonSkeletonAt(chunkX, chunkZ);
+        }
+    }
+
     /** Synchronously resets GPU state when Minecraft switches or clears the client level. */
     public void onClientLevelChanged(ClientLevel level) {
         if (closed) {

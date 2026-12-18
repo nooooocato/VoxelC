@@ -414,6 +414,11 @@ public final class WorldStreamingStage1Coordinator {
         telemetryState.setResidentSections(gpuSession.residentSections());
     }
 
+    void prefetchHorizonSkeletonAt(int chunkX, int chunkZ) {
+        int horizonChunks = LodParameterSolver.effectiveHorizonDistanceChunks(controller.config());
+        vclodDiskCache.prefetchNearbyL4SkeletonPages(chunkX, chunkZ, horizonChunks);
+    }
+
     void onWorldReset(boolean worldUnloaded) {
         retainedLod0Tracker.clear();
         spyglassZoomTracker.reset();
@@ -724,6 +729,7 @@ public final class WorldStreamingStage1Coordinator {
             cruiseInterleavePolicy.armWorldJoinL0Catchup(frameNowNanos);
         } else if (lastCameraChunkX == Integer.MIN_VALUE) {
             cruiseInterleavePolicy.armWorldJoinL0Catchup(frameNowNanos);
+            vclodDiskCache.prefetchNearbyL4SkeletonPages(camCx, camCz, horizonMaxDist);
         }
         boolean inTeleportGrace = isTeleport || postTeleportGraceFrames > 0;
         if (!isTeleport && postTeleportGraceFrames > 0) {

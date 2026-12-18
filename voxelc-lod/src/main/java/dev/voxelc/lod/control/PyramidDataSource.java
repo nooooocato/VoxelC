@@ -68,6 +68,14 @@ public interface PyramidDataSource {
     }
 
     /**
+     * Monotonic counter incremented when read-only background disk loads finish populating RAM
+     * (wakes root-admission and refinement sweeps without triggering dirty-data COW super refreshes).
+     */
+    default long ramLoadGeneration() {
+        return dataRevision();
+    }
+
+    /**
      * Fast O(1) column-level hint for fallback {@code L1} scanning: returns {@code false} when
      * column {@code (sx, sz)} definitely has no RAM-resident {@code L1} data (scheduling an async
      * disk load if persisted).

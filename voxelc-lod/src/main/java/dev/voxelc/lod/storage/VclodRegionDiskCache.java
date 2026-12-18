@@ -66,6 +66,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     private final AtomicBoolean closing = new AtomicBoolean(false);
     private final AtomicBoolean dueSweepQueued = new AtomicBoolean(false);
     private final AtomicLong pyramidDataGeneration = new AtomicLong();
+    private final AtomicLong ramLoadGeneration = new AtomicLong();
     private final AtomicLong materialUvEpoch = new AtomicLong(1L);
     private final AtomicLong ramAccessClock = new AtomicLong();
     private final AtomicInteger pendingAsyncLoads = new AtomicInteger();
@@ -133,7 +134,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         this.max1mDiskBytes = Math.max(0L, max1mDiskBytes);
         this.maxCleanRamRegions = Math.max(1, maxCleanRamRegions);
         this.pageDecoder = new VclodPyramidPageDecoder(
-                closing, pyramidDataGeneration, eventQueue, this::ensurePyramidStore);
+                closing, pyramidDataGeneration, ramLoadGeneration, eventQueue, this::ensurePyramidStore);
         this.pageFlusher = new VclodPyramidPageFlusher(
                 Math.max(0L, flushAgeNanos),
                 Math.max(1, flushThresholdBytes),
@@ -146,9 +147,63 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         scheduleLegacyV4PurgeAsync(this.activeScope.cacheDir);
     }
 
-    /** Updates live camera chunk coordinates and render distance for quiescent {@code RD + 2} flushing. */
+    /** Updates live camera chunk coordinates and render distance for flushing &amp; spatial async read priority. */
     public void updateCameraBounds(int camChunkX, int camChunkZ, int liveRenderDistanceChunks) {
         pageFlusher.updateCameraBounds(camChunkX, camChunkZ, liveRenderDistanceChunks);
+        ioWorker.updateReadAnchor(
+                camChunkX, camChunkZ, camChunkX, camChunkZ, 0, Math.max(liveRenderDistanceChunks + 16, 24));
+    }
+
+    /**
+     * Proactively queues closest-first background {@code LOD 4} skeleton page reads around
+     * {@code (camChunkX, camChunkZ)} within {@code horizonChunks} (capped at half the read queue)
+     * so world join paints full distant terrain on Frame 1 rather than waiting for post-boot solver scans.
+     */
+    public int prefetchNearbyL4SkeletonPages(int camChunkX, int camChunkZ, int horizonChunks) {
+        if (closing.get()) {
+            return 0;
+        }
+        VclodRegionScopeState scope = this.activeScope;
+        if (scope == null || scope.pages.isEmpty()) {
+            return 0;
+        }
+        int effectiveRadius = Math.max(32, horizonChunks + 16);
+        long maxDistSq = (long) effectiveRadius * effectiveRadius;
+        ioWorker.updateReadAnchor(camChunkX, camChunkZ, camChunkX, camChunkZ, 0, Math.max(32, effectiveRadius / 4));
+        List<PyramidPageRecord> candidates = new ArrayList<>();
+        for (PyramidPageRecord page : scope.pages.values()) {
+            if (!page.hasPersistedLod(4)) {
+                continue;
+            }
+            long pk = VclodV5Codec.packPageKey(4, page.pageX, page.pageZ);
+            if (scope.superNodePages.containsKey(pk) || scope.superNodeLoadsInFlight.contains(pk)) {
+                continue;
+            }
+            long dx = ((long) page.pageX << 4) + 8L - camChunkX;
+            long dz = ((long) page.pageZ << 4) + 8L - camChunkZ;
+            if (dx * dx + dz * dz <= maxDistSq) {
+                candidates.add(page);
+            }
+        }
+        if (candidates.isEmpty()) {
+            return 0;
+        }
+        candidates.sort((a, b) -> {
+            long ax = ((long) a.pageX << 4) + 8L - camChunkX;
+            long az = ((long) a.pageZ << 4) + 8L - camChunkZ;
+            long bx = ((long) b.pageX << 4) + 8L - camChunkX;
+            long bz = ((long) b.pageZ << 4) + 8L - camChunkZ;
+            return Long.compare(ax * ax + az * az, bx * bx + bz * bz);
+        });
+        int limit = Math.min(candidates.size(), VclodAsyncIoWorker.MAX_QUEUED_READS / 2);
+        int queued = 0;
+        for (int i = 0; i < limit; i++) {
+            PyramidPageRecord page = candidates.get(i);
+            if (requestAsyncSuperNodePageLoad(4, page.pageX, page.pageZ)) {
+                queued++;
+            }
+        }
+        return queued;
     }
 
     /** Configures the bounded {@code 1 m} static {@code L1} disk LRU cap in MiB (clamped to {@code [128..4096]} MiB). */
@@ -299,6 +354,9 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     /** Monotonic counter incremented whenever {@code .vclod} v5 pyramid pages or pure-RAM regions become newly available. */
     public long pyramidDataGeneration() { return pyramidDataGeneration.get(); }
+
+    /** Monotonic counter incremented strictly when background async disk reads finish populating RAM. */
+    public long ramLoadGeneration() { return ramLoadGeneration.get(); }
 
     /** Total count of physical {@code (1, pageX, pageZ)} page decodes executed by readers. */
     long totalLod1PageDecodes() { return pageDecoder.lod1PageDecodeCount(); }

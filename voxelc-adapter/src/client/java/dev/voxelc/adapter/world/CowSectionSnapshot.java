@@ -1254,6 +1254,55 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
         return AIR_STATE;
     }
 
+    /**
+     * Resolves a flat {@code 4096}-element {@code (y<<8)|(z<<4)|x} center block-state table for
+     * single-pass background extraction, or returns {@code null} when the center is uniform
+     * (paired with {@link #uniformCenterStateOrAir()}).
+     */
+    BlockState[] resolveCenterStates4096(BlockState[] scratch4096) {
+        if (this.uniformCenterState != null) {
+            return null;
+        }
+        PalettedSectionFastReader.RawCenterSnapshot raw = this.centerRawSnapshot;
+        if (raw != null) {
+            if (raw.isUniform()) {
+                return null;
+            }
+            raw.unpackCenter4096(scratch4096);
+            return scratch4096;
+        }
+        BlockState[] flat = this.centerFlatStates;
+        if (flat != null) {
+            return flat;
+        }
+        if (this.centerStates != null) {
+            PalettedContainer<BlockState> center = this.centerStates;
+            for (int y = 0; y < 16; y++) {
+                int yOff = y << 8;
+                for (int z = 0; z < 16; z++) {
+                    int yzOff = yOff | (z << 4);
+                    for (int x = 0; x < 16; x++) {
+                        BlockState st = center.get(x, y, z);
+                        scratch4096[yzOff | x] = st != null ? st : AIR_STATE;
+                    }
+                }
+            }
+            return scratch4096;
+        }
+        return null;
+    }
+
+    BlockState uniformCenterStateOrAir() {
+        if (this.uniformCenterState != null) {
+            return this.uniformCenterState;
+        }
+        PalettedSectionFastReader.RawCenterSnapshot raw = this.centerRawSnapshot;
+        if (raw != null && raw.isUniform()) {
+            return raw.uniformState;
+        }
+        return AIR_STATE;
+    }
+
     /** Fast local-coordinate {@code [-1..16]^3} packed {@code (sky << 4) | block} light lookup. */
     public int samplePackedLightLocal(int lx, int ly, int lz) {
         if (lx < -1 || lx > 16 || ly < -1 || ly > 16 || lz < -1 || lz > 16) {

@@ -212,6 +212,64 @@ final class PalettedSectionFastReader {
             return global != null ? global : AIR_STATE;
         }
 
+        /** Sequentially unpacks all 4,096 center voxels in {@code (y<<8)|(z<<4)|x} order with zero division. */
+        void unpackCenter4096(BlockState[] out4096) {
+            if (bits == 0) {
+                Arrays.fill(out4096, uniformState);
+                return;
+            }
+            long[] raw = this.rawLongs;
+            if (raw == null) {
+                Arrays.fill(out4096, AIR_STATE);
+                return;
+            }
+            BlockState[] pal = this.palette;
+            if (pal != null) {
+                int pSize = this.paletteSize;
+                if (bits == 4) {
+                    for (int li = 0, dst = 0; li < 256; li++) {
+                        long word = raw[li];
+                        for (int k = 0; k < 16; k++, dst++) {
+                            int pid = (int) (word & 0xFL);
+                            word >>>= 4;
+                            BlockState st = pid < pSize ? pal[pid] : null;
+                            out4096[dst] = st != null ? st : AIR_STATE;
+                        }
+                    }
+                    return;
+                }
+                int idx = 0;
+                int vpl = this.valuesPerLong;
+                int m = this.mask;
+                int b = this.bits;
+                for (int li = 0; idx < SECTION_VOLUME; li++) {
+                    long word = raw[li];
+                    int n = Math.min(vpl, SECTION_VOLUME - idx);
+                    for (int k = 0; k < n; k++) {
+                        int pid = (int) (word & m);
+                        word >>>= b;
+                        BlockState st = pid < pSize ? pal[pid] : null;
+                        out4096[idx++] = st != null ? st : AIR_STATE;
+                    }
+                }
+                return;
+            }
+            int idx = 0;
+            int vpl = this.valuesPerLong;
+            int m = this.mask;
+            int b = this.bits;
+            for (int li = 0; idx < SECTION_VOLUME; li++) {
+                long word = raw[li];
+                int n = Math.min(vpl, SECTION_VOLUME - idx);
+                for (int k = 0; k < n; k++) {
+                    int regId = (int) (word & m);
+                    word >>>= b;
+                    BlockState st = Block.BLOCK_STATE_REGISTRY.byId(regId);
+                    out4096[idx++] = st != null ? st : AIR_STATE;
+                }
+            }
+        }
+
         void unpackIntoHalo5832(int[] outHalo5832, ToIntFunction<BlockState> stateIdResolver) {
             int dY = VoxelSectionSnapshot.HALO_SLICE;
             int dZ = VoxelSectionSnapshot.HALO_DIM;

@@ -33,6 +33,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec3;
@@ -47,8 +48,16 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             ThreadLocal.withInitial(VanillaFluidQuadBridge::new);
     private static final ThreadLocal<MinecraftSubchunkSource> REUSABLE_SOURCE_POOL = new ThreadLocal<>();
 
+    private static final BlockState AIR_STATE = Blocks.AIR.defaultBlockState();
     private SectionPos sectionPos;
+    private int minBlockX;
+    private int minBlockY;
+    private int minBlockZ;
     private BlockAndTintGetter region;
+    private CowSectionSnapshot cowSnapshot;
+    private final BlockState[] centerFlatScratch = new BlockState[4096];
+    private BlockState[] activeCenterFlat;
+    private BlockState activeUniformCenter;
     private ResourcePackAssetContext assetContext;
     private BlockProfileRegistry blockProfiles;
     private BlockStateDescriptorTable blockDescriptors;
@@ -125,6 +134,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     ) {
         this.sectionPos = Objects.requireNonNull(sectionPos, "sectionPos");
         this.region = Objects.requireNonNull(region, "region");
+        bindRegionCenterCache();
         this.assetContext = Objects.requireNonNull(assetContext, "assetContext");
         this.blockProfiles = assetContext.blockProfiles();
         this.blockDescriptors = assetContext.blockStateDescriptors();
@@ -160,6 +170,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             MacroMaskRegistry cutoutAlphaMaskRegistry) {
         this.sectionPos = Objects.requireNonNull(sectionPos, "sectionPos");
         this.region = Objects.requireNonNull(region, "region");
+        bindRegionCenterCache();
         if (this.assetContext != assetContext) {
             clearAssetDependentCaches();
         }
@@ -190,10 +201,49 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     void releasePooled() {
         this.sectionPos = null;
         this.region = null;
+        this.cowSnapshot = null;
+        this.activeCenterFlat = null;
+        this.activeUniformCenter = null;
         this.quadCollector.clearTransientRefs();
         this.boundaryFluidView.clearTransientRefs();
         this.reusableParts.clear();
         this.reusableModelQuads.clear();
+    }
+
+    private void bindRegionCenterCache() {
+        this.minBlockX = this.sectionPos.minBlockX();
+        this.minBlockY = this.sectionPos.minBlockY();
+        this.minBlockZ = this.sectionPos.minBlockZ();
+        if (this.region instanceof CowSectionSnapshot cow) {
+            this.cowSnapshot = cow;
+            BlockState[] flat = cow.resolveCenterStates4096(this.centerFlatScratch);
+            this.activeCenterFlat = flat;
+            this.activeUniformCenter = flat == null ? cow.uniformCenterStateOrAir() : null;
+        } else {
+            this.cowSnapshot = null;
+            this.activeCenterFlat = null;
+            this.activeUniformCenter = null;
+        }
+    }
+
+    private BlockState localState(int x, int y, int z) {
+        if ((x | y | z) >= 0 && x < 16 && y < 16 && z < 16) {
+            BlockState[] flat = this.activeCenterFlat;
+            if (flat != null) {
+                BlockState st = flat[(y << 8) | (z << 4) | x];
+                return st != null ? st : AIR_STATE;
+            }
+            BlockState uni = this.activeUniformCenter;
+            if (uni != null) {
+                return uni;
+            }
+        }
+        CowSectionSnapshot cow = this.cowSnapshot;
+        if (cow != null) {
+            return cow.blockStateLocal(x, y, z);
+        }
+        mutablePos.set(minBlockX + x, minBlockY + y, minBlockZ + z);
+        return region.getBlockState(mutablePos);
     }
 
     /** @return 256-entry packed ARGB biome palette populated during solid face material resolution. */
@@ -229,11 +279,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
     @Override
     public void classifyPacked(int x, int y, int z, SubchunkExtractor.MutableCellData out) {
-        int bx = sectionPos.minBlockX() + x;
-        int by = sectionPos.minBlockY() + y;
-        int bz = sectionPos.minBlockZ() + z;
-        mutablePos.set(bx, by, bz);
-        BlockState state = region.getBlockState(mutablePos);
+        BlockState state = localState(x, y, z);
         if (state == lastPackedState) {
             writeCachedPackedCell(lastPackedToken, lastPackedFluidKind, out);
             return;
@@ -248,6 +294,10 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             writeCachedPackedCell(token, fk, out);
             return;
         }
+        int bx = minBlockX + x;
+        int by = minBlockY + y;
+        int bz = minBlockZ + z;
+        mutablePos.set(bx, by, bz);
         classifyPackedSlow(state, slot, x, y, z, bx, by, bz, out);
     }
 
@@ -534,13 +584,10 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
     @Override
     public int samplePackedLight(int x, int y, int z) {
-        if (region instanceof CowSectionSnapshot cow) {
-            return cow.samplePackedLightLocal(x, y, z);
+        if (cowSnapshot != null) {
+            return cowSnapshot.samplePackedLightLocal(x, y, z);
         }
-        mutablePos.set(
-                sectionPos.minBlockX() + x,
-                sectionPos.minBlockY() + y,
-                sectionPos.minBlockZ() + z);
+        mutablePos.set(minBlockX + x, minBlockY + y, minBlockZ + z);
         int sky = region.getBrightness(LightLayer.SKY, mutablePos) & 0xF;
         int block = region.getBrightness(LightLayer.BLOCK, mutablePos) & 0xF;
         return (sky << 4) | block;
@@ -548,11 +595,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
     @Override
     public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(int x, int y, int z, QuadDirection dir) {
-        mutablePos.set(
-                sectionPos.minBlockX() + x,
-                sectionPos.minBlockY() + y,
-                sectionPos.minBlockZ() + z);
-        BlockState state = region.getBlockState(mutablePos);
+        BlockState state = localState(x, y, z);
         int dirOrd = dir.ordinal();
         int slot;
         if (state == lastFaceState && dirOrd == lastFaceDirOrd && lastFaceSlot >= 0) {
@@ -570,6 +613,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         if (untinted != null) {
             return untinted;
         }
+        mutablePos.set(minBlockX + x, minBlockY + y, minBlockZ + z);
         int rgb = quadCollector.resolveBlockQuadTintRgb(
                 mutablePos, state, faceCacheTintIndices[slot], faceCacheFoliage[slot]);
         int biomeIdx = internBiomeColor(0xFF000000 | (rgb & 0x00FFFFFF));
@@ -648,11 +692,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     @Override
     public void extractStaticModelQuadsInto(int x, int y, int z, Stream1InputQuadBuffer out) {
         out.clear();
-        int wx = sectionPos.minBlockX() + x;
-        int wy = sectionPos.minBlockY() + y;
-        int wz = sectionPos.minBlockZ() + z;
-        mutablePos.set(wx, wy, wz);
-        BlockState state = region.getBlockState(mutablePos);
+        BlockState state = localState(x, y, z);
         BlockRenderProfile profile = blockProfiles.resolve(state);
         if (profile.streamRoute() == BlockRenderProfile.StreamRoute.AIR) {
             return;
@@ -679,6 +719,10 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         if (model == null) {
             return;
         }
+        int wx = minBlockX + x;
+        int wy = minBlockY + y;
+        int wz = minBlockZ + z;
+        mutablePos.set(wx, wy, wz);
         reusableParts.clear();
         blockSeedRandom.setSeed(state.getSeed(mutablePos));
         model.collectParts(blockSeedRandom, reusableParts);
@@ -709,8 +753,9 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                     foliageTint, layer, emissive, useAo, out);
             for (Direction mcDir : ALL_DIRECTIONS) {
                 QuadDirection qDir = MinecraftSubchunkQuadCollector.fromMcDirection(mcDir);
-                mutablePos.set(wx + qDir.normalX(), wy + qDir.normalY(), wz + qDir.normalZ());
-                if (!Block.shouldRenderFace(state, region.getBlockState(mutablePos), mcDir)) {
+                BlockState neighborState = localState(
+                        x + qDir.normalX(), y + qDir.normalY(), z + qDir.normalZ());
+                if (!Block.shouldRenderFace(state, neighborState, mcDir)) {
                     continue;
                 }
                 List<BakedQuad> faceQuads = part.getQuads(mcDir);
@@ -733,15 +778,12 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             Stream1QuadList.Builder out,
             int maxQuads
     ) {
-        int wx = sectionPos.minBlockX() + x;
-        int wy = sectionPos.minBlockY() + y;
-        int wz = sectionPos.minBlockZ() + z;
-        mutablePos.set(wx, wy, wz);
-        BlockState blockState = region.getBlockState(mutablePos);
+        BlockState blockState = localState(x, y, z);
         FluidState fluidState = blockState.getFluidState();
         if (fluidState.isEmpty()) {
             return true;
         }
+        mutablePos.set(minBlockX + x, minBlockY + y, minBlockZ + z);
         BlockAndTintGetter fluidRegion = boundaryFluidView.hasUnloadedHorizontalBoundary()
                 ? boundaryFluidView
                 : region;
@@ -807,8 +849,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
     @Override
     public ModelPrototype modelPrototype(int x, int y, int z) {
-        mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
-        BlockState state = region.getBlockState(mutablePos);
+        BlockState state = localState(x, y, z);
         if (state == lastProtoState && lastProtoVal != null) {
             return lastProtoVal;
         }
@@ -840,8 +881,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
     @Override
     public boolean isStructuralLattice(int x, int y, int z) {
-        mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
-        BlockState state = region.getBlockState(mutablePos);
+        BlockState state = localState(x, y, z);
         int stateId = Block.BLOCK_STATE_REGISTRY.getId(state);
         if (stateId >= 0 && stateId < blockDescriptors.size()) {
             return BlockStateFlagBit.STRUCTURAL_LATTICE.isSet(blockDescriptors.flags(stateId));
@@ -858,8 +898,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
     @Override
     public int stateLightEmission(int x, int y, int z) {
-        mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
-        BlockState state = region.getBlockState(mutablePos);
+        BlockState state = localState(x, y, z);
         int stateId = Block.BLOCK_STATE_REGISTRY.getId(state);
         return (stateId >= 0 && stateId < blockDescriptors.size())
                 ? blockDescriptors.lightEmission(stateId)
@@ -868,20 +907,17 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
     @Override
     public String blockId(int x, int y, int z) {
-        mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
-        return assetContext.blockStateLookups().resolveBlockId(region.getBlockState(mutablePos).getBlock());
+        return assetContext.blockStateLookups().resolveBlockId(localState(x, y, z).getBlock());
     }
 
     @Override
     public Set<String> blockTags(int x, int y, int z) {
-        mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
-        return assetContext.blockStateLookups().resolveBlockTags(region.getBlockState(mutablePos));
+        return assetContext.blockStateLookups().resolveBlockTags(localState(x, y, z));
     }
 
     @Override
     public int blockStateHash(int x, int y, int z) {
-        mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
-        return System.identityHashCode(region.getBlockState(mutablePos));
+        return System.identityHashCode(localState(x, y, z));
     }
 
     @Override

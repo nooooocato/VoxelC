@@ -640,4 +640,63 @@ final class CowSnapshotAndStreamingBridgeTest {
         assertEquals(1, scheduler.currentTargetLodForSection(152, 4, 164, -1),
                 "After unload clears L0 occupancy, backed corner cleanly returns to targetLod=1");
     }
+
+    @Test
+    void unpackCenter4096MatchesGetAtAcross4Bit5BitAndUniformContainers() {
+        var strategy = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
+        BlockState[] distinct = {
+                Blocks.AIR.defaultBlockState(), Blocks.STONE.defaultBlockState(), Blocks.DIRT.defaultBlockState(),
+                Blocks.GRASS_BLOCK.defaultBlockState(), Blocks.OAK_PLANKS.defaultBlockState(),
+                Blocks.COBBLESTONE.defaultBlockState(), Blocks.SAND.defaultBlockState(),
+                Blocks.GRAVEL.defaultBlockState(), Blocks.GOLD_ORE.defaultBlockState(),
+                Blocks.IRON_ORE.defaultBlockState(), Blocks.COAL_ORE.defaultBlockState(),
+                Blocks.OAK_LOG.defaultBlockState(), Blocks.GLASS.defaultBlockState(),
+                Blocks.LAPIS_ORE.defaultBlockState(), Blocks.SANDSTONE.defaultBlockState(),
+                Blocks.CLAY.defaultBlockState(), Blocks.GOLD_BLOCK.defaultBlockState(),
+                Blocks.IRON_BLOCK.defaultBlockState(), Blocks.BRICKS.defaultBlockState(),
+                Blocks.OBSIDIAN.defaultBlockState()
+        };
+        // 1. 4-bit (<=16 states) and 5-bit (>16 states) RawCenterSnapshot parity across all 4,096 voxels
+        for (int paletteCount : new int[]{6, distinct.length}) {
+            PalettedContainer<BlockState> container = new PalettedContainer<>(distinct[0], strategy);
+            for (int y = 0; y < 16; y++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int x = 0; x < 16; x++) {
+                        int pick = ((x * 7) + (z * 13) + (y * 19)) % paletteCount;
+                        container.set(x, y, z, distinct[pick]);
+                    }
+                }
+            }
+            PalettedSectionFastReader.RawCenterSnapshot raw = PalettedSectionFastReader.tryCaptureCenter(container);
+            assertNotNull(raw);
+            try {
+                BlockState[] unpacked = new BlockState[4096];
+                raw.unpackCenter4096(unpacked);
+                for (int y = 0; y < 16; y++) {
+                    for (int z = 0; z < 16; z++) {
+                        for (int x = 0; x < 16; x++) {
+                            int idx = (y << 8) | (z << 4) | x;
+                            assertEquals(container.get(x, y, z), unpacked[idx],
+                                    "unpackCenter4096 mismatch at (" + x + "," + y + "," + z + ") palette=" + paletteCount);
+                        }
+                    }
+                }
+            } finally {
+                raw.release();
+            }
+        }
+        // 2. Uniform container parity
+        PalettedContainer<BlockState> uniform = new PalettedContainer<>(Blocks.STONE.defaultBlockState(), strategy);
+        PalettedSectionFastReader.RawCenterSnapshot rawUni = PalettedSectionFastReader.tryCaptureCenter(uniform);
+        assertNotNull(rawUni);
+        try {
+            assertTrue(rawUni.isUniform());
+            BlockState[] unpacked = new BlockState[4096];
+            rawUni.unpackCenter4096(unpacked);
+            assertEquals(Blocks.STONE.defaultBlockState(), unpacked[0]);
+            assertEquals(Blocks.STONE.defaultBlockState(), unpacked[4095]);
+        } finally {
+            rawUni.release();
+        }
+    }
 }

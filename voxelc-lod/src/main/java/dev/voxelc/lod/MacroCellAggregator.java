@@ -960,28 +960,7 @@ public final class MacroCellAggregator {
      */
     static boolean isHorizontalPillarEndCapFace(
             BlockStateDescriptorTable descriptors, int sid, long flags, int dir) {
-        if (dir == 2 || dir == 3
-                || !BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags)
-                || BlockStateFlagBit.VERTICAL_LOG.isSet(flags)
-                || BlockStateFlagBit.FLUID.isSet(flags)
-                || BlockStateFlagBit.FOLIAGE_CANOPY.isSet(flags)
-                || BlockStateFlagBit.GLASS_SHELL.isSet(flags)) {
-            return false;
-        }
-        int up = descriptors.faceMat(sid, 2);
-        if (up == 0 || descriptors.faceMat(sid, 3) != up) {
-            return false;
-        }
-        int east = descriptors.faceMat(sid, 0);
-        int west = descriptors.faceMat(sid, 1);
-        int south = descriptors.faceMat(sid, 4);
-        int north = descriptors.faceMat(sid, 5);
-        if (east != west || south != north || east == south) {
-            return false;
-        }
-        boolean isAxisX = south == up && east != up;
-        boolean isAxisZ = east == up && south != up;
-        return (isAxisX && (dir == 0 || dir == 1)) || (isAxisZ && (dir == 4 || dir == 5));
+        return MacroPillarMaterialPolicy.isHorizontalPillarEndCapFace(descriptors, sid, flags, dir);
     }
 
     /**
@@ -1499,9 +1478,12 @@ public final class MacroCellAggregator {
                     if (acc.n >= 2 && d != 2 && d != 3) {
                         if (isSnowyRimmedSoilState(descriptors, sid, flags)) {
                             effDir = 3;
-                        } else if (isHorizontalPillarEndCapFace(descriptors, sid, flags, d)) {
+                        } else if (MacroPillarMaterialPolicy.isHorizontalPillarEndCapFace(descriptors, sid, flags, d)) {
                             effDir = 2;
                         }
+                    } else if (MacroPillarMaterialPolicy.isVerticalLogEndCapFace(
+                            descriptors, sid, flags, d, lodLevel, acc.n)) {
+                        effDir = 0;
                     }
                     acc.fallbackMats6[d] = resolveDirMat(descriptors, sid, effDir);
                     if (resolveDirTinted(descriptors, sid, flags, effDir)) {
@@ -1844,9 +1826,14 @@ public final class MacroCellAggregator {
                         || (acc.n >= 2 && isSnowyRimmedSoilState(descriptors, sid, vf)))) {
                     acc.solid.recordDirVote(d, resolveDirMat(descriptors, sid, 3), 2,
                             resolveDirTinted(descriptors, sid, vf, 3), false, isTransSolid);
-                } else if (acc.n >= 2 && isHorizontalSide && isHorizontalPillarEndCapFace(descriptors, sid, vf, d)) {
+                } else if (acc.n >= 2 && isHorizontalSide
+                        && MacroPillarMaterialPolicy.isHorizontalPillarEndCapFace(descriptors, sid, vf, d)) {
                     acc.solid.recordDirVote(d, resolveDirMat(descriptors, sid, 2), 2,
                             resolveDirTinted(descriptors, sid, vf, 2), false, isTransSolid);
+                } else if (MacroPillarMaterialPolicy.isVerticalLogEndCapFace(
+                        descriptors, sid, vf, d, lodLevel, acc.n)) {
+                    acc.solid.recordDirVote(d, resolveDirMat(descriptors, sid, 0), 2,
+                            resolveDirTinted(descriptors, sid, vf, 0), false, isTransSolid);
                 } else {
                     boolean gs = BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(vf);
                     int w = BlockStateFlagBit.STRUCTURE.isSet(vf) ? 5 : (gs ? 4 : 2);

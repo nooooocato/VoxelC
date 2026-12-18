@@ -39,6 +39,7 @@ public final class VolumetricSidecar {
     public static final int ROLE_STRUCTURE = 4;
     public static final int ROLE_FLORA = 5;
     public static final int ROLE_EMISSIVE = 6;
+    public static final int ROLE_VERTICAL_LOG = 7;
 
     /** Default optical word implied by {@code solidCellMask512 == 1 && opticalWordMask512 == 0}. */
     public static final int DEFAULT_FULL_SOLID_WORD = packCellOpticalWord4B(15, 15, 15, 15, 0, 0, ROLE_SOLID);
@@ -174,14 +175,8 @@ public final class VolumetricSidecar {
                                     maxAz = Math.max(maxAz, grid.alphaZ[idx]);
                                     maxEmit = Math.max(maxEmit, grid.emittedLight[idx] & 0xF);
                                     maxHalo = Math.max(maxHalo, grid.haloBlkLight[idx] & 0xF);
-                                    int r = ROLE_SOLID;
-                                    if (maxEmit >= MacroVoxelDownsampler.NIGHT_VILLAGE_EMISSION_THRESHOLD) r = ROLE_EMISSIVE;
-                                    else if (fluid) r = ROLE_FLUID;
-                                    else if ((f & MacroCellAggregator.FLAG_GLASS) != 0) r = ROLE_GLASS;
-                                    else if ((f & MacroCellAggregator.FLAG_CANOPY) != 0) r = ROLE_CANOPY;
-                                    else if ((f & MacroCellAggregator.FLAG_STRUCTURE) != 0) r = ROLE_STRUCTURE;
-                                    else if ((f & MacroCellAggregator.FLAG_FLORA_SPLATTED) != 0) r = ROLE_FLORA;
-                                    if (r > role) {
+                                    int r = roleFromFlags(f, maxEmit);
+                                    if (rolePriority(r) > rolePriority(role)) {
                                         role = r;
                                     }
                                 }
@@ -285,22 +280,9 @@ public final class VolumetricSidecar {
 
     private static int packWordFromGridCell(MacroCellAggregator.MacroCellGridSoa grid, int idx) {
         short f = grid.flags[idx];
-        int role = ROLE_SOLID;
         int emit = grid.emittedLight[idx] & 0xF;
         int halo = Math.max(emit, grid.haloBlkLight[idx] & 0xF);
-        if (emit >= MacroVoxelDownsampler.NIGHT_VILLAGE_EMISSION_THRESHOLD) {
-            role = ROLE_EMISSIVE;
-        } else if ((f & MacroCellAggregator.FLAG_FLUID) != 0) {
-            role = ROLE_FLUID;
-        } else if ((f & MacroCellAggregator.FLAG_GLASS) != 0) {
-            role = ROLE_GLASS;
-        } else if ((f & MacroCellAggregator.FLAG_CANOPY) != 0) {
-            role = ROLE_CANOPY;
-        } else if ((f & MacroCellAggregator.FLAG_STRUCTURE) != 0) {
-            role = ROLE_STRUCTURE;
-        } else if ((f & MacroCellAggregator.FLAG_FLORA_SPLATTED) != 0) {
-            role = ROLE_FLORA;
-        }
+        int role = roleFromFlags(f, emit);
         int fill = Math.max(quantizeUnit4(grid.volumeFill[idx]), quantizeUnit4(grid.opacity[idx]));
         int ax = quantizeUnit4(grid.alphaX[idx]);
         int ay = quantizeUnit4(grid.alphaY[idx]);
@@ -650,7 +632,7 @@ public final class VolumetricSidecar {
                                 maxAz = Math.max(maxAz, grid.alphaZ[ci]);
                                 fillSum += grid.volumeFill[ci];
                                 int r = roleFromFlags(grid.flags[ci], e);
-                                if (r > bestRole) bestRole = r;
+                                if (rolePriority(r) > rolePriority(bestRole)) bestRole = r;
                             }
                         }
                     }
@@ -705,13 +687,27 @@ public final class VolumetricSidecar {
     }
 
     private static int roleFromFlags(short f, int emit) {
-        if (emit >= 4) return ROLE_EMISSIVE;
+        if (emit >= MacroVoxelDownsampler.NIGHT_VILLAGE_EMISSION_THRESHOLD) return ROLE_EMISSIVE;
         if ((f & MacroCellAggregator.FLAG_FLUID) != 0) return ROLE_FLUID;
         if ((f & MacroCellAggregator.FLAG_GLASS) != 0) return ROLE_GLASS;
         if ((f & MacroCellAggregator.FLAG_CANOPY) != 0) return ROLE_CANOPY;
         if ((f & MacroCellAggregator.FLAG_STRUCTURE) != 0) return ROLE_STRUCTURE;
+        if ((f & MacroCellAggregator.FLAG_VERTICAL_LOG) != 0) return ROLE_VERTICAL_LOG;
         if ((f & MacroCellAggregator.FLAG_FLORA_SPLATTED) != 0) return ROLE_FLORA;
         return ROLE_SOLID;
+    }
+
+    static int rolePriority(int role) {
+        return switch (role) {
+            case ROLE_EMISSIVE -> 7;
+            case ROLE_FLORA -> 6;
+            case ROLE_STRUCTURE -> 5;
+            case ROLE_CANOPY -> 4;
+            case ROLE_GLASS -> 3;
+            case ROLE_FLUID -> 2;
+            case ROLE_VERTICAL_LOG -> 1;
+            default -> 0;
+        };
     }
 
     private static long getLongLE(byte[] b, int off) {

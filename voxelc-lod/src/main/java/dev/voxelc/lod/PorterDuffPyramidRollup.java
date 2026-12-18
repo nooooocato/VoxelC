@@ -610,8 +610,8 @@ public final class PorterDuffPyramidRollup {
             if (bestCi < 0) {
                 continue;
             }
-            int mat = src.faceMat(bestCi, d);
-            boolean faceTinted = src.isFaceTinted(bestCi, d);
+            int mat = MacroPillarMaterialPolicy.resolveRolledFaceMat(src, idx8, bestCi, d, parentCellDim);
+            boolean faceTinted = MacroPillarMaterialPolicy.resolveRolledFaceTinted(src, idx8, bestCi, d, parentCellDim);
             out.setFaceMat(dstIdx, d, mat);
             out.setFaceTinted(dstIdx, d, faceTinted);
             if (src.isFaceQuadStamped(bestCi, d)) {
@@ -636,7 +636,7 @@ public final class PorterDuffPyramidRollup {
             electedTintedSideArgb = (int) repairedColors;
         }
         if (parentCellDim >= 2) {
-            normalizeHorizontalPillarSidesAtMacroScale(out, dstIdx);
+            MacroPillarMaterialPolicy.normalizePillarFacesAtMacroScale(out, dstIdx, parentCellDim);
         }
         if (parentCellDim >= 4) {
             normalizeRimmedSoilSidesAtLod2Plus(out, dstIdx);
@@ -1020,36 +1020,6 @@ public final class PorterDuffPyramidRollup {
         out.flags[dstIdx] = (short) (floraSplatted
                 ? (cur | MacroCellAggregator.FLAG_FLORA_SPLATTED)
                 : (cur & ~MacroCellAggregator.FLAG_FLORA_SPLATTED));
-    }
-
-    private static void normalizeHorizontalPillarSidesAtMacroScale(
-            MacroCellAggregator.MacroCellGridSoa out, int dstIdx) {
-        if (out.isCanopy(dstIdx) || out.isFluid(dstIdx) || out.isGlass(dstIdx) || out.isVerticalLog(dstIdx)) {
-            return;
-        }
-        int up = out.faceMat(dstIdx, 2);
-        if (up == 0 || out.faceMat(dstIdx, 3) != up) {
-            return;
-        }
-        int east = out.faceMat(dstIdx, 0);
-        int west = out.faceMat(dstIdx, 1);
-        int south = out.faceMat(dstIdx, 4);
-        int north = out.faceMat(dstIdx, 5);
-        if (east != west || south != north || east == south) {
-            return;
-        }
-        boolean upTinted = out.isFaceTinted(dstIdx, 2);
-        if (south == up && east != up) {
-            out.setFaceMat(dstIdx, 0, up);
-            out.setFaceMat(dstIdx, 1, up);
-            out.setFaceTinted(dstIdx, 0, upTinted);
-            out.setFaceTinted(dstIdx, 1, upTinted);
-        } else if (east == up && south != up) {
-            out.setFaceMat(dstIdx, 4, up);
-            out.setFaceMat(dstIdx, 5, up);
-            out.setFaceTinted(dstIdx, 4, upTinted);
-            out.setFaceTinted(dstIdx, 5, upTinted);
-        }
     }
 
     private static void normalizeRimmedSoilSidesAtLod2Plus(MacroCellAggregator.MacroCellGridSoa out, int dstIdx) {

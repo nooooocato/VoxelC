@@ -24,9 +24,9 @@ final class VolumetricSidecarTest {
 
     @Test
     void geometryEpochBumpedToTenAndRejectsLegacyEpochPages() {
-        assertEquals(12, VclodV5Codec.CURRENT_GEOMETRY_EPOCH);
+        assertEquals(13, VclodV5Codec.CURRENT_GEOMETRY_EPOCH);
         ByteBuffer hdr = ByteBuffer.allocate(VclodV5Codec.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
-        for (int legacyEpoch = 3; legacyEpoch <= 11; legacyEpoch++) {
+        for (int legacyEpoch = 3; legacyEpoch <= 12; legacyEpoch++) {
             VclodV5Codec.writeHeader(hdr, 0, legacyEpoch, 0L, 1, 64, 0);
             VclodV5Codec.PageHeader parsed = VclodV5Codec.parseAndValidateHeader(
                     hdr, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L);

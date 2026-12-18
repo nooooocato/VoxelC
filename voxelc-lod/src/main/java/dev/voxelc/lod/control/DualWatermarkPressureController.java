@@ -105,6 +105,7 @@ public final class DualWatermarkPressureController {
 
     private final ControlConfig config;
     private boolean admissionPaused;
+    private boolean proactiveRefinementDamped;
     private long totalFrames;
     private long pausedFrames;
     private long pauseLatchCount;
@@ -123,6 +124,7 @@ public final class DualWatermarkPressureController {
     /** Resets latch state and counters cleanly for a new world epoch. */
     public void reset() {
         this.admissionPaused = false;
+        this.proactiveRefinementDamped = false;
         this.totalFrames = 0L;
         this.pausedFrames = 0L;
         this.pauseLatchCount = 0L;
@@ -184,9 +186,13 @@ public final class DualWatermarkPressureController {
             targetRetireSlots = computeRetireSlotsForTargetRatio(
                     snapshot, projectedResident, pEvict, config.pausedTargetEvictRatio());
         } else if (pEvict > config.proactiveCoarsenEvictThreshold()) {
+            proactiveRefinementDamped = true;
             int needed = computeRetireSlotsForTargetRatio(
                     snapshot, projectedResident, pEvict, config.unlatchEvictThreshold());
             targetRetireSlots = Math.min(config.maxCoarsenOperationsPerFrame(), needed);
+        }
+        if (proactiveRefinementDamped && pEvict <= config.pausedTargetEvictRatio()) {
+            proactiveRefinementDamped = false;
         }
 
         // Paced readmission: headroom / T_compile bounded across ALL 5 pools to stay strictly below P_admit = 0.85.
@@ -220,9 +226,13 @@ public final class DualWatermarkPressureController {
             }
         }
 
+        double refineEvictCeiling = Math.min(
+                config.unlatchEvictThreshold(), config.proactiveCoarsenEvictThreshold());
         boolean allowRefinement = !admissionPaused
                 && targetRetireSlots == 0
-                && maxNewAdmissionSlots > 0;
+                && maxNewAdmissionSlots > 0
+                && !proactiveRefinementDamped
+                && pEvict < refineEvictCeiling;
         boolean allowZoomBoost = allowRefinement && !inPostUnlatchRamp && pAdmit < config.proactiveCoarsenEvictThreshold();
 
         return new ControlDirective(

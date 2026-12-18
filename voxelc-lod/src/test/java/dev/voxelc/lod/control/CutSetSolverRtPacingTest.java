@@ -937,7 +937,7 @@ final class CutSetSolverRtPacingTest {
         controller.setFrameNonUrgentBudgetNanos(1L);
 
         int totalCoarsensAfterExit = 0;
-        for (int i = 0; i < 60; i++, frame++) {
+        for (int i = 0; i < 200; i++, frame++) {
             NestedMonotoneResidencyController.StepResult step = controller.stepFrame(frame, baseCam, l0Mask, ds);
             totalCoarsensAfterExit += step.coarsenCount();
             assertTrue(controller.cache().auditInvariants(l0Mask, ds).isClean());
@@ -1032,5 +1032,32 @@ final class CutSetSolverRtPacingTest {
         assertTrue(pacing.shouldRunPacedRefineSweep(c, radii, 1L, 1L, false, false));
         assertEquals(400, pacing.beginSuperRefineSlice(400, false),
                 "Pending refine commit must re-enable Pass A activeSupers on the next frame");
+
+        // Regression: pEvict in [0.70, 0.75) with targetRetireSlots == 0 must edge-trigger ONE rolling
+        // coarsen cycle and converge cleanly to false (never reset coarsenRemainingInCycle every frame!).
+        CutSetSolverPacingState pressurePacing = new CutSetSolverPacingState();
+        DualWatermarkPressureController.ControlDirective warmHighDir =
+                new DualWatermarkPressureController.ControlDirective(
+                        10L, false, false, false, 64, 0, true, true, 0.72, 0.72, 1.0);
+        assertTrue(pressurePacing.shouldRunFullCoarsenSweep(c, radii, warmHighDir, false));
+        assertEquals(1_024, pressurePacing.beginCoarsenSlice(2_500, false));
+        pressurePacing.advanceCoarsenCursor(0, 1_024, 2_500);
+        pressurePacing.recordCoarsenSweep(c, radii, false);
+        assertEquals(1_476, pressurePacing.coarsenRemainingInCycle());
+
+        assertTrue(pressurePacing.shouldRunFullCoarsenSweep(c, radii, warmHighDir, false));
+        assertEquals(1_476, pressurePacing.coarsenRemainingInCycle(),
+                "Sustained pEvict=0.72 without targetRetireSlots must NOT reset in-progress rolling coarsen cycle");
+        assertEquals(1_024, pressurePacing.beginCoarsenSlice(2_500, false));
+        pressurePacing.advanceCoarsenCursor(1_024, 1_024, 2_500);
+        pressurePacing.recordCoarsenSweep(c, radii, false);
+
+        assertTrue(pressurePacing.shouldRunFullCoarsenSweep(c, radii, warmHighDir, false));
+        assertEquals(452, pressurePacing.beginCoarsenSlice(2_500, false));
+        pressurePacing.advanceCoarsenCursor(2_048, 452, 2_500);
+        pressurePacing.recordCoarsenSweep(c, radii, false);
+        assertFalse(pressurePacing.hasCoarsenRemainingInCycle());
+        assertFalse(pressurePacing.shouldRunFullCoarsenSweep(c, radii, warmHighDir, false),
+                "After completing the rolling coarsen cycle at stationary pEvict=0.72, sweep must go quiescent");
     }
 }

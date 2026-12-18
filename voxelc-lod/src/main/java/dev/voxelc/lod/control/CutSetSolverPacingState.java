@@ -146,6 +146,7 @@ public final class CutSetSolverPacingState {
     private double lastCoarsenCamZ;
     private long lastCoarsenRadiiHash;
     private boolean lastCoarsenZoomActive;
+    private boolean lastCoarsenPressureHigh;
     private boolean lastCoarsenTruncated;
     private int framesSinceLastCoarsen;
     private int coarsenCursor;
@@ -228,6 +229,7 @@ public final class CutSetSolverPacingState {
         prevL0MaxCz = Integer.MIN_VALUE;
         hasSuperRefreshState = false;
         hasCoarsenState = false;
+        lastCoarsenPressureHigh = false;
         lastCoarsenTruncated = false;
         framesSinceLastCoarsen = 0;
         coarsenRemainingInCycle = 0;
@@ -955,7 +957,9 @@ public final class CutSetSolverPacingState {
             LodDesiredField.BaselineRingRadii radii,
             DualWatermarkPressureController.ControlDirective directive,
             boolean hasZoomCleanup) {
-        boolean urgentCoarsen = directive.pEvict() >= COARSEN_PRESSURE_THRESHOLD
+        boolean pressureHigh = directive.pEvict() >= COARSEN_PRESSURE_THRESHOLD;
+        boolean pressureRisingEdge = pressureHigh && !lastCoarsenPressureHigh;
+        boolean urgentCoarsen = pressureRisingEdge
                 || directive.targetRetireSlots() > 0
                 || directive.admissionPaused()
                 || camera.zoomActive()
@@ -965,6 +969,7 @@ public final class CutSetSolverPacingState {
             skippedCoarsenSweeps++;
             return false;
         }
+        lastCoarsenPressureHigh = pressureHigh;
         boolean freshTrigger = !hasCoarsenState
                 || urgentCoarsen
                 || computeRadiiHash(camera, radii) != lastCoarsenRadiiHash;

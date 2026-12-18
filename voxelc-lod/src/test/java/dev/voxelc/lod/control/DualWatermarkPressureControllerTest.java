@@ -127,4 +127,61 @@ final class DualWatermarkPressureControllerTest {
         assertTrue(t3.unlatchedThisFrame());
         assertEquals(0, ctrl.bangBangCycleCount(), "Clean N+3 drain must record 0 bang-bang cycles");
     }
+
+    @Test
+    void refinementDeadbandPreventsProactiveCoarsenLimitCycleWhenDemandExceeds78Percent() {
+        DualWatermarkPressureController ctrl = new DualWatermarkPressureController();
+        int resident = 700;
+        int cap = 1_000;
+        int[] qRing = new int[3];
+        int proactiveTriggers = 0;
+        int quiescentStreak = 0;
+
+        for (long f = 1L; f <= 80L; f++) {
+            int slot = (int) (f % 3L);
+            resident -= qRing[slot];
+            qRing[slot] = 0;
+            int qPending = qRing[0] + qRing[1] + qRing[2];
+            DualWatermarkPressureController.ControlDirective dir =
+                    ctrl.evaluate(snap(f, resident, cap, 0, qPending, 1.0), 0);
+
+            if (dir.targetRetireSlots() > 0) {
+                proactiveTriggers++;
+                qRing[slot] = Math.min(dir.targetRetireSlots(), resident - qPending);
+                quiescentStreak = 0;
+            } else if (dir.allowRefinement()) {
+                // Stationary scene wants >80% capacity: keep refining whenever allowed.
+                resident += Math.min(20, dir.maxNewAdmissionSlots());
+                quiescentStreak = 0;
+            } else {
+                quiescentStreak++;
+            }
+        }
+        assertTrue(proactiveTriggers <= 1,
+                "Refinement deadband must prevent perpetual refine<->proactive-coarsen oscillation; triggers="
+                        + proactiveTriggers + " resident=" + resident);
+        assertTrue(quiescentStreak >= 20,
+                "Controller must reach steady quiescent deadband with allowRefinement==false & targetRetireSlots==0; streak="
+                        + quiescentStreak + " resident=" + resident);
+
+        // Once camera-driven eviction drops utilization to <= 0.72, refinement must smoothly re-enable.
+        DualWatermarkPressureController.ControlDirective afterDrop =
+                ctrl.evaluate(snap(90L, 720, cap, 0, 0, 1.0), 0);
+        assertTrue(afterDrop.allowRefinement(),
+                "Dropping P_evict to <= 0.72 must smoothly re-enable allowRefinement");
+
+        // Spike past 0.78 (e.g. urgent root burst) must latch proactiveRefinementDamped even if coarsen overshoots to 0.74.
+        DualWatermarkPressureController.ControlDirective spike =
+                ctrl.evaluate(snap(91L, 800, cap, 0, 0, 1.0), 0);
+        assertTrue(spike.targetRetireSlots() > 0);
+        assertFalse(spike.allowRefinement());
+        DualWatermarkPressureController.ControlDirective slightOvershoot =
+                ctrl.evaluate(snap(94L, 740, cap, 0, 0, 1.0), 0);
+        assertFalse(slightOvershoot.allowRefinement(),
+                "Post-proactive-coarsen hysteresis must keep refinement damped at 0.74 until P_evict <= 0.72");
+        DualWatermarkPressureController.ControlDirective cooled =
+                ctrl.evaluate(snap(95L, 720, cap, 0, 0, 1.0), 0);
+        assertTrue(cooled.allowRefinement(),
+                "Once P_evict <= 0.72, post-proactive-coarsen damping must release cleanly");
+    }
 }

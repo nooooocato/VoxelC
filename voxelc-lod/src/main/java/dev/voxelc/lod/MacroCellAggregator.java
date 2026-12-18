@@ -665,7 +665,7 @@ public final class MacroCellAggregator {
         if (!isOpaqueNonEmissiveAbove(desc, halo[a0])) {
             return false;
         }
-        writeUniformSimpleOpaqueCell(desc, s0, boundaryMask, out, idx);
+        writeUniformSimpleOpaqueCell(desc, s0, boundaryMask, false, out, idx);
         return true;
     }
 
@@ -691,15 +691,18 @@ public final class MacroCellAggregator {
                 || !isOpaqueNonEmissiveAbove(desc, halo[a0 + dZ + 1])) {
             return false;
         }
-        writeUniformSimpleOpaqueCell(desc, s0, boundaryMask, out, idx);
+        writeUniformSimpleOpaqueCell(desc, s0, boundaryMask, true, out, idx);
         return true;
     }
 
     private static void writeUniformSimpleOpaqueCell(
-            BlockStateDescriptorTable desc, int s0, int boundaryMask, MacroCellGridSoa out, int idx) {
+            BlockStateDescriptorTable desc, int s0, int boundaryMask, boolean normalizeHorizontalPillar,
+            MacroCellGridSoa out, int idx) {
         int b = idx * 6;
+        long flags = desc.flags(s0);
         for (int d = 0; d < 6; d++) {
-            out.faceMat6[b + d] = resolveDirMat(desc, s0, d);
+            int effDir = (normalizeHorizontalPillar && isHorizontalPillarEndCapFace(desc, s0, flags, d)) ? 2 : d;
+            out.faceMat6[b + d] = resolveDirMat(desc, s0, effDir);
         }
         out.faceTintMask6[idx] = 0;
         int cellFlags = FLAG_SOLID | FLAG_TERRAIN_SOLID | (boundaryMask != 0 ? FLAG_BOUNDARY_SOLID_ANCHOR : 0);
@@ -924,6 +927,38 @@ public final class MacroCellAggregator {
             return false;
         }
         return descriptors.faceMat(sid, 0) != downMat && descriptors.faceMat(sid, 2) != downMat;
+    }
+
+    /**
+     * Returns {@code true} iff {@code dir} is one of the two horizontal cross-section end-cap faces of a
+     * horizontal rotated pillar ({@code axis=x} or {@code axis=z} logs/stems/basalt/pillars), whose
+     * {@code UP == DOWN == bark} and symmetric opposite sides isolate pillars with zero false positives
+     * on directional front-facing blocks (furnaces, dispensers, observers).
+     */
+    static boolean isHorizontalPillarEndCapFace(
+            BlockStateDescriptorTable descriptors, int sid, long flags, int dir) {
+        if (dir == 2 || dir == 3
+                || !BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags)
+                || BlockStateFlagBit.VERTICAL_LOG.isSet(flags)
+                || BlockStateFlagBit.FLUID.isSet(flags)
+                || BlockStateFlagBit.FOLIAGE_CANOPY.isSet(flags)
+                || BlockStateFlagBit.GLASS_SHELL.isSet(flags)) {
+            return false;
+        }
+        int up = descriptors.faceMat(sid, 2);
+        if (up == 0 || descriptors.faceMat(sid, 3) != up) {
+            return false;
+        }
+        int east = descriptors.faceMat(sid, 0);
+        int west = descriptors.faceMat(sid, 1);
+        int south = descriptors.faceMat(sid, 4);
+        int north = descriptors.faceMat(sid, 5);
+        if (east != west || south != north || east == south) {
+            return false;
+        }
+        boolean isAxisX = south == up && east != up;
+        boolean isAxisZ = east == up && south != up;
+        return (isAxisX && (dir == 0 || dir == 1)) || (isAxisZ && (dir == 4 || dir == 5));
     }
 
     /**
@@ -1437,8 +1472,9 @@ public final class MacroCellAggregator {
                 acc.hasFallbackSolid = true;
                 int fMask = 0;
                 for (int d = 0; d < 6; d++) {
-                    acc.fallbackMats6[d] = resolveDirMat(descriptors, sid, d);
-                    if (resolveDirTinted(descriptors, sid, flags, d)) {
+                    int effDir = (acc.n >= 2 && isHorizontalPillarEndCapFace(descriptors, sid, flags, d)) ? 2 : d;
+                    acc.fallbackMats6[d] = resolveDirMat(descriptors, sid, effDir);
+                    if (resolveDirTinted(descriptors, sid, flags, effDir)) {
                         fMask |= (1 << d);
                     }
                 }
@@ -1777,6 +1813,9 @@ public final class MacroCellAggregator {
                 if (lodLevel >= 2 && isHorizontalSide && isTopRimmedSoilState(descriptors, sid, vf)) {
                     acc.solid.recordDirVote(d, resolveDirMat(descriptors, sid, 3), 2,
                             resolveDirTinted(descriptors, sid, vf, 3), false, isTransSolid);
+                } else if (acc.n >= 2 && isHorizontalSide && isHorizontalPillarEndCapFace(descriptors, sid, vf, d)) {
+                    acc.solid.recordDirVote(d, resolveDirMat(descriptors, sid, 2), 2,
+                            resolveDirTinted(descriptors, sid, vf, 2), false, isTransSolid);
                 } else {
                     boolean gs = BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(vf);
                     int w = BlockStateFlagBit.STRUCTURE.isSet(vf) ? 5 : (gs ? 4 : 2);

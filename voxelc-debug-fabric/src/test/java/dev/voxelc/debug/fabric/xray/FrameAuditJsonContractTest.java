@@ -188,11 +188,12 @@ final class FrameAuditJsonContractTest {
         // Untracked unloaded (!liveLoaded && !isRetainedColumn) strictly rejects even during active flight.
         assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, false, false, true, rd + 4, rd),
                 "Untracked unloaded column must strictly fail");
-        // Tracked unloaded column: unbaked up to RD+maxMargin, baked warm moving up to RD+4 only.
+        // Tracked unloaded column: unbaked up to RD+maxMargin, baked warm moving up to RD+warmMargin only.
+        int warmMargin = RetainedLod0HandoffTracker.MOVING_WARM_RETAIN_MARGIN_CHUNKS;
         assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, false, true, rd + maxMargin, rd));
         assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, false, true, rd + maxMargin + 1, rd));
-        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, true, true, rd + 4, rd));
-        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, true, true, rd + 5, rd));
+        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, true, true, rd + warmMargin, rd));
+        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, true, true, rd + warmMargin + 1, rd));
     }
 
     @Test

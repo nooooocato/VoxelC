@@ -540,6 +540,19 @@ final class RetainedLod0HandoffTrackerTest {
                     "Active flight at cheb=liveRd+4 must upload L1_2M into VRAM atomically on handoff frame");
             assertFalse(arena.containsSection(12, 4, 0),
                     "L0_LIVE must evict cleanly on the exact same frame L1_2M becomes active in VRAM");
+            // Column (15, 0) at cheb = liveRd(8) + 7 (<= MOVING_WARM_RETAIN_MARGIN_CHUNKS=8) also hands off
+            // atomically without premature eviction during active flight!
+            diskCache.putColumnAtomic(15, 0, 0, 7, List.of(makeLod1Entry(15, 4, 0, 4)), 1_500L);
+            assertTrue(arena.uploadSection(makeLiveLod0Payload(15, 4, 0, 2L, 0, 0)) != null);
+            l0Mask.setSectionState(15, 4, 0, true, false);
+            tracker.retainUnloadedColumn(15, 0);
+            tracker.reconcileAndStepHorizon(
+                    2L, flyingCam, 8, 32, null, false, false, 45.0,
+                    diskCache, l0Mask, bridge, (_, _) -> false, (_, _) -> false);
+            long expectedL1Far = PackedNodeKey.withTier(PackedNodeKey.packLod0(15, 4, 0), ResidencyTier.L1_2M);
+            assertTrue(bridge.isNodeActiveInArena(expectedL1Far),
+                    "Active flight at cheb=liveRd+7 (<=8) must hand off atomically to L1_2M without premature eviction");
+            assertFalse(arena.containsSection(15, 4, 0));
             assertEquals(0, tracker.retainedCount());
         }
     }

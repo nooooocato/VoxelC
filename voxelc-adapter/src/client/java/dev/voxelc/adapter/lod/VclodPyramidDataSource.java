@@ -300,14 +300,19 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         }
         int px = sx >> 4;
         int pz = sz >> 4;
-        if (!diskCache.mightHaveNonEmptyNy(shift, px, pz, PackedNodeKey.ny(canonical))) {
-            return false;
-        }
         if (!diskCache.isSuperNodePageLoaded(shift, px, pz)) {
             if (diskCache.hasPyramidPage(shift, px, pz)) {
+                if (!diskCache.mightHaveNonEmptyNy(shift, px, pz, PackedNodeKey.ny(canonical))) {
+                    return false;
+                }
                 diskCache.requestAsyncSuperNodePageLoad(shift, px, pz);
                 return true;
             }
+            VclodSuperNodePageCache.IndexedSuperNode ancestor = findNearestCachedAncestorIndexed(canonical);
+            return ancestor != null && ClipDerivedChildBuilder.hasClippedQuadsInChildBounds(
+                    ancestor.entry(), ancestor.subCellMask64(), ancestor.exactCellMask4096(), canonical);
+        }
+        if (!diskCache.mightHaveNonEmptyNy(shift, px, pz, PackedNodeKey.ny(canonical))) {
             return false;
         }
         VclodV5Codec.PageNodeEntry entry = findSuperNodeEntry(canonical, false);

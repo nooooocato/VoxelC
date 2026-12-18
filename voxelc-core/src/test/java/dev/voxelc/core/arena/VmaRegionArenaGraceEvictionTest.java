@@ -357,4 +357,30 @@ class VmaRegionArenaGraceEvictionTest {
             assertTrue(arena.findNodeSlot(coLocatedL1Key) >= 0);
         }
     }
+
+    @Test
+    void evictLod0OutOfRetentionWithGraceByNodePreservesSuperAndLod1HorizonNodes() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = createArena(backend)) {
+            SectionKey farL0 = new SectionKey(50, 0, 0);
+            uploadDummySection(arena, farL0, 10L);
+            long farL1Key = PackedNodeKey.withTier(PackedNodeKey.packLod0(60, 0, 0), ResidencyTier.L1_2M);
+            long farSuperKey = PackedNodeKey.withTier(PackedNodeKey.fromSection(4, 64, 0, 0), ResidencyTier.SUPER);
+            arena.uploadSection(SectionUploadPayload.builder(new SectionKey(60, 0, 0), 10L, _ -> false, _ -> 60)
+                    .residencyTier(ResidencyTier.L1_2M).lodLevel(1)
+                    .voxelQuads(ByteBuffer.allocate(0), 0).generalQuads(ByteBuffer.allocate(0), 0).build());
+            arena.uploadSection(SectionUploadPayload.builder(new SectionKey(64, 0, 0), 10L, _ -> false, _ -> 64)
+                    .residencyTier(ResidencyTier.SUPER).nodeShift(4).lodLevel(4)
+                    .voxelQuads(ByteBuffer.allocate(0), 0).generalQuads(ByteBuffer.allocate(0), 0).build());
+
+            int evicted = arena.evictLod0OutOfRetentionWithGraceByNode(
+                    20, 20, 20, 16, 200L, 0L,
+                    _ -> false,
+                    (sx, sy, sz) -> Math.max(Math.abs(sx), Math.abs(sz)));
+            assertEquals(1, evicted, "evictLod0OutOfRetentionWithGraceByNode must evict ONLY L0_LIVE");
+            assertFalse(arena.containsSection(50, 0, 0));
+            assertTrue(arena.findNodeSlot(farL1Key) >= 0, "L1_2M node must stay untouched under CutSetMaskSolver ownership");
+            assertTrue(arena.findNodeSlot(farSuperKey) >= 0, "SUPER node must stay untouched under CutSetMaskSolver ownership");
+        }
+    }
 }

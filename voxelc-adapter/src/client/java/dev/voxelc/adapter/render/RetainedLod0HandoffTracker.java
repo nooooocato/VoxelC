@@ -32,7 +32,7 @@ public final class RetainedLod0HandoffTracker {
     /** Maximum Chebyshev distance margin beyond {@code liveRd} for retaining unloaded {@code L0_LIVE} columns. */
     public static final int MAX_RETAIN_MARGIN_CHUNKS = 12;
     /** Active-flight ({@code >= 4 m/s}) Chebyshev margin beyond {@code liveRd} keeping baked {@code L0_LIVE} alive until {@code L1} uploads in VRAM. */
-    public static final int MOVING_WARM_RETAIN_MARGIN_CHUNKS = 4;
+    public static final int MOVING_WARM_RETAIN_MARGIN_CHUNKS = 8;
     /** Maximum frames an unloaded {@code L0_LIVE} column may wait for async {@code L1} bake/handoff before clean eviction. */
     public static final long MAX_AWAIT_BAKE_FRAMES = 180L;
     /** Extended async-bake wait ceiling during active smooth flight ({@code < 75%} VRAM, {@code ~6 s} at 120 FPS). */
@@ -47,15 +47,15 @@ public final class RetainedLod0HandoffTracker {
     public static final int MOVING_MAX_SWAP_RETRY_ATTEMPTS = 32;
 
     static final int MAX_SWAP_CANDIDATES_PER_FRAME = 128;
-    /** Paced calm-cruise swap cap (~4 cols/solver-tick = ~260 cols/s, draining a 25-col chunk edge in ~100 ms with zero RT spike). */
-    static final int CALM_CRUISE_SWAP_CANDIDATES_PER_FRAME = 4;
+    /** Paced calm-cruise swap cap (~12 cols/solver-tick, draining a 25-col chunk edge in 2 ticks with zero seam moat). */
+    static final int CALM_CRUISE_SWAP_CANDIDATES_PER_FRAME = 12;
     private static final int MAX_PRESSURE_COLUMN_EVICTS_PER_FRAME = 16;
     private static final double TELEPORT_THRESHOLD_SQ = 64.0 * 64.0;
     private static final double ACTIVE_FLIGHT_SPEED_THRESHOLD = 4.0;
     private static final double ACTIVE_FLIGHT_MIN_STEP_SQ = 0.06 * 0.06;
     private static final int ACTIVE_FLIGHT_HOLD_FRAMES = 60;
-    /** Rate-independent wall-clock active-flight hold floor ({@code 1.5 s}) bridging 300+ FPS probe/audit gaps. */
-    static final long ACTIVE_FLIGHT_HOLD_NANOS = 1_500_000_000L;
+    /** Rate-independent wall-clock active-flight hold floor ({@code 3.0 s}) bridging slow-downs and high-FPS gaps before warm margin narrows. */
+    static final long ACTIVE_FLIGHT_HOLD_NANOS = 3_000_000_000L;
     private static final long ABSENT_FRAME = Long.MIN_VALUE;
     private static final long UNSTAMPED_FRAME = Long.MIN_VALUE + 1L;
 

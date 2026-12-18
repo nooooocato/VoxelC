@@ -1363,6 +1363,26 @@ final class ArenaResidentTracker {
             long outOfFrustumGraceFrames,
             LongPredicate inFrustumNodeFn,
             VmaRegionArena.SectionCoordToInt chebyshevDistFn) {
+        return collectOutOfRetentionWithGraceSlots(
+                maxFrustumDist, outOfFrustumRetentionDist, minRetentionFloorDist, maxLod0Dist,
+                currentFrame, outOfFrustumGraceFrames, inFrustumNodeFn, chebyshevDistFn, false);
+    }
+
+    /**
+     * Zero-allocation node-aware retention sweep; when {@code lod0Only} is {@code true}, strictly
+     * sweeps {@code L0_LIVE} slots so {@code CutSetMaskSolver} retains single-writer ownership over
+     * {@code SUPER} and {@code L1} residency lifetimes without silent Arena/cache desync.
+     */
+    int collectOutOfRetentionWithGraceSlots(
+            int maxFrustumDist,
+            int outOfFrustumRetentionDist,
+            int minRetentionFloorDist,
+            int maxLod0Dist,
+            long currentFrame,
+            long outOfFrustumGraceFrames,
+            LongPredicate inFrustumNodeFn,
+            VmaRegionArena.SectionCoordToInt chebyshevDistFn,
+            boolean lod0Only) {
         int effectiveRetentionDist = Math.min(
                 maxFrustumDist,
                 Math.max(outOfFrustumRetentionDist, Math.max(0, minRetentionFloorDist)));
@@ -1390,6 +1410,9 @@ final class ArenaResidentTracker {
                 continue;
             }
             boolean hasLod0 = bucket.lod0Count > 0;
+            if (lod0Only && !hasLod0) {
+                continue;
+            }
             if (!hasLod0) {
                 if (macroScanned >= macroBudget) {
                     continue;
@@ -1407,6 +1430,9 @@ final class ArenaResidentTracker {
                 int slot = bSlots[i];
                 long packed = bPacked[i];
                 long nk = bNodeKeys[i];
+                if (lod0Only && !ArenaTierKeys.isL0Live(nk)) {
+                    continue;
+                }
                 int ox = unpackX(packed);
                 int oy = unpackY(packed);
                 int oz = unpackZ(packed);

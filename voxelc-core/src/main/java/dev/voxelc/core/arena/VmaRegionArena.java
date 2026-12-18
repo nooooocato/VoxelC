@@ -1249,7 +1249,18 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             LongPredicate inFrustumNodeFn, SectionCoordToInt chebyshevDistFn) {
         return evictCollectedSlots(tracker.collectOutOfRetentionWithGraceSlots(
                 maxFrustumDist, outOfFrustumRetentionDist, minRetentionFloorDist, maxLod0Dist,
-                currentFrame, outOfFrustumGraceFrames, inFrustumNodeFn, chebyshevDistFn),
+                currentFrame, outOfFrustumGraceFrames, inFrustumNodeFn, chebyshevDistFn, false),
+                EvictionReason.RETENTION_SWEEP);
+    }
+
+    /** Zero-allocation retention eviction sweep restricted strictly to {@code L0_LIVE} sections. */
+    public int evictLod0OutOfRetentionWithGraceByNode(
+            int maxFrustumDist, int outOfFrustumRetentionDist, int minRetentionFloorDist, int maxLod0Dist,
+            long currentFrame, long outOfFrustumGraceFrames,
+            LongPredicate inFrustumNodeFn, SectionCoordToInt chebyshevDistFn) {
+        return evictCollectedSlots(tracker.collectOutOfRetentionWithGraceSlots(
+                maxFrustumDist, outOfFrustumRetentionDist, minRetentionFloorDist, maxLod0Dist,
+                currentFrame, outOfFrustumGraceFrames, inFrustumNodeFn, chebyshevDistFn, true),
                 EvictionReason.RETENTION_SWEEP);
     }
 

@@ -112,6 +112,7 @@ public final class WorldStreamingStage1Coordinator {
     private int consecutiveRetentionDefers;
     private int postTeleportGraceFrames;
     private double deferredSnapshotDtSec;
+    private long lastReconciledL0MaskVersion = Long.MIN_VALUE;
     private CutSetSolverPacingState.CruiseSolverPhase activeCruiseSolverPhase =
             CutSetSolverPacingState.CruiseSolverPhase.FULL;
 
@@ -424,6 +425,7 @@ public final class WorldStreamingStage1Coordinator {
             consecutiveRetentionDefers = 0;
             postTeleportGraceFrames = 0;
             deferredSnapshotDtSec = 0.0;
+            lastReconciledL0MaskVersion = Long.MIN_VALUE;
             activeCruiseSolverPhase = CutSetSolverPacingState.CruiseSolverPhase.FULL;
             cruiseInterleavePolicy.reset();
         } else {
@@ -816,9 +818,34 @@ public final class WorldStreamingStage1Coordinator {
             lastCameraChunkX = camCx;
             lastCameraChunkZ = camCz;
             lastEffectiveLiveRd = effectiveLiveRd;
-            if (phasePlan.runSolver()) {
-                CutSetSolverPacingState.CruiseSolverPhase solverPhase =
-                        cruiseInterleavePolicy.selectSolverPhase(phasePlan, movedChunk, retainedCountBefore);
+            // Execute L0 mask pruning & L0-only retention eviction BEFORE CutSetMaskSolver so any evicted
+            // L0_LIVE slot unhides its covering L1/SUPER parent atomically on the SAME Vulkan frame.
+            CutSetSolverPacingState.CruiseSolverPhase solverPhase = phasePlan.runSolver()
+                    ? cruiseInterleavePolicy.selectSolverPhase(phasePlan, movedChunk, retainedCountBefore)
+                    : CutSetSolverPacingState.CruiseSolverPhase.FULL;
+            if (!streamingFrozen) {
+                if (!phasePlan.runSolver()
+                        || Stage1CruiseInterleavePolicy.shouldPruneL0MaskOnSolverFrame(solverPhase, retainedCountBefore)) {
+                    pruneL0MaskOutsideBounds(camCx, camCz, effectiveLiveRd, liveRdChunks);
+                }
+                if (frameIndex != lastUnfreezeReconcileFrame) {
+                    long stage1Elapsed = nanoTimeSupplier.getAsLong() - stage1StartNanos;
+                    if (phasePlan.runSolver() && Stage1CruiseInterleavePolicy.shouldDeferRetentionSweep(
+                            solverPhase, bypassEnvelope, movedChunk, retainedCountBefore, retainedCountBefore,
+                            stage1Elapsed, STAGE1_RETENTION_DEFER_THRESHOLD_NANOS,
+                            consecutiveRetentionDefers, MAX_CONSECUTIVE_RETENTION_DEFERS)) {
+                        consecutiveRetentionDefers++;
+                    } else {
+                        consecutiveRetentionDefers = 0;
+                        gpuSession.evictRetentionSectionsIfDue(
+                                frameIndex, controller.config(), liveRdChunks,
+                                frustumPlanes, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ());
+                    }
+                }
+            }
+            long currentL0MaskVersion = streamDriver.l0EmptyMaskTable().mutationVersion();
+            boolean l0MaskMutatedSinceLastSolve = currentL0MaskVersion != lastReconciledL0MaskVersion;
+            if (phasePlan.runSolver() || uploaded || l0MaskMutatedSinceLastSolve) {
                 boolean bypassSolverBudget = initialBootstrap || maxArenaUtil >= VmaRegionArena.PRESSURE_HIGH_WATER;
                 long solverBudgetNanos = bypassSolverBudget
                         ? 0L
@@ -846,36 +873,9 @@ public final class WorldStreamingStage1Coordinator {
                             RetainedLod0HandoffTracker.MAX_SWAP_CANDIDATES_PER_FRAME);
                     activeCruiseSolverPhase = CutSetSolverPacingState.CruiseSolverPhase.FULL;
                 }
-                int retainedAfter = retainedLod0Tracker.retainedCount();
-                if (!streamingFrozen
-                        && Stage1CruiseInterleavePolicy.shouldPruneL0MaskOnSolverFrame(solverPhase, retainedAfter)) {
-                    pruneL0MaskOutsideBounds(camCx, camCz, effectiveLiveRd, liveRdChunks);
-                }
-                if (!streamingFrozen && frameIndex != lastUnfreezeReconcileFrame) {
-                    long stage1Elapsed = nanoTimeSupplier.getAsLong() - stage1StartNanos;
-                    if (Stage1CruiseInterleavePolicy.shouldDeferRetentionSweep(
-                            solverPhase, bypassEnvelope, movedChunk, retainedCountBefore, retainedAfter,
-                            stage1Elapsed, STAGE1_RETENTION_DEFER_THRESHOLD_NANOS,
-                            consecutiveRetentionDefers, MAX_CONSECUTIVE_RETENTION_DEFERS)) {
-                        consecutiveRetentionDefers++;
-                    } else {
-                        consecutiveRetentionDefers = 0;
-                        gpuSession.evictRetentionSectionsIfDue(
-                                frameIndex, controller.config(), liveRdChunks,
-                                frustumPlanes, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ());
-                    }
-                }
+                lastReconciledL0MaskVersion = streamDriver.l0EmptyMaskTable().mutationVersion();
                 horizonChanged = step != null && !step.emittedDelta().isEmpty();
                 cruiseInterleavePolicy.recordHorizonPendingWork(step != null && step.hasPendingWork());
-            } else if (!streamingFrozen) {
-                // Even SNAPSHOT_ONLY frame: run offloaded L0 empty-mask pruning & retention eviction off REFINE_AND_RETENTION.
-                pruneL0MaskOutsideBounds(camCx, camCz, effectiveLiveRd, liveRdChunks);
-                if (frameIndex != lastUnfreezeReconcileFrame) {
-                    consecutiveRetentionDefers = 0;
-                    gpuSession.evictRetentionSectionsIfDue(
-                            frameIndex, controller.config(), liveRdChunks,
-                            frustumPlanes, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ());
-                }
             }
             frameContext.markSectionsUploaded(uploaded || horizonChanged);
             frameContext.markSectionsDrained();

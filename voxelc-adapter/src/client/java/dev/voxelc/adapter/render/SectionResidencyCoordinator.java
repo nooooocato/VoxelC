@@ -635,7 +635,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
                 && liveRdChunks > 0 && maxUtil < VmaRegionArena.PRESSURE_LOW_WATER
                 && listener != null && listener.hasRetainedLod0Columns()) ? listener : null;
         long graceFrames = inTeleportSweepWindow ? 0L : VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES;
-        int evicted = arena.evictOutOfRetentionWithGraceByNode(
+        int evicted = arena.evictLod0OutOfRetentionWithGraceByNode(
                 retentionDist,
                 retentionDist,
                 retentionDist,

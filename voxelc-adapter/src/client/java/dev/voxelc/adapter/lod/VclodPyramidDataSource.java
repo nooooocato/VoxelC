@@ -243,6 +243,45 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
     }
 
     @Override
+    public boolean isSuperNodePageDirty(long canonicalSuperKey) {
+        long canonical = PackedNodeKey.stripTier(canonicalSuperKey);
+        if (PackedNodeKey.nodeShift(canonical) <= 0) {
+            return false;
+        }
+        int px = PackedNodeKey.originSectionX(canonical) >> 4;
+        int pz = PackedNodeKey.originSectionZ(canonical) >> 4;
+        return diskCache.hasDirtyLod1Page(px, pz);
+    }
+
+    @Override
+    public boolean superNodeCoversFallbackColumn(long canonicalSuperKey, long canonicalCellKey) {
+        long superCanon = PackedNodeKey.stripTier(canonicalSuperKey);
+        int shift = PackedNodeKey.nodeShift(superCanon);
+        if (shift <= 0) {
+            return true;
+        }
+        int px = PackedNodeKey.originSectionX(superCanon) >> 4;
+        int pz = PackedNodeKey.originSectionZ(superCanon) >> 4;
+        VclodSuperNodePageCache.CachedSuperNodePage page = diskCache.getCachedSuperNodePage(shift, px, pz);
+        if (page == null) {
+            return false;
+        }
+        VclodSuperNodePageCache.IndexedSuperNode indexed = page.findIndexed(superCanon);
+        if (indexed == null) {
+            return false;
+        }
+        if (!diskCache.hasDirtyLod1Page(px, pz)) {
+            return true;
+        }
+        long cellCanon = PackedNodeKey.stripTier(canonicalCellKey);
+        return ClipDerivedChildBuilder.hasClippedQuadsInColumn(
+                indexed.entry(),
+                indexed.exactCellMask4096(),
+                PackedNodeKey.originSectionX(cellCanon),
+                PackedNodeKey.originSectionZ(cellCanon));
+    }
+
+    @Override
     public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
         long canonical = PackedNodeKey.stripTier(canonicalNodeKey);
         int shift = PackedNodeKey.nodeShift(canonical);

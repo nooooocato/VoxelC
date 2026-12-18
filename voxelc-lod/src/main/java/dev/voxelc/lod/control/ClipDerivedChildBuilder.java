@@ -525,6 +525,59 @@ public final class ClipDerivedChildBuilder {
         return hasClippedQuadsInChildBounds(parentEntry, subCellMask64, true, exactCellMask4096, targetChildKey);
     }
 
+    /**
+     * O(1) zero-allocation 2D chunk-column coverage check across the entire vertical span of
+     * {@code parentEntry}: returns {@code true} iff {@code parentEntry} carries at least one
+     * voxel quad (or macro card fallback) inside chunk column {@code (chunkX, chunkZ)}.
+     *
+     * <p>Used during partial-flush fallback handoff so freshly-unloaded unrolled columns are never
+     * overwritten by a stale partial super-node while underground occluded sections inside an
+     * already-rolled column never false-negative.
+     */
+    public static boolean hasClippedQuadsInColumn(
+            VclodV5Codec.PageNodeEntry parentEntry,
+            long[] exactCellMask4096,
+            int chunkX,
+            int chunkZ) {
+        if (parentEntry == null) {
+            return false;
+        }
+        long parentCanonical = PackedNodeKey.stripTier(parentEntry.nodeKey());
+        int pSecX = PackedNodeKey.originSectionX(parentCanonical);
+        int pSecZ = PackedNodeKey.originSectionZ(parentCanonical);
+        int pExtentSec = PackedNodeKey.extentSections(parentCanonical);
+        if (chunkX < pSecX || chunkX >= pSecX + pExtentSec || chunkZ < pSecZ || chunkZ >= pSecZ + pExtentSec) {
+            return false;
+        }
+        int parentLod = Math.clamp(parentEntry.lodLevel() & 0x7F, 1, 4);
+        int retainedCellShift = parentEntry.fine1m() ? 0 : parentLod;
+        int minCellX = ((chunkX - pSecX) << 4) >> retainedCellShift;
+        int minCellZ = ((chunkZ - pSecZ) << 4) >> retainedCellShift;
+        int spanCells = Math.max(1, 16 >> retainedCellShift);
+        int maxCellZ = Math.min(16, minCellZ + spanCells);
+        if (exactCellMask4096 != null && exactCellMask4096.length == 64) {
+            int xRowBits = ((1 << spanCells) - 1) << minCellX;
+            for (int cy = 0; cy < 16; cy++) {
+                int yWordBase = cy << 2;
+                for (int cz = minCellZ; cz < maxCellZ; cz++) {
+                    if ((exactCellMask4096[yWordBase | (cz >>> 2)] & (((long) xRowBits) << ((cz & 3) << 4))) != 0L) {
+                        return true;
+                    }
+                }
+            }
+            return parentEntry.packedVoxelQuads().length == 0 && parentEntry.macroCards16().length > 0;
+        }
+        int[] srcQuads = parentEntry.packedVoxelQuads();
+        int srcCount = srcQuads.length >>> 1;
+        int maxCellX = Math.min(16, minCellX + spanCells);
+        for (int i = 0; i < srcCount; i++) {
+            if (quadOverlapsCellBox(srcQuads[i * 2], minCellX, maxCellX, 0, 16, minCellZ, maxCellZ)) {
+                return true;
+            }
+        }
+        return srcCount == 0 && parentEntry.macroCards16().length > 0;
+    }
+
     private static boolean hasClippedQuadsInChildBounds(
             VclodV5Codec.PageNodeEntry parentEntry,
             long subCellMask64,

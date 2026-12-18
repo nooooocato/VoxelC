@@ -33,7 +33,6 @@ final class CutSetTreeQueries {
         double evictHorizonSq = evictHorizonMeters * evictHorizonMeters;
         double fallbackMaxDistSq = fallbackMaxDist * fallbackMaxDist;
         boolean vramPressure = directive.pEvict() >= 0.75;
-        boolean canAdmitReplacement = !directive.admissionPaused() && directive.maxNewAdmissionSlots() > 0;
         List<Long> evictRoots = new ArrayList<>();
         boolean anySurvivingFallbackL1 = false;
         for (int i = 0, n = cache.rootCount(); i < n; i++) {
@@ -52,11 +51,10 @@ final class CutSetTreeQueries {
                     evictRoots.add(rootKey);
                     continue;
                 }
-                if (distSq > fallbackMaxDistSq
-                        && (vramPressure
-                                || (canAdmitReplacement
-                                        && isSuperHandoffReadyForFallback(
-                                                root.canonicalKey, rootShift, cache, dataSource)))) {
+                // Under normal operation (!vramPressure), never eagerly evict in-horizon fallback L1_2M
+                // roots before Phase 5/6 atomically commits their covering replacement super-node;
+                // pre-upload eviction into retireSet/quarantine poisons straddling L4(ny=0) handoffs.
+                if (distSq > fallbackMaxDistSq && vramPressure) {
                     evictRoots.add(rootKey);
                     continue;
                 }
@@ -86,49 +84,6 @@ final class CutSetTreeQueries {
             }
         }
         return false;
-    }
-
-    /**
-     * Verifies that retiring a fallback {@code L1_2M} root past {@code r1 + 24 m} will be
-     * immediately covered by a ready (non-quarantined) super-node chain rather than leaving a
-     * permanent hole under a partially rolled-up {@code DORMANT_HIDDEN} {@code L4}/{@code L3} parent.
-     */
-    private static boolean isSuperHandoffReadyForFallback(
-            long canonicalSecKey,
-            int rootShift,
-            PyramidResidencyCache cache,
-            PyramidDataSource dataSource) {
-        int sx = PackedNodeKey.originSectionX(canonicalSecKey);
-        int sy = PackedNodeKey.originSectionY(canonicalSecKey);
-        int sz = PackedNodeKey.originSectionZ(canonicalSecKey);
-        boolean anyDormantAncestor = false;
-        int deepestDormantShift = rootShift + 1;
-        for (int pShift = 2; pShift <= rootShift; pShift++) {
-            long ancCanonical = PackedNodeKey.fromSection(pShift, sx, sy, sz);
-            long ancTiered = PackedNodeKey.withTier(ancCanonical, ResidencyTier.SUPER);
-            PyramidResidencyCache.NodeEntry anc = cache.entry(ancTiered);
-            if (anc != null) {
-                if (pShift == 2) {
-                    // Resident DORMANT_HIDDEN L2 owns this cell; let coarsenParent(L2) or reparent adopt it atomically.
-                    return false;
-                }
-                anyDormantAncestor = true;
-                deepestDormantShift = Math.min(deepestDormantShift, pShift);
-            }
-        }
-        int checkTopShift = anyDormantAncestor ? (deepestDormantShift - 1) : rootShift;
-        for (int pShift = checkTopShift; pShift >= 2; pShift--) {
-            long ancCanonical = PackedNodeKey.fromSection(pShift, sx, sy, sz);
-            long ancTiered = PackedNodeKey.withTier(ancCanonical, ResidencyTier.SUPER);
-            if (cache.isInQuarantine(ancTiered)) {
-                return false;
-            }
-            if (!dataSource.hasNodeData(ancCanonical, ResidencyTier.SUPER)) {
-                dataSource.isDataLoadPending(ancCanonical, ResidencyTier.SUPER);
-                return false;
-            }
-        }
-        return true;
     }
 
     static List<CutSetMaskSolver.CoarsenCandidate> collectCoarsenCandidates(
@@ -609,6 +564,11 @@ final class CutSetTreeQueries {
         if (!distanceEligible && directive.targetRetireSlots() == 0) {
             return null;
         }
+        if (e.nodeShift > 0 && directive.targetRetireSlots() == 0
+                && !CutSetFallbackHandoffPlanner.superNodeCoversAllResidentChildrenForCoarsen(
+                        e, cache, dataSource, retireSet, descScratch)) {
+            return null;
+        }
         descScratch.clear();
         collectNonRetiredDescendants(e.tieredKey, cache, retireSet, descScratch);
         if (descScratch.isEmpty()) {
@@ -653,10 +613,10 @@ final class CutSetTreeQueries {
             long sibTiered = PackedNodeKey.withTier(PackedNodeKey.pack(shift, nx, nz, ny), ResidencyTier.SUPER);
             PyramidResidencyCache.NodeEntry sib = cache.entry(sibTiered);
             if (sib == null || sib.state != PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN
-                    || sib.childCount == 0
+                    || (sib.childCount == 0 && !sib.hiddenEmptyRefined)
                     || (!retireEmpty && retireSet.contains(sibTiered))
                     || (!unhideEmpty && unhideSet.contains(sibTiered))
-                    || !CutSetMaskSolver.hasNonRetiredChild(sib, retireSet)) {
+                    || (!sib.hiddenEmptyRefined && !CutSetMaskSolver.hasNonRetiredChild(sib, retireSet))) {
                 continue;
             }
             if (hasAnyL0Overlap(sib.canonicalKey, mask, dataSource)) {

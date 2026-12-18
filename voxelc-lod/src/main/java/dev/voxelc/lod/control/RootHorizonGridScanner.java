@@ -829,7 +829,9 @@ public final class RootHorizonGridScanner {
             return;
         }
         boolean withinR1 = rootShift > 0 && colDistSq <= r1BlocksSq;
-        for (int ny = minNy; ny <= maxNy; ny++) {
+        // Top-down vertical slice order so bright surface terrain (ny=0/+1) is always admitted
+        // before subterranean deepslate (ny=-1) under tight slot or Render-Thread time budgets.
+        for (int ny = maxNy; ny >= minNy; ny--) {
             evaluateRootSlot(
                     scanner, rootShift, rootTier, nx, nz, ny, colDistSq, withinR1,
                     mask, dataSource, dataRevisionChanged, cache, uploadedKeySet, retireSet,
@@ -956,15 +958,22 @@ public final class RootHorizonGridScanner {
         priorityHandoffColsScratch.clear();
         long sinceSeq = (mask == lastFallbackMaskInstance) ? lastFallbackMaskRemovedSeq : 0L;
         maskTable.copyRemovedColumnsSince(sinceSeq, priorityHandoffColsScratch);
-        lastFallbackMaskRemovedSeq = maskTable.removedWriteSeq();
-        lastFallbackMaskInstance = mask;
+        long capturedSeq = maskTable.removedWriteSeq();
         if (priorityHandoffColsScratch.isEmpty()) {
+            lastFallbackMaskRemovedSeq = capturedSeq;
+            lastFallbackMaskInstance = mask;
             return remaining;
         }
-        return admitBoundedFallbackLod1RootsInternal(
+        boolean[] prioTruncated = {false};
+        int outRem = admitBoundedFallbackLod1RootsInternal(
                 List.of(), rootShift, frameIndex, camera, radii, mask, dataSource, cache,
                 remaining, uploads, plannedUploads, uploadedKeySet, hideSet, retireSet, pendingWork,
-                0, 0L, false, null, null, priorityHandoffColsScratch, fallbackCandScratch);
+                0, 0L, false, null, prioTruncated, priorityHandoffColsScratch, fallbackCandScratch);
+        if (!prioTruncated[0]) {
+            lastFallbackMaskRemovedSeq = capturedSeq;
+            lastFallbackMaskInstance = mask;
+        }
+        return outRem;
     }
 
     /** Runs general un-rolled RAM-only fallback {@code L1} admission AFTER mandatory ring refinements when spare budget remains. */
@@ -1210,7 +1219,7 @@ public final class RootHorizonGridScanner {
         if (hasPrioSet) {
             appendMissingPriorityHandoffColumns(
                     priorityHandoffCols, seenPrioCols, rootShift, camera, maxFallbackDistSq,
-                    dataSource, cache, hideSet, retireSet, colCandidates);
+                    dataSource, cache, uploadedKeySet, hideSet, retireSet, colCandidates);
             priorityHandoffCols.forEach(seenPrioCols::add);
         }
         for (int mIdx = 0, mLen = missingRootBlocksForL1Fallback.size(); mIdx < mLen; mIdx++) {
@@ -1410,6 +1419,9 @@ public final class RootHorizonGridScanner {
                 if (outTruncated != null) {
                     outTruncated[0] = true;
                 }
+                // Stop scanning once a top-down column cannot fit atomically: never fall through to
+                // admit a smaller subterranean ny=-1 slice below an un-admitted ny=0 surface!
+                return remaining;
             } else if (remaining > 0) {
                 for (int i = 0; i < remaining; i++) {
                     UploadTicket ticket = colTickets.get(i);
@@ -1443,6 +1455,7 @@ public final class RootHorizonGridScanner {
             double maxFallbackDistSq,
             PyramidDataSource dataSource,
             PyramidResidencyCache cache,
+            PrimitiveLongHashSet uploadedKeySet,
             PrimitiveLongHashSet hideSet,
             PrimitiveLongHashSet retireSet,
             FallbackCandBuffer out) {
@@ -1468,7 +1481,8 @@ public final class RootHorizonGridScanner {
             }
             int nx = sx >> rootShift;
             int nz = sz >> rootShift;
-            for (int ny = minNy; ny <= maxNy; ny++) {
+            // Top-down ny order so bright surface (ny=0/+1) always sorts and admits ahead of deepslate (ny=-1).
+            for (int ny = maxNy; ny >= minNy; ny--) {
                 long rootCanon = PackedNodeKey.pack(rootShift, nx, nz, ny);
                 long rootTiered = PackedNodeKey.withTier(rootCanon, ResidencyTier.SUPER);
                 PyramidResidencyCache.NodeEntry rootEntry = cache.entry(rootTiered);
@@ -1480,8 +1494,8 @@ public final class RootHorizonGridScanner {
                         continue;
                     }
                     rootIsResident = true;
-                } else if (dataSource.hasNodeData(rootCanon, ResidencyTier.SUPER)
-                        || dataSource.isDataLoadPending(rootCanon, ResidencyTier.SUPER)) {
+                } else if (CutSetMaskSolver.containsKey(uploadedKeySet, rootTiered)) {
+                    // Owning super-node root was already uploaded in Phase 6 on this frame.
                     continue;
                 }
                 int y0 = Math.max(minSecY, ny << rootShift);

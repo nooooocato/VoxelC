@@ -115,4 +115,21 @@ public interface PyramidDataSource {
     default long[] knownDataPageCoordsSnapshot() {
         return null;
     }
+
+    /**
+     * Returns {@code true} when the {@code 256 m} page owning {@code canonicalSuperKey} currently has
+     * un-flushed dirty {@code LOD 1} columns in RAM (so super-nodes in that page may be partial).
+     */
+    default boolean isSuperNodePageDirty(long canonicalSuperKey) {
+        return false;
+    }
+
+    /**
+     * Returns {@code true} iff the cached super-node at {@code canonicalSuperKey} already covers the
+     * chunk column of {@code canonicalCellKey} (prevents stale partial super-nodes from retiring or
+     * overwriting freshly-unloaded fallback {@code L1_2M} columns not yet folded into that super-node).
+     */
+    default boolean superNodeCoversFallbackColumn(long canonicalSuperKey, long canonicalCellKey) {
+        return true;
+    }
 }

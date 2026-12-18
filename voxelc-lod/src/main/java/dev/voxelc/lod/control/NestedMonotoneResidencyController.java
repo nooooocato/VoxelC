@@ -151,7 +151,21 @@ public final class NestedMonotoneResidencyController {
                     plan.coarsenCount(), plan.derivedChildrenSynthesized(), plan.hasPendingWork());
         }
 
-        HorizonArenaPort.ApplyResult applyResult = arenaPort.applyDelta(delta);
+        List<CutSetMaskSolver.PlannedHandoffRetire> handoffRetires = plan.plannedHandoffRetires();
+        PrimitiveLongHashSet handoffRetireKeySet = null;
+        CutSetDelta initialDelta = delta;
+        if (!handoffRetires.isEmpty()) {
+            handoffRetireKeySet = new PrimitiveLongHashSet(Math.max(8, handoffRetires.size() * 2));
+            for (CutSetMaskSolver.PlannedHandoffRetire phr : handoffRetires) {
+                handoffRetireKeySet.add(phr.fallbackTieredKey());
+            }
+            long[] initialRetires = filterOutKeys(delta.retireKeys(), handoffRetireKeySet);
+            initialDelta = new CutSetDelta(
+                    delta.frameIndex(), delta.worldEpoch(), delta.uploads(),
+                    delta.hideKeys(), delta.unhideKeys(), initialRetires);
+        }
+
+        HorizonArenaPort.ApplyResult applyResult = arenaPort.applyDelta(initialDelta);
         int uploadCount = plan.plannedUploads().size();
         boolean hasOutcomes = applyResult.hasUploadOutcomes(uploadCount);
         boolean allUploaded = applyResult.failedCapacityCount() == 0;
@@ -167,20 +181,25 @@ public final class NestedMonotoneResidencyController {
         boolean rollbackExecuted = false;
         boolean outcomeRetryNeeded = false;
         if (allUploaded) {
+            if (handoffRetireKeySet != null && !handoffRetireKeySet.isEmpty()) {
+                long[] retireArr = handoffRetireKeySet.toArray();
+                arenaPort.applyDelta(new CutSetDelta(
+                        frameIndex, worldEpoch, List.of(), EMPTY_LONGS, EMPTY_LONGS, retireArr));
+            }
             commitPlanToCache(plan);
             lastFailedCapacityCount = 0;
             if (!plan.hasPendingWork()) {
                 lastObservedDataRevision = currentDataRev;
             }
         } else if (!hasOutcomes) {
-            rollbackExecuted = executeZeroByteCapacityRollback(frameIndex, plan);
+            rollbackExecuted = executeZeroByteCapacityRollback(frameIndex, plan, handoffRetireKeySet);
             lastFailedCapacityCount = applyResult.failedCapacityCount();
             pressureController.notifyRollbackAfterFailedCapacity();
             outcomeRetryNeeded = true;
             rootScanner.invalidate();
             pacingState.invalidate();
         } else {
-            int flags = commitPlanByUploadOutcomes(frameIndex, plan, applyResult);
+            int flags = commitPlanByUploadOutcomes(frameIndex, plan, applyResult, handoffRetireKeySet);
             rollbackExecuted = (flags & OUTCOME_FLAG_ROLLBACK) != 0;
             boolean sawFailedCap = (flags & OUTCOME_FLAG_FAILED_CAPACITY) != 0;
             outcomeRetryNeeded = (flags & OUTCOME_FLAG_RETRY_NEEDED) != 0;
@@ -351,12 +370,17 @@ public final class NestedMonotoneResidencyController {
     private int commitPlanByUploadOutcomes(
             long frameIndex,
             CutSetMaskSolver.SolvePlan plan,
-            HorizonArenaPort.ApplyResult applyResult) {
-        // 1. Always commit 0-B safe pre-upload transitions.
+            HorizonArenaPort.ApplyResult applyResult,
+            PrimitiveLongHashSet handoffRetireKeySet) {
+        // 1. Always commit 0-B safe pre-upload transitions (excluding conditional handoff retires
+        //    which are committed strictly AFTER verifying their replacement upload succeeded).
         for (long uk : plan.plannedUnhides()) {
             cache.markActive(uk);
         }
         for (long rk : plan.plannedRetires()) {
+            if (handoffRetireKeySet != null && handoffRetireKeySet.contains(rk)) {
+                continue;
+            }
             cache.retireNode(rk, plan.retireReadyFrame());
         }
         for (CutSetMaskSolver.PlannedHide ph : plan.plannedHides()) {
@@ -412,6 +436,9 @@ public final class NestedMonotoneResidencyController {
         }
 
         // 2. Commit all SUCCEEDED groups (skipping EMPTY_GEOMETRY / EMPTY_SHED leaves -> 0 ghost entries).
+        PrimitiveLongHashSet succeededUploadKeys = handoffRetireKeySet != null
+                ? new PrimitiveLongHashSet(Math.max(8, uploadCount * 2))
+                : null;
         for (int i = 0; i < uploadCount; i++) {
             CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
             if (pu.ticket().replacesExistingSlot()) {
@@ -424,6 +451,9 @@ public final class NestedMonotoneResidencyController {
             if (applyResult.outcomeAt(i) == HorizonArenaPort.ApplyResult.OUTCOME_UPLOADED) {
                 cache.registerResident(
                         pu.ticket(), pu.parentTieredKey(), pu.initialState(), pu.zoomBoosted(), pu.hiddenByL0());
+                if (succeededUploadKeys != null) {
+                    succeededUploadKeys.add(pu.ticket().tieredNodeKey());
+                }
             }
         }
         for (CutSetMaskSolver.PlannedReparent pr : plan.plannedReparents()) {
@@ -439,6 +469,24 @@ public final class NestedMonotoneResidencyController {
             long gRoot = resolveGroupRoot(ph.tieredKey(), newUploadParentMap);
             if (!failedGroups.contains(gRoot) && cache.isResident(ph.tieredKey())) {
                 applyPlannedHideToCache(ph);
+            }
+        }
+
+        // 2.5. Commit conditional fallback L1_2M handoff retires strictly for replacement uploads that succeeded.
+        Set<Long> committedHandoffRetires = null;
+        if (handoffRetireKeySet != null) {
+            for (CutSetMaskSolver.PlannedHandoffRetire phr : plan.plannedHandoffRetires()) {
+                long repKey = phr.replacementUploadKey();
+                long gRoot = resolveGroupRoot(repKey, newUploadParentMap);
+                if (!failedGroups.contains(gRoot) && succeededUploadKeys.contains(repKey)) {
+                    cache.retireNode(phr.fallbackTieredKey(), plan.retireReadyFrame());
+                    if (committedHandoffRetires == null) {
+                        committedHandoffRetires = new LinkedHashSet<>();
+                    }
+                    committedHandoffRetires.add(phr.fallbackTieredKey());
+                } else {
+                    sawRetryNeeded = true;
+                }
             }
         }
 
@@ -487,14 +535,16 @@ public final class NestedMonotoneResidencyController {
             }
         }
 
-        boolean rolledBack = false;
+        boolean rolledBack = !rollbackUnhides.isEmpty() || !rollbackRetires.isEmpty();
+        if (committedHandoffRetires != null && !committedHandoffRetires.isEmpty()) {
+            rollbackRetires.addAll(committedHandoffRetires);
+        }
         if (!rollbackUnhides.isEmpty() || !rollbackRetires.isEmpty()) {
             long[] unhideArr = toLongArray(rollbackUnhides);
             long[] retireArr = toLongArray(rollbackRetires);
-            CutSetDelta rollbackDelta = new CutSetDelta(
+            CutSetDelta followUpDelta = new CutSetDelta(
                     frameIndex, worldEpoch, List.of(), EMPTY_LONGS, unhideArr, retireArr);
-            arenaPort.applyDelta(rollbackDelta);
-            rolledBack = true;
+            arenaPort.applyDelta(followUpDelta);
         }
         int flags = 0;
         if (rolledBack) {
@@ -527,12 +577,16 @@ public final class NestedMonotoneResidencyController {
      * every newly-attempted upload key idempotently, and unhides any already-resident parent whose
      * refinement batch failed — keeping {@code 0} holes and {@code 0} overlaps at frame end.
      */
-    private boolean executeZeroByteCapacityRollback(long frameIndex, CutSetMaskSolver.SolvePlan plan) {
-        // Commit the 0-B safe coarsen & L0-reconcile transitions first.
+    private boolean executeZeroByteCapacityRollback(
+            long frameIndex, CutSetMaskSolver.SolvePlan plan, PrimitiveLongHashSet handoffRetireKeySet) {
+        // Commit the 0-B safe coarsen & L0-reconcile transitions first (never retiring deferred handoff L1s).
         for (long uk : plan.plannedUnhides()) {
             cache.markActive(uk);
         }
         for (long rk : plan.plannedRetires()) {
+            if (handoffRetireKeySet != null && handoffRetireKeySet.contains(rk)) {
+                continue;
+            }
             cache.retireNode(rk, plan.retireReadyFrame());
         }
         for (CutSetMaskSolver.PlannedHide ph : plan.plannedHides()) {
@@ -602,6 +656,32 @@ public final class NestedMonotoneResidencyController {
         if (cache.retireNode(cur.tieredKey, retireReadyFrame)) {
             rollbackRetires.add(cur.tieredKey);
         }
+    }
+
+    private static long[] filterOutKeys(long[] keys, PrimitiveLongHashSet exclude) {
+        if (keys.length == 0 || exclude == null || exclude.isEmpty()) {
+            return keys;
+        }
+        int kept = 0;
+        for (long k : keys) {
+            if (!exclude.contains(k)) {
+                kept++;
+            }
+        }
+        if (kept == keys.length) {
+            return keys;
+        }
+        if (kept == 0) {
+            return EMPTY_LONGS;
+        }
+        long[] out = new long[kept];
+        int idx = 0;
+        for (long k : keys) {
+            if (!exclude.contains(k)) {
+                out[idx++] = k;
+            }
+        }
+        return out;
     }
 
     private static long[] toLongArray(Set<Long> set) {

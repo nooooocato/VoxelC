@@ -100,6 +100,7 @@ final class CowSectionLightHaloPacker {
             return false;
         }
         int opaqueSectionsAbove = 0;
+        int fullOpaqueCapsAbove = 0;
         VclodCodec.RegionEntry floorEntry = null;
         for (int i = 0; i < occupiedBottomUp.size(); i++) {
             VclodCodec.RegionEntry e = occupiedBottomUp.get(i);
@@ -108,6 +109,9 @@ final class CowSectionLightHaloPacker {
                 floorEntry = e;
             } else if (sy > levelMinSecY && e.octantFullOpaque8() != 0) {
                 opaqueSectionsAbove++;
+                if ((e.octantFullOpaque8() & 0xFF) == 0xFF) {
+                    fullOpaqueCapsAbove++;
+                }
             }
         }
         if (floorEntry == null || opaqueSectionsAbove < 2) {
@@ -115,19 +119,79 @@ final class CowSectionLightHaloPacker {
         }
         int[] vq = floorEntry.packedVoxelQuads();
         int downCount = 0;
-        int sky15Count = 0;
+        int downSky15 = 0;
+        int otherCount = 0;
+        int otherSky15 = 0;
         for (int i = 0; i + 1 < vq.length; i += 2) {
             int w0 = vq[i];
             int dir = (w0 >>> 20) & 7;
             int y = (w0 >>> 4) & 0xF;
+            boolean isFullSky = QuadData.unpackMacroSky4(w0) == 15;
             if (dir == 3 && y == 0) {
                 downCount++;
-                if (QuadData.unpackMacroSky4(w0) == 15) {
-                    sky15Count++;
+                if (isFullSky) {
+                    downSky15++;
+                }
+            } else {
+                otherCount++;
+                if (isFullSky) {
+                    otherSky15++;
                 }
             }
         }
-        return downCount > 0 && sky15Count * 2 >= downCount;
+        if (downCount > 0 && downSky15 * 2 >= downCount) {
+            return true;
+        }
+        // Under >= 2 full 16^3 solid-opaque caps, sky=15 on subterranean sides/cave ceilings at minSecY is
+        // physically impossible and indicates detached-chunk or ScalableLux unlit-column sky poisoning.
+        return fullOpaqueCapsAbove >= 2 && otherCount > 0 && otherSky15 * 2 >= otherCount;
+    }
+
+    /**
+     * Detects ScalableLux {@code SWMRNibbleArray.INIT_STATE_HIDDEN (3)} dark sections where
+     * {@code getDataLayerData(pos)} returns {@code null} (matching vanilla upward-extrusion sentinel)
+     * while {@code getLightValue(pos)} returns {@code 0}.
+     */
+    private static boolean isNullSkyLayerHiddenZero(
+            LayerLightEventListener skyListener,
+            DataLayer carriedSkyDl,
+            int carriedUniformSky,
+            int ncx,
+            int nsy,
+            int ncz,
+            BlockPos.MutableBlockPos scratchPos) {
+        if (skyListener == null) {
+            return false;
+        }
+        int probeX = 8;
+        int probeZ = 8;
+        if (carriedSkyDl != null) {
+            if (carriedSkyDl.isDefinitelyFilledWith(0)) {
+                return false;
+            }
+            if ((carriedSkyDl.get(8, 0, 8) & 0xF) == 0) {
+                boolean foundLit = false;
+                outer:
+                for (int lz = 0; lz < 16; lz++) {
+                    for (int lx = 0; lx < 16; lx++) {
+                        if ((carriedSkyDl.get(lx, 0, lz) & 0xF) > 0) {
+                            probeX = lx;
+                            probeZ = lz;
+                            foundLit = true;
+                            break outer;
+                        }
+                    }
+                }
+                if (!foundLit) {
+                    return false;
+                }
+            }
+        } else if (carriedUniformSky == 0) {
+            return false;
+        }
+        BlockPos.MutableBlockPos pos = scratchPos != null ? scratchPos : new BlockPos.MutableBlockPos();
+        pos.set((ncx << 4) + probeX, (nsy << 4) + 15, (ncz << 4) + probeZ);
+        return (skyListener.getLightValue(pos) & 0xF) == 0;
     }
 
     static void packNeighborLightIntoHalo(
@@ -141,11 +205,19 @@ final class CowSectionLightHaloPacker {
         if (hasSkyLight && skyListener != null) {
             skyDl = getSkyLayerCached(lightCache, skyListener, ncx, nsy, ncz);
             if (skyDl == null) {
-                skyDl = findSkyLayerAbove(lightCache, skyListener, ncx, nsy, ncz, maxSectionY);
-                if (skyDl != null) {
-                    extrudeSky = true;
+                if (nsy < minSectionY) {
+                    uniformSky = 0;
                 } else {
-                    uniformSky = nsy >= minSectionY ? 15 : 0;
+                    skyDl = findSkyLayerAbove(lightCache, skyListener, ncx, nsy, ncz, maxSectionY);
+                    int candUniform = skyDl == null ? 15 : 0;
+                    if (isNullSkyLayerHiddenZero(skyListener, skyDl, candUniform, ncx, nsy, ncz, null)) {
+                        skyDl = null;
+                        uniformSky = 0;
+                    } else if (skyDl != null) {
+                        extrudeSky = true;
+                    } else {
+                        uniformSky = 15;
+                    }
                 }
             }
             if (skyDl != null && skyDl.isDefinitelyHomogenous()) {
@@ -208,9 +280,19 @@ final class CowSectionLightHaloPacker {
                     carry.uniformSky = (carry.skyDl == null && nsy >= minSectionY) ? 15 : 0;
                     carry.resolved = true;
                 }
-                skyDl = carry.skyDl;
-                extrudeSky = skyDl != null;
-                uniformSky = (skyDl == null && nsy < minSectionY) ? 0 : carry.uniformSky;
+                if (nsy >= minSectionY
+                        && isNullSkyLayerHiddenZero(
+                                skyListener, carry.skyDl, carry.uniformSky, ncx, nsy, ncz, scratchPos)) {
+                    carry.skyDl = null;
+                    carry.uniformSky = 0;
+                    skyDl = null;
+                    extrudeSky = false;
+                    uniformSky = 0;
+                } else {
+                    skyDl = carry.skyDl;
+                    extrudeSky = skyDl != null;
+                    uniformSky = (skyDl == null && nsy < minSectionY) ? 0 : carry.uniformSky;
+                }
             }
             if (skyDl != null && skyDl.isDefinitelyHomogenous()) {
                 uniformSky = skyDl.get(0, 0, 0) & 0xF;

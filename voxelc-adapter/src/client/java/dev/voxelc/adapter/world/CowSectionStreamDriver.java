@@ -81,8 +81,8 @@ public final class CowSectionStreamDriver {
     private static final int WARM_MOVING_UNLIT_COLUMNS_PER_FRAME = 4;
     /** Warm moving-frame time cap ({@code 80 us}) on unlit loaded-column draining after at least 1 column drains. */
     private static final long WARM_UNLIT_DRAIN_BUDGET_NANOS = 80_000L;
-    /** Strict Render-Thread time budget ({@code 0.14 ms}) for proactive in-RD L1 pre-baking on cold chunks. */
-    private static final long PROACTIVE_LOD1_CAPTURE_BUDGET_NANOS = 140_000L;
+    /** Strict Render-Thread time budget ({@code 0.32 ms}) for proactive in-RD L1 pre-baking on cold chunks. */
+    private static final long PROACTIVE_LOD1_CAPTURE_BUDGET_NANOS = 320_000L;
     /** Minimum remaining snapshot budget ({@code 100 us}) required before attempting proactive outer-ring L1 pre-bake. */
     private static final long MIN_SPARE_NANOS_FOR_PROACTIVE_LOD1 = 100_000L;
     /** Cap on unlit loaded columns drained per frame during flight (prevents chunk-arrival spikes). */
@@ -126,9 +126,9 @@ public final class CowSectionStreamDriver {
     /** Low archiver queue threshold allowing proactive in-RD L1 baking even for inner live chunks. */
     private static final int PROACTIVE_LOD1_LOW_QUEUE_THRESHOLD = 128;
     /** Cap on proactive in-RD column-atomic L1 archive captures per frame (guards Stage-1 RT CPU). */
-    private static final int MAX_PROACTIVE_LOD1_COLUMNS_PER_FRAME = 1;
+    private static final int MAX_PROACTIVE_LOD1_COLUMNS_PER_FRAME = 4;
     /** Outer-ring columns scanned per frame for proactive L1 pre-baking when archiver queue is low. */
-    private static final int PROACTIVE_OUTER_RING_PROBES_PER_FRAME = 8;
+    private static final int PROACTIVE_OUTER_RING_PROBES_PER_FRAME = 24;
 
     private int minSecY = -4;
     private int maxSecY = 20;
@@ -261,7 +261,11 @@ public final class CowSectionStreamDriver {
         }
         LevelChunk chunk = level.getChunkSource().getChunk(chunkX, chunkZ, ChunkStatus.FULL, false);
         if (chunk == null) {
-            return true;
+            // Detached chunk (already removed from ClientChunkCache storage): ScalableLux
+            // getAnyChunkNow() returns null -> getDataLayerData() returns null for all sections.
+            // Reject so unload-time archiving never poisons subterranean sections with sky=15.
+            FrameLightLayerCache.putCachedColumnLightReady(chunkX, chunkZ, false);
+            return false;
         }
         LevelChunkSection[] sections = chunk.getSections();
         int minSectionY = level.getMinSectionY();

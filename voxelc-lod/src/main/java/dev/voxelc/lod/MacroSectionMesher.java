@@ -437,8 +437,16 @@ public final class MacroSectionMesher {
             }
             return st.boundaryOracle != null && st.boundaryOracle.isOuterSolidFaceOccluded(dir, x, y, z);
         }
-        if (selfFluid && dy == 0 && !st.isNeighborResident(dir)) {
-            return true;
+        if (dy == 0 && !st.isNeighborResident(dir)) {
+            if (selfFluid) {
+                return true;
+            }
+            // Deep completely-dark subterranean sections (zero skylight anywhere in [0..15]^3 or top halo y=16)
+            // never emit synthetic horizontal chunk-border walls into unloaded neighbors (eliminates unilateral
+            // W/N unload-rim walls and L2 16 m checkerboard poisoning).
+            if (!selfGlass && st.hasAuthoritativeSkyLight && st.sectionMaxSky() == 0) {
+                return true;
+            }
         }
         int nbOct = st.snapshot.neighborOctantFullOpaque8(dir);
         if (nbOct >= 0) {
@@ -784,7 +792,11 @@ public final class MacroSectionMesher {
                     int maxSky = sectionMaxSky();
                     if (maxSky > 0) {
                         boolean submerged = !grid.isFluid(idx) && isSubmergedBelowFluid(grid, mx, my, mz);
-                        sL = submerged ? Math.max(sL, 2) : Math.max(10, maxSky - 1);
+                        if (submerged) {
+                            sL = Math.max(sL, 2);
+                        } else if (grid.isFluid(idx) || !isBuriedOpaqueColumnToSectionTop(grid, mx, my, mz)) {
+                            sL = Math.max(10, maxSky - 1);
+                        }
                     }
                 }
             }
@@ -812,6 +824,30 @@ public final class MacroSectionMesher {
                 }
             }
             return (sL << 4) | bL;
+        }
+
+        private boolean isBuriedOpaqueColumnToSectionTop(MacroCellAggregator.MacroCellGridSoa grid, int mx, int my, int mz) {
+            for (int y = my + 1; y < activeDim; y++) {
+                int aboveIdx = grid.index(mx, y, mz);
+                if (!grid.isSolid(aboveIdx) || grid.isFluid(aboveIdx) || grid.isGlass(aboveIdx) || grid.isCanopy(aboveIdx)) {
+                    return false;
+                }
+            }
+            if (snapshot == null || descriptors == null) {
+                return false;
+            }
+            int x0 = mx * cellDim;
+            int z0 = mz * cellDim;
+            for (int lz = z0; lz < z0 + cellDim; lz++) {
+                int rowBase = 17 * VoxelSectionSnapshot.HALO_SLICE + (lz + 1) * VoxelSectionSnapshot.HALO_DIM + 1;
+                for (int lx = x0; lx < x0 + cellDim; lx++) {
+                    int topSid = haloStates != null ? haloStates[rowBase + lx] : snapshot.blockStateId(lx, 16, lz);
+                    if (topSid <= 0 || !BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(descriptors.flags(topSid))) {
+                        return false;
+                    }
+                }
+            }
+            return true;
         }
 
         private boolean isSubmergedBelowFluid(MacroCellAggregator.MacroCellGridSoa grid, int mx, int my, int mz) {

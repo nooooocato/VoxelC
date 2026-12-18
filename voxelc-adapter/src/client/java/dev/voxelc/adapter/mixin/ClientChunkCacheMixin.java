@@ -6,6 +6,7 @@ import net.minecraft.client.multiplayer.ClientChunkCache;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.SectionPos;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
@@ -45,6 +46,23 @@ public abstract class ClientChunkCacheMixin {
     @Inject(method = "updateViewRadius", at = @At("TAIL"))
     private void voxelc$onUpdateViewRadius(int chunkDistance, CallbackInfo ci) {
         this.voxelc$storageRadius = LiveColumnArchivePolicy.calculateClientStorageRadius(chunkDistance);
+    }
+
+    /**
+     * Archives an unloading chunk column BEFORE {@code ClientChunkCache$Storage.drop} clears its
+     * slot via {@code chunks.compareAndSet(idx, chunk, null)} (after which ScalableLux
+     * {@code StarLightInterface.getAnyChunkNow} returns {@code null} and poisons underground sky light).
+     */
+    @Inject(method = "drop", at = @At("HEAD"))
+    private void voxelc$beforeDrop(ChunkPos chunkPos, CallbackInfo ci) {
+        if (chunkPos == null) {
+            return;
+        }
+        ClientChunkCache self = (ClientChunkCache) (Object) this;
+        LevelChunk chunk = self.getChunk(chunkPos.x(), chunkPos.z(), ChunkStatus.FULL, false);
+        if (chunk != null) {
+            ClientFrameLifecycleBridge.onChunkPreTeleportArchive(this.level, chunk);
+        }
     }
 
     /**

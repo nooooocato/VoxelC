@@ -306,7 +306,7 @@ final class VclodSkyVisAndFoldRegressionTest {
 
     @Test
     void geometryEpochBumpedToTenAndRejectsEpochNinePages() {
-        assertEquals(10, VclodV5Codec.CURRENT_GEOMETRY_EPOCH);
+        assertEquals(11, VclodV5Codec.CURRENT_GEOMETRY_EPOCH);
         ByteBuffer hdr = ByteBuffer.allocate(VclodV5Codec.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
         VclodV5Codec.writeHeader(hdr, 0, 9, 0L, 1, 64, 0);
         VclodV5Codec.PageHeader parsed9 = VclodV5Codec.parseAndValidateHeader(

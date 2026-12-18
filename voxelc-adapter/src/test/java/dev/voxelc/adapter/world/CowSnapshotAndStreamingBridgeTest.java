@@ -829,4 +829,75 @@ final class CowSnapshotAndStreamingBridgeTest {
                         List.of(sky15Floor), -4),
                 "Thin 1-section void/superflat column (<2 opaque sections above) must not false-positive");
     }
+
+    @Test
+    void scalableLuxHiddenNullSkySectionDoesNotExtrudeSurfaceSkyLightIntoUnderground() {
+        DataLayer sunlitSurface = new DataLayer(15);
+        // Simulate ScalableLux: sy=4 has non-null sunlit DataLayer (sky=15 at y=0), while underground sy=-4..-3
+        // are INIT_STATE_HIDDEN: getDataLayerData returns null, BUT getLightValue(pos) returns 0!
+        LayerLightEventListener scalableLuxHiddenSky = new LayerLightEventListener() {
+            @Override
+            public DataLayer getDataLayerData(SectionPos pos) {
+                return pos.y() >= 4 ? sunlitSurface : null;
+            }
+
+            @Override
+            public int getLightValue(BlockPos pos) {
+                return (pos.getY() >> 4) >= 4 ? 15 : 0;
+            }
+
+            @Override public void checkBlock(BlockPos pos) {}
+            @Override public boolean hasLightWork() { return false; }
+            @Override public int runLightUpdates() { return 0; }
+            @Override public void setLightEnabled(net.minecraft.world.level.ChunkPos pos, boolean enabled) {}
+            @Override public void propagateLightSources(net.minecraft.world.level.ChunkPos pos) {}
+            @Override public void updateSectionStatus(SectionPos pos, boolean isEmpty) {}
+        };
+        byte[] halo = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        CowSectionLightHaloPacker.ColumnSkyCarry carry = new CowSectionLightHaloPacker.ColumnSkyCarry();
+        BlockPos.MutableBlockPos scratch = new BlockPos.MutableBlockPos();
+        for (int dy = 1; dy >= -1; dy--) {
+            CowSectionLightHaloPacker.packColumnNeighborLight(
+                    null, true, scalableLuxHiddenSky, null, carry,
+                    10, -4 + dy, 20, 10, -4, 20, -4, 19, 0, dy, 0, scratch, halo);
+        }
+        int centerIdx = VoxelSectionSnapshot.index(8, 8, 8);
+        int topHaloIdx = VoxelSectionSnapshot.index(8, 16, 8);
+        int botHaloIdx = VoxelSectionSnapshot.index(8, -1, 8);
+        assertEquals(0, (halo[centerIdx] >>> 4) & 0xF,
+                "ScalableLux INIT_STATE_HIDDEN null sky layer at sy=-4 must pack sky=0, never extrude sy=4 sky=15");
+        assertEquals(0, (halo[topHaloIdx] >>> 4) & 0xF,
+                "ScalableLux INIT_STATE_HIDDEN null sky layer at sy=-3 top halo must pack sky=0");
+        assertEquals(0, (halo[botHaloIdx] >>> 4) & 0xF,
+                "Sub-bedrock halo at sy=-5 must pack sky=0");
+    }
+
+    @Test
+    void unlitSubterraneanFullSkyGuardCatchesSideAndCaveSky15EvenWhenBedrockDownIsZero() {
+        // Reproduces exact Epoch-10 bypass: bedrock DOWN (dir=3, y=0) was clamped to sky=0,
+        // while WEST (dir=1), NORTH (dir=5), and interior cave ceiling (dir=3, y=4) leaked sky=15!
+        int[] poisonedQuads = {
+                QuadData.packWord0Raw(0, 0, 0, 8, 8, 3, 0x00, false),
+                QuadData.packWord1Raw(1, false, false, 0, 3, 0),
+                QuadData.packWord0Raw(0, 1, 0, 8, 7, 1, 0xF0, false),
+                QuadData.packWord1Raw(2, false, false, 0, 3, 0),
+                QuadData.packWord0Raw(0, 1, 0, 8, 7, 5, 0xF0, false),
+                QuadData.packWord1Raw(2, false, false, 0, 3, 0),
+                QuadData.packWord0Raw(2, 4, 2, 4, 4, 3, 0xF0, false),
+                QuadData.packWord1Raw(2, false, false, 0, 3, 0)
+        };
+        VclodCodec.RegionEntry poisonedFloor = new VclodCodec.RegionEntry(
+                PackedNodeKey.packLod0(305, -4, 234), (byte) 1, (short) 0, (byte) 0xF0,
+                poisonedQuads, new int[]{0xFFFFFFFF}, new int[0], (byte) 0xFF, new byte[0], false);
+        VclodCodec.RegionEntry cap1 = new VclodCodec.RegionEntry(
+                PackedNodeKey.packLod0(305, -3, 234), (byte) 1, (short) 0, (byte) 0x00,
+                new int[0], new int[]{0xFFFFFFFF}, new int[0], (byte) 0xFF, new byte[0], false);
+        VclodCodec.RegionEntry cap2 = new VclodCodec.RegionEntry(
+                PackedNodeKey.packLod0(305, -2, 234), (byte) 1, (short) 0, (byte) 0x00,
+                new int[0], new int[]{0xFFFFFFFF}, new int[0], (byte) 0xFF, new byte[0], false);
+
+        assertTrue(CowSectionLightHaloPacker.hasUnlitSubterraneanFullSky(
+                        List.of(poisonedFloor, cap1, cap2), -4),
+                "Detached-chunk sky=15 on sy=-4 WEST/NORTH/cave faces beneath >=2 full-opaque caps must be rejected even when y=0 DOWN is sky=0");
+    }
 }

@@ -472,8 +472,8 @@ final class LodPlaytestVisualAndLightFixesTest {
 
     @Test
     void geometryEpochBumpedToTenHardDropsEpochNinePages() {
-        assertEquals(10, VclodV5Codec.CURRENT_GEOMETRY_EPOCH,
-                "CURRENT_GEOMETRY_EPOCH must bump to 10 so dirty Epoch-9 caches hard-drop cleanly");
+        assertEquals(11, VclodV5Codec.CURRENT_GEOMETRY_EPOCH,
+                "CURRENT_GEOMETRY_EPOCH must bump to 11 so dirty Epoch-10 caches hard-drop cleanly");
         ByteBuffer hdr = ByteBuffer.allocate(VclodV5Codec.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
         VclodV5Codec.writeHeader(hdr, 0, 9, 0x1234L, 1, 64, 0x5678);
         VclodV5Codec.PageHeader parsed = VclodV5Codec.parseAndValidateHeader(

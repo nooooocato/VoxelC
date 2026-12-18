@@ -487,6 +487,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
         BlockPos.MutableBlockPos edgeLightPos = lightCache != null ? lightCache.scratchPos : new BlockPos.MutableBlockPos();
         BlockState[] borderPalScratch = lightCache != null ? lightCache.borderPaletteScratch : null;
 
+        CowSectionLightHaloPacker.ColumnSkyCarry skyCarry = new CowSectionLightHaloPacker.ColumnSkyCarry();
         int residentMask = (1 << 2) | (1 << 3);
         int loadedColumnsMask = 1 << 4;
         for (int dx = -1; dx <= 1; dx++) {
@@ -504,9 +505,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                     else if (dx == 0 && dz == -1) residentMask |= 32;
                 }
                 LevelChunkSection[] chunkSections = chunk != null ? chunk.getSections() : null;
-                boolean skyAboveResolved = false;
-                DataLayer carriedSkyDl = null;
-                int carriedUniformSky = 15;
+                skyCarry.reset();
                 for (int dy = 1; dy >= -1; dy--) {
                     int manhattan = Math.abs(dx) + Math.abs(dy) + Math.abs(dz);
                     if (macroFastPath && manhattan > 1) continue;
@@ -532,43 +531,9 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                         }
                     }
                     if (chunk != null) {
-                        if (manhattan >= 3) {
-                            CowSectionLightHaloPacker.packCornerLightFromCache(
-                                    lightCache, hasSkyLight, skyListener, blockListener,
-                                    skyAboveResolved, carriedSkyDl, carriedUniformSky,
-                                    ncx, nsy, ncz, sx, sy, sz, minSectionY, dx, dy, dz, edgeLightPos, packedLightHalo);
-                            continue;
-                        }
-                        DataLayer directSky = (hasSkyLight && skyListener != null)
-                                ? CowSectionLightHaloPacker.getSkyLayerCached(lightCache, skyListener, ncx, nsy, ncz) : null;
-                        DataLayer skyDl;
-                        boolean extrudeSky = false;
-                        int uniformSky = 0;
-                        if (hasSkyLight && skyListener != null) {
-                            if (directSky != null) {
-                                skyDl = directSky;
-                                carriedSkyDl = directSky;
-                                skyAboveResolved = true;
-                            } else {
-                                if (!skyAboveResolved) {
-                                    carriedSkyDl = CowSectionLightHaloPacker.findSkyLayerAbove(
-                                            lightCache, skyListener, ncx, nsy, ncz, maxSectionY);
-                                    carriedUniformSky = (carriedSkyDl == null && nsy >= minSectionY) ? 15 : 0;
-                                    skyAboveResolved = true;
-                                }
-                                skyDl = carriedSkyDl;
-                                extrudeSky = skyDl != null;
-                                uniformSky = (skyDl == null && nsy < minSectionY) ? 0 : carriedUniformSky;
-                            }
-                            if (skyDl != null && skyDl.isDefinitelyHomogenous()) {
-                                uniformSky = skyDl.get(0, 0, 0) & 0xF;
-                                skyDl = null;
-                            }
-                        } else {
-                            skyDl = null;
-                        }
-                        CowSectionLightHaloPacker.packNeighborLightResolved(
-                                lightCache, skyDl, extrudeSky, uniformSky, blockListener, ncx, nsy, ncz, dx, dy, dz, packedLightHalo);
+                        CowSectionLightHaloPacker.packColumnNeighborLight(
+                                lightCache, hasSkyLight, skyListener, blockListener, skyCarry,
+                                ncx, nsy, ncz, sx, sy, sz, minSectionY, maxSectionY, dx, dy, dz, edgeLightPos, packedLightHalo);
                     }
                 }
             }

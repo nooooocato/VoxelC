@@ -410,7 +410,7 @@ public final class MacroCard16 {
 
         int sky4 = unpackSky4(w3);
         int blk4 = unpackBlk4(w3);
-        int packedLight = ((blk4 & 0xF) << 4) | (((sky4 & 0xF) << 4) << 8);
+        int packedLight = (blk4 & 0xF) | ((sky4 & 0xF) << 8);
         if (orient >= ORIENT_DIAGONAL_A) {
             packedLight |= (orient == ORIENT_DIAGONAL_A ? DIAG_A_OCT16_SHIFTED : DIAG_B_OCT16_SHIFTED);
         } else if (layer2 == GeneralQuadLayout.LAYER_TRANSLUCENT) {

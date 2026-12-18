@@ -70,8 +70,8 @@ public final class MacroCellAggregator {
     public static final class MacroCellGridSoa {
         final short[] flags;
         final byte[] porosityAo, emittedLight, haloBlkLight, emissiveClusterCount, topDrop4, exposedWaterTopSky;
-        final int[] faceMat6, topArgb, sideArgb, volumeAlbedo, faceSky4Packed;
-        final byte[] faceTintMask6, faceQuadMask, faceSkyStampedMask;
+        final int[] faceMat6, topArgb, sideArgb, volumeAlbedo, faceSky4Packed, faceBlk4Packed;
+        final byte[] faceTintMask6, faceQuadMask, faceSkyStampedMask, faceBlkStampedMask;
         final float[] opacity, skyVis, fluidAlphaNorm, fluidLumaNorm;
         final float[] alphaX, alphaY, alphaZ, volumeFill, sigmaTotal;
         public int cellsPerAxis;
@@ -95,6 +95,8 @@ public final class MacroCellAggregator {
             this.faceQuadMask = new byte[maxCells];
             this.faceSky4Packed = new int[maxCells];
             this.faceSkyStampedMask = new byte[maxCells];
+            this.faceBlk4Packed = new int[maxCells];
+            this.faceBlkStampedMask = new byte[maxCells];
             this.topArgb = new int[maxCells];
             this.sideArgb = new int[maxCells];
             this.volumeAlbedo = new int[maxCells];
@@ -127,6 +129,8 @@ public final class MacroCellAggregator {
             Arrays.fill(faceQuadMask, 0, total, (byte) 0);
             Arrays.fill(faceSky4Packed, 0, total, 0);
             Arrays.fill(faceSkyStampedMask, 0, total, (byte) 0);
+            Arrays.fill(faceBlk4Packed, 0, total, 0);
+            Arrays.fill(faceBlkStampedMask, 0, total, (byte) 0);
             Arrays.fill(haloBlkLight, 0, total, (byte) 0);
             Arrays.fill(emissiveClusterCount, 0, total, (byte) 0);
             Arrays.fill(emittedLight, 0, total, (byte) 0);
@@ -198,9 +202,54 @@ public final class MacroCellAggregator {
             }
             return best;
         }
+        int avgStampedFaceSky4(int i) {
+            return avgStampedFaceNibble4(faceSky4Packed[i], faceSkyStampedMask[i] & 0x3F);
+        }
+        void recordFaceBlk4(int i, int d, int blk4) {
+            int clamped = Math.clamp(blk4, 0, 15);
+            int bit = 1 << d;
+            int shift = d << 2;
+            if ((faceBlkStampedMask[i] & bit) == 0) {
+                faceBlk4Packed[i] = (faceBlk4Packed[i] & ~(0xF << shift)) | (clamped << shift);
+                faceBlkStampedMask[i] = (byte) ((faceBlkStampedMask[i] & 0x3F) | bit);
+            } else {
+                int prev = (faceBlk4Packed[i] >>> shift) & 0xF;
+                if (clamped > prev) {
+                    faceBlk4Packed[i] = (faceBlk4Packed[i] & ~(0xF << shift)) | (clamped << shift);
+                }
+            }
+        }
+        boolean hasFaceBlk4(int i, int d) {
+            return (faceBlkStampedMask[i] & (1 << d)) != 0;
+        }
+        boolean hasAnyFaceBlk4(int i) {
+            return (faceBlkStampedMask[i] & 0x3F) != 0;
+        }
+        int faceBlk4(int i, int d) {
+            return (faceBlk4Packed[i] >>> (d << 2)) & 0xF;
+        }
+        int avgStampedFaceBlk4(int i) {
+            return avgStampedFaceNibble4(faceBlk4Packed[i], faceBlkStampedMask[i] & 0x3F);
+        }
+        private static int avgStampedFaceNibble4(int packed, int mask) {
+            if (mask == 0) {
+                return -1;
+            }
+            int sum = 0;
+            int count = 0;
+            for (int d = 0; d < 6; d++) {
+                if ((mask & (1 << d)) != 0) {
+                    sum += (packed >>> (d << 2)) & 0xF;
+                    count++;
+                }
+            }
+            return count > 0 ? (sum + (count >>> 1)) / count : -1;
+        }
         void copyFaceSkyFrom(MacroCellGridSoa src, int srcIdx, int dstIdx) {
             faceSky4Packed[dstIdx] = src.faceSky4Packed[srcIdx];
             faceSkyStampedMask[dstIdx] = src.faceSkyStampedMask[srcIdx];
+            faceBlk4Packed[dstIdx] = src.faceBlk4Packed[srcIdx];
+            faceBlkStampedMask[dstIdx] = src.faceBlkStampedMask[srcIdx];
         }
         boolean isFloraSplatted(int i) { return (flags[i] & FLAG_FLORA_SPLATTED) != 0; }
         boolean isFluid(int i) { return (flags[i] & FLAG_FLUID) != 0; }
@@ -408,7 +457,8 @@ public final class MacroCellAggregator {
                             descriptors, grassTintArgb, foliageTintArgb, cellWaterTintArgb, waterDepth, seabedRgb,
                             grid, cellIdx);
                     if (grid.isFluid(cellIdx) && grid.hasExposedWaterTop(cellIdx)) {
-                        int topSky = sampleWaterTopSky(snapshot, baseX, baseY, baseZ, cellDim, grid.topDrop4(cellIdx));
+                        int topSky = sampleWaterTopSky(
+                                snapshot, haloStates, descriptors, baseX, baseY, baseZ, cellDim, grid.topDrop4(cellIdx));
                         grid.exposedWaterTopSky[cellIdx] = (byte) topSky;
                     }
                     if (grid.isSolid(cellIdx) && !grid.isFluid(cellIdx) && !grid.isGlass(cellIdx)
@@ -482,7 +532,7 @@ public final class MacroCellAggregator {
         int sr = (seabedRgb >>> 16) & 0xFF, sg = (seabedRgb >>> 8) & 0xFF, sb = seabedRgb & 0xFF;
         float lumaNorm = (0.2126f * sr + 0.7152f * sg + 0.0722f * sb) / 255.0f;
         int seabedLuma4 = Math.clamp(Math.round(lumaNorm * 15.0f), 1, 15);
-        int encodedAlpha = (d4 << 4) | seabedLuma4;
+        int encodedAlpha = Math.min(0xFE, (d4 << 4) | seabedLuma4);
         return (encodedAlpha << 24) | (waterTintArgb & 0x00FFFFFF);
     }
 
@@ -522,14 +572,31 @@ public final class MacroCellAggregator {
     }
 
     private static int sampleWaterTopSky(
-            VoxelSectionView snapshot, int baseX, int baseY, int baseZ, int cellDim, int drop4) {
-        int half = cellDim >> 1;
-        int sx = Math.clamp(baseX + half, -1, 16);
-        int sy = Math.clamp(baseY + cellDim - (drop4 & 7), -1, 16);
-        int sz = Math.clamp(baseZ + half, -1, 16);
-        int s0 = (snapshot.packedLight(sx, sy, sz) >>> 4) & 0xF;
-        int s1 = (snapshot.packedLight(sx, Math.clamp(sy + 1, -1, 16), sz) >>> 4) & 0xF;
-        return Math.max(s0, s1);
+            VoxelSectionView snapshot, int[] haloStates, BlockStateDescriptorTable descriptors,
+            int baseX, int baseY, int baseZ, int cellDim, int drop4) {
+        int dropBlocks = (drop4 * cellDim) >>> 4;
+        int sy = Math.clamp(baseY + cellDim - dropBlocks, -1, 16);
+        int xStart = Math.max(-1, baseX);
+        int xEnd = Math.min(16, baseX + cellDim - 1);
+        int zStart = Math.max(-1, baseZ);
+        int zEnd = Math.min(16, baseZ + cellDim - 1);
+        int yBase = (sy + 1) * VoxelSectionSnapshot.HALO_SLICE;
+        int sum = 0;
+        int count = 0;
+        for (int sz = zStart; sz <= zEnd; sz++) {
+            int rowBase = yBase + (sz + 1) * VoxelSectionSnapshot.HALO_DIM;
+            for (int sx = xStart; sx <= xEnd; sx++) {
+                if (descriptors != null) {
+                    int sid = haloStates != null ? haloStates[rowBase + sx + 1] : snapshot.blockStateId(sx, sy, sz);
+                    if (sid > 0 && BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(descriptors.flags(sid))) {
+                        continue;
+                    }
+                }
+                sum += (snapshot.packedLight(sx, sy, sz) >>> 4) & 0xF;
+                count++;
+            }
+        }
+        return count > 0 ? (sum + (count >> 1)) / count : 0;
     }
 
     private static boolean isExposedNeighbor(int sid, BlockStateDescriptorTable descriptors) {
@@ -1350,10 +1417,12 @@ public final class MacroCellAggregator {
                 acc.aboveFullOpaqueCount++;
             }
             int emit = descriptors.lightEmission(sid);
-            if (emit >= MacroVoxelDownsampler.NIGHT_HALO_EMISSION_THRESHOLD) {
+            if (emit >= MacroVoxelDownsampler.NIGHT_HALO_EMISSION_THRESHOLD
+                    && !BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags)
+                    && !BlockStateFlagBit.FLUID.isSet(flags)) {
                 acc.emissiveCount++;
-                if (emit > acc.maxEmit) {
-                    acc.maxEmit = emit;
+                if (emit > acc.maxHaloBlk) {
+                    acc.maxHaloBlk = emit;
                 }
             }
             anyFluidAbove |= BlockStateFlagBit.FLUID.isSet(flags);
@@ -1423,7 +1492,8 @@ public final class MacroCellAggregator {
         if (k1CanopyBeatsSolid
                 || (!denseLogStructure && acc.canopy.samples > 0 && canopySurvival >= tau
                         && acc.canopy.samples > solidTotal && !acc.hasBoundarySolid)) {
-            writeCanopyCell(acc, canopySurvival, (float) effectiveSigma, alphaX, alphaY, alphaZ, foliageTintArgb, out, idx);
+            writeCanopyCell(acc, descriptors, canopySurvival, (float) effectiveSigma,
+                    alphaX, alphaY, alphaZ, grassTintArgb, foliageTintArgb, out, idx);
             return;
         }
         boolean structureSurvives = acc.structureCount > 0 && maxDirAlpha >= PorterDuffPyramidRollup.STRUCTURE_SURVIVAL_FLOOR;
@@ -1457,7 +1527,8 @@ public final class MacroCellAggregator {
             }
         }
         if (acc.canopy.samples > 0 && canopySurvival >= tau) {
-            writeCanopyCell(acc, canopySurvival, (float) effectiveSigma, alphaX, alphaY, alphaZ, foliageTintArgb, out, idx);
+            writeCanopyCell(acc, descriptors, canopySurvival, (float) effectiveSigma,
+                    alphaX, alphaY, alphaZ, grassTintArgb, foliageTintArgb, out, idx);
             return;
         }
         if (lodLevel <= 2) {
@@ -1504,10 +1575,29 @@ public final class MacroCellAggregator {
     }
 
     private static void writeCanopyCell(
-            CellAccum acc, float canopySurvival, float effectiveSigma,
-            float alphaX, float alphaY, float alphaZ, int foliageTintArgb, MacroCellGridSoa out, int idx) {
+            CellAccum acc, BlockStateDescriptorTable descriptors, float canopySurvival, float effectiveSigma,
+            float alphaX, float alphaY, float alphaZ, int grassTintArgb, int foliageTintArgb,
+            MacroCellGridSoa out, int idx) {
         int mask6 = acc.canopy.resolveIntoGrid(out, idx);
-        int faceTint = (acc.canopy.anyTinted || mask6 != 0) ? foliageTintArgb : 0xFFFFFFFF;
+        int topColor = (acc.canopy.anyTinted || (mask6 & (1 << 2)) != 0) ? foliageTintArgb : 0xFFFFFFFF;
+        int sideColor = (acc.canopy.anyTinted || (mask6 & 0b111011) != 0) ? foliageTintArgb : 0xFFFFFFFF;
+        int volumeAlbedo = acc.canopy.avgArgb();
+        int topOpenCanopyCols = Math.max(1,
+                Math.min(acc.slice, acc.canopy.samples) - Math.min(acc.aboveFullOpaqueCount, Math.max(0, acc.slice - 1)));
+        int promotedOverlaySid = resolvePromotedThinOverlaySid(acc, topOpenCanopyCols);
+        int promotedOverlayMat = promotedOverlaySid > 0 ? resolveDirMat(descriptors, promotedOverlaySid, 2) : 0;
+        if (promotedOverlayMat > 0) {
+            out.faceMat6[idx * 6 + 2] = promotedOverlayMat;
+            boolean ovTinted = resolveDirTinted(descriptors, promotedOverlaySid, descriptors.flags(promotedOverlaySid), 2);
+            mask6 = ovTinted ? (mask6 | (1 << 2)) : (mask6 & ~(1 << 2));
+            out.setFaceTintMask(idx, mask6);
+            topColor = ovTinted ? grassTintArgb : 0xFFFFFFFF;
+            float ovFrac = Math.clamp((float) acc.thinOverlayColCount / (float) topOpenCanopyCols, 0.5f, 1.0f);
+            volumeAlbedo = MacroVoxelDownsampler.lerpArgb(volumeAlbedo, acc.averageOverlayArgb(), ovFrac);
+        } else if (acc.thinOverlayColCount > 0) {
+            float ovFrac = Math.clamp((float) acc.thinOverlayColCount / (float) topOpenCanopyCols, 0.0f, 1.0f) * 0.5f;
+            volumeAlbedo = MacroVoxelDownsampler.lerpArgb(volumeAlbedo, acc.averageOverlayArgb(), ovFrac);
+        }
         int ao = Math.clamp(Math.round((1.0f - canopySurvival * 0.55f) * 3.0f), 1, 3);
         int effectiveMaxY = Math.max(acc.canopy.maxY, acc.maxBoundarySolidY);
         int cellFlags = FLAG_SOLID | FLAG_CANOPY
@@ -1516,7 +1606,7 @@ public final class MacroCellAggregator {
         // Store per-column normalized optical depth (effectiveSigma / slice) so 2x2x2 rollup (sum/4) is scale-invariant.
         float perColumnSigma = (float) (effectiveSigma / (double) Math.max(1, acc.slice));
         out.setCellMetrics(idx, cellFlags,
-                faceTint, faceTint, acc.canopy.avgArgb(), ao, acc.maxEmit,
+                topColor, sideColor, volumeAlbedo, ao, acc.maxEmit,
                 packCellDrop4(acc.n, effectiveMaxY), 0, canopySurvival, 1.0f - canopySurvival * 0.7f, 0f, 0f,
                 alphaX, alphaY, alphaZ, volFill, perColumnSigma);
     }

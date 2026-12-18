@@ -23,10 +23,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class VolumetricSidecarTest {
 
     @Test
-    void geometryEpochBumpedToSevenAndRejectsLegacyEpochPages() {
-        assertEquals(7, VclodV5Codec.CURRENT_GEOMETRY_EPOCH);
+    void geometryEpochBumpedToNineAndRejectsLegacyEpochPages() {
+        assertEquals(9, VclodV5Codec.CURRENT_GEOMETRY_EPOCH);
         ByteBuffer hdr = ByteBuffer.allocate(VclodV5Codec.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
-        for (int legacyEpoch = 3; legacyEpoch <= 6; legacyEpoch++) {
+        for (int legacyEpoch = 3; legacyEpoch <= 8; legacyEpoch++) {
             VclodV5Codec.writeHeader(hdr, 0, legacyEpoch, 0L, 1, 64, 0);
             VclodV5Codec.PageHeader parsed = VclodV5Codec.parseAndValidateHeader(
                     hdr, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L);

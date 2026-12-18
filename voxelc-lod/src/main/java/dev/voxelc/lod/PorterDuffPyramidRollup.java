@@ -548,6 +548,7 @@ public final class PorterDuffPyramidRollup {
                 alphaX, alphaY, alphaZ, avgVolFill, rolledSigma);
         electOuterCardinalMaterials(src, idx8, winnerIdx, src.isFluid(winnerIdx), parentCellDim, out, dstIdx);
         rollupDirectionalSky4(src, idx8, winnerIdx, src.isFluid(winnerIdx), out, dstIdx);
+        rollupDirectionalBlk4(src, idx8, src.isFluid(winnerIdx), out, dstIdx);
     }
 
     private static void electOuterCardinalMaterials(
@@ -718,67 +719,166 @@ public final class PorterDuffPyramidRollup {
     private static void rollupDirectionalSky4(
             MacroCellAggregator.MacroCellGridSoa src, int[] idx8, int winnerIdx, boolean winnerFluid,
             MacroCellAggregator.MacroCellGridSoa out, int dstIdx) {
-        int globalQuadMaxSky4 = -1;
-        float quadMaxSkyVis = -1.0f;
-        float fallbackMaxSkyVis = src.isSolid(winnerIdx) ? 0.0f : src.skyVis[winnerIdx];
+        int globalQuadSkySum = 0;
+        int globalQuadSkyCount = 0;
+        float quadSkyVisSum = 0.0f;
+        int quadSkyVisCount = 0;
+        float fallbackSkyVisSum = 0.0f;
+        int fallbackSkyVisCount = 0;
         for (int oct = 0; oct < 8; oct++) {
             int ci = idx8[oct];
             if (!src.isSolid(ci) || src.isFluid(ci) != winnerFluid) {
                 continue;
             }
             float sv = src.skyVis[ci];
-            if (sv > fallbackMaxSkyVis) {
-                fallbackMaxSkyVis = sv;
-            }
+            fallbackSkyVisSum += sv;
+            fallbackSkyVisCount++;
             if (src.hasAnyFaceSky4(ci)) {
-                int cellMax = src.maxStampedFaceSky4(ci);
-                if (cellMax > globalQuadMaxSky4) {
-                    globalQuadMaxSky4 = cellMax;
+                int cellAvg = src.avgStampedFaceSky4(ci);
+                if (cellAvg >= 0) {
+                    globalQuadSkySum += cellAvg;
+                    globalQuadSkyCount++;
                 }
-                if (sv > quadMaxSkyVis) {
-                    quadMaxSkyVis = sv;
-                }
-            } else if (src.hasAnyFaceQuadStamped(ci) && sv > quadMaxSkyVis) {
-                quadMaxSkyVis = sv;
+                quadSkyVisSum += sv;
+                quadSkyVisCount++;
+            } else if (src.hasAnyFaceQuadStamped(ci)) {
+                quadSkyVisSum += sv;
+                quadSkyVisCount++;
             }
         }
-        if (quadMaxSkyVis >= 0.0f) {
-            out.skyVis[dstIdx] = quadMaxSkyVis;
-        } else if (globalQuadMaxSky4 >= 0) {
-            out.skyVis[dstIdx] = globalQuadMaxSky4 / 15.0f;
+        int globalQuadAvgSky4 = globalQuadSkyCount > 0
+                ? (globalQuadSkySum + (globalQuadSkyCount >>> 1)) / globalQuadSkyCount
+                : -1;
+        if (quadSkyVisCount > 0) {
+            out.skyVis[dstIdx] = quadSkyVisSum / quadSkyVisCount;
+        } else if (globalQuadAvgSky4 >= 0) {
+            out.skyVis[dstIdx] = globalQuadAvgSky4 / 15.0f;
+        } else if (fallbackSkyVisCount > 0) {
+            out.skyVis[dstIdx] = fallbackSkyVisSum / fallbackSkyVisCount;
         } else {
-            out.skyVis[dstIdx] = fallbackMaxSkyVis;
+            out.skyVis[dstIdx] = src.isSolid(winnerIdx) ? 0.0f : src.skyVis[winnerIdx];
         }
-        if (globalQuadMaxSky4 < 0) {
+        if (globalQuadAvgSky4 < 0) {
             return;
         }
         for (int d = 0; d < 6; d++) {
-            int mask = OUTER_OCTANT_MASK_6[d];
-            int exactDirMax = -1;
-            int outerAnyMax = -1;
-            for (int oct = 0; oct < 8; oct++) {
-                if ((mask & (1 << oct)) == 0) {
-                    continue;
+            out.recordFaceSky4(dstIdx, d, resolveDirectionalLight4(src, idx8, winnerFluid, d, globalQuadAvgSky4, true));
+        }
+    }
+
+    private static void rollupDirectionalBlk4(
+            MacroCellAggregator.MacroCellGridSoa src, int[] idx8, boolean winnerFluid,
+            MacroCellAggregator.MacroCellGridSoa out, int dstIdx) {
+        int globalQuadBlkSum = 0;
+        int globalQuadBlkCount = 0;
+        int globalQuadBlkMax = 0;
+        for (int oct = 0; oct < 8; oct++) {
+            int ci = idx8[oct];
+            if (!src.isSolid(ci) || src.isFluid(ci) != winnerFluid || !src.hasAnyFaceBlk4(ci)) {
+                continue;
+            }
+            int cellAvg = src.avgStampedFaceBlk4(ci);
+            if (cellAvg >= 0) {
+                globalQuadBlkSum += cellAvg;
+                globalQuadBlkCount++;
+                if (cellAvg > globalQuadBlkMax) {
+                    globalQuadBlkMax = cellAvg;
                 }
-                int ci = idx8[oct];
-                if (!src.isSolid(ci) || src.isFluid(ci) != winnerFluid) {
-                    continue;
-                }
-                if (src.hasFaceSky4(ci, d)) {
-                    int s = src.faceSky4(ci, d);
-                    if (s > exactDirMax) {
-                        exactDirMax = s;
+            }
+        }
+        if (globalQuadBlkCount <= 0) {
+            return;
+        }
+        int globalQuadBlk4 = mergeDirectionalLight4(globalQuadBlkSum, globalQuadBlkCount, globalQuadBlkMax, false);
+        for (int d = 0; d < 6; d++) {
+            out.recordFaceBlk4(dstIdx, d, resolveDirectionalLight4(src, idx8, winnerFluid, d, globalQuadBlk4, false));
+        }
+    }
+
+    private static int resolveDirectionalLight4(
+            MacroCellAggregator.MacroCellGridSoa src, int[] idx8, boolean winnerFluid,
+            int d, int globalQuadAvg, boolean sky) {
+        int mask = OUTER_OCTANT_MASK_6[d];
+        int exactDirSum = 0;
+        int exactDirCount = 0;
+        int exactDirMax = 0;
+        int outerSolidDirSum = 0;
+        int outerSolidDirCount = 0;
+        int outerSolidDirMax = 0;
+        int innerDirSum = 0;
+        int innerDirCount = 0;
+        int innerDirMax = 0;
+        int outerAnySum = 0;
+        int outerAnyCount = 0;
+        int outerAnyMax = 0;
+        for (int oct = 0; oct < 8; oct++) {
+            int ci = idx8[oct];
+            if (!src.isSolid(ci)) {
+                continue;
+            }
+            boolean isOuter = (mask & (1 << oct)) != 0;
+            boolean hasFace = sky ? src.hasFaceSky4(ci, d) : src.hasFaceBlk4(ci, d);
+            int faceVal = hasFace ? (sky ? src.faceSky4(ci, d) : src.faceBlk4(ci, d)) : 0;
+            if (!isOuter) {
+                if (hasFace) {
+                    innerDirSum += faceVal;
+                    innerDirCount++;
+                    if (faceVal > innerDirMax) {
+                        innerDirMax = faceVal;
                     }
-                } else if (src.hasAnyFaceSky4(ci)) {
-                    int s = src.maxStampedFaceSky4(ci);
-                    if (s > outerAnyMax) {
-                        outerAnyMax = s;
+                }
+                continue;
+            }
+            if (src.isFluid(ci) != winnerFluid) {
+                if (hasFace) {
+                    outerSolidDirSum += faceVal;
+                    outerSolidDirCount++;
+                    if (faceVal > outerSolidDirMax) {
+                        outerSolidDirMax = faceVal;
+                    }
+                }
+                continue;
+            }
+            if (hasFace) {
+                exactDirSum += faceVal;
+                exactDirCount++;
+                if (faceVal > exactDirMax) {
+                    exactDirMax = faceVal;
+                }
+            } else if (sky ? src.hasAnyFaceSky4(ci) : src.hasAnyFaceBlk4(ci)) {
+                int avg = sky ? src.avgStampedFaceSky4(ci) : src.avgStampedFaceBlk4(ci);
+                if (avg >= 0) {
+                    outerAnySum += avg;
+                    outerAnyCount++;
+                    if (avg > outerAnyMax) {
+                        outerAnyMax = avg;
                     }
                 }
             }
-            int resolved = exactDirMax >= 0 ? exactDirMax : (outerAnyMax >= 0 ? outerAnyMax : globalQuadMaxSky4);
-            out.recordFaceSky4(dstIdx, d, resolved);
         }
+        if (exactDirCount > 0) {
+            return mergeDirectionalLight4(exactDirSum, exactDirCount, exactDirMax, sky);
+        }
+        if (outerSolidDirCount > 0) {
+            return mergeDirectionalLight4(outerSolidDirSum, outerSolidDirCount, outerSolidDirMax, sky);
+        }
+        if (innerDirCount > 0) {
+            return mergeDirectionalLight4(innerDirSum, innerDirCount, innerDirMax, sky);
+        }
+        if (outerAnyCount > 0) {
+            return mergeDirectionalLight4(outerAnySum, outerAnyCount, outerAnyMax, sky);
+        }
+        return globalQuadAvg;
+    }
+
+    private static int mergeDirectionalLight4(int sum, int count, int maxVal, boolean sky) {
+        int avg = (sum + (count >>> 1)) / count;
+        if (sky || maxVal <= 2) {
+            return avg;
+        }
+        // Preserve warm point-source blocklight (lava/torches) on neighboring macro walls across LOD octaves
+        // with natural 2-level octave attenuation while keeping dark unlit caves (maxVal == 0) pitch black.
+        return Math.max(avg, maxVal - 2);
     }
 
     private static int pickOuterCardinalChild(

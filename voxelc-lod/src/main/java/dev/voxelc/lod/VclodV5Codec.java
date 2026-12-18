@@ -42,7 +42,7 @@ public final class VclodV5Codec {
     /** Binary v5 schema version. */
     public static final int FORMAT_VERSION = 5;
     /** Current topology / binary geometry epoch (bump only on breaking geometry layout changes). */
-    public static final int CURRENT_GEOMETRY_EPOCH = 7;
+    public static final int CURRENT_GEOMETRY_EPOCH = 9;
     /** Linear quantization step for 2 B {@code (delta_xz, delta_y)} geometric error ({@code 0.125 m}). */
     public static final float DELTA_QUANT_STEP_METERS = 0.125f;
     /** Maximum representable quantized geometric error in meters ({@code 255 * 0.125 = 31.875 m}). */
@@ -772,9 +772,8 @@ public final class VclodV5Codec {
                 bakedDeltaXzU8 = 0;
                 bakedDeltaYU8 = 0;
             } else {
-                MacroSectionMesher.CrossNodeBoundaryOracle oracle =
-                        (dir, x, y, z, selfDrop4) -> VclodOctantHydrator.isOuterSuperNodeFluidOccluded(
-                                parentKey, targetShift, dir, x, y, z, selfDrop4, knownColumns, edgeMasksByKey);
+                MacroSectionMesher.CrossNodeBoundaryOracle oracle = VclodOctantHydrator.createSuperNodeBoundaryOracle(
+                        parentKey, targetShift, knownColumns, edgeMasksByKey, parentOpaqueByKey);
                 rollupScratch.deltaXzY2[0] = 0.0f;
                 rollupScratch.deltaXzY2[1] = 0.0f;
                 MacroVoxelDownsampler.DownsampledSection meshed =
@@ -925,7 +924,7 @@ public final class VclodV5Codec {
             boolean[] floraSplatSlot = new boolean[Math.max(1, localPal.length)];
             for (int i = 0; i + 1 < srcV.length; i += 2) {
                 int w1 = srcV[i + 1];
-                if ((w1 & QuadData.FLAG_FLORA_SPLAT) != 0) {
+                if (((srcV[i] >>> 20) & 7) == 2 && (w1 & QuadData.FLAG_FLORA_SPLAT) != 0) {
                     int localBiome = (w1 >>> 24) & 0xFF;
                     if (localBiome < floraSplatSlot.length) {
                         floraSplatSlot[localBiome] = true;

@@ -300,7 +300,8 @@ final class MacroStream1ProxyExtractorTest {
         assertEquals(0.5625f, p3Quad.uvOriginV(), 1e-6f, "Vertical MacroCard16 must anchor bottom to v1");
         assertEquals(-0.0625f, p3Quad.uvAxisVV(), 1e-6f, "Vertical MacroCard16 must sweep V upward from v1 to v0");
         assertEquals(0, p3Quad.packedLight() & 0xFF, "Daylight MacroCard16 must not bleed skyLight into blockLight");
-        assertEquals(0xF0, (p3Quad.packedLight() >>> 8) & 0xFF, "Daylight skyLight=15 must pack as 0xF0 in high byte");
+        assertEquals(15, (p3Quad.packedLight() >>> 8) & 0xFF,
+                "Daylight skyLight=15 must pack as raw 15 in [15:8] matching general_shading.slang lightCoordsToLightmapUv");
     }
 
     @Test

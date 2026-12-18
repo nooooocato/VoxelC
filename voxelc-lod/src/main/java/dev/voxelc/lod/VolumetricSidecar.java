@@ -613,9 +613,9 @@ public final class VolumetricSidecar {
                 for (int px = 0; px < 8; px++) {
                     boolean anySolid = false;
                     boolean anyFluid = false;
-                    float maxAx = 0f, maxAy = 0f, maxAz = 0f, maxSv = 0f;
+                    float maxAx = 0f, maxAy = 0f, maxAz = 0f;
                     float fillSum = 0f;
-                    int maxEmit = 0, bestRole = ROLE_SOLID, count = 0;
+                    int maxEmit = 0, maxHalo = 0, bestRole = ROLE_SOLID, count = 0;
                     for (int dy = 0; dy < 2; dy++) {
                         int gy = (py << 1) | dy;
                         for (int dz = 0; dz < 2; dz++) {
@@ -627,6 +627,8 @@ public final class VolumetricSidecar {
                                 int ci = grid.index(gx, gy, gz);
                                 int e = grid.emittedLight(ci);
                                 if (e > maxEmit) maxEmit = e;
+                                int h = grid.haloBlkLight(ci);
+                                if (h > maxHalo) maxHalo = h;
                                 boolean cellSolid = grid.isSolid(ci);
                                 boolean cellFluid = grid.isFluid(ci);
                                 if (!cellSolid && !cellFluid) {
@@ -647,7 +649,6 @@ public final class VolumetricSidecar {
                                 maxAy = Math.max(maxAy, grid.alphaY[ci]);
                                 maxAz = Math.max(maxAz, grid.alphaZ[ci]);
                                 fillSum += grid.volumeFill[ci];
-                                maxSv = Math.max(maxSv, grid.skyVis[ci]);
                                 int r = roleFromFlags(grid.flags[ci], e);
                                 if (r > bestRole) bestRole = r;
                             }
@@ -667,7 +668,7 @@ public final class VolumetricSidecar {
                     int fill4 = quantizeUnit4(count > 0 ? (fillSum / count) : 0f);
                     int word = packCellOpticalWord4B(quantizeUnit4(maxAx), quantizeUnit4(maxAy),
                             quantizeUnit4(maxAz), fill4, maxEmit,
-                            Math.max(maxEmit, Math.min(15, Math.round((1.0f - maxSv) * 4.0f))), bestRole);
+                            Math.max(maxEmit, maxHalo), bestRole);
                     if (word != DEFAULT_FULL_SOLID_WORD || count < 8) {
                         if (optMask == null) optMask = new long[8];
                         optMask[py] |= bit;

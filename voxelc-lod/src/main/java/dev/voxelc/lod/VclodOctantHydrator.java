@@ -466,6 +466,49 @@ final class VclodOctantHydrator {
         }
     }
 
+    static MacroSectionMesher.CrossNodeBoundaryOracle createSuperNodeBoundaryOracle(
+            long parentKey,
+            int targetShift,
+            Set<Long> knownColumns,
+            Map<Long, long[]> edgeMasksByKey,
+            Map<Long, Byte> parentOpaqueByKey) {
+        return new MacroSectionMesher.CrossNodeBoundaryOracle() {
+            @Override
+            public boolean isOuterFluidFaceOccluded(int dir, int x, int y, int z, int selfDrop4) {
+                return isOuterSuperNodeFluidOccluded(
+                        parentKey, targetShift, dir, x, y, z, selfDrop4, knownColumns, edgeMasksByKey);
+            }
+
+            @Override
+            public boolean isOuterSolidFaceOccluded(int dir, int x, int y, int z) {
+                return isOuterSuperNodeSolidOccluded(parentKey, targetShift, dir, x, y, z, parentOpaqueByKey);
+            }
+        };
+    }
+
+    static boolean isOuterSuperNodeSolidOccluded(
+            long parentKey, int targetShift, int dir, int x, int y, int z, Map<Long, Byte> parentOpaqueByKey) {
+        if (parentOpaqueByKey == null || dir < 0 || dir >= 6) {
+            return false;
+        }
+        int dx = dir == 0 ? 1 : (dir == 1 ? -1 : 0);
+        int dy = dir == 2 ? 1 : (dir == 3 ? -1 : 0);
+        int dz = dir == 4 ? 1 : (dir == 5 ? -1 : 0);
+        long nbKey = PackedNodeKey.pack(
+                targetShift,
+                PackedNodeKey.nx(parentKey) + dx,
+                PackedNodeKey.nz(parentKey) + dz,
+                PackedNodeKey.ny(parentKey) + dy);
+        int nbOp = parentOpaqueByKey.getOrDefault(nbKey, (byte) 0) & 0xFF;
+        if (nbOp == 0) {
+            return false;
+        }
+        int ox = dir == 0 ? 0 : (dir == 1 ? 1 : ((x >>> 3) & 1));
+        int oy = dir == 2 ? 0 : (dir == 3 ? 1 : ((y >>> 3) & 1));
+        int oz = dir == 4 ? 0 : (dir == 5 ? 1 : ((z >>> 3) & 1));
+        return ((nbOp >>> ((oy << 2) | (oz << 1) | ox)) & 1) != 0;
+    }
+
     static boolean isOuterSuperNodeFluidOccluded(
             long parentKey, int targetShift, int dir, int x, int y, int z, int selfDrop4,
             Set<Long> knownColumns, Map<Long, long[]> edgeMasksByKey) {
@@ -969,7 +1012,7 @@ final class VclodOctantHydrator {
             boolean isFluidInset = (w1 & QuadData.FLAG_MACRO_FLUID_INSET) != 0;
             boolean isFluidMat = isFluidInset || (childFluidMat > 0 && matId == childFluidMat);
             int porosityAo = (w1 >>> QuadData.POROSITY_AO2_SHIFT) & QuadData.POROSITY_AO2_MASK;
-            int emit = QuadData.unpackMacroBlk4(w0);
+            int blk4 = QuadData.unpackMacroBlk4(w0);
             int sky4 = QuadData.unpackMacroSky4(w0);
             int biomeIdx = (w1 >>> 24) & 0xFF;
             int argb = (biomeIdx > 0 && biomeIdx < pal.length) ? pal[biomeIdx] : 0xFFFFFFFF;
@@ -1001,7 +1044,7 @@ final class VclodOctantHydrator {
                         boolean cellIsFluid = isFluidMat || (scratch.fromSidecar[idx] && grid.isFluid(idx)
                                 && biomeTint && argbWaterLike(argb) && !floraSplat);
                         stampHydratedQuadCell(grid, scratch, idx, dir, matId, argb,
-                                biomeTint, floraSplat, cellIsFluid, isFluidInset, effTopDrop4, porosityAo, emit, sky4);
+                                biomeTint, floraSplat, cellIsFluid, isFluidInset, effTopDrop4, porosityAo, blk4, sky4);
                     }
                 }
             }
@@ -1010,6 +1053,150 @@ final class VclodOctantHydrator {
             stampSidecarIntoGrid(
                     grid, gridDim, childFallbackMat, fallbackTint6, fallbackArgb, canopyMat, canopyArgb,
                     childFluidMat, childWaterArgb, 0, 0L, entrySky, scratch);
+        }
+        stampP0MacroCardsIntoGrid(child, grid, gridDim, scratch);
+    }
+
+    /**
+     * Stamps Stream-1 {@code P0} glass/ice/portal {@link MacroCard16} proxies back into the hydrated
+     * child grid so {@code LOD 1} offloaded ice/glass surfaces retain both their real material ID and
+     * {@code (sky4, blk4)} lighting across {@code LOD 2 -> LOD 3 -> LOD 4} after cards are stripped.
+     */
+    private static void stampP0MacroCardsIntoGrid(
+            PageNodeEntry child,
+            MacroCellAggregator.MacroCellGridSoa grid,
+            int gridDim,
+            RollupScratch scratch) {
+        int[] cards = child.macroCards16();
+        if (cards == null || cards.length < MacroCard16.INT_STRIDE) {
+            return;
+        }
+        int nodeExtentQ = (16 << PackedNodeKey.nodeShift(child.nodeKey())) << 2;
+        int cellQ = Math.max(1, nodeExtentQ / Math.max(1, gridDim));
+        for (int i = 0; i + MacroCard16.INT_STRIDE <= cards.length; i += MacroCard16.INT_STRIDE) {
+            int w0 = cards[i];
+            int w1 = cards[i + 1];
+            int w2 = cards[i + 2];
+            int w3 = cards[i + 3];
+            if (MacroCard16.unpackPrio2(w3) != 0) {
+                continue;
+            }
+            int orient = MacroCard16.unpackOrient3(w0);
+            if (orient >= 6) {
+                continue;
+            }
+            int matId = MacroCard16.unpackRuntimeMatId16(w1, w3);
+            if (matId <= 0) {
+                continue;
+            }
+            int oxQ = MacroCard16.unpackOxQ(w0);
+            int oyQ = MacroCard16.unpackOyQ(w0);
+            int ozQ = MacroCard16.unpackOzQ(w0);
+            int spanUQ = MacroCard16.unpackSpanUQ(w1);
+            int spanVQ = MacroCard16.unpackSpanVQ(w1);
+            int x0, x1, y0, y1, z0, z1;
+            switch (orient) {
+                case 0 -> { // +X
+                    int cx = Math.clamp((oxQ - 1) / cellQ, 0, gridDim - 1);
+                    x0 = cx; x1 = cx;
+                    z0 = Math.clamp(ozQ / cellQ, 0, gridDim - 1);
+                    z1 = Math.clamp((ozQ + spanUQ - 1) / cellQ, z0, gridDim - 1);
+                    y0 = Math.clamp(oyQ / cellQ, 0, gridDim - 1);
+                    y1 = Math.clamp((oyQ + spanVQ - 1) / cellQ, y0, gridDim - 1);
+                }
+                case 1 -> { // -X
+                    int cx = Math.clamp(oxQ / cellQ, 0, gridDim - 1);
+                    x0 = cx; x1 = cx;
+                    z0 = Math.clamp(ozQ / cellQ, 0, gridDim - 1);
+                    z1 = Math.clamp((ozQ + spanUQ - 1) / cellQ, z0, gridDim - 1);
+                    y0 = Math.clamp(oyQ / cellQ, 0, gridDim - 1);
+                    y1 = Math.clamp((oyQ + spanVQ - 1) / cellQ, y0, gridDim - 1);
+                }
+                case 2 -> { // +Y
+                    int cy = Math.clamp((oyQ - 1) / cellQ, 0, gridDim - 1);
+                    y0 = cy; y1 = cy;
+                    x0 = Math.clamp(oxQ / cellQ, 0, gridDim - 1);
+                    x1 = Math.clamp((oxQ + spanUQ - 1) / cellQ, x0, gridDim - 1);
+                    z0 = Math.clamp(ozQ / cellQ, 0, gridDim - 1);
+                    z1 = Math.clamp((ozQ + spanVQ - 1) / cellQ, z0, gridDim - 1);
+                }
+                case 3 -> { // -Y
+                    int cy = Math.clamp(oyQ / cellQ, 0, gridDim - 1);
+                    y0 = cy; y1 = cy;
+                    x0 = Math.clamp(oxQ / cellQ, 0, gridDim - 1);
+                    x1 = Math.clamp((oxQ + spanUQ - 1) / cellQ, x0, gridDim - 1);
+                    z0 = Math.clamp(ozQ / cellQ, 0, gridDim - 1);
+                    z1 = Math.clamp((ozQ + spanVQ - 1) / cellQ, z0, gridDim - 1);
+                }
+                case 4 -> { // +Z
+                    int cz = Math.clamp((ozQ - 1) / cellQ, 0, gridDim - 1);
+                    z0 = cz; z1 = cz;
+                    x0 = Math.clamp(oxQ / cellQ, 0, gridDim - 1);
+                    x1 = Math.clamp((oxQ + spanUQ - 1) / cellQ, x0, gridDim - 1);
+                    y0 = Math.clamp(oyQ / cellQ, 0, gridDim - 1);
+                    y1 = Math.clamp((oyQ + spanVQ - 1) / cellQ, y0, gridDim - 1);
+                }
+                default -> { // -Z
+                    int cz = Math.clamp(ozQ / cellQ, 0, gridDim - 1);
+                    z0 = cz; z1 = cz;
+                    x0 = Math.clamp(oxQ / cellQ, 0, gridDim - 1);
+                    x1 = Math.clamp((oxQ + spanUQ - 1) / cellQ, x0, gridDim - 1);
+                    y0 = Math.clamp(oyQ / cellQ, 0, gridDim - 1);
+                    y1 = Math.clamp((oyQ + spanVQ - 1) / cellQ, y0, gridDim - 1);
+                }
+            }
+            int tintRgb = MacroCard16.unpackTintRgb24(w2);
+            int argb = 0xFF000000 | tintRgb;
+            boolean tinted = tintRgb != 0xFFFFFF;
+            int sky4 = MacroCard16.unpackSky4(w3);
+            int blk4 = MacroCard16.unpackBlk4(w3);
+            float skyVis = sky4 / 15.0f;
+            int glassFlags = MacroCellAggregator.FLAG_SOLID | MacroCellAggregator.FLAG_STRUCTURE | MacroCellAggregator.FLAG_GLASS;
+            for (int cy = y0; cy <= y1; cy++) {
+                for (int cz = z0; cz <= z1; cz++) {
+                    for (int cx = x0; cx <= x1; cx++) {
+                        int idx = grid.index(cx, cy, cz);
+                        boolean emptyCell = grid.flags[idx] == 0;
+                        boolean glassCell = grid.isGlass(idx);
+                        if (!emptyCell && !glassCell) {
+                            continue;
+                        }
+                        if (emptyCell || scratch.fromSidecar[idx]) {
+                            grid.setUniformMats(idx, matId, matId, tinted ? 0x3F : 0);
+                            grid.flags[idx] = (short) glassFlags;
+                            grid.topArgb[idx] = argb;
+                            grid.sideArgb[idx] = argb;
+                            grid.volumeAlbedo[idx] = argb;
+                            grid.porosityAo[idx] = 3;
+                            if (emptyCell) {
+                                grid.opacity[idx] = 0.65f;
+                                grid.alphaX[idx] = 0.65f;
+                                grid.alphaY[idx] = 0.65f;
+                                grid.alphaZ[idx] = 0.65f;
+                                grid.volumeFill[idx] = 0.65f;
+                            }
+                            scratch.fromSidecar[idx] = false;
+                        } else {
+                            grid.setFaceMat(idx, orient, matId);
+                            grid.setFaceTinted(idx, orient, tinted);
+                        }
+                        grid.setFaceQuadStamped(idx, orient);
+                        grid.recordFaceSky4(idx, orient, sky4);
+                        grid.recordFaceBlk4(idx, orient, blk4);
+                        if (!scratch.quadSkyStamped[idx]) {
+                            grid.skyVis[idx] = skyVis;
+                            scratch.quadSkyStamped[idx] = true;
+                        } else {
+                            grid.skyVis[idx] = Math.max(grid.skyVis[idx], skyVis);
+                        }
+                        int mergedHalo = Math.max(grid.haloBlkLight[idx] & 0xF, blk4);
+                        grid.haloBlkLight[idx] = (byte) mergedHalo;
+                        if (mergedHalo > grid.maxHaloBlkLight) {
+                            grid.maxHaloBlkLight = mergedHalo;
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1147,6 +1334,7 @@ final class VclodOctantHydrator {
                     int flags = MacroCellAggregator.FLAG_SOLID;
                     boolean fluidCell = isFluid;
                     boolean exposedWater = false;
+                    boolean exposedGlass = false;
                     if (fluidCell) {
                         flags |= MacroCellAggregator.FLAG_FLUID | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID;
                         if (cy < 15) {
@@ -1160,6 +1348,9 @@ final class VclodOctantHydrator {
                         }
                     } else if (role == VolumetricSidecar.ROLE_GLASS) {
                         flags |= MacroCellAggregator.FLAG_STRUCTURE | MacroCellAggregator.FLAG_GLASS;
+                        exposedGlass = (cy < 15)
+                                ? ((aboveOccWord & bit16) == 0L)
+                                : ((topNeighborBottomMask64 & (1L << (((cz >>> 1) << 3) | (cx >>> 1)))) == 0L);
                     } else if (role == VolumetricSidecar.ROLE_CANOPY) {
                         flags |= MacroCellAggregator.FLAG_CANOPY;
                     } else if (role == VolumetricSidecar.ROLE_STRUCTURE) {
@@ -1173,7 +1364,7 @@ final class VclodOctantHydrator {
                     float az = VolumetricSidecar.unpackAlphaZ4(word) / 15.0f;
                     float fill = VolumetricSidecar.unpackSigmaOrFill4(word) / 15.0f;
                     int effHalo = Math.max(emit, halo);
-                    float sv = exposedWater ? (entrySky / 15.0f) : 0.0f;
+                    float sv = (exposedWater || exposedGlass) ? (entrySky / 15.0f) : 0.0f;
                     float sigma = (role == VolumetricSidecar.ROLE_CANOPY) ? (float) -Math.log(Math.max(0.05, 1.0 - ay)) : 0f;
                     int cellMat = resolveSidecarCellMat(fluidCell, role, fallbackMat, canopyMat, fluidFallbackMat);
                     int tint6 = resolveSidecarCellTint6(fluidCell, role, fallbackTint6, canopyMat);
@@ -1256,6 +1447,7 @@ final class VclodOctantHydrator {
                     }
                     int flags = MacroCellAggregator.FLAG_SOLID;
                     boolean exposedWater = false;
+                    boolean exposedGlass = false;
                     boolean fluidCell = isFluid || role == VolumetricSidecar.ROLE_FLUID;
                     if (fluidCell) {
                         flags |= MacroCellAggregator.FLAG_FLUID | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID;
@@ -1267,6 +1459,9 @@ final class VclodOctantHydrator {
                         }
                     } else if (role == VolumetricSidecar.ROLE_GLASS) {
                         flags |= MacroCellAggregator.FLAG_STRUCTURE | MacroCellAggregator.FLAG_GLASS;
+                        exposedGlass = (cy == 7)
+                                ? ((topNeighborBottomMask64 & bit) == 0L)
+                                : (((solid8[cy + 1] | fluid8[cy + 1]) & bit) == 0L);
                     } else if (role == VolumetricSidecar.ROLE_CANOPY) {
                         flags |= MacroCellAggregator.FLAG_CANOPY;
                     } else if (role == VolumetricSidecar.ROLE_STRUCTURE) {
@@ -1280,7 +1475,7 @@ final class VclodOctantHydrator {
                     float az = VolumetricSidecar.unpackAlphaZ4(word) / 15.0f;
                     float fill = VolumetricSidecar.unpackSigmaOrFill4(word) / 15.0f;
                     int effHalo = Math.max(emit, halo);
-                    float sv = exposedWater ? (entrySky / 15.0f) : 0.0f;
+                    float sv = (exposedWater || exposedGlass) ? (entrySky / 15.0f) : 0.0f;
                     float sigma = (role == VolumetricSidecar.ROLE_CANOPY) ? (float) -Math.log(Math.max(0.05, 1.0 - ay)) : 0f;
                     int cellMat = resolveSidecarCellMat(fluidCell, role, fallbackMat, canopyMat, fluidFallbackMat);
                     int tint6 = resolveSidecarCellTint6(fluidCell, role, fallbackTint6, canopyMat);
@@ -1327,7 +1522,7 @@ final class VclodOctantHydrator {
     private static void stampHydratedQuadCell(
             MacroCellAggregator.MacroCellGridSoa grid, RollupScratch scratch, int idx,
             int dir, int matId, int argb, boolean biomeTint, boolean floraSplat,
-            boolean isFluid, boolean isFluidInset, int topDrop4, int porosityAo, int emit, int sky4) {
+            boolean isFluid, boolean isFluidInset, int topDrop4, int porosityAo, int blk4, int sky4) {
         float skyVis = sky4 / 15.0f;
         int roleMask = isFluid
                 ? (MacroCellAggregator.FLAG_FLUID | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID
@@ -1348,10 +1543,13 @@ final class VclodOctantHydrator {
                 grid.setFaceTinted(idx, dir, biomeTint);
             }
             grid.setFaceQuadStamped(idx, dir);
-            grid.setCellMetrics(idx, f, argb, argb, argb, porosityAo, emit, topDrop4,
+            int inferredSelfEmit = blk4 >= MacroVoxelDownsampler.NIGHT_EMISSIVE_MAX_THRESHOLD ? blk4 : 0;
+            grid.setCellMetrics(idx, f, argb, argb, argb, porosityAo, inferredSelfEmit, blk4,
+                    inferredSelfEmit > 0 ? 1 : 0, topDrop4,
                     isFluid ? sky4 : 0, 1.0f, skyVis,
                     isFluid ? MacroCellAggregator.DEFAULT_FLUID_ALPHA : 0f, isFluid ? 0.72f : 0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f);
             grid.recordFaceSky4(idx, dir, sky4);
+            grid.recordFaceBlk4(idx, dir, blk4);
             scratch.quadBestDrop[idx] = dropScore;
             scratch.quadAuthTop[idx] = (dir == 2);
             scratch.quadSkyStamped[idx] = true;
@@ -1440,7 +1638,19 @@ final class VclodOctantHydrator {
             }
         }
         grid.recordFaceSky4(idx, dir, sky4);
-        grid.emittedLight[idx] = (byte) Math.max(grid.emittedLight[idx] & 0xFF, emit);
+        grid.recordFaceBlk4(idx, dir, blk4);
+        int mergedHalo = Math.max(grid.haloBlkLight[idx] & 0xF, blk4 & 0xF);
+        grid.haloBlkLight[idx] = (byte) mergedHalo;
+        if (mergedHalo > grid.maxHaloBlkLight) {
+            grid.maxHaloBlkLight = mergedHalo;
+        }
+        if (!hasSidecarVol && blk4 >= MacroVoxelDownsampler.NIGHT_EMISSIVE_MAX_THRESHOLD) {
+            int mergedEmit = Math.max(grid.emittedLight[idx] & 0xF, blk4 & 0xF);
+            grid.emittedLight[idx] = (byte) mergedEmit;
+            if (mergedEmit > grid.maxEmittedLight) {
+                grid.maxEmittedLight = mergedEmit;
+            }
+        }
         if (!scratch.quadSkyStamped[idx]) {
             grid.skyVis[idx] = skyVis;
             scratch.quadSkyStamped[idx] = true;

@@ -191,7 +191,7 @@ public final class MacroSectionMesher {
                     int drop4 = grid.topDrop4(idx);
                     boolean isWater = grid.isFluid(idx) && grid.isTranslucentFluid(idx);
                     int biomeIdx = biomeTint ? interner.intern(faceArgb, isWater) : 0;
-                    int facePorosityAo = resolveFacePorosityAo(grid, idx, d, x, y, z, dim);
+                    int facePorosityAo = resolveFacePorosityAo(st, grid, idx, d, x, y, z, dim);
                     s0Mask[v * dim + u] = packS0Key(matId, biomeIdx, facePorosityAo,
                             biomeTint, isTop && grid.isFloraSplatted(idx), drop4, grid.isFluidInset(idx), sampledLight);
                     anyS0 = true;
@@ -207,19 +207,170 @@ public final class MacroSectionMesher {
     }
 
     private static int resolveFacePorosityAo(
-            MacroCellAggregator.MacroCellGridSoa grid, int idx, int dir, int x, int y, int z, int dim) {
-        if (!grid.isCanopy(idx)) {
+            EmitState st, MacroCellAggregator.MacroCellGridSoa grid, int idx, int dir, int x, int y, int z, int dim) {
+        if (grid.isCanopy(idx)) {
+            if (dir == QuadDirection.DOWN.dir()) {
+                return 0; // Dark underside
+            }
+            if (dir == QuadDirection.UP.dir()) {
+                return 3; // Sunlit crown top
+            }
+            // Horizontal sides: shaded lower crown if canopy extends above, lit upper crown otherwise.
+            boolean hasCanopyAbove = (y + 1 < dim) && grid.isCanopy(grid.index(x, y + 1, z));
+            return hasCanopyAbove ? 1 : 2;
+        }
+        // Preserve macro water seabedHue2 (packed in porosityAo2) and keep glass/emissive cells unshadowed.
+        if (grid.isFluid(idx) || grid.isGlass(idx) || grid.emittedLight(idx) > 0) {
             return grid.porosityAo(idx);
         }
-        if (dir == QuadDirection.DOWN.dir()) {
-            return 0; // Dark underside
+        return computeTerrainCreaseAo2(st, grid, dir, x, y, z, dim);
+    }
+
+    private static int computeTerrainCreaseAo2(
+            EmitState st, MacroCellAggregator.MacroCellGridSoa grid, int dir, int x, int y, int z, int dim) {
+        if (dir == 2) {
+            return computeTopFaceCreaseAo2(st, grid, x, y, z, dim);
         }
-        if (dir == QuadDirection.UP.dir()) {
-            return 3; // Sunlit crown top
+        int fx = x + DIR_DX[dir];
+        int fy = y + DIR_DY[dir];
+        int fz = z + DIR_DZ[dir];
+        int uDx, uDy, uDz, vDx, vDy, vDz;
+        if (dir < 2) {
+            uDx = 0; uDy = 1; uDz = 0;
+            vDx = 0; vDy = 0; vDz = 1;
+        } else if (dir < 4) {
+            uDx = 1; uDy = 0; uDz = 0;
+            vDx = 0; vDy = 0; vDz = 1;
+        } else {
+            uDx = 1; uDy = 0; uDz = 0;
+            vDx = 0; vDy = 1; vDz = 0;
         }
-        // Horizontal sides: shaded lower crown if canopy extends above, lit upper crown otherwise.
-        boolean hasCanopyAbove = (y + 1 < dim) && grid.isCanopy(grid.index(x, y + 1, z));
-        return hasCanopyAbove ? 1 : 2;
+        int occ = 0;
+        if (fx >= 0 && fx < dim && fy >= 0 && fy < dim && fz >= 0 && fz < dim) {
+            if (isGridOrHaloTerrainAoOccluder(st, grid, fx + uDx, fy + uDy, fz + uDz, dim)) occ++;
+            if (isGridOrHaloTerrainAoOccluder(st, grid, fx - uDx, fy - uDy, fz - uDz, dim)) occ++;
+            if (isGridOrHaloTerrainAoOccluder(st, grid, fx + vDx, fy + vDy, fz + vDz, dim)) occ++;
+            if (isGridOrHaloTerrainAoOccluder(st, grid, fx - vDx, fy - vDy, fz - vDz, dim)) occ++;
+        } else if (st.snapshot != null && st.haloStates != null && st.descriptors != null && st.isNeighborResident(dir)) {
+            int half = st.cellDim >>> 1;
+            int bx = DIR_DX[dir] > 0 ? 16 : (DIR_DX[dir] < 0 ? -1 : x * st.cellDim + half);
+            int by = DIR_DY[dir] > 0 ? 16 : (DIR_DY[dir] < 0 ? -1 : y * st.cellDim + half);
+            int bz = DIR_DZ[dir] > 0 ? 16 : (DIR_DZ[dir] < 0 ? -1 : z * st.cellDim + half);
+            int step = st.cellDim;
+            if (isHaloTerrainAoOccluder(st, bx + uDx * step, by + uDy * step, bz + uDz * step, dir)) occ++;
+            if (isHaloTerrainAoOccluder(st, bx - uDx * step, by - uDy * step, bz - uDz * step, dir)) occ++;
+            if (isHaloTerrainAoOccluder(st, bx + vDx * step, by + vDy * step, bz + vDz * step, dir)) occ++;
+            if (isHaloTerrainAoOccluder(st, bx - vDx * step, by - vDy * step, bz - vDz * step, dir)) occ++;
+        }
+        if (occ == 0) {
+            return 3; // ao = 1.00 (open flat surface / crest)
+        }
+        return occ <= 2 ? 2 : 1; // ao = 0.80 (ledge/valley crease) or 0.60 (deep concave corner)
+    }
+
+    /**
+     * Translation-invariant {@code +Y} terrain crease AO: compares effective top elevation
+     * ({@code (y + 1) * 16 - topDrop4}) against each cardinal neighbor so gentle 1 m slopes never
+     * produce {@code worldY mod 2^L} parity dark rows while real >=1-cell cliff/valley walls retain crease AO.
+     */
+    private static int computeTopFaceCreaseAo2(
+            EmitState st, MacroCellAggregator.MacroCellGridSoa grid, int x, int y, int z, int dim) {
+        int selfIdx = grid.index(x, y, z);
+        int selfTop16 = ((y + 1) << 4) - grid.topDrop4(selfIdx);
+        int occ = 0;
+        if (isTopNeighborCliffWall(st, grid, x + 1, y, z, dim, selfTop16)) occ++;
+        if (isTopNeighborCliffWall(st, grid, x - 1, y, z, dim, selfTop16)) occ++;
+        if (isTopNeighborCliffWall(st, grid, x, y, z + 1, dim, selfTop16)) occ++;
+        if (isTopNeighborCliffWall(st, grid, x, y, z - 1, dim, selfTop16)) occ++;
+        if (occ == 0) {
+            return 3;
+        }
+        return occ <= 2 ? 2 : 1;
+    }
+
+    private static boolean isTopNeighborCliffWall(
+            EmitState st, MacroCellAggregator.MacroCellGridSoa grid, int nx, int y, int nz, int dim, int selfTop16) {
+        if (nx >= 0 && nx < dim && nz >= 0 && nz < dim) {
+            if (y + 1 < dim && isGridTerrainAoOccluder(grid, nx, y + 1, nz, dim)) {
+                int nbTop16 = ((y + 2) << 4) - grid.topDrop4(grid.index(nx, y + 1, nz));
+                return nbTop16 - selfTop16 >= 16;
+            }
+            if (y + 1 == dim && st.snapshot != null && st.haloStates != null && st.descriptors != null
+                    && st.isNeighborResident(2)) {
+                int half = st.cellDim >>> 1;
+                if (isHaloOpaqueAt(st, nx * st.cellDim + half, 16, nz * st.cellDim + half)) {
+                    return ((y + 2) << 4) - selfTop16 >= 16;
+                }
+            }
+            if (isGridTerrainAoOccluder(grid, nx, y, nz, dim)) {
+                int nbTop16 = ((y + 1) << 4) - grid.topDrop4(grid.index(nx, y, nz));
+                return nbTop16 - selfTop16 >= 16;
+            }
+            return false;
+        }
+        if (st.snapshot == null || st.haloStates == null || st.descriptors == null) {
+            return false;
+        }
+        int dir = nx >= dim ? 0 : (nx < 0 ? 1 : (nz >= dim ? 4 : 5));
+        if (!st.isNeighborResident(dir)) {
+            return false;
+        }
+        int half = st.cellDim >>> 1;
+        int lx = nx >= dim ? 16 : (nx < 0 ? -1 : nx * st.cellDim + half);
+        int lz = nz >= dim ? 16 : (nz < 0 ? -1 : nz * st.cellDim + half);
+        int probeLy = ((selfTop16 * st.cellDim) >>> 4) + st.cellDim - 1;
+        return probeLy >= 0 && probeLy <= 15 && isHaloOpaqueAt(st, lx, probeLy, lz);
+    }
+
+    private static boolean isGridOrHaloTerrainAoOccluder(
+            EmitState st, MacroCellAggregator.MacroCellGridSoa grid, int nx, int ny, int nz, int dim) {
+        if (nx >= 0 && nx < dim && ny >= 0 && ny < dim && nz >= 0 && nz < dim) {
+            return isGridTerrainAoOccluder(grid, nx, ny, nz, dim);
+        }
+        if (st.snapshot == null || st.haloStates == null || st.descriptors == null) {
+            return false;
+        }
+        int oobAxes = (nx < 0 || nx >= dim ? 1 : 0) + (ny < 0 || ny >= dim ? 1 : 0) + (nz < 0 || nz >= dim ? 1 : 0);
+        if (oobAxes != 1) {
+            return false;
+        }
+        int dir = nx >= dim ? 0 : (nx < 0 ? 1 : (ny >= dim ? 2 : (ny < 0 ? 3 : (nz >= dim ? 4 : 5))));
+        if (!st.isNeighborResident(dir)) {
+            return false;
+        }
+        int half = st.cellDim >>> 1;
+        int lx = nx >= dim ? 16 : (nx < 0 ? -1 : nx * st.cellDim + half);
+        int ly = ny >= dim ? 16 : (ny < 0 ? -1 : ny * st.cellDim + half);
+        int lz = nz >= dim ? 16 : (nz < 0 ? -1 : nz * st.cellDim + half);
+        return isHaloOpaqueAt(st, lx, ly, lz);
+    }
+
+    private static boolean isHaloOpaqueAt(EmitState st, int lx, int ly, int lz) {
+        int sid = st.haloStates[(ly + 1) * VoxelSectionSnapshot.HALO_SLICE
+                + (lz + 1) * VoxelSectionSnapshot.HALO_DIM + (lx + 1)];
+        return sid > 0 && BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(st.descriptors.flags(sid));
+    }
+
+    private static boolean isGridTerrainAoOccluder(
+            MacroCellAggregator.MacroCellGridSoa grid, int nx, int ny, int nz, int dim) {
+        if (nx < 0 || nx >= dim || ny < 0 || ny >= dim || nz < 0 || nz >= dim) {
+            return false;
+        }
+        int ni = grid.index(nx, ny, nz);
+        return grid.isSolid(ni) && !grid.isFluid(ni) && !grid.isGlass(ni);
+    }
+
+    private static boolean isHaloTerrainAoOccluder(EmitState st, int lx, int ly, int lz, int dir) {
+        // Stay strictly within the populated cardinal boundary slab (tangent coordinates in [0..15]).
+        boolean inSlab = switch (dir) {
+            case 0, 1 -> ly >= 0 && ly <= 15 && lz >= 0 && lz <= 15;
+            case 2, 3 -> lx >= 0 && lx <= 15 && lz >= 0 && lz <= 15;
+            default -> lx >= 0 && lx <= 15 && ly >= 0 && ly <= 15;
+        };
+        if (!inSlab) {
+            return false;
+        }
+        return isHaloOpaqueAt(st, lx, ly, lz);
     }
 
     private static void greedyEmitStream0(
@@ -541,7 +692,10 @@ public final class MacroSectionMesher {
                 int sky = grid.hasFaceSky4(idx, d)
                         ? grid.faceSky4(idx, d)
                         : Math.clamp(Math.round(grid.skyVis[idx] * 15.0f), 0, 15);
-                int blk = Math.max(grid.emittedLight(idx) & 0xF, grid.haloBlkLight(idx) & 0xF);
+                int selfEmit = grid.emittedLight(idx) & 0xF;
+                int blk = grid.hasFaceBlk4(idx, d)
+                        ? grid.faceBlk4(idx, d)
+                        : Math.max(selfEmit, grid.haloBlkLight(idx) & 0xF);
                 return (sky << 4) | blk;
             }
             int dropBlocks = integerDropBlocks(grid, idx);
@@ -558,6 +712,7 @@ public final class MacroSectionMesher {
                     || (dz < 0 && mz * cellDim - 1 < 0);
             boolean unloadedNeighbor = exteriorHorizontal && !isNeighborResident(d);
             int sL = 0, bL = 0;
+            boolean sampledValid = false;
             if (!unloadedNeighbor) {
                 int sampled = sampleFaceSliceLight(x0, x1, y0, y1, z0, z1);
                 if (sampled < 0 && dy > 0 && y0 < 16) {
@@ -566,6 +721,7 @@ public final class MacroSectionMesher {
                 if (sampled >= 0) {
                     sL = (sampled >>> 4) & 0xF;
                     bL = sampled & 0xF;
+                    sampledValid = true;
                 } else if (dy == 0 && grid.isFluid(idx)) {
                     sL = Math.max(sL, grid.exposedWaterTopSky(idx));
                 }
@@ -595,13 +751,15 @@ public final class MacroSectionMesher {
                     }
                 }
             }
-            bL = Math.max(bL, Math.max(grid.emittedLight(idx) & 0xF, grid.haloBlkLight(idx) & 0xF));
+            int selfEmit = grid.emittedLight(idx) & 0xF;
+            int aboveFixtureEmit = (isTop && grid.emissiveClusterCount(idx) > 0) ? (grid.haloBlkLight(idx) & 0xF) : 0;
+            bL = sampledValid
+                    ? Math.max(bL, Math.max(selfEmit, aboveFixtureEmit))
+                    : Math.max(bL, Math.max(selfEmit, grid.haloBlkLight(idx) & 0xF));
             if (isTop && grid.isFluid(idx)) {
-                int clx = Math.clamp(mx * cellDim + (cellDim >> 1), -1, 16);
-                int clz = Math.clamp(mz * cellDim + (cellDim >> 1), -1, 16);
-                int aboveSky = (snapshot.packedLight(
-                        clx, Math.clamp(y0 + 1, -1, 16), clz) >>> 4) & 0xF;
-                sL = Math.max(sL, Math.max(aboveSky, grid.exposedWaterTopSky(idx)));
+                if (!sampledValid) {
+                    sL = Math.max(sL, grid.exposedWaterTopSky(idx));
+                }
                 hasExposedWaterTop = true;
                 maxWaterTopSky = Math.max(maxWaterTopSky, sL);
             }
@@ -644,6 +802,7 @@ public final class MacroSectionMesher {
         private int sampleFaceSliceLight(int x0, int x1, int y0, int y1, int z0, int z1) {
             int sSum = 0;
             int bSum = 0;
+            int bMax = 0;
             int count = 0;
             int[] halo = this.haloStates;
             for (int ly = y0; ly <= y1; ly++) {
@@ -661,7 +820,11 @@ public final class MacroSectionMesher {
                             continue;
                         }
                         sSum += (packedL >>> 4) & 0xF;
-                        bSum += packedL & 0xF;
+                        int blk = packedL & 0xF;
+                        bSum += blk;
+                        if (blk > bMax) {
+                            bMax = blk;
+                        }
                         count++;
                     }
                 }
@@ -670,7 +833,8 @@ public final class MacroSectionMesher {
                 return -1;
             }
             int sL = Math.clamp((sSum + (count >> 1)) / count, 0, 15);
-            int bL = Math.clamp((bSum + (count >> 1)) / count, 0, 15);
+            int bAvg = Math.clamp((bSum + (count >> 1)) / count, 0, 15);
+            int bL = bMax > 2 ? Math.max(bAvg, bMax - 1) : bAvg;
             return (sL << 4) | bL;
         }
 

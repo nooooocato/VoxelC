@@ -238,11 +238,10 @@ public final class CutSetMaskSolver {
         boolean[] pendingWork = {false};
 
         // Phase 1: Out-of-horizon root eviction & expired/overlapped fallback L1 retirement (0 B allocation).
-        List<Long> descScratch = new ArrayList<>();
         PrimitiveLongList primDescScratch = new PrimitiveLongList();
         LodDesiredField.MutableDesiredNodeResult desiredScratch = new LodDesiredField.MutableDesiredNodeResult();
         boolean hasFallbackL1Roots = CutSetTreeQueries.evictOutOfHorizonRoots(
-                cache, camera, radii, dataSource, directive, evictHorizonMeters, descScratch, retireSet);
+                cache, camera, radii, dataSource, directive, evictHorizonMeters, pacing, retireSet);
         if (!retireSet.isEmpty() && rootScanner != null) {
             rootScanner.invalidate();
         }

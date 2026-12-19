@@ -190,6 +190,7 @@ public final class CutSetSolverPacingState {
     private boolean superRefineDoneInCycle;
     private boolean fine1mRefineDoneInCycle;
     private int consecutiveRefineBudgetDeferrals;
+    private boolean refineBudgetDeferredThisSweep;
 
     // Telemetry counters
     private long skippedL0Reconciles;
@@ -268,6 +269,7 @@ public final class CutSetSolverPacingState {
         superRefineDoneInCycle = false;
         fine1mRefineDoneInCycle = false;
         consecutiveRefineBudgetDeferrals = 0;
+        refineBudgetDeferredThisSweep = false;
     }
 
     /** Binds an FPS-invariant wall-clock horizontal speed (m/s) from the host ({@code < 0} restores frame-window fallback). */
@@ -525,7 +527,12 @@ public final class CutSetSolverPacingState {
 
     void recordRefineBudgetDeferral() {
         consecutiveRefineBudgetDeferrals++;
+        refineBudgetDeferredThisSweep = true;
         recordSoftBudgetDeferral();
+    }
+
+    boolean shouldSkipOutOfHorizonEvict() {
+        return cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY;
     }
 
     boolean shouldStopRefineCommit(long commitBudgetNs, long commitStartNs, int structuralCommitted, boolean zoomActive) {
@@ -538,6 +545,7 @@ public final class CutSetSolverPacingState {
             }
             if (!isRefineBudgetStarved()) {
                 consecutiveRefineBudgetDeferrals++;
+                refineBudgetDeferredThisSweep = true;
                 return true;
             }
             if (structuralCommitted > 0) {
@@ -1181,14 +1189,17 @@ public final class CutSetSolverPacingState {
             superRefineRemainingInCycle = 0;
             superRefineDoneInCycle = false;
             fine1mRefineDoneInCycle = false;
+            refineBudgetDeferredThisSweep = false;
             return true;
         }
         if (cacheVersion != lastRefineCacheVersion || lastRefineHadPending) {
             superRefineDoneInCycle = false;
             fine1mRefineDoneInCycle = false;
+            refineBudgetDeferredThisSweep = false;
             return true;
         }
         if (hasRefineRemainingInCycle()) {
+            refineBudgetDeferredThisSweep = false;
             return true;
         }
         skippedRefineSweeps++;
@@ -1221,9 +1232,10 @@ public final class CutSetSolverPacingState {
         lastRefineZoomActive = camera.zoomActive();
         lastRefineHadPending = hadPending;
         framesSinceLastRefine = 0;
-        if (madeProgress || !hadPending) {
+        if (!refineBudgetDeferredThisSweep || madeProgress || !hadPending) {
             consecutiveRefineBudgetDeferrals = 0;
         }
+        refineBudgetDeferredThisSweep = false;
     }
 
     void markRefineDeferred() {

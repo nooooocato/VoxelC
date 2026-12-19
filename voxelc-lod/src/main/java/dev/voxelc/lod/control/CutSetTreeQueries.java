@@ -26,14 +26,18 @@ final class CutSetTreeQueries {
             PyramidDataSource dataSource,
             DualWatermarkPressureController.ControlDirective directive,
             double evictHorizonMeters,
-            List<Long> descScratch,
+            CutSetSolverPacingState pacing,
             PrimitiveLongHashSet retireSet) {
+        if (pacing != null && pacing.shouldSkipOutOfHorizonEvict()) {
+            return cache.hasFallbackL1Roots();
+        }
         int rootShift = camera.maxActiveLod() <= 1 ? 0 : camera.maxActiveLod();
         double fallbackMaxDist = radii.r1Blocks() + CutSetMaskSolver.COARSEN_DISTANCE_HYSTERESIS_METERS;
         double evictHorizonSq = evictHorizonMeters * evictHorizonMeters;
         double fallbackMaxDistSq = fallbackMaxDist * fallbackMaxDist;
         boolean vramPressure = directive.pEvict() >= 0.75;
-        List<Long> evictRoots = new ArrayList<>();
+        boolean checkFallback = rootShift > 0 && cache.hasFallbackL1Roots();
+        List<Long> evictRoots = null;
         boolean anySurvivingFallbackL1 = false;
         for (int i = 0, n = cache.rootCount(); i < n; i++) {
             PyramidResidencyCache.NodeEntry root = cache.rootEntryAt(i);
@@ -43,11 +47,17 @@ final class CutSetTreeQueries {
             long rootKey = root.tieredKey;
             double distSq = CutSetMaskSolver.nearestHorizDistSq(root.canonicalKey, camera);
             if (distSq > evictHorizonSq) {
+                if (evictRoots == null) {
+                    evictRoots = new ArrayList<>(4);
+                }
                 evictRoots.add(rootKey);
                 continue;
             }
-            if (rootShift > 0 && root.nodeShift == 0 && root.tier == ResidencyTier.L1_2M) {
+            if (checkFallback && root.nodeShift == 0 && root.tier == ResidencyTier.L1_2M) {
                 if (isOverlappedByActiveSuperNode(root.canonicalKey, rootShift, cache)) {
+                    if (evictRoots == null) {
+                        evictRoots = new ArrayList<>(4);
+                    }
                     evictRoots.add(rootKey);
                     continue;
                 }
@@ -55,17 +65,23 @@ final class CutSetTreeQueries {
                 // roots before Phase 5/6 atomically commits their covering replacement super-node;
                 // pre-upload eviction into retireSet/quarantine poisons straddling L4(ny=0) handoffs.
                 if (distSq > fallbackMaxDistSq && vramPressure) {
+                    if (evictRoots == null) {
+                        evictRoots = new ArrayList<>(4);
+                    }
                     evictRoots.add(rootKey);
                     continue;
                 }
                 anySurvivingFallbackL1 = true;
             }
         }
-        for (long rootKey : evictRoots) {
-            descScratch.clear();
-            cache.collectDescendants(rootKey, descScratch);
-            retireSet.addAll(descScratch);
-            retireSet.add(rootKey);
+        if (evictRoots != null) {
+            List<Long> descScratch = new ArrayList<>();
+            for (long rootKey : evictRoots) {
+                descScratch.clear();
+                cache.collectDescendants(rootKey, descScratch);
+                retireSet.addAll(descScratch);
+                retireSet.add(rootKey);
+            }
         }
         return anySurvivingFallbackL1;
     }

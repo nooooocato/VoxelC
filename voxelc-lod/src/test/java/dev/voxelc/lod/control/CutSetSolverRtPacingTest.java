@@ -1077,6 +1077,11 @@ final class CutSetSolverRtPacingTest {
             assertFalse(pacing.isSprintFlightActive(),
                     "60 FPS 30 m/s warm cruise must never false-trigger sprintFlight on frame " + f);
         }
+        // Discrete 10 Hz 3.0 m pose steps at wall-clock 30 m/s must also never false-trigger fastFlight!
+        z += 3.0;
+        pacing.updateFrameMotion(33L, cam(0.0, z, 16, 256, 4, false));
+        assertFalse(pacing.isFastFlightActive(),
+                "10 Hz 3.0 m discrete step at hostHorizSpeedMps=30.0 must never false-trigger fastFlight");
         assertEquals(CutSetSolverPacingState.MAX_COARSEN_SCAN_PER_FRAME, pacing.maxCoarsenScanPerFrame());
         assertEquals(CutSetSolverPacingState.MAX_REFINE_SCAN_PER_FRAME, pacing.maxRefineScanPerFrame());
 

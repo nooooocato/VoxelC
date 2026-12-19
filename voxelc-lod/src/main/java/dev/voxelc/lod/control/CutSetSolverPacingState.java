@@ -292,7 +292,7 @@ public final class CutSetSolverPacingState {
             if (stepDist >= SPRINT_FLIGHT_STEP_METERS || hostHorizSpeedMps >= HOST_SPRINT_FLIGHT_SPEED_MPS) {
                 sprintFlightHoldFrames = Math.max(sprintFlightHoldFrames, 32);
                 fastFlightHoldFrames = Math.max(fastFlightHoldFrames, 32);
-            } else if (stepDist >= FAST_FLIGHT_STEP_METERS || hostHorizSpeedMps >= HOST_FAST_FLIGHT_SPEED_MPS) {
+            } else if (hostHorizSpeedMps >= HOST_FAST_FLIGHT_SPEED_MPS) {
                 fastFlightHoldFrames = Math.max(fastFlightHoldFrames, 28);
             }
             hasPrevFramePos = true;

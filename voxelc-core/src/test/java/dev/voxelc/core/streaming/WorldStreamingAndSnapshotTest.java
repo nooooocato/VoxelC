@@ -885,6 +885,76 @@ final class WorldStreamingAndSnapshotTest {
                 "Incremental LOD reconcile must converge all mismatched residents across bounded frame slices");
     }
 
+    @Test
+    void outerRingRd16AndRd24SurfaceSectionsNeverStarveBehindInnerRingCavesInWarmAndBurstPolls() {
+        // Reproduces flying into an unfamiliar RD=16 (or RD=24) area where inner rings r=5..12 have already
+        // rendered their surface caps (leaving only subsurface caves & behind-camera sections dirty), while
+        // the outermost perimeter r=13..16 (or r=21..24) holds visible in-frustum +Z surface sections.
+        assertOuterRingSurfaceReachedImmediately(16, 12, 13, 16, true);
+        assertOuterRingSurfaceReachedImmediately(16, 12, 13, 16, false);
+        assertOuterRingSurfaceReachedImmediately(24, 20, 21, 24, true);
+        assertOuterRingSurfaceReachedImmediately(24, 20, 21, 24, false);
+    }
+
+    private static void assertOuterRingSurfaceReachedImmediately(
+            int liveRd, int innerCaveMaxRing, int outerSurfaceMinRing, int outerSurfaceMaxRing, boolean warmPaced) {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        WorldSectionResidencyTable table = scheduler.residency();
+        scheduler.updateCamera(8.0, 176.0, 8.0, 0.016, new float[]{(liveRd + 1) * 16f, 512f, 1024f, 2048f});
+        scheduler.setMaxStreamingDistanceSections(liveRd + 1);
+        float[] plusZFrustum = new float[24];
+        for (int p = 0; p < 6; p++) {
+            plusZFrustum[p * 4 + 2] = 1f;
+        }
+        scheduler.updateCameraViewState(plusZFrustum, 0f, 0f, 1f, 0f);
+
+        // Fill inner rings r=5..innerCaveMaxRing with non-cave-gated subsurface caves (sy=-4..5, colTopSy=10,
+        // surface cap already resident) so each ring exceeds the per-ring sample cap.
+        for (int r = 5; r <= innerCaveMaxRing; r++) {
+            for (int cx = -r; cx <= r; cx++) {
+                table.setColumnTopSectionY(cx, r, 10);
+                long capKey = PackedNodeKey.packLod0(cx, 10, r);
+                table.markSectionDirty(capKey, WorldSectionResidencyTable.DIRTY_GEO);
+                long capGen = table.markInFlight(capKey, (byte) 0);
+                table.markCompleted(capKey, table.worldEpoch(), capGen, (byte) 0, false);
+                for (int sy = -4; sy <= 5; sy++) {
+                    table.markSectionDirty(PackedNodeKey.packLod0(cx, sy, r), WorldSectionResidencyTable.DIRTY_GEO);
+                }
+            }
+        }
+        // Populate outermost perimeter with visible +Z surface sections (sy=10, colTopSy=10).
+        int expectedOuterSurface = 0;
+        for (int r = outerSurfaceMinRing; r <= outerSurfaceMaxRing; r++) {
+            for (int cx = -2; cx <= 2; cx++) {
+                table.setColumnTopSectionY(cx, r, 10);
+                table.markSectionDirty(PackedNodeKey.packLod0(cx, 10, r), WorldSectionResidencyTable.DIRTY_GEO);
+                expectedOuterSurface++;
+            }
+        }
+
+        int batchSize = warmPaced ? 16 : 48;
+        long[] keys = new long[batchSize];
+        byte[] lods = new byte[batchSize];
+        int[] flags = new int[batchSize];
+        long[] gens = new long[batchSize];
+        int polled = scheduler.pollNextBatch(batchSize, keys, lods, flags, gens, warmPaced ? 1L : 0L);
+        assertEquals(batchSize, polled);
+
+        int outerSurfacePicked = 0;
+        for (int i = 0; i < polled; i++) {
+            int sy = PackedNodeKey.originSectionY(keys[i]);
+            int sz = PackedNodeKey.originSectionZ(keys[i]);
+            if (sy == 10 && sz >= outerSurfaceMinRing && sz <= outerSurfaceMaxRing) {
+                outerSurfacePicked++;
+            }
+        }
+        int minExpected = Math.min(batchSize, expectedOuterSurface);
+        assertEquals(minExpected, outerSurfacePicked,
+                "RD=" + liveRd + " warm=" + warmPaced
+                        + ": visible outer-ring surface sections r=" + outerSurfaceMinRing + ".." + outerSurfaceMaxRing
+                        + " must immediately displace inner-ring underground caves on the very first poll");
+    }
+
     private static int bruteForceCountDirtyWithin(
             WorldSectionResidencyTable table, int camSecX, int camSecZ, int maxCheb) {
         int[] count = {0};

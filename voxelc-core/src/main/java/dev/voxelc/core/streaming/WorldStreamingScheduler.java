@@ -106,6 +106,7 @@ public final class WorldStreamingScheduler {
     private int pollSelected;
     private int pollVisitedAfterFull;
     private int pollMaxExtraAfterFull;
+    private int pollMaxOofExtraEntries;
     private int pollFallbackMinSelected;
     private boolean pollFallbackPass;
     private long pollWorstScore;
@@ -556,8 +557,9 @@ public final class WorldStreamingScheduler {
         pollVisitedAfterFull = 0;
         boolean warmPaced = scanBudgetNanos > 0L || limit <= 16;
         pollMaxExtraAfterFull = warmPaced ? WARM_POLL_EXTRA_ENTRIES_AFTER_FULL : MAX_POLL_EXTRA_ENTRIES_AFTER_FULL;
-        int perOuterRingCap = warmPaced ? WARM_MAX_ENTRIES_PER_OUTER_RING : BURST_MAX_ENTRIES_PER_OUTER_RING;
-        int maxOuterVisits = warmPaced ? WARM_MAX_TOTAL_OUTER_VISITS : BURST_MAX_TOTAL_OUTER_VISITS;
+        int perOuterRingCap = resolveOuterRingPerRingCap(maxStreamingDistanceSections, warmPaced);
+        int maxTotalOuterVisits = resolveOuterRingTotalVisits(maxStreamingDistanceSections, warmPaced);
+        pollMaxOofExtraEntries = Math.max(MAX_OOF_SEARCH_EXTRA_ENTRIES, maxTotalOuterVisits);
         pollWorstScore = Long.MIN_VALUE;
         pollWorstIdx = 0;
         pollFastFlight = velocityPredictor.speedBlocksPerSec() >= FAST_FLIGHT_SPEED_THRESHOLD;
@@ -593,13 +595,15 @@ public final class WorldStreamingScheduler {
         pollFallbackPass = false;
         residency.forEachDirtyRadialDirect(
                 camSecX, camSecZ, maxStreamingDistanceSections,
-                ringStopPredicate, outerEntryStopPredicate, perOuterRingCap, maxOuterVisits, this);
+                ringStopPredicate, outerEntryStopPredicate, perOuterRingCap, maxTotalOuterVisits, this);
 
         // Zero-starvation fallback: if dense surface-gated outer slices yielded fewer than min(limit, 4)
         // ready sections, continue a bounded sequential scan from the per-ring cursors without stalling RT.
         int fallbackTarget = Math.min(limit, 4);
         if (pollSelected < fallbackTarget) {
-            int fallbackMaxOuter = warmPaced ? WARM_FALLBACK_MAX_OUTER_VISITS : BURST_FALLBACK_MAX_OUTER_VISITS;
+            int fallbackMaxOuter = Math.max(
+                    warmPaced ? WARM_FALLBACK_MAX_OUTER_VISITS : BURST_FALLBACK_MAX_OUTER_VISITS,
+                    maxTotalOuterVisits * 2);
             pollFallbackMinSelected = fallbackTarget;
             pollFallbackPass = true;
             try {
@@ -680,6 +684,36 @@ public final class WorldStreamingScheduler {
         return (byte) maxFallback;
     }
 
+    static int resolveOuterRingSpan(int maxStreamingDistanceSections) {
+        int clampedMax = maxStreamingDistanceSections == Integer.MAX_VALUE
+                ? 16
+                : Math.clamp(maxStreamingDistanceSections,
+                        WorldSectionResidencyTable.STRICT_INNER_RADIAL_RINGS + 1,
+                        WorldSectionResidencyTable.RADIAL_OVERFLOW_BUCKET);
+        return Math.max(8, clampedMax - WorldSectionResidencyTable.STRICT_INNER_RADIAL_RINGS);
+    }
+
+    static int resolveOuterRingPerRingCap(int maxStreamingDistanceSections, boolean warmPaced) {
+        int span = resolveOuterRingSpan(maxStreamingDistanceSections);
+        if (warmPaced) {
+            if (span <= 8) {
+                return WARM_MAX_ENTRIES_PER_OUTER_RING;
+            }
+            return span <= 16 ? 24 : 16;
+        }
+        if (span <= 8) {
+            return BURST_MAX_ENTRIES_PER_OUTER_RING;
+        }
+        return span <= 16 ? 48 : 32;
+    }
+
+    static int resolveOuterRingTotalVisits(int maxStreamingDistanceSections, boolean warmPaced) {
+        int span = resolveOuterRingSpan(maxStreamingDistanceSections);
+        int perRing = resolveOuterRingPerRingCap(maxStreamingDistanceSections, warmPaced);
+        int base = warmPaced ? WARM_MAX_TOTAL_OUTER_VISITS : BURST_MAX_TOTAL_OUTER_VISITS;
+        return Math.max(base, span * perRing);
+    }
+
     private boolean isBatchAllInFrustumSurface() {
         return pollWorstScore < (10_000_000L + SUBSURFACE_CAVE_PENALTY);
     }
@@ -691,7 +725,7 @@ public final class WorldStreamingScheduler {
         if (isBatchAllInFrustumSurface()) {
             return pollVisitedAfterFull >= pollMaxExtraAfterFull;
         }
-        return pollVisitedAfterFull >= MAX_OOF_SEARCH_EXTRA_ENTRIES;
+        return pollVisitedAfterFull >= pollMaxOofExtraEntries;
     }
 
     private boolean shouldStopFallbackScan() {
@@ -703,7 +737,7 @@ public final class WorldStreamingScheduler {
             return false;
         }
         if (!isBatchAllInFrustumSurface()) {
-            return pollVisitedAfterFull >= MAX_OOF_SEARCH_EXTRA_ENTRIES;
+            return pollVisitedAfterFull >= pollMaxOofExtraEntries;
         }
         if (pollVisitedAfterFull >= pollMaxExtraAfterFull) {
             return true;

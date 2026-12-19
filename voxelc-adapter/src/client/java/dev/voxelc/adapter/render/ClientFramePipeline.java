@@ -716,7 +716,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         }
         dynamicCaptureSession.endFrameOrAbort();
         frameContext.endFrame();
-        if (!closed && (telemetryState.frameIndex() & 63L) == 0L && isVulkanBackendActiveSafe()) {
+        if (!closed && (telemetryState.frameIndex() & 15L) == 0L && isVulkanBackendActiveSafe()) {
             vclodDiskCache.scheduleDueFlushesAsync(nanoTimeSupplier.getAsLong());
         }
     }

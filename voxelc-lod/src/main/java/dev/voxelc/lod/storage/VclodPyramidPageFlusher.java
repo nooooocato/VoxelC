@@ -1037,8 +1037,8 @@ final class VclodPyramidPageFlusher {
         // and roll up into LOD 2..4 promptly rather than freezing for 180s or piling up until close().
         boolean virginFrontierPage = !pagePersisted || hasUnpersistedNewData;
         boolean persistedInRdExpanding = pagePersisted && hasUnpersistedNewData && !dirtyOutsideRd && !page.hasSyncEdit;
-        long inRdExpandingQuietAge = 8_000_000_000L;
-        long inRdExpandingMaxAge = 25_000_000_000L;
+        long inRdExpandingQuietAge = 2_500_000_000L;
+        long inRdExpandingMaxAge = 8_000_000_000L;
         boolean inRdAsyncQuietSettled = liveAsyncMode
                 && liveRenderDistanceChunks >= 0
                 && !dirtyOutsideRd

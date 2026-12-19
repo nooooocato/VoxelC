@@ -1196,6 +1196,29 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return qd != null && qd.hasColumnLod1Data(chunkX, chunkZ);
     }
 
+    /** Wait-free O(1) check whether column {@code (chunkX, chunkZ)} is known backed in RAM or on disk (survives clean-RAM trim). */
+    public boolean isColumnKnownBackedByLod1(int chunkX, int chunkZ) {
+        QuadrantData qd = activeScope.findQuadrantForRegion(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT);
+        return qd != null && (qd.hasColumnLod1Data(chunkX, chunkZ) || qd.isKnownPersistedLod1Column(chunkX, chunkZ));
+    }
+
+    /** Wait-free O(1) check whether column {@code (chunkX, chunkZ)} is known missing from persisted {@code LOD 1}. */
+    public boolean isColumnKnownMissingLod1(int chunkX, int chunkZ) {
+        int rx = chunkX >> REGION_SHIFT;
+        int rz = chunkZ >> REGION_SHIFT;
+        PyramidPageRecord page = activeScope.getPage(rx >> 1, rz >> 1);
+        if (page == null) {
+            return true;
+        }
+        int q = PyramidPageRecord.quadrantIndex(rx, rz);
+        QuadrantData qd = page.quadrant(q);
+        if (qd.hasColumnLod1Data(chunkX, chunkZ)) {
+            return false;
+        }
+        return !page.hasPersistedLod1Quadrant(q)
+                || (qd.persistedLod1ColMaskKnown && !qd.isKnownPersistedLod1Column(chunkX, chunkZ));
+    }
+
     /** Wait-free O(1) check whether column {@code (chunkX, chunkZ)} has a non-tombstone {@code LOD 1} section at {@code sy}. */
     public boolean hasLoadedColumnSectionLod1(int chunkX, int sy, int chunkZ) {
         VclodCodec.RegionEntry entry = findSectionInRam(PackedNodeKey.packLod0(chunkX, sy, chunkZ), (byte) 1);
@@ -1432,5 +1455,10 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     private void trimCleanPagesIfNeeded(VclodRegionScopeState scope, PyramidPageRecord keep) {
         VclodCleanRamPageTrimmer.trimIfNeeded(
                 scope, keep, maxCleanRamRegions, pageFlusher.camChunkX(), pageFlusher.camChunkZ());
+    }
+
+    boolean evictCleanPageRamForTest(int pageX, int pageZ) {
+        PyramidPageRecord page = activeScope.getPage(pageX, pageZ);
+        return page != null && page.tryEvictCleanRam();
     }
 }

@@ -51,6 +51,9 @@ public final class PyramidPageRecord {
         public volatile boolean hasOutOfRangeSyLod1;
         public volatile long populatedColMask64;
         public volatile long populatedLod1ColMask64;
+        /** Exact 64-bit mask of non-tombstone {@code LOD 1} columns persisted on disk (survives clean-RAM eviction). */
+        public volatile long persistedLod1ColMask64;
+        public volatile boolean persistedLod1ColMaskKnown;
         public volatile boolean dirty;
         public int dirtyLodMask;
         public long firstDirtyNanos;
@@ -111,6 +114,11 @@ public final class PyramidPageRecord {
         /** Wait-free, zero-allocation O(1) non-tombstone {@code LOD 1} column occupancy test. */
         public boolean hasColumnLod1Data(int chunkX, int chunkZ) {
             return (populatedLod1ColMask64 & colMaskBit(chunkX, chunkZ)) != 0L;
+        }
+
+        /** Wait-free O(1) check whether column {@code (chunkX, chunkZ)} is known persisted on disk (survives clean-RAM trim). */
+        public boolean isKnownPersistedLod1Column(int chunkX, int chunkZ) {
+            return persistedLod1ColMaskKnown && (persistedLod1ColMask64 & colMaskBit(chunkX, chunkZ)) != 0L;
         }
 
         /** Wait-free, zero-allocation O(1) per-section renderable {@code LOD 1} presence test. */
@@ -370,6 +378,10 @@ public final class PyramidPageRecord {
         return persistedLodMask != 0 && (persistedQuadrantMask & (1 << q)) != 0;
     }
 
+    public boolean hasPersistedLod1Quadrant(int q) {
+        return (persistedLodMask & (1 << 1)) != 0 && (persistedLod1QuadrantMask & (1 << q)) != 0;
+    }
+
     /**
      * Wait-free O(1) vertical slice presence test for {@code LOD 2..4} ({@code shift in [2..4]}).
      * Returns {@code false} only when a prior disk decode or flush proved {@code ny in [-16..+15]}
@@ -617,9 +629,12 @@ public final class PyramidPageRecord {
             dirtyQuadrantMask |= bit;
             rollupBackfillAttempted = false;
             ramMutationSeq++;
+            boolean knownMissingOnDisk = !persisted
+                    || (qd.persistedLod1ColMaskKnown && (qd.persistedLod1ColMask64 & colBit) == 0L)
+                    || (qd.fullLod1InRam && !hadLod1ColBefore);
             if ((canonicalEntry.lodLevel() & 0xFF) == 1
                     && !canonicalEntry.isTombstone()
-                    && (!persisted || (qd.fullLod1InRam && !hadLod1ColBefore))) {
+                    && knownMissingOnDisk) {
                 qd.newUnpersistedSeq = ramMutationSeq;
             }
             return Integer.bitCount(dirtyQuadrantMask);
@@ -733,7 +748,10 @@ public final class PyramidPageRecord {
             dirtyQuadrantMask |= bit;
             rollupBackfillAttempted = false;
             ramMutationSeq++;
-            if (!bySy.isEmpty() && (!persisted || (qd.fullLod1InRam && !hadLod1ColBefore))) {
+            boolean knownMissingOnDisk = !persisted
+                    || (qd.persistedLod1ColMaskKnown && (qd.persistedLod1ColMask64 & colBit) == 0L)
+                    || (qd.fullLod1InRam && !hadLod1ColBefore);
+            if (!bySy.isEmpty() && knownMissingOnDisk) {
                 qd.newUnpersistedSeq = ramMutationSeq;
             }
             return Integer.bitCount(dirtyQuadrantMask);
@@ -763,11 +781,15 @@ public final class PyramidPageRecord {
                     persistedLod1QuadrantMask |= bit;
                     qd.hasPreExistingDiskData = true;
                     qd.fullLod1InRam = true;
+                    qd.persistedLod1ColMask64 = qd.populatedLod1ColMask64;
+                    qd.persistedLod1ColMaskKnown = true;
                 } else {
                     persistedLod1QuadrantMask &= ~bit;
                     if (canClearPhantomQuadrants) {
                         persistedQuadrantMask &= ~bit;
                         qd.hasPreExistingDiskData = false;
+                        qd.persistedLod1ColMask64 = 0L;
+                        qd.persistedLod1ColMaskKnown = true;
                     }
                 }
             }
@@ -826,9 +848,16 @@ public final class PyramidPageRecord {
                     qd.lastFlushedDiskBytes = Math.max(qd.lastFlushedDiskBytes, bytesDelta);
                 }
                 if (!qd.byKey.isEmpty()) {
+                    boolean wasPersistedLod1 = (persistedLod1QuadrantMask & (1 << q)) != 0;
                     persistedQuadrantMask |= (1 << q);
                     if ((updatedDiskLodMask & (1 << 1)) != 0) {
                         persistedLod1QuadrantMask |= (1 << q);
+                        if (!wasPersistedLod1 || qd.fullLod1InRam) {
+                            qd.persistedLod1ColMask64 = qd.populatedLod1ColMask64;
+                            qd.persistedLod1ColMaskKnown = true;
+                        } else {
+                            qd.persistedLod1ColMask64 |= qd.populatedLod1ColMask64;
+                        }
                     }
                     qd.hasPreExistingDiskData = true;
                 }

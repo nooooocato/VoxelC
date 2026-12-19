@@ -509,6 +509,76 @@ final class VclodLiveFlightFlushResilienceTest {
         }
     }
 
+    @Test
+    void backfilledMissingColumnSurvivesCleanRamEvictionToctouAndFlushesToDiskAndL4(@TempDir Path tempDir)
+            throws Exception {
+        long t0 = 1_000_000_000L;
+        // 1) Seed half of Quadrant (0,0) [cx=0..3, cz=0..7] with >= 24 KiB compressed data (leaving cx=4..7 MISSING!),
+        //    flush to disk, and reopen fresh so Quadrant (0,0) has persisted disk data.
+        try (VclodRegionDiskCache seeder = new VclodRegionDiskCache(tempDir)) {
+            seeder.updateCameraBounds(4, 4, 12);
+            for (int cx = 0; cx < 4; cx++) {
+                for (int cz = 0; cz < 8; cz++) {
+                    seeder.putEntry(variedLod1Entry(cx, 4, cz, cx * 29 + cz * 13, 120), t0, false);
+                    seeder.putEntry(variedLod1Entry(cx, 5, cz, cx * 37 + cz * 17, 120), t0, false);
+                }
+            }
+            assertTrue(seeder.flushAllSync() >= 1);
+            int diskBytes = seeder.pyramidStore().sumLod1CompressedBytesForPage(0, 0)
+                    + seeder.pyramidStore().pageCompressedBytes(2, 0, 0)
+                    + seeder.pyramidStore().pageCompressedBytes(3, 0, 0)
+                    + seeder.pyramidStore().pageCompressedBytes(4, 0, 0);
+            assertTrue(diskBytes >= 24 * 1024, "Seeded partial quadrant must exceed 24 KiB floor, got " + diskBytes);
+        }
+
+        // 2) Reopen, warm Quadrant (0,0) into RAM, then simulate clean-RAM LRU eviction (tryEvictCleanRam)
+        //    racing ahead of an in-flight LANE_CODEC worker that commits missing column (5, 3) via putColumnAtomic!
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
+            reopened.updateCameraBounds(5, 3, 16);
+            reopened.requestAsyncLod1RegionLoad(0, 0);
+            long loadDeadline = System.nanoTime() + 5_000_000_000L;
+            while (!reopened.isLod1RegionLoadedInRam(0, 0) && System.nanoTime() < loadDeadline) {
+                Thread.sleep(5L);
+            }
+            assertTrue(reopened.isLod1RegionLoadedInRam(0, 0));
+            assertTrue(reopened.hasLoadedColumnLod1Data(0, 0));
+            assertFalse(reopened.hasLoadedColumnLod1Data(5, 3), "Column (5,3) must initially be missing on disk");
+
+            // Force clean-RAM eviction of page (0,0) BEFORE the worker commits column (5,3)!
+            assertTrue(reopened.evictCleanPageRamForTest(0, 0), "Clean-RAM eviction must succeed");
+            assertFalse(reopened.isLod1RegionLoadedInRam(0, 0), "Clean-RAM eviction must unload Quadrant (0,0)");
+
+            // Worker completes putColumnAtomic for genuinely missing column (5,3) (non-syncEdit).
+            long t1 = t0 + 1_000_000_000L;
+            reopened.putColumnAtomic(5, 3, 0, 8, List.of(smallLod1Entry(5, 4, 3)), t1, false);
+
+            // Live background flush MUST settle and roll up in-RD expanding backfill within 3s quiet (not 8s..25s!).
+            reopened.scheduleDueFlushesAsync(t1 + 3_000_000_000L);
+            long flushDeadline = System.nanoTime() + 5_000_000_000L;
+            while (reopened.hasDirtyRegionInPage(0, 0) && System.nanoTime() < flushDeadline) {
+                Thread.sleep(10L);
+            }
+            assertFalse(reopened.hasDirtyRegionInPage(0, 0),
+                    "Backfilled missing column after clean-RAM eviction must NOT be silently deferred or held 8..25s");
+            assertTrue(reopened.totalBytesWritten() > 0L,
+                    "Backfilled missing column must actually write to disk (never generated>0, written=0)");
+        }
+
+        // 3) Reopen again and verify column (5,3) survived on disk AND is rolled up into LOD 2..4!
+        try (VclodRegionDiskCache verify = new VclodRegionDiskCache(tempDir)) {
+            verify.requestAsyncLod1RegionLoad(0, 0);
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while (!verify.isLod1RegionLoadedInRam(0, 0) && System.nanoTime() < deadline) {
+                Thread.sleep(5L);
+            }
+            assertTrue(verify.hasLoadedColumnLod1Data(5, 3),
+                    "Missing column (5,3) backfilled after clean-RAM eviction MUST persist across reopen");
+            assertTrue(verify.loadSuperNodePageSync(2, 0, 0).stream()
+                            .anyMatch(n -> PackedNodeKey.originSectionX(n.nodeKey()) == 4),
+                    "LOD 2 super-node covering cx=4..7 must be rolled up on disk");
+        }
+    }
+
     private static VclodCodec.RegionEntry variedLod1Entry(int sx, int sy, int sz, int salt, int quadCount) {
         int[] quads = new int[quadCount * 2];
         for (int i = 0; i < quadCount; i++) {

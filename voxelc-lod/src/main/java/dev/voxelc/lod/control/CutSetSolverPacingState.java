@@ -60,7 +60,9 @@ public final class CutSetSolverPacingState {
         /** Calm cruise Phase A (chunk crossing / even solver tick): coarsen + urgent backfill + roots, skip non-urgent refine. */
         COARSEN_AND_HANDOFF,
         /** Calm cruise Phase B (odd solver tick, 2 frames later): urgent backfill + refine + retention, skip non-urgent coarsen. */
-        REFINE_AND_RETENTION
+        REFINE_AND_RETENTION,
+        /** Atomic L0-mask precedence & urgent RD-edge reconciliation only (calm SNAPSHOT_ONLY frames; skips non-urgent coarsen/refine/roots). */
+        L0_MASK_RECONCILE_ONLY
     }
 
     /** Max Phase-6 horizon uploads emitted per warm cruise frame (1 atomic structural group may still exceed). */
@@ -751,6 +753,9 @@ public final class CutSetSolverPacingState {
 
     /** Caps per-frame Phase-6 admission budget on warm non-bootstrap frames so GPU upload bursts stay bounded. */
     int capWarmPhase6Budget(int budget, long solveDeadlineNanos, boolean zoomActive) {
+        if (cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY) {
+            return 0;
+        }
         if (solveDeadlineNanos <= 0L || budget <= 0) {
             return budget;
         }
@@ -767,6 +772,9 @@ public final class CutSetSolverPacingState {
 
     /** Caps {@code DERIVED -> NATIVE} COW upgrades on calm interleaved cruise ticks while leaving {@code FULL} uncapped. */
     int maxDerivedUpgradesPerFrame(int defaultCap) {
+        if (cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY) {
+            return 0;
+        }
         return cruiseSolverPhase != CruiseSolverPhase.FULL
                 ? Math.min(defaultCap, WARM_INTERLEAVE_CRUISE_DERIVED_UPGRADE_CAP)
                 : defaultCap;
@@ -790,7 +798,8 @@ public final class CutSetSolverPacingState {
             int currentUploadCount,
             long solveStartNanos,
             long solveDeadlineNanos) {
-        if (!zoomActive && cruiseSolverPhase == CruiseSolverPhase.COARSEN_AND_HANDOFF) {
+        if (!zoomActive && (cruiseSolverPhase == CruiseSolverPhase.COARSEN_AND_HANDOFF
+                || cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY)) {
             markRefineDeferred();
             cruisePhaseDeferredRefines++;
             return true;
@@ -920,7 +929,7 @@ public final class CutSetSolverPacingState {
 
     /** Returns {@code true} when Phase 4 super-node in-place refresh should inspect resident super-nodes. */
     boolean shouldRefreshUpdatedSuperNodes(long dataRev, boolean dataRevisionChanged) {
-        if (!dataRevisionChanged) {
+        if (cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY || !dataRevisionChanged) {
             return false;
         }
         if (hasSuperRefreshState && dataRev > 0L && dataRev == lastSuperRefreshDataRevision) {
@@ -957,7 +966,8 @@ public final class CutSetSolverPacingState {
                 || camera.zoomActive()
                 || lastCoarsenZoomActive
                 || hasZoomCleanup;
-        if (cruiseSolverPhase == CruiseSolverPhase.REFINE_AND_RETENTION && !urgentCoarsen) {
+        if ((cruiseSolverPhase == CruiseSolverPhase.REFINE_AND_RETENTION
+                || cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY) && !urgentCoarsen) {
             skippedCoarsenSweeps++;
             return false;
         }

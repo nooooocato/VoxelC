@@ -850,7 +850,7 @@ public final class WorldStreamingStage1Coordinator {
             // L0_LIVE slot unhides its covering L1/SUPER parent atomically on the SAME Vulkan frame.
             CutSetSolverPacingState.CruiseSolverPhase solverPhase = phasePlan.runSolver()
                     ? cruiseInterleavePolicy.selectSolverPhase(phasePlan, movedChunk, retainedCountBefore)
-                    : CutSetSolverPacingState.CruiseSolverPhase.FULL;
+                    : CutSetSolverPacingState.CruiseSolverPhase.L0_MASK_RECONCILE_ONLY;
             if (!streamingFrozen) {
                 if (!phasePlan.runSolver()
                         || Stage1CruiseInterleavePolicy.shouldPruneL0MaskOnSolverFrame(solverPhase, retainedCountBefore)) {
@@ -874,7 +874,7 @@ public final class WorldStreamingStage1Coordinator {
             }
             long currentL0MaskVersion = streamDriver.l0EmptyMaskTable().mutationVersion();
             boolean l0MaskMutatedSinceLastSolve = currentL0MaskVersion != lastReconciledL0MaskVersion;
-            if (phasePlan.runSolver() || uploaded || l0MaskMutatedSinceLastSolve) {
+            if (phasePlan.runSolver()) {
                 boolean bypassSolverBudget = initialBootstrap || maxArenaUtil >= VmaRegionArena.PRESSURE_HIGH_WATER;
                 long solverBudgetNanos = bypassSolverBudget
                         ? 0L
@@ -909,6 +909,15 @@ public final class WorldStreamingStage1Coordinator {
                 lastReconciledL0MaskVersion = streamDriver.l0EmptyMaskTable().mutationVersion();
                 horizonChanged = step != null && !step.emittedDelta().isEmpty();
                 cruiseInterleavePolicy.recordHorizonPendingWork(step != null && step.hasPendingWork());
+            } else if (uploaded || l0MaskMutatedSinceLastSolve) {
+                // Calm SNAPSHOT_ONLY frame: reconcile atomic L0-mask hide/unhide + urgent RD-edge backfill ONLY,
+                // without running retained handoff swaps or Phase-3/4/6 sweeps on top of snapshot capture.
+                NestedMonotoneResidencyController.StepResult step = gpuSession.stepHorizonResidency(
+                        vclodDiskCache, frameIndex, fieldInput, streamDriver.l0EmptyMaskTable(),
+                        streamingFrozen, 120_000L, false, horizSpeedMps,
+                        CutSetSolverPacingState.CruiseSolverPhase.L0_MASK_RECONCILE_ONLY);
+                lastReconciledL0MaskVersion = streamDriver.l0EmptyMaskTable().mutationVersion();
+                horizonChanged = step != null && !step.emittedDelta().isEmpty();
             }
             frameContext.markSectionsUploaded(uploaded || horizonChanged);
             frameContext.markSectionsDrained();

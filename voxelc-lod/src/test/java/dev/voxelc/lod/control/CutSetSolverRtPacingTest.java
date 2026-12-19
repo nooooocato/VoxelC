@@ -1095,4 +1095,33 @@ final class CutSetSolverRtPacingTest {
                 pacing.beginSuperRefineSlice(5_000, false),
                 "Calm interleaved phase must never leak 4x sprint active-super scan expansion");
     }
+
+    @Test
+    void l0MaskReconcileOnlyPhaseSkipsNonUrgentPhase346WorkWhileKeepingAtomicMaskReconcile() {
+        CutSetSolverPacingState pacing = new CutSetSolverPacingState();
+        pacing.setCruiseSolverPhase(CutSetSolverPacingState.CruiseSolverPhase.L0_MASK_RECONCILE_ONLY);
+        LodDesiredField.CameraFieldInput c = cam(0.0, 0.0, 16, 256, 4, false);
+        LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(c);
+        DualWatermarkPressureController.ControlDirective calmDir =
+                new DualWatermarkPressureController.ControlDirective(
+                        1L, false, false, false, 64, 0, true, true, 0.40, 0.40, 1.0);
+        DualWatermarkPressureController.ControlDirective pressureDir =
+                new DualWatermarkPressureController.ControlDirective(
+                        2L, true, true, false, 0, 32, false, false, 0.86, 0.86, 0.0);
+
+        assertEquals(0, pacing.capWarmPhase6Budget(64, 0L, false),
+                "L0_MASK_RECONCILE_ONLY must zero Phase-6 budget even when deadline==0");
+        assertEquals(0, pacing.capWarmPhase6Budget(64, 1_000_000L, true),
+                "L0_MASK_RECONCILE_ONLY must zero Phase-6 budget on calm SNAPSHOT_ONLY ticks");
+        assertEquals(0, pacing.maxDerivedUpgradesPerFrame(16),
+                "L0_MASK_RECONCILE_ONLY must defer DERIVED->NATIVE upgrades to the next SOLVER_ONLY tick");
+        assertFalse(pacing.shouldRefreshUpdatedSuperNodes(5L, true),
+                "L0_MASK_RECONCILE_ONLY must defer super-node COW refreshes to the next SOLVER_ONLY tick");
+        assertFalse(pacing.shouldRunFullCoarsenSweep(c, radii, calmDir, false),
+                "L0_MASK_RECONCILE_ONLY must skip non-urgent full coarsen sweeps");
+        assertTrue(pacing.shouldRunFullCoarsenSweep(c, radii, pressureDir, false),
+                "L0_MASK_RECONCILE_ONLY must still honor urgent pressure-driven coarsening");
+        assertTrue(pacing.shouldDeferRefineForCruisePhaseOrBudget(false, false, 0, 0L, 0L),
+                "L0_MASK_RECONCILE_ONLY must defer non-urgent refinement");
+    }
 }

@@ -25,8 +25,13 @@ final class Stage1CruiseInterleavePolicy {
     static final double STATIONARY_L0_CATCHUP_MAX_SPEED_MPS = 4.0;
     /** Minimum in-range dirty {@code L0} sections required alongside {@code dirtyCount > 512} to engage catch-up. */
     static final int STATIONARY_L0_CATCHUP_DIRTY_THRESHOLD = 256;
-    /** In-range unrendered visible surface threshold unlocking {@link Stage1Regime#CATCHUP_BURST} without cave false-triggers. */
-    static final int COLD_UNRENDERED_SURFACE_BURST_THRESHOLD = 256;
+    /** Baseline unrendered visible surface floor unlocking {@link Stage1Regime#CATCHUP_BURST} without cave false-triggers. */
+    static final int COLD_UNRENDERED_SURFACE_BURST_THRESHOLD = 512;
+
+    /** Scales the cold unrendered-surface burst threshold linearly with live RD so normal RD=16/24 cruise crescents stay interleaved. */
+    static int resolveColdSurfaceBurstThreshold(int liveRdChunks) {
+        return Math.max(COLD_UNRENDERED_SURFACE_BURST_THRESHOLD, Math.max(0, liveRdChunks) * 40);
+    }
     /** Cold horizon archive/near-ring backlog ({@code > 32} pending jobs) bypassing calm cruise interleaving to {@code RUN_BOTH + FULL}. */
     static final int COLD_HORIZON_BACKLOG_BYPASS_THRESHOLD = 32;
     /** Retained column count above which the solver/handoff phase takes immediate priority during cruise. */

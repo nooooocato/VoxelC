@@ -456,5 +456,11 @@ final class Stage1CruiseInterleavePolicyTest {
         assertEquals(Stage1CruiseInterleavePolicy.Stage1Regime.CATCHUP_BURST,
                 policy.resolveRegime(false, false, false, 0.42, stoppedSpeed, false, false, 0),
                 "Active 12s fast-flight hold must keep Stage1Regime in CATCHUP_BURST during settle pause");
+
+        // RD-scaled surface burst floor keeps RD=16/24 warm cruise crescents interleaved while triggering on true cold storms.
+        assertEquals(512, Stage1CruiseInterleavePolicy.resolveColdSurfaceBurstThreshold(8));
+        assertEquals(512, Stage1CruiseInterleavePolicy.resolveColdSurfaceBurstThreshold(12));
+        assertEquals(640, Stage1CruiseInterleavePolicy.resolveColdSurfaceBurstThreshold(16));
+        assertEquals(960, Stage1CruiseInterleavePolicy.resolveColdSurfaceBurstThreshold(24));
     }
 }

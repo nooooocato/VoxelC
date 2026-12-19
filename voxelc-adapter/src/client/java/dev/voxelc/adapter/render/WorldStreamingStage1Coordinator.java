@@ -70,7 +70,7 @@ public final class WorldStreamingStage1Coordinator {
     private static final long STAGE1_RETENTION_DEFER_THRESHOLD_NANOS = 250_000L;
     private static final int MAX_CONSECUTIVE_RETENTION_DEFERS = 4;
     /** Hard per-frame cap on synchronous retention-eviction L1 archive captures inside Stage 1. */
-    private static final int MAX_SYNC_RETENTION_EVICT_ARCHIVES_PER_FRAME = 2;
+    private static final int MAX_SYNC_RETENTION_EVICT_ARCHIVES_PER_FRAME = 1;
 
     private final VoxelCControlController controller;
     private final TerrainCoordinator terrainCoordinator;
@@ -113,6 +113,7 @@ public final class WorldStreamingStage1Coordinator {
     private int lastEffectiveLiveRd = 12;
     private int consecutiveRetentionDefers;
     private int retentionEvictArchivesThisFrame;
+    private long activeStage1StartNanos;
     private int postTeleportGraceFrames;
     private double deferredSnapshotDtSec;
     private long lastReconciledL0MaskVersion = Long.MIN_VALUE;
@@ -332,6 +333,8 @@ public final class WorldStreamingStage1Coordinator {
     private void onArenaSectionEvicted(int sx, int sy, int sz, VmaRegionArena.EvictionReason reason) {
         streamDriver.onArenaSectionEvicted(sx, sy, sz, reason);
         if (retentionEvictArchivesThisFrame >= MAX_SYNC_RETENTION_EVICT_ARCHIVES_PER_FRAME
+                || (activeStage1StartNanos != 0L
+                        && (nanoTimeSupplier.getAsLong() - activeStage1StartNanos) >= STAGE1_RT_BUDGET_NANOS)
                 || !LiveColumnArchivePolicy.shouldArchiveRetentionEvictedColumn(
                         isHorizonEnabled(), activeHorizonMaxLod(), reason,
                         vclodDiskCache.isColumnKnownBackedByLod1(sx, sz))) {
@@ -764,9 +767,7 @@ public final class WorldStreamingStage1Coordinator {
         int retainedCountBefore = retainedLod0Tracker.retainedCount();
         boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
         boolean hasHighPrioDirty = streamDriver.scheduler().residency().hasHighPriorityDirty();
-        int horizonBacklogCount = Math.max(
-                streamDriver.inFlightArchiveCount(), terrainCoordinator.queuedCodecTaskCount());
-        int surfaceBurstFloor = Stage1CruiseInterleavePolicy.COLD_UNRENDERED_SURFACE_BURST_THRESHOLD;
+        int surfaceBurstFloor = Stage1CruiseInterleavePolicy.resolveColdSurfaceBurstThreshold(liveRdChunks);
         boolean hasInRangeSurfaceBurst = unrenderedSurfaceCount >= surfaceBurstFloor
                 && streamDriver.scheduler().hasInRangeUnrenderedSurfaceAtLeast(surfaceBurstFloor);
         boolean stationaryL0Catchup = cruiseInterleavePolicy.updateWorldJoinL0Catchup(
@@ -787,15 +788,16 @@ public final class WorldStreamingStage1Coordinator {
                 hasInRangeSurfaceBurst);
         Stage1CruiseInterleavePolicy.Stage1Regime regime = cruiseInterleavePolicy.resolveRegime(
                 streamingFrozen, initialBootstrap, inTeleportGrace, maxArenaUtil, horizSpeedMps,
-                hasHighPrioDirty, stationaryL0Catchup || heavyColdSurfaceStorm, horizonBacklogCount);
+                hasHighPrioDirty, stationaryL0Catchup || heavyColdSurfaceStorm, 0);
         int effectiveTerrainPending = (stationaryL0Catchup || heavyColdSurfaceStorm)
                 ? (Stage1CruiseInterleavePolicy.COLD_TERRAIN_PENDING_BYPASS_THRESHOLD + unrenderedSurfaceCount)
                 : 0;
         Stage1CruiseInterleavePolicy.PhasePlan phasePlan = cruiseInterleavePolicy.selectPhase(
                 frameIndex, streamingFrozen, initialBootstrap, inTeleportGrace,
                 maxArenaUtil, horizSpeedMps, hasHighPrioDirty, movedChunk, retainedCountBefore,
-                effectiveTerrainPending, horizonBacklogCount);
+                effectiveTerrainPending, 0);
         boolean coldFastBacklog = regime == Stage1CruiseInterleavePolicy.Stage1Regime.CATCHUP_BURST;
+        activeStage1StartNanos = stage1StartNanos;
         long stage1Deadline = stage1StartNanos
                 + (coldFastBacklog ? STAGE1_COLD_BURST_RT_BUDGET_NANOS : STAGE1_RT_BUDGET_NANOS);
 

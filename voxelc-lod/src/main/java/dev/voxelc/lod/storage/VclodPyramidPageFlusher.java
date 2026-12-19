@@ -1037,8 +1037,12 @@ final class VclodPyramidPageFlusher {
         // and roll up into LOD 2..4 promptly rather than freezing for 180s or piling up until close().
         boolean virginFrontierPage = !pagePersisted || hasUnpersistedNewData;
         boolean persistedInRdExpanding = pagePersisted && hasUnpersistedNewData && !dirtyOutsideRd && !page.hasSyncEdit;
-        long inRdExpandingQuietAge = 2_500_000_000L;
-        long inRdExpandingMaxAge = 8_000_000_000L;
+        // Geometric-doubling amortized write-amp bound: bulk hole/frontier expansion flushes within 2.5s..8s
+        // (<= 2x write-amp), while small trickles on an already-large warm in-RD page coalesce for 8s quiet
+        // (or flush immediately once leaving RD+2 or on close()) instead of O(N^2) repeated RMW rewrites.
+        boolean geometricGrowthMet = totalDirtyBytes >= Math.max(128L * 1024L, maxPrevDiskBytes);
+        long inRdExpandingQuietAge = geometricGrowthMet ? 2_500_000_000L : 8_000_000_000L;
+        long inRdExpandingMaxAge = geometricGrowthMet ? 8_000_000_000L : 30_000_000_000L;
         boolean inRdAsyncQuietSettled = liveAsyncMode
                 && liveRenderDistanceChunks >= 0
                 && !dirtyOutsideRd

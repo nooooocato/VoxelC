@@ -552,14 +552,14 @@ final class VclodLiveFlightFlushResilienceTest {
             long t1 = t0 + 1_000_000_000L;
             reopened.putColumnAtomic(5, 3, 0, 8, List.of(smallLod1Entry(5, 4, 3)), t1, false);
 
-            // Live background flush MUST settle and roll up in-RD expanding backfill within 3s quiet (not 8s..25s!).
-            reopened.scheduleDueFlushesAsync(t1 + 3_000_000_000L);
+            // Live background flush MUST settle and roll up in-RD expanding backfill once quiet (never deferred 180s!).
+            reopened.scheduleDueFlushesAsync(t1 + 8_500_000_000L);
             long flushDeadline = System.nanoTime() + 5_000_000_000L;
             while (reopened.hasDirtyRegionInPage(0, 0) && System.nanoTime() < flushDeadline) {
                 Thread.sleep(10L);
             }
             assertFalse(reopened.hasDirtyRegionInPage(0, 0),
-                    "Backfilled missing column after clean-RAM eviction must NOT be silently deferred or held 8..25s");
+                    "Backfilled missing column after clean-RAM eviction must NOT be silently deferred");
             assertTrue(reopened.totalBytesWritten() > 0L,
                     "Backfilled missing column must actually write to disk (never generated>0, written=0)");
         }
@@ -576,6 +576,60 @@ final class VclodLiveFlightFlushResilienceTest {
             assertTrue(verify.loadSuperNodePageSync(2, 0, 0).stream()
                             .anyMatch(n -> PackedNodeKey.originSectionX(n.nodeKey()) == 4),
                     "LOD 2 super-node covering cx=4..7 must be rolled up on disk");
+        }
+    }
+
+    @Test
+    void tricklingInRdBackfillCoalescesToBoundWriteAmpWhileBulkExpansionFlushesPromptly(@TempDir Path tempDir)
+            throws Exception {
+        long t0 = 1_000_000_000L;
+        // Seed warm page (0,0) with >= 40 KiB persisted on disk (columns cx=0..3, cz=0..7).
+        try (VclodRegionDiskCache seeder = new VclodRegionDiskCache(tempDir)) {
+            seeder.updateCameraBounds(4, 4, 16);
+            for (int cx = 0; cx < 4; cx++) {
+                for (int cz = 0; cz < 8; cz++) {
+                    seeder.putEntry(variedLod1Entry(cx, 4, cz, cx * 29 + cz * 13, 140), t0, false);
+                    seeder.putEntry(variedLod1Entry(cx, 5, cz, cx * 37 + cz * 17, 140), t0, false);
+                }
+            }
+            assertTrue(seeder.flushAllSync() >= 1);
+        }
+
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            cache.updateCameraBounds(4, 4, 16);
+            cache.requestAsyncLod1RegionLoad(0, 0);
+            long loadDeadline = System.nanoTime() + 5_000_000_000L;
+            while (!cache.isLod1RegionLoadedInRam(0, 0) && System.nanoTime() < loadDeadline) {
+                Thread.sleep(5L);
+            }
+            // Trickle 6 missing columns spaced 3s apart (18s total) -> MUST NOT trigger repeated O(N^2) RMW flushes!
+            long now = t0 + 1_000_000_000L;
+            for (int i = 0; i < 6; i++) {
+                cache.putColumnAtomic(4, i, 0, 8, List.of(smallLod1Entry(4, 4, i)), now, false);
+                now += 3_000_000_000L;
+                cache.scheduleDueFlushesAsync(now);
+                Thread.sleep(20L);
+            }
+            assertEquals(0L, cache.totalDiskWrites(),
+                    "Small 3s trickles inside RD+2 must coalesce instead of rewriting warm page O(N^2) times");
+
+            // Bulk backfill exceeding geometric growth floor (>= max(128 KiB, maxPrevDiskBytes)) MUST flush within 3s!
+            for (int cx = 5; cx < 8; cx++) {
+                for (int cz = 0; cz < 8; cz++) {
+                    cache.putEntry(variedLod1Entry(cx, 4, cz, 500 + cx * 31 + cz * 19, 450), now, false);
+                    cache.putEntry(variedLod1Entry(cx, 5, cz, 700 + cx * 31 + cz * 19, 450), now, false);
+                }
+            }
+            cache.scheduleDueFlushesAsync(now + 3_000_000_000L);
+            long flushDeadline = System.nanoTime() + 5_000_000_000L;
+            while (cache.hasDirtyRegionInPage(0, 0) && System.nanoTime() < flushDeadline) {
+                Thread.sleep(10L);
+            }
+            assertFalse(cache.hasDirtyRegionInPage(0, 0),
+                    "Bulk in-RD hole repair meeting geometric doubling threshold must flush promptly within 3s");
+            double writeAmp = (double) cache.totalBytesWritten() / Math.max(1L, cache.totalBytesGenerated());
+            assertTrue(writeAmp <= 2.5,
+                    "Coalesced geometric flush must keep write amplification <= 2.5x, got " + writeAmp);
         }
     }
 

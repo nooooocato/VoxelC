@@ -924,7 +924,7 @@ public final class CowSectionStreamDriver {
             }
         }
             maybeRunProactiveOuterRingArchive(
-                    level, camSecX, camSecZ, outerRingMinCheb, liveRd,
+                    level, camSecX, camSecZ, outerRingMinCheb, liveRd, burstMode,
                     coordinator, assetContext, diskCache, compileStartNanos, captureBudgetNanos);
         } finally {
             FrameLightLayerCache.endFrame();
@@ -972,21 +972,23 @@ public final class CowSectionStreamDriver {
     }
 
     private void maybeRunProactiveOuterRingArchive(
-            ClientLevel level, int camSecX, int camSecZ, int outerRingMinCheb, int liveRd,
+            ClientLevel level, int camSecX, int camSecZ, int outerRingMinCheb, int liveRd, boolean burstMode,
             TerrainCoordinator coordinator, ResourcePackAssetContext assetContext, VclodRegionDiskCache diskCache,
             long compileStartNanos, long budgetCeilingNanos) {
         if (diskCache == null || coordinator.queuedCodecTaskCount() >= PROACTIVE_LOD1_LOW_QUEUE_THRESHOLD) {
             return;
         }
         long spareAfterPoll = budgetCeilingNanos - (Util.getNanos() - compileStartNanos);
-        if (spareAfterPoll < MIN_SPARE_NANOS_FOR_PROACTIVE_LOD1) {
+        long minSpare = burstMode ? MIN_SPARE_NANOS_FOR_PROACTIVE_LOD1 : 140_000L;
+        if (spareAfterPoll < minSpare) {
             return;
         }
         long proactiveBudgetNanos = Math.min(PROACTIVE_LOD1_CAPTURE_BUDGET_NANOS, spareAfterPoll);
+        int maxSubmissions = burstMode ? MAX_PROACTIVE_LOD1_COLUMNS_PER_FRAME : 1;
         boolean calmInteriorBackfill = scheduler.unrenderedSurfaceDirtyCount() < CALM_INTERIOR_BACKFILL_SURFACE_THRESHOLD;
         proactiveArchivePlanner.runProactiveSweep(
                 camSecX, camSecZ, outerRingMinCheb, Math.max(outerRingMinCheb, liveRd - 1),
-                calmInteriorBackfill, PROACTIVE_OUTER_RING_PROBES_PER_FRAME, MAX_PROACTIVE_LOD1_COLUMNS_PER_FRAME,
+                calmInteriorBackfill, PROACTIVE_OUTER_RING_PROBES_PER_FRAME, maxSubmissions,
                 2, Util::getNanos, Util.getNanos(), proactiveBudgetNanos,
                 (cx, cz, allowWarm) -> probeAndArchiveProactiveColumn(
                         level, cx, cz, allowWarm, coordinator, assetContext, diskCache));
@@ -1380,25 +1382,16 @@ public final class CowSectionStreamDriver {
      * updates directly into {@link VclodRegionDiskCache} via unified {@link SectionVisualIR}.
      */
     static void archiveLod1Section(
-            long sectionKey,
-            boolean forceRefreshCache,
-            CowSectionSnapshot snapshot,
-            BlockStateDescriptorTable descriptors,
-            VclodRegionDiskCache diskCache) {
-        archiveLod1Section(
-                sectionKey, forceRefreshCache, false, snapshot, descriptors, diskCache, null);
+            long sectionKey, boolean forceRefreshCache, CowSectionSnapshot snapshot,
+            BlockStateDescriptorTable descriptors, VclodRegionDiskCache diskCache) {
+        archiveLod1Section(sectionKey, forceRefreshCache, false, snapshot, descriptors, diskCache, null);
     }
 
     static void archiveLod1Section(
-            long sectionKey,
-            boolean forceRefreshCache,
-            boolean allowTombstoneOnAir,
-            CowSectionSnapshot snapshot,
-            BlockStateDescriptorTable descriptors,
-            VclodRegionDiskCache diskCache,
+            long sectionKey, boolean forceRefreshCache, boolean allowTombstoneOnAir, CowSectionSnapshot snapshot,
+            BlockStateDescriptorTable descriptors, VclodRegionDiskCache diskCache,
             CanonicalColumnSectionCarrier.ColumnOpticalState prebuiltOpticalState) {
-        archiveLod1Section(
-                sectionKey, forceRefreshCache, allowTombstoneOnAir, allowTombstoneOnAir,
+        archiveLod1Section(sectionKey, forceRefreshCache, allowTombstoneOnAir, allowTombstoneOnAir,
                 snapshot, descriptors, diskCache, prebuiltOpticalState);
     }
 

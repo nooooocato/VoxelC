@@ -451,4 +451,45 @@ final class AdapterHorizonCutoverAndEmptyMaskTest {
                     "Partial L0 upload while L3/L2 are unloaded must split into DERIVED Skeleton Preload children rather than going void");
         }
     }
+
+    @Test
+    void packedDeltaXzYU16InvalidatesWhenAsyncSuperPageLoadAdvancesRamLoadGeneration(@TempDir Path tempDir) throws Exception {
+        int[] pal = {0xFF55AA44};
+        int solidW1 = 1 | (3 << QuadData.POROSITY_AO2_SHIFT);
+        // Seed page (0,0) with varying heights across chunks so L4 carries non-zero quantized (delta_xz, delta_y).
+        try (VclodRegionDiskCache seeder = new VclodRegionDiskCache(tempDir, Lz4BlockCompressor.fast())) {
+            seeder.switchWorldScope("sp_delta_ramgen__minecraft:overworld");
+            for (int sx = 0; sx < 16; sx += 2) {
+                for (int sz = 0; sz < 16; sz += 2) {
+                    int sy = ((sx + sz) & 2) == 0 ? 2 : 6;
+                    seeder.putEntry(new VclodCodec.RegionEntry(
+                            PackedNodeKey.packLod0(sx, sy, sz), (byte) 1,
+                            SectionVisibilityBuilder.ALL_VISIBLE, (byte) 0xF0,
+                            new int[]{(2 << 20) | (7 << 16) | (7 << 12), solidW1}, pal), 1L);
+                }
+            }
+            seeder.flushAllSync();
+        }
+
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir, Lz4BlockCompressor.fast())) {
+            reopened.switchWorldScope("sp_delta_ramgen__minecraft:overworld");
+            VclodPyramidDataSource source = new VclodPyramidDataSource(reopened);
+            long l4Key = PackedNodeKey.pack(4, 0, 0, 0);
+
+            // Before async L4 page load: packedDeltaXzYU16 caches 0 (page absent from RAM).
+            long dataGenBefore = reopened.pyramidDataGeneration();
+            assertEquals(0, source.packedDeltaXzYU16(l4Key));
+
+            // Async L4 disk load completes -> bumps ramLoadGeneration ONLY (pyramidDataGeneration unchanged!).
+            reopened.prefetchNearbyL4SkeletonPages(8, 8, 32);
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            while (reopened.hasPendingAsyncLoads() && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertEquals(dataGenBefore, reopened.pyramidDataGeneration(),
+                    "Read-only L4 load must not bump write-side pyramidDataGeneration");
+            assertTrue(source.packedDeltaXzYU16(l4Key) > 0,
+                    "packedDeltaXzYU16 must invalidate cached 0 when ramLoadGeneration/readableDataVersion advances");
+        }
+    }
 }

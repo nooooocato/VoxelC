@@ -158,7 +158,7 @@ final class CutSetTreeQueries {
         PrimitiveLongHashSet completedCols = (anyRolling || hasZoomCleanup)
                 ? (pacing != null ? pacing.acquireCompletedCols() : new PrimitiveLongHashSet(16))
                 : null;
-        long dataRev = dataSource.dataRevision();
+        long dataRev = dataSource.readableDataVersion();
         boolean retireEmpty = retireSet.isEmpty();
         boolean unhideEmpty = unhideSet.isEmpty();
         double r1FineSq = radii.r1Fine1mBlocks() * radii.r1Fine1mBlocks();
@@ -1034,19 +1034,19 @@ final class CutSetTreeQueries {
             List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
             int[] stats,
             boolean[] pendingWork) {
-        long ramLoadGen = dataSource.ramLoadGeneration();
+        long readableVer = dataSource.readableDataVersion();
         boolean effectiveDataChange = dataRevisionChanged
-                || (pacing != null && ramLoadGen != pacing.lastL0RamLoadGeneration());
+                || (pacing != null && readableVer != pacing.lastL0ReadableVer());
         if (pacing != null && pacing.hasIncrementalL0Baseline(mask)
                 && mask instanceof ColumnEmptyMaskTable maskTable
                 && tryIncrementalL0Reconcile(
-                        cache, maskTable, dataSource, dataRev, ramLoadGen, effectiveDataChange, pacing,
+                        cache, maskTable, dataSource, readableVer, effectiveDataChange, pacing,
                         solveDeadlineNanos, retireSet, hideSet, unhideSet, plannedHides,
                         urgentSplitNodes, parentsWithVacatedL0, stats, pendingWork)) {
             boolean hadUrgentOrDelta = !urgentSplitNodes.isEmpty() || !parentsWithVacatedL0.isEmpty()
                     || stats[2] > 0 || stats[3] > 0 || pacing.hasDormantDataRevRemaining();
             pacing.recordL0Reconcile(
-                    mask, cache, dataRev, ramLoadGen, urgentSplitNodes, parentsWithVacatedL0, hadUrgentOrDelta);
+                    mask, cache, readableVer, urgentSplitNodes, parentsWithVacatedL0, hadUrgentOrDelta);
             return;
         }
         reconcileL0PrecedenceFullScan(
@@ -1057,7 +1057,7 @@ final class CutSetTreeQueries {
             boolean hadUrgentOrDelta = !urgentSplitNodes.isEmpty() || !parentsWithVacatedL0.isEmpty()
                     || stats[2] > 0 || stats[3] > 0;
             pacing.recordL0Reconcile(
-                    mask, cache, dataRev, ramLoadGen, urgentSplitNodes, parentsWithVacatedL0, hadUrgentOrDelta);
+                    mask, cache, readableVer, urgentSplitNodes, parentsWithVacatedL0, hadUrgentOrDelta);
         }
     }
 
@@ -1065,8 +1065,7 @@ final class CutSetTreeQueries {
             PyramidResidencyCache cache,
             ColumnEmptyMaskTable maskTable,
             PyramidDataSource dataSource,
-            long dataRev,
-            long ramLoadGen,
+            long readableVer,
             boolean dataRevisionChanged,
             CutSetSolverPacingState pacing,
             long solveDeadlineNanos,
@@ -1148,7 +1147,7 @@ final class CutSetTreeQueries {
         if (dataRevisionChanged || pacing.hasDormantDataRevRemaining()) {
             List<PyramidResidencyCache.NodeEntry> dormantSupers = cache.dormantSuperEntries();
             int totalDormant = dormantSupers.size();
-            int sliceCap = pacing.beginDormantDataRevSlice(dataRev, ramLoadGen, dataRevisionChanged, totalDormant);
+            int sliceCap = pacing.beginDormantDataRevSlice(readableVer, dataRevisionChanged, totalDormant);
             if (sliceCap > 0) {
                 long dormantBudgetNs = solveDeadlineNanos > 0L
                         ? pacing.remainingPhaseBudgetNanos(

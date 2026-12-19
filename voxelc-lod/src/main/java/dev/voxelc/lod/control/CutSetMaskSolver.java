@@ -217,6 +217,7 @@ public final class CutSetMaskSolver {
             pacing.updateFrameMotion(frameIndex, camera);
         }
         long dataRev = dataSource.dataRevision();
+        long readableVer = dataSource.readableDataVersion();
         ColumnEmptyMaskView mask = l0Mask != null ? l0Mask : ColumnEmptyMaskView.EMPTY;
         LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(camera);
 
@@ -251,9 +252,9 @@ public final class CutSetMaskSolver {
         List<PyramidResidencyCache.NodeEntry> urgentSplitNodes = new ArrayList<>();
         List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0 = new ArrayList<>();
         if (pacing == null || !pacing.canSkipL0Reconcile(
-                mask, cache.mutationVersion(), dataRev, dataSource.ramLoadGeneration(), dataRevisionChanged, !retireSet.isEmpty())) {
+                mask, cache.mutationVersion(), readableVer, dataRevisionChanged, !retireSet.isEmpty())) {
             CutSetTreeQueries.reconcileL0Precedence(
-                    cache, mask, dataSource, dataRev, dataRevisionChanged, pacing, solveDeadlineNanos,
+                    cache, mask, dataSource, readableVer, dataRevisionChanged, pacing, solveDeadlineNanos,
                     retireSet, hideSet, unhideSet, plannedHides, urgentSplitNodes, parentsWithVacatedL0,
                     stats, pendingWork);
         }
@@ -321,10 +322,13 @@ public final class CutSetMaskSolver {
             phase6Physical = Math.max(0, phase6Physical - addedRoots);
         }
 
-        if (directive.allowRefinement() && pacedBudget > 0 && !(rootPending[0] && hadPhase6RootUploads)) {
+        boolean skeletonBootstrapPending = rootPending[0] && hadPhase6RootUploads
+                && !(pacing != null && pacing.isFastFlightBudgetOverrideActive()
+                        && cache.activeSuperEntries().size() >= 16);
+        if (directive.allowRefinement() && pacedBudget > 0 && !skeletonBootstrapPending) {
             int beforeRefine = uploads.size();
             admitPacedRefinements(
-                    frameIndex, camera, radii, mask, dataSource, dataRev, dataRevisionChanged,
+                    frameIndex, camera, radii, mask, dataSource, readableVer, dataRevisionChanged,
                     cache, directive, pacing, solveStartNanos, solveDeadlineNanos, hadPhase6RootUploads,
                     pacedBudget, phase6Physical, zoomExtraCount, hasFallbackL1Roots,
                     uploads, plannedUploads, plannedReparents, plannedHandoffRetires,
@@ -343,19 +347,7 @@ public final class CutSetMaskSolver {
 
         CutSetCowReplacementPlanner.pruneUploadsUnderRetiredAncestors(
                 uploads, plannedUploads, plannedReparents, hideSet, plannedHides, retireSet);
-        if (!plannedHandoffRetires.isEmpty()) {
-            PrimitiveLongHashSet liveUploadKeys = new PrimitiveLongHashSet(Math.max(4, uploads.size() * 2));
-            for (UploadTicket ut : uploads) {
-                liveUploadKeys.add(ut.tieredNodeKey());
-            }
-            plannedHandoffRetires.removeIf(phr -> {
-                if (!liveUploadKeys.contains(phr.replacementUploadKey())) {
-                    retireSet.remove(phr.fallbackTieredKey());
-                    return true;
-                }
-                return false;
-            });
-        }
+        CutSetCowReplacementPlanner.pruneOrphanedHandoffRetires(uploads, plannedHandoffRetires, retireSet);
 
         long[] hideKeys = hideSet.toArray();
         long[] unhideKeys = unhideSet.toArray();
@@ -670,7 +662,7 @@ public final class CutSetMaskSolver {
             LodDesiredField.BaselineRingRadii radii,
             ColumnEmptyMaskView mask,
             PyramidDataSource dataSource,
-            long dataRev,
+            long readableVer,
             boolean dataRevisionChanged,
             PyramidResidencyCache cache,
             DualWatermarkPressureController.ControlDirective directive,
@@ -693,10 +685,9 @@ public final class CutSetMaskSolver {
             int[] stats,
             boolean[] pendingWork) {
         boolean fastFlight = pacing != null && pacing.isFastFlightBudgetOverrideActive();
-        long ramLoadGen = dataSource.ramLoadGeneration();
         if (pacing != null) {
             if (!pacing.shouldRunPacedRefineSweep(
-                    camera, radii, cache.mutationVersion(), dataRev, ramLoadGen, dataRevisionChanged, hadPhase6RootUploads)) {
+                    camera, radii, cache.mutationVersion(), readableVer, dataRevisionChanged, hadPhase6RootUploads)) {
                 return;
             }
             if (pacing.shouldDeferRefineForCruisePhaseOrBudget(
@@ -706,7 +697,7 @@ public final class CutSetMaskSolver {
             }
         }
         List<RefineCandidate> candidates = CutSetTreeQueries.collectRefineCandidates(
-                cache, camera, radii, dataSource, dataRev, pacing, solveDeadlineNanos, retireSet, hideSet);
+                cache, camera, radii, dataSource, readableVer, pacing, solveDeadlineNanos, retireSet, hideSet);
 
         List<RefineColumnGroup> groups = CutSetTreeQueries.groupRefineCandidatesByColumn(candidates);
         int[] counters = {budget, physicalBudget, currentZoomExtra, 0}; // [remaining, remPhysical, zoomExtra, structuralCommitted]
@@ -763,8 +754,8 @@ public final class CutSetMaskSolver {
         if (pacing != null) {
             boolean retryNextFrame = immediateBacklog || sliceRemaining || uploads.size() > beforeRefineUploads
                     || (refinePending[0]
-                            && (refineAsyncLoadPending[0] || dataRev == 0L || cache.retiringQuarantineCount() > 0));
-            pacing.recordRefineSweep(camera, radii, cache.mutationVersion(), dataRev, ramLoadGen, retryNextFrame);
+                            && (refineAsyncLoadPending[0] || readableVer == 0L || cache.retiringQuarantineCount() > 0));
+            pacing.recordRefineSweep(camera, radii, cache.mutationVersion(), readableVer, retryNextFrame);
         }
     }
 
@@ -877,7 +868,8 @@ public final class CutSetMaskSolver {
         if (emptySliceHides != null) {
             groupHides.addAll(emptySliceHides);
         }
-        boolean allowFirstStructuralAtomic = !group.fine1mUpgrade() && counters[3] == 0 && counters[0] >= 64;
+        boolean allowFirstStructuralAtomic = !group.fine1mUpgrade() && counters[3] == 0
+                && (counters[0] >= 64 || uploads.size() < 16);
         int maxAtomicRefine = (uploads.isEmpty() || allowFirstStructuralAtomic) ? counters[1] : counters[0];
         if (groupUploads.size() > maxAtomicRefine) {
             pendingWork[0] = true;
@@ -1085,6 +1077,10 @@ public final class CutSetMaskSolver {
                                 parentCanonicalKey, parentLod, childCanonical, childTier, childLod, childShift,
                                 frameIndex, mask, dataSource, outDerivedCount);
                         if (outcome.unavailable()) {
+                            if (dataSource.isDataLoadPending(parentCanonicalKey, ResidencyTier.SUPER)) {
+                                pendingWork[0] = true;
+                                asyncLoadPending[0] = true;
+                            }
                             return false;
                         }
                         if (outcome.emptyAirSkip()) {

@@ -93,8 +93,7 @@ public final class RootHorizonGridScanner {
     private double lastCamX;
     private double lastCamZ;
     private long lastR1BlocksBits;
-    private long lastDataRevision;
-    private long lastRamLoadGeneration;
+    private long lastReadableDataVersion;
     private long lastMaskRemovalVersion;
     private PyramidDataSource lastDataSource;
     private ColumnEmptyMaskView lastMaskInstance;
@@ -119,8 +118,7 @@ public final class RootHorizonGridScanner {
     private double pendingCamX;
     private double pendingCamZ;
     private long pendingR1BlocksBits;
-    private long pendingDataRevision;
-    private long pendingRamLoadGeneration;
+    private long pendingReadableDataVersion;
     private long pendingMaskRemovalVersion;
     private PyramidDataSource pendingDataSource;
     private ColumnEmptyMaskView pendingMaskInstance;
@@ -134,7 +132,7 @@ public final class RootHorizonGridScanner {
     private int lastFallbackCamSz;
     private double lastFallbackCamX;
     private double lastFallbackCamZ;
-    private long lastFallbackDataRevision;
+    private long lastFallbackReadableDataVersion;
     private long lastFallbackMaskRemovalVersion;
     private long lastFallbackMaskRemovedSeq;
     private long lastCheckedCoarseSplitSeq;
@@ -248,8 +246,7 @@ public final class RootHorizonGridScanner {
         lastCamX = pendingCamX;
         lastCamZ = pendingCamZ;
         lastR1BlocksBits = pendingR1BlocksBits;
-        lastDataRevision = pendingDataRevision;
-        lastRamLoadGeneration = pendingRamLoadGeneration;
+        lastReadableDataVersion = pendingReadableDataVersion;
         lastMaskRemovalVersion = pendingMaskRemovalVersion;
         lastDataSource = pendingDataSource;
         lastMaskInstance = pendingMaskInstance;
@@ -299,8 +296,7 @@ public final class RootHorizonGridScanner {
         double horizonMetersSq = horizonMeters * horizonMeters;
         double r1BlocksSq = radii.r1Blocks() * radii.r1Blocks();
         long r1Bits = Double.doubleToLongBits(radii.r1Blocks());
-        long dataRev = dataSource.dataRevision();
-        long ramLoadGen = dataSource.ramLoadGeneration();
+        long readableVer = dataSource.readableDataVersion();
         long maskRemovalVer = mask.removalVersion();
 
         int minNx = Math.floorDiv(camSx - hRad, rootExtSec);
@@ -313,12 +309,11 @@ public final class RootHorizonGridScanner {
         recordPendingBounds(
                 rootShift, hRad, minNy, maxNy, minNx, maxNx, minNz, maxNz,
                 camNx, camNz, camSx, camSz, camera.camX(), camera.camZ(),
-                r1Bits, dataRev, ramLoadGen, maskRemovalVer, dataSource, mask);
+                r1Bits, readableVer, maskRemovalVer, dataSource, mask);
 
         boolean baseParamsStable = hasCleanScan
-                && !(dataRevisionChanged && dataRev == 0L)
-                && dataRev == lastDataRevision
-                && ramLoadGen == lastRamLoadGeneration
+                && !(dataRevisionChanged && readableVer == 0L)
+                && readableVer == lastReadableDataVersion
                 && dataSource == lastDataSource
                 && mask == lastMaskInstance
                 && rootShift == lastRootShift
@@ -471,8 +466,7 @@ public final class RootHorizonGridScanner {
             double camX,
             double camZ,
             long r1Bits,
-            long dataRev,
-            long ramLoadGen,
+            long readableVer,
             long maskVer,
             PyramidDataSource dataSource,
             ColumnEmptyMaskView mask) {
@@ -492,8 +486,7 @@ public final class RootHorizonGridScanner {
         this.pendingCamX = camX;
         this.pendingCamZ = camZ;
         this.pendingR1BlocksBits = r1Bits;
-        this.pendingDataRevision = dataRev;
-        this.pendingRamLoadGeneration = ramLoadGen;
+        this.pendingReadableDataVersion = readableVer;
         this.pendingMaskRemovalVersion = maskVer;
         this.pendingDataSource = dataSource;
         this.pendingMaskInstance = mask;
@@ -1085,7 +1078,7 @@ public final class RootHorizonGridScanner {
             long budgetOverrideNanos) {
         int camSx = Math.floorDiv((int) Math.floor(camera.camX()), 16);
         int camSz = Math.floorDiv((int) Math.floor(camera.camZ()), 16);
-        long dataRev = dataSource.dataRevision();
+        long readableVer = dataSource.readableDataVersion();
         long maskRemovalVer = mask.removalVersion();
         priorityHandoffColsScratch.clear();
         if (mask instanceof ColumnEmptyMaskTable maskTable) {
@@ -1109,8 +1102,8 @@ public final class RootHorizonGridScanner {
         boolean sameInputs = hasFallbackScan
                 && !hasPriorityHandoff
                 && !pendingCoarseSplitInR1
-                && !(dataRevisionChanged && dataRev == 0L)
-                && dataRev == lastFallbackDataRevision
+                && !(dataRevisionChanged && readableVer == 0L)
+                && readableVer == lastFallbackReadableDataVersion
                 && maskRemovalVer == lastFallbackMaskRemovalVersion
                 && dataSource == lastFallbackDataSource
                 && mask == lastFallbackMaskInstance
@@ -1150,7 +1143,7 @@ public final class RootHorizonGridScanner {
         lastFallbackCamSz = camSz;
         lastFallbackCamX = camera.camX();
         lastFallbackCamZ = camera.camZ();
-        lastFallbackDataRevision = dataRev;
+        lastFallbackReadableDataVersion = readableVer;
         lastFallbackMaskRemovalVersion = maskRemovalVer;
         if (mask instanceof ColumnEmptyMaskTable maskTable) {
             lastFallbackMaskRemovedSeq = maskTable.removedWriteSeq();

@@ -343,4 +343,57 @@ final class WorldJoinSkeletonPreloadFixTest {
                     "Completed async L4 prefetch must advance ramLoadGeneration");
         }
     }
+
+    @Test
+    void ramLoadGenerationWakesFallbackLod1AdmissionPacedWithoutDataRevisionMutation() {
+        long rootCanon = PackedNodeKey.pack(4, 0, 0, 0);
+        long l1Canon = PackedNodeKey.packLod0(5, 4, 0);
+        AtomicBoolean l1Loaded = new AtomicBoolean(false);
+        AtomicLong ramGen = new AtomicLong(1L);
+        PyramidDataSource ds = new PyramidDataSource() {
+            @Override
+            public boolean hasNodeData(long key, ResidencyTier tier) {
+                return l1Loaded.get() && tier == ResidencyTier.L1_2M && PackedNodeKey.stripTier(key) == l1Canon;
+            }
+            @Override public int deltaXzU8(long key) { return 0; }
+            @Override public int deltaYU8(long key) { return 0; }
+            @Override public int estimatedVoxelQuads(long key, ResidencyTier tier) { return 4; }
+            @Override public int estimatedGeneralQuads(long key, ResidencyTier tier) { return 0; }
+            @Override public VclodV5Codec.PageNodeEntry cachedParentEntry(long key) { return null; }
+            @Override public boolean hasNonEmptyTerrainInBounds(long key) { return l1Loaded.get() && PackedNodeKey.stripTier(key) == l1Canon; }
+            @Override public boolean hasAnyLod1InColumn(int sx, int sz) { return l1Loaded.get() && sx == 5 && sz == 0; }
+            @Override public boolean hasAnyLod1InColumnYRange(int sx, int sz, int minSy, int maxSy) {
+                return l1Loaded.get() && sx == 5 && sz == 0 && 4 >= minSy && 4 < maxSy;
+            }
+            @Override public long dataRevision() { return 1L; }
+            @Override public long ramLoadGeneration() { return ramGen.get(); }
+        };
+
+        RootHorizonGridScanner scanner = new RootHorizonGridScanner();
+        PyramidResidencyCache cache = new PyramidResidencyCache();
+        ColumnEmptyMaskTable mask = new ColumnEmptyMaskTable();
+        LodDesiredField.CameraFieldInput cam = new LodDesiredField.CameraFieldInput(
+                8.0, 96.0, 8.0, 0.0, 0.0, 1.0,
+                70.0f, 70.0f, 720, 1.5f, 4, 64, false, 1.0f, 12.0f, 4, 0, 15, false);
+        LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(cam);
+
+        // Frame 1: L1 region not loaded yet -> fallback scan finds 0 and caches sameChunk baseline.
+        java.util.List<UploadTicket> frame1Uploads = new java.util.ArrayList<>();
+        scanner.admitBoundedFallbackLod1RootsPaced(
+                java.util.List.of(rootCanon), 4, 1L, cam, radii, mask, ds, false, cache, 8,
+                frame1Uploads, new java.util.ArrayList<>(), new PrimitiveLongHashSet(4),
+                new PrimitiveLongHashSet(4), new PrimitiveLongHashSet(4), new boolean[]{false});
+        assertTrue(frame1Uploads.isEmpty());
+
+        // Async L1 region finishes loading -> bumps ramLoadGeneration ONLY (dataRevision stays 1L!).
+        l1Loaded.set(true);
+        ramGen.incrementAndGet();
+        java.util.List<UploadTicket> frame2Uploads = new java.util.ArrayList<>();
+        scanner.admitBoundedFallbackLod1RootsPaced(
+                java.util.List.of(rootCanon), 4, 2L, cam, radii, mask, ds, false, cache, 8,
+                frame2Uploads, new java.util.ArrayList<>(), new PrimitiveLongHashSet(4),
+                new PrimitiveLongHashSet(4), new PrimitiveLongHashSet(4), new boolean[]{false});
+        assertEquals(1, frame2Uploads.size(),
+                "admitBoundedFallbackLod1RootsPaced must wake on readableDataVersion/ramLoadGeneration alone");
+    }
 }

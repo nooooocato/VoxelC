@@ -106,7 +106,7 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         }
         int px = PackedNodeKey.originSectionX(canonical) >> 4;
         int pz = PackedNodeKey.originSectionZ(canonical) >> 4;
-        long gen = diskCache.pyramidDataGeneration();
+        long gen = readableDataVersion();
         Path dir = diskCache.activeCacheDir();
         VclodSuperNodePageCache.CachedSuperNodePage page;
         if (shift == lastDeltaShift && px == lastDeltaPx && pz == lastDeltaPz
@@ -414,7 +414,7 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
     }
 
     private void requestAsyncLod1RegionLoadOnce(int rx, int rz) {
-        long gen = diskCache.pyramidDataGeneration();
+        long gen = readableDataVersion();
         Path dir = diskCache.activeCacheDir();
         if (rx == lastLod1LoadRx && rz == lastLod1LoadRz && gen == lastLod1LoadGen && dir == lastLod1LoadDir) {
             return;
@@ -433,7 +433,7 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         int oy = PackedNodeKey.originSectionY(canonical);
         int oz = PackedNodeKey.originSectionZ(canonical);
         int startShift = childShift == 0 ? 2 : (childShift + 1);
-        long gen = diskCache.pyramidDataGeneration();
+        long gen = readableDataVersion();
         Path dir = diskCache.activeCacheDir();
         if (lastAncIndexed != null
                 && startShift == lastAncMinShift

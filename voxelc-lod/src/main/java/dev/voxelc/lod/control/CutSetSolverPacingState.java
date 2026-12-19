@@ -77,22 +77,23 @@ public final class CutSetSolverPacingState {
     static final int WARM_INTERLEAVE_CRUISE_FINE1M_UPLOAD_CAP = 2;
     /** Max optional {@code L1_1M} fine-detail upgrades emitted per warm sprint frame. */
     static final int WARM_SPRINT_FINE1M_UPLOAD_CAP = 8;
-    private static final int MAX_MISSING_FINE1M_CACHE = 32_768;
     private static final double COARSEN_MIN_MOVE_SQ = 16.0; // 4.0 m
     private static final double REFINE_MIN_MOVE_SQ = 4.0;   // 2.0 m
     private static final double FAST_FLIGHT_STEP_METERS = 2.0;
     private static final double SPRINT_FLIGHT_STEP_METERS = 4.0;
     private static final double FAST_FLIGHT_WINDOW_METERS = 2.4;
     private static final double SPRINT_FLIGHT_WINDOW_METERS = 3.5;
+    private static final double HOST_FAST_FLIGHT_SPEED_MPS = 38.0;
+    private static final double HOST_SPRINT_FLIGHT_SPEED_MPS = 55.0;
     private static final int COARSEN_MAX_SKIP_FRAMES = 8;
     private static final int REFINE_MAX_SKIP_FRAMES = 4;
-    private static final double COARSEN_PRESSURE_THRESHOLD = 0.70;
 
     private long softNonUrgentBudgetNanos = DEFAULT_SOFT_NON_URGENT_BUDGET_NANOS;
     private boolean warmStrictDeadlineEnabled;
     private CruiseSolverPhase cruiseSolverPhase = CruiseSolverPhase.FULL;
 
-    // Frame-based horizontal flight velocity detector (deterministic across wall-clock/headless runs)
+    // Flight velocity detector: prefers FPS-invariant wall-clock speed from host when provided (< 0 falls back to deterministic frame-window detector for pure-JDK tests).
+    private double hostHorizSpeedMps = -1.0;
     private boolean hasPrevFramePos;
     private double prevFrameCamX;
     private double prevFrameCamZ;
@@ -108,13 +109,11 @@ public final class CutSetSolverPacingState {
     private long lastL0MaskVersion;
     private long lastL0MaskRemovalVersion;
     private long lastL0CacheVersion;
-    private long lastL0DataRevision;
-    private long lastL0RamLoadGeneration = Long.MIN_VALUE;
+    private long lastL0ReadableVer = Long.MIN_VALUE;
     private boolean lastL0HadUrgentRdEdge;
     private long lastL0MaskDirtySeq;
     private long lastL0CacheDirtySeq;
-    private long lastDormantDataRev = Long.MIN_VALUE;
-    private long lastDormantRamLoadGen = Long.MIN_VALUE;
+    private long lastDormantReadableVer = Long.MIN_VALUE;
     private int dormantDataRevCursor;
     private int dormantDataRevRemaining;
     private boolean hasPrevL0Bounds;
@@ -148,7 +147,6 @@ public final class CutSetSolverPacingState {
     private double lastCoarsenCamZ;
     private long lastCoarsenRadiiHash;
     private boolean lastCoarsenZoomActive;
-    private boolean lastCoarsenPressureHigh;
     private boolean lastCoarsenTruncated;
     private int framesSinceLastCoarsen;
     private int coarsenCursor;
@@ -165,8 +163,7 @@ public final class CutSetSolverPacingState {
     private double lastRefineCamZ;
     private long lastRefineRadiiHash;
     private long lastRefineCacheVersion;
-    private long lastRefineDataRevision;
-    private long lastRefineRamLoadGeneration;
+    private long lastRefineReadableVer = Long.MIN_VALUE;
     private boolean lastRefineZoomActive;
     private boolean lastRefineHadPending;
     private int framesSinceLastRefine;
@@ -176,8 +173,6 @@ public final class CutSetSolverPacingState {
     private int superRefineRemainingInCycle;
     private boolean superRefineDoneInCycle;
     private boolean fine1mRefineDoneInCycle;
-    private long missingFine1mDataRev = Long.MIN_VALUE;
-    private PrimitiveLongHashSet missingFine1mKeys;
 
     // Telemetry counters
     private long skippedL0Reconciles;
@@ -194,6 +189,7 @@ public final class CutSetSolverPacingState {
     public void reset() {
         invalidate();
         cruiseSolverPhase = CruiseSolverPhase.FULL;
+        hostHorizSpeedMps = -1.0;
         hasPrevFramePos = false;
         moveWindowAccumMeters = 0.0;
         fastFlightHoldFrames = 0;
@@ -202,8 +198,7 @@ public final class CutSetSolverPacingState {
         dormantCoarsenCursor = 0;
         refineCursor = 0;
         superRefineCursor = 0;
-        lastDormantDataRev = Long.MIN_VALUE;
-        lastDormantRamLoadGen = Long.MIN_VALUE;
+        lastDormantReadableVer = Long.MIN_VALUE;
         dormantDataRevCursor = 0;
         dormantDataRevRemaining = 0;
         skippedL0Reconciles = 0L;
@@ -222,9 +217,8 @@ public final class CutSetSolverPacingState {
         hasL0ReconcileState = false;
         lastL0MaskInstance = null;
         lastL0HadUrgentRdEdge = true;
-        lastL0RamLoadGeneration = Long.MIN_VALUE;
-        lastDormantDataRev = Long.MIN_VALUE;
-        lastDormantRamLoadGen = Long.MIN_VALUE;
+        lastL0ReadableVer = Long.MIN_VALUE;
+        lastDormantReadableVer = Long.MIN_VALUE;
         dormantDataRevCursor = 0;
         dormantDataRevRemaining = 0;
         deferredL0UrgentKeys.clear();
@@ -235,7 +229,6 @@ public final class CutSetSolverPacingState {
         prevL0MaxCz = Integer.MIN_VALUE;
         hasSuperRefreshState = false;
         hasCoarsenState = false;
-        lastCoarsenPressureHigh = false;
         lastCoarsenTruncated = false;
         framesSinceLastCoarsen = 0;
         coarsenRemainingInCycle = 0;
@@ -243,25 +236,42 @@ public final class CutSetSolverPacingState {
         dormantCoarsenDoneInCycle = false;
         fine1mCoarsenDoneInCycle = false;
         hasRefineState = false;
+        lastRefineReadableVer = Long.MIN_VALUE;
         lastRefineHadPending = false;
         framesSinceLastRefine = 0;
         refineRemainingInCycle = 0;
         superRefineRemainingInCycle = 0;
         superRefineDoneInCycle = false;
         fine1mRefineDoneInCycle = false;
-        missingFine1mDataRev = Long.MIN_VALUE;
-        if (missingFine1mKeys != null) {
-            missingFine1mKeys.clear();
-        }
     }
 
-    /** Updates deterministic frame-window camera flight speed detectors at the start of each solve. */
+    /** Binds an FPS-invariant wall-clock horizontal speed (m/s) from the host ({@code < 0} restores frame-window fallback). */
+    public void setHostHorizSpeedMps(double speedMps) {
+        this.hostHorizSpeedMps = Double.isFinite(speedMps) ? speedMps : -1.0;
+    }
+
+    /** Updates camera flight speed detectors at the start of each solve. */
     void updateFrameMotion(long frameIndex, LodDesiredField.CameraFieldInput camera) {
         if (fastFlightHoldFrames > 0) {
             fastFlightHoldFrames--;
         }
         if (sprintFlightHoldFrames > 0) {
             sprintFlightHoldFrames--;
+        }
+        if (hostHorizSpeedMps >= 0.0) {
+            double stepDist = hasPrevFramePos
+                    ? Math.hypot(camera.camX() - prevFrameCamX, camera.camZ() - prevFrameCamZ)
+                    : 0.0;
+            if (stepDist >= SPRINT_FLIGHT_STEP_METERS || hostHorizSpeedMps >= HOST_SPRINT_FLIGHT_SPEED_MPS) {
+                sprintFlightHoldFrames = Math.max(sprintFlightHoldFrames, 32);
+                fastFlightHoldFrames = Math.max(fastFlightHoldFrames, 32);
+            } else if (stepDist >= FAST_FLIGHT_STEP_METERS || hostHorizSpeedMps >= HOST_FAST_FLIGHT_SPEED_MPS) {
+                fastFlightHoldFrames = Math.max(fastFlightHoldFrames, 28);
+            }
+            hasPrevFramePos = true;
+            prevFrameCamX = camera.camX();
+            prevFrameCamZ = camera.camZ();
+            return;
         }
         if (hasPrevFramePos) {
             double dx = camera.camX() - prevFrameCamX;
@@ -305,6 +315,11 @@ public final class CutSetSolverPacingState {
 
     boolean isSprintFlightActive() {
         return sprintFlightHoldFrames > 0;
+    }
+
+    /** Sprint scan/upload expansion is active only in unsplit {@link CruiseSolverPhase#FULL} mode. */
+    boolean isSprintFlightBudgetOverrideActive() {
+        return cruiseSolverPhase == CruiseSolverPhase.FULL && sprintFlightHoldFrames > 0;
     }
 
     /** Configures the active calm-cruise 2-phase split mode ({@code null} defaults to {@link CruiseSolverPhase#FULL}). */
@@ -368,30 +383,19 @@ public final class CutSetSolverPacingState {
         return phaseCapNanos > 0L ? Math.min(phaseCapNanos, remaining) : remaining;
     }
 
-    int beginDormantDataRevSlice(long dataRev, boolean dataRevisionChanged, int totalDormant) {
-        return beginDormantDataRevSlice(dataRev, dataRev, dataRevisionChanged, totalDormant);
-    }
-
-    int beginDormantDataRevSlice(long dataRev, long ramLoadGen, boolean dataRevisionChanged, int totalDormant) {
+    int beginDormantDataRevSlice(long readableVer, boolean dataRevisionChanged, int totalDormant) {
         if (totalDormant <= 0) {
             dormantDataRevRemaining = 0;
             dormantDataRevCursor = 0;
-            if (dataRev > 0L) {
-                lastDormantDataRev = dataRev;
-            }
-            if (ramLoadGen > 0L) {
-                lastDormantRamLoadGen = ramLoadGen;
+            if (readableVer > 0L) {
+                lastDormantReadableVer = readableVer;
             }
             return 0;
         }
-        boolean newRev = (dataRev > 0L ? (dataRev != lastDormantDataRev) : dataRevisionChanged)
-                || (ramLoadGen > 0L && ramLoadGen != lastDormantRamLoadGen);
+        boolean newRev = readableVer > 0L ? (readableVer != lastDormantReadableVer) : dataRevisionChanged;
         if (newRev) {
-            if (dataRev > 0L) {
-                lastDormantDataRev = dataRev;
-            }
-            if (ramLoadGen > 0L) {
-                lastDormantRamLoadGen = ramLoadGen;
+            if (readableVer > 0L) {
+                lastDormantReadableVer = readableVer;
             }
             dormantDataRevRemaining = totalDormant;
             if (dormantDataRevCursor >= totalDormant) {
@@ -422,24 +426,21 @@ public final class CutSetSolverPacingState {
     }
 
     int maxCoarsenOps(int pressureRetireNeeded) {
-        if (cruiseSolverPhase != CruiseSolverPhase.FULL) {
-            return Math.max(64, pressureRetireNeeded + 64);
-        }
-        if (sprintFlightHoldFrames > 0) {
+        if (isSprintFlightBudgetOverrideActive()) {
             return Math.max(256, pressureRetireNeeded + 256);
         }
-        if (fastFlightHoldFrames > 0) {
+        if (isFastFlightBudgetOverrideActive()) {
             return Math.max(128, pressureRetireNeeded + 128);
         }
         return Math.max(64, pressureRetireNeeded + 64);
     }
 
     int maxCoarsenScanPerFrame() {
-        return sprintFlightHoldFrames > 0 ? SPRINT_COARSEN_SCAN_PER_FRAME : MAX_COARSEN_SCAN_PER_FRAME;
+        return isSprintFlightBudgetOverrideActive() ? SPRINT_COARSEN_SCAN_PER_FRAME : MAX_COARSEN_SCAN_PER_FRAME;
     }
 
     int maxRefineScanPerFrame() {
-        return sprintFlightHoldFrames > 0 ? SPRINT_REFINE_SCAN_PER_FRAME : MAX_REFINE_SCAN_PER_FRAME;
+        return isSprintFlightBudgetOverrideActive() ? SPRINT_REFINE_SCAN_PER_FRAME : MAX_REFINE_SCAN_PER_FRAME;
     }
 
     int coarsenCursor() {
@@ -561,7 +562,7 @@ public final class CutSetSolverPacingState {
             superRefineDoneInCycle = true;
             return 0;
         }
-        int cap = sprintFlightHoldFrames > 0
+        int cap = isSprintFlightBudgetOverrideActive()
                 ? SPRINT_ACTIVE_SUPER_SCAN_PER_FRAME
                 : MAX_ACTIVE_SUPER_SCAN_PER_FRAME;
         if (forceFullScan) {
@@ -631,34 +632,6 @@ public final class CutSetSolverPacingState {
 
     void recordSkippedMissingFine1mLookup() {
         skippedMissingFine1mLookups++;
-    }
-
-    boolean isKnownMissingFine1m(long canonicalKey, long dataRev) {
-        if (dataRev <= 0L || missingFine1mKeys == null || dataRev != missingFine1mDataRev) {
-            return false;
-        }
-        if (missingFine1mKeys.contains(canonicalKey)) {
-            skippedMissingFine1mLookups++;
-            return true;
-        }
-        return false;
-    }
-
-    void recordMissingFine1m(long canonicalKey, long dataRev) {
-        if (dataRev <= 0L) {
-            return;
-        }
-        if (missingFine1mKeys == null || dataRev != missingFine1mDataRev) {
-            missingFine1mDataRev = dataRev;
-            if (missingFine1mKeys == null) {
-                missingFine1mKeys = new PrimitiveLongHashSet(256);
-            } else {
-                missingFine1mKeys.clear();
-            }
-        }
-        if (missingFine1mKeys.size() < MAX_MISSING_FINE1M_CACHE) {
-            missingFine1mKeys.add(canonicalKey);
-        }
     }
 
     /**
@@ -782,7 +755,7 @@ public final class CutSetSolverPacingState {
             return budget;
         }
         int cap;
-        if (zoomActive || (cruiseSolverPhase == CruiseSolverPhase.FULL && sprintFlightHoldFrames > 0)) {
+        if (zoomActive || isSprintFlightBudgetOverrideActive()) {
             cap = WARM_SPRINT_PHASE6_UPLOAD_CAP;
         } else if (cruiseSolverPhase != CruiseSolverPhase.FULL) {
             cap = WARM_INTERLEAVE_CRUISE_PHASE6_UPLOAD_CAP;
@@ -807,7 +780,7 @@ public final class CutSetSolverPacingState {
         if (cruiseSolverPhase != CruiseSolverPhase.FULL) {
             return WARM_INTERLEAVE_CRUISE_FINE1M_UPLOAD_CAP;
         }
-        return sprintFlightHoldFrames > 0 ? WARM_SPRINT_FINE1M_UPLOAD_CAP : WARM_CRUISE_FINE1M_UPLOAD_CAP;
+        return isSprintFlightBudgetOverrideActive() ? WARM_SPRINT_FINE1M_UPLOAD_CAP : WARM_CRUISE_FINE1M_UPLOAD_CAP;
     }
 
     /** Defers non-urgent refinement on calm Phase-A ticks or when the shared warm solve deadline is already exhausted. */
@@ -844,8 +817,8 @@ public final class CutSetSolverPacingState {
         return lastL0CacheDirtySeq;
     }
 
-    long lastL0RamLoadGeneration() {
-        return lastL0RamLoadGeneration;
+    long lastL0ReadableVer() {
+        return lastL0ReadableVer;
     }
 
     PrimitiveLongList deferredL0UrgentKeys() {
@@ -885,23 +858,11 @@ public final class CutSetSolverPacingState {
     boolean canSkipL0Reconcile(
             ColumnEmptyMaskView mask,
             long cacheVersion,
-            long dataRev,
+            long readableVer,
             boolean dataRevisionChanged,
             boolean phase1RetiredAny) {
-        return canSkipL0Reconcile(mask, cacheVersion, dataRev, dataRev, dataRevisionChanged, phase1RetiredAny);
-    }
-
-    /** Returns {@code true} when Phase 2 {@code reconcileL0Precedence} can safely skip in O(1). */
-    boolean canSkipL0Reconcile(
-            ColumnEmptyMaskView mask,
-            long cacheVersion,
-            long dataRev,
-            long ramLoadGen,
-            boolean dataRevisionChanged,
-            boolean phase1RetiredAny) {
-        boolean effectiveDataChange = (dataRev != lastL0DataRevision)
-                || (ramLoadGen != lastL0RamLoadGeneration)
-                || (dataRevisionChanged && dataRev == 0L);
+        boolean effectiveDataChange = (readableVer != lastL0ReadableVer)
+                || (dataRevisionChanged && readableVer == 0L);
         if (!hasL0ReconcileState || effectiveDataChange || phase1RetiredAny
                 || lastL0HadUrgentRdEdge || dormantDataRevRemaining > 0) {
             return false;
@@ -924,19 +885,7 @@ public final class CutSetSolverPacingState {
     void recordL0Reconcile(
             ColumnEmptyMaskView mask,
             PyramidResidencyCache cache,
-            long dataRev,
-            List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
-            List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
-            boolean hadUrgentOrMutations) {
-        recordL0Reconcile(
-                mask, cache, dataRev, dataRev, urgentSplitNodes, parentsWithVacatedL0, hadUrgentOrMutations);
-    }
-
-    void recordL0Reconcile(
-            ColumnEmptyMaskView mask,
-            PyramidResidencyCache cache,
-            long dataRev,
-            long ramLoadGen,
+            long readableVer,
             List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
             List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
             boolean hadUrgentOrMutations) {
@@ -945,8 +894,7 @@ public final class CutSetSolverPacingState {
         lastL0MaskVersion = mask.mutationVersion();
         lastL0MaskRemovalVersion = mask.removalVersion();
         lastL0CacheVersion = cache.mutationVersion();
-        lastL0DataRevision = dataRev;
-        lastL0RamLoadGeneration = ramLoadGen;
+        lastL0ReadableVer = readableVer;
         lastL0HadUrgentRdEdge = hadUrgentOrMutations;
         if (mask instanceof ColumnEmptyMaskTable table) {
             lastL0MaskDirtySeq = table.dirtyWriteSeq();
@@ -1004,10 +952,7 @@ public final class CutSetSolverPacingState {
             LodDesiredField.BaselineRingRadii radii,
             DualWatermarkPressureController.ControlDirective directive,
             boolean hasZoomCleanup) {
-        boolean pressureHigh = directive.pEvict() >= COARSEN_PRESSURE_THRESHOLD;
-        boolean pressureRisingEdge = pressureHigh && !lastCoarsenPressureHigh;
-        boolean urgentCoarsen = pressureRisingEdge
-                || directive.targetRetireSlots() > 0
+        boolean urgentCoarsen = directive.targetRetireSlots() > 0
                 || directive.admissionPaused()
                 || camera.zoomActive()
                 || lastCoarsenZoomActive
@@ -1016,7 +961,6 @@ public final class CutSetSolverPacingState {
             skippedCoarsenSweeps++;
             return false;
         }
-        lastCoarsenPressureHigh = pressureHigh;
         boolean freshTrigger = !hasCoarsenState
                 || urgentCoarsen
                 || computeRadiiHash(camera, radii) != lastCoarsenRadiiHash;
@@ -1062,30 +1006,16 @@ public final class CutSetSolverPacingState {
         framesSinceLastCoarsen = 0;
     }
 
-    /** Backwards-compatible overload defaulting {@code ramLoadGen = dataRev}. */
-    boolean shouldRunPacedRefineSweep(
-            LodDesiredField.CameraFieldInput camera,
-            LodDesiredField.BaselineRingRadii radii,
-            long cacheVersion,
-            long dataRev,
-            boolean dataRevisionChanged,
-            boolean hadPhase6RootUploads) {
-        return shouldRunPacedRefineSweep(
-                camera, radii, cacheVersion, dataRev, dataRev, dataRevisionChanged, hadPhase6RootUploads);
-    }
-
     /** Returns {@code true} when rolling/full {@code admitPacedRefinements} should execute this frame. */
     boolean shouldRunPacedRefineSweep(
             LodDesiredField.CameraFieldInput camera,
             LodDesiredField.BaselineRingRadii radii,
             long cacheVersion,
-            long dataRev,
-            long ramLoadGen,
+            long readableVer,
             boolean dataRevisionChanged,
             boolean hadPhase6RootUploads) {
-        boolean effectiveDataChange = (dataRev != lastRefineDataRevision)
-                || (ramLoadGen != lastRefineRamLoadGeneration)
-                || (dataRevisionChanged && dataRev == 0L);
+        boolean effectiveDataChange = (readableVer != lastRefineReadableVer)
+                || (dataRevisionChanged && readableVer == 0L);
         boolean freshTrigger = !hasRefineState
                 || effectiveDataChange
                 || hadPhase6RootUploads
@@ -1125,17 +1055,7 @@ public final class CutSetSolverPacingState {
             LodDesiredField.CameraFieldInput camera,
             LodDesiredField.BaselineRingRadii radii,
             long cacheVersion,
-            long dataRev,
-            boolean hadPending) {
-        recordRefineSweep(camera, radii, cacheVersion, dataRev, dataRev, hadPending);
-    }
-
-    void recordRefineSweep(
-            LodDesiredField.CameraFieldInput camera,
-            LodDesiredField.BaselineRingRadii radii,
-            long cacheVersion,
-            long dataRev,
-            long ramLoadGen,
+            long readableVer,
             boolean hadPending) {
         hasRefineState = true;
         lastRefineCamX = camera.camX();
@@ -1143,8 +1063,7 @@ public final class CutSetSolverPacingState {
         lastRefineCamZ = camera.camZ();
         lastRefineRadiiHash = computeRadiiHash(camera, radii);
         lastRefineCacheVersion = cacheVersion;
-        lastRefineDataRevision = dataRev;
-        lastRefineRamLoadGeneration = ramLoadGen;
+        lastRefineReadableVer = readableVer;
         lastRefineZoomActive = camera.zoomActive();
         lastRefineHadPending = hadPending;
         framesSinceLastRefine = 0;

@@ -208,6 +208,26 @@ final class CutSetCowReplacementPlanner {
         plannedHides.removeIf(ph -> dropped.contains(ph.tieredKey()));
     }
 
+    static void pruneOrphanedHandoffRetires(
+            List<UploadTicket> uploads,
+            List<CutSetMaskSolver.PlannedHandoffRetire> plannedHandoffRetires,
+            PrimitiveLongHashSet retireSet) {
+        if (plannedHandoffRetires.isEmpty()) {
+            return;
+        }
+        PrimitiveLongHashSet liveUploadKeys = new PrimitiveLongHashSet(Math.max(4, uploads.size() * 2));
+        for (UploadTicket ut : uploads) {
+            liveUploadKeys.add(ut.tieredNodeKey());
+        }
+        plannedHandoffRetires.removeIf(phr -> {
+            if (!liveUploadKeys.contains(phr.replacementUploadKey())) {
+                retireSet.remove(phr.fallbackTieredKey());
+                return true;
+            }
+            return false;
+        });
+    }
+
     private static void preserveDormantHiddenOnCowReplace(
             PyramidResidencyCache.NodeEntry entry,
             PrimitiveLongHashSet unhideSet,

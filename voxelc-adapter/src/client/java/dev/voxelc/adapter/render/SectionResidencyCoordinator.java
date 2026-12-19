@@ -90,8 +90,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private volatile int horizonConsecutiveQuietFrames = 3;
     private double lastHorizonStepCamX = Double.NaN;
     private double lastHorizonStepCamZ = Double.NaN;
-    private long lastHorizonStepDataRev = Long.MIN_VALUE;
-    private long lastHorizonStepRamLoadGen = Long.MIN_VALUE;
+    private long lastHorizonStepReadableVer = Long.MIN_VALUE;
     private long lastHorizonStepMaskVer = Long.MIN_VALUE;
     private int lastHorizonStepMaxLod = -1;
     private int lastHorizonStepViewportH = -1;
@@ -427,6 +426,25 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             boolean streamingFrozen,
             long nonUrgentBudgetNanos,
             CutSetSolverPacingState.CruiseSolverPhase cruiseSolverPhase) {
+        return stepHorizonResidency(
+                diskCache, frameIndex, camera, l0Mask, streamingFrozen,
+                nonUrgentBudgetNanos,
+                nonUrgentBudgetNanos > CutSetSolverPacingState.MAX_SHARED_WARM_SOLVE_BUDGET_NANOS,
+                -1.0,
+                cruiseSolverPhase);
+    }
+
+    /** Executes one closed-loop {@code L-1a} horizon residency step with explicit ceiling and wall-clock host speed. */
+    NestedMonotoneResidencyController.StepResult stepHorizonResidency(
+            VclodRegionDiskCache diskCache,
+            long frameIndex,
+            LodDesiredField.CameraFieldInput camera,
+            ColumnEmptyMaskView l0Mask,
+            boolean streamingFrozen,
+            long nonUrgentBudgetNanos,
+            boolean expandedSolveCeiling,
+            double hostHorizSpeedMps,
+            CutSetSolverPacingState.CruiseSolverPhase cruiseSolverPhase) {
         if (arena == null || closed || diskCache == null || camera == null) {
             return null;
         }
@@ -438,20 +456,18 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         int camCz = Math.floorDiv((int) Math.floor(camera.camZ()), 16);
         horizonArenaPort.updateCameraChunk(camCx, camCz);
         horizonController.setStreamingFrozen(streamingFrozen);
-        boolean teleportBudget = nonUrgentBudgetNanos > CutSetSolverPacingState.MAX_SHARED_WARM_SOLVE_BUDGET_NANOS;
-        horizonController.setFrameSolveBudgetNanos(nonUrgentBudgetNanos, teleportBudget);
+        horizonController.setFrameSolveBudgetNanos(nonUrgentBudgetNanos, expandedSolveCeiling);
+        horizonController.setHostHorizSpeedMps(hostHorizSpeedMps);
         horizonController.setCruiseSolverPhase(cruiseSolverPhase);
 
-        long dataRev = pyramidDataSource.dataRevision();
-        long ramLoadGen = pyramidDataSource.ramLoadGeneration();
+        long readableVer = pyramidDataSource.readableDataVersion();
         long maskVer = l0Mask != null ? l0Mask.mutationVersion() : 0L;
         boolean canSkipSteadyStep = !streamingFrozen
                 && horizonConsecutiveQuietFrames >= 3
                 && !camera.zoomActive()
                 && !lastHorizonStepZoomActive
                 && !Double.isNaN(lastHorizonStepCamX)
-                && dataRev == lastHorizonStepDataRev
-                && ramLoadGen == lastHorizonStepRamLoadGen
+                && readableVer == lastHorizonStepReadableVer
                 && !diskCache.hasPendingAsyncLoads()
                 && maskVer == lastHorizonStepMaskVer
                 && camera.maxActiveLod() == lastHorizonStepMaxLod
@@ -483,8 +499,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             lastCapacityRollback = step.capacityRollbackExecuted();
             lastHorizonStepCamX = camera.camX();
             lastHorizonStepCamZ = camera.camZ();
-            lastHorizonStepDataRev = dataRev;
-            lastHorizonStepRamLoadGen = ramLoadGen;
+            lastHorizonStepReadableVer = readableVer;
             lastHorizonStepMaskVer = maskVer;
             lastHorizonStepMaxLod = camera.maxActiveLod();
             lastHorizonStepViewportH = camera.viewportHeight();
@@ -572,8 +587,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         lastRetentionCamSecX = Integer.MIN_VALUE;
         lastRetentionCamSecZ = Integer.MIN_VALUE;
         lastHorizonStepCamX = Double.NaN;
-        lastHorizonStepDataRev = Long.MIN_VALUE;
-        lastHorizonStepRamLoadGen = Long.MIN_VALUE;
+        lastHorizonStepReadableVer = Long.MIN_VALUE;
         horizonConsecutiveQuietFrames = 0;
         sectionSortDirty = true;
         vanillaVisibilityBridge.reset();
@@ -865,8 +879,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         lastRetentionSweepFrame = Long.MIN_VALUE;
         lastVisibilityPollFrame = Long.MIN_VALUE;
         lastHorizonStepCamX = Double.NaN;
-        lastHorizonStepDataRev = Long.MIN_VALUE;
-        lastHorizonStepRamLoadGen = Long.MIN_VALUE;
+        lastHorizonStepReadableVer = Long.MIN_VALUE;
         lastHorizonStepMaskVer = Long.MIN_VALUE;
         lastHorizonStepClipmapLodScale = Float.NaN;
         horizonConsecutiveQuietFrames = 3;

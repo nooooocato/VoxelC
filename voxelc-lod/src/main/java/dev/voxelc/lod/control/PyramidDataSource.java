@@ -76,6 +76,16 @@ public interface PyramidDataSource {
     }
 
     /**
+     * Unified read-side monotonic version combining write-side {@link #dataRevision()} and
+     * read-only {@link #ramLoadGeneration()}. Every read-side cache, fallback scanner, delta cache,
+     * and refine/reconcile wakeup keys on this token, while write-only Phase-4 COW super-node
+     * refreshes remain keyed solely on {@link #dataRevision()}.
+     */
+    default long readableDataVersion() {
+        return dataRevision() + ramLoadGeneration();
+    }
+
+    /**
      * Fast O(1) column-level hint for fallback {@code L1} scanning: returns {@code false} when
      * column {@code (sx, sz)} definitely has no RAM-resident {@code L1} data (scheduling an async
      * disk load if persisted).

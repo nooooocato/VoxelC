@@ -1060,4 +1060,39 @@ final class CutSetSolverRtPacingTest {
         assertFalse(pressurePacing.shouldRunFullCoarsenSweep(c, radii, warmHighDir, false),
                 "After completing the rolling coarsen cycle at stationary pEvict=0.72, sweep must go quiescent");
     }
+
+    @Test
+    void hostWallClockSpeedPrevents60FpsCruiseVelocitySpiralAndCalmInterleavedSprintLeak() {
+        CutSetSolverPacingState pacing = new CutSetSolverPacingState();
+        // Simulate 60 FPS warm 30 m/s cruise (0.5 m/frame = 4.0 m per 8 frames!):
+        // with wall-clock hostHorizSpeedMps=30.0, neither fastFlight nor sprintFlight may engage!
+        pacing.setHostHorizSpeedMps(30.0);
+        double z = 0.0;
+        for (long f = 1L; f <= 32L; f++) {
+            z += 0.5;
+            pacing.updateFrameMotion(f, cam(0.0, z, 16, 256, 4, false));
+            assertFalse(pacing.isFastFlightActive(),
+                    "60 FPS 30 m/s warm cruise must never false-trigger fastFlight on frame " + f);
+            assertFalse(pacing.isSprintFlightActive(),
+                    "60 FPS 30 m/s warm cruise must never false-trigger sprintFlight on frame " + f);
+        }
+        assertEquals(CutSetSolverPacingState.MAX_COARSEN_SCAN_PER_FRAME, pacing.maxCoarsenScanPerFrame());
+        assertEquals(CutSetSolverPacingState.MAX_REFINE_SCAN_PER_FRAME, pacing.maxRefineScanPerFrame());
+
+        // Real 90 m/s sprint activates sprint scan caps in FULL mode, but calm interleaved phases MUST NOT leak 4x scan inflation!
+        pacing.setHostHorizSpeedMps(90.0);
+        pacing.updateFrameMotion(33L, cam(0.0, z + 1.5, 16, 256, 4, false));
+        assertTrue(pacing.isSprintFlightActive());
+        assertEquals(CutSetSolverPacingState.SPRINT_COARSEN_SCAN_PER_FRAME, pacing.maxCoarsenScanPerFrame());
+        assertEquals(CutSetSolverPacingState.SPRINT_REFINE_SCAN_PER_FRAME, pacing.maxRefineScanPerFrame());
+
+        pacing.setCruiseSolverPhase(CutSetSolverPacingState.CruiseSolverPhase.COARSEN_AND_HANDOFF);
+        assertEquals(CutSetSolverPacingState.MAX_COARSEN_SCAN_PER_FRAME, pacing.maxCoarsenScanPerFrame(),
+                "Calm interleaved phase must never leak 4x sprint coarsen scan expansion");
+        assertEquals(CutSetSolverPacingState.MAX_REFINE_SCAN_PER_FRAME, pacing.maxRefineScanPerFrame(),
+                "Calm interleaved phase must never leak 4x sprint refine scan expansion");
+        assertEquals(CutSetSolverPacingState.MAX_ACTIVE_SUPER_SCAN_PER_FRAME,
+                pacing.beginSuperRefineSlice(5_000, false),
+                "Calm interleaved phase must never leak 4x sprint active-super scan expansion");
+    }
 }

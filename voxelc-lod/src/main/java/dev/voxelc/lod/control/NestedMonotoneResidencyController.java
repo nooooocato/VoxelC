@@ -274,6 +274,11 @@ public final class NestedMonotoneResidencyController {
         pacingState.setCruiseSolverPhase(phase);
     }
 
+    /** Binds the host's FPS-invariant wall-clock horizontal speed (m/s) to the solver pacing detector. */
+    public void setHostHorizSpeedMps(double speedMps) {
+        pacingState.setHostHorizSpeedMps(speedMps);
+    }
+
     /**
      * Configures the per-frame soft Render-Thread time budget ({@code <= 0} restores default caps)
      * shared across non-urgent coarsen/refine rolling slices and fallback L1 scans.

@@ -134,25 +134,24 @@ final class CutSetTreeQueries {
             PrimitiveLongHashSet unhideSet,
             boolean[] pendingWork) {
         List<PyramidResidencyCache.NodeEntry> dormantSupers = cache.dormantSuperEntries();
-        List<PyramidResidencyCache.NodeEntry> entries = cache.allEntries();
+        List<PyramidResidencyCache.NodeEntry> activeFine1m = cache.activeFine1mEntries();
         int dormantCount = dormantSupers.size();
-        int n = entries.size();
-        if (n == 0) {
-            return List.of();
-        }
+        int fineCount = activeFine1m.size();
         boolean vramPressure = directive.targetRetireSlots() > 0;
         boolean hasZoomCleanup = cache.activeZoomExtraSlots() > 0
                 && (!camera.zoomActive() || cache.activeZoomExtraSlots() > LodDesiredField.MAX_EXTRA_ZOOM_SLOTS);
         int dormantCap = pacing != null ? pacing.beginDormantSuperCoarsenSlice(dormantCount, vramPressure) : dormantCount;
-        boolean hasActiveFine1m = cache.activeL1_1mCount() > 0;
-        int scanCap = !hasActiveFine1m
+        int scanCap = fineCount == 0
                 ? 0
-                : (pacing != null ? pacing.beginCoarsenSlice(n, vramPressure) : n);
-        if (!hasActiveFine1m && pacing != null) {
+                : (pacing != null ? pacing.beginCoarsenSlice(fineCount, vramPressure) : fineCount);
+        if (fineCount == 0 && pacing != null) {
             pacing.clearFine1mCoarsenCycle();
         }
+        if (dormantCap == 0 && scanCap == 0 && !hasZoomCleanup) {
+            return List.of();
+        }
         boolean rollingDormant = pacing != null && dormantCap > 0 && dormantCap < dormantCount;
-        boolean rollingSlice = pacing != null && scanCap > 0 && scanCap < n;
+        boolean rollingSlice = pacing != null && scanCap > 0 && scanCap < fineCount;
         boolean anyRolling = rollingDormant || rollingSlice;
         long scanBudgetNs = pacing != null
                 ? (solveDeadlineNanos > 0L
@@ -217,18 +216,18 @@ final class CutSetTreeQueries {
             pacing.advanceDormantSuperCoarsenCursor(dormantStart, dormantScanned, dormantCount);
         }
 
-        // Pass 2: Rolling slice over denseEntries strictly for DORMANT_HIDDEN nodeShift == 0 (L1_2M -> L1_1M fine1m).
-        int start = rollingSlice ? Math.floorMod(pacing.coarsenCursor(), n) : 0;
+        // Pass 2: Compact O(activeL1_1mCount) scan over activeFine1mEntries() -> DORMANT_HIDDEN L1_2M parent.
+        int start = rollingSlice ? Math.floorMod(pacing.coarsenCursor(), fineCount) : 0;
         int scanned = (!budgetHit && scanCap > 0)
                 ? scanFine1mCoarsenPass(
-                        entries, start, scanCap, n, vramPressure,
+                        activeFine1m, start, scanCap, fineCount, vramPressure,
                         cache, camera, radii, mask, dataSource, dataRev, directive,
                         scanStartNs, scanBudgetNs, checkFloor, checkMask, r1FineSq,
                         descScratch, desiredScratch, retireSet, unhideSet, retireEmpty, unhideEmpty,
                         seenKeys, candidates)
                 : 0;
         if (pacing != null && scanCap > 0) {
-            pacing.advanceCoarsenCursor(start, scanned, n);
+            pacing.advanceCoarsenCursor(start, scanned, fineCount);
         }
         if (blockedColumns != null && !candidates.isEmpty()) {
             PrimitiveLongHashSet blocked = blockedColumns;
@@ -367,13 +366,18 @@ final class CutSetTreeQueries {
             if (idx >= n) {
                 idx -= n;
             }
-            PyramidResidencyCache.NodeEntry e = entries.get(idx);
-            if (e.nodeShift != 0
-                    || e.state != PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN
-                    || (e.childCount == 0 && !e.hiddenEmptyRefined)) {
+            PyramidResidencyCache.NodeEntry fine = entries.get(idx);
+            if (!vramPressure && CutSetMaskSolver.nearestHorizDistSq(fine.canonicalKey, camera) <= r1FineSq) {
                 continue;
             }
-            if (!vramPressure && canFastRejectCoarsenByDistance(e, camera, radii, mask, r1FineSq)) {
+            if (fine.parentTieredKey == PyramidResidencyCache.NO_PARENT) {
+                continue;
+            }
+            PyramidResidencyCache.NodeEntry e = cache.entry(fine.parentTieredKey);
+            if (e == null
+                    || e.nodeShift != 0
+                    || e.state != PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN
+                    || (e.childCount == 0 && !e.hiddenEmptyRefined)) {
                 continue;
             }
             if (seenKeys != null && !seenKeys.isEmpty() && seenKeys.contains(e.tieredKey)) {
@@ -394,6 +398,9 @@ final class CutSetTreeQueries {
                     e, cache, camera, radii, dataSource, dataRev, directive, descScratch, desiredScratch, retireSet);
             if (cand != null) {
                 candidates.add(cand);
+                if (seenKeys != null) {
+                    seenKeys.add(e.tieredKey);
+                }
             }
         }
         return scanned;

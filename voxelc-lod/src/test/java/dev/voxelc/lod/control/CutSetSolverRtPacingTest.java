@@ -243,9 +243,8 @@ final class CutSetSolverRtPacingTest {
                 l2Ny0Tiered, PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false);
 
         for (int i = 0; i < 4_500; i++) {
-            ResidencyTier fillerTier = i == 0 ? ResidencyTier.L1_1M : ResidencyTier.L1_2M;
-            long filler = PackedNodeKey.withTier(PackedNodeKey.packLod0(100 + (i % 64), 0, i / 64), fillerTier);
-            cache.registerResident(new UploadTicket(filler, 1, 0, i == 0, false, false, 8, 0, 1L),
+            long filler = PackedNodeKey.withTier(PackedNodeKey.packLod0(100 + (i % 64), 0, i / 64), ResidencyTier.L1_1M);
+            cache.registerResident(new UploadTicket(filler, 1, 0, true, false, false, 8, 0, 1L),
                     PyramidResidencyCache.NO_PARENT, PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false);
         }
 

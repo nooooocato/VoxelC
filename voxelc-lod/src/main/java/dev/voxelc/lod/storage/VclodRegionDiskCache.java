@@ -1183,6 +1183,12 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         QuadrantData qd = activeScope.findQuadrantForRegion(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT);
         return qd != null && qd.mayHaveRenderableLod1Section(chunkX, sy, chunkZ);
     }
+
+    /** Wait-free, zero-allocation O(1) exact renderable {@code fine1m} ({@code L1_1M}) presence test in RAM. */
+    public boolean hasRenderableFine1mSectionInRam(int chunkX, int chunkZ, long canonicalKey) {
+        QuadrantData qd = activeScope.findQuadrantForRegion(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT);
+        return qd != null && qd.hasRenderableFine1mSection(chunkX, chunkZ, canonicalKey);
+    }
     public boolean mayHaveRenderableLod1InColumnRange(int chunkX, int chunkZ, int minSyInc, int maxSyExc) {
         QuadrantData qd = activeScope.findQuadrantForRegion(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT);
         return qd != null && qd.mayHaveRenderableLod1InYRange(chunkX, chunkZ, minSyInc, maxSyExc);

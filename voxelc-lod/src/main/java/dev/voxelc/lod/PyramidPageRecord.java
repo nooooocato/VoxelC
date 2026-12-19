@@ -51,6 +51,8 @@ public final class PyramidPageRecord {
         public volatile boolean hasOutOfRangeSyLod1;
         public volatile long populatedColMask64;
         public volatile long populatedLod1ColMask64;
+        /** Exact 64-bit mask of columns containing >= 1 renderable {@code fine1m} ({@code L1_1M}) section in RAM. */
+        public volatile long populatedFine1mColMask64;
         /** Exact 64-bit mask of non-tombstone {@code LOD 1} columns persisted on disk (survives clean-RAM eviction). */
         public volatile long persistedLod1ColMask64;
         public volatile boolean persistedLod1ColMaskKnown;
@@ -85,6 +87,7 @@ public final class PyramidPageRecord {
             hasOutOfRangeSyLod1 = false;
             populatedColMask64 = 0L;
             populatedLod1ColMask64 = 0L;
+            populatedFine1mColMask64 = 0L;
             dirty = false;
             dirtyLodMask = 0;
             estimatedDirtyBytes = 0;
@@ -119,6 +122,12 @@ public final class PyramidPageRecord {
         /** Wait-free O(1) check whether column {@code (chunkX, chunkZ)} is known persisted on disk (survives clean-RAM trim). */
         public boolean isKnownPersistedLod1Column(int chunkX, int chunkZ) {
             return persistedLod1ColMaskKnown && (persistedLod1ColMask64 & colMaskBit(chunkX, chunkZ)) != 0L;
+        }
+
+        /** Wait-free, zero-allocation O(1) exact renderable {@code fine1m} ({@code L1_1M}) presence test in RAM. */
+        public boolean hasRenderableFine1mSection(int chunkX, int chunkZ, long canonicalSectionKey) {
+            return (populatedFine1mColMask64 & colMaskBit(chunkX, chunkZ)) != 0L
+                    && findFolded2mFast(canonicalSectionKey) != null;
         }
 
         /** Wait-free, zero-allocation O(1) per-section renderable {@code LOD 1} presence test. */
@@ -193,6 +202,7 @@ public final class PyramidPageRecord {
                 hasOutOfRangeSyLod1 = false;
                 populatedColMask64 = 0L;
                 populatedLod1ColMask64 = 0L;
+                populatedFine1mColMask64 = 0L;
                 return;
             }
             long[] ks = new long[n];
@@ -230,6 +240,7 @@ public final class PyramidPageRecord {
             }
             fastByPackedKey.replaceAll(ks, vs, idx);
             int fn = folded2mByKey.size();
+            long fine1mMask = 0L;
             if (fn == 0) {
                 fastFolded2mByKey.clear();
             } else {
@@ -241,9 +252,11 @@ public final class PyramidPageRecord {
                         fks = Arrays.copyOf(fks, fks.length * 2);
                         fvs = Arrays.copyOf(fvs, fvs.length * 2);
                     }
-                    fks[fIdx] = fe.getKey();
+                    long fk = fe.getKey();
+                    fks[fIdx] = fk;
                     fvs[fIdx] = fe.getValue();
                     fIdx++;
+                    fine1mMask |= colMaskBit(PackedNodeKey.nx(fk), PackedNodeKey.nz(fk));
                 }
                 fastFolded2mByKey.replaceAll(fks, fvs, fIdx);
             }
@@ -253,6 +266,7 @@ public final class PyramidPageRecord {
             hasOutOfRangeSyLod1 = outOfRange;
             populatedColMask64 = colMask;
             populatedLod1ColMask64 = lod1Mask;
+            populatedFine1mColMask64 = fine1mMask;
         }
     }
 
@@ -582,8 +596,19 @@ public final class PyramidPageRecord {
                 if (folded2m != null) {
                     qd.folded2mByKey.put(canonicalSecKey, folded2m);
                     qd.fastFolded2mByKey.put(canonicalSecKey, folded2m);
+                    qd.populatedFine1mColMask64 |= colBit;
                 } else if (qd.folded2mByKey.remove(canonicalSecKey) != null) {
                     qd.fastFolded2mByKey.remove(canonicalSecKey);
+                    boolean anyFine1mLeft = false;
+                    for (VclodCodec.RegionEntry ce : colMap.values()) {
+                        if (ce.fine1m() && (ce.lodLevel() & 0xFF) == 1 && QuadrantData.hasRenderableGeometry(ce)) {
+                            anyFine1mLeft = true;
+                            break;
+                        }
+                    }
+                    if (!anyFine1mLeft) {
+                        qd.populatedFine1mColMask64 &= ~colBit;
+                    }
                 }
                 int syIdx = sy + 4;
                 int colIdx = ((sz & 7) << 3) | (sx & 7);

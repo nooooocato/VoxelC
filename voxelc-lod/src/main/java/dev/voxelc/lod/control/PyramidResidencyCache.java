@@ -118,6 +118,7 @@ public final class PyramidResidencyCache {
         int dormantSuperIndex = -1;
         int derivedIndex = -1;
         int zoomBoostedIndex = -1;
+        int activeFine1mIndex = -1;
         long missingFine1mRev = Long.MIN_VALUE;
         long cachedDeltaRev = Long.MIN_VALUE;
         int cachedPackedDelta;
@@ -616,6 +617,10 @@ public final class PyramidResidencyCache {
         return horizIndex.zoomBoostedEntries();
     }
 
+    List<NodeEntry> activeFine1mEntries() {
+        return horizIndex.activeFine1mEntries();
+    }
+
     boolean clearZoomBoosted(long tieredKey) {
         NodeEntry e = getEntry(tieredKey);
         if (e == null || !e.zoomBoosted) {
@@ -1005,6 +1010,7 @@ public final class PyramidResidencyCache {
             activeCount++;
             adjustActiveTierCount(e.tier, 1);
             horizIndex.trackActiveSuper(e, true);
+            horizIndex.trackActiveFine1m(e, true);
             if (e.zoomBoosted) {
                 activeZoomExtraSlots++;
                 horizIndex.trackZoomBoosted(e, true);
@@ -1024,6 +1030,7 @@ public final class PyramidResidencyCache {
             activeCount--;
             adjustActiveTierCount(e.tier, -1);
             horizIndex.trackActiveSuper(e, false);
+            horizIndex.trackActiveFine1m(e, false);
             if (e.zoomBoosted) {
                 activeZoomExtraSlots--;
                 horizIndex.trackZoomBoosted(e, false);
@@ -1044,6 +1051,7 @@ public final class PyramidResidencyCache {
             activeCount--;
             adjustActiveTierCount(e.tier, -1);
             horizIndex.trackActiveSuper(e, false);
+            horizIndex.trackActiveFine1m(e, false);
             if (e.zoomBoosted) {
                 activeZoomExtraSlots--;
                 horizIndex.trackZoomBoosted(e, false);
@@ -1057,6 +1065,7 @@ public final class PyramidResidencyCache {
             activeCount++;
             adjustActiveTierCount(e.tier, 1);
             horizIndex.trackActiveSuper(e, true);
+            horizIndex.trackActiveFine1m(e, true);
             if (e.zoomBoosted) {
                 activeZoomExtraSlots++;
                 horizIndex.trackZoomBoosted(e, true);

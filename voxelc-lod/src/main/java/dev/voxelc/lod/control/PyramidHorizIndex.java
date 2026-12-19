@@ -1,6 +1,7 @@
 package dev.voxelc.lod.control;
 
 import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.ResidencyTier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -22,6 +23,7 @@ final class PyramidHorizIndex {
     private final ArrayList<PyramidResidencyCache.NodeEntry> dormantSuperEntries = new ArrayList<>(64);
     private final ArrayList<PyramidResidencyCache.NodeEntry> derivedEntries = new ArrayList<>(16);
     private final ArrayList<PyramidResidencyCache.NodeEntry> zoomBoostedEntries = new ArrayList<>(16);
+    private final ArrayList<PyramidResidencyCache.NodeEntry> activeFine1mEntries = new ArrayList<>(16);
     private final long[] dirtyNodeRing = new long[DIRTY_NODE_RING_CAP];
     private long dirtyNodeWriteSeq;
     private final FallbackL1RootSpatialIndex.PrimitiveLongCountMap l4ResidentCounts =
@@ -49,6 +51,10 @@ final class PyramidHorizIndex {
             zoomBoostedEntries.get(i).zoomBoostedIndex = -1;
         }
         zoomBoostedEntries.clear();
+        for (int i = 0, n = activeFine1mEntries.size(); i < n; i++) {
+            activeFine1mEntries.get(i).activeFine1mIndex = -1;
+        }
+        activeFine1mEntries.clear();
         dirtyNodeWriteSeq += DIRTY_NODE_RING_CAP + 1L;
     }
 
@@ -247,6 +253,29 @@ final class PyramidHorizIndex {
 
     List<PyramidResidencyCache.NodeEntry> zoomBoostedEntries() {
         return zoomBoostedEntries;
+    }
+
+    void trackActiveFine1m(PyramidResidencyCache.NodeEntry e, boolean shouldTrack) {
+        if (shouldTrack) {
+            if (e.nodeShift == 0 && e.tier == ResidencyTier.L1_1M && e.activeFine1mIndex < 0) {
+                e.activeFine1mIndex = activeFine1mEntries.size();
+                activeFine1mEntries.add(e);
+            }
+        } else if (e.activeFine1mIndex >= 0) {
+            int idx = e.activeFine1mIndex;
+            int lastIdx = activeFine1mEntries.size() - 1;
+            if (idx != lastIdx) {
+                PyramidResidencyCache.NodeEntry moved = activeFine1mEntries.get(lastIdx);
+                activeFine1mEntries.set(idx, moved);
+                moved.activeFine1mIndex = idx;
+            }
+            activeFine1mEntries.remove(lastIdx);
+            e.activeFine1mIndex = -1;
+        }
+    }
+
+    List<PyramidResidencyCache.NodeEntry> activeFine1mEntries() {
+        return activeFine1mEntries;
     }
 
     void recordDirtyNode(long tieredKey) {

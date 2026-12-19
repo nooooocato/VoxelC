@@ -69,14 +69,14 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
             if (!diskCache.mayHaveRenderableLod1SectionInRam(sx, sy, sz)) {
                 return false;
             }
-            if (tier != ResidencyTier.L1_1M && sy >= -4 && sy < 60) {
+            if (tier == ResidencyTier.L1_1M) {
+                return diskCache.hasRenderableFine1mSectionInRam(sx, sz, canonical);
+            }
+            if (sy >= -4 && sy < 60) {
                 return true;
             }
             VclodCodec.RegionEntry entry = diskCache.findSectionInRam(canonical, (byte) 1);
-            if (entry == null || !hasRenderableQuads(entry)) {
-                return false;
-            }
-            return tier != ResidencyTier.L1_1M || entry.fine1m();
+            return entry != null && hasRenderableQuads(entry);
         }
         int px = sx >> 4;
         int pz = sz >> 4;

@@ -397,4 +397,22 @@ final class Stage1CruiseInterleavePolicyTest {
         assertFalse(policy.shouldAnchorBootstrapAtInitialViewCenter(0.0, 0.0, false),
                 "Anchor must expire cleanly after MAX_BOOTSTRAP_VIEW_CENTER_ANCHOR_FRAMES");
     }
+
+    @Test
+    void heavyColdDirtyStormUnlocksPostFlightCatchupWithoutRegressingWarmCruiseLegBOrLegC() {
+        int stormFloor = WorldStreamingStage1Coordinator.COLD_BURST_IN_RANGE_DIRTY_THRESHOLD;
+        // Unfamiliar-area arrival/hover (3,200 in-range dirty) engages RUN_BOTH + FULL even when speed < 38 m/s!
+        assertTrue(Stage1CruiseInterleavePolicy.isHeavyColdDirtyStorm(false, false, 0.35, stormFloor, stormFloor, true));
+        assertTrue(Stage1CruiseInterleavePolicy.isHeavyColdDirtyStorm(false, false, 0.35, 6_000, stormFloor, true));
+
+        // Warm 30 m/s Leg A (400 dirty) and Leg B stationary yaw sweep (800 dirty) remain strictly OFF!
+        assertFalse(Stage1CruiseInterleavePolicy.isHeavyColdDirtyStorm(false, false, 0.35, 400, stormFloor, true));
+        assertFalse(Stage1CruiseInterleavePolicy.isHeavyColdDirtyStorm(false, false, 0.35, 800, stormFloor, true));
+
+        // Leg C vertical dive, streaming freeze, high VRAM pressure (>= 75%), and out-of-range-only dirty stay OFF!
+        assertFalse(Stage1CruiseInterleavePolicy.isHeavyColdDirtyStorm(false, true, 0.35, 6_000, stormFloor, true));
+        assertFalse(Stage1CruiseInterleavePolicy.isHeavyColdDirtyStorm(true, false, 0.35, 6_000, stormFloor, true));
+        assertFalse(Stage1CruiseInterleavePolicy.isHeavyColdDirtyStorm(false, false, VmaRegionArena.PRESSURE_LOW_WATER, 6_000, stormFloor, true));
+        assertFalse(Stage1CruiseInterleavePolicy.isHeavyColdDirtyStorm(false, false, 0.35, 6_000, stormFloor, false));
+    }
 }

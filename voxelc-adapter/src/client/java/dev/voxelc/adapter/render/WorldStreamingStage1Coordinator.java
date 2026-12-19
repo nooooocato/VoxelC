@@ -771,7 +771,15 @@ public final class WorldStreamingStage1Coordinator {
                 l0DirtyCount > Stage1CruiseInterleavePolicy.COLD_TERRAIN_PENDING_BYPASS_THRESHOLD
                         && streamDriver.scheduler().hasInRangeDirtyAtLeast(
                                 Stage1CruiseInterleavePolicy.STATIONARY_L0_CATCHUP_DIRTY_THRESHOLD));
-        int effectiveTerrainPending = stationaryL0Catchup
+        boolean heavyColdDirtyStorm = Stage1CruiseInterleavePolicy.isHeavyColdDirtyStorm(
+                streamingFrozen,
+                cruiseInterleavePolicy.isVerticalMoveActive(),
+                maxArenaUtil,
+                l0DirtyCount,
+                COLD_BURST_IN_RANGE_DIRTY_THRESHOLD,
+                l0DirtyCount >= COLD_BURST_IN_RANGE_DIRTY_THRESHOLD
+                        && streamDriver.scheduler().hasInRangeDirtyAtLeast(COLD_BURST_IN_RANGE_DIRTY_THRESHOLD));
+        int effectiveTerrainPending = (stationaryL0Catchup || heavyColdDirtyStorm)
                 ? Math.max(activeWorkQueueCount, l0DirtyCount)
                 : activeWorkQueueCount;
         Stage1CruiseInterleavePolicy.PhasePlan phasePlan = cruiseInterleavePolicy.selectPhase(
@@ -781,9 +789,7 @@ public final class WorldStreamingStage1Coordinator {
         boolean coldFastBacklog = !phasePlan.interleaved()
                 && (horizSpeedMps >= Stage1CruiseInterleavePolicy.FAST_BYPASS_SPEED_MPS
                         || stationaryL0Catchup
-                        || (activeWorkQueueCount > Stage1CruiseInterleavePolicy.COLD_TERRAIN_PENDING_BYPASS_THRESHOLD
-                                && streamDriver.scheduler().hasInRangeDirtyAtLeast(
-                                        COLD_BURST_IN_RANGE_DIRTY_THRESHOLD)));
+                        || heavyColdDirtyStorm);
         long stage1Deadline = stage1StartNanos
                 + (coldFastBacklog ? STAGE1_COLD_BURST_RT_BUDGET_NANOS : STAGE1_RT_BUDGET_NANOS);
 
@@ -815,7 +821,7 @@ public final class WorldStreamingStage1Coordinator {
                 long uploadBudgetNanos = resolveStage1UploadBudgetNanos(
                         initialBootstrap, inTeleportGrace, phasePlan.interleaved(), coldFastBacklog,
                         stage1Deadline - nanoTimeSupplier.getAsLong());
-                int effectiveUploadBudget = (initialBootstrap || stationaryL0Catchup)
+                int effectiveUploadBudget = (initialBootstrap || stationaryL0Catchup || heavyColdDirtyStorm)
                         ? Math.max(uploadBudget, CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME)
                         : uploadBudget;
                 uploaded = gpuSession.drainAndUploadSections(

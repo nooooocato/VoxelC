@@ -77,8 +77,8 @@ public final class CowSectionStreamDriver {
     private static final int MAX_EMPTY_DRAIN_POLL_ROUNDS = 6;
     /** Max non-sync-edit high-priority snapshots allowed past {@code captureBudgetNanos} on warm frames. */
     private static final int WARM_MAX_HIGH_PRIO_OVER_BUDGET = 1;
-    /** Tighter unlit column drain cap on warm moving frames (prevents chunk-arrival bursts before snapshot budget). */
-    private static final int WARM_MOVING_UNLIT_COLUMNS_PER_FRAME = 4;
+    /** Tighter unlit column drain cap on warm moving frames (bounded by {@link #WARM_UNLIT_DRAIN_BUDGET_NANOS}). */
+    private static final int WARM_MOVING_UNLIT_COLUMNS_PER_FRAME = 8;
     /** Warm moving-frame time cap ({@code 80 us}) on unlit loaded-column draining after at least 1 column drains. */
     private static final long WARM_UNLIT_DRAIN_BUDGET_NANOS = 80_000L;
     /** Strict Render-Thread time budget ({@code 0.32 ms}) for proactive in-RD L1 pre-baking on cold chunks. */

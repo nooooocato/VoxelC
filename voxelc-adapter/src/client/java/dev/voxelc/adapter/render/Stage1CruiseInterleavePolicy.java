@@ -190,6 +190,28 @@ final class Stage1CruiseInterleavePolicy {
     }
 
     /**
+     * Returns {@code true} when an unfamiliar-area cold {@code L0} dirty storm
+     * ({@code >= stormThreshold} in-range dirty sections) should lift Stage-1 from calm 0.48 ms
+     * interleaving into {@code RUN_BOTH + FULL} catch-up even after prior flight has latched
+     * {@code updateWorldJoinL0Catchup} to {@code IDLE}, while leaving warm 30 m/s cruise,
+     * Leg B stationary yaw sweeps ({@code <= 800} dirty), Leg C vertical dives, and high-VRAM
+     * pressure frames untouched.
+     */
+    static boolean isHeavyColdDirtyStorm(
+            boolean streamingFrozen,
+            boolean verticalMoveActive,
+            double maxArenaUtil,
+            int l0DirtyCount,
+            int stormThreshold,
+            boolean hasInRangeDirtyAtThreshold) {
+        return !streamingFrozen
+                && !verticalMoveActive
+                && maxArenaUtil < VmaRegionArena.PRESSURE_LOW_WATER
+                && l0DirtyCount >= stormThreshold
+                && hasInRangeDirtyAtThreshold;
+    }
+
+    /**
      * Stateful 3-state one-shot latch ({@code ARMED -> DRAINING -> IDLE}) accelerating stationary
      * {@code L0} catch-up ONLY during initial world join or post-teleport bootstrap: survives the
      * brief {@code dirty == 0} gap right after teleport while the server sends destination chunks,

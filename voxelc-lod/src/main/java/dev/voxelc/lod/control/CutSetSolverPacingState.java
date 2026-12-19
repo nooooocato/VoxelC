@@ -45,6 +45,12 @@ public final class CutSetSolverPacingState {
     static final long COARSEN_COMMIT_BUDGET_NANOS = 200_000L;
     /** Dedicated Render-Thread time cap ({@code 100 us}) for incremental dormant super-node dataRev sweeps. */
     static final long DORMANT_RECONCILE_BUDGET_NANOS = 100_000L;
+    /** Dedicated Render-Thread time cap ({@code 80 us}) for rolling {@code DERIVED -> NATIVE} upgrade slices. */
+    static final long DERIVED_UPGRADE_BUDGET_NANOS = 80_000L;
+    /** Minimum guaranteed structural scan floor ({@code 50 us}) when warm deadline expired before refine scan. */
+    static final long EXPIRED_REFINE_SCAN_FLOOR_NANOS = 50_000L;
+    /** Bounded probe ceiling ({@code 80 us}) for committing >= 1 structural refine group after warm deadline expiry. */
+    static final long EXPIRED_REFINE_COMMIT_FLOOR_NANOS = 80_000L;
     /** Shared total warm-frame solve ceiling ({@code 220 us}) across all non-urgent phases combined. */
     public static final long MAX_SHARED_WARM_SOLVE_BUDGET_NANOS = 220_000L;
     /** Shared total post-teleport grace solve ceiling ({@code 1000 us}) preventing multi-ms teleport spikes without starving VVL catchup. */
@@ -142,6 +148,12 @@ public final class CutSetSolverPacingState {
     private boolean hasSuperRefreshState;
     private long lastSuperRefreshDataRevision;
 
+    // Rolling DERIVED -> NATIVE upgrade state (O(1) skip when readableDataVersion & derived count unchanged)
+    private long lastDerivedUpgradeReadableVer = Long.MIN_VALUE;
+    private int lastDerivedUpgradeCount = -1;
+    private int derivedUpgradeCursor;
+    private int derivedUpgradeRemaining;
+
     // Rolling coarsen sweep state
     private boolean hasCoarsenState;
     private double lastCoarsenCamX;
@@ -203,6 +215,10 @@ public final class CutSetSolverPacingState {
         lastDormantReadableVer = Long.MIN_VALUE;
         dormantDataRevCursor = 0;
         dormantDataRevRemaining = 0;
+        lastDerivedUpgradeReadableVer = Long.MIN_VALUE;
+        lastDerivedUpgradeCount = -1;
+        derivedUpgradeCursor = 0;
+        derivedUpgradeRemaining = 0;
         skippedL0Reconciles = 0L;
         incrementalL0Reconciles = 0L;
         fullL0Reconciles = 0L;
@@ -223,6 +239,9 @@ public final class CutSetSolverPacingState {
         lastDormantReadableVer = Long.MIN_VALUE;
         dormantDataRevCursor = 0;
         dormantDataRevRemaining = 0;
+        lastDerivedUpgradeReadableVer = Long.MIN_VALUE;
+        lastDerivedUpgradeCount = -1;
+        derivedUpgradeRemaining = 0;
         deferredL0UrgentKeys.clear();
         hasPrevL0Bounds = false;
         prevL0MinCx = Integer.MAX_VALUE;
@@ -425,6 +444,89 @@ public final class CutSetSolverPacingState {
         }
         dormantDataRevCursor = (start + scanned) % totalDormant;
         dormantDataRevRemaining = Math.max(0, dormantDataRevRemaining - scanned);
+    }
+
+    int beginDerivedUpgradeSlice(long readableVer, boolean dataRevisionChanged, int totalDerived) {
+        if (totalDerived <= 0) {
+            derivedUpgradeCursor = 0;
+            derivedUpgradeRemaining = 0;
+            lastDerivedUpgradeCount = 0;
+            if (readableVer > 0L) {
+                lastDerivedUpgradeReadableVer = readableVer;
+            }
+            return 0;
+        }
+        if (readableVer > 0L && readableVer == lastDerivedUpgradeReadableVer
+                && totalDerived == lastDerivedUpgradeCount && derivedUpgradeRemaining == 0) {
+            return 0;
+        }
+        boolean restart = readableVer <= 0L
+                || readableVer != lastDerivedUpgradeReadableVer
+                || totalDerived != lastDerivedUpgradeCount
+                || (dataRevisionChanged && readableVer == 0L);
+        if (restart) {
+            derivedUpgradeRemaining = totalDerived;
+            if (derivedUpgradeCursor >= totalDerived) {
+                derivedUpgradeCursor = 0;
+            }
+        } else if (derivedUpgradeRemaining > totalDerived) {
+            derivedUpgradeRemaining = totalDerived;
+        }
+        return derivedUpgradeRemaining;
+    }
+
+    int derivedUpgradeCursor() {
+        return derivedUpgradeCursor;
+    }
+
+    boolean hasDerivedUpgradeRemaining() {
+        return derivedUpgradeRemaining > 0;
+    }
+
+    void advanceDerivedUpgradeCursor(
+            int start, int scanned, int totalDerived, long readableVer, boolean keepDirtyForRetry) {
+        if (totalDerived <= 0) {
+            derivedUpgradeCursor = 0;
+            derivedUpgradeRemaining = 0;
+            lastDerivedUpgradeCount = 0;
+            if (readableVer > 0L && !keepDirtyForRetry) {
+                lastDerivedUpgradeReadableVer = readableVer;
+            }
+            return;
+        }
+        derivedUpgradeCursor = (start + scanned) % totalDerived;
+        derivedUpgradeRemaining = Math.max(0, derivedUpgradeRemaining - scanned);
+        if (keepDirtyForRetry) {
+            lastDerivedUpgradeReadableVer = Long.MIN_VALUE;
+            lastDerivedUpgradeCount = -1;
+        } else if (derivedUpgradeRemaining == 0) {
+            lastDerivedUpgradeReadableVer = readableVer > 0L ? readableVer : Long.MIN_VALUE;
+            lastDerivedUpgradeCount = totalDerived;
+        }
+    }
+
+    long effectiveRefineCommitBudgetNanos(long solveDeadlineNanos, boolean fastFlight) {
+        long budget = solveDeadlineNanos > 0L
+                ? remainingPhaseBudgetNanos(solveDeadlineNanos, refineCommitBudgetNanos())
+                : refineCommitBudgetNanos();
+        if (fastFlight && budget < FAST_FLIGHT_MIN_REFINE_COMMIT_BUDGET_NANOS) {
+            return FAST_FLIGHT_MIN_REFINE_COMMIT_BUDGET_NANOS;
+        }
+        return budget;
+    }
+
+    boolean shouldStopRefineCommit(long commitBudgetNs, long commitStartNs, int structuralCommitted, boolean zoomActive) {
+        if (commitBudgetNs == 0L) {
+            return false;
+        }
+        if (commitBudgetNs < 0L) {
+            if (zoomActive) {
+                return false;
+            }
+            return structuralCommitted > 0
+                    || (System.nanoTime() - commitStartNs) >= EXPIRED_REFINE_COMMIT_FLOOR_NANOS;
+        }
+        return structuralCommitted > 0 && (System.nanoTime() - commitStartNs) >= commitBudgetNs;
     }
 
     int maxCoarsenOps(int pressureRetireNeeded) {
@@ -811,7 +913,7 @@ public final class CutSetSolverPacingState {
         }
         if (!zoomActive && !isFastFlightBudgetOverrideActive()
                 && ((hadPhase6RootUploads && currentUploadCount >= 16 && isNonUrgentBudgetExceeded(solveStartNanos))
-                        || (solveDeadlineNanos > 0L && System.nanoTime() >= solveDeadlineNanos))) {
+                        || (currentUploadCount > 0 && solveDeadlineNanos > 0L && System.nanoTime() >= solveDeadlineNanos))) {
             recordSoftBudgetDeferral();
             markRefineDeferred();
             return true;

@@ -57,15 +57,64 @@ final class CutSetCowReplacementPlanner {
             List<UploadTicket> uploads,
             List<CutSetMaskSolver.PlannedUpload> plannedUploads,
             boolean[] pendingWork) {
+        upgradeDerivedNodesToNative(
+                frameIndex, cache, dataSource, dataSource.readableDataVersion(), true, null, 0L,
+                maxUpgradesPerFrame, retireSet, unhideSet, hideSet, plannedHides, uploads, plannedUploads, pendingWork);
+    }
+
+    static void upgradeDerivedNodesToNative(
+            long frameIndex,
+            PyramidResidencyCache cache,
+            PyramidDataSource dataSource,
+            long readableVer,
+            boolean dataRevisionChanged,
+            CutSetSolverPacingState pacing,
+            long solveDeadlineNanos,
+            int maxUpgradesPerFrame,
+            PrimitiveLongHashSet retireSet,
+            PrimitiveLongHashSet unhideSet,
+            PrimitiveLongHashSet hideSet,
+            List<CutSetMaskSolver.PlannedHide> plannedHides,
+            List<UploadTicket> uploads,
+            List<CutSetMaskSolver.PlannedUpload> plannedUploads,
+            boolean[] pendingWork) {
         List<PyramidResidencyCache.NodeEntry> derived = cache.derivedEntries();
-        if (derived.isEmpty()) {
+        int totalDerived = derived.size();
+        if (totalDerived == 0 || maxUpgradesPerFrame <= 0) {
+            if (totalDerived == 0 && pacing != null) {
+                pacing.beginDerivedUpgradeSlice(readableVer, dataRevisionChanged, 0);
+            }
             return;
         }
-        int cap = Math.max(1, maxUpgradesPerFrame);
+        int sliceCap = pacing != null
+                ? pacing.beginDerivedUpgradeSlice(readableVer, dataRevisionChanged, totalDerived)
+                : totalDerived;
+        if (sliceCap <= 0) {
+            return;
+        }
+        int start = pacing != null ? Math.floorMod(pacing.derivedUpgradeCursor(), totalDerived) : 0;
+        long budgetNs = (pacing != null && solveDeadlineNanos > 0L)
+                ? pacing.remainingPhaseBudgetNanos(solveDeadlineNanos, CutSetSolverPacingState.DERIVED_UPGRADE_BUDGET_NANOS)
+                : 0L;
+        if (budgetNs < 0L) {
+            budgetNs = CutSetSolverPacingState.DERIVED_UPGRADE_BUDGET_NANOS >>> 1;
+        }
+        long startNs = budgetNs > 0L ? System.nanoTime() : 0L;
+        int cap = maxUpgradesPerFrame;
         int upgraded = 0;
+        boolean hitUpgradeCap = false;
         boolean retiredObsolete = false;
-        for (int i = 0, n = derived.size(); i < n; i++) {
-            PyramidResidencyCache.NodeEntry e = derived.get(i);
+        int scanned = 0;
+        for (; scanned < sliceCap; scanned++) {
+            if (budgetNs > 0L && scanned >= 32 && (scanned & 15) == 0
+                    && (System.nanoTime() - startNs) >= budgetNs) {
+                break;
+            }
+            int idx = start + scanned;
+            if (idx >= totalDerived) {
+                idx -= totalDerived;
+            }
+            PyramidResidencyCache.NodeEntry e = derived.get(idx);
             if (!e.derivedChild || CutSetMaskSolver.containsKey(retireSet, e.tieredKey)) {
                 continue;
             }
@@ -85,6 +134,7 @@ final class CutSetCowReplacementPlanner {
             }
             if (upgraded >= cap) {
                 pendingWork[0] = true;
+                hitUpgradeCap = true;
                 break;
             }
             int nativeLod = e.nodeShift == 0 ? 1 : e.nodeShift;
@@ -103,6 +153,13 @@ final class CutSetCowReplacementPlanner {
                     nativeReplace, e.parentTieredKey, e.state, e.zoomBoosted, e.hiddenByL0, false));
             preserveDormantHiddenOnCowReplace(e, unhideSet, hideSet);
             upgraded++;
+        }
+        if (pacing != null) {
+            pacing.advanceDerivedUpgradeCursor(
+                    start, scanned, totalDerived, readableVer, hitUpgradeCap || retiredObsolete || upgraded > 0);
+            if (pacing.hasDerivedUpgradeRemaining()) {
+                pendingWork[0] = true;
+            }
         }
         if (retiredObsolete) {
             plannedHides.removeIf(h -> retireSet.contains(h.tieredKey()));

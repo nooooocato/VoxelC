@@ -273,8 +273,8 @@ public final class CutSetMaskSolver {
                 ? pacing.maxDerivedUpgradesPerFrame(CutSetCowReplacementPlanner.MAX_UPGRADES_PER_FRAME)
                 : CutSetCowReplacementPlanner.MAX_UPGRADES_PER_FRAME;
         CutSetCowReplacementPlanner.upgradeDerivedNodesToNative(
-                frameIndex, cache, dataSource, maxDerivedUpgrades, retireSet, unhideSet, hideSet, plannedHides,
-                uploads, plannedUploads, pendingWork);
+                frameIndex, cache, dataSource, readableVer, dataRevisionChanged, pacing, solveDeadlineNanos,
+                maxDerivedUpgrades, retireSet, unhideSet, hideSet, plannedHides, uploads, plannedUploads, pendingWork);
         if (pacing == null ? dataRevisionChanged : pacing.shouldRefreshUpdatedSuperNodes(dataRev, dataRevisionChanged)) {
             boolean done = CutSetCowReplacementPlanner.refreshUpdatedSuperNodesInPlace(
                     frameIndex, cache, dataSource, retireSet, unhideSet, hideSet,
@@ -310,21 +310,21 @@ public final class CutSetMaskSolver {
         boolean hadPhase6RootUploads = false;
         List<Long> missingFallbackRoots = new ArrayList<>(8);
         boolean[] rootPending = {false};
+        boolean skeletonEstablished = cache.activeSuperEntries().size() >= 16;
         if (!directive.admissionPaused() && pacedBudget > 0) {
             int beforeRoots = uploads.size();
-            pacedBudget = admitNewInHorizonRoots(
+            int rootBudget = skeletonEstablished ? Math.max(1, pacedBudget >>> 1) : pacedBudget;
+            int rootRem = admitNewInHorizonRoots(
                     frameIndex, camera, radii, mask, dataSource, dataRevisionChanged, cache, rootScanner,
-                    solveDeadlineNanos, pacedBudget, phase6Physical, missingFallbackRoots, rootPending,
+                    solveDeadlineNanos, rootBudget, phase6Physical, missingFallbackRoots, rootPending,
                     uploads, plannedUploads, plannedReparents, plannedHandoffRetires,
                     uploadedKeySet, hideSet, unhideSet, plannedHides, retireSet, stats);
             int addedRoots = uploads.size() - beforeRoots;
+            pacedBudget = Math.max(0, pacedBudget - (rootBudget - rootRem));
             hadPhase6RootUploads = addedRoots > 0;
             phase6Physical = Math.max(0, phase6Physical - addedRoots);
         }
-
-        boolean skeletonBootstrapPending = rootPending[0] && hadPhase6RootUploads
-                && !(pacing != null && pacing.isFastFlightBudgetOverrideActive()
-                        && cache.activeSuperEntries().size() >= 16);
+        boolean skeletonBootstrapPending = rootPending[0] && hadPhase6RootUploads && !skeletonEstablished;
         if (directive.allowRefinement() && pacedBudget > 0 && !skeletonBootstrapPending) {
             int beforeRefine = uploads.size();
             admitPacedRefinements(
@@ -706,14 +706,9 @@ public final class CutSetMaskSolver {
         boolean immediateBacklog = false;
         int beforeRefineUploads = uploads.size();
         long commitBudgetNs = pacing != null
-                ? (solveDeadlineNanos > 0L
-                        ? pacing.remainingPhaseBudgetNanos(solveDeadlineNanos, pacing.refineCommitBudgetNanos())
-                        : pacing.refineCommitBudgetNanos())
+                ? pacing.effectiveRefineCommitBudgetNanos(solveDeadlineNanos, fastFlight)
                 : 0L;
-        if (fastFlight && commitBudgetNs < CutSetSolverPacingState.FAST_FLIGHT_MIN_REFINE_COMMIT_BUDGET_NANOS) {
-            commitBudgetNs = CutSetSolverPacingState.FAST_FLIGHT_MIN_REFINE_COMMIT_BUDGET_NANOS;
-        }
-        long commitStartNs = commitBudgetNs > 0L ? System.nanoTime() : 0L;
+        long commitStartNs = commitBudgetNs != 0L ? System.nanoTime() : 0L;
         int remFine1m = pacing != null ? pacing.warmFine1mUploadCap(solveDeadlineNanos, camera.zoomActive()) : Integer.MAX_VALUE;
         for (RefineColumnGroup group : groups) {
             if (counters[0] <= 0) {
@@ -730,8 +725,8 @@ public final class CutSetMaskSolver {
                 immediateBacklog = true;
                 break;
             }
-            if ((commitBudgetNs < 0L && !camera.zoomActive() && !fastFlight)
-                    || (commitBudgetNs > 0L && counters[3] > 0 && (System.nanoTime() - commitStartNs) >= commitBudgetNs)) {
+            if (pacing != null && pacing.shouldStopRefineCommit(
+                    commitBudgetNs, commitStartNs, counters[3], camera.zoomActive())) {
                 pacing.recordSoftBudgetDeferral();
                 refinePending[0] = true;
                 immediateBacklog = true;

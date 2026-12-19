@@ -684,12 +684,17 @@ final class CutSetTreeQueries {
         if (scanBudgetNs < 0L) {
             if (!fastFlight && !zoomActive) {
                 pacing.recordSoftBudgetDeferral();
-                return List.of();
+                if (superCount <= 0) {
+                    return List.of();
+                }
+                scanBudgetNs = CutSetSolverPacingState.EXPIRED_REFINE_SCAN_FLOOR_NANOS;
+                skipOptionalFine1m = true;
+            } else {
+                // During fast flight or zoom, guarantee a bounded mandatory LOD-ring scan (L4->L3->L2->L1)
+                // while skipping optional fine1m upgrades so forward-cone rings never lag.
+                scanBudgetNs = CutSetSolverPacingState.FAST_FLIGHT_MIN_REFINE_SCAN_BUDGET_NANOS;
+                skipOptionalFine1m = true;
             }
-            // During fast flight or zoom, guarantee a bounded mandatory LOD-ring scan (L4->L3->L2->L1)
-            // while skipping optional fine1m upgrades so forward-cone rings never lag.
-            scanBudgetNs = CutSetSolverPacingState.FAST_FLIGHT_MIN_REFINE_SCAN_BUDGET_NANOS;
-            skipOptionalFine1m = true;
         } else if (fastFlight && scanBudgetNs > 0L
                 && scanBudgetNs < CutSetSolverPacingState.FAST_FLIGHT_MIN_REFINE_SCAN_BUDGET_NANOS) {
             scanBudgetNs = CutSetSolverPacingState.FAST_FLIGHT_MIN_REFINE_SCAN_BUDGET_NANOS;
@@ -779,7 +784,10 @@ final class CutSetTreeQueries {
         }
 
         // Phase B: Rolling scan over allEntries() strictly for optional L1_2M -> L1_1M fine1m polish.
-        if (!camera.allowFine1m() || skipOptionalFine1m || !dataSource.hasAnyFine1mData()) {
+        if (!camera.allowFine1m()
+                || skipOptionalFine1m
+                || (solveDeadlineNanos > 0L && (!candidates.isEmpty() || System.nanoTime() >= solveDeadlineNanos))
+                || !dataSource.hasAnyFine1mData()) {
             if (pacing != null) {
                 pacing.clearFine1mRefineCycle();
             }

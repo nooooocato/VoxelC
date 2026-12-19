@@ -1,6 +1,7 @@
 package dev.voxelc.lod.control;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.voxelc.lod.VclodCodec;
@@ -13,7 +14,9 @@ import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.schema.layout.ResidencyTier;
 import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -395,5 +398,151 @@ final class WorldJoinSkeletonPreloadFixTest {
                 new PrimitiveLongHashSet(4), new PrimitiveLongHashSet(4), new boolean[]{false});
         assertEquals(1, frame2Uploads.size(),
                 "admitBoundedFallbackLod1RootsPaced must wake on readableDataVersion/ramLoadGeneration alone");
+    }
+
+    @Test
+    void stationaryFarHorizonL4RootsNeverStarveNearFieldRefinementAfterSkeletonEstablished() {
+        // Stationary horizon=256 (many far L4 roots still pending beyond Frame 1) under a tight warm
+        // admission budget (12/frame): once >= 16 coarse L4 roots are already resident on screen,
+        // near-field L4 -> L3 refinement MUST make immediate progress alongside far L4 root loading!
+        PyramidDataSource ds = new PyramidDataSource() {
+            @Override
+            public boolean hasNodeData(long key, ResidencyTier tier) {
+                int shift = PackedNodeKey.nodeShift(key);
+                int ny = PackedNodeKey.ny(key);
+                if (tier == ResidencyTier.SUPER) {
+                    return shift >= 2 && ny == 0;
+                }
+                return shift == 0 && PackedNodeKey.originSectionY(key) == 4;
+            }
+            @Override public int deltaXzU8(long key) { return 96; }
+            @Override public int deltaYU8(long key) { return 96; }
+            @Override public int estimatedVoxelQuads(long key, ResidencyTier tier) { return 8; }
+            @Override public int estimatedGeneralQuads(long key, ResidencyTier tier) { return 0; }
+            @Override public VclodV5Codec.PageNodeEntry cachedParentEntry(long key) { return null; }
+            @Override public boolean hasNonEmptyTerrainInBounds(long key) {
+                int shift = PackedNodeKey.nodeShift(key);
+                return shift >= 2 ? PackedNodeKey.ny(key) == 0 : PackedNodeKey.originSectionY(key) == 4;
+            }
+            @Override public long dataRevision() { return 1L; }
+        };
+
+        InMemoryHorizonArenaOracle arena = new InMemoryHorizonArenaOracle();
+        DualWatermarkPressureController.ControlConfig cfg = new DualWatermarkPressureController.ControlConfig(
+                DualWatermarkPressureController.DEFAULT_PAUSE_ADMIT_THRESHOLD,
+                DualWatermarkPressureController.DEFAULT_UNLATCH_EVICT_THRESHOLD,
+                DualWatermarkPressureController.DEFAULT_UNLATCH_ADMIT_THRESHOLD,
+                DualWatermarkPressureController.DEFAULT_PROACTIVE_COARSEN_EVICT,
+                DualWatermarkPressureController.DEFAULT_PAUSED_TARGET_EVICT,
+                3, 12, 64, DualWatermarkPressureController.DEFAULT_MIN_COMPILE_TIME_MS);
+        NestedMonotoneResidencyController ctrl = new NestedMonotoneResidencyController(arena, cfg);
+        ColumnEmptyMaskTable mask = new ColumnEmptyMaskTable();
+        LodDesiredField.CameraFieldInput cam = new LodDesiredField.CameraFieldInput(
+                8.0, 120.0, 8.0, 0.0, 0.0, 1.0,
+                70.0f, 70.0f, 720, 1.5f, 12, 256, false, 1.0f, 12.0f, 4, 0, 15, false);
+
+        // Run 6 stationary frames under tight 12-slot/frame warm budget (far-rim L4 roots > 200 remain pending).
+        boolean sawRefinedL3 = false;
+        for (long f = 1L; f <= 6L; f++) {
+            var res = ctrl.stepFrame(f, cam, mask, ds);
+            for (UploadTicket u : res.emittedDelta().uploads()) {
+                if (u.lodLevel() <= 3) {
+                    sawRefinedL3 = true;
+                }
+            }
+        }
+        assertTrue(ctrl.cache().telemetrySnapshot().activeSuperCount() >= 16,
+                "Initial coarse skeleton must populate quickly");
+        assertTrue(sawRefinedL3,
+                "Once >= 16 L4 skeleton roots are resident, stationary far-rim L4 overflow must NOT starve near-field L4->L3 refinement");
+    }
+
+    @Test
+    void derivedUpgradeO1SkipAndBoundedRefineForwardProgressPreventLivelockUnderWarmDeadline() {
+        java.util.concurrent.atomic.AtomicBoolean nativeL1Ready = new java.util.concurrent.atomic.AtomicBoolean(false);
+        java.util.concurrent.atomic.AtomicLong ramGen = new java.util.concurrent.atomic.AtomicLong(5L);
+        java.util.concurrent.atomic.AtomicInteger l1Probes = new java.util.concurrent.atomic.AtomicInteger();
+        PyramidDataSource ds = new PyramidDataSource() {
+            @Override
+            public boolean hasNodeData(long key, ResidencyTier tier) {
+                int shift = PackedNodeKey.nodeShift(key);
+                if (shift == 0) {
+                    l1Probes.incrementAndGet();
+                    return nativeL1Ready.get();
+                }
+                return shift >= 2 && PackedNodeKey.ny(key) == 0;
+            }
+            @Override public int deltaXzU8(long key) { return 96; }
+            @Override public int deltaYU8(long key) { return 96; }
+            @Override public int estimatedVoxelQuads(long key, ResidencyTier tier) { return 8; }
+            @Override public int estimatedGeneralQuads(long key, ResidencyTier tier) { return 0; }
+            @Override public VclodV5Codec.PageNodeEntry cachedParentEntry(long key) { return null; }
+            @Override public boolean hasNonEmptyTerrainInBounds(long key) {
+                int shift = PackedNodeKey.nodeShift(key);
+                return shift >= 2 ? PackedNodeKey.ny(key) == 0 : PackedNodeKey.originSectionY(key) == 4;
+            }
+            @Override public long dataRevision() { return 1L; }
+            @Override public long ramLoadGeneration() { return ramGen.get(); }
+        };
+
+        // 1) L0_MASK_RECONCILE_ONLY (maxUpgrades=0) must do 0 DERIVED lookups & 0 upgrades.
+        PyramidResidencyCache directCache = new PyramidResidencyCache();
+        for (int i = 0; i < 64; i++) {
+            long tk = PackedNodeKey.withTier(PackedNodeKey.packLod0(i, 4, 0), ResidencyTier.L1_2M);
+            directCache.registerResident(new UploadTicket(tk, 1, 0, false, true, false, 8, 0, 1L),
+                    PyramidResidencyCache.NO_PARENT, PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false);
+        }
+        CutSetSolverPacingState pacing = new CutSetSolverPacingState();
+        List<UploadTicket> zeroUps = new ArrayList<>();
+        CutSetCowReplacementPlanner.upgradeDerivedNodesToNative(
+                1L, directCache, ds, ds.readableDataVersion(), false, pacing, 0L, 0,
+                new PrimitiveLongHashSet(4), new PrimitiveLongHashSet(4), new PrimitiveLongHashSet(4),
+                new ArrayList<>(), zeroUps, new ArrayList<>(), new boolean[]{false});
+        assertEquals(0, l1Probes.get(), "maxUpgradesPerFrame == 0 must skip derivedEntries() in O(1)");
+        assertTrue(zeroUps.isEmpty());
+
+        // 2) After one clean sweep over 64 unready DERIVED proxies, unchanged readableDataVersion() skips in O(1).
+        CutSetCowReplacementPlanner.upgradeDerivedNodesToNative(
+                2L, directCache, ds, ds.readableDataVersion(), false, pacing, 0L, 16,
+                new PrimitiveLongHashSet(4), new PrimitiveLongHashSet(4), new PrimitiveLongHashSet(4),
+                new ArrayList<>(), zeroUps, new ArrayList<>(), new boolean[]{false});
+        assertEquals(64, l1Probes.get(), "Initial sweep inspects all 64 unready DERIVED entries once");
+        l1Probes.set(0);
+        CutSetCowReplacementPlanner.upgradeDerivedNodesToNative(
+                3L, directCache, ds, ds.readableDataVersion(), false, pacing, 0L, 16,
+                new PrimitiveLongHashSet(4), new PrimitiveLongHashSet(4), new PrimitiveLongHashSet(4),
+                new ArrayList<>(), zeroUps, new ArrayList<>(), new boolean[]{false});
+        assertEquals(0, l1Probes.get(), "Unchanged readableDataVersion() must skip DERIVED scan in O(1)");
+
+        // 3) Bumping ramLoadGeneration() wakes upgradeDerivedNodesToNative immediately.
+        nativeL1Ready.set(true);
+        ramGen.incrementAndGet();
+        List<UploadTicket> wakeUps = new ArrayList<>();
+        CutSetCowReplacementPlanner.upgradeDerivedNodesToNative(
+                4L, directCache, ds, ds.readableDataVersion(), false, pacing, 0L, 16,
+                new PrimitiveLongHashSet(4), new PrimitiveLongHashSet(4), new PrimitiveLongHashSet(4),
+                new ArrayList<>(), wakeUps, new ArrayList<>(), new boolean[]{false});
+        assertEquals(16, wakeUps.size(), "ramLoadGeneration bump must wake DERIVED->NATIVE upgrade immediately");
+
+        // 4) Even under an extreme 1 ns expired warm deadline, active L3 inside r2 MUST refine (zero livelock!).
+        nativeL1Ready.set(false);
+        InMemoryHorizonArenaOracle arena = new InMemoryHorizonArenaOracle();
+        NestedMonotoneResidencyController ctrl = new NestedMonotoneResidencyController(arena);
+        ColumnEmptyMaskTable mask = new ColumnEmptyMaskTable();
+        LodDesiredField.CameraFieldInput cam = new LodDesiredField.CameraFieldInput(
+                8.0, 120.0, 8.0, 0.0, 0.0, 1.0,
+                70.0f, 70.0f, 720, 1.5f, 12, 64, false, 1.0f, 12.0f, 4, 0, 15, false);
+        // Frame 1..2 establish L4 -> L3 under normal budget; Frame 3..12 enforce 1 ns warm deadline.
+        ctrl.stepFrame(1L, cam, mask, ds);
+        ctrl.stepFrame(2L, cam, mask, ds);
+        long nearL3 = PackedNodeKey.withTier(PackedNodeKey.fromSection(3, 0, 0, 0), ResidencyTier.SUPER);
+        ctrl.setFrameSolveBudgetNanos(1L, false);
+        for (long f = 3L; f <= 16L; f++) {
+            ctrl.stepFrame(f, cam, mask, ds);
+        }
+        PyramidResidencyCache.NodeEntry e3 = ctrl.cache().entry(nearL3);
+        assertNotNull(e3, "Near L3 node must be admitted");
+        assertEquals(PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN, e3.state,
+                "Near L3 inside r2 must still refine to DORMANT_HIDDEN under tight warm deadline without livelocking");
     }
 }

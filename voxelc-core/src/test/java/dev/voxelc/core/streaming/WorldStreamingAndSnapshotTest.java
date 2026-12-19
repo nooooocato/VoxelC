@@ -894,6 +894,109 @@ final class WorldStreamingAndSnapshotTest {
         assertOuterRingSurfaceReachedImmediately(16, 12, 13, 16, false);
         assertOuterRingSurfaceReachedImmediately(24, 20, 21, 24, true);
         assertOuterRingSurfaceReachedImmediately(24, 20, 21, 24, false);
+        assertOuterRingSurfaceReachedImmediately(32, 26, 27, 30, true);
+        assertOuterRingSurfaceReachedImmediately(32, 26, 27, 30, false);
+    }
+
+    @Test
+    void dualTierUnrenderedSurfaceCounterStaysExactAcrossLifecycleRehashAndLateColumnTop() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        WorldSectionResidencyTable table = scheduler.residency();
+        scheduler.setMaxStreamingDistanceSections(16);
+        scheduler.updateCamera(8.0, 160.0, 8.0, 0.016, new float[]{256f, 512f, 1024f, 2048f});
+
+        // 1) Mark sections dirty BEFORE setColumnTopSectionY (unknown top -> initially counted as unrendered surface).
+        long surfKey = PackedNodeKey.packLod0(4, 10, 0);
+        long subCapKey = PackedNodeKey.packLod0(4, 9, 0); // colTopSy - 1 -> part of surface cap (not cave-gated)
+        long caveKey = PackedNodeKey.packLod0(4, 2, 0);   // colTopSy - 8 -> deep subsurface once top is set
+        long farSurfKey = PackedNodeKey.packLod0(24, 10, 0); // out of RD=16 streaming range
+        table.markSectionDirty(surfKey, WorldSectionResidencyTable.DIRTY_GEO);
+        table.markSectionDirty(subCapKey, WorldSectionResidencyTable.DIRTY_GEO);
+        table.markSectionDirty(caveKey, WorldSectionResidencyTable.DIRTY_GEO);
+        table.markSectionDirty(farSurfKey, WorldSectionResidencyTable.DIRTY_GEO);
+        assertEquals(4, table.unrenderedSurfaceDirtyCount());
+        assertEquals(3, scheduler.inRangeUnrenderedSurfaceDirtyCount());
+
+        // Late setColumnTopSectionY must immediately reclassify deep cave out of unrendered surface!
+        table.setColumnTopSectionY(4, 0, 10);
+        assertEquals(3, table.unrenderedSurfaceDirtyCount());
+        assertEquals(2, scheduler.inRangeUnrenderedSurfaceDirtyCount());
+        assertTrue(scheduler.hasInRangeUnrenderedSurfaceAtLeast(2));
+        assertFalse(scheduler.hasInRangeUnrenderedSurfaceAtLeast(3));
+
+        // 2) Anchor radial buckets via pollNextBatch; verify in-flight / cancel / upload transitions.
+        long[] keys = new long[4];
+        byte[] lods = new byte[4];
+        int[] flags = new int[4];
+        long[] gens = new long[4];
+        int polled = scheduler.pollNextBatch(2, keys, lods, flags, gens, 1L);
+        assertEquals(2, polled, "Tier-0 must pick both in-range surface sections first");
+        assertEquals(1, table.unrenderedSurfaceDirtyCount(), "Only out-of-range farSurfKey remains unrendered surface");
+        assertEquals(0, scheduler.inRangeUnrenderedSurfaceDirtyCount());
+
+        // Cancel one back to dirty -> count restores immediately.
+        assertTrue(table.markCancelled(keys[0], table.worldEpoch(), gens[0], WorldSectionResidencyTable.DIRTY_GEO));
+        assertEquals(2, table.unrenderedSurfaceDirtyCount());
+        assertEquals(1, scheduler.inRangeUnrenderedSurfaceDirtyCount());
+
+        // Upload the other -> RESIDENT. Re-dirtying a RESIDENT section (DIRTY_LIGHT or DIRTY_GEO) must NOT inflate unrenderedSurface!
+        assertTrue(table.markUploadOutcome(keys[1], (byte) 0, true, false));
+        assertTrue(table.markDirtyIfTracked(keys[1], WorldSectionResidencyTable.DIRTY_LIGHT));
+        assertEquals(2, table.unrenderedSurfaceDirtyCount(), "Resident DIRTY_LIGHT must not count as unrendered surface");
+        assertTrue(table.markDirtyIfTracked(keys[1], WorldSectionResidencyTable.DIRTY_GEO));
+        assertEquals(2, table.unrenderedSurfaceDirtyCount(), "Resident DIRTY_GEO still has GPU slot");
+
+        // Evicting GPU slot while STATE_DIRTY immediately promotes it back to unrendered surface!
+        table.onArenaEvict(keys[1], WorldSectionResidencyTable.GPU_LIVE_SLOTS);
+        assertEquals(3, table.unrenderedSurfaceDirtyCount());
+        assertEquals(2, scheduler.inRangeUnrenderedSurfaceDirtyCount());
+
+        // 3) Force hash-table growth (rehash) with 3,000 cave entries + 20 surface entries; verify exact preservation.
+        for (int cx = -10; cx <= 10; cx++) {
+            table.setColumnTopSectionY(cx, 6, 12);
+            for (int sy = -4; sy <= 6; sy++) {
+                table.markSectionDirty(PackedNodeKey.packLod0(cx, sy, 6), WorldSectionResidencyTable.DIRTY_GEO);
+            }
+        }
+        int expectedBeforeGrow = table.unrenderedSurfaceDirtyCount();
+        for (int i = 0; i < 3_000; i++) {
+            int cx = 40 + (i % 100);
+            int cz = 40 + (i / 100);
+            table.setColumnTopSectionY(cx, cz, 12);
+            table.markSectionDirty(PackedNodeKey.packLod0(cx, 0, cz), WorldSectionResidencyTable.DIRTY_GEO);
+        }
+        assertEquals(expectedBeforeGrow, table.unrenderedSurfaceDirtyCount(),
+                "Rehash with 3,000 deep subsurface caves must keep unrenderedSurfaceDirtyCount exact");
+
+        // 4) World reset clears counters completely.
+        scheduler.onWorldReset();
+        assertEquals(0, table.unrenderedSurfaceDirtyCount());
+        assertEquals(0, scheduler.inRangeUnrenderedSurfaceDirtyCount());
+    }
+
+    @Test
+    void subterraneanCameraStillPollsNearCavesAheadOfFarOuterSurface() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        WorldSectionResidencyTable table = scheduler.residency();
+        scheduler.setMaxStreamingDistanceSections(16);
+        scheduler.setColumnTopSectionY(0, 0, 10);
+        scheduler.setColumnTopSectionY(2, 0, 10);
+        scheduler.setColumnTopSectionY(14, 0, 10);
+        // Camera deep underground at Y=24 (camSecY=1 < topSy - 1 = 9 -> cameraSubterranean == true).
+        scheduler.updateCamera(8.0, 24.0, 8.0, 0.016, new float[]{256f, 512f, 1024f, 2048f});
+        assertTrue(scheduler.isCameraSubterranean());
+
+        long nearCave = PackedNodeKey.packLod0(2, 1, 0);
+        long farSurface = PackedNodeKey.packLod0(14, 10, 0);
+        table.markSectionDirty(nearCave, WorldSectionResidencyTable.DIRTY_GEO);
+        table.markSectionDirty(farSurface, WorldSectionResidencyTable.DIRTY_GEO);
+
+        long[] keys = new long[1];
+        byte[] lods = new byte[1];
+        int[] flags = new int[1];
+        long[] gens = new long[1];
+        assertEquals(1, scheduler.pollNextBatch(1, keys, lods, flags, gens, 1L));
+        assertEquals(nearCave, keys[0], "Underground camera must scan both tiers radially and pick near cave first");
     }
 
     private static void assertOuterRingSurfaceReachedImmediately(

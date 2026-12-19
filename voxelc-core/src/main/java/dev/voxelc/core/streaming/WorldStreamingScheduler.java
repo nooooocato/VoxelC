@@ -34,14 +34,14 @@ public final class WorldStreamingScheduler {
     private static final int MAX_POLL_EXTRA_ENTRIES_AFTER_FULL = 256;
     /** Tighter outer-ring extra-entry cap for small warm-frame poll batches ({@code limit <= 16}). */
     private static final int WARM_POLL_EXTRA_ENTRIES_AFTER_FULL = 48;
-    /** Strided per-outer-ring sample cap on warm polls (360-deg coverage across outer rings in <= 256 visits). */
+    /** Strided per-outer-ring sample cap on warm polls (360-deg coverage across outer rings). */
     private static final int WARM_MAX_ENTRIES_PER_OUTER_RING = 32;
-    /** Strided per-outer-ring sample cap on burst polls (360-deg coverage across outer rings in <= 512 visits). */
+    /** Strided per-outer-ring sample cap on burst polls (360-deg coverage across outer rings). */
     private static final int BURST_MAX_ENTRIES_PER_OUTER_RING = 64;
-    /** Hard total outer-ring visit cap for warm single-pass radial polls. */
-    private static final int WARM_MAX_TOTAL_OUTER_VISITS = 256;
-    /** Hard total outer-ring visit cap for burst single-pass radial polls. */
-    private static final int BURST_MAX_TOTAL_OUTER_VISITS = 512;
+    /** Hard total outer-ring visit cap for warm single-tier radial polls. */
+    private static final int WARM_MAX_TOTAL_OUTER_VISITS = 384;
+    /** Hard total outer-ring visit cap for burst single-tier radial polls. */
+    private static final int BURST_MAX_TOTAL_OUTER_VISITS = 768;
     /** Upper cap on extra entries scanned when searching for in-frustum replacements behind a full out-of-frustum batch. */
     private static final int MAX_OOF_SEARCH_EXTRA_ENTRIES = 256;
     /** Hard total outer-ring visit cap for the zero-starvation cave-gated fallback sweep on warm frames. */
@@ -106,7 +106,6 @@ public final class WorldStreamingScheduler {
     private int pollSelected;
     private int pollVisitedAfterFull;
     private int pollMaxExtraAfterFull;
-    private int pollMaxOofExtraEntries;
     private int pollFallbackMinSelected;
     private boolean pollFallbackPass;
     private long pollWorstScore;
@@ -241,6 +240,54 @@ public final class WorldStreamingScheduler {
     private int cachedHasInRangeCamZ = Integer.MIN_VALUE;
     private int cachedHasInRangeMaxDist = Integer.MIN_VALUE;
     private boolean cachedHasInRangeDirty;
+    private long cachedSurfaceCountVersion = Long.MIN_VALUE;
+    private int cachedSurfaceCamX = Integer.MIN_VALUE;
+    private int cachedSurfaceCamZ = Integer.MIN_VALUE;
+    private int cachedSurfaceMaxDist = Integer.MIN_VALUE;
+    private int cachedInRangeUnrenderedSurface;
+
+    /** O(1) total unrendered visible surface {@code STATE_DIRTY} count across the residency table. */
+    public int unrenderedSurfaceDirtyCount() {
+        return residency.unrenderedSurfaceDirtyCount();
+    }
+
+    /** Returns {@code true} iff at least {@code threshold} unrendered visible surface sections are dirty within streaming range. */
+    public boolean hasInRangeUnrenderedSurfaceAtLeast(int threshold) {
+        if (threshold <= 0) {
+            return true;
+        }
+        int totalSurface = residency.unrenderedSurfaceDirtyCount();
+        if (totalSurface < threshold) {
+            return false;
+        }
+        if (maxStreamingDistanceSections == Integer.MAX_VALUE) {
+            return true;
+        }
+        return residency.hasUnrenderedSurfaceDirtyWithinAtLeast(camSecX, camSecZ, maxStreamingDistanceSections, threshold);
+    }
+
+    /** Returns the number of unrendered visible surface {@code STATE_DIRTY} sections within streaming range. */
+    public int inRangeUnrenderedSurfaceDirtyCount() {
+        int totalSurface = residency.unrenderedSurfaceDirtyCount();
+        if (totalSurface == 0 || maxStreamingDistanceSections == Integer.MAX_VALUE) {
+            return totalSurface;
+        }
+        long ver = residency.dirtyVersion();
+        if (ver == cachedSurfaceCountVersion
+                && camSecX == cachedSurfaceCamX
+                && camSecZ == cachedSurfaceCamZ
+                && maxStreamingDistanceSections == cachedSurfaceMaxDist) {
+            return cachedInRangeUnrenderedSurface;
+        }
+        int inRange = residency.countUnrenderedSurfaceDirtyWithinChebyshevXz(
+                camSecX, camSecZ, maxStreamingDistanceSections);
+        cachedSurfaceCountVersion = ver;
+        cachedSurfaceCamX = camSecX;
+        cachedSurfaceCamZ = camSecZ;
+        cachedSurfaceMaxDist = maxStreamingDistanceSections;
+        cachedInRangeUnrenderedSurface = inRange;
+        return inRange;
+    }
 
     /** Short-circuiting check for whether any {@code STATE_DIRTY} section lies within streaming range. */
     public boolean hasInRangeDirty() {
@@ -557,9 +604,8 @@ public final class WorldStreamingScheduler {
         pollVisitedAfterFull = 0;
         boolean warmPaced = scanBudgetNanos > 0L || limit <= 16;
         pollMaxExtraAfterFull = warmPaced ? WARM_POLL_EXTRA_ENTRIES_AFTER_FULL : MAX_POLL_EXTRA_ENTRIES_AFTER_FULL;
-        int perOuterRingCap = resolveOuterRingPerRingCap(maxStreamingDistanceSections, warmPaced);
-        int maxTotalOuterVisits = resolveOuterRingTotalVisits(maxStreamingDistanceSections, warmPaced);
-        pollMaxOofExtraEntries = Math.max(MAX_OOF_SEARCH_EXTRA_ENTRIES, maxTotalOuterVisits);
+        int perOuterRingCap = warmPaced ? WARM_MAX_ENTRIES_PER_OUTER_RING : BURST_MAX_ENTRIES_PER_OUTER_RING;
+        int maxTotalOuterVisits = warmPaced ? WARM_MAX_TOTAL_OUTER_VISITS : BURST_MAX_TOTAL_OUTER_VISITS;
         pollWorstScore = Long.MIN_VALUE;
         pollWorstIdx = 0;
         pollFastFlight = velocityPredictor.speedBlocksPerSec() >= FAST_FLIGHT_SPEED_THRESHOLD;
@@ -593,23 +639,52 @@ public final class WorldStreamingScheduler {
         }
 
         pollFallbackPass = false;
-        residency.forEachDirtyRadialDirect(
-                camSecX, camSecZ, maxStreamingDistanceSections,
-                ringStopPredicate, outerEntryStopPredicate, perOuterRingCap, maxTotalOuterVisits, this);
+        if (cameraSubterranean) {
+            residency.forEachDirtyRadialDirect(
+                    camSecX, camSecZ, maxStreamingDistanceSections,
+                    RadialDirtyBucketIndex.TIER_ALL, true,
+                    ringStopPredicate, outerEntryStopPredicate, perOuterRingCap, maxTotalOuterVisits, this);
+        } else {
+            // Above ground: drain Tier-0 (visible surface & unclassified geometry) across all rings first
+            // so outer-ring surface sections never starve behind inner-ring caves or resident DIRTY_LIGHT updates.
+            residency.forEachDirtyRadialDirect(
+                    camSecX, camSecZ, maxStreamingDistanceSections,
+                    RadialDirtyBucketIndex.TIER_SURFACE, true,
+                    ringStopPredicate, outerEntryStopPredicate, perOuterRingCap, maxTotalOuterVisits, this);
+            if (pollSelected < pollLimit || !isBatchAllInFrustumSurface()) {
+                pollVisitedAfterFull = 0;
+                residency.forEachDirtyRadialDirect(
+                        camSecX, camSecZ, maxStreamingDistanceSections,
+                        RadialDirtyBucketIndex.TIER_SUBSURFACE, false,
+                        ringStopPredicate, outerEntryStopPredicate, perOuterRingCap, maxTotalOuterVisits, this);
+            }
+        }
 
         // Zero-starvation fallback: if dense surface-gated outer slices yielded fewer than min(limit, 4)
         // ready sections, continue a bounded sequential scan from the per-ring cursors without stalling RT.
         int fallbackTarget = Math.min(limit, 4);
         if (pollSelected < fallbackTarget) {
-            int fallbackMaxOuter = Math.max(
-                    warmPaced ? WARM_FALLBACK_MAX_OUTER_VISITS : BURST_FALLBACK_MAX_OUTER_VISITS,
-                    maxTotalOuterVisits * 2);
+            int fallbackMaxOuter = warmPaced ? WARM_FALLBACK_MAX_OUTER_VISITS : BURST_FALLBACK_MAX_OUTER_VISITS;
             pollFallbackMinSelected = fallbackTarget;
             pollFallbackPass = true;
             try {
-                residency.forEachDirtyRadialDirect(
-                        camSecX, camSecZ, maxStreamingDistanceSections,
-                        null, fallbackEntryStopPredicate, 0, fallbackMaxOuter, this);
+                if (cameraSubterranean) {
+                    residency.forEachDirtyRadialDirect(
+                            camSecX, camSecZ, maxStreamingDistanceSections,
+                            RadialDirtyBucketIndex.TIER_ALL, false,
+                            null, fallbackEntryStopPredicate, 0, fallbackMaxOuter, this);
+                } else {
+                    residency.forEachDirtyRadialDirect(
+                            camSecX, camSecZ, maxStreamingDistanceSections,
+                            RadialDirtyBucketIndex.TIER_SURFACE, false,
+                            null, fallbackEntryStopPredicate, 0, fallbackMaxOuter, this);
+                    if (pollSelected < fallbackTarget) {
+                        residency.forEachDirtyRadialDirect(
+                                camSecX, camSecZ, maxStreamingDistanceSections,
+                                RadialDirtyBucketIndex.TIER_SUBSURFACE, false,
+                                null, fallbackEntryStopPredicate, 0, fallbackMaxOuter, this);
+                    }
+                }
             } finally {
                 pollFallbackPass = false;
             }
@@ -684,36 +759,6 @@ public final class WorldStreamingScheduler {
         return (byte) maxFallback;
     }
 
-    static int resolveOuterRingSpan(int maxStreamingDistanceSections) {
-        int clampedMax = maxStreamingDistanceSections == Integer.MAX_VALUE
-                ? 16
-                : Math.clamp(maxStreamingDistanceSections,
-                        WorldSectionResidencyTable.STRICT_INNER_RADIAL_RINGS + 1,
-                        WorldSectionResidencyTable.RADIAL_OVERFLOW_BUCKET);
-        return Math.max(8, clampedMax - WorldSectionResidencyTable.STRICT_INNER_RADIAL_RINGS);
-    }
-
-    static int resolveOuterRingPerRingCap(int maxStreamingDistanceSections, boolean warmPaced) {
-        int span = resolveOuterRingSpan(maxStreamingDistanceSections);
-        if (warmPaced) {
-            if (span <= 8) {
-                return WARM_MAX_ENTRIES_PER_OUTER_RING;
-            }
-            return span <= 16 ? 24 : 16;
-        }
-        if (span <= 8) {
-            return BURST_MAX_ENTRIES_PER_OUTER_RING;
-        }
-        return span <= 16 ? 48 : 32;
-    }
-
-    static int resolveOuterRingTotalVisits(int maxStreamingDistanceSections, boolean warmPaced) {
-        int span = resolveOuterRingSpan(maxStreamingDistanceSections);
-        int perRing = resolveOuterRingPerRingCap(maxStreamingDistanceSections, warmPaced);
-        int base = warmPaced ? WARM_MAX_TOTAL_OUTER_VISITS : BURST_MAX_TOTAL_OUTER_VISITS;
-        return Math.max(base, span * perRing);
-    }
-
     private boolean isBatchAllInFrustumSurface() {
         return pollWorstScore < (10_000_000L + SUBSURFACE_CAVE_PENALTY);
     }
@@ -725,7 +770,7 @@ public final class WorldStreamingScheduler {
         if (isBatchAllInFrustumSurface()) {
             return pollVisitedAfterFull >= pollMaxExtraAfterFull;
         }
-        return pollVisitedAfterFull >= pollMaxOofExtraEntries;
+        return pollVisitedAfterFull >= MAX_OOF_SEARCH_EXTRA_ENTRIES;
     }
 
     private boolean shouldStopFallbackScan() {
@@ -737,7 +782,7 @@ public final class WorldStreamingScheduler {
             return false;
         }
         if (!isBatchAllInFrustumSurface()) {
-            return pollVisitedAfterFull >= pollMaxOofExtraEntries;
+            return pollVisitedAfterFull >= MAX_OOF_SEARCH_EXTRA_ENTRIES;
         }
         if (pollVisitedAfterFull >= pollMaxExtraAfterFull) {
             return true;

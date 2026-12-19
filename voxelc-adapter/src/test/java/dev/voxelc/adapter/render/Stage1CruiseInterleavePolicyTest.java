@@ -369,4 +369,32 @@ final class Stage1CruiseInterleavePolicyTest {
         assertFalse(p.updateWorldJoinL0Catchup(t + 100_000_000L, false, 0.0, 0.40, 100, 3000, false, true),
                 "Leg C vertical dive must stay untouched by world-join L0 catch-up");
     }
+
+    @Test
+    void bootstrapViewCenterAnchorCoversPreSpawnOriginFramesAndDisarmsOnRealSpawnArrival() {
+        Stage1CruiseInterleavePolicy policy = new Stage1CruiseInterleavePolicy();
+        policy.recordInitialViewCenter(-13662, 4785);
+
+        // Pre-spawn frames where LocalPlayer is still at (0, 0) anchor cleanly at the delivered view center.
+        assertTrue(policy.shouldAnchorBootstrapAtInitialViewCenter(0.0, 0.0, false));
+        assertEquals((-13662 << 4) + 8.0, policy.pendingInitialViewCenterBlockX());
+        assertEquals((4785 << 4) + 8.0, policy.pendingInitialViewCenterBlockZ());
+        assertTrue(policy.shouldAnchorBootstrapAtInitialViewCenter(8.5, 8.5, false));
+
+        // Once ClientboundPlayerPositionPacket arrives, anchor disarms permanently so later /tp 0 100 0 is unaffected!
+        assertFalse(policy.shouldAnchorBootstrapAtInitialViewCenter(-218600.0, 76575.0, false));
+        assertFalse(policy.shouldAnchorBootstrapAtInitialViewCenter(0.0, 0.0, false),
+                "Disarmed anchor must never re-activate on a subsequent teleport to world origin");
+
+        // Near-origin spawns (< 8 chunks) never anchor, and timeout caps worst-case wait cleanly.
+        policy.recordInitialViewCenter(2, -3);
+        assertFalse(policy.shouldAnchorBootstrapAtInitialViewCenter(0.0, 0.0, false));
+
+        policy.recordInitialViewCenter(-13662, 4785);
+        for (int i = 0; i < Stage1CruiseInterleavePolicy.MAX_BOOTSTRAP_VIEW_CENTER_ANCHOR_FRAMES; i++) {
+            assertTrue(policy.shouldAnchorBootstrapAtInitialViewCenter(0.0, 0.0, false));
+        }
+        assertFalse(policy.shouldAnchorBootstrapAtInitialViewCenter(0.0, 0.0, false),
+                "Anchor must expire cleanly after MAX_BOOTSTRAP_VIEW_CENTER_ANCHOR_FRAMES");
+    }
 }

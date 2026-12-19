@@ -109,10 +109,12 @@ public final class CutSetSolverPacingState {
     private long lastL0MaskRemovalVersion;
     private long lastL0CacheVersion;
     private long lastL0DataRevision;
+    private long lastL0RamLoadGeneration = Long.MIN_VALUE;
     private boolean lastL0HadUrgentRdEdge;
     private long lastL0MaskDirtySeq;
     private long lastL0CacheDirtySeq;
     private long lastDormantDataRev = Long.MIN_VALUE;
+    private long lastDormantRamLoadGen = Long.MIN_VALUE;
     private int dormantDataRevCursor;
     private int dormantDataRevRemaining;
     private boolean hasPrevL0Bounds;
@@ -201,6 +203,7 @@ public final class CutSetSolverPacingState {
         refineCursor = 0;
         superRefineCursor = 0;
         lastDormantDataRev = Long.MIN_VALUE;
+        lastDormantRamLoadGen = Long.MIN_VALUE;
         dormantDataRevCursor = 0;
         dormantDataRevRemaining = 0;
         skippedL0Reconciles = 0L;
@@ -219,7 +222,9 @@ public final class CutSetSolverPacingState {
         hasL0ReconcileState = false;
         lastL0MaskInstance = null;
         lastL0HadUrgentRdEdge = true;
+        lastL0RamLoadGeneration = Long.MIN_VALUE;
         lastDormantDataRev = Long.MIN_VALUE;
+        lastDormantRamLoadGen = Long.MIN_VALUE;
         dormantDataRevCursor = 0;
         dormantDataRevRemaining = 0;
         deferredL0UrgentKeys.clear();
@@ -364,18 +369,29 @@ public final class CutSetSolverPacingState {
     }
 
     int beginDormantDataRevSlice(long dataRev, boolean dataRevisionChanged, int totalDormant) {
+        return beginDormantDataRevSlice(dataRev, dataRev, dataRevisionChanged, totalDormant);
+    }
+
+    int beginDormantDataRevSlice(long dataRev, long ramLoadGen, boolean dataRevisionChanged, int totalDormant) {
         if (totalDormant <= 0) {
             dormantDataRevRemaining = 0;
             dormantDataRevCursor = 0;
             if (dataRev > 0L) {
                 lastDormantDataRev = dataRev;
             }
+            if (ramLoadGen > 0L) {
+                lastDormantRamLoadGen = ramLoadGen;
+            }
             return 0;
         }
-        boolean newRev = dataRev > 0L ? (dataRev != lastDormantDataRev) : dataRevisionChanged;
+        boolean newRev = (dataRev > 0L ? (dataRev != lastDormantDataRev) : dataRevisionChanged)
+                || (ramLoadGen > 0L && ramLoadGen != lastDormantRamLoadGen);
         if (newRev) {
             if (dataRev > 0L) {
                 lastDormantDataRev = dataRev;
+            }
+            if (ramLoadGen > 0L) {
+                lastDormantRamLoadGen = ramLoadGen;
             }
             dormantDataRevRemaining = totalDormant;
             if (dormantDataRevCursor >= totalDormant) {
@@ -828,6 +844,10 @@ public final class CutSetSolverPacingState {
         return lastL0CacheDirtySeq;
     }
 
+    long lastL0RamLoadGeneration() {
+        return lastL0RamLoadGeneration;
+    }
+
     PrimitiveLongList deferredL0UrgentKeys() {
         return deferredL0UrgentKeys;
     }
@@ -868,7 +888,20 @@ public final class CutSetSolverPacingState {
             long dataRev,
             boolean dataRevisionChanged,
             boolean phase1RetiredAny) {
-        boolean effectiveDataChange = (dataRev != lastL0DataRevision) || (dataRevisionChanged && dataRev == 0L);
+        return canSkipL0Reconcile(mask, cacheVersion, dataRev, dataRev, dataRevisionChanged, phase1RetiredAny);
+    }
+
+    /** Returns {@code true} when Phase 2 {@code reconcileL0Precedence} can safely skip in O(1). */
+    boolean canSkipL0Reconcile(
+            ColumnEmptyMaskView mask,
+            long cacheVersion,
+            long dataRev,
+            long ramLoadGen,
+            boolean dataRevisionChanged,
+            boolean phase1RetiredAny) {
+        boolean effectiveDataChange = (dataRev != lastL0DataRevision)
+                || (ramLoadGen != lastL0RamLoadGeneration)
+                || (dataRevisionChanged && dataRev == 0L);
         if (!hasL0ReconcileState || effectiveDataChange || phase1RetiredAny
                 || lastL0HadUrgentRdEdge || dormantDataRevRemaining > 0) {
             return false;
@@ -895,12 +928,25 @@ public final class CutSetSolverPacingState {
             List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
             List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
             boolean hadUrgentOrMutations) {
+        recordL0Reconcile(
+                mask, cache, dataRev, dataRev, urgentSplitNodes, parentsWithVacatedL0, hadUrgentOrMutations);
+    }
+
+    void recordL0Reconcile(
+            ColumnEmptyMaskView mask,
+            PyramidResidencyCache cache,
+            long dataRev,
+            long ramLoadGen,
+            List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
+            List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
+            boolean hadUrgentOrMutations) {
         hasL0ReconcileState = true;
         lastL0MaskInstance = mask;
         lastL0MaskVersion = mask.mutationVersion();
         lastL0MaskRemovalVersion = mask.removalVersion();
         lastL0CacheVersion = cache.mutationVersion();
         lastL0DataRevision = dataRev;
+        lastL0RamLoadGeneration = ramLoadGen;
         lastL0HadUrgentRdEdge = hadUrgentOrMutations;
         if (mask instanceof ColumnEmptyMaskTable table) {
             lastL0MaskDirtySeq = table.dirtyWriteSeq();

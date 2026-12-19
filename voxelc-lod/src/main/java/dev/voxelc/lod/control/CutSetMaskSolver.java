@@ -251,7 +251,7 @@ public final class CutSetMaskSolver {
         List<PyramidResidencyCache.NodeEntry> urgentSplitNodes = new ArrayList<>();
         List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0 = new ArrayList<>();
         if (pacing == null || !pacing.canSkipL0Reconcile(
-                mask, cache.mutationVersion(), dataRev, dataRevisionChanged, !retireSet.isEmpty())) {
+                mask, cache.mutationVersion(), dataRev, dataSource.ramLoadGeneration(), dataRevisionChanged, !retireSet.isEmpty())) {
             CutSetTreeQueries.reconcileL0Precedence(
                     cache, mask, dataSource, dataRev, dataRevisionChanged, pacing, solveDeadlineNanos,
                     retireSet, hideSet, unhideSet, plannedHides, urgentSplitNodes, parentsWithVacatedL0,

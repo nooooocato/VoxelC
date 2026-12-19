@@ -229,6 +229,79 @@ final class WorldJoinSkeletonPreloadFixTest {
     }
 
     @Test
+    void ramLoadGenerationWakesDormantParentBackfillInPhase2WithoutDataRevisionMutation() {
+        long l4Key = PackedNodeKey.pack(4, 0, 0, 0);
+        long l3A = PackedNodeKey.fromSection(3, 0, 0, 0);
+        long l3B = PackedNodeKey.fromSection(3, 8, 0, 0);
+        AtomicBoolean l3BLoaded = new AtomicBoolean(false);
+        AtomicLong ramGen = new AtomicLong(1L);
+        PyramidDataSource ds = new PyramidDataSource() {
+            @Override
+            public boolean hasNodeData(long key, ResidencyTier tier) {
+                long s = PackedNodeKey.stripTier(key);
+                if (s == l4Key || s == l3A) {
+                    return true;
+                }
+                return s == l3B && l3BLoaded.get();
+            }
+
+            @Override
+            public int deltaXzU8(long key) { return 8; }
+
+            @Override
+            public int deltaYU8(long key) { return 8; }
+
+            @Override
+            public int estimatedVoxelQuads(long key, ResidencyTier tier) { return 1; }
+
+            @Override
+            public int estimatedGeneralQuads(long key, ResidencyTier tier) { return 0; }
+
+            @Override
+            public VclodV5Codec.PageNodeEntry cachedParentEntry(long key) { return null; }
+
+            @Override
+            public boolean hasNonEmptyTerrainInBounds(long key) {
+                long s = PackedNodeKey.stripTier(key);
+                if (s == l4Key || s == l3A) {
+                    return true;
+                }
+                return s == l3B && l3BLoaded.get();
+            }
+
+            @Override
+            public long dataRevision() { return 1L; }
+
+            @Override
+            public long ramLoadGeneration() { return ramGen.get(); }
+        };
+
+        InMemoryHorizonArenaOracle arena = new InMemoryHorizonArenaOracle();
+        NestedMonotoneResidencyController ctrl = new NestedMonotoneResidencyController(arena);
+        ColumnEmptyMaskTable mask = new ColumnEmptyMaskTable();
+        LodDesiredField.CameraFieldInput cam = new LodDesiredField.CameraFieldInput(
+                128.0, 120.0, 128.0, 0.0, 0.0, 1.0,
+                70.0f, 70.0f, 720, 1.5f, 4, 64, false, 1.0f, 12.0f, 4, 0, 15, false);
+
+        // Frames 1..5: L4 admits and refines into L3A (L4 becomes DORMANT_HIDDEN with childCount=1, L3B not loaded yet).
+        for (long f = 1; f <= 5; f++) {
+            ctrl.stepFrame(f, cam, mask, ds);
+        }
+        long l3BTiered = PackedNodeKey.withTier(l3B, ResidencyTier.SUPER);
+        assertTrue(ctrl.cache().isResident(PackedNodeKey.withTier(l3A, ResidencyTier.SUPER)),
+                "L3A must be resident before L3B finishes async disk read");
+        assertTrue(!ctrl.cache().isResident(l3BTiered), "L3B must not be resident before async disk read");
+
+        // Async disk read delivers L3B -> bumps ramLoadGeneration ONLY (dataRevision stays 1L!).
+        l3BLoaded.set(true);
+        ramGen.incrementAndGet();
+        ctrl.stepFrame(6L, cam, mask, ds);
+
+        assertTrue(ctrl.cache().isResident(l3BTiered),
+                "Phase-2 dormant backfill must wake on ramLoadGeneration change alone and admit L3B");
+    }
+
+    @Test
     void prefetchNearbyL4SkeletonPagesWarmsFarFromOriginPagesAndBumpsRamLoadGen(@TempDir Path tmp) throws Exception {
         int[] pal = {0xFF55AA44};
         int w0 = QuadData.packWord0Raw(0, 0, 0, 16, 16, QuadDirection.UP.dir(), 0xF0, true);

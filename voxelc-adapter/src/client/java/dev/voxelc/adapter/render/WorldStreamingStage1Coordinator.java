@@ -415,6 +415,7 @@ public final class WorldStreamingStage1Coordinator {
     }
 
     void prefetchHorizonSkeletonAt(int chunkX, int chunkZ) {
+        cruiseInterleavePolicy.recordInitialViewCenter(chunkX, chunkZ);
         int horizonChunks = LodParameterSolver.effectiveHorizonDistanceChunks(controller.config());
         vclodDiskCache.prefetchNearbyL4SkeletonPages(chunkX, chunkZ, horizonChunks);
     }
@@ -675,6 +676,10 @@ public final class WorldStreamingStage1Coordinator {
         double ringCamX = streamingFrozen ? freezeState.originX() : camFrame.camPosX();
         double ringCamY = streamingFrozen ? freezeState.originY() : camFrame.camPosY();
         double ringCamZ = streamingFrozen ? freezeState.originZ() : camFrame.camPosZ();
+        if (cruiseInterleavePolicy.shouldAnchorBootstrapAtInitialViewCenter(ringCamX, ringCamZ, streamingFrozen)) {
+            ringCamX = cruiseInterleavePolicy.pendingInitialViewCenterBlockX();
+            ringCamZ = cruiseInterleavePolicy.pendingInitialViewCenterBlockZ();
+        }
         boolean scoping = mc.player != null && mc.player.isScoping();
         spyglassZoomTracker.update(
                 scoping, ringAbsProjM11, camFrame.lodFocalGain(),

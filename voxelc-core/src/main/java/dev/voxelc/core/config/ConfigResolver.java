@@ -38,7 +38,10 @@ public final class ConfigResolver {
         Objects.requireNonNull(solver, "solver");
         Objects.requireNonNull(solved, "solved");
         setClamped(solver, ConfigKey.MAX_FRUSTUM_DISTANCE, solved.maxFrustumDistance());
-        setClamped(solver, ConfigKey.HORIZON_MAX_DISTANCE, solved.maxFrustumDistance());
+        int solvedHorizon = solved.maxFrustumDistance() >= 128
+                ? Math.max(solved.maxFrustumDistance(), ConfigKey.HORIZON_MAX_DISTANCE.defaultInt())
+                : solved.maxFrustumDistance();
+        setClamped(solver, ConfigKey.HORIZON_MAX_DISTANCE, solvedHorizon);
         setClamped(solver, ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE, solved.outOfFrustumRetentionDistance());
         setClamped(solver, ConfigKey.MAX_SETUP_QUADS, solved.maxSetupQuads());
         setClamped(solver, ConfigKey.QUAD_ARENA_CAPACITY_SLOTS, solved.quadArenaCapacitySlots());
@@ -58,8 +61,12 @@ public final class ConfigResolver {
         int currentRetention = solver.isPresent(ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE)
                 ? solver.getInt(ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE)
                 : ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE.defaultInt();
+        int currentHorizon = solver.isPresent(ConfigKey.HORIZON_MAX_DISTANCE)
+                ? solver.getInt(ConfigKey.HORIZON_MAX_DISTANCE)
+                : ConfigKey.HORIZON_MAX_DISTANCE.defaultInt();
         setClamped(solver, ConfigKey.MAX_FRUSTUM_DISTANCE, Math.max(currentFrustum, chunkRenderDistance));
         setClamped(solver, ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE, Math.max(currentRetention, chunkRenderDistance));
+        setClamped(solver, ConfigKey.HORIZON_MAX_DISTANCE, Math.max(currentHorizon, chunkRenderDistance));
     }
 
     public static int packCutoutLodParams(ConfigTable config) {

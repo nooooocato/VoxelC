@@ -47,6 +47,8 @@ final class Stage1CruiseInterleavePolicy {
     private static final long VERTICAL_MOVE_HOLD_NANOS = 500_000_000L;
     private static final double STATIONARY_HORIZ_SPEED_EPS = 0.5;
     private static final long WORLD_JOIN_ARM_TIMEOUT_NANOS = 4_000_000_000L;
+    static final int MAX_BOOTSTRAP_VIEW_CENTER_ANCHOR_FRAMES = 15;
+    private static final int BOOTSTRAP_ANCHOR_MIN_CHEB_CHUNKS = 8;
 
     private enum CatchupLatchState {
         IDLE,
@@ -102,6 +104,10 @@ final class Stage1CruiseInterleavePolicy {
     private boolean lastHorizonStepPendingWork;
     private CatchupLatchState catchupLatchState = CatchupLatchState.ARMED;
     private long catchupArmedAtNanos = Long.MIN_VALUE;
+    private boolean hasPendingInitialViewCenter;
+    private int pendingInitialViewCenterCx;
+    private int pendingInitialViewCenterCz;
+    private int bootstrapAnchorFramesRemaining;
 
     void reset() {
         ringHead = 0;
@@ -121,6 +127,48 @@ final class Stage1CruiseInterleavePolicy {
         lastHorizonStepPendingWork = false;
         catchupLatchState = CatchupLatchState.ARMED;
         catchupArmedAtNanos = Long.MIN_VALUE;
+        hasPendingInitialViewCenter = false;
+        bootstrapAnchorFramesRemaining = 0;
+    }
+
+    /** Records Vanilla's initial chunk view center so pre-spawn {@code (0,0)} frames anchor LOD at spawn. */
+    void recordInitialViewCenter(int chunkX, int chunkZ) {
+        this.hasPendingInitialViewCenter = true;
+        this.pendingInitialViewCenterCx = chunkX;
+        this.pendingInitialViewCenterCz = chunkZ;
+        this.bootstrapAnchorFramesRemaining = MAX_BOOTSTRAP_VIEW_CENTER_ANCHOR_FRAMES;
+    }
+
+    /**
+     * Returns {@code true} during initial world-join frames when {@code LocalPlayer} has not yet
+     * received {@code ClientboundPlayerPositionPacket} (so {@code camFrame} still sits near
+     * {@code (0, 0)} while {@code ClientChunkCache.updateViewCenter} already delivered the true
+     * spawn chunk far away).
+     */
+    boolean shouldAnchorBootstrapAtInitialViewCenter(
+            double rawCamX, double rawCamZ, boolean streamingFrozen) {
+        if (!hasPendingInitialViewCenter || streamingFrozen) {
+            return false;
+        }
+        boolean camAtOrigin = Math.abs(rawCamX) < 16.0 && Math.abs(rawCamZ) < 16.0;
+        boolean spawnFarFromOrigin = Math.max(
+                Math.abs(pendingInitialViewCenterCx), Math.abs(pendingInitialViewCenterCz))
+                >= BOOTSTRAP_ANCHOR_MIN_CHEB_CHUNKS;
+        if (!camAtOrigin || !spawnFarFromOrigin || bootstrapAnchorFramesRemaining <= 0) {
+            hasPendingInitialViewCenter = false;
+            bootstrapAnchorFramesRemaining = 0;
+            return false;
+        }
+        bootstrapAnchorFramesRemaining--;
+        return true;
+    }
+
+    double pendingInitialViewCenterBlockX() {
+        return (pendingInitialViewCenterCx << 4) + 8.0;
+    }
+
+    double pendingInitialViewCenterBlockZ() {
+        return (pendingInitialViewCenterCz << 4) + 8.0;
     }
 
     /** Arms the one-shot stationary {@code L0} catch-up latch on world join or long teleport. */

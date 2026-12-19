@@ -683,10 +683,11 @@ final class CutSetTreeQueries {
         boolean skipOptionalFine1m = false;
         if (scanBudgetNs < 0L) {
             if (!fastFlight && !zoomActive) {
-                pacing.recordSoftBudgetDeferral();
-                if (superCount <= 0) {
+                if (superCount <= 0 || !pacing.isRefineBudgetStarved()) {
+                    pacing.recordRefineBudgetDeferral();
                     return List.of();
                 }
+                pacing.recordSoftBudgetDeferral();
                 scanBudgetNs = CutSetSolverPacingState.EXPIRED_REFINE_SCAN_FLOOR_NANOS;
                 skipOptionalFine1m = true;
             } else {

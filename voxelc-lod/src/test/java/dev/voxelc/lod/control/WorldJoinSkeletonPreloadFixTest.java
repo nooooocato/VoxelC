@@ -524,6 +524,17 @@ final class WorldJoinSkeletonPreloadFixTest {
                 new ArrayList<>(), wakeUps, new ArrayList<>(), new boolean[]{false});
         assertEquals(16, wakeUps.size(), "ramLoadGeneration bump must wake DERIVED->NATIVE upgrade immediately");
 
+        // 3b) Consecutive-deferral hysteresis: first 3 expired-deadline refine attempts defer strictly (protecting
+        // warm cruise RT P99), while the 4th attempt unlocks bounded forward progress to prevent livelock.
+        CutSetSolverPacingState hysteresisPacing = new CutSetSolverPacingState();
+        long expiredDeadline = System.nanoTime() - 1_000L;
+        for (int attempt = 0; attempt < CutSetSolverPacingState.MAX_CONSECUTIVE_REFINE_BUDGET_DEFERRALS; attempt++) {
+            assertTrue(hysteresisPacing.shouldDeferRefineForCruisePhaseOrBudget(false, false, 0, expiredDeadline, expiredDeadline),
+                    "Ordinary busy warm frame must honor expired deadline before starvation threshold");
+        }
+        assertTrue(!hysteresisPacing.shouldDeferRefineForCruisePhaseOrBudget(false, false, 0, expiredDeadline, expiredDeadline),
+                "After MAX_CONSECUTIVE_REFINE_BUDGET_DEFERRALS consecutive deferrals, refine must unlock forward progress");
+
         // 4) Even under an extreme 1 ns expired warm deadline, active L3 inside r2 MUST refine (zero livelock!).
         nativeL1Ready.set(false);
         InMemoryHorizonArenaOracle arena = new InMemoryHorizonArenaOracle();

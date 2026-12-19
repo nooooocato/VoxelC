@@ -313,7 +313,7 @@ public final class CutSetMaskSolver {
         boolean skeletonEstablished = cache.activeSuperEntries().size() >= 16;
         if (!directive.admissionPaused() && pacedBudget > 0) {
             int beforeRoots = uploads.size();
-            int rootBudget = skeletonEstablished ? Math.max(1, pacedBudget >>> 1) : pacedBudget;
+            int rootBudget = (skeletonEstablished && (pacing == null || !pacing.isFastFlightActive())) ? Math.max(1, pacedBudget >>> 1) : pacedBudget;
             int rootRem = admitNewInHorizonRoots(
                     frameIndex, camera, radii, mask, dataSource, dataRevisionChanged, cache, rootScanner,
                     solveDeadlineNanos, rootBudget, phase6Physical, missingFallbackRoots, rootPending,
@@ -750,7 +750,7 @@ public final class CutSetMaskSolver {
             boolean retryNextFrame = immediateBacklog || sliceRemaining || uploads.size() > beforeRefineUploads
                     || (refinePending[0]
                             && (refineAsyncLoadPending[0] || readableVer == 0L || cache.retiringQuarantineCount() > 0));
-            pacing.recordRefineSweep(camera, radii, cache.mutationVersion(), readableVer, retryNextFrame);
+            pacing.recordRefineSweep(camera, radii, cache.mutationVersion(), readableVer, retryNextFrame, uploads.size() > beforeRefineUploads);
         }
     }
 

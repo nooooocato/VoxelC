@@ -51,6 +51,8 @@ public final class CutSetSolverPacingState {
     static final long EXPIRED_REFINE_SCAN_FLOOR_NANOS = 50_000L;
     /** Bounded probe ceiling ({@code 80 us}) for committing >= 1 structural refine group after warm deadline expiry. */
     static final long EXPIRED_REFINE_COMMIT_FLOOR_NANOS = 80_000L;
+    /** Consecutive deadline-deferred refine frames before unlocking one bounded anti-livelock forward-progress pass. */
+    static final int MAX_CONSECUTIVE_REFINE_BUDGET_DEFERRALS = 3;
     /** Shared total warm-frame solve ceiling ({@code 220 us}) across all non-urgent phases combined. */
     public static final long MAX_SHARED_WARM_SOLVE_BUDGET_NANOS = 220_000L;
     /** Shared total post-teleport grace solve ceiling ({@code 1000 us}) preventing multi-ms teleport spikes without starving VVL catchup. */
@@ -187,6 +189,7 @@ public final class CutSetSolverPacingState {
     private int superRefineRemainingInCycle;
     private boolean superRefineDoneInCycle;
     private boolean fine1mRefineDoneInCycle;
+    private int consecutiveRefineBudgetDeferrals;
 
     // Telemetry counters
     private long skippedL0Reconciles;
@@ -264,6 +267,7 @@ public final class CutSetSolverPacingState {
         superRefineRemainingInCycle = 0;
         superRefineDoneInCycle = false;
         fine1mRefineDoneInCycle = false;
+        consecutiveRefineBudgetDeferrals = 0;
     }
 
     /** Binds an FPS-invariant wall-clock horizontal speed (m/s) from the host ({@code < 0} restores frame-window fallback). */
@@ -515,6 +519,15 @@ public final class CutSetSolverPacingState {
         return budget;
     }
 
+    boolean isRefineBudgetStarved() {
+        return consecutiveRefineBudgetDeferrals >= MAX_CONSECUTIVE_REFINE_BUDGET_DEFERRALS;
+    }
+
+    void recordRefineBudgetDeferral() {
+        consecutiveRefineBudgetDeferrals++;
+        recordSoftBudgetDeferral();
+    }
+
     boolean shouldStopRefineCommit(long commitBudgetNs, long commitStartNs, int structuralCommitted, boolean zoomActive) {
         if (commitBudgetNs == 0L) {
             return false;
@@ -523,8 +536,19 @@ public final class CutSetSolverPacingState {
             if (zoomActive) {
                 return false;
             }
-            return structuralCommitted > 0
-                    || (System.nanoTime() - commitStartNs) >= EXPIRED_REFINE_COMMIT_FLOOR_NANOS;
+            if (!isRefineBudgetStarved()) {
+                consecutiveRefineBudgetDeferrals++;
+                return true;
+            }
+            if (structuralCommitted > 0) {
+                consecutiveRefineBudgetDeferrals = 0;
+                return true;
+            }
+            if ((System.nanoTime() - commitStartNs) >= EXPIRED_REFINE_COMMIT_FLOOR_NANOS) {
+                consecutiveRefineBudgetDeferrals = 0;
+                return true;
+            }
+            return false;
         }
         return structuralCommitted > 0 && (System.nanoTime() - commitStartNs) >= commitBudgetNs;
     }
@@ -913,8 +937,11 @@ public final class CutSetSolverPacingState {
         }
         if (!zoomActive && !isFastFlightBudgetOverrideActive()
                 && ((hadPhase6RootUploads && currentUploadCount >= 16 && isNonUrgentBudgetExceeded(solveStartNanos))
-                        || (currentUploadCount > 0 && solveDeadlineNanos > 0L && System.nanoTime() >= solveDeadlineNanos))) {
-            recordSoftBudgetDeferral();
+                        || (solveDeadlineNanos > 0L && System.nanoTime() >= solveDeadlineNanos))) {
+            if (currentUploadCount == 0 && isRefineBudgetStarved()) {
+                return false;
+            }
+            recordRefineBudgetDeferral();
             markRefineDeferred();
             return true;
         }
@@ -1174,6 +1201,16 @@ public final class CutSetSolverPacingState {
             long cacheVersion,
             long readableVer,
             boolean hadPending) {
+        recordRefineSweep(camera, radii, cacheVersion, readableVer, hadPending, false);
+    }
+
+    void recordRefineSweep(
+            LodDesiredField.CameraFieldInput camera,
+            LodDesiredField.BaselineRingRadii radii,
+            long cacheVersion,
+            long readableVer,
+            boolean hadPending,
+            boolean madeProgress) {
         hasRefineState = true;
         lastRefineCamX = camera.camX();
         lastRefineCamY = camera.camY();
@@ -1184,6 +1221,9 @@ public final class CutSetSolverPacingState {
         lastRefineZoomActive = camera.zoomActive();
         lastRefineHadPending = hadPending;
         framesSinceLastRefine = 0;
+        if (madeProgress || !hadPending) {
+            consecutiveRefineBudgetDeferrals = 0;
+        }
     }
 
     void markRefineDeferred() {

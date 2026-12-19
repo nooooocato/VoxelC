@@ -900,4 +900,38 @@ final class CowSnapshotAndStreamingBridgeTest {
                         List.of(poisonedFloor, cap1, cap2), -4),
                 "Detached-chunk sky=15 on sy=-4 WEST/NORTH/cave faces beneath >=2 full-opaque caps must be rejected even when y=0 DOWN is sky=0");
     }
+
+    @Test
+    void cleanRamEvictionPreservesBackedVsMissingColumnClassificationForProactiveArchiver(@TempDir Path tempDir) {
+        CowSectionStreamDriver driver = new CowSectionStreamDriver();
+        VclodCodec.RegionEntry colA = new VclodCodec.RegionEntry(
+                PackedNodeKey.packLod0(3, 4, 5), (byte) 1,
+                dev.voxelc.schema.visibility.SectionVisibilityBuilder.ALL_VISIBLE, (byte) 0xF0,
+                new int[]{0x01010101, 0x02020202}, new int[]{0xFFFFFFFF, 0xFF66AA44},
+                new int[0], (byte) 0x55, new byte[0], false);
+        VclodCodec.RegionEntry farCol = new VclodCodec.RegionEntry(
+                PackedNodeKey.packLod0(320, 4, 320), (byte) 1,
+                dev.voxelc.schema.visibility.SectionVisibilityBuilder.ALL_VISIBLE, (byte) 0xF0,
+                new int[]{0x01010101, 0x02020202}, new int[]{0xFFFFFFFF, 0xFF66AA44},
+                new int[0], (byte) 0x55, new byte[0], false);
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(
+                tempDir, VclodRegionDiskCache.DEFAULT_FLUSH_AGE_NANOS,
+                VclodRegionDiskCache.DEFAULT_FLUSH_THRESHOLD_BYTES,
+                0L, 1, dev.voxelc.adapter.storage.Lz4BlockCompressor.fast())) {
+            cache.putColumnAtomic(3, 5, 0, 7, List.of(colA), 1_000L);
+            cache.flushAllSync();
+            // Flushing a far page with maxCleanRamRegions=1 evicts clean RAM on page (0,0) while preserving its 64-bit mask!
+            cache.putColumnAtomic(320, 320, 0, 7, List.of(farCol), 2_000L);
+            cache.flushAllSync();
+
+            assertFalse(cache.isLod1RegionLoadedInRam(0, 0),
+                    "Clean RAM on quadrant (0,0) should be evicted by maxCleanRamRegions=1");
+            assertTrue(driver.isColumnLod1AlreadyBackedOrPending(cache, 3, 5),
+                    "Persisted column (3,5) must stay classified as backed after clean-RAM eviction");
+            assertFalse(driver.isColumnLod1AlreadyBackedOrPending(cache, 4, 5),
+                    "Missing column (4,5) in partially-persisted clean-RAM-evicted quadrant must NOT be skipped");
+            assertFalse(driver.isColumnLod1AlreadyBackedOrPending(cache, 100, 100),
+                    "Unpersisted virgin region column must NOT be skipped");
+        }
+    }
 }

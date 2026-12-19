@@ -21,7 +21,6 @@ import dev.voxelc.schema.world.BlockStateDescriptorTable;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -83,8 +82,10 @@ public final class CowSectionStreamDriver {
     private static final long WARM_UNLIT_DRAIN_BUDGET_NANOS = 80_000L;
     /** Strict Render-Thread time budget ({@code 0.32 ms}) for proactive in-RD L1 pre-baking on cold chunks. */
     private static final long PROACTIVE_LOD1_CAPTURE_BUDGET_NANOS = 320_000L;
-    /** Minimum remaining snapshot budget ({@code 100 us}) required before attempting proactive outer-ring L1 pre-bake. */
-    private static final long MIN_SPARE_NANOS_FOR_PROACTIVE_LOD1 = 100_000L;
+    /** Minimum remaining snapshot budget ({@code 60 us}) required before attempting proactive outer-ring L1 pre-bake. */
+    private static final long MIN_SPARE_NANOS_FOR_PROACTIVE_LOD1 = 60_000L;
+    /** Visible unrendered surface threshold below which calm interior radial archival backfills the player's disc. */
+    private static final int CALM_INTERIOR_BACKFILL_SURFACE_THRESHOLD = 64;
     /** Cap on unlit loaded columns drained per frame during flight (prevents chunk-arrival spikes). */
     private static final int MAX_UNLIT_COLUMNS_PER_FRAME = 16;
     /** Expanded unlit drain cap when stationary/settling so post-teleport frontier rings drain cleanly. */
@@ -325,7 +326,8 @@ public final class CowSectionStreamDriver {
         int levelMinSecY = level.getMinSectionY();
         int topNonAirSy = WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y;
         boolean lightReady = isColumnLightReady(level, chunkX, chunkZ);
-        // Top-down iteration ensures surface & canopy sections enter residency first and records topNonAirSy.
+        // Top-down iteration records topNonAirSy on the first non-air section so dual-tier radial
+        // classification immediately separates visible surface sections from deep caves on insertion.
         for (int i = sections.length - 1; i >= 0; i--) {
             int sy = levelMinSecY + i;
             LevelChunkSection sec = sections[i];
@@ -333,6 +335,7 @@ public final class CowSectionStreamDriver {
             if (!onlyAir) {
                 if (topNonAirSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
                     topNonAirSy = sy;
+                    scheduler.setColumnTopSectionY(chunkX, chunkZ, topNonAirSy);
                 }
                 if (lightReady) {
                     scheduler.onSectionDirty(chunkX, sy, chunkZ, WorldSectionResidencyTable.DIRTY_GEO);
@@ -348,7 +351,9 @@ public final class CowSectionStreamDriver {
                 }
             }
         }
-        scheduler.setColumnTopSectionY(chunkX, chunkZ, topNonAirSy);
+        if (topNonAirSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
+            scheduler.setColumnTopSectionY(chunkX, chunkZ, topNonAirSy);
+        }
         long colPacked = PackedNodeKey.packLod0(chunkX, 0, chunkZ);
         if (lightReady) {
             knownLightReadyColumns.add(packColumnCoord(chunkX, chunkZ));
@@ -618,19 +623,23 @@ public final class CowSectionStreamDriver {
      * time budget ({@code <= 0} falls back to the built-in steady/burst budget).
      */
     public int pumpMainThreadSnapshots(
-            ClientLevel level,
-            double camX,
-            double camY,
-            double camZ,
-            double dtSeconds,
-            int seedRadiusChunks,
-            float[] clipmapRingRadiiBlocks,
-            TerrainCoordinator coordinator,
-            MacroMaskRegistry cutoutAlphaMaskRegistry,
-            ResourcePackAssetContext assetContext,
-            int maxSnapshotsPerFrame,
-            long captureBudgetNanosOverride
-    ) {
+            ClientLevel level, double camX, double camY, double camZ, double dtSeconds,
+            int seedRadiusChunks, float[] clipmapRingRadiiBlocks, TerrainCoordinator coordinator,
+            MacroMaskRegistry cutoutAlphaMaskRegistry, ResourcePackAssetContext assetContext,
+            int maxSnapshotsPerFrame, long captureBudgetNanosOverride) {
+        boolean burstMode = captureBudgetNanosOverride <= 0L
+                || captureBudgetNanosOverride > MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS;
+        return pumpMainThreadSnapshots(
+                level, camX, camY, camZ, dtSeconds, seedRadiusChunks, clipmapRingRadiiBlocks,
+                coordinator, cutoutAlphaMaskRegistry, assetContext,
+                maxSnapshotsPerFrame, captureBudgetNanosOverride, burstMode);
+    }
+
+    public int pumpMainThreadSnapshots(
+            ClientLevel level, double camX, double camY, double camZ, double dtSeconds,
+            int seedRadiusChunks, float[] clipmapRingRadiiBlocks, TerrainCoordinator coordinator,
+            MacroMaskRegistry cutoutAlphaMaskRegistry, ResourcePackAssetContext assetContext,
+            int maxSnapshotsPerFrame, long captureBudgetNanosOverride, boolean burstMode) {
         if (level == null || coordinator == null || assetContext == null) {
             return 0;
         }
@@ -646,8 +655,7 @@ public final class CowSectionStreamDriver {
         int liveRd = Math.max(4, seedRadiusChunks);
         scheduler.setMaxStreamingDistanceSections(liveRd + 1);
         scheduler.updateCamera(camX, camY, camZ, dtSeconds, clipmapRingRadiiBlocks);
-        boolean warmBudgetCapped = captureBudgetNanosOverride > 0L
-                && captureBudgetNanosOverride <= MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS;
+        boolean warmBudgetCapped = !burstMode;
         long unlitDrainBudgetNanos = warmBudgetCapped
                 ? WARM_UNLIT_DRAIN_BUDGET_NANOS
                 : (captureBudgetNanosOverride > 0L ? Math.min(captureBudgetNanosOverride / 3L, 350_000L) : 0L);
@@ -916,9 +924,8 @@ public final class CowSectionStreamDriver {
             }
         }
             maybeRunProactiveOuterRingArchive(
-                    level, camSecX, camSecZ, outerRingMinCheb, liveRd, burstBacklog,
-                    coordinator, assetContext, diskCache, compileStartNanos,
-                    warmBudgetCapped ? round1BreakNanos : captureBudgetNanos);
+                    level, camSecX, camSecZ, outerRingMinCheb, liveRd,
+                    coordinator, assetContext, diskCache, compileStartNanos, captureBudgetNanos);
         } finally {
             FrameLightLayerCache.endFrame();
         }
@@ -965,7 +972,7 @@ public final class CowSectionStreamDriver {
     }
 
     private void maybeRunProactiveOuterRingArchive(
-            ClientLevel level, int camSecX, int camSecZ, int outerRingMinCheb, int liveRd, boolean burstBacklog,
+            ClientLevel level, int camSecX, int camSecZ, int outerRingMinCheb, int liveRd,
             TerrainCoordinator coordinator, ResourcePackAssetContext assetContext, VclodRegionDiskCache diskCache,
             long compileStartNanos, long budgetCeilingNanos) {
         if (diskCache == null || coordinator.queuedCodecTaskCount() >= PROACTIVE_LOD1_LOW_QUEUE_THRESHOLD) {
@@ -976,15 +983,11 @@ public final class CowSectionStreamDriver {
             return;
         }
         long proactiveBudgetNanos = Math.min(PROACTIVE_LOD1_CAPTURE_BUDGET_NANOS, spareAfterPoll);
-        boolean calmInteriorBackfill = !burstBacklog
-                && scheduler.residency().dirtyCount() < BURST_DIRTY_BACKLOG_THRESHOLD;
-        int maxRegionWarms = (calmInteriorBackfill
-                && scheduler.velocityPredictor().speedBlocksPerSec() < STATIONARY_UNLIT_DRAIN_SPEED_THRESHOLD)
-                ? 2 : 0;
+        boolean calmInteriorBackfill = scheduler.unrenderedSurfaceDirtyCount() < CALM_INTERIOR_BACKFILL_SURFACE_THRESHOLD;
         proactiveArchivePlanner.runProactiveSweep(
                 camSecX, camSecZ, outerRingMinCheb, Math.max(outerRingMinCheb, liveRd - 1),
                 calmInteriorBackfill, PROACTIVE_OUTER_RING_PROBES_PER_FRAME, MAX_PROACTIVE_LOD1_COLUMNS_PER_FRAME,
-                maxRegionWarms, Util::getNanos, Util.getNanos(), proactiveBudgetNanos,
+                2, Util::getNanos, Util.getNanos(), proactiveBudgetNanos,
                 (cx, cz, allowWarm) -> probeAndArchiveProactiveColumn(
                         level, cx, cz, allowWarm, coordinator, assetContext, diskCache));
     }
@@ -1176,33 +1179,6 @@ public final class CowSectionStreamDriver {
             long coordinatorEpoch,
             long sectionKey,
             boolean forceRefreshCache,
-            CowSectionSnapshot snapshot,
-            BlockStateDescriptorTable descriptors,
-            VclodRegionDiskCache diskCache) {
-        scheduleLiveLod1Archive(
-                coordinator, coordinatorEpoch, sectionKey, forceRefreshCache, false, false,
-                snapshot, descriptors, diskCache);
-    }
-
-    static void scheduleLiveLod1Archive(
-            TerrainCoordinator coordinator,
-            long coordinatorEpoch,
-            long sectionKey,
-            boolean forceRefreshCache,
-            boolean allowTombstoneOnAir,
-            CowSectionSnapshot snapshot,
-            BlockStateDescriptorTable descriptors,
-            VclodRegionDiskCache diskCache) {
-        scheduleLiveLod1Archive(
-                coordinator, coordinatorEpoch, sectionKey, forceRefreshCache, allowTombstoneOnAir, allowTombstoneOnAir,
-                snapshot, descriptors, diskCache);
-    }
-
-    static void scheduleLiveLod1Archive(
-            TerrainCoordinator coordinator,
-            long coordinatorEpoch,
-            long sectionKey,
-            boolean forceRefreshCache,
             boolean allowTombstoneOnAir,
             boolean diskSyncEdit,
             CowSectionSnapshot snapshot,
@@ -1283,16 +1259,16 @@ public final class CowSectionStreamDriver {
         }
         int cx = chunk.getPos().x();
         int cz = chunk.getPos().z();
+        if (diskCache.isColumnKnownBackedByLod1(cx, cz)) {
+            return false;
+        }
         if (requireAllFourNeighbors && !hasAllFourCardinalNeighborsLoaded(level, cx, cz)) {
             return false;
         }
         int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
         int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
-        if (!diskCache.isLod1RegionLoadedInRam(rx, rz)) {
+        if (!diskCache.isLod1RegionLoadedInRam(rx, rz) && !diskCache.isColumnKnownMissingLod1(cx, cz)) {
             diskCache.requestAsyncLod1RegionLoad(rx, rz);
-            return false;
-        }
-        if (diskCache.hasLoadedColumnLod1Data(cx, cz)) {
             return false;
         }
         if (!isColumnLightReady(level, cx, cz)) {
@@ -1584,9 +1560,12 @@ public final class CowSectionStreamDriver {
         if (diskCache == null) {
             return true;
         }
-        if (diskCache.hasLoadedColumnLod1Data(cx, cz)
+        if (diskCache.isColumnKnownBackedByLod1(cx, cz)
                 || inFlightArchiveColumns.contains(PackedNodeKey.columnKey(0, cx, cz))) {
             return true;
+        }
+        if (diskCache.isColumnKnownMissingLod1(cx, cz)) {
+            return false;
         }
         int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
         int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
@@ -1601,13 +1580,13 @@ public final class CowSectionStreamDriver {
             TerrainCoordinator coordinator,
             ResourcePackAssetContext assetContext,
             VclodRegionDiskCache diskCache) {
-        if (diskCache.hasLoadedColumnLod1Data(cx, cz)
+        if (diskCache.isColumnKnownBackedByLod1(cx, cz)
                 || inFlightArchiveColumns.contains(PackedNodeKey.columnKey(0, cx, cz))) {
             return ProactiveColumnArchivePlanner.ProbeOutcome.ALREADY_BACKED;
         }
         int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
         int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
-        if (!diskCache.isLod1RegionLoadedInRam(rx, rz)) {
+        if (!diskCache.isLod1RegionLoadedInRam(rx, rz) && !diskCache.isColumnKnownMissingLod1(cx, cz)) {
             if (allowRegionWarm) {
                 diskCache.requestAsyncLod1RegionLoad(rx, rz);
                 return ProactiveColumnArchivePlanner.ProbeOutcome.UNLOADED_REGION_WARMED;
@@ -1627,33 +1606,9 @@ public final class CowSectionStreamDriver {
         return ProactiveColumnArchivePlanner.ProbeOutcome.SKIPPED_NOT_READY;
     }
 
-    /**
-     * Builds camera-centered {@code (dx, dz)} offsets in {@code [-radiusChunks..radiusChunks]^2}
-     * sorted radially outward by ascending Euclidean squared distance (then Chebyshev ring, then
-     * coordinate order) so initial world seeding &amp; unfreeze expand as a true radial star-burst.
-     */
-    static long[] buildRadialOffsets(int radiusChunks) {
-        int r = Math.max(0, radiusChunks);
-        int side = (2 * r) + 1;
-        long[] packed = new long[side * side];
-        int idx = 0;
-        for (int dz = -r; dz <= r; dz++) {
-            for (int dx = -r; dx <= r; dx++) {
-                long distSq = (long) dx * dx + (long) dz * dz;
-                packed[idx++] = (distSq << 32) | ((long) (dx + r) << 16) | (dz + r);
-            }
-        }
-        Arrays.sort(packed);
-        return packed;
-    }
-
-    static int unpackRadialDx(long packed, int radiusChunks) {
-        return ((int) ((packed >>> 16) & 0xFFFFL)) - radiusChunks;
-    }
-
-    static int unpackRadialDz(long packed, int radiusChunks) {
-        return ((int) (packed & 0xFFFFL)) - radiusChunks;
-    }
+    static long[] buildRadialOffsets(int radiusChunks) { return ProactiveColumnArchivePlanner.buildRadialOffsets(radiusChunks); }
+    static int unpackRadialDx(long packed, int radiusChunks) { return ProactiveColumnArchivePlanner.unpackRadialDx(packed, radiusChunks); }
+    static int unpackRadialDz(long packed, int radiusChunks) { return ProactiveColumnArchivePlanner.unpackRadialDz(packed, radiusChunks); }
 
     private void seedLoadedChunksOnce(ClientLevel level, double camX, double camZ, int radiusChunks) {
         int camCx = Math.floorDiv((int) Math.floor(camX), 16);
@@ -1678,13 +1633,16 @@ public final class CowSectionStreamDriver {
                     int sy = levelMinSecY + i;
                     if (topNonAirSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
                         topNonAirSy = sy;
+                        scheduler.setColumnTopSectionY(cx, cz, topNonAirSy);
                     }
                     if (lightReady) {
                         scheduler.onSectionDirty(cx, sy, cz, WorldSectionResidencyTable.DIRTY_GEO);
                     }
                 }
             }
-            scheduler.setColumnTopSectionY(cx, cz, topNonAirSy);
+            if (topNonAirSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
+                scheduler.setColumnTopSectionY(cx, cz, topNonAirSy);
+            }
             if (lightReady) {
                 seedColumnEmptyMaskFromSections(cx, cz, levelMinSecY, sections);
             } else {

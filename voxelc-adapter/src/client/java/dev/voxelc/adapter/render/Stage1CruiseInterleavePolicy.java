@@ -25,6 +25,8 @@ final class Stage1CruiseInterleavePolicy {
     static final double STATIONARY_L0_CATCHUP_MAX_SPEED_MPS = 4.0;
     /** Minimum in-range dirty {@code L0} sections required alongside {@code dirtyCount > 512} to engage catch-up. */
     static final int STATIONARY_L0_CATCHUP_DIRTY_THRESHOLD = 256;
+    /** In-range unrendered visible surface threshold unlocking {@link Stage1Regime#CATCHUP_BURST} without cave false-triggers. */
+    static final int COLD_UNRENDERED_SURFACE_BURST_THRESHOLD = 256;
     /** Cold horizon archive/near-ring backlog ({@code > 32} pending jobs) bypassing calm cruise interleaving to {@code RUN_BOTH + FULL}. */
     static final int COLD_HORIZON_BACKLOG_BYPASS_THRESHOLD = 32;
     /** Retained column count above which the solver/handoff phase takes immediate priority during cruise. */
@@ -47,8 +49,15 @@ final class Stage1CruiseInterleavePolicy {
     private static final long VERTICAL_MOVE_HOLD_NANOS = 500_000_000L;
     private static final double STATIONARY_HORIZ_SPEED_EPS = 0.5;
     private static final long WORLD_JOIN_ARM_TIMEOUT_NANOS = 4_000_000_000L;
-    static final int MAX_BOOTSTRAP_VIEW_CENTER_ANCHOR_FRAMES = 15;
+    static final int MAX_BOOTSTRAP_VIEW_CENTER_ANCHOR_FRAMES = 60;
     private static final int BOOTSTRAP_ANCHOR_MIN_CHEB_CHUNKS = 8;
+
+    /** Unified top-level Stage-1 operating regime driving both interleaving and RT budgets. */
+    enum Stage1Regime {
+        CALM_INTERLEAVED,
+        CATCHUP_BURST,
+        PRESSURE_RECOVERY
+    }
 
     private enum CatchupLatchState {
         IDLE,
@@ -187,6 +196,44 @@ final class Stage1CruiseInterleavePolicy {
         return verticalMoveUntilNanos != Long.MIN_VALUE
                 && lastSpeedSampleNanos != Long.MIN_VALUE
                 && lastSpeedSampleNanos < verticalMoveUntilNanos;
+    }
+
+    /** Returns {@code true} while the 12s post-fast-flight burst hold is active. */
+    boolean isFastFlightHoldActive() {
+        return fastFlightBypassUntilNanos != Long.MIN_VALUE
+                && lastSpeedSampleNanos != Long.MIN_VALUE
+                && lastSpeedSampleNanos < fastFlightBypassUntilNanos;
+    }
+
+    /**
+     * Resolves the unified {@link Stage1Regime} so phase interleaving, Stage-1 RT deadline,
+     * snapshot burst mode, and solver ceiling stay strictly synchronized.
+     */
+    Stage1Regime resolveRegime(
+            boolean streamingFrozen,
+            boolean initialBootstrap,
+            boolean inTeleportGrace,
+            double maxArenaUtil,
+            double horizSpeedMps,
+            boolean hasHighPrioDirty,
+            boolean surfaceBacklogBurst,
+            int horizonBacklogCount) {
+        if (maxArenaUtil >= VmaRegionArena.PRESSURE_LOW_WATER) {
+            return Stage1Regime.PRESSURE_RECOVERY;
+        }
+        if (streamingFrozen) {
+            return Stage1Regime.CALM_INTERLEAVED;
+        }
+        if (initialBootstrap
+                || inTeleportGrace
+                || hasHighPrioDirty
+                || horizSpeedMps >= FAST_BYPASS_SPEED_MPS
+                || isFastFlightHoldActive()
+                || surfaceBacklogBurst
+                || horizonBacklogCount > COLD_HORIZON_BACKLOG_BYPASS_THRESHOLD) {
+            return Stage1Regime.CATCHUP_BURST;
+        }
+        return Stage1Regime.CALM_INTERLEAVED;
     }
 
     /**

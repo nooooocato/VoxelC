@@ -415,4 +415,46 @@ final class Stage1CruiseInterleavePolicyTest {
         assertFalse(Stage1CruiseInterleavePolicy.isHeavyColdDirtyStorm(false, false, VmaRegionArena.PRESSURE_LOW_WATER, 6_000, stormFloor, true));
         assertFalse(Stage1CruiseInterleavePolicy.isHeavyColdDirtyStorm(false, false, 0.35, 6_000, stormFloor, false));
     }
+
+    @Test
+    void unifiedStage1RegimeKeepsWarmCruiseCalmAndSynchronizesBurstAndPressureRecovery() {
+        Stage1CruiseInterleavePolicy policy = new Stage1CruiseInterleavePolicy();
+        // Warm 30 m/s cruise (no unrendered surface burst, horizon backlog <= 32, VRAM < 75%) -> CALM_INTERLEAVED.
+        assertEquals(Stage1CruiseInterleavePolicy.Stage1Regime.CALM_INTERLEAVED,
+                policy.resolveRegime(false, false, false, 0.42, 30.0, false, false, 16));
+        assertEquals(Stage1CruiseInterleavePolicy.Stage1Regime.CALM_INTERLEAVED,
+                policy.resolveRegime(true, false, false, 0.42, 90.0, false, true, 64),
+                "Frozen streaming under normal VRAM pressure stays CALM_INTERLEAVED");
+
+        // VRAM pressure >= 75% overrides everything into PRESSURE_RECOVERY.
+        assertEquals(Stage1CruiseInterleavePolicy.Stage1Regime.PRESSURE_RECOVERY,
+                policy.resolveRegime(false, true, true, VmaRegionArena.PRESSURE_LOW_WATER, 90.0, true, true, 64));
+
+        // Unrendered surface burst, fast speed >= 38 m/s, bootstrap, teleport, high-prio edit, or >32 horizon backlog -> CATCHUP_BURST.
+        assertEquals(Stage1CruiseInterleavePolicy.Stage1Regime.CATCHUP_BURST,
+                policy.resolveRegime(false, false, false, 0.42, 0.0, false, true, 0));
+        assertEquals(Stage1CruiseInterleavePolicy.Stage1Regime.CATCHUP_BURST,
+                policy.resolveRegime(false, false, false, 0.42, 38.0, false, false, 0));
+        assertEquals(Stage1CruiseInterleavePolicy.Stage1Regime.CATCHUP_BURST,
+                policy.resolveRegime(false, true, false, 0.42, 0.0, false, false, 0));
+        assertEquals(Stage1CruiseInterleavePolicy.Stage1Regime.CATCHUP_BURST,
+                policy.resolveRegime(false, false, true, 0.42, 0.0, false, false, 0));
+        assertEquals(Stage1CruiseInterleavePolicy.Stage1Regime.CATCHUP_BURST,
+                policy.resolveRegime(false, false, false, 0.42, 0.0, true, false, 0));
+        assertEquals(Stage1CruiseInterleavePolicy.Stage1Regime.CATCHUP_BURST,
+                policy.resolveRegime(false, false, false, 0.42, 0.0, false, false,
+                        Stage1CruiseInterleavePolicy.COLD_HORIZON_BACKLOG_BYPASS_THRESHOLD + 1));
+
+        // 12 s post-fast-flight hold keeps Stage1Regime in CATCHUP_BURST even after camera stops (horizSpeed == 0)!
+        long t = 1_000_000_000L;
+        policy.updateHorizontalSpeed(0.0, 0.0, t);
+        policy.updateHorizontalSpeed(0.0, 9.0, t + 100_000_000L);
+        assertTrue(policy.isFastFlightHoldActive());
+        double stoppedSpeed = policy.updateHorizontalSpeed(0.0, 9.0, t + 2_000_000_000L);
+        assertTrue(stoppedSpeed < Stage1CruiseInterleavePolicy.FAST_BYPASS_SPEED_MPS);
+        assertTrue(policy.isFastFlightHoldActive());
+        assertEquals(Stage1CruiseInterleavePolicy.Stage1Regime.CATCHUP_BURST,
+                policy.resolveRegime(false, false, false, 0.42, stoppedSpeed, false, false, 0),
+                "Active 12s fast-flight hold must keep Stage1Regime in CATCHUP_BURST during settle pause");
+    }
 }

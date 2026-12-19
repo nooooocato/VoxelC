@@ -91,8 +91,14 @@ public abstract class ClientChunkCacheMixin {
             return;
         }
         ClientChunkCache self = (ClientChunkCache) (Object) this;
+        int shiftCheb = Math.max(Math.abs(newX - prevX), Math.abs(newZ - prevZ));
+        long budgetNanos = shiftCheb >= 4 ? 3_000_000L : 800_000L;
+        long startNanos = System.nanoTime();
         LiveColumnArchivePolicy.forEachOutOfRangeColumnOnViewCenterShift(
                 prevX, prevZ, newX, newZ, this.voxelc$storageRadius, (cx, cz) -> {
+                    if ((System.nanoTime() - startNanos) >= budgetNanos) {
+                        return;
+                    }
                     LevelChunk chunk = self.getChunk(cx, cz, ChunkStatus.FULL, false);
                     if (chunk != null) {
                         ClientFrameLifecycleBridge.onChunkPreTeleportArchive(this.level, chunk);

@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.world;
 
+import java.util.Arrays;
 import java.util.function.LongSupplier;
 
 /**
@@ -109,8 +110,8 @@ final class ProactiveColumnArchivePlanner {
             }
             int idx = Math.floorMod(interiorCursor++, totalInterior);
             long packed = offsets[idx];
-            int dx = CowSectionStreamDriver.unpackRadialDx(packed, interiorMaxRadius);
-            int dz = CowSectionStreamDriver.unpackRadialDz(packed, interiorMaxRadius);
+            int dx = unpackRadialDx(packed, interiorMaxRadius);
+            int dz = unpackRadialDz(packed, interiorMaxRadius);
             ProbeOutcome outcome = probe.probe(camCx + dx, camCz + dz, regionWarms < maxRegionWarms);
             if (outcome == ProbeOutcome.SUBMITTED) {
                 submitted++;
@@ -123,10 +124,38 @@ final class ProactiveColumnArchivePlanner {
 
     private long[] ensureInteriorRadialOffsets(int radius) {
         if (cachedInteriorRadius != radius) {
-            cachedInteriorOffsets = CowSectionStreamDriver.buildRadialOffsets(radius);
+            cachedInteriorOffsets = buildRadialOffsets(radius);
             cachedInteriorRadius = radius;
             interiorCursor = 0;
         }
         return cachedInteriorOffsets;
+    }
+
+    /**
+     * Builds camera-centered {@code (dx, dz)} offsets in {@code [-radiusChunks..radiusChunks]^2}
+     * sorted radially outward by ascending Euclidean squared distance so seeding and interior
+     * backfill expand as a true radial star-burst.
+     */
+    static long[] buildRadialOffsets(int radiusChunks) {
+        int r = Math.max(0, radiusChunks);
+        int side = (2 * r) + 1;
+        long[] packed = new long[side * side];
+        int idx = 0;
+        for (int dz = -r; dz <= r; dz++) {
+            for (int dx = -r; dx <= r; dx++) {
+                long distSq = (long) dx * dx + (long) dz * dz;
+                packed[idx++] = (distSq << 32) | ((long) (dx + r) << 16) | (dz + r);
+            }
+        }
+        Arrays.sort(packed);
+        return packed;
+    }
+
+    static int unpackRadialDx(long packed, int radiusChunks) {
+        return ((int) ((packed >>> 16) & 0xFFFFL)) - radiusChunks;
+    }
+
+    static int unpackRadialDz(long packed, int radiusChunks) {
+        return ((int) (packed & 0xFFFFL)) - radiusChunks;
     }
 }

@@ -133,7 +133,7 @@ public final class CowSectionStreamDriver {
     private int minSecY = -4;
     private int maxSecY = 20;
     private boolean initialWorldSeeded;
-    private int proactiveRingCursor;
+    private final ProactiveColumnArchivePlanner proactiveArchivePlanner = new ProactiveColumnArchivePlanner();
     /** Zero-allocation predicate querying whether {@code (sx, sy, sz)} already owns a GPU section slot. */
     @FunctionalInterface
     public interface ResidentSectionPredicate {
@@ -546,7 +546,7 @@ public final class CowSectionStreamDriver {
     public void requestFullReseed() { initialWorldSeeded = false; }
     public void onWorldReset() {
         initialWorldSeeded = false;
-        proactiveRingCursor = 0;
+        proactiveArchivePlanner.reset();
         knownLightReadyColumns.clear();
         unlitLoadedColumns.clear();
         unlitColumnFirstSeenStep.clear();
@@ -916,7 +916,7 @@ public final class CowSectionStreamDriver {
             }
         }
             maybeRunProactiveOuterRingArchive(
-                    level, camSecX, camSecZ, outerRingMinCheb, liveRd,
+                    level, camSecX, camSecZ, outerRingMinCheb, liveRd, burstBacklog,
                     coordinator, assetContext, diskCache, compileStartNanos,
                     warmBudgetCapped ? round1BreakNanos : captureBudgetNanos);
         } finally {
@@ -965,7 +965,7 @@ public final class CowSectionStreamDriver {
     }
 
     private void maybeRunProactiveOuterRingArchive(
-            ClientLevel level, int camSecX, int camSecZ, int outerRingMinCheb, int liveRd,
+            ClientLevel level, int camSecX, int camSecZ, int outerRingMinCheb, int liveRd, boolean burstBacklog,
             TerrainCoordinator coordinator, ResourcePackAssetContext assetContext, VclodRegionDiskCache diskCache,
             long compileStartNanos, long budgetCeilingNanos) {
         if (diskCache == null || coordinator.queuedCodecTaskCount() >= PROACTIVE_LOD1_LOW_QUEUE_THRESHOLD) {
@@ -976,10 +976,17 @@ public final class CowSectionStreamDriver {
             return;
         }
         long proactiveBudgetNanos = Math.min(PROACTIVE_LOD1_CAPTURE_BUDGET_NANOS, spareAfterPoll);
-        proactiveArchiveOuterRingColumns(
-                level, camSecX, camSecZ, outerRingMinCheb, Math.max(outerRingMinCheb, liveRd - 1),
-                coordinator, assetContext, diskCache, MAX_PROACTIVE_LOD1_COLUMNS_PER_FRAME,
-                Util.getNanos(), proactiveBudgetNanos);
+        boolean calmInteriorBackfill = !burstBacklog
+                && scheduler.residency().dirtyCount() < BURST_DIRTY_BACKLOG_THRESHOLD;
+        int maxRegionWarms = (calmInteriorBackfill
+                && scheduler.velocityPredictor().speedBlocksPerSec() < STATIONARY_UNLIT_DRAIN_SPEED_THRESHOLD)
+                ? 2 : 0;
+        proactiveArchivePlanner.runProactiveSweep(
+                camSecX, camSecZ, outerRingMinCheb, Math.max(outerRingMinCheb, liveRd - 1),
+                calmInteriorBackfill, PROACTIVE_OUTER_RING_PROBES_PER_FRAME, MAX_PROACTIVE_LOD1_COLUMNS_PER_FRAME,
+                maxRegionWarms, Util::getNanos, Util.getNanos(), proactiveBudgetNanos,
+                (cx, cz, allowWarm) -> probeAndArchiveProactiveColumn(
+                        level, cx, cz, allowWarm, coordinator, assetContext, diskCache));
     }
 
     @FunctionalInterface
@@ -1586,57 +1593,38 @@ public final class CowSectionStreamDriver {
         return !diskCache.isLod1RegionLoadedInRam(rx, rz);
     }
 
-    private void proactiveArchiveOuterRingColumns(
+    private ProactiveColumnArchivePlanner.ProbeOutcome probeAndArchiveProactiveColumn(
             ClientLevel level,
-            int camCx,
-            int camCz,
-            int minRingCheb,
-            int maxRingCheb,
+            int cx,
+            int cz,
+            boolean allowRegionWarm,
             TerrainCoordinator coordinator,
             ResourcePackAssetContext assetContext,
-            VclodRegionDiskCache diskCache,
-            int maxColumnsToSubmit,
-            long proactiveStartNanos,
-            long proactiveBudgetNanos) {
-        if (maxColumnsToSubmit <= 0 || maxRingCheb < minRingCheb || proactiveBudgetNanos <= 0L) {
-            return;
+            VclodRegionDiskCache diskCache) {
+        if (diskCache.hasLoadedColumnLod1Data(cx, cz)
+                || inFlightArchiveColumns.contains(PackedNodeKey.columnKey(0, cx, cz))) {
+            return ProactiveColumnArchivePlanner.ProbeOutcome.ALREADY_BACKED;
         }
-        int submitted = 0;
-        int ringSpan = maxRingCheb - minRingCheb + 1;
-        for (int probe = 0; probe < PROACTIVE_OUTER_RING_PROBES_PER_FRAME && submitted < maxColumnsToSubmit; probe++) {
-            if ((Util.getNanos() - proactiveStartNanos) >= proactiveBudgetNanos) {
-                break;
+        int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
+        int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
+        if (!diskCache.isLod1RegionLoadedInRam(rx, rz)) {
+            if (allowRegionWarm) {
+                diskCache.requestAsyncLod1RegionLoad(rx, rz);
+                return ProactiveColumnArchivePlanner.ProbeOutcome.UNLOADED_REGION_WARMED;
             }
-            int cursor = proactiveRingCursor++;
-            int r = minRingCheb + Math.floorMod(cursor, ringSpan);
-            int perimeter = Math.max(1, 8 * r);
-            int idx = Math.floorMod(cursor / ringSpan, perimeter);
-            int side = idx / (2 * r);
-            int off = (idx % (2 * r)) - r;
-            int dx;
-            int dz;
-            switch (side) {
-                case 0 -> { dx = off; dz = -r; }
-                case 1 -> { dx = r; dz = off; }
-                case 2 -> { dx = -off; dz = r; }
-                default -> { dx = -r; dz = -off; }
-            }
-            int cx = camCx + dx;
-            int cz = camCz + dz;
-            if (isColumnLod1AlreadyBackedOrPending(diskCache, cx, cz)) {
-                continue;
-            }
-            int topSy = scheduler.residency().columnTopSectionY(cx, cz);
-            if (topSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
-                    && scheduler.residency().isColumnSurfaceCapPending(cx, cz, topSy)) {
-                continue;
-            }
-            LevelChunk chunk = level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
-            if (chunk != null
-                    && archiveColumnAtomicIfMissing(level, chunk, coordinator, assetContext, diskCache, true)) {
-                submitted++;
-            }
+            return ProactiveColumnArchivePlanner.ProbeOutcome.ALREADY_BACKED;
         }
+        int topSy = scheduler.residency().columnTopSectionY(cx, cz);
+        if (topSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
+                && scheduler.residency().isColumnSurfaceCapPending(cx, cz, topSy)) {
+            return ProactiveColumnArchivePlanner.ProbeOutcome.SKIPPED_NOT_READY;
+        }
+        LevelChunk chunk = level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
+        if (chunk != null
+                && archiveColumnAtomicIfMissing(level, chunk, coordinator, assetContext, diskCache, true)) {
+            return ProactiveColumnArchivePlanner.ProbeOutcome.SUBMITTED;
+        }
+        return ProactiveColumnArchivePlanner.ProbeOutcome.SKIPPED_NOT_READY;
     }
 
     /**

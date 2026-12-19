@@ -48,6 +48,11 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
     }
 
     @Override
+    public boolean hasAnyFine1mData() {
+        return diskCache.hasAnyFine1mData();
+    }
+
+    @Override
     public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
         long canonical = PackedNodeKey.stripTier(canonicalNodeKey);
         int shift = PackedNodeKey.nodeShift(canonical);

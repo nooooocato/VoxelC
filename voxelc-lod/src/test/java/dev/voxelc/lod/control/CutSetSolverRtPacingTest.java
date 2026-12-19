@@ -243,8 +243,9 @@ final class CutSetSolverRtPacingTest {
                 l2Ny0Tiered, PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false);
 
         for (int i = 0; i < 4_500; i++) {
-            long filler = PackedNodeKey.withTier(PackedNodeKey.packLod0(100 + (i % 64), 0, i / 64), ResidencyTier.L1_2M);
-            cache.registerResident(new UploadTicket(filler, 1, 0, false, false, false, 8, 0, 1L),
+            ResidencyTier fillerTier = i == 0 ? ResidencyTier.L1_1M : ResidencyTier.L1_2M;
+            long filler = PackedNodeKey.withTier(PackedNodeKey.packLod0(100 + (i % 64), 0, i / 64), fillerTier);
+            cache.registerResident(new UploadTicket(filler, 1, 0, i == 0, false, false, 8, 0, 1L),
                     PyramidResidencyCache.NO_PARENT, PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false);
         }
 
@@ -1123,5 +1124,69 @@ final class CutSetSolverRtPacingTest {
                 "L0_MASK_RECONCILE_ONLY must still honor urgent pressure-driven coarsening");
         assertTrue(pacing.shouldDeferRefineForCruisePhaseOrBudget(false, false, 0, 0L, 0L),
                 "L0_MASK_RECONCILE_ONLY must defer non-urgent refinement");
+    }
+
+    @Test
+    void pure2mWorldsSkipFine1mCoarsenAndRefineScansInO1WithoutRamLoadInvalidation() {
+        PyramidResidencyCache cache = new PyramidResidencyCache();
+        for (int cx = 14; cx < 20; cx++) {
+            long tiered = PackedNodeKey.withTier(PackedNodeKey.pack(0, cx, 4, 0), ResidencyTier.L1_2M);
+            cache.registerResident(new UploadTicket(tiered, 1, 0, false, false, false, 8, 0, 1L),
+                    PyramidResidencyCache.NO_PARENT, PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false);
+        }
+        assertEquals(0, cache.activeL1_1mCount());
+        int[] hasFine1mLookups = {0};
+        long[] ramGen = {1L};
+        boolean[] anyFine1m = {false};
+        PyramidDataSource ds = new PyramidDataSource() {
+            @Override public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                if (tier == ResidencyTier.L1_1M) {
+                    hasFine1mLookups[0]++;
+                    return false;
+                }
+                return true;
+            }
+            @Override public int deltaXzU8(long canonicalNodeKey) { return 0; }
+            @Override public int deltaYU8(long canonicalNodeKey) { return 0; }
+            @Override public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) { return 8; }
+            @Override public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) { return 0; }
+            @Override public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalNodeKey) { return null; }
+            @Override public boolean hasAnyFine1mData() { return anyFine1m[0]; }
+            @Override public long dataRevision() { return 1L; }
+            @Override public long ramLoadGeneration() { return ramGen[0]; }
+        };
+        LodDesiredField.CameraFieldInput c = cam(0.0, 0.0, 12, 128, 4, true);
+        LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(c);
+        CutSetSolverPacingState pacing = new CutSetSolverPacingState();
+        DualWatermarkPressureController.ControlDirective calmDir =
+                new DualWatermarkPressureController.ControlDirective(
+                        1L, false, false, false, 64, 0, true, true, 0.40, 0.40, 1.0);
+        PrimitiveLongHashSet emptySet = new PrimitiveLongHashSet(4);
+
+        // 1) Coarsen Pass 2 skips denseEntries in O(1) when activeL1_1mCount == 0.
+        CutSetTreeQueries.collectCoarsenCandidates(
+                cache, c, radii, ColumnEmptyMaskView.EMPTY, ds, calmDir, pacing, 0L,
+                new PrimitiveLongList(), new LodDesiredField.MutableDesiredNodeResult(),
+                emptySet, emptySet, new boolean[1]);
+        assertEquals(0, pacing.coarsenRemainingInCycle(),
+                "Zero active L1_1M nodes must short-circuit fine1m coarsen scan in O(1)");
+
+        // 2) Refine Phase B skips allEntries in O(1) when hasAnyFine1mData() == false.
+        CutSetTreeQueries.collectRefineCandidates(
+                cache, c, radii, ds, ds.readableDataVersion(), pacing, 0L, emptySet, emptySet);
+        assertEquals(0, hasFine1mLookups[0],
+                "hasAnyFine1mData()==false must skip all L1_1M probes in O(1)");
+
+        // 3) Even when hasAnyFine1mData()==true, unrelated ramLoadGeneration bumps MUST NOT invalidate missingFine1mRev!
+        anyFine1m[0] = true;
+        CutSetTreeQueries.collectRefineCandidates(
+                cache, c, radii, ds, ds.readableDataVersion(), pacing, 0L, emptySet, emptySet);
+        int afterFirst = hasFine1mLookups[0];
+        assertTrue(afterFirst > 0);
+        ramGen[0] = 42L; // unrelated distant page async load
+        CutSetTreeQueries.collectRefineCandidates(
+                cache, c, radii, ds, ds.readableDataVersion(), pacing, 0L, emptySet, emptySet);
+        assertEquals(afterFirst, hasFine1mLookups[0],
+                "Unrelated ramLoadGeneration bump must NOT invalidate already-loaded-in-RAM missingFine1mRev");
     }
 }

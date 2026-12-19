@@ -754,6 +754,10 @@ public final class PyramidResidencyCache {
         return Collections.unmodifiableList(out);
     }
 
+    int activeL1_1mCount() {
+        return activeL1_1mCount;
+    }
+
     /** Returns an immutable aggregate telemetry snapshot for debug/inspector endpoints. */
     public CacheTelemetrySnapshot telemetrySnapshot() {
         return new CacheTelemetrySnapshot(

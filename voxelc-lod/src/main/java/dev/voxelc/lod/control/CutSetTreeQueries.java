@@ -128,7 +128,13 @@ final class CutSetTreeQueries {
         boolean hasZoomCleanup = cache.activeZoomExtraSlots() > 0
                 && (!camera.zoomActive() || cache.activeZoomExtraSlots() > LodDesiredField.MAX_EXTRA_ZOOM_SLOTS);
         int dormantCap = pacing != null ? pacing.beginDormantSuperCoarsenSlice(dormantCount, vramPressure) : dormantCount;
-        int scanCap = pacing != null ? pacing.beginCoarsenSlice(n, vramPressure) : n;
+        boolean hasActiveFine1m = cache.activeL1_1mCount() > 0;
+        int scanCap = !hasActiveFine1m
+                ? 0
+                : (pacing != null ? pacing.beginCoarsenSlice(n, vramPressure) : n);
+        if (!hasActiveFine1m && pacing != null) {
+            pacing.clearFine1mCoarsenCycle();
+        }
         boolean rollingDormant = pacing != null && dormantCap > 0 && dormantCap < dormantCount;
         boolean rollingSlice = pacing != null && scanCap > 0 && scanCap < n;
         boolean anyRolling = rollingDormant || rollingSlice;
@@ -773,18 +779,44 @@ final class CutSetTreeQueries {
         }
 
         // Phase B: Rolling scan over allEntries() strictly for optional L1_2M -> L1_1M fine1m polish.
-        boolean allowFine1m = camera.allowFine1m() && !skipOptionalFine1m;
-        if (!allowFine1m) {
+        if (!camera.allowFine1m() || skipOptionalFine1m || !dataSource.hasAnyFine1mData()) {
             if (pacing != null) {
                 pacing.clearFine1mRefineCycle();
             }
             return candidates;
         }
+        collectFine1mRefineCandidates(
+                entries, n, camera, radii, dataSource, dataRev, pacing,
+                zoomActive, scanStartNs, scanBudgetNs, checkFloor, checkMask,
+                retireSet, hideSet, retireEmpty, hideEmpty, desiredScratch, candidates);
+        return candidates;
+    }
+
+    private static void collectFine1mRefineCandidates(
+            List<PyramidResidencyCache.NodeEntry> entries,
+            int n,
+            LodDesiredField.CameraFieldInput camera,
+            LodDesiredField.BaselineRingRadii radii,
+            PyramidDataSource dataSource,
+            long dataRev,
+            CutSetSolverPacingState pacing,
+            boolean zoomActive,
+            long scanStartNs,
+            long scanBudgetNs,
+            int checkFloor,
+            int checkMask,
+            PrimitiveLongHashSet retireSet,
+            PrimitiveLongHashSet hideSet,
+            boolean retireEmpty,
+            boolean hideEmpty,
+            LodDesiredField.MutableDesiredNodeResult desiredScratch,
+            List<CutSetMaskSolver.RefineCandidate> candidates) {
         int scanCap = pacing != null ? pacing.beginRefineSlice(n, zoomActive) : n;
         boolean rollingSlice = pacing != null && scanCap > 0 && scanCap < n;
         int start = rollingSlice ? Math.floorMod(pacing.refineCursor(), n) : 0;
         double r1FineMax = Math.min(radii.r1Fine1mBlocks(), radii.r0Blocks() + 96.0);
         double r1FineMaxSq = r1FineMax * r1FineMax;
+        long fine1mWriteRev = dataSource.dataRevision();
 
         int scanned = 0;
         for (; scanned < scanCap; scanned++) {
@@ -806,43 +838,46 @@ final class CutSetTreeQueries {
             if (!zoomActive && CutSetMaskSolver.nearestHorizDistSq(e.canonicalKey, camera) > r1FineMaxSq) {
                 continue;
             }
-            if (dataRev > 0L && e.missingFine1mRev == dataRev) {
+            if (fine1mWriteRev > 0L && e.missingFine1mRev == fine1mWriteRev) {
                 if (pacing != null) {
                     pacing.recordSkippedMissingFine1mLookup();
                 }
                 continue;
             }
-            if ((!retireEmpty && retireSet.contains(e.tieredKey))
-                    || (!hideEmpty && hideSet.contains(e.tieredKey))) {
-                continue;
-            }
             if (!zoomActive) {
                 // When !zoomActive and distSq <= r1FineMaxSq <= r1Fine1mBlocks^2, fine1mDesired is guaranteed true:
-                // probe L1_1M presence first so 99% missing-fine1m entries skip evaluateEntryWithDataInto entirely!
+                // probe L1_1M presence first so 99% missing-fine1m entries skip hash-set & evaluateEntryWithDataInto!
                 if (dataSource.hasNodeData(e.canonicalKey, ResidencyTier.L1_1M)) {
+                    if ((!retireEmpty && retireSet.contains(e.tieredKey))
+                            || (!hideEmpty && hideSet.contains(e.tieredKey))) {
+                        continue;
+                    }
                     evaluateEntryWithDataInto(camera, radii, e, dataSource, dataRev, desiredScratch);
                     if (desiredScratch.fine1mDesired) {
                         candidates.add(new CutSetMaskSolver.RefineCandidate(e, desiredScratch.toImmutable(), true));
                     }
-                } else if (dataRev > 0L && !dataSource.isDataLoadPending(e.canonicalKey, ResidencyTier.L1_1M)) {
-                    e.missingFine1mRev = dataRev;
+                } else if (fine1mWriteRev > 0L && !dataSource.isDataLoadPending(e.canonicalKey, ResidencyTier.L1_1M)) {
+                    e.missingFine1mRev = fine1mWriteRev;
                 }
             } else {
+                if ((!retireEmpty && retireSet.contains(e.tieredKey))
+                        || (!hideEmpty && hideSet.contains(e.tieredKey))) {
+                    continue;
+                }
                 evaluateEntryWithDataInto(camera, radii, e, dataSource, dataRev, desiredScratch);
                 if (!desiredScratch.fine1mDesired) {
                     continue;
                 }
                 if (dataSource.hasNodeData(e.canonicalKey, ResidencyTier.L1_1M)) {
                     candidates.add(new CutSetMaskSolver.RefineCandidate(e, desiredScratch.toImmutable(), true));
-                } else if (dataRev > 0L && !dataSource.isDataLoadPending(e.canonicalKey, ResidencyTier.L1_1M)) {
-                    e.missingFine1mRev = dataRev;
+                } else if (fine1mWriteRev > 0L && !dataSource.isDataLoadPending(e.canonicalKey, ResidencyTier.L1_1M)) {
+                    e.missingFine1mRev = fine1mWriteRev;
                 }
             }
         }
         if (pacing != null && scanCap > 0) {
             pacing.advanceRefineCursor(start, scanned, n);
         }
-        return candidates;
     }
 
     /**

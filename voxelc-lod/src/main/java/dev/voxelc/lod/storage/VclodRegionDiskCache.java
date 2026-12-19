@@ -89,6 +89,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     private volatile VclodCodec.MaterialIdResolver materialIdResolver = VclodCodec.IDENTITY_ID_RESOLVER;
     private volatile MacroVoxelDownsampler.MaterialUvLookup materialUvLookup;
     private volatile long lastInboxPollNanos;
+    private volatile boolean anyRamFine1mSeen;
 
     public VclodRegionDiskCache(Path cacheDir) {
         this(cacheDir, DEFAULT_FLUSH_AGE_NANOS, DEFAULT_FLUSH_THRESHOLD_BYTES,
@@ -236,6 +237,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 return;
             }
             lastInboxPollNanos = 0L;
+            anyRamFine1mSeen = false;
             VclodRegionScopeState next = getOrCreateScope(sanitized);
             this.activeScope = next;
             discoverExistingPyramidStore(next);
@@ -615,6 +617,9 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         PyramidPageRecord page = scope.getOrCreatePage(pageX, pageZ);
         boolean hadPageBefore = page.hasAnyPersistedPage() || page.ramQuadrantMask != 0;
         boolean hadEntryBefore = page.quadrant(qIdx).findFast(canonicalKey, entry.lodLevel()) != null;
+        if (entry.fine1m()) {
+            anyRamFine1mSeen = true;
+        }
         totalBytesGenerated.addAndGet(Math.max(0, entry.rawByteEstimate()));
         page.putEntry(qIdx, colKey, subKey, entry, nowNanos, syncEdit);
         page.touchAccess(ramAccessClock.incrementAndGet());
@@ -669,6 +674,9 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         if (occupiedEntries != null) {
             for (VclodCodec.RegionEntry entry : occupiedEntries) {
                 if (entry != null && !entry.isTombstone()) {
+                    if (entry.fine1m()) {
+                        anyRamFine1mSeen = true;
+                    }
                     totalBytesGenerated.addAndGet(Math.max(0, entry.rawByteEstimate()));
                 }
             }
@@ -1182,6 +1190,15 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     public boolean hasDirtyLod1Page(int pageX, int pageZ) {
         PyramidPageRecord page = activeScope.getPage(pageX, pageZ);
         return page != null && page.isAnyDirty();
+    }
+
+    /** Wait-free O(1) hint whether any {@code fine1m} ({@code L1_1M}) data exists in the active scope. */
+    public boolean hasAnyFine1mData() {
+        if (anyRamFine1mSeen) {
+            return true;
+        }
+        VclodPyramidDiskStore store = activeScope.pyramidStore;
+        return store != null && store.fine1mDiskLruBytes() > 0L;
     }
 
     /** Wait-free zero-allocation O(1) check whether column {@code (chunkX, chunkZ)} has any cached entries in RAM. */

@@ -537,6 +537,11 @@ public final class CutSetSolverPacingState {
         }
     }
 
+    void clearFine1mCoarsenCycle() {
+        coarsenRemainingInCycle = 0;
+        fine1mCoarsenDoneInCycle = true;
+    }
+
     int refineCursor() {
         return refineCursor;
     }

@@ -95,6 +95,14 @@ public interface PyramidDataSource {
     }
 
     /**
+     * Fast O(1) scope-level hint indicating whether any {@code L1_1M} ({@code fine1m}) entries
+     * exist in RAM or on disk so Phase-B fine1m refine sweeps skip in O(1) on pure-2m worlds.
+     */
+    default boolean hasAnyFine1mData() {
+        return true;
+    }
+
+    /**
      * Wait-free O(1) vertical-slice {@code [minSyInclusive, maxSyExclusive)} column {@code LOD 1} hint.
      * Eliminates empty-sky / below-bedrock false positives during fallback scanning.
      */

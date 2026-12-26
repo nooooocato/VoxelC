@@ -27,8 +27,8 @@
 - **成立前提 (Assumptions)**: Slang SSA/DCE 可在 `<= 2` 套拓扑内裁剪未用字段；3D TMU 锥追在 12–16 步内满足远山软阴影与水面反射需求。
 - **失效与重审触发器 (Kill-Switch / Revisit When)**: 单光影包冷编译 `> 3.0 s`、有效 `VkPipeline` 变体 `> 16`、或 `DIRECT_FUSED` 越过架构 `64/96` VGPR 悬崖未自动回退 `SPLIT_GBUFFER` 时触发重审。
 
-### [DEC-20261210-02] 单轨整合路线（`U1..U3 / D1 / L-0..L-2 [已完成], L-3 [NO-GO 暂缓] -> L-4 [进行中] -> U4 -> Stage 2 -> Stage 3 -> U3.5 -> P6`）与诚实四轨门禁
-- **定案结论 (Decision)**: 坚持严格单轨推进（同一时刻仅允许 `1` 条活跃 Track）：`U1..U3`、`D1` 与 `L-0..L-2` 已归档完成（`L-3` Phase 0 `NO-GO` 暂缓），当前停留在 `HEAD c8a606ed` 向前精简执行 **`Track L-4`（LOD 清零收口与诚实门禁，受 `[DEC-20261217-01]` 约束）**；`L-4` 一次性诚实验收合入 `main` 后，再按需承接独立的外部双 JVM 基准后续轨与 **`U4 -> Stage 2 -> Stage 3 -> U3.5 -> P6`**（`U3.5` 严守后置于 `Stage 3` 之后直写 `CanvasSurface` + `voxelcSampleHorizonNormal`）。
+### [DEC-20261210-02] 单轨整合路线（`U1..U3 / D1 / L-0..L-2 / L-4 [已归档], L-3 [NO-GO 暂缓] -> U4 [下一轨] -> Stage 2 -> Stage 3 -> U3.5 -> P6`）与诚实四轨门禁
+- **定案结论 (Decision)**: 坚持严格单轨推进（同一时刻仅允许 `1` 条活跃 Track）：`U1..U3`、`D1`、`L-0..L-2` 与 **`Track L-4`（`1fe0f91f`，LOD 清零收口与减法重构）均已验收归档并合入 `main`**（`L-3` Phase 0 `NO-GO` 暂缓）；下一阶段按序承接 **`U4 -> Stage 2 -> Stage 3 -> U3.5 -> P6`**（可选的外部双 JVM 基准后续轨独立运行；`U3.5` 严守后置于 `Stage 3` 之后直写 `CanvasSurface` + `voxelcSampleHorizonNormal`）。
 - **核心取舍 (Why & Rejected Alternatives)**: 否决回滚至 `L-0` 前的 `aef2244b`/`main`（会摧毁 10 模块拆分、`<= 100 ms` 安全 `.vclod5`、纯净 `CanvasSurface` 与 Epoch-7 画质），并推迟独立零 VoxelC 外部双 JVM 基准 Mod 至 `L-4` 合入之后避免在 LOD 收口期引入 Loom 打包膨胀；**所有易变数值门槛严格唯一驻留于各活跃 Track 的 `spec.md` 与执行评估器中，严禁跨文档复制**。
 - **成立前提 (Assumptions)**: 4 轨物理隔离（`gpuSmoke` / `runClientVvl` / `runClientSyncVal` / 无 VVL `runClientWithAgent` `e2a-live`）与 `voxelc-render-debug` 持续拦截视觉与性能回退，发布 JAR 维持 `0 B` 调试泄漏。
 - **失效与重审触发器 (Kill-Switch / Revisit When)**: 任一阶段触发 `[DEC-20261217-01]` 或其所在活跃 Track `spec.md` 专属 Kill-Switch 时立即阻断下游阶段并重审。

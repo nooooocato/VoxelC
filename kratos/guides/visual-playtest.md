@@ -4,8 +4,8 @@
 
 ## 1. 隔离与硬红线
 - **零源码隔离**：须派具备执行与读图能力的独立冷子代理（`invoke_subagent` `self`，按模型档位配多模态高档；**禁派只读代理，禁入编码/审校 `/swarm` 看板**）。仅向其提供 [product.md](../product.md)（特别是 §2 品味基线）、本轨 `spec.md` 的**目标/受影响视觉场景与放弃清单**及本指南——**不传实现源码、内部类设计或 `git diff`**。
-- **单 GPU 槽与零孤儿**：复用 `Lane 2`（`node ./scripts/run-gradle.mjs :voxelc-adapter:runClientVvl "-Dvoxelc.automation=true"`，`IsDaemon: true`）独占 `~/.voxelc/gpu-client.lock`，严禁与另一客户端或 `L3-perf` 并发；无论通过、失败还是超时，退场必须执行 `npm run debug:cli -- shutdown` 并核验 `teardownVerified: true`。
-- **仓库只读与图文隔离**：严禁改动任何源码、测试或账本；所有截图、`manifest.json` 与报告仅写入宿主会话产物目录（`<artifact_dir>/playtest-<track_id>/`）或回退 `.work/playtest/<run>/`（均不入库）。**全部截图须在 `playtester` 子代理内真眼消化**，只向主会话回传纯文本三态摘要与报告路径，防止多图打爆主会话缓存与 TTFT。
+- **单 GPU 槽与零孤儿**：在独立 `IsDaemon: true` 任务中启动 `Lane 2`（`node ./scripts/run-gradle.mjs :voxelc-adapter:runClientVvl "-Dvoxelc.automation=true"`）独占 `~/.voxelc/gpu-client.lock`，随后执行 `npm run debug:cli -- wait-ready --timeout 180` 等待世界收敛后再跑后续命令（严禁与另一客户端或 `L3-perf` 并发，也不要对已运行的 Lane 2 传 `run-scenario --launch`）。无论通过、失败还是超时，退场必须执行 `npm run debug:cli -- shutdown` 并核验 `teardownVerified: true`。
+- **仓库只读与图文隔离**：严禁改动任何源码、测试或账本。`freecam-explore` 可用 `--out-dir` 直写报告目录；`compare` / `capture` / `watch` 默认输出到 `.gitignore` 的 `build/reports/agent-captures/` 并在 stdout JSON 返回路径，试吃员按 JSON 路径读取并将最终入选证据图复制到宿主会话产物目录（`<artifact_dir>/playtest-<track_id>/`）或回退 `.work/playtest/<run>/`（均不入库）。**全部截图须在 `playtester` 子代理内真眼消化**，只向主会话回传纯文本三态摘要与报告路径，防止多图打爆主会话缓存与 TTFT。
 - **诚实降级**：桌面会话锁屏、无可用 GPU 或本轨已签视觉 `L3` 放弃清单时，直接返回 `SKIPPED (<具体原因>)` 入 HITL #4 盲区，严禁凭日志脑补画面结论。
 
 ## 2. 四类必踩探索轴（专抓脚本盲区）
@@ -16,8 +16,8 @@
    ```
    自动飞未缓存冷区块并切 `[Frozen]+[FreeCam]` 拍全景（`panorama`）、低空近景（`closeup`）与地底仰视（`underside`），连带输出孔洞/护城河/缺列/黑区块/VVL 审计 `manifest.json`。
 2. **原版视觉对账（`compare --baseline vanilla`）**：在 `testbench`、关键书签或问题机位执行 `npm run debug:cli -- compare --baseline vanilla --label pt_vanilla`，核验色偏、光照/AO、生物群系染色、半透明水/玻璃、Cutout 边缘与第一人称手对齐。
-3. **动态状态迁移与真重启回读**：按需串联 `reload`（Slang 热重载）、`world` + `rollback`（放置/破坏/手持切换与回滚）、`cmd`（昼夜/天气/传送）以及 `restart --keep-alive`（验证 `.vclod5` / `.ktx2` 跨重启加载无破损或残留鬼影）。
-4. **对抗运动与瞬态抓拍（`run-scenario` / `watch`）**：对流式/时序/LOD 改动补跑 `seeded_fuzz_explore` 或 `cold_random_amplified_flight`，并用 `watch arm --preset anomaly` 抓单帧闪屏、转头空洞或延迟拖影。
+3. **动态状态迁移与真重启回读**：按需串联 `reload`（Slang 热重载）、`world` + `rollback`（放置/破坏/手持切换与回滚）、`cmd`（昼夜/天气/传送）；如需验证 `.vclod5` / `.ktx2` 跨重启加载无破损或残留鬼影，**不要在普通命令里串联会阻塞的 `restart --keep-alive`**，而是执行 `shutdown` → 在新的 `IsDaemon: true` 任务重起 Lane 2 → `wait-ready --timeout 180` 后回读同一机位。
+4. **对抗运动与瞬态抓拍（`run-scenario` / `watch`）**：对流式/时序/LOD 改动补跑 Lane-2 VVL 安全的 `run-scenario seeded_fuzz_explore` 或 `run-scenario lod_visual_seam_oracles`（勿在 Lane 2 直接跑带无 VVL CPU-RT 硬门禁的 `cold_random_amplified_flight` 造成 VVL 误报），并用 `watch arm --preset anomaly` 抓单帧闪屏、转头空洞或延迟拖影。
 
 ## 3. 多图预筛漏斗（防 Token 爆炸与先验率谬误）
 巡游产出 `> 6` 张截图时，严禁把全部原图一股脑塞进高档多模态推理：

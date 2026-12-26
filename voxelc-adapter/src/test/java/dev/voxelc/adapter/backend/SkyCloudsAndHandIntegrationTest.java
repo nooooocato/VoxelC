@@ -124,11 +124,13 @@ final class SkyCloudsAndHandIntegrationTest {
                         Path.of(
                                 "src/client/java/dev/voxelc/adapter/backend/SkyAndCloudExtractor.java"),
                         StandardCharsets.UTF_8);
+        String normalized = src.replaceAll("\\s+", " ");
         assertFalse(
-                src.contains("cloudsTex.getSampler()"),
+                normalized.contains("cloudsTex.getSampler()"),
                 "SkyAndCloudExtractor must not inherit cloudsTex.getSampler(); it must force nearestRepeat for zero-modulo DDA");
         assertTrue(
-                src.contains("\"voxelc:sky/clouds\", cloudsTex.getTextureView(), nearestRepeat"),
+                normalized.contains(
+                        "\"voxelc:sky/clouds\", cloudsTex.getTextureView(), nearestRepeat"),
                 "SkyAndCloudExtractor must register voxelc:sky/clouds strictly with nearestRepeat");
     }
 

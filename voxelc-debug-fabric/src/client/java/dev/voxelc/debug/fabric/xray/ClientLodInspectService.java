@@ -10,21 +10,21 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.control.VoxelCControlController;
-import dev.voxelc.adapter.lod.RadialHorizonQuadtreeStreamer;
 import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.FrameContext;
 import dev.voxelc.adapter.render.GpuRenderSession;
-import dev.voxelc.adapter.storage.VclodRegionDiskCache;
+import dev.voxelc.lod.LodParameterSolver;
+import dev.voxelc.lod.control.PyramidResidencyCache;
+import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.core.arena.VmaRegionArena;
-import dev.voxelc.core.layout.PackedNodeKey;
-import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.lod.ClipmapLodManager;
-import dev.voxelc.core.lod.QuadtreeTileNode;
-import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.SectionMetaLayout;
+import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.core.streaming.StreamingFreezeState;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.debug.core.lod.MacroElevationExtractor;
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter;
+import dev.voxelc.debug.core.probe.RadialLoadOrderOracle;
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter.ColumnProfile;
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter.RamDiskLayerState;
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter.RamDiskSectionEntry;
@@ -43,7 +43,6 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
-import java.util.function.Consumer;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -73,6 +72,7 @@ public final class ClientLodInspectService {
     private final VoxelCControlController controlController;
     private final BooleanSupplier freeCamActiveSupplier;
     private final AtomicReference<String> latestCrosshairBroadcastJson = new AtomicReference<>();
+    private final RadialLoadOrderOracle.SessionTracker radialLoadTracker = new RadialLoadOrderOracle.SessionTracker();
     private volatile Supplier<CompletableFuture<String>> centerPixelXRayRunner;
 
     public ClientLodInspectService(
@@ -300,11 +300,33 @@ public final class ClientLodInspectService {
         int centerCz = parseIntOr(req, "centerCz", defaultCenterCz);
         int radius = parseIntOr(req, "radius", 24);
         boolean freeCam = freeCamActiveSupplier.getAsBoolean();
-        return QuadtreeTelemetrySnapshotter.buildLodMapJson(
+        String baseJson = QuadtreeTelemetrySnapshotter.buildLodMapJson(
                 centerCx, centerCz, radius,
                 snap.ringCenterX(), snap.ringCenterZ(), snap.frozen(), freeCam,
                 snap.camX(), snap.camY(), snap.camZ(),
                 snap.ringRadii(), snap.r0XzBlocks(), snap.worldView());
+        boolean trackRadial = parseBoolOr(req, "trackRadial", false);
+        boolean resetRadial = parseBoolOr(req, "resetRadial", false);
+        if (!trackRadial && !resetRadial) {
+            return baseJson;
+        }
+        int clampedRadius = Math.clamp(radius, 1, QuadtreeTelemetrySnapshotter.MAX_MAP_RADIUS_CHUNKS);
+        List<RadialLoadOrderOracle.ChunkCoord> residentL0 = new ArrayList<>();
+        for (int cz = centerCz - clampedRadius; cz <= centerCz + clampedRadius; cz++) {
+            for (int cx = centerCx - clampedRadius; cx <= centerCx + clampedRadius; cx++) {
+                for (VramSectionEntry v : snap.worldView().collectColumnVramSections(cx, cz)) {
+                    if (v.active() && v.lod() == 0) {
+                        residentL0.add(new RadialLoadOrderOracle.ChunkCoord(cx, cz));
+                        break;
+                    }
+                }
+            }
+        }
+        RadialLoadOrderOracle.Report radial = radialLoadTracker.recordSnapshot(
+                centerCx, centerCz, clampedRadius, residentL0, resetRadial);
+        JsonObject root = JsonParser.parseString(baseJson).getAsJsonObject();
+        root.add("radialLoadOrder", radial.toJsonObject());
+        return root.toString();
     }
 
     private record SnapshotState(
@@ -334,9 +356,8 @@ public final class ClientLodInspectService {
         double ringCenterZ = frozen ? freezeState.originZ() : camZ;
 
         GpuRenderSession gpuSession = framePipeline.gpuSession();
-        ClipmapLodManager lodMgr = gpuSession.clipmapLodManager();
-        float[] ringRadii = new float[ClipmapLodManager.CASCADE_COUNT];
-        lodMgr.copyRingRadiiBlocks(ringRadii);
+        float[] ringRadii = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
+        gpuSession.copyBaselineRingRadiiBlocks(ringRadii);
         int rdChunks = (mc != null && mc.options != null) ? Math.max(2, mc.options.getEffectiveRenderDistance()) : 12;
         double r0Xz = rdChunks * 16.0 + 16.0;
 
@@ -345,7 +366,7 @@ public final class ClientLodInspectService {
                 gpuSession,
                 framePipeline.vclodDiskCache(),
                 framePipeline.streamDriver().scheduler().residency(),
-                lodMgr.policyTable().maxActiveLod(),
+                gpuSession.activeMaxLod(),
                 indexAllVramSlots);
         return new SnapshotState(camX, camY, camZ, ringCenterX, ringCenterZ, frozen, ringRadii, r0Xz, worldView);
     }
@@ -353,7 +374,7 @@ public final class ClientLodInspectService {
     private static final class LiveTelemetryWorldView implements TelemetryWorldView {
         private final ClientLevel level;
         private final GpuRenderSession gpuSession;
-        private final RadialHorizonQuadtreeStreamer streamer;
+        private final PyramidResidencyCache residencyCache;
         private final VclodRegionDiskCache diskCache;
         private final WorldSectionResidencyTable residency;
         private final int maxActiveLod;
@@ -369,7 +390,7 @@ public final class ClientLodInspectService {
                 boolean indexAllVramSlots) {
             this.level = level;
             this.gpuSession = gpuSession;
-            this.streamer = gpuSession.radialHorizonStreamer();
+            this.residencyCache = gpuSession.horizonResidencyCache();
             this.diskCache = diskCache;
             this.residency = residency;
             this.maxActiveLod = maxActiveLod;
@@ -379,6 +400,9 @@ public final class ClientLodInspectService {
         private static Map<Long, List<VramSectionEntry>> buildVramColumnIndex(GpuRenderSession session) {
             Map<Long, List<VramSectionEntry>> index = new LinkedHashMap<>();
             session.forEachActivePrimarySlot(slot -> {
+                if (session.isSlotHidden(slot)) {
+                    return;
+                }
                 VmaRegionArena.ResidentSection rs = session.residentSectionAtSlot(slot);
                 SectionMetaLayout.SectionMeta meta = session.sectionMetaAtSlot(slot);
                 if (rs == null || meta == null) {
@@ -419,15 +443,16 @@ public final class ClientLodInspectService {
         }
 
         @Override
-        public QuadtreeTileNode rootTileAtPage(int pageX, int pageZ) {
-            return streamer != null ? streamer.rootTileAtPage(pageX, pageZ) : null;
+        public List<PyramidResidencyCache.NodeSnapshot> collectColumnResidencyPath(int cx, int cz) {
+            if (residencyCache == null) {
+                return List.of();
+            }
+            return residencyCache.inspectActiveNodesInColumn(cx, cz);
         }
 
         @Override
-        public void forEachRootTile(Consumer<QuadtreeTileNode> consumer) {
-            if (streamer != null) {
-                streamer.forEachRootTile(consumer);
-            }
+        public List<PyramidResidencyCache.NodeSnapshot> collectAllResidentNodes() {
+            return residencyCache != null ? residencyCache.inspectAllResidentNodes() : List.of();
         }
 
         @Override
@@ -437,6 +462,9 @@ public final class ClientLodInspectService {
             }
             List<VramSectionEntry> found = new ArrayList<>();
             gpuSession.forEachActivePrimarySlot(slot -> {
+                if (gpuSession.isSlotHidden(slot)) {
+                    return;
+                }
                 VmaRegionArena.ResidentSection rs = gpuSession.residentSectionAtSlot(slot);
                 SectionMetaLayout.SectionMeta meta = gpuSession.sectionMetaAtSlot(slot);
                 if (rs == null || meta == null) {
@@ -518,13 +546,37 @@ public final class ClientLodInspectService {
 
         @Override
         public boolean overlapsLod0(int cx, int cz) {
-            return streamer != null && streamer.overlapsLod0Column(cx, cz);
+            boolean hasLod0 = false;
+            boolean hasHorizon = false;
+            for (VramSectionEntry v : collectColumnVramSections(cx, cz)) {
+                if (!v.active()) {
+                    continue;
+                }
+                if (v.lod() == 0) {
+                    hasLod0 = true;
+                } else {
+                    hasHorizon = true;
+                }
+            }
+            return hasLod0 && hasHorizon;
         }
 
         @Override
         public int maxActiveLod() {
             return maxActiveLod;
         }
+    }
+
+    private static boolean parseBoolOr(JsonObject req, String key, boolean fallback) {
+        if (req == null || !req.has(key) || req.get(key).isJsonNull()) {
+            return fallback;
+        }
+        JsonElement el = req.get(key);
+        if (el.isJsonPrimitive() && el.getAsJsonPrimitive().isBoolean()) {
+            return el.getAsBoolean();
+        }
+        String s = el.getAsString().trim();
+        return s.isEmpty() ? fallback : Boolean.parseBoolean(s);
     }
 
     private static int parseIntOr(JsonObject req, String key, int fallback) {

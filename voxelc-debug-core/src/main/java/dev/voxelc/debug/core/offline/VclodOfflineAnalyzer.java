@@ -2,9 +2,9 @@ package dev.voxelc.debug.core.offline;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import dev.voxelc.core.layout.PackedNodeKey;
-import dev.voxelc.core.lod.VclodCodec;
-import dev.voxelc.core.lod.VclodV5Codec;
+import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.lod.VclodV5Codec;
 import dev.voxelc.debug.core.lod.MacroElevationExtractor;
 import dev.voxelc.debug.core.offline.VclodPackReader.DecodedPackPage;
 import dev.voxelc.debug.core.offline.VclodPackReader.PackIndex;
@@ -36,6 +36,13 @@ public final class VclodOfflineAnalyzer {
 
     /** SSOT cross-LOD water elevation tolerance ({@code 0.15 m}) from Track D1 spec. */
     public static final double CROSS_LOD_WATER_STEP_THRESHOLD_METERS = 0.15;
+    /** Minimum {@code L3/L4} anisotropic eligibility ratio ({@code delta_y >= 2 * delta_xz}) for {@code L-3} Go. */
+    public static final double L3_ANISO_ELIGIBLE_GO_THRESHOLD = 0.30;
+    private static final double PROJECTED_ANISO_STREAM0_SAVINGS_FACTOR = 0.50;
+    private static final int DELTA_BUCKET_COUNT = 8;
+    private static final String[] DELTA_BUCKET_LABELS = {
+            "0m", "(0,0.25m]", "(0.25,0.5m]", "(0.5,1m]", "(1,2m]", "(2,4m]", "(4,8m]", ">8m"
+    };
     private static final int MAX_SAMPLES_PER_KIND = 10;
     private static final int MAX_TOTAL_SAMPLE_DEFECTS = 64;
 
@@ -105,6 +112,9 @@ public final class VclodOfflineAnalyzer {
             int zeroLightSurfaceCount,
             int isolatedEmptyColumnCount,
             int crcMismatchCount,
+            int subterraneanFullSkyCount,
+            int unloadedRimWallAsymmetryCount,
+            int l2CheckerboardSkyGridCount,
             List<AuditDefect> sampleDefects,
             long durationMs
     ) {
@@ -122,6 +132,9 @@ public final class VclodOfflineAnalyzer {
             o.addProperty("zeroLightSurfaceCount", zeroLightSurfaceCount);
             o.addProperty("isolatedEmptyColumnCount", isolatedEmptyColumnCount);
             o.addProperty("crcMismatchCount", crcMismatchCount);
+            o.addProperty("subterraneanFullSkyCount", subterraneanFullSkyCount);
+            o.addProperty("unloadedRimWallAsymmetryCount", unloadedRimWallAsymmetryCount);
+            o.addProperty("l2CheckerboardSkyGridCount", l2CheckerboardSkyGridCount);
             o.addProperty("durationMs", durationMs);
             JsonArray arr = new JsonArray();
             for (AuditDefect d : sampleDefects) {
@@ -137,6 +150,272 @@ public final class VclodOfflineAnalyzer {
             o.add("sampleDefects", arr);
             return o.toString();
         }
+    }
+
+    /** Sparse 2D {@code (delta_xz, delta_y)} bucket count inside {@link LodDeltaStats}. */
+    public record DeltaBin2D(int xzBucket, int yBucket, String xzLabel, String yLabel, int nodeCount) {
+    }
+
+    /** Per-LOD {@code (delta_xz, delta_y)} terrain roughness statistics. */
+    public record LodDeltaStats(
+            int lodLevel,
+            int totalNodes,
+            int nonEmptyNodes,
+            int deltaFieldNodes,
+            int anisoEligibleNodes,
+            double anisoEligibleRatio,
+            long stream0VoxelQuads,
+            long anisoEligibleStream0VoxelQuads,
+            double avgDeltaXzMeters,
+            double avgDeltaYMeters,
+            double maxDeltaXzMeters,
+            double maxDeltaYMeters,
+            List<DeltaBin2D> histogram2d
+    ) {
+    }
+
+    /** Automated {@code L-3} anisotropic slab Go/No-Go decision emitted by {@link #analyzeDeltaHistogram}. */
+    public record L3GoNoGoDecision(
+            boolean go,
+            double thresholdRatio,
+            double l3l4AnisoEligibleRatio,
+            long projectedStream0QuadSavings,
+            String reason
+    ) {
+    }
+
+    /** Full D1 {@code (delta_xz, delta_y)} histogram &amp; {@code L-3} Go/No-Go verdict. */
+    public record DeltaHistogramReport(
+            String resolvedPackDir,
+            boolean schemaHasDeltaFields,
+            int totalPagesAnalyzed,
+            int totalNodesAnalyzed,
+            int deltaFieldNodeCount,
+            int legacyNodeCount,
+            int l3l4NonEmptyNodeCount,
+            int l3l4AnisoEligibleCount,
+            double l3l4AnisoEligibleRatio,
+            long totalStream0VoxelQuads,
+            long projectedStream0QuadSavings,
+            double projectedStream0QuadSavingsRatio,
+            long estimatedSectionMetaBytes,
+            long estimatedBiomePaletteBytes,
+            Map<Integer, LodDeltaStats> byLod,
+            L3GoNoGoDecision l3GoNoGo,
+            long durationMs
+    ) {
+        public String toJson() {
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("resolvedPackDir", resolvedPackDir);
+            o.addProperty("schemaHasDeltaFields", schemaHasDeltaFields);
+            o.addProperty("totalPagesAnalyzed", totalPagesAnalyzed);
+            o.addProperty("totalNodesAnalyzed", totalNodesAnalyzed);
+            o.addProperty("deltaFieldNodeCount", deltaFieldNodeCount);
+            o.addProperty("legacyNodeCount", legacyNodeCount);
+            o.addProperty("l3l4NonEmptyNodeCount", l3l4NonEmptyNodeCount);
+            o.addProperty("l3l4AnisoEligibleCount", l3l4AnisoEligibleCount);
+            o.addProperty("l3l4AnisoEligibleRatio", round4(l3l4AnisoEligibleRatio));
+            o.addProperty("totalStream0VoxelQuads", totalStream0VoxelQuads);
+            o.addProperty("projectedStream0QuadSavings", projectedStream0QuadSavings);
+            o.addProperty("projectedStream0QuadSavingsRatio", round4(projectedStream0QuadSavingsRatio));
+            o.addProperty("estimatedSectionMetaBytes", estimatedSectionMetaBytes);
+            o.addProperty("estimatedBiomePaletteBytes", estimatedBiomePaletteBytes);
+
+            JsonObject lodObj = new JsonObject();
+            for (Map.Entry<Integer, LodDeltaStats> e : byLod.entrySet()) {
+                LodDeltaStats st = e.getValue();
+                JsonObject lo = new JsonObject();
+                lo.addProperty("lod", st.lodLevel());
+                lo.addProperty("totalNodes", st.totalNodes());
+                lo.addProperty("nonEmptyNodes", st.nonEmptyNodes());
+                lo.addProperty("deltaFieldNodes", st.deltaFieldNodes());
+                lo.addProperty("anisoEligibleNodes", st.anisoEligibleNodes());
+                lo.addProperty("anisoEligibleRatio", round4(st.anisoEligibleRatio()));
+                lo.addProperty("stream0VoxelQuads", st.stream0VoxelQuads());
+                lo.addProperty("anisoEligibleStream0VoxelQuads", st.anisoEligibleStream0VoxelQuads());
+                lo.addProperty("avgDeltaXzMeters", round3(st.avgDeltaXzMeters()));
+                lo.addProperty("avgDeltaYMeters", round3(st.avgDeltaYMeters()));
+                lo.addProperty("maxDeltaXzMeters", round3(st.maxDeltaXzMeters()));
+                lo.addProperty("maxDeltaYMeters", round3(st.maxDeltaYMeters()));
+                JsonArray bins = new JsonArray();
+                for (DeltaBin2D b : st.histogram2d()) {
+                    JsonObject bo = new JsonObject();
+                    bo.addProperty("xzBucket", b.xzBucket());
+                    bo.addProperty("yBucket", b.yBucket());
+                    bo.addProperty("xzLabel", b.xzLabel());
+                    bo.addProperty("yLabel", b.yLabel());
+                    bo.addProperty("count", b.nodeCount());
+                    bins.add(bo);
+                }
+                lo.add("histogram2d", bins);
+                lodObj.add("L" + e.getKey(), lo);
+            }
+            o.add("byLod", lodObj);
+
+            JsonObject goObj = new JsonObject();
+            goObj.addProperty("go", l3GoNoGo.go());
+            goObj.addProperty("thresholdRatio", round4(l3GoNoGo.thresholdRatio()));
+            goObj.addProperty("l3l4AnisoEligibleRatio", round4(l3GoNoGo.l3l4AnisoEligibleRatio()));
+            goObj.addProperty("projectedStream0QuadSavings", l3GoNoGo.projectedStream0QuadSavings());
+            goObj.addProperty("reason", l3GoNoGo.reason());
+            o.add("l3GoNoGo", goObj);
+            o.addProperty("durationMs", durationMs);
+            return o.toString();
+        }
+    }
+
+    /**
+     * Analyzes per-LOD {@code (delta_xz, delta_y)} terrain roughness histograms and computes the
+     * automated {@code L-3} anisotropic slab Go/No-Go report ({@code T-1 FR-3}).
+     * Gracefully reads legacy pre-{@code L-1a} caches ({@code schemaHasDeltaFields = false}).
+     */
+    public static DeltaHistogramReport analyzeDeltaHistogram(PackIndex index) throws IOException {
+        Objects.requireNonNull(index, "index");
+        long t0 = System.nanoTime();
+        Map<Integer, DeltaAcc> accByLod = new TreeMap<>();
+        int pagesAnalyzed = 0;
+        int totalNodes = 0;
+        int deltaNodes = 0;
+        int legacyNodes = 0;
+        int nonEmptyTotalNodes = 0;
+        int nodesWithPalette = 0;
+
+        for (PageRecord rec : index.latestPages().values()) {
+            if (!rec.headerValid() || rec.rawLen() <= 0 || rec.compressedLen() <= 0) {
+                continue;
+            }
+            DecodedPackPage dec = VclodPackReader.decodePage(rec);
+            pagesAnalyzed++;
+            for (VclodV5Codec.PageNodeEntry node : dec.page().nodes()) {
+                totalNodes++;
+                int lod = Math.clamp(node.lodLevel() & 0x7F, 1, 4);
+                DeltaAcc acc = accByLod.computeIfAbsent(lod, DeltaAcc::new);
+                acc.totalNodes++;
+                int vqCount = node.voxelQuadCount();
+                boolean nonEmpty = vqCount > 0 || node.macroCardCount() > 0;
+                if (nonEmpty) {
+                    nonEmptyTotalNodes++;
+                    acc.nonEmptyNodes++;
+                    acc.stream0VoxelQuads += vqCount;
+                    if (node.localBiomePalette().length > 0) {
+                        nodesWithPalette++;
+                    }
+                }
+                if (node.hasDeltaFields()) {
+                    deltaNodes++;
+                    acc.deltaFieldNodes++;
+                    int dxz = node.deltaXzU8();
+                    int dy = node.deltaYU8();
+                    float mxz = VclodV5Codec.decodeDeltaMeters(dxz);
+                    float my = VclodV5Codec.decodeDeltaMeters(dy);
+                    acc.sumDeltaXz += mxz;
+                    acc.sumDeltaY += my;
+                    acc.maxDeltaXz = Math.max(acc.maxDeltaXz, mxz);
+                    acc.maxDeltaY = Math.max(acc.maxDeltaY, my);
+                    acc.bins[quantizeDeltaBucket(dxz)][quantizeDeltaBucket(dy)]++;
+                    if (nonEmpty && dy >= 2 * dxz) {
+                        acc.anisoEligibleNodes++;
+                        acc.anisoEligibleQuads += vqCount;
+                    }
+                } else {
+                    legacyNodes++;
+                }
+            }
+        }
+
+        boolean schemaHasDeltaFields = deltaNodes > 0;
+        Map<Integer, LodDeltaStats> byLod = new TreeMap<>();
+        int l3l4NonEmpty = 0;
+        int l3l4Eligible = 0;
+        long totalStream0Quads = 0L;
+        long eligibleL3L4Quads = 0L;
+        for (Map.Entry<Integer, DeltaAcc> e : accByLod.entrySet()) {
+            DeltaAcc acc = e.getValue();
+            LodDeltaStats stats = acc.toStats();
+            byLod.put(e.getKey(), stats);
+            totalStream0Quads += stats.stream0VoxelQuads();
+            if (e.getKey() >= 3) {
+                l3l4NonEmpty += stats.nonEmptyNodes();
+                l3l4Eligible += stats.anisoEligibleNodes();
+                eligibleL3L4Quads += stats.anisoEligibleStream0VoxelQuads();
+            }
+        }
+
+        double l3l4Ratio = l3l4NonEmpty > 0 ? ((double) l3l4Eligible / l3l4NonEmpty) : 0.0;
+        long projectedSavings = schemaHasDeltaFields
+                ? Math.round(eligibleL3L4Quads * PROJECTED_ANISO_STREAM0_SAVINGS_FACTOR)
+                : 0L;
+        double savingsRatio = totalStream0Quads > 0L
+                ? ((double) projectedSavings / totalStream0Quads)
+                : 0.0;
+
+        boolean go = schemaHasDeltaFields
+                && l3l4NonEmpty > 0
+                && l3l4Ratio >= L3_ANISO_ELIGIBLE_GO_THRESHOLD
+                && projectedSavings > 0L;
+        String reason;
+        if (!schemaHasDeltaFields) {
+            reason = "NO_GO: cache lacks Epoch-5 (delta_xz, delta_y) fields (schemaHasDeltaFields=false)";
+        } else if (l3l4NonEmpty == 0) {
+            reason = "NO_GO: no non-empty L3/L4 super-nodes present in cache";
+        } else if (l3l4Ratio < L3_ANISO_ELIGIBLE_GO_THRESHOLD) {
+            reason = String.format(Locale.ROOT,
+                    "NO_GO: l3l4AnisoEligibleRatio=%.4f < %.2f threshold", l3l4Ratio, L3_ANISO_ELIGIBLE_GO_THRESHOLD);
+        } else if (projectedSavings <= 0L) {
+            reason = "NO_GO: projected Stream-0 quad savings <= 0";
+        } else {
+            reason = String.format(Locale.ROOT,
+                    "GO: l3l4AnisoEligibleRatio=%.4f >= %.2f with %d projected Stream-0 quad savings",
+                    l3l4Ratio, L3_ANISO_ELIGIBLE_GO_THRESHOLD, projectedSavings);
+        }
+
+        long sectionMetaBytes = (long) nonEmptyTotalNodes * 64L;
+        long biomePaletteBytes = (long) nodesWithPalette * 1024L;
+        long ms = (System.nanoTime() - t0) / 1_000_000L;
+        return new DeltaHistogramReport(
+                index.resolvedPackDir().toString(),
+                schemaHasDeltaFields,
+                pagesAnalyzed,
+                totalNodes,
+                deltaNodes,
+                legacyNodes,
+                l3l4NonEmpty,
+                l3l4Eligible,
+                l3l4Ratio,
+                totalStream0Quads,
+                projectedSavings,
+                savingsRatio,
+                sectionMetaBytes,
+                biomePaletteBytes,
+                Map.copyOf(byLod),
+                new L3GoNoGoDecision(go, L3_ANISO_ELIGIBLE_GO_THRESHOLD, l3l4Ratio, projectedSavings, reason),
+                ms);
+    }
+
+    private static int quantizeDeltaBucket(int u8) {
+        if (u8 <= 0) {
+            return 0;
+        }
+        if (u8 <= 2) {
+            return 1;
+        }
+        if (u8 <= 4) {
+            return 2;
+        }
+        if (u8 <= 8) {
+            return 3;
+        }
+        if (u8 <= 16) {
+            return 4;
+        }
+        if (u8 <= 32) {
+            return 5;
+        }
+        if (u8 <= 64) {
+            return 6;
+        }
+        return 7;
     }
 
     /** Computes fragmentation, epoch, fine1m, and sidecar statistics over {@code index}. */
@@ -200,8 +479,29 @@ public final class VclodOfflineAnalyzer {
         long t0 = System.nanoTime();
         AuditAcc acc = new AuditAcc();
         Map<Long, ColData> columns = new HashMap<>(4096);
+        Map<Long, Set<Integer>> explicitTombstonesByCol = new HashMap<>(256);
         Set<Long> coveredByHigherLod256Pages = new HashSet<>(512);
         Set<Long> nonEmptyLod1256Pages = new HashSet<>(512);
+        List<VclodSubterraneanAuditHelper.BuriedCandidate> buriedCandidates = new ArrayList<>(1024);
+        VclodSubterraneanAuditHelper.DefectSink subSink = new VclodSubterraneanAuditHelper.DefectSink() {
+            @Override
+            public void onSubterraneanFullSky(int cx, int sy, int cz, String detail) {
+                acc.subterraneanFullSky++;
+                acc.addSample("SUBTERRANEAN_FULL_SKY", 1, cx, sy, cz, detail);
+            }
+
+            @Override
+            public void onUnloadedRimWallAsymmetry(int pageX, int pageZ, String detail) {
+                acc.unloadedRimWallAsymmetry++;
+                acc.addSample("UNLOADED_RIM_WALL_ASYMMETRY", 1, pageX << 3, 0, pageZ << 3, detail);
+            }
+
+            @Override
+            public void onL2CheckerboardSkyGrid(int ox, int oy, int oz, String detail) {
+                acc.l2CheckerboardSkyGrid++;
+                acc.addSample("L2_CHECKERBOARD_SKY_GRID", 2, ox, oy, oz, detail);
+            }
+        };
 
         for (PageRecord rec : index.latestPages().values()) {
             if (!rec.isEpochCurrent()
@@ -217,8 +517,23 @@ public final class VclodOfflineAnalyzer {
                 acc.addSample("CRC_MISMATCH", rec.lodLevel(), rec.pageX() << 4, 0, rec.pageZ() << 4,
                         "crc32 mismatch");
             }
-            accumulatePageIntoColumns(dec.page(), columns, coveredByHigherLod256Pages, nonEmptyLod1256Pages);
+            accumulatePageIntoColumns(
+                    dec.page(), columns, explicitTombstonesByCol,
+                    coveredByHigherLod256Pages, nonEmptyLod1256Pages);
+            for (VclodV5Codec.PageNodeEntry node : dec.page().nodes()) {
+                int lod = node.lodLevel() & 0x7F;
+                if (lod == 1 && PackedNodeKey.nodeShift(node.nodeKey()) == 0) {
+                    VclodSubterraneanAuditHelper.BuriedCandidate cand =
+                            VclodSubterraneanAuditHelper.inspectL1Node(rec.pageX(), rec.pageZ(), node);
+                    if (cand != null) {
+                        buriedCandidates.add(cand);
+                    }
+                } else if (lod == 2) {
+                    VclodSubterraneanAuditHelper.inspectL2Checkerboard(node, subSink);
+                }
+            }
         }
+        attachExplicitTombstones(columns, explicitTombstonesByCol);
 
         for (long pageKey256 : nonEmptyLod1256Pages) {
             if (!coveredByHigherLod256Pages.contains(pageKey256)) {
@@ -231,18 +546,23 @@ public final class VclodOfflineAnalyzer {
         }
 
         evaluateColumnDefects(columns, acc);
+        evaluateSubterraneanDefects(columns, buriedCandidates, subSink);
         boolean passed = acc.staleEpochs == 0
                 && acc.verticalStrataBreaks == 0
                 && acc.waterSteps == 0
                 && acc.rollupOrphans == 0
                 && acc.zeroLightSurfaces == 0
                 && acc.isolatedEmptyCols == 0
-                && acc.crcMismatches == 0;
+                && acc.crcMismatches == 0
+                && acc.subterraneanFullSky == 0
+                && acc.unloadedRimWallAsymmetry == 0
+                && acc.l2CheckerboardSkyGrid == 0;
         long ms = (System.nanoTime() - t0) / 1_000_000L;
         return new AuditReport(
                 passed, index.resolvedPackDir().toString(), index.latestPages().size(), columns.size(),
                 acc.staleEpochs, acc.verticalStrataBreaks, acc.waterSteps, acc.rollupOrphans,
                 acc.zeroLightSurfaces, acc.isolatedEmptyCols, acc.crcMismatches,
+                acc.subterraneanFullSky, acc.unloadedRimWallAsymmetry, acc.l2CheckerboardSkyGrid,
                 List.copyOf(acc.samples), ms);
     }
 
@@ -329,6 +649,7 @@ public final class VclodOfflineAnalyzer {
     public static String exportMapJsonAndPng(PackIndex index, Path pngOut) throws IOException {
         Objects.requireNonNull(index, "index");
         Map<Long, ColData> columns = new HashMap<>(4096);
+        Map<Long, Set<Integer>> explicitTombstonesByCol = new HashMap<>(256);
         Set<Long> dummy1 = new HashSet<>();
         Set<Long> dummy2 = new HashSet<>();
         for (PageRecord rec : index.latestPages().values()) {
@@ -336,8 +657,9 @@ public final class VclodOfflineAnalyzer {
                 continue;
             }
             DecodedPackPage dec = VclodPackReader.decodePage(rec);
-            accumulatePageIntoColumns(dec.page(), columns, dummy1, dummy2);
+            accumulatePageIntoColumns(dec.page(), columns, explicitTombstonesByCol, dummy1, dummy2);
         }
+        attachExplicitTombstones(columns, explicitTombstonesByCol);
         int minCx = Integer.MAX_VALUE;
         int maxCx = Integer.MIN_VALUE;
         int minCz = Integer.MAX_VALUE;
@@ -381,9 +703,24 @@ public final class VclodOfflineAnalyzer {
         return root.toString();
     }
 
+    private static void attachExplicitTombstones(
+            Map<Long, ColData> columns,
+            Map<Long, Set<Integer>> explicitTombstonesByCol) {
+        if (explicitTombstonesByCol.isEmpty()) {
+            return;
+        }
+        for (Map.Entry<Long, Set<Integer>> e : explicitTombstonesByCol.entrySet()) {
+            ColData col = columns.get(e.getKey());
+            if (col != null) {
+                col.explicitLod1TombstoneSys.addAll(e.getValue());
+            }
+        }
+    }
+
     private static void accumulatePageIntoColumns(
             VclodV5Codec.DecodedPage page,
             Map<Long, ColData> columns,
+            Map<Long, Set<Integer>> explicitTombstonesByCol,
             Set<Long> coveredByHigherLod256Pages,
             Set<Long> nonEmptyLod1256Pages) {
         for (VclodV5Codec.PageNodeEntry n : page.nodes()) {
@@ -396,6 +733,18 @@ public final class VclodOfflineAnalyzer {
             int lod = n.lodLevel() & 0x7F;
             boolean emptyPayload = n.voxelQuadCount() == 0 && n.macroCardCount() == 0;
             if (emptyPayload) {
+                int fullOpaque8 = n.nodeFullOpaque8() & 0xFF;
+                if (lod == 1 && fullOpaque8 == 0xFF) {
+                    // Airtight buried solid stone section (0 exposed faces) is a continuous solid stratum.
+                    ColData col = columns.computeIfAbsent(packCoord2(ox, oz), _ -> new ColData(ox, oz));
+                    col.lod1SyList.add(new SyInfo(oy, (n.uniformLight() >> 4) & 0xF, 0, 0xFF));
+                } else if (lod == 1 && shift == 0 && fullOpaque8 == 0x00) {
+                    // Explicitly persisted empty-section tombstone (ColumnAtomicArchiver / L-1a FR-5)
+                    // marking a verified open-cavern/air stratum without creating phantom empty columns.
+                    explicitTombstonesByCol
+                            .computeIfAbsent(packCoord2(ox, oz), _ -> new HashSet<>())
+                            .add(oy);
+                }
                 continue;
             }
             if (lod >= 2) {
@@ -423,7 +772,8 @@ public final class VclodOfflineAnalyzer {
                         col.anyFine1m = true;
                     }
                     if (lod == 1) {
-                        col.lod1SyList.add(new SyInfo(oy, topSky));
+                        col.lod1SyList.add(new SyInfo(
+                                oy, topSky, n.voxelQuadCount(), n.nodeFullOpaque8() & 0xFF));
                         if (oy > col.topLod1Sy || !col.hasTopLod1) {
                             col.hasTopLod1 = true;
                             col.topLod1Sy = oy;
@@ -487,6 +837,35 @@ public final class VclodOfflineAnalyzer {
             acc.addSample("ISOLATED_EMPTY_COLUMN", 1, cx, 0, cz,
                     "Empty column surrounded by populated cardinal neighbors");
         }
+    }
+
+    private static void evaluateSubterraneanDefects(
+            Map<Long, ColData> columns,
+            List<VclodSubterraneanAuditHelper.BuriedCandidate> buriedCandidates,
+            VclodSubterraneanAuditHelper.DefectSink sink) {
+        if (buriedCandidates.isEmpty()) {
+            return;
+        }
+        Map<Long, Integer> capsAboveByColSy = new HashMap<>(buriedCandidates.size() * 2);
+        Map<Long, Integer> minSyByCol = new HashMap<>(columns.size() * 2);
+        for (ColData col : columns.values()) {
+            if (col.lod1SyList.isEmpty()) {
+                continue;
+            }
+            col.lod1SyList.sort(Comparator.comparingInt(SyInfo::sy));
+            minSyByCol.put(packCoord2(col.cx, col.cz), col.lod1SyList.getFirst().sy());
+            int capsAbove = 0;
+            for (int i = col.lod1SyList.size() - 1; i >= 0; i--) {
+                SyInfo info = col.lod1SyList.get(i);
+                capsAboveByColSy.put(
+                        VclodSubterraneanAuditHelper.packColSyKey(col.cx, info.sy(), col.cz),
+                        capsAbove);
+                if (info.nodeFullOpaque8() == 0xFF) {
+                    capsAbove++;
+                }
+            }
+        }
+        VclodSubterraneanAuditHelper.evaluateBuriedCandidates(buriedCandidates, capsAboveByColSy, minSyByCol, sink);
     }
 
     private static JsonObject encodeDecodedNodeForColumn(
@@ -616,7 +995,7 @@ public final class VclodOfflineAnalyzer {
         return Math.round(v * 1000.0) / 1000.0;
     }
 
-    private record SyInfo(int sy, int skyLight) {
+    private record SyInfo(int sy, int skyLight, int voxelQuads, int nodeFullOpaque8) {
     }
 
     private static final class ColData {
@@ -628,6 +1007,7 @@ public final class VclodOfflineAnalyzer {
         int topLod1Sy = Integer.MIN_VALUE;
         int topLod1SkyLight = 15;
         final List<SyInfo> lod1SyList = new ArrayList<>(8);
+        final Set<Integer> explicitLod1TombstoneSys = new HashSet<>(4);
         final Map<Integer, Double> waterTopYByLod = new LinkedHashMap<>();
         final Map<Integer, Double> surfaceTopYByLod = new LinkedHashMap<>();
 
@@ -663,6 +1043,18 @@ public final class VclodOfflineAnalyzer {
                 SyInfo prev = lod1SyList.get(i - 1);
                 SyInfo cur = lod1SyList.get(i);
                 if (cur.sy() - prev.sy() > 1) {
+                    if (allGapSectionsExplicitlyTombstoned(prev.sy() + 1, cur.sy() - 1)) {
+                        continue;
+                    }
+                    // Genuine Minecraft open-air canopy/vine overhang (e.g., jungle canopy at y=80+ over
+                    // an open-sky river/plains surface at y=63): sparse non-opaque foliage above full sky.
+                    boolean sparseOpenAirCanopyOverhang = i == lod1SyList.size() - 1
+                            && prev.skyLight() >= 14
+                            && cur.nodeFullOpaque8() == 0
+                            && cur.voxelQuads() <= 64;
+                    if (sparseOpenAirCanopyOverhang) {
+                        continue;
+                    }
                     // Subterranean airtight solid stone (0 skyLight above & below + no sunlit neighbor in gap) is valid.
                     if (prev.skyLight() > 0 || anyNeighborSunlitInGap(columns, prev.sy() + 1, cur.sy() - 1)) {
                         return true;
@@ -670,6 +1062,18 @@ public final class VclodOfflineAnalyzer {
                 }
             }
             return false;
+        }
+
+        private boolean allGapSectionsExplicitlyTombstoned(int minGapSy, int maxGapSy) {
+            if (explicitLod1TombstoneSys.isEmpty()) {
+                return false;
+            }
+            for (int sy = minGapSy; sy <= maxGapSy; sy++) {
+                if (!explicitLod1TombstoneSys.contains(sy)) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private boolean anyNeighborSunlitInGap(Map<Long, ColData> columns, int minGapSy, int maxGapSy) {
@@ -732,6 +1136,45 @@ public final class VclodOfflineAnalyzer {
         }
     }
 
+    private static final class DeltaAcc {
+        final int lodLevel;
+        int totalNodes;
+        int nonEmptyNodes;
+        int deltaFieldNodes;
+        int anisoEligibleNodes;
+        long stream0VoxelQuads;
+        long anisoEligibleQuads;
+        double sumDeltaXz;
+        double sumDeltaY;
+        double maxDeltaXz;
+        double maxDeltaY;
+        final int[][] bins = new int[DELTA_BUCKET_COUNT][DELTA_BUCKET_COUNT];
+
+        DeltaAcc(int lodLevel) {
+            this.lodLevel = lodLevel;
+        }
+
+        LodDeltaStats toStats() {
+            double ratio = nonEmptyNodes > 0 ? ((double) anisoEligibleNodes / nonEmptyNodes) : 0.0;
+            double avgXz = deltaFieldNodes > 0 ? (sumDeltaXz / deltaFieldNodes) : 0.0;
+            double avgY = deltaFieldNodes > 0 ? (sumDeltaY / deltaFieldNodes) : 0.0;
+            List<DeltaBin2D> sparse = new ArrayList<>();
+            for (int bx = 0; bx < DELTA_BUCKET_COUNT; bx++) {
+                for (int by = 0; by < DELTA_BUCKET_COUNT; by++) {
+                    int cnt = bins[bx][by];
+                    if (cnt > 0) {
+                        sparse.add(new DeltaBin2D(
+                                bx, by, DELTA_BUCKET_LABELS[bx], DELTA_BUCKET_LABELS[by], cnt));
+                    }
+                }
+            }
+            return new LodDeltaStats(
+                    lodLevel, totalNodes, nonEmptyNodes, deltaFieldNodes, anisoEligibleNodes, ratio,
+                    stream0VoxelQuads, anisoEligibleQuads, avgXz, avgY, maxDeltaXz, maxDeltaY,
+                    List.copyOf(sparse));
+        }
+    }
+
     private static final class AuditAcc {
         int staleEpochs;
         int verticalStrataBreaks;
@@ -740,6 +1183,9 @@ public final class VclodOfflineAnalyzer {
         int zeroLightSurfaces;
         int isolatedEmptyCols;
         int crcMismatches;
+        int subterraneanFullSky;
+        int unloadedRimWallAsymmetry;
+        int l2CheckerboardSkyGrid;
         final List<AuditDefect> samples = new ArrayList<>();
         final Map<String, Integer> sampleCountByKind = new HashMap<>();
 

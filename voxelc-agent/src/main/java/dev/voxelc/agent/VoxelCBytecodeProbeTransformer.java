@@ -1,5 +1,6 @@
 package dev.voxelc.agent;
 
+import dev.voxelc.api.ProbeHooks;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.ClassTransform;
@@ -28,12 +29,13 @@ import java.util.function.Predicate;
 public final class VoxelCBytecodeProbeTransformer implements ClassFileTransformer {
 
     private static final ClassDesc CD_ProbeHooks = ClassDesc.of("dev.voxelc.api", "ProbeHooks");
-    private static final MethodTypeDesc MTD_OnMethodEnter =
-            MethodTypeDesc.of(ConstantDescs.CD_long, ConstantDescs.CD_String);
-    private static final MethodTypeDesc MTD_OnMethodExit =
-            MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_String, ConstantDescs.CD_long);
+    private static final MethodTypeDesc MTD_OnMethodEnterSlot =
+            MethodTypeDesc.of(ConstantDescs.CD_long, ConstantDescs.CD_int);
+    private static final MethodTypeDesc MTD_OnMethodExitSlot =
+            MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_int, ConstantDescs.CD_long);
 
     private static final Set<String> DEFAULT_TARGET_PREFIXES = Set.of(
+            "dev.voxelc.schema.meshing.",
             "dev.voxelc.core.meshing.",
             "dev.voxelc.core.arena.",
             "dev.voxelc.core.rendergraph.",
@@ -131,8 +133,9 @@ public final class VoxelCBytecodeProbeTransformer implements ClassFileTransforme
         ClassTransform classTransform = (classBuilder, classElement) -> {
             if (classElement instanceof MethodModel methodModel && shouldInstrument(methodModel)) {
                 String probeId = binaryClassName + "#" + methodModel.methodName().stringValue();
+                int slotId = ProbeHooks.registerProbe(probeId);
                 classBuilder.transformMethod(methodModel, MethodTransform.transformingCode(
-                        probeCodeTransform(probeId)
+                        probeCodeTransform(slotId)
                 ));
             } else {
                 classBuilder.with(classElement);
@@ -153,24 +156,24 @@ public final class VoxelCBytecodeProbeTransformer implements ClassFileTransforme
         return methodNameFilter.test(name);
     }
 
-    private static CodeTransform probeCodeTransform(String probeId) {
+    private static CodeTransform probeCodeTransform(int slotId) {
         return new CodeTransform() {
             private int startNanosSlot = -1;
 
             @Override
             public void atStart(CodeBuilder builder) {
                 startNanosSlot = builder.allocateLocal(TypeKind.LONG);
-                builder.ldc(probeId);
-                builder.invokestatic(CD_ProbeHooks, "onMethodEnter", MTD_OnMethodEnter);
+                builder.loadConstant(slotId);
+                builder.invokestatic(CD_ProbeHooks, "onMethodEnter", MTD_OnMethodEnterSlot);
                 builder.lstore(startNanosSlot);
             }
 
             @Override
             public void accept(CodeBuilder builder, CodeElement element) {
                 if (element instanceof ReturnInstruction || element instanceof ThrowInstruction) {
-                    builder.ldc(probeId);
+                    builder.loadConstant(slotId);
                     builder.lload(startNanosSlot);
-                    builder.invokestatic(CD_ProbeHooks, "onMethodExit", MTD_OnMethodExit);
+                    builder.invokestatic(CD_ProbeHooks, "onMethodExit", MTD_OnMethodExitSlot);
                 }
                 builder.with(element);
             }

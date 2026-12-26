@@ -2,8 +2,8 @@ package dev.voxelc.adapter.render;
 
 import dev.voxelc.adapter.world.SubchunkExtractor;
 import dev.voxelc.adapter.world.TerrainCoordinator;
-import dev.voxelc.core.meshing.SectionSnapshot;
-import dev.voxelc.core.meshing.VoxelCoords;
+import dev.voxelc.schema.meshing.SectionSnapshot;
+import dev.voxelc.schema.meshing.VoxelCoords;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;

@@ -1,11 +1,12 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.core.layout.PackedNodeKey;
-import dev.voxelc.core.lod.PackedSectionPayload;
+import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.lod.PackedSectionPayload;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongArray;
 
 /**
  * Thread-safe upload queue triad ({@code sync}, {@code priority}, {@code background}), per-section
@@ -13,12 +14,65 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 final class SectionUploadQueues {
 
+    private static final class ColumnSeqs {
+        private static final int FAST_MIN_SY = -4;
+        private static final int FAST_SLOTS = 32;
+        private final AtomicLongArray fast = new AtomicLongArray(FAST_SLOTS);
+        private volatile ConcurrentHashMap<Integer, Long> overflow;
+
+        void setMonotonic(int sy, long seq) {
+            int idx = sy - FAST_MIN_SY;
+            if (idx >= 0 && idx < FAST_SLOTS) {
+                long prev = fast.get(idx);
+                while (seq > prev && !fast.compareAndSet(idx, prev, seq)) {
+                    prev = fast.get(idx);
+                }
+                return;
+            }
+            ConcurrentHashMap<Integer, Long> map = overflow;
+            if (map == null) {
+                synchronized (this) {
+                    map = overflow;
+                    if (map == null) {
+                        map = new ConcurrentHashMap<>(4);
+                        overflow = map;
+                    }
+                }
+            }
+            map.merge(sy, seq, Math::max);
+        }
+
+        long get(int sy) {
+            int idx = sy - FAST_MIN_SY;
+            if (idx >= 0 && idx < FAST_SLOTS) {
+                return fast.get(idx);
+            }
+            ConcurrentHashMap<Integer, Long> map = overflow;
+            if (map == null) {
+                return 0L;
+            }
+            Long v = map.get(sy);
+            return v != null ? v.longValue() : 0L;
+        }
+
+        int count() {
+            int c = 0;
+            for (int i = 0; i < FAST_SLOTS; i++) {
+                if (fast.get(i) != 0L) {
+                    c++;
+                }
+            }
+            ConcurrentHashMap<Integer, Long> map = overflow;
+            return map != null ? c + map.size() : c;
+        }
+    }
+
     private static final class EpochTracker {
         final long epoch;
         final AtomicInteger inFlightCount = new AtomicInteger(0);
         final ConcurrentHashMap<TerrainCoordinator.SectionCoordKey, AtomicInteger> trackedCounts =
                 new ConcurrentHashMap<>();
-        final ConcurrentHashMap<Long, ConcurrentHashMap<Integer, Long>> latestSeqByColumn =
+        final ConcurrentHashMap<Long, ColumnSeqs> latestSeqByColumn =
                 new ConcurrentHashMap<>();
 
         EpochTracker(long epoch) {
@@ -78,17 +132,27 @@ final class SectionUploadQueues {
         }
     }
 
+    private static long mixedColumnKey(int cx, int cz) {
+        // Bijective SplitMix64 on packed column key eliminates diagonal cx == cz XOR-hash treeification in CHM.
+        long z = PackedNodeKey.columnKey(0, cx, cz);
+        z = (z ^ (z >>> 30)) * 0xbf58476d1ce4e5b9L;
+        z = (z ^ (z >>> 27)) * 0x94d049bb133111ebL;
+        return z ^ (z >>> 31);
+    }
+
     long assignSectionSeq(long epoch, TerrainCoordinator.SectionCoordKey key) {
         EpochTracker tracker = currentTracker;
         if (tracker.epoch != epoch) {
             return -1L;
         }
-        long colKey = PackedNodeKey.columnKey(0, key.x(), key.z());
-        long[] assigned = new long[1];
-        tracker.latestSeqByColumn
-                .computeIfAbsent(colKey, _ -> new ConcurrentHashMap<>())
-                .compute(key.y(), (_, _) -> (assigned[0] = enqueueSeq.incrementAndGet()));
-        return assigned[0];
+        long colKey = mixedColumnKey(key.x(), key.z());
+        long seq = enqueueSeq.incrementAndGet();
+        ColumnSeqs col = tracker.latestSeqByColumn.get(colKey);
+        if (col == null) {
+            col = tracker.latestSeqByColumn.computeIfAbsent(colKey, _ -> new ColumnSeqs());
+        }
+        col.setMonotonic(key.y(), seq);
+        return seq;
     }
 
     boolean isCurrentSectionSeq(long epoch, TerrainCoordinator.SectionCoordKey key, long seq) {
@@ -99,16 +163,14 @@ final class SectionUploadQueues {
         if (seq <= 0L) {
             return true;
         }
-        ConcurrentHashMap<Integer, Long> colMap =
-                tracker.latestSeqByColumn.get(PackedNodeKey.columnKey(0, key.x(), key.z()));
-        Long latest = colMap != null ? colMap.get(key.y()) : null;
-        return latest != null && latest.longValue() == seq;
+        ColumnSeqs col = tracker.latestSeqByColumn.get(mixedColumnKey(key.x(), key.z()));
+        return col != null && col.get(key.y()) == seq;
     }
 
     int trackedSequenceMapSize() {
         int total = 0;
-        for (ConcurrentHashMap<Integer, Long> col : currentTracker.latestSeqByColumn.values()) {
-            total += col.size();
+        for (ColumnSeqs col : currentTracker.latestSeqByColumn.values()) {
+            total += col.count();
         }
         return total;
     }
@@ -231,7 +293,7 @@ final class SectionUploadQueues {
 
     void purgeChunkColumn(int chunkX, int chunkZ, CameraSectionPriorityQueue priorityQueue) {
         EpochTracker tracker = currentTracker;
-        tracker.latestSeqByColumn.remove(PackedNodeKey.columnKey(0, chunkX, chunkZ));
+        tracker.latestSeqByColumn.remove(mixedColumnKey(chunkX, chunkZ));
         priorityQueue.removeChunkColumn(
                 chunkX, chunkZ, q -> decrementTracked(q.epoch(), q.sectionX(), q.sectionY(), q.sectionZ()));
         purgeColumnFromQueue(syncPendingUploads, syncPendingUploadCount, null, chunkX, chunkZ);

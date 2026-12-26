@@ -10,7 +10,7 @@
   - [ ] 编写失败单测与路由测试（`SceneFreezeRestoreSafetyTest`、`ProgressiveAccumulatorLifecycleTest`、`ResearchCliCommandsTest`）：验证冻结期间世界 Tick/昼夜角/天气/动态纹理相位严格锁定，且正常结束或中途异常均经自包含 `try/finally` 100% 恢复现场；验证临时 `--ref-overlay <path.slang>` 累积完成后自动卸载还原为当前生产管线且及时释放 `RGBA32F` 临时 `VkImage`（`0` VMA 残留）；验证 `VoxelCDebugCli.java` 新增 `accumulate-gt` 与 `capture-sequence` 参数解析
   - [ ] 在 `voxelc-debug-fabric` 实现冻结控制器、在线运行均值 `acc = mix(acc, sample, 1.0 / (i + 1))` 渐进累积与 32 帧轨迹连续采样端点，并升级 `tools/VoxelCDebugCli.java`
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行 `./gradlew build gpuSmoke` 与 8 模块 `npx jscpd < 3%`，确认正式发布 `voxelc.jar` 含 `0` 条 `dev/voxelc/debug` 类且无任何新增稳态堆分配
+  - [ ] 运行 `./gradlew build gpuSmoke` 与 10 模块 `npx jscpd < 3%`，确认正式发布 `voxelc.jar` 含 `0` 条 `dev/voxelc/debug` 类且无任何新增稳态堆分配
 
 ## Phase 2: 永久封顶的四大无状态 Python `.venv` 离线裁判（`tools/workbench/`）
 *Goal: 在独立 `.venv`（`PYTHONPATH=.`，与 Gradle 零耦合）下构建职责内聚的无状态离线评估 CLI `python -m tools.workbench evaluate <exp_dir>`，按功能边界一次性交付且永久封顶于“空间感知+能量守恒、2D FFT 频谱、重投影时域闪烁/拖影、帕累托消融账本”四大通用裁判。*
@@ -38,9 +38,9 @@
 *Goal: 核验仓库已落地的 `research/scratch/` 3 套数学模板与 `tools/workbench/` 的 Git/CI 豁免边界，将科研工作台接入技能文档，并在实机完成“Brickmap 1-spp 参考真值累积 -> 轨迹采样 -> 四大裁判评估”的 4-Lane 闭环签收。*
 
 - [ ] Task: 核验 `research/scratch/` 与 `tools/workbench/` 豁免隔离并更新毕业规范与技能文档
-  - [ ] 核验 `.gitignore`（忽略 `.venv/` 与 `research/scratch/*`，保留 `!research/scratch/_recipes/` 与 `!research/scratch/README.md`），确认向 `research/scratch/` 放入临时文件及新增 `tools/workbench/` 时 `./gradlew repoAtlas build`、PMD 与 8 模块 `npx jscpd` 均 100% 零越界扫描
+  - [ ] 核验 `.gitignore`（忽略 `.venv/` 与 `research/scratch/*`，保留 `!research/scratch/_recipes/` 与 `!research/scratch/README.md`），确认向 `research/scratch/` 放入临时文件及新增 `tools/workbench/` 时 `./gradlew repoAtlas build`、PMD 与 10 模块 `npx jscpd` 均 100% 零越界扫描
   - [ ] 在 `.venv` 下逐一运行仓库已落地的 3 个单文件模板（`recipe_sympy_integral_horner.py`、`recipe_scipy_minimax_lut.py`、`recipe_z3_fp16_bounds.py`）验证 `< 2s` 正常输出 Slang 片段与误差证明
   - [ ] 在 `research/scratch/README.md` 与 `.agents/skills/voxelc-render-debug/SKILL.md` 增补 `accumulate-gt` / `capture-sequence` / `python -m tools.workbench evaluate` 与 `voxelcTraceVoxel*` 参考算子闭环调用章节
 - [ ] Task: Full 4-Lane Real-GPU End-to-End Verification & Sign-Off (Refer to `conductor/workflow.md`)
-  - [ ] 运行 `./gradlew build`、8 模块 `npx jscpd < 3%`、`./gradlew repoAtlas`、`./gradlew coverageReport`、Lane-1 `./gradlew gpuSmoke` 与 Lane-3 `runClientSyncVal`（`0` `SYNC-*`），确认正式版 `voxelc.jar` `0 B` 调试泄漏且 Pack-0 `0 B` Brickmap 开销
+  - [ ] 运行 `./gradlew build`、10 模块 `npx jscpd < 3%`、`./gradlew repoAtlas`、`./gradlew coverageReport`、Lane-1 `./gradlew gpuSmoke` 与 Lane-3 `runClientSyncVal`（`0` `SYNC-*`），确认正式版 `voxelc.jar` `0 B` 调试泄漏且 Pack-0 `0 B` Brickmap 开销
   - [ ] 启动 Lane-2 `./gradlew :voxelc-adapter:runClientVvl "-Dvoxelc.automation=true"`（及 Lane-4 `e2a-live` 稳态开销核验），在 testbench 挂载 1-spp Brickmap 参考算子执行 `accumulate-gt --spp 64 --ref-overlay ...` + `capture-sequence --preset subpixel_creep` + `.venv` `python -m tools.workbench evaluate`，核验 `research_verdict.md`（4 档判定）、`flip_heatmap.png`、`fft_spectrum_diff.png`、`temporal_flicker_heatmap.png` 与 `ablation_log.jsonl` 完整产出且全程 `0` VVL 错误、`0` VMA 泄漏，提交用户签收

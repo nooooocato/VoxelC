@@ -1,8 +1,8 @@
 package dev.voxelc.adapter.dynamic;
 
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
-import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.Oct16NormalCodec;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.Oct16NormalCodec;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 
 import java.util.Objects;

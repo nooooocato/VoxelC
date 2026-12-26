@@ -6,18 +6,18 @@ import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
-import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.lod.MacroVoxelDownsampler;
-import dev.voxelc.core.lod.PackedSectionPayload;
-import dev.voxelc.core.lod.SectionPayloadPacker;
-import dev.voxelc.core.lod.Stream1QuadList;
-import dev.voxelc.core.meshing.SectionSnapshot;
-import dev.voxelc.core.meshing.VoxelCoords;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.QuadDirection;
+import dev.voxelc.schema.layout.SectionMetaLayout;
+import dev.voxelc.lod.MacroVoxelDownsampler;
+import dev.voxelc.lod.PackedSectionPayload;
+import dev.voxelc.lod.SectionPayloadPacker;
+import dev.voxelc.lod.Stream1QuadList;
+import dev.voxelc.schema.meshing.SectionSnapshot;
+import dev.voxelc.schema.meshing.VoxelCoords;
 import dev.voxelc.core.streaming.SectionSourceKind;
-import dev.voxelc.core.visibility.SectionVisibilityBuilder;
+import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
 import net.minecraft.core.SectionPos;
 import org.junit.jupiter.api.Test;
@@ -411,7 +411,9 @@ final class SectionUploadControllerTest {
                     "Live-loaded LOD 0 chunk must never be overwritten by VCLOD_CACHE");
             assertEquals(0, arena.sectionLodAtSlot(arena.findSectionSlot(8, 16, 0)));
 
-            // Once chunk unloads from ClientChunkCache, VCLOD_CACHE MUST overwrite stale LOD 0 with LOD 1!
+            // Once chunk unloads from ClientChunkCache, SectionUploadController (strictly L0_LIVE pipe)
+            // still rejects LOD > 0 (horizon nodes are exclusively owned by NestedMonotoneResidencyController
+            // via AdapterHorizonArenaPort), and rejects late-arriving LOD 0 uploads after L0 column eviction.
             liveLoaded.set(false);
             coordinator.enqueuePackedSection(
                     8, 16, 0, true, 0L, SectionSourceKind.VCLOD_CACHE, () -> lod1Payload);
@@ -420,16 +422,61 @@ final class SectionUploadControllerTest {
                 unloadSec = coordinator.pollPriorityUpload();
                 if (unloadSec == null) Thread.sleep(5);
             }
-            assertTrue(controller.uploadCompletedSectionForTest(arena, unloadSec, 8, -20, 3L),
-                    "Unloaded chunk's VCLOD_CACHE downgrade must overwrite stale LOD 0 to reclaim GENERAL_QUADS/LightGrid");
-            assertEquals(1, arena.sectionLodAtSlot(arena.findSectionSlot(8, 16, 0)));
+            assertFalse(controller.uploadCompletedSectionForTest(arena, unloadSec, 8, -20, 3L),
+                    "SectionUploadController must reject all LOD > 0 uploads (owned exclusively by AdapterHorizonArenaPort)");
+            arena.evictChunkColumn(8, 0);
+            assertEquals(-1, arena.findSectionSlot(8, 16, 0));
 
             // Late-arriving in-flight LOD 0 for an already-unloaded chunk must be dropped (never re-install stale LOD 0!).
             coordinator.enqueueSectionSync(8, 16, 0, 0L, () -> SubchunkExtractor.extract(solidSource, palette));
             assertFalse(controller.uploadCompletedSectionForTest(arena, coordinator.pollSyncUpload(), 8, -20, 4L),
                     "Late LOD 0 upload for an already-unloaded chunk must be rejected");
-            assertEquals(1, arena.sectionLodAtSlot(arena.findSectionSlot(8, 16, 0)),
-                    "Rejected late LOD 0 upload must preserve resident LOD 1 proxy");
+            assertEquals(-1, arena.findSectionSlot(8, 16, 0),
+                    "Rejected late LOD 0 upload must leave evicted L0_LIVE slot absent");
+        }
+    }
+
+    @Test
+    void stage1BudgetsStayBoundedAndMinTwoUploadsPreventsStarvation() throws Exception {
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_SNAP_BUDGET_CAP_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1SnapshotBudgetNanos(false, false, 400_000L));
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_SOLVER_BUDGET_MIN_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1SnapshotBudgetNanos(false, false, -10_000L));
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_BOOTSTRAP_SNAP_BUDGET_CAP_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1SnapshotBudgetNanos(true, false, 100_000L));
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_TELEPORT_SNAP_BUDGET_CAP_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1SnapshotBudgetNanos(false, true, 500_000L));
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_UPLOAD_BUDGET_CAP_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1UploadBudgetNanos(false, false, 400_000L));
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_TELEPORT_UPLOAD_BUDGET_CAP_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1UploadBudgetNanos(false, true, 500_000L));
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_BOOTSTRAP_UPLOAD_BUDGET_CAP_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1UploadBudgetNanos(true, false, 100_000L));
+        assertEquals(0L,
+                WorldStreamingStage1Coordinator.resolveStage1SolverBudgetNanos(true, false, 100_000L),
+                "Cold initial bootstrap retains unbounded solver budget");
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_TELEPORT_SOLVER_BUDGET_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1SolverBudgetNanos(false, true, 500_000L),
+                "Post-teleport grace bounds solver to 900 us (4x Pass #11) to stop multi-ms spikes without starving VVL catchup");
+        assertEquals(WorldStreamingStage1Coordinator.STAGE1_SOLVER_BUDGET_MAX_NANOS,
+                WorldStreamingStage1Coordinator.resolveStage1SolverBudgetNanos(false, false, 500_000L));
+
+        PackedSectionPayload emptyPayload = SectionPayloadPacker.emptyAirPayload(0);
+        try (TerrainCoordinator coordinator = new TerrainCoordinator(1, 1024L * 1024L, 16)) {
+            for (int i = 0; i < 5; i++) {
+                coordinator.enqueuePackedSection(i, 4, 0, false, 0L, SectionSourceKind.LIVE_WORLD, () -> emptyPayload);
+            }
+            for (int wait = 0; wait < 100 && coordinator.pendingUploadCount() < 5; wait++) {
+                Thread.sleep(5);
+            }
+            AtomicInteger ticks = new AtomicInteger();
+            List<TerrainCoordinator.CompletedSection> drained = new ArrayList<>();
+            int count = SectionUploadController.drainWithDualBudget(
+                    coordinator, 16, 100_000L, 1024L * 1024L, 2L * 1024L * 1024L,
+                    () -> 0L, () -> ticks.getAndIncrement() == 0 ? 0L : 500_000L,
+                    () -> false, SectionUploadController.MIN_UPLOADS_BEFORE_TIME_BUDGET, drained::add);
+            assertEquals(2, count, "Min-2 upload floor must prevent starvation while still bounding burst uploads");
+            assertEquals(2, drained.size());
         }
     }
 }

@@ -1,7 +1,7 @@
 package dev.voxelc.core.vulkan.compute;
 
-import dev.voxelc.core.layout.PackedNodeKey;
-import dev.voxelc.core.simd.VectorApiSupport;
+import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.simd.VectorApiSupport;
 
 import java.util.Objects;
 

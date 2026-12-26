@@ -1,7 +1,9 @@
 package dev.voxelc.adapter.world;
 
 import java.util.Arrays;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.lighting.LayerLightEventListener;
 
@@ -18,6 +20,7 @@ final class FrameLightLayerCache {
 
     private static final long EMPTY_KEY = Long.MIN_VALUE;
     private static final Object NULL_MARKER = new Object();
+    static final Object CACHE_MISS = new Object();
 
     private static final ThreadLocal<FrameLightLayerCache> CURRENT =
             ThreadLocal.withInitial(FrameLightLayerCache::new);
@@ -25,9 +28,11 @@ final class FrameLightLayerCache {
     private int depth;
     private LayerLightEventListener boundSkyListener;
     private LayerLightEventListener boundBlockListener;
-    private final DataLayerTable skyTable = new DataLayerTable(256);
-    private final DataLayerTable blockTable = new DataLayerTable(256);
-    private final ColumnReadyTable columnReadyTable = new ColumnReadyTable(128);
+    private final DataLayerTable skyTable = new DataLayerTable(1024);
+    private final DataLayerTable blockTable = new DataLayerTable(1024);
+    private final ColumnReadyTable columnReadyTable = new ColumnReadyTable(256);
+    final BlockState[] borderPaletteScratch = new BlockState[256];
+    final BlockPos.MutableBlockPos scratchPos = new BlockPos.MutableBlockPos();
 
     private FrameLightLayerCache() {
     }
@@ -48,6 +53,50 @@ final class FrameLightLayerCache {
                 cache.clearAll();
             }
         }
+    }
+
+    /** Returns the active per-frame cache for the current thread, or {@code null} outside a frame scope. */
+    static FrameLightLayerCache currentActive() {
+        FrameLightLayerCache cache = CURRENT.get();
+        return cache.depth > 0 ? cache : null;
+    }
+
+    DataLayer getSkyLayerFast(LayerLightEventListener listener, int cx, int sy, int cz) {
+        if (listener == null) {
+            return null;
+        }
+        if (boundSkyListener != listener) {
+            skyTable.clear();
+            boundSkyListener = listener;
+        }
+        return skyTable.getOrLoad(listener, cx, sy, cz);
+    }
+
+    DataLayer getBlockLayerFast(LayerLightEventListener listener, int cx, int sy, int cz) {
+        if (listener == null) {
+            return null;
+        }
+        if (boundBlockListener != listener) {
+            blockTable.clear();
+            boundBlockListener = listener;
+        }
+        return blockTable.getOrLoad(listener, cx, sy, cz);
+    }
+
+    /** Peeks cached sky layer without triggering a listener load ({@link #CACHE_MISS} on miss, {@code null} on cached null). */
+    Object peekSkyLayerFast(LayerLightEventListener listener, int cx, int sy, int cz) {
+        if (listener == null || boundSkyListener != listener) {
+            return CACHE_MISS;
+        }
+        return skyTable.peek(cx, sy, cz);
+    }
+
+    /** Peeks cached block layer without triggering a listener load ({@link #CACHE_MISS} on miss, {@code null} on cached null). */
+    Object peekBlockLayerFast(LayerLightEventListener listener, int cx, int sy, int cz) {
+        if (listener == null || boundBlockListener != listener) {
+            return CACHE_MISS;
+        }
+        return blockTable.peek(cx, sy, cz);
     }
 
     static DataLayer getSkyLayer(LayerLightEventListener listener, int cx, int sy, int cz) {
@@ -117,6 +166,7 @@ final class FrameLightLayerCache {
     private static final class DataLayerTable {
         private long[] keys;
         private Object[] vals;
+        private int[] usedSlots;
         private int mask;
         private int size;
 
@@ -124,8 +174,31 @@ final class FrameLightLayerCache {
             int cap = Integer.highestOneBit(Math.max(16, initialCap) - 1) << 1;
             this.keys = new long[cap];
             this.vals = new Object[cap];
+            this.usedSlots = new int[cap];
             this.mask = cap - 1;
             Arrays.fill(this.keys, EMPTY_KEY);
+        }
+
+        Object peek(int cx, int sy, int cz) {
+            if (size == 0) {
+                return CACHE_MISS;
+            }
+            long key = SectionPos.asLong(cx, sy, cz);
+            if (key == EMPTY_KEY) {
+                return CACHE_MISS;
+            }
+            int idx = mixLong(key) & mask;
+            while (true) {
+                long k = keys[idx];
+                if (k == key) {
+                    Object v = vals[idx];
+                    return v == NULL_MARKER ? null : v;
+                }
+                if (k == EMPTY_KEY) {
+                    return CACHE_MISS;
+                }
+                idx = (idx + 1) & mask;
+            }
         }
 
         DataLayer getOrLoad(LayerLightEventListener listener, int cx, int sy, int cz) {
@@ -145,7 +218,7 @@ final class FrameLightLayerCache {
                     Object stored = loaded != null ? loaded : NULL_MARKER;
                     keys[idx] = key;
                     vals[idx] = stored;
-                    size++;
+                    usedSlots[size++] = idx;
                     if ((size << 1) >= keys.length) {
                         rehash();
                     }
@@ -156,11 +229,23 @@ final class FrameLightLayerCache {
         }
 
         void clear() {
-            if (size == 0) {
+            int n = size;
+            if (n == 0) {
                 return;
             }
-            Arrays.fill(keys, EMPTY_KEY);
-            Arrays.fill(vals, null);
+            if (n <= (keys.length >>> 2)) {
+                long[] ks = keys;
+                Object[] vs = vals;
+                int[] used = usedSlots;
+                for (int i = 0; i < n; i++) {
+                    int s = used[i];
+                    ks[s] = EMPTY_KEY;
+                    vs[s] = null;
+                }
+            } else {
+                Arrays.fill(keys, EMPTY_KEY);
+                Arrays.fill(vals, null);
+            }
             size = 0;
         }
 
@@ -170,8 +255,10 @@ final class FrameLightLayerCache {
             int newCap = oldKeys.length << 1;
             long[] nextKeys = new long[newCap];
             Object[] nextVals = new Object[newCap];
+            int[] nextUsed = new int[newCap];
             Arrays.fill(nextKeys, EMPTY_KEY);
             int nextMask = newCap - 1;
+            int nextCount = 0;
             for (int i = 0; i < oldKeys.length; i++) {
                 long k = oldKeys[i];
                 if (k != EMPTY_KEY) {
@@ -181,10 +268,12 @@ final class FrameLightLayerCache {
                     }
                     nextKeys[idx] = k;
                     nextVals[idx] = oldVals[i];
+                    nextUsed[nextCount++] = idx;
                 }
             }
             this.keys = nextKeys;
             this.vals = nextVals;
+            this.usedSlots = nextUsed;
             this.mask = nextMask;
         }
     }
@@ -192,6 +281,7 @@ final class FrameLightLayerCache {
     private static final class ColumnReadyTable {
         private long[] keys;
         private byte[] vals;
+        private int[] usedSlots;
         private int mask;
         private int size;
 
@@ -199,6 +289,7 @@ final class FrameLightLayerCache {
             int cap = Integer.highestOneBit(Math.max(16, initialCap) - 1) << 1;
             this.keys = new long[cap];
             this.vals = new byte[cap];
+            this.usedSlots = new int[cap];
             this.mask = cap - 1;
             Arrays.fill(this.keys, EMPTY_KEY);
         }
@@ -237,7 +328,7 @@ final class FrameLightLayerCache {
                 if (k == EMPTY_KEY) {
                     keys[idx] = key;
                     vals[idx] = ready ? (byte) 1 : (byte) 2;
-                    size++;
+                    usedSlots[size++] = idx;
                     return;
                 }
                 idx = (idx + 1) & mask;
@@ -245,10 +336,19 @@ final class FrameLightLayerCache {
         }
 
         void clear() {
-            if (size == 0) {
+            int n = size;
+            if (n == 0) {
                 return;
             }
-            Arrays.fill(keys, EMPTY_KEY);
+            if (n <= (keys.length >>> 2)) {
+                long[] ks = keys;
+                int[] used = usedSlots;
+                for (int i = 0; i < n; i++) {
+                    ks[used[i]] = EMPTY_KEY;
+                }
+            } else {
+                Arrays.fill(keys, EMPTY_KEY);
+            }
             size = 0;
         }
 
@@ -258,8 +358,10 @@ final class FrameLightLayerCache {
             int newCap = oldKeys.length << 1;
             long[] nextKeys = new long[newCap];
             byte[] nextVals = new byte[newCap];
+            int[] nextUsed = new int[newCap];
             Arrays.fill(nextKeys, EMPTY_KEY);
             int nextMask = newCap - 1;
+            int nextCount = 0;
             for (int i = 0; i < oldKeys.length; i++) {
                 long k = oldKeys[i];
                 if (k != EMPTY_KEY) {
@@ -269,10 +371,12 @@ final class FrameLightLayerCache {
                     }
                     nextKeys[idx] = k;
                     nextVals[idx] = oldVals[i];
+                    nextUsed[nextCount++] = idx;
                 }
             }
             this.keys = nextKeys;
             this.vals = nextVals;
+            this.usedSlots = nextUsed;
             this.mask = nextMask;
         }
     }

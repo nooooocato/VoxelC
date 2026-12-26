@@ -107,7 +107,7 @@ float4 shadeKBufferQuad(
     int layerSlot,
     uint2 pixelCoord,
     out bool isDynamicOut,
-    out float waterHorizDistOut)
+    out uint waterDistPackedOut)
 {
     let payload40 = unpackRasterPayload40(uRasterQuads[quadIdx]);
     let invH0 = uRasterQuads[quadIdx].invH_row0;
@@ -117,7 +117,7 @@ float4 shadeKBufferQuad(
     let resolved = resolveGeneralQuadForPrim(payload40);
     let gq = resolved.gq;
     isDynamicOut = resolved.isDynamic;
-    waterHorizDistOut = -1.0;
+    waterDistPackedOut = 0u;
 
     float2 duvDx;
     float2 duvDy;
@@ -147,10 +147,21 @@ float4 shadeKBufferQuad(
         gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y
     };
     let matBinding = resolveGeneralMaterialBinding(gq, uMaterials);
-    let isWater = !resolved.isDynamic
+    let isWaterSurface = !resolved.isDynamic
         && (matBinding.pbrClass == MAT_CLASS_WATER
-            || (useGeneralSmoothLightGrid(gq) && !hasBakedVertexLight(gq)));
-    waterHorizDistOut = isWater ? length(camRelPos.xz) : -1.0;
+            || (useGeneralSmoothLightGrid(gq) && !hasBakedVertexLight(gq)))
+        && (camRelPos.y < 0.0)
+        && (abs(gq.edgeU.z * gq.edgeV.x - gq.edgeU.x * gq.edgeV.z) > 1.0e-4);
+    if (isWaterSurface)
+    {
+        let xzSq = dot(camRelPos.xz, camRelPos.xz);
+        let horizDist = sqrt(xzSq);
+        let rayDist3d = sqrt(xzSq + camRelPos.y * camRelPos.y);
+        // Pure 32-bit unsigned 12.4 fixed-point packing (0.0625 m resolution up to 4095.9 m,
+        // zero OpCapability Float16/Int16; upper 16 bits clamped >= 1 for non-zero water sentinel).
+        waterDistPackedOut = (uint(clamp(horizDist * 16.0, 0.0, 65535.0)) & 0xFFFFu)
+            | (uint(clamp(rayDist3d * 16.0, 1.0, 65535.0)) << 16u);
+    }
     var shaded = shadeGeneralQuadPixelCore(
         resolved,
         pixel,
@@ -296,10 +307,17 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     covered = testSubblockEdges8x4(g_TransBatch[q], sbOrigin);
                 }
             }
-            let mask = WaveActiveBallot(covered).x & 0xFFu;
-            if (laneId == 0u)
+            if (isWave32)
             {
-                g_TransBatchMask[q] = mask;
+                let mask = WaveActiveBallot(covered).x & 0xFFu;
+                if (laneId == 0u)
+                {
+                    g_TransBatchMask[q] = mask;
+                }
+            }
+            else if (covered)
+            {
+                InterlockedOr(g_TransBatchMask[q], 1u << laneId);
             }
         }
         GroupMemoryBarrierWithGroupSync();
@@ -422,24 +440,38 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     cloudColorBits = 0u;
                 }
                 bool isDynamicLayer = false;
-                float waterDist = -1.0;
-                var src = shadeKBufferQuad(quadIdx, quarterIdx, s, pixelCoord, isDynamicLayer, waterDist);
-                if (waterDist >= 0.0)
+                uint waterDistPacked = 0u;
+                let src = shadeKBufferQuad(
+                    quadIdx, quarterIdx, s, pixelCoord, isDynamicLayer, waterDistPacked);
+                if (waterDistPacked != 0u && (uFrame.binAndDebug.z & FRAME_FLAG_CAMERA_SUBMERGED) == 0u)
                 {
-                    let rLive = max(decodeFrameLiveLod0Radius(uFrame), 1.0);
-                    let gain = max(decodeFrameLodFocalGain(uFrame), 1.0e-2);
+                    let waterHorizDist = float(waterDistPacked & 0xFFFFu) * (1.0 / 16.0);
+                    let waterRayDist = float(waterDistPacked >> 16u) * (1.0 / 16.0);
+                    let fogAlpha = saturate(uShading.fogColor.a);
+                    let envFog = saturate(
+                        (waterRayDist - uShading.fogDistances.x)
+                        * rcp(max(uShading.fogDistances.y - uShading.fogDistances.x, 1.0e-4)));
+                    let renderFog = saturate(
+                        (waterHorizDist - uShading.fogDistances.z)
+                        * rcp(max(uShading.fogDistances.w - uShading.fogDistances.z, 1.0e-4)));
+                    let fogW = max(envFog, renderFog) * fogAlpha;
                     let waterRevZ = g_KDepth[s][quarterIdx];
                     let rayThickness = (bgDepth <= 1.0e-6)
-                        ? 16.0
-                        : clamp(waterDist * (waterRevZ / max(bgDepth, 1.0e-6) - 1.0), 0.0, 32.0);
-                    let nearRamp = smoothstep(0.22 * rLive, 0.66 * rLive, waterDist * rcp(gain));
-                    let frontierClamp = smoothstep(0.52 * rLive, 0.74 * rLive, waterDist);
-                    let convT = max(nearRamp, frontierClamp);
-                    let seabedAtten = exp(-0.22 * rayThickness);
-                    let convergedRgb = 0.74 * src.rgb + (0.26 * seabedAtten) * accum.rgb;
-                    src = float4(lerp(src.rgb, convergedRgb, convT), lerp(src.a, 1.0, convT));
+                        ? 32.0
+                        : clamp(waterRayDist * (waterRevZ / max(bgDepth, 1.0e-6) - 1.0), 0.0, 32.0);
+                    let waterTransmit = exp(-0.16 * rayThickness);
+                    // Distance-independent radiative transfer with exact fog-commuting deep-body in-scatter
+                    // matching blit_voxel.slang's 0.30 deep-body scatter across L0 <-> L1 at every angle and fog level.
+                    let deepBodyRgb = 0.30 * src.rgb + (0.70 * fogW) * uShading.fogColor.rgb;
+                    let underwaterRgb = lerp(deepBodyRgb, accum.rgb, waterTransmit);
+                    accum = float4(
+                        src.a * src.rgb + (1.0 - src.a) * underwaterRgb,
+                        1.0 - (1.0 - src.a) * (1.0 - accum.a) * waterTransmit);
                 }
-                accum = blendSrcOver(accum, src);
+                else
+                {
+                    accum = blendSrcOver(accum, src);
+                }
                 if (src.a >= 0.5 && isDynamicLayer)
                 {
                     frontDepth = max(frontDepth, g_KDepth[s][quarterIdx]);

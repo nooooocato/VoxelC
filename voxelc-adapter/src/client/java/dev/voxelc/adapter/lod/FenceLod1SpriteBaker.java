@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.lod;
 
-import dev.voxelc.core.lod.MacroCard16;
-import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.lod.MacroCard16;
+import dev.voxelc.lod.VclodCodec;
 
 /**
  * {@code K3a} reload-time {@code 1.0 m} wooden fence panel sprite baker ({@code FR-2b}):

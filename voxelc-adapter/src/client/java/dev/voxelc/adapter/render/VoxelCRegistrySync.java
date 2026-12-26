@@ -7,7 +7,7 @@ import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.layout.DynamicAnimFrameLayout;
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.core.material.DynamicAnimRegistry;
@@ -43,6 +43,8 @@ public final class VoxelCRegistrySync implements DynamicCaptureRegistry {
 
     private int uploadedMacroMaskHeaderCount;
     private int uploadedMacroMaskWordCount;
+    private ByteBuffer animScratchBuf;
+    private long lastUploadedAnimVersion = -1L;
     private int lastDynamicUploadBytes;
     private int lastDynamicQuadCount;
     private long lastUploadedFrameIndex = -1L;
@@ -274,6 +276,40 @@ public final class VoxelCRegistrySync implements DynamicCaptureRegistry {
     }
 
     /**
+     * Uploads active {@link DynamicAnimFrameLayout.DynamicAnimFrame} records to {@link ArenaPoolId#DYNAMIC_ANIM_FRAME}
+     * strictly when {@link DynamicAnimRegistry#version()} changed, reusing a grow-only scratch buffer ({@code 0 B} steady-state).
+     *
+     * @param backend target VMA arena pool backend
+     * @return {@code true} if an upload occurred
+     */
+    public synchronized boolean syncDynamicAnimFrames(ArenaPoolBackend backend) {
+        Objects.requireNonNull(backend, "backend");
+        int count;
+        long ver;
+        int bytes;
+        synchronized (dynamicAnimRegistry) {
+            count = dynamicAnimRegistry.activeCount();
+            ver = dynamicAnimRegistry.version();
+            if (count == 0 || ver == lastUploadedAnimVersion) {
+                return false;
+            }
+            int required = count * DynamicAnimFrameLayout.BYTE_SIZE;
+            if (animScratchBuf == null || animScratchBuf.capacity() < required) {
+                animScratchBuf = ByteBuffer.allocate(Math.max(required, 4096)).order(ByteOrder.LITTLE_ENDIAN);
+            }
+            animScratchBuf.clear();
+            bytes = dynamicAnimRegistry.writeAllTo(animScratchBuf, 0);
+            animScratchBuf.position(0).limit(bytes);
+            lastUploadedAnimVersion = ver;
+        }
+        if (bytes > 0) {
+            backend.writePool(ArenaPoolId.DYNAMIC_ANIM_FRAME, 0L, animScratchBuf);
+            return true;
+        }
+        return false;
+    }
+
+    /**
      * Packs all registered {@link DynamicAnimFrameLayout.DynamicAnimFrame} records contiguously
      * into a ready-to-read little-endian {@link ByteBuffer}.
      *
@@ -378,6 +414,7 @@ public final class VoxelCRegistrySync implements DynamicCaptureRegistry {
         resetDynamicQuadRing();
         macroMaskRegistry.clear();
         dynamicAnimRegistry.clear();
+        lastUploadedAnimVersion = -1L;
         bindlessTextureRegistry.beginResourceReload(Math.max(0L, currentFrame), fallbackAtlasView, fallbackAtlasSampler);
         bindlessGeneration++;
         uploadedMacroMaskHeaderCount = 0;

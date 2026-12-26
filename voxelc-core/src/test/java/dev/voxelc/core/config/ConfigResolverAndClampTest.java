@@ -96,20 +96,34 @@ final class ConfigResolverAndClampTest {
                 6_000_000, 3_000_000, 12_288, 64, 32, 15);
         ConfigResolver.applyAutoBaseline(solverLayer, solved);
         assertEquals(64, solverLayer.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
+        assertEquals(64, solverLayer.getInt(ConfigKey.HORIZON_MAX_DISTANCE));
         assertEquals(32, solverLayer.getInt(ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE));
         assertEquals(3_000_000, solverLayer.getInt(ConfigKey.MAX_SETUP_QUADS));
         assertEquals(6_000_000, solverLayer.getInt(ConfigKey.QUAD_ARENA_CAPACITY_SLOTS));
         assertEquals(12_288, solverLayer.getInt(ConfigKey.MAX_RESIDENT_SECTIONS));
 
-        // Vanilla RD=16 sync must NEVER shrink a 128-chunk hardware Clipmap horizon, while RD=160 expands it!
-        solverLayer.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 128, ConfigKey.LAYER_SOLVER);
-        solverLayer.setInt(ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE, 128, ConfigKey.LAYER_SOLVER);
+        // 8 GB+ discrete baseline (maxFrustum=128) must preserve BALANCED_256 default horizon (256c),
+        // never silently cutting off persisted 129..256c LOD pages!
+        AdaptiveParameterSolver.SolvedParameters solved8Gb = new AdaptiveParameterSolver.SolvedParameters(
+                GpuArchitectureTier.IMR_DISCRETE, 32, 32, 4, 16, 8, 256, 16, 8, false,
+                16_000_000, 8_000_000, 65_536, 128, 128, 15);
+        ConfigResolver.applyAutoBaseline(solverLayer, solved8Gb);
+        assertEquals(128, solverLayer.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
+        assertEquals(256, solverLayer.getInt(ConfigKey.HORIZON_MAX_DISTANCE));
+
+        // Vanilla RD=16 sync must NEVER shrink a 128-chunk live frustum or 256-chunk horizon; RD=160/300 expand safely!
         ConfigResolver.applyAutoRenderDistance(solverLayer, 16);
         assertEquals(128, solverLayer.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
         assertEquals(128, solverLayer.getInt(ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE));
+        assertEquals(256, solverLayer.getInt(ConfigKey.HORIZON_MAX_DISTANCE));
         ConfigResolver.applyAutoRenderDistance(solverLayer, 160);
         assertEquals(160, solverLayer.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
         assertEquals(160, solverLayer.getInt(ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE));
+        assertEquals(256, solverLayer.getInt(ConfigKey.HORIZON_MAX_DISTANCE));
+        ConfigResolver.applyAutoRenderDistance(solverLayer, 300);
+        assertEquals(256, solverLayer.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
+        assertEquals(256, solverLayer.getInt(ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE));
+        assertEquals(300, solverLayer.getInt(ConfigKey.HORIZON_MAX_DISTANCE));
 
         ConfigTable table = ConfigTable.defaults();
         int enabledWord = ConfigResolver.packCutoutLodParams(table);

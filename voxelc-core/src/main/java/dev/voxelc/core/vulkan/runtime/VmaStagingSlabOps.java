@@ -62,14 +62,38 @@ final class VmaStagingSlabOps implements RingStagingBelt.SlabOps {
     @Override
     public void cmdCopyRegions(long srcBuffer, long dstBuffer, List<RingStagingBelt.CopyRegion> regions) {
         VkCommandBuffer cmd = Objects.requireNonNull(activeFlushCmdSupplier.get(), "activeFlushCmd");
+        MemoryStack stack = MemoryStack.stackGet();
         int total = regions.size();
         for (int start = 0; start < total; start += MAX_COPY_REGIONS_PER_BATCH) {
             int count = Math.min(MAX_COPY_REGIONS_PER_BATCH, total - start);
-            try (MemoryStack stack = MemoryStack.stackPush()) {
-                VkBufferCopy.Buffer vkRegions = VkBufferCopy.calloc(count, stack);
+            try (MemoryStack frame = stack.push()) {
+                VkBufferCopy.Buffer vkRegions = VkBufferCopy.malloc(count, frame);
                 for (int i = 0; i < count; i++) {
                     RingStagingBelt.CopyRegion r = regions.get(start + i);
                     vkRegions.get(i).set(r.srcOffset(), r.dstOffset(), r.size());
+                }
+                VK10.vkCmdCopyBuffer(cmd, srcBuffer, dstBuffer, vkRegions);
+            }
+        }
+    }
+
+    @Override
+    public void cmdCopyRegions(
+            long srcBuffer,
+            long dstBuffer,
+            long[] srcOffsets,
+            long[] dstOffsets,
+            long[] sizes,
+            int total) {
+        VkCommandBuffer cmd = Objects.requireNonNull(activeFlushCmdSupplier.get(), "activeFlushCmd");
+        MemoryStack stack = MemoryStack.stackGet();
+        for (int start = 0; start < total; start += MAX_COPY_REGIONS_PER_BATCH) {
+            int count = Math.min(MAX_COPY_REGIONS_PER_BATCH, total - start);
+            try (MemoryStack frame = stack.push()) {
+                VkBufferCopy.Buffer vkRegions = VkBufferCopy.malloc(count, frame);
+                for (int i = 0; i < count; i++) {
+                    int idx = start + i;
+                    vkRegions.get(i).set(srcOffsets[idx], dstOffsets[idx], sizes[idx]);
                 }
                 VK10.vkCmdCopyBuffer(cmd, srcBuffer, dstBuffer, vkRegions);
             }

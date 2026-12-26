@@ -30,6 +30,19 @@ public final class ProbeCommand {
     private static final List<String> ALL_WATERTIGHT_SCENES = List.of(
             "submergedSeafloor", "cliffRims", "highAltitudeTurn", "lodWaterSeam", "unloadedFrontier");
 
+    private static final List<String> RENDER_LANE_PREFIXES = List.of(
+            "voxelc-schema/src/main/", "voxelc-lod/src/main/",
+            "voxelc-core/src/main/", "voxelc-adapter/src/client/",
+            "voxelc-debug-core/src/main/", "voxelc-debug-fabric/src/client/",
+            "tools/");
+
+    private static final List<String> PERF_LANE_MARKERS = List.of(
+            "voxelc-lod/src/main/java/dev/voxelc/lod/control/",
+            "voxelc-lod/src/main/java/dev/voxelc/lod/storage/",
+            "Streaming", "Visibility", "Residency", "Vclod", "Arena", "MacroCell", "MacroSection",
+            "Snapshot", "TerrainCoordinator", "SubchunkSource", "LodParameter", "RingStagingBelt",
+            "E2aLive", "Pyramid", "CutSet", "LodDesired", "DualWatermark", "Rollup", "Downsampler");
+
     private ProbeCommand() {
     }
 
@@ -92,8 +105,28 @@ public final class ProbeCommand {
     }
 
     static int handleE2aPlan(Path repoRoot, List<String> args, PrintStream out, PrintStream err) throws Exception {
-        String base = VoxelCDebugCli.parseStrOpt(args, "--base", "HEAD~1");
-        List<String> paths = gitChangedPaths(repoRoot, base);
+        List<String> explicitPaths = new ArrayList<>();
+        boolean hasFilesOpt = false;
+        for (int i = 0; i < args.size(); i++) {
+            if ("--files".equals(args.get(i))) {
+                hasFilesOpt = true;
+                while (i + 1 < args.size() && !args.get(i + 1).startsWith("--")) {
+                    for (String part : args.get(++i).split(",")) {
+                        String trimmed = part.trim();
+                        if (!trimmed.isEmpty()) {
+                            explicitPaths.add(trimmed);
+                        }
+                    }
+                }
+            }
+        }
+        if (hasFilesOpt && explicitPaths.isEmpty()) {
+            err.println("Usage: e2a-plan [--base <sha>] [--files <path1,path2|path1 path2...>]");
+            return 2;
+        }
+        List<String> paths = hasFilesOpt
+                ? explicitPaths
+                : gitChangedPaths(repoRoot, VoxelCDebugCli.parseStrOpt(args, "--base", "HEAD~1"));
         out.println(classifyChangedPaths(paths));
         return 0;
     }
@@ -116,19 +149,13 @@ public final class ProbeCommand {
                 tC = true;
                 tB = true;
                 tA = true;
-            } else if (n.endsWith(".slang") || n.startsWith("voxelc-core/src/main/")
-                    || n.startsWith("voxelc-adapter/src/client/") || n.startsWith("voxelc-debug-core/src/main/")
-                    || n.startsWith("voxelc-debug-fabric/src/client/") || n.startsWith("tools/")) {
+            } else if (n.endsWith(".slang") || RENDER_LANE_PREFIXES.stream().anyMatch(n::startsWith)) {
                 tB = true;
                 tA = true;
             } else if (n.startsWith("voxelc-shader-compiler/src/main/")) {
                 tA = true;
             }
-            if (n.contains("Streaming") || n.contains("Visibility") || n.contains("Residency")
-                    || n.contains("Vclod") || n.contains("Arena") || n.contains("MacroCell")
-                    || n.contains("MacroSection") || n.contains("Snapshot") || n.contains("TerrainCoordinator")
-                    || n.contains("SubchunkSource") || n.contains("LodParameter")
-                    || n.contains("RingStagingBelt") || n.contains("E2aLive")) {
+            if (PERF_LANE_MARKERS.stream().anyMatch(n::contains)) {
                 tP = true;
             }
         }
@@ -169,13 +196,45 @@ public final class ProbeCommand {
     static int handleSemanticProbe(
             HttpClient http, int port, List<String> args, PrintStream out, PrintStream err) throws Exception {
         String which = VoxelCDebugCli.parseStrOpt(args, "--oracles", "B1,B2,B3").toUpperCase(Locale.ROOT);
-        boolean runB1 = which.contains("B1");
-        boolean runB2 = which.contains("B2");
-        boolean runB3 = which.contains("B3");
+        boolean reportOnly = args.contains("--report-only");
+        boolean all = which.contains("ALL");
+        boolean runB1 = all || which.contains("B1");
+        boolean runB2 = all || which.contains("B2");
+        boolean runB3 = all || which.contains("B3");
+        boolean runSprintFov = all || which.contains("SPRINT_FOV") || which.contains("SPRINTFOV");
+        boolean runCaveBfs = all || which.contains("CAVE_BFS") || which.contains("UNDER_ROOF");
+        boolean runBaseAlbedo = all || which.contains("BASE_ALBEDO") || which.contains("BASEALBEDO");
+        boolean runSteepSlope = all || which.contains("STEEP_SLOPE") || which.contains("STEEPSLOPE");
+        boolean runBackwardFlight = all || which.contains("BACKWARD_FLIGHT") || which.contains("BACKWARDFLIGHT");
+        boolean runColdBackward = all || which.contains("COLD_BACKWARD_FRONTIER") || which.contains("COLDBACKWARDFRONTIER");
+        boolean runColdRandom = which.contains("COLD_RANDOM_FLIGHT") || which.contains("COLDRANDOMFLIGHT");
+        boolean runRadialLoad = all || which.contains("RADIAL_LOAD") || which.contains("RADIALLOAD");
+        boolean hasExplicitOrigin = !VoxelCDebugCli.parseStrOpt(args, "--origin", "").isBlank();
+        double[] coldOrigin = ColdFrontierAndFlightCommand.parseOriginOpt(args, new double[]{
+                ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_X,
+                ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_Y,
+                ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_Z});
+        double coldSpeedMps = parseDoubleOpt(args, "--speed-mps",
+                runColdRandom && !runColdBackward ? ColdRandomFlightOracle.DEFAULT_SPEED_MPS
+                        : ColdFrontierAndFlightCommand.DEFAULT_COLD_SPEED_MPS);
+        double coldDurationSec = parseDoubleOpt(args, "--duration-sec",
+                runColdRandom && !runColdBackward ? ColdRandomFlightOracle.DEFAULT_DURATION_SEC
+                        : ColdFrontierAndFlightCommand.DEFAULT_COLD_DURATION_SEC);
+        long randomSeed = ColdRandomFlightOracle.parseSeedOpt(args, ColdRandomFlightOracle.DEFAULT_SEED);
         String b1Json = "{\"id\":\"B1\",\"skipped\":true,\"passed\":true}";
         String b2Json = "{\"id\":\"B2\",\"skipped\":true,\"passed\":true}";
         String b3Json = "{\"id\":\"B3\",\"skipped\":true,\"passed\":true}";
+        String sprintJson = "{\"id\":\"SPRINT_FOV\",\"skipped\":true,\"passed\":true}";
+        String caveJson = "{\"id\":\"CAVE_BFS\",\"skipped\":true,\"passed\":true}";
+        String albedoJson = "{\"id\":\"BASE_ALBEDO\",\"skipped\":true,\"passed\":true}";
+        String slopeJson = "{\"id\":\"STEEP_SLOPE\",\"skipped\":true,\"passed\":true}";
+        String backwardJson = "{\"id\":\"BACKWARD_FLIGHT\",\"skipped\":true,\"passed\":true}";
+        String coldBackwardJson = "{\"id\":\"COLD_BACKWARD_FRONTIER\",\"skipped\":true,\"passed\":true}";
+        String coldRandomJson = "{\"id\":\"COLD_RANDOM_FLIGHT\",\"skipped\":true,\"passed\":true}";
+        String radialLoadJson = "{\"id\":\"RADIAL_LOAD\",\"skipped\":true,\"passed\":true}";
         boolean b1Ok = true, b2Ok = true, b3Ok = true;
+        boolean sprintOk = true, caveOk = true, albedoOk = true, slopeOk = true, backwardOk = true, coldBackwardOk = true;
+        boolean coldRandomOk = true, radialLoadOk = true;
         String initStatus = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
         int liveW = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportWidth", 1280));
         int liveH = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportHeight", 720));
@@ -192,7 +251,7 @@ public final class ProbeCommand {
             // Keep policyMaxLod / 128 defaults
         }
         try {
-            if (runB1 || runB2) {
+            if (runB1 || runB2 || runBaseAlbedo) {
                 VoxelCDebugCli.post(http, port, "/api/config",
                         "{\"clipmapMaxLod\":" + policyMaxLod
                                 + ",\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
@@ -213,6 +272,53 @@ public final class ProbeCommand {
                 b3Ok = r.passed();
                 b3Json = r.json();
             }
+            if (runSprintFov) {
+                SemanticOutcome r = VisualOracleProbes.runSprintFovChurnProbe(http, port, liveW, liveH, reportOnly);
+                sprintOk = r.passed();
+                sprintJson = r.json();
+            }
+            if (runCaveBfs) {
+                SemanticOutcome r = VisualOracleProbes.runUnderRoofCaveBfsLeakProbe(http, port, liveW, liveH, reportOnly);
+                caveOk = r.passed();
+                caveJson = r.json();
+            }
+            if (runBaseAlbedo) {
+                SemanticOutcome r = VisualOracleProbes.runCleanBaseAlbedoSeamProbe(
+                        http, port, liveW, liveH, r0Xz, reportOnly);
+                albedoOk = r.passed();
+                albedoJson = r.json();
+            }
+            if (runSteepSlope) {
+                SemanticOutcome r = VisualOracleProbes.runSteepSlopeCrossLodSeamProbe(
+                        http, port, liveW, liveH, r0Xz, reportOnly);
+                slopeOk = r.passed();
+                slopeJson = r.json();
+            }
+            if (runBackwardFlight) {
+                SemanticOutcome r = VisualOracleProbes.runBackwardFlightProbe(
+                        http, port, liveW, liveH, reportOnly);
+                backwardOk = r.passed();
+                backwardJson = r.json();
+            }
+            if (runColdBackward) {
+                SemanticOutcome r = ColdFrontierAndFlightCommand.runColdBackwardFrontierProbe(
+                        http, port, coldOrigin, coldSpeedMps, coldDurationSec, reportOnly, 100L);
+                coldBackwardOk = r.passed();
+                coldBackwardJson = r.json();
+            }
+            if (runColdRandom) {
+                SemanticOutcome r = ColdRandomFlightOracle.runColdRandomFlightProbe(
+                        http, port, randomSeed, hasExplicitOrigin ? coldOrigin : null,
+                        coldSpeedMps, coldDurationSec, reportOnly, 100L);
+                coldRandomOk = r.passed();
+                coldRandomJson = r.json();
+            }
+            if (runRadialLoad) {
+                SemanticOutcome r = ColdFrontierAndFlightCommand.runRadialLoadOrderProbe(
+                        http, port, coldOrigin, rdChunks, reportOnly, 150L);
+                radialLoadOk = r.passed();
+                radialLoadJson = r.json();
+            }
         } finally {
             VisualOracleProbes.safeCommand(http, port, "fill 110 259 -2 146 263 18 air");
             VisualOracleProbes.safeCommand(http, port, "fill 0 259 0 11 270 11 air");
@@ -225,12 +331,19 @@ public final class ProbeCommand {
                 // Best effort config restoration
             }
         }
-        boolean passed = b1Ok && b2Ok && b3Ok;
-        String resp = "{\"ok\":" + passed + ",\"passed\":" + passed
-                + ",\"B1\":" + b1Json + ",\"B2\":" + b2Json + ",\"B3\":" + b3Json + "}";
+        boolean passed = b1Ok && b2Ok && b3Ok && sprintOk && caveOk && albedoOk && slopeOk
+                && backwardOk && coldBackwardOk && coldRandomOk && radialLoadOk;
+        String resp = "{\"ok\":" + passed + ",\"passed\":" + passed + ",\"reportOnly\":" + reportOnly
+                + ",\"B1\":" + b1Json + ",\"B2\":" + b2Json + ",\"B3\":" + b3Json
+                + ",\"SPRINT_FOV\":" + sprintJson + ",\"CAVE_BFS\":" + caveJson
+                + ",\"BASE_ALBEDO\":" + albedoJson + ",\"STEEP_SLOPE\":" + slopeJson
+                + ",\"BACKWARD_FLIGHT\":" + backwardJson
+                + ",\"COLD_BACKWARD_FRONTIER\":" + coldBackwardJson
+                + ",\"COLD_RANDOM_FLIGHT\":" + coldRandomJson
+                + ",\"RADIAL_LOAD\":" + radialLoadJson + "}";
         out.println(resp);
         if (!passed) {
-            err.println("[SEMANTIC_PROBE_FAILED] One or more B1-B3 semantic visual oracles failed");
+            err.println("[SEMANTIC_PROBE_FAILED] One or more semantic visual oracles failed");
             return 1;
         }
         return 0;
@@ -879,19 +992,23 @@ public final class ProbeCommand {
         return t > 0.008856 ? Math.cbrt(t) : (7.787 * t) + (16.0 / 116.0);
     }
 
-    /** Rejects forged/incomplete verdicts lacking exact orchestrator nonce, clean VVL, or verified teardown. */
+    /** Rejects forged/incomplete verdicts lacking exact orchestrator nonce, clean VVL, top-level passed=true, or verified teardown. */
     public static boolean validateVerdictJson(String expectedNonce, String json) {
         if (expectedNonce == null || expectedNonce.isBlank() || json == null || json.isBlank()) {
             return false;
         }
-        String echoed = CliSupport.extractStr(json, "nonce", "");
-        long pid = VoxelCDebugCli.extractLong(json, "pid", -1L);
-        int vvl = VoxelCDebugCli.extractInt(json, "vvlVoxelCErrorCount", -1);
+        Map<String, Object> root = CliSupport.parseJsonObject(json);
+        if (root.isEmpty()) {
+            return false;
+        }
+        String echoed = CliSupport.jsonStr(root, "nonce", "");
+        long pid = CliSupport.jsonLong(root, "pid", -1L);
+        int vvl = CliSupport.jsonInt(root, "vvlVoxelCErrorCount", -1);
         return expectedNonce.equals(echoed)
                 && pid > 0L
                 && vvl == 0
-                && json.contains("\"passed\":true")
-                && json.contains("\"teardownVerified\":true");
+                && Boolean.TRUE.equals(root.get("passed"))
+                && Boolean.TRUE.equals(root.get("teardownVerified"));
     }
 
     /** Computes exact Minecraft horizontal forward flight vector {@code [dx, dz]} for {@code yawDeg} and {@code speed}. */
@@ -1126,8 +1243,9 @@ public final class ProbeCommand {
         if (warmIter && runPassed && vvlCount == 0 && pid > 0L) {
             return 0;
         }
-        if (!validateVerdictJson(nonce, verdict)) {
-            err.println("[E2A_VERDICT_INVALID] Verdict failed nonce/VVL/teardown verification: " + verdictPath);
+        if (!finalPassed || !validateVerdictJson(nonce, verdict)) {
+            err.println("[E2A_VERDICT_INVALID] Verdict failed gate/nonce/VVL/teardown verification (passed="
+                    + finalPassed + "): " + verdictPath);
             return 1;
         }
         return 0;

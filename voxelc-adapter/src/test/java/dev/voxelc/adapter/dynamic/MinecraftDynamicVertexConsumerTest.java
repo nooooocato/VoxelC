@@ -3,7 +3,7 @@ package dev.voxelc.adapter.dynamic;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 import java.util.ArrayList;
 import java.util.List;

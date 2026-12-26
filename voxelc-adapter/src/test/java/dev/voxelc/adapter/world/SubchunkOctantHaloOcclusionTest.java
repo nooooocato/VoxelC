@@ -1,8 +1,8 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.meshing.SectionSnapshot;
-import dev.voxelc.core.meshing.VoxelCoords;
+import dev.voxelc.schema.layout.QuadDirection;
+import dev.voxelc.schema.meshing.SectionSnapshot;
+import dev.voxelc.schema.meshing.VoxelCoords;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

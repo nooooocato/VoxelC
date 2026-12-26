@@ -1,7 +1,7 @@
 package dev.voxelc.debug.core.xray;
 
 import dev.voxelc.core.layout.MacroMaskHeaderLayout;
-import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.schema.layout.QuadDirection;
 
 /**
  * Exact CPU mirror of VoxelC's GPU inverse screen homography, plane basis, D4 UV transforms,
@@ -236,6 +236,16 @@ public final class GpuScreenHomographyMath {
     public static Ray3D unprojectPixelRay(
             float[] camRelViewProj, int viewportW, int viewportH, int gpuPixelX, int gpuPixelY) {
         double[] inv = invertColumnMajor4x4(camRelViewProj);
+        return unprojectPixelRayFromInverse(inv, viewportW, viewportH, gpuPixelX, gpuPixelY);
+    }
+
+    /**
+     * Unprojects GPU pixel center {@code (gpuPixelX + 0.5, gpuPixelY + 0.5)} using a pre-inverted
+     * {@code inv(camRelViewProj)} matrix. Automatically orients the ray outward under both
+     * Reversed-Z ({@code z=1} near, {@code z=0.5} mid) and standard forward-Z projections.
+     */
+    public static Ray3D unprojectPixelRayFromInverse(
+            double[] inv, int viewportW, int viewportH, int gpuPixelX, int gpuPixelY) {
         double ndcX = ((gpuPixelX + 0.5) / Math.max(1, viewportW)) * 2.0 - 1.0;
         double ndcY = ((gpuPixelY + 0.5) / Math.max(1, viewportH)) * 2.0 - 1.0;
 
@@ -250,9 +260,12 @@ public final class GpuScreenHomographyMath {
         double fy = pMid[1] / pMid[3];
         double fz = pMid[2] / pMid[3];
 
-        double dx = fx - nx;
-        double dy = fy - ny;
-        double dz = fz - nz;
+        double nearDistSq = nx * nx + ny * ny + nz * nz;
+        double midDistSq = fx * fx + fy * fy + fz * fz;
+        double sign = midDistSq >= nearDistSq ? 1.0 : -1.0;
+        double dx = (fx - nx) * sign;
+        double dy = (fy - ny) * sign;
+        double dz = (fz - nz) * sign;
         double len = Math.sqrt(dx * dx + dy * dy + dz * dz);
         if (len < 1e-12) {
             return new Ray3D(0.0f, 0.0f, -1.0f);

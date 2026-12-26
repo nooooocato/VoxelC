@@ -122,4 +122,22 @@ class SteadyFrameBarrierTest {
                 1L, true, null, false, ShaderPipelineManager.PipelineState.READY, false, 0, 0, false));
         assertEquals(1, crossThreadRead.get(2, TimeUnit.SECONDS));
     }
+
+    @Test
+    void ignoresTerrainPendingAndUploadsWhenStreamingFrozenCaptureBarrierRequested() throws Exception {
+        SteadyFrameCoordinator coordinator = new SteadyFrameCoordinator();
+        CompletableFuture<SteadyFrameCoordinator.SteadyFrameOutcome> future =
+                coordinator.awaitSteadyFrame(2, false, true);
+
+        coordinator.onWorldFrameCompleted(new SteadyFrameCoordinator.FrameConvergenceSample(
+                1L, true, null, false, ShaderPipelineManager.PipelineState.READY, false, 22_415, 18, true));
+        assertFalse(future.isDone());
+        assertEquals(0, coordinator.consecutiveSteadyFrames());
+
+        coordinator.onWorldFrameCompleted(new SteadyFrameCoordinator.FrameConvergenceSample(
+                2L, true, null, false, ShaderPipelineManager.PipelineState.READY, false, 22_415, 18, true));
+        assertTrue(future.isDone());
+        assertTrue(future.get(1, TimeUnit.SECONDS).ok());
+        assertEquals(0, coordinator.consecutiveSteadyFrames());
+    }
 }

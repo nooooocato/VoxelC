@@ -1,11 +1,16 @@
 package dev.voxelc.core.layout;
 
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.QuadDirection;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.SectionMetaLayout;
+
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.visibility.CameraView;
-import dev.voxelc.core.visibility.SectionVisibilityBuilder;
+import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.visibility.SectionVisibilityTraverser;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;

@@ -1,21 +1,21 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.adapter.lod.PhysicalCutoutLodClassifier;
-import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.lod.DynamicModelTopologyCache;
-import dev.voxelc.core.lod.ModelPrototype;
-import dev.voxelc.core.lod.PackedSectionPayload;
-import dev.voxelc.core.lod.SectionPayloadPacker;
-import dev.voxelc.core.lod.Stream1InputQuadBuffer;
-import dev.voxelc.core.lod.Stream1LodConfig;
-import dev.voxelc.core.lod.Stream1QuadEncoder;
-import dev.voxelc.core.lod.Stream1QuadList;
-import dev.voxelc.core.lod.Stream1SectionScratch;
-import dev.voxelc.core.lod.TopologicalQuadClassifier;
-import dev.voxelc.core.meshing.SectionExtractScratch;
-import dev.voxelc.core.meshing.SectionSnapshot;
-import dev.voxelc.core.meshing.VoxelCoords;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.QuadDirection;
+import dev.voxelc.lod.DynamicModelTopologyCache;
+import dev.voxelc.lod.ModelPrototype;
+import dev.voxelc.lod.PackedSectionPayload;
+import dev.voxelc.lod.SectionPayloadPacker;
+import dev.voxelc.lod.Stream1InputQuadBuffer;
+import dev.voxelc.lod.Stream1LodConfig;
+import dev.voxelc.lod.Stream1QuadEncoder;
+import dev.voxelc.lod.Stream1QuadList;
+import dev.voxelc.lod.Stream1SectionScratch;
+import dev.voxelc.lod.TopologicalQuadClassifier;
+import dev.voxelc.schema.meshing.SectionExtractScratch;
+import dev.voxelc.schema.meshing.SectionSnapshot;
+import dev.voxelc.schema.meshing.VoxelCoords;
 
 import java.util.ArrayList;
 import java.util.Arrays;

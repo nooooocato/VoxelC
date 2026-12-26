@@ -16,8 +16,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Verifies U2 Phase 1 per-pool {@code TLSF(16, SL=8)} allocator invariants and the 8 GB
- * {@code BIOME_PALETTE 128 -> 64 MiB} VRAM rebalance.
+ * Verifies U2 Phase 1 per-pool {@code TLSF(16, SL=8)} allocator invariants and the Carbon 8 GB
+ * {@code VOXEL_QUADS 384 MiB / BIOME_PALETTE 128 MiB} VRAM allocation budget.
  */
 final class TlsfAndVramRebalanceTest {
 
@@ -122,22 +122,23 @@ final class TlsfAndVramRebalanceTest {
     }
 
     @Test
-    void eightGbBiomePaletteResizeTo64MiBReservesU35HeadroomUnder1Point8GiBCap() {
+    void eightGbBiomePaletteUpgradesTo128MiBAndVoxelQuadsTo384MiBUnder2Point45GiBCap() {
         VulkanPhysicalDeviceInfo gtx1070 = HardwareProbeFixtures.pascal1070();
         VmaBufferFactory.ArenaCapacityConfig cap = AdaptiveParameterSolver.solveArenaCapacityConfig(gtx1070);
-        assertEquals(65_536, cap.maxBiomePaletteSlots(),
-                "8 GB BIOME_PALETTE must resize 131,072 -> 65,536 slots (64 MiB)");
-        assertTrue(cap.voxelQuadCapacity() >= 25_165_824,
-                "VOXEL_QUADS must remain >= 192 MiB (24M quads), got " + cap.voxelQuadCapacity());
-
         Map<ArenaPoolId, VmaBufferFactory.PoolSpec> specs = VmaBufferFactory.createDecoupledArenaPoolSpecs(cap);
-        assertEquals(64L * 1024L * 1024L, specs.get(ArenaPoolId.BIOME_PALETTE).byteSize(),
-                "BIOME_PALETTE must be exactly 64 MiB");
+        assertEquals(384L * 1024L * 1024L, specs.get(ArenaPoolId.QUAD_DATA).byteSize(),
+                "8 GB VOXEL_QUADS must be exactly 384 MiB");
+        assertEquals(128L * 1024L * 1024L, specs.get(ArenaPoolId.BIOME_PALETTE).byteSize(),
+                "8 GB BIOME_PALETTE must be exactly 128 MiB");
+        assertEquals(131_072, cap.maxBiomePaletteSlots(),
+                "8 GB BIOME_PALETTE slot count must match 128 MiB (131,072 slots)");
+        assertEquals(50_331_648, cap.voxelQuadCapacity(),
+                "8 GB VOXEL_QUADS slot count must match 384 MiB (50,331,648 slots)");
 
         long totalWithReserve = VmaBufferFactory.totalPoolBytes(specs)
                 + VmaBufferFactory.CLIPMAP_VOLUME_3D_BYTES
-                + (64L * 1024L * 1024L); // U3.5 64 MiB reserve headroom
+                + (150L * 1024L * 1024L); // Future U3.5 149.3 MiB dual-ring reserve headroom
         assertTrue(totalWithReserve <= VmaBufferFactory.VRAM_8GB_ARENA_AND_VOLUME_CAP_BYTES,
-                "Arena + ClipmapVolume3D + 64 MiB U3.5 reserve must fit inside 1.8 GiB cap, got " + totalWithReserve);
+                "Arena + ClipmapVolume3D + 150 MiB U3.5 reserve must fit inside 2.45 GiB cap, got " + totalWithReserve);
     }
 }

@@ -1,8 +1,8 @@
 package dev.voxelc.adapter.registry;
 
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
-import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.schema.layout.QuadDirection;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;

@@ -1,5 +1,7 @@
 package dev.voxelc.core.simd;
 
+import dev.voxelc.schema.simd.VectorApiSupport;
+
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import org.junit.jupiter.api.Test;
 

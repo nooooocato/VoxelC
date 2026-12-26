@@ -1,13 +1,16 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.adapter.registry.BlockRenderProfile;
-import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.world.BlockStateDescriptorTable;
-import dev.voxelc.core.world.BlockStateFlagBit;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.QuadDirection;
+import dev.voxelc.schema.world.BlockStateDescriptorTable;
+import dev.voxelc.schema.world.BlockStateFlagBit;
+import dev.voxelc.schema.world.DecoArchetype;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.BambooStalkBlock;
@@ -19,8 +22,10 @@ import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.state.properties.BambooLeaves;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.properties.SlabType;
+import net.minecraft.world.level.block.state.BlockState;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -274,5 +279,205 @@ final class BlockStateDescriptorBakerTest {
         assets.reload(null, null);
         assertEquals(genBefore + 1L, assets.reloadGeneration());
         assertEquals(0x0000_0000_FFFF_FFFFL, assets.blockStateDescriptors().modelMask4x4x4(bottomSlabId));
+    }
+
+    @Test
+    void snowyGrassBlockClearsGrassSideOverlayAndLeavesHorizontalSidesUntinted() {
+        ResourcePackAssetContext assets = ResourcePackAssetContext.createDefault();
+        BlockStateDescriptorTable withMaterials = BlockStateDescriptorBaker.bakeFromRegistry(
+                assets.blockMaterials(), null, assets.activeStream1LodConfig(), assets.blockStateLookups());
+        BlockStateDescriptorTable withoutMaterials = BlockStateDescriptorBaker.bakeFromRegistry(
+                null, null, assets.activeStream1LodConfig(), assets.blockStateLookups());
+
+        BlockState dryGrass = Blocks.GRASS_BLOCK.defaultBlockState().setValue(BlockStateProperties.SNOWY, false);
+        BlockState snowyGrass = Blocks.GRASS_BLOCK.defaultBlockState().setValue(BlockStateProperties.SNOWY, true);
+        int dryId = Block.BLOCK_STATE_REGISTRY.getId(dryGrass);
+        int snowyId = Block.BLOCK_STATE_REGISTRY.getId(snowyGrass);
+        int upMask = 1 << QuadDirection.UP.dir();
+
+        for (BlockStateDescriptorTable table : new BlockStateDescriptorTable[]{withMaterials, withoutMaterials}) {
+            assertTrue(table.hasFlag(dryId, BlockStateFlagBit.BIOME_TINTED));
+            assertTrue(table.hasFlag(dryId, BlockStateFlagBit.GRASS_SIDE_OVERLAY),
+                    "grass_block[snowy=false] must keep GRASS_SIDE_OVERLAY");
+            assertTrue(table.isFaceTinted(dryId, QuadDirection.UP),
+                    "grass_block[snowy=false] UP face must remain tinted");
+            assertFalse(table.isFaceTinted(dryId, QuadDirection.DOWN),
+                    "grass_block[snowy=false] DOWN face must remain untinted");
+
+            assertTrue(table.hasFlag(snowyId, BlockStateFlagBit.BIOME_TINTED),
+                    "grass_block[snowy=true] must keep BIOME_TINTED for top grass face");
+            assertFalse(table.hasFlag(snowyId, BlockStateFlagBit.GRASS_SIDE_OVERLAY),
+                    "grass_block[snowy=true] must NOT set GRASS_SIDE_OVERLAY (white snowy sides must stay untinted)");
+            assertEquals(upMask, table.faceTintMask6(snowyId),
+                    "grass_block[snowy=true] must only tint UP in faceTintMask6");
+            assertTrue(table.isFaceTinted(snowyId, QuadDirection.UP));
+            assertFalse(table.isFaceTinted(snowyId, QuadDirection.EAST));
+            assertFalse(table.isFaceTinted(snowyId, QuadDirection.WEST));
+            assertFalse(table.isFaceTinted(snowyId, QuadDirection.NORTH));
+            assertFalse(table.isFaceTinted(snowyId, QuadDirection.SOUTH));
+            assertFalse(table.isFaceTinted(snowyId, QuadDirection.DOWN));
+            assertEquals(0, table.overlayMaterialId(snowyId),
+                    "grass_block[snowy=true] must not attach a green grass side overlay material");
+        }
+    }
+
+    @Test
+    void iceAndTranslucentGlassClassifyAsTranslucentAndNeverVolumetricPerforatedSolid() {
+        ResourcePackAssetContext assets = ResourcePackAssetContext.createDefault();
+        var profiles = assets.blockProfiles();
+        BlockStateDescriptorTable table = BlockStateDescriptorBaker.bakeFromRegistry(
+                assets.blockMaterials(), null, assets.activeStream1LodConfig(), assets.blockStateLookups());
+
+        BlockState ice = Blocks.ICE.defaultBlockState();
+        BlockState frostedIce = Blocks.FROSTED_ICE.defaultBlockState();
+        BlockState packedIce = Blocks.PACKED_ICE.defaultBlockState();
+        BlockState blueIce = Blocks.BLUE_ICE.defaultBlockState();
+        BlockState slime = Blocks.SLIME_BLOCK.defaultBlockState();
+        BlockState honey = Blocks.HONEY_BLOCK.defaultBlockState();
+        BlockState stainedGlass = BuiltInRegistries.BLOCK
+                .getValue(Identifier.withDefaultNamespace("blue_stained_glass")).defaultBlockState();
+        BlockState stainedPane = BuiltInRegistries.BLOCK
+                .getValue(Identifier.withDefaultNamespace("blue_stained_glass_pane")).defaultBlockState();
+        BlockState tintedGlass = Blocks.TINTED_GLASS.defaultBlockState();
+        BlockState portal = Blocks.NETHER_PORTAL.defaultBlockState();
+        BlockState clearGlass = Blocks.GLASS.defaultBlockState();
+        BlockState clearPane = Blocks.GLASS_PANE.defaultBlockState();
+        BlockState copperGrate = BuiltInRegistries.BLOCK
+                .getValue(Identifier.withDefaultNamespace("copper_grate")).defaultBlockState();
+        BlockState oakLeaves = Blocks.OAK_LEAVES.defaultBlockState();
+
+        for (BlockState translucent : new BlockState[]{
+                ice, frostedIce, slime, honey, stainedGlass, stainedPane, tintedGlass, portal}) {
+            BlockRenderProfile p = profiles.resolve(translucent);
+            assertEquals(BlockRenderProfile.StreamRoute.STREAM1_STATIC_MODEL, p.streamRoute(),
+                    translucent + " must route to STREAM1_STATIC_MODEL");
+            assertEquals(GeneralQuadLayout.LAYER_TRANSLUCENT, p.renderLayer(),
+                    translucent + " must classify as LAYER_TRANSLUCENT");
+        }
+
+        for (BlockState solidIce : new BlockState[]{packedIce, blueIce}) {
+            BlockRenderProfile p = profiles.resolve(solidIce);
+            assertEquals(BlockRenderProfile.StreamRoute.STREAM0_SOLID, p.streamRoute(),
+                    solidIce + " must remain STREAM0_SOLID");
+            assertEquals(GeneralQuadLayout.LAYER_OPAQUE, p.renderLayer(),
+                    solidIce + " must remain LAYER_OPAQUE");
+        }
+
+        for (BlockState cutout : new BlockState[]{clearGlass, clearPane, copperGrate, oakLeaves}) {
+            BlockRenderProfile p = profiles.resolve(cutout);
+            assertEquals(BlockRenderProfile.StreamRoute.STREAM1_STATIC_MODEL, p.streamRoute(),
+                    cutout + " must remain STREAM1_STATIC_MODEL");
+            assertEquals(GeneralQuadLayout.LAYER_CUTOUT, p.renderLayer(),
+                    cutout + " must remain LAYER_CUTOUT");
+        }
+
+        int iceId = Block.BLOCK_STATE_REGISTRY.getId(ice);
+        int frostedIceId = Block.BLOCK_STATE_REGISTRY.getId(frostedIce);
+        int clearGlassId = Block.BLOCK_STATE_REGISTRY.getId(clearGlass);
+        int stainedGlassId = Block.BLOCK_STATE_REGISTRY.getId(stainedGlass);
+        int slimeId = Block.BLOCK_STATE_REGISTRY.getId(slime);
+        int honeyId = Block.BLOCK_STATE_REGISTRY.getId(honey);
+        int packedIceId = Block.BLOCK_STATE_REGISTRY.getId(packedIce);
+        int copperGrateId = Block.BLOCK_STATE_REGISTRY.getId(copperGrate);
+        int leavesId = Block.BLOCK_STATE_REGISTRY.getId(oakLeaves);
+
+        // Ice unifies cleanly into Stream 0 across LOD 1..4 (eliminating mixed ice/packed_ice/water P0 seams)
+        // while retaining LAYER_TRANSLUCENT and FM-1a CUBE_GLASS inner-wall culling at L0.
+        assertFalse(table.hasFlag(iceId, BlockStateFlagBit.GLASS_SHELL),
+                "ICE must NOT carry GLASS_SHELL (unifies into Stream 0 across LOD 1..4)");
+        assertFalse(table.hasFlag(frostedIceId, BlockStateFlagBit.GLASS_SHELL),
+                "FROSTED_ICE must NOT carry GLASS_SHELL");
+        assertTrue(table.hasFlag(iceId, BlockStateFlagBit.TRANSLUCENT), "ICE must keep TRANSLUCENT");
+        assertTrue(table.hasFlag(iceId, BlockStateFlagBit.BLOCKS_MOTION), "ICE must keep BLOCKS_MOTION");
+        assertTrue(table.opaqueRatio(iceId) >= 0.45f,
+                "ICE opaqueRatio must be >= 0.45f so MacroCellAggregator routes it to Stream 0");
+        assertTrue(BlockStateDescriptorBaker.isStrictFullCubeGlass(ice),
+                "ICE must keep FM-1a isStrictFullCubeGlass for L0 CUBE_GLASS inner-wall culling");
+        assertFalse(table.hasFlag(iceId, BlockStateFlagBit.PERFORATED_SOLID), "ICE must NOT carry PERFORATED_SOLID");
+        assertFalse(table.hasFlag(iceId, BlockStateFlagBit.VOLUMETRIC_HIGH_FILL_CUTOUT),
+                "ICE must NOT carry VOLUMETRIC_HIGH_FILL_CUTOUT");
+        assertFalse(BlockStateDescriptorBaker.isVolumetricHighFillCutout(
+                        ice, profiles.resolve(ice), table.flags(iceId), 1.0f),
+                "ICE must never be classified as VOLUMETRIC_HIGH_FILL_CUTOUT");
+
+        assertTrue(table.hasFlag(clearGlassId, BlockStateFlagBit.GLASS_SHELL), "GLASS must carry GLASS_SHELL");
+        assertTrue(table.hasFlag(stainedGlassId, BlockStateFlagBit.GLASS_SHELL), "STAINED_GLASS must carry GLASS_SHELL");
+        assertTrue(table.hasFlag(slimeId, BlockStateFlagBit.GLASS_SHELL), "SLIME_BLOCK must carry GLASS_SHELL");
+        assertTrue(table.hasFlag(honeyId, BlockStateFlagBit.GLASS_SHELL), "HONEY_BLOCK must carry GLASS_SHELL");
+        assertFalse(table.hasFlag(clearGlassId, BlockStateFlagBit.PERFORATED_SOLID),
+                "GLASS must NOT carry PERFORATED_SOLID");
+        assertFalse(BlockStateDescriptorBaker.isVolumetricHighFillCutout(
+                        clearGlass, profiles.resolve(clearGlass), table.flags(clearGlassId), 1.0f),
+                "Clear GLASS (CUTOUT + full cube) must never be classified as VOLUMETRIC_HIGH_FILL_CUTOUT");
+
+        assertTrue(table.hasFlag(packedIceId, BlockStateFlagBit.FULL_OPAQUE_CUBE));
+        assertFalse(table.hasFlag(packedIceId, BlockStateFlagBit.GLASS_SHELL));
+        assertFalse(table.hasFlag(packedIceId, BlockStateFlagBit.PERFORATED_SOLID));
+
+        assertTrue(table.hasFlag(copperGrateId, BlockStateFlagBit.PERFORATED_SOLID),
+                "COPPER_GRATE must keep PERFORATED_SOLID");
+        assertTrue(table.hasFlag(copperGrateId, BlockStateFlagBit.STRUCTURAL_LATTICE),
+                "COPPER_GRATE must keep STRUCTURAL_LATTICE");
+        assertTrue(table.hasFlag(leavesId, BlockStateFlagBit.PERFORATED_SOLID),
+                "OAK_LEAVES must keep PERFORATED_SOLID");
+        assertTrue(BlockStateDescriptorBaker.isVolumetricHighFillCutout(
+                        oakLeaves, profiles.resolve(oakLeaves), table.flags(leavesId), 0.70f),
+                "OAK_LEAVES must remain VOLUMETRIC_HIGH_FILL_CUTOUT");
+    }
+
+    @Test
+    void resolveFallbackArgbPreservesRealSpriteAlphaForTranslucentSolidsLikeIce() {
+        long iceFlags = BlockStateFlagBit.TRANSLUCENT.mask()
+                | BlockStateFlagBit.BLOCKS_MOTION.mask()
+                | BlockStateFlagBit.LIGHT_PERMEABLE.mask();
+        int sampledIceSprite = 0xBE92B8FE; // vanilla ice.png alpha=190 (0xBE), RGB=(146,184,254)
+        assertEquals(sampledIceSprite,
+                BlockStateDescriptorBaker.resolveFallbackArgb(Blocks.ICE, iceFlags, sampledIceSprite),
+                "Stream-0 translucent solid (ICE) must preserve real sprite alpha 0xBE for L0/L1 optical matching");
+
+        int headlessIceFallback = BlockStateDescriptorBaker.resolveFallbackArgb(Blocks.ICE, iceFlags, 0);
+        assertEquals(0xBE, (headlessIceFallback >>> 24) & 0xFF,
+                "Headless ICE fallback without sprite must default to vanilla 0xBE translucency");
+
+        long glassFlags = BlockStateFlagBit.TRANSLUCENT.mask() | BlockStateFlagBit.GLASS_SHELL.mask();
+        assertEquals(0x55FFFFFF,
+                BlockStateDescriptorBaker.resolveFallbackArgb(Blocks.GLASS, glassFlags, 0x30FFFFFF),
+                "GLASS_SHELL must continue using 0x55 alpha");
+
+        long stoneFlags = BlockStateFlagBit.FULL_OPAQUE_CUBE.mask() | BlockStateFlagBit.BLOCKS_MOTION.mask();
+        assertEquals(0xFF7F7F7F,
+                BlockStateDescriptorBaker.resolveFallbackArgb(Blocks.STONE, stoneFlags, 0x807F7F7F),
+                "Opaque blocks must continue forcing 0xFF alpha");
+    }
+
+    @Test
+    void powderSnowClassifiesAsFullOpaqueCubeAndNeverSurfaceFloraOrTallRibbon() {
+        ResourcePackAssetContext assets = ResourcePackAssetContext.createDefault();
+        BlockStateDescriptorTable table = BlockStateDescriptorBaker.bakeFromRegistry(
+                assets.blockMaterials(), null, assets.activeStream1LodConfig(), assets.blockStateLookups());
+
+        int powderSnowId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.POWDER_SNOW.defaultBlockState());
+        assertTrue(table.hasFlag(powderSnowId, BlockStateFlagBit.FULL_OPAQUE_CUBE),
+                "POWDER_SNOW is a full 1x1x1 opaque snow cube and must set FULL_OPAQUE_CUBE");
+        assertTrue(table.hasFlag(powderSnowId, BlockStateFlagBit.FLUID_SOLID_OCCLUDES),
+                "POWDER_SNOW must set FLUID_SOLID_OCCLUDES");
+        assertTrue(table.hasFlag(powderSnowId, BlockStateFlagBit.SOIL_SUPPORT),
+                "POWDER_SNOW must set SOIL_SUPPORT");
+        assertFalse(table.hasFlag(powderSnowId, BlockStateFlagBit.SURFACE_FLORA),
+                "POWDER_SNOW must NEVER fall into the SURFACE_FLORA catch-all (causes white snow X-sheets)");
+        assertFalse(table.hasFlag(powderSnowId, BlockStateFlagBit.CUTOUT),
+                "POWDER_SNOW must NEVER carry CUTOUT");
+        assertEquals(DecoArchetype.NONE, DecoArchetype.fromFlags(table.flags(powderSnowId)),
+                "POWDER_SNOW must classify as DecoArchetype.NONE, never TALL_RIBBON");
+        assertEquals(1.0f, table.opaqueRatio(powderSnowId), 1e-4f,
+                "POWDER_SNOW must have opaqueRatio == 1.0f");
+        assertEquals(-1L, table.modelMask4x4x4(powderSnowId),
+                "POWDER_SNOW must have full 4x4x4 model mask (-1L) to avoid snowy-slope strata breaks");
+        assertEquals(0, table.faceTintMask6(powderSnowId),
+                "POWDER_SNOW must remain untinted across all 6 faces");
+        for (int d = 0; d < 6; d++) {
+            assertTrue(table.faceMat(powderSnowId, d) > 0,
+                    "POWDER_SNOW faceMat[" + d + "] must resolve to non-zero powder_snow sprite");
+        }
     }
 }

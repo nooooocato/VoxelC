@@ -5,7 +5,7 @@ import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.layout.FrameUniformsLayout;
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import java.io.IOException;

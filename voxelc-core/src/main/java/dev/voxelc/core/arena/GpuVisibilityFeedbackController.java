@@ -91,6 +91,9 @@ public final class GpuVisibilityFeedbackController {
             arena.setGpuVisibilityFeedbackActive(false);
             return 0;
         }
+        if (expectedFrame <= lastReadbackFrame) {
+            return 0;
+        }
         ByteBuffer buf = mappedRingReader.apply(slot);
         if (buf == null) {
             feedbackActive = false;

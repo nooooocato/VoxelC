@@ -7,7 +7,7 @@ import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.testutil.SpirvTestAssertions;

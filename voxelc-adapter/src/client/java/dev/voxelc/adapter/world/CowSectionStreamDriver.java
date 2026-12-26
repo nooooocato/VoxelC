@@ -1,21 +1,26 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.adapter.storage.VclodRegionDiskCache;
+import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.core.arena.VmaRegionArena;
-import dev.voxelc.core.layout.PackedNodeKey;
-import dev.voxelc.core.lod.CanonicalColumnSectionCarrier;
-import dev.voxelc.core.lod.HorizonColumnSample;
-import dev.voxelc.core.lod.PackedSectionPayload;
-import dev.voxelc.core.lod.SectionPayloadPacker;
-import dev.voxelc.core.lod.Stream1QuadList;
-import dev.voxelc.core.lod.VclodCodec;
-import dev.voxelc.core.streaming.VoxelSectionView;
+import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.lod.CanonicalColumnSectionCarrier;
+import dev.voxelc.lod.PackedSectionPayload;
+import dev.voxelc.lod.SectionPayloadPacker;
+import dev.voxelc.lod.Stream1QuadList;
+import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.lod.control.ColumnEmptyMaskTable;
+import dev.voxelc.lod.control.ColumnEmptyMaskView;
+import dev.voxelc.lod.ir.SectionVisualIR;
+import dev.voxelc.schema.streaming.VoxelSectionView;
 import dev.voxelc.core.material.MacroMaskRegistry;
-import dev.voxelc.core.meshing.SectionSnapshot;
+import dev.voxelc.schema.meshing.SectionSnapshot;
 import dev.voxelc.core.streaming.SectionSourceKind;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.streaming.WorldStreamingScheduler;
-import dev.voxelc.core.world.BlockStateDescriptorTable;
+import dev.voxelc.schema.world.BlockStateDescriptorTable;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -56,13 +61,43 @@ public final class CowSectionStreamDriver {
     /** Minimum COW snapshots guaranteed per frame before enforcing the main-thread capture time budget. */
     private static final int MIN_SNAPSHOTS_PER_FRAME = 1;
     /** Minimum COW snapshots guaranteed per frame during heavy live LOD 0 backlog bursts. */
-    private static final int MIN_BURST_SNAPSHOTS_PER_FRAME = 4;
+    private static final int MIN_BURST_SNAPSHOTS_PER_FRAME = 2;
     /** Soft steady-state main-thread COW snapshot capture time budget ({@code 0.35 ms}). */
     private static final long MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS = 350_000L;
-    /** Burst main-thread COW snapshot capture budget ({@code 0.90 ms}) when live dirty backlog exceeds 48 sections. */
-    private static final long BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS = 900_000L;
-    /** Live in-range dirty backlog threshold activating burst COW snapshot capture. */
+    /** Moderate-burst COW snapshot capture budget ({@code 0.40 ms}) when live dirty backlog is in {@code [49, 511]}. */
+    private static final long MODERATE_BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS = 400_000L;
+    /** Heavy-burst COW snapshot capture budget ({@code 0.65 ms}) when live dirty backlog reaches {@code >= 512} sections. */
+    private static final long BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS = 650_000L;
+    /** Warm moving-frame round-1 cutoff ({@code 160 us}): avoids entering a 2nd radial dirty poll when already near cap. */
+    private static final long WARM_ROUND1_BREAK_BUDGET_NANOS = 160_000L;
+    /** Bounded radial poll batch cap on warm moving frames (avoids scoring/cancelling 48 slots when 6-16 fit in budget). */
+    private static final int WARM_STEADY_POLL_BATCH_CAP = 16;
+    /** Extra poll rounds permitted while {@code dispatched < minSnapshots} to drain skipped air/unlit/outer-LOD batches. */
+    private static final int MAX_EMPTY_DRAIN_POLL_ROUNDS = 6;
+    /** Max non-sync-edit high-priority snapshots allowed past {@code captureBudgetNanos} on warm frames. */
+    private static final int WARM_MAX_HIGH_PRIO_OVER_BUDGET = 1;
+    /** Tighter unlit column drain cap on warm moving frames (bounded by {@link #WARM_UNLIT_DRAIN_BUDGET_NANOS}). */
+    private static final int WARM_MOVING_UNLIT_COLUMNS_PER_FRAME = 8;
+    /** Warm moving-frame time cap ({@code 80 us}) on unlit loaded-column draining after at least 1 column drains. */
+    private static final long WARM_UNLIT_DRAIN_BUDGET_NANOS = 80_000L;
+    /** Strict Render-Thread time budget ({@code 0.32 ms}) for proactive in-RD L1 pre-baking on cold chunks. */
+    private static final long PROACTIVE_LOD1_CAPTURE_BUDGET_NANOS = 320_000L;
+    /** Minimum remaining snapshot budget ({@code 60 us}) required before attempting proactive outer-ring L1 pre-bake. */
+    private static final long MIN_SPARE_NANOS_FOR_PROACTIVE_LOD1 = 60_000L;
+    /** Visible unrendered surface threshold below which calm interior radial archival backfills the player's disc. */
+    private static final int CALM_INTERIOR_BACKFILL_SURFACE_THRESHOLD = 64;
+    /** Cap on unlit loaded columns drained per frame during flight (prevents chunk-arrival spikes). */
+    private static final int MAX_UNLIT_COLUMNS_PER_FRAME = 16;
+    /** Expanded unlit drain cap when stationary/settling so post-teleport frontier rings drain cleanly. */
+    private static final int MAX_STATIONARY_UNLIT_COLUMNS_PER_FRAME = 64;
+    /** Horizontal speed threshold (blocks/sec) separating stationary unlit settle from flight throttling. */
+    private static final double STATIONARY_UNLIT_DRAIN_SPEED_THRESHOLD = 4.0;
+    /** Max frames a freshly-arrived in-range unlit column holds settle pending (prevents infinite wait). */
+    private static final long UNLIT_PENDING_MAX_WAIT_STEPS = 120L;
+    /** Live in-range dirty backlog threshold activating moderate-burst COW snapshot capture. */
     private static final int BURST_DIRTY_BACKLOG_THRESHOLD = 48;
+    /** Heavy cold-burst dirty backlog threshold activating full {@code 0.65 ms} COW snapshot budget. */
+    private static final int HEAVY_BURST_DIRTY_BACKLOG_THRESHOLD = 512;
 
     private static final int[] FACE_DX = {1, -1, 0, 0, 0, 0};
     private static final int[] FACE_DY = {0, 0, 1, -1, 0, 0};
@@ -89,9 +124,17 @@ public final class CowSectionStreamDriver {
     private final int[] batchFlags = new int[WorldStreamingScheduler.MAX_POLL_BATCH];
     private final long[] batchGens = new long[WorldStreamingScheduler.MAX_POLL_BATCH];
 
+    /** Low archiver queue threshold allowing proactive in-RD L1 baking even for inner live chunks. */
+    private static final int PROACTIVE_LOD1_LOW_QUEUE_THRESHOLD = 128;
+    /** Cap on proactive in-RD column-atomic L1 archive captures per frame (guards Stage-1 RT CPU). */
+    private static final int MAX_PROACTIVE_LOD1_COLUMNS_PER_FRAME = 4;
+    /** Outer-ring columns scanned per frame for proactive L1 pre-baking when archiver queue is low. */
+    private static final int PROACTIVE_OUTER_RING_PROBES_PER_FRAME = 24;
+
     private int minSecY = -4;
     private int maxSecY = 20;
     private boolean initialWorldSeeded;
+    private final ProactiveColumnArchivePlanner proactiveArchivePlanner = new ProactiveColumnArchivePlanner();
     /** Zero-allocation predicate querying whether {@code (sx, sy, sz)} already owns a GPU section slot. */
     @FunctionalInterface
     public interface ResidentSectionPredicate {
@@ -100,8 +143,15 @@ public final class CowSectionStreamDriver {
 
     private volatile VclodRegionDiskCache vclodDiskCache;
     private volatile ResidentSectionPredicate residentSectionPredicate;
-    private volatile HorizonColumnSample.Consumer horizonSampleConsumer;
     private final Set<Long> unlitLoadedColumns = ConcurrentHashMap.newKeySet();
+    private final Long2LongOpenHashMap unlitColumnFirstSeenStep = new Long2LongOpenHashMap(64);
+    private final Set<Long> inFlightArchiveColumns = ConcurrentHashMap.newKeySet();
+    private final LongOpenHashSet knownLightReadyColumns = new LongOpenHashSet(256);
+    private final ColumnEmptyMaskTable l0EmptyMaskTable = new ColumnEmptyMaskTable();
+    private long unlitDrainStepCounter;
+    private volatile boolean unlitDrainBacklogPending;
+    private static final ThreadLocal<SectionVisualIR> ARCHIVE_IR_SCRATCH =
+            ThreadLocal.withInitial(SectionVisualIR::new);
 
     public CowSectionStreamDriver() {
         this(new WorldStreamingScheduler());
@@ -109,16 +159,12 @@ public final class CowSectionStreamDriver {
 
     public CowSectionStreamDriver(WorldStreamingScheduler scheduler) {
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
+        this.unlitColumnFirstSeenStep.defaultReturnValue(Long.MIN_VALUE);
     }
 
     /** Attaches the {@code .vclod} LZ4 region disk cache for warm {@code LOD >= 1} hits and write-behind persistence. */
     public void setVclodDiskCache(VclodRegionDiskCache cache) {
         this.vclodDiskCache = cache;
-    }
-
-    /** Attaches an optional {@code 16 m} {@link HorizonColumnSample} consumer notified during archival. */
-    public void setHorizonSampleConsumer(HorizonColumnSample.Consumer consumer) {
-        this.horizonSampleConsumer = consumer;
     }
 
     /** Attaches a GPU-residency predicate so air sections can evict prior {@code .vclod} proxy slots. */
@@ -128,6 +174,68 @@ public final class CowSectionStreamDriver {
 
     public WorldStreamingScheduler scheduler() {
         return scheduler;
+    }
+
+    /** Returns the read-only {@code 64b+} per-column {@code l0Known}/{@code l0CpuEmptyMask} view. */
+    public ColumnEmptyMaskView l0EmptyMaskView() {
+        return l0EmptyMaskTable;
+    }
+
+    /** Prunes stale live {@code L0} column masks outside {@code maxCheb} chunks of {@code (camCx, camCz)}. */
+    public int pruneL0EmptyMaskOutsideRadius(int camCx, int camCz, int maxCheb) {
+        return l0EmptyMaskTable.pruneOutsideChebyshev(camCx, camCz, maxCheb);
+    }
+
+    /** Returns the mutable {@code 64b+} per-column {@code l0CpuEmptyMask} table (Render Thread / tests). */
+    public ColumnEmptyMaskTable l0EmptyMaskTable() {
+        return l0EmptyMaskTable;
+    }
+
+    /**
+     * Seeds the {@code 64b+} per-column {@code l0CpuEmptyMask} anchored at {@code levelMinSecY}
+     * once a live chunk column is {@code lightReady}. Handles tall/modded worlds with {@code > 64}
+     * vertical sections seamlessly: all-air sections are marked {@code (known=true, empty=true)}
+     * immediately while non-air sections preserve any already-uploaded {@code L0} occupancy state.
+     */
+    public void seedColumnEmptyMaskOnLightReady(
+            int chunkX, int chunkZ, int levelMinSecY, boolean[] sectionOnlyAir) {
+        if (sectionOnlyAir == null || sectionOnlyAir.length == 0) {
+            return;
+        }
+        int wordCount = (sectionOnlyAir.length + 63) >>> 6;
+        long[] knownWords = new long[wordCount];
+        long[] emptyWords = new long[wordCount];
+        for (int i = 0; i < sectionOnlyAir.length; i++) {
+            int sy = levelMinSecY + i;
+            int wordIdx = i >>> 6;
+            long bit = 1L << (i & 63);
+            if (sectionOnlyAir[i]) {
+                knownWords[wordIdx] |= bit;
+                emptyWords[wordIdx] |= bit;
+            } else if (l0EmptyMaskTable.isL0Occupied(chunkX, sy, chunkZ)) {
+                knownWords[wordIdx] |= bit;
+            }
+        }
+        l0EmptyMaskTable.setColumnMasks(chunkX, chunkZ, levelMinSecY, knownWords, emptyWords);
+    }
+
+    private static long packColumnCoord(int cx, int cz) {
+        return (cx & 0xFFFF_FFFFL) | (((long) cz) << 32);
+    }
+
+    private boolean isColumnLightReadyCached(ClientLevel level, int cx, int cz) {
+        if (level == null) {
+            return true;
+        }
+        long key = packColumnCoord(cx, cz);
+        if (knownLightReadyColumns.contains(key)) {
+            return true;
+        }
+        boolean ready = isColumnLightReady(level, cx, cz);
+        if (ready) {
+            knownLightReadyColumns.add(key);
+        }
+        return ready;
     }
 
     /**
@@ -154,21 +262,35 @@ public final class CowSectionStreamDriver {
         }
         LevelChunk chunk = level.getChunkSource().getChunk(chunkX, chunkZ, ChunkStatus.FULL, false);
         if (chunk == null) {
-            return true;
+            // Detached chunk (already removed from ClientChunkCache storage): ScalableLux
+            // getAnyChunkNow() returns null -> getDataLayerData() returns null for all sections.
+            // Reject so unload-time archiving never poisons subterranean sections with sky=15.
+            FrameLightLayerCache.putCachedColumnLightReady(chunkX, chunkZ, false);
+            return false;
         }
+        LevelChunkSection[] sections = chunk.getSections();
         int minSectionY = level.getMinSectionY();
-        int topNonAirSy = resolveTopNonAirSy(chunk.getSections(), minSectionY);
-        int probeSy = topNonAirSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
-                ? minSectionY : (topNonAirSy + 1);
-        if (probeSy > level.getMaxSectionY()) {
-            FrameLightLayerCache.putCachedColumnLightReady(chunkX, chunkZ, true);
-            return true;
-        }
+        int maxSectionY = level.getMaxSectionY();
+        int topNonAirSy = resolveTopNonAirSy(sections, minSectionY);
         var skyListener = lightEngine.getLayerListener(LightLayer.SKY);
-        DataLayer skyAbove = skyListener != null ? FrameLightLayerCache.getSkyLayer(skyListener, chunkX, probeSy, chunkZ) : null;
-        boolean ready = skyAbove == null || !skyAbove.isDefinitelyFilledWith(0);
+        boolean ready = CowSectionLightHaloPacker.isColumnLightReady(
+                true, true, minSectionY, maxSectionY, topNonAirSy, hasAnyOccludingSection(sections),
+                skyListener != null ? sy -> FrameLightLayerCache.getSkyLayer(skyListener, chunkX, sy, chunkZ) : null);
         FrameLightLayerCache.putCachedColumnLightReady(chunkX, chunkZ, ready);
         return ready;
+    }
+
+    private static boolean hasAnyOccludingSection(LevelChunkSection[] sections) {
+        if (sections == null) {
+            return false;
+        }
+        for (int i = 0; i < sections.length; i++) {
+            LevelChunkSection sec = sections[i];
+            if (sec != null && !sec.hasOnlyAir() && sec.maybeHas(BlockState::canOcclude)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static int resolveTopNonAirSy(LevelChunkSection[] sections, int levelMinSecY) {
@@ -204,7 +326,8 @@ public final class CowSectionStreamDriver {
         int levelMinSecY = level.getMinSectionY();
         int topNonAirSy = WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y;
         boolean lightReady = isColumnLightReady(level, chunkX, chunkZ);
-        // Top-down iteration ensures surface & canopy sections enter residency first and records topNonAirSy.
+        // Top-down iteration records topNonAirSy on the first non-air section so dual-tier radial
+        // classification immediately separates visible surface sections from deep caves on insertion.
         for (int i = sections.length - 1; i >= 0; i--) {
             int sy = levelMinSecY + i;
             LevelChunkSection sec = sections[i];
@@ -212,6 +335,7 @@ public final class CowSectionStreamDriver {
             if (!onlyAir) {
                 if (topNonAirSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
                     topNonAirSy = sy;
+                    scheduler.setColumnTopSectionY(chunkX, chunkZ, topNonAirSy);
                 }
                 if (lightReady) {
                     scheduler.onSectionDirty(chunkX, sy, chunkZ, WorldSectionResidencyTable.DIRTY_GEO);
@@ -227,14 +351,36 @@ public final class CowSectionStreamDriver {
                 }
             }
         }
-        scheduler.setColumnTopSectionY(chunkX, chunkZ, topNonAirSy);
+        if (topNonAirSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
+            scheduler.setColumnTopSectionY(chunkX, chunkZ, topNonAirSy);
+        }
         long colPacked = PackedNodeKey.packLod0(chunkX, 0, chunkZ);
         if (lightReady) {
+            knownLightReadyColumns.add(packColumnCoord(chunkX, chunkZ));
             unlitLoadedColumns.remove(colPacked);
+            unlitColumnFirstSeenStep.remove(colPacked);
+            seedColumnEmptyMaskFromSections(chunkX, chunkZ, levelMinSecY, sections);
             dirtyNeighborsWithSharedBoundaryDelta(level, chunkX, chunkZ, sections, levelMinSecY);
         } else {
-            unlitLoadedColumns.add(colPacked);
+            knownLightReadyColumns.remove(packColumnCoord(chunkX, chunkZ));
+            if (unlitLoadedColumns.add(colPacked)) {
+                unlitColumnFirstSeenStep.putIfAbsent(colPacked, unlitDrainStepCounter);
+            }
+            unlitDrainBacklogPending = true;
         }
+    }
+
+    private void seedColumnEmptyMaskFromSections(
+            int chunkX, int chunkZ, int levelMinSecY, LevelChunkSection[] sections) {
+        if (sections == null || sections.length == 0) {
+            return;
+        }
+        boolean[] airFlags = new boolean[sections.length];
+        for (int i = 0; i < sections.length; i++) {
+            LevelChunkSection sec = sections[i];
+            airFlags[i] = (sec == null || sec.hasOnlyAir());
+        }
+        seedColumnEmptyMaskOnLightReady(chunkX, chunkZ, levelMinSecY, airFlags);
     }
 
     /** Marks the {@code 3×3} chunk neighborhood biome-dirty upon {@code ClientChunkCache.replaceBiomes}. */
@@ -248,10 +394,37 @@ public final class CowSectionStreamDriver {
         }
     }
 
-    /** Evicts an unloaded chunk column from the authoritative residency table. */
+    /** Evicts an unloaded chunk column from the authoritative residency table and {@code l0CpuEmptyMask}. */
     public void onChunkUnload(int chunkX, int chunkZ) {
-        unlitLoadedColumns.remove(PackedNodeKey.packLod0(chunkX, 0, chunkZ));
+        long colPacked = PackedNodeKey.packLod0(chunkX, 0, chunkZ);
+        knownLightReadyColumns.remove(packColumnCoord(chunkX, chunkZ));
+        unlitLoadedColumns.remove(colPacked);
+        unlitColumnFirstSeenStep.remove(colPacked);
+        l0EmptyMaskTable.removeColumn(chunkX, chunkZ);
         scheduler.onChunkColumnUnloaded(chunkX, chunkZ, minSecY, maxSecY);
+    }
+
+    /**
+     * Unloads a live chunk column from streaming scheduler &amp; light tracking while preserving
+     * its {@code l0CpuEmptyMask} so retained {@code L0_LIVE} VRAM geometry keeps suppressing
+     * overlapping horizon geometry until the atomic {@code L0 -> L1} handoff completes.
+     */
+    public void onChunkUnloadRetainingL0Mask(int chunkX, int chunkZ) {
+        long colPacked = PackedNodeKey.packLod0(chunkX, 0, chunkZ);
+        knownLightReadyColumns.remove(packColumnCoord(chunkX, chunkZ));
+        unlitLoadedColumns.remove(colPacked);
+        unlitColumnFirstSeenStep.remove(colPacked);
+        scheduler.onChunkColumnUnloaded(chunkX, chunkZ, minSecY, maxSecY);
+    }
+
+    /** Returns {@code true} while a column-atomic {@code L1} archive job is still queued/running for {@code (cx, cz)}. */
+    public boolean isColumnArchiveInFlight(int chunkX, int chunkZ) {
+        return inFlightArchiveColumns.contains(PackedNodeKey.columnKey(0, chunkX, chunkZ));
+    }
+
+    /** Returns the number of live chunk columns currently queued/running for column-atomic {@code L1} archiving. */
+    public int inFlightArchiveCount() {
+        return inFlightArchiveColumns.size();
     }
 
     /**
@@ -263,29 +436,91 @@ public final class CowSectionStreamDriver {
         if (pos == null) return;
         int bx = pos.getX(), by = pos.getY(), bz = pos.getZ();
         int sx = SectionPos.blockToSectionCoord(bx), sy = SectionPos.blockToSectionCoord(by), sz = SectionPos.blockToSectionCoord(bz);
+        if (sy < minSecY || sy > maxSecY) return;
+        boolean nearEdit = scheduler.isWithinImmediateEditRadius(sx, sy, sz);
+        if (!nearEdit && (!scheduler.isWithinStreamingRangeXz(sx, sz) || isColumnWaitingForLight(sx, sz))) {
+            return;
+        }
         int lx = bx & 15, ly = by & 15, lz = bz & 15;
-        int neighborFlags = WorldSectionResidencyTable.DIRTY_GEO | WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY;
-        int syncFlags = neighborFlags | WorldSectionResidencyTable.DIRTY_SYNC_EDIT;
-        for (int nsy = sy + (ly == 0 ? -1 : 0); nsy <= sy + (ly == 15 ? 1 : 0); nsy++) {
+        int neighborFlags = nearEdit
+                ? (WorldSectionResidencyTable.DIRTY_GEO | WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY)
+                : WorldSectionResidencyTable.DIRTY_GEO;
+        int centerFlags = nearEdit
+                ? (neighborFlags | WorldSectionResidencyTable.DIRTY_SYNC_EDIT)
+                : WorldSectionResidencyTable.DIRTY_GEO;
+        int minNsy = Math.max(minSecY, sy + (ly == 0 ? -1 : 0));
+        int maxNsy = Math.min(maxSecY, sy + (ly == 15 ? 1 : 0));
+        for (int nsy = minNsy; nsy <= maxNsy; nsy++) {
             for (int nsz = sz + (lz == 0 ? -1 : 0); nsz <= sz + (lz == 15 ? 1 : 0); nsz++) {
                 for (int nsx = sx + (lx == 0 ? -1 : 0); nsx <= sx + (lx == 15 ? 1 : 0); nsx++) {
-                    scheduler.onSectionDirty(nsx, nsy, nsz, (nsx == sx && nsy == sy && nsz == sz) ? syncFlags : neighborFlags);
+                    if (nsx == sx && nsy == sy && nsz == sz) {
+                        scheduler.onSectionDirty(nsx, nsy, nsz, centerFlags);
+                    } else if (nearEdit) {
+                        scheduler.onSectionDirty(nsx, nsy, nsz, neighborFlags);
+                    } else {
+                        scheduler.onTrackedSectionDirty(nsx, nsy, nsz, neighborFlags);
+                    }
                 }
             }
         }
     }
 
     public void onSectionDirtyWithNeighbors(int sx, int sy, int sz) {
-        int neighborFlags = WorldSectionResidencyTable.DIRTY_GEO | WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY;
-        scheduler.onSectionRangeDirty(sx - 1, sy - 1, sz - 1, sx + 1, sy + 1, sz + 1, neighborFlags);
-        scheduler.onSectionDirty(sx, sy, sz, neighborFlags | WorldSectionResidencyTable.DIRTY_SYNC_EDIT);
+        if (sy < minSecY || sy > maxSecY) return;
+        boolean nearEdit = scheduler.isWithinImmediateEditRadius(sx, sy, sz);
+        int minNsy = Math.max(minSecY, sy - 1);
+        int maxNsy = Math.min(maxSecY, sy + 1);
+        if (nearEdit) {
+            int neighborFlags = WorldSectionResidencyTable.DIRTY_GEO | WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY;
+            scheduler.onSectionRangeDirty(sx - 1, minNsy, sz - 1, sx + 1, maxNsy, sz + 1, neighborFlags);
+            scheduler.onSectionDirty(sx, sy, sz, neighborFlags | WorldSectionResidencyTable.DIRTY_SYNC_EDIT);
+            return;
+        }
+        if (!scheduler.isWithinStreamingRangeXz(sx, sz) || isColumnWaitingForLight(sx, sz)) {
+            return;
+        }
+        // Distant ClientLevel.setSectionDirtyWithNeighbors also fires for light/chunk rebuilds across all 24
+        // sections (including 14+ all-air sky sections): update only already-tracked sections at normal DIRTY_GEO.
+        for (int nsy = minNsy; nsy <= maxNsy; nsy++) {
+            for (int nsz = sz - 1; nsz <= sz + 1; nsz++) {
+                for (int nsx = sx - 1; nsx <= sx + 1; nsx++) {
+                    scheduler.onTrackedSectionDirty(nsx, nsy, nsz, WorldSectionResidencyTable.DIRTY_GEO);
+                }
+            }
+        }
     }
 
     public void onSectionRangeDirty(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
-        scheduler.onSectionRangeDirty(minX, minY, minZ, maxX, maxY, maxZ, WorldSectionResidencyTable.DIRTY_GEO);
+        int clampedMinY = Math.max(minSecY, minY);
+        int clampedMaxY = Math.min(maxSecY, maxY);
+        if (clampedMinY > clampedMaxY) {
+            return;
+        }
+        if (!scheduler.hasCameraPosition()) {
+            scheduler.onSectionRangeDirty(minX, clampedMinY, minZ, maxX, clampedMaxY, maxZ,
+                    WorldSectionResidencyTable.DIRTY_GEO);
+            return;
+        }
+        for (int sy = clampedMinY; sy <= clampedMaxY; sy++) {
+            for (int sz = minZ; sz <= maxZ; sz++) {
+                for (int sx = minX; sx <= maxX; sx++) {
+                    if (scheduler.isWithinStreamingRangeXz(sx, sz) && !isColumnWaitingForLight(sx, sz)) {
+                        scheduler.onTrackedSectionDirty(sx, sy, sz, WorldSectionResidencyTable.DIRTY_GEO);
+                    }
+                }
+            }
+        }
     }
 
     public int unlitLoadedColumnCount() { return unlitLoadedColumns.size(); }
+    /**
+     * Returns {@code true} while freshly-loaded in-range columns are awaiting skylight readiness or
+     * queued behind the per-frame unlit drain cap (bounded to {@link #UNLIT_PENDING_MAX_WAIT_STEPS}
+     * steps so permanently unlit boundary chunks never stall settle waits).
+     */
+    public boolean hasUnlitColumnDrainBacklog() {
+        return unlitDrainBacklogPending && !unlitLoadedColumns.isEmpty();
+    }
     public boolean isColumnWaitingForLight(int cx, int cz) {
         return unlitLoadedColumns.contains(PackedNodeKey.packLod0(cx, 0, cz));
     }
@@ -316,21 +551,44 @@ public final class CowSectionStreamDriver {
     public void requestFullReseed() { initialWorldSeeded = false; }
     public void onWorldReset() {
         initialWorldSeeded = false;
+        proactiveArchivePlanner.reset();
+        knownLightReadyColumns.clear();
         unlitLoadedColumns.clear();
+        unlitColumnFirstSeenStep.clear();
+        unlitDrainStepCounter = 0L;
+        unlitDrainBacklogPending = false;
+        inFlightArchiveColumns.clear();
+        l0EmptyMaskTable.clear();
         scheduler.onWorldReset();
     }
     public void onSectionDropped(int sx, int sy, int sz) { scheduler.onSectionDropped(sx, sy, sz); }
     public void onSectionUploadOutcome(int sx, int sy, int sz, byte lodLevel, boolean uploaded, boolean empty) {
+        if (lodLevel == 0) {
+            if (empty) {
+                // Covers BOTH ALL_VISIBLE (demolished to air) and NONE_VISIBLE (buried 0-quad) empty sections.
+                if (!l0EmptyMaskTable.isL0Empty(sx, sy, sz)) {
+                    l0EmptyMaskTable.setSectionState(sx, sy, sz, true, true);
+                }
+            } else if (uploaded && !l0EmptyMaskTable.isL0Occupied(sx, sy, sz)) {
+                l0EmptyMaskTable.setSectionState(sx, sy, sz, true, false);
+            }
+        }
         scheduler.onSectionUploadOutcome(sx, sy, sz, lodLevel, uploaded, empty);
     }
     public void onSectionUploadOutcome(int sx, int sy, int sz, boolean uploaded, boolean empty) {
-        scheduler.onSectionUploadOutcome(sx, sy, sz, (byte) 0, uploaded, empty);
+        onSectionUploadOutcome(sx, sy, sz, (byte) 0, uploaded, empty);
     }
     public void onArenaSectionEvicted(int sx, int sy, int sz) {
+        if (l0EmptyMaskTable.isL0Known(sx, sy, sz)) {
+            l0EmptyMaskTable.setSectionState(sx, sy, sz, false, false);
+        }
         scheduler.onArenaSectionEvicted(sx, sy, sz, true);
     }
 
     public void onArenaSectionEvicted(int sx, int sy, int sz, VmaRegionArena.EvictionReason reason) {
+        if (l0EmptyMaskTable.isL0Known(sx, sy, sz)) {
+            l0EmptyMaskTable.setSectionState(sx, sy, sz, false, false);
+        }
         scheduler.onArenaSectionEvicted(sx, sy, sz, reason == VmaRegionArena.EvictionReason.PRESSURE);
     }
 
@@ -365,30 +623,45 @@ public final class CowSectionStreamDriver {
      * time budget ({@code <= 0} falls back to the built-in steady/burst budget).
      */
     public int pumpMainThreadSnapshots(
-            ClientLevel level,
-            double camX,
-            double camY,
-            double camZ,
-            double dtSeconds,
-            int seedRadiusChunks,
-            float[] clipmapRingRadiiBlocks,
-            TerrainCoordinator coordinator,
-            MacroMaskRegistry cutoutAlphaMaskRegistry,
-            ResourcePackAssetContext assetContext,
-            int maxSnapshotsPerFrame,
-            long captureBudgetNanosOverride
-    ) {
+            ClientLevel level, double camX, double camY, double camZ, double dtSeconds,
+            int seedRadiusChunks, float[] clipmapRingRadiiBlocks, TerrainCoordinator coordinator,
+            MacroMaskRegistry cutoutAlphaMaskRegistry, ResourcePackAssetContext assetContext,
+            int maxSnapshotsPerFrame, long captureBudgetNanosOverride) {
+        boolean burstMode = captureBudgetNanosOverride <= 0L
+                || captureBudgetNanosOverride > MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS;
+        return pumpMainThreadSnapshots(
+                level, camX, camY, camZ, dtSeconds, seedRadiusChunks, clipmapRingRadiiBlocks,
+                coordinator, cutoutAlphaMaskRegistry, assetContext,
+                maxSnapshotsPerFrame, captureBudgetNanosOverride, burstMode);
+    }
+
+    public int pumpMainThreadSnapshots(
+            ClientLevel level, double camX, double camY, double camZ, double dtSeconds,
+            int seedRadiusChunks, float[] clipmapRingRadiiBlocks, TerrainCoordinator coordinator,
+            MacroMaskRegistry cutoutAlphaMaskRegistry, ResourcePackAssetContext assetContext,
+            int maxSnapshotsPerFrame, long captureBudgetNanosOverride, boolean burstMode) {
         if (level == null || coordinator == null || assetContext == null) {
             return 0;
         }
+        long compileStartNanos = Util.getNanos();
         updateVerticalBounds(level);
         if (!initialWorldSeeded) {
             seedLoadedChunksOnce(level, camX, camZ, Math.clamp(seedRadiusChunks, 4, 64));
             initialWorldSeeded = true;
         }
-        drainUnlitLoadedColumns(level, 64);
-        scheduler.setMaxStreamingDistanceSections(Math.max(4, seedRadiusChunks) + 1);
+        int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
+        int camSecY = Math.floorDiv((int) Math.floor(camY), 16);
+        int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
+        int liveRd = Math.max(4, seedRadiusChunks);
+        scheduler.setMaxStreamingDistanceSections(liveRd + 1);
         scheduler.updateCamera(camX, camY, camZ, dtSeconds, clipmapRingRadiiBlocks);
+        boolean warmBudgetCapped = !burstMode;
+        long unlitDrainBudgetNanos = warmBudgetCapped
+                ? WARM_UNLIT_DRAIN_BUDGET_NANOS
+                : (captureBudgetNanosOverride > 0L ? Math.min(captureBudgetNanosOverride / 3L, 350_000L) : 0L);
+        drainUnlitLoadedColumns(
+                level, camSecX, camSecZ, liveRd, resolveUnlitDrainCap(warmBudgetCapped),
+                compileStartNanos, unlitDrainBudgetNanos);
 
         // Keep worker pool saturated during live LOD 0 streaming while bounding main-thread queue depth.
         int workerPacedCap = Math.min(
@@ -398,55 +671,71 @@ public final class CowSectionStreamDriver {
         if (!scheduler.residency().hasHighPriorityDirty() && queued > (workerPacedCap * 3) / 4) {
             return 0;
         }
-        boolean burstBacklog = scheduler.inRangeDirtyCount() > BURST_DIRTY_BACKLOG_THRESHOLD;
-        int minSnapshots = burstBacklog ? MIN_BURST_SNAPSHOTS_PER_FRAME : MIN_SNAPSHOTS_PER_FRAME;
-        long captureBudgetNanos = captureBudgetNanosOverride > 0L
-                ? captureBudgetNanosOverride
-                : (burstBacklog ? BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS : MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS);
+        boolean burstBacklog = scheduler.hasInRangeDirtyAtLeast(BURST_DIRTY_BACKLOG_THRESHOLD + 1);
+        int minSnapshots = (!warmBudgetCapped && burstBacklog) ? MIN_BURST_SNAPSHOTS_PER_FRAME : MIN_SNAPSHOTS_PER_FRAME;
+        long captureBudgetNanos = resolveCaptureBudgetNanos(captureBudgetNanosOverride, burstBacklog);
+        long round1BreakNanos = warmBudgetCapped
+                ? Math.min(WARM_ROUND1_BREAK_BUDGET_NANOS, captureBudgetNanos)
+                : captureBudgetNanos;
+        int maxPollPerRound = warmBudgetCapped
+                ? Math.min(WARM_STEADY_POLL_BATCH_CAP, WorldStreamingScheduler.MAX_POLL_BATCH)
+                : WorldStreamingScheduler.MAX_POLL_BATCH;
         int queueHeadroom = Math.max(0, workerPacedCap - queued);
         int pendingHeadroom = Math.max(0, TerrainCoordinator.MAX_PENDING_UPLOADS - coordinator.pendingUploadCount());
-        int cappedBudget = Math.min(Math.min(maxSnapshotsPerFrame, WorldStreamingScheduler.MAX_POLL_BATCH),
+        int cappedBudget = Math.min(Math.min(maxSnapshotsPerFrame, maxPollPerRound),
                 Math.min(queueHeadroom, pendingHeadroom));
         if (cappedBudget <= 0) {
             return 0;
         }
 
-        int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
-        int camSecY = Math.floorDiv((int) Math.floor(camY), 16);
-        int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
         int levelMinSecY = level.getMinSectionY();
         int levelMaxSecY = level.getMaxSectionY();
         long epoch = scheduler.worldEpoch();
-        long compileStartNanos = Util.getNanos();
         VclodRegionDiskCache diskCache = this.vclodDiskCache;
+        int outerRingMinCheb = Math.max(2, liveRd - 4);
         int dispatched = 0;
 
+        long pollPacingHint = warmBudgetCapped ? 1L : 0L;
         FrameLightLayerCache.beginFrame();
         try {
-            for (int pollRound = 0; pollRound < 4 && dispatched < maxSnapshotsPerFrame; pollRound++) {
+            for (int pollRound = 0; pollRound < MAX_EMPTY_DRAIN_POLL_ROUNDS && dispatched < maxSnapshotsPerFrame; pollRound++) {
+            long elapsedNanos = Util.getNanos() - compileStartNanos;
+            if (pollRound >= 2 && dispatched >= minSnapshots) {
+                break;
+            }
+            if (pollRound > 0 && ((dispatched >= minSnapshots && elapsedNanos >= round1BreakNanos)
+                    || elapsedNanos >= captureBudgetNanos)) {
+                break;
+            }
             int remQueue = Math.max(0, workerPacedCap - coordinator.queuedCount());
             int remPending = Math.max(0, TerrainCoordinator.MAX_PENDING_UPLOADS - coordinator.pendingUploadCount());
             int roundBudget = Math.min(
-                    Math.min(maxSnapshotsPerFrame - dispatched, WorldStreamingScheduler.MAX_POLL_BATCH),
+                    Math.min(maxSnapshotsPerFrame - dispatched, maxPollPerRound),
                     Math.min(remQueue, remPending));
             if (roundBudget <= 0) {
                 break;
             }
-            int polled = scheduler.pollNextBatch(roundBudget, batchKeys, batchLods, batchFlags, batchGens);
+            int polled = scheduler.pollNextBatch(
+                    roundBudget, batchKeys, batchLods, batchFlags, batchGens, pollPacingHint);
             if (polled == 0) {
                 break;
             }
             boolean hitBudgetLimit = false;
+            int nonSyncHighPrioOverBudget = 0;
             for (int i = 0; i < polled; i++) {
                 int flags = batchFlags[i];
+                boolean syncEditFlag = (flags & WorldSectionResidencyTable.DIRTY_SYNC_EDIT) != 0;
                 boolean highPrio = (flags & WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY) != 0;
-                if (!highPrio && dispatched >= minSnapshots
+                if (!syncEditFlag && dispatched >= minSnapshots
                         && (Util.getNanos() - compileStartNanos) >= captureBudgetNanos) {
-                    for (int j = i; j < polled; j++) {
-                        scheduler.onSectionCancelled(batchKeys[j], epoch, batchGens[j], batchFlags[j]);
+                    if (!highPrio || (warmBudgetCapped && nonSyncHighPrioOverBudget >= WARM_MAX_HIGH_PRIO_OVER_BUDGET)) {
+                        for (int j = i; j < polled; j++) {
+                            scheduler.onSectionCancelled(batchKeys[j], epoch, batchGens[j], batchFlags[j]);
+                        }
+                        hitBudgetLimit = true;
+                        break;
                     }
-                    hitBudgetLimit = true;
-                    break;
+                    nonSyncHighPrioOverBudget++;
                 }
 
             long key = batchKeys[i];
@@ -462,13 +751,17 @@ public final class CowSectionStreamDriver {
                 scheduler.residency().removeSection(key);
                 continue;
             }
-            if (!isColumnLightReady(level, sx, sz)) {
+            if (!isColumnLightReadyCached(level, sx, sz)) {
                 // Never bounce unlit sections back to STATE_DIRTY (prevents infinite terrainPendingCount > 0!).
                 // Existing GPU slots remain settled until enableChunkLight re-dirties; new sections await unlitLoadedColumns.
                 if (scheduler.residency().hasGpuSlot(key)) {
                     scheduler.onSectionCompleted(key, epoch, gen, scheduler.residency().residentLodOf(key), false);
                 } else {
-                    unlitLoadedColumns.add(PackedNodeKey.packLod0(sx, 0, sz));
+                    long colPacked = PackedNodeKey.packLod0(sx, 0, sz);
+                    if (unlitLoadedColumns.add(colPacked)) {
+                        unlitColumnFirstSeenStep.putIfAbsent(colPacked, unlitDrainStepCounter);
+                    }
+                    unlitDrainBacklogPending = true;
                     scheduler.residency().removeSection(key);
                 }
                 continue;
@@ -477,12 +770,18 @@ public final class CowSectionStreamDriver {
             int secIdx = level.getSectionIndexFromSectionY(sy);
             LevelChunkSection centerSec = (secIdx >= 0 && secIdx < chunkSections.length) ? chunkSections[secIdx] : null;
             if (centerSec == null || centerSec.hasOnlyAir()) {
+                if (!l0EmptyMaskTable.isL0Empty(sx, sy, sz)) {
+                    l0EmptyMaskTable.setSectionState(sx, sy, sz, true, true);
+                }
                 boolean syncEdit = (flags & WorldSectionResidencyTable.DIRTY_SYNC_EDIT) != 0;
                 if (syncEdit) {
                     scheduler.residency().publishOctantFullOpaque8(key, epoch, gen, (byte) 0);
                 }
-                if (diskCache != null && (syncEdit || diskCache.findSectionInRam(vclodKey, (byte) 1) != null)) {
-                    archiveAirTombstone(vclodKey, sy, diskCache, this.horizonSampleConsumer);
+                if (diskCache != null && syncEdit && diskCache.hasLoadedColumnLod1Data(sx, sz)) {
+                    int chebAir = Math.max(Math.abs(sx - camSecX),
+                            Math.max(Math.abs(sy - camSecY), Math.abs(sz - camSecZ)));
+                    archiveAirTombstone(vclodKey, sy, diskCache,
+                            chebAir <= WorldStreamingScheduler.IMMEDIATE_EDIT_RADIUS_SECTIONS);
                 }
                 var gpuPred = this.residentSectionPredicate;
                 boolean hasGpuSlot = scheduler.residency().hasGpuSlot(key)
@@ -497,25 +796,7 @@ public final class CowSectionStreamDriver {
             }
 
             // Fast-path DIRTY_LIGHT: update LightGrid & SectionMeta in place with 0 geometry/GreedyMesher work!
-            // Fall through if an in-RAM .vclod LOD 1/2 entry has poisoned 0x00 light so macro horizon refreshes too.
-            VclodCodec.RegionEntry existingLod1ForLight = (diskCache != null && targetLod == 0)
-                    ? diskCache.findSectionInRam(vclodKey, (byte) 1) : null;
-            VclodCodec.RegionEntry existingLod2ForLight = (diskCache != null && targetLod == 0)
-                    ? diskCache.findSectionInRam(vclodKey, (byte) 2) : null;
-            boolean lightOnlyDirty = targetLod == 0
-                    && (flags & WorldSectionResidencyTable.DIRTY_LIGHT) != 0
-                    && (flags & (WorldSectionResidencyTable.DIRTY_GEO
-                            | WorldSectionResidencyTable.DIRTY_BIOME
-                            | WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY)) == 0
-                    && scheduler.residency().hasGpuSlot(key)
-                    && scheduler.residency().residentLodOf(key) == 0
-                    && (existingLod1ForLight == null
-                            || existingLod1ForLight.uniformLight() != 0
-                            || isBuriedOpaqueStub(existingLod1ForLight))
-                    && (existingLod2ForLight == null
-                            || existingLod2ForLight.uniformLight() != 0
-                            || isBuriedOpaqueStub(existingLod2ForLight));
-            if (lightOnlyDirty) {
+            if (isLightOnlyDirtyEligible(key, vclodKey, targetLod, flags, diskCache)) {
                 CowSectionSnapshot lightSnap = CowSectionSnapshot.captureLightOnly(level, sx, sy, sz, epoch, gen);
                 if (lightSnap != null) {
                     coordinator.enqueuePackedSection(
@@ -530,35 +811,38 @@ public final class CowSectionStreamDriver {
             boolean syncEdit = (flags & WorldSectionResidencyTable.DIRTY_SYNC_EDIT) != 0;
             boolean editOrBiome = syncEdit || (flags & (WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY
                     | WorldSectionResidencyTable.DIRTY_BIOME)) != 0;
-            HorizonColumnSample.Consumer sampleConsumer = this.horizonSampleConsumer;
+            int chebCam = Math.max(Math.abs(sx - camSecX),
+                    Math.max(Math.abs(sy - camSecY), Math.abs(sz - camSecZ)));
+            boolean diskSyncEdit = syncEdit && chebCam <= WorldStreamingScheduler.IMMEDIATE_EDIT_RADIUS_SECTIONS;
             if (targetLod > 0) {
                 if (diskCache != null) {
                     int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
                     int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
                     if (shouldLoadPersistedRegionInsteadOfRebake(diskCache, rx, rz, editOrBiome)) {
                         diskCache.requestAsyncLod1RegionLoad(rx, rz);
-                    } else if (needsLod1DiskRefresh(diskCache, vclodKey, editOrBiome)) {
+                    } else if (editOrBiome && diskCache.hasLoadedColumnLod1Data(sx, sz)
+                            && needsLod1DiskRefresh(diskCache, vclodKey, true)) {
                         CowSectionSnapshot snapLod1 = CowSectionSnapshot.captureForLod(
-                                level, centerChunk, sx, sy, sz, (byte) 1, epoch, gen);
+                                level, centerChunk, sx, sy, sz, (byte) 1, epoch, gen, true);
                         if (snapLod1 != null) {
                             if (!snapLod1.centerOnlyAir() || syncEdit) {
                                 scheduleLiveLod1Archive(
-                                        coordinator, epoch, vclodKey, true, syncEdit,
-                                        snapLod1, assetContext.blockStateDescriptors(), diskCache, sampleConsumer);
+                                        coordinator, epoch, vclodKey, true, syncEdit, diskSyncEdit,
+                                        snapLod1, assetContext.blockStateDescriptors(), diskCache);
                             }
                             snapLod1.release();
                             dispatched++;
                         }
                     }
                 }
-                // Single GPU writer invariant: never upload LOD >= 1 from live stream (RadialHorizonQuadtreeStreamer
+                // Single GPU writer invariant: never upload LOD >= 1 from live stream (NestedMonotoneResidencyController
                 // owns 100% of LOD 1..4 GPU residency); settle as non-GPU EMPTY at targetLod so moving closer still re-dirties.
                 scheduler.onSectionCompleted(key, epoch, gen, targetLod, true);
                 continue;
             }
 
             CowSectionSnapshot snapshot = CowSectionSnapshot.captureForLod(
-                    level, centerChunk, sx, sy, sz, targetLod, epoch, gen);
+                    level, centerChunk, sx, sy, sz, targetLod, epoch, gen, editOrBiome);
             if (snapshot == null) {
                 scheduler.residency().removeSection(key);
                 continue;
@@ -575,8 +859,6 @@ public final class CowSectionStreamDriver {
                 continue;
             }
 
-            int chebCam = Math.max(Math.abs(sx - camSecX),
-                    Math.max(Math.abs(sy - camSecY), Math.abs(sz - camSecZ)));
             SectionPos sectionPos = snapshot.sectionPos();
             if (highPrio) {
                 // Fuse extract + GreedyMesher pack inside wrapReleaseTask so CowSectionSnapshot.biomeGrid
@@ -587,31 +869,35 @@ public final class CowSectionStreamDriver {
                                     sectionPos, s, assetContext, cutoutAlphaMaskRegistry);
                             scheduler.residency().publishOctantFullOpaque8(
                                     key, s.worldEpoch(), s.generation(), s.computedOctantFullOpaque8());
-                            if (diskCache != null && (!s.centerOnlyAir() || syncEdit)) {
+                            if (diskCache != null && editOrBiome
+                                    && diskCache.hasLoadedColumnLod1Data(sx, sz)
+                                    && (!s.centerOnlyAir() || syncEdit)) {
                                 archiveOrLoadPersistedLod1(
                                         coordinator, coordinator.worldEpoch(), diskCache, vclodKey, sx, sz,
-                                        editOrBiome, syncEdit, true,
-                                        s, assetContext.blockStateDescriptors(), sampleConsumer);
+                                        true, syncEdit, diskSyncEdit, true,
+                                        s, assetContext.blockStateDescriptors());
                             }
                             return lod0Packed;
                         });
-                if (syncEdit && chebCam <= WorldStreamingScheduler.IMMEDIATE_EDIT_RADIUS_SECTIONS) {
+                if (diskSyncEdit) {
                     coordinator.enqueuePackedSectionSync(sx, sy, sz, compileStartNanos, packer);
                 } else {
                     coordinator.enqueuePackedSection(sx, sy, sz, true, compileStartNanos, packer);
                 }
             } else {
                 // Route background LOD 0 streaming through CameraSectionPriorityQueue (zero FIFO trail backlog!):
-                // if the player flew past R_0 + 32 m while queued, archive LOD 1 only and skip GPU upload.
+                // if the player flew past R_0 + 32 m while queued, skip GPU upload (column-atomic archiving runs on unload).
                 coordinator.enqueuePackedSection(sx, sy, sz, false, compileStartNanos,
                         CowSectionSnapshot.wrapReleaseTask(snapshot, s -> {
                     byte liveLod = scheduler.currentTargetLodForSection(sx, sy, sz, 0);
                     if (liveLod > 0) {
-                        if (diskCache != null && (!s.centerOnlyAir() || syncEdit)) {
+                        if (diskCache != null && editOrBiome
+                                && diskCache.hasLoadedColumnLod1Data(sx, sz)
+                                && (!s.centerOnlyAir() || syncEdit)) {
                             archiveOrLoadPersistedLod1(
                                     coordinator, coordinator.worldEpoch(), diskCache, vclodKey, sx, sz,
-                                    editOrBiome, syncEdit, false,
-                                    s, assetContext.blockStateDescriptors(), sampleConsumer);
+                                    true, syncEdit, diskSyncEdit, false,
+                                    s, assetContext.blockStateDescriptors());
                         }
                         return SectionPayloadPacker.emptyAirPayload(liveLod);
                     }
@@ -619,44 +905,180 @@ public final class CowSectionStreamDriver {
                             sectionPos, s, assetContext, cutoutAlphaMaskRegistry);
                     scheduler.residency().publishOctantFullOpaque8(
                             key, s.worldEpoch(), s.generation(), s.computedOctantFullOpaque8());
-                    if (diskCache != null && (!s.centerOnlyAir() || syncEdit)) {
+                    if (diskCache != null && editOrBiome
+                            && diskCache.hasLoadedColumnLod1Data(sx, sz)
+                            && (!s.centerOnlyAir() || syncEdit)) {
                         archiveOrLoadPersistedLod1(
                                 coordinator, coordinator.worldEpoch(), diskCache, vclodKey, sx, sz,
-                                editOrBiome, syncEdit, true,
-                                s, assetContext.blockStateDescriptors(), sampleConsumer);
+                                true, syncEdit, diskSyncEdit, true,
+                                s, assetContext.blockStateDescriptors());
                     }
                     return lod0Packed;
                 }));
             }
                 dispatched++;
             }
-            if (hitBudgetLimit || dispatched >= maxSnapshotsPerFrame) {
+            if (hitBudgetLimit || polled < roundBudget || dispatched >= maxSnapshotsPerFrame
+                    || (warmBudgetCapped && dispatched >= minSnapshots)) {
                 break;
             }
         }
+            maybeRunProactiveOuterRingArchive(
+                    level, camSecX, camSecZ, outerRingMinCheb, liveRd, burstMode,
+                    coordinator, assetContext, diskCache, compileStartNanos, captureBudgetNanos);
         } finally {
             FrameLightLayerCache.endFrame();
         }
         return dispatched;
     }
 
-    private void drainUnlitLoadedColumns(ClientLevel level, int maxColumns) {
-        if (unlitLoadedColumns.isEmpty()) {
+    private int resolveUnlitDrainCap(boolean warmBudgetCapped) {
+        if (scheduler.velocityPredictor().speedBlocksPerSec() < STATIONARY_UNLIT_DRAIN_SPEED_THRESHOLD) {
+            return MAX_STATIONARY_UNLIT_COLUMNS_PER_FRAME;
+        }
+        return warmBudgetCapped ? WARM_MOVING_UNLIT_COLUMNS_PER_FRAME : MAX_UNLIT_COLUMNS_PER_FRAME;
+    }
+
+    private long resolveCaptureBudgetNanos(long overrideNanos, boolean burstBacklog) {
+        if (overrideNanos > 0L) {
+            return overrideNanos;
+        }
+        if (burstBacklog && scheduler.hasInRangeDirtyAtLeast(HEAVY_BURST_DIRTY_BACKLOG_THRESHOLD)) {
+            return BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS;
+        }
+        return burstBacklog ? MODERATE_BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS : MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS;
+    }
+
+    private boolean isLightOnlyDirtyEligible(
+            long key, long vclodKey, byte targetLod, int flags, VclodRegionDiskCache diskCache) {
+        if (targetLod != 0
+                || (flags & WorldSectionResidencyTable.DIRTY_LIGHT) == 0
+                || (flags & (WorldSectionResidencyTable.DIRTY_GEO
+                        | WorldSectionResidencyTable.DIRTY_BIOME
+                        | WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY)) != 0
+                || !scheduler.residency().hasGpuSlot(key)
+                || scheduler.residency().residentLodOf(key) != 0) {
+            return false;
+        }
+        if (diskCache == null) {
+            return true;
+        }
+        VclodCodec.RegionEntry l1 = diskCache.findSectionInRam(vclodKey, (byte) 1);
+        if (l1 != null && l1.uniformLight() == 0 && !isBuriedOpaqueStub(l1)) {
+            return false;
+        }
+        VclodCodec.RegionEntry l2 = diskCache.findSectionInRam(vclodKey, (byte) 2);
+        return l2 == null || l2.uniformLight() != 0 || isBuriedOpaqueStub(l2);
+    }
+
+    private void maybeRunProactiveOuterRingArchive(
+            ClientLevel level, int camSecX, int camSecZ, int outerRingMinCheb, int liveRd, boolean burstMode,
+            TerrainCoordinator coordinator, ResourcePackAssetContext assetContext, VclodRegionDiskCache diskCache,
+            long compileStartNanos, long budgetCeilingNanos) {
+        if (diskCache == null || coordinator.queuedCodecTaskCount() >= PROACTIVE_LOD1_LOW_QUEUE_THRESHOLD) {
             return;
         }
+        long spareAfterPoll = budgetCeilingNanos - (Util.getNanos() - compileStartNanos);
+        long minSpare = burstMode ? MIN_SPARE_NANOS_FOR_PROACTIVE_LOD1 : 140_000L;
+        if (spareAfterPoll < minSpare) {
+            return;
+        }
+        long proactiveBudgetNanos = Math.min(PROACTIVE_LOD1_CAPTURE_BUDGET_NANOS, spareAfterPoll);
+        int maxSubmissions = burstMode ? MAX_PROACTIVE_LOD1_COLUMNS_PER_FRAME : 1;
+        boolean calmInteriorBackfill = scheduler.unrenderedSurfaceDirtyCount() < CALM_INTERIOR_BACKFILL_SURFACE_THRESHOLD;
+        proactiveArchivePlanner.runProactiveSweep(
+                camSecX, camSecZ, outerRingMinCheb, Math.max(outerRingMinCheb, liveRd - 1),
+                calmInteriorBackfill, PROACTIVE_OUTER_RING_PROBES_PER_FRAME, maxSubmissions,
+                2, Util::getNanos, Util.getNanos(), proactiveBudgetNanos,
+                (cx, cz, allowWarm) -> probeAndArchiveProactiveColumn(
+                        level, cx, cz, allowWarm, coordinator, assetContext, diskCache));
+    }
+
+    @FunctionalInterface
+    interface ColumnLightReadyPredicate {
+        boolean isReady(int cx, int cz);
+    }
+
+    @FunctionalInterface
+    private interface ReadyColumnConsumer {
+        void onReady(int cx, int cz);
+    }
+
+    private void drainUnlitLoadedColumns(
+            ClientLevel level, int camSecX, int camSecZ, int liveRdChunks, int maxColumns,
+            long startNanos, long budgetNanos) {
+        drainUnlitLoadedColumnsInternal(
+                camSecX, camSecZ, liveRdChunks, maxColumns, startNanos, budgetNanos,
+                (cx, cz) -> isColumnLightReady(level, cx, cz),
+                (cx, cz) -> onChunkLoaded(level, cx, cz));
+    }
+
+    /** Test seam evaluating bounded in-range unlit backlog without requiring a live {@link ClientLevel}. */
+    boolean evaluateUnlitBacklogForTest(
+            int camSecX, int camSecZ, int liveRdChunks, int maxColumns,
+            ColumnLightReadyPredicate lightReadyPredicate) {
+        return drainUnlitLoadedColumnsInternal(
+                camSecX, camSecZ, liveRdChunks, maxColumns, 0L, 0L, lightReadyPredicate, (_, _) -> { });
+    }
+
+    private boolean drainUnlitLoadedColumnsInternal(
+            int camSecX,
+            int camSecZ,
+            int liveRdChunks,
+            int maxColumns,
+            long startNanos,
+            long budgetNanos,
+            ColumnLightReadyPredicate lightReadyPredicate,
+            ReadyColumnConsumer onReady) {
+        if (unlitLoadedColumns.isEmpty()) {
+            if (!unlitColumnFirstSeenStep.isEmpty()) {
+                unlitColumnFirstSeenStep.clear();
+            }
+            unlitDrainBacklogPending = false;
+            return false;
+        }
+        long step = ++unlitDrainStepCounter;
         int drained = 0;
+        boolean hitCapWithMore = false;
+        boolean anyFreshInRangeUnlit = false;
         var it = unlitLoadedColumns.iterator();
-        while (drained < maxColumns && it.hasNext()) {
+        while (it.hasNext()) {
+            if (drained >= maxColumns
+                    || (drained >= 1 && budgetNanos > 0L && (Util.getNanos() - startNanos) >= budgetNanos)) {
+                hitCapWithMore = true;
+                break;
+            }
             long packed = it.next();
             int cx = PackedNodeKey.originSectionX(packed);
             int cz = PackedNodeKey.originSectionZ(packed);
-            if (!isColumnLightReady(level, cx, cz)) {
+            if (!lightReadyPredicate.isReady(cx, cz)) {
+                long firstStep = unlitColumnFirstSeenStep.get(packed);
+                if (firstStep == Long.MIN_VALUE) {
+                    unlitColumnFirstSeenStep.put(packed, step);
+                    firstStep = step;
+                }
+                int cheb = Math.max(Math.abs(cx - camSecX), Math.abs(cz - camSecZ));
+                if (cheb <= liveRdChunks && (step - firstStep) < UNLIT_PENDING_MAX_WAIT_STEPS) {
+                    anyFreshInRangeUnlit = true;
+                }
                 continue;
             }
             it.remove();
-            onChunkLoaded(level, cx, cz);
+            unlitColumnFirstSeenStep.remove(packed);
+            onReady.onReady(cx, cz);
             drained++;
         }
+        unlitDrainBacklogPending = hitCapWithMore || anyFreshInRangeUnlit;
+        return unlitDrainBacklogPending;
+    }
+
+    /** Test seam enqueuing an unlit loaded column without requiring a live {@link ClientLevel}. */
+    void enqueueUnlitColumnForTest(int cx, int cz) {
+        long colPacked = PackedNodeKey.packLod0(cx, 0, cz);
+        if (unlitLoadedColumns.add(colPacked)) {
+            unlitColumnFirstSeenStep.putIfAbsent(colPacked, unlitDrainStepCounter);
+        }
+        unlitDrainBacklogPending = true;
     }
 
     private static void populateNeighborOctants(
@@ -702,9 +1124,7 @@ public final class CowSectionStreamDriver {
 
     private static boolean shouldLoadPersistedRegionInsteadOfRebake(
             VclodRegionDiskCache diskCache, int rx, int rz, boolean editOrBiome) {
-        return !editOrBiome
-                && diskCache.hasPersistedRegion(rx, rz)
-                && !diskCache.isRegionLoadedInRam(rx, rz);
+        return !editOrBiome && !diskCache.isLod1RegionLoadedInRam(rx, rz);
     }
 
     private static boolean isBuriedOpaqueStub(VclodCodec.RegionEntry entry) {
@@ -731,11 +1151,11 @@ public final class CowSectionStreamDriver {
             int sx,
             int sz,
             boolean editOrBiome,
-            boolean syncEdit,
+            boolean allowTombstoneOnAir,
+            boolean diskSyncEdit,
             boolean asyncSchedule,
             CowSectionSnapshot snapshot,
-            BlockStateDescriptorTable descriptors,
-            HorizonColumnSample.Consumer sampleConsumer) {
+            BlockStateDescriptorTable descriptors) {
         int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
         int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
         if (shouldLoadPersistedRegionInsteadOfRebake(diskCache, rx, rz, editOrBiome)) {
@@ -747,12 +1167,12 @@ public final class CowSectionStreamDriver {
         }
         if (asyncSchedule) {
             scheduleLiveLod1Archive(
-                    coordinator, coordinatorEpoch, vclodKey, true, syncEdit,
-                    snapshot, descriptors, diskCache, sampleConsumer);
+                    coordinator, coordinatorEpoch, vclodKey, true, allowTombstoneOnAir, diskSyncEdit,
+                    snapshot, descriptors, diskCache);
         } else {
             archiveLod1Section(
-                    vclodKey, true, syncEdit,
-                    snapshot, descriptors, diskCache, null, sampleConsumer);
+                    vclodKey, true, allowTombstoneOnAir, diskSyncEdit,
+                    snapshot, descriptors, diskCache, null);
         }
     }
 
@@ -761,24 +1181,11 @@ public final class CowSectionStreamDriver {
             long coordinatorEpoch,
             long sectionKey,
             boolean forceRefreshCache,
+            boolean allowTombstoneOnAir,
+            boolean diskSyncEdit,
             CowSectionSnapshot snapshot,
             BlockStateDescriptorTable descriptors,
             VclodRegionDiskCache diskCache) {
-        scheduleLiveLod1Archive(
-                coordinator, coordinatorEpoch, sectionKey, forceRefreshCache, false,
-                snapshot, descriptors, diskCache, null);
-    }
-
-    static void scheduleLiveLod1Archive(
-            TerrainCoordinator coordinator,
-            long coordinatorEpoch,
-            long sectionKey,
-            boolean forceRefreshCache,
-            boolean allowTombstoneOnAir,
-            CowSectionSnapshot snapshot,
-            BlockStateDescriptorTable descriptors,
-            VclodRegionDiskCache diskCache,
-            HorizonColumnSample.Consumer sampleConsumer) {
         if (coordinator == null || snapshot == null || descriptors == null || diskCache == null) {
             return;
         }
@@ -790,8 +1197,8 @@ public final class CowSectionStreamDriver {
                 () -> {
                     try {
                         archiveLod1Section(
-                                sectionKey, forceRefreshCache, allowTombstoneOnAir,
-                                snapshot, descriptors, diskCache, null, sampleConsumer);
+                                sectionKey, forceRefreshCache, allowTombstoneOnAir, diskSyncEdit,
+                                snapshot, descriptors, diskCache, null);
                     } finally {
                         snapshot.release();
                     }
@@ -800,36 +1207,210 @@ public final class CowSectionStreamDriver {
     }
 
     /**
+     * Deduplicated column-atomic {@code LOD 1} archive entrypoint shared across unload, pre-teleport
+     * view-center shift, and retention eviction.
+     *
+     * @param requireAllFourNeighbors when {@code true} (pre-teleport / retention paths), requires all 4
+     *                                cardinal neighbor chunks to be loaded so outer-rim cliff faces are
+     *                                never culled to 0 quads (preventing {@code VERTICAL_STRATA_BREAK})
+     * @return {@code true} if a new column-atomic archive job was scheduled
+     */
+    public boolean archiveColumnAtomicIfMissing(
+            ClientLevel level,
+            LevelChunk chunk,
+            TerrainCoordinator coordinator,
+            ResourcePackAssetContext assetContext,
+            VclodRegionDiskCache diskCache,
+            boolean requireAllFourNeighbors) {
+        return archiveColumnAtomicInternal(
+                level, chunk, coordinator, assetContext, diskCache, inFlightArchiveColumns, requireAllFourNeighbors);
+    }
+
+    /**
+     * Archives an unloading live chunk column atomically via {@link VclodRegionDiskCache#putColumnAtomic}
+     * (replacing legacy {@code LiveChunkUnloadRescuer} with column-atomic tombstones that guarantee
+     * zero {@code verticalStrataBreak}).
+     */
+    public static void archiveUnloadingColumnAtomic(
+            ClientLevel level,
+            LevelChunk chunk,
+            TerrainCoordinator coordinator,
+            ResourcePackAssetContext assetContext,
+            VclodRegionDiskCache diskCache) {
+        archiveColumnAtomicInternal(level, chunk, coordinator, assetContext, diskCache, null, false);
+    }
+
+    private static boolean hasAllFourCardinalNeighborsLoaded(ClientLevel level, int cx, int cz) {
+        var source = level.getChunkSource();
+        return source.getChunk(cx + 1, cz, ChunkStatus.FULL, false) != null
+                && source.getChunk(cx - 1, cz, ChunkStatus.FULL, false) != null
+                && source.getChunk(cx, cz + 1, ChunkStatus.FULL, false) != null
+                && source.getChunk(cx, cz - 1, ChunkStatus.FULL, false) != null;
+    }
+
+    private static boolean archiveColumnAtomicInternal(
+            ClientLevel level,
+            LevelChunk chunk,
+            TerrainCoordinator coordinator,
+            ResourcePackAssetContext assetContext,
+            VclodRegionDiskCache diskCache,
+            Set<Long> inFlightColumns,
+            boolean requireAllFourNeighbors) {
+        if (level == null || chunk == null || coordinator == null || assetContext == null || diskCache == null) {
+            return false;
+        }
+        int cx = chunk.getPos().x();
+        int cz = chunk.getPos().z();
+        if (diskCache.isColumnKnownBackedByLod1(cx, cz)) {
+            return false;
+        }
+        if (requireAllFourNeighbors && !hasAllFourCardinalNeighborsLoaded(level, cx, cz)) {
+            return false;
+        }
+        int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
+        int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
+        if (!diskCache.isLod1RegionLoadedInRam(rx, rz) && !diskCache.isColumnKnownMissingLod1(cx, cz)) {
+            diskCache.requestAsyncLod1RegionLoad(rx, rz);
+            if (requireAllFourNeighbors) { return false; }
+        }
+        if (!isColumnLightReady(level, cx, cz)) {
+            return false;
+        }
+        BlockStateDescriptorTable descriptors = assetContext.blockStateDescriptors();
+        if (descriptors == null || !coordinator.hasCodecQueueHeadroom(!requireAllFourNeighbors)) {
+            return false;
+        }
+        long colKey = PackedNodeKey.columnKey(0, cx, cz);
+        if (inFlightColumns != null && !inFlightColumns.add(colKey)) {
+            return false;
+        }
+        boolean hasSkyLight = level.dimensionType().hasSkyLight();
+        LevelChunkSection[] sections = chunk.getSections();
+        int levelMinSecY = level.getMinSectionY();
+        int levelMaxSecY = levelMinSecY + Math.max(0, sections.length - 1);
+        long epoch = coordinator.worldEpoch();
+        List<CowSectionSnapshot> retainedSnaps = new ArrayList<>();
+        int[] snapSys = new int[sections.length];
+        int snapCount = 0;
+        FrameLightLayerCache.beginFrame();
+        try {
+            for (int i = 0; i < sections.length; i++) {
+                LevelChunkSection sec = sections[i];
+                if (sec == null || sec.hasOnlyAir()) {
+                    continue;
+                }
+                int sy = levelMinSecY + i;
+                CowSectionSnapshot snap = CowSectionSnapshot.captureForLod(
+                        level, chunk, cx, sy, cz, (byte) 1, epoch, 0L, false);
+                if (snap != null) {
+                    if (!snap.centerOnlyAir()) {
+                        retainedSnaps.add(snap);
+                        snapSys[snapCount++] = sy;
+                    } else {
+                        snap.release();
+                    }
+                }
+            }
+        } finally {
+            FrameLightLayerCache.endFrame();
+        }
+        final int finalSnapCount = snapCount;
+        Runnable releaseAll = () -> {
+            if (inFlightColumns != null) {
+                inFlightColumns.remove(colKey);
+            }
+            for (int i = 0; i < retainedSnaps.size(); i++) {
+                retainedSnaps.get(i).release();
+            }
+        };
+        if (finalSnapCount == 0) {
+            releaseAll.run();
+            return false;
+        }
+        return coordinator.trySubmitCodecTask(
+                epoch, !requireAllFourNeighbors,
+                () -> {
+                    try {
+                        List<VclodCodec.RegionEntry> occupied = new ArrayList<>(finalSnapCount);
+                        CanonicalColumnSectionCarrier.ColumnOpticalState opticalState =
+                                new CanonicalColumnSectionCarrier.ColumnOpticalState();
+                        SectionVisualIR ir = ARCHIVE_IR_SCRATCH.get();
+                        for (int i = 0; i < finalSnapCount; i++) {
+                            CowSectionSnapshot snap = retainedSnaps.get(i);
+                            int sy = snapSys[i];
+                            long sectionKey = PackedNodeKey.packLod0(cx, sy, cz);
+                            var centerPos = snap.sectionPos().origin().offset(8, 8, 8);
+                            int grassTint = 0xFF000000 | (snap.getBlockTint(centerPos, BiomeColors.GRASS_COLOR_RESOLVER) & 0xFFFFFF);
+                            int foliageTint = 0xFF000000 | (snap.getBlockTint(centerPos, BiomeColors.FOLIAGE_COLOR_RESOLVER) & 0xFFFFFF);
+                            int waterTint = 0xFF000000 | (snap.getBlockTint(centerPos, BiomeColors.WATER_COLOR_RESOLVER) & 0xFFFFFF);
+                            snap.populateSectionVisualIR(ir, sectionKey, grassTint, foliageTint, waterTint);
+                            CanonicalColumnSectionCarrier.ExtractedSection extracted =
+                                    CanonicalColumnSectionCarrier.extractLod1Section(
+                                            ir, descriptors, opticalState, false, true);
+                            if (extracted != null) {
+                                occupied.add(extracted.regionEntry());
+                                diskCache.updateSectionBeacons(sectionKey, extracted.beacons());
+                            }
+                        }
+                        if (occupied.isEmpty() || (hasSkyLight
+                                && (hasZeroTopSurfaceSkyLight(occupied)
+                                        || CowSectionLightHaloPacker.hasUnlitSubterraneanFullSky(occupied, levelMinSecY)))) {
+                            return;
+                        }
+                        diskCache.putColumnAtomic(
+                                cx, cz, levelMinSecY, levelMaxSecY, occupied, System.nanoTime(), false);
+                    } finally {
+                        releaseAll.run();
+                    }
+                },
+                releaseAll);
+    }
+
+    private static boolean hasZeroTopSurfaceSkyLight(List<VclodCodec.RegionEntry> occupiedBottomUp) {
+        for (int i = occupiedBottomUp.size() - 1; i >= 0; i--) {
+            VclodCodec.RegionEntry e = occupiedBottomUp.get(i);
+            if (e.packedVoxelQuads().length > 0 || e.macroCards16().length > 0) {
+                return (e.uniformLight() & 0xF0) == 0;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Archives canonical {@code LOD 1} geometry, real {@code octantFullOpaque8}, bottom-up
      * {@link CanonicalColumnSectionCarrier.ColumnOpticalState}, and mandatory {@code TOMBSTONE}
-     * updates directly into {@link VclodRegionDiskCache} via {@link CanonicalColumnSectionCarrier}.
+     * updates directly into {@link VclodRegionDiskCache} via unified {@link SectionVisualIR}.
      */
     static void archiveLod1Section(
-            long sectionKey,
-            boolean forceRefreshCache,
-            CowSectionSnapshot snapshot,
-            BlockStateDescriptorTable descriptors,
-            VclodRegionDiskCache diskCache) {
-        archiveLod1Section(
-                sectionKey, forceRefreshCache, false, snapshot, descriptors, diskCache, null, null);
+            long sectionKey, boolean forceRefreshCache, CowSectionSnapshot snapshot,
+            BlockStateDescriptorTable descriptors, VclodRegionDiskCache diskCache) {
+        archiveLod1Section(sectionKey, forceRefreshCache, false, snapshot, descriptors, diskCache, null);
+    }
+
+    static void archiveLod1Section(
+            long sectionKey, boolean forceRefreshCache, boolean allowTombstoneOnAir, CowSectionSnapshot snapshot,
+            BlockStateDescriptorTable descriptors, VclodRegionDiskCache diskCache,
+            CanonicalColumnSectionCarrier.ColumnOpticalState prebuiltOpticalState) {
+        archiveLod1Section(sectionKey, forceRefreshCache, allowTombstoneOnAir, allowTombstoneOnAir,
+                snapshot, descriptors, diskCache, prebuiltOpticalState);
     }
 
     static void archiveLod1Section(
             long sectionKey,
             boolean forceRefreshCache,
             boolean allowTombstoneOnAir,
+            boolean diskSyncEdit,
             CowSectionSnapshot snapshot,
             BlockStateDescriptorTable descriptors,
             VclodRegionDiskCache diskCache,
-            CanonicalColumnSectionCarrier.ColumnOpticalState prebuiltOpticalState,
-            HorizonColumnSample.Consumer sampleConsumer) {
+            CanonicalColumnSectionCarrier.ColumnOpticalState prebuiltOpticalState) {
         if (snapshot == null || descriptors == null || diskCache == null) {
             return;
         }
         int sy = PackedNodeKey.ny(sectionKey);
         if (snapshot.centerOnlyAir()) {
             if (allowTombstoneOnAir || diskCache.findSectionInRam(sectionKey, (byte) 1) != null) {
-                archiveAirTombstone(sectionKey, sy, diskCache, sampleConsumer);
+                archiveAirTombstone(sectionKey, sy, diskCache, diskSyncEdit);
             }
             return;
         }
@@ -847,26 +1428,16 @@ public final class CowSectionStreamDriver {
         CanonicalColumnSectionCarrier.ColumnOpticalState opticalState = prebuiltOpticalState != null
                 ? prebuiltOpticalState
                 : buildOpticalStateFromSnapshot(snapshot, sy, descriptors);
+        SectionVisualIR ir = ARCHIVE_IR_SCRATCH.get();
+        snapshot.populateSectionVisualIR(ir, sectionKey, grassTintArgb, foliageTintArgb, waterTintArgb);
         CanonicalColumnSectionCarrier.ExtractedSection extracted =
                 CanonicalColumnSectionCarrier.extractLod1Section(
-                        sectionKey,
-                        sy,
-                        snapshot,
-                        descriptors,
-                        grassTintArgb,
-                        foliageTintArgb,
-                        waterTintArgb,
-                        opticalState,
-                        snapshot.octantFullOpaque8OrUncomputed(),
-                        null,
-                        allowTombstoneOnAir,
-                        sampleConsumer,
-                        true);
+                        ir, descriptors, opticalState, allowTombstoneOnAir, true);
         if (extracted != null) {
             VclodCodec.RegionEntry nextEntry = extracted.regionEntry();
             VclodCodec.RegionEntry existing = diskCache.findSectionInRam(sectionKey, (byte) 1);
-            if (existing == null || !existing.contentEquals(nextEntry)) {
-                diskCache.putEntry(nextEntry, System.nanoTime(), allowTombstoneOnAir);
+            if (existing == null || !VclodRegionDiskCache.entriesSemanticallyEqual(existing, nextEntry)) {
+                diskCache.putEntry(nextEntry, System.nanoTime(), diskSyncEdit);
             }
             diskCache.updateSectionBeacons(sectionKey, extracted.beacons());
         }
@@ -893,15 +1464,15 @@ public final class CowSectionStreamDriver {
             long sectionKey,
             int sy,
             VclodRegionDiskCache diskCache,
-            HorizonColumnSample.Consumer sampleConsumer) {
+            boolean diskSyncEdit) {
         CanonicalColumnSectionCarrier.ExtractedSection tombstone =
                 CanonicalColumnSectionCarrier.extractLod1Section(
                         sectionKey, sy, null, BlockStateDescriptorTable.EMPTY,
-                        0, 0, 0, null, -1, null, true, sampleConsumer);
+                        0, 0, 0, null, -1, null, true);
         if (tombstone != null) {
             VclodCodec.RegionEntry existing = diskCache.findSectionInRam(sectionKey, (byte) 1);
             if (existing == null || !existing.contentEquals(tombstone.regionEntry())) {
-                diskCache.putEntry(tombstone.regionEntry(), System.nanoTime(), true);
+                diskCache.putEntry(tombstone.regionEntry(), System.nanoTime(), diskSyncEdit);
             }
             diskCache.updateSectionBeacons(sectionKey, List.of());
         }
@@ -974,37 +1545,105 @@ public final class CowSectionStreamDriver {
         }
     }
 
+    /**
+     * Wait-free O(1) guard skipping proactive in-RD L1 capture on warm/persisted/in-flight columns
+     * so warm worlds pay strictly zero proactive snapshot capture cost.
+     */
+    boolean isColumnLod1AlreadyBackedOrPending(VclodRegionDiskCache diskCache, int cx, int cz) {
+        if (diskCache == null) {
+            return true;
+        }
+        if (diskCache.isColumnKnownBackedByLod1(cx, cz)
+                || inFlightArchiveColumns.contains(PackedNodeKey.columnKey(0, cx, cz))) {
+            return true;
+        }
+        if (diskCache.isColumnKnownMissingLod1(cx, cz)) {
+            return false;
+        }
+        int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
+        int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
+        return !diskCache.isLod1RegionLoadedInRam(rx, rz);
+    }
+
+    private ProactiveColumnArchivePlanner.ProbeOutcome probeAndArchiveProactiveColumn(
+            ClientLevel level,
+            int cx,
+            int cz,
+            boolean allowRegionWarm,
+            TerrainCoordinator coordinator,
+            ResourcePackAssetContext assetContext,
+            VclodRegionDiskCache diskCache) {
+        if (diskCache.isColumnKnownBackedByLod1(cx, cz)
+                || inFlightArchiveColumns.contains(PackedNodeKey.columnKey(0, cx, cz))) {
+            return ProactiveColumnArchivePlanner.ProbeOutcome.ALREADY_BACKED;
+        }
+        int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
+        int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
+        if (!diskCache.isLod1RegionLoadedInRam(rx, rz) && !diskCache.isColumnKnownMissingLod1(cx, cz)) {
+            if (allowRegionWarm) {
+                diskCache.requestAsyncLod1RegionLoad(rx, rz);
+                return ProactiveColumnArchivePlanner.ProbeOutcome.UNLOADED_REGION_WARMED;
+            }
+            return ProactiveColumnArchivePlanner.ProbeOutcome.ALREADY_BACKED;
+        }
+        int topSy = scheduler.residency().columnTopSectionY(cx, cz);
+        if (topSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
+                && scheduler.residency().isColumnSurfaceCapPending(cx, cz, topSy)) {
+            return ProactiveColumnArchivePlanner.ProbeOutcome.SKIPPED_NOT_READY;
+        }
+        LevelChunk chunk = level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
+        if (chunk != null
+                && archiveColumnAtomicIfMissing(level, chunk, coordinator, assetContext, diskCache, true)) {
+            return ProactiveColumnArchivePlanner.ProbeOutcome.SUBMITTED;
+        }
+        return ProactiveColumnArchivePlanner.ProbeOutcome.SKIPPED_NOT_READY;
+    }
+
+    static long[] buildRadialOffsets(int radiusChunks) { return ProactiveColumnArchivePlanner.buildRadialOffsets(radiusChunks); }
+    static int unpackRadialDx(long packed, int radiusChunks) { return ProactiveColumnArchivePlanner.unpackRadialDx(packed, radiusChunks); }
+    static int unpackRadialDz(long packed, int radiusChunks) { return ProactiveColumnArchivePlanner.unpackRadialDz(packed, radiusChunks); }
+
     private void seedLoadedChunksOnce(ClientLevel level, double camX, double camZ, int radiusChunks) {
         int camCx = Math.floorDiv((int) Math.floor(camX), 16);
         int camCz = Math.floorDiv((int) Math.floor(camZ), 16);
         int levelMinSecY = level.getMinSectionY();
-        for (int dz = -radiusChunks; dz <= radiusChunks; dz++) {
-            for (int dx = -radiusChunks; dx <= radiusChunks; dx++) {
-                int cx = camCx + dx;
-                int cz = camCz + dz;
-                LevelChunk chunk = level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
-                if (chunk == null) {
-                    continue;
-                }
-                LevelChunkSection[] sections = chunk.getSections();
-                boolean lightReady = isColumnLightReady(level, cx, cz);
-                int topNonAirSy = WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y;
-                for (int i = sections.length - 1; i >= 0; i--) {
-                    LevelChunkSection sec = sections[i];
-                    if (sec != null && !sec.hasOnlyAir()) {
-                        int sy = levelMinSecY + i;
-                        if (topNonAirSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
-                            topNonAirSy = sy;
-                        }
-                        if (lightReady) {
-                            scheduler.onSectionDirty(cx, sy, cz, WorldSectionResidencyTable.DIRTY_GEO);
-                        }
+        long[] radialOffsets = buildRadialOffsets(radiusChunks);
+        for (long packed : radialOffsets) {
+            int dx = unpackRadialDx(packed, radiusChunks);
+            int dz = unpackRadialDz(packed, radiusChunks);
+            int cx = camCx + dx;
+            int cz = camCz + dz;
+            LevelChunk chunk = level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
+            if (chunk == null) {
+                continue;
+            }
+            LevelChunkSection[] sections = chunk.getSections();
+            boolean lightReady = isColumnLightReady(level, cx, cz);
+            int topNonAirSy = WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y;
+            for (int i = sections.length - 1; i >= 0; i--) {
+                LevelChunkSection sec = sections[i];
+                if (sec != null && !sec.hasOnlyAir()) {
+                    int sy = levelMinSecY + i;
+                    if (topNonAirSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
+                        topNonAirSy = sy;
+                        scheduler.setColumnTopSectionY(cx, cz, topNonAirSy);
+                    }
+                    if (lightReady) {
+                        scheduler.onSectionDirty(cx, sy, cz, WorldSectionResidencyTable.DIRTY_GEO);
                     }
                 }
+            }
+            if (topNonAirSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
                 scheduler.setColumnTopSectionY(cx, cz, topNonAirSy);
-                if (!lightReady) {
-                    unlitLoadedColumns.add(PackedNodeKey.packLod0(cx, 0, cz));
+            }
+            if (lightReady) {
+                seedColumnEmptyMaskFromSections(cx, cz, levelMinSecY, sections);
+            } else {
+                long colPacked = PackedNodeKey.packLod0(cx, 0, cz);
+                if (unlitLoadedColumns.add(colPacked)) {
+                    unlitColumnFirstSeenStep.putIfAbsent(colPacked, unlitDrainStepCounter);
                 }
+                unlitDrainBacklogPending = true;
             }
         }
     }

@@ -1,12 +1,15 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.core.lod.SectionPayloadPacker;
-import dev.voxelc.core.streaming.VoxelSectionSnapshot;
+import dev.voxelc.lod.SectionPayloadPacker;
+import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.IdMap;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -19,12 +22,15 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -405,6 +411,261 @@ final class CowSnapshotPoolTest {
             }
         } finally {
             snap.release();
+        }
+    }
+
+    @Test
+    void lockFreeLaneQueueHonorsPriorityOrderFifoWithinLaneAndDrainTo() {
+        SectionExtractionWorkers.LockFreeLaneQueue queue = new SectionExtractionWorkers.LockFreeLaneQueue();
+        List<String> executed = new ArrayList<>();
+        queue.offer(new SectionExtractionWorkers.PrioritizedTask(
+                SectionExtractionWorkers.LANE_CODEC, 1L, () -> executed.add("codec-1")));
+        queue.offer(new SectionExtractionWorkers.PrioritizedTask(
+                SectionExtractionWorkers.LANE_HORIZON, 2L, () -> executed.add("horizon-1")));
+        queue.offer(new SectionExtractionWorkers.PrioritizedTask(
+                SectionExtractionWorkers.LANE_VISIBLE, 3L, () -> executed.add("visible-1")));
+        queue.offer(new SectionExtractionWorkers.PrioritizedTask(
+                SectionExtractionWorkers.LANE_EDIT, 4L, () -> executed.add("edit-1")));
+        queue.offer(new SectionExtractionWorkers.PrioritizedTask(
+                SectionExtractionWorkers.LANE_VISIBLE, 5L, () -> executed.add("visible-2")));
+        queue.offer(new SectionExtractionWorkers.PrioritizedTask(
+                SectionExtractionWorkers.LANE_EDIT, 6L, () -> executed.add("edit-2")));
+        assertEquals(6, queue.size());
+
+        List<Runnable> firstThree = new ArrayList<>();
+        assertEquals(3, queue.drainTo(firstThree, 3));
+        assertEquals(3, queue.size());
+        for (Runnable r : firstThree) {
+            r.run();
+        }
+        Runnable next;
+        while ((next = queue.poll()) != null) {
+            next.run();
+        }
+        assertEquals(0, queue.size());
+        assertEquals(
+                List.of("edit-1", "edit-2", "visible-1", "visible-2", "horizon-1", "codec-1"),
+                executed,
+                "LockFreeLaneQueue must strictly preserve EDIT > VISIBLE > HORIZON > CODEC priority and FIFO order");
+    }
+
+    @Test
+    void palettedSectionFastReaderMatchesBitExactLinearAndHashMapPalettesAndRecyclesPools() {
+        assertTrue(PalettedSectionFastReader.isAvailable(),
+                "MethodHandle fast reader must bind cleanly on MC 26.3 PalettedContainer");
+        PalettedSectionFastReader.clearPoolsForTest();
+        Strategy<BlockState> strategy = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
+
+        // 1) 4-bit LinearPalette (<= 16 distinct states) + 5-bit HashMapPalette (> 16 distinct states)
+        BlockState[] paletteBlocks = {
+                Blocks.AIR.defaultBlockState(), Blocks.STONE.defaultBlockState(), Blocks.DIRT.defaultBlockState(),
+                Blocks.GRASS_BLOCK.defaultBlockState(), Blocks.OAK_LOG.defaultBlockState(), Blocks.OAK_LEAVES.defaultBlockState(),
+                Blocks.WATER.defaultBlockState(), Blocks.SAND.defaultBlockState(), Blocks.GRAVEL.defaultBlockState(),
+                Blocks.COAL_ORE.defaultBlockState(), Blocks.IRON_ORE.defaultBlockState(), Blocks.GOLD_ORE.defaultBlockState(),
+                Blocks.DIAMOND_ORE.defaultBlockState(), Blocks.DEEPSLATE.defaultBlockState(), Blocks.TUFF.defaultBlockState(),
+                Blocks.GRANITE.defaultBlockState(), Blocks.DIORITE.defaultBlockState(), Blocks.ANDESITE.defaultBlockState(),
+                Blocks.CLAY.defaultBlockState(), Blocks.SNOW_BLOCK.defaultBlockState(), Blocks.ICE.defaultBlockState()
+        };
+        for (int distinctCount : new int[]{1, 6, paletteBlocks.length}) {
+            PalettedContainer<BlockState> pc = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), strategy);
+            for (int y = 0; y < 16; y++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int x = 0; x < 16; x++) {
+                        int idx = (y * 256 + z * 16 + x) % distinctCount;
+                        pc.set(x, y, z, paletteBlocks[idx]);
+                    }
+                }
+            }
+            PalettedSectionFastReader.RawCenterSnapshot raw = PalettedSectionFastReader.tryCaptureCenter(pc);
+            assertNotNull(raw);
+            if (distinctCount == 1) {
+                assertTrue(raw.isUniform());
+            } else {
+                assertFalse(raw.isUniform());
+            }
+            int[] halo = new int[VoxelSectionSnapshot.HALO_VOLUME];
+            raw.unpackIntoHalo5832(halo, st -> st == null ? 0 : Block.BLOCK_STATE_REGISTRY.getId(st));
+            for (int y = 0; y < 16; y++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int x = 0; x < 16; x++) {
+                        BlockState expected = pc.get(x, y, z);
+                        assertSame(expected, raw.getAt(x, y, z),
+                                "RawCenterSnapshot.getAt mismatch at (" + x + "," + y + "," + z + ") distinct=" + distinctCount);
+                        int expectedId = Block.BLOCK_STATE_REGISTRY.getId(expected);
+                        int actualId = halo[(y + 1) * VoxelSectionSnapshot.HALO_SLICE
+                                + (z + 1) * VoxelSectionSnapshot.HALO_DIM + (x + 1)];
+                        assertEquals(expectedId, actualId,
+                                "unpackIntoHalo5832 mismatch at (" + x + "," + y + "," + z + ") distinct=" + distinctCount);
+                    }
+                }
+            }
+            raw.release();
+            if (distinctCount > 1) {
+                assertTrue(PalettedSectionFastReader.pooledRawLongsCount() >= 1);
+                assertTrue(PalettedSectionFastReader.pooledPaletteCount() >= 1);
+            }
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void fastBorderStatesBiomesAndLightHaloPackerMatchVanillaBitForBit() {
+        Strategy<BlockState> blockStrategy = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
+        BlockState[] statesPool = {
+                Blocks.AIR.defaultBlockState(), Blocks.STONE.defaultBlockState(), Blocks.DIRT.defaultBlockState(),
+                Blocks.GRASS_BLOCK.defaultBlockState(), Blocks.OAK_LOG.defaultBlockState(), Blocks.OAK_LEAVES.defaultBlockState(),
+                Blocks.WATER.defaultBlockState(), Blocks.SAND.defaultBlockState(), Blocks.GRAVEL.defaultBlockState(),
+                Blocks.COAL_ORE.defaultBlockState(), Blocks.IRON_ORE.defaultBlockState(), Blocks.GOLD_ORE.defaultBlockState(),
+                Blocks.DIAMOND_ORE.defaultBlockState(), Blocks.DEEPSLATE.defaultBlockState(), Blocks.TUFF.defaultBlockState(),
+                Blocks.GRANITE.defaultBlockState(), Blocks.DIORITE.defaultBlockState(), Blocks.ANDESITE.defaultBlockState(),
+                Blocks.CLAY.defaultBlockState(), Blocks.SNOW_BLOCK.defaultBlockState(), Blocks.ICE.defaultBlockState()
+        };
+
+        // 1) Verify tryCopyNeighborBorderStates bit-for-bit across bits=0 (uniform), bits=4, and bits=5 for all 26 neighbors.
+        for (int distinct : new int[]{1, 7, statesPool.length}) {
+            PalettedContainer<BlockState> pc = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), blockStrategy);
+            for (int y = 0; y < 16; y++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int x = 0; x < 16; x++) {
+                        pc.set(x, y, z, statesPool[(y * 131 + z * 17 + x * 3) % distinct]);
+                    }
+                }
+            }
+            BlockState[] fastBorder = new BlockState[1736];
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        if (dx == 0 && dy == 0 && dz == 0) {
+                            continue;
+                        }
+                        assertTrue(PalettedSectionFastReader.tryCopyNeighborBorderStates(pc, dx, dy, dz, fastBorder));
+                        int lx0 = dx < 0 ? -1 : (dx > 0 ? 16 : 0), lx1 = dx < 0 ? -1 : (dx > 0 ? 16 : 15);
+                        int ly0 = dy < 0 ? -1 : (dy > 0 ? 16 : 0), ly1 = dy < 0 ? -1 : (dy > 0 ? 16 : 15);
+                        int lz0 = dz < 0 ? -1 : (dz > 0 ? 16 : 0), lz1 = dz < 0 ? -1 : (dz > 0 ? 16 : 15);
+                        for (int ly = ly0; ly <= ly1; ly++) {
+                            for (int lz = lz0; lz <= lz1; lz++) {
+                                for (int lx = lx0; lx <= lx1; lx++) {
+                                    BlockState expected = pc.get(lx & 15, ly & 15, lz & 15);
+                                    assertSame(expected, fastBorder[CowSectionSnapshot.borderIndex(lx, ly, lz)],
+                                            "Border mismatch distinct=" + distinct + " d=(" + dx + "," + dy + "," + dz + ")");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2) Verify CowSectionLightHaloPacker direct nibble byte[] fast paths match DataLayer.get() bit-for-bit.
+        DataLayer nonUniformSky = new DataLayer();
+        DataLayer nonUniformBlk = new DataLayer();
+        for (int y = 0; y < 16; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    nonUniformSky.set(x, y, z, (x * 3 + y * 5 + z * 7) & 0xF);
+                    nonUniformBlk.set(x, y, z, (x * 7 + y * 2 + z * 11) & 0xF);
+                }
+            }
+        }
+        DataLayer uniformSky12 = new DataLayer(12);
+        DataLayer uniformBlk0 = new DataLayer(0);
+        int[][] offsets = {{0, 0, 0}, {-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {1, 1, 0}, {-1, 0, 1}};
+        DataLayer[][] cases = {
+                {nonUniformSky, uniformBlk0},   // skyOnly
+                {uniformSky12, nonUniformBlk},  // blkOnly (homogenous sky=12)
+                {nonUniformSky, nonUniformBlk}, // both
+                {uniformSky12, uniformBlk0}     // uniform-only
+        };
+        for (DataLayer[] pair : cases) {
+            DataLayer skyDl = pair[0];
+            DataLayer blkDl = pair[1];
+            LayerLightEventListener blkListener = new LayerLightEventListener() {
+                @Override public DataLayer getDataLayerData(SectionPos pos) { return blkDl; }
+                @Override public int getLightValue(BlockPos pos) { return 0; }
+                @Override public void checkBlock(BlockPos pos) {}
+                @Override public boolean hasLightWork() { return false; }
+                @Override public int runLightUpdates() { return 0; }
+                @Override public void updateSectionStatus(SectionPos pos, boolean notReady) {}
+                @Override public void setLightEnabled(net.minecraft.world.level.ChunkPos pos, boolean enable) {}
+                @Override public void propagateLightSources(net.minecraft.world.level.ChunkPos pos) {}
+            };
+            for (boolean extrude : new boolean[]{false, true}) {
+                for (int[] d : offsets) {
+                    byte[] actualHalo = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+                    byte[] expectedHalo = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+                    CowSectionLightHaloPacker.packNeighborLightResolved(
+                            null, skyDl, extrude, 0, blkListener, 0, 4, 0, d[0], d[1], d[2], actualHalo);
+                    int lx0 = d[0] < 0 ? -1 : (d[0] > 0 ? 16 : 0), lx1 = d[0] < 0 ? -1 : (d[0] > 0 ? 16 : 15);
+                    int ly0 = d[1] < 0 ? -1 : (d[1] > 0 ? 16 : 0), ly1 = d[1] < 0 ? -1 : (d[1] > 0 ? 16 : 15);
+                    int lz0 = d[2] < 0 ? -1 : (d[2] > 0 ? 16 : 0), lz1 = d[2] < 0 ? -1 : (d[2] > 0 ? 16 : 15);
+                    for (int ly = ly0; ly <= ly1; ly++) {
+                        int syLoc = ly & 15;
+                        int skyY = extrude ? 0 : syLoc;
+                        int yBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE;
+                        for (int lz = lz0; lz <= lz1; lz++) {
+                            int szLoc = lz & 15;
+                            int rowBase = yBase + (lz + 1) * VoxelSectionSnapshot.HALO_DIM;
+                            for (int lx = lx0; lx <= lx1; lx++) {
+                                int sxLoc = lx & 15;
+                                int s = skyDl.get(sxLoc, skyY, szLoc) & 0xF;
+                                int b = blkDl.get(sxLoc, syLoc, szLoc) & 0xF;
+                                expectedHalo[rowBase + lx + 1] = (byte) ((s << 4) | b);
+                            }
+                        }
+                    }
+                    assertArrayEquals(expectedHalo, actualHalo,
+                            "Light halo mismatch extrude=" + extrude + " d=" + java.util.Arrays.toString(d));
+                }
+            }
+        }
+
+        // 3) Verify PalettedSectionFastReader.tryCopyNeighborBiomesFast matches PalettedContainer.get() for uniform & non-uniform biomes.
+        Holder<Biome>[] fakeBiomes = new Holder[]{
+                Holder.direct(null), Holder.direct(null), Holder.direct(null), Holder.direct(null)
+        };
+        IdMap<Holder<Biome>> biomeIdMap = new IdMap<>() {
+            @Override public int getId(Holder<Biome> value) {
+                for (int i = 0; i < fakeBiomes.length; i++) if (fakeBiomes[i] == value) return i;
+                return -1;
+            }
+            @Override public Holder<Biome> byId(int index) { return index >= 0 && index < fakeBiomes.length ? fakeBiomes[index] : null; }
+            @Override public int size() { return fakeBiomes.length; }
+            @Override public java.util.Iterator<Holder<Biome>> iterator() { return List.of(fakeBiomes).iterator(); }
+        };
+        Strategy<Holder<Biome>> biomeStrategy = Strategy.createForBiomes(biomeIdMap);
+        for (int distinctBiomes : new int[]{1, 4}) {
+            PalettedContainer<Holder<Biome>> bc = new PalettedContainer<>(fakeBiomes[0], biomeStrategy);
+            for (int qy = 0; qy < 4; qy++) {
+                for (int qz = 0; qz < 4; qz++) {
+                    for (int qx = 0; qx < 4; qx++) {
+                        bc.set(qx, qy, qz, fakeBiomes[(qy * 7 + qz * 3 + qx) % distinctBiomes]);
+                    }
+                }
+            }
+            int dimXz = 6, offXz = 1, slice = dimXz * dimXz;
+            Holder<Biome>[] actualGrid = new Holder[6 * slice];
+            Holder<Biome>[] expectedGrid = new Holder[6 * slice];
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        assertTrue(PalettedSectionFastReader.tryCopyNeighborBiomesFast(bc, dx, dy, dz, dimXz, offXz, actualGrid));
+                        int qx0 = dx < 0 ? -offXz : (dx > 0 ? 4 : 0), qx1 = dx < 0 ? -1 : (dx > 0 ? 3 + offXz : 3);
+                        int qy0 = dy < 0 ? -1 : (dy > 0 ? 4 : 0), qy1 = dy < 0 ? -1 : (dy > 0 ? 4 : 3);
+                        int qz0 = dz < 0 ? -offXz : (dz > 0 ? 4 : 0), qz1 = dz < 0 ? -1 : (dz > 0 ? 3 + offXz : 3);
+                        for (int qy = qy0; qy <= qy1; qy++) {
+                            int yBase = (qy + 1) * slice;
+                            for (int qz = qz0; qz <= qz1; qz++) {
+                                int rowBase = yBase + (qz + offXz) * dimXz;
+                                for (int qx = qx0; qx <= qx1; qx++) {
+                                    expectedGrid[rowBase + (qx + offXz)] = bc.get(qx & 3, qy & 3, qz & 3);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            assertArrayEquals(expectedGrid, actualGrid,
+                    "tryCopyNeighborBiomesFast mismatch for distinctBiomes=" + distinctBiomes);
         }
     }
 }

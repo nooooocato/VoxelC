@@ -52,7 +52,8 @@ final class ScenarioRunnerCommandTest {
     private static final Set<String> KNOWN_ACTIONS = Set.of(
             "config", "bookmark", "scenario", "pose", "cmd", "world",
             "flight", "fuzz-walk", "probe", "frame-audit", "compare", "xray-batch",
-            "snapshot-status", "assert-status", "export-repro", "control", "pairwise-seam-probe");
+            "snapshot-status", "assert-status", "export-repro", "control", "pairwise-seam-probe",
+            "lod-oracle-probe");
 
     private static final List<String> ALL_13_AUDIT_CHECKS = List.of(
             "zeroHoles", "zeroInsideRdMacro", "zeroBlackSections", "zeroMissingColumns",
@@ -208,7 +209,8 @@ final class ScenarioRunnerCommandTest {
         }
         List<String> names = jsonFiles.stream().map(p -> p.getFileName().toString()).toList();
         assertTrue(names.containsAll(List.of(
-                        "quick_smoke.json", "u1_watertight.json", "forest_roundtrip_rd16.json", "seeded_fuzz_explore.json")),
+                        "quick_smoke.json", "u1_watertight.json", "forest_roundtrip_rd16.json",
+                        "seeded_fuzz_explore.json", "lod_residency_oracles.json", "lod_visual_seam_oracles.json")),
                 "Missing canonical presets in tools/scenarios/: " + names);
 
         for (Path presetFile : jsonFiles) {
@@ -1010,6 +1012,33 @@ final class ScenarioRunnerCommandTest {
             assertFalse(mock.posts("/api/inspect/pixel").isEmpty(), "Must capture center pixel 4L X-ray on hole failure");
             assertFalse(mock.posts("/api/inspect/column").isEmpty(), "Must capture failing column 4L profile");
             assertTrue(failOut.stderr().contains("[4L_FORENSICS]"), failOut.stderr());
+        }
+    }
+
+    @Test
+    void lodOracleProbeSupportsStrictGateAndReportOnlyModes(@TempDir Path tempDir) throws Exception {
+        try (MockHarness mock = new MockHarness()) {
+            mock.auditReply.set(GREEN_AUDIT_JSON.replace("\"interiorSkyHolePixelCount\":0", "\"interiorSkyHolePixelCount\":5"));
+            CliResult reportOut = runScenarioJson(tempDir, mock.port(), """
+                    {
+                      "name": "lod_oracle_report_only",
+                      "steps": [
+                        { "id": "slope_report", "action": "lod-oracle-probe", "oracle": "steepSlopeCrossLodSeam", "reportOnly": true }
+                      ]
+                    }
+                    """);
+            assertEquals(0, reportOut.rc(), "reportOnly=true should report cracks without failing: " + reportOut.stderr());
+            assertTrue(mock.posts("/api/control/render-filter").size() >= 4, "Must probe L0|L1, L1|L2, L2|L3 and reset");
+
+            CliResult strictFail = runScenarioJson(tempDir, mock.port(), """
+                    {
+                      "name": "lod_oracle_strict_fail",
+                      "steps": [
+                        { "id": "slope_strict", "action": "lod-oracle-probe", "oracle": "steepSlopeCrossLodSeam", "reportOnly": false }
+                      ]
+                    }
+                    """);
+            assertFalse(strictFail.rc() == 0, "Strict steepSlopeCrossLodSeam must fail on sky cracks");
         }
     }
 }

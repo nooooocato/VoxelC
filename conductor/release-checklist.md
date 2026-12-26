@@ -14,10 +14,10 @@
 
 - [ ] `.\gradlew build` passes (`L0 fastTest`, `L1 contractTest`, `L2 integrationTest`, `pmdBlocking`).
 - [ ] Tier-1 pure-logic coverage (`.\gradlew coverageReport` -> `build/reports/atlas/coverage.md`) reviewed (`>80%` target radar; critical changed branches tested).
-- [ ] 8-module `npx jscpd < 3%` and `.\gradlew repoAtlas` reviewed.
+- [ ] 10-module + `tools/` decoupled `npx jscpd <= 1.5%` (prod+`tools/` blocking; tests observational) and `.\gradlew repoAtlas` reviewed.
 - [ ] Native off-heap & VMA zero-leak checks (`DebugAllocator` / `gpuSmoke`) pass.
 - [ ] Binary GPU struct ABI parity (`ShaderStructLayoutParityTest`) green.
-- [ ] Release `voxelc.jar` verified to contain **`0 B`** of dev-only `voxelc-debug-*` classes and zero machine-local paths or proprietary assets.
+- [ ] Release `voxelc.jar` verified across all 3 OS targets (`windows` x64, `linux` x64, `macos` arm64 via `-Pvoxelc.targetOs=...`) to contain **`0 B`** of dev-only `voxelc-debug-*` classes, bundled `net.jpountz.lz4.LZ4Factory`, matching target-OS `lwjgl-ktx` + `slang-java` natives (`ReleaseJarPurityTest` + zero-Loom `System.load` smoke), `SHA256SUMS.txt`, and zero machine-local paths or proprietary assets.
 - [ ] Live GPU verification (`runClientVvl` / `runClientSyncVal` / `runClientWithAgent`) green on the target Minecraft + Fabric version.
 
 ## Release Steps

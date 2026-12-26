@@ -1,8 +1,8 @@
 package dev.voxelc.testutil;
 
-import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.meshing.SectionSnapshot;
-import dev.voxelc.core.meshing.VoxelCoords;
+import dev.voxelc.schema.layout.QuadDirection;
+import dev.voxelc.schema.meshing.SectionSnapshot;
+import dev.voxelc.schema.meshing.VoxelCoords;
 
 import java.util.Arrays;
 

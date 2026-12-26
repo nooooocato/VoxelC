@@ -21,6 +21,7 @@ public final class CaptureSession {
 
     private final CaptureRequest request;
     private final CompletableFuture<CaptureSnapshot> future;
+    private final Runnable onFrameBound;
     private final Map<CaptureStage, RecordedSlice> stageColors = new EnumMap<>(CaptureStage.class);
     private final Map<CaptureStage, RecordedSlice> stageDepths = new EnumMap<>(CaptureStage.class);
     private final Map<EngineGraphResource, RecordedSlice> phase1Buffers = new EnumMap<>(EngineGraphResource.class);
@@ -42,8 +43,19 @@ public final class CaptureSession {
     private boolean completed;
 
     public CaptureSession(CaptureRequest request) {
+        this(request, null);
+    }
+
+    public CaptureSession(CaptureRequest request, Runnable onFrameBound) {
         this.request = Objects.requireNonNull(request, "request");
         this.future = new CompletableFuture<>();
+        this.onFrameBound = onFrameBound;
+    }
+
+    void runOnFrameBound() {
+        if (onFrameBound != null) {
+            onFrameBound.run();
+        }
     }
 
     public CaptureRequest request() {

@@ -1,5 +1,7 @@
 package dev.voxelc.core.layout;
 
+import dev.voxelc.schema.layout.LayoutBuffers;
+
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Objects;

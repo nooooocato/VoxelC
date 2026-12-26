@@ -53,5 +53,8 @@ class FrameFlagBitTest {
         assertEquals(FrameFlagBit.NETHER_ENTITY_LIGHT.mask(), FrameUniformsLayout.FRAME_FLAG_NETHER_ENTITY_LIGHT);
         assertEquals(FrameFlagBit.VANILLA_SOLID_FALLBACK.mask(), FrameUniformsLayout.FRAME_FLAG_VANILLA_SOLID_FALLBACK);
         assertEquals(FrameFlagBit.TILE_ROI_ACTIVE.mask(), FrameUniformsLayout.FRAME_FLAG_TILE_ROI_ACTIVE);
+        assertEquals(FrameFlagBit.CAMERA_SUBMERGED.mask(), FrameUniformsLayout.FRAME_FLAG_CAMERA_SUBMERGED);
+        assertTrue(FrameUniformsLayout.isCameraSubmerged(FrameFlagBit.CAMERA_SUBMERGED.mask()));
+        assertFalse(FrameUniformsLayout.isCameraSubmerged(0));
     }
 }

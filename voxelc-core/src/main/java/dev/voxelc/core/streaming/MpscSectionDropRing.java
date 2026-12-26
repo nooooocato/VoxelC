@@ -1,6 +1,7 @@
 package dev.voxelc.core.streaming;
 
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongArray;
 
@@ -41,6 +42,7 @@ public final class MpscSectionDropRing {
     private final long[] generations = new long[CAPACITY];
     private final int[] payloads = new int[CAPACITY];
     private final ConcurrentLinkedQueue<OverflowEvent> overflow = new ConcurrentLinkedQueue<>();
+    private final AtomicInteger overflowCount = new AtomicInteger(0);
     private long head;
 
     public MpscSectionDropRing() {
@@ -76,6 +78,7 @@ public final class MpscSectionDropRing {
                     return;
                 }
             } else if (diff < 0L) {
+                overflowCount.incrementAndGet();
                 overflow.offer(new OverflowEvent(kind, nodeKey, epoch, generation, payload));
                 return;
             }
@@ -86,7 +89,7 @@ public final class MpscSectionDropRing {
     public boolean hasPending() {
         long h = head;
         int pos = (int) (h & MASK);
-        return !overflow.isEmpty() || seq.getAcquire(pos) == h + 1L;
+        return seq.getAcquire(pos) == h + 1L || overflowCount.get() > 0;
     }
 
     /** Drains pending events to a drop-only consumer (ignoring non-drop events). */
@@ -117,9 +120,10 @@ public final class MpscSectionDropRing {
             consumer.accept(kind, k, ep, gen, pay);
             drained++;
         }
-        if (!overflow.isEmpty()) {
+        if (overflowCount.get() > 0) {
             OverflowEvent event;
             while ((event = overflow.poll()) != null) {
+                overflowCount.decrementAndGet();
                 consumer.accept(
                         event.kind(),
                         event.nodeKey(),

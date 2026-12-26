@@ -5,7 +5,7 @@ import com.google.gson.JsonParser;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
-import dev.voxelc.core.lod.CompiledLodPolicyTable;
+import dev.voxelc.lod.CompiledLodPolicyTable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

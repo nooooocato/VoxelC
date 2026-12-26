@@ -1,8 +1,8 @@
 package dev.voxelc.core.arena;
 
-import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.schema.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
-import dev.voxelc.core.visibility.SectionVisibilityBuilder;
+import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;

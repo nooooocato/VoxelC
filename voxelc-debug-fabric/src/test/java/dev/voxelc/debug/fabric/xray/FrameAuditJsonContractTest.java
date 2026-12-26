@@ -5,9 +5,10 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import dev.voxelc.adapter.render.RetainedLod0HandoffTracker;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.PrimId;
-import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.schema.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.VisBuffer64;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
@@ -154,6 +155,7 @@ final class FrameAuditJsonContractTest {
         assertEquals(0, li.get("disallowedLodPixelCount").getAsInt());
         assertEquals(0, li.get("outsideRdStaleLod0SlotCount").getAsInt());
         assertEquals(0, li.get("outsideRdStaleLod0PixelCount").getAsInt());
+        assertEquals(0, li.get("retainedUnbakedHandoffLod0SlotCount").getAsInt());
         assertEquals(0, li.get("mixedLodColumnCount").getAsInt());
         assertEquals(0, li.get("lodRingMismatchSlotCount").getAsInt());
         assertEquals(0, li.get("insideRdEvictedSectionCount").getAsInt());
@@ -166,6 +168,32 @@ final class FrameAuditJsonContractTest {
                 "run-scenario must exit 0 for clean audit; stdout=" + scenario.stdout() + " stderr=" + scenario.stderr());
         assertTrue(scenario.passed(), "Scenario report must record passed=true");
         assertTrue(scenario.failures().isEmpty(), "Expected zero failures, got " + scenario.failures());
+    }
+
+    @Test
+    void retainedHandoffParityMatchesMovingUnloadLagUpToRdPlusSixAndRejectsStrictViolations() {
+        int rd = 8;
+        int maxMargin = RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS;
+        // Active-flight C2ME liveLoaded server-unload-lag window covers RD+3..RD+maxMargin and strictly rejects beyond.
+        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, true, rd + 4, rd));
+        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, true, rd + 5, rd));
+        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, true, rd + maxMargin, rd));
+        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, true, rd + maxMargin + 1, rd),
+                "Active-flight liveLoaded beyond RD+MAX_RETAIN_MARGIN_CHUNKS must strictly fail");
+        // Settled (activeFlightHandoff=false) and stationary liveLoaded strictly reject.
+        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(false, true, false, false, true, rd + 3, rd),
+                "Settled audit must never exempt stale L0");
+        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, false, rd + 3, rd),
+                "Stationary liveLoaded outside RD+2 must not be exempted");
+        // Untracked unloaded (!liveLoaded && !isRetainedColumn) strictly rejects even during active flight.
+        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, false, false, true, rd + 4, rd),
+                "Untracked unloaded column must strictly fail");
+        // Tracked unloaded column: unbaked up to RD+maxMargin, baked warm moving up to RD+warmMargin only.
+        int warmMargin = RetainedLod0HandoffTracker.MOVING_WARM_RETAIN_MARGIN_CHUNKS;
+        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, false, true, rd + maxMargin, rd));
+        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, false, true, rd + maxMargin + 1, rd));
+        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, true, true, rd + warmMargin, rd));
+        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, true, true, rd + warmMargin + 1, rd));
     }
 
     @Test

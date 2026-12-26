@@ -44,6 +44,7 @@ class IdleFpsThrottleTest {
         assertEquals(10, IdleFpsThrottle.DEFAULT_IDLE_FPS);
         assertEquals(10, IdleFpsThrottle.MIN_IDLE_FPS);
         assertEquals(60, IdleFpsThrottle.MAX_IDLE_FPS);
+        assertEquals(120, IdleFpsThrottle.DEFAULT_ACTIVE_FPS);
         assertEquals(260, IdleFpsThrottle.ACTIVE_UNLIMITED_FPS);
 
         int[][] cases = {
@@ -449,14 +450,21 @@ class IdleFpsThrottleTest {
         assertEquals(10, legacy12NonAuto.idleThrottleFps());
         assertFalse(legacy12NonAuto.isIdleThrottleEnabled());
 
-        // 7. IdleFpsThrottle.fromBootConfig reflects AutomationBootConfig accurately
+        // 7. IdleFpsThrottle.fromBootConfig reflects AutomationBootConfig accurately (120 default, 260 when uncapFps=true)
         IdleFpsThrottle fromCustom = IdleFpsThrottle.fromBootConfig(customCfg, _ -> {});
         assertTrue(fromCustom.isEnabled());
         assertEquals(25_000L, fromCustom.idleDelayMs());
         assertEquals(20, fromCustom.idleFps());
-        assertEquals(IdleFpsThrottle.ACTIVE_UNLIMITED_FPS, fromCustom.activeFps());
+        assertEquals(IdleFpsThrottle.DEFAULT_ACTIVE_FPS, fromCustom.activeFps());
         assertFalse(fromCustom.isThrottled());
-        assertEquals(IdleFpsThrottle.ACTIVE_UNLIMITED_FPS, fromCustom.currentTargetFps());
+        assertEquals(IdleFpsThrottle.DEFAULT_ACTIVE_FPS, fromCustom.currentTargetFps());
+
+        Properties uncapProps = new Properties(customProps);
+        uncapProps.setProperty(AutomationBootConfig.PROP_UNCAP_FPS, "true");
+        IdleFpsThrottle fromUncapped = IdleFpsThrottle.fromBootConfig(
+                AutomationBootConfig.fromProperties(uncapProps), _ -> {});
+        assertEquals(IdleFpsThrottle.ACTIVE_UNLIMITED_FPS, fromUncapped.activeFps());
+        assertEquals(IdleFpsThrottle.ACTIVE_UNLIMITED_FPS, fromUncapped.currentTargetFps());
 
         IdleFpsThrottle fromNonAuto = IdleFpsThrottle.fromBootConfig(nonAuto, _ -> {});
         assertFalse(fromNonAuto.isEnabled());
@@ -496,10 +504,19 @@ class IdleFpsThrottleTest {
     }
 
     @Test
-    void statusJsonExecuteAsyncAndClientCommandsImmediatelyWakeThrottledControllerToUncappedMaxFps(
+    void statusJsonExecuteAsyncAndClientCommandsImmediatelyWakeThrottledControllerToActiveFps(
             @TempDir Path gameDir) throws Exception {
+        verifyThrottleWakeTarget(gameDir.resolve("capped120"), false, IdleFpsThrottle.DEFAULT_ACTIVE_FPS);
+        verifyThrottleWakeTarget(gameDir.resolve("uncap260"), true, IdleFpsThrottle.ACTIVE_UNLIMITED_FPS);
+    }
+
+    private static void verifyThrottleWakeTarget(
+            Path gameDir, boolean uncapFps, int expectedActiveFps) throws Exception {
         Properties props = new Properties();
         props.setProperty(AutomationBootConfig.PROP_AUTOMATION, "true");
+        if (uncapFps) {
+            props.setProperty(AutomationBootConfig.PROP_UNCAP_FPS, "true");
+        }
         AutomationBootConfig bootCfg = AutomationBootConfig.fromProperties(props);
         AtomicLong clock = new AtomicLong(1_000L);
 
@@ -512,7 +529,7 @@ class IdleFpsThrottleTest {
 
             ClientAutomationController controller = new ClientAutomationController(
                     bootCfg,
-                    gameDir.resolve("wake"),
+                    gameDir,
                     runtime.controller(),
                     new TerrainCoordinator(runtime.config()),
                     runtime.framePipeline().shaderPipelineManager(),
@@ -523,6 +540,7 @@ class IdleFpsThrottleTest {
                 IdleFpsThrottle throttle = controller.idleThrottleForTesting();
                 assertTrue(throttle.isEnabled());
                 assertFalse(throttle.isThrottled());
+                assertEquals(expectedActiveFps, throttle.activeFps());
 
                 // 1. Advance 10s -> controller transitions into 10 FPS idle throttle
                 clock.addAndGet(10_000L);
@@ -530,11 +548,11 @@ class IdleFpsThrottleTest {
                 assertTrue(throttle.isThrottled());
                 assertEquals(10, throttle.currentTargetFps());
 
-                // 2. statusJson() must immediately wake controller and report idleThrottled=false, maxFps=260
+                // 2. statusJson() must immediately wake controller and report idleThrottled=false, maxFps=expectedActiveFps
                 JsonObject wokeByStatus = JsonParser.parseString(controller.statusJson()).getAsJsonObject();
                 assertFalse(throttle.isThrottled());
                 assertFalse(wokeByStatus.get("idleThrottled").getAsBoolean());
-                assertEquals(IdleFpsThrottle.ACTIVE_UNLIMITED_FPS, wokeByStatus.get("maxFps").getAsInt());
+                assertEquals(expectedActiveFps, wokeByStatus.get("maxFps").getAsInt());
 
                 // 3. Re-throttle after another 10s, then wake via executeAsync(...)
                 clock.addAndGet(10_000L);
@@ -546,12 +564,12 @@ class IdleFpsThrottleTest {
                         .get(2, TimeUnit.SECONDS);
                 assertTrue(JsonParser.parseString(tbResp).getAsJsonObject().get("ok").getAsBoolean());
                 assertFalse(throttle.isThrottled());
-                assertEquals(IdleFpsThrottle.ACTIVE_UNLIMITED_FPS, throttle.currentTargetFps());
+                assertEquals(expectedActiveFps, throttle.currentTargetFps());
 
-                // Subsequent statusJson() reflects uncapped 260 FPS
+                // Subsequent statusJson() reflects expectedActiveFps
                 JsonObject afterExec = JsonParser.parseString(controller.statusJson()).getAsJsonObject();
                 assertFalse(afterExec.get("idleThrottled").getAsBoolean());
-                assertEquals(IdleFpsThrottle.ACTIVE_UNLIMITED_FPS, afterExec.get("maxFps").getAsInt());
+                assertEquals(expectedActiveFps, afterExec.get("maxFps").getAsInt());
 
                 // 4. Re-throttle after another 10s, then wake via runCommandMutationAsync(...)
                 clock.addAndGet(10_000L);
@@ -563,7 +581,7 @@ class IdleFpsThrottleTest {
                         .get(2, TimeUnit.SECONDS);
                 assertEquals("ok", cmdOut);
                 assertFalse(throttle.isThrottled());
-                assertEquals(IdleFpsThrottle.ACTIVE_UNLIMITED_FPS, throttle.currentTargetFps());
+                assertEquals(expectedActiveFps, throttle.currentTargetFps());
             } finally {
                 controller.close();
             }

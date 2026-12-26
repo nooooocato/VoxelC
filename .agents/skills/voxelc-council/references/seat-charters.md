@@ -24,7 +24,7 @@ Inject `<VOXELC_FULLSTACK_CHECKLIST>` into all Whole-Brain seats so cross-layer 
 VoxelC Full-Stack Checklist:
 
 Hard Invariants — never breach without explicit user sign-off:
-- Architecture & Closure: Respect 8-module/ClassLoader boundaries and VulkanSync2 ownership; reuse existing classpath libs; wire end-to-end data planes with zero unused hooks or split-brain shadow state; keep edits local and fast-testable.
+- Architecture & Closure: Respect 10-module/ClassLoader boundaries and VulkanSync2 ownership; reuse existing classpath libs; wire end-to-end data planes with zero unused hooks or split-brain shadow state; keep edits local and fast-testable.
 - Silicon Ceilings: Keep 0/0 spills, LocalMem == 0 B, native SASS/RDNA ISA without CAS spin-loops or driver emulation, and VGPR occupancy <= 64/96.
 - Render-Thread & Perf Honesty: Zero blocking syscalls or worker-shared monitors on the Render Thread; mark uncalibrated perf estimates `Provisional`.
 - Player vs. ShaderPack Honesty: When rendering, buffers, or SPI are touched, audit Player UX (`1% low` FPS, 8 GB VRAM, load/exit latency, visual parity) and third-party Slang ShaderPack freedom separately; expose any real tension openly.

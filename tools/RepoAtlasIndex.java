@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
 
 public final class RepoAtlasIndex {
     private static final List<String> MODULES = List.of(
-            "voxelc-api", "voxelc-texture", "voxelc-shader-compiler",
+            "voxelc-api", "voxelc-schema", "voxelc-lod", "voxelc-texture", "voxelc-shader-compiler",
             "voxelc-core", "voxelc-adapter", "voxelc-agent", "voxelc-debug-core", "voxelc-debug-fabric");
     private static final Pattern COMPLEXITY_NUM = Pattern.compile("complexity of (\\d+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern PARAM_NUM = Pattern.compile("\\((\\d+)\\s+parameters", Pattern.CASE_INSENSITIVE);
@@ -238,10 +238,157 @@ public final class RepoAtlasIndex {
             return "- **Duplication (`jscpd`)**: Run `npx jscpd ... --reporters console,json --output build/reports/jscpd` to populate.\n";
         }
         String json = Files.readString(report, StandardCharsets.UTF_8);
-        Matcher m = Pattern.compile("\"percentage\"\\s*:\\s*([0-9.]+)").matcher(json);
-        String pct = m.find() ? m.group(1) + "%" : "unknown";
+        String pctVal = extractJscpdTotalPercentage(json);
+        String pct = pctVal != null ? pctVal + "%" : "unknown";
         return "- **Duplication (`jscpd`)**: `" + pct + "` across " + MODULES.size()
                 + " modules (`build/reports/jscpd/jscpd-report.json`)"
                 + formatUpdatedSuffix(report) + "\n";
+    }
+
+    static String extractJscpdTotalPercentage(String json) {
+        String statistics = extractJsonObjectField(json, "statistics");
+        if (statistics == null) {
+            return null;
+        }
+        String total = extractJsonObjectField(statistics, "total");
+        if (total == null) {
+            return null;
+        }
+        return extractJsonNumberField(total, "percentage");
+    }
+
+    private static String extractJsonObjectField(String objectJson, String targetKey) {
+        int valStart = findDirectJsonFieldValueStart(objectJson, targetKey);
+        if (valStart < 0 || valStart >= objectJson.length() || objectJson.charAt(valStart) != '{') {
+            return null;
+        }
+        int valEnd = skipJsonValue(objectJson, valStart);
+        return valEnd > valStart ? objectJson.substring(valStart, valEnd) : null;
+    }
+
+    private static String extractJsonNumberField(String objectJson, String targetKey) {
+        int valStart = findDirectJsonFieldValueStart(objectJson, targetKey);
+        if (valStart < 0) {
+            return null;
+        }
+        int valEnd = skipJsonValue(objectJson, valStart);
+        if (valEnd <= valStart) {
+            return null;
+        }
+        String token = objectJson.substring(valStart, valEnd).trim();
+        return token.matches("-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?") ? token : null;
+    }
+
+    private static int findDirectJsonFieldValueStart(String json, String targetKey) {
+        int len = json.length();
+        int i = skipWhitespace(json, 0);
+        if (i >= len || json.charAt(i) != '{') {
+            return -1;
+        }
+        i++;
+        while (i < len) {
+            i = skipWhitespace(json, i);
+            if (i >= len || json.charAt(i) == '}') {
+                return -1;
+            }
+            if (json.charAt(i) == ',') {
+                i++;
+                continue;
+            }
+            if (json.charAt(i) != '"') {
+                return -1;
+            }
+            int keyEnd = findStringEnd(json, i);
+            if (keyEnd < 0) {
+                return -1;
+            }
+            String key = json.substring(i + 1, keyEnd);
+            i = skipWhitespace(json, keyEnd + 1);
+            if (i >= len || json.charAt(i) != ':') {
+                return -1;
+            }
+            int valStart = skipWhitespace(json, i + 1);
+            if (targetKey.equals(key)) {
+                return valStart;
+            }
+            int next = skipJsonValue(json, valStart);
+            if (next <= valStart) {
+                return -1;
+            }
+            i = next;
+        }
+        return -1;
+    }
+
+    private static int skipJsonValue(String json, int start) {
+        int len = json.length();
+        if (start < 0 || start >= len) {
+            return start;
+        }
+        char first = json.charAt(start);
+        if (first == '"') {
+            int end = findStringEnd(json, start);
+            return end < 0 ? len : end + 1;
+        }
+        if (first == '{' || first == '[') {
+            return skipCompositeJson(json, start);
+        }
+        int i = start;
+        while (i < len) {
+            char c = json.charAt(i);
+            if (c == ',' || c == '}' || c == ']' || Character.isWhitespace(c)) {
+                break;
+            }
+            i++;
+        }
+        return i;
+    }
+
+    private static int skipCompositeJson(String json, int start) {
+        int len = json.length();
+        int depth = 0;
+        int i = start;
+        while (i < len) {
+            char c = json.charAt(i);
+            if (c == '"') {
+                int end = findStringEnd(json, i);
+                if (end < 0) {
+                    return len;
+                }
+                i = end + 1;
+                continue;
+            }
+            if (c == '{' || c == '[') {
+                depth++;
+            } else if (c == '}' || c == ']') {
+                depth--;
+                if (depth == 0) {
+                    return i + 1;
+                }
+            }
+            i++;
+        }
+        return len;
+    }
+
+    private static int findStringEnd(String json, int quoteStart) {
+        int len = json.length();
+        for (int i = quoteStart + 1; i < len; i++) {
+            char c = json.charAt(i);
+            if (c == '\\') {
+                i++;
+            } else if (c == '"') {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static int skipWhitespace(String s, int i) {
+        int len = s.length();
+        while (i < len && Character.isWhitespace(s.charAt(i))) {
+            i++;
+        }
+        return i;
     }
 }

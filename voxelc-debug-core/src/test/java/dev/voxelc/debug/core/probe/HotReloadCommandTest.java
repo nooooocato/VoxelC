@@ -452,11 +452,78 @@ final class HotReloadCommandTest {
             assertEquals(2, runCli(tempDir, server.port(), "hot-reload", "--class").rc());
             assertEquals(2, runCli(tempDir, server.port(), "hot-reload", "--modules").rc());
             assertEquals(2, runCli(tempDir, server.port(), "hot-reload", "--since-ms").rc());
+            assertEquals(2, runCli(tempDir, server.port(), "hot-reload", "--modules", "voxelc-unknown").rc());
         }
 
         CliResult help = runCli(tempDir, -1, "--help");
         assertEquals(0, help.rc());
         assertTrue(help.stdout().contains("hot-reload"), "CLI --help must document hot-reload:\n" + help.stdout());
+    }
+
+    @Test
+    void cliHotReloadAndStaleRuntimeCheckCoverSchemaAndLodModules(@TempDir Path tempDir) throws Exception {
+        Path fakeRepo = tempDir.resolve("ten-mod-repo");
+        Path schemaCls = fakeRepo.resolve("voxelc-schema/build/classes/java/main/demo/SchemaKey.class");
+        Path lodCls = fakeRepo.resolve("voxelc-lod/build/classes/java/main/demo/LodSolver.class");
+        Files.createDirectories(schemaCls.getParent());
+        Files.createDirectories(lodCls.getParent());
+        Files.write(schemaCls, buildClassBytes("demo.SchemaKey", false));
+        Files.write(lodCls, buildClassBytes("demo.LodSolver", false));
+
+        long nowMs = System.currentTimeMillis();
+        long sinceMs = nowMs - 10_000L;
+        Files.setLastModifiedTime(schemaCls, FileTime.from(Instant.ofEpochMilli(nowMs)));
+        Files.setLastModifiedTime(lodCls, FileTime.from(Instant.ofEpochMilli(nowMs)));
+
+        try (MockHotReloadServer server = new MockHotReloadServer()) {
+            // Explicit --modules voxelc-schema,voxelc-lod must be recognized and scanned
+            CliResult explicitRes = runCli(fakeRepo, server.port(),
+                    "hot-reload", "--no-compile", "--modules", "voxelc-schema,voxelc-lod",
+                    "--since-ms", String.valueOf(sinceMs));
+            assertEquals(0, explicitRes.rc(), "stderr=" + explicitRes.stderr() + "\nstdout=" + explicitRes.stdout());
+            String explicitBody = server.posts("/api/agent/hot-reload").getFirst().body();
+            assertTrue(explicitBody.contains("demo.SchemaKey"), explicitBody);
+            assertTrue(explicitBody.contains("demo.LodSolver"), explicitBody);
+
+            // Default module fallback (no --modules, non-git repo) must also scan voxelc-schema and voxelc-lod
+            server.requests.clear();
+            CliResult defaultRes = runCli(fakeRepo, server.port(),
+                    "hot-reload", "--no-compile", "--since-ms", String.valueOf(sinceMs));
+            assertEquals(0, defaultRes.rc(), "stderr=" + defaultRes.stderr() + "\nstdout=" + defaultRes.stdout());
+            String defaultBody = server.posts("/api/agent/hot-reload").getFirst().body();
+            assertTrue(defaultBody.contains("demo.SchemaKey"), defaultBody);
+            assertTrue(defaultBody.contains("demo.LodSolver"), defaultBody);
+        }
+
+        // [STALE_JAVA_RUNTIME] scan must cover voxelc-schema/src/main and voxelc-lod/src/main (ignoring src/test)
+        Class<?> cliClass = Class.forName("VoxelCDebugCli", true, toolLoader);
+        Method staleCheck = cliClass.getDeclaredMethod("checkStaleJavaRuntime", Path.class, long.class, PrintStream.class);
+        staleCheck.setAccessible(true);
+
+        long buildStamp = nowMs - 60_000L;
+        for (String mod : List.of("voxelc-schema", "voxelc-lod")) {
+            Path isolatedRepo = tempDir.resolve("stale-" + mod);
+            Path testSrc = isolatedRepo.resolve(mod + "/src/test/java/demo/IgnoredTest.java");
+            Files.createDirectories(testSrc.getParent());
+            Files.writeString(testSrc, "class IgnoredTest {}", StandardCharsets.UTF_8);
+            Files.setLastModifiedTime(testSrc, FileTime.from(Instant.ofEpochMilli(nowMs)));
+
+            ByteArrayOutputStream testOnlyErr = new ByteArrayOutputStream();
+            staleCheck.invoke(null, isolatedRepo, buildStamp, new PrintStream(testOnlyErr, true, StandardCharsets.UTF_8));
+            assertFalse(testOnlyErr.toString(StandardCharsets.UTF_8).contains("[STALE_JAVA_RUNTIME]"),
+                    "src/test must not trigger [STALE_JAVA_RUNTIME] for " + mod);
+
+            Path mainSrc = isolatedRepo.resolve(mod + "/src/main/java/demo/RuntimeClass.java");
+            Files.createDirectories(mainSrc.getParent());
+            Files.writeString(mainSrc, "class RuntimeClass {}", StandardCharsets.UTF_8);
+            Files.setLastModifiedTime(mainSrc, FileTime.from(Instant.ofEpochMilli(nowMs)));
+
+            ByteArrayOutputStream mainErr = new ByteArrayOutputStream();
+            staleCheck.invoke(null, isolatedRepo, buildStamp, new PrintStream(mainErr, true, StandardCharsets.UTF_8));
+            String warning = mainErr.toString(StandardCharsets.UTF_8);
+            assertTrue(warning.contains("[STALE_JAVA_RUNTIME]") && warning.contains(mod),
+                    "Expected [STALE_JAVA_RUNTIME] warning for " + mod + ", got: " + warning);
+        }
     }
 
     // -------------------------------------------------------------------------

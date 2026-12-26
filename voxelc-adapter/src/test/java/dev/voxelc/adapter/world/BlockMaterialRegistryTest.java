@@ -6,17 +6,26 @@ import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.material.MaterialTable;
+import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.schema.layout.QuadDirection;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;
+import net.minecraft.SharedConstants;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.client.resources.model.sprite.Material;
 import net.minecraft.core.Direction;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -25,6 +34,12 @@ import static org.junit.jupiter.api.Assertions.assertSame;
  * Unit tests for {@link BlockMaterialRegistry} dual-layer face tint detection and primary quad selection.
  */
 final class BlockMaterialRegistryTest {
+
+    @BeforeAll
+    static void bootstrapMinecraftRegistries() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
 
     private static BakedQuad makeQuad(int tintIndex) {
         BakedQuad.MaterialInfo info = new BakedQuad.MaterialInfo(
@@ -204,5 +219,45 @@ final class BlockMaterialRegistryTest {
             assertEquals(expectedTierB, variant.colorTexHandle(),
                     "MaterialVariant for entry " + id + " must carry Tier B block-atlas handle (not unbound Tier A 0)");
         }
+    }
+
+    @Test
+    void stableKeyPrefersTintedMaterialOverPriorUntintedRegistrationWhilePreservingUntintedStateKey() {
+        VclodCodec.MaterialKey grassTopKey =
+                new VclodCodec.MaterialKey("minecraft:block/grass_block_top", VclodCodec.MaterialKey.ROLE_TOP);
+        BlockState snowyGrass = Blocks.GRASS_BLOCK.defaultBlockState().setValue(BlockStateProperties.SNOWY, true);
+        BlockState dryGrass = Blocks.GRASS_BLOCK.defaultBlockState().setValue(BlockStateProperties.SNOWY, false);
+
+        // Order A (vanilla BlockState registry order): snowy=true (TINT_NONE) registers before snowy=false (TINT_GRASS).
+        BlockMaterialRegistry regSnowyFirst = new BlockMaterialRegistry();
+        int snowyId = regSnowyFirst.registerFaceForTest(
+                snowyGrass, QuadDirection.UP, MaterialEntryLayout.TINT_NONE, -1, "minecraft:block/grass_block_top");
+        int dryId = regSnowyFirst.registerFaceForTest(
+                dryGrass, QuadDirection.UP, MaterialEntryLayout.TINT_GRASS, 0, "minecraft:block/grass_block_top");
+
+        assertNotEquals(snowyId, dryId);
+        assertEquals(MaterialEntryLayout.TINT_NONE, regSnowyFirst.entry(snowyId).tintType());
+        assertEquals(MaterialEntryLayout.TINT_GRASS, regSnowyFirst.entry(dryId).tintType());
+
+        int resolvedByStableKey = regSnowyFirst.resolveMaterialIdByStableKey(grassTopKey);
+        assertEquals(dryId, resolvedByStableKey,
+                "Stable-key lookup must upgrade TINT_NONE -> TINT_GRASS so flora-splat grass_block_top stays biome-tinted");
+        assertEquals(MaterialEntryLayout.TINT_GRASS, regSnowyFirst.entry(resolvedByStableKey).tintType());
+        assertEquals(snowyId, regSnowyFirst.resolveMaterialId(snowyGrass, QuadDirection.UP),
+                "Untinted blockstate (snowy=true) must keep its own TINT_NONE L0 material ID");
+        assertEquals(dryId, regSnowyFirst.resolveMaterialId(dryGrass, QuadDirection.UP));
+
+        // Order B: TINT_GRASS registers first; subsequent TINT_NONE must NOT downgrade the stable-key mapping.
+        BlockMaterialRegistry regDryFirst = new BlockMaterialRegistry();
+        int dryFirstId = regDryFirst.registerFaceForTest(
+                dryGrass, QuadDirection.UP, MaterialEntryLayout.TINT_GRASS, 0, "minecraft:block/grass_block_top");
+        int snowySecondId = regDryFirst.registerFaceForTest(
+                snowyGrass, QuadDirection.UP, MaterialEntryLayout.TINT_NONE, -1, "minecraft:block/grass_block_top");
+
+        assertEquals(dryFirstId, regDryFirst.resolveMaterialIdByStableKey(grassTopKey),
+                "Subsequent TINT_NONE registration must not overwrite an existing tinted stable-key entry");
+        assertEquals(snowySecondId, regDryFirst.resolveMaterialId(snowyGrass, QuadDirection.UP));
+        assertEquals(regDryFirst.computeResourcePackHash(), regSnowyFirst.computeResourcePackHash(),
+                "Resource-pack hash over stable keys must remain invariant regardless of registration order");
     }
 }

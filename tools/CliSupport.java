@@ -157,12 +157,21 @@ public final class CliSupport {
     public static Process spawnClient(
             Path repoRoot, String gradleTask, String nonce, String size, int rd,
             Boolean perfCompat, int ttlSec, int maxWorkers) throws IOException {
+        return spawnClient(repoRoot, gradleTask, nonce, size, rd, perfCompat, ttlSec, maxWorkers, false);
+    }
+
+    public static Process spawnClient(
+            Path repoRoot, String gradleTask, String nonce, String size, int rd,
+            Boolean perfCompat, int ttlSec, int maxWorkers, boolean uncapFps) throws IOException {
         boolean win = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
         String gradle = win ? repoRoot.resolve("gradlew.bat").toString() : "./gradlew";
         List<String> cmd = new ArrayList<>();
         cmd.add(gradle);
         cmd.add(gradleTask);
         cmd.add("-Dvoxelc.automation=true");
+        if (uncapFps) {
+            cmd.add("-Dvoxelc.automation.uncapFps=true");
+        }
         if (size != null && !size.isBlank()) {
             cmd.add("-Dvoxelc.automationSize=" + size);
         }

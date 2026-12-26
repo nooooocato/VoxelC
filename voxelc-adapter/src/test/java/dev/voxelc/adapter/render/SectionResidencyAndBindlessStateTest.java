@@ -67,24 +67,20 @@ final class SectionResidencyAndBindlessStateTest {
     }
 
     @Test
-    void horizonStagingWatermarkExceedsLod0WatermarkAndPreservesFastFlightHeadroom() {
-        assertTrue(SectionResidencyCoordinator.HORIZON_STAGING_WATERMARK_RATIO
-                        > SectionUploadController.DEFAULT_STAGING_WATERMARK_RATIO,
-                "Horizon staging watermark must strictly exceed LOD 0 upload watermark so fast flight never zeroes horizon budget");
-        long slabCap = 8L << 20;
-        long lod0AtWatermark = (long) (slabCap * SectionUploadController.DEFAULT_STAGING_WATERMARK_RATIO);
-        long horizonBudget = SectionResidencyCoordinator.computeHorizonStagingBudgetBytes(slabCap, lod0AtWatermark);
-        assertTrue(horizonBudget >= (1L << 20),
-                "Expected >= 1 MiB reserved horizon staging headroom when LOD 0 reaches 75% watermark, got " + horizonBudget);
-        assertEquals(0L, SectionResidencyCoordinator.computeHorizonStagingBudgetBytes(slabCap, slabCap));
-
-        // Adaptive watermark helper preserves closed-loop reserved headroom and caps at 4 MiB.
-        long adaptiveHorizonWatermark = (long) (slabCap * 0.86);
-        long adaptiveLod0Watermark = (long) (slabCap * 0.56);
-        long adaptiveBudget = SectionResidencyCoordinator.computeHorizonStagingBudgetFromWatermark(
-                adaptiveHorizonWatermark, adaptiveLod0Watermark);
-        assertEquals(adaptiveHorizonWatermark - adaptiveLod0Watermark, adaptiveBudget);
-        assertEquals(0L, SectionResidencyCoordinator.computeHorizonStagingBudgetFromWatermark(
-                adaptiveHorizonWatermark, adaptiveHorizonWatermark + 64L));
+    void sectionResidencyCoordinatorAndSessionExposeUnifiedHorizonControlSurface() {
+        try (SectionResidencyCoordinator coordinator = new SectionResidencyCoordinator(new SectionCompileHooks())) {
+            assertEquals(0, coordinator.horizonActiveNodeCount());
+            assertEquals(0L, coordinator.sprintFovChurnCount());
+            assertNotNull(coordinator.horizonController());
+            assertNotNull(coordinator.horizonResidencyCache());
+        }
+        try (GpuRenderSession session = new GpuRenderSession()) {
+            assertNotNull(session.lodPolicyTable());
+            assertEquals(0, session.horizonActiveNodeCount());
+            assertEquals(0L, session.sprintFovChurnCount());
+            float[] radii = new float[5];
+            session.copyBaselineRingRadiiBlocks(radii);
+            assertTrue(radii[1] > 0.0f && radii[4] >= radii[1]);
+        }
     }
 }

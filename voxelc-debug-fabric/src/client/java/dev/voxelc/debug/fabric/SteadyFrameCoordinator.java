@@ -66,12 +66,14 @@ public final class SteadyFrameCoordinator {
     private static final class Waiter {
         private final int minSteadyFrames;
         private final boolean requireVanillaIdle;
+        private final boolean ignoreTerrainPending;
         private final CompletableFuture<SteadyFrameOutcome> future = new CompletableFuture<>();
         private int consecutiveSteady;
 
-        private Waiter(int minSteadyFrames, boolean requireVanillaIdle) {
+        private Waiter(int minSteadyFrames, boolean requireVanillaIdle, boolean ignoreTerrainPending) {
             this.minSteadyFrames = Math.max(1, minSteadyFrames);
             this.requireVanillaIdle = requireVanillaIdle;
+            this.ignoreTerrainPending = ignoreTerrainPending;
         }
     }
 
@@ -90,7 +92,24 @@ public final class SteadyFrameCoordinator {
     public synchronized CompletableFuture<SteadyFrameOutcome> awaitSteadyFrame(
             int minSteadyFrames,
             boolean requireVanillaIdle) {
-        Waiter waiter = new Waiter(minSteadyFrames, requireVanillaIdle);
+        return awaitSteadyFrame(minSteadyFrames, requireVanillaIdle, false);
+    }
+
+    /**
+     * Registers an asynchronous barrier completing once {@code minSteadyFrames} consecutive active
+     * world frames complete with settled queues (or purely render-ready frames when
+     * {@code ignoreTerrainPending} is {@code true} under frozen streaming).
+     *
+     * @param minSteadyFrames      minimum consecutive idle frames (clamped to {@code >= 1})
+     * @param requireVanillaIdle   {@code true} to also require Vanilla's chunk compile queue to settle
+     * @param ignoreTerrainPending {@code true} when streaming is frozen and GPU-only view capture should settle on render frames
+     * @return future resolving to {@link SteadyFrameOutcome}
+     */
+    public synchronized CompletableFuture<SteadyFrameOutcome> awaitSteadyFrame(
+            int minSteadyFrames,
+            boolean requireVanillaIdle,
+            boolean ignoreTerrainPending) {
+        Waiter waiter = new Waiter(minSteadyFrames, requireVanillaIdle, ignoreTerrainPending);
         waiters.add(waiter);
         return waiter.future;
     }
@@ -137,9 +156,10 @@ public final class SteadyFrameCoordinator {
                 consecutiveDualSteadyFrames = 0;
                 completions = drainWaitersWithFailureLocked("Shader pipeline is in FALLBACK_ERROR state");
             } else {
-                boolean voxelcSteady = !isTransientLoadingScreen(sample.currentScreenClass())
+                boolean renderReady = !isTransientLoadingScreen(sample.currentScreenClass())
                         && sample.pipelineState() == ShaderPipelineManager.PipelineState.READY
-                        && !sample.shaderReloadBusy()
+                        && !sample.shaderReloadBusy();
+                boolean voxelcSteady = renderReady
                         && sample.terrainPendingCount() == 0
                         && !sample.uploadedThisFrame();
                 boolean dualSteady = voxelcSteady && sample.vanillaChunksCompiling() == 0;
@@ -151,7 +171,9 @@ public final class SteadyFrameCoordinator {
                     Iterator<Waiter> it = waiters.iterator();
                     while (it.hasNext()) {
                         Waiter waiter = it.next();
-                        boolean okThisFrame = waiter.requireVanillaIdle ? dualSteady : voxelcSteady;
+                        boolean okThisFrame = waiter.ignoreTerrainPending
+                                ? renderReady
+                                : (waiter.requireVanillaIdle ? dualSteady : voxelcSteady);
                         if (okThisFrame) {
                             waiter.consecutiveSteady++;
                             if (waiter.consecutiveSteady >= waiter.minSteadyFrames) {

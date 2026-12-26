@@ -13,7 +13,9 @@ public enum FrameFlagBit {
     /** Bit 2: Vanilla solid fallback prepass color/depth seeded into {@code uOutColor}/{@code uOutDepth}. */
     VANILLA_SOLID_FALLBACK(2, "FRAME_FLAG_VANILLA_SOLID_FALLBACK"),
     /** Bit 3: {@code HandTileRoi} bounds packed into {@code camSectionAndSlots.xy}. */
-    TILE_ROI_ACTIVE(3, "FRAME_FLAG_TILE_ROI_ACTIVE");
+    TILE_ROI_ACTIVE(3, "FRAME_FLAG_TILE_ROI_ACTIVE"),
+    /** Bit 4: camera is submerged in water/lava/powder-snow fog ({@code FogType != NONE}). */
+    CAMERA_SUBMERGED(4, "FRAME_FLAG_CAMERA_SUBMERGED");
 
     /** Exclusive upper bound on available lower flag bits ({@code [0..15]}). */
     public static final int MAX_FLAG_BITS = 16;

@@ -1,6 +1,6 @@
 package dev.voxelc.core.arena;
 
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;

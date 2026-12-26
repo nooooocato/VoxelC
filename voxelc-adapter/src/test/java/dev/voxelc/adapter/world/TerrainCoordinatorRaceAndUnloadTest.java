@@ -2,8 +2,8 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.api.ConfigKey;
-import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.meshing.SectionSnapshot;
+import dev.voxelc.schema.layout.QuadDirection;
+import dev.voxelc.schema.meshing.SectionSnapshot;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;

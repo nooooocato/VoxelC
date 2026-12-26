@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -206,5 +207,17 @@ class RenderpearlCameraExtractorTest {
                 "GPU maxDistBlocks must honor HORIZON_MAX_DISTANCE even when MAX_FRUSTUM_DISTANCE stays at 128c");
         assertEquals(132, (decoded.cutoutLodParams() >>> 16) & 0xFF,
                 "tuningParams.w[23:16] must carry configured solidifyFarMeters to GPU");
+        assertFalse(FrameUniformsLayout.isCameraSubmerged(decoded.flags()),
+                "Clear-air camera must not set FRAME_FLAG_CAMERA_SUBMERGED");
+
+        var submergedFrame = new RenderpearlCameraExtractor.CapturedCameraFrame(
+                id, 0.0, 54.0, 0.0, 1920, 1080,
+                0.08f, 0.43f, 1.0f, 1.0f, -8.0f, 96.0f, 128.0f, 224.0f, 256.0f, 384.0f, 256.0f,
+                0.0f, 0.0f, -1.0f, id, 1.0f, false, true);
+        RenderpearlCameraExtractor.writeWorldFrameUniforms(
+                submergedFrame, id, config, 16, 5, 0, 1.0f, 4096.0f, 0, 16, 8, 12, 132, dst, 0);
+        FrameUniformsLayout.FrameUniforms submergedDecoded = FrameUniformsLayout.readFrom(dst, 0);
+        assertTrue(FrameUniformsLayout.isCameraSubmerged(submergedDecoded.flags()),
+                "Submerged camera must pack FRAME_FLAG_CAMERA_SUBMERGED into FrameUniforms.binAndDebug.z bit 4");
     }
 }

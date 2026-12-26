@@ -1,8 +1,8 @@
 package dev.voxelc.core.arena;
 
-import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.SectionMetaLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import org.junit.jupiter.api.Test;

@@ -1,23 +1,27 @@
 package dev.voxelc.adapter.storage;
 
-import dev.voxelc.adapter.lod.QuadtreeSectionPayloadBuilder;
+import dev.voxelc.lod.storage.VclodAsyncIoWorker;
+import dev.voxelc.lod.storage.VclodPyramidDiskStore;
+import dev.voxelc.lod.storage.VclodRegionDiskCache;
+import dev.voxelc.lod.storage.VclodSuperNodePageCache;
+
+import dev.voxelc.adapter.lod.VclodPyramidDataSource;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
-import dev.voxelc.core.layout.PackedNodeKey;
-import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.lod.MacroCard16;
-import dev.voxelc.core.lod.MacroVoxelDownsampler;
-import dev.voxelc.core.lod.PackedSectionPayload;
-import dev.voxelc.core.lod.QuadtreeTileNode;
-import dev.voxelc.core.lod.SectionPayloadPacker;
-import dev.voxelc.core.lod.Stream1QuadList;
-import dev.voxelc.core.lod.VclodCodec;
-import dev.voxelc.core.lod.VclodV5Codec;
-import dev.voxelc.core.streaming.VoxelSectionSnapshot;
-import dev.voxelc.core.world.BlockStateDescriptorTable;
-import dev.voxelc.core.world.BlockStateFlagBit;
+import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.SectionMetaLayout;
+import dev.voxelc.lod.MacroCard16;
+import dev.voxelc.lod.MacroVoxelDownsampler;
+import dev.voxelc.lod.PackedSectionPayload;
+import dev.voxelc.lod.SectionPayloadPacker;
+import dev.voxelc.lod.Stream1QuadList;
+import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.lod.VclodV5Codec;
+import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
+import dev.voxelc.schema.world.BlockStateDescriptorTable;
+import dev.voxelc.schema.world.BlockStateFlagBit;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -512,7 +516,7 @@ final class VclodRegionDiskCacheTest {
         int[] pal = {0xFFFFFFFF, 0xFF33AA44, 0xFF887766, 0xFF2244AA};
         long t0 = 1_000_000_000L;
 
-        // Pre-seed an incompressible ~384 KB pre-existing warm region (0, 0) on disk across 48 distinct entries.
+        // Pre-seed an incompressible ~384 KB pre-existing warm LOD 1 quadrant (0, 0) on disk across 48 distinct entries.
         try (VclodRegionDiskCache writer = new VclodRegionDiskCache(tempDir)) {
             for (int e = 0; e < 48; e++) {
                 int[] quads = new int[2048];
@@ -524,10 +528,10 @@ final class VclodRegionDiskCacheTest {
                     quads[i] = seed;
                 }
                 long k = PackedNodeKey.packLod0(e & 7, (e >>> 3) - 2, (e >>> 3) & 7);
-                writer.putEntry(new VclodCodec.RegionEntry(k, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), t0);
+                writer.putEntry(new VclodCodec.RegionEntry(k, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), t0);
             }
             assertEquals(1, writer.flushAllSync());
-            assertTrue(writer.pyramidStore().pageCompressedBytes(2, 0, 0) > 200_000L);
+            assertTrue(writer.pyramidStore().sumLod1CompressedBytesForPage(0, 0) > 200_000L);
         }
 
         // Reopen warm cache, add ~135 KiB (> 128 KiB legacy threshold, but < pre-existing disk bytes) outside RD+2:
@@ -1164,19 +1168,18 @@ final class VclodRegionDiskCacheTest {
             assertTrue(uvCallsAfterBgLoad > 0, "Background pre-pack must resolve MacroCard16 UVs off the Render Thread");
 
             // Render Thread consumption at matching uvEpoch must reuse pre-packed payloads with ZERO UV calls!
-            QuadtreeTileNode tile = new QuadtreeTileNode(0, 0, 2, 0, 0);
-            var payloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(cached, tile, cache, 0, 0, 1L);
-            assertFalse(payloads.isEmpty());
+            VclodPyramidDataSource source = new VclodPyramidDataSource(cache);
+            long sampleKey = cached.entries().getFirst().nodeKey();
+            var pre = source.findPrepackedSuperNode(sampleKey);
+            assertNotNull(pre);
             assertEquals(uvCallsAfterBgLoad, uvCalls.get(),
                     "Matching uvEpoch must reuse background pre-packed super-node payloads with 0 RT re-packing");
-            assertTrue(tile.usedTierBCardUv, "Pre-packed Tier-B UV flag must propagate to QuadtreeTileNode");
+            assertTrue(pre.usedTierBCardUv(), "Pre-packed Tier-B UV flag must propagate on PrepackedSuperNode");
 
-            // Invalidating uvEpoch (e.g. after Tier-A promotion) must transparently re-pack on next build!
+            // Invalidating uvEpoch (e.g. after Tier-A promotion) must invalidate cached pre-pack cleanly!
             cache.invalidateMaterialUvEpoch();
-            var repackedPayloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(cached, tile, cache, 0, 0, 2L);
-            assertFalse(repackedPayloads.isEmpty());
-            assertTrue(uvCalls.get() > uvCallsAfterBgLoad,
-                    "Advancing uvEpoch must trigger fresh re-packing with the updated material UV lookup");
+            assertNull(source.findPrepackedSuperNode(sampleKey),
+                    "Advancing uvEpoch must bypass stale pre-packed super-node payloads");
         }
     }
 

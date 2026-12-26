@@ -5,13 +5,13 @@ import dev.voxelc.adapter.lod.FenceLod1SpriteBaker;
 import dev.voxelc.adapter.lod.PhysicalCutoutLodClassifier;
 import dev.voxelc.adapter.registry.BlockProfileRegistry;
 import dev.voxelc.adapter.registry.BlockRenderProfile;
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
-import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.lod.Stream1LodConfig;
+import dev.voxelc.schema.layout.QuadDirection;
+import dev.voxelc.lod.Stream1LodConfig;
 import dev.voxelc.core.material.MacroMaskRegistry;
-import dev.voxelc.core.world.BlockStateDescriptorTable;
-import dev.voxelc.core.world.BlockStateFlagBit;
+import dev.voxelc.schema.world.BlockStateDescriptorTable;
+import dev.voxelc.schema.world.BlockStateFlagBit;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -50,10 +50,12 @@ import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.HalfTransparentBlock;
+import net.minecraft.world.level.block.IceBlock;
 import net.minecraft.world.level.block.IronBarsBlock;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.NetherPortalBlock;
+import net.minecraft.world.level.block.PowderSnowBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.ScaffoldingBlock;
 import net.minecraft.world.level.block.SlabBlock;
@@ -217,9 +219,11 @@ public final class BlockStateDescriptorBaker {
         if (isThinShellCandidate(state, block, blockId, flags, emission)) {
             flags |= BlockStateFlagBit.THIN_SHELL_CANDIDATE.mask();
         }
+        flags = DecoArchetypeClassifier.classifyAndPack(state, block, blockId, flags, emission);
         int[] faceMat6 = new int[6];
         int faceTintMask6 = BlockStateFlagBit.BIOME_TINTED.isSet(flags)
-                ? (BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(flags) ? (1 << QuadDirection.UP.dir()) : 0x3F)
+                ? ((block == Blocks.GRASS_BLOCK || BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(flags))
+                        ? (1 << QuadDirection.UP.dir()) : 0x3F)
                 : 0;
         int topMatId = 0;
         int overlayMatId = 0;
@@ -277,6 +281,9 @@ public final class BlockStateDescriptorBaker {
 
         builder.set(stateId, flags, emission, 0, opaqueRatio,
                 faceMat6, faceTintMask6, overlayMatId, fallbackArgb, avgH, 0.7f, modelMask4x4x4);
+        if (DecoArchetypeClassifier.usesConnectionMask(flags)) {
+            builder.setConnectionMask(stateId, DecoArchetypeClassifier.extractHorizontalConnMask(state));
+        }
     }
 
     /**
@@ -331,6 +338,7 @@ public final class BlockStateDescriptorBaker {
         boolean isStaticCutout = (flags & BlockStateFlagBit.CUTOUT.mask()) != 0L
                 || (profile != null && profile.renderLayer() == GeneralQuadLayout.LAYER_CUTOUT);
         boolean needsSpriteArgb = isStaticCutout
+                || state.getBlock() instanceof IceBlock
                 || (flags & (BlockStateFlagBit.SURFACE_FLORA.mask()
                         | BlockStateFlagBit.SUBMERGED_FLORA.mask()
                         | BlockStateFlagBit.FOLIAGE_CANOPY.mask()
@@ -465,13 +473,16 @@ public final class BlockStateDescriptorBaker {
         }
     }
 
-    private static boolean isVolumetricHighFillCutout(
+    static boolean isVolumetricHighFillCutout(
             BlockState state, BlockRenderProfile profile, long flags, float opaqueRatio) {
         if (state == null || profile == null
                 || profile.streamRoute() != BlockRenderProfile.StreamRoute.STREAM1_STATIC_MODEL
                 || profile.renderLayer() != GeneralQuadLayout.LAYER_CUTOUT
                 || profile.emissive()
                 || profile.cutoutLodTagOverride() >= 0) {
+            return false;
+        }
+        if (BlockStateFlagBit.GLASS_SHELL.isSet(flags) || isStrictFullCubeGlass(state)) {
             return false;
         }
         if ((flags & BlockStateFlagBit.FULL_OPAQUE_CUBE.mask()) == 0L
@@ -523,7 +534,9 @@ public final class BlockStateDescriptorBaker {
         BlockState queryState = BlockStateFlagBit.FLUID.isSet(flags) && !(block instanceof LiquidBlock)
                 ? state.getFluidState().createLegacyBlock()
                 : normalizeNonFluidQueryState(state, block);
-        boolean singleFaceProxy = BlockStateFlagBit.SURFACE_FLORA.isSet(flags);
+        boolean singleFaceProxy = BlockStateFlagBit.SURFACE_FLORA.isSet(flags)
+                || dev.voxelc.schema.world.DecoArchetype.fromFlags(flags)
+                        == dev.voxelc.schema.world.DecoArchetype.LINEAR_INFRASTRUCTURE;
         int[] faceMat6 = new int[6];
         int faceTintMask6 = 0;
         if (singleFaceProxy) {
@@ -545,7 +558,13 @@ public final class BlockStateDescriptorBaker {
             if (faceMat6[QuadDirection.EAST.dir()] <= 0) {
                 faceMat6[QuadDirection.EAST.dir()] = faceMat6[QuadDirection.UP.dir()];
             }
-            if (BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(flags)) {
+            if (block == Blocks.GRASS_BLOCK) {
+                if (BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(flags)) {
+                    faceTintMask6 |= (1 << QuadDirection.UP.dir());
+                } else {
+                    faceTintMask6 = 1 << QuadDirection.UP.dir();
+                }
+            } else if (BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(flags)) {
                 faceTintMask6 |= (1 << QuadDirection.UP.dir());
             }
         }
@@ -560,7 +579,8 @@ public final class BlockStateDescriptorBaker {
     private static long classifyBlockFlags(
             BlockState state, Block block, Identifier blockId, BlockMaterialRegistry materials) {
         long flags = 0L;
-        if (state.canOcclude() && state.isCollisionShapeFullBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) {
+        if ((state.canOcclude() && state.isCollisionShapeFullBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO))
+                || block instanceof PowderSnowBlock) {
             flags |= BlockStateFlagBit.FULL_OPAQUE_CUBE.mask();
         }
         if (state.hasBlockEntity()) {
@@ -569,7 +589,7 @@ public final class BlockStateDescriptorBaker {
         if (state.isLightPermeable()) {
             flags |= BlockStateFlagBit.LIGHT_PERMEABLE.mask();
         }
-        if (state.isSolid()) {
+        if (state.isSolid() || block instanceof PowderSnowBlock) {
             flags |= BlockStateFlagBit.FLUID_SOLID_OCCLUDES.mask();
         }
         if (!state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty()) {
@@ -674,7 +694,12 @@ public final class BlockStateDescriptorBaker {
             flags |= BlockStateFlagBit.THIN_OVERLAY.mask();
         }
         if (block == Blocks.GRASS_BLOCK) {
-            flags |= BlockStateFlagBit.BIOME_TINTED.mask() | BlockStateFlagBit.GRASS_SIDE_OVERLAY.mask();
+            boolean snowy = state.hasProperty(BlockStateProperties.SNOWY)
+                    && Boolean.TRUE.equals(state.getValue(BlockStateProperties.SNOWY));
+            flags |= BlockStateFlagBit.BIOME_TINTED.mask();
+            if (!snowy) {
+                flags |= BlockStateFlagBit.GRASS_SIDE_OVERLAY.mask();
+            }
         }
         return flags;
     }
@@ -789,7 +814,11 @@ public final class BlockStateDescriptorBaker {
 
     private static long classifyTransparentAndEntityFlags(Block block, Identifier blockId) {
         long flags = 0L;
-        if (block instanceof StainedGlassBlock || block instanceof TransparentBlock
+        if (block instanceof IceBlock) {
+            // Unify natural ice/frosted_ice into Stream 0 across LOD 1..4 (matching packed_ice/blue_ice/water
+            // without mixed Stream-0/P0 seams or Z-fighting), while preserving TRANSLUCENT & L0 CUBE_GLASS.
+            flags |= BlockStateFlagBit.TRANSLUCENT.mask();
+        } else if (block instanceof StainedGlassBlock || block instanceof TransparentBlock
                 || block instanceof HalfTransparentBlock) {
             flags |= BlockStateFlagBit.GLASS_SHELL.mask() | BlockStateFlagBit.TRANSLUCENT.mask();
         }
@@ -962,6 +991,9 @@ public final class BlockStateDescriptorBaker {
         if ((flags & BlockStateFlagBit.FULL_OPAQUE_CUBE.mask()) != 0L) {
             return 1.0f;
         }
+        if (state.getBlock() instanceof IceBlock) {
+            return 0.65f;
+        }
         if (macroMasks != null && proxyMatId > 0 && materials != null) {
             var matEntry = materials.entry(proxyMatId);
             int macroId = matEntry != null ? ((matEntry.animAndMacroId() >>> 16) & 0xFFFF) : 0;
@@ -1028,12 +1060,14 @@ public final class BlockStateDescriptorBaker {
 
     static int resolveFallbackArgb(Block block, long flags, int bakedSpriteArgb) {
         if (bakedSpriteArgb != 0
-                && BlockStateFlagBit.FLUID.isSet(flags)
-                && BlockStateFlagBit.TRANSLUCENT.isSet(flags)) {
+                && BlockStateFlagBit.TRANSLUCENT.isSet(flags)
+                && !BlockStateFlagBit.GLASS_SHELL.isSet(flags)) {
             return bakedSpriteArgb;
         }
         int alpha = (flags & BlockStateFlagBit.SURFACE_FLORA.mask()) != 0L ? 0xCC
-                : (flags & BlockStateFlagBit.GLASS_SHELL.mask()) != 0L ? 0x55 : 0xFF;
+                : (flags & BlockStateFlagBit.GLASS_SHELL.mask()) != 0L ? 0x55
+                : (BlockStateFlagBit.TRANSLUCENT.isSet(flags) && !BlockStateFlagBit.FLUID.isSet(flags)) ? 0xBE
+                : 0xFF;
         if (bakedSpriteArgb != 0) {
             return (alpha << 24) | (bakedSpriteArgb & 0xFFFFFF);
         }

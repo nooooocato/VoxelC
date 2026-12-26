@@ -3,9 +3,8 @@ package dev.voxelc.core.vulkan.runtime;
 import dev.voxelc.core.rendergraph.DeferredCloseQueue;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 import java.util.function.ToLongFunction;
@@ -49,6 +48,21 @@ public final class RingStagingBelt implements AutoCloseable {
         void flushSlabRange(SlabBuffer slab, long offset, long size);
 
         void cmdCopyRegions(long srcBuffer, long dstBuffer, List<CopyRegion> regions);
+
+        /** Zero-allocation primitive-array overload for production Vulkan copy submission. */
+        default void cmdCopyRegions(
+                long srcBuffer,
+                long dstBuffer,
+                long[] srcOffsets,
+                long[] dstOffsets,
+                long[] sizes,
+                int count) {
+            List<CopyRegion> list = new ArrayList<>(count);
+            for (int i = 0; i < count; i++) {
+                list.add(new CopyRegion(srcOffsets[i], dstOffsets[i], sizes[i]));
+            }
+            cmdCopyRegions(srcBuffer, dstBuffer, list);
+        }
     }
 
     private record OverflowCopy(long srcBuffer, long dstBuffer, CopyRegion region) {
@@ -60,14 +74,66 @@ public final class RingStagingBelt implements AutoCloseable {
     }
 
     private static final class DstRegionList {
-        final List<CopyRegion> regions = new ArrayList<>();
+        long[] srcOffsets = new long[8];
+        long[] dstOffsets = new long[8];
+        long[] sizes = new long[8];
+        int count;
         long maxDstEnd;
+
+        void clear() {
+            count = 0;
+            maxDstEnd = 0L;
+        }
+
+        void ensureCapacity(int minCap) {
+            if (minCap <= srcOffsets.length) {
+                return;
+            }
+            int next = Math.max(minCap, srcOffsets.length << 1);
+            srcOffsets = Arrays.copyOf(srcOffsets, next);
+            dstOffsets = Arrays.copyOf(dstOffsets, next);
+            sizes = Arrays.copyOf(sizes, next);
+        }
+
+        void append(long srcOff, long dstOff, long len) {
+            ensureCapacity(count + 1);
+            int idx = count++;
+            srcOffsets[idx] = srcOff;
+            dstOffsets[idx] = dstOff;
+            sizes[idx] = len;
+        }
+
+        void insertAt(int idx, long srcOff, long dstOff, long len) {
+            ensureCapacity(count + 1);
+            int tail = count - idx;
+            if (tail > 0) {
+                System.arraycopy(srcOffsets, idx, srcOffsets, idx + 1, tail);
+                System.arraycopy(dstOffsets, idx, dstOffsets, idx + 1, tail);
+                System.arraycopy(sizes, idx, sizes, idx + 1, tail);
+            }
+            srcOffsets[idx] = srcOff;
+            dstOffsets[idx] = dstOff;
+            sizes[idx] = len;
+            count++;
+        }
+
+        void removeAt(int idx) {
+            int last = --count;
+            int tail = last - idx;
+            if (tail > 0) {
+                System.arraycopy(srcOffsets, idx + 1, srcOffsets, idx, tail);
+                System.arraycopy(dstOffsets, idx + 1, dstOffsets, idx, tail);
+                System.arraycopy(sizes, idx + 1, sizes, idx, tail);
+            }
+        }
     }
 
     private final long slabBytes;
     private final SlabOps ops;
     private final SlabBuffer[] slabs = new SlabBuffer[FRAMES_IN_FLIGHT];
-    private final Map<Long, DstRegionList> slabCopiesByDst = new LinkedHashMap<>();
+    private long[] dstBufferHandles = new long[16];
+    private DstRegionList[] dstRegionLists = new DstRegionList[16];
+    private int dstCount;
     private final List<OverflowCopy> overflowCopies = new ArrayList<>();
     private final List<SlabBuffer> activeOverflowBuffers = new ArrayList<>();
     private final DeferredCloseQueue<AutoCloseable> retiredOverflow = new DeferredCloseQueue<>(FRAMES_IN_FLIGHT);
@@ -77,6 +143,9 @@ public final class RingStagingBelt implements AutoCloseable {
     private long pendingBytes;
     private long lastFlushedBytes;
     private int lastFlushedOverflowCount;
+    private long overlapScanCount;
+    private long currentFlushOverlapScanCount;
+    private long lastFlushedOverlapScanCount;
     private boolean closed;
 
     /**
@@ -122,12 +191,13 @@ public final class RingStagingBelt implements AutoCloseable {
             }
             addCoalescedRegion(dstBuffer, alignedHead, dstOffset, len);
         } else {
-            if (!slabCopiesByDst.isEmpty()) {
-                DstRegionList list = slabCopiesByDst.get(dstBuffer);
-                if (list != null && dstOffset < list.maxDstEnd) {
-                    carveOutOverlap(list.regions, dstOffset, dstEnd);
-                    if (list.regions.isEmpty()) {
-                        slabCopiesByDst.remove(dstBuffer);
+            int dstIdx = findDstIndex(dstBuffer);
+            if (dstIdx >= 0) {
+                DstRegionList list = dstRegionLists[dstIdx];
+                if (dstOffset < list.maxDstEnd) {
+                    carveOutOverlap(list, dstOffset, dstEnd);
+                    if (list.count == 0) {
+                        list.maxDstEnd = 0L;
                     }
                 }
             }
@@ -153,25 +223,29 @@ public final class RingStagingBelt implements AutoCloseable {
         retiredOverflow.drainExpired(frameIndex);
         lastFlushedBytes = pendingBytes;
         lastFlushedOverflowCount = activeOverflowBuffers.size();
-        if (slabCopiesByDst.isEmpty() && overflowCopies.isEmpty() && activeOverflowBuffers.isEmpty()) {
+        lastFlushedOverlapScanCount = currentFlushOverlapScanCount;
+        currentFlushOverlapScanCount = 0L;
+        if (dstCount == 0 && overflowCopies.isEmpty() && activeOverflowBuffers.isEmpty()) {
             pendingBytes = 0L;
             return 0;
         }
 
         int copyCommands = 0;
-        if (!slabCopiesByDst.isEmpty()) {
+        if (dstCount > 0) {
             SlabBuffer slab = slabs[activeSlot];
             if (headOffset > 0L) {
                 ops.flushSlabRange(slab, 0L, headOffset);
             }
-            for (Map.Entry<Long, DstRegionList> entry : slabCopiesByDst.entrySet()) {
-                List<CopyRegion> regions = entry.getValue().regions;
-                if (!regions.isEmpty()) {
-                    ops.cmdCopyRegions(slab.buffer(), entry.getKey(), regions);
+            for (int i = 0; i < dstCount; i++) {
+                DstRegionList list = dstRegionLists[i];
+                if (list.count > 0) {
+                    ops.cmdCopyRegions(
+                            slab.buffer(), dstBufferHandles[i],
+                            list.srcOffsets, list.dstOffsets, list.sizes, list.count);
                     copyCommands++;
                 }
             }
-            slabCopiesByDst.clear();
+            clearSlabCopies();
         }
 
         for (OverflowCopy oc : overflowCopies) {
@@ -201,39 +275,116 @@ public final class RingStagingBelt implements AutoCloseable {
         return lastFlushedOverflowCount;
     }
 
+    /** Returns the cumulative number of {@code carveOutOverlap} scans invoked across this belt's lifetime. */
+    public long overlapScanCount() {
+        return overlapScanCount;
+    }
+
+    /** Returns the number of {@code carveOutOverlap} scans invoked during the most recent {@link #flush(long)} cycle. */
+    public long lastFlushedOverlapScanCount() {
+        return lastFlushedOverlapScanCount;
+    }
+
+    private int findDstIndex(long dstBuffer) {
+        long[] handles = this.dstBufferHandles;
+        int n = this.dstCount;
+        for (int i = 0; i < n; i++) {
+            if (handles[i] == dstBuffer) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private DstRegionList getOrCreateDstList(long dstBuffer) {
+        int idx = findDstIndex(dstBuffer);
+        if (idx >= 0) {
+            return dstRegionLists[idx];
+        }
+        int n = dstCount;
+        if (n == dstBufferHandles.length) {
+            int nextCap = n << 1;
+            dstBufferHandles = Arrays.copyOf(dstBufferHandles, nextCap);
+            dstRegionLists = Arrays.copyOf(dstRegionLists, nextCap);
+        }
+        DstRegionList list = dstRegionLists[n];
+        if (list == null) {
+            list = new DstRegionList();
+            dstRegionLists[n] = list;
+        } else {
+            list.clear();
+        }
+        dstBufferHandles[n] = dstBuffer;
+        dstCount = n + 1;
+        return list;
+    }
+
+    private void clearSlabCopies() {
+        for (int i = 0; i < dstCount; i++) {
+            dstRegionLists[i].clear();
+        }
+        dstCount = 0;
+    }
+
     private void addCoalescedRegion(long dstBuffer, long srcOffset, long dstOffset, long len) {
-        DstRegionList list = slabCopiesByDst.computeIfAbsent(dstBuffer, _ -> new DstRegionList());
+        DstRegionList list = getOrCreateDstList(dstBuffer);
         long dstEnd = dstOffset + len;
         if (dstOffset < list.maxDstEnd) {
-            carveOutOverlap(list.regions, dstOffset, dstEnd);
+            carveOutOverlap(list, dstOffset, dstEnd);
         }
-        List<CopyRegion> regions = list.regions;
-        if (!regions.isEmpty()) {
-            CopyRegion prev = regions.getLast();
-            if (prev.srcOffset() + prev.size() == srcOffset
-                    && prev.dstOffset() + prev.size() == dstOffset) {
-                regions.set(regions.size() - 1,
-                        new CopyRegion(prev.srcOffset(), prev.dstOffset(), prev.size() + len));
-                list.maxDstEnd = Math.max(list.maxDstEnd, dstEnd);
+        int n = list.count;
+        if (n > 0) {
+            int last = n - 1;
+            long prevSize = list.sizes[last];
+            if (list.srcOffsets[last] + prevSize == srcOffset
+                    && list.dstOffsets[last] + prevSize == dstOffset) {
+                list.sizes[last] = prevSize + len;
+                if (dstEnd > list.maxDstEnd) {
+                    list.maxDstEnd = dstEnd;
+                }
                 return;
             }
         }
-        regions.add(new CopyRegion(srcOffset, dstOffset, len));
-        list.maxDstEnd = Math.max(list.maxDstEnd, dstEnd);
+        list.append(srcOffset, dstOffset, len);
+        if (dstEnd > list.maxDstEnd) {
+            list.maxDstEnd = dstEnd;
+        }
     }
 
-    private static void carveOutOverlap(List<CopyRegion> regions, long cutStart, long cutEnd) {
-        carveOutIntervals(
-                regions,
-                -1L,
-                cutStart,
-                cutEnd,
-                null,
-                r -> r,
-                (_, srcOff, dstOff, size) -> new CopyRegion(srcOff, dstOff, size));
+    private void carveOutOverlap(DstRegionList list, long cutStart, long cutEnd) {
+        overlapScanCount++;
+        currentFlushOverlapScanCount++;
+        for (int i = 0; i < list.count; ) {
+            long rStart = list.dstOffsets[i];
+            long rEnd = rStart + list.sizes[i];
+            if (rEnd <= cutStart || rStart >= cutEnd) {
+                i++;
+                continue;
+            }
+            long rSrc = list.srcOffsets[i];
+            boolean hasLeft = rStart < cutStart;
+            boolean hasRight = rEnd > cutEnd;
+            if (hasLeft && hasRight) {
+                list.sizes[i] = cutStart - rStart;
+                list.insertAt(i + 1, rSrc + (cutEnd - rStart), cutEnd, rEnd - cutEnd);
+                i += 2;
+            } else if (hasLeft) {
+                list.sizes[i] = cutStart - rStart;
+                i++;
+            } else if (hasRight) {
+                list.srcOffsets[i] = rSrc + (cutEnd - rStart);
+                list.dstOffsets[i] = cutEnd;
+                list.sizes[i] = rEnd - cutEnd;
+                i++;
+            } else {
+                list.removeAt(i);
+            }
+        }
     }
 
     private void carveOutOverflowOverlap(long dstBuffer, long cutStart, long cutEnd) {
+        overlapScanCount++;
+        currentFlushOverlapScanCount++;
         carveOutIntervals(
                 overflowCopies,
                 dstBuffer,
@@ -322,7 +473,7 @@ public final class RingStagingBelt implements AutoCloseable {
             return;
         }
         closed = true;
-        slabCopiesByDst.clear();
+        clearSlabCopies();
         for (SlabBuffer buf : activeOverflowBuffers) {
             ops.destroyBuffer(buf);
         }

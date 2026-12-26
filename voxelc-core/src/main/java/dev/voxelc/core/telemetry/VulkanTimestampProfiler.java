@@ -110,12 +110,14 @@ public final class VulkanTimestampProfiler {
     }
 
     private static final double NANOS_PER_MS = 1_000_000.0;
+    private static final GpuPassId[] ALL_PASSES = GpuPassId.values();
 
     private final float timestampPeriodNs;
     private final long[] slotFrameIndex = new long[FRAMES_IN_FLIGHT];
     private final int[] slotWrittenPassMask = new int[FRAMES_IN_FLIGHT];
     private final boolean[] slotActive = new boolean[FRAMES_IN_FLIGHT];
     private final long[] scratchResults = new long[QUERIES_PER_FRAME * 2];
+    private final double[] scratchTimings = new double[FrameTelemetryRecord.PASS_COUNT];
 
     /** Creates a timestamp profiler with the physical device's {@code limits.timestampPeriod} (ns/tick). */
     public VulkanTimestampProfiler(float timestampPeriodNs) {
@@ -202,13 +204,13 @@ public final class VulkanTimestampProfiler {
 
         int writtenMask = slotWrittenPassMask[slot];
         int measuredMask = 0;
-        double[] timings = new double[FrameTelemetryRecord.PASS_COUNT];
+        double[] timings = scratchTimings;
         Arrays.fill(timings, Double.NaN);
 
         double disjointSumMs = 0.0;
         boolean anyDisjointMeasured = false;
 
-        for (GpuPassId pass : GpuPassId.values()) {
+        for (GpuPassId pass : ALL_PASSES) {
             if (!pass.hasHardwareQueries() || (writtenMask & pass.bit()) == 0) {
                 continue;
             }

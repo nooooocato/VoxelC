@@ -1,6 +1,6 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import net.minecraft.core.SectionPos;
 import org.junit.jupiter.api.Test;
 

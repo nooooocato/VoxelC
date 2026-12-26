@@ -3,7 +3,7 @@ package dev.voxelc.debug.core.offline;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import dev.voxelc.core.lod.VclodV5SegmentFormat;
+import dev.voxelc.lod.VclodV5SegmentFormat;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -53,6 +53,8 @@ public final class VclodOfflineHttpRouter {
                     Path pngOut = outRaw.isEmpty() ? null : Path.of(outRaw);
                     yield VclodOfflineAnalyzer.exportMapJsonAndPng(index, pngOut);
                 }
+                case "delta-histogram", "delta_histogram" ->
+                        VclodOfflineAnalyzer.analyzeDeltaHistogram(index).toJson();
                 default -> errorJson("UNSUPPORTED_OFFLINE_OP", "Unknown offline inspect op: " + safeOp);
             };
         } catch (IllegalArgumentException ex) {

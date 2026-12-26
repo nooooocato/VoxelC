@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.core.meshing.SectionSnapshot;
-import dev.voxelc.core.meshing.VoxelCoords;
+import dev.voxelc.schema.meshing.SectionSnapshot;
+import dev.voxelc.schema.meshing.VoxelCoords;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;

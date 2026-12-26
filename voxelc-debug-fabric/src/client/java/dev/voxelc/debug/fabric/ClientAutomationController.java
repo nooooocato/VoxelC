@@ -15,7 +15,7 @@ import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.automation.AutomationHostBridge;
 import dev.voxelc.api.host.HostClientPort;
 import dev.voxelc.core.arena.Stream1LodClassAudit;
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.debug.core.offline.VclodOfflineHttpRouter;
 import dev.voxelc.debug.fabric.repro.ClientReproExportService;
@@ -24,21 +24,21 @@ import dev.voxelc.debug.fabric.xray.ClientLodInspectService;
 import dev.voxelc.debug.fabric.xray.ClientPixelXRayService;
 import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.Options;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.chunk.CompiledSectionMesh;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.LightLayer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.util.vma.Vma;
 import org.lwjgl.util.vma.VmaTotalStatistics;
 import org.lwjgl.vulkan.VkDevice;
 
-import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadInfo;
 import java.lang.management.ThreadMXBean;
@@ -48,6 +48,8 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
@@ -81,6 +83,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private final IdleFpsThrottle idleThrottle;
     private final InspectionFreeCamController freeCamController;
     private final ClientLodInspectService lodInspectService;
+    private final FlightRecorder flightRecorder = new FlightRecorder();
+    private final StwGcTelemetryTracker stwGcTracker = new StwGcTelemetryTracker();
     private final AtomicInteger pendingFramerateLimit = new AtomicInteger(-1);
 
     private IntegratedServer lastStabilizedAutoTestServer;
@@ -103,7 +107,9 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private volatile long cachedVmaAllocatedBytes;
     private volatile boolean cachedEnableVsync;
     private volatile int cachedMaxFps;
+    private volatile boolean cachedCameraUnderSolidRoof;
     private long lastHorizonHoleScanFrame = -1L;
+    private int trailSampleTick;
 
     /**
      * Creates an instance-scoped automation controller owned by {@code VoxelCClientRuntime}.
@@ -153,7 +159,21 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             HostClientPort hostClientPort,
             LongSupplier idleClockMs) {
         this(bootConfig, gameDir, controlController, terrainCoordinator, shaderManager,
-                framePipeline, hostClientPort, null, null, idleClockMs);
+                framePipeline, hostClientPort, null, null, idleClockMs, null);
+    }
+
+    ClientAutomationController(
+            AutomationBootConfig bootConfig,
+            Path gameDir,
+            VoxelCControlController controlController,
+            TerrainCoordinator terrainCoordinator,
+            ShaderPipelineManager shaderManager,
+            ClientFramePipeline framePipeline,
+            HostClientPort hostClientPort,
+            WorldPuppetController.WorldAuthorityAdapter authorityOverride) {
+        this(bootConfig, gameDir, controlController, terrainCoordinator, shaderManager,
+                framePipeline, hostClientPort, null, null,
+                () -> System.nanoTime() / 1_000_000L, authorityOverride);
     }
 
     private ClientAutomationController(
@@ -167,6 +187,22 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             CrosshairRenderInspector crosshairInspector,
             ResourcePackAssetContext resourcePackAssets,
             LongSupplier idleClockMs) {
+        this(bootConfig, gameDir, controlController, terrainCoordinator, shaderManager,
+                framePipeline, hostClientPort, crosshairInspector, resourcePackAssets, idleClockMs, null);
+    }
+
+    private ClientAutomationController(
+            AutomationBootConfig bootConfig,
+            Path gameDir,
+            VoxelCControlController controlController,
+            TerrainCoordinator terrainCoordinator,
+            ShaderPipelineManager shaderManager,
+            ClientFramePipeline framePipeline,
+            HostClientPort hostClientPort,
+            CrosshairRenderInspector crosshairInspector,
+            ResourcePackAssetContext resourcePackAssets,
+            LongSupplier idleClockMs,
+            WorldPuppetController.WorldAuthorityAdapter authorityOverride) {
         this.bootConfig = Objects.requireNonNull(bootConfig, "bootConfig");
         this.controlController = Objects.requireNonNull(controlController, "controlController");
         this.terrainCoordinator = Objects.requireNonNull(terrainCoordinator, "terrainCoordinator");
@@ -187,7 +223,9 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         this.vvlTracker = new VvlErrorTracker(
                 gameDir != null ? gameDir.resolve("logs").resolve("latest.log") : null);
         this.puppetController = new WorldPuppetController(
-                new MinecraftWorldAuthorityAdapter(this.controlController));
+                authorityOverride != null
+                        ? authorityOverride
+                        : new MinecraftWorldAuthorityAdapter(this.controlController));
         this.testbenchBuilder = new RenderTestbenchBuilder(this.puppetController);
         this.bookmarkStore = new BookmarkStore(gameDir);
         if (!bootConfig.isFlatPreset()) {
@@ -201,6 +239,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         this.frameVramAuditService = new ClientFrameVramAuditService(
                 this.framePipeline, this.captureService::captureCoordinator);
         this.captureService.setDiagnosticCollaborators(this::statusJson, () -> this.pixelXRayService);
+        this.captureService.setAutomationHost(this);
         this.reproExportService = new ClientReproExportService(
                 gameDir, this.framePipeline, this.captureService::captureCoordinator, resourcePackAssets);
         this.actionDispatcher = new AutomationActionDispatcher(this);
@@ -313,20 +352,47 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         return actionDispatcher.submitClientCommandAsync(actionName, task);
     }
 
-    /** Saves the current camera pose (FreeCam when active, else player) as a named bookmark. */
+    /** Saves the current camera pose and inspection state (anchor, Freeze, FreeCam, filter) as a named bookmark. */
     public String saveCurrentBookmark(Minecraft mc, String name) {
         if (mc == null || mc.player == null) {
             return "Cannot save bookmark: no player in world";
         }
-        boolean fromFreeCam = freeCamController.isActive();
-        PoseLockState.PoseSpec pose = freeCamController.resolveBookmarkPose(mc);
-        String desc = fromFreeCam ? "Saved in-game (FreeCam)" : "Saved in-game";
-        bookmarkStore.put(new BookmarkStore.SceneBookmark(name, desc, pose, currentHeldItemId(mc)));
+        var p = mc.player;
+        double eyeOffset = p.getEyeY() - p.getY();
+        return saveBookmarkWithPlayerPose(
+                name, p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot(), eyeOffset, currentHeldItemId(mc));
+    }
+
+    String saveBookmarkWithPlayerPose(
+            String name,
+            double playerX,
+            double playerY,
+            double playerZ,
+            float playerYaw,
+            float playerPitch,
+            double eyeOffset,
+            String heldItemId) {
+        BookmarkStore.InspectionState inspectionState = freeCamController.captureBookmarkInspectionState(
+                playerX, playerY, playerZ, playerYaw, playerPitch);
+        PoseLockState.PoseSpec pose = inspectionState.freecamEnabled() && inspectionState.freecamPose() != null
+                ? PoseLockState.PoseSpec.simple(
+                        inspectionState.freecamPose().x(),
+                        inspectionState.freecamPose().y() - eyeOffset,
+                        inspectionState.freecamPose().z(),
+                        inspectionState.freecamPose().yaw(),
+                        inspectionState.freecamPose().pitch())
+                : PoseLockState.PoseSpec.simple(playerX, playerY, playerZ, playerYaw, playerPitch);
+        String desc = inspectionState.freecamEnabled()
+                ? "Saved in-game (FreeCam)"
+                : (inspectionState.streamingFrozen() ? "Saved in-game (Frozen)" : "Saved in-game");
+        bookmarkStore.put(new BookmarkStore.SceneBookmark(
+                name, desc, pose, heldItemId, inspectionState));
         return String.format(
                 Locale.ROOT,
-                "Saved bookmark '%s' @ (%.1f, %.1f, %.1f) yaw=%.1f pitch=%.1f%s",
+                "Saved bookmark '%s' @ (%.1f, %.1f, %.1f) yaw=%.1f pitch=%.1f%s%s",
                 name, pose.x(), pose.y(), pose.z(), pose.yaw(), pose.pitch(),
-                fromFreeCam ? " [FreeCam]" : "");
+                inspectionState.streamingFrozen() ? " [Frozen]" : "",
+                inspectionState.freecamEnabled() ? " [FreeCam]" : "");
     }
 
     /** Quick-saves a timestamped bookmark on {@code F6} and notifies the player in chat + actionbar. */
@@ -339,22 +405,153 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
     }
 
-    /** Teleports and locks pose to a saved bookmark by {@code name}. */
+    /** Teleports and locks pose to a saved bookmark by {@code name}, restoring Freeze/FreeCam/Filter state. */
     public String gotoBookmark(String name) {
         var found = bookmarkStore.get(name);
         if (found.isEmpty()) {
             return "Bookmark not found: " + name;
         }
         BookmarkStore.SceneBookmark bm = found.get();
-        steadyCoordinator.markWorldMutated();
-        WorldPuppetController.ActionOutcome res = puppetController.applyPoseLock(bm.pose());
+        BookmarkStore.InspectionState ins = bm.inspectionState();
+        WorldPuppetController.ActionOutcome res = prepareAndTeleportToBookmark(bm, ins);
         if (!res.ok()) {
             return "Failed goto '" + name + "': " + res.message();
         }
-        if (!bm.heldItemSpec().isBlank()) {
+        freeCamController.applyBookmarkInspectionState(ins, bm.pose());
+        return formatBookmarkGotoMessage(bm, ins);
+    }
+
+    /**
+     * Asynchronously teleports to a saved bookmark, deferring {@code streamingFrozen=true} until
+     * anchor chunks converge when teleporting far or starting cold (freezing immediately when already
+     * loaded nearby).
+     */
+    public CompletableFuture<String> gotoBookmarkAsync(String name) {
+        return gotoBookmarkAsync(
+                name,
+                () -> safeMinecraft() != null,
+                this::terrainPendingCount,
+                framePipeline::residentSections,
+                100L,
+                15_000L);
+    }
+
+    CompletableFuture<String> gotoBookmarkAsync(
+            String name,
+            BooleanSupplier hasLiveLoop,
+            IntSupplier pendingSupplier,
+            IntSupplier residentSupplier,
+            long pollIntervalMs,
+            long maxWaitMs) {
+        var found = bookmarkStore.get(name);
+        if (found.isEmpty()) {
+            return CompletableFuture.completedFuture("Bookmark not found: " + name);
+        }
+        BookmarkStore.SceneBookmark bm = found.get();
+        BookmarkStore.InspectionState ins = bm.inspectionState();
+        boolean hasInspectionMode = ins != null && (ins.freecamEnabled() || ins.streamingFrozen());
+        PoseLockState.PoseSpec targetPlayerPose = hasInspectionMode ? ins.playerAnchorPose() : bm.pose();
+        boolean nearbyBefore = isPoseNearbyCurrentCamera(targetPlayerPose, 32.0);
+        WorldPuppetController.ActionOutcome res = prepareAndTeleportToBookmark(bm, ins);
+        if (!res.ok()) {
+            return CompletableFuture.completedFuture("Failed goto '" + name + "': " + res.message());
+        }
+        boolean needsWarmup = ins != null
+                && ins.streamingFrozen()
+                && hasLiveLoop.getAsBoolean()
+                && !(nearbyBefore
+                        && pendingSupplier.getAsInt() == 0
+                        && residentSupplier.getAsInt() > 0
+                        && !framePipeline.isHorizonNearPending());
+        if (!needsWarmup) {
+            freeCamController.applyBookmarkInspectionState(ins, bm.pose());
+            return CompletableFuture.completedFuture(formatBookmarkGotoMessage(bm, ins));
+        }
+        freeCamController.applyBookmarkRenderFilter(ins);
+        return CompletableFuture.supplyAsync(() -> {
+            long initialDelayMs = Math.min(250L, Math.max(0L, pollIntervalMs * 2L));
+            if (initialDelayMs > 0L) {
+                sleepQuietly(initialDelayMs);
+            }
+            long deadline = System.nanoTime() + Math.max(0L, maxWaitMs) * 1_000_000L;
+            while (!closed && System.nanoTime() < deadline) {
+                if (residentSupplier.getAsInt() > 0
+                        && pendingSupplier.getAsInt() == 0
+                        && !framePipeline.isHorizonNearPending()) {
+                    break;
+                }
+                sleepQuietly(Math.max(1L, pollIntervalMs));
+            }
+            if (!closed) {
+                Minecraft mc = safeMinecraft();
+                Runnable apply = () -> {
+                    if (!closed) {
+                        freeCamController.applyBookmarkInspectionState(ins, bm.pose());
+                    }
+                };
+                if (mc != null && !mc.isSameThread()) {
+                    mc.submit(apply).join();
+                } else {
+                    apply.run();
+                }
+            }
+            return formatBookmarkGotoMessage(bm, ins);
+        }, ClientCaptureService.IO_EXECUTOR);
+    }
+
+    private WorldPuppetController.ActionOutcome prepareAndTeleportToBookmark(
+            BookmarkStore.SceneBookmark bm,
+            BookmarkStore.InspectionState ins) {
+        boolean hasInspectionMode = ins != null && (ins.freecamEnabled() || ins.streamingFrozen());
+        PoseLockState.PoseSpec targetPlayerPose = hasInspectionMode ? ins.playerAnchorPose() : bm.pose();
+        freeCamController.prepareForBookmarkGoto();
+        steadyCoordinator.markWorldMutated();
+        WorldPuppetController.ActionOutcome res = puppetController.applyPoseLock(targetPlayerPose);
+        if (res.ok() && !bm.heldItemSpec().isBlank()) {
             puppetController.equipItem(bm.heldItemSpec());
         }
-        return "Locked pose to bookmark '" + bm.id() + "'";
+        return res;
+    }
+
+    private static String formatBookmarkGotoMessage(
+            BookmarkStore.SceneBookmark bm,
+            BookmarkStore.InspectionState ins) {
+        return "Locked pose to bookmark '" + bm.id() + "'"
+                + (ins != null && ins.freecamEnabled() ? " [FreeCam]" : "");
+    }
+
+    private boolean isPoseNearbyCurrentCamera(PoseLockState.PoseSpec target, double maxHorizontalDist) {
+        if (target == null) {
+            return false;
+        }
+        double maxSq = maxHorizontalDist * maxHorizontalDist;
+        Minecraft mc = safeMinecraft();
+        if (mc != null && mc.player != null) {
+            double dx = mc.player.getX() - target.x();
+            double dz = mc.player.getZ() - target.z();
+            return (dx * dx + dz * dz) <= maxSq;
+        }
+        PoseLockState.PoseSpec locked = puppetController.poseLockState().activePose();
+        if (locked != null) {
+            double dx = locked.x() - target.x();
+            double dz = locked.z() - target.z();
+            return (dx * dx + dz * dz) <= maxSq;
+        }
+        var cam = framePipeline != null ? framePipeline.frameContext().cameraFrame() : null;
+        if (cam != null) {
+            double dx = cam.camPosX() - target.x();
+            double dz = cam.camPosZ() - target.z();
+            return (dx * dx + dz * dz) <= maxSq;
+        }
+        return false;
+    }
+
+    private static void sleepQuietly(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException _) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** Applies a built-in multi-scenario environment preset by {@code presetId}. */
@@ -446,8 +643,9 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             savedEnableVsync = mc.options.enableVsync().get();
             savedFramerateLimit = mc.options.framerateLimit().get();
             savedInactivityFpsLimit = mc.options.inactivityFpsLimit().get();
+            mc.options.onboardAccessibility = false;
             mc.options.enableVsync().set(false);
-            mc.options.framerateLimit().set(Options.UNLIMITED_FRAMERATE_CUTOFF);
+            mc.options.framerateLimit().set(bootConfig.activeFpsTarget());
             mc.options.inactivityFpsLimit().set(InactivityFpsLimit.MINIMIZED);
             idleThrottle.touchActivity();
         }
@@ -455,6 +653,9 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         refreshClientSnapshot(mc);
         String worldName = cachedActiveWorldName;
         instanceDiscovery.updateWorldName(worldName);
+        if (cachedWorldLoaded && cachedPlayerReady && (++trailSampleTick % 10) == 0) {
+            frameVramAuditService.recordLiveColumnTrail(mc, worldName);
+        }
 
         IntegratedServer server = mc.getSingleplayerServer();
         if (server != null
@@ -480,6 +681,26 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 && !isShaderOrTerrainBusy();
         idleThrottle.evaluateTick(canThrottle);
         syncPendingFramerateOnRenderThread(mc);
+        if (flightRecorder.isRecording() && mc.player != null) {
+            boolean fc = freeCamController.isActive();
+            double fx = fc ? freeCamController.state().x() : mc.player.getX();
+            double fy = fc ? freeCamController.state().y() : mc.player.getY();
+            double fz = fc ? freeCamController.state().z() : mc.player.getZ();
+            float fyaw = fc ? freeCamController.state().yaw() : mc.player.getYRot();
+            float fpitch = fc ? freeCamController.state().pitch() : mc.player.getXRot();
+            flightRecorder.sampleIfDue(System.nanoTime() / 1_000_000L, fx, fy, fz, fyaw, fpitch);
+        }
+    }
+
+    /**
+     * Exact Stage-2 entry hook invoked immediately before {@code frameIntervalMs} is sampled for
+     * {@code frameIndex}, keeping STW GC pause deltas strictly aligned to the same
+     * {@code [Stage2_start(F-1), Stage2_start(F)]} wall-clock window as {@code frameIntervalMs[F]}.
+     */
+    public void onBeforeFrameIntervalSample(long frameIndex) {
+        if (!closed) {
+            stwGcTracker.sampleFrame(frameIndex);
+        }
     }
 
     /**
@@ -498,6 +719,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             vvlTracker.attachDebugMessengerIfSupported(vkDevice);
         }
         refreshClientSnapshot(mc);
+        stwGcTracker.sampleFrameIfNotSampled(framePipeline.frameIndex());
         captureService.recordFrameUploadFlag(uploadedThisFrame);
         FrameContext ctx = framePipeline.frameContext();
         int effectiveTerrainPending = controlController.viewMode().isEnabled() ? terrainPendingFastCheck() : 0;
@@ -535,9 +757,11 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
         long fi = framePipeline.frameIndex();
         if (loaded) {
-            cachedHorizonPendingNearCount = framePipeline.gpuSession().radialHorizonPendingNearOnlyCount();
-            cachedHorizonOverdueLod1Count = framePipeline.gpuSession().radialHorizonOverdueLod1OnlyCount();
-            cachedHorizonHoleCount = cachedHorizonPendingNearCount;
+            cachedCameraUnderSolidRoof = (framePipeline != null && framePipeline.frameContext().cameraUnderSolidRoof())
+                    || isCameraUnderSolidRoof(mc);
+            cachedHorizonPendingNearCount = 0;
+            cachedHorizonOverdueLod1Count = 0;
+            cachedHorizonHoleCount = 0;
             if (lastHorizonHoleScanFrame < 0L || (fi - lastHorizonHoleScanFrame) >= 15L) {
                 lastHorizonHoleScanFrame = fi;
                 VmaVulkanRuntime rt = framePipeline.gpuSession().runtime();
@@ -552,6 +776,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 }
             }
         } else {
+            cachedCameraUnderSolidRoof = false;
             cachedHorizonHoleCount = 0;
             cachedHorizonPendingNearCount = 0;
             cachedHorizonOverdueLod1Count = 0;
@@ -595,6 +820,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
         out.addProperty("worldLoaded", worldLoaded);
         out.addProperty("playerReady", playerReady);
+        out.addProperty("cameraUnderSolidRoof", cachedCameraUnderSolidRoof);
         out.addProperty("viewportWidth", hostClientPort.viewportWidth());
         out.addProperty("viewportHeight", hostClientPort.viewportHeight());
         out.addProperty("windowIconified", iconified);
@@ -615,6 +841,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             out.addProperty("terrainInFlightCount", terrainCoordinator.currentEpochInFlightCount());
             out.addProperty("terrainPendingUploadCount", terrainCoordinator.pendingUploadCount());
             out.addProperty("terrainDirtyCount", sched.residency().dirtyCount());
+            out.addProperty("terrainHighPrioDirtyCount", sched.residency().highPrioDirtyCount());
             out.addProperty("horizonNearPending", framePipeline.isHorizonNearPending());
             out.addProperty("unlitLoadedColumnsCount", framePipeline.streamDriver().unlitLoadedColumnCount());
             out.addProperty("pressureEvictedCount", sched.residency().pressureEvictedCount());
@@ -625,7 +852,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             out.addProperty("voxelPoolUtilPct", framePipeline.gpuSession().voxelPoolUtilizationPct());
             out.addProperty("generalPoolUtilPct", framePipeline.gpuSession().generalPoolUtilizationPct());
             out.addProperty("lightGridPoolUtilPct", framePipeline.gpuSession().lightGridPoolUtilizationPct());
-            out.addProperty("policyMaxActiveLod", framePipeline.gpuSession().clipmapLodManager().policyTable().maxActiveLod());
+            out.addProperty("policyMaxActiveLod", framePipeline.gpuSession().lodPolicyTable().maxActiveLod());
+            out.addProperty("sprintFovRingChurn", framePipeline.gpuSession().sprintFovChurnCount());
             out.addProperty("arenaPools", framePipeline.gpuSession().arenaPoolSummary());
             if (liveCam != null) {
                 out.add("stream1LodAudit", buildStream1AuditJson(
@@ -719,30 +947,29 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
         host.addProperty("totalAllocatedBytes", allocBytes);
         host.addProperty("voxelcClientAllocatedBytes", voxelcClientAllocBytes);
-        long gcCount = 0L;
-        long gcTimeMs = 0L;
-        StringBuilder gcNames = new StringBuilder();
-        for (GarbageCollectorMXBean gc : ManagementFactory.getGarbageCollectorMXBeans()) {
-            long c = gc.getCollectionCount();
-            long t = gc.getCollectionTime();
-            if (c > 0L) gcCount += c;
-            if (t > 0L) gcTimeMs += t;
-            String n = gc.getName();
-            if (n != null && !n.isBlank()) {
-                if (!gcNames.isEmpty()) gcNames.append('+');
-                gcNames.append(n);
-            }
+        StwGcTelemetryTracker.Snapshot gcSnap = stwGcTracker.snapshot(32);
+        host.addProperty("gcName", gcSnap.stwCollectorNames());
+        host.addProperty("excludedConcurrentGcName", gcSnap.excludedConcurrentNames());
+        host.addProperty("gcCollectionCount", gcSnap.stwCollectionCount());
+        host.addProperty("gcCollectionTimeMs", gcSnap.stwCollectionTimeMs());
+        host.addProperty("stwGcCollectionCount", gcSnap.stwCollectionCount());
+        host.addProperty("stwGcCollectionTimeMs", gcSnap.stwCollectionTimeMs());
+        JsonArray stwEvents = new JsonArray(gcSnap.recentPackedSlots().length);
+        for (long packed : gcSnap.recentPackedSlots()) {
+            JsonObject ev = new JsonObject();
+            ev.addProperty("frameIndex", StwGcTelemetryTracker.unpackFrameIndex(packed));
+            ev.addProperty("durationMs", StwGcTelemetryTracker.unpackDurationMs(packed));
+            ev.addProperty("deltaCount", StwGcTelemetryTracker.unpackDeltaCount(packed));
+            stwEvents.add(ev);
         }
-        host.addProperty("gcName", gcNames.toString());
-        host.addProperty("gcCollectionCount", gcCount);
-        host.addProperty("gcCollectionTimeMs", gcTimeMs);
+        host.add("stwGcRecentEvents", stwEvents);
         host.addProperty("vramUsedBytes", cachedVmaAllocatedBytes);
         var disk = framePipeline.vclodDiskCache();
         host.addProperty("vclodBytesWritten", disk.totalBytesWritten());
         host.addProperty("vclodBytesGenerated", disk.totalBytesGenerated());
         host.addProperty("vclodDiskWrites", disk.totalDiskWrites());
         host.addProperty("vclodDirtyRegions", disk.pendingDirtyRegionCount());
-        host.addProperty("horizonColumnCount", framePipeline.gpuSession().radialHorizonResidentTileCount());
+        host.addProperty("horizonColumnCount", framePipeline.gpuSession().horizonActiveNodeCount());
         host.addProperty("horizonHoleCount", cachedHorizonHoleCount);
         host.addProperty("horizonPendingNearCount", cachedHorizonPendingNearCount);
         host.addProperty("horizonOverdueLod1Count", cachedHorizonOverdueLod1Count);
@@ -784,6 +1011,39 @@ public final class ClientAutomationController implements AutomationHostBridge, A
 
     boolean isTerrainReadyForTakeover() {
         return framePipeline.isTerrainReadyForTakeover();
+    }
+
+    boolean isStreamingFrozen() {
+        return controlController.streamingFreezeState().isFrozen();
+    }
+
+    FlightRecorder flightRecorder() {
+        return flightRecorder;
+    }
+
+    String activeWorldName() {
+        return cachedActiveWorldName;
+    }
+
+    Path flightsDir() {
+        Path base = gameDir != null ? gameDir : Path.of(".");
+        return base.resolve("voxelc-automation").resolve("flights");
+    }
+
+    String stopFlightRecording() {
+        try {
+            return flightRecorder.stop(flightsDir());
+        } catch (java.io.IOException ex) {
+            return "Failed stopping flight recording: " + ex.getMessage();
+        }
+    }
+
+    String listFlightRecordings() {
+        try {
+            return "Flights: " + FlightRecorder.list(flightsDir());
+        } catch (java.io.IOException ex) {
+            return "Failed listing flights: " + ex.getMessage();
+        }
     }
 
     ShaderReloadPrecheck buildReloadPrecheck() {
@@ -957,6 +1217,25 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             }
         }
         return 0;
+    }
+
+    private static boolean isCameraUnderSolidRoof(Minecraft mc) {
+        if (mc == null || mc.level == null || mc.player == null) {
+            return false;
+        }
+        BlockPos eyePos = BlockPos.containing(mc.player.getX(), mc.player.getEyeY(), mc.player.getZ());
+        if (mc.level.canSeeSky(eyePos) || mc.level.getBrightness(LightLayer.SKY, eyePos) > 0) {
+            return false;
+        }
+        int maxY = mc.level.getMaxY();
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos(eyePos.getX(), eyePos.getY() + 1, eyePos.getZ());
+        for (int y = eyePos.getY() + 1; y < maxY; y++) {
+            cursor.setY(y);
+            if (!mc.level.getBlockState(cursor).isAir()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String resolveAnyScreenClass(Minecraft mc) {

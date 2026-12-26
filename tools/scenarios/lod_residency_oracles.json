@@ -1,0 +1,48 @@
+{
+  "name": "lod_residency_oracles",
+  "description": "Track T-1 Phase 3 residency & visibility oracle scenario: sprint FOV ring churn (70<->80.5 deg) and under-roof cave BFS LOD>=1 leak detection.",
+  "defaults": {
+    "rd": 12,
+    "size": "1280x720",
+    "vvl": true,
+    "failFast": true,
+    "exportReproOnFail": false
+  },
+  "steps": [
+    {
+      "id": "overlook_goto",
+      "action": "bookmark",
+      "bookmark": "terrain_overlook",
+      "settle": "pendingZero",
+      "settleTimeoutMs": 15000
+    },
+    {
+      "id": "sprint_fov_churn_probe",
+      "action": "lod-oracle-probe",
+      "oracle": "sprintFovChurn",
+      "reportOnly": true
+    },
+    {
+      "id": "under_roof_cave_bfs_leak_probe",
+      "action": "lod-oracle-probe",
+      "oracle": "underRoofCaveBfsLeak",
+      "reportOnly": true
+    },
+    {
+      "id": "post_residency_oracles_audit",
+      "action": "frame-audit",
+      "label": "lod_residency_oracles_post",
+      "checks": [
+        "zeroHoles",
+        "zeroInsideRdMacro",
+        "zeroBlackSections",
+        "maxActiveLod",
+        "zeroStaleLod0",
+        "zeroMixedLod",
+        "zeroInsideRdEvicted",
+        "zeroVvl",
+        "zeroLocalMem"
+      ]
+    }
+  ]
+}

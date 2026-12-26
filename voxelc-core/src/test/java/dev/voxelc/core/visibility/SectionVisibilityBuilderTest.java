@@ -1,10 +1,12 @@
 package dev.voxelc.core.visibility;
 
+import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
+
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
-import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.meshing.VoxelCoords;
+import dev.voxelc.schema.layout.QuadDirection;
+import dev.voxelc.schema.meshing.VoxelCoords;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
 import org.junit.jupiter.api.Test;
 

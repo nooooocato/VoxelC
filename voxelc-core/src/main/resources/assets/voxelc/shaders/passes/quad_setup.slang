@@ -81,7 +81,8 @@ void loadSectionDirRanges(
     let maxEdge = max(0.0, extent - lodScale);
     let xStart = (originCamRel.x + minEdge <= bob) ? 0u : e0;
     let xEnd = (originCamRel.x + maxEdge >= -bob) ? e1 : e0;
-    let yStart = (originCamRel.y + minEdge <= bob) ? e1 : e2;
+    let submergedMacro = (g_LodScale > 0.0) && ((uFrame.binAndDebug.z & FRAME_FLAG_CAMERA_SUBMERGED) != 0u);
+    let yStart = (submergedMacro || (originCamRel.y + minEdge <= bob)) ? e1 : e2;
     let yEnd = (originCamRel.y + maxEdge >= -bob) ? e3 : e2;
     let zStart = (originCamRel.z + minEdge <= bob) ? e3 : e4;
     let zEnd = (originCamRel.z + maxEdge >= -bob) ? e5 : e4;
@@ -210,7 +211,9 @@ void processStream0Quad(
     size.y = select((dir != 2u) & (dir != 3u), max(0.125, size.y - dropMeters + floorSkirtMeters), size.y);
 
     let quadOrigin = secOrigin + anchor;
-    if (!isAxialFrontFacing(dir, quadOrigin, uFrame.timingAndClip.z))
+    let allowSubmergedWater = isMacro && (dir == 2u) && isQuadMacroFluidInset(q)
+        && ((uFrame.binAndDebug.z & FRAME_FLAG_CAMERA_SUBMERGED) != 0u);
+    if (!allowSubmergedWater && !isAxialFrontFacing(dir, quadOrigin, uFrame.timingAndClip.z))
     {
         return;
     }

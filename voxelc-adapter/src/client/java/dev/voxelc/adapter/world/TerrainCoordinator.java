@@ -2,7 +2,7 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
-import dev.voxelc.core.lod.PackedSectionPayload;
+import dev.voxelc.lod.PackedSectionPayload;
 import dev.voxelc.core.streaming.SectionSourceKind;
 
 import java.util.ArrayList;
@@ -11,6 +11,9 @@ import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -63,6 +66,8 @@ public final class TerrainCoordinator implements AutoCloseable {
 
     /** Hard cap on queued {@code LANE_CODEC} live {@code LOD 1} archive tasks (~360 chunks headroom under fast flight). */
     public static final int MAX_QUEUED_CODEC_TASKS = 4096;
+    /** Dedicated burst ceiling for last-chance unloading-chunk {@code LANE_CODEC} archival before MC drops the chunk. */
+    public static final int MAX_UNLOAD_CODEC_TASKS = MAX_QUEUED_CODEC_TASKS * 2;
 
     /**
      * Section extraction result queued for GPU upload.
@@ -214,6 +219,16 @@ public final class TerrainCoordinator implements AutoCloseable {
 
     private final AtomicInteger outOfFrustumThisFrame = new AtomicInteger(0);
     private volatile boolean closed;
+    private final LongSupplier epochSupplier = worldEpoch::get;
+    private final BooleanSupplier closedSupplier = () -> closed;
+    private final Runnable pumpQueuedCallback = this::pumpQueuedSections;
+    private final Consumer<QueuedSection> decrementTrackedConsumer =
+            q -> uploadQueues.decrementTracked(q.epoch(), q.sectionX(), q.sectionY(), q.sectionZ());
+    private final Consumer<QueuedSection> notifyDroppedConsumer =
+            q -> uploadQueues.notifySectionDropped(q.sectionX(), q.sectionY(), q.sectionZ());
+    private final Consumer<QueuedSection> incrementTrackedConsumer =
+            q -> uploadQueues.incrementTracked(
+                    q.epoch(), new SectionCoordKey(q.sectionX(), q.sectionY(), q.sectionZ()));
 
     /**
      * Creates a coordinator backed by a unified priority {@code voxelc-mesher-*} pool capped at
@@ -366,7 +381,7 @@ public final class TerrainCoordinator implements AutoCloseable {
      * Purges all queued, completed, and in-flight entries for unloaded chunk column {@code (chunkX, chunkZ)}
      * and removes per-section sequence map entries so stale workers neither resurrect chunks nor leak memory.
      */
-    public synchronized void onChunkUnload(int chunkX, int chunkZ) {
+    public void onChunkUnload(int chunkX, int chunkZ) {
         uploadQueues.purgeChunkColumn(chunkX, chunkZ, priorityQueue);
     }
 
@@ -539,7 +554,7 @@ public final class TerrainCoordinator implements AutoCloseable {
         }
         workers.runSyncPackedTracked(
                 sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, packedTask,
-                worldEpoch::get, () -> closed, uploadQueues);
+                epochSupplier, closedSupplier, uploadQueues);
     }
 
     /**
@@ -571,9 +586,9 @@ public final class TerrainCoordinator implements AutoCloseable {
             List<QueuedSection> batch = priorityQueue.popBatch(
                     budget,
                     worldEpoch.get(),
-                    () -> closed,
-                    q -> uploadQueues.decrementTracked(q.epoch(), q.sectionX(), q.sectionY(), q.sectionZ()),
-                    q -> uploadQueues.notifySectionDropped(q.sectionX(), q.sectionY(), q.sectionZ()));
+                    closedSupplier,
+                    decrementTrackedConsumer,
+                    notifyDroppedConsumer);
             if (batch.isEmpty()) {
                 return 0;
             }
@@ -589,9 +604,7 @@ public final class TerrainCoordinator implements AutoCloseable {
                 } else if (res == SubmitResult.REJECTED_IN_FLIGHT_CAP
                         || res == SubmitResult.REJECTED_PENDING_UPLOAD_CAP) {
                     priorityQueue.requeueTail(
-                            batch, i, worldEpoch::get, () -> closed,
-                            q -> uploadQueues.incrementTracked(
-                                    q.epoch(), new SectionCoordKey(q.sectionX(), q.sectionY(), q.sectionZ())));
+                            batch, i, epochSupplier, closedSupplier, incrementTrackedConsumer);
                     break;
                 }
             }
@@ -655,11 +668,11 @@ public final class TerrainCoordinator implements AutoCloseable {
             if (packedTask != null) {
                 workers.submitBackgroundPackedSection(
                         sx, sy, sz, capturedEpoch, capturedSeq, compileStartNanos, sourceKind, packedTask,
-                        worldEpoch::get, () -> closed, uploadQueues, priorityQueue, this::pumpQueuedSections);
+                        epochSupplier, closedSupplier, uploadQueues, priorityQueue, pumpQueuedCallback);
             } else {
                 workers.submitBackgroundSection(
                         sx, sy, sz, capturedEpoch, capturedSeq, compileStartNanos, sourceKind, task,
-                        worldEpoch::get, () -> closed, uploadQueues, priorityQueue, this::pumpQueuedSections);
+                        epochSupplier, closedSupplier, uploadQueues, priorityQueue, pumpQueuedCallback);
             }
         }
         return SubmitResult.ACCEPTED;
@@ -737,15 +750,39 @@ public final class TerrainCoordinator implements AutoCloseable {
         return workers.queuedCodecCount();
     }
 
+    /** Returns {@code true} iff the bounded {@code LANE_CODEC} archive queue has headroom. */
+    public boolean hasCodecQueueHeadroom() {
+        return hasCodecQueueHeadroom(false);
+    }
+
+    /**
+     * Returns {@code true} iff {@code LANE_CODEC} has headroom for either proactive archiving
+     * ({@link #MAX_QUEUED_CODEC_TASKS}) or last-chance unloading-chunk archival ({@link #MAX_UNLOAD_CODEC_TASKS}).
+     */
+    public boolean hasCodecQueueHeadroom(boolean urgentUnload) {
+        int cap = urgentUnload ? MAX_UNLOAD_CODEC_TASKS : MAX_QUEUED_CODEC_TASKS;
+        return !closed && workers.queuedCodecCount() < cap;
+    }
+
     /**
      * Enqueues a lowest-priority {@code LANE_CODEC} task (strictly preempted by {@code EDIT},
      * {@code VISIBLE}, and {@code HORIZON} lanes) bounded by {@link #MAX_QUEUED_CODEC_TASKS}.
      * Always invokes {@code onDrop} if rejected, invalidated by {@link #onWorldSwitch()}, or closed.
      */
     public boolean trySubmitCodecTask(long expectedEpoch, Runnable task, Runnable onDrop) {
+        return trySubmitCodecTask(expectedEpoch, false, task, onDrop);
+    }
+
+    /**
+     * Enqueues a {@code LANE_CODEC} task using {@link #MAX_UNLOAD_CODEC_TASKS} when {@code urgentUnload}
+     * is {@code true} (last-chance unload/pre-teleport capture before Minecraft destroys {@code LevelChunk}),
+     * or {@link #MAX_QUEUED_CODEC_TASKS} for proactive speculative archiving.
+     */
+    public boolean trySubmitCodecTask(long expectedEpoch, boolean urgentUnload, Runnable task, Runnable onDrop) {
         Objects.requireNonNull(task, "task");
+        int cap = urgentUnload ? MAX_UNLOAD_CODEC_TASKS : MAX_QUEUED_CODEC_TASKS;
         return workers.trySubmitCodecTask(
-                expectedEpoch, MAX_QUEUED_CODEC_TASKS, worldEpoch::get, () -> closed, task, onDrop);
+                expectedEpoch, cap, worldEpoch::get, () -> closed, task, onDrop);
     }
 
     /** @return current monotonic {@code worldEpoch}. */

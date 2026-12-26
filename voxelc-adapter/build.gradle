@@ -1,3 +1,5 @@
+import org.gradle.internal.os.OperatingSystem
+
 plugins {
     alias(libs.plugins.fabric.loom)
 }
@@ -31,6 +33,27 @@ def perfModsEnabled = Boolean.parseBoolean(perfCompatProp.trim())
 // Upstream RelativityMC disabled c2me-opts-dfc in final 26.3 c2me-fabric (c2me-ocl only exists for 26.3-snapshot-3);
 // keep c2me-ocl wired opt-in (-Dvoxelc.c2meOcl=true) until upstream publishes a 26.3 release with c2me-opts-dfc.
 def c2meOclEnabled = Boolean.parseBoolean(propOrSys('voxelc.c2meOcl', 'c2meOcl', 'false').trim())
+def currentOs = OperatingSystem.current()
+def hostArch = System.getProperty('os.arch', '').trim().toLowerCase(Locale.ROOT)
+def isHostArm64 = hostArch == 'aarch64' || hostArch == 'arm64'
+def defaultTargetOs = currentOs.isWindows() ? 'windows'
+        : (currentOs.isLinux() ? 'linux' : (isHostArm64 ? 'macos' : 'macos-x86_64'))
+def rawTargetOs = propOrSys('voxelc.targetOs', 'targetOs', defaultTargetOs).trim().toLowerCase(Locale.ROOT)
+if (rawTargetOs == 'macos-x86_64' || rawTargetOs == 'macos-x64' || rawTargetOs == 'macos-amd64') {
+    throw new GradleException(
+            "Unsupported voxelc.targetOs '${rawTargetOs}': VoxelC macOS packaging supports Apple Silicon (arm64) only "
+            + "because slang-java-natives ships macos-aarch64 exclusively. "
+            + "Pass -Pvoxelc.targetOs=windows|linux|macos to package for a supported target.")
+}
+def targetOs = (rawTargetOs == 'macos-arm64' || rawTargetOs == 'macos-aarch64') ? 'macos' : rawTargetOs
+if (targetOs != 'windows' && targetOs != 'linux' && targetOs != 'macos') {
+    throw new GradleException(
+            "Unsupported voxelc.targetOs '${rawTargetOs}'. Supported values: windows, linux, macos (arm64).")
+}
+def lwjglNatives = targetOs == 'windows' ? 'natives-windows'
+        : (targetOs == 'linux' ? 'natives-linux' : 'natives-macos-arm64')
+def slangNatives = targetOs == 'windows' ? 'windows-x86_64'
+        : (targetOs == 'linux' ? 'linux-x86_64' : 'macos-aarch64')
 
 repositories {
     exclusiveContent {
@@ -98,11 +121,14 @@ def e2aIdleProp = propOrSys('voxelc.e2a.idleSeconds', 'e2aIdleSeconds', '').trim
 def e2aParentPidProp = propOrSys('voxelc.e2a.parentPid', 'e2aParentPid', '').trim()
 def targetQuickPlayWorld = !explicitWorldName.isEmpty()
         ? explicitWorldName
-        : (autoWorldEnabled ? ('flat'.equals(autotestPreset) ? 'voxelc_autotest' : 'voxelc_autotest_terrain') : '')
+        : (autoWorldEnabled
+                ? ('flat'.equals(autotestPreset) ? 'voxelc_autotest'
+                        : ('amplified'.equals(autotestPreset) ? 'voxelc_autotest_amplified' : 'voxelc_autotest_terrain'))
+                : '')
 
 def computeMaxJavaSourceMtime = { ->
     long maxMtime = 0L
-    for (String mod : ['voxelc-api', 'voxelc-texture', 'voxelc-shader-compiler', 'voxelc-core', 'voxelc-adapter', 'voxelc-agent', 'voxelc-debug-core', 'voxelc-debug-fabric']) {
+    for (String mod : ['voxelc-api', 'voxelc-schema', 'voxelc-lod', 'voxelc-texture', 'voxelc-shader-compiler', 'voxelc-core', 'voxelc-adapter', 'voxelc-agent', 'voxelc-debug-core', 'voxelc-debug-fabric']) {
         for (String relSrc : ['src/main', 'src/client']) {
             File srcDir = rootProject.file("${mod}/${relSrc}")
             if (srcDir.isDirectory()) {
@@ -167,6 +193,10 @@ def applyAutomationRunConfig = { runCfg ->
     if (!e2aParentPidProp.isEmpty()) {
         runCfg.property('voxelc.e2a.parentPid', e2aParentPidProp)
     }
+    String debugWatchProp = propOrSys('voxelc.debug.watch', 'debugWatch', '').trim()
+    if (!debugWatchProp.isEmpty()) {
+        runCfg.property('voxelc.debug.watch', debugWatchProp)
+    }
     if (automationEnabled) {
         runCfg.property('voxelc.automation', 'true')
         runCfg.property('voxelc.automationSize', "${autoWidth}x${autoHeight}")
@@ -174,7 +204,7 @@ def applyAutomationRunConfig = { runCfg ->
         if (!autoRdProp.isEmpty()) {
             runCfg.property('voxelc.automation.renderDistance', autoRdProp)
         }
-        ['voxelc.automation.globalLockFile', 'voxelc.automation.idleThrottleSec', 'voxelc.automation.idleThrottleFps'].each { propKey ->
+        ['voxelc.automation.globalLockFile', 'voxelc.automation.idleThrottleSec', 'voxelc.automation.idleThrottleFps', 'voxelc.automation.uncapFps'].each { propKey ->
             String val = (System.getProperty(propKey) ?: '').trim()
             if (!val.isEmpty()) {
                 runCfg.property(propKey, val)
@@ -198,9 +228,15 @@ loom {
 
     runs {
         def clientXmsArg = automationEnabled ? '-Xms8G' : '-Xms1G'
+        // JBR forbids combining -XX:+AllowEnhancedClassRedefinition (DCEVM) with -XX:+UseZGC.
+        // Automated GPU lanes default to JDK 25 Generational ZGC (sub-ms STW pauses instead of
+        // 130 ms G1GC pauses); interactive dev keeps DCEVM hot-reload unless overridden via -Dvoxelc.enhancedRedef=false.
+        def enhancedRedefEnabled = Boolean.parseBoolean(
+                propOrSys('voxelc.enhancedRedef', 'enhancedRedef', automationEnabled ? 'false' : 'true').trim())
+        def gcOrRedefVmArg = enhancedRedefEnabled ? '-XX:+AllowEnhancedClassRedefinition' : '-XX:+UseZGC'
         def baseClientVmArgs = [
                 clientXmsArg, '-Xmx8G', '-XX:+IgnoreUnrecognizedVMOptions',
-                '-XX:+UseCompactObjectHeaders', '-XX:+AllowEnhancedClassRedefinition',
+                '-XX:+UseCompactObjectHeaders', gcOrRedefVmArg,
                 '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector'
         ]
         client {
@@ -225,7 +261,7 @@ loom {
             }
             // Fabric Loom's runCfg.vmArgs(...) replaces inherited vmArgs rather than appending;
             // pass the full baseClientVmArgs list plus boot/agent flags so -Xmx8G,
-            // -XX:+AllowEnhancedClassRedefinition, and --add-modules=jdk.incubator.vector always stay active.
+            // Generational ZGC (automation) / DCEVM (interactive), and --add-modules=jdk.incubator.vector stay active.
             List<String> fullVmArgs = new ArrayList<>(baseClientVmArgs)
             fullVmArgs.add("-Xbootclasspath/a:${bootApiJar}")
             fullVmArgs.add("-javaagent:${agentJarPath}")
@@ -293,15 +329,25 @@ dependencies {
     implementation libs.fabric.api
 
     implementation project(':voxelc-api')
+    implementation project(':voxelc-schema')
+    implementation project(':voxelc-lod')
     implementation project(':voxelc-texture')
     implementation project(':voxelc-shader-compiler')
     implementation project(':voxelc-core')
     include project(':voxelc-api')
+    include project(':voxelc-schema')
+    include project(':voxelc-lod')
     include project(':voxelc-texture')
     include project(':voxelc-shader-compiler')
     include project(':voxelc-core')
+    include libs.lz4.java
+    include libs.lwjgl.ktx
+    include "org.lwjgl:lwjgl-ktx:${libs.versions.lwjgl.get()}:${lwjglNatives}"
+    include libs.slang.java
+    include "io.github.refux:slang-java-natives:${libs.versions.slang.java.get()}:${slangNatives}"
 
     testImplementation testFixtures(project(':voxelc-core'))
+    testImplementation testFixtures(project(':voxelc-lod'))
     testImplementation libs.junit.jupiter
     testImplementation libs.archunit.junit5
     testRuntimeOnly libs.junit.platform.launcher
@@ -318,14 +364,32 @@ processResources {
 
 tasks.withType(Test).configureEach {
     jvmArgs '--add-modules=jdk.incubator.vector'
+    systemProperty 'voxelc.targetOs', targetOs
 }
 
 tasks.matching { it.name == 'runClientWithAgent' || it.name == 'runClientVvl' || it.name == 'runClientSyncVal' || (it.name == 'runClient' && (withAgent || automationEnabled || withDebugHarness)) }.configureEach {
     dependsOn ':voxelc-api:jar', ':voxelc-agent:jar', ':voxelc-debug-core:jar', ':voxelc-debug-fabric:jar'
+    final File debugCoreJar = rootProject.file("voxelc-debug-core/build/libs/voxelc-debug-core-${project.version}.jar")
+    final File runOptionsFile = file('run/options.txt')
+    final boolean isAutomationMode = automationEnabled
+    doFirst {
+        if (debugCoreJar.isFile()) {
+            URLClassLoader cl = new URLClassLoader([debugCoreJar.toURI().toURL()] as URL[], ClassLoader.getPlatformClassLoader())
+            try {
+                Class<?> seeder = cl.loadClass('dev.voxelc.debug.core.config.OptionsSeeder')
+                seeder.getMethod('seed', java.nio.file.Path, boolean.class)
+                        .invoke(null, runOptionsFile.toPath(), isAutomationMode)
+            } finally {
+                cl.close()
+            }
+        }
+    }
 }
 
 def configureCrossModuleClassInputs = { Task task ->
     task.dependsOn ':voxelc-api:classes',
+            ':voxelc-schema:classes',
+            ':voxelc-lod:classes',
             ':voxelc-texture:classes',
             ':voxelc-shader-compiler:classes',
             ':voxelc-core:classes',
@@ -336,7 +400,7 @@ def configureCrossModuleClassInputs = { Task task ->
             ':voxelc-adapter:classes',
             ':voxelc-adapter:clientClasses'
     for (String mod : [
-            ':voxelc-api', ':voxelc-texture', ':voxelc-shader-compiler',
+            ':voxelc-api', ':voxelc-schema', ':voxelc-lod', ':voxelc-texture', ':voxelc-shader-compiler',
             ':voxelc-core', ':voxelc-agent', ':voxelc-debug-core', ':voxelc-debug-fabric', ':voxelc-adapter'
     ]) {
         task.inputs.files(rootProject.project(mod).layout.buildDirectory.dir('classes/java/main').map { it.asFileTree })
@@ -349,6 +413,7 @@ def configureCrossModuleClassInputs = { Task task ->
 }
 
 tasks.named('contractTest').configure {
+    dependsOn tasks.named('jar')
     configureCrossModuleClassInputs(it)
 }
 

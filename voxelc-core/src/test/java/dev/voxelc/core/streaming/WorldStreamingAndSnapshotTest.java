@@ -1,6 +1,8 @@
 package dev.voxelc.core.streaming;
 
-import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
+
+import dev.voxelc.schema.layout.PackedNodeKey;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -496,5 +498,577 @@ final class WorldStreamingAndSnapshotTest {
         }
         assertTrue(sawCave,
                 "Subterranean camera (camSecY=8 < topSy-1) must not stall caves behind surface cap (seen " + pendingTop + ")");
+    }
+
+    @Test
+    void hasInRangeDirtyAtLeastStopsEarlyAndRespectsChebyshevBounds() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        scheduler.setMaxStreamingDistanceSections(4);
+        scheduler.updateCamera(0.0, 64.0, 0.0, 0.016, new float[]{64f, 128f, 256f, 512f});
+
+        // Add out-of-range dirty sections that must never count toward the threshold.
+        for (int i = 0; i < 20; i++) {
+            scheduler.onSectionDirty(10 + i, 4, 10, WorldSectionResidencyTable.DIRTY_GEO);
+        }
+        assertFalse(scheduler.hasInRangeDirtyAtLeast(1));
+
+        // Add 3 in-range dirty sections.
+        scheduler.onSectionDirty(1, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(-2, 4, 3, WorldSectionResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(4, 4, -4, WorldSectionResidencyTable.DIRTY_GEO);
+        assertTrue(scheduler.hasInRangeDirtyAtLeast(1));
+        assertTrue(scheduler.hasInRangeDirtyAtLeast(3));
+        assertFalse(scheduler.hasInRangeDirtyAtLeast(4));
+
+        scheduler.onSectionDirty(0, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
+        assertTrue(scheduler.hasInRangeDirtyAtLeast(4));
+        assertEquals(4, scheduler.inRangeDirtyCount());
+    }
+
+    @Test
+    void boundedDirtyScanVisitsHighPrioritySlotExactlyOnceAndClearsOnCompletion() {
+        WorldSectionResidencyTable table = new WorldSectionResidencyTable();
+        for (int i = 0; i < 64; i++) {
+            table.markSectionDirty(i, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
+        }
+        long hpKey = PackedNodeKey.packLod0(99, 4, 0);
+        table.markSectionDirty(hpKey, WorldSectionResidencyTable.DIRTY_GEO | WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY);
+        assertTrue(table.hasHighPriorityDirty());
+
+        int[] hpHits = {0};
+        table.forEachDirtyBounded(8, (key, flags, gen, lod) -> {
+            if (key == hpKey) {
+                hpHits[0]++;
+            }
+        });
+        assertEquals(1, hpHits[0],
+                "High-priority dirty slot outside bounded window must be visited exactly once without scanning all slots");
+
+        long gen = table.markInFlight(hpKey, (byte) 0);
+        assertTrue(gen > 0L);
+        assertFalse(table.hasHighPriorityDirty(),
+                "Marking the sole high-priority slot in-flight must clear high-priority list cleanly");
+    }
+
+    @Test
+    void radialStarBurstDrainsNearRingsOutwardEvenWithTenThousandRowOrderedDirtySections() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        WorldSectionResidencyTable table = scheduler.residency();
+        scheduler.updateCamera(8.0, 96.0, 8.0, 0.016, new float[]{512f, 768f, 1536f, 2048f});
+        scheduler.setMaxStreamingDistanceSections(40);
+
+        // Insert >10,000 dirty sections in strict X/Z row-scanline order across RD=16..34
+        // (far negative corner inserted first, camera-center near rings buried in the middle,
+        // plus overflow ring 32+ entries).
+        int inserted = 0;
+        for (int cx = -18; cx <= 18; cx++) {
+            for (int cz = -18; cz <= 18; cz++) {
+                for (int sy = 0; sy < 8; sy++) {
+                    table.markSectionDirty(PackedNodeKey.packLod0(cx, sy, cz), WorldSectionResidencyTable.DIRTY_GEO);
+                    inserted++;
+                }
+            }
+        }
+        // Also populate overflow bucket (cheb >= 32) at distance 34.
+        for (int cz = -16; cz <= 16; cz++) {
+            table.markSectionDirty(PackedNodeKey.packLod0(34, 6, cz), WorldSectionResidencyTable.DIRTY_GEO);
+            inserted++;
+        }
+        assertTrue(inserted > 10_000, "Must exceed 10,000 dirty sections to stress radial bucket scheduling");
+
+        long[] keys = new long[32];
+        byte[] lods = new byte[32];
+        int[] flags = new int[32];
+        long[] gens = new long[32];
+
+        // Drain the first 10 batches (320 sections):
+        // - First 100 sections are immediate (chebXz <= 2, |sy - 6| <= 2 -> sy in 4..7, 5*5*4 = 100).
+        // - Next 100 sections are non-immediate inside chebXz <= 2 (sy in 0..3), expanding outward.
+        // - Next batches expand radially into chebXz = 3..4 (never jumping to row-start cx=-18!).
+        int prevNonImmediateMaxDistSq = 0;
+        for (int b = 0; b < 10; b++) {
+            int n = scheduler.pollNextBatch(32, keys, lods, flags, gens);
+            assertEquals(32, n);
+            int batchMaxRing = 0;
+            int batchMinDistSq = Integer.MAX_VALUE;
+            int batchMaxDistSq = 0;
+            for (int i = 0; i < n; i++) {
+                int sx = PackedNodeKey.originSectionX(keys[i]);
+                int sz = PackedNodeKey.originSectionZ(keys[i]);
+                int cheb = Math.max(Math.abs(sx), Math.abs(sz));
+                batchMaxRing = Math.max(batchMaxRing, cheb);
+                int distSq = sx * sx + sz * sz;
+                batchMinDistSq = Math.min(batchMinDistSq, distSq);
+                batchMaxDistSq = Math.max(batchMaxDistSq, distSq);
+            }
+            if (b < 3) {
+                assertTrue(batchMaxRing <= 2,
+                        "First 3 batches must drain immediate near rings (cheb <= 2), got maxRing=" + batchMaxRing);
+            }
+            assertTrue(batchMaxRing <= 4,
+                    "First 320 sections out of 10,000+ row-ordered dirty sections must stay within rings 0..4, got "
+                            + batchMaxRing);
+            if (b >= 4) {
+                assertTrue(batchMinDistSq >= prevNonImmediateMaxDistSq,
+                        "Post-immediate batches must expand strictly radially outward (batch " + b
+                                + " minDistSq=" + batchMinDistSq + " < prevMaxDistSq=" + prevNonImmediateMaxDistSq + ")");
+                prevNonImmediateMaxDistSq = batchMaxDistSq;
+            }
+        }
+
+        // Camera moves to chunk (14, -14): radial anchor must re-bucket cleanly so the new
+        // camera-centered near ring (cheb <= 2 around (14, -14)) drains immediately!
+        scheduler.updateCamera(14 * 16.0 + 8.0, 96.0, -14 * 16.0 + 8.0, 0.016, new float[]{512f, 768f, 1536f, 2048f});
+        int movedBatch = scheduler.pollNextBatch(32, keys, lods, flags, gens);
+        assertEquals(32, movedBatch);
+        for (int i = 0; i < movedBatch; i++) {
+            int sx = PackedNodeKey.originSectionX(keys[i]);
+            int sz = PackedNodeKey.originSectionZ(keys[i]);
+            int cheb = Math.max(Math.abs(sx - 14), Math.abs(sz - (-14)));
+            assertTrue(cheb <= 2,
+                    "After camera move to (14,-14), batch must drain new near ring (cheb <= 2), got cheb=" + cheb);
+        }
+    }
+
+    @Test
+    void countDirtyWithinChebyshevXzMatchesFullDirtyScanAcrossAnchorShiftsAndOverflowRing() {
+        WorldSectionResidencyTable table = new WorldSectionResidencyTable(256);
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler(table, new VelocityPredictor());
+        int[] xs = {0, 4, -8, 12, 13, -15, 31, 32, -40};
+        int[] zs = {0, -3, 7, -12, 5, 15, -30, 32, 10};
+        for (int i = 0; i < xs.length; i++) {
+            for (int sy = 0; sy < 3; sy++) {
+                table.markSectionDirty(PackedNodeKey.packLod0(xs[i], sy, zs[i]), WorldSectionResidencyTable.DIRTY_GEO);
+            }
+        }
+        int[] radii = {0, 4, 12, 13, 31, 32, 50};
+        // 1. Before ring buckets are anchored: must match brute-force scan identically.
+        for (int r : radii) {
+            assertEquals(bruteForceCountDirtyWithin(table, 0, 0, r),
+                    table.countDirtyWithinChebyshevXz(0, 0, r),
+                    "Unanchored countDirtyWithinChebyshevXz mismatch at radius=" + r);
+        }
+        // 2. Anchor at (0, 0) via pollNextBatch and verify O(33) ring-sum path + scheduler.inRangeDirtyCount().
+        scheduler.updateCamera(8.0, 64.0, 8.0, 0.016, new float[]{256f, 512f, 1024f, 2048f});
+        long[] keys = new long[4];
+        byte[] lods = new byte[4];
+        int[] flags = new int[4];
+        long[] gens = new long[4];
+        assertTrue(scheduler.pollNextBatch(4, keys, lods, flags, gens) > 0);
+        for (int r : radii) {
+            int expected = bruteForceCountDirtyWithin(table, 0, 0, r);
+            assertEquals(expected, table.countDirtyWithinChebyshevXz(0, 0, r),
+                    "Anchored countDirtyWithinChebyshevXz mismatch at radius=" + r);
+            scheduler.setMaxStreamingDistanceSections(r == 0 ? 1 : r);
+            assertEquals(bruteForceCountDirtyWithin(table, 0, 0, r == 0 ? 1 : r),
+                    scheduler.inRangeDirtyCount(),
+                    "Scheduler inRangeDirtyCount mismatch at radius=" + r);
+        }
+        // 3. Move camera to (10, -7) so anchor shifts on next poll; verify parity both pre-reanchor and post-reanchor!
+        scheduler.updateCamera(10 * 16.0 + 8.0, 64.0, -7 * 16.0 + 8.0, 0.016, new float[]{256f, 512f, 1024f, 2048f});
+        scheduler.setMaxStreamingDistanceSections(13);
+        assertEquals(bruteForceCountDirtyWithin(table, 10, -7, 13), scheduler.inRangeDirtyCount(),
+                "Stale-anchor fallback must remain exact after chunk crossing");
+        assertTrue(scheduler.pollNextBatch(2, keys, lods, flags, gens) > 0);
+        assertEquals(bruteForceCountDirtyWithin(table, 10, -7, 13), scheduler.inRangeDirtyCount(),
+                "Re-anchored ring-count path must remain exact after chunk crossing");
+    }
+
+    @Test
+    void boundedOuterRingRadialPollKeepsInnerRingsStrictAndAdvancesOuterRollingCursor() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        WorldSectionResidencyTable table = scheduler.residency();
+        scheduler.updateCamera(8.0, 96.0, 8.0, 0.016, new float[]{512f, 768f, 1536f, 2048f});
+        scheduler.setMaxStreamingDistanceSections(20);
+
+        // Populate 2,000 dirty entries in outer ring 12 (cheb=12 > STRICT_INNER_RADIAL_RINGS=4)
+        for (int i = 0; i < 2_000; i++) {
+            int cz = -12 + (i % 25);
+            int sy = (i / 25) % 16;
+            int cx = ((i / 400) & 1) == 0 ? 12 : -12;
+            table.markSectionDirty(PackedNodeKey.packLod0(cx, sy, cz), WorldSectionResidencyTable.DIRTY_GEO);
+        }
+        // Plus one inner-ring entry at ring 3: MUST still be selected first even with a 1 ns outer scan budget!
+        long innerKey = PackedNodeKey.packLod0(3, 6, 0);
+        table.markSectionDirty(innerKey, WorldSectionResidencyTable.DIRTY_GEO);
+
+        long[] keys = new long[16];
+        byte[] lods = new byte[16];
+        int[] flags = new int[16];
+        long[] gens = new long[16];
+        int n1 = scheduler.pollNextBatch(16, keys, lods, flags, gens, 1L);
+        assertTrue(n1 >= 1, "Must select inner-ring entry even under 1 ns outer-ring scan cap");
+        assertEquals(innerKey, keys[0], "Inner ring (r <= 4) must always drain ahead of outer rings");
+
+        // Now inner rings are empty: verify outer-ring mid-ring stop caps visited entries and advances rolling cursor!
+        int[] visitedFirst = {0};
+        long[] firstRing12Key = {Long.MIN_VALUE};
+        table.forEachDirtyRadial(0, 0, 20, null, () -> visitedFirst[0] >= 32, (k, f, g, l) -> {
+            if (visitedFirst[0] == 0) {
+                firstRing12Key[0] = k;
+            }
+            visitedFirst[0]++;
+        });
+        assertEquals(32, visitedFirst[0], "Outer-ring entry stop predicate must halt mid-ring instead of scanning all 2,000 entries");
+
+        int[] visitedSecond = {0};
+        long[] secondRing12Key = {Long.MIN_VALUE};
+        table.forEachDirtyRadial(0, 0, 20, null, () -> visitedSecond[0] >= 32, (k, f, g, l) -> {
+            if (visitedSecond[0] == 0) {
+                secondRing12Key[0] = k;
+            }
+            visitedSecond[0]++;
+        });
+        assertEquals(32, visitedSecond[0]);
+        assertTrue(secondRing12Key[0] != firstRing12Key[0],
+                "Per-ring rolling cursor must advance across consecutive outer-ring polls");
+    }
+
+    @Test
+    void pollNextBatchNeverStarvesInFrustumReadySectionsBehind15000OuterDirtyEntries() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        WorldSectionResidencyTable table = scheduler.residency();
+        scheduler.updateCamera(8.0, 96.0, 8.0, 0.016, new float[]{512f, 768f, 1536f, 2048f});
+        scheduler.setMaxStreamingDistanceSections(16);
+        // Frustum half-space strictly looking toward +Z (z >= 0) so all negative-Z sections are out of frustum.
+        float[] plusZFrustum = new float[24];
+        for (int p = 0; p < 6; p++) {
+            plusZFrustum[p * 4] = 0f;
+            plusZFrustum[p * 4 + 1] = 0f;
+            plusZFrustum[p * 4 + 2] = 1f;
+            plusZFrustum[p * 4 + 3] = 0f;
+        }
+        scheduler.updateCameraViewState(plusZFrustum, 0f, 0f, 1f, 0f);
+
+        // 1) Populate 15,000 dirty sections across outer rings 5..16, with dense out-of-frustum (-Z) entries in rings 5..16
+        //    and ready in-frustum (+Z) sections in rings 8..16.
+        int added = 0;
+        for (int r = 5; r <= 16 && added < 15_000; r++) {
+            for (int cx = -r; cx <= r && added < 15_000; cx++) {
+                for (int sy = -4; sy <= 19 && added < 15_000; sy++) {
+                    table.markSectionDirty(PackedNodeKey.packLod0(cx, sy, -r), WorldSectionResidencyTable.DIRTY_GEO);
+                    added++;
+                }
+            }
+            for (int cz = -r + 1; cz < r && added < 15_000; cz++) {
+                for (int sy = -4; sy <= 19 && added < 15_000; sy++) {
+                    if (cz < 0) {
+                        table.markSectionDirty(PackedNodeKey.packLod0(-r, sy, cz), WorldSectionResidencyTable.DIRTY_GEO);
+                        table.markSectionDirty(PackedNodeKey.packLod0(r, sy, cz), WorldSectionResidencyTable.DIRTY_GEO);
+                        added += 2;
+                    } else if (r >= 8) {
+                        table.markSectionDirty(PackedNodeKey.packLod0(-r, sy, cz), WorldSectionResidencyTable.DIRTY_GEO);
+                        added++;
+                    }
+                }
+            }
+            if (r >= 8) {
+                for (int cx = -4; cx <= 4 && added < 15_000; cx++) {
+                    for (int sy = -4; sy <= 19 && added < 15_000; sy++) {
+                        table.markSectionDirty(PackedNodeKey.packLod0(cx, sy, r), WorldSectionResidencyTable.DIRTY_GEO);
+                        added++;
+                    }
+                }
+            }
+        }
+        assertTrue(table.dirtyCount() >= 15_000, "Must populate >= 15,000 outer dirty entries, got " + table.dirtyCount());
+
+        long[] keys = new long[16];
+        byte[] lods = new byte[16];
+        int[] flags = new int[16];
+        long[] gens = new long[16];
+        int inFrustumFound = 0;
+        for (int p = 0; p < 8; p++) {
+            int polled = scheduler.pollNextBatch(16, keys, lods, flags, gens, 1L);
+            assertEquals(16, polled, "Warm poll #" + p + " must fill full batch despite 15,000 outer dirty entries");
+            for (int i = 0; i < polled; i++) {
+                if (PackedNodeKey.originSectionZ(keys[i]) >= 0) {
+                    inFrustumFound++;
+                }
+            }
+        }
+        assertTrue(inFrustumFound >= 16,
+                "Per-outer-ring rolling slices must reach past 14,000+ behind-camera entries to select in-frustum +Z sections, got "
+                        + inFrustumFound);
+
+        // 2) Extreme surface-before-cave starvation test: 4,000 cave-gated entries precede 4 ready sections in ring 12!
+        WorldStreamingScheduler caveSched = new WorldStreamingScheduler();
+        WorldSectionResidencyTable caveTable = caveSched.residency();
+        caveSched.updateCamera(8.0, 128.0, 8.0, 0.016, new float[]{512f, 768f, 1536f, 2048f});
+        caveSched.setMaxStreamingDistanceSections(16);
+        for (int cx = -12; cx <= 12; cx++) {
+            // Mark surface cap at sy=10 as DIRTY (pending), so sy=-4..8 are all cave-gated!
+            caveTable.setColumnTopSectionY(cx, -12, 10);
+            caveTable.markSectionDirty(PackedNodeKey.packLod0(cx, 10, -12), WorldSectionResidencyTable.DIRTY_GEO);
+            for (int sy = -4; sy <= 8; sy++) {
+                caveTable.markSectionDirty(PackedNodeKey.packLod0(cx, sy, -12), WorldSectionResidencyTable.DIRTY_GEO);
+            }
+        }
+        // Complete all surface caps as RESIDENT? No, leave them DIRTY except move 4 ready surface sections to ring 12 +Z.
+        // Clear the -12 surface caps into IN_FLIGHT (so isColumnSurfaceCapPending stays true while they are NOT dirty!).
+        for (int cx = -12; cx <= 12; cx++) {
+            caveTable.markInFlight(PackedNodeKey.packLod0(cx, 10, -12));
+        }
+        long[] expectedReady = {
+                PackedNodeKey.packLod0(0, 6, 12),
+                PackedNodeKey.packLod0(1, 6, 12),
+                PackedNodeKey.packLod0(2, 6, 12),
+                PackedNodeKey.packLod0(3, 6, 12)
+        };
+        for (long rk : expectedReady) {
+            caveTable.markSectionDirty(rk, WorldSectionResidencyTable.DIRTY_GEO);
+        }
+        int cavePolled = caveSched.pollNextBatch(16, keys, lods, flags, gens, 1L);
+        assertEquals(4, cavePolled, "Zero-starvation fallback must find all 4 ready sections behind cave-gated outer entries");
+        java.util.Set<Long> unique = new java.util.HashSet<>();
+        for (int i = 0; i < cavePolled; i++) {
+            assertTrue(unique.add(keys[i]), "Fallback pass must never emit duplicate keys");
+        }
+        for (long rk : expectedReady) {
+            assertTrue(unique.contains(rk), "Every ready in-range section must be selected without starvation");
+        }
+    }
+
+    @Test
+    void stridedOuterRingPollCapsWarmVisitsAndIncrementalLodReconcileSweepsLargeTable() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        WorldSectionResidencyTable table = scheduler.residency();
+        scheduler.updateCamera(8.0, 96.0, 8.0, 0.016, new float[]{96f, 256f, 512f, 1024f});
+        scheduler.setMaxStreamingDistanceSections(16);
+
+        // Populate 4,000 dirty entries across outer rings 5..14 (400 per ring, negative-Z first, +Z at tail).
+        for (int r = 5; r <= 14; r++) {
+            for (int i = 0; i < 300; i++) {
+                table.markSectionDirty(PackedNodeKey.packLod0(-r + (i % (2 * r + 1)), (i / 25) % 12, -r),
+                        WorldSectionResidencyTable.DIRTY_GEO);
+            }
+            for (int i = 0; i < 100; i++) {
+                table.markSectionDirty(PackedNodeKey.packLod0(-4 + (i % 9), (i / 9) % 12, r),
+                        WorldSectionResidencyTable.DIRTY_GEO);
+            }
+        }
+        int[] visits = {0};
+        int[] plusZHits = {0};
+        table.forEachDirtyRadial(0, 0, 16, null, null, 32, 256, (k, f, g, l) -> {
+            visits[0]++;
+            if (PackedNodeKey.originSectionZ(k) > 0) {
+                plusZHits[0]++;
+            }
+        });
+        assertTrue(visits[0] <= 256, "Strided warm outer-ring scan must respect total outer visit cap, got " + visits[0]);
+        assertTrue(plusZHits[0] >= 16, "Strided 360-deg sampling must hit tail +Z entries on first pass, got " + plusZHits[0]);
+
+        // Populate >600 settled LOD 0 residents outside new R0=64m so incremental reconcile engages without a 1-frame sweep.
+        WorldStreamingScheduler recSched = new WorldStreamingScheduler();
+        WorldSectionResidencyTable recTable = recSched.residency();
+        recSched.updateCamera(8.0, 96.0, 8.0, 0.016, new float[]{512f, 768f, 1536f, 2048f});
+        int totalResidents = 0;
+        for (int cx = 6; cx <= 25; cx++) {
+            for (int cz = -15; cz <= 15; cz++) {
+                long k = PackedNodeKey.packLod0(cx, 4, cz);
+                recTable.markSectionDirty(k, WorldSectionResidencyTable.DIRTY_GEO);
+                long gen = recTable.markInFlight(k, (byte) 0);
+                assertTrue(recTable.markCompleted(k, recTable.worldEpoch(), gen, (byte) 0, false));
+                totalResidents++;
+            }
+        }
+        assertEquals(620, totalResidents);
+        // Shrink R0 to 48m: every resident (cx >= 6 -> dist >= 96m) needs LOD transition across bounded frames!
+        recSched.updateCamera(8.0, 96.0, 8.0, 0.016, new float[]{48f, 256f, 512f, 1024f});
+        int afterFirstFrame = recTable.dirtyCount();
+        assertTrue(afterFirstFrame > 0 && afterFirstFrame <= 256,
+                "First incremental reconcile slice must cap resident checks to <= 256, got " + afterFirstFrame);
+        for (int f = 0; f < 16 && recTable.dirtyCount() < totalResidents; f++) {
+            recSched.updateCamera(8.0, 96.0, 8.0, 0.016, new float[]{48f, 256f, 512f, 1024f});
+        }
+        assertEquals(totalResidents, recTable.dirtyCount(),
+                "Incremental LOD reconcile must converge all mismatched residents across bounded frame slices");
+    }
+
+    @Test
+    void outerRingRd16AndRd24SurfaceSectionsNeverStarveBehindInnerRingCavesInWarmAndBurstPolls() {
+        // Reproduces flying into an unfamiliar RD=16 (or RD=24) area where inner rings r=5..12 have already
+        // rendered their surface caps (leaving only subsurface caves & behind-camera sections dirty), while
+        // the outermost perimeter r=13..16 (or r=21..24) holds visible in-frustum +Z surface sections.
+        assertOuterRingSurfaceReachedImmediately(16, 12, 13, 16, true);
+        assertOuterRingSurfaceReachedImmediately(16, 12, 13, 16, false);
+        assertOuterRingSurfaceReachedImmediately(24, 20, 21, 24, true);
+        assertOuterRingSurfaceReachedImmediately(24, 20, 21, 24, false);
+        assertOuterRingSurfaceReachedImmediately(32, 26, 27, 30, true);
+        assertOuterRingSurfaceReachedImmediately(32, 26, 27, 30, false);
+    }
+
+    @Test
+    void dualTierUnrenderedSurfaceCounterStaysExactAcrossLifecycleRehashAndLateColumnTop() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        WorldSectionResidencyTable table = scheduler.residency();
+        scheduler.setMaxStreamingDistanceSections(16);
+        scheduler.updateCamera(8.0, 160.0, 8.0, 0.016, new float[]{256f, 512f, 1024f, 2048f});
+
+        // 1) Mark sections dirty BEFORE setColumnTopSectionY (unknown top -> initially counted as unrendered surface).
+        long surfKey = PackedNodeKey.packLod0(4, 10, 0);
+        long subCapKey = PackedNodeKey.packLod0(4, 9, 0); // colTopSy - 1 -> part of surface cap (not cave-gated)
+        long caveKey = PackedNodeKey.packLod0(4, 2, 0);   // colTopSy - 8 -> deep subsurface once top is set
+        long farSurfKey = PackedNodeKey.packLod0(24, 10, 0); // out of RD=16 streaming range
+        table.markSectionDirty(surfKey, WorldSectionResidencyTable.DIRTY_GEO);
+        table.markSectionDirty(subCapKey, WorldSectionResidencyTable.DIRTY_GEO);
+        table.markSectionDirty(caveKey, WorldSectionResidencyTable.DIRTY_GEO);
+        table.markSectionDirty(farSurfKey, WorldSectionResidencyTable.DIRTY_GEO);
+        assertEquals(4, table.unrenderedSurfaceDirtyCount());
+        assertEquals(3, scheduler.inRangeUnrenderedSurfaceDirtyCount());
+
+        // Late setColumnTopSectionY must immediately reclassify deep cave out of unrendered surface!
+        table.setColumnTopSectionY(4, 0, 10);
+        assertEquals(3, table.unrenderedSurfaceDirtyCount());
+        assertEquals(2, scheduler.inRangeUnrenderedSurfaceDirtyCount());
+        assertTrue(scheduler.hasInRangeUnrenderedSurfaceAtLeast(2));
+        assertFalse(scheduler.hasInRangeUnrenderedSurfaceAtLeast(3));
+
+        // 2) Anchor radial buckets via pollNextBatch; verify in-flight / cancel / upload transitions.
+        long[] keys = new long[4];
+        byte[] lods = new byte[4];
+        int[] flags = new int[4];
+        long[] gens = new long[4];
+        int polled = scheduler.pollNextBatch(2, keys, lods, flags, gens, 1L);
+        assertEquals(2, polled, "Tier-0 must pick both in-range surface sections first");
+        assertEquals(1, table.unrenderedSurfaceDirtyCount(), "Only out-of-range farSurfKey remains unrendered surface");
+        assertEquals(0, scheduler.inRangeUnrenderedSurfaceDirtyCount());
+
+        // Cancel one back to dirty -> count restores immediately.
+        assertTrue(table.markCancelled(keys[0], table.worldEpoch(), gens[0], WorldSectionResidencyTable.DIRTY_GEO));
+        assertEquals(2, table.unrenderedSurfaceDirtyCount());
+        assertEquals(1, scheduler.inRangeUnrenderedSurfaceDirtyCount());
+
+        // Upload the other -> RESIDENT. Re-dirtying a RESIDENT section (DIRTY_LIGHT or DIRTY_GEO) must NOT inflate unrenderedSurface!
+        assertTrue(table.markUploadOutcome(keys[1], (byte) 0, true, false));
+        assertTrue(table.markDirtyIfTracked(keys[1], WorldSectionResidencyTable.DIRTY_LIGHT));
+        assertEquals(2, table.unrenderedSurfaceDirtyCount(), "Resident DIRTY_LIGHT must not count as unrendered surface");
+        assertTrue(table.markDirtyIfTracked(keys[1], WorldSectionResidencyTable.DIRTY_GEO));
+        assertEquals(2, table.unrenderedSurfaceDirtyCount(), "Resident DIRTY_GEO still has GPU slot");
+
+        // Evicting GPU slot while STATE_DIRTY immediately promotes it back to unrendered surface!
+        table.onArenaEvict(keys[1], WorldSectionResidencyTable.GPU_LIVE_SLOTS);
+        assertEquals(3, table.unrenderedSurfaceDirtyCount());
+        assertEquals(2, scheduler.inRangeUnrenderedSurfaceDirtyCount());
+
+        // 3) Force hash-table growth (rehash) with 3,000 cave entries + 20 surface entries; verify exact preservation.
+        for (int cx = -10; cx <= 10; cx++) {
+            table.setColumnTopSectionY(cx, 6, 12);
+            for (int sy = -4; sy <= 6; sy++) {
+                table.markSectionDirty(PackedNodeKey.packLod0(cx, sy, 6), WorldSectionResidencyTable.DIRTY_GEO);
+            }
+        }
+        int expectedBeforeGrow = table.unrenderedSurfaceDirtyCount();
+        for (int i = 0; i < 3_000; i++) {
+            int cx = 40 + (i % 100);
+            int cz = 40 + (i / 100);
+            table.setColumnTopSectionY(cx, cz, 12);
+            table.markSectionDirty(PackedNodeKey.packLod0(cx, 0, cz), WorldSectionResidencyTable.DIRTY_GEO);
+        }
+        assertEquals(expectedBeforeGrow, table.unrenderedSurfaceDirtyCount(),
+                "Rehash with 3,000 deep subsurface caves must keep unrenderedSurfaceDirtyCount exact");
+
+        // 4) World reset clears counters completely.
+        scheduler.onWorldReset();
+        assertEquals(0, table.unrenderedSurfaceDirtyCount());
+        assertEquals(0, scheduler.inRangeUnrenderedSurfaceDirtyCount());
+    }
+
+    @Test
+    void subterraneanCameraStillPollsNearCavesAheadOfFarOuterSurface() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        WorldSectionResidencyTable table = scheduler.residency();
+        scheduler.setMaxStreamingDistanceSections(16);
+        scheduler.setColumnTopSectionY(0, 0, 10);
+        scheduler.setColumnTopSectionY(2, 0, 10);
+        scheduler.setColumnTopSectionY(14, 0, 10);
+        // Camera deep underground at Y=24 (camSecY=1 < topSy - 1 = 9 -> cameraSubterranean == true).
+        scheduler.updateCamera(8.0, 24.0, 8.0, 0.016, new float[]{256f, 512f, 1024f, 2048f});
+        assertTrue(scheduler.isCameraSubterranean());
+
+        long nearCave = PackedNodeKey.packLod0(2, 1, 0);
+        long farSurface = PackedNodeKey.packLod0(14, 10, 0);
+        table.markSectionDirty(nearCave, WorldSectionResidencyTable.DIRTY_GEO);
+        table.markSectionDirty(farSurface, WorldSectionResidencyTable.DIRTY_GEO);
+
+        long[] keys = new long[1];
+        byte[] lods = new byte[1];
+        int[] flags = new int[1];
+        long[] gens = new long[1];
+        assertEquals(1, scheduler.pollNextBatch(1, keys, lods, flags, gens, 1L));
+        assertEquals(nearCave, keys[0], "Underground camera must scan both tiers radially and pick near cave first");
+    }
+
+    private static void assertOuterRingSurfaceReachedImmediately(
+            int liveRd, int innerCaveMaxRing, int outerSurfaceMinRing, int outerSurfaceMaxRing, boolean warmPaced) {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        WorldSectionResidencyTable table = scheduler.residency();
+        scheduler.updateCamera(8.0, 176.0, 8.0, 0.016, new float[]{(liveRd + 1) * 16f, 512f, 1024f, 2048f});
+        scheduler.setMaxStreamingDistanceSections(liveRd + 1);
+        float[] plusZFrustum = new float[24];
+        for (int p = 0; p < 6; p++) {
+            plusZFrustum[p * 4 + 2] = 1f;
+        }
+        scheduler.updateCameraViewState(plusZFrustum, 0f, 0f, 1f, 0f);
+
+        // Fill inner rings r=5..innerCaveMaxRing with non-cave-gated subsurface caves (sy=-4..5, colTopSy=10,
+        // surface cap already resident) so each ring exceeds the per-ring sample cap.
+        for (int r = 5; r <= innerCaveMaxRing; r++) {
+            for (int cx = -r; cx <= r; cx++) {
+                table.setColumnTopSectionY(cx, r, 10);
+                long capKey = PackedNodeKey.packLod0(cx, 10, r);
+                table.markSectionDirty(capKey, WorldSectionResidencyTable.DIRTY_GEO);
+                long capGen = table.markInFlight(capKey, (byte) 0);
+                table.markCompleted(capKey, table.worldEpoch(), capGen, (byte) 0, false);
+                for (int sy = -4; sy <= 5; sy++) {
+                    table.markSectionDirty(PackedNodeKey.packLod0(cx, sy, r), WorldSectionResidencyTable.DIRTY_GEO);
+                }
+            }
+        }
+        // Populate outermost perimeter with visible +Z surface sections (sy=10, colTopSy=10).
+        int expectedOuterSurface = 0;
+        for (int r = outerSurfaceMinRing; r <= outerSurfaceMaxRing; r++) {
+            for (int cx = -2; cx <= 2; cx++) {
+                table.setColumnTopSectionY(cx, r, 10);
+                table.markSectionDirty(PackedNodeKey.packLod0(cx, 10, r), WorldSectionResidencyTable.DIRTY_GEO);
+                expectedOuterSurface++;
+            }
+        }
+
+        int batchSize = warmPaced ? 16 : 48;
+        long[] keys = new long[batchSize];
+        byte[] lods = new byte[batchSize];
+        int[] flags = new int[batchSize];
+        long[] gens = new long[batchSize];
+        int polled = scheduler.pollNextBatch(batchSize, keys, lods, flags, gens, warmPaced ? 1L : 0L);
+        assertEquals(batchSize, polled);
+
+        int outerSurfacePicked = 0;
+        for (int i = 0; i < polled; i++) {
+            int sy = PackedNodeKey.originSectionY(keys[i]);
+            int sz = PackedNodeKey.originSectionZ(keys[i]);
+            if (sy == 10 && sz >= outerSurfaceMinRing && sz <= outerSurfaceMaxRing) {
+                outerSurfacePicked++;
+            }
+        }
+        int minExpected = Math.min(batchSize, expectedOuterSurface);
+        assertEquals(minExpected, outerSurfacePicked,
+                "RD=" + liveRd + " warm=" + warmPaced
+                        + ": visible outer-ring surface sections r=" + outerSurfaceMinRing + ".." + outerSurfaceMaxRing
+                        + " must immediately displace inner-ring underground caves on the very first poll");
+    }
+
+    private static int bruteForceCountDirtyWithin(
+            WorldSectionResidencyTable table, int camSecX, int camSecZ, int maxCheb) {
+        int[] count = {0};
+        table.forEachDirty((key, _, _, _) -> {
+            int cheb = Math.max(
+                    Math.abs(PackedNodeKey.originSectionX(key) - camSecX),
+                    Math.abs(PackedNodeKey.originSectionZ(key) - camSecZ));
+            if (cheb <= maxCheb) {
+                count[0]++;
+            }
+        });
+        return count[0];
     }
 }

@@ -23,7 +23,7 @@ import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.core.layout.FrameUniformsLayout;
-import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.streaming.WorldStreamingScheduler;
@@ -50,6 +50,8 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -678,5 +680,101 @@ final class ClientFramePipelineAndContextTest {
             assertFalse(ctrl.streamingFreezeState().isFrozen());
             assertEquals(0, ctrl.streamingFreezeState().deferredUnloadCount());
         }
+    }
+
+    @Test
+    void frameContextTracksAndResetsStage1CpuNanosForFullFrameAccounting() {
+        FrameContext ctx = new FrameContext();
+        assertEquals(0L, ctx.stage1CpuNanos());
+        ctx.setStage1CpuNanos(2_500_000L);
+        assertEquals(2_500_000L, ctx.stage1CpuNanos());
+        ctx.setStage1CpuNanos(-42L);
+        assertEquals(0L, ctx.stage1CpuNanos(), "Negative Stage 1 nanos must clamp cleanly to 0");
+        ctx.setStage1CpuNanos(3_750_000L);
+        ctx.markStage2Executed(8.33, 4.25);
+        assertEquals(4.25, ctx.cpuTotalMs(), 1e-9);
+        ctx.beginFrame(2L, 1280, 720, false, DebugViewMode.SHADED, false, 1.0f);
+        assertEquals(0L, ctx.stage1CpuNanos(), "beginFrame must clear prior frame Stage 1 CPU nanos");
+        assertTrue(Double.isNaN(ctx.cpuTotalMs()), "beginFrame must reset cpuTotalMs to NaN");
+    }
+
+    @Test
+    void renderOwnershipStateMachineAndFine1mDiskCapConfigWiringHold() {
+        assertEquals(RenderOwnership.PAUSED,
+                RenderOwnership.resolve(DebugViewMode.SHADED, true, true, false, true, true, false));
+        assertEquals(RenderOwnership.PAUSED,
+                RenderOwnership.resolve(DebugViewMode.SHADED, true, true, false, true, false, true));
+        assertEquals(RenderOwnership.VANILLA,
+                RenderOwnership.resolve(DebugViewMode.OFF, true, true, false, true, false, false));
+        assertEquals(RenderOwnership.BOOTSTRAP,
+                RenderOwnership.resolve(DebugViewMode.SHADED, true, true, false, false, false, false));
+        assertEquals(RenderOwnership.TAKEOVER,
+                RenderOwnership.resolve(DebugViewMode.SHADED, true, true, false, true, false, false));
+        assertEquals(RenderOwnership.DIFF,
+                RenderOwnership.resolve(DebugViewMode.SHADED, true, true, true, true, false, false));
+        assertTrue(RenderOwnership.TAKEOVER.shortCircuitsVanillaCompile());
+        assertFalse(RenderOwnership.DIFF.shortCircuitsVanillaCompile());
+        assertFalse(RenderOwnership.BOOTSTRAP.shortCircuitsVanillaCompile());
+
+        ConfigTable cfg = ConfigTable.defaults();
+        cfg.setInt(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, 512, ConfigKey.LAYER_SESSION);
+        VoxelCControlController ctrl = new VoxelCControlController(cfg, TestHostPorts.noopHooks());
+        try (ClientFramePipeline pipeline = new ClientFramePipeline(
+                ctrl,
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
+                new TerrainCoordinator(),
+                StubShaderCompilerBackend::new,
+                System::nanoTime)) {
+            assertEquals(512L * 1024L * 1024L, pipeline.vclodDiskCache().fine1mBudgetBytes(),
+                    "ClientFramePipeline init must wire ConfigKey.LOD_FINE_1M_DISK_CAP_MIB into VclodRegionDiskCache");
+            cfg.setInt(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, 2048, ConfigKey.LAYER_SESSION);
+            pipeline.onConfigChanged(cfg);
+            assertEquals(2048L * 1024L * 1024L, pipeline.vclodDiskCache().fine1mBudgetBytes(),
+                    "ClientFramePipeline.onConfigChanged must refresh VclodRegionDiskCache fine1m budget live");
+        }
+    }
+
+    @Test
+    void pipelineTelemetryStateTracksThreadCpuVsWallSplitWithoutAlteringWallAccounting() {
+        long[] fakeThreadCpu = {10_000_000L};
+        PipelineTelemetryState state = new PipelineTelemetryState(0L, () -> fakeThreadCpu[0]);
+        FrameContext ctx = new FrameContext();
+
+        for (int i = 0; i < 20; i++) {
+            long baseWall = (i + 1) * 16_000_000L;
+            ctx.beginFrame(i + 1L, 1280, 720, false, DebugViewMode.SHADED, false, i * 0.016f);
+            state.beginStage1Timing(baseWall);
+            // Simulate 400 us Stage 1 thread CPU inside 1.0 ms Stage 1 wall clock (600 us OS preemption)
+            fakeThreadCpu[0] += 400_000L;
+            state.endStage1Timing(ctx, baseWall + 1_000_000L);
+            assertEquals(1_000_000L, ctx.stage1CpuNanos(), "Wall Stage 1 accounting must remain unchanged");
+
+            long stage2Start = baseWall + 2_000_000L;
+            state.beginStage2Timing(stage2Start, false);
+            // Simulate 300 us Stage 2 thread CPU inside 0.8 ms Stage 2 wall clock
+            fakeThreadCpu[0] += 300_000L;
+            double wallTotalMs = state.endStage2Timing(ctx, stage2Start, stage2Start + 800_000L);
+            assertEquals(1.8, wallTotalMs, 1e-6, "cpuTotalMs must remain pure wall-clock Stage1+Stage2");
+            state.recordStageSplit(ctx.stage1CpuNanos(), wallTotalMs);
+        }
+
+        String summary = state.buildStageSplitSummaryOrNull();
+        assertNotNull(summary);
+        assertTrue(summary.contains("stage1[p50=1.000ms, p99=1.000ms, max=1.000ms]"), summary);
+        assertTrue(summary.contains("stage2[p50=0.800ms, p99=0.800ms, max=0.800ms]"), summary);
+        assertTrue(summary.contains("threadCpu[p50=0.700ms, p99=0.700ms, max=0.700ms]"), summary);
+        assertTrue(summary.contains("vs wall[p50=1.800ms, p99=1.800ms, max=1.800ms]"), summary);
+
+        state.resetWorldResidency();
+        assertNull(state.buildStageSplitSummaryOrNull(), "resetWorldResidency must clear diagnostic ring");
+
+        PipelineTelemetryState unsupported = new PipelineTelemetryState(0L, null);
+        for (int i = 0; i < 16; i++) {
+            unsupported.recordStageSplit(500_000L, 1.0);
+        }
+        String unsupportedSummary = unsupported.buildStageSplitSummaryOrNull();
+        assertNotNull(unsupportedSummary);
+        assertTrue(unsupportedSummary.contains("threadCpu[unsupported]"), unsupportedSummary);
+        assertTrue(unsupportedSummary.contains("vs wall[p50=1.000ms, p99=1.000ms, max=1.000ms]"), unsupportedSummary);
     }
 }

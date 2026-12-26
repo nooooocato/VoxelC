@@ -1,0 +1,55 @@
+{
+  "name": "lod_visual_seam_oracles",
+  "description": "Track T-1 Phase 3 visual seam oracle scenario: clean baseAlbedo L0<->L1 continuity (water + land) and Freeze+FreeCam steep-slope pairwise L0|L1, L1|L2, L2|L3 crack audit.",
+  "defaults": {
+    "rd": 12,
+    "size": "1280x720",
+    "vvl": true,
+    "failFast": true,
+    "exportReproOnFail": false
+  },
+  "steps": [
+    {
+      "id": "overlook_goto",
+      "action": "bookmark",
+      "bookmark": "terrain_overlook",
+      "settle": "pendingZero",
+      "settleTimeoutMs": 15000
+    },
+    {
+      "id": "clean_base_albedo_seam_probe",
+      "action": "lod-oracle-probe",
+      "oracle": "cleanBaseAlbedoSeam",
+      "reportOnly": true
+    },
+    {
+      "id": "steep_slope_cross_lod_seam_probe",
+      "action": "lod-oracle-probe",
+      "oracle": "steepSlopeCrossLodSeam",
+      "reportOnly": true
+    },
+    {
+      "id": "reset_render_filter",
+      "action": "control",
+      "target": "render-filter",
+      "body": {
+        "reset": true
+      }
+    },
+    {
+      "id": "post_visual_seam_audit",
+      "action": "frame-audit",
+      "label": "lod_visual_seam_oracles_post",
+      "checks": [
+        "zeroHoles",
+        "zeroInsideRdMacro",
+        "zeroBlackSections",
+        "maxActiveLod",
+        "zeroStaleLod0",
+        "zeroMixedLod",
+        "zeroVvl",
+        "zeroLocalMem"
+      ]
+    }
+  ]
+}

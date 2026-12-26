@@ -54,6 +54,93 @@ public final class InspectionFreeCamController {
     }
 
     /**
+     * Captures the active player anchor, Streaming Freeze, Detached FreeCam pose, and
+     * {@link RenderDebugFilter} for 1:1 WYSIWYG {@code F6} bookmark persistence.
+     */
+    BookmarkStore.InspectionState captureBookmarkInspectionState(Minecraft mc) {
+        LocalPlayer p = mc.player;
+        return captureBookmarkInspectionState(p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot());
+    }
+
+    BookmarkStore.InspectionState captureBookmarkInspectionState(
+            double playerX, double playerY, double playerZ, float playerYaw, float playerPitch) {
+        boolean fromFreeCam = state.isActive();
+        boolean streamingFrozen = controlController.streamingFreezeState().isFrozen();
+        double ax = fromFreeCam ? state.anchorX() : playerX;
+        double ay = fromFreeCam ? state.anchorY() : playerY;
+        double az = fromFreeCam ? state.anchorZ() : playerZ;
+        PoseLockState.PoseSpec anchorPose = PoseLockState.PoseSpec.simple(
+                ax, ay, az, playerYaw, playerPitch);
+        BookmarkStore.FreeCamPose freecamPose = fromFreeCam
+                ? new BookmarkStore.FreeCamPose(
+                        state.x(), state.y(), state.z(), state.yaw(), state.pitch(), state.speed())
+                : null;
+        return new BookmarkStore.InspectionState(
+                anchorPose,
+                streamingFrozen,
+                fromFreeCam,
+                freecamPose,
+                BookmarkStore.RenderFilterSpec.fromFilter(controlController.renderDebugFilter()));
+    }
+
+    /** Disables FreeCam and unfreezes streaming prior to locking a bookmark's player anchor pose. */
+    void prepareForBookmarkGoto() {
+        state.disable();
+        controlController.streamingFreezeState().unfreeze(framePipeline.frameIndex());
+    }
+
+    /** Applies only the saved {@link RenderDebugFilter} (used while waiting for anchor chunks before freezing). */
+    void applyBookmarkRenderFilter(BookmarkStore.InspectionState ins) {
+        RenderDebugFilter filter = (ins != null && ins.renderDebugFilter() != null)
+                ? ins.renderDebugFilter().toFilter()
+                : RenderDebugFilter.ALL;
+        controlController.setRenderDebugFilter(filter);
+        presetIndex = findPresetIndex(filter);
+    }
+
+    /**
+     * Restores saved Streaming Freeze, Detached FreeCam pose, and {@link RenderDebugFilter} after
+     * the player entity is safely anchored, or resets {@link RenderDebugFilter#ALL} for legacy bookmarks.
+     */
+    void applyBookmarkInspectionState(
+            BookmarkStore.InspectionState ins,
+            PoseLockState.PoseSpec fallbackPose) {
+        if (ins == null) {
+            controlController.setRenderDebugFilter(RenderDebugFilter.ALL);
+            presetIndex = 0;
+            return;
+        }
+        PoseLockState.PoseSpec anchor = ins.playerAnchorPose();
+        if (ins.streamingFrozen()) {
+            controlController.streamingFreezeState().freeze(
+                    anchor.x(), anchor.y(), anchor.z(), framePipeline.frameIndex());
+        }
+        if (ins.freecamEnabled()) {
+            BookmarkStore.FreeCamPose fc = ins.freecamPose();
+            if (fc != null) {
+                state.enable(anchor.x(), anchor.y(), anchor.z(),
+                        fc.x(), fc.y(), fc.z(), fc.yaw(), fc.pitch());
+                state.setSpeed(fc.speed());
+            } else {
+                state.enable(anchor.x(), anchor.y(), anchor.z(),
+                        fallbackPose.x(), fallbackPose.y() + 1.62, fallbackPose.z(),
+                        fallbackPose.yaw(), fallbackPose.pitch());
+            }
+            lastRenderNanos = System.nanoTime();
+        }
+        applyBookmarkRenderFilter(ins);
+    }
+
+    private static int findPresetIndex(RenderDebugFilter filter) {
+        for (int i = 0; i < CYCLE_PRESETS.size(); i++) {
+            if (CYCLE_PRESETS.get(i).filter().equals(filter)) {
+                return i;
+            }
+        }
+        return 0;
+    }
+
+    /**
      * Resolves the current bookmark pose: uses the detached FreeCam eye position (converted to player
      * feet Y) and look angles when FreeCam is active, otherwise falls back to {@code mc.player}.
      */
@@ -145,10 +232,12 @@ public final class InspectionFreeCamController {
                 enableFreeCamAt(mc, origin[0], origin[1], origin[2]);
             }
         } else if (Boolean.FALSE.equals(requestedFrozen)) {
-            freeze.unfreeze(framePipeline.frameIndex());
             if (withFreecam) {
+                // Disable FreeCam strictly BEFORE unfreezing streaming so the first post-unfreeze
+                // render frame never evaluates retention eviction at the detached FreeCam pose.
                 state.disable();
             }
+            freeze.unfreeze(framePipeline.frameIndex());
         }
         return freezeStatusJson(freeze);
     }

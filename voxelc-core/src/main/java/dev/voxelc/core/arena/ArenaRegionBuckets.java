@@ -1,6 +1,6 @@
 package dev.voxelc.core.arena;
 
-import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import java.util.Arrays;
 
 /**
@@ -20,8 +20,8 @@ public final class ArenaRegionBuckets {
 
     /** Contiguous primitive bucket storing all resident primary slots in one {@code 8×8} chunk region. */
     public static final class RegionBucket {
-        public final int rx;
-        public final int rz;
+        public int rx;
+        public int rz;
         public int[] slots;
         public long[] packedPosLod;
         public long[] nodeKeys;
@@ -34,6 +34,8 @@ public final class ArenaRegionBuckets {
         public int minOriginSz;
         public int maxEndSz;
         public int maxNodeShift;
+        public int shiftGt0Count;
+        public int lod0Count;
         public int continuationOwnerCount;
         int activeIndex;
 
@@ -47,6 +49,16 @@ public final class ArenaRegionBuckets {
             this.activeIndex = activeIndex;
         }
 
+        void reinit(int rx, int rz, int activeIndex) {
+            this.rx = rx;
+            this.rz = rz;
+            this.count = 0;
+            this.lod0Count = 0;
+            this.continuationOwnerCount = 0;
+            resetBounds();
+            this.activeIndex = activeIndex;
+        }
+
         private void resetBounds() {
             this.minSy = Integer.MAX_VALUE;
             this.maxSy = Integer.MIN_VALUE;
@@ -56,6 +68,7 @@ public final class ArenaRegionBuckets {
             this.minOriginSz = Integer.MAX_VALUE;
             this.maxEndSz = Integer.MIN_VALUE;
             this.maxNodeShift = 0;
+            this.shiftGt0Count = 0;
         }
 
         /** Returns node extent in meters ({@code 16 << nodeShift}) for bucket slot index {@code idx}. */
@@ -75,6 +88,9 @@ public final class ArenaRegionBuckets {
             packedPosLod[pos] = packed;
             nodeKeys[pos] = nodeKey;
             count = pos + 1;
+            if (ArenaResidentTracker.unpackLod(packed) == 0) {
+                lod0Count++;
+            }
             expandBounds(sx, sy, sz, PackedNodeKey.nodeShift(nodeKey));
             return pos;
         }
@@ -88,7 +104,18 @@ public final class ArenaRegionBuckets {
             if (sy + extSec > maxEndSy) maxEndSy = sy + extSec;
             if (sz < minOriginSz) minOriginSz = sz;
             if (sz + extSec > maxEndSz) maxEndSz = sz + extSec;
+            if (shift > 0) shiftGt0Count++;
             if (shift > maxNodeShift) maxNodeShift = shift;
+        }
+
+        void resetShift0XzBounds() {
+            this.maxNodeShift = 0;
+            int baseX = rx << REGION_SHIFT;
+            int baseZ = rz << REGION_SHIFT;
+            this.minOriginSx = baseX;
+            this.maxEndSx = baseX + REGION_SECTIONS;
+            this.minOriginSz = baseZ;
+            this.maxEndSz = baseZ + REGION_SECTIONS;
         }
 
         void recomputeBounds() {
@@ -105,8 +132,14 @@ public final class ArenaRegionBuckets {
     private static final byte OCCUPIED = 1;
     private static final byte TOMBSTONE = 2;
 
+    private static final byte SLOT_ABSENT = 0;
+    private static final byte SLOT_VISIBLE = 1;
+    private static final byte SLOT_HIDDEN = 2;
+
     private RegionBucket[] activeBuckets = new RegionBucket[256];
     private int activeCount;
+    private final RegionBucket[] freeBucketPool = new RegionBucket[256];
+    private int freeBucketTop;
 
     private long[] tableKeys;
     private RegionBucket[] tableBuckets;
@@ -116,10 +149,19 @@ public final class ArenaRegionBuckets {
 
     private final RegionBucket[] slotToBucket;
     private final int[] slotInBucketPos;
+    private final byte[] slotState;
+    private final boolean[] slotHasContinuations;
+    private final long[] slotPackedPosLod;
+    private final long[] slotNodeKeys;
+    private int hiddenCount;
 
     ArenaRegionBuckets(int maxSections) {
         this.slotToBucket = new RegionBucket[maxSections];
         this.slotInBucketPos = new int[maxSections];
+        this.slotState = new byte[maxSections];
+        this.slotHasContinuations = new boolean[maxSections];
+        this.slotPackedPosLod = new long[maxSections];
+        this.slotNodeKeys = new long[maxSections];
         Arrays.fill(this.slotInBucketPos, -1);
         allocateTable(512);
     }
@@ -168,6 +210,84 @@ public final class ArenaRegionBuckets {
     }
 
     void addPrimarySlot(int slot, long packed, long nodeKey, int sx, int sy, int sz, boolean hasContinuations) {
+        if (slotState[slot] == SLOT_VISIBLE) {
+            detachFromActiveBucket(slot, slotHasContinuations[slot]);
+        } else if (slotState[slot] == SLOT_HIDDEN) {
+            hiddenCount = Math.max(0, hiddenCount - 1);
+        }
+        slotState[slot] = SLOT_VISIBLE;
+        slotHasContinuations[slot] = hasContinuations;
+        slotPackedPosLod[slot] = packed;
+        slotNodeKeys[slot] = nodeKey;
+        attachToActiveBucket(slot, packed, nodeKey, sx, sy, sz, hasContinuations);
+    }
+
+    /**
+     * Idempotently detaches a resident primary {@code slot} from active traversal buckets without
+     * freeing VRAM slabs (dormant nested parent). Returns {@code true} iff state changed
+     * ({@code VISIBLE -> HIDDEN}).
+     */
+    public boolean hideSlot(int slot) {
+        if (slot < 0 || slot >= slotState.length || slotState[slot] != SLOT_VISIBLE) {
+            return false;
+        }
+        detachFromActiveBucket(slot, slotHasContinuations[slot]);
+        slotState[slot] = SLOT_HIDDEN;
+        hiddenCount++;
+        return true;
+    }
+
+    /**
+     * Idempotently re-attaches a dormant hidden primary {@code slot} to its active traversal bucket
+     * with {@code 0 B} VRAM allocation. Returns {@code true} iff state changed ({@code HIDDEN -> VISIBLE}).
+     */
+    public boolean unhideSlot(int slot) {
+        if (slot < 0 || slot >= slotState.length || slotState[slot] != SLOT_HIDDEN) {
+            return false;
+        }
+        long packed = slotPackedPosLod[slot];
+        long nodeKey = slotNodeKeys[slot];
+        int sx = ArenaResidentTracker.unpackX(packed);
+        int sy = ArenaResidentTracker.unpackY(packed);
+        int sz = ArenaResidentTracker.unpackZ(packed);
+        attachToActiveBucket(slot, packed, nodeKey, sx, sy, sz, slotHasContinuations[slot]);
+        slotState[slot] = SLOT_VISIBLE;
+        hiddenCount = Math.max(0, hiddenCount - 1);
+        return true;
+    }
+
+    /** Returns {@code true} iff {@code slot} is currently resident in dormant hidden state. */
+    public boolean isSlotHidden(int slot) {
+        return slot >= 0 && slot < slotState.length && slotState[slot] == SLOT_HIDDEN;
+    }
+
+    /** Returns the number of resident primary slots currently detached in dormant hidden state. */
+    public int hiddenSlotCount() {
+        return hiddenCount;
+    }
+
+    void removePrimarySlot(int slot) {
+        removePrimarySlot(slot, false);
+    }
+
+    void removePrimarySlot(int slot, boolean hadContinuations) {
+        if (slot < 0 || slot >= slotState.length) {
+            return;
+        }
+        byte st = slotState[slot];
+        if (st == SLOT_VISIBLE) {
+            detachFromActiveBucket(slot, hadContinuations || slotHasContinuations[slot]);
+        } else if (st == SLOT_HIDDEN) {
+            hiddenCount = Math.max(0, hiddenCount - 1);
+        }
+        slotState[slot] = SLOT_ABSENT;
+        slotHasContinuations[slot] = false;
+        slotPackedPosLod[slot] = 0L;
+        slotNodeKeys[slot] = 0L;
+    }
+
+    private void attachToActiveBucket(
+            int slot, long packed, long nodeKey, int sx, int sy, int sz, boolean hasContinuations) {
         int rx = sx >> REGION_SHIFT;
         int rz = sz >> REGION_SHIFT;
         RegionBucket bucket = getOrCreateBucket(rx, rz);
@@ -179,11 +299,7 @@ public final class ArenaRegionBuckets {
         slotInBucketPos[slot] = pos;
     }
 
-    void removePrimarySlot(int slot) {
-        removePrimarySlot(slot, false);
-    }
-
-    void removePrimarySlot(int slot, boolean hadContinuations) {
+    private void detachFromActiveBucket(int slot, boolean hadContinuations) {
         RegionBucket bucket = slotToBucket[slot];
         if (bucket == null) {
             return;
@@ -193,6 +309,7 @@ public final class ArenaRegionBuckets {
         }
         int pos = slotInBucketPos[slot];
         long removedNk = pos >= 0 ? bucket.nodeKeys[pos] : 0L;
+        long removedPacked = pos >= 0 ? bucket.packedPosLod[pos] : 1L;
         slotToBucket[slot] = null;
         slotInBucketPos[slot] = -1;
         int lastPos = --bucket.count;
@@ -203,9 +320,22 @@ public final class ArenaRegionBuckets {
             bucket.nodeKeys[pos] = bucket.nodeKeys[lastPos];
             slotInBucketPos[movedSlot] = pos;
         }
+        if (pos >= 0 && ArenaResidentTracker.unpackLod(removedPacked) == 0 && bucket.lod0Count > 0) {
+            bucket.lod0Count--;
+        }
+        int removedShift = PackedNodeKey.nodeShift(removedNk);
+        if (removedShift > 0 && bucket.shiftGt0Count > 0) {
+            bucket.shiftGt0Count--;
+        }
         if (bucket.count == 0) {
             removeBucket(bucket);
-        } else if (PackedNodeKey.nodeShift(removedNk) == bucket.maxNodeShift && bucket.count <= 64) {
+        } else if (bucket.shiftGt0Count == 0 && bucket.maxNodeShift > 0) {
+            if (bucket.count <= 64) {
+                bucket.recomputeBounds();
+            } else {
+                bucket.resetShift0XzBounds();
+            }
+        } else if (removedShift == bucket.maxNodeShift && bucket.count <= 64) {
             bucket.recomputeBounds();
         }
     }
@@ -218,9 +348,15 @@ public final class ArenaRegionBuckets {
                 slotToBucket[s] = null;
                 slotInBucketPos[s] = -1;
             }
+            if (freeBucketTop < freeBucketPool.length) {
+                freeBucketPool[freeBucketTop++] = b;
+            }
             activeBuckets[i] = null;
         }
         activeCount = 0;
+        Arrays.fill(slotState, SLOT_ABSENT);
+        Arrays.fill(slotHasContinuations, false);
+        hiddenCount = 0;
         Arrays.fill(tableStates, EMPTY);
         Arrays.fill(tableBuckets, null);
         tableUsed = 0;
@@ -244,7 +380,13 @@ public final class ArenaRegionBuckets {
                 if (activeCount >= activeBuckets.length) {
                     activeBuckets = Arrays.copyOf(activeBuckets, activeBuckets.length * 2);
                 }
-                RegionBucket created = new RegionBucket(rx, rz, activeCount);
+                RegionBucket created;
+                if (freeBucketTop > 0) {
+                    created = freeBucketPool[--freeBucketTop];
+                    created.reinit(rx, rz, activeCount);
+                } else {
+                    created = new RegionBucket(rx, rz, activeCount);
+                }
                 activeBuckets[activeCount++] = created;
                 tableKeys[target] = key;
                 tableBuckets[target] = created;
@@ -281,6 +423,9 @@ public final class ArenaRegionBuckets {
             if (st == OCCUPIED && tableKeys[idx] == key) {
                 tableStates[idx] = TOMBSTONE;
                 tableBuckets[idx] = null;
+                if (freeBucketTop < freeBucketPool.length) {
+                    freeBucketPool[freeBucketTop++] = bucket;
+                }
                 return;
             }
             idx = (idx + 1) & tableMask;

@@ -1,7 +1,7 @@
 package dev.voxelc.debug.core.xray;
 
 import dev.voxelc.core.layout.MacroMaskHeaderLayout;
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.PrimId;
 import java.util.List;
 import java.util.Set;

@@ -51,7 +51,11 @@ final class FrameResourceTableFiller {
             FrameDispatchRequest.VanillaSolidSeedInput vanillaSeed,
             boolean isHand
     ) {
-        table.reset();
+        if (table.slotCount() == EngineGraphResource.COUNT) {
+            table.resetMasks();
+        } else {
+            table.reset();
+        }
         for (EngineGraphResource res : RESOURCES) {
             boolean _ = switch (res) {
                 case VIS_BUFFER -> bindBuffer(table, res, activeVisBuffer);

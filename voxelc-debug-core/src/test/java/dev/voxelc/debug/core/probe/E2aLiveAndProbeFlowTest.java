@@ -70,6 +70,7 @@ final class E2aLiveAndProbeFlowTest {
         int rc = compiler.run(null, null, diagOut,
                 "-sourcepath", repoRoot.resolve("tools").toAbsolutePath().toString(),
                 "-d", compiledDir.toString(),
+                repoRoot.resolve("tools/E2aGateThresholds.java").toString(),
                 repoRoot.resolve("tools/VoxelCDebugCli.java").toString(),
                 repoRoot.resolve("tools/CliSupport.java").toString(),
                 repoRoot.resolve("tools/HotEvalCommand.java").toString(),
@@ -197,10 +198,60 @@ final class E2aLiveAndProbeFlowTest {
 
             Map<String, Object> verdict = asMap(parseJson(Files.readString(verdictFile, StandardCharsets.UTF_8)));
             assertEquals(Boolean.TRUE, verdict.get("passed"), "Clean verdict must pass: " + verdict);
+            assertEquals("PASS", verdict.get("verdictState"));
+            assertEquals(Boolean.FALSE, verdict.get("signoffEligible"),
+                    "--quick / --keep-running must mark signoffEligible=false");
+            assertEquals(0L, ((Number) verdict.get("droppedFrameCount")).longValue());
             assertTrue(((Number) verdict.get("sampleCount")).intValue() >= 350, "Expected >=350 samples");
             assertTrue(asList(verdict.get("failedGates")).isEmpty(), "Expected zero failedGates");
+
+            // Raw frames.csv and env.json sidecars MUST be persisted alongside verdict JSON
+            Path csvSidecar = verdictFile.resolveSibling(String.valueOf(verdict.get("framesCsv")));
+            Path envSidecar = verdictFile.resolveSibling(String.valueOf(verdict.get("envJson")));
+            assertTrue(Files.isRegularFile(csvSidecar), "Raw frames.csv sidecar must exist: " + csvSidecar);
+            assertTrue(Files.isRegularFile(envSidecar), "env.json sidecar must exist: " + envSidecar);
+            assertTrue(Files.readString(csvSidecar, StandardCharsets.UTF_8).startsWith("segment,frameIndex,"));
         } finally {
             srv.close();
+        }
+    }
+
+    @Test
+    void e2aLiveReturnsExit2OnHostNoiseAndExit1OnDroppedFrames(@TempDir Path tempDir) throws Exception {
+        try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()) {
+            // 1. Raw 1% low = 50.0 FPS (20.0ms frameInterval, 0.9ms RT) -> INCONCLUSIVE_HOST_NOISE (exit 2, passed=false)
+            MockLiveServer hostNoiseSrv = new MockLiveServer("nonce-hn-exit2");
+            hostNoiseSrv.frameIntervalMs.set(20.0);
+            try {
+                Path verdictFile = tempDir.resolve("hn_verdict.json");
+                RunOutcome res = invokeE2aLive(http, hostNoiseSrv.port(), tempDir, List.of(
+                        "--reuse-running", "--keep-running", "--quick",
+                        "--nonce", "nonce-hn-exit2", "--out", verdictFile.toString()));
+                assertEquals(2, res.rc(), "45-60 FPS host noise must return exit 2; err=" + res.stderr());
+                Map<String, Object> verdict = asMap(parseJson(Files.readString(verdictFile, StandardCharsets.UTF_8)));
+                assertEquals(Boolean.FALSE, verdict.get("passed"));
+                assertEquals("INCONCLUSIVE_HOST_NOISE", verdict.get("verdictState"));
+            } finally {
+                hostNoiseSrv.close();
+            }
+
+            // 2. Dropped frames (frameIndex gap) -> hard FAIL (exit 1, passed=false)
+            MockLiveServer dropSrv = new MockLiveServer("nonce-drop-exit1");
+            dropSrv.injectFrameDropGap.set(true);
+            try {
+                Path verdictFile = tempDir.resolve("drop_verdict.json");
+                RunOutcome res = invokeE2aLive(http, dropSrv.port(), tempDir, List.of(
+                        "--reuse-running", "--keep-running", "--quick",
+                        "--nonce", "nonce-drop-exit1", "--out", verdictFile.toString()));
+                assertEquals(1, res.rc(), "Dropped telemetry frames must return exit 1; err=" + res.stderr());
+                Map<String, Object> verdict = asMap(parseJson(Files.readString(verdictFile, StandardCharsets.UTF_8)));
+                assertEquals(Boolean.FALSE, verdict.get("passed"));
+                assertEquals("FAIL", verdict.get("verdictState"));
+                assertTrue(((Number) verdict.get("droppedFrameCount")).intValue() > 0);
+                assertTrue(asList(verdict.get("failedGates")).contains("droppedFrameCount"));
+            } finally {
+                dropSrv.close();
+            }
         }
     }
 
@@ -432,6 +483,105 @@ final class E2aLiveAndProbeFlowTest {
         }
     }
 
+    @Test
+    void classifyChangedPathsCoversSchemaAndLodRuntimeModulesWithoutDowngradingToL0() throws Exception {
+        Method classify = probeCommandClass.getMethod("classifyChangedPaths", List.class);
+
+        Map<String, Object> schemaPlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("voxelc-schema/src/main/java/dev/voxelc/schema/PackedNodeKey.java"))));
+        assertEquals(Boolean.TRUE, schemaPlan.get("T-A"), "voxelc-schema must trigger T-A: " + schemaPlan);
+        assertEquals(Boolean.TRUE, schemaPlan.get("T-B"), "voxelc-schema must trigger T-B: " + schemaPlan);
+        assertEquals(Boolean.FALSE, schemaPlan.get("T-C"), "schemaPlan=" + schemaPlan);
+        assertEquals(Boolean.FALSE, schemaPlan.get("T-P"), "schemaPlan=" + schemaPlan);
+
+        Map<String, Object> lodCodecPlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("voxelc-lod/src/main/java/dev/voxelc/lod/codec/BakeDictionaryCodec.java"))));
+        assertEquals(Boolean.TRUE, lodCodecPlan.get("T-A"), "voxelc-lod must trigger T-A: " + lodCodecPlan);
+        assertEquals(Boolean.TRUE, lodCodecPlan.get("T-B"), "voxelc-lod must trigger T-B: " + lodCodecPlan);
+
+        Map<String, Object> lodControlPlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("voxelc-lod/src/main/java/dev/voxelc/lod/control/CutSetMaskSolver.java"))));
+        assertEquals(Boolean.TRUE, lodControlPlan.get("T-A"), "lodControlPlan=" + lodControlPlan);
+        assertEquals(Boolean.TRUE, lodControlPlan.get("T-B"), "lodControlPlan=" + lodControlPlan);
+        assertEquals(Boolean.TRUE, lodControlPlan.get("T-P"), "CutSet change must trigger T-P: " + lodControlPlan);
+
+        Map<String, Object> lodDesiredPlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("voxelc-lod/src/main/java/dev/voxelc/lod/control/LodDesiredField.java"))));
+        assertEquals(Boolean.TRUE, lodDesiredPlan.get("T-A"), "lodDesiredPlan=" + lodDesiredPlan);
+        assertEquals(Boolean.TRUE, lodDesiredPlan.get("T-B"), "lodDesiredPlan=" + lodDesiredPlan);
+        assertEquals(Boolean.TRUE, lodDesiredPlan.get("T-P"), "LodDesired change must trigger T-P: " + lodDesiredPlan);
+
+        Map<String, Object> lodControlOtherPlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("voxelc-lod/src/main/java/dev/voxelc/lod/control/RootHorizonGridScanner.java"))));
+        assertEquals(Boolean.TRUE, lodControlOtherPlan.get("T-A"), "lodControlOtherPlan=" + lodControlOtherPlan);
+        assertEquals(Boolean.TRUE, lodControlOtherPlan.get("T-B"), "lodControlOtherPlan=" + lodControlOtherPlan);
+        assertEquals(Boolean.TRUE, lodControlOtherPlan.get("T-P"),
+                "Any voxelc-lod/control path must trigger T-P: " + lodControlOtherPlan);
+
+        Method validateVerdict = probeCommandClass.getMethod("validateVerdictJson", String.class, String.class);
+        String failedWithNestedPass = "{\"ok\":false,\"passed\":false,\"nonce\":\"n-1\",\"pid\":1234,"
+                + "\"vvlVoxelCErrorCount\":0,\"teardownVerified\":true,"
+                + "\"watertightOracles\":{\"passed\":false,\"waterSeam\":{\"passed\":true}}}";
+        assertEquals(Boolean.FALSE, validateVerdict.invoke(null, "n-1", failedWithNestedPass),
+                "validateVerdictJson must reject top-level passed=false even when nested waterSeam has passed=true");
+        String passedVerdict = "{\"ok\":true,\"passed\":true,\"nonce\":\"n-1\",\"pid\":1234,"
+                + "\"vvlVoxelCErrorCount\":0,\"teardownVerified\":true,"
+                + "\"watertightOracles\":{\"passed\":true,\"waterSeam\":{\"passed\":true}}}";
+        assertEquals(Boolean.TRUE, validateVerdict.invoke(null, "n-1", passedVerdict),
+                "validateVerdictJson must accept top-level passed=true verdict");
+
+        Map<String, Object> lodStoragePlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("voxelc-lod/src/main/java/dev/voxelc/lod/storage/PackIndexStore.java"))));
+        assertEquals(Boolean.TRUE, lodStoragePlan.get("T-A"), "lodStoragePlan=" + lodStoragePlan);
+        assertEquals(Boolean.TRUE, lodStoragePlan.get("T-B"), "lodStoragePlan=" + lodStoragePlan);
+        assertEquals(Boolean.TRUE, lodStoragePlan.get("T-P"),
+                "Any voxelc-lod/storage path must trigger T-P: " + lodStoragePlan);
+
+        Map<String, Object> dualWatermarkPlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("voxelc-core/src/main/java/dev/voxelc/core/lod/DualWatermarkPolicy.java"))));
+        assertEquals(Boolean.TRUE, dualWatermarkPlan.get("T-A"), "dualWatermarkPlan=" + dualWatermarkPlan);
+        assertEquals(Boolean.TRUE, dualWatermarkPlan.get("T-B"), "dualWatermarkPlan=" + dualWatermarkPlan);
+        assertEquals(Boolean.TRUE, dualWatermarkPlan.get("T-P"),
+                "DualWatermark change must trigger T-P: " + dualWatermarkPlan);
+
+        Map<String, Object> lodRollupPlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("voxelc-lod/src/main/java/dev/voxelc/lod/rollup/PorterDuffPyramidRollup.java"))));
+        assertEquals(Boolean.TRUE, lodRollupPlan.get("T-A"), "lodRollupPlan=" + lodRollupPlan);
+        assertEquals(Boolean.TRUE, lodRollupPlan.get("T-B"), "lodRollupPlan=" + lodRollupPlan);
+        assertEquals(Boolean.TRUE, lodRollupPlan.get("T-P"), "Rollup change must trigger T-P: " + lodRollupPlan);
+
+        Map<String, Object> testOnlyPlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("voxelc-lod/src/test/java/dev/voxelc/lod/control/CutSetMaskSolverTest.java"))));
+        assertEquals(Boolean.FALSE, testOnlyPlan.get("T-A"), "src/test must remain pure L0: " + testOnlyPlan);
+        assertEquals(Boolean.FALSE, testOnlyPlan.get("T-B"), "src/test must remain pure L0: " + testOnlyPlan);
+        assertEquals(Boolean.FALSE, testOnlyPlan.get("T-P"), "src/test must remain pure L0: " + testOnlyPlan);
+        assertEquals(List.of("L0"), asList(testOnlyPlan.get("lanes")), "testOnlyPlan=" + testOnlyPlan);
+    }
+
+    @Test
+    void e2aPlanCliFilesFlagRoutesLodControlAndSchemaPaths(@TempDir Path tempDir) throws Exception {
+        RunOutcome lodRes = runCli(tempDir, 1, "e2a-plan", "--files",
+                "voxelc-lod/src/main/java/dev/voxelc/lod/control/CutSetMaskSolver.java");
+        assertEquals(0, lodRes.rc(), "stderr=" + lodRes.stderr() + " out=" + lodRes.stdout());
+        Map<String, Object> lodJson = asMap(parseJson(lodRes.stdout()));
+        assertEquals(Boolean.TRUE, lodJson.get("T-A"), "lodJson=" + lodJson);
+        assertEquals(Boolean.TRUE, lodJson.get("T-B"), "lodJson=" + lodJson);
+        assertEquals(Boolean.TRUE, lodJson.get("T-P"), "lodJson=" + lodJson);
+        assertEquals(List.of("T-A", "T-B", "T-P"), asList(lodJson.get("lanes")), "lodJson=" + lodJson);
+
+        RunOutcome schemaRes = runCli(tempDir, 1, "e2a-plan", "--files",
+                "voxelc-schema/src/main/java/dev/voxelc/schema/PackedNodeKey.java");
+        assertEquals(0, schemaRes.rc(), "stderr=" + schemaRes.stderr() + " out=" + schemaRes.stdout());
+        Map<String, Object> schemaJson = asMap(parseJson(schemaRes.stdout()));
+        assertEquals(Boolean.TRUE, schemaJson.get("T-A"), "schemaJson=" + schemaJson);
+        assertEquals(Boolean.TRUE, schemaJson.get("T-B"), "schemaJson=" + schemaJson);
+        assertEquals(Boolean.FALSE, schemaJson.get("T-P"), "schemaJson=" + schemaJson);
+        assertEquals(List.of("T-A", "T-B"), asList(schemaJson.get("lanes")), "schemaJson=" + schemaJson);
+
+        RunOutcome emptyFiles = runCli(tempDir, 1, "e2a-plan", "--files");
+        assertEquals(2, emptyFiles.rc(), "Missing --files value must exit 2");
+    }
+
     // -------------------------------------------------------------------------
     // Reflection & CLI Invocation Helpers
     // -------------------------------------------------------------------------
@@ -539,6 +689,8 @@ final class E2aLiveAndProbeFlowTest {
         final AtomicBoolean midFlightArenaPaused = new AtomicBoolean(false);
         final AtomicInteger midFlightLod0Evictions = new AtomicInteger(0);
         final AtomicInteger metricFrameSeq = new AtomicInteger(0);
+        final AtomicReference<Double> frameIntervalMs = new AtomicReference<>(10.0);
+        final AtomicBoolean injectFrameDropGap = new AtomicBoolean(false);
 
         final AtomicReference<String> configGetReply = new AtomicReference<>(
                 "{\"clipmapMaxLod\":1,\"maxFrustumDistance\":128}");
@@ -627,11 +779,13 @@ final class E2aLiveAndProbeFlowTest {
         private String buildMetricsJson() {
             StringBuilder sb = new StringBuilder(2400);
             sb.append("{\"samples\":[");
+            double interval = frameIntervalMs.get();
             for (int i = 0; i < 40; i++) {
                 if (i > 0) sb.append(',');
-                int fi = metricFrameSeq.incrementAndGet();
+                int step = (injectFrameDropGap.get() && i == 20) ? 5 : 1;
+                int fi = metricFrameSeq.addAndGet(step);
                 sb.append(String.format(Locale.ROOT,
-                        "{\"frameIndex\":%d,\"frameIntervalMs\":10.0,\"cpuTotalMs\":0.9}", fi));
+                        "{\"frameIndex\":%d,\"frameIntervalMs\":%.2f,\"cpuTotalMs\":0.9}", fi, interval));
             }
             return sb.append("]}").toString();
         }

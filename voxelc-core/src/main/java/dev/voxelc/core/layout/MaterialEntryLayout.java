@@ -1,5 +1,7 @@
 package dev.voxelc.core.layout;
 
+import dev.voxelc.schema.layout.LayoutBuffers;
+
 import dev.voxelc.api.contract.PackedTextureHandle;
 
 import java.nio.ByteBuffer;

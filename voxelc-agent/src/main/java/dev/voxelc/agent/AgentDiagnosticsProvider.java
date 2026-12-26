@@ -9,6 +9,7 @@ import dev.voxelc.api.GpuDiagnosticsReader;
 import dev.voxelc.api.ShaderInspectionSink;
 import dev.voxelc.api.TelemetrySink;
 
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
@@ -119,9 +120,14 @@ public final class AgentDiagnosticsProvider implements DiagnosticsProvider {
     }
 
     private static final class AgentTelemetrySink implements TelemetrySink {
+        private record SlotAdders(LongAdder spanNanos, LongAdder invocations) {
+        }
+
         private final FrameTelemetryRing ring;
         private final ConcurrentHashMap<String, LongAdder> counters = new ConcurrentHashMap<>();
         private final ConcurrentHashMap<String, LongAdder> spanTotalsNanos = new ConcurrentHashMap<>();
+        private final Object slotGrowLock = new Object();
+        private volatile SlotAdders[] slotAdders = new SlotAdders[64];
 
         private AgentTelemetrySink(FrameTelemetryRing ring) {
             this.ring = ring;
@@ -140,16 +146,67 @@ public final class AgentDiagnosticsProvider implements DiagnosticsProvider {
         }
 
         @Override
+        public void recordProbeExit(int slotId, String probeId, long durationNanos) {
+            if (slotId >= 0) {
+                SlotAdders[] table = slotAdders;
+                SlotAdders entry = slotId < table.length ? table[slotId] : null;
+                if (entry == null && probeId != null) {
+                    entry = resolveSlotAdders(slotId, probeId);
+                }
+                if (entry != null) {
+                    if (durationNanos >= 0L) {
+                        entry.spanNanos().add(durationNanos);
+                    }
+                    entry.invocations().increment();
+                    return;
+                }
+            }
+            recordSpan(probeId, durationNanos);
+            recordCounter(probeId, 1L);
+        }
+
+        private SlotAdders resolveSlotAdders(int slotId, String probeId) {
+            synchronized (slotGrowLock) {
+                SlotAdders[] table = slotAdders;
+                if (slotId >= table.length) {
+                    int nextLen = table.length;
+                    while (nextLen <= slotId) {
+                        nextLen <<= 1;
+                    }
+                    table = Arrays.copyOf(table, nextLen);
+                    slotAdders = table;
+                }
+                SlotAdders existing = table[slotId];
+                if (existing != null) {
+                    return existing;
+                }
+                LongAdder span = spanTotalsNanos.computeIfAbsent(probeId, _ -> new LongAdder());
+                LongAdder count = counters.computeIfAbsent(probeId, _ -> new LongAdder());
+                SlotAdders created = new SlotAdders(span, count);
+                table[slotId] = created;
+                return created;
+            }
+        }
+
+        @Override
         public void recordSpan(String spanName, long durationNanos) {
             if (spanName != null && durationNanos >= 0L) {
-                spanTotalsNanos.computeIfAbsent(spanName, _ -> new LongAdder()).add(durationNanos);
+                LongAdder adder = spanTotalsNanos.get(spanName);
+                if (adder == null) {
+                    adder = spanTotalsNanos.computeIfAbsent(spanName, _ -> new LongAdder());
+                }
+                adder.add(durationNanos);
             }
         }
 
         @Override
         public void recordCounter(String counterName, long delta) {
             if (counterName != null) {
-                counters.computeIfAbsent(counterName, _ -> new LongAdder()).add(delta);
+                LongAdder adder = counters.get(counterName);
+                if (adder == null) {
+                    adder = counters.computeIfAbsent(counterName, _ -> new LongAdder());
+                }
+                adder.add(delta);
             }
         }
     }

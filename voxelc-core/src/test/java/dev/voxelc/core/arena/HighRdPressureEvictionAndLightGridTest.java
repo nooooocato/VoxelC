@@ -1,8 +1,8 @@
 package dev.voxelc.core.arena;
 
-import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.SectionMetaLayout;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.streaming.WorldStreamingScheduler;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;

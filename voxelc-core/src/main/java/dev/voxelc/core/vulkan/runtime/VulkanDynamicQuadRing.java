@@ -1,7 +1,7 @@
 package dev.voxelc.core.vulkan.runtime;
 
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.telemetry.TransferStatsLedger;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;

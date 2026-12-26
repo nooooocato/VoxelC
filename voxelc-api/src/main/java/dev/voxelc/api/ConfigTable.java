@@ -10,6 +10,8 @@ import java.util.Objects;
  */
 public final class ConfigTable {
 
+    private static final DebugViewMode[] VIEW_MODES = DebugViewMode.values();
+
     private final int[] rawBits = new int[ConfigKey.COUNT];
     private final byte[] sourceLayer = new byte[ConfigKey.COUNT];
     private long presentMask;
@@ -28,7 +30,7 @@ public final class ConfigTable {
     public int getInt(ConfigKey k) { return rawBits[k.ordinal()]; }
     public float getFloat(ConfigKey k) { return Float.intBitsToFloat(rawBits[k.ordinal()]); }
     public boolean getBool(ConfigKey k) { return rawBits[k.ordinal()] != 0; }
-    public DebugViewMode getViewMode() { return DebugViewMode.values()[rawBits[ConfigKey.VIEW_MODE.ordinal()]]; }
+    public DebugViewMode getViewMode() { return VIEW_MODES[rawBits[ConfigKey.VIEW_MODE.ordinal()]]; }
     public int rawBits(ConfigKey k) { return rawBits[k.ordinal()]; }
     public int sourceLayer(ConfigKey k) { return sourceLayer[k.ordinal()]; }
     public long presentMask() { return presentMask; }

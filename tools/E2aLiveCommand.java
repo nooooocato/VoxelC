@@ -77,6 +77,13 @@ public final class E2aLiveCommand {
         int rd = VoxelCDebugCli.parseIntOpt(args, "--rd", 12);
         int horizonChunks = VoxelCDebugCli.parseIntOpt(args, "--horizon", 128);
         int flightSeconds = Math.max(8, VoxelCDebugCli.parseIntOpt(args, "--flight-sec", quick ? 10 : 30));
+        boolean signoffEligible = !quick
+                && !skipFlightAudit
+                && !skipOfflineAudit
+                && !keepRunning
+                && !withVvl
+                && !baselineOnly
+                && flightSeconds >= E2aGateThresholds.MIN_SIGNOFF_FLIGHT_SECONDS;
         double legASpeedMps = Math.max(5.0, Double.parseDouble(VoxelCDebugCli.parseStrOpt(args, "--speed-mps", "30.0")));
         double fastSpeedMps = Math.max(30.0, Double.parseDouble(VoxelCDebugCli.parseStrOpt(args, "--fast-speed-mps", "90.0")));
         int fastSeconds = Math.max(2, VoxelCDebugCli.parseIntOpt(args, "--fast-sec", quick ? 3 : 5));
@@ -102,6 +109,8 @@ public final class E2aLiveCommand {
         long maxLocalMemBytes = 0L;
         int vvlErrors = 0;
         boolean semanticOk = true;
+        int sprintFovRingChurn = -1;
+        int underRoofLod1LeakCount = -1;
         boolean teardownVerified = false;
         boolean strictArenaBreached = false;
         double exitFlushMs = -1.0;
@@ -109,13 +118,14 @@ public final class E2aLiveCommand {
         int livePort = port;
         Map<Long, double[]> seg1Samples = new LinkedHashMap<>();
         Map<Long, double[]> seg2Samples = new LinkedHashMap<>();
+        Map<Long, Double> stwGcPauseByFrame = new LinkedHashMap<>();
         E2aLiveEvaluator.FastFlightAudit fastFlightAudit = E2aLiveEvaluator.FastFlightAudit.SKIPPED;
 
         try {
             if (!reuseRunning) {
                 String task = withVvl ? ":voxelc-adapter:runClientVvl" : ":voxelc-adapter:runClientWithAgent";
                 launched = CliSupport.spawnClient(
-                        repoRoot, task, nonce, size, rd, perfCompat, Math.max(300, flightSeconds + 240), 1);
+                        repoRoot, task, nonce, size, rd, perfCompat, Math.max(300, flightSeconds + 240), 1, true);
                 CliSupport.waitForInstanceFile(instanceFile, 150_000L);
             }
             VoxelCDebugCli.InstanceInfo liveInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
@@ -145,6 +155,13 @@ public final class E2aLiveCommand {
                             x, y, z),
                     30);
             CliSupport.awaitPoseDrain(http, livePort, settleMs);
+            if ("warm".equals(flightMode) && settleMs > 0L) {
+                long warmDeadline = System.nanoTime() + 15_000_000_000L;
+                while (CliSupport.queryLatestMetricFrame(http, livePort) < 2_500L
+                        && System.nanoTime() < warmDeadline) {
+                    Thread.sleep(250L);
+                }
+            }
             long seg1SkipUpTo = CliSupport.queryLatestMetricFrame(http, livePort);
 
             statusStart = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 15).body();
@@ -187,11 +204,11 @@ public final class E2aLiveCommand {
                             "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":%.2f,\"pitch\":12.0,\"tickFreeze\":false}",
                             x, y, z, yaw);
                     VoxelCDebugCli.post(http, livePort, "/api/automation/pose", pose, 15);
-                    if ((i % 2) == 0) {
-                        CliSupport.pollMetricsInto(http, livePort, seg1Samples, seg1SkipUpTo);
-                    }
+                    CliSupport.pollMetricsInto(http, livePort, seg1Samples, seg1SkipUpTo);
                     if (i > 0 && (i % 20) == 0) {
                         String midStatus = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 10).body();
+                        collectStwGcEvents(midStatus, stwGcPauseByFrame);
+                        CliSupport.pollMetricsInto(http, livePort, seg1Samples, seg1SkipUpTo);
                         if (midStatus.contains("\"arenaPaused\":true")) {
                             anyArenaPaused = true;
                         }
@@ -262,6 +279,7 @@ public final class E2aLiveCommand {
                 // Lock steady-state perf/GC/VCLOD status strictly BEFORE Leg D so 90 m/s sprint & GPU readbacks
                 // never skew seg1/seg2 gcAllocMBps, vclodWriteAmp, or settled horizonHoleCount.
                 statusEnd = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 15).body();
+                collectStwGcEvents(statusEnd, stwGcPauseByFrame);
                 if (strictArena) {
                     long lod0EvictEnd = VoxelCDebugCli.extractLong(statusEnd, "lod0PressureEvictionCount", lod0EvictStart);
                     if (anyArenaPaused || statusEnd.contains("\"arenaPaused\":true") || lod0EvictEnd > lod0EvictStart) {
@@ -295,9 +313,13 @@ public final class E2aLiveCommand {
                 if (runSemantic && !midFlightAborted) {
                     ByteArrayOutputStream semOut = new ByteArrayOutputStream();
                     int semRc = ProbeCommand.handleSemanticProbe(
-                            http, livePort, List.of("--oracles", "B1,B2,B3"),
+                            http, livePort,
+                            List.of("--oracles", "B1,B2,B3,SPRINT_FOV,CAVE_BFS"),
                             new PrintStream(semOut, true, StandardCharsets.UTF_8), err);
                     semanticOk = (semRc == 0);
+                    String semBody = semOut.toString(StandardCharsets.UTF_8);
+                    sprintFovRingChurn = VoxelCDebugCli.extractInt(semBody, "ringTileChurnCount", 0);
+                    underRoofLod1LeakCount = VoxelCDebugCli.extractInt(semBody, "underRoofLod1LeakCount", 0);
                 }
             }
         } finally {
@@ -330,30 +352,21 @@ public final class E2aLiveCommand {
             offlineCacheAudit = runPostFlushOfflineAudit(repoRoot, statusEnd, err);
         }
 
-        int totalSamples = seg1Samples.size() + seg2Samples.size();
-        int droppedFrames = computeDroppedFrames(seg1Samples) + computeDroppedFrames(seg2Samples);
-        double[] frameMs = new double[totalSamples];
-        double[] rtMs = new double[totalSamples];
-        int idx = 0;
-        for (double[] pair : seg1Samples.values()) {
-            frameMs[idx] = pair[0];
-            rtMs[idx] = pair[1];
-            idx++;
-        }
-        for (double[] pair : seg2Samples.values()) {
-            frameMs[idx] = pair[0];
-            rtMs[idx] = pair[1];
-            idx++;
-        }
-
         E2aLiveEvaluator.Thresholds thresholds = E2aLiveEvaluator.Thresholds.DEFAULT;
-        double onePctLowFps = E2aLiveEvaluator.computePercentileLowFps(frameMs, 0.99);
-        double pointOnePctLowFps = E2aLiveEvaluator.computePercentileLowFps(frameMs, 0.999);
-        int spikesOver50 = E2aLiveEvaluator.countSpikesOverMs(frameMs, 50.0);
-        int voxelcAttributedSpikesOver50 = E2aLiveEvaluator.countVoxelCAttributedSpikes(
-                frameMs, rtMs, 50.0, thresholds.voxelcSpikeAttributionRtMs());
-        double rtP99Ms = E2aLiveEvaluator.computePercentileMs(rtMs, 0.99);
-        double rtMaxMs = E2aLiveEvaluator.computeMaxMs(rtMs);
+        List<E2aLiveEvaluator.FrameRow> rawRows = new ArrayList<>(seg1Samples.size() + seg2Samples.size());
+        for (Map.Entry<Long, double[]> e : seg1Samples.entrySet()) {
+            long fi = e.getKey();
+            double[] pair = e.getValue();
+            rawRows.add(new E2aLiveEvaluator.FrameRow(
+                    "seg1", fi, pair[0], pair[1], stwGcPauseByFrame.getOrDefault(fi, 0.0)));
+        }
+        for (Map.Entry<Long, double[]> e : seg2Samples.entrySet()) {
+            long fi = e.getKey();
+            double[] pair = e.getValue();
+            rawRows.add(new E2aLiveEvaluator.FrameRow(
+                    "seg2", fi, pair[0], pair[1], stwGcPauseByFrame.getOrDefault(fi, 0.0)));
+        }
+        E2aLiveEvaluator.RawFrameStats rawStats = E2aLiveEvaluator.computeRawFrameStats(rawRows, thresholds);
 
         long t0 = VoxelCDebugCli.extractLong(statusStart, "timestampNanos", 0L);
         long t1 = VoxelCDebugCli.extractLong(statusEnd, "timestampNanos", 0L);
@@ -368,14 +381,10 @@ public final class E2aLiveCommand {
                 : jvmTotalAllocMBps;
 
         long deltaGcCount = Math.max(0L,
-                VoxelCDebugCli.extractLong(statusEnd, "gcCollectionCount", 0L)
-                        - VoxelCDebugCli.extractLong(statusStart, "gcCollectionCount", 0L));
+                extractStwGcCount(statusEnd) - extractStwGcCount(statusStart));
         long deltaGcTimeMs = Math.max(0L,
-                VoxelCDebugCli.extractLong(statusEnd, "gcCollectionTimeMs", 0L)
-                        - VoxelCDebugCli.extractLong(statusStart, "gcCollectionTimeMs", 0L));
+                extractStwGcTimeMs(statusEnd) - extractStwGcTimeMs(statusStart));
         String gcName = CliSupport.extractStr(statusEnd, "gcName", "");
-        double voxelcAttributedOnePctLowFps = E2aLiveEvaluator.computeGcExcludedOnePercentLowFps(
-                frameMs, rtMs, null, deltaGcCount, deltaGcTimeMs, thresholds.voxelcSpikeAttributionRtMs());
 
         long deltaWritten = Math.max(0L,
                 VoxelCDebugCli.extractLong(statusEnd, "vclodBytesWritten", 0L)
@@ -412,45 +421,59 @@ public final class E2aLiveCommand {
 
         E2aLiveEvaluator.LiveMetrics metrics = new E2aLiveEvaluator.LiveMetrics(
                 clientNonce, clientPid, gitHead, dirtyDiffSha, perfCompat, flightMode, flightSeconds,
-                keepRunning, vvlEnabled, debugAllocatorEnabled, perturbedByVvl, enableVsync, maxFps, gcName,
-                vpW, vpH, rd, horizonChunks, totalSamples, droppedFrames, liveThreads,
-                onePctLowFps, voxelcAttributedOnePctLowFps, pointOnePctLowFps, spikesOver50,
-                voxelcAttributedSpikesOver50, rtP99Ms, rtMaxMs, gcAllocMBps, jvmTotalAllocMBps,
-                deltaGcCount, deltaGcTimeMs, deltaWritten, deltaGen, vclodWriteAmp, exitFlushMs,
-                vramUsedMiB, horizonHoleCount, vvlErrors, maxHotVgpr, maxLocalMemBytes,
-                runSemantic, semanticOk, teardownVerified, fastFlightAudit, offlineCacheAudit);
+                keepRunning, signoffEligible, vvlEnabled, debugAllocatorEnabled, perturbedByVvl, enableVsync,
+                maxFps, gcName, vpW, vpH, rd, horizonChunks, rawStats.sampleCount(), rawStats.droppedFrameCount(),
+                liveThreads, rawStats.onePercentLowFps(), rawStats.pointOnePercentLowFps(),
+                rawStats.frameSpikesOver50Ms(), rawStats.voxelcAttributedSpikesOver50Ms(),
+                rawStats.stwGcCoincidentSpikesOver50Ms(), rawStats.rtVoxelCP99Ms(), rawStats.rtVoxelCMaxMs(),
+                gcAllocMBps, jvmTotalAllocMBps, deltaGcCount, deltaGcTimeMs, deltaWritten, deltaGen,
+                vclodWriteAmp, exitFlushMs, vramUsedMiB, horizonHoleCount, vvlErrors, maxHotVgpr,
+                maxLocalMemBytes, runSemantic, semanticOk, teardownVerified, fastFlightAudit, offlineCacheAudit,
+                sprintFovRingChurn, underRoofLod1LeakCount, strictArenaBreached);
         E2aLiveEvaluator.Verdict verdict = E2aLiveEvaluator.evaluate(
                 metrics, thresholds, nonce, gitHead, dirtyDiffSha);
-        if (strictArenaBreached) {
-            List<String> combinedFailed = new ArrayList<>(verdict.failedGates());
-            if (!combinedFailed.contains("strictArenaBreach")) {
-                combinedFailed.add("strictArenaBreach");
-            }
-            verdict = new E2aLiveEvaluator.Verdict(
-                    false, verdict.metrics(), List.copyOf(combinedFailed), verdict.diagnosticWarnings());
-        }
-        String verdictJson = verdict.toJson();
 
         if (verdictPath.getParent() != null) {
             Files.createDirectories(verdictPath.getParent());
         }
+        String framesCsvName = sidecarFileName(verdictPath, "frames.csv");
+        String envJsonName = sidecarFileName(verdictPath, "env.json");
+        Path framesCsvPath = verdictPath.resolveSibling(framesCsvName);
+        Path envJsonPath = verdictPath.resolveSibling(envJsonName);
+        String framesCsvText = E2aLiveEvaluator.formatFramesCsv(rawRows);
+        String framesCsvSha = CliSupport.sha256Hex(framesCsvText);
+        String envJsonText = E2aLiveEvaluator.serializeEnvJson(metrics, framesCsvName, framesCsvSha) + "\n";
+        String envJsonSha = CliSupport.sha256Hex(envJsonText);
+        Files.writeString(framesCsvPath, framesCsvText, StandardCharsets.UTF_8);
+        Files.writeString(envJsonPath, envJsonText, StandardCharsets.UTF_8);
+
+        verdict = verdict.withArtifacts(framesCsvName, envJsonName, framesCsvSha, envJsonSha);
+        String verdictJson = verdict.toJson();
         Files.writeString(verdictPath, verdictJson + "\n", StandardCharsets.UTF_8);
         out.println(verdictJson);
         if (!verdict.passed() && !baselineOnly) {
+            if (verdict.verdictState() == E2aLiveEvaluator.VerdictState.INCONCLUSIVE_HOST_NOISE) {
+                err.println("[E2A_LIVE_INCONCLUSIVE_HOST_NOISE] Host/STW-GC noise blocked sign-off: "
+                        + verdict.failedGates() + " (" + verdictPath + ")");
+                return verdict.verdictState().exitCode();
+            }
             err.println("[E2A_LIVE_FAILED] Failed gates: " + verdict.failedGates() + " (" + verdictPath + ")");
-            return 1;
+            return verdict.verdictState().exitCode();
         }
         return 0;
     }
 
-    /** Mechanically validates a persisted Lane-4 ({@code e2a_live_verdict.json}) or Lane-2 ({@code e2a_verdict.json}) verdict. */
+    /** Mechanically validates a persisted Lane-4 ({@code e2a_live_verdict.json} + raw bundle) or Lane-2 verdict. */
     static int handleVerifyVerdict(Path repoRoot, List<String> args, PrintStream out, PrintStream err) throws Exception {
         String rawPath = "build/reports/e2a/e2a_live_verdict.json";
         String expectedNonce = "";
+        boolean allowDirty = false;
         for (int i = 0; i < args.size(); i++) {
             String a = args.get(i);
             if ("--nonce".equals(a) && i + 1 < args.size()) {
                 expectedNonce = args.get(++i);
+            } else if ("--allow-dirty".equals(a)) {
+                allowDirty = true;
             } else if (!a.startsWith("--")) {
                 rawPath = a;
             }
@@ -466,11 +489,16 @@ public final class E2aLiveCommand {
         String json = Files.readString(verdictPath, StandardCharsets.UTF_8);
         String liveHead = CliSupport.runGit(repoRoot, "rev-parse", "HEAD").trim();
         String liveDirtySha = computeDirtyWorktreeSha(repoRoot);
-        List<String> failures = E2aLiveEvaluator.verifyVerdictJson(expectedNonce, liveHead, liveDirtySha, json);
+        List<String> failures = E2aLiveEvaluator.verifyVerdictBundle(
+                verdictPath, expectedNonce, liveHead, liveDirtySha, allowDirty);
         int samples = VoxelCDebugCli.extractInt(json, "sampleCount", 0);
         boolean ok = failures.isEmpty();
-        out.println("{\"ok\":" + ok + ",\"verdictPath\":" + VoxelCDebugCli.quote(verdictPath.toString())
+        out.println("{\"ok\":" + ok
+                + ",\"signoffVerified\":" + (ok && !allowDirty)
+                + ",\"allowDirty\":" + allowDirty
+                + ",\"verdictPath\":" + VoxelCDebugCli.quote(verdictPath.toString())
                 + ",\"gitHead\":" + VoxelCDebugCli.quote(liveHead)
+                + ",\"dirtyDiffSha\":" + VoxelCDebugCli.quote(liveDirtySha)
                 + ",\"sampleCount\":" + samples
                 + ",\"failures\":" + CliSupport.quoteStringList(failures) + "}");
         if (!ok) {
@@ -516,11 +544,53 @@ public final class E2aLiveCommand {
         }
     }
 
-    /** Hashes both tracked diff (`git diff HEAD`) and untracked files (`git status --porcelain`). */
+    /** Returns {@code "clean"} when worktree has zero tracked or untracked changes; else hashes both. */
     static String computeDirtyWorktreeSha(Path repoRoot) throws IOException, InterruptedException {
         String trackedDiff = CliSupport.runGit(repoRoot, "diff", "HEAD");
         String status = CliSupport.runGit(repoRoot, "status", "--porcelain", "--untracked-files=all");
+        if (trackedDiff.isBlank() && status.isBlank()) {
+            return "clean";
+        }
         return CliSupport.sha256Hex(trackedDiff + "\n--STATUS--\n" + status);
+    }
+
+    private static String sidecarFileName(Path verdictPath, String defaultName) {
+        String name = verdictPath.getFileName() != null ? verdictPath.getFileName().toString() : "";
+        if ("e2a_live_verdict.json".equals(name) || name.isBlank()) {
+            return defaultName;
+        }
+        String stem = name.endsWith(".json") ? name.substring(0, name.length() - 5) : name;
+        return stem + "_" + defaultName;
+    }
+
+    private static long extractStwGcCount(String statusJson) {
+        long stw = VoxelCDebugCli.extractLong(statusJson, "stwGcCollectionCount", -1L);
+        return stw >= 0L ? stw : VoxelCDebugCli.extractLong(statusJson, "gcCollectionCount", 0L);
+    }
+
+    private static long extractStwGcTimeMs(String statusJson) {
+        long stw = VoxelCDebugCli.extractLong(statusJson, "stwGcCollectionTimeMs", -1L);
+        return stw >= 0L ? stw : VoxelCDebugCli.extractLong(statusJson, "gcCollectionTimeMs", 0L);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void collectStwGcEvents(String statusJson, Map<Long, Double> outPauseByFrame) {
+        if (statusJson == null || !statusJson.contains("\"stwGcRecentEvents\"")) {
+            return;
+        }
+        Map<String, Object> root = CliSupport.parseJsonObject(statusJson);
+        Map<String, Object> host = CliSupport.jsonObj(root, "hostTelemetry");
+        List<Object> events = CliSupport.jsonList(host.isEmpty() ? root : host, "stwGcRecentEvents");
+        for (Object item : events) {
+            if (item instanceof Map<?, ?> rawMap) {
+                Map<String, Object> ev = (Map<String, Object>) rawMap;
+                long fi = CliSupport.jsonLong(ev, "frameIndex", -1L);
+                double durMs = CliSupport.jsonDouble(ev, "durationMs", 0.0);
+                if (fi >= 0L && durMs > 0.0) {
+                    outPauseByFrame.merge(fi, durMs, Math::max);
+                }
+            }
+        }
     }
 
     static String detectPreFlightHardFailure(
@@ -538,7 +608,7 @@ public final class E2aLiveCommand {
             return "enableVsync";
         }
         int maxFps = VoxelCDebugCli.extractInt(statusJson, "maxFps", 0);
-        if (maxFps > 0 && maxFps < 260) {
+        if (maxFps > 0 && maxFps < E2aGateThresholds.MIN_UNCAPPED_MAX_FPS) {
             return "maxFpsCapped(" + maxFps + ")";
         }
         int vvlErr = VoxelCDebugCli.extractInt(statusJson, "vvlVoxelCErrorCount", 0);
@@ -552,20 +622,6 @@ public final class E2aLiveCommand {
             return "localMemBytes(" + maxLocalMemBytes + ")";
         }
         return null;
-    }
-
-    private static int computeDroppedFrames(Map<Long, double[]> segmentSamples) {
-        if (segmentSamples.size() <= 1) {
-            return 0;
-        }
-        long minFi = Long.MAX_VALUE;
-        long maxFi = Long.MIN_VALUE;
-        for (Long fi : segmentSamples.keySet()) {
-            if (fi < minFi) minFi = fi;
-            if (fi > maxFi) maxFi = fi;
-        }
-        long span = (maxFi - minFi) + 1L;
-        return (int) Math.max(0L, span - segmentSamples.size());
     }
 
     private static void startJfr(long pid, PrintStream err) {
@@ -653,7 +709,7 @@ public final class E2aLiveCommand {
         }
         String backImmAudit = VoxelCDebugCli.post(
                 http, port, "/api/inspect/frame-audit",
-                "{\"label\":\"e2a_live_turnaround_immediate\",\"strict360\":false}", 40).body();
+                "{\"label\":\"e2a_live_turnaround_immediate\",\"strict360\":false,\"checkUnbakedMoats\":true}", 40).body();
         int turnHolePx = VoxelCDebugCli.extractInt(backImmAudit, "interiorSkyHolePixelCount", 0);
         int turnSeamMoatPx = VoxelCDebugCli.extractInt(backImmAudit, "seamMoatSkyPixelCount", 0);
         int turnRingMis = VoxelCDebugCli.extractInt(backImmAudit, "lodRingMismatchSlotCount", 0);
@@ -669,7 +725,7 @@ public final class E2aLiveCommand {
         }
         String backSettledAudit = VoxelCDebugCli.post(
                 http, port, "/api/inspect/frame-audit",
-                "{\"label\":\"e2a_live_turnaround_settled\",\"strict360\":false}", 40).body();
+                "{\"label\":\"e2a_live_turnaround_settled\",\"strict360\":false,\"checkUnbakedMoats\":true}", 40).body();
         int setHolePx = VoxelCDebugCli.extractInt(backSettledAudit, "interiorSkyHolePixelCount", 0);
         int setSeamMoatPx = VoxelCDebugCli.extractInt(backSettledAudit, "seamMoatSkyPixelCount", 0);
         int setRingMis = VoxelCDebugCli.extractInt(backSettledAudit, "lodRingMismatchSlotCount", 0);

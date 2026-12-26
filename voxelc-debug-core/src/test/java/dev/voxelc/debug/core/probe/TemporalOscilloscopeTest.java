@@ -231,6 +231,77 @@ class TemporalOscilloscopeTest {
         assertNotEquals("", rConv1.statsHash());
     }
 
+    @Test
+    void detectsSyntheticThreeFrameWholePageFlashAcrossStationaryYawSweepAndBackwardFlight() {
+        ProbeSpec flashSpec = ProbeSpec.fromJson("{\"schema\":1,\"frames\":12,\"oracles\":[\"flash\"]}");
+
+        // 1. Stationary 3-frame whole-page depth drop (~5.2% of 96x64 = 320 px on frames 4, 5, 6) -> MUST FAIL!
+        List<TemporalOscilloscope.FrameSample> statPageFlash = new ArrayList<>();
+        for (int k = 0; k < 12; k++) {
+            ByteBuffer color = solidColor(W, H, 100, 140, 120);
+            ByteBuffer depth = solidDepth(W, H, 0.5f);
+            if (k >= 4 && k <= 6) {
+                // 20x16 = 320 px (~5.2% screen area, mean luma delta < 0.03 << 0.30)
+                fillDepthRect(depth, W, 32, 20, 20, 16, 0.0f);
+                fillColorRect(color, W, 32, 20, 20, 16, 170, 200, 240);
+            }
+            statPageFlash.add(sample(k, 900L + k, 0f, 0f, color, depth));
+        }
+        TemporalOscilloscope.Report rStat = TemporalOscilloscope.evaluate(flashSpec, statPageFlash, List.of());
+        assertFalse(rStat.passed(), "3-frame whole-page depth flash must fail: " + rStat.summary());
+        assertTrue(rStat.flashCount() >= 3, "Expected >=3 flash frames, got " + rStat.flashCount());
+        assertTrue(rStat.flaggedFrames().containsAll(List.of(4, 5, 6)), "flagged=" + rStat.flaggedFrames());
+
+        // 2. Stationary 3-frame localized luma-only page flash (~6.5% screen area, ΔmeanLuma ~0.03 << 0.30) -> MUST FAIL!
+        List<TemporalOscilloscope.FrameSample> lumaPageFlash = new ArrayList<>();
+        for (int k = 0; k < 12; k++) {
+            ByteBuffer color = solidColor(W, H, 90, 110, 95);
+            ByteBuffer depth = solidDepth(W, H, 0.5f);
+            if (k >= 3 && k <= 5) {
+                fillColorRect(color, W, 20, 20, 20, 20, 245, 245, 245);
+            }
+            lumaPageFlash.add(sample(k, 950L + k, 0f, 0f, color, depth));
+        }
+        TemporalOscilloscope.Report rLuma = TemporalOscilloscope.evaluate(flashSpec, lumaPageFlash, List.of());
+        assertFalse(rLuma.passed(), "3-frame localized luma page flash must fail: " + rLuma.summary());
+        assertTrue(rLuma.flashCount() >= 3, "Expected >=3 flash frames: " + rLuma.summary());
+        assertTrue(rLuma.flaggedFrames().containsAll(List.of(3, 4, 5)), "flagged=" + rLuma.flaggedFrames());
+
+        // 3. Live unfrozen yaw-sweep (6 deg/frame) with 3-frame world-space whole-page dropout on frames 4, 5, 6 -> MUST FAIL!
+        List<TemporalOscilloscope.FrameSample> yawPageFlash = new ArrayList<>();
+        for (int k = 0; k < 12; k++) {
+            float yaw = k * 4.0f;
+            ByteBuffer depth = renderSyntheticMountainDepth(W, H, yaw, 10.0f, FOV, -1, 0);
+            if (k >= 4 && k <= 6) {
+                // Blank a central terrain page (~6% of screen) that stays visible in anchor frames 3 and 7
+                fillDepthRect(depth, W, 36, 36, 20, 20, 0.0f);
+            }
+            ByteBuffer color = solidColor(W, H, 100, 140, 120);
+            yawPageFlash.add(sample(k, 1000L + k, yaw, 10.0f, color, depth));
+        }
+        TemporalOscilloscope.Report rYaw = TemporalOscilloscope.evaluate(flashSpec, yawPageFlash, List.of());
+        assertFalse(rYaw.passed(), "3-frame whole-page flash during live unfrozen yaw sweep must fail: " + rYaw.summary());
+        assertTrue(rYaw.flashCount() >= 3, "Expected >=3 flash frames during yaw sweep: " + rYaw.summary());
+        assertTrue(rYaw.flaggedFrames().containsAll(List.of(4, 5, 6)), "flagged=" + rYaw.flaggedFrames());
+
+        // 4. Live translating backward-flight with 3-frame whole-page tile dropout on frames 4, 5, 6 -> MUST FAIL!
+        List<TemporalOscilloscope.FrameSample> flightPageFlash = new ArrayList<>();
+        for (int k = 0; k < 12; k++) {
+            ByteBuffer color = solidColor(W, H, 100, 140, 120);
+            ByteBuffer depth = solidDepth(W, H, 0.5f);
+            if (k >= 4 && k <= 6) {
+                fillDepthRect(depth, W, 24, 24, 24, 16, 0.0f); // 6 x 8x8 tiles = 384 px (~6.25% screen)
+            }
+            flightPageFlash.add(new TemporalOscilloscope.FrameSample(
+                    k, W, H, color, 0, depth, 0,
+                    new TemporalOscilloscope.FrameMeta(k, 1100L + k, false, 12, 35.0f, 24.0f, FOV, 0.0, 140.0, -k * 1.25, 0f, 0f)));
+        }
+        TemporalOscilloscope.Report rFlight = TemporalOscilloscope.evaluate(flashSpec, flightPageFlash, List.of());
+        assertFalse(rFlight.passed(), "3-frame whole-page flash during backward flight must fail: " + rFlight.summary());
+        assertTrue(rFlight.flashCount() >= 3, "Expected >=3 flash frames during flight: " + rFlight.summary());
+        assertTrue(rFlight.flaggedFrames().containsAll(List.of(4, 5, 6)), "flagged=" + rFlight.flaggedFrames());
+    }
+
     private static TemporalOscilloscope.FrameSample sample(
             int k, long tick, float yaw, float pitch, ByteBuffer color, ByteBuffer depth) {
         return new TemporalOscilloscope.FrameSample(

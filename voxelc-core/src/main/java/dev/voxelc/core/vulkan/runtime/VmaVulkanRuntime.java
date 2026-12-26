@@ -560,6 +560,13 @@ public final class VmaVulkanRuntime
         int effectiveMaxSections = Math.clamp(maxResidentSections, 1, PrimId.ABI_MAX_OWNER_SLOTS);
         boolean effectiveMinmax = this.samplerFilterMinmax && useSamplerFilterMinmax;
         ViewportResourceSet current = viewportResources;
+        if (current != null
+                && current.sizing().width() == width
+                && current.sizing().height() == height
+                && activeHiZSamplerMinmax == effectiveMinmax
+                && resizePolicy.isStableReuse(width, height, maxSetupQuads, maxIndicesPerBin, effectiveMaxSections)) {
+            return current;
+        }
         ViewportResizePolicy.Decision decision = resizePolicy.evaluate(
                 width, height, maxSetupQuads, maxIndicesPerBin, effectiveMaxSections);
         ViewportSizing viewSizing = ViewportSizing.compute(

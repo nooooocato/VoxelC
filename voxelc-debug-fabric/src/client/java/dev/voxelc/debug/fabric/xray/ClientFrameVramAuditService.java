@@ -10,24 +10,29 @@ import com.google.gson.JsonObject;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.FrameContext;
-import dev.voxelc.adapter.storage.VclodRegionDiskCache;
+import dev.voxelc.adapter.render.RetainedLod0HandoffTracker;
+import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.adapter.world.CowSectionStreamDriver;
 import dev.voxelc.core.layout.FrameUniformsLayout;
-import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.core.layout.PrimId;
-import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.lod.ClipmapLodManager;
-import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.schema.layout.SectionMetaLayout;
+import dev.voxelc.lod.LodParameterSolver;
+import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.debug.core.capture.CaptureRequest;
 import dev.voxelc.debug.core.capture.FrameCaptureCoordinator;
 import dev.voxelc.debug.core.xray.FrameVramAuditAnalyzer;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -45,8 +50,13 @@ import net.minecraft.world.level.lighting.LevelLightEngine;
  */
 public final class ClientFrameVramAuditService {
 
+    private static final int MAX_ACTIVE_TRAIL_COLUMNS = 8_192;
+
     private final ClientFramePipeline framePipeline;
     private final Supplier<FrameCaptureCoordinator> coordinatorSupplier;
+    private final Set<Long> recentLiveColumnTrail = new HashSet<>(1024);
+    private final ArrayDeque<Long> recentLiveColumnOrder = new ArrayDeque<>(1024);
+    private String lastTrailWorldName = "";
 
     public ClientFrameVramAuditService(
             ClientFramePipeline framePipeline,
@@ -76,9 +86,12 @@ public final class ClientFrameVramAuditService {
         }
         final String safeLabel = label;
         final boolean strict360 = parseStrict360(req);
+        final boolean checkUnbakedMoats = optionalBoolean(req, "checkUnbakedMoats");
+        final boolean activeFlightHandoff = optionalBoolean(req, "activeFlightHandoff") || checkUnbakedMoats;
 
-        return runOnRenderThreadAsync(() -> collectWorldAuditMeta(cam)).thenCompose(meta -> {
-            int maxSlots = Math.clamp(meta.activeMaxSlots(), 1, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS);
+        return runOnRenderThreadAsync(() -> Math.clamp(
+                Math.max(1, framePipeline.gpuSession().maxResidentSections()),
+                1, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS)).thenCompose(maxSlots -> {
             CaptureRequest capReq = CaptureRequest.stageStripWithSlices(
                     safeLabel, false,
                     List.of(
@@ -95,13 +108,69 @@ public final class ClientFrameVramAuditService {
                                     EngineGraphResource.SECTION_METAS,
                                     0L, (long) maxSlots * SectionMetaLayout.BYTE_SIZE)));
 
-            return coordinator.armCapture(capReq).thenApplyAsync(snap -> FrameVramAuditAnalyzer.analyze(
-                    new FrameVramAuditAnalyzer.AuditInput(
-                            snap, meta.camX(), meta.camY(), meta.camZ(),
-                            meta.vanillaRdChunks(), meta.r0XzBlocks(), maxSlots, meta.columns(),
-                            meta.maxAllowedLod(), meta.lodRingRadiiBlocks(), strict360)))
+            AtomicReference<WorldAuditMeta> boundMeta = new AtomicReference<>();
+            return coordinator.armCapture(
+                            capReq,
+                            () -> {
+                                RenderpearlCameraExtractor.CapturedCameraFrame liveCam =
+                                        framePipeline.frameContext().cameraFrame();
+                                boundMeta.set(collectWorldAuditMeta(
+                                        liveCam != null ? liveCam : cam, maxSlots,
+                                        checkUnbakedMoats, activeFlightHandoff));
+                            })
+                    .thenApplyAsync(snap -> {
+                        WorldAuditMeta meta = boundMeta.get();
+                        if (meta == null) {
+                            throw new IllegalStateException("Audit metadata was not captured on bound GPU frame");
+                        }
+                        return FrameVramAuditAnalyzer.analyze(
+                                new FrameVramAuditAnalyzer.AuditInput(
+                                        snap, meta.camX(), meta.camY(), meta.camZ(),
+                                        meta.vanillaRdChunks(), meta.r0XzBlocks(), maxSlots, meta.columns(),
+                                        meta.maxAllowedLod(), meta.lodRingRadiiBlocks(), strict360,
+                                        meta.dormantHiddenSlots(), checkUnbakedMoats, activeFlightHandoff));
+                    })
                     .thenCompose(report -> runOnRenderThreadAsync(() -> formatJson(report, buildDefectDetails(report))));
         }).exceptionally(ex -> errorJson("FRAME_AUDIT_FAILED", unwrapMessage(ex)));
+    }
+
+    /** Records currently live-loaded chunk columns around the camera into the bounded active travel trail. */
+    public void recordLiveColumnTrail(Minecraft mc, String activeWorldName) {
+        if (mc == null || mc.level == null || mc.player == null) {
+            return;
+        }
+        String worldKey = activeWorldName != null ? activeWorldName : "";
+        if (!worldKey.equals(lastTrailWorldName)) {
+            recentLiveColumnTrail.clear();
+            recentLiveColumnOrder.clear();
+            lastTrailWorldName = worldKey;
+        }
+        int rd = mc.options != null ? Math.clamp(mc.options.getEffectiveRenderDistance(), 2, 32) : 12;
+        int camCx = Math.floorDiv((int) Math.floor(mc.player.getX()), 16);
+        int camCz = Math.floorDiv((int) Math.floor(mc.player.getZ()), 16);
+        ClientLevel level = mc.level;
+        for (int dz = -rd; dz <= rd; dz++) {
+            for (int dx = -rd; dx <= rd; dx++) {
+                int cx = camCx + dx;
+                int cz = camCz + dz;
+                if (level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false) != null) {
+                    rememberLiveColumn(cx, cz);
+                }
+            }
+        }
+    }
+
+    private void rememberLiveColumn(int cx, int cz) {
+        long colKey = PackedNodeKey.columnKey(0, cx, cz);
+        if (recentLiveColumnTrail.add(colKey)) {
+            recentLiveColumnOrder.addLast(colKey);
+            while (recentLiveColumnOrder.size() > MAX_ACTIVE_TRAIL_COLUMNS) {
+                Long oldest = recentLiveColumnOrder.pollFirst();
+                if (oldest != null) {
+                    recentLiveColumnTrail.remove(oldest);
+                }
+            }
+        }
     }
 
     private record WorldAuditMeta(
@@ -113,23 +182,35 @@ public final class ClientFrameVramAuditService {
             int activeMaxSlots,
             int maxAllowedLod,
             float[] lodRingRadiiBlocks,
+            boolean[] dormantHiddenSlots,
             List<FrameVramAuditAnalyzer.ColumnAuditInfo> columns
     ) {
     }
 
-    private WorldAuditMeta collectWorldAuditMeta(RenderpearlCameraExtractor.CapturedCameraFrame cam) {
+    private WorldAuditMeta collectWorldAuditMeta(
+            RenderpearlCameraExtractor.CapturedCameraFrame cam, int cappedSlots,
+            boolean checkUnbakedMoats, boolean activeFlightHandoff) {
         Minecraft mc = safeMinecraft();
         int rdChunks = 12;
         if (mc != null && mc.options != null) {
             rdChunks = Math.max(2, mc.options.getEffectiveRenderDistance());
         }
         double r0Xz = rdChunks * 16.0 + 16.0;
-        int maxSlots = Math.max(1, framePipeline.gpuSession().maxResidentSections());
-        var lodMgr = framePipeline.gpuSession().clipmapLodManager();
-        int maxAllowedLod = lodMgr.policyTable().maxActiveLod();
-        float[] ringRadii = new float[ClipmapLodManager.CASCADE_COUNT];
-        lodMgr.copyRingRadiiBlocks(ringRadii);
-        var residency = framePipeline.streamDriver().scheduler().residency();
+        boolean[] dormantHiddenSlots = new boolean[cappedSlots];
+        var gpuSession = framePipeline.gpuSession();
+        // Exclude both dormant hidden parents AND already-evicted slots waiting in N+3 deferredFreeRing
+        // whose GPU SECTION_METAS entry still carries FLAG_ACTIVE until 3-frame GPU-safe zeroing drains.
+        for (int s = 0; s < cappedSlots; s++) {
+            if (!gpuSession.isSlotActive(s) || gpuSession.isSlotHidden(s)) {
+                dormantHiddenSlots[s] = true;
+            }
+        }
+        int maxAllowedLod = gpuSession.activeMaxLod();
+        float[] ringRadii = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
+        gpuSession.copyBaselineRingRadiiBlocks(ringRadii);
+        var streamDriver = framePipeline.streamDriver();
+        var residency = streamDriver.scheduler().residency();
+        var l0EmptyMask = streamDriver.l0EmptyMaskTable();
         List<FrameVramAuditAnalyzer.ColumnAuditInfo> cols = new ArrayList<>();
 
         ClientLevel level = mc != null ? mc.level : null;
@@ -140,13 +221,22 @@ public final class ClientFrameVramAuditService {
             LevelLightEngine lightEngine = level.getLightEngine();
             VclodRegionDiskCache diskCache = framePipeline.vclodDiskCache();
             List<VclodCodec.RegionEntry> scratch = new ArrayList<>(16);
-            int scanRadius = Math.min(rdChunks + 2, 40);
+            int minBand = Math.max(1, rdChunks - 2);
+            int maxBand = rdChunks + 2;
+            int retainMaxMargin = RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS;
+            boolean activelyMoving = framePipeline.isRetainedLod0ActivelyMoving();
+            int scanRadius = Math.min(rdChunks + retainMaxMargin, 44);
             for (int dz = -scanRadius; dz <= scanRadius; dz++) {
                 for (int dx = -scanRadius; dx <= scanRadius; dx++) {
                     int cx = camCx + dx;
                     int cz = camCz + dz;
+                    int cheb = Math.max(Math.abs(dx), Math.abs(dz));
                     LevelChunk chunk = level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
                     boolean liveLoaded = chunk != null;
+                    if (liveLoaded) {
+                        rememberLiveColumn(cx, cz);
+                    }
+                    boolean inActiveTrail = recentLiveColumnTrail.contains(PackedNodeKey.columnKey(0, cx, cz));
                     int topNonAirSy = WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y;
                     boolean lightReady = false;
                     int evictedSections = 0;
@@ -165,27 +255,74 @@ public final class ClientFrameVramAuditService {
                                 }
                             }
                         }
-                        lightReady = lightEngine == null
-                                || lightEngine.lightOnInColumn(SectionPos.getZeroNode(cx, cz));
+                        lightReady = (lightEngine == null
+                                || lightEngine.lightOnInColumn(SectionPos.getZeroNode(cx, cz)))
+                                && !CowSectionStreamDriver.isColumnSkyAboveZero(level, cx, cz);
                     }
                     boolean hasVclod = false;
+                    boolean hasLoadedLod1 = false;
                     if (diskCache != null) {
+                        hasLoadedLod1 = diskCache.hasLoadedColumnLod1Data(cx, cz);
                         int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
                         int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
                         if (diskCache.isRegionLoadedInRam(rx, rz)) {
-                            hasVclod = diskCache.collectLoadedColumnBestLodEntries(cx, cz, (byte) 2, scratch) > 0;
+                            int found = diskCache.collectLoadedColumnBestLodEntries(cx, cz, (byte) 2, scratch);
+                            for (int i = 0; i < found; i++) {
+                                VclodCodec.RegionEntry e = scratch.get(i);
+                                if (!e.isTombstone()
+                                        && (e.packedVoxelQuads().length > 0 || e.macroCards16().length > 0)) {
+                                    hasVclod = true;
+                                    break;
+                                }
+                            }
                         }
                     }
-                    if (liveLoaded || hasVclod) {
+                    boolean inBand = cheb >= minBand && cheb <= maxBand;
+                    boolean retainedForUnbakedHandoff = isRetainedForUnbakedHandoff(
+                            activeFlightHandoff, liveLoaded,
+                            !liveLoaded && framePipeline.isRetainedLod0Column(cx, cz),
+                            hasLoadedLod1, activelyMoving, cheb, rdChunks);
+                    boolean topSurfaceL0Known = topNonAirSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
+                            && l0EmptyMask.isL0Known(cx, topNonAirSy, cz);
+                    if (liveLoaded || hasVclod || inActiveTrail || retainedForUnbakedHandoff
+                            || (checkUnbakedMoats && inBand)) {
                         cols.add(new FrameVramAuditAnalyzer.ColumnAuditInfo(
-                                cx, cz, topNonAirSy, liveLoaded, lightReady, hasVclod, evictedSections));
+                                cx, cz, topNonAirSy, liveLoaded, lightReady, hasVclod,
+                                evictedSections, inActiveTrail, retainedForUnbakedHandoff, topSurfaceL0Known));
                     }
                 }
             }
         }
         return new WorldAuditMeta(
                 cam.camPosX(), cam.camPosY(), cam.camPosZ(), rdChunks, r0Xz,
-                maxSlots, maxAllowedLod, ringRadii, cols);
+                cappedSlots, maxAllowedLod, ringRadii, dormantHiddenSlots, cols);
+    }
+
+    /**
+     * Determines whether an outer {@code L0_LIVE} column during active mid-flight audit
+     * ({@code checkUnbakedMoats == true}) belongs to the bounded {@code L0 -> L1} handoff or C2ME
+     * server-unload-lag window (strictly bounded to {@code cheb <= rdChunks + MAX_RETAIN_MARGIN_CHUNKS}
+     * and always {@code false} when settled).
+     */
+    static boolean isRetainedForUnbakedHandoff(
+            boolean checkUnbakedMoats,
+            boolean liveLoaded,
+            boolean isRetainedColumn,
+            boolean hasVclod,
+            boolean activelyMoving,
+            int cheb,
+            int rdChunks) {
+        if (!checkUnbakedMoats) {
+            return false;
+        }
+        int retainMaxMargin = RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS;
+        if (liveLoaded) {
+            return activelyMoving && cheb <= rdChunks + retainMaxMargin;
+        }
+        int movingWarmMargin = RetainedLod0HandoffTracker.MOVING_WARM_RETAIN_MARGIN_CHUNKS;
+        return isRetainedColumn
+                && ((!hasVclod && cheb <= rdChunks + retainMaxMargin)
+                        || (activelyMoving && cheb <= rdChunks + movingWarmMargin));
     }
 
     private List<String> buildDefectDetails(FrameVramAuditAnalyzer.AuditReport report) {
@@ -251,9 +388,12 @@ public final class ClientFrameVramAuditService {
         tbObj.addProperty("vramLod0Columns", tb.vramLod0Columns());
         tbObj.addProperty("vramMacroColumns", tb.vramMacroColumns());
         tbObj.addProperty("missingColumns", tb.missingColumns());
+        tbObj.addProperty("inFrustumMissingColumns", tb.inFrustumMissingColumns());
+        tbObj.addProperty("unbakedMoatColumns", tb.unbakedMoatColumns());
         tbObj.addProperty("zeroLightSurfaceSections", tb.zeroLightSurfaceSections());
         tbObj.addProperty("unlitLiveColumns", tb.unlitLiveColumns());
         tbObj.addProperty("insideRdVramMacroColumns", tb.insideRdVramMacroColumns());
+        tbObj.addProperty("inFrustumInsideRdVramMacroColumns", tb.inFrustumInsideRdVramMacroColumns());
         JsonArray defectArr = new JsonArray();
         List<FrameVramAuditAnalyzer.ColumnDefect> defects = tb.defects();
         for (int i = 0; i < defects.size(); i++) {
@@ -291,6 +431,7 @@ public final class ClientFrameVramAuditService {
         liObj.addProperty("disallowedLodPixelCount", li.disallowedLodPixelCount());
         liObj.addProperty("outsideRdStaleLod0SlotCount", li.outsideRdStaleLod0SlotCount());
         liObj.addProperty("outsideRdStaleLod0PixelCount", li.outsideRdStaleLod0PixelCount());
+        liObj.addProperty("retainedUnbakedHandoffLod0SlotCount", li.retainedUnbakedHandoffLod0SlotCount());
         liObj.addProperty("mixedLodColumnCount", li.mixedLodColumnCount());
         liObj.addProperty("lodRingMismatchSlotCount", li.lodRingMismatchSlotCount());
         liObj.addProperty("insideRdEvictedSectionCount", li.insideRdEvictedSectionCount());

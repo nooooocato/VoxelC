@@ -120,6 +120,7 @@ public final class ScenarioRunnerCommand {
 
         boolean launch = args.contains("--launch");
         boolean keepRunning = args.contains("--keep-running");
+        boolean cliReportOnly = args.contains("--report-only");
         boolean failFast = !args.contains("--no-fail-fast") && bool(defaults, "failFast", true);
         boolean exportReproOnFail = args.contains("--export-repro-on-fail") || bool(defaults, "exportReproOnFail", false);
         String cliSeedRaw = VoxelCDebugCli.parseStrOpt(args, "--seed", "");
@@ -168,7 +169,7 @@ public final class ScenarioRunnerCommand {
                 long t0 = System.nanoTime();
                 StepResult res = executeStep(
                         http, livePort, stepId, step, camPos, baselineStatus, cliSeedOverride, failFast,
-                        exportReproOnFail, defaultDebugView, err);
+                        cliReportOnly, exportReproOnFail, defaultDebugView, err);
                 long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
                 results.add(res.withDurationMs(elapsedMs));
                 if (!res.passed()) {
@@ -240,7 +241,8 @@ public final class ScenarioRunnerCommand {
     private static StepResult executeStep(
             HttpClient http, int port, String stepId, Map<String, Object> step,
             double[] camPos, String[] baselineStatus, Long cliSeedOverride, boolean failFast,
-            boolean exportReproOnFail, String defaultDebugViewOnFail, PrintStream err) throws Exception {
+            boolean cliReportOnly, boolean exportReproOnFail, String defaultDebugViewOnFail, PrintStream err)
+            throws Exception {
         String action = str(step, "action", "").toLowerCase(Locale.ROOT);
         List<String> failures = new ArrayList<>();
         String summary = "";
@@ -441,6 +443,7 @@ public final class ScenarioRunnerCommand {
                 }
                 summary = String.format(Locale.ROOT, "pairwiseSeam(r0=%.0f,r1=%.0f,ok=%s)", r0Xz, r1Xz, seamOk);
             }
+            case "lod-oracle-probe" -> summary = executeLodOracleProbeStep(http, port, step, cliReportOnly, failures);
             default -> failures.add("unknownAction(" + action + ")");
         }
 
@@ -462,6 +465,67 @@ public final class ScenarioRunnerCommand {
         }
         return new StepResult(stepId, action, passed, 0L, List.copyOf(failures), summary,
                 reproPath, debugViewPath, stepSeed);
+    }
+
+    private static String executeLodOracleProbeStep(
+            HttpClient http, int port, Map<String, Object> step, boolean cliReportOnly, List<String> failures)
+            throws Exception {
+        String oracle = str(step, "oracle", "sprintFovChurn");
+        boolean reportOnly = cliReportOnly || bool(step, "reportOnly", false);
+        String st = safeGetStatus(http, port);
+        int liveW = Math.max(1, VoxelCDebugCli.extractInt(st, "viewportWidth", 1280));
+        int liveH = Math.max(1, VoxelCDebugCli.extractInt(st, "viewportHeight", 720));
+        int rdChunks = Math.max(4, VoxelCDebugCli.extractInt(st, "renderDistance", 12));
+        double r0Xz = num(step, "r0Xz", rdChunks * 16.0 + 16.0);
+        String key = oracle.toUpperCase(Locale.ROOT).replace("-", "").replace("_", "");
+        ProbeCommand.SemanticOutcome outcome = switch (key) {
+            case "SPRINTFOVCHURN", "SPRINTFOV" ->
+                    VisualOracleProbes.runSprintFovChurnProbe(http, port, liveW, liveH, reportOnly);
+            case "UNDERROOFCAVEBFSLEAK", "CAVEBFS" ->
+                    VisualOracleProbes.runUnderRoofCaveBfsLeakProbe(http, port, liveW, liveH, reportOnly);
+            case "CLEANBASEALBEDOSEAM", "BASEALBEDO" ->
+                    VisualOracleProbes.runCleanBaseAlbedoSeamProbe(http, port, liveW, liveH, r0Xz, reportOnly);
+            case "STEEPSLOPECROSSLODSEAM", "STEEPSLOPE" ->
+                    VisualOracleProbes.runSteepSlopeCrossLodSeamProbe(http, port, liveW, liveH, r0Xz, reportOnly);
+            case "COLDBACKWARDFRONTIER", "COLDBACKWARD" -> {
+                List<Object> orig = asList(step.get("origin"));
+                double[] origin = orig.size() >= 3
+                        ? new double[]{toDouble(orig.get(0), ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_X),
+                                toDouble(orig.get(1), ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_Y),
+                                toDouble(orig.get(2), ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_Z)}
+                        : new double[]{ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_X,
+                                ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_Y,
+                                ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_Z};
+                double speedMps = num(step, "speedMps", ColdFrontierAndFlightCommand.DEFAULT_COLD_SPEED_MPS);
+                double durationSec = num(step, "durationSec", ColdFrontierAndFlightCommand.DEFAULT_COLD_DURATION_SEC);
+                long stepMs = Math.max(0L, integer(step, "stepMs", 100));
+                yield ColdFrontierAndFlightCommand.runColdBackwardFrontierProbe(
+                        http, port, origin, speedMps, durationSec, reportOnly, stepMs);
+            }
+            case "COLDRANDOMFLIGHT", "RANDOMFLIGHT" -> {
+                List<Object> orig = asList(step.get("origin"));
+                double[] explicitOrigin = orig.size() >= 3
+                        ? new double[]{toDouble(orig.get(0), 0.0),
+                                toDouble(orig.get(1), ColdRandomFlightOracle.DEFAULT_ORIGIN_Y),
+                                toDouble(orig.get(2), 0.0)}
+                        : null;
+                long seed = ColdRandomFlightOracle.parseSeedValue(
+                        step.get("seed"), ColdRandomFlightOracle.DEFAULT_SEED);
+                double speedMps = num(step, "speedMps", ColdRandomFlightOracle.DEFAULT_SPEED_MPS);
+                double durationSec = num(step, "durationSec", ColdRandomFlightOracle.DEFAULT_DURATION_SEC);
+                long stepMs = Math.max(0L, integer(step, "stepMs", 100));
+                yield ColdRandomFlightOracle.runColdRandomFlightProbe(
+                        http, port, seed, explicitOrigin, speedMps, durationSec, reportOnly, stepMs);
+            }
+            default -> {
+                failures.add("unknownLodOracle(" + oracle + ")");
+                yield new ProbeCommand.SemanticOutcome(false, "{\"id\":\"UNKNOWN\",\"passed\":false}");
+            }
+        };
+        if (!outcome.passed() && !failures.contains("unknownLodOracle(" + oracle + ")")) {
+            failures.add("lodOracleFailed(" + oracle + ")");
+        }
+        return "lodOracle=" + oracle + "(passed=" + outcome.passed() + ",reportOnly=" + reportOnly + ")";
     }
 
     private static String executeControlStep(
@@ -940,7 +1004,7 @@ public final class ScenarioRunnerCommand {
     private static boolean isRunnerBoolFlag(String flag) {
         return switch (flag) {
             case "--list", "--launch", "--keep-running", "--no-fail-fast",
-                    "--vvl", "--no-vvl", "--export-repro-on-fail" -> true;
+                    "--vvl", "--no-vvl", "--export-repro-on-fail", "--report-only" -> true;
             default -> false;
         };
     }
@@ -986,6 +1050,10 @@ public final class ScenarioRunnerCommand {
 
     private static int toInt(Object v, int def) {
         return v instanceof Number n ? n.intValue() : def;
+    }
+
+    private static double toDouble(Object v, double def) {
+        return v instanceof Number n ? n.doubleValue() : def;
     }
 
     static double num(Map<String, Object> m, String key, double def) {

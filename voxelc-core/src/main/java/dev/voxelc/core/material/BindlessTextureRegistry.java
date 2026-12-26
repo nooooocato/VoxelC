@@ -271,6 +271,9 @@ public final class BindlessTextureRegistry {
      * @return number of slots reclaimed
      */
     public int reclaimRetiredSlots(long currentFrame) {
+        if (retiredSlots.isEmpty()) {
+            return 0;
+        }
         int reclaimed = 0;
         Iterator<RetiredSlot> it = retiredSlots.iterator();
         while (it.hasNext()) {

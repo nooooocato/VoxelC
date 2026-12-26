@@ -5,6 +5,8 @@ import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import dev.voxelc.adapter.ClientFrameLifecycleBridge;
+import java.util.List;
+import java.util.Map;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
@@ -17,6 +19,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Hooks {@link LevelRenderer} world rendering, sky suppression, and resource teardown for VoxelC.
@@ -73,6 +76,18 @@ public abstract class LevelRendererMixin {
             CallbackInfo ci
     ) {
         ClientFrameLifecycleBridge.onBeforeMainPassExecute(preparedFrame);
+    }
+
+    @Inject(method = "extractSectionDrawGroups", at = @At("HEAD"), cancellable = true)
+    private void voxelc$onExtractSectionDrawGroupsHead(
+            boolean sortTranslucent,
+            List<?> chunkSectionInfos,
+            Map<?, ?> drawGroups,
+            CallbackInfoReturnable<Integer> cir
+    ) {
+        if (ClientFrameLifecycleBridge.isVanillaTerrainRenderSuppressed()) {
+            cir.setReturnValue(0);
+        }
     }
 
     @Inject(method = "executeSolid", at = @At("HEAD"), cancellable = true)

@@ -34,8 +34,8 @@ public final class VoxelCDebugCli {
     private static final int DEFAULT_PORT = 26_300;
     private static final long TITLE_SCREEN_STUCK_MS = 15_000L;
     private static final List<String> JAVA_SOURCE_MODULES = List.of(
-            "voxelc-api", "voxelc-texture", "voxelc-shader-compiler", "voxelc-core",
-            "voxelc-adapter", "voxelc-agent", "voxelc-debug-core", "voxelc-debug-fabric");
+            "voxelc-api", "voxelc-schema", "voxelc-lod", "voxelc-texture", "voxelc-shader-compiler",
+            "voxelc-core", "voxelc-adapter", "voxelc-agent", "voxelc-debug-core", "voxelc-debug-fabric");
     private static final List<String> RUNTIME_SOURCE_SUBDIRS = List.of("src/main", "src/client");
 
     private VoxelCDebugCli() {
@@ -183,6 +183,7 @@ public final class VoxelCDebugCli {
                 case "diagnose" -> handleDiagnose(http, port, subArgs, out, err);
                 case "xray" -> handleXRay(http, port, subArgs, out, err);
                 case "frame-audit" -> ProbeCommand.handleFrameAudit(http, port, subArgs, out, err);
+                case "watch" -> WatchCommand.handleWatch(http, port, subArgs, out, err);
                 case "probe" -> ProbeCommand.handleProbe(http, port, subArgs, out, err);
                 case "semantic-probe" -> ProbeCommand.handleSemanticProbe(http, port, subArgs, out, err);
                 case "watertight-probe" -> ProbeCommand.handleWatertightProbe(http, port, subArgs, out, err);
@@ -190,6 +191,8 @@ public final class VoxelCDebugCli {
                 case "e2a-run" -> ProbeCommand.handleE2aRun(http, port, inst, instanceFile, repoRoot, subArgs, out, err);
                 case "e2a-live" -> E2aLiveCommand.handleE2aLive(http, port, inst, instanceFile, repoRoot, subArgs, out, err);
                 case "run-scenario" -> ScenarioRunnerCommand.handleRunScenario(http, port, inst, instanceFile, repoRoot, subArgs, out, err);
+                case "freecam-explore" -> FreeCamExplorerCommand.handleFreeCamExplore(http, port, subArgs, out, err);
+                case "flight-replay" -> ColdFrontierAndFlightCommand.handleFlightReplay(http, port, repoRoot, subArgs, out, err);
                 case "export-repro" -> handleExportRepro(http, port, subArgs, out, err);
                 case "rollback" -> postAndCheck(http, port, "/api/automation/rollback", "{}", 50, out, err);
                 default -> {
@@ -1075,7 +1078,8 @@ public final class VoxelCDebugCli {
                     "--perf-compat", "--with-vvl", "--with-semantic", "--skip-semantic",
                     "--baseline-only", "--compare-vanilla", "--double-run-determinism",
                     "--no-flight", "--syncval", "--no-compile", "--reload-shaders",
-                    "--rebuild-sections", "--dry-run", "--skip-flight-audit", "--skip-offline-audit" -> true;
+                    "--rebuild-sections", "--dry-run", "--skip-flight-audit", "--skip-offline-audit",
+                    "--report-only", "--probe", "--allow-dirty" -> true;
             default -> false;
         };
     }
@@ -1163,8 +1167,8 @@ public final class VoxelCDebugCli {
                   capture [--tier summary|stage_strip|raw_slice] [--view <mode|all|m1,m2>] [--roi x,y,w,h] [--zoom N] [--ruler] [--hand]
                                                          Cold-path N+3 pass capture or DebugView PNG export with optional ROI/ruler
                   crop <png> --roi x,y,w,h [--zoom 8]    Offline zero-GPU PNG ROI crop with 1px grid & coordinate ruler
-                  vclod-inspect summary|audit|column|page|map <cacheDir> [flags]
-                                                         Pure-Java offline .vclod5 / pyramid_v5 inspection (zero client/GPU)
+                  vclod-inspect summary|audit|column|page|map|delta-histogram <cacheDir> [flags]
+                                                         Pure-Java offline .vclod5 / pyramid_v5 inspection & L-3 Go/No-Go histogram (zero client/GPU)
                   inspector-server [--port 26310] [--cache-dir DIR]
                                                          Start standalone offline LOD Workbench HTTP server (zero client/GPU)
                   profile-passes [--samples 5] [--no-hand] Zero-copy multi-sample min/median/p90 & % share GPU pass timings
@@ -1173,10 +1177,15 @@ public final class VoxelCDebugCli {
                   frame-audit [--label L] [--strict] [--strict360] [--xray-first]
                                                          Single-frame full-screen VIS_BUFFER, VRAM & R0_xz audit (--strict360 disables RD>=24 waiver)
                   probe [--spec F | --frames N --yaw-rate D ...] Zero-stall 720p single-slab temporal burst oscilloscope
-                  e2a-plan [--base <sha>]                Deterministic changed-file 4-lane E2A classifier (T-A/T-B/T-C/T-P)
+                  watch arm|status|dump|wait|stop [--preset world_join|anomaly] [--triggers t1,t2] [--stride N] [--frames N] [--auto-freeze]
+                                                         Always-on circular black-box flight recorder & oscilloscope trigger filmstrip exporter
+                  e2a-plan [--base <sha> | --files f1,f2]Deterministic changed-file 4-lane E2A classifier (T-A/T-B/T-C/T-P)
                   e2a-run [--warm-iter] [--reuse-running] [--nonce U] [--rd N] [--scene a,b,...] [--no-fail-fast]
                                                          Orchestrated Lane-2 VVL E2A (fail-fast default; --warm-iter keeps warm client alive)
-                  semantic-probe [--oracles B1,B2,B3]    Live Lane-2 semantic visual/material oracles (single-frame batch X-ray)
+                  semantic-probe [--oracles B1,B2,B3,BACKWARD_FLIGHT,COLD_BACKWARD_FRONTIER,COLD_RANDOM_FLIGHT,RADIAL_LOAD] [--origin X,Y,Z] [--seed <N|random>] [--speed-mps N] [--duration-sec N] [--report-only]
+                                                         Live Lane-2 semantic visual/material, unbaked moat, yaw-flash & radial-load oracles
+                  flight-replay <name|path.json> [--probe] [--speed-scale 1.0]
+                                                         Replay a recorded /voxelc flight track with optional temporal probe sweeps
                   watertight-probe [--scene s1,s2] [--no-fail-fast]
                                                          Live Lane-2 5-scene U1 watertightness & seam ΔE oracles (fail-fast default)
                   p33-probe [--oracles RD,MOAT,...]      Live Lane-2 P3.3 player-scenario oracles (RD boundary, moat, monotonicity, watertight, biome, lighting)
@@ -1184,7 +1193,10 @@ public final class VoxelCDebugCli {
                                                          Orchestrated Lane-4 VVL-free moving-world perf gate (pre-flight fail-fast; --quick = 10s flight)
                   run-scenario <file.json|preset> [--list] [--only id1,id2] [--launch] [--rd N] [--seed N] [--export-repro-on-fail] [--debug-view-on-fail VIEW]
                                                          JSON-driven on-demand test runner reusing bookmarks, scenarios, roundtrip flights, seeded fuzz-walk & failure repro/debug-view capture
-                  verify-verdict [path] [--nonce U]      Mechanically verify e2a_live_verdict.json / e2a_verdict.json freshness & integrity
+                  freecam-explore [--seed <N|random>] [--stops N] [--speed-mps N] [--flight-sec N] [--bookmarks b1,b2] [--out-dir DIR]
+                                                         Cold-flight + Freeze + Detached FreeCam multi-angle Visual QA capture & frame-audit explorer
+                  verify-verdict [path] --nonce U [--allow-dirty]
+                                                         Mechanically verify e2a_live_verdict.json (+ frames.csv/env.json recompute) or e2a_verdict.json
                   export-repro [--label L] [--mode SCRUBBED_CI|LOCAL_EXACT] [--hiz-mode SINGLE_FRAME_HIZ0|TWO_FRAME_WARMUP]
                                                          Export compact .voxelc-repro headless replay bundle
                   rollback                               Losslessly rollback all world/player/scenario mutations

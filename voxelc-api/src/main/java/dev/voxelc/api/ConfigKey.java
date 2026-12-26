@@ -64,8 +64,8 @@ public enum ConfigKey {
             ReloadImpact.POLICY, Layers.RUNTIME, false),
     VEGETATION_QUALITY("vegetationQuality", "lod.vegetationQuality", Kind.INT, 1, 0, 2,
             ReloadImpact.POLICY, Layers.SOLVER_RUNTIME, false),
-    HORIZON_PREFETCH_LOOKAHEAD_CHUNKS("horizonPrefetchLookAheadChunks", "lod.horizonPrefetchLookAheadChunks",
-            Kind.INT, 24, 0, 128, ReloadImpact.POLICY, Layers.RUNTIME, false);
+    LOD_FINE_1M_DISK_CAP_MIB("lodFine1mDiskCapMib", "lod.fine1mDiskCapMib",
+            Kind.INT, 256, 128, 4096, ReloadImpact.POLICY, Layers.RUNTIME, false);
 
     public enum Kind { INT, FLOAT, BOOL, ENUM }
 
@@ -82,6 +82,7 @@ public enum ConfigKey {
     }
 
     private static final ConfigKey[] VALUES = values();
+    private static final DebugViewMode[] VIEW_MODES = DebugViewMode.values();
     public static final int COUNT = VALUES.length;
     public static final long ALL_KEYS_MASK = allKeysMask(COUNT);
     public static final long ARENA_MASK = maskForImpact(ReloadImpact.ARENA);
@@ -126,7 +127,7 @@ public enum ConfigKey {
     public int defaultInt() { return defaultBits; }
     public float defaultFloat() { return Float.intBitsToFloat(defaultBits); }
     public boolean defaultBool() { return defaultBits != 0; }
-    public DebugViewMode defaultViewMode() { return DebugViewMode.values()[defaultBits]; }
+    public DebugViewMode defaultViewMode() { return VIEW_MODES[defaultBits]; }
 
     /** Canonicalizes raw bits ({@code -0.0f -> +0.0f} for floats, {@code 0/1} for booleans). */
     public int canonicalizeBits(int rawBits) {

@@ -87,7 +87,10 @@ public final class VulkanDebugUtils {
         if (passId == null || passId.isBlank() || !isLabelSupported(cmd)) {
             return false;
         }
-        byte[] ntBytes = PASS_LABEL_UTF8_CACHE.computeIfAbsent(passId, id -> toUtf8NullTerminated(PREFIX + "pass/" + id));
+        byte[] ntBytes = PASS_LABEL_UTF8_CACHE.get(passId);
+        if (ntBytes == null) {
+            ntBytes = PASS_LABEL_UTF8_CACHE.computeIfAbsent(passId, id -> toUtf8NullTerminated(PREFIX + "pass/" + id));
+        }
         return emitBeginLabel(cmd, ntBytes);
     }
 
@@ -96,8 +99,11 @@ public final class VulkanDebugUtils {
         if (localScope == null || localScope.isBlank() || !isLabelSupported(cmd)) {
             return false;
         }
-        byte[] ntBytes = LABEL_UTF8_CACHE.computeIfAbsent(localScope,
-                key -> toUtf8NullTerminated(key.startsWith(PREFIX) ? key : PREFIX + key));
+        byte[] ntBytes = LABEL_UTF8_CACHE.get(localScope);
+        if (ntBytes == null) {
+            ntBytes = LABEL_UTF8_CACHE.computeIfAbsent(localScope,
+                    key -> toUtf8NullTerminated(key.startsWith(PREFIX) ? key : PREFIX + key));
+        }
         return emitBeginLabel(cmd, ntBytes);
     }
 

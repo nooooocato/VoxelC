@@ -1,6 +1,6 @@
 package dev.voxelc.core.material;
 
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 
 import java.nio.ByteBuffer;

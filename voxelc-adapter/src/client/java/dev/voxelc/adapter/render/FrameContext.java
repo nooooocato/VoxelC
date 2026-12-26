@@ -39,6 +39,7 @@ public final class FrameContext {
     private float elapsedSeconds;
     private double frameIntervalMs;
     private double cpuTotalMs = Double.NaN;
+    private long stage1CpuNanos;
     private DebugViewMode activeMode = DebugViewMode.OFF;
     private boolean diffCompare;
     private RenderDebugFilter renderDebugFilter = RenderDebugFilter.ALL;
@@ -63,6 +64,7 @@ public final class FrameContext {
     private int microMaxPixels = RenderpearlCameraExtractor.DEFAULT_MICRO_MAX_PIXELS;
     private int microCutoutMaxPixels = RenderpearlCameraExtractor.DEFAULT_MICRO_CUTOUT_MAX_PIXELS;
     private float angularVelocityDegPerSec;
+    private boolean cameraUnderSolidRoof;
 
     /**
      * Returns whether the real-time Vanilla pixel-diff heatmap is active:
@@ -160,6 +162,7 @@ public final class FrameContext {
         this.elapsedSeconds = elapsedSeconds;
         this.frameIntervalMs = 0.0;
         this.cpuTotalMs = Double.NaN;
+        this.stage1CpuNanos = 0L;
         this.stage1Prepared = false;
         this.stage2Executed = false;
         this.sectionsDrainedThisFrame = false;
@@ -356,6 +359,7 @@ public final class FrameContext {
         this.hasHudProjection = false;
         this.hasFrustumPlanes = false;
         this.angularVelocityDegPerSec = 0.0f;
+        this.cameraUnderSolidRoof = false;
         Arrays.fill(this.frustumPlanes, 0.0f);
     }
 
@@ -404,7 +408,17 @@ public final class FrameContext {
     /** Returns wall-clock frame interval sampled during Stage 2 in milliseconds. */
     public double frameIntervalMs() { return frameIntervalMs; }
 
-    /** Returns Stage 2 CPU execution time in milliseconds, or {@link Double#NaN} when inactive. */
+    /** Records elapsed Stage 0/1 Render-Thread CPU time in nanoseconds for full-frame CPU accounting. */
+    public void setStage1CpuNanos(long nanos) {
+        this.stage1CpuNanos = Math.max(0L, nanos);
+    }
+
+    /** Returns elapsed Stage 0/1 Render-Thread CPU time recorded for the current frame in nanoseconds. */
+    public long stage1CpuNanos() {
+        return stage1CpuNanos;
+    }
+
+    /** Returns combined Stage 0/1 + Stage 2 CPU execution time in milliseconds, or {@link Double#NaN} when inactive. */
     public double cpuTotalMs() { return cpuTotalMs; }
 
     /** Returns the active {@link DebugViewMode} for this frame. */
@@ -454,4 +468,12 @@ public final class FrameContext {
 
     /** Returns instantaneous camera angular velocity ({@code deg/s}) sampled in Stage 1. */
     public float angularVelocityDegPerSec() { return angularVelocityDegPerSec; }
+
+    /** Records whether the camera sits beneath a solid cave roof for under-roof {@code L1} suppression. */
+    public void setCameraUnderSolidRoof(boolean underSolidRoof) {
+        this.cameraUnderSolidRoof = underSolidRoof;
+    }
+
+    /** Returns {@code true} when the camera sits beneath a solid roof ({@code bfsRadius} {@code L1} suppression). */
+    public boolean cameraUnderSolidRoof() { return cameraUnderSolidRoof; }
 }

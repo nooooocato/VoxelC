@@ -8,6 +8,7 @@ import dev.voxelc.compiler.api.ShaderReflection;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.compiler.cache.GlslPostProcessor;
 import dev.voxelc.compiler.inspect.SpirvInspector;
+import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import org.junit.jupiter.api.Tag;
@@ -19,6 +20,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -39,6 +42,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @Tag("contract")
 final class AllPassesSpirvContractTest {
+
+    private static final int SPIRV_OP_CAPABILITY = 17;
+    private static final int SPIRV_CAPABILITY_FLOAT16 = 9;
+    private static final int SPIRV_CAPABILITY_INT16 = 22;
 
     private static ShaderCompilerBackend compiler;
     private static byte[] baselineRasterSpirv;
@@ -86,9 +93,47 @@ final class AllPassesSpirvContractTest {
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
         SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
+        assertNoUnsupported16BitCapabilities(spirv, moduleName);
         Set<String> entryPoints = SpirvTestAssertions.extractEntryPointNames(spirv);
         assertFalse(entryPoints.isEmpty(),
-                "SPIR-V OpEntryPoint missing for passes/raster_larrabee");
+                "SPIR-V OpEntryPoint missing for " + moduleName);
+    }
+
+    @Test
+    void allComputePassesDeclareZeroUnsupported16BitCapabilities() {
+        for (ComputePassId pass : ComputePassId.values()) {
+            String moduleName = pass.shaderPath().endsWith(".slang")
+                    ? pass.shaderPath().substring(0, pass.shaderPath().length() - ".slang".length())
+                    : pass.shaderPath();
+            CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                    moduleName, pass.entryPoint(), ShaderStage.COMPUTE,
+                    ShaderCompileOptions.spirv15(pass.compileMacros())));
+            byte[] spirv = compiled.bytecode();
+            SpirvTestAssertions.assertValidSpirv(spirv);
+            assertNoUnsupported16BitCapabilities(spirv, pass.name());
+        }
+    }
+
+    private static void assertNoUnsupported16BitCapabilities(byte[] spirv, String passName) {
+        ByteBuffer buf = ByteBuffer.wrap(spirv).order(ByteOrder.LITTLE_ENDIAN);
+        int wordCount = spirv.length / Integer.BYTES;
+        int idx = 5;
+        while (idx < wordCount) {
+            int word0 = buf.getInt(idx * Integer.BYTES);
+            int wc = word0 >>> 16;
+            int opcode = word0 & 0xFFFF;
+            if (opcode == SPIRV_OP_CAPABILITY && wc >= 2 && idx + 1 < wordCount) {
+                int cap = buf.getInt((idx + 1) * Integer.BYTES);
+                assertFalse(cap == SPIRV_CAPABILITY_FLOAT16,
+                        passName + " SPIR-V must not declare OpCapability Float16 (cap 9; fails Vulkan 1.2 baseline / Pascal VVL)");
+                assertFalse(cap == SPIRV_CAPABILITY_INT16,
+                        passName + " SPIR-V must not declare OpCapability Int16 (cap 22; fails Vulkan 1.2 baseline / Pascal VVL)");
+            }
+            if (wc <= 0) {
+                break;
+            }
+            idx += wc;
+        }
     }
 
     @ParameterizedTest

@@ -1,5 +1,9 @@
 package dev.voxelc.core.layout;
 
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.SectionMetaLayout;
+
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;

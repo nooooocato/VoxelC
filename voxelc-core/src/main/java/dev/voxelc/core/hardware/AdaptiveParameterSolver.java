@@ -1,13 +1,9 @@
 package dev.voxelc.core.hardware;
 
-import dev.voxelc.api.ConfigKey;
-import dev.voxelc.api.ConfigTable;
 import dev.voxelc.api.HardwareSnapshot;
-import dev.voxelc.api.LodPreset;
 import dev.voxelc.core.arena.VmaBufferFactory;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.PrimId;
-import dev.voxelc.core.lod.LodPresetSolver;
 
 import java.util.Objects;
 
@@ -320,8 +316,8 @@ public final class AdaptiveParameterSolver {
     }
 
     /**
-     * Solves decoupled Arena V3 capacities enforcing the hard {@code <= 1.8 GiB} Arena V3 + 24 MiB
-     * {@code ClipmapVolume3D} VRAM ceiling on 8 GB GPUs (FR-3).
+     * Solves decoupled Arena V3 capacities per Carbon §2.1 4-tier VRAM allocation table, enforcing
+     * the hard {@code <= 2.45 GiB (2,508.8 MiB)} Arena V3 + 24 MiB {@code ClipmapVolume3D} ceiling on 8 GB GPUs.
      */
     public static VmaBufferFactory.ArenaCapacityConfig solveArenaCapacityConfig(VulkanPhysicalDeviceInfo vkDevice) {
         Objects.requireNonNull(vkDevice, "vkDevice");
@@ -334,39 +330,25 @@ public final class AdaptiveParameterSolver {
                     2_097_152, 524_288, 16_384, 4_096, 8_192);
         } else if (vram >= 12L * 1024L * 1024L * 1024L) {
             cfg = new VmaBufferFactory.ArenaCapacityConfig(
-                    33_554_432, 16_777_216, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS, 32_768, 131_072);
+                    67_108_864, 16_777_216, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS, 32_768, 262_144);
         } else if (vram >= VRAM_7_GIB) {
-            // 8 GB class (e.g. GTX 1070): finalized VOXEL_QUADS 192 MiB (25,165,824 slots) +
-            // BIOME_PALETTE 64 MiB + retired 64 MiB sidecar -> >= 64 MiB U3.5 reserve under 1.8 GiB cap.
+            // 8 GB baseline (e.g. GTX 1070): VOXEL_QUADS 384 MiB (50,331,648 slots) +
+            // STATIC_GENERAL_QUAD 640 MiB (8,388,608) + SECTION_META 16 MiB (262,144) +
+            // LIGHT_GRID 182.25 MiB (32,768) + BIOME_PALETTE 128 MiB (131,072) = 1,362.4 MiB Arena V3.
             cfg = new VmaBufferFactory.ArenaCapacityConfig(
-                    25_165_824, 8_388_608, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS, 32_768, 65_536);
+                    50_331_648, 8_388_608, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS, 32_768, 131_072);
         } else {
             cfg = new VmaBufferFactory.ArenaCapacityConfig(
-                    4_194_304, 1_048_576, 65_536, 8_192, 32_768);
+                    8_388_608, 2_097_152, 65_536, 8_192, 32_768);
         }
         if (vram > 0L && vram <= 9L * 1024L * 1024L * 1024L) {
             long total = VmaBufferFactory.totalPoolBytes(VmaBufferFactory.createDecoupledArenaPoolSpecs(cfg))
                     + VmaBufferFactory.CLIPMAP_VOLUME_3D_BYTES;
             if (total > VmaBufferFactory.VRAM_8GB_ARENA_AND_VOLUME_CAP_BYTES) {
-                throw new IllegalStateException("8 GB Arena V3 budget exceeded 1.8 GiB cap: " + total);
+                throw new IllegalStateException("8 GB Arena V3 budget exceeded 2.45 GiB cap: " + total);
             }
         }
         return cfg;
-    }
-
-    /** Auto-seeds {@link LodPreset} defaults bounded safely by probed GPU VRAM/architecture (FR-4). */
-    public static ConfigTable seedPresetLayer(
-            VulkanPhysicalDeviceInfo vkDevice,
-            LodPreset preset,
-            int viewportWidth,
-            int viewportHeight,
-            int vanillaRdChunks
-    ) {
-        SolvedParameters solved = solve(vkDevice, viewportWidth, viewportHeight);
-        HardwareSnapshot hw = solved.toHardwareSnapshot(vkDevice);
-        ConfigTable layer = ConfigTable.emptyLayer();
-        LodPresetSolver.applyPreset(layer, preset, hw, vanillaRdChunks, ConfigKey.LAYER_SOLVER);
-        return layer;
     }
 
     public static int[] solveActiveMicroThresholds(HardwareSnapshot hw, int viewportWidth, int viewportHeight) {

@@ -1,5 +1,7 @@
 package dev.voxelc.adapter.baker;
 
+import dev.voxelc.lod.baker.HeadlessMcaBakerMain;
+
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Objects;

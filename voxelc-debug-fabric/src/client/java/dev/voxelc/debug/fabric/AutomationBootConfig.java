@@ -31,7 +31,8 @@ public record AutomationBootConfig(
         long e2aParentPid,
         int syncValRenderDistance,
         int idleThrottleSeconds,
-        int idleThrottleFps
+        int idleThrottleFps,
+        boolean uncapFps
 ) {
 
     /** JVM system property enabling unobtrusive background automation mode. */
@@ -40,7 +41,7 @@ public record AutomationBootConfig(
     public static final String PROP_AUTOMATION_SIZE = "voxelc.automationSize";
     /** JVM system property enabling built-in auto-test world boot. */
     public static final String PROP_AUTO_WORLD = "voxelc.autoWorld";
-    /** JVM system property selecting auto-test world preset ({@code terrain} default, {@code flat} opt-in). */
+    /** JVM system property selecting auto-test world preset ({@code terrain} default, {@code amplified} or {@code flat} opt-in). */
     public static final String PROP_AUTOTEST_PRESET = "voxelc.autotest.preset";
     /** JVM system property specifying an explicit singleplayer save folder name. */
     public static final String PROP_WORLD = "voxelc.world";
@@ -70,9 +71,13 @@ public record AutomationBootConfig(
     public static final int MAX_IDLE_THROTTLE_SECONDS = IdleFpsThrottle.MAX_IDLE_DELAY_SECONDS;
     /** Default automation idle FPS cap. */
     public static final int DEFAULT_IDLE_THROTTLE_FPS = IdleFpsThrottle.DEFAULT_IDLE_FPS;
+    /** JVM system property enabling uncapped ({@code 260}) active FPS for Lane 4 performance runs (default {@code false} = 120 FPS). */
+    public static final String PROP_UNCAP_FPS = "voxelc.automation.uncapFps";
 
     /** Pure-ASCII folder name of the persisted fixed-seed 3D terrain test world (default). */
     public static final String AUTOTEST_TERRAIN_WORLD_NAME = "voxelc_autotest_terrain";
+    /** Pure-ASCII folder name of the opt-in Amplified 3D terrain test world ({@code -Dvoxelc.autotest.preset=amplified}). */
+    public static final String AUTOTEST_AMPLIFIED_WORLD_NAME = "voxelc_autotest_amplified";
     /** Pure-ASCII folder name of the opt-in superflat test world ({@code -Dvoxelc.autotest.preset=flat}). */
     public static final String AUTOTEST_FLAT_WORLD_NAME = "voxelc_autotest";
     /** Default auto-test world folder name ({@value #AUTOTEST_TERRAIN_WORLD_NAME}). */
@@ -87,8 +92,10 @@ public record AutomationBootConfig(
         explicitWorldName = Objects.requireNonNullElse(explicitWorldName, "").trim();
         viewportWidth = Math.max(320, viewportWidth);
         viewportHeight = Math.max(240, viewportHeight);
-        autotestPreset = "flat".equalsIgnoreCase(Objects.requireNonNullElse(autotestPreset, "").trim())
-                ? "flat" : "terrain";
+        String rawPreset = Objects.requireNonNullElse(autotestPreset, "").trim();
+        autotestPreset = "flat".equalsIgnoreCase(rawPreset)
+                ? "flat"
+                : ("amplified".equalsIgnoreCase(rawPreset) ? "amplified" : "terrain");
         e2aNonce = Objects.requireNonNullElse(e2aNonce, "").trim();
         e2aTtlSeconds = e2aTtlSeconds > 0 ? e2aTtlSeconds : E2aWatchdog.DEFAULT_TTL_SECONDS;
         e2aIdleSeconds = e2aIdleSeconds > 0 ? e2aIdleSeconds : E2aWatchdog.DEFAULT_IDLE_SECONDS;
@@ -111,7 +118,7 @@ public record AutomationBootConfig(
         this(automationEnabled, autoWorldEnabled, explicitWorldName, viewportWidth, viewportHeight,
                 javaBuildStamp, "terrain", "", E2aWatchdog.DEFAULT_TTL_SECONDS,
                 E2aWatchdog.DEFAULT_IDLE_SECONDS, 0L, 0,
-                automationEnabled ? DEFAULT_IDLE_THROTTLE_SECONDS : 0, DEFAULT_IDLE_THROTTLE_FPS);
+                automationEnabled ? DEFAULT_IDLE_THROTTLE_SECONDS : 0, DEFAULT_IDLE_THROTTLE_FPS, false);
     }
 
     /** Backwards-compatible 12-arg constructor preserving default idle FPS throttle policy. */
@@ -131,7 +138,28 @@ public record AutomationBootConfig(
         this(automationEnabled, autoWorldEnabled, explicitWorldName, viewportWidth, viewportHeight,
                 javaBuildStamp, autotestPreset, e2aNonce, e2aTtlSeconds, e2aIdleSeconds, e2aParentPid,
                 syncValRenderDistance,
-                automationEnabled ? DEFAULT_IDLE_THROTTLE_SECONDS : 0, DEFAULT_IDLE_THROTTLE_FPS);
+                automationEnabled ? DEFAULT_IDLE_THROTTLE_SECONDS : 0, DEFAULT_IDLE_THROTTLE_FPS, false);
+    }
+
+    /** Backwards-compatible 14-arg constructor preserving default 120 FPS active cap. */
+    public AutomationBootConfig(
+            boolean automationEnabled,
+            boolean autoWorldEnabled,
+            String explicitWorldName,
+            int viewportWidth,
+            int viewportHeight,
+            long javaBuildStamp,
+            String autotestPreset,
+            String e2aNonce,
+            int e2aTtlSeconds,
+            int e2aIdleSeconds,
+            long e2aParentPid,
+            int syncValRenderDistance,
+            int idleThrottleSeconds,
+            int idleThrottleFps) {
+        this(automationEnabled, autoWorldEnabled, explicitWorldName, viewportWidth, viewportHeight,
+                javaBuildStamp, autotestPreset, e2aNonce, e2aTtlSeconds, e2aIdleSeconds, e2aParentPid,
+                syncValRenderDistance, idleThrottleSeconds, idleThrottleFps, false);
     }
 
     /**
@@ -200,9 +228,10 @@ public record AutomationBootConfig(
         long rawIdleThrottleFps = parseLongProp(props, PROP_IDLE_THROTTLE_FPS, DEFAULT_IDLE_THROTTLE_FPS);
         int idleThrottleFps = IdleFpsThrottle.normalizeIdleFps(
                 (int) Math.clamp(rawIdleThrottleFps, IdleFpsThrottle.MIN_IDLE_FPS, IdleFpsThrottle.MAX_IDLE_FPS));
+        boolean uncapFps = Boolean.parseBoolean(props.getProperty(PROP_UNCAP_FPS, "false").trim());
         return new AutomationBootConfig(
                 automation, autoWorld, explicitWorld, width, height, buildStamp,
-                preset, nonce, ttlSec, idleSec, parentPid, autoRd, idleThrottleSec, idleThrottleFps);
+                preset, nonce, ttlSec, idleSec, parentPid, autoRd, idleThrottleSec, idleThrottleFps, uncapFps);
     }
 
     private static long parseLongProp(Properties props, String key, long def) {
@@ -222,9 +251,19 @@ public record AutomationBootConfig(
         return "flat".equalsIgnoreCase(autotestPreset);
     }
 
+    /** @return {@code true} when {@code -Dvoxelc.autotest.preset=amplified} opt-in Amplified 3D terrain mode is active. */
+    public boolean isAmplifiedPreset() {
+        return "amplified".equalsIgnoreCase(autotestPreset);
+    }
+
     /** @return {@code true} when background automation idle FPS throttling is active. */
     public boolean isIdleThrottleEnabled() {
         return automationEnabled && idleThrottleSeconds > 0;
+    }
+
+    /** @return active framerate target ({@code 260} when {@code uncapFps=true}, otherwise {@code 120}). */
+    public int activeFpsTarget() {
+        return uncapFps ? IdleFpsThrottle.ACTIVE_UNLIMITED_FPS : IdleFpsThrottle.DEFAULT_ACTIVE_FPS;
     }
 
     /** @return default 5-station testbench {@code originY} ({@code 260} Sky-Deck on terrain, {@code -60} on flat). */
@@ -244,7 +283,10 @@ public record AutomationBootConfig(
         if (!autoWorldEnabled) {
             return "";
         }
-        return isFlatPreset() ? AUTOTEST_FLAT_WORLD_NAME : AUTOTEST_TERRAIN_WORLD_NAME;
+        if (isFlatPreset()) {
+            return AUTOTEST_FLAT_WORLD_NAME;
+        }
+        return isAmplifiedPreset() ? AUTOTEST_AMPLIFIED_WORLD_NAME : AUTOTEST_TERRAIN_WORLD_NAME;
     }
 
     /** @return {@code true} when physical OS mouse cursor grabbing must be suppressed. */

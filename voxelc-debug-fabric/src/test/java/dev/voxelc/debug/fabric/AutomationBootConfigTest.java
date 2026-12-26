@@ -71,5 +71,12 @@ class AutomationBootConfigTest {
         assertEquals(1280, cfg.viewportWidth());
         assertEquals(720, cfg.viewportHeight());
         assertEquals(1765000000123L, cfg.javaBuildStamp());
+        assertFalse(cfg.uncapFps());
+        assertEquals(120, cfg.activeFpsTarget());
+
+        props.setProperty(AutomationBootConfig.PROP_UNCAP_FPS, "true");
+        AutomationBootConfig uncapCfg = AutomationBootConfig.fromProperties(props);
+        assertTrue(uncapCfg.uncapFps());
+        assertEquals(260, uncapCfg.activeFpsTarget());
     }
 }

@@ -6,7 +6,7 @@ import dev.voxelc.adapter.world.BlockMaterialRegistry;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.layout.MaterialEntryLayout;
-import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.schema.layout.QuadDirection;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;

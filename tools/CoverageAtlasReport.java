@@ -30,7 +30,7 @@ import org.w3c.dom.NodeList;
 public final class CoverageAtlasReport {
 
     static final List<String> MODULES = List.of(
-            "voxelc-api", "voxelc-texture", "voxelc-shader-compiler",
+            "voxelc-api", "voxelc-schema", "voxelc-lod", "voxelc-texture", "voxelc-shader-compiler",
             "voxelc-core", "voxelc-adapter", "voxelc-agent",
             "voxelc-debug-core", "voxelc-debug-fabric");
 

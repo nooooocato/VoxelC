@@ -8,15 +8,15 @@
 
 ## Architecture & Code Quality Principles
 - **Strict Module Isolation**:
-  - `voxelc-api` depends on JDK 25 stdlib only.
-  - `voxelc-core` must never import `net.minecraft.*`, `com.mojang.*`, Fabric API, or `voxelc-agent`.
+  - `voxelc-api` depends on JDK 25 stdlib only; `voxelc-schema` has zero external or internal module dependencies and never sits on `-Xbootclasspath/a`; `voxelc-lod` depends strictly on `voxelc-api`, `voxelc-schema`, and `slf4j-api`.
+  - `voxelc-core` must never import `net.minecraft.*`, `com.mojang.*`, Fabric API, `voxelc-lod`, or `voxelc-agent`.
   - `voxelc-adapter` must never depend on `voxelc-agent`.
 - **Single Source of Truth for GPU Binary Contracts**:
   - All `std430` struct layouts, bitfields, and descriptor bindings must match `shaders/common/v2_types.slang` and be guarded by automated SPIR-V `ArrayStride` and Java serialization tests.
 - **Modularity, Cohesive Sizing & DRY**:
   - Do not enforce artificial file line-count caps or split cohesive single-purpose classes/shaders just to shrink line count; files `>= 800` lines (`600–799` watchlist) are surfaced in `build/reports/atlas/large-files.md` for `conductor-review`, while multi-responsibility god-methods/classes are refactored along clean domain seams (enforced at the method level via `methodReportLevel=80` in `Track 0`).
   - Consolidate shared shader math, packing, lighting, and quad setup under `shaders/common/`, and shared Vulkan dispatch/test fixtures under core utilities and `java-test-fixtures`.
-  - Enforce 8-module `npx jscpd --threshold 3` duplication gate across Java and Slang sources.
+  - Enforce decoupled 10-module + `tools/` `npx jscpd --threshold 1.5` duplication gate across production Java and Slang sources (`src/main` + `src/client` + `tools/`, derived from `settings.gradle`), with `src/test` + `src/testFixtures` reported observationally.
 - **Zero-Allocation Hot Paths**:
   - Per-frame command recording, uniform uploads, dynamic quad collection, and no-op SPI hooks must avoid per-frame heap allocations and respect Vulkan `MemoryStack` frame limits.
 

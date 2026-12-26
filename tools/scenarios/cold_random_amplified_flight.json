@@ -1,0 +1,22 @@
+{
+  "name": "cold_random_amplified_flight",
+  "description": "Long (25s) seeded pseudo-random curving/zig-zag/reversing 50 m/s backward flight over virgin RD=16 amplified terrain gating visual continuity, CPU RT p50/p95, high-prio dirty bounds, and zero mesher starvation.",
+  "defaults": {
+    "rd": 16,
+    "size": "1280x720",
+    "vvl": false,
+    "failFast": true,
+    "exportReproOnFail": true
+  },
+  "steps": [
+    {
+      "id": "cold_random_amplified_flight_stress",
+      "action": "lod-oracle-probe",
+      "oracle": "COLD_RANDOM_FLIGHT",
+      "seed": "random",
+      "speedMps": 50.0,
+      "durationSec": 25.0,
+      "reportOnly": false
+    }
+  ]
+}

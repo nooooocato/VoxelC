@@ -38,6 +38,7 @@ public final class AutoTestWorldCreator {
     /** Returns {@code true} if {@code worldId} is one of VoxelC's built-in automation worlds. */
     public static boolean isAutoTestWorldName(String worldId) {
         return AutomationBootConfig.AUTOTEST_TERRAIN_WORLD_NAME.equals(worldId)
+                || AutomationBootConfig.AUTOTEST_AMPLIFIED_WORLD_NAME.equals(worldId)
                 || AutomationBootConfig.AUTOTEST_FLAT_WORLD_NAME.equals(worldId);
     }
 
@@ -84,8 +85,10 @@ public final class AutoTestWorldCreator {
             return false;
         }
         boolean flat = config.isFlatPreset();
+        boolean amplified = config.isAmplifiedPreset();
+        String presetLabel = flat ? "superflat" : (amplified ? "Amplified 3D terrain" : "3D terrain");
         LOGGER.info("VoxelC automation creating fresh deterministic {} world '{}' (seed={}).",
-                flat ? "superflat" : "3D terrain", worldId, flat ? 0L : TERRAIN_WORLD_SEED);
+                presetLabel, worldId, flat ? 0L : TERRAIN_WORLD_SEED);
         LevelSettings settings = new LevelSettings(
                 worldId,
                 GameType.CREATIVE,
@@ -95,7 +98,7 @@ public final class AutoTestWorldCreator {
         WorldOptions options = flat
                 ? new WorldOptions(0L, false, false)
                 : new WorldOptions(TERRAIN_WORLD_SEED, true, false);
-        var presetKey = flat ? WorldPresets.FLAT : WorldPresets.NORMAL;
+        var presetKey = flat ? WorldPresets.FLAT : (amplified ? WorldPresets.AMPLIFIED : WorldPresets.NORMAL);
         mc.createWorldOpenFlows().createFreshLevel(
                 worldId,
                 settings,

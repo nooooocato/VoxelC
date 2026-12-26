@@ -10,12 +10,13 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
- * Lock-free 120-frame rolling telemetry history ring buffer (Spec Section 3.1; zero JFR dependency).
+ * Lock-free 512-frame rolling telemetry history ring buffer (Spec Section 3.1; zero JFR dependency).
+ * Sized so 5-10 Hz HTTP polling never drops frames even at high uncapped framerates.
  */
 public final class FrameTelemetryRing {
 
     /** Rolling history capacity in frames. */
-    public static final int CAPACITY = 120;
+    public static final int CAPACITY = 512;
 
     private final AtomicReferenceArray<FrameTelemetryRecord> slots = new AtomicReferenceArray<>(CAPACITY);
     private final AtomicLong sequence = new AtomicLong(0L);

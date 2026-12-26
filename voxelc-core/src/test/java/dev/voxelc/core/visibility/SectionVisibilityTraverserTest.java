@@ -1,5 +1,7 @@
 package dev.voxelc.core.visibility;
 
+import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
+
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
@@ -172,13 +174,31 @@ class SectionVisibilityTraverserTest {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 32)) {
             uploadSection(arena, 0, -2, 0, SectionVisibilityBuilder.ALL_VISIBLE);
+            uploadSection(arena, 1, -2, 0, SectionVisibilityBuilder.ALL_VISIBLE);
             uploadSection(arena, 0, 5, 0, SectionVisibilityBuilder.ALL_VISIBLE);
             uploadSection(arena, 0, 11, 0, SectionVisibilityBuilder.ALL_VISIBLE);
             assertEquals(-2, arena.minResidentY());
             assertEquals(11, arena.maxResidentY());
 
-            arena.evictSection(new SectionKey(0, 11, 0));
+            // Evicting one of two sections at minResidentY keeps minResidentY == -2 (O(1) histogram hit).
+            arena.evictSection(new SectionKey(0, -2, 0));
             assertEquals(-2, arena.minResidentY());
+            // Evicting the remaining section at -2 advances minResidentY to 5.
+            arena.evictSection(new SectionKey(1, -2, 0));
+            assertEquals(5, arena.minResidentY());
+
+            arena.evictSection(new SectionKey(0, 11, 0));
+            assertEquals(5, arena.minResidentY());
+            assertEquals(5, arena.maxResidentY());
+
+            // Extreme legal L0 section Y endpoints (-128 and +127) stay exact across upload and eviction.
+            uploadSection(arena, 0, -128, 0, SectionVisibilityBuilder.ALL_VISIBLE);
+            uploadSection(arena, 0, 127, 0, SectionVisibilityBuilder.ALL_VISIBLE);
+            assertEquals(-128, arena.minResidentY());
+            assertEquals(127, arena.maxResidentY());
+            arena.evictSection(new SectionKey(0, -128, 0));
+            arena.evictSection(new SectionKey(0, 127, 0));
+            assertEquals(5, arena.minResidentY());
             assertEquals(5, arena.maxResidentY());
 
             arena.reset();
@@ -509,6 +529,122 @@ class SectionVisibilityTraverserTest {
             assertTrue(indexOf(out, count, overlappingSuperSlot) >= 0);
             assertTrue(indexOf(out, count, straddlingSuperSlot) >= 0,
                     "LOD 4 super-node spanning [-40..-25] has nearest chunk at dist 25 <= 30 and must stay visible");
+        }
+    }
+
+    @Test
+    void bulkEmitsFullyInsideLodSuperNodesAndPreservesLod1SkirtParityAgainstFrustumCuller() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 2048, 256)) {
+            // Bottom frustum plane: y >= -2.0 (sections entirely below y = -2.0 are culled;
+            // a LOD 1 section at sy = 0 has top y=16, bottom y=0 -> skirt reaches y=-4.0,
+            // while a LOD 1 section at sy = -1 has top y=0, bottom y=-16 -> crosses y=-2.0;
+            // test upper plane y <= 14.0 vs downward skirt on plane y <= -1.0:
+            // Plane: -y - 1.0 >= 0 (accepts y <= -1.0, i.e., rejects a normal 16m cube at sy=0 [0..16],
+            // EXCEPT a LOD 1 section at sy=0 whose 4m downward skirt extends to y = -4.0 <= -1.0!).
+            float[] planes = allPassFrustumPlanes();
+            // Plane 0: -z >= 0 (north only)
+            planes[0] = 0.0f; planes[1] = 0.0f; planes[2] = -1.0f; planes[3] = 0.0f;
+            // Plane 1: -y - (1 + BFS_FRUSTUM_INFLATION_METERS) >= 0 -> after 16m safety inflation,
+            // effective plane is -y - 1.0 >= 0 (y <= -1.0 relative to camY = 0.0).
+            planes[4] = 0.0f; planes[5] = -1.0f; planes[6] = 0.0f;
+            planes[7] = -(1.0f + SectionVisibilityTraverser.BFS_FRUSTUM_INFLATION_METERS);
+
+            // 1. Straddling region (0, 0, -4) [x=0..15, y=0..15, z=-64..-49]:
+            //    LOD 0 at (0, 0, -4): [0..16] in Y -> strictly above y=-1 -> MUST BE CULLED!
+            //    LOD 1 at (1, 0, -4): [0..16] with 4m skirt -> [-4..16] crosses y=-1 -> MUST BE EMITTED!
+            //    LOD 1 at (2, 1, -4): [16..32] with 4m skirt -> [12..32] > -1 -> MUST BE CULLED!
+            int lod0AbovePlane = uploadSection(arena, 0, 0, -4, SectionVisibilityBuilder.ALL_VISIBLE, 0);
+            int lod1SkirtVisible = uploadSection(arena, 1, 0, -4, SectionVisibilityBuilder.ALL_VISIBLE, 1);
+            int lod1SkirtCulled = uploadSection(arena, 2, 1, -4, SectionVisibilityBuilder.ALL_VISIBLE, 1);
+
+            // 2. Fully-inside LOD 2..4 super-node region well inside both planes (y = -8..-5 -> [-128..-64], z = -48..-32):
+            int lod2Inside = arena.uploadSection(SectionUploadPayload.builder(
+                            new SectionKey(0, -8, -32), 1L, _ -> true, _ -> 32)
+                    .nodeShift(2).lodLevel(2)
+                    .voxelQuads(ByteBuffer.allocate(0), 0).generalQuads(ByteBuffer.allocate(0), 0)
+                    .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE).build()).sectionSlot();
+            int lod4Inside = arena.uploadSection(SectionUploadPayload.builder(
+                            new SectionKey(0, -16, -64), 1L, _ -> true, _ -> 48)
+                    .nodeShift(4).lodLevel(4)
+                    .voxelQuads(ByteBuffer.allocate(0), 0).generalQuads(ByteBuffer.allocate(0), 0)
+                    .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE).build()).sectionSlot();
+            // Behind-camera LOD 4 super-node at z = +32..+47 -> MUST BE CULLED!
+            int lod4Behind = arena.uploadSection(SectionUploadPayload.builder(
+                            new SectionKey(0, -16, 32), 1L, _ -> true, _ -> 32)
+                    .nodeShift(4).lodLevel(4)
+                    .voxelQuads(ByteBuffer.allocate(0), 0).generalQuads(ByteBuffer.allocate(0), 0)
+                    .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE).build()).sectionSlot();
+
+            SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
+            int[] out = new int[256];
+            // Camera at (8.0, 0.0, 8.0) -> camRelY = y - 0.0.
+            int count = traverser.traverse(
+                    arena, CameraView.of(8.0, 0.0, 8.0, planes, 8, 96), out);
+
+            assertEquals(-1, indexOf(out, count, lod0AbovePlane),
+                    "LOD 0 section [0..16] strictly above plane y<=-1 must be culled");
+            assertTrue(indexOf(out, count, lod1SkirtVisible) >= 0,
+                    "LOD 1 section [0..16] with 4m downward skirt [-4..16] intersecting y<=-1 must stay visible");
+            assertEquals(-1, indexOf(out, count, lod1SkirtCulled),
+                    "LOD 1 section [16..32] even with 4m skirt [12..32] above y<=-1 must be culled");
+            assertTrue(indexOf(out, count, lod2Inside) >= 0,
+                    "Fully-inside LOD 2 super-node must be emitted via bulk fast-path");
+            assertTrue(indexOf(out, count, lod4Inside) >= 0,
+                    "Fully-inside LOD 4 super-node must be emitted via bulk fast-path");
+            assertEquals(-1, indexOf(out, count, lod4Behind),
+                    "Behind-camera LOD 4 super-node must remain culled");
+        }
+    }
+
+    @Test
+    void straddlingMixedShiftBucketAndEvictedSuperNodeResetMaxShiftCleanly() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 4096, 512)) {
+            float[] planes = allPassFrustumPlanes();
+            // Plane 0: -z >= 0 (north); Plane 1: x - 32 >= 0 after 16m inflation -> culls dx=0..1 ([0..32)), keeps dx>=2.
+            planes[0] = 0.0f; planes[1] = 0.0f; planes[2] = -1.0f; planes[3] = 0.0f;
+            planes[4] = 1.0f; planes[5] = 0.0f; planes[6] = 0.0f;
+            planes[7] = -(32.0f + SectionVisibilityTraverser.BFS_FRUSTUM_INFLATION_METERS);
+
+            // Populate > 64 shift-0 slots in region (0, -3) [x=0..7, z=-24..-17] plus one LOD 2 super-node.
+            int eastVisibleLod0 = -1;
+            int westCulledLod0 = -1;
+            for (int sy = 0; sy < 3; sy++) {
+                for (int dz = 0; dz < 4; dz++) {
+                    for (int dx = 0; dx < 8; dx++) {
+                        int sl = uploadSection(arena, dx, sy, -24 + dz, SectionVisibilityBuilder.ALL_VISIBLE, 0);
+                        if (dx == 6 && sy == 0 && dz == 0) eastVisibleLod0 = sl;
+                        if (dx == 0 && sy == 0 && dz == 0) westCulledLod0 = sl;
+                    }
+                }
+            }
+            int lod2East = arena.uploadSection(SectionUploadPayload.builder(
+                            new SectionKey(4, 0, -24), 1L, _ -> true, _ -> 20)
+                    .nodeShift(2).lodLevel(2)
+                    .residencyTier(dev.voxelc.schema.layout.ResidencyTier.SUPER)
+                    .voxelQuads(ByteBuffer.allocate(0), 0).generalQuads(ByteBuffer.allocate(0), 0)
+                    .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE).build()).sectionSlot();
+
+            // Straddling mixed-shift bucket must emit east slots and cull west (x < 16m relative to camX=0).
+            SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
+            int[] out = new int[512];
+            int c1 = traverser.traverse(arena, CameraView.of(0.0, 8.0, 0.0, planes, 8, 64), out);
+            assertTrue(indexOf(out, c1, eastVisibleLod0) >= 0);
+            assertTrue(indexOf(out, c1, lod2East) >= 0);
+            assertEquals(-1, indexOf(out, c1, westCulledLod0));
+            assertEquals(2, arena.regionBucketsArray()[0].maxNodeShift);
+
+            // Evicting the sole shift>0 super-node from a >64-slot bucket must reset maxNodeShift back to 0 in O(1)!
+            long lod2Key = dev.voxelc.schema.layout.PackedNodeKey.withTier(
+                    dev.voxelc.schema.layout.PackedNodeKey.fromSection(2, 4, 0, -24),
+                    dev.voxelc.schema.layout.ResidencyTier.SUPER);
+            assertTrue(arena.evictNode(lod2Key));
+            assertEquals(0, arena.regionBucketsArray()[0].maxNodeShift,
+                    "Evicting last shift>0 node from >64-slot bucket must reset maxNodeShift to 0");
+            int c2 = traverser.traverse(arena, CameraView.of(0.0, 8.0, 0.0, planes, 8, 64), out);
+            assertTrue(indexOf(out, c2, eastVisibleLod0) >= 0);
+            assertEquals(-1, indexOf(out, c2, westCulledLod0));
         }
     }
 

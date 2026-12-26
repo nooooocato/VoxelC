@@ -241,36 +241,24 @@ final class PalettedSectionFastReader {
                 return;
             }
             BlockState[] pal = this.palette;
-            if (pal != null) {
+            if (pal != null && bits == 4) {
                 int pSize = this.paletteSize;
-                if (bits == 4) {
-                    for (int li = 0, dst = 0; li < 256; li++) {
-                        long word = raw[li];
-                        for (int k = 0; k < 16; k++, dst++) {
-                            int pid = (int) (word & 0xFL);
-                            word >>>= 4;
-                            BlockState st = pid < pSize ? pal[pid] : null;
-                            out4096[dst] = st != null ? st : AIR_STATE;
-                        }
-                    }
-                    return;
-                }
-                int idx = 0;
-                int vpl = this.valuesPerLong;
-                int m = this.mask;
-                int b = this.bits;
-                for (int li = 0; idx < SECTION_VOLUME; li++) {
+                for (int li = 0, dst = 0; li < 256; li++) {
                     long word = raw[li];
-                    int n = Math.min(vpl, SECTION_VOLUME - idx);
-                    for (int k = 0; k < n; k++) {
-                        int pid = (int) (word & m);
-                        word >>>= b;
+                    for (int k = 0; k < 16; k++, dst++) {
+                        int pid = (int) (word & 0xFL);
+                        word >>>= 4;
                         BlockState st = pid < pSize ? pal[pid] : null;
-                        out4096[idx++] = st != null ? st : AIR_STATE;
+                        out4096[dst] = st != null ? st : AIR_STATE;
                     }
                 }
                 return;
             }
+            unpackBitPackedInto4096(raw, pal, this.paletteSize, out4096);
+        }
+
+        private void unpackBitPackedInto4096(
+                long[] raw, BlockState[] pal, int pSize, BlockState[] out4096) {
             int idx = 0;
             int vpl = this.valuesPerLong;
             int m = this.mask;
@@ -279,9 +267,12 @@ final class PalettedSectionFastReader {
                 long word = raw[li];
                 int n = Math.min(vpl, SECTION_VOLUME - idx);
                 for (int k = 0; k < n; k++) {
-                    int regId = (int) (word & m);
+                    int id = (int) (word & m);
                     word >>>= b;
-                    BlockState st = Block.BLOCK_STATE_REGISTRY.byId(regId);
+                    BlockState st =
+                            pal != null
+                                    ? (id < pSize ? pal[id] : null)
+                                    : Block.BLOCK_STATE_REGISTRY.byId(id);
                     out4096[idx++] = st != null ? st : AIR_STATE;
                 }
             }
@@ -327,27 +318,21 @@ final class PalettedSectionFastReader {
                     }
                     return;
                 }
-                int idx = 0;
-                int vpl = this.valuesPerLong;
-                int m = this.mask;
-                int b = this.bits;
-                for (int li = 0; idx < SECTION_VOLUME; li++) {
-                    long word = raw[li];
-                    int n = Math.min(vpl, SECTION_VOLUME - idx);
-                    for (int k = 0; k < n; k++) {
-                        int pid = (int) (word & m);
-                        word >>>= b;
-                        int y = idx >>> 8;
-                        int z = (idx >>> 4) & 15;
-                        int x = idx & 15;
-                        outHalo5832[(y + 1) * dY + (z + 1) * dZ + (x + 1)] =
-                                pid < paletteSize ? palIds[pid] : 0;
-                        idx++;
-                    }
-                }
+                unpackBitPackedIntoHalo(raw, palIds, paletteSize, stateIdResolver, outHalo5832);
                 return;
             }
             // GlobalPalette: direct registry IDs.
+            unpackBitPackedIntoHalo(raw, null, 0, stateIdResolver, outHalo5832);
+        }
+
+        private void unpackBitPackedIntoHalo(
+                long[] raw,
+                int[] palIds,
+                int pSize,
+                ToIntFunction<BlockState> stateIdResolver,
+                int[] outHalo5832) {
+            int dY = VoxelSectionSnapshot.HALO_SLICE;
+            int dZ = VoxelSectionSnapshot.HALO_DIM;
             int idx = 0;
             int vpl = this.valuesPerLong;
             int m = this.mask;
@@ -356,14 +341,17 @@ final class PalettedSectionFastReader {
                 long word = raw[li];
                 int n = Math.min(vpl, SECTION_VOLUME - idx);
                 for (int k = 0; k < n; k++) {
-                    int regId = (int) (word & m);
+                    int id = (int) (word & m);
                     word >>>= b;
-                    BlockState st = Block.BLOCK_STATE_REGISTRY.byId(regId);
                     int y = idx >>> 8;
                     int z = (idx >>> 4) & 15;
                     int x = idx & 15;
-                    outHalo5832[(y + 1) * dY + (z + 1) * dZ + (x + 1)] =
-                            stateIdResolver.applyAsInt(st);
+                    int resolved =
+                            palIds != null
+                                    ? (id < pSize ? palIds[id] : 0)
+                                    : stateIdResolver.applyAsInt(
+                                            Block.BLOCK_STATE_REGISTRY.byId(id));
+                    outHalo5832[(y + 1) * dY + (z + 1) * dZ + (x + 1)] = resolved;
                     idx++;
                 }
             }
@@ -574,37 +562,48 @@ final class PalettedSectionFastReader {
         } else if (dy != 0) {
             int base = dy < 0 ? 512 : 768;
             int startIdx = (dy < 0 ? 15 : 0) << 8;
-            int longIdx = startIdx / valuesPerLong;
-            int posInLong = startIdx - longIdx * valuesPerLong;
-            long word = raw[longIdx] >>> (posInLong * bits);
-            for (int i = 0; i < 256; i++) {
-                dst[base + i] = resolveBorderId(palTable, palSize, (int) (word & mask));
-                word >>>= bits;
-                if (++posInLong == valuesPerLong) {
-                    posInLong = 0;
-                    if (++longIdx < raw.length) {
-                        word = raw[longIdx];
-                    }
-                }
-            }
+            copyBorderSpan(
+                    raw, bits, valuesPerLong, mask, palTable, palSize, startIdx, 256, dst, base);
         } else {
             int base = dz < 0 ? 1024 : 1280;
             int zOff = (dz < 0 ? 15 : 0) << 4;
             for (int ly = 0; ly < 16; ly++) {
-                int row = base + (ly << 4);
-                int startIdx = (ly << 8) | zOff;
-                int longIdx = startIdx / valuesPerLong;
-                int posInLong = startIdx - longIdx * valuesPerLong;
-                long word = raw[longIdx] >>> (posInLong * bits);
-                for (int lx = 0; lx < 16; lx++) {
-                    dst[row + lx] = resolveBorderId(palTable, palSize, (int) (word & mask));
-                    word >>>= bits;
-                    if (++posInLong == valuesPerLong) {
-                        posInLong = 0;
-                        if (++longIdx < raw.length) {
-                            word = raw[longIdx];
-                        }
-                    }
+                copyBorderSpan(
+                        raw,
+                        bits,
+                        valuesPerLong,
+                        mask,
+                        palTable,
+                        palSize,
+                        (ly << 8) | zOff,
+                        16,
+                        dst,
+                        base + (ly << 4));
+            }
+        }
+    }
+
+    private static void copyBorderSpan(
+            long[] raw,
+            int bits,
+            int valuesPerLong,
+            long mask,
+            BlockState[] palTable,
+            int palSize,
+            int startIdx,
+            int count,
+            BlockState[] dst,
+            int dstOffset) {
+        int longIdx = startIdx / valuesPerLong;
+        int posInLong = startIdx - longIdx * valuesPerLong;
+        long word = raw[longIdx] >>> (posInLong * bits);
+        for (int i = 0; i < count; i++) {
+            dst[dstOffset + i] = resolveBorderId(palTable, palSize, (int) (word & mask));
+            word >>>= bits;
+            if (++posInLong == valuesPerLong) {
+                posInLong = 0;
+                if (++longIdx < raw.length) {
+                    word = raw[longIdx];
                 }
             }
         }
@@ -654,42 +653,31 @@ final class PalettedSectionFastReader {
             int yWord = (dy < 0 ? 15 : 0) << 4;
             BlockState pal0 = palTable != null ? palTable[0] : Block.BLOCK_STATE_REGISTRY.byId(0);
             for (int lz = 0; lz < 16; lz++) {
-                int row = base + (lz << 4);
-                long word = raw[yWord | lz];
-                if (word == 0L) {
-                    Arrays.fill(dst, row, row + 16, pal0);
-                } else if (palTable != null) {
-                    for (int lx = 0; lx < 16; lx++) {
-                        dst[row + lx] = palTable[(int) (word & 0xFL)];
-                        word >>>= 4;
-                    }
-                } else {
-                    for (int lx = 0; lx < 16; lx++) {
-                        dst[row + lx] = Block.BLOCK_STATE_REGISTRY.byId((int) (word & 0xFL));
-                        word >>>= 4;
-                    }
-                }
+                unpackBits4Row(raw[yWord | lz], palTable, pal0, dst, base + (lz << 4));
             }
         } else {
             int base = dz < 0 ? 1024 : 1280;
             int zWord = dz < 0 ? 15 : 0;
             BlockState pal0 = palTable != null ? palTable[0] : Block.BLOCK_STATE_REGISTRY.byId(0);
             for (int ly = 0; ly < 16; ly++) {
-                int row = base + (ly << 4);
-                long word = raw[(ly << 4) | zWord];
-                if (word == 0L) {
-                    Arrays.fill(dst, row, row + 16, pal0);
-                } else if (palTable != null) {
-                    for (int lx = 0; lx < 16; lx++) {
-                        dst[row + lx] = palTable[(int) (word & 0xFL)];
-                        word >>>= 4;
-                    }
-                } else {
-                    for (int lx = 0; lx < 16; lx++) {
-                        dst[row + lx] = Block.BLOCK_STATE_REGISTRY.byId((int) (word & 0xFL));
-                        word >>>= 4;
-                    }
-                }
+                unpackBits4Row(raw[(ly << 4) | zWord], palTable, pal0, dst, base + (ly << 4));
+            }
+        }
+    }
+
+    private static void unpackBits4Row(
+            long word, BlockState[] palTable, BlockState pal0, BlockState[] dst, int row) {
+        if (word == 0L) {
+            Arrays.fill(dst, row, row + 16, pal0);
+        } else if (palTable != null) {
+            for (int lx = 0; lx < 16; lx++) {
+                dst[row + lx] = palTable[(int) (word & 0xFL)];
+                word >>>= 4;
+            }
+        } else {
+            for (int lx = 0; lx < 16; lx++) {
+                dst[row + lx] = Block.BLOCK_STATE_REGISTRY.byId((int) (word & 0xFL));
+                word >>>= 4;
             }
         }
     }

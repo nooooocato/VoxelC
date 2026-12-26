@@ -407,6 +407,47 @@ final class MacroPillarMaterialPolicy {
         return fallback;
     }
 
+    private static boolean hasSidecarVerticalLogRole(
+            int w0, boolean fine, boolean hasSidecar, VclodOctantHydrator.RollupScratch scratch) {
+        if (!hasSidecar || scratch == null) {
+            return false;
+        }
+        int shift = fine ? 1 : 0;
+        int cx = (w0 & 0xF) >>> shift;
+        int cy = ((w0 >>> 4) & 0xF) >>> shift;
+        int cz = ((w0 >>> 8) & 0xF) >>> shift;
+        return cx < 8
+                && cy < 8
+                && cz < 8
+                && VclodOctantHydrator.sidecarRoleAt(scratch, cx, cy, cz)
+                        == VolumetricSidecar.ROLE_VERTICAL_LOG;
+    }
+
+    private static boolean overlapsVerticalQuadInColumn(
+            int uw0, int sx0, int sy0, int sy1, int sz0, int sx1, int sz1) {
+        int uy = (uw0 >>> 4) & 0xF;
+        if (uy < sy0 || uy >= sy1) {
+            return false;
+        }
+        int ux0 = uw0 & 0xF;
+        int uz0 = (uw0 >>> 8) & 0xF;
+        int ux1 = ux0 + ((uw0 >>> 12) & 0xF) + 1;
+        int uz1 = uz0 + ((uw0 >>> 16) & 0xF) + 1;
+        return sx0 < ux1 && ux0 < sx1 && sz0 < uz1 && uz0 < sz1;
+    }
+
+    private static int packSideBounds(int sideW0, int dir) {
+        int x0 = sideW0 & 0xF;
+        int y0 = (sideW0 >>> 4) & 0xF;
+        int z0 = (sideW0 >>> 8) & 0xF;
+        int w = ((sideW0 >>> 12) & 0xF) + 1;
+        int h = ((sideW0 >>> 16) & 0xF) + 1;
+        int x1 = x0 + ((dir < 2) ? 1 : w);
+        int y1 = y0 + h;
+        int z1 = z0 + ((dir < 2) ? w : 1);
+        return x0 | (y0 << 4) | (z0 << 8) | (x1 << 12) | (y1 << 17) | (z1 << 22);
+    }
+
     private static boolean isVerticalLogCapQuad(
             int[] vq,
             int w0,
@@ -415,51 +456,10 @@ final class MacroPillarMaterialPolicy {
             boolean fine,
             boolean hasSidecar,
             VclodOctantHydrator.RollupScratch scratch) {
-        if (hasSidecar && scratch != null) {
-            int cx = (w0 & 0xF) >>> (fine ? 1 : 0);
-            int cy = ((w0 >>> 4) & 0xF) >>> (fine ? 1 : 0);
-            int cz = ((w0 >>> 8) & 0xF) >>> (fine ? 1 : 0);
-            if (cx < 8
-                    && cy < 8
-                    && cz < 8
-                    && VclodOctantHydrator.sidecarRoleAt(scratch, cx, cy, cz)
-                            == VolumetricSidecar.ROLE_VERTICAL_LOG) {
-                return true;
-            }
+        if (hasSidecarVerticalLogRole(w0, fine, hasSidecar, scratch)) {
+            return true;
         }
-        int cx0 = w0 & 0xF;
-        int cy0 = (w0 >>> 4) & 0xF;
-        int cz0 = (w0 >>> 8) & 0xF;
-        int cx1 = cx0 + ((w0 >>> 12) & 0xF) + 1;
-        int cz1 = cz0 + ((w0 >>> 16) & 0xF) + 1;
-        int oppDir = dir ^ 1;
-        for (int q = 0; q + 1 < vq.length; q += 2) {
-            int sw0 = vq[q];
-            int sw1 = vq[q + 1];
-            int sdir = (sw0 >>> 20) & 0x7;
-            if (sdir == 2 || sdir == 3 || sdir >= 6 || (sw0 & QuadData.FLAG_BIOME_TINT) != 0) {
-                continue;
-            }
-            int sMat = sw1 & 0xFFFF;
-            if (sMat <= 0 || sMat == capMat) {
-                continue;
-            }
-            int sx0 = sw0 & 0xF;
-            int sy0 = (sw0 >>> 4) & 0xF;
-            int sz0 = (sw0 >>> 8) & 0xF;
-            int sw = ((sw0 >>> 12) & 0xF) + 1;
-            int sh = ((sw0 >>> 16) & 0xF) + 1;
-            int sx1 = sx0 + ((sdir < 2) ? 1 : sw);
-            int sy1 = sy0 + sh;
-            int sz1 = sz0 + ((sdir < 2) ? sw : 1);
-            if (cy0 < sy0 || cy0 >= sy1 || sx0 >= cx1 || cx0 >= sx1 || sz0 >= cz1 || cz0 >= sz1) {
-                continue;
-            }
-            if (hasMatchingVerticalCapOnColumn(vq, oppDir, capMat, sx0, sy0, sy1, sz0, sx1, sz1)) {
-                return true;
-            }
-        }
-        return false;
+        return scanContrastingUntintedSidesForVerticalQuad(vq, w0, capMat, dir ^ 1) != 0;
     }
 
     private static boolean hasMatchingVerticalCapOnColumn(
@@ -474,21 +474,12 @@ final class MacroPillarMaterialPolicy {
             int sz1) {
         for (int q = 0; q + 1 < vq.length; q += 2) {
             int uw0 = vq[q];
-            if (((uw0 >>> 20) & 0x7) != targetDir || (uw0 & QuadData.FLAG_BIOME_TINT) != 0) {
+            if (((uw0 >>> 20) & 0x7) != targetDir
+                    || (uw0 & QuadData.FLAG_BIOME_TINT) != 0
+                    || (vq[q + 1] & 0xFFFF) != capMat) {
                 continue;
             }
-            if ((vq[q + 1] & 0xFFFF) != capMat) {
-                continue;
-            }
-            int uy = (uw0 >>> 4) & 0xF;
-            if (uy < sy0 || uy >= sy1) {
-                continue;
-            }
-            int ux0 = uw0 & 0xF;
-            int uz0 = (uw0 >>> 8) & 0xF;
-            int ux1 = ux0 + ((uw0 >>> 12) & 0xF) + 1;
-            int uz1 = uz0 + ((uw0 >>> 16) & 0xF) + 1;
-            if (sx0 < ux1 && ux0 < sx1 && sz0 < uz1 && uz0 < sz1) {
+            if (overlapsVerticalQuadInColumn(uw0, sx0, sy0, sy1, sz0, sx1, sz1)) {
                 return true;
             }
         }
@@ -496,6 +487,16 @@ final class MacroPillarMaterialPolicy {
     }
 
     private static int findContrastingUntintedSideForVerticalQuad(int[] vq, int w0, int capMat) {
+        return scanContrastingUntintedSidesForVerticalQuad(vq, w0, capMat, -1);
+    }
+
+    /**
+     * When {@code matchOppCapDir >= 0}, returns {@code 1} as soon as an overlapping untinted side
+     * column carries a matching opposite cap; when {@code < 0}, returns the largest-area
+     * contrasting untinted side material.
+     */
+    private static int scanContrastingUntintedSidesForVerticalQuad(
+            int[] vq, int w0, int capMat, int matchOppCapDir) {
         int cx0 = w0 & 0xF;
         int cy0 = (w0 >>> 4) & 0xF;
         int cz0 = (w0 >>> 8) & 0xF;
@@ -505,25 +506,31 @@ final class MacroPillarMaterialPolicy {
         int bestArea = 0;
         for (int q = 0; q + 1 < vq.length; q += 2) {
             int sw0 = vq[q];
-            int sw1 = vq[q + 1];
             int sdir = (sw0 >>> 20) & 0x7;
             if (sdir == 2 || sdir == 3 || sdir >= 6 || (sw0 & QuadData.FLAG_BIOME_TINT) != 0) {
                 continue;
             }
-            int sMat = sw1 & 0xFFFF;
+            int sMat = vq[q + 1] & 0xFFFF;
             if (sMat <= 0 || sMat == capMat) {
                 continue;
             }
-            int sx0 = sw0 & 0xF;
-            int sy0 = (sw0 >>> 4) & 0xF;
-            int sz0 = (sw0 >>> 8) & 0xF;
-            int sw = ((sw0 >>> 12) & 0xF) + 1;
-            int sh = ((sw0 >>> 16) & 0xF) + 1;
-            int sx1 = sx0 + ((sdir < 2) ? 1 : sw);
-            int sy1 = sy0 + sh;
-            int sz1 = sz0 + ((sdir < 2) ? sw : 1);
-            if (cy0 >= sy0 && cy0 < sy1 && sx0 < cx1 && cx0 < sx1 && sz0 < cz1 && cz0 < sz1) {
-                int area = sw * sh;
+            int b = packSideBounds(sw0, sdir);
+            int sx0 = b & 0xF;
+            int sy0 = (b >>> 4) & 0xF;
+            int sz0 = (b >>> 8) & 0xF;
+            int sx1 = (b >>> 12) & 0x1F;
+            int sy1 = (b >>> 17) & 0x1F;
+            int sz1 = (b >>> 22) & 0x1F;
+            if (cy0 < sy0 || cy0 >= sy1 || sx0 >= cx1 || cx0 >= sx1 || sz0 >= cz1 || cz0 >= sz1) {
+                continue;
+            }
+            if (matchOppCapDir >= 0) {
+                if (hasMatchingVerticalCapOnColumn(
+                        vq, matchOppCapDir, capMat, sx0, sy0, sy1, sz0, sx1, sz1)) {
+                    return 1;
+                }
+            } else {
+                int area = (((sw0 >>> 12) & 0xF) + 1) * (((sw0 >>> 16) & 0xF) + 1);
                 if (area > bestArea) {
                     bestArea = area;
                     bestMat = sMat;
@@ -540,14 +547,13 @@ final class MacroPillarMaterialPolicy {
      */
     private static int findHorizontalPillarBarkForEndCapQuad(
             int[] vq, int sideW0, int dir, int sideMat) {
-        int sx0 = sideW0 & 0xF;
-        int sy0 = (sideW0 >>> 4) & 0xF;
-        int sz0 = (sideW0 >>> 8) & 0xF;
-        int w = ((sideW0 >>> 12) & 0xF) + 1;
-        int h = ((sideW0 >>> 16) & 0xF) + 1;
-        int sx1 = sx0 + ((dir < 2) ? 1 : w);
-        int sy1 = sy0 + h;
-        int sz1 = sz0 + ((dir < 2) ? w : 1);
+        int b = packSideBounds(sideW0, dir);
+        int sx0 = b & 0xF;
+        int sy0 = (b >>> 4) & 0xF;
+        int sz0 = (b >>> 8) & 0xF;
+        int sx1 = (b >>> 12) & 0x1F;
+        int sy1 = (b >>> 17) & 0x1F;
+        int sz1 = (b >>> 22) & 0x1F;
         for (int q = 0; q + 1 < vq.length; q += 2) {
             int vw0 = vq[q];
             int vdir = (vw0 >>> 20) & 0x7;
@@ -558,15 +564,7 @@ final class MacroPillarMaterialPolicy {
             if (bark <= 0 || bark == sideMat) {
                 continue;
             }
-            int vy = (vw0 >>> 4) & 0xF;
-            if (vy < sy0 || vy >= sy1) {
-                continue;
-            }
-            int vx0 = vw0 & 0xF;
-            int vz0 = (vw0 >>> 8) & 0xF;
-            int vx1 = vx0 + ((vw0 >>> 12) & 0xF) + 1;
-            int vz1 = vz0 + ((vw0 >>> 16) & 0xF) + 1;
-            if (sx0 >= vx1 || vx0 >= sx1 || sz0 >= vz1 || vz0 >= sz1) {
+            if (!overlapsVerticalQuadInColumn(vw0, sx0, sy0, sy1, sz0, sx1, sz1)) {
                 continue;
             }
             if (hasOverlappingPerpSideWithMat(vq, dir, bark, sx0, sy0, sz0, sx1, sy1, sz1)) {
@@ -591,20 +589,18 @@ final class MacroPillarMaterialPolicy {
         for (int q = 0; q + 1 < vq.length; q += 2) {
             int pw0 = vq[q];
             int pdir = (pw0 >>> 20) & 0x7;
-            if ((pdir != perpA && pdir != perpB) || (pw0 & QuadData.FLAG_BIOME_TINT) != 0) {
+            if ((pdir != perpA && pdir != perpB)
+                    || (pw0 & QuadData.FLAG_BIOME_TINT) != 0
+                    || (vq[q + 1] & 0xFFFF) != targetMat) {
                 continue;
             }
-            if ((vq[q + 1] & 0xFFFF) != targetMat) {
-                continue;
-            }
-            int px0 = pw0 & 0xF;
-            int py0 = (pw0 >>> 4) & 0xF;
-            int pz0 = (pw0 >>> 8) & 0xF;
-            int pw = ((pw0 >>> 12) & 0xF) + 1;
-            int ph = ((pw0 >>> 16) & 0xF) + 1;
-            int px1 = px0 + ((pdir < 2) ? 1 : pw);
-            int py1 = py0 + ph;
-            int pz1 = pz0 + ((pdir < 2) ? pw : 1);
+            int pb = packSideBounds(pw0, pdir);
+            int px0 = pb & 0xF;
+            int py0 = (pb >>> 4) & 0xF;
+            int pz0 = (pb >>> 8) & 0xF;
+            int px1 = (pb >>> 12) & 0x1F;
+            int py1 = (pb >>> 17) & 0x1F;
+            int pz1 = (pb >>> 22) & 0x1F;
             if (sx0 < px1 && px0 < sx1 && sy0 < py1 && py0 < sy1 && sz0 < pz1 && pz0 < sz1) {
                 return true;
             }
@@ -620,81 +616,46 @@ final class MacroPillarMaterialPolicy {
             boolean fine,
             boolean hasSidecar,
             VclodOctantHydrator.RollupScratch scratch) {
-        if (hasSidecar && scratch != null) {
-            int cx = (sideW0 & 0xF) >>> (fine ? 1 : 0);
-            int cy = ((sideW0 >>> 4) & 0xF) >>> (fine ? 1 : 0);
-            int cz = ((sideW0 >>> 8) & 0xF) >>> (fine ? 1 : 0);
-            if (cx < 8
-                    && cy < 8
-                    && cz < 8
-                    && VclodOctantHydrator.sidecarRoleAt(scratch, cx, cy, cz)
-                            == VolumetricSidecar.ROLE_VERTICAL_LOG) {
-                return true;
-            }
+        if (hasSidecarVerticalLogRole(sideW0, fine, hasSidecar, scratch)) {
+            return true;
         }
-        int sx0 = sideW0 & 0xF;
-        int sy0 = (sideW0 >>> 4) & 0xF;
-        int sz0 = (sideW0 >>> 8) & 0xF;
-        int w = ((sideW0 >>> 12) & 0xF) + 1;
-        int h = ((sideW0 >>> 16) & 0xF) + 1;
-        int sx1 = sx0 + ((dir < 2) ? 1 : w);
-        int sy1 = sy0 + h;
-        int sz1 = sz0 + ((dir < 2) ? w : 1);
-        for (int q = 0; q + 1 < vq.length; q += 2) {
-            int uw0 = vq[q];
-            if (((uw0 >>> 20) & 0x7) != 2 || (uw0 & QuadData.FLAG_BIOME_TINT) != 0) {
-                continue;
-            }
-            int uMat = vq[q + 1] & 0xFFFF;
-            if (uMat <= 0 || uMat == sideMat) {
-                continue;
-            }
-            int uy = (uw0 >>> 4) & 0xF;
-            if (uy < sy0 || uy >= sy1) {
-                continue;
-            }
-            int ux0 = uw0 & 0xF;
-            int uz0 = (uw0 >>> 8) & 0xF;
-            int ux1 = ux0 + ((uw0 >>> 12) & 0xF) + 1;
-            int uz1 = uz0 + ((uw0 >>> 16) & 0xF) + 1;
-            if (sx0 < ux1
-                    && ux0 < sx1
-                    && sz0 < uz1
-                    && uz0 < sz1
-                    && hasMatchingVerticalCapOnColumn(vq, 3, uMat, sx0, sy0, sy1, sz0, sx1, sz1)) {
-                return true;
-            }
-        }
-        return false;
+        return overlapsContrastingUpQuad(vq, sideW0, dir, sideMat, true);
     }
 
     private static boolean overlapsContrastingUpQuad(int[] vq, int sideW0, int dir, int sideMat) {
-        int sx0 = sideW0 & 0xF;
-        int sy0 = (sideW0 >>> 4) & 0xF;
-        int sz0 = (sideW0 >>> 8) & 0xF;
-        int w = ((sideW0 >>> 12) & 0xF) + 1;
-        int h = ((sideW0 >>> 16) & 0xF) + 1;
-        int sx1 = sx0 + ((dir < 2) ? 1 : w);
-        int sy1 = sy0 + h;
-        int sz1 = sz0 + ((dir < 2) ? w : 1);
+        return overlapsContrastingUpQuad(vq, sideW0, dir, sideMat, false);
+    }
+
+    private static boolean overlapsContrastingUpQuad(
+            int[] vq,
+            int sideW0,
+            int dir,
+            int sideMat,
+            boolean requireUntintedWithMatchingDownCap) {
+        int b = packSideBounds(sideW0, dir);
+        int sx0 = b & 0xF;
+        int sy0 = (b >>> 4) & 0xF;
+        int sz0 = (b >>> 8) & 0xF;
+        int sx1 = (b >>> 12) & 0x1F;
+        int sy1 = (b >>> 17) & 0x1F;
+        int sz1 = (b >>> 22) & 0x1F;
         for (int q = 0; q + 1 < vq.length; q += 2) {
             int uw0 = vq[q];
             if (((uw0 >>> 20) & 0x7) != 2) {
                 continue;
             }
+            if (requireUntintedWithMatchingDownCap && (uw0 & QuadData.FLAG_BIOME_TINT) != 0) {
+                continue;
+            }
             int uMat = vq[q + 1] & 0xFFFF;
             if (uMat <= 0 || uMat == sideMat) {
                 continue;
             }
-            int uy = (uw0 >>> 4) & 0xF;
-            if (uy < sy0 || uy >= sy1) {
+            if (!overlapsVerticalQuadInColumn(uw0, sx0, sy0, sy1, sz0, sx1, sz1)) {
                 continue;
             }
-            int ux0 = uw0 & 0xF;
-            int uz0 = (uw0 >>> 8) & 0xF;
-            int ux1 = ux0 + ((uw0 >>> 12) & 0xF) + 1;
-            int uz1 = uz0 + ((uw0 >>> 16) & 0xF) + 1;
-            if (sx0 < ux1 && ux0 < sx1 && sz0 < uz1 && uz0 < sz1) {
+            if (!requireUntintedWithMatchingDownCap
+                    || hasMatchingVerticalCapOnColumn(vq, 3, uMat, sx0, sy0, sy1, sz0, sx1, sz1)) {
                 return true;
             }
         }

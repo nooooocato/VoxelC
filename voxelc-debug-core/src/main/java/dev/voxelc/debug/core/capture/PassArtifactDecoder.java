@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.LongToIntFunction;
 import javax.imageio.ImageIO;
 
 /**
@@ -189,29 +190,14 @@ public final class PassArtifactDecoder {
      * pixels.
      */
     public static BufferedImage decodeVisPrimImage(byte[] visBytes, int width, int height) {
-        BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
-        ByteBuffer bb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
-        int maxEntries = visBytes.length / VisBuffer64.BYTE_SIZE;
-        boolean swizzled = isTileSwizzledVisBuffer(visBytes.length, width, height);
-        for (int gpuY = 0; gpuY < height; gpuY++) {
-            int imgY = height - 1 - gpuY;
-            for (int x = 0; x < width; x++) {
-                int idx =
-                        swizzled
-                                ? VisBuffer64.tileSubblockIndex(x, gpuY, width)
-                                : (gpuY * width + x);
-                if (idx < 0 || idx >= maxEntries) {
-                    continue;
-                }
-                long packed = bb.getLong(idx * VisBuffer64.BYTE_SIZE);
-                if (VisBuffer64.isSkyVis(packed)) {
-                    img.setRGB(x, imgY, SKY_VIS_ARGB);
-                    continue;
-                }
-                img.setRGB(x, imgY, hashPayload40ToArgb(VisBuffer64.unpackPayload40(packed)));
-            }
-        }
-        return img;
+        return decodeVisBufferImage(
+                visBytes,
+                width,
+                height,
+                packed ->
+                        VisBuffer64.isSkyVis(packed)
+                                ? SKY_VIS_ARGB
+                                : hashPayload40ToArgb(VisBuffer64.unpackPayload40(packed)));
     }
 
     /**
@@ -219,27 +205,15 @@ public final class PassArtifactDecoder {
      * orientation; highlights {@code 0.0} and NaN/Inf in magenta.
      */
     public static BufferedImage decodeVisDepthImage(byte[] visBytes, int width, int height) {
-        BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
-        ByteBuffer bb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
-        int maxEntries = visBytes.length / VisBuffer64.BYTE_SIZE;
-        boolean swizzled = isTileSwizzledVisBuffer(visBytes.length, width, height);
-        for (int gpuY = 0; gpuY < height; gpuY++) {
-            int imgY = height - 1 - gpuY;
-            for (int x = 0; x < width; x++) {
-                int idx =
-                        swizzled
-                                ? VisBuffer64.tileSubblockIndex(x, gpuY, width)
-                                : (gpuY * width + x);
-                if (idx < 0 || idx >= maxEntries) {
-                    continue;
-                }
-                long packed = bb.getLong(idx * VisBuffer64.BYTE_SIZE);
-                int revZ24 = VisBuffer64.unpackRevZ24(packed);
-                float revZ = revZ24 > 0x00FE_0000 ? Float.NaN : VisBuffer64.unpackRevZ(packed);
-                img.setRGB(x, imgY, depthToArgb(revZ));
-            }
-        }
-        return img;
+        return decodeVisBufferImage(
+                visBytes,
+                width,
+                height,
+                packed -> {
+                    int revZ24 = VisBuffer64.unpackRevZ24(packed);
+                    float revZ = revZ24 > 0x00FE_0000 ? Float.NaN : VisBuffer64.unpackRevZ(packed);
+                    return depthToArgb(revZ);
+                });
     }
 
     /**
@@ -247,6 +221,26 @@ public final class PassArtifactDecoder {
      * 1=amber, Stream 2=cyan).
      */
     public static BufferedImage decodeVisStreamImage(byte[] visBytes, int width, int height) {
+        return decodeVisBufferImage(
+                visBytes,
+                width,
+                height,
+                packed -> {
+                    if (VisBuffer64.isSkyVis(packed)) {
+                        return SKY_VIS_ARGB;
+                    }
+                    int stream = PrimId.streamType40(VisBuffer64.unpackPayload40(packed));
+                    return switch (stream) {
+                        case PrimId.STREAM_STATIC_VOXEL_8B -> STREAM0_VOXEL_ARGB;
+                        case PrimId.STREAM_STATIC_GENERAL_80B -> STREAM1_GENERAL_ARGB;
+                        case PrimId.STREAM_DYNAMIC_GENERAL_80B -> STREAM2_DYNAMIC_ARGB;
+                        default -> MAGENTA_ARGB;
+                    };
+                });
+    }
+
+    private static BufferedImage decodeVisBufferImage(
+            byte[] visBytes, int width, int height, LongToIntFunction colorizer) {
         BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         ByteBuffer bb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
         int maxEntries = visBytes.length / VisBuffer64.BYTE_SIZE;
@@ -261,20 +255,7 @@ public final class PassArtifactDecoder {
                 if (idx < 0 || idx >= maxEntries) {
                     continue;
                 }
-                long packed = bb.getLong(idx * VisBuffer64.BYTE_SIZE);
-                if (VisBuffer64.isSkyVis(packed)) {
-                    img.setRGB(x, imgY, SKY_VIS_ARGB);
-                    continue;
-                }
-                int stream = PrimId.streamType40(VisBuffer64.unpackPayload40(packed));
-                int color =
-                        switch (stream) {
-                            case PrimId.STREAM_STATIC_VOXEL_8B -> STREAM0_VOXEL_ARGB;
-                            case PrimId.STREAM_STATIC_GENERAL_80B -> STREAM1_GENERAL_ARGB;
-                            case PrimId.STREAM_DYNAMIC_GENERAL_80B -> STREAM2_DYNAMIC_ARGB;
-                            default -> MAGENTA_ARGB;
-                        };
-                img.setRGB(x, imgY, color);
+                img.setRGB(x, imgY, colorizer.applyAsInt(bb.getLong(idx * VisBuffer64.BYTE_SIZE)));
             }
         }
         return img;

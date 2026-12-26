@@ -1,6 +1,12 @@
 package dev.voxelc.debug.core.client;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.Strictness;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 import java.io.IOException;
+import java.io.StringReader;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -13,14 +19,12 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
 /**
- * Lightweight zero-dependency JDK 25 HTTP client for the dev-only VoxelC Web Inspector ({@code
- * /api/automation/*}, {@code /api/config}, {@code /api/inspect/*}, {@code /api/capture/*}, {@code
- * /api/shader-isa}).
+ * Lightweight JDK 25 HTTP client for the dev-only VoxelC Web Inspector ({@code /api/automation/*},
+ * {@code /api/config}, {@code /api/inspect/*}, {@code /api/capture/*}, {@code /api/shader-isa}).
  *
  * <p>Designed for direct strongly-typed consumption by JUnit 5 {@code @Tag("liveGpu")} TDD suites
  * across modules without reflection or {@code tools/*.java} sprawl. Lives strictly inside dev-only
@@ -525,339 +529,98 @@ public final class LiveDebugClient implements AutoCloseable {
         return map;
     }
 
-    /**
-     * Minimal strict RFC 8259 JSON codec keeping {@code voxelc-debug-core} free of external JSON
-     * deps.
-     */
+    /** Strict RFC 8259 JSON codec backed by Gson 2.14 ({@link Strictness#STRICT}). */
     private static final class MiniJson {
-        private final String src;
-        private int pos;
-
-        private MiniJson(String src) {
-            this.src = src;
-        }
+        private static final Gson GSON =
+                new GsonBuilder().disableHtmlEscaping().serializeNulls().create();
 
         static Object parse(String text) {
             if (text == null) {
                 throw new IllegalArgumentException("JSON input must not be null");
             }
-            MiniJson p = new MiniJson(text);
-            Object val = p.parseValue();
-            p.skipWs();
-            if (p.pos != p.src.length()) {
-                throw new IllegalArgumentException("Trailing JSON content at offset " + p.pos);
+            rejectUnescapedStringControls(text);
+            try (JsonReader reader = new JsonReader(new StringReader(text))) {
+                reader.setStrictness(Strictness.STRICT);
+                Object value = readValue(reader);
+                if (reader.peek() != JsonToken.END_DOCUMENT) {
+                    throw new IllegalArgumentException("Trailing JSON content");
+                }
+                return value;
+            } catch (IOException | IllegalStateException | NumberFormatException ex) {
+                throw new IllegalArgumentException(ex.getMessage(), ex);
             }
-            return val;
         }
 
         static String stringify(Object val) {
-            if (val == null) {
-                return "null";
-            }
-            if (val instanceof String s) {
-                return quote(s);
-            }
-            if (val instanceof Boolean b) {
-                return b.toString();
-            }
-            if (val instanceof Double d) {
-                if (!Double.isFinite(d)) {
-                    throw new IllegalArgumentException("Non-finite JSON number: " + d);
-                }
-                return d.toString();
-            }
-            if (val instanceof Float f) {
-                if (!Float.isFinite(f)) {
-                    throw new IllegalArgumentException("Non-finite JSON number: " + f);
-                }
-                return f.toString();
-            }
-            if (val instanceof Number n) {
-                return n.toString();
-            }
-            if (val instanceof Map<?, ?> m) {
-                StringBuilder sb = new StringBuilder("{");
-                boolean first = true;
-                for (Map.Entry<?, ?> e : m.entrySet()) {
-                    if (!first) {
-                        sb.append(',');
-                    }
-                    first = false;
-                    sb.append(quote(String.valueOf(e.getKey())))
-                            .append(':')
-                            .append(stringify(e.getValue()));
-                }
-                return sb.append('}').toString();
-            }
-            if (val instanceof List<?> l) {
-                StringBuilder sb = new StringBuilder("[");
-                for (int i = 0; i < l.size(); i++) {
-                    if (i > 0) {
-                        sb.append(',');
-                    }
-                    sb.append(stringify(l.get(i)));
-                }
-                return sb.append(']').toString();
-            }
-            return quote(String.valueOf(val));
+            return GSON.toJson(val);
         }
 
-        private static String quote(String s) {
-            StringBuilder sb = new StringBuilder(s.length() + 2);
-            sb.append('"');
-            for (int i = 0; i < s.length(); i++) {
-                char c = s.charAt(i);
-                switch (c) {
-                    case '"' -> sb.append("\\\"");
-                    case '\\' -> sb.append("\\\\");
-                    case '\b' -> sb.append("\\b");
-                    case '\f' -> sb.append("\\f");
-                    case '\n' -> sb.append("\\n");
-                    case '\r' -> sb.append("\\r");
-                    case '\t' -> sb.append("\\t");
-                    default -> {
-                        if (c < 0x20) {
-                            sb.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
-                        } else {
-                            sb.append(c);
-                        }
+        private static Object readValue(JsonReader reader) throws IOException {
+            return switch (reader.peek()) {
+                case BEGIN_OBJECT -> {
+                    reader.beginObject();
+                    Map<String, Object> map = new LinkedHashMap<>();
+                    while (reader.hasNext()) {
+                        map.put(reader.nextName(), readValue(reader));
                     }
+                    reader.endObject();
+                    yield map;
                 }
-            }
-            return sb.append('"').toString();
-        }
-
-        private Object parseValue() {
-            skipWs();
-            if (pos >= src.length()) {
-                throw new IllegalArgumentException("Unexpected end of JSON");
-            }
-            return switch (src.charAt(pos)) {
-                case '{' -> parseObject();
-                case '[' -> parseArray();
-                case '"' -> parseString();
-                case 't' -> expectLiteral("true", Boolean.TRUE);
-                case 'f' -> expectLiteral("false", Boolean.FALSE);
-                case 'n' -> expectLiteral("null", null);
-                default -> parseNumber();
+                case BEGIN_ARRAY -> {
+                    reader.beginArray();
+                    List<Object> list = new ArrayList<>();
+                    while (reader.hasNext()) {
+                        list.add(readValue(reader));
+                    }
+                    reader.endArray();
+                    yield list;
+                }
+                case STRING -> reader.nextString();
+                case BOOLEAN -> reader.nextBoolean();
+                case NULL -> {
+                    reader.nextNull();
+                    yield null;
+                }
+                case NUMBER -> parseStrictNumber(reader.nextString());
+                default -> throw new IllegalArgumentException("Unexpected token: " + reader.peek());
             };
         }
 
-        private Map<String, Object> parseObject() {
-            pos++;
-            Map<String, Object> map = new LinkedHashMap<>();
-            skipWs();
-            if (pos < src.length() && src.charAt(pos) == '}') {
-                pos++;
-                return map;
+        private static Number parseStrictNumber(String tok) {
+            boolean floating =
+                    tok.indexOf('.') >= 0 || tok.indexOf('e') >= 0 || tok.indexOf('E') >= 0;
+            if (!floating) {
+                try {
+                    return Long.parseLong(tok);
+                } catch (NumberFormatException _) {
+                    // Numbers outside 64-bit signed integer range fall back to finite double.
+                }
             }
-            while (pos < src.length()) {
-                skipWs();
-                String key = parseString();
-                skipWs();
-                if (pos >= src.length() || src.charAt(pos++) != ':') {
-                    throw new IllegalArgumentException("Expected ':' at offset " + pos);
-                }
-                map.put(key, parseValue());
-                skipWs();
-                if (pos >= src.length()) {
-                    throw new IllegalArgumentException("Unterminated object");
-                }
-                char sep = src.charAt(pos++);
-                if (sep == '}') {
-                    return map;
-                }
-                if (sep != ',') {
+            double d = Double.parseDouble(tok);
+            if (!Double.isFinite(d)) {
+                throw new IllegalArgumentException("Non-finite JSON number: " + tok);
+            }
+            return d;
+        }
+
+        private static void rejectUnescapedStringControls(String text) {
+            boolean inString = false;
+            boolean escaped = false;
+            for (int i = 0; i < text.length(); i++) {
+                char c = text.charAt(i);
+                if (!inString) {
+                    if (c == '"') {
+                        inString = true;
+                    }
+                } else if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inString = false;
+                } else if (c < 0x20) {
                     throw new IllegalArgumentException(
-                            "Expected ',' or '}' at offset " + (pos - 1));
-                }
-            }
-            throw new IllegalArgumentException("Unterminated object");
-        }
-
-        private List<Object> parseArray() {
-            pos++;
-            List<Object> list = new ArrayList<>();
-            skipWs();
-            if (pos < src.length() && src.charAt(pos) == ']') {
-                pos++;
-                return list;
-            }
-            while (pos < src.length()) {
-                list.add(parseValue());
-                skipWs();
-                if (pos >= src.length()) {
-                    throw new IllegalArgumentException("Unterminated array");
-                }
-                char sep = src.charAt(pos++);
-                if (sep == ']') {
-                    return list;
-                }
-                if (sep != ',') {
-                    throw new IllegalArgumentException(
-                            "Expected ',' or ']' at offset " + (pos - 1));
-                }
-            }
-            throw new IllegalArgumentException("Unterminated array");
-        }
-
-        private String parseString() {
-            if (pos >= src.length() || src.charAt(pos++) != '"') {
-                throw new IllegalArgumentException("Expected '\"' at offset " + pos);
-            }
-            StringBuilder sb = new StringBuilder();
-            while (pos < src.length()) {
-                char c = src.charAt(pos++);
-                if (c == '"') {
-                    return sb.toString();
-                }
-                if (c < 0x20) {
-                    throw new IllegalArgumentException(
-                            "Unescaped control char 0x"
-                                    + Integer.toHexString(c)
-                                    + " at offset "
-                                    + (pos - 1));
-                }
-                if (c == '\\') {
-                    sb.append(parseEscape());
-                } else {
-                    sb.append(c);
-                }
-            }
-            throw new IllegalArgumentException("Unterminated string");
-        }
-
-        private char parseEscape() {
-            if (pos >= src.length()) {
-                throw new IllegalArgumentException("Incomplete escape");
-            }
-            char esc = src.charAt(pos++);
-            return switch (esc) {
-                case '"', '\\', '/' -> esc;
-                case 'b' -> '\b';
-                case 'f' -> '\f';
-                case 'n' -> '\n';
-                case 'r' -> '\r';
-                case 't' -> '\t';
-                case 'u' -> parseUnicodeEscape();
-                default -> throw new IllegalArgumentException("Invalid escape \\" + esc);
-            };
-        }
-
-        private char parseUnicodeEscape() {
-            if (pos + 4 > src.length()) {
-                throw new IllegalArgumentException("Incomplete unicode escape at offset " + pos);
-            }
-            String hex = src.substring(pos, pos + 4);
-            for (int i = 0; i < 4; i++) {
-                if (Character.digit(hex.charAt(i), 16) < 0) {
-                    throw new IllegalArgumentException("Invalid hex digit in \\u" + hex);
-                }
-            }
-            pos += 4;
-            return (char) Integer.parseInt(hex, 16);
-        }
-
-        private Number parseNumber() {
-            int start = pos;
-            if (pos < src.length() && src.charAt(pos) == '-') {
-                pos++;
-            }
-            if (pos >= src.length()) {
-                throw new IllegalArgumentException("Invalid JSON number at offset " + start);
-            }
-            char first = src.charAt(pos);
-            if (first == '0') {
-                pos++;
-                if (pos < src.length() && isDigit(src.charAt(pos))) {
-                    throw new IllegalArgumentException(
-                            "Leading zeros not allowed in JSON number at offset " + start);
-                }
-            } else if (first >= '1' && first <= '9') {
-                pos++;
-                while (pos < src.length() && isDigit(src.charAt(pos))) {
-                    pos++;
-                }
-            } else {
-                throw new IllegalArgumentException("Expected JSON value at offset " + start);
-            }
-
-            boolean isFloat = parseFraction() | parseExponent();
-            String tok = src.substring(start, pos);
-            if (isFloat) {
-                double d = Double.parseDouble(tok);
-                if (!Double.isFinite(d)) {
-                    throw new IllegalArgumentException(
-                            "JSON number out of finite double range: " + tok);
-                }
-                return d;
-            }
-            try {
-                return Long.parseLong(tok);
-            } catch (NumberFormatException _) {
-                double d = Double.parseDouble(tok);
-                if (!Double.isFinite(d)) {
-                    throw new IllegalArgumentException(
-                            "JSON number out of finite double range: " + tok);
-                }
-                return d;
-            }
-        }
-
-        private boolean parseFraction() {
-            if (pos >= src.length() || src.charAt(pos) != '.') {
-                return false;
-            }
-            pos++;
-            int fracStart = pos;
-            while (pos < src.length() && isDigit(src.charAt(pos))) {
-                pos++;
-            }
-            if (pos == fracStart) {
-                throw new IllegalArgumentException(
-                        "Expected fractional digits after '.' at offset " + fracStart);
-            }
-            return true;
-        }
-
-        private boolean parseExponent() {
-            if (pos >= src.length() || (src.charAt(pos) != 'e' && src.charAt(pos) != 'E')) {
-                return false;
-            }
-            pos++;
-            if (pos < src.length() && (src.charAt(pos) == '+' || src.charAt(pos) == '-')) {
-                pos++;
-            }
-            int expStart = pos;
-            while (pos < src.length() && isDigit(src.charAt(pos))) {
-                pos++;
-            }
-            if (pos == expStart) {
-                throw new IllegalArgumentException(
-                        "Expected exponent digits at offset " + expStart);
-            }
-            return true;
-        }
-
-        private static boolean isDigit(char c) {
-            return c >= '0' && c <= '9';
-        }
-
-        private Object expectLiteral(String lit, Object val) {
-            if (!src.startsWith(lit, pos)) {
-                throw new IllegalArgumentException("Expected '" + lit + "' at offset " + pos);
-            }
-            pos += lit.length();
-            return val;
-        }
-
-        private void skipWs() {
-            while (pos < src.length()) {
-                char c = src.charAt(pos);
-                if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
-                    pos++;
-                } else {
-                    break;
+                            "Unescaped control char 0x" + Integer.toHexString(c) + " at " + i);
                 }
             }
         }

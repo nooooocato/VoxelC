@@ -267,187 +267,148 @@ public final class CompiledLodPolicyTable {
     }
 
     private static CompiledLodPolicyTable createU1Default() {
-        TierPolicy[] rows = new TierPolicy[TIER_COUNT];
-        rows[0] =
-                new TierPolicy(
-                        LodTier.LOD0,
-                        true,
-                        GeomLevel.G0_1M,
-                        OpticalTier.O0_LIVE,
-                        Representation.LIVE_HYBRID,
-                        0,
-                        16,
-                        1);
-        rows[1] =
-                new TierPolicy(
-                        LodTier.LOD1,
-                        true,
-                        GeomLevel.G1_2M,
-                        OpticalTier.O1_BAKED,
-                        Representation.BAKED_VOXEL,
-                        0,
-                        8,
-                        2);
-        rows[2] =
-                new TierPolicy(
-                        LodTier.LOD2,
-                        false,
-                        GeomLevel.G2_4M,
-                        OpticalTier.O1_BAKED,
-                        Representation.INACTIVE,
-                        0,
-                        4,
-                        4);
-        rows[3] =
-                new TierPolicy(
-                        LodTier.LOD3,
-                        false,
-                        GeomLevel.G3_8M,
-                        OpticalTier.O1_BAKED,
-                        Representation.INACTIVE,
-                        0,
-                        2,
-                        8);
-        rows[4] =
-                new TierPolicy(
-                        LodTier.LOD4,
-                        false,
-                        GeomLevel.G4_16M,
-                        OpticalTier.O1_BAKED,
-                        Representation.INACTIVE,
-                        2,
-                        4,
-                        16);
-        rows[5] =
-                new TierPolicy(
-                        LodTier.LOD5,
-                        false,
-                        GeomLevel.G4_16M,
-                        OpticalTier.O2_UNIFIED_TERRAIN,
-                        Representation.INACTIVE,
-                        2,
-                        4,
-                        16);
-        rows[6] =
-                new TierPolicy(
-                        LodTier.LOD6,
-                        false,
-                        GeomLevel.G5_32M,
-                        OpticalTier.O2_UNIFIED_TERRAIN,
-                        Representation.INACTIVE,
-                        4,
-                        8,
-                        32);
-        rows[7] =
-                new TierPolicy(
-                        LodTier.LOD7,
-                        false,
-                        GeomLevel.G5_32M,
-                        OpticalTier.O2_UNIFIED_TERRAIN,
-                        Representation.INACTIVE,
-                        4,
-                        8,
-                        32);
-        float[] radii = {192.0f, 4096.0f, 4096.0f, 4096.0f, 8192.0f, 16384.0f, 32768.0f, 32768.0f};
-        return new CompiledLodPolicyTable(
-                rows,
-                radii,
-                DEFAULT_SOLIDIFY_DIST_METERS,
-                DEFAULT_INNER_CULL_DIST_METERS,
-                DEFAULT_HOLE_FILL_START_FRACTION,
-                DEFAULT_HOLE_FILL_END_FRACTION,
-                DEFAULT_SHELL1_CULL_FRACTION,
-                DEFAULT_SOLIDIFY_FAR_METERS,
-                Stream1LodConfig.VineRetractionMode.PHASE4C_MERGE_TILING,
-                DEFAULT_LIVE_LOD0_MAX_RADIUS_CHUNKS,
-                false,
-                true,
-                true);
+        return createDefaultTable(
+                new TierPolicy[] {
+                    new TierPolicy(
+                            LodTier.LOD0,
+                            true,
+                            GeomLevel.G0_1M,
+                            OpticalTier.O0_LIVE,
+                            Representation.LIVE_HYBRID,
+                            0,
+                            16,
+                            1),
+                    new TierPolicy(
+                            LodTier.LOD1,
+                            true,
+                            GeomLevel.G1_2M,
+                            OpticalTier.O1_BAKED,
+                            Representation.BAKED_VOXEL,
+                            0,
+                            8,
+                            2),
+                    new TierPolicy(
+                            LodTier.LOD2,
+                            false,
+                            GeomLevel.G2_4M,
+                            OpticalTier.O1_BAKED,
+                            Representation.INACTIVE,
+                            0,
+                            4,
+                            4),
+                    new TierPolicy(
+                            LodTier.LOD3,
+                            false,
+                            GeomLevel.G3_8M,
+                            OpticalTier.O1_BAKED,
+                            Representation.INACTIVE,
+                            0,
+                            2,
+                            8),
+                    new TierPolicy(
+                            LodTier.LOD4,
+                            false,
+                            GeomLevel.G4_16M,
+                            OpticalTier.O1_BAKED,
+                            Representation.INACTIVE,
+                            2,
+                            4,
+                            16),
+                    new TierPolicy(
+                            LodTier.LOD5,
+                            false,
+                            GeomLevel.G4_16M,
+                            OpticalTier.O2_UNIFIED_TERRAIN,
+                            Representation.INACTIVE,
+                            2,
+                            4,
+                            16),
+                    inactiveFarTier(LodTier.LOD6),
+                    inactiveFarTier(LodTier.LOD7)
+                },
+                new float[] {
+                    192.0f, 4096.0f, 4096.0f, 4096.0f, 8192.0f, 16384.0f, 32768.0f, 32768.0f
+                });
     }
 
     private static CompiledLodPolicyTable createU3Default() {
-        TierPolicy[] rows = new TierPolicy[TIER_COUNT];
-        rows[0] =
-                new TierPolicy(
-                        LodTier.LOD0,
-                        true,
-                        GeomLevel.G0_1M,
-                        OpticalTier.O0_LIVE,
-                        Representation.LIVE_HYBRID,
-                        0,
-                        16,
-                        1);
-        rows[1] =
-                new TierPolicy(
-                        LodTier.LOD1,
-                        true,
-                        GeomLevel.G1_2M,
-                        OpticalTier.O1_BAKED,
-                        Representation.BAKED_VOXEL,
-                        1,
-                        16,
-                        2);
-        rows[2] =
-                new TierPolicy(
-                        LodTier.LOD2,
-                        true,
-                        GeomLevel.G2_4M,
-                        OpticalTier.O1_BAKED,
-                        Representation.SUPER_NODE,
-                        2,
-                        16,
-                        4);
-        rows[3] =
-                new TierPolicy(
-                        LodTier.LOD3,
-                        true,
-                        GeomLevel.G3_8M,
-                        OpticalTier.O1_BAKED,
-                        Representation.SUPER_NODE,
-                        3,
-                        16,
-                        8);
-        rows[4] =
-                new TierPolicy(
-                        LodTier.LOD4,
-                        true,
-                        GeomLevel.G4_16M,
-                        OpticalTier.O1_BAKED,
-                        Representation.SUPER_NODE,
-                        4,
-                        16,
-                        16);
-        rows[5] =
-                new TierPolicy(
-                        LodTier.LOD5,
-                        false,
-                        GeomLevel.G4_16M,
-                        OpticalTier.O2_UNIFIED_TERRAIN,
-                        Representation.INACTIVE,
-                        4,
-                        16,
-                        16);
-        rows[6] =
-                new TierPolicy(
-                        LodTier.LOD6,
-                        false,
-                        GeomLevel.G5_32M,
-                        OpticalTier.O2_UNIFIED_TERRAIN,
-                        Representation.INACTIVE,
-                        4,
-                        8,
-                        32);
-        rows[7] =
-                new TierPolicy(
-                        LodTier.LOD7,
-                        false,
-                        GeomLevel.G5_32M,
-                        OpticalTier.O2_UNIFIED_TERRAIN,
-                        Representation.INACTIVE,
-                        4,
-                        8,
-                        32);
-        float[] radii = {192.0f, 686.0f, 1372.0f, 2744.0f, 8192.0f, 16384.0f, 32768.0f, 32768.0f};
+        return createDefaultTable(
+                new TierPolicy[] {
+                    new TierPolicy(
+                            LodTier.LOD0,
+                            true,
+                            GeomLevel.G0_1M,
+                            OpticalTier.O0_LIVE,
+                            Representation.LIVE_HYBRID,
+                            0,
+                            16,
+                            1),
+                    new TierPolicy(
+                            LodTier.LOD1,
+                            true,
+                            GeomLevel.G1_2M,
+                            OpticalTier.O1_BAKED,
+                            Representation.BAKED_VOXEL,
+                            1,
+                            16,
+                            2),
+                    new TierPolicy(
+                            LodTier.LOD2,
+                            true,
+                            GeomLevel.G2_4M,
+                            OpticalTier.O1_BAKED,
+                            Representation.SUPER_NODE,
+                            2,
+                            16,
+                            4),
+                    new TierPolicy(
+                            LodTier.LOD3,
+                            true,
+                            GeomLevel.G3_8M,
+                            OpticalTier.O1_BAKED,
+                            Representation.SUPER_NODE,
+                            3,
+                            16,
+                            8),
+                    new TierPolicy(
+                            LodTier.LOD4,
+                            true,
+                            GeomLevel.G4_16M,
+                            OpticalTier.O1_BAKED,
+                            Representation.SUPER_NODE,
+                            4,
+                            16,
+                            16),
+                    new TierPolicy(
+                            LodTier.LOD5,
+                            false,
+                            GeomLevel.G4_16M,
+                            OpticalTier.O2_UNIFIED_TERRAIN,
+                            Representation.INACTIVE,
+                            4,
+                            16,
+                            16),
+                    inactiveFarTier(LodTier.LOD6),
+                    inactiveFarTier(LodTier.LOD7)
+                },
+                new float[] {
+                    192.0f, 686.0f, 1372.0f, 2744.0f, 8192.0f, 16384.0f, 32768.0f, 32768.0f
+                });
+    }
+
+    private static TierPolicy inactiveFarTier(LodTier tier) {
+        return new TierPolicy(
+                tier,
+                false,
+                GeomLevel.G5_32M,
+                OpticalTier.O2_UNIFIED_TERRAIN,
+                Representation.INACTIVE,
+                4,
+                8,
+                32);
+    }
+
+    private static CompiledLodPolicyTable createDefaultTable(TierPolicy[] rows, float[] radii) {
         return new CompiledLodPolicyTable(
                 rows,
                 radii,

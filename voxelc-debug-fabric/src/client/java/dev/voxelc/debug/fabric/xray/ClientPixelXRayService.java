@@ -20,7 +20,6 @@ import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.debug.core.capture.CaptureDirectoryManager;
 import dev.voxelc.debug.core.capture.CaptureRequest;
 import dev.voxelc.debug.core.capture.CaptureSnapshot;
-import dev.voxelc.debug.core.capture.CaptureStage;
 import dev.voxelc.debug.core.capture.FrameCaptureCoordinator;
 import dev.voxelc.debug.core.xray.GpuScreenHomographyMath;
 import dev.voxelc.debug.core.xray.MissingGeometryTracer;
@@ -448,62 +447,30 @@ public final class ClientPixelXRayService {
             float fallbackFracZ,
             CpuPixelRaycastReconciler.CpuRaycastHit cpuHit,
             boolean exportPatch) {
-        float[] vpMat = fallbackVpMat;
-        int camSecX = fallbackSecX;
-        int camSecY = fallbackSecY;
-        int camSecZ = fallbackSecZ;
-        float camFracX = fallbackFracX;
-        float camFracY = fallbackFracY;
-        float camFracZ = fallbackFracZ;
-        int activeSectionSlots = 0;
-
-        byte[] uFrameBytes = snapA.extraSlice(SLICE_U_FRAME);
-        if (uFrameBytes != null && uFrameBytes.length >= FrameUniformsLayout.BYTE_SIZE) {
-            ByteBuffer fb = ByteBuffer.wrap(uFrameBytes).order(ByteOrder.LITTLE_ENDIAN);
-            vpMat = new float[16];
-            for (int i = 0; i < 16; i++) {
-                vpMat[i] = fb.getFloat(FrameUniformsLayout.OFFSET_CAM_REL_VIEW_PROJ + i * 4);
-            }
-            camSecX = fb.getInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS);
-            camSecY = fb.getInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 4);
-            camSecZ = fb.getInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 8);
-            activeSectionSlots = fb.getInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 12);
-            camFracX = fb.getFloat(FrameUniformsLayout.OFFSET_CAM_FRAC_AND_MAX_DIST);
-            camFracY = fb.getFloat(FrameUniformsLayout.OFFSET_CAM_FRAC_AND_MAX_DIST + 4);
-            camFracZ = fb.getFloat(FrameUniformsLayout.OFFSET_CAM_FRAC_AND_MAX_DIST + 8);
-        }
-
-        PixelXRaySnapshot.Builder sb =
-                new PixelXRaySnapshot.Builder(snapA.width(), snapA.height(), vpMat)
-                        .cameraSection(camSecX, camSecY, camSecZ)
-                        .cameraFrac(camFracX, camFracY, camFracZ)
-                        .visWindow3x3(vis3x3);
-        if (textureDims != null) {
-            if (textureDims.blockAtlas() != null) {
-                sb.blockAtlasDims(textureDims.blockAtlas());
-            }
-            for (Map.Entry<Integer, PixelXRaySnapshot.TextureDims> e :
-                    textureDims.tierAColorPools().entrySet()) {
-                sb.tierAColorPoolDims(e.getKey(), e.getValue());
-            }
-        }
-
-        for (Map.Entry<CaptureStage, byte[]> e : snapA.stageColors().entrySet()) {
-            float[] rgba =
-                    sampleStagePixel(e.getValue(), snapA.width(), x, gpuY, snapA.colorPrecision());
-            if (rgba != null) {
-                sb.stageColor(e.getKey().fileStem(), rgba);
-            }
-        }
-
-        long centerVis = vis3x3[4];
-        if (snapB != null && !VisBuffer64.isSkyVis(centerVis)) {
-            PixelXRayBatchHelper.populateKeyedArenaSlices(
-                    sb, centerVis, snapB, framePipeline, assetContext);
-        }
-
+        PixelXRayBatchHelper.FrameCameraSlice cam =
+                PixelXRayBatchHelper.extractFrameCameraSlice(
+                        snapA,
+                        fallbackVpMat,
+                        fallbackSecX,
+                        fallbackSecY,
+                        fallbackSecZ,
+                        fallbackFracX,
+                        fallbackFracY,
+                        fallbackFracZ);
+        int activeSectionSlots = cam.activeSectionSlots();
+        PixelXRaySnapshot snapshot =
+                PixelXRayBatchHelper.buildPixelXRaySnapshot(
+                        snapA,
+                        snapB,
+                        cam,
+                        x,
+                        gpuY,
+                        vis3x3,
+                        textureDims,
+                        PixelXRayBatchHelper.ArenaMetaLookup.forPipeline(framePipeline),
+                        assetContext);
         PixelXRayReport gpuReport =
-                PixelXRayAnalyzer.analyze(sb.build(), x, gpuY, expectedVp[0], expectedVp[1]);
+                PixelXRayAnalyzer.analyze(snapshot, x, gpuY, expectedVp[0], expectedVp[1]);
 
         MissingGeometryTracer.CausalTraceReport traceReport = null;
         if (cpuHit != null && cpuHit.kind() == CpuPixelRaycastReconciler.HitKind.BLOCK) {
@@ -521,16 +488,17 @@ public final class ClientPixelXRayService {
                             snapA.phase1Buffers().get(EngineGraphResource.OCCLUDED_LIST),
                             PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS);
             int expectedLayer = parseRenderLayer(cpuHit.renderLayer());
+            long centerVis = vis3x3[4];
             boolean centerSky = VisBuffer64.isSkyVis(centerVis);
             float expectedRevZ =
                     projectExpectedRevZ(
-                            vpMat,
-                            camSecX,
-                            camSecY,
-                            camSecZ,
-                            camFracX,
-                            camFracY,
-                            camFracZ,
+                            cam.vpMat(),
+                            cam.camSecX(),
+                            cam.camSecY(),
+                            cam.camSecZ(),
+                            cam.camFracX(),
+                            cam.camFracY(),
+                            cam.camFracZ(),
                             cpuHit.hitX(),
                             cpuHit.hitY(),
                             cpuHit.hitZ());
@@ -568,10 +536,10 @@ public final class ClientPixelXRayService {
                 resolvePixelLodContextSafe(
                         gpuReport,
                         cpuHit,
-                        vpMat,
-                        camSecX * 16.0 + camFracX,
-                        camSecY * 16.0 + camFracY,
-                        camSecZ * 16.0 + camFracZ,
+                        cam.vpMat(),
+                        cam.camSecX() * 16.0 + cam.camFracX(),
+                        cam.camSecY() * 16.0 + cam.camFracY(),
+                        cam.camSecZ() * 16.0 + cam.camFracZ(),
                         snapA.width(),
                         snapA.height(),
                         x,

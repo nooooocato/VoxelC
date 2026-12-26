@@ -11,7 +11,7 @@ import org.lwjgl.vulkan.VK10;
 /**
  * Unwired Shader Pack custom-target reservation slot implementing {@link
  * RenderResourceRegistry.ResourceAllocator} on top of {@link VmaVulkanRuntime} with 3-frame
- * deferred retirement (see {@code conductor/architecture-paradigms.md} Section 5).
+ * deferred retirement (see {@code kratos/knowledge/set0-abi-and-rendergraph.md}).
  */
 final class VmaGraphResourceAllocator implements RenderResourceRegistry.ResourceAllocator {
 

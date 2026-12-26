@@ -175,6 +175,18 @@ final class FrameLightLayerCache {
         return (int) (z ^ (z >>> 33));
     }
 
+    private static int nextPowerOfTwo(int initialCap) {
+        return Integer.highestOneBit(Math.max(16, initialCap) - 1) << 1;
+    }
+
+    private static int findRehashSlot(long[] keys, int mask, long key) {
+        int idx = mixLong(key) & mask;
+        while (keys[idx] != EMPTY_KEY) {
+            idx = (idx + 1) & mask;
+        }
+        return idx;
+    }
+
     private static final class DataLayerTable {
         private long[] keys;
         private Object[] vals;
@@ -183,7 +195,7 @@ final class FrameLightLayerCache {
         private int size;
 
         DataLayerTable(int initialCap) {
-            int cap = Integer.highestOneBit(Math.max(16, initialCap) - 1) << 1;
+            int cap = nextPowerOfTwo(initialCap);
             this.keys = new long[cap];
             this.vals = new Object[cap];
             this.usedSlots = new int[cap];
@@ -227,9 +239,8 @@ final class FrameLightLayerCache {
                 }
                 if (k == EMPTY_KEY) {
                     DataLayer loaded = listener.getDataLayerData(SectionPos.of(cx, sy, cz));
-                    Object stored = loaded != null ? loaded : NULL_MARKER;
                     keys[idx] = key;
-                    vals[idx] = stored;
+                    vals[idx] = loaded != null ? loaded : NULL_MARKER;
                     usedSlots[size++] = idx;
                     if ((size << 1) >= keys.length) {
                         rehash();
@@ -241,18 +252,14 @@ final class FrameLightLayerCache {
         }
 
         void clear() {
-            int n = size;
-            if (n == 0) {
+            if (size == 0) {
                 return;
             }
-            if (n <= (keys.length >>> 2)) {
-                long[] ks = keys;
-                Object[] vs = vals;
-                int[] used = usedSlots;
-                for (int i = 0; i < n; i++) {
-                    int s = used[i];
-                    ks[s] = EMPTY_KEY;
-                    vs[s] = null;
+            if (size <= (keys.length >>> 2)) {
+                for (int i = 0; i < size; i++) {
+                    int s = usedSlots[i];
+                    keys[s] = EMPTY_KEY;
+                    vals[s] = null;
                 }
             } else {
                 Arrays.fill(keys, EMPTY_KEY);
@@ -274,13 +281,10 @@ final class FrameLightLayerCache {
             for (int i = 0; i < oldKeys.length; i++) {
                 long k = oldKeys[i];
                 if (k != EMPTY_KEY) {
-                    int idx = mixLong(k) & nextMask;
-                    while (nextKeys[idx] != EMPTY_KEY) {
-                        idx = (idx + 1) & nextMask;
-                    }
-                    nextKeys[idx] = k;
-                    nextVals[idx] = oldVals[i];
-                    nextUsed[nextCount++] = idx;
+                    int slot = findRehashSlot(nextKeys, nextMask, k);
+                    nextKeys[slot] = k;
+                    nextVals[slot] = oldVals[i];
+                    nextUsed[nextCount++] = slot;
                 }
             }
             this.keys = nextKeys;
@@ -298,7 +302,7 @@ final class FrameLightLayerCache {
         private int size;
 
         ColumnReadyTable(int initialCap) {
-            int cap = Integer.highestOneBit(Math.max(16, initialCap) - 1) << 1;
+            int cap = nextPowerOfTwo(initialCap);
             this.keys = new long[cap];
             this.vals = new byte[cap];
             this.usedSlots = new int[cap];
@@ -348,15 +352,12 @@ final class FrameLightLayerCache {
         }
 
         void clear() {
-            int n = size;
-            if (n == 0) {
+            if (size == 0) {
                 return;
             }
-            if (n <= (keys.length >>> 2)) {
-                long[] ks = keys;
-                int[] used = usedSlots;
-                for (int i = 0; i < n; i++) {
-                    ks[used[i]] = EMPTY_KEY;
+            if (size <= (keys.length >>> 2)) {
+                for (int i = 0; i < size; i++) {
+                    keys[usedSlots[i]] = EMPTY_KEY;
                 }
             } else {
                 Arrays.fill(keys, EMPTY_KEY);
@@ -377,13 +378,10 @@ final class FrameLightLayerCache {
             for (int i = 0; i < oldKeys.length; i++) {
                 long k = oldKeys[i];
                 if (k != EMPTY_KEY) {
-                    int idx = mixLong(k) & nextMask;
-                    while (nextKeys[idx] != EMPTY_KEY) {
-                        idx = (idx + 1) & nextMask;
-                    }
-                    nextKeys[idx] = k;
-                    nextVals[idx] = oldVals[i];
-                    nextUsed[nextCount++] = idx;
+                    int slot = findRehashSlot(nextKeys, nextMask, k);
+                    nextKeys[slot] = k;
+                    nextVals[slot] = oldVals[i];
+                    nextUsed[nextCount++] = slot;
                 }
             }
             this.keys = nextKeys;

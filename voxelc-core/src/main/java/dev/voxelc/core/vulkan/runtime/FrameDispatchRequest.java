@@ -144,67 +144,6 @@ public record FrameDispatchRequest(
         }
     }
 
-    public FrameDispatchRequest(
-            VkCommandBuffer cmd,
-            VulkanComputePipelineSet pipelines,
-            VmaVulkanRuntime runtime,
-            DebugViewMode mode,
-            int activeSectionSlots,
-            UniformPayloads uniforms,
-            ExternalTextures externalTextures,
-            DynamicStreamInput dynamicStream,
-            ComputeOutputTarget outputTarget,
-            BackendStrategyBundle strategies,
-            Runnable preBarrierTransfers,
-            VulkanFrameExecutor.PassTimestampSink timestampSink,
-            VanillaSolidSeedInput vanillaSolidSeed) {
-        this(
-                cmd,
-                pipelines,
-                runtime,
-                mode,
-                activeSectionSlots,
-                uniforms,
-                externalTextures,
-                dynamicStream,
-                outputTarget,
-                strategies,
-                preBarrierTransfers,
-                timestampSink,
-                vanillaSolidSeed,
-                RenderDebugFilter.ALL);
-    }
-
-    public FrameDispatchRequest(
-            VkCommandBuffer cmd,
-            VulkanComputePipelineSet pipelines,
-            VmaVulkanRuntime runtime,
-            DebugViewMode mode,
-            int activeSectionSlots,
-            UniformPayloads uniforms,
-            ExternalTextures externalTextures,
-            DynamicStreamInput dynamicStream,
-            ComputeOutputTarget outputTarget,
-            BackendStrategyBundle strategies,
-            Runnable preBarrierTransfers,
-            VulkanFrameExecutor.PassTimestampSink timestampSink) {
-        this(
-                cmd,
-                pipelines,
-                runtime,
-                mode,
-                activeSectionSlots,
-                uniforms,
-                externalTextures,
-                dynamicStream,
-                outputTarget,
-                strategies,
-                preBarrierTransfers,
-                timestampSink,
-                VanillaSolidSeedInput.NONE,
-                RenderDebugFilter.ALL);
-    }
-
     public ByteBuffer frameUniformsBytes() {
         return uniforms.frameUniformsBytes();
     }
@@ -254,40 +193,76 @@ public record FrameDispatchRequest(
         return new Builder();
     }
 
+    /** Shared fluent builder state for World and Hand compute dispatch requests. */
+    public abstract static class BaseBuilder<B extends BaseBuilder<B>> {
+        protected VkCommandBuffer cmd;
+        protected VulkanComputePipelineSet pipelines;
+        protected VmaVulkanRuntime runtime;
+        protected DebugViewMode mode;
+        protected UniformPayloads uniforms;
+        protected ExternalTextures externalTextures = ExternalTextures.NONE;
+        protected DynamicStreamInput dynamicStream = DynamicStreamInput.EMPTY;
+        protected ComputeOutputTarget outputTarget;
+        protected BackendStrategyBundle strategies = BackendStrategyBundle.BASELINE;
+        protected Runnable preBarrierTransfers;
+        protected VulkanFrameExecutor.PassTimestampSink timestampSink;
+
+        protected abstract B self();
+
+        public B cmd(VkCommandBuffer cmd) {
+            this.cmd = cmd;
+            return self();
+        }
+
+        public B pipelines(VulkanComputePipelineSet pipelines) {
+            this.pipelines = pipelines;
+            return self();
+        }
+
+        public B runtime(VmaVulkanRuntime runtime) {
+            this.runtime = runtime;
+            return self();
+        }
+
+        public B mode(DebugViewMode mode) {
+            this.mode = mode;
+            return self();
+        }
+
+        public B externalTextures(ExternalTextures textures) {
+            this.externalTextures = textures;
+            return self();
+        }
+
+        public B outputTarget(ComputeOutputTarget target) {
+            this.outputTarget = target;
+            return self();
+        }
+
+        public B strategies(BackendStrategyBundle strategies) {
+            this.strategies = strategies;
+            return self();
+        }
+
+        public B preBarrierTransfers(Runnable callback) {
+            this.preBarrierTransfers = callback;
+            return self();
+        }
+
+        public B timestampSink(VulkanFrameExecutor.PassTimestampSink sink) {
+            this.timestampSink = sink;
+            return self();
+        }
+    }
+
     /** Fluent builder for {@link FrameDispatchRequest}. */
-    public static final class Builder {
-        private VkCommandBuffer cmd;
-        private VulkanComputePipelineSet pipelines;
-        private VmaVulkanRuntime runtime;
-        private DebugViewMode mode;
+    public static final class Builder extends BaseBuilder<Builder> {
         private int activeSectionSlots;
-        private UniformPayloads uniforms;
-        private ExternalTextures externalTextures = ExternalTextures.NONE;
-        private DynamicStreamInput dynamicStream = DynamicStreamInput.EMPTY;
-        private ComputeOutputTarget outputTarget;
-        private BackendStrategyBundle strategies = BackendStrategyBundle.BASELINE;
-        private Runnable preBarrierTransfers;
-        private VulkanFrameExecutor.PassTimestampSink timestampSink;
         private VanillaSolidSeedInput vanillaSolidSeed = VanillaSolidSeedInput.NONE;
         private RenderDebugFilter renderDebugFilter = RenderDebugFilter.ALL;
 
-        public Builder cmd(VkCommandBuffer cmd) {
-            this.cmd = cmd;
-            return this;
-        }
-
-        public Builder pipelines(VulkanComputePipelineSet pipelines) {
-            this.pipelines = pipelines;
-            return this;
-        }
-
-        public Builder runtime(VmaVulkanRuntime runtime) {
-            this.runtime = runtime;
-            return this;
-        }
-
-        public Builder mode(DebugViewMode mode) {
-            this.mode = mode;
+        @Override
+        protected Builder self() {
             return this;
         }
 
@@ -306,33 +281,8 @@ public record FrameDispatchRequest(
             return this;
         }
 
-        public Builder externalTextures(ExternalTextures textures) {
-            this.externalTextures = textures;
-            return this;
-        }
-
         public Builder dynamicStream(DynamicStreamInput input) {
             this.dynamicStream = input;
-            return this;
-        }
-
-        public Builder outputTarget(ComputeOutputTarget target) {
-            this.outputTarget = target;
-            return this;
-        }
-
-        public Builder strategies(BackendStrategyBundle strategies) {
-            this.strategies = strategies;
-            return this;
-        }
-
-        public Builder preBarrierTransfers(Runnable callback) {
-            this.preBarrierTransfers = callback;
-            return this;
-        }
-
-        public Builder timestampSink(VulkanFrameExecutor.PassTimestampSink sink) {
-            this.timestampSink = sink;
             return this;
         }
 

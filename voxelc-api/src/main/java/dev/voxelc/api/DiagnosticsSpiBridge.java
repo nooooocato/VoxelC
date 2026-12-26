@@ -195,47 +195,30 @@ final class DiagnosticsSpiBridge {
             if (hw == lastLocalHw && lastForeignHw != null) {
                 return lastForeignHw;
             }
-            Object converted =
-                    hwParamCount == 19
-                            ? hwCtor.newInstance(
-                                    hw.gpuName(),
-                                    hw.vendorId(),
-                                    hw.architectureTier(),
-                                    hw.vulkanApiVersion(),
-                                    hw.computeUnits(),
-                                    hw.subgroupSize(),
-                                    hw.maxSharedMemoryBytes(),
-                                    hw.dedicatedVramBytes(),
-                                    hw.shaderBufferInt64Atomics(),
-                                    hw.shaderSharedInt64Atomics(),
-                                    hw.bindlessTextures(),
-                                    hw.subgroupSizeControl(),
-                                    hw.samplerFilterMinmax(),
-                                    hw.hasPackedDp4a(),
-                                    hw.microMaxPixels(),
-                                    hw.microCutoutMaxPixels(),
-                                    hw.heavyTileChunkQuads(),
-                                    hw.rasterBatchSize(),
-                                    hw.translucentBatchSize())
-                            : hwCtor.newInstance(
-                                    hw.gpuName(),
-                                    hw.vendorId(),
-                                    hw.architectureTier(),
-                                    hw.vulkanApiVersion(),
-                                    hw.computeUnits(),
-                                    hw.subgroupSize(),
-                                    hw.maxSharedMemoryBytes(),
-                                    hw.dedicatedVramBytes(),
-                                    hw.shaderBufferInt64Atomics(),
-                                    hw.shaderSharedInt64Atomics(),
-                                    hw.bindlessTextures(),
-                                    hw.subgroupSizeControl(),
-                                    hw.samplerFilterMinmax(),
-                                    hw.microMaxPixels(),
-                                    hw.microCutoutMaxPixels(),
-                                    hw.heavyTileChunkQuads(),
-                                    hw.rasterBatchSize(),
-                                    hw.translucentBatchSize());
+            Object[] args = new Object[hwParamCount];
+            int i = 0;
+            args[i++] = hw.gpuName();
+            args[i++] = hw.vendorId();
+            args[i++] = hw.architectureTier();
+            args[i++] = hw.vulkanApiVersion();
+            args[i++] = hw.computeUnits();
+            args[i++] = hw.subgroupSize();
+            args[i++] = hw.maxSharedMemoryBytes();
+            args[i++] = hw.dedicatedVramBytes();
+            args[i++] = hw.shaderBufferInt64Atomics();
+            args[i++] = hw.shaderSharedInt64Atomics();
+            args[i++] = hw.bindlessTextures();
+            args[i++] = hw.subgroupSizeControl();
+            args[i++] = hw.samplerFilterMinmax();
+            if (hwParamCount == 19) {
+                args[i++] = hw.hasPackedDp4a();
+            }
+            args[i++] = hw.microMaxPixels();
+            args[i++] = hw.microCutoutMaxPixels();
+            args[i++] = hw.heavyTileChunkQuads();
+            args[i++] = hw.rasterBatchSize();
+            args[i] = hw.translucentBatchSize();
+            Object converted = hwCtor.newInstance(args);
             lastForeignHw = converted;
             lastLocalHw = hw;
             return converted;

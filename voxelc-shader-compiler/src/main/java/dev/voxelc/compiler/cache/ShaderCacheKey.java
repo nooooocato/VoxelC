@@ -114,19 +114,9 @@ public record ShaderCacheKey(
     }
 
     /**
-     * Builds a key for one compiled artifact with default optimization level and matrix layout.
-     *
-     * @param compilerBuildTag compiler build tag
-     * @param target compilation target name
-     * @param profile target profile
-     * @param capabilities compiler capability atoms
-     * @param defines preprocessor defines
-     * @param sourceDigest lowercase hex SHA-256 over base shader sources
-     * @param overlayDigest lowercase hex SHA-256 over virtual overlay sources
-     * @param gpuIdentity stable GPU/driver identity string
-     * @param moduleName classpath-relative module name
-     * @param entryPoint entry point function name
-     * @return immutable cache key
+     * Convenience overload of {@link #forArtifact(String, String, String, List, Map, String,
+     * String, String, String, String, String, String)} defaulting {@code optimizationLevel =
+     * "DEFAULT"} and {@code matrixLayout = "COLUMN_MAJOR"}.
      */
     public static ShaderCacheKey forArtifact(
             String compilerBuildTag,
@@ -155,17 +145,8 @@ public record ShaderCacheKey(
     }
 
     /**
-     * Convenience overload with empty capabilities and empty virtual overlay digest.
-     *
-     * @param compilerBuildTag compiler build tag
-     * @param target compilation target name
-     * @param profile target profile
-     * @param defines preprocessor defines
-     * @param sourceDigest lowercase hex SHA-256 over base shader sources
-     * @param gpuIdentity stable GPU/driver identity string
-     * @param moduleName classpath-relative module name
-     * @param entryPoint entry point function name
-     * @return immutable cache key
+     * Convenience overload with empty capabilities, empty virtual overlay digest, default
+     * optimization level, and column-major matrix layout.
      */
     public static ShaderCacheKey forArtifact(
             String compilerBuildTag,

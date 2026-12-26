@@ -18,7 +18,7 @@ import java.util.Optional;
  *
  * <p>Engine-default World/Hand resources are owned directly by {@code ViewportResourceSet}; this
  * registry is intentionally preserved without live engine wiring until Shader Pack custom targets
- * are activated (see {@code conductor/architecture-paradigms.md} Section 5).
+ * are activated (see {@code kratos/knowledge/set0-abi-and-rendergraph.md}).
  */
 public final class RenderResourceRegistry implements AutoCloseable {
 

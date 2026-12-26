@@ -108,15 +108,7 @@ public final class PyramidPageRecord {
             byKey.clear();
             byColumn.clear();
             folded2mByKey.clear();
-            fastByPackedKey.clear();
-            fastFolded2mByKey.clear();
-            for (int c = 0; c < 64; c++) {
-                columnNonEmptyLod1SyMask.setRelease(c, 0L);
-            }
-            hasOutOfRangeSyLod1 = false;
-            populatedColMask64 = 0L;
-            populatedLod1ColMask64 = 0L;
-            populatedFine1mColMask64 = 0L;
+            clearFastIndex();
             dirty = false;
             dirtyLodMask = 0;
             estimatedDirtyBytes = 0;
@@ -128,6 +120,18 @@ public final class PyramidPageRecord {
             fullLod1InRam = false;
             hasSyncEdit = false;
             newUnpersistedSeq = 0L;
+        }
+
+        private void clearFastIndex() {
+            fastByPackedKey.clear();
+            fastFolded2mByKey.clear();
+            for (int c = 0; c < 64; c++) {
+                columnNonEmptyLod1SyMask.setRelease(c, 0L);
+            }
+            hasOutOfRangeSyLod1 = false;
+            populatedColMask64 = 0L;
+            populatedLod1ColMask64 = 0L;
+            populatedFine1mColMask64 = 0L;
         }
 
         /**
@@ -258,15 +262,7 @@ public final class PyramidPageRecord {
         public void rebuildFastIndexFromByKey() {
             int n = byKey.size();
             if (n == 0) {
-                fastByPackedKey.clear();
-                fastFolded2mByKey.clear();
-                for (int c = 0; c < 64; c++) {
-                    columnNonEmptyLod1SyMask.setRelease(c, 0L);
-                }
-                hasOutOfRangeSyLod1 = false;
-                populatedColMask64 = 0L;
-                populatedLod1ColMask64 = 0L;
-                populatedFine1mColMask64 = 0L;
+                clearFastIndex();
                 return;
             }
             long[] ks = new long[n];
@@ -763,38 +759,19 @@ public final class PyramidPageRecord {
             int delta =
                     canonicalEntry.rawByteEstimate() - (prev != null ? prev.rawByteEstimate() : 0);
             qd.estimatedDirtyBytes = Math.max(0, qd.estimatedDirtyBytes + delta);
-            if (!qd.dirty) {
-                qd.firstDirtyNanos = nowNanos;
-                qd.postSnapFirstDirtyNanos = 0L;
-                qd.dirty = true;
-            } else if (qd.postSnapFirstDirtyNanos == 0L) {
-                qd.postSnapFirstDirtyNanos = nowNanos;
-            }
-            if (syncEdit) {
-                qd.hasSyncEdit = true;
-                this.hasSyncEdit = true;
-            }
-            qd.lastDirtyNanos = nowNanos;
-            qd.dirtyLodMask |= 1 << Math.clamp(canonicalEntry.lodLevel() & 0xFF, 1, 4);
-            ramQuadrantMask |= bit;
-            dirtyQuadrantMask |= bit;
-            rollupBackfillAttempted = false;
-            ramMutationSeq++;
-            qd.lastMutationSeq = ramMutationSeq;
-            if (syncEdit) {
-                qd.lastSyncEditSeq = ramMutationSeq;
-            }
-            boolean knownMissingOnDisk =
-                    !persisted
-                            || (qd.persistedLod1ColMaskKnown
-                                    && (qd.persistedLod1ColMask64 & colBit) == 0L)
-                            || (qd.fullLod1InRam && !hadLod1ColBefore);
-            if ((canonicalEntry.lodLevel() & 0xFF) == 1
-                    && !canonicalEntry.isTombstone()
-                    && knownMissingOnDisk) {
-                qd.newUnpersistedSeq = ramMutationSeq;
-            }
-            return Integer.bitCount(dirtyQuadrantMask);
+            int lodBit = 1 << Math.clamp(canonicalEntry.lodLevel() & 0xFF, 1, 4);
+            boolean hasUnpersistedLod1 =
+                    (canonicalEntry.lodLevel() & 0xFF) == 1 && !canonicalEntry.isTombstone();
+            return markQuadrantDirty(
+                    qd,
+                    bit,
+                    lodBit,
+                    nowNanos,
+                    syncEdit,
+                    persisted,
+                    colBit,
+                    hadLod1ColBefore,
+                    hasUnpersistedLod1);
         }
     }
 
@@ -904,38 +881,60 @@ public final class PyramidPageRecord {
                 int delta = target.rawByteEstimate() - (prev != null ? prev.rawByteEstimate() : 0);
                 qd.estimatedDirtyBytes = Math.max(0, qd.estimatedDirtyBytes + delta);
             }
-            if (!qd.dirty) {
-                qd.firstDirtyNanos = nowNanos;
-                qd.postSnapFirstDirtyNanos = 0L;
-                qd.dirty = true;
-            } else if (qd.postSnapFirstDirtyNanos == 0L) {
-                qd.postSnapFirstDirtyNanos = nowNanos;
-            }
-            if (syncEdit) {
-                qd.hasSyncEdit = true;
-                this.hasSyncEdit = true;
-            }
-            qd.lastDirtyNanos = nowNanos;
-            qd.dirtyLodMask |= (1 << 1);
             qd.rebuildFastIndexFromByKey();
-            ramQuadrantMask |= bit;
-            dirtyQuadrantMask |= bit;
-            rollupBackfillAttempted = false;
-            ramMutationSeq++;
-            qd.lastMutationSeq = ramMutationSeq;
-            if (syncEdit) {
-                qd.lastSyncEditSeq = ramMutationSeq;
-            }
-            boolean knownMissingOnDisk =
-                    !persisted
-                            || (qd.persistedLod1ColMaskKnown
-                                    && (qd.persistedLod1ColMask64 & colBit) == 0L)
-                            || (qd.fullLod1InRam && !hadLod1ColBefore);
-            if (!bySy.isEmpty() && knownMissingOnDisk) {
-                qd.newUnpersistedSeq = ramMutationSeq;
-            }
-            return Integer.bitCount(dirtyQuadrantMask);
+            return markQuadrantDirty(
+                    qd,
+                    bit,
+                    1 << 1,
+                    nowNanos,
+                    syncEdit,
+                    persisted,
+                    colBit,
+                    hadLod1ColBefore,
+                    !bySy.isEmpty());
         }
+    }
+
+    private int markQuadrantDirty(
+            QuadrantData qd,
+            int bit,
+            int lodBit,
+            long nowNanos,
+            boolean syncEdit,
+            boolean persisted,
+            long colBit,
+            boolean hadLod1ColBefore,
+            boolean hasNonEmptyLod1Payload) {
+        if (!qd.dirty) {
+            qd.firstDirtyNanos = nowNanos;
+            qd.postSnapFirstDirtyNanos = 0L;
+            qd.dirty = true;
+        } else if (qd.postSnapFirstDirtyNanos == 0L) {
+            qd.postSnapFirstDirtyNanos = nowNanos;
+        }
+        if (syncEdit) {
+            qd.hasSyncEdit = true;
+            this.hasSyncEdit = true;
+        }
+        qd.lastDirtyNanos = nowNanos;
+        qd.dirtyLodMask |= lodBit;
+        ramQuadrantMask |= bit;
+        dirtyQuadrantMask |= bit;
+        rollupBackfillAttempted = false;
+        ramMutationSeq++;
+        qd.lastMutationSeq = ramMutationSeq;
+        if (syncEdit) {
+            qd.lastSyncEditSeq = ramMutationSeq;
+        }
+        boolean knownMissingOnDisk =
+                !persisted
+                        || (qd.persistedLod1ColMaskKnown
+                                && (qd.persistedLod1ColMask64 & colBit) == 0L)
+                        || (qd.fullLod1InRam && !hadLod1ColBefore);
+        if (hasNonEmptyLod1Payload && knownMissingOnDisk) {
+            qd.newUnpersistedSeq = ramMutationSeq;
+        }
+        return Integer.bitCount(dirtyQuadrantMask);
     }
 
     /** Finalizes page-level disk decode and clears phantom empty quadrants cleanly. */

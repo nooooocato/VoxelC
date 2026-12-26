@@ -1,4 +1,3 @@
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.net.http.HttpClient;
@@ -1511,22 +1510,11 @@ public final class ProbeCommand {
                         CliSupport.spawnClient(repoRoot, task, nonce, "", rdOverride, null, 0, 2);
                 CliSupport.waitForInstanceFile(instanceFile, 120_000L);
             }
-            VoxelCDebugCli.InstanceInfo liveInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
-            livePort = liveInst != null && liveInst.port() > 0 ? liveInst.port() : port;
-            ByteArrayOutputStream sinkOut = new ByteArrayOutputStream();
-            int readyCode =
-                    VoxelCDebugCli.handleWaitReady(
-                            http,
-                            instanceFile,
-                            livePort,
-                            List.of("--timeout", "180"),
-                            null,
-                            null,
-                            new PrintStream(sinkOut, true, StandardCharsets.UTF_8),
-                            err);
-            if (readyCode != 0) {
-                err.println("[E2A_RUN] wait-ready failed with exit " + readyCode);
-                return readyCode;
+            CliSupport.LiveReadyResult ready =
+                    CliSupport.waitForLiveReady(http, instanceFile, port, "E2A_RUN", err);
+            livePort = ready.livePort();
+            if (ready.exitCode() != 0) {
+                return ready.exitCode();
             }
             statusBody = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 15).body();
             String isaBody = VoxelCDebugCli.get(http, livePort, "/api/shader-isa", 20).body();
@@ -1630,30 +1618,12 @@ public final class ProbeCommand {
                             && maxLocalMemBytes == 0L
                             && !abortedEarly;
         } finally {
-            VoxelCDebugCli.InstanceInfo tearInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
-            if (tearInst == null) {
-                tearInst = inst;
-            }
             if (keepRunning) {
                 teardownVerified = false;
             } else {
-                ByteArrayOutputStream sdOut = new ByteArrayOutputStream();
-                int sdCode =
-                        VoxelCDebugCli.handleShutdown(
-                                http,
-                                livePort,
-                                tearInst,
-                                instanceFile,
-                                new PrintStream(sdOut, true, StandardCharsets.UTF_8),
-                                err);
                 teardownVerified =
-                        sdCode == 0
-                                && sdOut.toString(StandardCharsets.UTF_8)
-                                        .contains("\"teardownVerified\":true");
-                if (launched != null && launched.isAlive()) {
-                    launched.descendants().forEach(ProcessHandle::destroyForcibly);
-                    launched.destroyForcibly();
-                }
+                        CliSupport.shutdownAndDestroy(
+                                http, livePort, inst, instanceFile, launched, null, err);
             }
         }
 

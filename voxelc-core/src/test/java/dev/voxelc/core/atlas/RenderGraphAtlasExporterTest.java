@@ -397,8 +397,8 @@ final class RenderGraphAtlasExporterTest {
         StringBuilder md = new StringBuilder();
         md.append("# File Size Soft Review Radar\n\n");
         md.append(
-                "> Observational radar only (does not fail CI). Files `>= 800` lines are flagged for `conductor-review`.\n\n");
-        md.append("## Review Required (`>= 800` lines — `conductor-review` flag): ")
+                "> Observational radar only (does not fail CI). Files `>= 800` lines are flagged for `kratos-review`.\n\n");
+        md.append("## Review Required (`>= 800` lines — `kratos-review` flag): ")
                 .append(over800.size())
                 .append("\n\n");
         if (over800.isEmpty()) {

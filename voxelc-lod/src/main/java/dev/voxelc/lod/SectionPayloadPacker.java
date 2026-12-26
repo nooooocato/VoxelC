@@ -58,7 +58,9 @@ public final class SectionPayloadPacker {
                             SectionMetaLayout.Stream1Bounds.EMPTY,
                             SectionMetaLayout.Stream0LayoutHints.EMPTY,
                             lod,
-                            false);
+                            false,
+                            false,
+                            0);
         }
         return arr;
     }
@@ -145,6 +147,9 @@ public final class SectionPayloadPacker {
                 visibilityMask,
                 stream1Bounds,
                 stream0Hints,
+                0,
+                false,
+                false,
                 0);
     }
 
@@ -170,7 +175,9 @@ public final class SectionPayloadPacker {
                 SectionMetaLayout.Stream1Bounds.EMPTY,
                 SectionMetaLayout.Stream0LayoutHints.EMPTY,
                 lodLevel,
-                true);
+                true,
+                false,
+                0);
     }
 
     /**

@@ -1043,18 +1043,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
                 || !isTierAEligibleDimensions(width, height)) {
             return;
         }
-        bindMaterialToSprite(key, materialId, variantIndices);
-        PromotedSprite existing = promotedSprites.get(key);
-        if (existing != null) {
-            if (blockMaterials != null) {
-                blockMaterials.upgradeMaterialToTierA(
-                        materialId,
-                        variantIndices,
-                        existing.colorHandle(),
-                        existing.alphaHandle(),
-                        existing.animSlot(),
-                        existing.macroMaskId());
-            }
+        if (bindAndUpgradeIfResident(key, materialId, variantIndices, blockMaterials)) {
             return;
         }
         long gen = reloadGeneration.get();
@@ -1077,6 +1066,28 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         }
         submitSpriteForTierA(
                 new SpriteCompileInput(key, width, height, 1, finalRgba, null, true, null));
+    }
+
+    private boolean bindAndUpgradeIfResident(
+            String key,
+            int materialId,
+            int[] variantIndices,
+            BlockMaterialRegistry blockMaterials) {
+        bindMaterialToSprite(key, materialId, variantIndices);
+        PromotedSprite existing = promotedSprites.get(key);
+        if (existing == null) {
+            return false;
+        }
+        if (blockMaterials != null) {
+            blockMaterials.upgradeMaterialToTierA(
+                    materialId,
+                    variantIndices,
+                    existing.colorHandle(),
+                    existing.alphaHandle(),
+                    existing.animSlot(),
+                    existing.macroMaskId());
+        }
+        return true;
     }
 
     /**
@@ -1104,18 +1115,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         if (!isTierAEligibleDimensions(width, height)) {
             return;
         }
-        bindMaterialToSprite(key, materialId, variantIndices);
-        PromotedSprite existing = promotedSprites.get(key);
-        if (existing != null) {
-            if (blockMaterials != null) {
-                blockMaterials.upgradeMaterialToTierA(
-                        materialId,
-                        variantIndices,
-                        existing.colorHandle(),
-                        existing.alphaHandle(),
-                        existing.animSlot(),
-                        existing.macroMaskId());
-            }
+        if (bindAndUpgradeIfResident(key, materialId, variantIndices, blockMaterials)) {
             return;
         }
         CompiledTextureArtifact prewarmed = prewarmedArtifacts.get(key);

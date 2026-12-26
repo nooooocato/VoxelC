@@ -115,7 +115,8 @@ final class VisBufferAndHiZImageDecoderTest {
                         null,
                         null,
                         0L,
-                        null);
+                        null,
+                        Map.of());
 
         PassArtifactDecoder.ArtifactManifest manifest =
                 PassArtifactDecoder.writeArtifacts(snapshot, tempDir);
@@ -231,7 +232,8 @@ final class VisBufferAndHiZImageDecoderTest {
                         "phase1_tile_scatter",
                         EngineGraphResource.TILE_TOTAL_COUNTS,
                         16L,
-                        raw);
+                        raw,
+                        Map.of());
 
         PassArtifactDecoder.writeArtifacts(snap, tempDir);
         assertTrue(Files.isRegularFile(tempDir.resolve("raw_slice.bin")));

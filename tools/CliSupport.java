@@ -1,3 +1,4 @@
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.net.http.HttpClient;
@@ -693,6 +694,76 @@ public final class CliSupport {
                     layer);
         } catch (Exception ex) {
             err.printf(Locale.ROOT, "[4L_FORENSICS_WARN] tag=%s %s%n", tag, ex.getMessage());
+        }
+    }
+
+    /** Result of resolving the live Web Inspector port and waiting for client readiness. */
+    public record LiveReadyResult(int livePort, int exitCode) {}
+
+    /**
+     * Resolves the active instance port from {@code instanceFile} and waits up to 180s for the
+     * client automation endpoint to report ready.
+     */
+    public static LiveReadyResult waitForLiveReady(
+            HttpClient http, Path instanceFile, int fallbackPort, String logTag, PrintStream err)
+            throws Exception {
+        VoxelCDebugCli.InstanceInfo liveInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
+        int livePort = liveInst != null && liveInst.port() > 0 ? liveInst.port() : fallbackPort;
+        ByteArrayOutputStream sinkOut = new ByteArrayOutputStream();
+        int readyCode =
+                VoxelCDebugCli.handleWaitReady(
+                        http,
+                        instanceFile,
+                        livePort,
+                        List.of("--timeout", "180"),
+                        null,
+                        null,
+                        new PrintStream(sinkOut, true, StandardCharsets.UTF_8),
+                        err);
+        if (readyCode != 0) {
+            err.println("[" + logTag + "] wait-ready failed with exit " + readyCode);
+        }
+        return new LiveReadyResult(livePort, readyCode);
+    }
+
+    /**
+     * Issues a graceful CLI shutdown against the active instance and forcibly destroys any
+     * remaining launched process tree if it survives teardown.
+     */
+    public static boolean shutdownAndDestroy(
+            HttpClient http,
+            int livePort,
+            VoxelCDebugCli.InstanceInfo fallbackInst,
+            Path instanceFile,
+            Process launched,
+            String warnTag,
+            PrintStream err) {
+        VoxelCDebugCli.InstanceInfo tearInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
+        if (tearInst == null) {
+            tearInst = fallbackInst;
+        }
+        try {
+            ByteArrayOutputStream sdOut = new ByteArrayOutputStream();
+            int sdCode =
+                    VoxelCDebugCli.handleShutdown(
+                            http,
+                            livePort,
+                            tearInst,
+                            instanceFile,
+                            new PrintStream(sdOut, true, StandardCharsets.UTF_8),
+                            err);
+            return sdCode == 0
+                    && sdOut.toString(StandardCharsets.UTF_8).contains("\"teardownVerified\":true");
+        } catch (Exception ex) {
+            if (warnTag != null && err != null) {
+                err.println("[" + warnTag + "] Graceful shutdown failed: " + ex.getMessage());
+            }
+            return false;
+        } finally {
+            if (launched != null && launched.isAlive()) {
+                launched.descendants().forEach(ProcessHandle::destroyForcibly);
+                launched.destroyForcibly();
+            }
         }
     }
 }

@@ -168,22 +168,11 @@ public final class E2aLiveCommand {
                                 true);
                 CliSupport.waitForInstanceFile(instanceFile, 150_000L);
             }
-            VoxelCDebugCli.InstanceInfo liveInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
-            livePort = liveInst != null && liveInst.port() > 0 ? liveInst.port() : port;
-            ByteArrayOutputStream sinkOut = new ByteArrayOutputStream();
-            int readyCode =
-                    VoxelCDebugCli.handleWaitReady(
-                            http,
-                            instanceFile,
-                            livePort,
-                            List.of("--timeout", "180"),
-                            null,
-                            null,
-                            new PrintStream(sinkOut, true, StandardCharsets.UTF_8),
-                            err);
-            if (readyCode != 0) {
-                err.println("[E2A_LIVE] wait-ready failed with exit " + readyCode);
-                return readyCode;
+            CliSupport.LiveReadyResult ready =
+                    CliSupport.waitForLiveReady(http, instanceFile, port, "E2A_LIVE", err);
+            livePort = ready.livePort();
+            if (ready.exitCode() != 0) {
+                return ready.exitCode();
             }
 
             // Configure Clipmap horizon obeying engine's active CompiledLodPolicyTable maxActiveLod
@@ -469,36 +458,16 @@ public final class E2aLiveCommand {
                 }
             }
         } finally {
-            VoxelCDebugCli.InstanceInfo tearInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
-            if (tearInst == null) {
-                tearInst = inst;
-            }
             if (!keepRunning) {
-                try {
-                    ByteArrayOutputStream sdOut = new ByteArrayOutputStream();
-                    int sdCode =
-                            VoxelCDebugCli.handleShutdown(
-                                    http,
-                                    livePort,
-                                    tearInst,
-                                    instanceFile,
-                                    new PrintStream(sdOut, true, StandardCharsets.UTF_8),
-                                    err);
-                    teardownVerified =
-                            sdCode == 0
-                                    && sdOut.toString(StandardCharsets.UTF_8)
-                                            .contains("\"teardownVerified\":true");
-                } catch (Exception shutdownEx) {
-                    teardownVerified = false;
-                    err.println(
-                            "[E2A_LIVE_TEARDOWN_WARN] Graceful shutdown failed: "
-                                    + shutdownEx.getMessage());
-                } finally {
-                    if (launched != null && launched.isAlive()) {
-                        launched.descendants().forEach(ProcessHandle::destroyForcibly);
-                        launched.destroyForcibly();
-                    }
-                }
+                teardownVerified =
+                        CliSupport.shutdownAndDestroy(
+                                http,
+                                livePort,
+                                inst,
+                                instanceFile,
+                                launched,
+                                "E2A_LIVE_TEARDOWN_WARN",
+                                err);
                 exitFlushMs = readExitFlushMs(repoRoot, clientPid);
             }
         }

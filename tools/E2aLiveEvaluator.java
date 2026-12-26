@@ -495,44 +495,10 @@ public final class E2aLiveEvaluator {
                     .append(quote(verdictState.name()))
                     .append(",\"signoffEligible\":")
                     .append(m.signoffEligible())
-                    .append(",\"mode\":\"e2a-live\"")
-                    .append(",\"flightMode\":")
-                    .append(quote(m.flightMode()))
-                    .append(",\"flightSeconds\":")
-                    .append(m.flightSeconds())
-                    .append(",\"keepRunning\":")
-                    .append(m.keepRunning())
-                    .append(",\"nonce\":")
-                    .append(quote(m.nonce()))
-                    .append(",\"pid\":")
-                    .append(m.pid())
-                    .append(",\"gitHead\":")
-                    .append(quote(m.gitHead()))
-                    .append(",\"dirtyDiffSha\":")
-                    .append(quote(m.dirtyDiffSha()))
-                    .append(",\"perfCompatEnabled\":")
-                    .append(m.perfCompatEnabled())
-                    .append(",\"vvlEnabled\":")
-                    .append(m.vvlEnabled())
-                    .append(",\"debugAllocatorEnabled\":")
-                    .append(m.debugAllocatorEnabled())
-                    .append(",\"perturbedByVvl\":")
-                    .append(m.perturbedByVvl())
-                    .append(",\"enableVsync\":")
-                    .append(m.enableVsync())
-                    .append(",\"maxFps\":")
-                    .append(m.maxFps())
-                    .append(",\"gcName\":")
-                    .append(quote(m.gcName()))
-                    .append(",\"viewportWidth\":")
-                    .append(m.viewportWidth())
-                    .append(",\"viewportHeight\":")
-                    .append(m.viewportHeight())
-                    .append(",\"renderDistance\":")
-                    .append(m.renderDistance())
-                    .append(",\"horizonChunks\":")
-                    .append(m.horizonChunks())
-                    .append(",\"sampleCount\":")
+                    .append(",\"mode\":\"e2a-live\"");
+            appendFlightAndIdentityJson(sb, m);
+            appendEnvironmentFlagsJson(sb, m);
+            sb.append(",\"sampleCount\":")
                     .append(m.sampleCount())
                     .append(",\"droppedFrameCount\":")
                     .append(m.droppedFrameCount())
@@ -551,50 +517,9 @@ public final class E2aLiveEvaluator {
                     .append(",\"rtVoxelCP99Ms\":")
                     .append(fmt(m.rtVoxelCP99Ms()))
                     .append(",\"rtVoxelCMaxMs\":")
-                    .append(fmt(m.rtVoxelCMaxMs()))
-                    .append(",\"gcAllocMBps\":")
-                    .append(fmt(m.gcAllocMBps()))
-                    .append(",\"jvmTotalAllocMBps\":")
-                    .append(fmt(m.jvmTotalAllocMBps()))
-                    .append(",\"gcCollectionCount\":")
-                    .append(m.gcCollectionCount())
-                    .append(",\"gcCollectionTimeMs\":")
-                    .append(m.gcCollectionTimeMs())
-                    .append(",\"vclodBytesWritten\":")
-                    .append(m.vclodBytesWritten())
-                    .append(",\"vclodBytesGenerated\":")
-                    .append(m.vclodBytesGenerated())
-                    .append(",\"vclodWriteAmp\":")
-                    .append(fmt(m.vclodWriteAmp()))
-                    .append(",\"exitFlushMs\":")
-                    .append(fmt(m.exitFlushMs()))
-                    .append(",\"vramUsedMiB\":")
-                    .append(fmt(m.vramUsedMiB()))
-                    .append(",\"horizonHoleCount\":")
-                    .append(m.horizonHoleCount())
-                    .append(",\"vvlVoxelCErrorCount\":")
-                    .append(m.vvlVoxelCErrorCount())
-                    .append(",\"maxHotVgpr\":")
-                    .append(m.maxHotVgpr())
-                    .append(",\"localMemBytes\":")
-                    .append(m.localMemBytes())
-                    .append(",\"semanticOraclesRun\":")
-                    .append(m.semanticOraclesRun())
-                    .append(",\"semanticOraclesPassed\":")
-                    .append(m.semanticOraclesPassed())
-                    .append(",\"teardownVerified\":")
-                    .append(m.teardownVerified())
-                    .append(",\"strictArenaBreached\":")
-                    .append(m.strictArenaBreached())
-                    .append(",\"fastFlightAudit\":")
-                    .append(m.fastFlightAudit().toJson())
-                    .append(",\"offlineCacheAudit\":")
-                    .append(m.offlineCacheAudit().toJson())
-                    .append(",\"sprintFovRingChurn\":")
-                    .append(m.sprintFovRingChurn())
-                    .append(",\"underRoofLod1LeakCount\":")
-                    .append(m.underRoofLod1LeakCount())
-                    .append(",\"framesCsv\":")
+                    .append(fmt(m.rtVoxelCMaxMs()));
+            appendRuntimeAuditMetricsJson(sb, m);
+            sb.append(",\"framesCsv\":")
                     .append(quote(framesCsvFile))
                     .append(",\"envJson\":")
                     .append(quote(envJsonFile))
@@ -735,7 +660,27 @@ public final class E2aLiveEvaluator {
             LiveMetrics m, String framesCsvFile, String framesCsvSha256) {
         Objects.requireNonNull(m, "metrics");
         StringBuilder sb = new StringBuilder(1024);
-        sb.append("{\"schema\":1")
+        sb.append("{\"schema\":1");
+        appendFlightAndIdentityJson(sb, m);
+        sb.append(",\"signoffEligible\":").append(m.signoffEligible());
+        appendEnvironmentFlagsJson(sb, m);
+        sb.append(",\"liveThreadCount\":").append(m.liveThreadCount());
+        appendRuntimeAuditMetricsJson(sb, m);
+        sb.append(",\"framesCsv\":")
+                .append(quote(framesCsvFile))
+                .append(",\"framesCsvSha256\":")
+                .append(quote(framesCsvSha256))
+                .append('}');
+        return sb.toString();
+    }
+
+    private static void appendFlightAndIdentityJson(StringBuilder sb, LiveMetrics m) {
+        sb.append(",\"flightMode\":")
+                .append(quote(m.flightMode()))
+                .append(",\"flightSeconds\":")
+                .append(m.flightSeconds())
+                .append(",\"keepRunning\":")
+                .append(m.keepRunning())
                 .append(",\"nonce\":")
                 .append(quote(m.nonce()))
                 .append(",\"pid\":")
@@ -745,16 +690,11 @@ public final class E2aLiveEvaluator {
                 .append(",\"dirtyDiffSha\":")
                 .append(quote(m.dirtyDiffSha()))
                 .append(",\"perfCompatEnabled\":")
-                .append(m.perfCompatEnabled())
-                .append(",\"flightMode\":")
-                .append(quote(m.flightMode()))
-                .append(",\"flightSeconds\":")
-                .append(m.flightSeconds())
-                .append(",\"keepRunning\":")
-                .append(m.keepRunning())
-                .append(",\"signoffEligible\":")
-                .append(m.signoffEligible())
-                .append(",\"vvlEnabled\":")
+                .append(m.perfCompatEnabled());
+    }
+
+    private static void appendEnvironmentFlagsJson(StringBuilder sb, LiveMetrics m) {
+        sb.append(",\"vvlEnabled\":")
                 .append(m.vvlEnabled())
                 .append(",\"debugAllocatorEnabled\":")
                 .append(m.debugAllocatorEnabled())
@@ -773,10 +713,11 @@ public final class E2aLiveEvaluator {
                 .append(",\"renderDistance\":")
                 .append(m.renderDistance())
                 .append(",\"horizonChunks\":")
-                .append(m.horizonChunks())
-                .append(",\"liveThreadCount\":")
-                .append(m.liveThreadCount())
-                .append(",\"gcAllocMBps\":")
+                .append(m.horizonChunks());
+    }
+
+    private static void appendRuntimeAuditMetricsJson(StringBuilder sb, LiveMetrics m) {
+        sb.append(",\"gcAllocMBps\":")
                 .append(fmt(m.gcAllocMBps()))
                 .append(",\"jvmTotalAllocMBps\":")
                 .append(fmt(m.jvmTotalAllocMBps()))
@@ -817,13 +758,7 @@ public final class E2aLiveEvaluator {
                 .append(",\"sprintFovRingChurn\":")
                 .append(m.sprintFovRingChurn())
                 .append(",\"underRoofLod1LeakCount\":")
-                .append(m.underRoofLod1LeakCount())
-                .append(",\"framesCsv\":")
-                .append(quote(framesCsvFile))
-                .append(",\"framesCsvSha256\":")
-                .append(quote(framesCsvSha256))
-                .append('}');
-        return sb.toString();
+                .append(m.underRoofLod1LeakCount());
     }
 
     /**

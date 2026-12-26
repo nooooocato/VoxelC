@@ -758,7 +758,7 @@ public final class VmaVulkanRuntime
      *
      * <p>Engine-default World/Hand resources are owned directly by {@link ViewportResourceSet};
      * this entry point is intentionally preserved until Shader Pack custom targets are activated
-     * (see {@code conductor/architecture-paradigms.md} Section 5).
+     * (see {@code kratos/knowledge/set0-abi-and-rendergraph.md}).
      */
     public RenderResourceRegistry customTargetRegistry(
             RenderGraph.CompiledRenderGraph graph, int width, int height, long frameIndex) {

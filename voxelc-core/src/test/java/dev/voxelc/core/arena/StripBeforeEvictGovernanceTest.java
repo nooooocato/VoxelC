@@ -8,8 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.QuadData;
-import dev.voxelc.schema.layout.SectionMetaLayout;
-import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -49,23 +47,15 @@ final class StripBeforeEvictGovernanceTest {
                         ? ByteBuffer.allocate(generalQuads * GeneralQuadLayout.BYTE_SIZE)
                                 .order(ByteOrder.LITTLE_ENDIAN)
                         : null;
-        return new SectionUploadPayload(
-                new VmaRegionArena.SectionKey(sx, sy, sz),
-                vBuf,
-                voxelQuads,
-                gBuf,
-                generalQuads,
-                null,
-                null,
-                false,
-                frame,
-                _ -> inFrustum,
-                k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())),
-                SectionVisibilityBuilder.ALL_VISIBLE,
-                SectionMetaLayout.Stream1Bounds.EMPTY,
-                SectionMetaLayout.Stream0LayoutHints.EMPTY,
-                lod,
-                0);
+        return SectionUploadPayload.builder(
+                        new VmaRegionArena.SectionKey(sx, sy, sz),
+                        frame,
+                        _ -> inFrustum,
+                        k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())))
+                .voxelQuads(vBuf, voxelQuads)
+                .generalQuads(gBuf, generalQuads)
+                .lodLevel(lod)
+                .build();
     }
 
     @Test

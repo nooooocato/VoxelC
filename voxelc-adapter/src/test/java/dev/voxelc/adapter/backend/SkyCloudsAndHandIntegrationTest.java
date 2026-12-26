@@ -45,8 +45,29 @@ final class SkyCloudsAndHandIntegrationTest {
 
         RenderpearlCameraExtractor.CapturedCameraFrame camFrame =
                 new RenderpearlCameraExtractor.CapturedCameraFrame(
-                        combined, 3100.0, 72.0, -450.0, 1920, 1080, 0.7f, 0.8f, 0.9f, 1.0f, 16.0f,
-                        256.0f, 200.0f, 256.0f, 256.0f, 384.0f, 512.0f, 0.0f, 0.0f, -1.0f, viewRot);
+                        combined,
+                        3100.0,
+                        72.0,
+                        -450.0,
+                        1920,
+                        1080,
+                        0.7f,
+                        0.8f,
+                        0.9f,
+                        1.0f,
+                        16.0f,
+                        256.0f,
+                        200.0f,
+                        256.0f,
+                        256.0f,
+                        384.0f,
+                        512.0f,
+                        0.0f,
+                        0.0f,
+                        -1.0f,
+                        viewRot,
+                        RenderpearlCameraExtractor.extractFocalGainFromCombined(combined),
+                        false);
 
         SkyAndCloudExtractor.CapturedSkyCloudState state =
                 new SkyAndCloudExtractor.CapturedSkyCloudState(
@@ -75,6 +96,7 @@ final class SkyCloudsAndHandIntegrationTest {
                         0.95f,
                         0.96f,
                         1.0f,
+                        0.8f,
                         1234L,
                         0.5f);
 
@@ -149,12 +171,12 @@ final class SkyCloudsAndHandIntegrationTest {
                         .rotateX((float) Math.toRadians(-15.0))
                         .rotateY((float) Math.toRadians(40.0));
 
+        Matrix4f worldCombined =
+                new Matrix4f(RenderpearlCameraExtractor.ensureReversedZProjection(worldProj))
+                        .mul(viewRot);
         RenderpearlCameraExtractor.CapturedCameraFrame camFrame =
                 new RenderpearlCameraExtractor.CapturedCameraFrame(
-                        new Matrix4f(
-                                        RenderpearlCameraExtractor.ensureReversedZProjection(
-                                                worldProj))
-                                .mul(viewRot),
+                        worldCombined,
                         10.5,
                         64.25,
                         -3.75,
@@ -174,7 +196,9 @@ final class SkyCloudsAndHandIntegrationTest {
                         0.0f,
                         0.0f,
                         -1.0f,
-                        viewRot);
+                        viewRot,
+                        RenderpearlCameraExtractor.extractFocalGainFromCombined(worldCombined),
+                        false);
 
         ConfigTable config = ConfigTable.defaults();
         FrameUniformsLayout.FrameUniforms handFrame =

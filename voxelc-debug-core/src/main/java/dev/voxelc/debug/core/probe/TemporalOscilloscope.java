@@ -296,20 +296,24 @@ public final class TemporalOscilloscope {
                 if (projectsToSolid3x3(prev, bp, wx, wy, wz, cx, cy, w, h)
                         && projectsToSolid3x3(next, bn, wx, wy, wz, cx, cy, w, h)) {
                     drops++;
-                    if (x < minX) minX = x;
-                    if (x > maxX) maxX = x;
-                    if (scrY < minY) minY = scrY;
-                    if (scrY > maxY) maxY = scrY;
+                    minX = Math.min(minX, x);
+                    maxX = Math.max(maxX, x);
+                    minY = Math.min(minY, scrY);
+                    maxY = Math.max(maxY, scrY);
                 }
             }
         }
+        writeBbox(bbox, minX, maxX, minY, maxY);
+        return drops >= ABA_CLUSTER_MIN_PX ? drops : 0;
+    }
+
+    private static void writeBbox(int[] bbox, int minX, int maxX, int minY, int maxY) {
         if (bbox != null && bbox.length >= 4) {
             bbox[0] = minX;
             bbox[1] = maxX;
             bbox[2] = minY;
             bbox[3] = maxY;
         }
-        return drops >= ABA_CLUSTER_MIN_PX ? drops : 0;
     }
 
     /**
@@ -438,19 +442,14 @@ public final class TemporalOscilloscope {
                 double wz = b0[8] + xn * b0[2] + yn * b0[5];
                 if (reprojectsToInteriorSolid(frames, k, bm, wx, wy, wz, cx, cy, w, h)) {
                     holes++;
-                    if (x < minX) minX = x;
-                    if (x > maxX) maxX = x;
-                    if (scrY < minY) minY = scrY;
-                    if (scrY > maxY) maxY = scrY;
+                    minX = Math.min(minX, x);
+                    maxX = Math.max(maxX, x);
+                    minY = Math.min(minY, scrY);
+                    maxY = Math.max(maxY, scrY);
                 }
             }
         }
-        if (bbox != null && bbox.length >= 4) {
-            bbox[0] = minX;
-            bbox[1] = maxX;
-            bbox[2] = minY;
-            bbox[3] = maxY;
-        }
+        writeBbox(bbox, minX, maxX, minY, maxY);
         return holes;
     }
 
@@ -698,6 +697,18 @@ public final class TemporalOscilloscope {
                 }
             }
         }
+        return flagPatchFlashFrames(
+                dropPxPerFrame, n, minDropPx, patchFlagged, flagged, diag, "statDepth");
+    }
+
+    private static int flagPatchFlashFrames(
+            int[] dropPxPerFrame,
+            int n,
+            int minDropPx,
+            boolean[] patchFlagged,
+            TreeSet<Integer> flagged,
+            StringBuilder diag,
+            String modeTag) {
         int hits = 0;
         for (int k = 1; k < n - 1; k++) {
             if (dropPxPerFrame[k] >= minDropPx && !patchFlagged[k]) {
@@ -708,7 +719,8 @@ public final class TemporalOscilloscope {
                     diag.append(
                             String.format(
                                     Locale.ROOT,
-                                    "firstPatchFlash[statDepth,k=%d,px=%d,minPx=%d]",
+                                    "firstPatchFlash[%s,k=%d,px=%d,minPx=%d]",
+                                    modeTag,
                                     k,
                                     dropPxPerFrame[k],
                                     minDropPx));
@@ -988,24 +1000,8 @@ public final class TemporalOscilloscope {
                 }
             }
         }
-        int hits = 0;
-        for (int k = 1; k < n - 1; k++) {
-            if (dropPxPerFrame[k] >= minDropPx && !patchFlagged[k]) {
-                patchFlagged[k] = true;
-                flagged.add(k);
-                hits++;
-                if (diag != null && diag.isEmpty()) {
-                    diag.append(
-                            String.format(
-                                    Locale.ROOT,
-                                    "firstPatchFlash[flightDepth,k=%d,px=%d,minPx=%d]",
-                                    k,
-                                    dropPxPerFrame[k],
-                                    minDropPx));
-                }
-            }
-        }
-        return hits;
+        return flagPatchFlashFrames(
+                dropPxPerFrame, n, minDropPx, patchFlagged, flagged, diag, "flightDepth");
     }
 
     private static int detectGridTileMultiFrameJump(

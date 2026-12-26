@@ -541,28 +541,16 @@ final class PixelXRayBatchHelper {
             float fallbackFracZ,
             ArenaMetaLookup arenaLookup,
             ResourcePackAssetContext assetContext) {
-        float[] vpMat = fallbackVpMat;
-        int camSecX = fallbackSecX;
-        int camSecY = fallbackSecY;
-        int camSecZ = fallbackSecZ;
-        float camFracX = fallbackFracX;
-        float camFracY = fallbackFracY;
-        float camFracZ = fallbackFracZ;
-
-        byte[] uFrameBytes = snapA.extraSlice(ClientPixelXRayService.SLICE_U_FRAME);
-        if (uFrameBytes != null && uFrameBytes.length >= FrameUniformsLayout.BYTE_SIZE) {
-            ByteBuffer fb = ByteBuffer.wrap(uFrameBytes).order(ByteOrder.LITTLE_ENDIAN);
-            vpMat = new float[16];
-            for (int i = 0; i < 16; i++) {
-                vpMat[i] = fb.getFloat(FrameUniformsLayout.OFFSET_CAM_REL_VIEW_PROJ + i * 4);
-            }
-            camSecX = fb.getInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS);
-            camSecY = fb.getInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 4);
-            camSecZ = fb.getInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 8);
-            camFracX = fb.getFloat(FrameUniformsLayout.OFFSET_CAM_FRAC_AND_MAX_DIST);
-            camFracY = fb.getFloat(FrameUniformsLayout.OFFSET_CAM_FRAC_AND_MAX_DIST + 4);
-            camFracZ = fb.getFloat(FrameUniformsLayout.OFFSET_CAM_FRAC_AND_MAX_DIST + 8);
-        }
+        FrameCameraSlice cam =
+                extractFrameCameraSlice(
+                        snapA,
+                        fallbackVpMat,
+                        fallbackSecX,
+                        fallbackSecY,
+                        fallbackSecZ,
+                        fallbackFracX,
+                        fallbackFracY,
+                        fallbackFracZ);
 
         JsonObject root = new JsonObject();
         root.addProperty("ok", true);
@@ -577,35 +565,19 @@ final class PixelXRayBatchHelper {
             PixelCoord c = coords.get(i);
             int gpuY = snapA.height() - 1 - c.y();
             long[] vis3x3 = visWindows.get(i);
-            PixelXRaySnapshot.Builder sb =
-                    new PixelXRaySnapshot.Builder(snapA.width(), snapA.height(), vpMat)
-                            .cameraSection(camSecX, camSecY, camSecZ)
-                            .cameraFrac(camFracX, camFracY, camFracZ)
-                            .visWindow3x3(vis3x3);
-            if (textureDims != null) {
-                if (textureDims.blockAtlas() != null) {
-                    sb.blockAtlasDims(textureDims.blockAtlas());
-                }
-                for (Map.Entry<Integer, PixelXRaySnapshot.TextureDims> e :
-                        textureDims.tierAColorPools().entrySet()) {
-                    sb.tierAColorPoolDims(e.getKey(), e.getValue());
-                }
-            }
-            for (Map.Entry<CaptureStage, byte[]> e : snapA.stageColors().entrySet()) {
-                float[] rgba =
-                        ClientPixelXRayService.sampleStagePixel(
-                                e.getValue(), snapA.width(), c.x(), gpuY, snapA.colorPrecision());
-                if (rgba != null) {
-                    sb.stageColor(e.getKey().fileStem(), rgba);
-                }
-            }
-            long centerVis = vis3x3[4];
-            if (snapB != null && !VisBuffer64.isSkyVis(centerVis)) {
-                populateKeyedArenaSlices(sb, centerVis, snapB, arenaLookup, assetContext);
-            }
+            PixelXRaySnapshot snapshot =
+                    buildPixelXRaySnapshot(
+                            snapA,
+                            snapB,
+                            cam,
+                            c.x(),
+                            gpuY,
+                            vis3x3,
+                            textureDims,
+                            arenaLookup,
+                            assetContext);
             PixelXRayReport gpuReport =
-                    PixelXRayAnalyzer.analyze(
-                            sb.build(), c.x(), gpuY, expectedVp[0], expectedVp[1]);
+                    PixelXRayAnalyzer.analyze(snapshot, c.x(), gpuY, expectedVp[0], expectedVp[1]);
             results.add(
                     PixelXRayJsonFormatter.buildResponseObject(
                             c.x(),
@@ -661,6 +633,93 @@ final class PixelXRayBatchHelper {
         } catch (IllegalArgumentException _) {
             // Concurrent resource-pack reload cleared mask table
         }
+    }
+
+    /** Camera and active-slot parameters extracted from {@code uFrame} slice or fallbacks. */
+    record FrameCameraSlice(
+            float[] vpMat,
+            int camSecX,
+            int camSecY,
+            int camSecZ,
+            float camFracX,
+            float camFracY,
+            float camFracZ,
+            int activeSectionSlots) {}
+
+    static FrameCameraSlice extractFrameCameraSlice(
+            CaptureSnapshot snapA,
+            float[] fallbackVpMat,
+            int fallbackSecX,
+            int fallbackSecY,
+            int fallbackSecZ,
+            float fallbackFracX,
+            float fallbackFracY,
+            float fallbackFracZ) {
+        float[] vpMat = fallbackVpMat;
+        int camSecX = fallbackSecX;
+        int camSecY = fallbackSecY;
+        int camSecZ = fallbackSecZ;
+        float camFracX = fallbackFracX;
+        float camFracY = fallbackFracY;
+        float camFracZ = fallbackFracZ;
+        int activeSectionSlots = 0;
+
+        byte[] uFrameBytes = snapA.extraSlice(ClientPixelXRayService.SLICE_U_FRAME);
+        if (uFrameBytes != null && uFrameBytes.length >= FrameUniformsLayout.BYTE_SIZE) {
+            ByteBuffer fb = ByteBuffer.wrap(uFrameBytes).order(ByteOrder.LITTLE_ENDIAN);
+            vpMat = new float[16];
+            for (int i = 0; i < 16; i++) {
+                vpMat[i] = fb.getFloat(FrameUniformsLayout.OFFSET_CAM_REL_VIEW_PROJ + i * 4);
+            }
+            camSecX = fb.getInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS);
+            camSecY = fb.getInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 4);
+            camSecZ = fb.getInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 8);
+            activeSectionSlots = fb.getInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 12);
+            camFracX = fb.getFloat(FrameUniformsLayout.OFFSET_CAM_FRAC_AND_MAX_DIST);
+            camFracY = fb.getFloat(FrameUniformsLayout.OFFSET_CAM_FRAC_AND_MAX_DIST + 4);
+            camFracZ = fb.getFloat(FrameUniformsLayout.OFFSET_CAM_FRAC_AND_MAX_DIST + 8);
+        }
+        return new FrameCameraSlice(
+                vpMat, camSecX, camSecY, camSecZ, camFracX, camFracY, camFracZ, activeSectionSlots);
+    }
+
+    static PixelXRaySnapshot buildPixelXRaySnapshot(
+            CaptureSnapshot snapA,
+            CaptureSnapshot snapB,
+            FrameCameraSlice cam,
+            int x,
+            int gpuY,
+            long[] vis3x3,
+            ClientPixelXRayService.TextureDimsSnapshot textureDims,
+            ArenaMetaLookup arenaLookup,
+            ResourcePackAssetContext assetContext) {
+        PixelXRaySnapshot.Builder sb =
+                new PixelXRaySnapshot.Builder(snapA.width(), snapA.height(), cam.vpMat())
+                        .cameraSection(cam.camSecX(), cam.camSecY(), cam.camSecZ())
+                        .cameraFrac(cam.camFracX(), cam.camFracY(), cam.camFracZ())
+                        .visWindow3x3(vis3x3);
+        if (textureDims != null) {
+            if (textureDims.blockAtlas() != null) {
+                sb.blockAtlasDims(textureDims.blockAtlas());
+            }
+            for (Map.Entry<Integer, PixelXRaySnapshot.TextureDims> e :
+                    textureDims.tierAColorPools().entrySet()) {
+                sb.tierAColorPoolDims(e.getKey(), e.getValue());
+            }
+        }
+        for (Map.Entry<CaptureStage, byte[]> e : snapA.stageColors().entrySet()) {
+            float[] rgba =
+                    ClientPixelXRayService.sampleStagePixel(
+                            e.getValue(), snapA.width(), x, gpuY, snapA.colorPrecision());
+            if (rgba != null) {
+                sb.stageColor(e.getKey().fileStem(), rgba);
+            }
+        }
+        long centerVis = vis3x3[4];
+        if (snapB != null && !VisBuffer64.isSkyVis(centerVis)) {
+            populateKeyedArenaSlices(sb, centerVis, snapB, arenaLookup, assetContext);
+        }
+        return sb.build();
     }
 
     private static String metaKey(int slot) {

@@ -309,56 +309,20 @@ public final class ScenarioFuzzWalker {
         camPos[2] = lastZ;
 
         String stEnd = ScenarioRunnerCommand.safeGetStatus(http, port);
-        if (stEnd.contains("\"arenaPaused\":true")) {
-            anyArenaPaused = true;
-        }
-        peakGenPct =
-                Math.max(peakGenPct, VoxelCDebugCli.extractInt(stEnd, "generalPoolUtilPct", 0));
-        long deltaLod0Evict =
-                Math.max(
-                        0L,
-                        VoxelCDebugCli.extractLong(
-                                        stEnd, "lod0PressureEvictionCount", lod0EvictBefore)
-                                - lod0EvictBefore);
-        long deltaPausedRejects =
-                Math.max(
-                        0L,
-                        VoxelCDebugCli.extractLong(
-                                        stEnd, "pausedAdmissionRejectCount", pausedRejectBefore)
-                                - pausedRejectBefore);
-        long deltaUploadFails =
-                Math.max(
-                        0L,
-                        VoxelCDebugCli.extractLong(stEnd, "uploadFailedCount", uploadFailBefore)
-                                - uploadFailBefore);
-        int deltaVvl =
-                Math.max(
-                        0,
-                        VoxelCDebugCli.extractInt(stEnd, "vvlVoxelCErrorCount", vvlBefore)
-                                - vvlBefore);
-
-        if (checks.contains("zeroArenaPause") && (anyArenaPaused || deltaPausedRejects > 0L)) {
-            failures.add(
-                    "arenaPaused(any="
-                            + anyArenaPaused
-                            + ",rejects="
-                            + deltaPausedRejects
-                            + ",peakGenPct="
-                            + peakGenPct
-                            + ")");
-        }
-        if (checks.contains("zeroLod0Evict") && deltaLod0Evict > 0L) {
-            failures.add("lod0PressureEvictions=" + deltaLod0Evict);
-        }
-        if (checks.contains("zeroUploadFail") && deltaUploadFails > 0L) {
-            failures.add("uploadFailedCount=" + deltaUploadFails);
-        }
-        if (checks.contains("zeroVvl") && deltaVvl > 0) {
-            failures.add("vvlErrors=" + deltaVvl);
-        }
-        if (maxGenPct > 0 && peakGenPct > maxGenPct) {
-            failures.add("peakGenPoolPct=" + peakGenPct + ">" + maxGenPct);
-        }
+        ScenarioRunnerCommand.StepDeltaSummary delta =
+                ScenarioRunnerCommand.evaluateStepStatusDeltas(
+                        stEnd,
+                        checks,
+                        anyArenaPaused,
+                        peakGenPct,
+                        maxGenPct,
+                        lod0EvictBefore,
+                        pausedRejectBefore,
+                        uploadFailBefore,
+                        vvlBefore,
+                        failures);
+        peakGenPct = delta.peakGenPct();
+        long deltaLod0Evict = delta.deltaLod0Evict();
 
         String summary =
                 String.format(

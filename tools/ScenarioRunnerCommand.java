@@ -250,34 +250,15 @@ public final class ScenarioRunnerCommand {
             }
         } finally {
             if (launch && !keepRunning) {
-                VoxelCDebugCli.InstanceInfo tearInst =
-                        VoxelCDebugCli.readInstanceInfo(instanceFile);
-                if (tearInst == null) {
-                    tearInst = inst;
-                }
-                try {
-                    ByteArrayOutputStream sdOut = new ByteArrayOutputStream();
-                    int sdCode =
-                            VoxelCDebugCli.handleShutdown(
-                                    http,
-                                    livePort,
-                                    tearInst,
-                                    instanceFile,
-                                    new PrintStream(sdOut, true, StandardCharsets.UTF_8),
-                                    err);
-                    teardownVerified =
-                            sdCode == 0
-                                    && sdOut.toString(StandardCharsets.UTF_8)
-                                            .contains("\"teardownVerified\":true");
-                } catch (Exception ex) {
-                    teardownVerified = false;
-                    err.println("[SCENARIO_TEARDOWN_WARN] " + ex.getMessage());
-                } finally {
-                    if (launched != null && launched.isAlive()) {
-                        launched.descendants().forEach(ProcessHandle::destroyForcibly);
-                        launched.destroyForcibly();
-                    }
-                }
+                teardownVerified =
+                        CliSupport.shutdownAndDestroy(
+                                http,
+                                livePort,
+                                inst,
+                                instanceFile,
+                                launched,
+                                "SCENARIO_TEARDOWN_WARN",
+                                err);
             }
         }
 
@@ -983,35 +964,23 @@ public final class ScenarioRunnerCommand {
                 http, port, str(step, "settle", "drain"), integer(step, "settleTimeoutMs", 1500));
 
         String stEnd = safeGetStatus(http, port);
-        if (stEnd.contains("\"arenaPaused\":true")) {
-            anyArenaPaused = true;
-        }
         peakPoolUtil =
                 Math.max(peakPoolUtil, CliSupport.extractDouble(stEnd, "arenaMaxPoolUtil", 0.0));
-        peakGenPct =
-                Math.max(peakGenPct, VoxelCDebugCli.extractInt(stEnd, "generalPoolUtilPct", 0));
-        long deltaLod0Evict =
-                Math.max(
-                        0L,
-                        VoxelCDebugCli.extractLong(
-                                        stEnd, "lod0PressureEvictionCount", lod0EvictBefore)
-                                - lod0EvictBefore);
-        long deltaPausedRejects =
-                Math.max(
-                        0L,
-                        VoxelCDebugCli.extractLong(
-                                        stEnd, "pausedAdmissionRejectCount", pausedRejectBefore)
-                                - pausedRejectBefore);
-        long deltaUploadFails =
-                Math.max(
-                        0L,
-                        VoxelCDebugCli.extractLong(stEnd, "uploadFailedCount", uploadFailBefore)
-                                - uploadFailBefore);
-        int deltaVvl =
-                Math.max(
-                        0,
-                        VoxelCDebugCli.extractInt(stEnd, "vvlVoxelCErrorCount", vvlBefore)
-                                - vvlBefore);
+        int maxGenPct = integer(step, "maxGeneralPoolPct", -1);
+        StepDeltaSummary delta =
+                evaluateStepStatusDeltas(
+                        stEnd,
+                        checks,
+                        anyArenaPaused,
+                        peakGenPct,
+                        maxGenPct,
+                        lod0EvictBefore,
+                        pausedRejectBefore,
+                        uploadFailBefore,
+                        vvlBefore,
+                        failures);
+        peakGenPct = delta.peakGenPct();
+        long deltaLod0Evict = delta.deltaLod0Evict();
 
         double[] frameMs = new double[samples.size()];
         double[] rtMs = new double[samples.size()];
@@ -1024,29 +993,6 @@ public final class ScenarioRunnerCommand {
         double low1Pct = E2aLiveEvaluator.computePercentileLowFps(frameMs, 0.99);
         double rtP99 = E2aLiveEvaluator.computePercentileMs(rtMs, 0.99);
 
-        if (checks.contains("zeroArenaPause") && (anyArenaPaused || deltaPausedRejects > 0L)) {
-            failures.add(
-                    "arenaPaused(any="
-                            + anyArenaPaused
-                            + ",rejects="
-                            + deltaPausedRejects
-                            + ",peakGenPct="
-                            + peakGenPct
-                            + ")");
-        }
-        if (checks.contains("zeroLod0Evict") && deltaLod0Evict > 0L) {
-            failures.add("lod0PressureEvictions=" + deltaLod0Evict);
-        }
-        if (checks.contains("zeroUploadFail") && deltaUploadFails > 0L) {
-            failures.add("uploadFailedCount=" + deltaUploadFails);
-        }
-        if (checks.contains("zeroVvl") && deltaVvl > 0) {
-            failures.add("vvlErrors=" + deltaVvl);
-        }
-        int maxGenPct = integer(step, "maxGeneralPoolPct", -1);
-        if (maxGenPct > 0 && peakGenPct > maxGenPct) {
-            failures.add("peakGenPoolPct=" + peakGenPct + ">" + maxGenPct);
-        }
         double minLow1Pct = num(step, "minOnePercentLowFps", -1.0);
         double maxRtP99 = num(step, "maxRtP99Ms", -1.0);
         int minSamples = Math.max(1, integer(step, "minSamples", 30));
@@ -1585,5 +1531,71 @@ public final class ScenarioRunnerCommand {
             }
         }
         return out;
+    }
+
+    /** Summary of end-of-step arena and VVL delta evaluation shared by flight and fuzz steps. */
+    record StepDeltaSummary(int peakGenPct, long deltaLod0Evict) {}
+
+    static StepDeltaSummary evaluateStepStatusDeltas(
+            String stEnd,
+            Set<String> checks,
+            boolean anyArenaPaused,
+            int peakGenPct,
+            int maxGenPct,
+            long lod0EvictBefore,
+            long pausedRejectBefore,
+            long uploadFailBefore,
+            int vvlBefore,
+            List<String> failures) {
+        if (stEnd.contains("\"arenaPaused\":true")) {
+            anyArenaPaused = true;
+        }
+        peakGenPct =
+                Math.max(peakGenPct, VoxelCDebugCli.extractInt(stEnd, "generalPoolUtilPct", 0));
+        long deltaLod0Evict =
+                Math.max(
+                        0L,
+                        VoxelCDebugCli.extractLong(
+                                        stEnd, "lod0PressureEvictionCount", lod0EvictBefore)
+                                - lod0EvictBefore);
+        long deltaPausedRejects =
+                Math.max(
+                        0L,
+                        VoxelCDebugCli.extractLong(
+                                        stEnd, "pausedAdmissionRejectCount", pausedRejectBefore)
+                                - pausedRejectBefore);
+        long deltaUploadFails =
+                Math.max(
+                        0L,
+                        VoxelCDebugCli.extractLong(stEnd, "uploadFailedCount", uploadFailBefore)
+                                - uploadFailBefore);
+        int deltaVvl =
+                Math.max(
+                        0,
+                        VoxelCDebugCli.extractInt(stEnd, "vvlVoxelCErrorCount", vvlBefore)
+                                - vvlBefore);
+        if (checks.contains("zeroArenaPause") && (anyArenaPaused || deltaPausedRejects > 0L)) {
+            failures.add(
+                    "arenaPaused(any="
+                            + anyArenaPaused
+                            + ",rejects="
+                            + deltaPausedRejects
+                            + ",peakGenPct="
+                            + peakGenPct
+                            + ")");
+        }
+        if (checks.contains("zeroLod0Evict") && deltaLod0Evict > 0L) {
+            failures.add("lod0PressureEvictions=" + deltaLod0Evict);
+        }
+        if (checks.contains("zeroUploadFail") && deltaUploadFails > 0L) {
+            failures.add("uploadFailedCount=" + deltaUploadFails);
+        }
+        if (checks.contains("zeroVvl") && deltaVvl > 0) {
+            failures.add("vvlErrors=" + deltaVvl);
+        }
+        if (maxGenPct > 0 && peakGenPct > maxGenPct) {
+            failures.add("peakGenPoolPct=" + peakGenPct + ">" + maxGenPct);
+        }
+        return new StepDeltaSummary(peakGenPct, deltaLod0Evict);
     }
 }

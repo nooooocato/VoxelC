@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
  * <p>Chains optional {@code reload} ({@code POST /api/automation/reload}), optional {@code bookmark
  * goto} + {@code await-steady}, zero-copy {@code profile-passes}, live driver {@code
  * /api/shader-isa}, and VVL/spill guard checks into one compact JSON verdict plus optional TSV row
- * append for single-variable hillclimbing ({@code .agents/skills/voxelc-hillclimb/SKILL.md}).
+ * append for single-variable hillclimbing ({@code kratos/guides/shader-optimization.md}).
  */
 public final class HotEvalCommand {
 

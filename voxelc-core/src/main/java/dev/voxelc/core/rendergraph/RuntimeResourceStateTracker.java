@@ -314,23 +314,7 @@ public final class RuntimeResourceStateTracker {
         if (bufCount == 0) {
             return false;
         }
-        sink.emitSync2Barriers(
-                bufCount,
-                bufHandles,
-                bufSrcStage,
-                bufSrcAccess,
-                bufDstStage,
-                bufDstAccess,
-                0,
-                imgHandles,
-                imgSrcStage,
-                imgSrcAccess,
-                imgDstStage,
-                imgDstAccess,
-                imgOldLayout,
-                imgNewLayout,
-                imgMipLevels,
-                imgAspectMasks);
+        emitBarriers(sink, bufCount, 0);
         return true;
     }
 
@@ -415,23 +399,7 @@ public final class RuntimeResourceStateTracker {
                                     | VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT);
             bufDstStage[0] = VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT;
             bufDstAccess[0] = VK13.VK_ACCESS_2_TRANSFER_READ_BIT;
-            sink.emitSync2Barriers(
-                    1,
-                    bufHandles,
-                    bufSrcStage,
-                    bufSrcAccess,
-                    bufDstStage,
-                    bufDstAccess,
-                    0,
-                    imgHandles,
-                    imgSrcStage,
-                    imgSrcAccess,
-                    imgDstStage,
-                    imgDstAccess,
-                    imgOldLayout,
-                    imgNewLayout,
-                    imgMipLevels,
-                    imgAspectMasks);
+            emitBarriers(sink, 1, 0);
             stageMask[ord] |= VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT;
             concurrentMode[ord] = null;
             return true;
@@ -467,23 +435,7 @@ public final class RuntimeResourceStateTracker {
         imgNewLayout[0] = VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         imgMipLevels[0] = handles.mipLevels(ord);
         imgAspectMasks[0] = handles.aspectMask(ord);
-        sink.emitSync2Barriers(
-                0,
-                bufHandles,
-                bufSrcStage,
-                bufSrcAccess,
-                bufDstStage,
-                bufDstAccess,
-                1,
-                imgHandles,
-                imgSrcStage,
-                imgSrcAccess,
-                imgDstStage,
-                imgDstAccess,
-                imgOldLayout,
-                imgNewLayout,
-                imgMipLevels,
-                imgAspectMasks);
+        emitBarriers(sink, 0, 1);
         imageLayout[ord] = VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         return prevLayout;
     }
@@ -555,23 +507,7 @@ public final class RuntimeResourceStateTracker {
         imgNewLayout[0] = prevLayout;
         imgMipLevels[0] = handles.mipLevels(ord);
         imgAspectMasks[0] = handles.aspectMask(ord);
-        sink.emitSync2Barriers(
-                0,
-                bufHandles,
-                bufSrcStage,
-                bufSrcAccess,
-                bufDstStage,
-                bufDstAccess,
-                1,
-                imgHandles,
-                imgSrcStage,
-                imgSrcAccess,
-                imgDstStage,
-                imgDstAccess,
-                imgOldLayout,
-                imgNewLayout,
-                imgMipLevels,
-                imgAspectMasks);
+        emitBarriers(sink, 0, 1);
         imageLayout[ord] = prevLayout;
         stageMask[ord] =
                 tailFragmentOnly
@@ -650,23 +586,7 @@ public final class RuntimeResourceStateTracker {
         if (bufCount == 0 && imgCount == 0) {
             return false;
         }
-        sink.emitSync2Barriers(
-                bufCount,
-                bufHandles,
-                bufSrcStage,
-                bufSrcAccess,
-                bufDstStage,
-                bufDstAccess,
-                imgCount,
-                imgHandles,
-                imgSrcStage,
-                imgSrcAccess,
-                imgDstStage,
-                imgDstAccess,
-                imgOldLayout,
-                imgNewLayout,
-                imgMipLevels,
-                imgAspectMasks);
+        emitBarriers(sink, bufCount, imgCount);
         return true;
     }
 
@@ -737,23 +657,7 @@ public final class RuntimeResourceStateTracker {
         if (bufCount == 0) {
             return false;
         }
-        sink.emitSync2Barriers(
-                bufCount,
-                bufHandles,
-                bufSrcStage,
-                bufSrcAccess,
-                bufDstStage,
-                bufDstAccess,
-                0,
-                imgHandles,
-                imgSrcStage,
-                imgSrcAccess,
-                imgDstStage,
-                imgDstAccess,
-                imgOldLayout,
-                imgNewLayout,
-                imgMipLevels,
-                imgAspectMasks);
+        emitBarriers(sink, bufCount, 0);
         return true;
     }
 
@@ -774,23 +678,7 @@ public final class RuntimeResourceStateTracker {
         if (imgCount == 0) {
             return false;
         }
-        sink.emitSync2Barriers(
-                0,
-                bufHandles,
-                bufSrcStage,
-                bufSrcAccess,
-                bufDstStage,
-                bufDstAccess,
-                imgCount,
-                imgHandles,
-                imgSrcStage,
-                imgSrcAccess,
-                imgDstStage,
-                imgDstAccess,
-                imgOldLayout,
-                imgNewLayout,
-                imgMipLevels,
-                imgAspectMasks);
+        emitBarriers(sink, 0, imgCount);
         return true;
     }
 
@@ -816,8 +704,13 @@ public final class RuntimeResourceStateTracker {
         if (imgCount == 0) {
             return false;
         }
+        emitBarriers(sink, 0, imgCount);
+        return true;
+    }
+
+    private void emitBarriers(RenderGraphCommandSink sink, int bufCount, int imgCount) {
         sink.emitSync2Barriers(
-                0,
+                bufCount,
                 bufHandles,
                 bufSrcStage,
                 bufSrcAccess,
@@ -833,7 +726,6 @@ public final class RuntimeResourceStateTracker {
                 imgNewLayout,
                 imgMipLevels,
                 imgAspectMasks);
-        return true;
     }
 
     private int appendImageTransition(

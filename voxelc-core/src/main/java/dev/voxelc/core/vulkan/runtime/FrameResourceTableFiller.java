@@ -219,17 +219,7 @@ final class FrameResourceTableFiller {
             table.bindBuffer(res, h);
             return true;
         }
-        long fallback = source.fallbackStorageBufferHandle();
-        if (fallback != 0L) {
-            table.bindBuffer(res, fallback, 0L);
-            return true;
-        }
-        if (activeVisBuffer != 0L) {
-            table.bindBuffer(res, activeVisBuffer, 0L);
-            return true;
-        }
-        table.absent(res);
-        return false;
+        return bindFallbackStorageOnly(table, source, res, activeVisBuffer);
     }
 
     private static boolean bindHiZ(FrameResourceTable table, ViewportResourceSet vr) {
@@ -293,20 +283,10 @@ final class FrameResourceTableFiller {
             EngineGraphResource res,
             long view,
             long sampler) {
-        if (view != 0L && sampler != 0L) {
-            table.bindImage(
-                    res,
-                    0L,
-                    view,
-                    sampler,
-                    VK10.VK_IMAGE_LAYOUT_GENERAL,
-                    1,
-                    VK10.VK_IMAGE_ASPECT_COLOR_BIT);
+        if (bindExternalSampledImage(table, res, view, sampler)) {
             return true;
         }
-        VmaVulkanRuntime.GpuImage fallback = source.fallbackSampledImage();
-        table.bindFallbackImage(
-                res, fallback.fullView(), fallback.sampler(), VK10.VK_IMAGE_LAYOUT_GENERAL);
+        bindFallbackSampledImage(table, source, res);
         return true;
     }
 
@@ -321,13 +301,20 @@ final class FrameResourceTableFiller {
             table.bindFallbackImage(res, vol.imageView(), sampler, VK10.VK_IMAGE_LAYOUT_GENERAL);
             return true;
         }
-        VmaVulkanRuntime.GpuImage fallback = source.fallbackSampledImage();
-        table.bindFallbackImage(
-                res, fallback.fullView(), fallback.sampler(), VK10.VK_IMAGE_LAYOUT_GENERAL);
+        bindFallbackSampledImage(table, source, res);
         return true;
     }
 
     private static boolean bindVanillaSeed(
+            FrameResourceTable table, EngineGraphResource res, long view, long sampler) {
+        if (bindExternalSampledImage(table, res, view, sampler)) {
+            return true;
+        }
+        table.absent(res);
+        return false;
+    }
+
+    private static boolean bindExternalSampledImage(
             FrameResourceTable table, EngineGraphResource res, long view, long sampler) {
         if (view != 0L && sampler != 0L) {
             table.bindImage(
@@ -340,7 +327,13 @@ final class FrameResourceTableFiller {
                     VK10.VK_IMAGE_ASPECT_COLOR_BIT);
             return true;
         }
-        table.absent(res);
         return false;
+    }
+
+    private static void bindFallbackSampledImage(
+            FrameResourceTable table, SlotSource source, EngineGraphResource res) {
+        VmaVulkanRuntime.GpuImage fallback = source.fallbackSampledImage();
+        table.bindFallbackImage(
+                res, fallback.fullView(), fallback.sampler(), VK10.VK_IMAGE_LAYOUT_GENERAL);
     }
 }

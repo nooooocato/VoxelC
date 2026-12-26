@@ -171,148 +171,6 @@ public final class RenderpearlCameraExtractor {
                 float fogRenderEnd,
                 float skyEnd,
                 float cloudEnd,
-                float depthFar,
-                float forwardX,
-                float forwardY,
-                float forwardZ,
-                Matrix4f viewRotation,
-                float lodFocalGain) {
-            this(
-                    camRelViewProj,
-                    camPosX,
-                    camPosY,
-                    camPosZ,
-                    viewportWidth,
-                    viewportHeight,
-                    fogR,
-                    fogG,
-                    fogB,
-                    fogA,
-                    fogEnvStart,
-                    fogEnvEnd,
-                    fogRenderStart,
-                    fogRenderEnd,
-                    skyEnd,
-                    cloudEnd,
-                    depthFar,
-                    forwardX,
-                    forwardY,
-                    forwardZ,
-                    viewRotation,
-                    lodFocalGain,
-                    false);
-        }
-
-        public CapturedCameraFrame(
-                Matrix4f camRelViewProj,
-                double camPosX,
-                double camPosY,
-                double camPosZ,
-                int viewportWidth,
-                int viewportHeight,
-                float fogR,
-                float fogG,
-                float fogB,
-                float fogA,
-                float fogEnvStart,
-                float fogEnvEnd,
-                float fogRenderStart,
-                float fogRenderEnd,
-                float skyEnd,
-                float cloudEnd,
-                float depthFar,
-                float forwardX,
-                float forwardY,
-                float forwardZ,
-                Matrix4f viewRotation) {
-            this(
-                    camRelViewProj,
-                    camPosX,
-                    camPosY,
-                    camPosZ,
-                    viewportWidth,
-                    viewportHeight,
-                    fogR,
-                    fogG,
-                    fogB,
-                    fogA,
-                    fogEnvStart,
-                    fogEnvEnd,
-                    fogRenderStart,
-                    fogRenderEnd,
-                    skyEnd,
-                    cloudEnd,
-                    depthFar,
-                    forwardX,
-                    forwardY,
-                    forwardZ,
-                    viewRotation,
-                    extractFocalGainFromCombined(camRelViewProj));
-        }
-
-        public CapturedCameraFrame(
-                Matrix4f camRelViewProj,
-                double camPosX,
-                double camPosY,
-                double camPosZ,
-                int viewportWidth,
-                int viewportHeight,
-                float fogR,
-                float fogG,
-                float fogB,
-                float fogA,
-                float fogEnvStart,
-                float fogEnvEnd,
-                float fogRenderStart,
-                float fogRenderEnd,
-                float skyEnd,
-                float cloudEnd,
-                float depthFar,
-                float forwardX,
-                float forwardY,
-                float forwardZ) {
-            this(
-                    camRelViewProj,
-                    camPosX,
-                    camPosY,
-                    camPosZ,
-                    viewportWidth,
-                    viewportHeight,
-                    fogR,
-                    fogG,
-                    fogB,
-                    fogA,
-                    fogEnvStart,
-                    fogEnvEnd,
-                    fogRenderStart,
-                    fogRenderEnd,
-                    skyEnd,
-                    cloudEnd,
-                    depthFar,
-                    forwardX,
-                    forwardY,
-                    forwardZ,
-                    new Matrix4f(),
-                    extractFocalGainFromCombined(camRelViewProj));
-        }
-
-        public CapturedCameraFrame(
-                Matrix4f camRelViewProj,
-                double camPosX,
-                double camPosY,
-                double camPosZ,
-                int viewportWidth,
-                int viewportHeight,
-                float fogR,
-                float fogG,
-                float fogB,
-                float fogA,
-                float fogEnvStart,
-                float fogEnvEnd,
-                float fogRenderStart,
-                float fogRenderEnd,
-                float skyEnd,
-                float cloudEnd,
                 float depthFar) {
             this(
                     camRelViewProj,
@@ -336,7 +194,8 @@ public final class RenderpearlCameraExtractor {
                     0.0f,
                     0.0f,
                     new Matrix4f(),
-                    extractFocalGainFromCombined(camRelViewProj));
+                    extractFocalGainFromCombined(camRelViewProj),
+                    false);
         }
     }
 
@@ -583,7 +442,7 @@ public final class RenderpearlCameraExtractor {
         }
     }
 
-    private static float extractFocalGainFromCombined(Matrix4f camRelViewProj) {
+    static float extractFocalGainFromCombined(Matrix4f camRelViewProj) {
         double p11 =
                 Math.hypot(
                         Math.hypot(camRelViewProj.m01(), camRelViewProj.m11()),
@@ -735,20 +594,8 @@ public final class RenderpearlCameraExtractor {
         float maxDistBlocks =
                 Math.max(16.0f, LodParameterSolver.effectiveHorizonDistanceChunks(config) * 16.0f);
         int maxResidentSections = config.getInt(ConfigKey.MAX_RESIDENT_SECTIONS);
-        int effectiveFlags =
-                FrameFlagBit.NETHER_ENTITY_LIGHT.set(
-                        flags,
-                        frame.netherEntityLight() || FrameFlagBit.NETHER_ENTITY_LIGHT.isSet(flags));
-        effectiveFlags =
-                FrameFlagBit.CAMERA_SUBMERGED.set(
-                        effectiveFlags,
-                        frame.cameraSubmergedFog() || FrameFlagBit.CAMERA_SUBMERGED.isSet(flags));
-
-        float microFocalScale =
-                LodParameterSolver.solveMicroFocalScale(
-                        config,
-                        h,
-                        LodParameterSolver.absProjM11FromFocalGain(frame.lodFocalGain()));
+        int effectiveFlags = resolveEffectiveFrameFlags(frame, flags);
+        float microFocalScale = solveMicroFocalScale(frame, config, h);
         int liveRadiusBlocks =
                 liveRdChunks > 0
                         ? LodParameterSolver.solveEffectiveLiveLod0RadiusBlocks(
@@ -823,20 +670,8 @@ public final class RenderpearlCameraExtractor {
         int tilesX = FrameUniformsLayout.tileCount(w);
         int tilesY = FrameUniformsLayout.tileCount(h);
         int hiZMipCount = Math.max(1, 32 - Integer.numberOfLeadingZeros(Math.max(w, h)));
-        int effectiveFlags =
-                FrameFlagBit.NETHER_ENTITY_LIGHT.set(
-                        flags,
-                        frame.netherEntityLight() || FrameFlagBit.NETHER_ENTITY_LIGHT.isSet(flags));
-        effectiveFlags =
-                FrameFlagBit.CAMERA_SUBMERGED.set(
-                        effectiveFlags,
-                        frame.cameraSubmergedFog() || FrameFlagBit.CAMERA_SUBMERGED.isSet(flags));
-
-        float microFocalScale =
-                LodParameterSolver.solveMicroFocalScale(
-                        config,
-                        h,
-                        LodParameterSolver.absProjM11FromFocalGain(frame.lodFocalGain()));
+        int effectiveFlags = resolveEffectiveFrameFlags(frame, flags);
+        float microFocalScale = solveMicroFocalScale(frame, config, h);
 
         writeFrameUniformsDirect(
                 dst,
@@ -964,6 +799,24 @@ public final class RenderpearlCameraExtractor {
         dst.putFloat(matOff + 52, m.m31());
         dst.putFloat(matOff + 56, m.m32());
         dst.putFloat(matOff + 60, m.m33());
+    }
+
+    private static int resolveEffectiveFrameFlags(CapturedCameraFrame frame, int flags) {
+        int effectiveFlags =
+                FrameFlagBit.NETHER_ENTITY_LIGHT.set(
+                        flags,
+                        frame.netherEntityLight() || FrameFlagBit.NETHER_ENTITY_LIGHT.isSet(flags));
+        return FrameFlagBit.CAMERA_SUBMERGED.set(
+                effectiveFlags,
+                frame.cameraSubmergedFog() || FrameFlagBit.CAMERA_SUBMERGED.isSet(flags));
+    }
+
+    private static float solveMicroFocalScale(
+            CapturedCameraFrame frame, ConfigTable config, int viewportHeight) {
+        return LodParameterSolver.solveMicroFocalScale(
+                config,
+                viewportHeight,
+                LodParameterSolver.absProjM11FromFocalGain(frame.lodFocalGain()));
     }
 
     /**

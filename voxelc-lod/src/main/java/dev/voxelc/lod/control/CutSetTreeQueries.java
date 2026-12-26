@@ -1180,10 +1180,18 @@ final class CutSetTreeQueries {
             });
         }
         for (int i = 0, n = dirtyNodes.size(); i < n; i++) {
+            PyramidResidencyCache.NodeEntry dn = cache.entry(dirtyNodes.get(i));
             reconcileEntryIfUnvisited(
-                    cache.entry(dirtyNodes.get(i)), cache, maskTable, dataSource, dataRevisionChanged,
+                    dn, cache, maskTable, dataSource, dataRevisionChanged,
                     true, retireSet, hideSet, unhideSet, plannedHides, urgentSplitNodes, parentsWithVacatedL0,
                     visitedNodes, stats);
+            if (dn != null && dn.nodeShift == 0 && dn.tier == ResidencyTier.L1_2M
+                    && dn.parentTieredKey == PyramidResidencyCache.NO_PARENT) {
+                reconcileResidentSuperAncestors(
+                        dn.canonicalKey, cache, maskTable, dataSource,
+                        retireSet, hideSet, unhideSet, plannedHides, urgentSplitNodes, parentsWithVacatedL0,
+                        visitedNodes, stats);
+            }
         }
         PrimitiveLongList deferred = pacing.deferredL0UrgentKeys();
         for (int i = 0, n = deferred.size(); i < n; i++) {
@@ -1388,7 +1396,8 @@ final class CutSetTreeQueries {
                             aabbSkipped++;
                             continue;
                         }
-                    } else if (!e.hadL0SkippedChild && !dataRevisionChanged) {
+                    } else if (!e.hadL0SkippedChild && !dataRevisionChanged
+                            && !hasNonRetiredFallbackRootInBounds(e.canonicalKey, cache, retireSet)) {
                         aabbSkipped++;
                         continue;
                     }
@@ -1432,7 +1441,8 @@ final class CutSetTreeQueries {
             } else if (cov == CutSetMaskSolver.L0Coverage.NONE) {
                 if (e.state == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
                     if (e.hiddenEmptyRefined) {
-                        if (dataRevisionChanged
+                        if ((dataRevisionChanged
+                                || hasNonRetiredFallbackRootInBounds(e.canonicalKey, cache, retireSet))
                                 && hasUncoveredNonL0SubCell(e, cache, mask, dataSource, retireSet)) {
                             parentsWithVacatedL0.add(e);
                         }
@@ -1445,7 +1455,8 @@ final class CutSetTreeQueries {
                 urgentSplitNodes.add(e);
             }
         } else if (checkVacatedParents
-                && (e.hadL0SkippedChild || dataRevisionChanged)
+                && (e.hadL0SkippedChild || dataRevisionChanged
+                        || hasNonRetiredFallbackRootInBounds(e.canonicalKey, cache, retireSet))
                 && hasUncoveredNonL0SubCell(e, cache, mask, dataSource, retireSet)) {
             parentsWithVacatedL0.add(e);
         }
@@ -1540,7 +1551,11 @@ final class CutSetTreeQueries {
                         long subCanonical = PackedNodeKey.packLod0(sx, sy, sz);
                         long subTiered = PackedNodeKey.withTier(subCanonical, ResidencyTier.L1_2M);
                         if (cache.isResident(subTiered) && (retireEmpty || !retireSet.contains(subTiered))) {
-                            continue;
+                            PyramidResidencyCache.NodeEntry existingL1 = cache.entry(subTiered);
+                            if (existingL1 == null || existingL1.parentTieredKey != PyramidResidencyCache.NO_PARENT) {
+                                continue;
+                            }
+                            return true;
                         }
                         if (dataSource.hasNonEmptyTerrainInBounds(subCanonical)) {
                             return true;

@@ -1271,7 +1271,7 @@ public final class CowSectionStreamDriver {
         int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
         if (!diskCache.isLod1RegionLoadedInRam(rx, rz) && !diskCache.isColumnKnownMissingLod1(cx, cz)) {
             diskCache.requestAsyncLod1RegionLoad(rx, rz);
-            return false;
+            if (requireAllFourNeighbors) { return false; }
         }
         if (!isColumnLightReady(level, cx, cz)) {
             return false;

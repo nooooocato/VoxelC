@@ -92,11 +92,11 @@ public abstract class ClientChunkCacheMixin {
         }
         ClientChunkCache self = (ClientChunkCache) (Object) this;
         int shiftCheb = Math.max(Math.abs(newX - prevX), Math.abs(newZ - prevZ));
-        long budgetNanos = shiftCheb >= 4 ? 3_000_000L : 800_000L;
-        long startNanos = System.nanoTime();
+        boolean teleportShift = shiftCheb >= 4;
+        long startNanos = teleportShift ? 0L : System.nanoTime();
         LiveColumnArchivePolicy.forEachOutOfRangeColumnOnViewCenterShift(
                 prevX, prevZ, newX, newZ, this.voxelc$storageRadius, (cx, cz) -> {
-                    if ((System.nanoTime() - startNanos) >= budgetNanos) {
+                    if (!teleportShift && (System.nanoTime() - startNanos) >= 2_000_000L) {
                         return;
                     }
                     LevelChunk chunk = self.getChunk(cx, cz, ChunkStatus.FULL, false);

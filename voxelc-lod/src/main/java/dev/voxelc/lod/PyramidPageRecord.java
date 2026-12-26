@@ -840,8 +840,10 @@ public final class PyramidPageRecord {
                     persistedLod1QuadrantMask |= bit;
                     qd.hasPreExistingDiskData = true;
                     qd.fullLod1InRam = true;
-                    qd.persistedLod1ColMask64 = qd.populatedLod1ColMask64;
-                    qd.persistedLod1ColMaskKnown = true;
+                    if (!qd.dirty) {
+                        qd.persistedLod1ColMask64 = qd.populatedLod1ColMask64;
+                        qd.persistedLod1ColMaskKnown = true;
+                    }
                 } else {
                     persistedLod1QuadrantMask &= ~bit;
                     if (canClearPhantomQuadrants) {

@@ -759,4 +759,53 @@ final class PeriodicFlushFallbackHandoffTest {
         assertFalse(ClipDerivedChildBuilder.hasClippedQuadsInColumn(l2Partial, l2Mask, 4, 8));
         assertFalse(ClipDerivedChildBuilder.hasClippedQuadsInColumn(l2Partial, null, 4, 8));
     }
+
+    @Test
+    void orphanFallbackL1UnderDormantL2IsDetectedForReparentAndCoarsensPastR1() {
+        // Reproduces e2a-run ringMismatch: an orphan fallback L1_2M root (parent == NO_PARENT) sits under
+        // an already-DORMANT_HIDDEN L2 super-node (e.g. (-8, 4, -30) under L2 (-8, 4, -32)).
+        // hasUncoveredNonL0SubCell MUST report true so Phase 5 reparents the orphan L1_2M in-place and
+        // Phase 3 coarsens L2 cleanly once the camera moves beyond r1 + hysteresis (cheb = 30 at RD=8).
+        MultiNyPartialFlushDataSource ds = new MultiNyPartialFlushDataSource();
+        long l1Canon = PackedNodeKey.packLod0(-8, 4, -30);
+        long l1Tk = PackedNodeKey.withTier(l1Canon, ResidencyTier.L1_2M);
+        long l2Canon = PackedNodeKey.fromSection(2, -8, 4, -32);
+        long l2Tk = PackedNodeKey.withTier(l2Canon, ResidencyTier.SUPER);
+        long l1SiblingCanon = PackedNodeKey.packLod0(-7, 4, -30);
+        long l1SiblingTk = PackedNodeKey.withTier(l1SiblingCanon, ResidencyTier.L1_2M);
+
+        ds.l1Sections.add(l1Canon);
+        ds.l1Sections.add(l1SiblingCanon);
+        ds.l1Columns.add(TimelineFrame.packColumnKey(-8, -30));
+        ds.l1Columns.add(TimelineFrame.packColumnKey(-7, -30));
+        ds.superNodesReady.add(l2Canon);
+
+        PyramidResidencyCache cache = new PyramidResidencyCache();
+        cache.registerResident(
+                new UploadTicket(l2Tk, 2, 2, false, false, false, 64, 0, 1L),
+                PyramidResidencyCache.NO_PARENT, PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN, false, false);
+        cache.registerResident(
+                new UploadTicket(l1SiblingTk, 1, 0, false, false, false, 16, 0, 1L),
+                l2Tk, PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false);
+        // Orphan fallback L1_2M root (NO_PARENT) under DORMANT_HIDDEN L2:
+        cache.registerResident(
+                new UploadTicket(l1Tk, 1, 0, false, false, false, 16, 0, 2L),
+                PyramidResidencyCache.NO_PARENT, PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false);
+
+        PyramidResidencyCache.NodeEntry l2Entry = cache.entry(l2Tk);
+        assertTrue(CutSetTreeQueries.hasUncoveredNonL0SubCell(
+                l2Entry, cache, ColumnEmptyMaskView.EMPTY, ds, new PrimitiveLongHashSet(4)),
+                "DORMANT_HIDDEN L2 must detect unparented orphan fallback L1_2M root underneath it");
+
+        // Now solve at origin (0.5, 280, 0.5) with RD=8 (cheb=30 >> R1): L2 must reparent/coarsen and retire l1Tk!
+        LodDesiredField.CameraFieldInput originCam = overworldCameraAt(0.5, 0.5, 8, 64);
+        DualWatermarkPressureController.ControlDirective openDir = new DualWatermarkPressureController.ControlDirective(
+                10L, false, false, false, 64, 0, true, false, 0.1, 0.1, 1.0);
+        CutSetMaskSolver.SolvePlan plan = CutSetMaskSolver.solve(
+                10L, 1L, cache, originCam, ColumnEmptyMaskView.EMPTY, ds, openDir, 64, 3, List.of(), false, null, null);
+        boolean retiredOrReparented = plan.plannedReparents().stream().anyMatch(r -> r.childTieredKey() == l1Tk)
+                || java.util.Arrays.stream(plan.plannedRetires()).anyMatch(k -> k == l1Tk);
+        assertTrue(retiredOrReparented,
+                "Orphan fallback L1_2M at cheb=30 under DORMANT_HIDDEN L2 must be reparented or coarsened, never stranded");
+    }
 }

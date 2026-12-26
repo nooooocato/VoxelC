@@ -30,6 +30,11 @@ public final class ProbeCommand {
     private static final List<String> ALL_WATERTIGHT_SCENES = List.of(
             "submergedSeafloor", "cliffRims", "highAltitudeTurn", "lodWaterSeam", "unloadedFrontier");
 
+    private static final Set<String> KNOWN_TOP_DIRS = Set.of(
+            "voxelc-api", "voxelc-schema", "voxelc-lod", "voxelc-texture", "voxelc-shader-compiler",
+            "voxelc-core", "voxelc-adapter", "voxelc-agent", "voxelc-debug-core", "voxelc-debug-fabric",
+            "kratos", "scripts", "tools", "config", "gradle", "research");
+
     private static final List<String> RENDER_LANE_PREFIXES = List.of(
             "voxelc-schema/src/main/", "voxelc-lod/src/main/",
             "voxelc-core/src/main/", "voxelc-adapter/src/client/",
@@ -131,15 +136,53 @@ public final class ProbeCommand {
         return 0;
     }
 
-    /** Deterministically classifies changed file paths into mandatory 4-lane E2A verification tiers (non-downgradable). */
+    private static String normalizeRelPath(String rawPath) {
+        String n = rawPath.replace('\\', '/').trim();
+        while (n.startsWith("./")) {
+            n = n.substring(2);
+        }
+        while (n.startsWith("/")) {
+            n = n.substring(1);
+        }
+        return n;
+    }
+
+    private static boolean isUnknownTopLevelArea(String normalizedPath) {
+        if (normalizedPath.equals("..") || normalizedPath.startsWith("../") || normalizedPath.contains("/../")) {
+            return true;
+        }
+        int slashIdx = normalizedPath.indexOf('/');
+        if (slashIdx < 0) {
+            return false;
+        }
+        String topDir = normalizedPath.substring(0, slashIdx);
+        if (topDir.startsWith(".")) {
+            return false;
+        }
+        return !KNOWN_TOP_DIRS.contains(topDir);
+    }
+
+    /** Deterministically classifies changed file paths into mandatory 4-lane E2A verification tiers (fail-closed). */
     public static String classifyChangedPaths(List<String> rawPaths) {
-        boolean tA = false, tB = false, tC = false, tP = false;
+        boolean tA = false, tB = false, tC = false, tP = false, unknownArea = false;
         for (String p : rawPaths) {
             if (p == null || p.isBlank()) {
                 continue;
             }
-            String n = p.replace('\\', '/').trim();
-            if (n.contains("/src/test/") || n.endsWith(".md") || n.startsWith("conductor/") || n.startsWith(".agents/")) {
+            String n = normalizeRelPath(p);
+            if (n.isEmpty()) {
+                continue;
+            }
+            if (isUnknownTopLevelArea(n)) {
+                unknownArea = true;
+                tA = true;
+                tB = true;
+                tC = true;
+                tP = true;
+                continue;
+            }
+            if (n.contains("/src/test/") || n.contains("/src/testFixtures/")
+                    || n.endsWith(".md") || n.startsWith("kratos/") || n.startsWith(".agents/")) {
                 continue;
             }
             if (n.contains("VulkanSync2") || n.contains("RenderGraph") || n.contains("ResourceState")
@@ -163,26 +206,27 @@ public final class ProbeCommand {
         List<String> cmds = new ArrayList<>();
         if (!tA && !tB && !tC && !tP) {
             lanes.add("\"L0\"");
-            cmds.add("\".\\\\gradlew fastTest\"");
+            cmds.add("\"node ./scripts/run-gradle.mjs fastTest\"");
         } else {
             if (tA) {
                 lanes.add("\"T-A\"");
-                cmds.add("\".\\\\gradlew gpuSmoke\"");
+                cmds.add("\"node ./scripts/run-gradle.mjs gpuSmoke\"");
             }
             if (tB) {
                 lanes.add("\"T-B\"");
-                cmds.add("\"java tools/VoxelCDebugCli.java e2a-run\"");
+                cmds.add("\"npm run debug:cli -- e2a-run\"");
             }
             if (tC) {
                 lanes.add("\"T-C\"");
-                cmds.add("\".\\\\gradlew :voxelc-adapter:runClientSyncVal \\\"-Dvoxelc.automation=true\\\"\"");
+                cmds.add("\"node ./scripts/run-gradle.mjs :voxelc-adapter:runClientSyncVal \\\"-Dvoxelc.automation=true\\\"\"");
             }
             if (tP) {
                 lanes.add("\"T-P\"");
-                cmds.add("\"java tools/VoxelCDebugCli.java e2a-live --mode warm\"");
+                cmds.add("\"npm run debug:cli -- e2a-live --mode warm\"");
             }
         }
         return "{\"changedCount\":" + rawPaths.size()
+                + ",\"unknownAreaTriggered\":" + unknownArea
                 + ",\"T-A\":" + tA + ",\"T-B\":" + tB + ",\"T-C\":" + tC + ",\"T-P\":" + tP
                 + ",\"lanes\":[" + String.join(",", lanes) + "]"
                 + ",\"recommendedCommands\":[" + String.join(",", cmds) + "]}";

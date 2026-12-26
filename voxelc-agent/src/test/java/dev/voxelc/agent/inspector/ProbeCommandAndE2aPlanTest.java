@@ -63,16 +63,16 @@ final class ProbeCommandAndE2aPlanTest {
             Method validate = probeClass.getDeclaredMethod("validateVerdictJson", String.class, String.class);
             Method runMethod = cliClass.getMethod("run", String[].class, PrintStream.class, PrintStream.class);
 
-            // 1. e2a-plan path-glob classification (no self-downgrade)
-            String docPlan = (String) classify.invoke(null, List.of("conductor/tracks.md", "voxelc-core/src/test/java/A.java"));
-            assertTrue(docPlan.contains("\"T-A\":false") && docPlan.contains("\"T-B\":false") && docPlan.contains("\"T-C\":false"), docPlan);
+            // 1. e2a-plan path-glob classification (no self-downgrade, fail-closed on unknown dirs)
+            String docPlan = (String) classify.invoke(null, List.of("kratos/tracks.md", "voxelc-core/src/test/java/A.java"));
+            assertTrue(docPlan.contains("\"T-A\":false") && docPlan.contains("\"T-B\":false") && docPlan.contains("\"T-C\":false") && docPlan.contains("\"unknownAreaTriggered\":false"), docPlan);
 
             String shaderPlan = (String) classify.invoke(null, List.of("voxelc-core/src/main/resources/shaders/pass/blit_voxel.slang"));
             assertTrue(shaderPlan.contains("\"T-A\":true") && shaderPlan.contains("\"T-B\":true") && shaderPlan.contains("\"T-C\":false"), shaderPlan);
 
             String syncPlan = (String) classify.invoke(null, List.of(
                     "voxelc-core/src/main/java/dev/voxelc/core/rendergraph/RuntimeResourceStateTracker.java",
-                    "conductor/tracks.md"));
+                    "kratos/tracks.md"));
             assertTrue(syncPlan.contains("\"T-A\":true") && syncPlan.contains("\"T-B\":true") && syncPlan.contains("\"T-C\":true"), syncPlan);
 
             String ringPlan = (String) classify.invoke(null, List.of(

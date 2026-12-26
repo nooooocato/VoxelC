@@ -555,7 +555,31 @@ final class E2aLiveAndProbeFlowTest {
         assertEquals(Boolean.FALSE, testOnlyPlan.get("T-A"), "src/test must remain pure L0: " + testOnlyPlan);
         assertEquals(Boolean.FALSE, testOnlyPlan.get("T-B"), "src/test must remain pure L0: " + testOnlyPlan);
         assertEquals(Boolean.FALSE, testOnlyPlan.get("T-P"), "src/test must remain pure L0: " + testOnlyPlan);
+        assertEquals(Boolean.FALSE, testOnlyPlan.get("unknownAreaTriggered"), "testOnlyPlan=" + testOnlyPlan);
         assertEquals(List.of("L0"), asList(testOnlyPlan.get("lanes")), "testOnlyPlan=" + testOnlyPlan);
+
+        Map<String, Object> kratosPlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("kratos/PROTOCOL.md", "scripts/check-ledger.mjs"))));
+        assertEquals(Boolean.FALSE, kratosPlan.get("unknownAreaTriggered"), "kratos/scripts must be known: " + kratosPlan);
+        assertEquals(List.of("L0"), asList(kratosPlan.get("lanes")), "kratos/scripts must route to L0: " + kratosPlan);
+
+        Map<String, Object> unknownPlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("rogue-module/src/main/java/Rogue.java"))));
+        assertEquals(Boolean.TRUE, unknownPlan.get("unknownAreaTriggered"), "unregistered dir must fail closed: " + unknownPlan);
+        assertEquals(List.of("T-A", "T-B", "T-C", "T-P"), asList(unknownPlan.get("lanes")), "unknownPlan=" + unknownPlan);
+
+        Map<String, Object> dotSlashCorePlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("./voxelc-core/src/main/java/dev/voxelc/core/Foo.java"))));
+        assertEquals(Boolean.FALSE, dotSlashCorePlan.get("unknownAreaTriggered"), "dotSlashCorePlan=" + dotSlashCorePlan);
+        assertEquals(List.of("T-A", "T-B"), asList(dotSlashCorePlan.get("lanes")),
+                "leading ./ must not bypass RENDER_LANE_PREFIXES: " + dotSlashCorePlan);
+
+        Map<String, Object> dotSlashRoguePlan = asMap(parseJson((String) classify.invoke(
+                null, List.of("./rogue-module/Foo.java"))));
+        assertEquals(Boolean.TRUE, dotSlashRoguePlan.get("unknownAreaTriggered"),
+                "leading ./ must not bypass fail-closed unknown dir check: " + dotSlashRoguePlan);
+        assertEquals(List.of("T-A", "T-B", "T-C", "T-P"), asList(dotSlashRoguePlan.get("lanes")),
+                "dotSlashRoguePlan=" + dotSlashRoguePlan);
     }
 
     @Test

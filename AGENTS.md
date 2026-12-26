@@ -1,53 +1,30 @@
-# VoxelC Agent & Contributor Rules
+# VoxelC Agent Rules
 
-## Environment & Toolchain (OS-Agnostic)
-- **Host Shell Adaptation**: Detect the active OS/shell at runtime rather than assuming one host:
-  - *Linux / macOS (POSIX)*: `./gradlew` and `VAR=val <cmd>`.
-  - *Windows (PowerShell)*: `.\gradlew` and `$env:VAR="val"; <cmd>` — never invoke Linux `timeout <sec>` on Windows (it launches interactive `timeout.exe`).
-  - Keep machine-local hardware specs, paths, and worker-count preferences in personal agent memory or gitignored `AGENTS.local.md`, never hardcoded in shared repo docs.
-- **Toolchain**: **JDK 25** (Gradle foojay auto-provisions JDK 25; CLI tools run directly on local JDK 25). Never commit machine-local paths, secrets, or proprietary Minecraft assets.
+> 本仓库由 `kratos/` 微内核驱动——未装插件时直接按 [kratos/PROTOCOL.md](kratos/PROTOCOL.md) 执行。
 
-## Project Context & Reference Map (Load On Demand)
-- **Architecture & Decisions**: Read [conductor/index.md](conductor/index.md), [conductor/architecture-paradigms.md](conductor/architecture-paradigms.md), and [conductor/decisions/ACTIVE.md](conductor/decisions/ACTIVE.md) before architectural or multi-module work.
-- **Execution & Verification**: [conductor/workflow.md](conductor/workflow.md) is the single source of truth for outcome-milestone lifecycle, `L0`–`L4` commands, and 4-Lane E2A guardrails.
-- **Domain Guides & Skills** *(load only when relevant)*:
-  - Java (JDK 25): [conductor/code_styleguides/java.md](conductor/code_styleguides/java.md)
-  - Web Inspector JS: [conductor/code_styleguides/javascript.md](conductor/code_styleguides/javascript.md)
-  - Slang / GPU Tuning: generic `slang-shader-engineer` skill + [conductor/shader-optimization.md](conductor/shader-optimization.md)
-  - Hotfixes & Releases: [conductor/release-checklist.md](conductor/release-checklist.md)
-  - Live Render Debug & `hot-eval`: `.agents/skills/voxelc-render-debug/SKILL.md` and `java tools/VoxelCDebugCli.java --help`
-  - Autonomous Performance Hillclimbing: `.agents/skills/voxelc-hillclimb/SKILL.md`
-  - Ephemeral Math & Numerical Scratchpad *(optional Python `.venv`)*: [research/scratch/README.md](research/scratch/README.md)
-  - Multi-Model Decision Council *(user-triggered only)*: `.agents/skills/voxelc-council/SKILL.md`
+## 1. 环境与本机隔离
+- **跨 OS 适配**：POSIX 用 `./` 与 `VAR=val <cmd>`；Windows PowerShell 用 `.\` 与 `$env:VAR="val"; <cmd>`（禁在 Windows 调用交互式 `timeout`）。Gradle 统一优先走 `node ./scripts/run-gradle.mjs <tasks...>`（跨 OS + 跨工作树排他锁 + 自动读取 `AGENTS.local.md` JDK 25）；单文件 `tools/*.java` CLI 优先走 `node ./scripts/run-java.mjs tools/VoxelCDebugCli.java <args...>`。
+- **工具链**：**JDK 25**（`--release 25`，JBR 25 + DCEVM 热重载兼容）+ Gradle `9.8.2`（`foojay`）+ Minecraft `26.3` Fabric（Renderpearl Vulkan 1.2+）+ Slang（`slang-java`）+ LWJGL `3.4.3` / KTX2 + Node.js 轻量治理层（`oxlint` / `jscpd`）。本机 `JAVA_HOME`、GPU/线程配额与临时产物只放 `.gitignore` 的 `AGENTS.local.md` 与 `.work/`，严禁写入共享文档。
 
-## Collaboration & Engineering Mindset (Guiding Principles)
-- **Align Before Big Moves**: Before non-trivial, ambiguous, or structurally risky changes—or if you spot a flawed premise or a cleaner cross-layer design—pause briefly to share your understanding and trade-offs. Keep small, clear fixes fast and lightweight.
-- **Autonomous Depth, Honest Escalation & 2-Fix Circuit-Breaker**: Once aligned, investigate and iterate independently using real evidence (logs, captures, live ISA, headless traces, disposable scripts). If the same state machine, concurrency race, or failure symptom fails to converge after **2** consecutive `fix` attempts, **stop stacking boolean guards/flags**—write a deterministic state-machine or concurrent fuzz judge (`L0`/`L1.5`, e.g., `PyramidPageLifecycleFuzzTest`) or pause to align the state-transition table before a 3rd attempt. Also stop and escalate whenever measured data proves a spec/threshold is physically invalid or dominated by external noise (GC STW, vanilla server, OS jitter). Never game a metric.
-- **Outside Judges Over Assumptions**: Treat "compiles" or "mocks pass" as necessary, not sufficient. Prefer fast, repeatable outside judges (`L1.5` headless `.vctrace` replay, `VoxelCDebugCli hot-eval`, `ShaderStaticMetricsReportTest`, real `L3` GPU captures) and inspect actual outputs.
-- **Keep Rules Clean & Layered (SSOT)**: Volatile numeric gate thresholds and CLI presets live strictly in the active track's `spec.md` and executable evaluator—reference them rather than copying numbers across global docs.
+## 2. 渐进加载入口（规则见 `PROTOCOL.md §1`）
+- **L0**：[PROTOCOL.md](kratos/PROTOCOL.md) → [tracks.md](kratos/tracks.md) + [ACTIVE.md](kratos/decisions/ACTIVE.md) + [knowledge/index.md](kratos/knowledge/index.md)
+- **L1**：[BACKLOG.md](kratos/BACKLOG.md)（待办与待验证项，按需读）、[product.md](kratos/product.md)（现状与品味基线）、[tech-stack.md](kratos/tech-stack.md)（10 模块边界与真相源）、[product-ambitions.md](kratos/product-ambitions.md)（远期路线，仅防焊死、禁抢跑）
+- **专有 SOP 挂载槽**：
+  - [shader-optimization.md](kratos/guides/shader-optimization.md) — 触发时机：编写/重构/调优 `.slang` 着色器，或使用 `kratos-hillclimb` 跑 `hot-eval` / `ShaderStaticMetricsReportTest` / `replayTrace` 单变量爬山时加载。
+  - [release-checklist.md](kratos/guides/release-checklist.md) — 触发时机：处理 `main` 紧急热修、配置发布 CI 或打包 3-OS 发行 JAR 时加载。
+  - [voxelc-render-debug](.agents/skills/voxelc-render-debug/SKILL.md) — 触发时机：执行 Vulkan 闭环渲染排障、像素 X 光、热重载、`VoxelCDebugCli` 场景测试或 `L3` / `L3-perf` 四轨真机 GPU 验真时加载。
 
-## Hard Architectural & Contract Guardrails
-Mechanically enforced by `ArchitectureBoundaryGuardTest`, `ShaderStructLayoutParityTest`, and `pmdBlocking`:
+## 3. 工程底线（完整 10 模块拓扑见 `kratos/tech-stack.md`）
+- **10 模块硬边界与零发布泄漏**：由 `ArchitectureBoundaryGuardTest`、`IntraModulePackageCycleGuardTest`、`ReleaseJarPurityTest` 与 `pmdBlocking` 机械拦截：`voxelc-api` 独进 `-Xbootclasspath/a`（`voxelc-schema` 永不进），`voxelc-core` 零 MC/Fabric/OpenCL/LZ4/`voxelc-lod`/Refux，`voxelc-debug-*` 在发布 `voxelc.jar` 中严守 `0 B`，`VulkanSync2`（及 `Sync2BarrierEmitter`）外严禁裸调 `vkCmdPipelineBarrier*`。
+- **冻结 GPU 二进制契约**：修改 `shaders/common/v2_types.slang` 或 `std430`/`std140` 布局须同步更新 SPIR-V `ArrayStride` 与序列化契约测试（`L1 contractTest`）。
+- **Zero Bonsai 与拆分纪律**：新抽象在同一 Track 端到端接通并清理旧路径，不留 `0`-caller 空壳；`>= 800L`（`600–799L` 观察）由 `repoAtlas` 软提示。触及 `>= 1,000L` 可变有状态控制器前先拆纯无状态求解器；对 **`>= 1,500L` 核心控制器**（`VclodV5Codec`、`VmaRegionArena`、`CutSetMaskSolver`、`VclodPyramidDiskStore`、`ClientFramePipeline`、`VclodRegionDiskCache`），每次修改须保持**净 `<= 0` LOC**。
+- **全量 `512c` + Full Overworld Y（`-4..19`）Fuzz 边界**：LOD / 流式 / 驻留改动严禁仅凭短距单层 Fuzz 放行，须经 `Full512cSkySliceQuiescenceTest` 与 `Fine1mLruDowngradePreserves2mTerrainTest` 锚定。
+- **动态指标 SSOT**：易变数值门槛仅驻留活跃 Track `spec.md` 与 `tools/E2aGateThresholds.java`（CI `[GATE-EDIT]` 守卫），严禁跨文档复读。
 
-| Module | Allowed Dependencies & Strict Boundaries |
-| :--- | :--- |
-| **`voxelc-api`** | JDK 25 stdlib only (`dev.voxelc.api`, `HostGraphicsPort`/`HostClientPort`, immutable contracts; sole module on `-Xbootclasspath/a`). Zero MC, Fabric, LWJGL, JOML, SLF4J, LZ4, or internal module deps. |
-| **`voxelc-schema`** | Zero-dependency pure JDK 25 shared binary layout, world-flag, meshing, section-view, and visibility primitives (`dev.voxelc.schema.*`). Strictly **never** placed on `-Xbootclasspath/a`. Zero external or internal module deps (not even `voxelc-api` or SLF4J). |
-| **`voxelc-lod`** | Pure JDK 25 LOD downsampling, `.vclod5` codecs/storage (behind 2-method `BlockCompressor` SPI), and `HeadlessMcaBakerMain` (`dev.voxelc.lod.*`). Depends strictly on `voxelc-api`, `voxelc-schema`, and `slf4j-api` ONLY. Zero Vulkan, LWJGL, JOML, MC, Fabric, LZ4, `voxelc-core`, or `voxelc-adapter` deps. |
-| **`voxelc-texture`** | `voxelc-api`, `lwjgl-ktx`/`lwjgl-core`, SLF4J only. Zero Vulkan/VMA/JOML/MC/Fabric/schema/lod/core/compiler/adapter/agent deps. |
-| **`voxelc-shader-compiler`** | Standalone compiler module. Zero Vulkan/LWJGL/JOML/MC/Fabric/other VoxelC module deps. Confine `io.github.refux.slang` to `dev.voxelc.compiler.backend.refux`. |
-| **`voxelc-core`** | `voxelc-api` + `voxelc-schema` + `voxelc-shader-compiler` only. Zero MC/Mojang/Fabric/OpenCL/LZ4/`voxelc-lod`/adapter/texture/agent/Refux imports; all host data crosses ports/DTOs. No direct `vkCmdPipelineBarrier*` outside `VulkanSync2` (and `Sync2BarrierEmitter`). |
-| **`voxelc-adapter`** | Thin Mixin & host I/O edge behind `ClientFrameLifecycleBridge` and host ports (injects `Lz4BlockCompressor` into `voxelc-lod`). Confine `com.mojang.renderpearl.backend.vulkan.*` to `dev.voxelc.adapter.backend.vulkan` and `@Mixin`/`@Accessor` in `dev.voxelc.adapter.mixin`. No OpenCL/agent/Refux deps. |
-| **`voxelc-agent`** | Standalone `-javaagent`: `voxelc-api` + JDK 25 APIs only (no JFR, LWJGL, JOML, SLF4J, schema, lod, core, or adapter). |
-| **`voxelc-debug-core` / `voxelc-debug-fabric`** | Dev-only harness (**`0 B` in release `voxelc.jar`**). `debug-core` has zero MC/Fabric deps; `debug-fabric` has zero direct `com.mojang.renderpearl.backend.vulkan.*` imports. |
-
-- **Frozen GPU Binary Contracts**: Never alter `std430`/`std140` layouts (`shaders/common/v2_types.slang` and Java counterparts) or shared `shaders/common/` helpers without updating matching SPIR-V `ArrayStride` and serialization parity tests. Reuse `shaders/common/` helpers and `voxelc-core` `testFixtures` (`dev.voxelc.testutil.*`).
-- **Invariants Over Line Counts (`>= 1,000L` Extract-First & `>= 1,500L` Net `<= 0` LOC Rule)**: Do not impose hard file line caps or split cohesive pure tables/codecs purely to chase LOC metrics. Files `>= 800` lines (`600–799` watchlist) are surfaced as a soft review warning in `build/reports/atlas/large-files.md`; anti-bloat is enforced mechanically by `ArchitectureBoundaryGuardTest`, blocking method-level PMD, and `jscpd < 3%`. Before adding new features or control-plane branches to a **mutable, locked, or lifecycle-owning controller `>= 1,000` lines**, extract a pure stateless solver or explicit state-record object first; for **`>= 1,500`-line stateful core controllers** (`VclodV5Codec`, `VmaRegionArena`, `CutSetMaskSolver`, `VclodPyramidDiskStore`, `ClientFramePipeline`, `VclodRegionDiskCache`), every modifying PR/commit MUST maintain a **net `<= 0` LOC delta** on that file by extracting cohesive single-responsibility stateless helpers (with `L0` unit tests) first.
-- **Swarm Anti-Regression — Single-Writer Coupled State Machines**: Directory disjointness is not state-machine orthogonality. Any task touching two or more of `CutSetMaskSolver` (control decisions), `VclodRegionDiskCache` (async I/O & cache lifecycle), and `VmaRegionArena` (`N+3` VRAM residency) MUST run serially under one owner agent paired with `ResidencyFuzzOracle`—never split across parallel worktree agents for blind merge. Restrict parallel swarm workers to pure stateless codecs, offline/debug tools (`tools/`, `voxelc-debug-*`), standalone tables/docs, or fixed-interface independent Slang passes.
-- **Swarm Anti-Regression — Full `512c` + Full Overworld Y (`-4..19`) Fuzz Boundary**: Never sign off LOD/streaming/residency changes on short-range (`24c..128c`) or single-slice (`sy=4..4`) fuzz alone. Boundary coverage MUST span `horizonRadiusChunks = 512` and full overworld `minSecY = -4..maxSecY = 19`, anchored by `Full512cSkySliceQuiescenceTest` (`3,217` persisted `LOD 4` pages, empty `ny = +1`, 120 quiescent frames with `0` async loads / `0` evictions / `hasPendingWork() == false`) and `Fine1mLruDowngradePreserves2mTerrainTest` (`fine1m` eviction folds to `2m` in-place preserving 63 `2m` terrain chunks and `PyramidPageRecord` parity).
-
-## Verification Cadence (Summary — Full Commands in `conductor/workflow.md`)
-- **Fast inner loops (`< 1s`–`5s`)**: `./gradlew :<module>:fastTest` (`L0`), `./gradlew replayTrace` or direct `@argfile` (`L1.5` headless streaming/arena trace), and `java tools/VoxelCDebugCli.java hot-eval` (warm-client `.slang` loop).
-- **Pre-commit GPU-free gate**: `./gradlew build` (`L0 fastTest` + `L1 contractTest` + `L2 integrationTest` + `pmdBlocking`) + 10-module `npx jscpd < 3%`.
-- **Real-GPU (`L3`, 4 physically isolated lanes)**: `gpuSmoke` (Lane 1), `runClientVvl` + `e2a-run` / `liveGpuCheck` (Lane 2), `runClientSyncVal` (Lane 3), and VVL-free `runClientWithAgent` + `e2a-live` (Lane 4, **sole valid lane for FPS / host-RT performance**).
-- **Atlas & Coverage (`L4`, on-demand)**: `./gradlew repoAtlas` before new tracks, major refactors, or reviews; `./gradlew coverageReport` at phase/review checkpoints (`>80%` radar on Tier-1 pure logic; JaCoCo stays OFF during daily `fastTest`/`integrationTest`).
+## 4. Swarm 与多工作树并发纪律
+- **三类资源槽隔离**：
+  - **`LLM-IO` 槽**（`coder` / `red-tester` / 只读 `recon` / 纯静态审）：宽并发；写手独占 `workspace: "share"`，守**一文件一写手**与**薄验证禁令**（仅跑无锁快检如 `npm run check:ledger` / `npm run lint:js` / `npm run test:scripts`，禁跑全量 Gradle 构建、`verify`、`coverageReport` 或实机 GPU 客户端）。
+  - **`CPU-Build` 槽**（单轨 `integrator` / 动态 `e2a-verifier` / 本机自测 `toolsmith`）：**硬 1 槽独占 `workspace: "inherit"`** 与共享 Gradle 缓存，统一经 `node ./scripts/run-gradle.mjs` 串行压合与验绿；`integrator` 严禁替代独立冷 `e2a-verifier`。
+  - **`GPU-Env` 槽**（`gpuSmoke` / `runClientVvl` / `runClientSyncVal` / `runClientWithAgent` / `VoxelCDebugCli`）：**硬 1 槽跨工作树互斥**（`~/.voxelc/gpu-client.lock`），每轮结束必执行 `VoxelCDebugCli shutdown` 验证零孤儿 JVM。
+- **耦合状态机单写者红线**：目录互斥不等于状态机正交——凡同时触及 `CutSetMaskSolver`、`VclodRegionDiskCache`、`VmaRegionArena` 中两处及以上的任务**必须单写者串行 + `ResidencyFuzzOracle`**，严禁拆给并行 worktree 盲合；并行写手仅限纯无状态编解码器、`tools/`/`voxelc-debug-*`、独立表/文档或接口冻结的独立 Slang Pass。
+- **单写者账本、锁测与精简编排**：并行写手禁改 `kratos/{PROTOCOL,tracks,BACKLOG,product,tech-stack}.md`、`kratos/decisions/ACTIVE.md`、`kratos/knowledge/index.md`、`tracks/<id>/plan.md`、根 `settings.gradle`/`build.gradle`/`package.json` 及本轨 `[red_lock]` 锁测文件；`< 600` LOC 或不足 3 个独立文件域的短轨优先走 3 席精简流水线（1 冷红测 → 1 `inherit` 实装 → 1 独立冷验）；合入或确认废弃后才 `swarm kill`。

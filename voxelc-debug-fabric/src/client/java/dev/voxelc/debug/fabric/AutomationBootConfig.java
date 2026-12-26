@@ -227,7 +227,7 @@ public record AutomationBootConfig(
                 : 0;
         long rawIdleThrottleFps = parseLongProp(props, PROP_IDLE_THROTTLE_FPS, DEFAULT_IDLE_THROTTLE_FPS);
         int idleThrottleFps = IdleFpsThrottle.normalizeIdleFps(
-                (int) Math.clamp(rawIdleThrottleFps, IdleFpsThrottle.MIN_IDLE_FPS, IdleFpsThrottle.MAX_IDLE_FPS));
+                Math.clamp(rawIdleThrottleFps, IdleFpsThrottle.MIN_IDLE_FPS, IdleFpsThrottle.MAX_IDLE_FPS));
         boolean uncapFps = Boolean.parseBoolean(props.getProperty(PROP_UNCAP_FPS, "false").trim());
         return new AutomationBootConfig(
                 automation, autoWorld, explicitWorld, width, height, buildStamp,

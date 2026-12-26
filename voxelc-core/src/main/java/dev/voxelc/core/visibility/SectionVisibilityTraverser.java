@@ -387,18 +387,17 @@ public final class SectionVisibilityTraverser {
                 cachedMutationVersion = ver;
                 return;
             }
-            if (!samePos && Math.abs(dx) <= 2 && Math.abs(dy) <= 2 && Math.abs(dz) <= 2) {
-                if (ver == cachedMutationVersion
-                        || arena.applyMutationDeltasToWindow(
-                                cachedMutationVersion, cachedWinMinX, cachedWinMinY, cachedWinMinZ,
-                                WINDOW_DIM_XZ, WINDOW_DIM_Y, slotWindow)) {
-                    shiftAndRefreshBoundary(arena, winMinX, winMinY, winMinZ, dx, dy, dz);
-                    cachedMutationVersion = ver;
-                    cachedWinMinX = winMinX;
-                    cachedWinMinY = winMinY;
-                    cachedWinMinZ = winMinZ;
-                    return;
-                }
+            if (!samePos && Math.abs(dx) <= 2 && Math.abs(dy) <= 2 && Math.abs(dz) <= 2
+                    && (ver == cachedMutationVersion
+                            || arena.applyMutationDeltasToWindow(
+                                    cachedMutationVersion, cachedWinMinX, cachedWinMinY, cachedWinMinZ,
+                                    WINDOW_DIM_XZ, WINDOW_DIM_Y, slotWindow))) {
+                shiftAndRefreshBoundary(arena, winMinX, winMinY, winMinZ, dx, dy, dz);
+                cachedMutationVersion = ver;
+                cachedWinMinX = winMinX;
+                cachedWinMinY = winMinY;
+                cachedWinMinZ = winMinZ;
+                return;
             }
         }
         Arrays.fill(slotWindow, CELL_AIR);

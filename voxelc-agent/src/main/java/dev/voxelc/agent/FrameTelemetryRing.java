@@ -29,7 +29,7 @@ public final class FrameTelemetryRing {
     public void record(FrameTelemetryRecord record) {
         Objects.requireNonNull(record, "record");
         long seq = sequence.getAndIncrement();
-        slots.set((int) Math.floorMod(seq, CAPACITY), record);
+        slots.set(Math.floorMod(seq, CAPACITY), record);
     }
 
     /**
@@ -42,7 +42,7 @@ public final class FrameTelemetryRing {
         if (count <= 0L) {
             return Optional.empty();
         }
-        return Optional.ofNullable(slots.get((int) Math.floorMod(count - 1L, CAPACITY)));
+        return Optional.ofNullable(slots.get(Math.floorMod(count - 1L, CAPACITY)));
     }
 
     /**
@@ -64,7 +64,7 @@ public final class FrameTelemetryRing {
         long start = end - count;
         List<FrameTelemetryRecord> out = new ArrayList<>(count);
         for (long seq = start; seq < end; seq++) {
-            FrameTelemetryRecord sample = slots.get((int) Math.floorMod(seq, CAPACITY));
+            FrameTelemetryRecord sample = slots.get(Math.floorMod(seq, CAPACITY));
             if (sample != null) {
                 out.add(sample);
             }

@@ -41,7 +41,7 @@
 
 ### 4.4 提交、阶段冷验与终局停等
 - **原子提交与交接**：Milestone 代码与 `plan.md` 合一提交（摘要附正文或 `git notes`；并行写手禁碰治理文件，由合流员提交代码后主线独立提交 `plan.md`）。每 Phase 末由独立冷上下文验真（涉真 GPU 必须派有执行能力的 `self` 子代理，严禁派只读 `research`），通过后在 `plan.md` 补交接快照、持久证据锚点（`HEAD` SHA、可重跑命令/退出码与 1 行摘要）与 `[checkpoint: <7-char-sha>]`（取已验代码 commit）并单独提交 `plan.md`（**不 `--amend` 已验代码 commit**）。
-- **终局审查与前置手测**：中间 Phase 自动推进；Final Phase 门禁全绿后切入全轨 `<track_base>..HEAD` 冷 6 轴审查（契约与放弃清单 / Zero Bonsai / 边界与结构 / 正确并发与安全 / 品味 / 外部裁判反作弊），停等人类签字。若签了 `L3` 放弃清单或涉显著视觉改动需前置手测，先过 Phase 冷验交人类手测（打回修复后须交还人类复测确认，或经其同意合并至终局签字）再进终局审查。
+- **终局审查、零源码视觉试吃与前置手测**：中间 Phase 自动推进；Final Phase 门禁全绿后切入全轨 `<track_base>..HEAD` 冷 6 轴审查（契约与放弃清单 / Zero Bonsai / 边界与结构 / 正确并发与安全 / 品味 / 外部裁判反作弊）；涉渲染、着色器、LOD/流式或世界/资源包生命周期改动时，按 [visual-playtest.md](guides/visual-playtest.md) 加跑零源码黑盒视觉试吃（独立冷多模态 `self` 子代理真眼消化截图、仅回传三态纯文本摘要与报告路径，禁污染主会话缓存），合流停等人类签字。若签了 `L3` 放弃清单或人类要求前置手测，先过 Phase 冷验交人类手测（打回修复后须交还人类复测确认，或经其同意合并至终局签字）再进终局审查。
 - **审前收尾与修复重停**：
   - 进终局停等前可先独立提交收净本轨零分叉确定性手尾（禁改契约/品味/分叉/锁测或轨外代码，轨外入 `BACKLOG` 候选），顶层人话交代、附录列明账与 SHA。
   - 收尾与审后修复须守 §4.2 红绿 TDD；超出原 `spec.md` 的大改建议另开短轨，属原 `spec.md` 欠账禁正常完结归档（须追加正式 Phase 或标 `Superseded` 结转）；审后累计 `> 2` 轮或达重构体量强制回流。
@@ -58,7 +58,7 @@
 <!-- 全套外部裁判已接通；变更面路由用 npm run e2a:plan -- --base <sha> -->
 - `L0` 快速单测：`npm run check:ledger && node ./scripts/run-gradle.mjs fastTest && npm run test:scripts`
 - `L1` 契约/边界：`node ./scripts/run-gradle.mjs contractTest`
-- `L1.5` 无头仿真/外置裁判 *(可选)*：`node ./scripts/run-gradle.mjs replayTrace`（单次构建后可亚秒直跑 `java --add-modules=jdk.incubator.vector @voxelc-debug-core/build/trace-classpath.argfile dev.voxelc.debug.core.trace.StreamingTraceCli`）
+- `L1.5` 无头仿真/外置裁判 *(可选；含 `2.5 ms` CPU 计时门禁，须独立运行，禁与全量并发测试抢核)*：`node ./scripts/run-gradle.mjs replayTrace`（单次构建后可亚秒直跑 `java --add-modules=jdk.incubator.vector @voxelc-debug-core/build/trace-classpath.argfile dev.voxelc.debug.core.trace.StreamingTraceCli`）
 - `L2` 集成/静态分析/格式化：`npm run verify`（串联 `check:ledger` + `lint:js`〔`oxlint`〕+ `test:scripts` + `node ./scripts/run-gradle.mjs check`〔`fastTest` + `contractTest` + `integrationTest` + `pmdBlockingMain`/`pmdBlockingClient`/`pmdBlockingTools`〕+ `radar:dup`〔10 模块+`tools/` 生产源 `jscpd <= 1.5%`〕）
 - `L3` 实机/端到端黑盒 *(Lane 1/2/3，与 `L3-perf` 物理隔离)*：`node ./scripts/run-gradle.mjs gpuSmoke`（Lane 1 无头真 GPU SyncVal+VVL+ISA）+ `npm run debug:cli -- e2a-run --nonce <uuid> && npm run e2a:verify-verdict -- build/reports/e2a/e2a_verdict.json --nonce <uuid>`（Lane 2 `runClientVvl` 视觉/时序/0-VVL）+ `node ./scripts/run-gradle.mjs :voxelc-adapter:runClientSyncVal "-Dvoxelc.automation=true"`（Lane 3 `VoxelC::*` SyncVal 同步冒险）
 - `L3-perf` 纯净性能 *(Lane 4，物理隔离：VVL/DebugAllocator/VSync/FPS 上限全关)*：`npm run debug:cli -- e2a-live --mode warm --nonce <uuid> && npm run e2a:verify-verdict -- build/reports/e2a/e2a_live_verdict.json --nonce <uuid>`（诚实三态裁决 `PASS`/`FAIL`/`INCONCLUSIVE_HOST_NOISE`，阈值受 CI `[GATE-EDIT]` 守卫）

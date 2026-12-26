@@ -336,7 +336,7 @@ public final class SignedDiffRenderer {
                 float cVal = VisualDiffOracle.sanitizeDepth(cd[idx]);
                 float rVal = VisualDiffOracle.sanitizeDepth(rd[idx]);
                 float diff = Math.abs(cVal - rVal);
-                int intensity = Math.clamp((int) Math.round(Math.min(1.0f, diff * 10.0f) * 255.0f), 0, 255);
+                int intensity = Math.clamp(Math.round(Math.min(1.0f, diff * 10.0f) * 255.0f), 0, 255);
                 boolean inv = VisualDiffOracle.isDepthInversion(cVal, rVal, input.depthDeltaThreshold());
                 int argb = inv
                         ? (0xFF000000 | (intensity << 16) | intensity)

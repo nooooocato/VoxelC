@@ -890,15 +890,15 @@ public final class WorldSectionResidencyTable {
         }
         int readmitted = 0;
         for (int i = 0; i < keys.length && readmitted < maxCount; i++) {
-            if (slotOccupancy[i] == SLOT_OCCUPIED && states[i] == STATE_PRESSURE_EVICTED) {
-                if (predicate == null || predicate.test(keys[i])) {
-                    pressureEvictedCount--;
-                    states[i] = STATE_DIRTY;
-                    dirtyFlags[i] = (byte) ((dirtyFlags[i] & 0xFF) | DIRTY_GEO);
-                    generations[i] = ++nextGeneration;
-                    addDirtySlot(i);
-                    readmitted++;
-                }
+            if (slotOccupancy[i] == SLOT_OCCUPIED
+                    && states[i] == STATE_PRESSURE_EVICTED
+                    && (predicate == null || predicate.test(keys[i]))) {
+                pressureEvictedCount--;
+                states[i] = STATE_DIRTY;
+                dirtyFlags[i] = (byte) ((dirtyFlags[i] & 0xFF) | DIRTY_GEO);
+                generations[i] = ++nextGeneration;
+                addDirtySlot(i);
+                readmitted++;
             }
         }
         return readmitted;

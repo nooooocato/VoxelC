@@ -33,5 +33,6 @@
 
 ## 4. 机器难检的既定架构约定
 - **闭域穷举 vs 开域冷编译**：`<= 64` 项编译期有限域（`EngineGraphResource`/`Set2Binding`/`ComputePassId`/`ConfigKey`/`FrameFlagBit`/`BlockStateFlagBit`）一律用 `enum` 序数原语数组 + `long` 位掩码 + 无 `default` 穷举 `switch`；无界外部规则仅在冷重载边由 `Gson` 编译为稠密原语 SoA 后即弃，严禁在热路径留 `Map<String, Object>` 或落盘代码生成（`build/generated`/APT）。
+- **JDK 25 冷热路径分流（格式与脏写法交机械门禁）**：版式统一由 `Spotless`（`google-java-format` AOSP）、脏写法由 `javac -Xlint -Werror` 与 `config/pmd/ci-blocking-ruleset.xml` 拦截；冷路径/契约/`voxelc-agent`/`tools/` 优先使用 JDK 25 原生特性（`record`、`sealed` + 无 `default` 穷举 `switch`、`Class-File API`、`ScopedValue`、`FFM`），渲染/LOD 每帧热循环则以零堆分配与原语 SoA 优先，禁为“现代感”引入 `Stream`、装箱或临时对象分配。
 - **语言与开源卫生**：代码注释、Javadoc、提交信息与 `README.md` 保持英文，并同步维护中文 `README_zh.md`；MIT 许可（`github.com/nooooocato/VoxelC`），严禁提交本机路径、密钥或 Minecraft 专有资产。
 - **硬件与热路径细则按需读卡**：硅片 ISA / `GP104` 边界见 [vulkan-silicon-and-isa.md](knowledge/vulkan-silicon-and-isa.md)，`Set 0` ABI 与保留槽见 [set0-abi-and-rendergraph.md](knowledge/set0-abi-and-rendergraph.md)，Adapter FSM 与主线程配速见 [host-pacing-lod-and-adapter-fsm.md](knowledge/host-pacing-lod-and-adapter-fsm.md)。

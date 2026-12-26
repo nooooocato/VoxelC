@@ -11,6 +11,7 @@
 - **L1**：[BACKLOG.md](kratos/BACKLOG.md)（待办与待验证项，按需读）、[product.md](kratos/product.md)（现状与品味基线）、[tech-stack.md](kratos/tech-stack.md)（10 模块边界与真相源）、[product-ambitions.md](kratos/product-ambitions.md)（远期路线，仅防焊死、禁抢跑）
 - **专有 SOP 挂载槽**：
   - [shader-optimization.md](kratos/guides/shader-optimization.md) — 触发时机：编写/重构/调优 `.slang` 着色器，或使用 `kratos-hillclimb` 跑 `hot-eval` / `ShaderStaticMetricsReportTest` / `replayTrace` 单变量爬山时加载。
+  - [visual-playtest.md](kratos/guides/visual-playtest.md) — 触发时机：涉渲染/着色器/LOD/流式/世界或资源包生命周期的 Track 进入终局审查前，由独立冷 `playtester` 执行零源码黑盒视觉试吃时加载。
   - [release-checklist.md](kratos/guides/release-checklist.md) — 触发时机：处理 `main` 紧急热修、配置发布 CI 或打包 3-OS 发行 JAR 时加载。
   - [voxelc-render-debug](.agents/skills/voxelc-render-debug/SKILL.md) — 触发时机：执行 Vulkan 闭环渲染排障、像素 X 光、热重载、`VoxelCDebugCli` 场景测试或 `L3` / `L3-perf` 四轨真机 GPU 验真时加载。
 

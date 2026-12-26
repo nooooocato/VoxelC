@@ -355,10 +355,8 @@ final class RadialDirtyBucketIndex {
             long key = keyArr[idx];
             int sx = PackedNodeKey.originSectionX(key);
             int sz = PackedNodeKey.originSectionZ(key);
-            if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxChebDist) {
-                if (++matched >= stopAt) {
-                    return matched;
-                }
+            if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxChebDist && ++matched >= stopAt) {
+                return matched;
             }
         }
         return matched;
@@ -379,10 +377,8 @@ final class RadialDirtyBucketIndex {
             long key = keyArr[idx];
             int sx = PackedNodeKey.originSectionX(key);
             int sz = PackedNodeKey.originSectionZ(key);
-            if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxChebDist) {
-                if (++matched >= stopAt) {
-                    return matched;
-                }
+            if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxChebDist && ++matched >= stopAt) {
+                return matched;
             }
         }
         return matched;

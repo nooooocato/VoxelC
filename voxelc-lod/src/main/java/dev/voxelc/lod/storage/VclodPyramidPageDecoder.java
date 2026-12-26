@@ -382,13 +382,12 @@ final class VclodPyramidPageDecoder {
             int mcCount = scratch.entryGeneralQuadCount(i);
             int entryLod = scratch.entryLod(i);
             int fullOpaque8 = scratch.entryFullOpaque8(i) & 0xFF;
-            if (vqCount <= 0 && mcCount <= 0) {
-                // Preserve LOD 1 buried solid stubs (0xFF) and persisted interior air tombstones (0x00)
-                // across warm RMW merges so column-atomic continuity is never lost on sibling updates.
-                if (entryLod != 1 || PackedNodeKey.nodeShift(nk) != 0
-                        || (fullOpaque8 != 0xFF && fullOpaque8 != 0x00)) {
-                    continue;
-                }
+            // Preserve LOD 1 buried solid stubs (0xFF) and persisted interior air tombstones (0x00)
+            // across warm RMW merges so column-atomic continuity is never lost on sibling updates.
+            if (vqCount <= 0 && mcCount <= 0
+                    && (entryLod != 1 || PackedNodeKey.nodeShift(nk) != 0
+                            || (fullOpaque8 != 0xFF && fullOpaque8 != 0x00))) {
+                continue;
             }
             int[] vq = new int[vqCount * 2];
             int vOff = scratch.entryVoxelByteOffset(i);

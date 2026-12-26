@@ -973,10 +973,9 @@ public final class CutSetMaskSolver {
                         pendingWork[0] = true;
                         return false;
                     }
-                    if (cache.isResident(childTiered) || uploadedKeySet.contains(childTiered)) {
-                        if (!containsKey(retireSet, childTiered)) {
-                            return false;
-                        }
+                    if ((cache.isResident(childTiered) || uploadedKeySet.contains(childTiered))
+                            && !containsKey(retireSet, childTiered)) {
+                        return false;
                     }
                     if (childShift > 0 && hasFallback) {
                         if (cov == L0Coverage.NONE && outHandoffRetires != null

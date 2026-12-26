@@ -578,13 +578,6 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         return new PreEncodedPage(lodLevel, pageX, pageZ, out, gated.hasFine1m());
     }
 
-    /**
-     * Appends a pre-encoded {@code 28 B v5 header + LZ4 compressed payload} produced by the
-     * isolated child-JVM {@code .mca} baker directly into the active single-writer mapped segment
-     * (zero re-compression, zero Windows {@code ERROR_USER_MAPPED_FILE}).
-     *
-     * @return compressed payload bytes appended, or {@code 0} if rejected by geometry epoch / store closed
-     */
     /** Appends a {@link PreEncodedPage} and accounts for {@code fine1m} disk writes and LRU eviction. */
     public int appendPreEncodedPage(PreEncodedPage page) throws IOException {
         Objects.requireNonNull(page, "page");
@@ -592,6 +585,13 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 page.lodLevel(), page.pageX(), page.pageZ(), page.v5HeaderAndCompressedPayload(), page.containsFine1m());
     }
 
+    /**
+     * Appends a pre-encoded {@code 28 B v5 header + LZ4 compressed payload} produced by the
+     * isolated child-JVM {@code .mca} baker directly into the active single-writer mapped segment
+     * (zero re-compression, zero Windows {@code ERROR_USER_MAPPED_FILE}).
+     *
+     * @return compressed payload bytes appended, or {@code 0} if rejected by geometry epoch / store closed
+     */
     public int appendPreEncodedPage(
             int lodLevel, int pageX, int pageZ, byte[] v5HeaderAndCompressedPayload) throws IOException {
         return appendPreEncodedPageInternal(lodLevel, pageX, pageZ, v5HeaderAndCompressedPayload, false);

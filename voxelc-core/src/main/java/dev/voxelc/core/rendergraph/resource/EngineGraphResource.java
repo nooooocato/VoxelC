@@ -459,11 +459,10 @@ public enum EngineGraphResource {
                             "Duplicate Set 0 binding " + res.set0Binding + ": " + table[res.set0Binding] + ", " + res);
                 }
                 table[res.set0Binding] = res;
-                if (res.storageClass == StorageClass.ARENA_POOL) {
-                    if (res.arenaPoolId == null || !seenPools.add(res.arenaPoolId)) {
-                        throw new IllegalStateException(
-                                "Duplicate or null ArenaPoolId in Set 0 for " + res + ": " + res.arenaPoolId);
-                    }
+                if (res.storageClass == StorageClass.ARENA_POOL
+                        && (res.arenaPoolId == null || !seenPools.add(res.arenaPoolId))) {
+                    throw new IllegalStateException(
+                            "Duplicate or null ArenaPoolId in Set 0 for " + res + ": " + res.arenaPoolId);
                 }
             }
         }

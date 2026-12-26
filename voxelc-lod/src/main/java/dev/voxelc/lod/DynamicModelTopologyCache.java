@@ -205,11 +205,9 @@ public final class DynamicModelTopologyCache {
             int key = Stream1BskRules.computeCrossPlaneSurvivalKey(0, maxSpan >= 0.75f, config);
             return new Entry(ModelPrototype.CROSS, key, false, true);
         }
-        if (cutoutCount == n && diagonalCount == 0 && (n == 4 || n == 8)) {
-            if (cardinalCount == 0) {
-                int key = Stream1BskRules.computeCropPlaneSurvivalKey(0, config);
-                return new Entry(ModelPrototype.CROP_GRID, key, false, false);
-            }
+        if (cutoutCount == n && diagonalCount == 0 && (n == 4 || n == 8) && cardinalCount == 0) {
+            int key = Stream1BskRules.computeCropPlaneSurvivalKey(0, config);
+            return new Entry(ModelPrototype.CROP_GRID, key, false, false);
         }
         if (cutoutCount == n && n <= 2 && maxSpan >= 0.85f) {
             return new Entry(ModelPrototype.FLAT_SHEET, BskSurvivalCodec.encodeMeters(

@@ -86,9 +86,11 @@ final class BoundedArrayPool<T> {
         }
     }
 
-    void clear() {
+    int clear() {
+        int removed = 0;
         while (poll() != null) {
-            // Drain all currently pooled entries cleanly.
+            removed++;
         }
+        return removed;
     }
 }

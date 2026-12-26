@@ -155,26 +155,31 @@ public final class VoxelCRegistrySync implements DynamicCaptureRegistry {
     }
 
     /** Returns a monotonic generation incremented whenever bindless slots are reset or reattached. */
+    @Override
     public long bindlessGeneration() {
         return bindlessGeneration;
     }
 
     /** @return {@code true} if a live Vulkan bindless descriptor backend is attached. */
+    @Override
     public boolean isBindlessBackendAttached() {
         return this.liveBindlessBackend != null;
     }
 
     /** @return Stream 2 triple-buffered dynamic quad ring. */
+    @Override
     public DynamicQuadRingBuffer dynamicQuadRing() {
         return dynamicQuadRing;
     }
 
     /** @return bindless texture slot registry. */
+    @Override
     public BindlessTextureRegistry bindlessTextureRegistry() {
         return bindlessTextureRegistry;
     }
 
     /** @return bindless Sampler0 texture resolver. */
+    @Override
     public DynamicTextureResolver dynamicTextureResolver() {
         return dynamicTextureResolver;
     }
@@ -220,6 +225,7 @@ public final class VoxelCRegistrySync implements DynamicCaptureRegistry {
     }
 
     /** @return Stream 2 3D-only dynamic collection controller. */
+    @Override
     public DynamicCollectionController dynamicCollectionController() {
         return dynamicCollectionController;
     }

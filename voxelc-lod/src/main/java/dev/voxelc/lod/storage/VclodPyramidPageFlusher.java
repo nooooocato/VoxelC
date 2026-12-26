@@ -296,10 +296,10 @@ final class VclodPyramidPageFlusher {
             if (scheduled >= maxPages || closing.get()) {
                 break;
             }
-            if (!page.flushInFlight.get() && isPageDue(scope, page, nowNanos, asyncPartialQuietSettleNanos)) {
-                if (schedulePageParallelEncodeAndWrite(scope, page, false)) {
-                    scheduled++;
-                }
+            if (!page.flushInFlight.get()
+                    && isPageDue(scope, page, nowNanos, asyncPartialQuietSettleNanos)
+                    && schedulePageParallelEncodeAndWrite(scope, page, false)) {
+                scheduled++;
             }
         }
         return scheduled;

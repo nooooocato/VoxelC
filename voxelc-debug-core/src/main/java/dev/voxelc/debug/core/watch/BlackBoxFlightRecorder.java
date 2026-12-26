@@ -268,6 +268,7 @@ public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.Bac
      * Polls {@code N+3} completed ring slots for visual edge triggers and finalizes any
      * {@code DRAINING_N3} triggered dump once {@code currentFrameIndex >= lastCapturedFrameIndex + delay}.
      */
+    @Override
     public void pollCompleted(long currentFrameIndex) {
         if (!armed) {
             return;

@@ -81,6 +81,12 @@ subprojects {
         tasks.withType(JavaCompile).configureEach {
             options.release = 25
             options.encoding = 'UTF-8'
+            if (name == 'compileJava' || name == 'compileClientJava') {
+                options.compilerArgs.addAll([
+                        '-Xlint:all,-processing,-serial,-this-escape,-deprecation,-removal,-lossy-conversions,-classfile,-incubating,-rawtypes',
+                        '-Werror'
+                ])
+            }
         }
 
         tasks.named('test', Test).configure {

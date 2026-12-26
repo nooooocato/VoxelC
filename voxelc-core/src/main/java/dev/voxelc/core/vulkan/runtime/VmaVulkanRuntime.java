@@ -385,6 +385,7 @@ public final class VmaVulkanRuntime
     }
 
     /** Returns the native {@code VkBuffer} handle for an allocated arena pool, or {@code 0L} if absent. */
+    @Override
     public long poolBufferHandle(ArenaPoolId pool) {
         GpuBuffer buf = arenaPools.get(pool);
         return buf != null ? buf.buffer() : 0L;
@@ -429,10 +430,6 @@ public final class VmaVulkanRuntime
         return fallbackSampledImage;
     }
 
-    /**
-     * Returns the fallback image handle if allocated and not yet transitioned from
-     * {@code VK_IMAGE_LAYOUT_UNDEFINED} to {@code VK_IMAGE_LAYOUT_GENERAL}, marking it initialized.
-     */
     /**
      * Returns the {@code 1x1x1} dummy {@link GpuImage3D} backing Set 0 bindings 18
      * ({@code uClipmapVolume3D}, {@code LINEAR}) and 19 ({@code uClipmapVolume3DMax}, {@code MAX}

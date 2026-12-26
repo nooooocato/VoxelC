@@ -73,45 +73,39 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Setup Node.js for jscpd
+      - name: Setup Node.js for Kratos governance & jscpd
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: 'npm'
+
+      - name: Install pinned Node governance dependencies
+        run: npm ci
+
+      - name: Run Kratos ledger, JS lint & governance script tests
+        run: npm run check:ledger && npm run lint:js && npm run test:scripts
 
       - name: Run decoupled jscpd duplication gate (prod+tools <= 1.5% blocking; tests observational)
         shell: bash
         run: |
           set -euo pipefail
+          npm run radar:dup
           mapfile -t MODULES < <(sed -nE "s/^[[:space:]]*include[[:space:]]+['\"]([^'\"]+)['\"].*/\1/p" settings.gradle)
-          if [ "${#MODULES[@]}" -eq 0 ]; then
-            echo "::error::Failed to derive Gradle module directories from settings.gradle"
-            exit 1
-          fi
-          PROD_TARGETS=()
           TEST_TARGETS=()
           for mod in "${MODULES[@]}"; do
-            [ -d "$mod/src/main" ] && PROD_TARGETS+=("$mod/src/main")
-            [ -d "$mod/src/client" ] && PROD_TARGETS+=("$mod/src/client")
             [ -d "$mod/src/test" ] && TEST_TARGETS+=("$mod/src/test")
             [ -d "$mod/src/testFixtures" ] && TEST_TARGETS+=("$mod/src/testFixtures")
           done
-          [ -d "tools" ] && PROD_TARGETS+=("tools")
-          echo "Derived ${#MODULES[@]} modules from settings.gradle: ${MODULES[*]}"
-          echo "Blocking prod+tools targets (${#PROD_TARGETS[@]}): ${PROD_TARGETS[*]}"
-          npx --yes jscpd "${PROD_TARGETS[@]}" \
-            --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" \
-            --min-lines 10 --min-tokens 50 --threshold 1.5 \
-            --reporters console,json --output build/reports/jscpd
           echo "Observational test+testFixtures targets (${#TEST_TARGETS[@]}): ${TEST_TARGETS[*]}"
           if [ "${#TEST_TARGETS[@]}" -gt 0 ]; then
-            npx --yes jscpd "${TEST_TARGETS[@]}" \
+            ./node_modules/.bin/jscpd "${TEST_TARGETS[@]}" \
               --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" \
               --min-lines 10 --min-tokens 50 --threshold 100 \
               --reporters console,json --output build/reports/jscpd-tests || true
           fi
 
-      - name: Build, run GPU-free tests, and generate Repo Atlas
-        run: ./gradlew build repoAtlas --no-daemon
+      - name: Build, run GPU-free tests, Spotless check, and generate Repo Atlas
+        run: ./gradlew spotlessCheck build repoAtlas --no-daemon
 
       - name: Upload Repo Atlas & audit reports
         if: always()

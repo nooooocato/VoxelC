@@ -1,5 +1,8 @@
 # Linux start script should use LF
 /gradlew        text eol=lf
 
+# Java sources use LF consistently across OSes (matches .editorconfig & Spotless)
+*.java          text eol=lf
+
 # Windows batch scripts should use CRLF
 *.bat           text eol=crlf

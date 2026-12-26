@@ -1,4 +1,4 @@
-# VoxelC EditorConfig (aligns IDE & agent formatting with conductor/code_styleguides/)
+# VoxelC EditorConfig (aligns IDE & agent formatting with Spotless google-java-format AOSP)
 root = true
 
 [*]

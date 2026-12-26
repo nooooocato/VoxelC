@@ -11,6 +11,9 @@ junit = "5.12.2"
 archunit = "1.4.1"
 gson = "2.14.0"
 lz4-java = "1.10.1"
+spotless = "8.12.0"
+# Pinned >= 2.0.0 for full JDK 25 syntax (JEP 511/512/513/456) regardless of ambient Daemon JDK
+googleJavaFormat = "2.0.0"
 continuity = "3.0.1+26.3"
 entity-model-features = "3.3.15-fabric-26.3"
 entity-texture-features = "7.2.8-fabric-26.3"
@@ -49,3 +52,4 @@ compat-scalablelux = { module = "maven.modrinth:scalablelux", version.ref = "sca
 
 [plugins]
 fabric-loom = { id = "net.fabricmc.fabric-loom", version.ref = "fabric-loom" }
+spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }

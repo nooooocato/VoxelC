@@ -4,12 +4,20 @@ import org.gradle.api.tasks.TaskCollection
 import org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions
 import org.gradle.testing.jacoco.tasks.JacocoReport
 
+plugins {
+    alias(libs.plugins.spotless)
+}
+
 allprojects {
     group = project.property('maven_group')
     version = project.property('mod_version')
+    repositories {
+        mavenCentral()
+    }
 }
 
 def halfCpus = Math.max(1, Runtime.runtime.availableProcessors().intdiv(4))
+def googleJavaFormatVersion = libs.versions.googleJavaFormat.get()
 def sharedShaderCacheDir = layout.projectDirectory.dir('.gradle/voxelc-test-shader-cache').asFile.absolutePath
 def sharedShaderCacheProp = providers.systemProperty('voxelc.test.shaderCache')
 def gitHeadProvider = providers.exec {
@@ -17,13 +25,21 @@ def gitHeadProvider = providers.exec {
     ignoreExitValue = true
 }.standardOutput.asText.map { it.trim() }.orElse('unknown')
 
-subprojects {
-    repositories {
-        mavenCentral()
+spotless {
+    lineEndings = com.diffplug.spotless.LineEnding.UNIX
+    java {
+        target 'tools/*.java'
+        targetExclude 'tools/E2aGateThresholds.java'
+        googleJavaFormat(googleJavaFormatVersion).aosp()
+        trimTrailingWhitespace()
+        endWithNewline()
     }
+}
 
+subprojects {
     apply plugin: 'pmd'
     apply plugin: 'jacoco'
+    apply plugin: 'com.diffplug.spotless'
 
     jacoco {
         toolVersion = '0.8.14'
@@ -38,6 +54,16 @@ subprojects {
             withSourcesJar()
             sourceCompatibility = JavaVersion.VERSION_25
             targetCompatibility = JavaVersion.VERSION_25
+        }
+
+        spotless {
+            lineEndings = com.diffplug.spotless.LineEnding.UNIX
+            java {
+                target 'src/**/*.java'
+                googleJavaFormat(googleJavaFormatVersion).aosp()
+                trimTrailingWhitespace()
+                endWithNewline()
+            }
         }
 
         pmd {
@@ -219,6 +245,7 @@ subprojects {
             }
             checkTask.setDependsOn(filteredDeps)
             checkTask.dependsOn(
+                    tasks.named('spotlessCheck'),
                     tasks.named('fastTest'),
                     tasks.named('contractTest'),
                     tasks.named('integrationTest'),

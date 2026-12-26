@@ -8,12 +8,13 @@
     "lint:js": "node ./scripts/run-oxlint.mjs",
     "test:scripts": "node --test scripts/tests/governance.test.mjs",
     "gradle": "node ./scripts/run-gradle.mjs",
+    "format:java": "node ./scripts/run-gradle.mjs spotlessApply",
     "debug:cli": "node ./scripts/run-java.mjs tools/VoxelCDebugCli.java",
     "e2a:plan": "node ./scripts/run-java.mjs tools/VoxelCDebugCli.java e2a-plan",
     "e2a:verify-verdict": "node ./scripts/run-java.mjs tools/VoxelCDebugCli.java verify-verdict",
     "radar:dup": "node ./scripts/run-jscpd.mjs",
     "radar:atlas": "node ./scripts/run-gradle.mjs repoAtlas",
-    "verify": "npm run check:ledger && npm run lint:js && npm run test:scripts && node ./scripts/run-gradle.mjs check && npm run radar:dup"
+    "verify": "npm run check:ledger && npm run lint:js && npm run test:scripts && node ./scripts/run-gradle.mjs spotlessCheck check && npm run radar:dup"
   },
   "devDependencies": {
     "jscpd": "^5.4.4",

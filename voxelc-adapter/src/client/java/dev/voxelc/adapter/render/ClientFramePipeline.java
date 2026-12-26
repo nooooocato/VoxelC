@@ -52,10 +52,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Explicit 4-stage client frame pipeline (Layer 3) delegating telemetry accounting to
- * {@link PipelineTelemetryState}, Stage 1 world streaming and retention-gated {@code L0 -> L1}
- * handoff to {@link WorldStreamingStage1Coordinator}, and Vanilla/VoxelC ownership routing to
- * {@link RenderOwnership}.
+ * Explicit 4-stage client frame pipeline (Layer 3) delegating telemetry accounting to {@link
+ * PipelineTelemetryState}, Stage 1 world streaming and retention-gated {@code L0 -> L1} handoff to
+ * {@link WorldStreamingStage1Coordinator}, and Vanilla/VoxelC ownership routing to {@link
+ * RenderOwnership}.
  */
 public final class ClientFramePipeline implements AutoCloseable {
 
@@ -63,7 +63,9 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     /** Pause clamp threshold in milliseconds per Spec Section 4.4 &amp; 5.3. */
     public static final double MAX_FRAME_INTERVAL_MS = PipelineTelemetryState.MAX_FRAME_INTERVAL_MS;
-    static final double HORIZON_NEAR_SEAM_LIMIT = WorldStreamingStage1Coordinator.HORIZON_NEAR_SEAM_LIMIT;
+
+    static final double HORIZON_NEAR_SEAM_LIMIT =
+            WorldStreamingStage1Coordinator.HORIZON_NEAR_SEAM_LIMIT;
 
     /** Callback used when a chunk unloads completely outside the active Clipmap horizon. */
     @FunctionalInterface
@@ -98,71 +100,120 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     /** Convenience constructor for headless unit tests creating default collaborators. */
     public ClientFramePipeline(
-            VoxelCControlController controller, HostGraphicsPort backendPort,
-            TerrainCoordinator terrainCoordinator, Supplier<ShaderCompilerBackend> compilerFactory,
+            VoxelCControlController controller,
+            HostGraphicsPort backendPort,
+            TerrainCoordinator terrainCoordinator,
+            Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier) {
-        this(controller, backendPort, terrainCoordinator, new RenderpearlCameraExtractor(),
-                new SkyAndCloudExtractor(), new SectionCompileHooks(), compilerFactory, nanoTimeSupplier);
+        this(
+                controller,
+                backendPort,
+                terrainCoordinator,
+                new RenderpearlCameraExtractor(),
+                new SkyAndCloudExtractor(),
+                new SectionCompileHooks(),
+                compilerFactory,
+                nanoTimeSupplier);
     }
 
     /** Convenience constructor for unit tests with explicit extractors and compile hooks. */
     public ClientFramePipeline(
-            VoxelCControlController controller, HostGraphicsPort backendPort,
-            TerrainCoordinator terrainCoordinator, RenderpearlCameraExtractor cameraExtractor,
-            SkyAndCloudExtractor skyAndCloudExtractor, SectionCompileHooks sectionCompileHooks,
-            Supplier<ShaderCompilerBackend> compilerFactory, LongSupplier nanoTimeSupplier) {
-        this(controller, backendPort, terrainCoordinator, cameraExtractor, skyAndCloudExtractor,
-                sectionCompileHooks, new DynamicFrameCaptureSession(),
-                ResourcePackAssetContext.createDefault(), compilerFactory, nanoTimeSupplier);
+            VoxelCControlController controller,
+            HostGraphicsPort backendPort,
+            TerrainCoordinator terrainCoordinator,
+            RenderpearlCameraExtractor cameraExtractor,
+            SkyAndCloudExtractor skyAndCloudExtractor,
+            SectionCompileHooks sectionCompileHooks,
+            Supplier<ShaderCompilerBackend> compilerFactory,
+            LongSupplier nanoTimeSupplier) {
+        this(
+                controller,
+                backendPort,
+                terrainCoordinator,
+                cameraExtractor,
+                skyAndCloudExtractor,
+                sectionCompileHooks,
+                new DynamicFrameCaptureSession(),
+                ResourcePackAssetContext.createDefault(),
+                compilerFactory,
+                nanoTimeSupplier);
     }
 
     private ClientFramePipeline(
-            VoxelCControlController controller, HostGraphicsPort backendPort,
-            TerrainCoordinator terrainCoordinator, RenderpearlCameraExtractor cameraExtractor,
-            SkyAndCloudExtractor skyAndCloudExtractor, SectionCompileHooks sectionCompileHooks,
-            DynamicFrameCaptureSession dynamicCaptureSession, ResourcePackAssetContext assetContext,
-            Supplier<ShaderCompilerBackend> compilerFactory, LongSupplier nanoTimeSupplier) {
-        this(controller, backendPort, terrainCoordinator, cameraExtractor, skyAndCloudExtractor,
-                sectionCompileHooks, dynamicCaptureSession, assetContext,
+            VoxelCControlController controller,
+            HostGraphicsPort backendPort,
+            TerrainCoordinator terrainCoordinator,
+            RenderpearlCameraExtractor cameraExtractor,
+            SkyAndCloudExtractor skyAndCloudExtractor,
+            SectionCompileHooks sectionCompileHooks,
+            DynamicFrameCaptureSession dynamicCaptureSession,
+            ResourcePackAssetContext assetContext,
+            Supplier<ShaderCompilerBackend> compilerFactory,
+            LongSupplier nanoTimeSupplier) {
+        this(
+                controller,
+                backendPort,
+                terrainCoordinator,
+                cameraExtractor,
+                skyAndCloudExtractor,
+                sectionCompileHooks,
+                dynamicCaptureSession,
+                assetContext,
                 new ShaderPipelineManager(compilerFactory, nanoTimeSupplier, null),
-                new GpuRenderSession(sectionCompileHooks, skyAndCloudExtractor, assetContext,
+                new GpuRenderSession(
+                        sectionCompileHooks,
+                        skyAndCloudExtractor,
+                        assetContext,
                         backendPort instanceof RenderpearlVulkanBackendPort rp
-                                ? rp.resolveBridge() : new RenderpearlResolveBridge()),
-                nanoTimeSupplier, RenderpearlHandleUnwrapper::unwrapBlockAtlas);
+                                ? rp.resolveBridge()
+                                : new RenderpearlResolveBridge()),
+                nanoTimeSupplier,
+                RenderpearlHandleUnwrapper::unwrapBlockAtlas);
     }
 
     /** Production Pure-DI constructor wired directly from {@code VoxelCClientRuntime}. */
     public ClientFramePipeline(
-            VoxelCControlController controller, HostGraphicsPort backendPort,
-            TerrainCoordinator terrainCoordinator, RenderpearlCameraExtractor cameraExtractor,
-            SkyAndCloudExtractor skyAndCloudExtractor, SectionCompileHooks sectionCompileHooks,
-            DynamicFrameCaptureSession dynamicCaptureSession, ResourcePackAssetContext assetContext,
-            ShaderPipelineManager shaderManager, GpuRenderSession gpuSession,
-            LongSupplier nanoTimeSupplier, Supplier<HostGraphicsPort.SamplerImageHandles> blockAtlasSupplier) {
+            VoxelCControlController controller,
+            HostGraphicsPort backendPort,
+            TerrainCoordinator terrainCoordinator,
+            RenderpearlCameraExtractor cameraExtractor,
+            SkyAndCloudExtractor skyAndCloudExtractor,
+            SectionCompileHooks sectionCompileHooks,
+            DynamicFrameCaptureSession dynamicCaptureSession,
+            ResourcePackAssetContext assetContext,
+            ShaderPipelineManager shaderManager,
+            GpuRenderSession gpuSession,
+            LongSupplier nanoTimeSupplier,
+            Supplier<HostGraphicsPort.SamplerImageHandles> blockAtlasSupplier) {
         this.controller = Objects.requireNonNull(controller, "controller");
         this.backendPort = Objects.requireNonNull(backendPort, "backendPort");
         this.capabilityState = new BackendCapabilityState(this.controller, this.backendPort);
         this.terrainCoordinator = Objects.requireNonNull(terrainCoordinator, "terrainCoordinator");
         this.cameraExtractor = Objects.requireNonNull(cameraExtractor, "cameraExtractor");
-        this.skyAndCloudExtractor = Objects.requireNonNull(skyAndCloudExtractor, "skyAndCloudExtractor");
-        this.sectionCompileHooks = Objects.requireNonNull(sectionCompileHooks, "sectionCompileHooks");
-        this.dynamicCaptureSession = Objects.requireNonNull(dynamicCaptureSession, "dynamicCaptureSession");
+        this.skyAndCloudExtractor =
+                Objects.requireNonNull(skyAndCloudExtractor, "skyAndCloudExtractor");
+        this.sectionCompileHooks =
+                Objects.requireNonNull(sectionCompileHooks, "sectionCompileHooks");
+        this.dynamicCaptureSession =
+                Objects.requireNonNull(dynamicCaptureSession, "dynamicCaptureSession");
         this.assetContext = Objects.requireNonNull(assetContext, "assetContext");
         this.shaderManager = Objects.requireNonNull(shaderManager, "shaderManager");
         this.gpuSession = Objects.requireNonNull(gpuSession, "gpuSession");
         this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier");
         this.blockAtlasSupplier = Objects.requireNonNull(blockAtlasSupplier, "blockAtlasSupplier");
         this.telemetryState = new PipelineTelemetryState(nanoTimeSupplier.getAsLong());
-        this.vclodDiskCache = new VclodRegionDiskCache(resolveVclodCacheDir(), Lz4BlockCompressor.fast());
-        this.stage1Coordinator = new WorldStreamingStage1Coordinator(
-                this.controller,
-                this.terrainCoordinator,
-                this.sectionCompileHooks,
-                this.dynamicCaptureSession,
-                this.assetContext,
-                this.gpuSession,
-                this.vclodDiskCache,
-                this.nanoTimeSupplier);
+        this.vclodDiskCache =
+                new VclodRegionDiskCache(resolveVclodCacheDir(), Lz4BlockCompressor.fast());
+        this.stage1Coordinator =
+                new WorldStreamingStage1Coordinator(
+                        this.controller,
+                        this.terrainCoordinator,
+                        this.sectionCompileHooks,
+                        this.dynamicCaptureSession,
+                        this.assetContext,
+                        this.gpuSession,
+                        this.vclodDiskCache,
+                        this.nanoTimeSupplier);
         this.gpuSession.setPipelineSwapObserver(this.shaderManager::notifyGpuPipelineSwapped);
     }
 
@@ -173,44 +224,127 @@ public final class ClientFramePipeline implements AutoCloseable {
             ResourcePackAssetContext assetContext) {
         ShaderArtifactCache cache = ShaderPipelineManager.openArtifactCache(gameDirectory);
         return new ShaderPipelineManager(
-                ShaderPipelineManager.diskCachingCompilerFactory(cache),
-                nanoTimeSupplier,
-                cache);
+                ShaderPipelineManager.diskCachingCompilerFactory(cache), nanoTimeSupplier, cache);
     }
 
-    public FrameContext frameContext() { return frameContext; }
-    public CowSectionStreamDriver streamDriver() { return stage1Coordinator.streamDriver(); }
-    public VclodRegionDiskCache vclodDiskCache() { return vclodDiskCache; }
-    public GpuRenderSession gpuSession() { return gpuSession; }
-    public DynamicCollectionController dynamicCollectionController() { return gpuSession.registrySync().dynamicCollectionController(); }
-    public VoxelCRegistrySync registrySync() { return gpuSession.registrySync(); }
-    public ShaderPipelineManager shaderPipelineManager() { return shaderManager; }
-    public ShaderPipelineManager.PipelineState pipelineState() { return shaderManager.pipelineState(); }
-    public String lastError() { return shaderManager.lastError(); }
-    public double lastFrameIntervalMs() { return telemetryState.lastFrameIntervalMs(); }
-    public long frameIndex() { return telemetryState.frameIndex(); }
-    public int residentSections() { return telemetryState.residentSections(); }
-    public int shaderRecompileCount() { return shaderManager.shaderRecompileCount(); }
-    public int reloadAttemptCount() { return shaderManager.reloadAttemptCount(); }
-    public RenderOwnership renderOwnership() { return renderOwnership; }
-    WorldStreamingStage1Coordinator stage1Coordinator() { return stage1Coordinator; }
+    public FrameContext frameContext() {
+        return frameContext;
+    }
+
+    public CowSectionStreamDriver streamDriver() {
+        return stage1Coordinator.streamDriver();
+    }
+
+    public VclodRegionDiskCache vclodDiskCache() {
+        return vclodDiskCache;
+    }
+
+    public GpuRenderSession gpuSession() {
+        return gpuSession;
+    }
+
+    public DynamicCollectionController dynamicCollectionController() {
+        return gpuSession.registrySync().dynamicCollectionController();
+    }
+
+    public VoxelCRegistrySync registrySync() {
+        return gpuSession.registrySync();
+    }
+
+    public ShaderPipelineManager shaderPipelineManager() {
+        return shaderManager;
+    }
+
+    public ShaderPipelineManager.PipelineState pipelineState() {
+        return shaderManager.pipelineState();
+    }
+
+    public String lastError() {
+        return shaderManager.lastError();
+    }
+
+    public double lastFrameIntervalMs() {
+        return telemetryState.lastFrameIntervalMs();
+    }
+
+    public long frameIndex() {
+        return telemetryState.frameIndex();
+    }
+
+    public int residentSections() {
+        return telemetryState.residentSections();
+    }
+
+    public int shaderRecompileCount() {
+        return shaderManager.shaderRecompileCount();
+    }
+
+    public int reloadAttemptCount() {
+        return shaderManager.reloadAttemptCount();
+    }
+
+    public RenderOwnership renderOwnership() {
+        return renderOwnership;
+    }
+
+    WorldStreamingStage1Coordinator stage1Coordinator() {
+        return stage1Coordinator;
+    }
 
     /** Switches the active {@code .vclod} cache subdirectory to isolate worlds and dimensions. */
-    public void switchVclodWorldScope(String worldScopeId) { if (!closed) { vclodDiskCache.switchWorldScope(worldScopeId); } }
-    public void prefetchHorizonSkeletonAt(int chunkX, int chunkZ) { if (!closed) { stage1Coordinator.prefetchHorizonSkeletonAt(chunkX, chunkZ); } }
-    /** Applies runtime configuration updates pushed by {@code ClientLifecycleBus#onConfigChanged}. */
-    public void onConfigChanged(ConfigTable updated) { if (!closed) { stage1Coordinator.onConfigChanged(updated); } }
-    /** Returns whether near-ring ({@code <= R_1}) horizon tiles or cold disk loads are still settling. */
-    public boolean isHorizonNearPending() { return stage1Coordinator.isHorizonNearPending(); }
-    public boolean isRetainedLod0Column(int cx, int cz) { return stage1Coordinator.isRetainedLod0Column(cx, cz); }
-    public boolean isRetainedLod0ActivelyMoving() { return stage1Coordinator.isRetainedLod0ActivelyMoving(); }
+    public void switchVclodWorldScope(String worldScopeId) {
+        if (!closed) {
+            vclodDiskCache.switchWorldScope(worldScopeId);
+        }
+    }
+
+    public void prefetchHorizonSkeletonAt(int chunkX, int chunkZ) {
+        if (!closed) {
+            stage1Coordinator.prefetchHorizonSkeletonAt(chunkX, chunkZ);
+        }
+    }
+
+    /**
+     * Applies runtime configuration updates pushed by {@code ClientLifecycleBus#onConfigChanged}.
+     */
+    public void onConfigChanged(ConfigTable updated) {
+        if (!closed) {
+            stage1Coordinator.onConfigChanged(updated);
+        }
+    }
+
+    /**
+     * Returns whether near-ring ({@code <= R_1}) horizon tiles or cold disk loads are still
+     * settling.
+     */
+    public boolean isHorizonNearPending() {
+        return stage1Coordinator.isHorizonNearPending();
+    }
+
+    public boolean isRetainedLod0Column(int cx, int cz) {
+        return stage1Coordinator.isRetainedLod0Column(cx, cz);
+    }
+
+    public boolean isRetainedLod0ActivelyMoving() {
+        return stage1Coordinator.isRetainedLod0ActivelyMoving();
+    }
 
     static boolean isHorizonNearPending(
-            boolean diffCompare, boolean admissionPaused, boolean horizonAdmissionPaused,
-            double horizonPoolUtil, int dirtyCount, int pressureEvictedCount, boolean nearRingPending) {
+            boolean diffCompare,
+            boolean admissionPaused,
+            boolean horizonAdmissionPaused,
+            double horizonPoolUtil,
+            int dirtyCount,
+            int pressureEvictedCount,
+            boolean nearRingPending) {
         return WorldStreamingStage1Coordinator.isHorizonNearPending(
-                diffCompare, admissionPaused, horizonAdmissionPaused,
-                horizonPoolUtil, dirtyCount, pressureEvictedCount, nearRingPending);
+                diffCompare,
+                admissionPaused,
+                horizonAdmissionPaused,
+                horizonPoolUtil,
+                dirtyCount,
+                pressureEvictedCount,
+                nearRingPending);
     }
 
     public boolean hasPendingSections() {
@@ -220,10 +354,14 @@ public final class ClientFramePipeline implements AutoCloseable {
                 || vclodDiskCache.hasPendingAsyncLoads();
     }
 
-    /** Returns whether VoxelC's shader pipeline and GPU section arena are ready to suppress Vanilla terrain. */
+    /**
+     * Returns whether VoxelC's shader pipeline and GPU section arena are ready to suppress Vanilla
+     * terrain.
+     */
     public boolean isTerrainReadyForTakeover() {
         return shaderManager.pipelineState() == ShaderPipelineManager.PipelineState.READY
-                && telemetryState.residentSections() > 0 && initialTakeoverReady;
+                && telemetryState.residentSections() > 0
+                && initialTakeoverReady;
     }
 
     public void setFallbackReloadHandler(Runnable handler) {
@@ -238,7 +376,10 @@ public final class ClientFramePipeline implements AutoCloseable {
         this.tierATextureCoordinator = coordinator;
     }
 
-    /** Extends the far plane when Clipmap LOD is active and copies {@code projection} into {@link FrameContext}. */
+    /**
+     * Extends the far plane when Clipmap LOD is active and copies {@code projection} into {@link
+     * FrameContext}.
+     */
     public void captureLevelProjectionMatrix(Matrix4f projection) {
         if (projection != null
                 && controller.viewMode().isEnabled()
@@ -248,8 +389,13 @@ public final class ClientFramePipeline implements AutoCloseable {
         frameContext.captureLevelProjection(projection);
     }
 
-    public void captureHudProjection(Projection projection) { frameContext.captureHudProjection(projection); }
-    public void captureHudProjectionMatrix(Matrix4f projection) { frameContext.captureHudProjectionMatrix(projection); }
+    public void captureHudProjection(Projection projection) {
+        frameContext.captureHudProjection(projection);
+    }
+
+    public void captureHudProjectionMatrix(Matrix4f projection) {
+        frameContext.captureHudProjectionMatrix(projection);
+    }
 
     /** World render entry guard at {@code GameRenderer.renderLevel} HEAD. */
     public void onBeginWorldRender() {
@@ -273,7 +419,8 @@ public final class ClientFramePipeline implements AutoCloseable {
     /**
      * Executes Stage 0 (frame-boundary atlas-handle diff guard) followed by Stage 1 (Ingest &amp;
      * Prepare): populates {@link FrameContext}, extracts current-frame frustum planes, pumps world
-     * streaming &amp; retention-gated {@code L0 -> L1} handoff, and opens Stream 2 world-3D capture.
+     * streaming &amp; retention-gated {@code L0 -> L1} handoff, and opens Stream 2 world-3D
+     * capture.
      */
     public void onBeforeLevelRender(
             LevelRenderState levelRenderState,
@@ -298,45 +445,71 @@ public final class ClientFramePipeline implements AutoCloseable {
             long currentFrame = telemetryState.advanceFrameIndex();
             DebugViewMode activeMode = controller.viewMode();
             boolean diffCompare = FrameContext.isDiffCompareActive(activeMode, controller.config());
-            float elapsedSeconds = telemetryState.computeElapsedSeconds(nanoTimeSupplier.getAsLong());
+            float elapsedSeconds =
+                    telemetryState.computeElapsedSeconds(nanoTimeSupplier.getAsLong());
 
             TierATextureCoordinator tierACoord = this.tierATextureCoordinator;
             if (vulkanActive && tierACoord != null) {
-                int promoted = tierACoord.drainAndPromoteAtStage0(
-                        currentFrame, 64,
-                        assetContext.blockMaterials(),
-                        gpuSession.registrySync().macroMaskRegistry(),
-                        gpuSession.registrySync().dynamicAnimRegistry());
+                int promoted =
+                        tierACoord.drainAndPromoteAtStage0(
+                                currentFrame,
+                                64,
+                                assetContext.blockMaterials(),
+                                gpuSession.registrySync().macroMaskRegistry(),
+                                gpuSession.registrySync().dynamicAnimRegistry());
                 if (promoted > 0) {
                     vclodDiskCache.invalidateMaterialUvEpoch();
                 }
-                tierACoord.advanceAnimations(elapsedSeconds, gpuSession.registrySync().dynamicAnimRegistry());
+                tierACoord.advanceAnimations(
+                        elapsedSeconds, gpuSession.registrySync().dynamicAnimRegistry());
             }
 
             var freezeState = controller.streamingFreezeState();
             boolean streamingFrozen = freezeState.isFrozen();
             frameContext.beginFrame(
-                    currentFrame, viewportWidth, viewportHeight, windowIconified,
-                    activeMode, diffCompare, controller.effectiveRenderDebugFilter(activeMode), elapsedSeconds);
+                    currentFrame,
+                    viewportWidth,
+                    viewportHeight,
+                    windowIconified,
+                    activeMode,
+                    diffCompare,
+                    controller.effectiveRenderDebugFilter(activeMode),
+                    elapsedSeconds);
             stage1FrameInitialized = true;
             frameContext.setStreamingFreeze(
-                    streamingFrozen, freezeState.originX(), freezeState.originY(), freezeState.originZ());
+                    streamingFrozen,
+                    freezeState.originX(),
+                    freezeState.originY(),
+                    freezeState.originZ());
             frameContext.markStage1Prepared();
 
-            RenderpearlCameraExtractor.CapturedCameraFrame camFrame = cameraExtractor.extractFrameState(
-                    cameraRenderState, fogColor, frameContext.levelProjectionOrNull(), viewportWidth, viewportHeight);
+            RenderpearlCameraExtractor.CapturedCameraFrame camFrame =
+                    cameraExtractor.extractFrameState(
+                            cameraRenderState,
+                            fogColor,
+                            frameContext.levelProjectionOrNull(),
+                            viewportWidth,
+                            viewportHeight);
             frameContext.setCameraFrame(camFrame);
 
             SkyAndCloudExtractor.CapturedSkyCloudState skyState =
-                    skyAndCloudExtractor.extractFrameState(levelRenderState, cameraRenderState, renderSky);
+                    skyAndCloudExtractor.extractFrameState(
+                            levelRenderState, cameraRenderState, renderSky);
             frameContext.setSkyCloudState(skyState);
 
             gpuSession.beginTransferFrame();
 
             if (activeMode.isEnabled() && vulkanActive) {
                 stage1Coordinator.executeActiveStage1(
-                        currentFrame, camFrame, frameContext, telemetryState,
-                        viewportWidth, viewportHeight, diffCompare, streamingFrozen, freezeState,
+                        currentFrame,
+                        camFrame,
+                        frameContext,
+                        telemetryState,
+                        viewportWidth,
+                        viewportHeight,
+                        diffCompare,
+                        streamingFrozen,
+                        freezeState,
                         currentUploadBudget());
             }
 
@@ -347,8 +520,12 @@ public final class ClientFramePipeline implements AutoCloseable {
                 return;
             }
             dynamicCaptureSession.beginWorld3D(
-                    gpuSession.registrySync(), currentFrame, suppressVanilla,
-                    takeoverReady, modeEnabled, windowIconified);
+                    gpuSession.registrySync(),
+                    currentFrame,
+                    suppressVanilla,
+                    takeoverReady,
+                    modeEnabled,
+                    windowIconified);
             stage1Coordinator.emitHorizonBeaconBeams(camFrame);
         } finally {
             if (stage1FrameInitialized) {
@@ -360,9 +537,14 @@ public final class ClientFramePipeline implements AutoCloseable {
     /** Stage 0 helper checking whether the host block atlas {@code VkImageView} handle changed. */
     boolean checkBlockAtlasAtFrameBoundary() {
         HostGraphicsPort.SamplerImageHandles atlas = blockAtlasSupplier.get();
-        if (atlas != null && atlas.isValid()
-                && gpuSession.registrySync().syncBlockAtlasPin(
-                        telemetryState.frameIndex(), atlas.imageViewHandle(), atlas.samplerHandle())) {
+        if (atlas != null
+                && atlas.isValid()
+                && gpuSession
+                        .registrySync()
+                        .syncBlockAtlasPin(
+                                telemetryState.frameIndex(),
+                                atlas.imageViewHandle(),
+                                atlas.samplerHandle())) {
             Runnable handler = fallbackReloadHandler;
             if (handler != null) {
                 handler.run();
@@ -392,7 +574,8 @@ public final class ClientFramePipeline implements AutoCloseable {
         }
         long frameStartNanos = nanoTimeSupplier.getAsLong();
         boolean standaloneTestCall = !frameContext.isStage1Prepared();
-        double frameIntervalMs = telemetryState.beginStage2Timing(frameStartNanos, standaloneTestCall);
+        double frameIntervalMs =
+                telemetryState.beginStage2Timing(frameStartNanos, standaloneTestCall);
 
         DebugViewMode activeMode = controller.viewMode();
         boolean diffCompare = FrameContext.isDiffCompareActive(activeMode, controller.config());
@@ -401,35 +584,59 @@ public final class ClientFramePipeline implements AutoCloseable {
         if (standaloneTestCall) {
             long currentFrame = telemetryState.advanceFrameIndex();
             frameContext.beginFrame(
-                    currentFrame, viewportWidth, viewportHeight,
+                    currentFrame,
+                    viewportWidth,
+                    viewportHeight,
                     viewportWidth <= 0 || viewportHeight <= 0,
-                    activeMode, diffCompare, controller.effectiveRenderDebugFilter(activeMode), elapsedSeconds);
+                    activeMode,
+                    diffCompare,
+                    controller.effectiveRenderDebugFilter(activeMode),
+                    elapsedSeconds);
             gpuSession.beginTransferFrame();
         } else {
             frameContext.updateExecutionMetadata(
-                    viewportWidth, viewportHeight, activeMode, diffCompare,
-                    controller.effectiveRenderDebugFilter(activeMode), elapsedSeconds);
+                    viewportWidth,
+                    viewportHeight,
+                    activeMode,
+                    diffCompare,
+                    controller.effectiveRenderDebugFilter(activeMode),
+                    elapsedSeconds);
         }
 
         long currentFrame = telemetryState.frameIndex();
         shaderManager.pollCompletedShaderSwap(currentFrame, controller::onFrameThrowable);
         if (!shaderManager.isReloadInFlight() && shaderManager.consumePendingShaderReload()) {
-            LOGGER.info("VoxelC executing queued asynchronous shader reload on frame {}.", currentFrame);
+            LOGGER.info(
+                    "VoxelC executing queued asynchronous shader reload on frame {}.",
+                    currentFrame);
             triggerAsyncShaderCompile();
         }
 
         activeMode = controller.viewMode();
         diffCompare = FrameContext.isDiffCompareActive(activeMode, controller.config());
         frameContext.updateExecutionMetadata(
-                viewportWidth, viewportHeight, activeMode, diffCompare,
-                controller.effectiveRenderDebugFilter(activeMode), elapsedSeconds);
+                viewportWidth,
+                viewportHeight,
+                activeMode,
+                diffCompare,
+                controller.effectiveRenderDebugFilter(activeMode),
+                elapsedSeconds);
         var freezeState = controller.streamingFreezeState();
         frameContext.setStreamingFreeze(
-                freezeState.isFrozen(), freezeState.originX(), freezeState.originY(), freezeState.originZ());
+                freezeState.isFrozen(),
+                freezeState.originX(),
+                freezeState.originY(),
+                freezeState.originZ());
 
-        double cpuMs = activeMode.isEnabled()
-                ? executeActiveFrameStep(activeMode, viewportWidth, viewportHeight, preparedFrame, frameStartNanos)
-                : recordInactiveFrameStep(currentFrame);
+        double cpuMs =
+                activeMode.isEnabled()
+                        ? executeActiveFrameStep(
+                                activeMode,
+                                viewportWidth,
+                                viewportHeight,
+                                preparedFrame,
+                                frameStartNanos)
+                        : recordInactiveFrameStep(currentFrame);
 
         telemetryState.recordCpuTotalMs(cpuMs);
         frameContext.markStage2Executed(frameIntervalMs, cpuMs);
@@ -462,17 +669,20 @@ public final class ClientFramePipeline implements AutoCloseable {
             telemetryState.clearInactiveWarning();
             telemetryState.updateViewport(viewportWidth, viewportHeight);
             capabilityState.ensureSolvedMicroThresholdsCached(viewportWidth, viewportHeight);
-            int heavyTileChunkQuads = AdaptiveParameterSolver.solveActiveHeavyTileChunkQuads(
-                    capabilityState.hardwareSnapshot(), viewportWidth, viewportHeight);
+            int heavyTileChunkQuads =
+                    AdaptiveParameterSolver.solveActiveHeavyTileChunkQuads(
+                            capabilityState.hardwareSnapshot(), viewportWidth, viewportHeight);
             frameContext.setAdaptiveParams(
                     heavyTileChunkQuads,
                     capabilityState.cachedMicroMaxPixels(),
                     capabilityState.cachedMicroCutoutMaxPixels());
-            if (shaderManager.pipelineState() == ShaderPipelineManager.PipelineState.UNINITIALIZED) {
+            if (shaderManager.pipelineState()
+                    == ShaderPipelineManager.PipelineState.UNINITIALIZED) {
                 triggerAsyncShaderCompile();
             }
             executeWorldGpuStep(activeMode, viewportWidth, viewportHeight, preparedFrame);
-            return telemetryState.endStage2Timing(frameContext, frameStartNanos, nanoTimeSupplier.getAsLong());
+            return telemetryState.endStage2Timing(
+                    frameContext, frameStartNanos, nanoTimeSupplier.getAsLong());
         } catch (Throwable t) {
             recordFailure(t);
             return Double.NaN;
@@ -486,24 +696,33 @@ public final class ClientFramePipeline implements AutoCloseable {
         return Double.NaN;
     }
 
-    private void updateRenderOwnershipAndVanillaShortCircuit(DebugViewMode activeMode, boolean diffCompare) {
+    private void updateRenderOwnershipAndVanillaShortCircuit(
+            DebugViewMode activeMode, boolean diffCompare) {
         boolean hadShortCircuitedBefore = sectionCompileHooks.hasShortCircuitedSections();
         boolean prevShortCircuited = renderOwnership.shortCircuitsVanillaCompile();
-        boolean backendActive = controller.backendStatus() == CapabilityEvaluator.BackendStatus.ACTIVE;
+        boolean backendActive =
+                controller.backendStatus() == CapabilityEvaluator.BackendStatus.ACTIVE;
         boolean suppressionEffective = controller.isVanillaSuppressionEffective();
         boolean takeoverReady = isTerrainReadyForTakeover();
-        boolean nowShortCircuited = VanillaVisibilityBridge.updateVanillaCompileShortCircuit(
-                sectionCompileHooks,
-                activeMode,
-                backendActive,
-                suppressionEffective,
-                diffCompare,
-                takeoverReady,
-                prevShortCircuited,
-                controller::rebuildSections);
-        renderOwnership = RenderOwnership.resolve(
-                activeMode, backendActive, suppressionEffective, diffCompare,
-                takeoverReady, frameContext.windowIconified(), closed);
+        boolean nowShortCircuited =
+                VanillaVisibilityBridge.updateVanillaCompileShortCircuit(
+                        sectionCompileHooks,
+                        activeMode,
+                        backendActive,
+                        suppressionEffective,
+                        diffCompare,
+                        takeoverReady,
+                        prevShortCircuited,
+                        controller::rebuildSections);
+        renderOwnership =
+                RenderOwnership.resolve(
+                        activeMode,
+                        backendActive,
+                        suppressionEffective,
+                        diffCompare,
+                        takeoverReady,
+                        frameContext.windowIconified(),
+                        closed);
         if (!nowShortCircuited && (prevShortCircuited || hadShortCircuitedBefore)) {
             telemetryState.recordVanillaRedrawFrame(telemetryState.frameIndex());
         }
@@ -521,7 +740,8 @@ public final class ClientFramePipeline implements AutoCloseable {
         VkDevice vkDevice = resolveDispatchDevice(mode, viewportWidth, viewportHeight);
         VkCommandBuffer vkCmd = vkDevice != null ? unwrapVkCommandBuffer(backendPort) : null;
         if (vkDevice == null || vkCmd == null) {
-            logDispatchUnavailableOnce(mode, viewportWidth, viewportHeight, vkDevice != null, false);
+            logDispatchUnavailableOnce(
+                    mode, viewportWidth, viewportHeight, vkDevice != null, false);
             return;
         }
         telemetryState.clearDispatchUnavailableWarning();
@@ -542,17 +762,26 @@ public final class ClientFramePipeline implements AutoCloseable {
                         ? preparedFrame::executeSolid
                         : null;
         gpuSession.executeWorldFrame(
-                vkCmd, mc, mainTarget, controller.config(), frameContext, vanillaSolidPrepassDrawer);
-        telemetryState.updateResidencyCounts(gpuSession.residentSections(), gpuSession.allocatedQuadSlots());
+                vkCmd,
+                mc,
+                mainTarget,
+                controller.config(),
+                frameContext,
+                vanillaSolidPrepassDrawer);
+        telemetryState.updateResidencyCounts(
+                gpuSession.residentSections(), gpuSession.allocatedQuadSlots());
 
         if (!initialTakeoverReady) {
             initialTakeoverReady = true;
-            LOGGER.info("VoxelC immediate native takeover enabled on frame {} (resident={}).",
-                    telemetryState.frameIndex(), telemetryState.residentSections());
+            LOGGER.info(
+                    "VoxelC immediate native takeover enabled on frame {} (resident={}).",
+                    telemetryState.frameIndex(),
+                    telemetryState.residentSections());
         }
     }
 
-    private VkDevice resolveDispatchDevice(DebugViewMode mode, int viewportWidth, int viewportHeight) {
+    private VkDevice resolveDispatchDevice(
+            DebugViewMode mode, int viewportWidth, int viewportHeight) {
         long devHandle = backendPort.deviceHandle();
         long cmdHandle = backendPort.currentCommandBufferHandle();
         if (devHandle == 0L || cmdHandle == 0L) {
@@ -563,12 +792,21 @@ public final class ClientFramePipeline implements AutoCloseable {
     }
 
     private void logDispatchUnavailableOnce(
-            DebugViewMode mode, int viewportWidth, int viewportHeight, boolean devOk, boolean cmdOk) {
+            DebugViewMode mode,
+            int viewportWidth,
+            int viewportHeight,
+            boolean devOk,
+            boolean cmdOk) {
         if (telemetryState.markDispatchUnavailableWarningLogged()) {
-            LOGGER.warn("VoxelC skipping active frame (mode={}, {}x{}): VkDevice=0x{} (unwrapped={}), VkCmd=0x{} (unwrapped={}).",
-                    mode.name(), viewportWidth, viewportHeight,
-                    Long.toHexString(backendPort.deviceHandle()), devOk,
-                    Long.toHexString(backendPort.currentCommandBufferHandle()), cmdOk);
+            LOGGER.warn(
+                    "VoxelC skipping active frame (mode={}, {}x{}): VkDevice=0x{} (unwrapped={}), VkCmd=0x{} (unwrapped={}).",
+                    mode.name(),
+                    viewportWidth,
+                    viewportHeight,
+                    Long.toHexString(backendPort.deviceHandle()),
+                    devOk,
+                    Long.toHexString(backendPort.currentCommandBufferHandle()),
+                    cmdOk);
         }
     }
 
@@ -576,8 +814,10 @@ public final class ClientFramePipeline implements AutoCloseable {
         CompiledPipelineBundle bundle = shaderManager.activeBundle();
         if (!bundle.isCompiled()) {
             if (telemetryState.markUncompiledBundleWarningLogged()) {
-                LOGGER.warn("VoxelC skipping active frame (mode={}): bundle not compiled (passes={}).",
-                        mode.name(), bundle.computeSpirv().size());
+                LOGGER.warn(
+                        "VoxelC skipping active frame (mode={}): bundle not compiled (passes={}).",
+                        mode.name(),
+                        bundle.computeSpirv().size());
             }
             return null;
         }
@@ -595,10 +835,17 @@ public final class ClientFramePipeline implements AutoCloseable {
         boolean samplerAnisotropy = backendPort.enabledFeatures().contains("samplerAnisotropy");
         boolean r32SfloatStorage = decision == null || decision.r32SfloatStorageImage();
         gpuSession.ensureReady(
-                vkDevice, bundle, controller.config(), subgroupControl,
-                capabilityState.minSubgroupSize(), capabilityState.maxSubgroupSize(),
-                bindlessTextures, samplerAnisotropy, telemetryState.frameIndex(),
-                shaderManager.artifactCache(), shaderManager.resolvePipelineCacheKey(vkDevice),
+                vkDevice,
+                bundle,
+                controller.config(),
+                subgroupControl,
+                capabilityState.minSubgroupSize(),
+                capabilityState.maxSubgroupSize(),
+                bindlessTextures,
+                samplerAnisotropy,
+                telemetryState.frameIndex(),
+                shaderManager.artifactCache(),
+                shaderManager.resolvePipelineCacheKey(vkDevice),
                 capabilityState.compressionCapabilities());
         gpuSession.setDirectDepthStorageSupported(r32SfloatStorage);
     }
@@ -607,17 +854,28 @@ public final class ClientFramePipeline implements AutoCloseable {
         if (!frameContext.sectionsDrainedThisFrame()) {
             Minecraft mc = safeMinecraft();
             var camFrame = frameContext.cameraFrame();
-            if (mc != null && mc.level != null && camFrame != null && controller.viewMode().isEnabled()) {
+            if (mc != null
+                    && mc.level != null
+                    && camFrame != null
+                    && controller.viewMode().isEnabled()) {
                 var freezeState = controller.streamingFreezeState();
                 stage1Coordinator.executeActiveStage1(
-                        telemetryState.frameIndex(), camFrame, frameContext, telemetryState,
-                        viewportWidth, viewportHeight, frameContext.diffCompare(),
-                        freezeState.isFrozen(), freezeState, currentUploadBudget());
+                        telemetryState.frameIndex(),
+                        camFrame,
+                        frameContext,
+                        telemetryState,
+                        viewportWidth,
+                        viewportHeight,
+                        frameContext.diffCompare(),
+                        freezeState.isFrozen(),
+                        freezeState,
+                        currentUploadBudget());
                 return;
             }
             stage1Coordinator.updateCoordinatorCameraState(camFrame);
-            boolean uploaded = gpuSession.drainAndUploadSections(
-                    terrainCoordinator, currentUploadBudget(), frameContext);
+            boolean uploaded =
+                    gpuSession.drainAndUploadSections(
+                            terrainCoordinator, currentUploadBudget(), frameContext);
             frameContext.markSectionsUploaded(uploaded);
             frameContext.markSectionsDrained();
         }
@@ -631,8 +889,11 @@ public final class ClientFramePipeline implements AutoCloseable {
             DebugViewMode mode,
             boolean diffCompare,
             FeatureRenderDispatcher.PreparedFrame preparedFrame) {
-        if (diffCompare || !mode.isShaded() || preparedFrame == null
-                || !isTerrainReadyForTakeover() || !controller.isVanillaSuppressionEffective()) {
+        if (diffCompare
+                || !mode.isShaded()
+                || preparedFrame == null
+                || !isTerrainReadyForTakeover()
+                || !controller.isVanillaSuppressionEffective()) {
             return false;
         }
         return dynamicCaptureSession.wasWorld3DCapturedThisFrame()
@@ -655,23 +916,28 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     /** Opens Stream 2 capture for First-Person Hand rendering inside {@code renderItemInHand}. */
     public void beginFirstPersonHand(boolean suppressVanillaHand, boolean diffCompare) {
-        if (closed || (!suppressVanillaHand && !diffCompare)
+        if (closed
+                || (!suppressVanillaHand && !diffCompare)
                 || shaderManager.pipelineState() != ShaderPipelineManager.PipelineState.READY
                 || !controller.viewMode().isEnabled()) {
             return;
         }
         dynamicCaptureSession.beginFirstPersonHand(
-                gpuSession.registrySync(), telemetryState.frameIndex(),
-                suppressVanillaHand, controller.viewMode().isEnabled());
+                gpuSession.registrySync(),
+                telemetryState.frameIndex(),
+                suppressVanillaHand,
+                controller.viewMode().isEnabled());
     }
 
     /** Closes First-Person Hand Stream 2 capture and dispatches the isolated hand GPU sub-frame. */
     public void endFirstPersonHand() {
         Stream2ConsumerPool.HandCaptureRange range = dynamicCaptureSession.finishHandIfActive();
-        if (closed || range.quadCount() <= 0
+        if (closed
+                || range.quadCount() <= 0
                 || shaderManager.pipelineState() != ShaderPipelineManager.PipelineState.READY
                 || frameContext.windowIconified()
-                || telemetryState.lastViewportWidth() <= 0 || telemetryState.lastViewportHeight() <= 0) {
+                || telemetryState.lastViewportWidth() <= 0
+                || telemetryState.lastViewportHeight() <= 0) {
             return;
         }
         DebugViewMode mode = controller.viewMode();
@@ -691,12 +957,15 @@ public final class ClientFramePipeline implements AutoCloseable {
             return;
         }
         frameContext.updateExecutionMetadata(
-                width, height, mode,
+                width,
+                height,
+                mode,
                 FrameContext.isDiffCompareActive(mode, controller.config()),
                 controller.effectiveRenderDebugFilter(mode),
                 telemetryState.computeElapsedSeconds(nanoTimeSupplier.getAsLong()));
         frameContext.setAdaptiveParams(
-                AdaptiveParameterSolver.solveActiveHeavyTileChunkQuads(capabilityState.hardwareSnapshot(), width, height),
+                AdaptiveParameterSolver.solveActiveHeavyTileChunkQuads(
+                        capabilityState.hardwareSnapshot(), width, height),
                 capabilityState.cachedMicroMaxPixels(),
                 capabilityState.cachedMicroCutoutMaxPixels());
         frameContext.setHandQuadRange(range.quadOffset(), range.quadCount());
@@ -739,7 +1008,8 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     public void prewarmShadersWhenBackendReady() {
         if (closed
-                || shaderManager.pipelineState() != ShaderPipelineManager.PipelineState.UNINITIALIZED
+                || shaderManager.pipelineState()
+                        != ShaderPipelineManager.PipelineState.UNINITIALIZED
                 || !backendPort.isVulkanBackendActive()) {
             return;
         }
@@ -785,7 +1055,8 @@ public final class ClientFramePipeline implements AutoCloseable {
         stage1Coordinator.onLiveChunkPreTeleportArchive(level, chunk);
     }
 
-    public void onLiveChunkUnloading(ClientLevel level, LevelChunk chunk, HardColumnEvictor hardEvictor) {
+    public void onLiveChunkUnloading(
+            ClientLevel level, LevelChunk chunk, HardColumnEvictor hardEvictor) {
         stage1Coordinator.onLiveChunkUnloading(level, chunk, hardEvictor, telemetryState);
     }
 
@@ -817,8 +1088,10 @@ public final class ClientFramePipeline implements AutoCloseable {
         if (tierACoord != null) {
             tierACoord.resetGpuStateForRegistryClear(telemetryState.frameIndex());
         }
-        gpuSession.registrySync().clearOnResourceReload(
-                telemetryState.frameIndex(), atlasViewHandle, atlasSamplerHandle);
+        gpuSession
+                .registrySync()
+                .clearOnResourceReload(
+                        telemetryState.frameIndex(), atlasViewHandle, atlasSamplerHandle);
         assetContext.reload(null, gpuSession.registrySync().macroMaskRegistry());
         skyAndCloudExtractor.invalidateTextureSlots();
         resetGpuAndVisibility(false);
@@ -832,13 +1105,30 @@ public final class ClientFramePipeline implements AutoCloseable {
     }
 
     FrameTelemetryRecord buildTelemetryRecord(
-            DebugViewMode mode, double frameIntervalMs, double cpuMs, int viewportWidth, int viewportHeight,
-            int residentSectionsValue, long stagingUploadBytes, int pcieCopyCount,
-            int pcieReadbackCopyCount, long pcieReadbackBytes) {
+            DebugViewMode mode,
+            double frameIntervalMs,
+            double cpuMs,
+            int viewportWidth,
+            int viewportHeight,
+            int residentSectionsValue,
+            long stagingUploadBytes,
+            int pcieCopyCount,
+            int pcieReadbackCopyCount,
+            long pcieReadbackBytes) {
         return telemetryState.buildTelemetryRecord(
-                capabilityState, gpuSession, frameContext, mode, frameIntervalMs, cpuMs,
-                viewportWidth, viewportHeight, residentSectionsValue, stagingUploadBytes,
-                pcieCopyCount, pcieReadbackCopyCount, pcieReadbackBytes);
+                capabilityState,
+                gpuSession,
+                frameContext,
+                mode,
+                frameIntervalMs,
+                cpuMs,
+                viewportWidth,
+                viewportHeight,
+                residentSectionsValue,
+                stagingUploadBytes,
+                pcieCopyCount,
+                pcieReadbackCopyCount,
+                pcieReadbackBytes);
     }
 
     static float baselineRingAbsProjM11(int configuredFovDeg) {
@@ -850,7 +1140,8 @@ public final class ClientFramePipeline implements AutoCloseable {
     }
 
     static boolean isNearLiveColumnKey(long nodeKey, int camSecX, int camSecZ, int radiusChunks) {
-        return WorldStreamingStage1Coordinator.isNearLiveColumnKey(nodeKey, camSecX, camSecZ, radiusChunks);
+        return WorldStreamingStage1Coordinator.isNearLiveColumnKey(
+                nodeKey, camSecX, camSecZ, radiusChunks);
     }
 
     static boolean allowGeneralPressureReadmission(double maxArenaUtil) {
@@ -858,7 +1149,8 @@ public final class ClientFramePipeline implements AutoCloseable {
     }
 
     static boolean allowNearPressureReadmission(double maxArenaUtil, int inRangeDirtyCount) {
-        return WorldStreamingStage1Coordinator.allowNearPressureReadmission(maxArenaUtil, inRangeDirtyCount);
+        return WorldStreamingStage1Coordinator.allowNearPressureReadmission(
+                maxArenaUtil, inRangeDirtyCount);
     }
 
     static int computeReadmitCooldownFrames(int backoffShift) {
@@ -869,8 +1161,10 @@ public final class ClientFramePipeline implements AutoCloseable {
         return WorldStreamingStage1Coordinator.decayReadmitCooldown(cooldownFrames, omegaDegPerSec);
     }
 
-    static boolean allowInFrustumLod0Readmit(int cooldownFrames, double maxArenaUtil, int inRangeDirtyCount) {
-        return WorldStreamingStage1Coordinator.allowInFrustumLod0Readmit(cooldownFrames, maxArenaUtil, inRangeDirtyCount);
+    static boolean allowInFrustumLod0Readmit(
+            int cooldownFrames, double maxArenaUtil, int inRangeDirtyCount) {
+        return WorldStreamingStage1Coordinator.allowInFrustumLod0Readmit(
+                cooldownFrames, maxArenaUtil, inRangeDirtyCount);
     }
 
     static int outOfFrustumGuardRadius(int liveRdChunks) {
@@ -897,8 +1191,11 @@ public final class ClientFramePipeline implements AutoCloseable {
     private void logInactiveStatusIfNeeded(
             DebugViewMode activeMode, CapabilityEvaluator.BackendStatus status, String reason) {
         if (telemetryState.markInactiveWarningLogged()) {
-            LOGGER.warn("VoxelC viewMode={} cannot render because backend status is {} ({}).",
-                    activeMode.name(), status.name(), reason);
+            LOGGER.warn(
+                    "VoxelC viewMode={} cannot render because backend status is {} ({}).",
+                    activeMode.name(),
+                    status.name(),
+                    reason);
         }
     }
 
@@ -909,24 +1206,27 @@ public final class ClientFramePipeline implements AutoCloseable {
     }
 
     private static VkDevice unwrapVkDevice(HostGraphicsPort backendPort) {
-        VkDevice vkDevice = backendPort instanceof VulkanHostGraphicsPort vkPort
-                ? vkPort.vkDevice()
-                : RenderpearlVulkanBackendPort.tryUnwrapVkDevice();
+        VkDevice vkDevice =
+                backendPort instanceof VulkanHostGraphicsPort vkPort
+                        ? vkPort.vkDevice()
+                        : RenderpearlVulkanBackendPort.tryUnwrapVkDevice();
         return vkDevice != null ? vkDevice : RenderpearlVulkanBackendPort.tryUnwrapVkDevice();
     }
 
     private static VkCommandBuffer unwrapVkCommandBuffer(HostGraphicsPort backendPort) {
-        VkCommandBuffer vkCmd = backendPort instanceof VulkanHostGraphicsPort vkPort
-                ? vkPort.currentVkCommandBuffer()
-                : RenderpearlVulkanBackendPort.tryUnwrapCommandBuffer();
+        VkCommandBuffer vkCmd =
+                backendPort instanceof VulkanHostGraphicsPort vkPort
+                        ? vkPort.currentVkCommandBuffer()
+                        : RenderpearlVulkanBackendPort.tryUnwrapCommandBuffer();
         return vkCmd != null ? vkCmd : RenderpearlVulkanBackendPort.tryUnwrapCommandBuffer();
     }
 
     private static Path resolveVclodCacheDir() {
         Minecraft mc = safeMinecraft();
-        Path base = (mc != null && mc.gameDirectory != null)
-                ? mc.gameDirectory.toPath()
-                : Path.of(System.getProperty("java.io.tmpdir", "."));
+        Path base =
+                (mc != null && mc.gameDirectory != null)
+                        ? mc.gameDirectory.toPath()
+                        : Path.of(System.getProperty("java.io.tmpdir", "."));
         return base.resolve("cache").resolve("voxelc").resolve("lod");
     }
 
@@ -947,7 +1247,8 @@ public final class ClientFramePipeline implements AutoCloseable {
             sectionCompileHooks.clearShortCircuitedSections();
             dynamicCaptureSession.reset();
             frameContext.resetWorld();
-            // Stop background worker producers & flush disk cache BEFORE destroying Vulkan/VMA state.
+            // Stop background worker producers & flush disk cache BEFORE destroying Vulkan/VMA
+            // state.
             terrainCoordinator.close();
             shaderManager.close();
             vclodDiskCache.close();

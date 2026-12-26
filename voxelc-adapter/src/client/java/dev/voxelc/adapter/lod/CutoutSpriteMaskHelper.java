@@ -3,8 +3,8 @@ package dev.voxelc.adapter.lod;
 import dev.voxelc.core.material.MacroMaskRegistry;
 
 /**
- * Stateless UV-alignment, animation-safety, and opaque-ratio helpers for cutout alpha masks.
- * All pre-baked sprite masks live inside {@link MacroMaskRegistry}.
+ * Stateless UV-alignment, animation-safety, and opaque-ratio helpers for cutout alpha masks. All
+ * pre-baked sprite masks live inside {@link MacroMaskRegistry}.
  */
 public final class CutoutSpriteMaskHelper {
 
@@ -18,12 +18,11 @@ public final class CutoutSpriteMaskHelper {
         TRANSPOSED
     }
 
-    private CutoutSpriteMaskHelper() {
-    }
+    private CutoutSpriteMaskHelper() {}
 
     /**
-     * Returns the O(1) opaque cell ratio ({@code [0.0, 1.0]}) for {@code cutoutMaskId}, or
-     * {@code 0.0f} if {@code registry} is {@code null} or {@code cutoutMaskId <= 0}.
+     * Returns the O(1) opaque cell ratio ({@code [0.0, 1.0]}) for {@code cutoutMaskId}, or {@code
+     * 0.0f} if {@code registry} is {@code null} or {@code cutoutMaskId <= 0}.
      */
     public static float opaqueRatio(MacroMaskRegistry registry, int cutoutMaskId) {
         return registry != null ? registry.opaqueRatio(cutoutMaskId) : 0.0f;
@@ -32,7 +31,8 @@ public final class CutoutSpriteMaskHelper {
     /**
      * Returns {@code true} only when {@code animated} is {@code false} and the quad's affine UV
      * basis {@code (u0, v0) + s*(duU, dvU) + t*(duV, dvV)} maps {@code [0,1]^2} strictly onto the
-     * full unrotated, uncropped sprite rectangle {@code [spriteU0, spriteU1] x [spriteV0, spriteV1]}.
+     * full unrotated, uncropped sprite rectangle {@code [spriteU0, spriteU1] x [spriteV0,
+     * spriteV1]}.
      */
     public static boolean isFullUnrotatedStaticSpriteUv(
             float u0,
@@ -45,17 +45,17 @@ public final class CutoutSpriteMaskHelper {
             float spriteV0,
             float spriteU1,
             float spriteV1,
-            boolean animated
-    ) {
+            boolean animated) {
         return classifyFullStaticSpriteUv(
-                u0, v0, duU, dvU, duV, dvV, spriteU0, spriteV0, spriteU1, spriteV1, animated)
+                        u0, v0, duU, dvU, duV, dvV, spriteU0, spriteV0, spriteU1, spriteV1,
+                        animated)
                 == UvOrientation.IDENTITY;
     }
 
     /**
      * Classifies whether a quad's affine UV basis maps {@code [0,1]^2} strictly onto the full
-     * static sprite rectangle in either {@link UvOrientation#IDENTITY} or
-     * {@link UvOrientation#TRANSPOSED} (Minecraft {@code BakedQuad} corner order) orientation.
+     * static sprite rectangle in either {@link UvOrientation#IDENTITY} or {@link
+     * UvOrientation#TRANSPOSED} (Minecraft {@code BakedQuad} corner order) orientation.
      */
     public static UvOrientation classifyFullStaticSpriteUv(
             float u0,
@@ -68,8 +68,7 @@ public final class CutoutSpriteMaskHelper {
             float spriteV0,
             float spriteU1,
             float spriteV1,
-            boolean animated
-    ) {
+            boolean animated) {
         if (animated) {
             return UvOrientation.NONE;
         }

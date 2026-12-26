@@ -1,8 +1,12 @@
 package dev.voxelc.core.shader;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.compiler.cache.ShaderCacheKey;
-
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -20,11 +24,6 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
  * Unit tests for {@link ShaderArtifactCache} (Spec FR-1 disk double cache).
  *
@@ -36,9 +35,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class ShaderArtifactCacheTest {
 
     private static ShaderCacheKey key(String digest) {
-        return ShaderCacheKey.forArtifact("slang-1.0", "SPIRV", "spirv_1_5",
-                Map.of("RASTER_BATCH_SIZE", "12"), digest, "vendor=0x10de;device=0x1b81",
-                "passes/clear", "clearMain");
+        return ShaderCacheKey.forArtifact(
+                "slang-1.0",
+                "SPIRV",
+                "spirv_1_5",
+                Map.of("RASTER_BATCH_SIZE", "12"),
+                digest,
+                "vendor=0x10de;device=0x1b81",
+                "passes/clear",
+                "clearMain");
     }
 
     @Test
@@ -56,25 +61,37 @@ final class ShaderArtifactCacheTest {
     }
 
     @Test
-    void changedSourceDigestMissesEvenThoughTheModuleNameIsIdentical(@TempDir Path dir) throws IOException {
+    void changedSourceDigestMissesEvenThoughTheModuleNameIsIdentical(@TempDir Path dir)
+            throws IOException {
         ShaderArtifactCache cache = new ShaderArtifactCache(dir.resolve("cache"));
         cache.storeShader(key("src-a"), new byte[] {1, 2, 3}, List.of());
 
         assertTrue(cache.loadShader(key("src-a")).isPresent());
-        assertTrue(cache.loadShader(key("src-b")).isEmpty(), "a source edit must invalidate the entry");
+        assertTrue(
+                cache.loadShader(key("src-b")).isEmpty(),
+                "a source edit must invalidate the entry");
         assertEquals(1L, cache.hitCount());
         assertEquals(1L, cache.missCount());
     }
 
     @Test
-    void changedDriverIdentityMissesEvenThoughTheSourceIsIdentical(@TempDir Path dir) throws IOException {
+    void changedDriverIdentityMissesEvenThoughTheSourceIsIdentical(@TempDir Path dir)
+            throws IOException {
         ShaderArtifactCache cache = new ShaderArtifactCache(dir.resolve("cache"));
         cache.storeShader(key("src-a"), new byte[] {9}, List.of());
 
-        ShaderCacheKey otherGpu = ShaderCacheKey.forArtifact("slang-1.0", "SPIRV", "spirv_1_5",
-                Map.of("RASTER_BATCH_SIZE", "12"), "src-a", "vendor=0x1002;device=0x73bf",
-                "passes/clear", "clearMain");
-        assertTrue(cache.loadShader(otherGpu).isEmpty(),
+        ShaderCacheKey otherGpu =
+                ShaderCacheKey.forArtifact(
+                        "slang-1.0",
+                        "SPIRV",
+                        "spirv_1_5",
+                        Map.of("RASTER_BATCH_SIZE", "12"),
+                        "src-a",
+                        "vendor=0x1002;device=0x73bf",
+                        "passes/clear",
+                        "clearMain");
+        assertTrue(
+                cache.loadShader(otherGpu).isEmpty(),
                 "a driver or GPU change must invalidate cached binaries");
     }
 
@@ -83,9 +100,16 @@ final class ShaderArtifactCacheTest {
         ShaderArtifactCache cache = new ShaderArtifactCache(dir.resolve("cache"));
         cache.storeShader(key("src-a"), new byte[] {7}, List.of());
 
-        ShaderCacheKey otherMacros = ShaderCacheKey.forArtifact("slang-1.0", "SPIRV", "spirv_1_5",
-                Map.of("RASTER_BATCH_SIZE", "8"), "src-a", "vendor=0x10de;device=0x1b81",
-                "passes/clear", "clearMain");
+        ShaderCacheKey otherMacros =
+                ShaderCacheKey.forArtifact(
+                        "slang-1.0",
+                        "SPIRV",
+                        "spirv_1_5",
+                        Map.of("RASTER_BATCH_SIZE", "8"),
+                        "src-a",
+                        "vendor=0x10de;device=0x1b81",
+                        "passes/clear",
+                        "clearMain");
         assertTrue(cache.loadShader(otherMacros).isEmpty());
     }
 
@@ -94,14 +118,17 @@ final class ShaderArtifactCacheTest {
         Path root = dir.resolve("cache");
         ShaderArtifactCache cache = new ShaderArtifactCache(root);
         cache.storeShader(key("src-a"), new byte[] {1, 2, 3, 4}, List.of());
-        assertTrue(cache.loadShader(key("src-a")).isPresent(), "sanity: the entry loads before corruption");
+        assertTrue(
+                cache.loadShader(key("src-a")).isPresent(),
+                "sanity: the entry loads before corruption");
         assertEquals(1L, cache.hitCount());
 
         // Simulate a crash that left a short file behind.
         Path bin = root.resolve("shaders").resolve(key("src-a").artifactId() + ".bin");
         Files.write(bin, new byte[] {1, 2});
 
-        assertTrue(cache.loadShader(key("src-a")).isEmpty(),
+        assertTrue(
+                cache.loadShader(key("src-a")).isEmpty(),
                 "a payload whose digest no longer matches must never reach the driver");
     }
 
@@ -145,7 +172,9 @@ final class ShaderArtifactCacheTest {
 
         assertTrue(cache.loadPipelineCache("gtx1070_spirv15_v1").isEmpty());
         cache.storePipelineCache("gtx1070/spirv15:v1", blob);
-        assertArrayEquals(blob, cache.loadPipelineCache("gtx1070/spirv15:v1").orElseThrow(),
+        assertArrayEquals(
+                blob,
+                cache.loadPipelineCache("gtx1070/spirv15:v1").orElseThrow(),
                 "pipeline key separators are normalised but the blob identity is preserved");
     }
 
@@ -194,14 +223,15 @@ final class ShaderArtifactCacheTest {
         var futures = new ArrayList<Future<?>>();
         try {
             for (int i = 0; i < threads; i++) {
-                futures.add(pool.submit(() -> {
-                    start.await();
-                    for (int iter = 0; iter < 5; iter++) {
-                        cache.storeShader(k, payload, List.of());
-                        assertArrayEquals(payload, cache.loadShader(k).orElseThrow());
-                    }
-                    return null;
-                }));
+                futures.add(
+                        pool.submit(() -> {
+                            start.await();
+                            for (int iter = 0; iter < 5; iter++) {
+                                cache.storeShader(k, payload, List.of());
+                                assertArrayEquals(payload, cache.loadShader(k).orElseThrow());
+                            }
+                            return null;
+                        }));
             }
             start.countDown();
             for (var f : futures) {

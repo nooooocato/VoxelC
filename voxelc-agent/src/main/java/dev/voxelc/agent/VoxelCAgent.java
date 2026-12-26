@@ -13,30 +13,35 @@ import java.util.jar.JarFile;
  * and embedded Web Inspector integration (Spec Section 3.1).
  *
  * <p>Intentionally avoids direct references to {@code dev.voxelc.api.*} so {@link #premain} can
- * append the embedded {@code voxelc-api.jar} to the Bootstrap ClassLoader before {@link AgentRuntime}
- * resolves {@code DiagnosticsSpi}. This guarantees Fabric's {@code KnotClassLoader} and the agent
- * share the exact same {@code DiagnosticsSpi} class.
+ * append the embedded {@code voxelc-api.jar} to the Bootstrap ClassLoader before {@link
+ * AgentRuntime} resolves {@code DiagnosticsSpi}. This guarantees Fabric's {@code KnotClassLoader}
+ * and the agent share the exact same {@code DiagnosticsSpi} class.
  */
 public final class VoxelCAgent {
 
     private static final String EMBEDDED_API_JAR_RESOURCE = "/META-INF/voxelc/voxelc-api.jar";
     private static final String DIAGNOSTICS_SPI_CLASS = "dev.voxelc.api.DiagnosticsSpi";
 
-    private VoxelCAgent() {
-    }
+    private VoxelCAgent() {}
 
     /**
      * JVM {@code -javaagent} entrypoint invoked before application/mod initialization.
      *
-     * @param agentArgs       optional comma-separated agent arguments (e.g. {@code port=26300})
+     * @param agentArgs optional comma-separated agent arguments (e.g. {@code port=26300})
      * @param instrumentation JVM instrumentation handle (may be {@code null} in unit tests)
      */
     public static void premain(String agentArgs, Instrumentation instrumentation) {
         try {
-            System.out.println("[VoxelC-Agent] premain starting (args=" + (agentArgs == null ? "" : agentArgs) + ").");
+            System.out.println(
+                    "[VoxelC-Agent] premain starting (args="
+                            + (agentArgs == null ? "" : agentArgs)
+                            + ").");
             ensureApiOnBootstrapClassLoader(instrumentation);
             AgentRuntime.attach(agentArgs, instrumentation);
-            System.out.println("[VoxelC-Agent] Attached (Web Inspector port=" + AgentRuntime.inspectorPort() + ").");
+            System.out.println(
+                    "[VoxelC-Agent] Attached (Web Inspector port="
+                            + AgentRuntime.inspectorPort()
+                            + ").");
         } catch (Throwable t) {
             System.err.println("[VoxelC-Agent] Failed to attach agent: " + t);
             t.printStackTrace(System.err);
@@ -49,8 +54,10 @@ public final class VoxelCAgent {
         }
         try (InputStream in = VoxelCAgent.class.getResourceAsStream(EMBEDDED_API_JAR_RESOURCE)) {
             if (in == null) {
-                System.err.println("[VoxelC-Agent] Warning: embedded " + EMBEDDED_API_JAR_RESOURCE
-                        + " not found; DiagnosticsSpi may not be visible to Fabric KnotClassLoader.");
+                System.err.println(
+                        "[VoxelC-Agent] Warning: embedded "
+                                + EMBEDDED_API_JAR_RESOURCE
+                                + " not found; DiagnosticsSpi may not be visible to Fabric KnotClassLoader.");
                 return;
             }
             Path tempJar = Files.createTempFile("voxelc-api-boot-", ".jar");
@@ -58,11 +65,13 @@ public final class VoxelCAgent {
             Files.copy(in, tempJar, StandardCopyOption.REPLACE_EXISTING);
             instrumentation.appendToBootstrapClassLoaderSearch(new JarFile(tempJar.toFile()));
         } catch (IOException e) {
-            System.err.println("[VoxelC-Agent] Failed to append voxelc-api to bootstrap classloader: " + e);
+            System.err.println(
+                    "[VoxelC-Agent] Failed to append voxelc-api to bootstrap classloader: " + e);
         }
     }
 
-    static boolean appendJarToBootstrap(Instrumentation instrumentation, Path jarPath) throws IOException {
+    static boolean appendJarToBootstrap(Instrumentation instrumentation, Path jarPath)
+            throws IOException {
         if (instrumentation == null || jarPath == null || !Files.isRegularFile(jarPath)) {
             return false;
         }
@@ -79,9 +88,7 @@ public final class VoxelCAgent {
         }
     }
 
-    /**
-     * Detaches the agent, stops the embedded Web Inspector, and resets SPI/probe state.
-     */
+    /** Detaches the agent, stops the embedded Web Inspector, and resets SPI/probe state. */
     public static void detach() {
         AgentRuntime.detach();
     }

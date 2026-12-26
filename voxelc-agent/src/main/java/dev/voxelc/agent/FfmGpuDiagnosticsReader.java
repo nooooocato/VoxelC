@@ -1,16 +1,15 @@
 package dev.voxelc.agent;
 
 import dev.voxelc.api.GpuDiagnosticsReader;
-
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteOrder;
 import java.util.Objects;
 
 /**
- * JDK 25 Foreign Function &amp; Memory ({@link MemorySegment}) implementation of
- * {@link GpuDiagnosticsReader} reading little-endian 80-byte {@code GpuDiagnosticCounters} and
- * 64-bit GPU timestamp buffers without intermediate heap {@code byte[]} copies.
+ * JDK 25 Foreign Function &amp; Memory ({@link MemorySegment}) implementation of {@link
+ * GpuDiagnosticsReader} reading little-endian 80-byte {@code GpuDiagnosticCounters} and 64-bit GPU
+ * timestamp buffers without intermediate heap {@code byte[]} copies.
  */
 public final class FfmGpuDiagnosticsReader implements GpuDiagnosticsReader {
 
@@ -32,14 +31,18 @@ public final class FfmGpuDiagnosticsReader implements GpuDiagnosticsReader {
         Objects.requireNonNull(segment, "segment");
         if (counterIndex < 0 || counterIndex >= DIAGNOSTIC_COUNTER_COUNT) {
             throw new IllegalArgumentException(
-                    "counterIndex must be in [0, " + (DIAGNOSTIC_COUNTER_COUNT - 1) + "], got " + counterIndex
-            );
+                    "counterIndex must be in [0, "
+                            + (DIAGNOSTIC_COUNTER_COUNT - 1)
+                            + "], got "
+                            + counterIndex);
         }
         long byteOffset = (long) counterIndex * Integer.BYTES;
         if (segment.byteSize() < byteOffset + Integer.BYTES) {
             throw new IllegalArgumentException(
-                    "MemorySegment too small for counter " + counterIndex + ": " + segment.byteSize()
-            );
+                    "MemorySegment too small for counter "
+                            + counterIndex
+                            + ": "
+                            + segment.byteSize());
         }
         return segment.get(LE_INT, byteOffset);
     }
@@ -52,8 +55,7 @@ public final class FfmGpuDiagnosticsReader implements GpuDiagnosticsReader {
         long requiredBytes = (long) count * Integer.BYTES;
         if (segment.byteSize() < requiredBytes) {
             throw new IllegalArgumentException(
-                    "MemorySegment too small for " + count + " counters: " + segment.byteSize()
-            );
+                    "MemorySegment too small for " + count + " counters: " + segment.byteSize());
         }
         for (int i = 0; i < count; i++) {
             destination[i] = segment.get(LE_INT, (long) i * Integer.BYTES);
@@ -70,8 +72,10 @@ public final class FfmGpuDiagnosticsReader implements GpuDiagnosticsReader {
         long byteOffset = (long) queryIndex * Long.BYTES;
         if (segment.byteSize() < byteOffset + Long.BYTES) {
             throw new IllegalArgumentException(
-                    "MemorySegment too small for timestamp " + queryIndex + ": " + segment.byteSize()
-            );
+                    "MemorySegment too small for timestamp "
+                            + queryIndex
+                            + ": "
+                            + segment.byteSize());
         }
         return segment.get(LE_LONG, byteOffset);
     }
@@ -87,7 +91,8 @@ public final class FfmGpuDiagnosticsReader implements GpuDiagnosticsReader {
     }
 
     /**
-     * Decodes counter {@code [15]} ({@code minActiveTileQuads}), mapping {@code 0xFFFFFFFF} to {@code 0}.
+     * Decodes counter {@code [15]} ({@code minActiveTileQuads}), mapping {@code 0xFFFFFFFF} to
+     * {@code 0}.
      *
      * @param rawCounter raw counter {@code [15]} value
      * @return decoded minimum active tile quad count
@@ -97,8 +102,8 @@ public final class FfmGpuDiagnosticsReader implements GpuDiagnosticsReader {
     }
 
     /**
-     * Decodes counter {@code [16]} ({@code heaviestTileId}), mapping {@code 0xFFFFFFFF} to {@code -1}
-     * while preserving valid tile {@code 0}.
+     * Decodes counter {@code [16]} ({@code heaviestTileId}), mapping {@code 0xFFFFFFFF} to {@code
+     * -1} while preserving valid tile {@code 0}.
      *
      * @param rawCounter raw counter {@code [16]} value
      * @return decoded tile id, or {@code -1} if unset

@@ -1,7 +1,6 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.api.ConfigKey;
-
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -19,8 +18,9 @@ import java.util.function.LongSupplier;
 final class CameraSectionPriorityQueue {
 
     private final Object lock = new Object();
-    private final ConcurrentHashMap<TerrainCoordinator.SectionCoordKey, TerrainCoordinator.QueuedSection> queuedByCoord =
-            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<
+                    TerrainCoordinator.SectionCoordKey, TerrainCoordinator.QueuedSection>
+            queuedByCoord = new ConcurrentHashMap<>();
     private final ConcurrentLinkedQueue<TerrainCoordinator.QueuedSection> ingressQueue =
             new ConcurrentLinkedQueue<>();
     private final PriorityQueue<TerrainCoordinator.QueuedSection> backgroundHeap;
@@ -48,9 +48,10 @@ final class CameraSectionPriorityQueue {
 
     private Comparator<TerrainCoordinator.QueuedSection> backgroundComparator() {
         return (a, b) -> {
-            int cmp = Double.compare(
-                    priorityScore(a.sectionX(), a.sectionY(), a.sectionZ()),
-                    priorityScore(b.sectionX(), b.sectionY(), b.sectionZ()));
+            int cmp =
+                    Double.compare(
+                            priorityScore(a.sectionX(), a.sectionY(), a.sectionZ()),
+                            priorityScore(b.sectionX(), b.sectionY(), b.sectionZ()));
             return cmp != 0 ? cmp : Long.compare(a.seq(), b.seq());
         };
     }
@@ -99,12 +100,16 @@ final class CameraSectionPriorityQueue {
             return false;
         }
         return Math.max(
-                Math.abs(sectionX - cameraSecX),
-                Math.max(Math.abs(sectionY - cameraSecY), Math.abs(sectionZ - cameraSecZ))) <= radius;
+                        Math.abs(sectionX - cameraSecX),
+                        Math.max(Math.abs(sectionY - cameraSecY), Math.abs(sectionZ - cameraSecZ)))
+                <= radius;
     }
 
     void updateCameraSection(int camSecX, int camSecY, int camSecZ) {
-        if (!hasCameraSection || camSecX != cameraSecX || camSecY != cameraSecY || camSecZ != cameraSecZ) {
+        if (!hasCameraSection
+                || camSecX != cameraSecX
+                || camSecY != cameraSecY
+                || camSecZ != cameraSecZ) {
             synchronized (lock) {
                 this.cameraSecX = camSecX;
                 this.cameraSecY = camSecY;
@@ -128,11 +133,18 @@ final class CameraSectionPriorityQueue {
         double nx = validFwd ? fwdX / Math.sqrt(lenSq) : 0.0;
         double ny = validFwd ? fwdY / Math.sqrt(lenSq) : 0.0;
         double nz = validFwd ? fwdZ / Math.sqrt(lenSq) : 0.0;
-        boolean secChanged = !hasCameraSection
-                || camSecX != cameraSecX || camSecY != cameraSecY || camSecZ != cameraSecZ;
-        boolean dirChanged = validFwd && (!hasForwardVector
-                || (nx * forwardX + ny * forwardY + nz * forwardZ) < 0.98);
-        if (secChanged || dirChanged || this.maxRetentionDistanceSections != maxRetentionDistanceSections) {
+        boolean secChanged =
+                !hasCameraSection
+                        || camSecX != cameraSecX
+                        || camSecY != cameraSecY
+                        || camSecZ != cameraSecZ;
+        boolean dirChanged =
+                validFwd
+                        && (!hasForwardVector
+                                || (nx * forwardX + ny * forwardY + nz * forwardZ) < 0.98);
+        if (secChanged
+                || dirChanged
+                || this.maxRetentionDistanceSections != maxRetentionDistanceSections) {
             synchronized (lock) {
                 this.cameraSecX = camSecX;
                 this.cameraSecY = camSecY;
@@ -156,7 +168,8 @@ final class CameraSectionPriorityQueue {
             TerrainCoordinator.QueuedSection entry,
             Consumer<TerrainCoordinator.SectionCoordKey> onNewKey) {
         TerrainCoordinator.SectionCoordKey key =
-                new TerrainCoordinator.SectionCoordKey(entry.sectionX(), entry.sectionY(), entry.sectionZ());
+                new TerrainCoordinator.SectionCoordKey(
+                        entry.sectionX(), entry.sectionY(), entry.sectionZ());
         TerrainCoordinator.QueuedSection prev = queuedByCoord.put(key, entry);
         if (prev != null && prev != entry) {
             releaseQueuedTasks(prev);
@@ -172,9 +185,7 @@ final class CameraSectionPriorityQueue {
     }
 
     int removeChunkColumn(
-            int chunkX,
-            int chunkZ,
-            Consumer<TerrainCoordinator.QueuedSection> onRemoved) {
+            int chunkX, int chunkZ, Consumer<TerrainCoordinator.QueuedSection> onRemoved) {
         synchronized (lock) {
             int removed = 0;
             var it = queuedByCoord.entrySet().iterator();
@@ -229,11 +240,16 @@ final class CameraSectionPriorityQueue {
                 if (heapTop == null) {
                     break;
                 }
-                TerrainCoordinator.SectionCoordKey key = new TerrainCoordinator.SectionCoordKey(
-                        heapTop.sectionX(), heapTop.sectionY(), heapTop.sectionZ());
+                TerrainCoordinator.SectionCoordKey key =
+                        new TerrainCoordinator.SectionCoordKey(
+                                heapTop.sectionX(), heapTop.sectionY(), heapTop.sectionZ());
                 TerrainCoordinator.QueuedSection current = queuedByCoord.get(key);
-                if (current == null || current.seq() != heapTop.seq() || current.epoch() != currentEpoch) {
-                    if (current == null || current.seq() != heapTop.seq() || heapTop.epoch() != currentEpoch) {
+                if (current == null
+                        || current.seq() != heapTop.seq()
+                        || current.epoch() != currentEpoch) {
+                    if (current == null
+                            || current.seq() != heapTop.seq()
+                            || heapTop.epoch() != currentEpoch) {
                         releaseQueuedTasks(heapTop);
                     }
                     continue;
@@ -290,8 +306,9 @@ final class CameraSectionPriorityQueue {
             live.sort(backgroundComparator());
             for (int i = maxQueuedSections, n = live.size(); i < n; i++) {
                 TerrainCoordinator.QueuedSection dropped = live.get(i);
-                TerrainCoordinator.SectionCoordKey key = new TerrainCoordinator.SectionCoordKey(
-                        dropped.sectionX(), dropped.sectionY(), dropped.sectionZ());
+                TerrainCoordinator.SectionCoordKey key =
+                        new TerrainCoordinator.SectionCoordKey(
+                                dropped.sectionX(), dropped.sectionY(), dropped.sectionZ());
                 if (queuedByCoord.remove(key, dropped)) {
                     if (onRemovedItem != null) {
                         onRemovedItem.accept(dropped);
@@ -316,8 +333,9 @@ final class CameraSectionPriorityQueue {
         List<TerrainCoordinator.QueuedSection> live = new ArrayList<>(queuedByCoord.size());
         for (TerrainCoordinator.QueuedSection item : queuedByCoord.values()) {
             if (item.epoch() != currentEpoch || isStaleSection(item.sectionX(), item.sectionZ())) {
-                TerrainCoordinator.SectionCoordKey key = new TerrainCoordinator.SectionCoordKey(
-                        item.sectionX(), item.sectionY(), item.sectionZ());
+                TerrainCoordinator.SectionCoordKey key =
+                        new TerrainCoordinator.SectionCoordKey(
+                                item.sectionX(), item.sectionY(), item.sectionZ());
                 if (queuedByCoord.remove(key, item)) {
                     if (onRemovedItem != null) {
                         onRemovedItem.accept(item);
@@ -349,7 +367,8 @@ final class CameraSectionPriorityQueue {
                     continue;
                 }
                 TerrainCoordinator.SectionCoordKey key =
-                        new TerrainCoordinator.SectionCoordKey(item.sectionX(), item.sectionY(), item.sectionZ());
+                        new TerrainCoordinator.SectionCoordKey(
+                                item.sectionX(), item.sectionY(), item.sectionZ());
                 if (queuedByCoord.putIfAbsent(key, item) == null) {
                     if (onNewItem != null) {
                         onNewItem.accept(item);

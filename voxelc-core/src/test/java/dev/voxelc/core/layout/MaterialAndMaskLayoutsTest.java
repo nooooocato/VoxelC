@@ -1,19 +1,16 @@
 package dev.voxelc.core.layout;
 
-import dev.voxelc.schema.layout.GeneralQuadLayout;
-
-import dev.voxelc.api.contract.PackedTextureHandle;
-import dev.voxelc.core.material.MacroMaskRegistry;
-
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.voxelc.api.contract.PackedTextureHandle;
+import dev.voxelc.core.material.MacroMaskRegistry;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import org.junit.jupiter.api.Test;
 
 class MaterialAndMaskLayoutsTest {
 
@@ -31,14 +28,18 @@ class MaterialAndMaskLayoutsTest {
         assertEquals(24, MaterialEntryLayout.OFFSET_ALPHA_TEX_HANDLE);
         assertEquals(28, MaterialEntryLayout.OFFSET_ANIM_AND_MACRO_ID);
 
-        int flags = MaterialEntryLayout.packFlags(true, true, GeneralQuadLayout.ALPHA_CUTOFF_0_5, 0x3A);
+        int flags =
+                MaterialEntryLayout.packFlags(true, true, GeneralQuadLayout.ALPHA_CUTOFF_0_5, 0x3A);
         assertTrue(MaterialEntryLayout.isEmissive(flags));
         assertTrue(MaterialEntryLayout.isDoubleSided(flags));
-        assertEquals(GeneralQuadLayout.ALPHA_CUTOFF_0_5, MaterialEntryLayout.alphaCutoffMode(flags));
+        assertEquals(
+                GeneralQuadLayout.ALPHA_CUTOFF_0_5, MaterialEntryLayout.alphaCutoffMode(flags));
         assertEquals(0x3A, MaterialEntryLayout.pbrMaterialClass(flags));
         assertEquals(0, MaterialEntryLayout.lightEmission(flags));
 
-        int litFlags = MaterialEntryLayout.packFlags(false, false, GeneralQuadLayout.ALPHA_CUTOFF_NONE, 0x12, 9);
+        int litFlags =
+                MaterialEntryLayout.packFlags(
+                        false, false, GeneralQuadLayout.ALPHA_CUTOFF_NONE, 0x12, 9);
         assertEquals(9, MaterialEntryLayout.lightEmission(litFlags));
         assertEquals(0x12, MaterialEntryLayout.pbrMaterialClass(litFlags));
 
@@ -57,18 +58,36 @@ class MaterialAndMaskLayoutsTest {
         assertEquals(5, MaterialEntryLayout.animSlot(animAndMacro));
         assertEquals(17, MaterialEntryLayout.macroMaskId(animAndMacro));
 
-        MaterialEntryLayout.MaterialEntry entry = new MaterialEntryLayout.MaterialEntry(
-                100, 4, MaterialEntryLayout.TINT_GRASS_SIDE, flags, 200, colorHandle, alphaHandle, animAndMacro
-        );
-        ByteBuffer buf = ByteBuffer.allocate(MaterialEntryLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        MaterialEntryLayout.MaterialEntry entry =
+                new MaterialEntryLayout.MaterialEntry(
+                        100,
+                        4,
+                        MaterialEntryLayout.TINT_GRASS_SIDE,
+                        flags,
+                        200,
+                        colorHandle,
+                        alphaHandle,
+                        animAndMacro);
+        ByteBuffer buf =
+                ByteBuffer.allocate(MaterialEntryLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         MaterialEntryLayout.writeTo(entry, buf, 0);
         assertEquals(colorHandle.wireBits(), buf.getInt(20));
         assertEquals(alphaHandle.wireBits(), buf.getInt(24));
         assertEquals(animAndMacro, buf.getInt(28));
         assertEquals(entry, MaterialEntryLayout.readFrom(buf, 0));
 
-        assertThrows(IllegalArgumentException.class, () -> new MaterialEntryLayout.MaterialEntry(
-                0, 1, 0, 0, 0, PackedTextureHandle.alphaNone(), PackedTextureHandle.alphaNone(), 0));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        new MaterialEntryLayout.MaterialEntry(
+                                0,
+                                1,
+                                0,
+                                0,
+                                0,
+                                PackedTextureHandle.alphaNone(),
+                                PackedTextureHandle.alphaNone(),
+                                0));
     }
 
     @Test
@@ -87,17 +106,21 @@ class MaterialAndMaskLayoutsTest {
         assertTrue(MaterialVariantLayout.flipV(xform));
 
         PackedTextureHandle variantHandle = PackedTextureHandle.tierA(3, 99);
-        MaterialVariantLayout.MaterialVariant variant = new MaterialVariantLayout.MaterialVariant(
-                0.0625f, 0.125f, 0.125f, 0.1875f, xform, variantHandle
-        );
-        ByteBuffer buf = ByteBuffer.allocate(MaterialVariantLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        MaterialVariantLayout.MaterialVariant variant =
+                new MaterialVariantLayout.MaterialVariant(
+                        0.0625f, 0.125f, 0.125f, 0.1875f, xform, variantHandle);
+        ByteBuffer buf =
+                ByteBuffer.allocate(MaterialVariantLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         MaterialVariantLayout.writeTo(variant, buf, 0);
         assertEquals(xform, buf.getInt(16));
         assertEquals(variantHandle.wireBits(), buf.getInt(20));
         assertEquals(variant, MaterialVariantLayout.readFrom(buf, 0));
 
-        assertThrows(IllegalArgumentException.class, () -> new MaterialVariantLayout.MaterialVariant(
-                0f, 0f, 1f, 1f, 0, PackedTextureHandle.alphaNone()));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        new MaterialVariantLayout.MaterialVariant(
+                                0f, 0f, 1f, 1f, 0, PackedTextureHandle.alphaNone()));
     }
 
     @Test
@@ -111,14 +134,20 @@ class MaterialAndMaskLayoutsTest {
         assertEquals(28, DynamicAnimFrameLayout.OFFSET_FLAGS);
 
         assertEquals(0, DynamicAnimFrameLayout.ssboIndexForAnimSlot(1));
-        assertThrows(IllegalArgumentException.class, () -> DynamicAnimFrameLayout.ssboIndexForAnimSlot(0));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> DynamicAnimFrameLayout.ssboIndexForAnimSlot(0));
 
-        int flags = DynamicAnimFrameLayout.FLAG_INTERPOLATE_ENABLED | DynamicAnimFrameLayout.FLAG_LAB_PBR_SYNC;
-        DynamicAnimFrameLayout.DynamicAnimFrame frame = new DynamicAnimFrameLayout.DynamicAnimFrame(
-                0.0f, 0.0625f, 0.0f, 0.125f, 0.0625f, 0.0625f, 0.5f, flags
-        );
+        int flags =
+                DynamicAnimFrameLayout.FLAG_INTERPOLATE_ENABLED
+                        | DynamicAnimFrameLayout.FLAG_LAB_PBR_SYNC;
+        DynamicAnimFrameLayout.DynamicAnimFrame frame =
+                new DynamicAnimFrameLayout.DynamicAnimFrame(
+                        0.0f, 0.0625f, 0.0f, 0.125f, 0.0625f, 0.0625f, 0.5f, flags);
         assertFalse(frame.isLayerMode());
-        ByteBuffer buf = ByteBuffer.allocate(DynamicAnimFrameLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer buf =
+                ByteBuffer.allocate(DynamicAnimFrameLayout.BYTE_SIZE)
+                        .order(ByteOrder.LITTLE_ENDIAN);
         DynamicAnimFrameLayout.writeTo(frame, buf, 0);
         assertEquals(0.5f, buf.getFloat(24));
         assertEquals(flags, buf.getInt(28));
@@ -132,16 +161,21 @@ class MaterialAndMaskLayoutsTest {
         DynamicAnimFrameLayout.writeTo(layerFrame, buf, 0);
         assertEquals(3, buf.getInt(DynamicAnimFrameLayout.OFFSET_UV_OFFSET_A));
         assertEquals(4, buf.getInt(DynamicAnimFrameLayout.OFFSET_UV_OFFSET_B));
-        DynamicAnimFrameLayout.DynamicAnimFrame decodedLayer = DynamicAnimFrameLayout.readFrom(buf, 0);
+        DynamicAnimFrameLayout.DynamicAnimFrame decodedLayer =
+                DynamicAnimFrameLayout.readFrom(buf, 0);
         assertEquals(layerFrame, decodedLayer);
         assertEquals(3, decodedLayer.layerOffsetA());
         assertEquals(4, decodedLayer.layerOffsetB());
 
-        // Verify subnormal integer bit patterns (1 .. 0x007F_FFFF) are stored as raw int bits, never float-typed components.
-        assertEquals(int.class, DynamicAnimFrameLayout.DynamicAnimFrame.class.getRecordComponents()[0].getType(),
+        // Verify subnormal integer bit patterns (1 .. 0x007F_FFFF) are stored as raw int bits,
+        // never float-typed components.
+        assertEquals(
+                int.class,
+                DynamicAnimFrameLayout.DynamicAnimFrame.class.getRecordComponents()[0].getType(),
                 "DynamicAnimFrame offset components must be raw int bits to avoid IEEE-754 subnormal FTZ");
         DynamicAnimFrameLayout.DynamicAnimFrame maxSubnormal =
-                DynamicAnimFrameLayout.DynamicAnimFrame.ofLayerMode(1, 0x007F_FFFF, 0.5f, true, false);
+                DynamicAnimFrameLayout.DynamicAnimFrame.ofLayerMode(
+                        1, 0x007F_FFFF, 0.5f, true, false);
         DynamicAnimFrameLayout.writeTo(maxSubnormal, buf, 0);
         assertEquals(1, buf.getInt(0));
         assertEquals(0x007F_FFFF, buf.getInt(8));
@@ -157,8 +191,10 @@ class MaterialAndMaskLayoutsTest {
         assertEquals(8, MacroMaskHeaderLayout.OFFSET_GRID_H);
         assertEquals(12, MacroMaskHeaderLayout.OFFSET_MAX_MIP_THRESHOLD);
 
-        MacroMaskHeaderLayout.MacroMaskHeader header = new MacroMaskHeaderLayout.MacroMaskHeader(128, 8, 8, 1);
-        ByteBuffer buf = ByteBuffer.allocate(MacroMaskHeaderLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        MacroMaskHeaderLayout.MacroMaskHeader header =
+                new MacroMaskHeaderLayout.MacroMaskHeader(128, 8, 8, 1);
+        ByteBuffer buf =
+                ByteBuffer.allocate(MacroMaskHeaderLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         MacroMaskHeaderLayout.writeTo(header, buf, 0);
         assertEquals(128, buf.getInt(0));
         assertEquals(8, buf.getInt(4));
@@ -177,19 +213,24 @@ class MaterialAndMaskLayoutsTest {
         assertEquals(8, MacroMaskHeaderLayout.OFFSET_GRID_H);
         assertEquals(12, MacroMaskHeaderLayout.OFFSET_MAX_MIP_THRESHOLD);
 
-        MacroMaskHeaderLayout.MacroMaskHeader hdr = new MacroMaskHeaderLayout.MacroMaskHeader(4, 2, 2, 1);
-        int word = (MacroMaskHeaderLayout.STATE_SOLID)
-                | (MacroMaskHeaderLayout.STATE_EMPTY << 2)
-                | (MacroMaskHeaderLayout.STATE_MIXED << 4)
-                | (MacroMaskHeaderLayout.STATE_SOLID << 6);
-        MacroMaskHeaderLayout.MacroMaskEntry entry = new MacroMaskHeaderLayout.MacroMaskEntry(hdr, new int[]{word});
+        MacroMaskHeaderLayout.MacroMaskHeader hdr =
+                new MacroMaskHeaderLayout.MacroMaskHeader(4, 2, 2, 1);
+        int word =
+                (MacroMaskHeaderLayout.STATE_SOLID)
+                        | (MacroMaskHeaderLayout.STATE_EMPTY << 2)
+                        | (MacroMaskHeaderLayout.STATE_MIXED << 4)
+                        | (MacroMaskHeaderLayout.STATE_SOLID << 6);
+        MacroMaskHeaderLayout.MacroMaskEntry entry =
+                new MacroMaskHeaderLayout.MacroMaskEntry(hdr, new int[] {word});
         assertEquals(MacroMaskHeaderLayout.MaskClassification.OPAQUE, entry.classifyCell(0, 0));
         assertEquals(MacroMaskHeaderLayout.MaskClassification.EMPTY, entry.classifyCell(1, 0));
-        assertEquals(MacroMaskHeaderLayout.MaskClassification.INDETERMINATE, entry.classifyCell(0, 1));
+        assertEquals(
+                MacroMaskHeaderLayout.MaskClassification.INDETERMINATE, entry.classifyCell(0, 1));
         assertEquals(MacroMaskHeaderLayout.MaskClassification.OPAQUE, entry.classifyCell(1, 1));
         assertEquals(0.5f, entry.opaqueRatio(), 1e-6f);
 
-        ByteBuffer buf = ByteBuffer.allocate(MacroMaskHeaderLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer buf =
+                ByteBuffer.allocate(MacroMaskHeaderLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         MacroMaskHeaderLayout.writeTo(hdr, buf, 0);
         assertEquals(hdr, MacroMaskHeaderLayout.readFrom(buf, 0));
     }
@@ -205,8 +246,14 @@ class MaterialAndMaskLayoutsTest {
         for (int i = 0; i < 160; i++) {
             leafAlpha[i] = (byte) 0xFF;
         }
-        int leafId = registry.registerOrGet("minecraft:block/oak_leaves", GeneralQuadLayout.ALPHA_CUTOFF_0_5,
-                16, 16, leafAlpha, false);
+        int leafId =
+                registry.registerOrGet(
+                        "minecraft:block/oak_leaves",
+                        GeneralQuadLayout.ALPHA_CUTOFF_0_5,
+                        16,
+                        16,
+                        leafAlpha,
+                        false);
         assertTrue(leafId > 0);
         assertEquals(160f / 256f, registry.opaqueRatio(leafId), 1e-6f);
         assertTrue(registry.opaqueRatio(leafId) >= 0.55f);
@@ -216,8 +263,14 @@ class MaterialAndMaskLayoutsTest {
         for (int i = 0; i < 40; i++) {
             glassAlpha[i] = (byte) 0xFF;
         }
-        int glassId = registry.registerOrGet("minecraft:block/glass", GeneralQuadLayout.ALPHA_CUTOFF_0_5,
-                16, 16, glassAlpha, false);
+        int glassId =
+                registry.registerOrGet(
+                        "minecraft:block/glass",
+                        GeneralQuadLayout.ALPHA_CUTOFF_0_5,
+                        16,
+                        16,
+                        glassAlpha,
+                        false);
         assertTrue(glassId > 0);
         assertEquals(40f / 256f, registry.opaqueRatio(glassId), 1e-6f);
         assertTrue(registry.opaqueRatio(glassId) < 0.55f);

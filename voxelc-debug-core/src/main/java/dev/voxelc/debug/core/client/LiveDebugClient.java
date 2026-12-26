@@ -18,9 +18,9 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Lightweight zero-dependency JDK 25 HTTP client for the dev-only VoxelC Web Inspector
- * ({@code /api/automation/*}, {@code /api/config}, {@code /api/inspect/*}, {@code /api/capture/*},
- * {@code /api/shader-isa}).
+ * Lightweight zero-dependency JDK 25 HTTP client for the dev-only VoxelC Web Inspector ({@code
+ * /api/automation/*}, {@code /api/config}, {@code /api/inspect/*}, {@code /api/capture/*}, {@code
+ * /api/shader-isa}).
  *
  * <p>Designed for direct strongly-typed consumption by JUnit 5 {@code @Tag("liveGpu")} TDD suites
  * across modules without reflection or {@code tools/*.java} sprawl. Lives strictly inside dev-only
@@ -58,7 +58,8 @@ public final class LiveDebugClient implements AutoCloseable {
         try {
             parsed = MiniJson.parse(raw);
         } catch (IllegalArgumentException ex) {
-            throw new IOException("Malformed instance file " + instanceFile + ": " + ex.getMessage(), ex);
+            throw new IOException(
+                    "Malformed instance file " + instanceFile + ": " + ex.getMessage(), ex);
         }
         if (!(parsed instanceof Map<?, ?> map)) {
             throw new IOException("Expected JSON object in instance file: " + instanceFile);
@@ -82,12 +83,17 @@ public final class LiveDebugClient implements AutoCloseable {
         return (int) p;
     }
 
-    /** @return bound localhost Web Inspector TCP port. */
+    /**
+     * @return bound localhost Web Inspector TCP port.
+     */
     public int port() {
         return port;
     }
 
-    /** Thrown when the Web Inspector returns a non-2xx HTTP status or a JSON payload with {@code "ok": false}. */
+    /**
+     * Thrown when the Web Inspector returns a non-2xx HTTP status or a JSON payload with {@code
+     * "ok": false}.
+     */
     public static final class DebugClientException extends RuntimeException {
         private final int statusCode;
         private final String responseBody;
@@ -107,7 +113,10 @@ public final class LiveDebugClient implements AutoCloseable {
         }
     }
 
-    /** Deterministic camera pose &amp; optional optical zoom request for {@code POST /api/automation/pose}. */
+    /**
+     * Deterministic camera pose &amp; optional optical zoom request for {@code POST
+     * /api/automation/pose}.
+     */
     public record PoseRequest(
             double x,
             double y,
@@ -118,8 +127,7 @@ public final class LiveDebugClient implements AutoCloseable {
             Float zoomFactor,
             Boolean tickFreeze,
             Long timeOfDay,
-            String weather
-    ) {
+            String weather) {
         public PoseRequest {
             if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) {
                 throw new IllegalArgumentException("Pose coordinates must be finite");
@@ -131,19 +139,23 @@ public final class LiveDebugClient implements AutoCloseable {
                 throw new IllegalArgumentException("Pose fov must be in 1..179 (got " + fov + ")");
             }
             if (zoomFactor != null && (!Float.isFinite(zoomFactor) || zoomFactor <= 0.0f)) {
-                throw new IllegalArgumentException("Pose zoomFactor must be finite and > 0 (got " + zoomFactor + ")");
+                throw new IllegalArgumentException(
+                        "Pose zoomFactor must be finite and > 0 (got " + zoomFactor + ")");
             }
         }
+
         public static PoseRequest of(double x, double y, double z, float yaw, float pitch) {
             return new PoseRequest(x, y, z, yaw, pitch, 70, null, true, 6_000L, "clear");
         }
 
         public PoseRequest withZoom(float zoomFactor) {
-            return new PoseRequest(x, y, z, yaw, pitch, fov, zoomFactor, tickFreeze, timeOfDay, weather);
+            return new PoseRequest(
+                    x, y, z, yaw, pitch, fov, zoomFactor, tickFreeze, timeOfDay, weather);
         }
 
         public PoseRequest withFov(int fov) {
-            return new PoseRequest(x, y, z, yaw, pitch, fov, zoomFactor, tickFreeze, timeOfDay, weather);
+            return new PoseRequest(
+                    x, y, z, yaw, pitch, fov, zoomFactor, tickFreeze, timeOfDay, weather);
         }
 
         Map<String, Object> toJsonMap() {
@@ -180,7 +192,8 @@ public final class LiveDebugClient implements AutoCloseable {
         return getJsonObject("/api/config");
     }
 
-    public Map<String, Object> postConfig(Map<String, Object> patch) throws IOException, InterruptedException {
+    public Map<String, Object> postConfig(Map<String, Object> patch)
+            throws IOException, InterruptedException {
         Objects.requireNonNull(patch, "patch");
         return postJsonObject("/api/config", patch);
     }
@@ -203,20 +216,23 @@ public final class LiveDebugClient implements AutoCloseable {
         return postJsonObject("/api/automation/command", body);
     }
 
-    public Map<String, Object> awaitSteady(int minSteadyFrames) throws IOException, InterruptedException {
+    public Map<String, Object> awaitSteady(int minSteadyFrames)
+            throws IOException, InterruptedException {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("minSteadyFrames", Math.max(1, minSteadyFrames));
         return postJsonObject("/api/automation/await-steady", body);
     }
 
-    public Map<String, Object> frameAudit(String label, boolean strict360) throws IOException, InterruptedException {
+    public Map<String, Object> frameAudit(String label, boolean strict360)
+            throws IOException, InterruptedException {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("label", label == null || label.isBlank() ? "frame_audit" : label);
         body.put("strict360", strict360);
         return postJsonObject("/api/inspect/frame-audit", body);
     }
 
-    public Map<String, Object> xrayPixel(int x, int y, int viewportW, int viewportH, boolean gpuOnly)
+    public Map<String, Object> xrayPixel(
+            int x, int y, int viewportW, int viewportH, boolean gpuOnly)
             throws IOException, InterruptedException {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("x", x);
@@ -228,7 +244,8 @@ public final class LiveDebugClient implements AutoCloseable {
         return postJsonObject("/api/inspect/pixel", body);
     }
 
-    public List<Map<String, Object>> xrayBatch(List<int[]> pixels, int viewportW, int viewportH, boolean gpuOnly)
+    public List<Map<String, Object>> xrayBatch(
+            List<int[]> pixels, int viewportW, int viewportH, boolean gpuOnly)
             throws IOException, InterruptedException {
         Objects.requireNonNull(pixels, "pixels");
         List<List<Integer>> coords = new ArrayList<>(pixels.size());
@@ -247,13 +264,16 @@ public final class LiveDebugClient implements AutoCloseable {
         Map<String, Object> resp = postJsonObject("/api/inspect/pixel", body);
         Object rawResults = resp.get("results");
         if (!(rawResults instanceof List<?> list)) {
-            throw new DebugClientException("Batch xray response missing 'results' array", 200, MiniJson.stringify(resp));
+            throw new DebugClientException(
+                    "Batch xray response missing 'results' array", 200, MiniJson.stringify(resp));
         }
         List<Map<String, Object>> out = new ArrayList<>(list.size());
         for (Object item : list) {
             if (!(item instanceof Map<?, ?> m)) {
                 throw new DebugClientException(
-                        "Batch xray 'results' entry is not a JSON object", 200, MiniJson.stringify(resp));
+                        "Batch xray 'results' entry is not a JSON object",
+                        200,
+                        MiniJson.stringify(resp));
             }
             @SuppressWarnings("unchecked")
             Map<String, Object> cast = (Map<String, Object>) m;
@@ -277,12 +297,14 @@ public final class LiveDebugClient implements AutoCloseable {
         HttpResponse<String> res = sendGet("/api/shader-isa");
         Object parsed = parseAndCheckStatus("/api/shader-isa", res);
         if (parsed instanceof Map<?, ?> m && Boolean.FALSE.equals(m.get("ok"))) {
-            throw new DebugClientException("GET /api/shader-isa returned ok=false", res.statusCode(), res.body());
+            throw new DebugClientException(
+                    "GET /api/shader-isa returned ok=false", res.statusCode(), res.body());
         }
         return parsed;
     }
 
-    public Map<String, Object> exportRepro(String label, String mode) throws IOException, InterruptedException {
+    public Map<String, Object> exportRepro(String label, String mode)
+            throws IOException, InterruptedException {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("label", label == null || label.isBlank() ? "repro" : label);
         body.put("mode", mode == null || mode.isBlank() ? "SCRUBBED_CI" : mode);
@@ -305,17 +327,20 @@ public final class LiveDebugClient implements AutoCloseable {
                 throw new IllegalArgumentException("Either classFile or bytecode must be provided");
             }
             if (classFile != null && bytecode != null) {
-                throw new IllegalArgumentException("Provide either classFile or bytecode, not both");
+                throw new IllegalArgumentException(
+                        "Provide either classFile or bytecode, not both");
             }
             bytecode = bytecode == null ? null : bytecode.clone();
         }
 
         public static ClassReloadEntry fromFile(String className, Path classFile) {
-            return new ClassReloadEntry(className, Objects.requireNonNull(classFile, "classFile"), null);
+            return new ClassReloadEntry(
+                    className, Objects.requireNonNull(classFile, "classFile"), null);
         }
 
         public static ClassReloadEntry fromBytes(String className, byte[] bytecode) {
-            return new ClassReloadEntry(className, null, Objects.requireNonNull(bytecode, "bytecode"));
+            return new ClassReloadEntry(
+                    className, null, Objects.requireNonNull(bytecode, "bytecode"));
         }
 
         @Override
@@ -354,26 +379,33 @@ public final class LiveDebugClient implements AutoCloseable {
             classes.add(item);
         }
         String payload = MiniJson.stringify(Map.of("classes", classes));
-        HttpRequest req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/agent/hot-reload"))
-                .timeout(DEFAULT_REQUEST_TIMEOUT)
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
-                .build();
-        HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        HttpRequest req =
+                HttpRequest.newBuilder(
+                                URI.create("http://127.0.0.1:" + port + "/api/agent/hot-reload"))
+                        .timeout(DEFAULT_REQUEST_TIMEOUT)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
+                        .build();
+        HttpResponse<String> res =
+                http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         String body = res.body() == null ? "" : res.body();
         int code = res.statusCode();
         if (code != 200 && code != 409) {
-            throw new DebugClientException("POST /api/agent/hot-reload failed with HTTP " + code, code, body);
+            throw new DebugClientException(
+                    "POST /api/agent/hot-reload failed with HTTP " + code, code, body);
         }
         Object parsed;
         try {
             parsed = MiniJson.parse(body);
         } catch (IllegalArgumentException ex) {
             throw new DebugClientException(
-                    "POST /api/agent/hot-reload returned invalid JSON: " + ex.getMessage(), code, body);
+                    "POST /api/agent/hot-reload returned invalid JSON: " + ex.getMessage(),
+                    code,
+                    body);
         }
         if (!(parsed instanceof Map<?, ?> raw)) {
-            throw new DebugClientException("POST /api/agent/hot-reload did not return a JSON object", code, body);
+            throw new DebugClientException(
+                    "POST /api/agent/hot-reload did not return a JSON object", code, body);
         }
         return (Map<String, Object>) raw;
     }
@@ -436,7 +468,8 @@ public final class LiveDebugClient implements AutoCloseable {
 
     // --- HTTP transport ---
 
-    private Map<String, Object> getJsonObject(String path) throws IOException, InterruptedException {
+    private Map<String, Object> getJsonObject(String path)
+            throws IOException, InterruptedException {
         HttpResponse<String> res = sendGet(path);
         return requireOkObject("GET " + path, res);
     }
@@ -444,32 +477,37 @@ public final class LiveDebugClient implements AutoCloseable {
     private Map<String, Object> postJsonObject(String path, Map<String, Object> body)
             throws IOException, InterruptedException {
         String payload = MiniJson.stringify(body);
-        HttpRequest req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                .timeout(DEFAULT_REQUEST_TIMEOUT)
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
-                .build();
-        HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        HttpRequest req =
+                HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                        .timeout(DEFAULT_REQUEST_TIMEOUT)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
+                        .build();
+        HttpResponse<String> res =
+                http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         return requireOkObject("POST " + path, res);
     }
 
     private HttpResponse<String> sendGet(String path) throws IOException, InterruptedException {
-        HttpRequest req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                .timeout(DEFAULT_REQUEST_TIMEOUT)
-                .GET()
-                .build();
+        HttpRequest req =
+                HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                        .timeout(DEFAULT_REQUEST_TIMEOUT)
+                        .GET()
+                        .build();
         return http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
     }
 
     private static Object parseAndCheckStatus(String op, HttpResponse<String> res) {
         String body = res.body() == null ? "" : res.body();
         if (res.statusCode() < 200 || res.statusCode() >= 300) {
-            throw new DebugClientException(op + " failed with HTTP " + res.statusCode(), res.statusCode(), body);
+            throw new DebugClientException(
+                    op + " failed with HTTP " + res.statusCode(), res.statusCode(), body);
         }
         try {
             return MiniJson.parse(body);
         } catch (IllegalArgumentException ex) {
-            throw new DebugClientException(op + " returned invalid JSON: " + ex.getMessage(), res.statusCode(), body);
+            throw new DebugClientException(
+                    op + " returned invalid JSON: " + ex.getMessage(), res.statusCode(), body);
         }
     }
 
@@ -477,7 +515,8 @@ public final class LiveDebugClient implements AutoCloseable {
     private static Map<String, Object> requireOkObject(String op, HttpResponse<String> res) {
         Object parsed = parseAndCheckStatus(op, res);
         if (!(parsed instanceof Map<?, ?> raw)) {
-            throw new DebugClientException(op + " did not return a JSON object", res.statusCode(), res.body());
+            throw new DebugClientException(
+                    op + " did not return a JSON object", res.statusCode(), res.body());
         }
         Map<String, Object> map = (Map<String, Object>) raw;
         if (Boolean.FALSE.equals(map.get("ok"))) {
@@ -486,7 +525,10 @@ public final class LiveDebugClient implements AutoCloseable {
         return map;
     }
 
-    /** Minimal strict RFC 8259 JSON codec keeping {@code voxelc-debug-core} free of external JSON deps. */
+    /**
+     * Minimal strict RFC 8259 JSON codec keeping {@code voxelc-debug-core} free of external JSON
+     * deps.
+     */
     private static final class MiniJson {
         private final String src;
         private int pos;
@@ -541,7 +583,9 @@ public final class LiveDebugClient implements AutoCloseable {
                         sb.append(',');
                     }
                     first = false;
-                    sb.append(quote(String.valueOf(e.getKey()))).append(':').append(stringify(e.getValue()));
+                    sb.append(quote(String.valueOf(e.getKey())))
+                            .append(':')
+                            .append(stringify(e.getValue()));
                 }
                 return sb.append('}').toString();
             }
@@ -624,7 +668,8 @@ public final class LiveDebugClient implements AutoCloseable {
                     return map;
                 }
                 if (sep != ',') {
-                    throw new IllegalArgumentException("Expected ',' or '}' at offset " + (pos - 1));
+                    throw new IllegalArgumentException(
+                            "Expected ',' or '}' at offset " + (pos - 1));
                 }
             }
             throw new IllegalArgumentException("Unterminated object");
@@ -649,7 +694,8 @@ public final class LiveDebugClient implements AutoCloseable {
                     return list;
                 }
                 if (sep != ',') {
-                    throw new IllegalArgumentException("Expected ',' or ']' at offset " + (pos - 1));
+                    throw new IllegalArgumentException(
+                            "Expected ',' or ']' at offset " + (pos - 1));
                 }
             }
             throw new IllegalArgumentException("Unterminated array");
@@ -667,7 +713,10 @@ public final class LiveDebugClient implements AutoCloseable {
                 }
                 if (c < 0x20) {
                     throw new IllegalArgumentException(
-                            "Unescaped control char 0x" + Integer.toHexString(c) + " at offset " + (pos - 1));
+                            "Unescaped control char 0x"
+                                    + Integer.toHexString(c)
+                                    + " at offset "
+                                    + (pos - 1));
                 }
                 if (c == '\\') {
                     sb.append(parseEscape());
@@ -721,7 +770,8 @@ public final class LiveDebugClient implements AutoCloseable {
             if (first == '0') {
                 pos++;
                 if (pos < src.length() && isDigit(src.charAt(pos))) {
-                    throw new IllegalArgumentException("Leading zeros not allowed in JSON number at offset " + start);
+                    throw new IllegalArgumentException(
+                            "Leading zeros not allowed in JSON number at offset " + start);
                 }
             } else if (first >= '1' && first <= '9') {
                 pos++;
@@ -737,7 +787,8 @@ public final class LiveDebugClient implements AutoCloseable {
             if (isFloat) {
                 double d = Double.parseDouble(tok);
                 if (!Double.isFinite(d)) {
-                    throw new IllegalArgumentException("JSON number out of finite double range: " + tok);
+                    throw new IllegalArgumentException(
+                            "JSON number out of finite double range: " + tok);
                 }
                 return d;
             }
@@ -746,7 +797,8 @@ public final class LiveDebugClient implements AutoCloseable {
             } catch (NumberFormatException _) {
                 double d = Double.parseDouble(tok);
                 if (!Double.isFinite(d)) {
-                    throw new IllegalArgumentException("JSON number out of finite double range: " + tok);
+                    throw new IllegalArgumentException(
+                            "JSON number out of finite double range: " + tok);
                 }
                 return d;
             }
@@ -762,7 +814,8 @@ public final class LiveDebugClient implements AutoCloseable {
                 pos++;
             }
             if (pos == fracStart) {
-                throw new IllegalArgumentException("Expected fractional digits after '.' at offset " + fracStart);
+                throw new IllegalArgumentException(
+                        "Expected fractional digits after '.' at offset " + fracStart);
             }
             return true;
         }
@@ -780,7 +833,8 @@ public final class LiveDebugClient implements AutoCloseable {
                 pos++;
             }
             if (pos == expStart) {
-                throw new IllegalArgumentException("Expected exponent digits at offset " + expStart);
+                throw new IllegalArgumentException(
+                        "Expected exponent digits at offset " + expStart);
             }
             return true;
         }

@@ -14,19 +14,24 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
- * Pure-JDK JSON model and serializer for 20 Hz camera flight tracks stored under
- * {@code voxelc-adapter/run/voxelc-automation/flights/<name>.json}.
+ * Pure-JDK JSON model and serializer for 20 Hz camera flight tracks stored under {@code
+ * voxelc-adapter/run/voxelc-automation/flights/<name>.json}.
  */
 public record FlightTrack(
-        String name, String worldName, String preset, int sampleIntervalMs, List<Keyframe> keyframes) {
+        String name,
+        String worldName,
+        String preset,
+        int sampleIntervalMs,
+        List<Keyframe> keyframes) {
 
     public static final int DEFAULT_SAMPLE_INTERVAL_MS = 50;
     public static final int MAX_KEYFRAMES = 1200;
     private static final Pattern KF_OBJ = Pattern.compile("\\{([^}]*)}");
-    private static final Pattern NUM_FIELD = Pattern.compile("\"([a-zA-Z0-9_]+)\"\\s*:\\s*(-?[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)");
+    private static final Pattern NUM_FIELD =
+            Pattern.compile(
+                    "\"([a-zA-Z0-9_]+)\"\\s*:\\s*(-?[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)");
 
-    public record Keyframe(long tMs, double x, double y, double z, float yaw, float pitch) {
-    }
+    public record Keyframe(long tMs, double x, double y, double z, float yaw, float pitch) {}
 
     public FlightTrack {
         name = sanitizeName(name);
@@ -34,12 +39,18 @@ public record FlightTrack(
         preset = Objects.requireNonNullElse(preset, "terrain");
         sampleIntervalMs = sampleIntervalMs > 0 ? sampleIntervalMs : DEFAULT_SAMPLE_INTERVAL_MS;
         List<Keyframe> src = keyframes == null ? List.of() : keyframes;
-        keyframes = src.size() > MAX_KEYFRAMES
-                ? List.copyOf(src.subList(src.size() - MAX_KEYFRAMES, src.size())) : List.copyOf(src);
+        keyframes =
+                src.size() > MAX_KEYFRAMES
+                        ? List.copyOf(src.subList(src.size() - MAX_KEYFRAMES, src.size()))
+                        : List.copyOf(src);
     }
 
     public static String sanitizeName(String raw) {
-        if (raw == null || raw.isBlank() || raw.contains("..") || raw.contains("/") || raw.contains("\\")) {
+        if (raw == null
+                || raw.isBlank()
+                || raw.contains("..")
+                || raw.contains("/")
+                || raw.contains("\\")) {
             throw new IllegalArgumentException("Invalid flight track name: " + raw);
         }
         String s = raw.trim().replaceAll("[^a-zA-Z0-9._-]", "_");
@@ -51,23 +62,35 @@ public record FlightTrack(
 
     public String toJson() {
         StringBuilder sb = new StringBuilder(keyframes.size() * 64 + 128);
-        sb.append("{\"name\":").append(quote(name))
-                .append(",\"worldName\":").append(quote(worldName))
-                .append(",\"preset\":").append(quote(preset))
-                .append(",\"sampleIntervalMs\":").append(sampleIntervalMs)
+        sb.append("{\"name\":")
+                .append(quote(name))
+                .append(",\"worldName\":")
+                .append(quote(worldName))
+                .append(",\"preset\":")
+                .append(quote(preset))
+                .append(",\"sampleIntervalMs\":")
+                .append(sampleIntervalMs)
                 .append(",\"keyframes\":[");
         for (int i = 0; i < keyframes.size(); i++) {
             Keyframe kf = keyframes.get(i);
             if (i > 0) sb.append(',');
-            sb.append(String.format(Locale.ROOT,
-                    "{\"tMs\":%d,\"x\":%.4f,\"y\":%.4f,\"z\":%.4f,\"yaw\":%.3f,\"pitch\":%.3f}",
-                    kf.tMs(), kf.x(), kf.y(), kf.z(), kf.yaw(), kf.pitch()));
+            sb.append(
+                    String.format(
+                            Locale.ROOT,
+                            "{\"tMs\":%d,\"x\":%.4f,\"y\":%.4f,\"z\":%.4f,\"yaw\":%.3f,\"pitch\":%.3f}",
+                            kf.tMs(),
+                            kf.x(),
+                            kf.y(),
+                            kf.z(),
+                            kf.yaw(),
+                            kf.pitch()));
         }
         return sb.append("]}").toString();
     }
 
     public static FlightTrack fromJson(String json) {
-        if (json == null || json.isBlank()) throw new IllegalArgumentException("FlightTrack JSON must not be blank");
+        if (json == null || json.isBlank())
+            throw new IllegalArgumentException("FlightTrack JSON must not be blank");
         String name = extractStr(json, "name", "flight");
         String worldName = extractStr(json, "worldName", "");
         String preset = extractStr(json, "preset", "terrain");
@@ -80,9 +103,14 @@ public record FlightTrack(
             Matcher objM = KF_OBJ.matcher(json.substring(open + 1, close));
             while (objM.find()) {
                 String body = objM.group(1);
-                list.add(new Keyframe((long) extractNum(body, "tMs", 0), extractNum(body, "x", 0),
-                        extractNum(body, "y", 64), extractNum(body, "z", 0),
-                        (float) extractNum(body, "yaw", 0), (float) extractNum(body, "pitch", 0)));
+                list.add(
+                        new Keyframe(
+                                (long) extractNum(body, "tMs", 0),
+                                extractNum(body, "x", 0),
+                                extractNum(body, "y", 64),
+                                extractNum(body, "z", 0),
+                                (float) extractNum(body, "yaw", 0),
+                                (float) extractNum(body, "pitch", 0)));
             }
         }
         return new FlightTrack(name, worldName, preset, interval, list);
@@ -102,14 +130,19 @@ public record FlightTrack(
     public static List<String> listNames(Path flightsDir) throws IOException {
         if (flightsDir == null || !Files.isDirectory(flightsDir)) return List.of();
         try (Stream<Path> s = Files.list(flightsDir)) {
-            return s.filter(Files::isRegularFile).map(p -> p.getFileName().toString())
-                    .filter(n -> n.endsWith(".json")).map(n -> n.substring(0, n.length() - 5))
-                    .sorted(Comparator.naturalOrder()).toList();
+            return s.filter(Files::isRegularFile)
+                    .map(p -> p.getFileName().toString())
+                    .filter(n -> n.endsWith(".json"))
+                    .map(n -> n.substring(0, n.length() - 5))
+                    .sorted(Comparator.naturalOrder())
+                    .toList();
         }
     }
 
     private static String extractStr(String src, String key, String def) {
-        Matcher m = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"").matcher(src);
+        Matcher m =
+                Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
+                        .matcher(src);
         return m.find() ? m.group(1).replace("\\\"", "\"").replace("\\\\", "\\") : def;
     }
 
@@ -122,7 +155,12 @@ public record FlightTrack(
     }
 
     private static String quote(String s) {
-        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
-                .replace("\r", "\\r").replace("\t", "\\t") + "\"";
+        return "\""
+                + s.replace("\\", "\\\\")
+                        .replace("\"", "\\\"")
+                        .replace("\n", "\\n")
+                        .replace("\r", "\\r")
+                        .replace("\t", "\\t")
+                + "\"";
     }
 }

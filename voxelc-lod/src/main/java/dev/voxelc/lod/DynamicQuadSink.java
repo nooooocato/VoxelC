@@ -12,11 +12,24 @@ public interface DynamicQuadSink {
      * when the backing ring buffer is full.
      */
     int appendQuadRaw(
-            float ox, float oy, float oz, int packedMeta,
-            float ux, float uy, float uz, int packedColor,
-            float vx, float vy, float vz, int packedLight,
-            float uvOriginU, float uvOriginV,
-            float uvAxisUu, float uvAxisUv,
-            float uvAxisVu, float uvAxisVv,
-            int bakedShadeOrAux, int auxFlags);
+            float ox,
+            float oy,
+            float oz,
+            int packedMeta,
+            float ux,
+            float uy,
+            float uz,
+            int packedColor,
+            float vx,
+            float vy,
+            float vz,
+            int packedLight,
+            float uvOriginU,
+            float uvOriginV,
+            float uvAxisUu,
+            float uvAxisUv,
+            float uvAxisVu,
+            float uvAxisVv,
+            int bakedShadeOrAux,
+            int auxFlags);
 }

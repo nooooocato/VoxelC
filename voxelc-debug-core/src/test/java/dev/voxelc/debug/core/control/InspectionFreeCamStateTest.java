@@ -1,11 +1,11 @@
 package dev.voxelc.debug.core.control;
 
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.junit.jupiter.api.Test;
 
 /**
  * Unit tests for pure-Java {@link InspectionFreeCamState} kinematics, pitch/speed bounds,
@@ -68,7 +68,9 @@ class InspectionFreeCamStateTest {
         }
         assertEquals(InspectionFreeCamState.MIN_SPEED_BLOCKS_PER_SEC, cam.speed(), 1e-6);
 
-        assertThrows(IllegalArgumentException.class, () -> cam.setPose(Double.NaN, 0.0, 0.0, 0.0f, 0.0f));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> cam.setPose(Double.NaN, 0.0, 0.0, 0.0f, 0.0f));
         assertThrows(IllegalArgumentException.class, () -> cam.setSpeed(Double.POSITIVE_INFINITY));
     }
 }

@@ -3,12 +3,9 @@ package dev.voxelc.testutil;
 import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.schema.meshing.SectionSnapshot;
 import dev.voxelc.schema.meshing.VoxelCoords;
-
 import java.util.Arrays;
 
-/**
- * Pure-Java builder for {@link SectionSnapshot} test fixtures.
- */
+/** Pure-Java builder for {@link SectionSnapshot} test fixtures. */
 public final class StubRegionSource {
 
     private final boolean[] solidOpaque = new boolean[VoxelCoords.PADDED_VOLUME];
@@ -84,7 +81,6 @@ public final class StubRegionSource {
                 biomePalette,
                 solidCount,
                 (int _, int _, int _, QuadDirection _) ->
-                        new SectionSnapshot.FaceMaterial(matId, bIdx, false)
-        );
+                        new SectionSnapshot.FaceMaterial(matId, bIdx, false));
     }
 }

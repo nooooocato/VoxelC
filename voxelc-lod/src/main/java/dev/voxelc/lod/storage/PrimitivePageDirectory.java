@@ -7,13 +7,14 @@ import java.util.Arrays;
 /**
  * Wait-free single-writer multi-reader primitive long-to-{@link VclodPyramidDiskStore.PageLocation}
  * hash table ({@code 0 B} heap allocation on concurrent lookups). Mutations occur strictly under
- * the owning store's {@code ioOwnerLock}; rehashes and clears publish a fresh immutable
- * {@link Table} reference atomically without mutating in-flight reader tables.
+ * the owning store's {@code ioOwnerLock}; rehashes and clears publish a fresh immutable {@link
+ * Table} reference atomically without mutating in-flight reader tables.
  */
 final class PrimitivePageDirectory {
 
     private static final long EMPTY_KEY = Long.MIN_VALUE;
-    private static final VarHandle LONG_ARRAY_VH = MethodHandles.arrayElementVarHandle(long[].class);
+    private static final VarHandle LONG_ARRAY_VH =
+            MethodHandles.arrayElementVarHandle(long[].class);
     private static final VarHandle OBJ_ARRAY_VH =
             MethodHandles.arrayElementVarHandle(VclodPyramidDiskStore.PageLocation[].class);
 

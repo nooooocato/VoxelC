@@ -1,9 +1,9 @@
 package dev.voxelc.lod;
 
 /**
- * Pure-Java O(n) zero-allocation topological Stream 1 classifier backed by {@code 18^3}
- * {@code long[92]} SWAR bit-parallel exterior-air flood-fill and conservative 2-shell canopy
- * erosion ({@code [DEC-20261212-01]}).
+ * Pure-Java O(n) zero-allocation topological Stream 1 classifier backed by {@code 18^3} {@code
+ * long[92]} SWAR bit-parallel exterior-air flood-fill and conservative 2-shell canopy erosion
+ * ({@code [DEC-20261212-01]}).
  */
 public final class TopologicalQuadClassifier {
 
@@ -32,7 +32,12 @@ public final class TopologicalQuadClassifier {
                     int w = idx >>> 6;
                     long bit = 1L << (idx & 63);
                     VALID_MASK[w] |= bit;
-                    if (px == 0 || px == dim - 1 || py == 0 || py == dim - 1 || pz == 0 || pz == dim - 1) {
+                    if (px == 0
+                            || px == dim - 1
+                            || py == 0
+                            || py == dim - 1
+                            || pz == 0
+                            || pz == dim - 1) {
                         RIM_MASK[w] |= bit;
                     }
                     if (px == 0) {
@@ -52,8 +57,7 @@ public final class TopologicalQuadClassifier {
         }
     }
 
-    private TopologicalQuadClassifier() {
-    }
+    private TopologicalQuadClassifier() {}
 
     /** Runs {@code 18^3} 6-connected SWAR exterior-air flood-fill on {@code scratch.solidBits}. */
     public static void floodFillExteriorAir(Stream1SectionScratch scratch) {
@@ -80,12 +84,17 @@ public final class TopologicalQuadClassifier {
         }
     }
 
-    /** Returns {@code true} if cell {@code (x, y, z)} in {@code [-1..16]} is exterior-air reachable. */
+    /**
+     * Returns {@code true} if cell {@code (x, y, z)} in {@code [-1..16]} is exterior-air reachable.
+     */
     public static boolean isExteriorReachable(Stream1SectionScratch scratch, int x, int y, int z) {
-        return Stream1SectionScratch.isBitSet(scratch.exteriorAirBits, Stream1SectionScratch.paddedIndex(x, y, z));
+        return Stream1SectionScratch.isBitSet(
+                scratch.exteriorAirBits, Stream1SectionScratch.paddedIndex(x, y, z));
     }
 
-    /** Returns {@code true} if non-solid cell {@code (x, y, z)} is sealed away from exterior air. */
+    /**
+     * Returns {@code true} if non-solid cell {@code (x, y, z)} is sealed away from exterior air.
+     */
     public static boolean isSealedCavityCell(Stream1SectionScratch scratch, int x, int y, int z) {
         int idx = Stream1SectionScratch.paddedIndex(x, y, z);
         if (idx < 0) {
@@ -97,12 +106,14 @@ public final class TopologicalQuadClassifier {
 
     /**
      * Runs conservative 2-shell {@code 18^3} SWAR canopy erosion ({@code [DEC-20261212-01]}):
+     *
      * <ul>
-     *   <li>{@code Shell 0}: core canopy voxels adjacent to true non-canopy air ({@code FalseS0 == 0}).</li>
+     *   <li>{@code Shell 0}: core canopy voxels adjacent to true non-canopy air ({@code FalseS0 ==
+     *       0}).
      *   <li>{@code Shell 1}: core canopy voxels adjacent to {@code Shell 0} OR rim canopy voxels
      *       ({@code RIM_MASK & canopy}, whose unseen neighbor outside {@code 18^3} may be air ->
-     *       {@code VoidHoles == 0}).</li>
-     *   <li>{@code Shell >= 2}: deep interior canopy statically culled at {@code 0 m}.</li>
+     *       {@code VoidHoles == 0}).
+     *   <li>{@code Shell >= 2}: deep interior canopy statically culled at {@code 0 m}.
      * </ul>
      */
     public static void erodeCanopyTwoShells(Stream1SectionScratch scratch) {
@@ -126,22 +137,31 @@ public final class TopologicalQuadClassifier {
 
     /**
      * Runs conservative 4-shell {@code 18^3} SWAR canopy erosion ({@code Shell 0..3}, static cull
-     * strictly at {@code depth >= 4}) enabling inside-out solidification ({@code Shell 1} at
-     * {@code 44 m} before {@code Shell 0} at {@code 84 m}) while preserving 4-layer close-up volume.
+     * strictly at {@code depth >= 4}) enabling inside-out solidification ({@code Shell 1} at {@code
+     * 44 m} before {@code Shell 0} at {@code 84 m}) while preserving 4-layer close-up volume.
      */
     public static void erodeCanopyFourShells(Stream1SectionScratch scratch) {
         erodeCanopyTwoShells(scratch);
         long[] canopy = scratch.canopyBits;
         long[] invertMask = scratch.swarBlocked;
         for (int w = 0; w < Stream1SectionScratch.SWAR_WORDS; w++) {
-            invertMask[w] = ~canopy[w] | scratch.shell0Bits[w] | scratch.shell1Bits[w]
-                    | RIM_MASK[w] | ~VALID_MASK[w];
+            invertMask[w] =
+                    ~canopy[w]
+                            | scratch.shell0Bits[w]
+                            | scratch.shell1Bits[w]
+                            | RIM_MASK[w]
+                            | ~VALID_MASK[w];
         }
         dilateStep(scratch.shell1Bits, invertMask, scratch.shell2Bits);
 
         for (int w = 0; w < Stream1SectionScratch.SWAR_WORDS; w++) {
-            invertMask[w] = ~canopy[w] | scratch.shell0Bits[w] | scratch.shell1Bits[w]
-                    | scratch.shell2Bits[w] | RIM_MASK[w] | ~VALID_MASK[w];
+            invertMask[w] =
+                    ~canopy[w]
+                            | scratch.shell0Bits[w]
+                            | scratch.shell1Bits[w]
+                            | scratch.shell2Bits[w]
+                            | RIM_MASK[w]
+                            | ~VALID_MASK[w];
         }
         dilateStep(scratch.shell2Bits, invertMask, scratch.shell3Bits);
     }
@@ -170,7 +190,10 @@ public final class TopologicalQuadClassifier {
         return Stream1SectionScratch.isBitSet(scratch.canopyBits, idx) ? 4 : 0;
     }
 
-    /** Returns {@code true} if cell {@code (x, y, z)} is on the {@code 18^3} halo rim and holds canopy. */
+    /**
+     * Returns {@code true} if cell {@code (x, y, z)} is on the {@code 18^3} halo rim and holds
+     * canopy.
+     */
     public static boolean isRimCanopy(Stream1SectionScratch scratch, int x, int y, int z) {
         int idx = Stream1SectionScratch.paddedIndex(x, y, z);
         return idx >= 0
@@ -180,22 +203,34 @@ public final class TopologicalQuadClassifier {
 
     /** Returns {@code true} if cell {@code (x, y, z)} is a core {@code Shell 0} canopy voxel. */
     public static boolean isCanopyShell0(Stream1SectionScratch scratch, int x, int y, int z) {
-        return Stream1SectionScratch.isBitSet(scratch.shell0Bits, Stream1SectionScratch.paddedIndex(x, y, z));
+        return Stream1SectionScratch.isBitSet(
+                scratch.shell0Bits, Stream1SectionScratch.paddedIndex(x, y, z));
     }
 
-    /** Returns {@code true} if cell {@code (x, y, z)} is a core {@code Shell 1} canopy backplate voxel. */
+    /**
+     * Returns {@code true} if cell {@code (x, y, z)} is a core {@code Shell 1} canopy backplate
+     * voxel.
+     */
     public static boolean isCanopyShell1(Stream1SectionScratch scratch, int x, int y, int z) {
-        return Stream1SectionScratch.isBitSet(scratch.shell1Bits, Stream1SectionScratch.paddedIndex(x, y, z));
+        return Stream1SectionScratch.isBitSet(
+                scratch.shell1Bits, Stream1SectionScratch.paddedIndex(x, y, z));
     }
 
-    /** Returns {@code true} if cell {@code (x, y, z)} is a solid opaque occluder in {@code scratch}. */
+    /**
+     * Returns {@code true} if cell {@code (x, y, z)} is a solid opaque occluder in {@code scratch}.
+     */
     public static boolean isSolidCell(Stream1SectionScratch scratch, int x, int y, int z) {
-        return Stream1SectionScratch.isBitSet(scratch.solidBits, Stream1SectionScratch.paddedIndex(x, y, z));
+        return Stream1SectionScratch.isBitSet(
+                scratch.solidBits, Stream1SectionScratch.paddedIndex(x, y, z));
     }
 
-    /** Returns {@code true} if cell {@code (x, y, z)} is a volumetric canopy cell in {@code scratch}. */
+    /**
+     * Returns {@code true} if cell {@code (x, y, z)} is a volumetric canopy cell in {@code
+     * scratch}.
+     */
     public static boolean isCanopyCell(Stream1SectionScratch scratch, int x, int y, int z) {
-        return Stream1SectionScratch.isBitSet(scratch.canopyBits, Stream1SectionScratch.paddedIndex(x, y, z));
+        return Stream1SectionScratch.isBitSet(
+                scratch.canopyBits, Stream1SectionScratch.paddedIndex(x, y, z));
     }
 
     private static boolean dilateStep(long[] frontier, long[] blocked, long[] nextOut) {
@@ -209,9 +244,16 @@ public final class TopologicalQuadClassifier {
             long xMinus = ((curr >>> 1) | (nextW << 63)) & EXCLUDE_MAX_X[w];
             long zPlus = ((curr << 18) | (prev >>> 46)) & EXCLUDE_MIN_Z[w];
             long zMinus = ((curr >>> 18) | (nextW << 46)) & EXCLUDE_MAX_Z[w];
-            long yPlus = (w >= 5 ? (frontier[w - 5] << 4) : 0L) | (w >= 6 ? (frontier[w - 6] >>> 60) : 0L);
-            long yMinus = (w + 5 < n ? (frontier[w + 5] >>> 4) : 0L) | (w + 6 < n ? (frontier[w + 6] << 60) : 0L);
-            long grown = (xPlus | xMinus | zPlus | zMinus | yPlus | yMinus) & VALID_MASK[w] & ~blocked[w];
+            long yPlus =
+                    (w >= 5 ? (frontier[w - 5] << 4) : 0L)
+                            | (w >= 6 ? (frontier[w - 6] >>> 60) : 0L);
+            long yMinus =
+                    (w + 5 < n ? (frontier[w + 5] >>> 4) : 0L)
+                            | (w + 6 < n ? (frontier[w + 6] << 60) : 0L);
+            long grown =
+                    (xPlus | xMinus | zPlus | zMinus | yPlus | yMinus)
+                            & VALID_MASK[w]
+                            & ~blocked[w];
             nextOut[w] = grown;
             if (grown != 0L) {
                 anyChanged = true;

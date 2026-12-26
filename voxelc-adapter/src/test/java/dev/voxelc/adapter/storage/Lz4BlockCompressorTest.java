@@ -1,13 +1,13 @@
 package dev.voxelc.adapter.storage;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.lod.storage.BlockCompressor;
 import dev.voxelc.lod.storage.BlockCompressors;
 import java.nio.ByteBuffer;
 import org.junit.jupiter.api.Test;
-
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Verifies {@link Lz4BlockCompressor} (fast &amp; HC-6) and {@link BlockCompressors} ServiceLoader
@@ -35,7 +35,8 @@ final class Lz4BlockCompressorTest {
         int hc6Len = hc6.compress(src, 0, raw.length, compHc6, 0, compHc6.capacity());
         assertTrue(fastLen > 0 && hc6Len > 0 && hc6Len <= fastLen + 64);
 
-        // Cross-decompress HC-6 output with fast's safe decompressor (identical LZ4 block wire format).
+        // Cross-decompress HC-6 output with fast's safe decompressor (identical LZ4 block wire
+        // format).
         ByteBuffer out = ByteBuffer.allocateDirect(raw.length);
         int restored = fast.decompress(compHc6, 0, hc6Len, out, 0, raw.length);
         assertEquals(raw.length, restored);

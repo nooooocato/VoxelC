@@ -26,8 +26,7 @@ public record BlackBoxWatchSpec(
         int viewJumpChunks,
         boolean autoFreeze,
         boolean rearm,
-        int maxDumps
-) {
+        int maxDumps) {
     public static final String TRIGGER_WORLD_JOIN = "world_join";
     public static final String TRIGGER_DISK_FLUSH = "disk_flush";
     public static final String TRIGGER_VIEW_JUMP = "view_center_jump";
@@ -60,38 +59,65 @@ public record BlackBoxWatchSpec(
             norm.add(TRIGGER_MANUAL);
         }
         triggers = Collections.unmodifiableSet(norm);
-        darkSpikeDelta = Double.isFinite(darkSpikeDelta) && darkSpikeDelta > 0.0 ? darkSpikeDelta : 0.015;
-        skySpikeDelta = Double.isFinite(skySpikeDelta) && skySpikeDelta > 0.0 ? skySpikeDelta : 0.025;
-        lumaFlashDelta = Double.isFinite(lumaFlashDelta) && lumaFlashDelta > 0.0 ? lumaFlashDelta : 0.15;
+        darkSpikeDelta =
+                Double.isFinite(darkSpikeDelta) && darkSpikeDelta > 0.0 ? darkSpikeDelta : 0.015;
+        skySpikeDelta =
+                Double.isFinite(skySpikeDelta) && skySpikeDelta > 0.0 ? skySpikeDelta : 0.025;
+        lumaFlashDelta =
+                Double.isFinite(lumaFlashDelta) && lumaFlashDelta > 0.0 ? lumaFlashDelta : 0.15;
         retireSpikeMin = Math.max(1, retireSpikeMin);
         viewJumpChunks = Math.max(1, viewJumpChunks);
         maxDumps = Math.clamp(maxDumps, 1, 16);
     }
 
-    /** Preset for capturing the first 16 sampled frames from world join (Frame 1..46 at stride 3). */
+    /**
+     * Preset for capturing the first 16 sampled frames from world join (Frame 1..46 at stride 3).
+     */
     public static BlackBoxWatchSpec worldJoinPreset(String label) {
         return new BlackBoxWatchSpec(
                 label == null || label.isBlank() ? "world_join" : label,
-                16, 0, 15, 3,
+                16,
+                0,
+                15,
+                3,
                 Set.of(TRIGGER_WORLD_JOIN),
-                0.015, 0.025, 0.15, 64, 2,
-                false, true, 4);
+                0.015,
+                0.025,
+                0.15,
+                64,
+                2,
+                false,
+                true,
+                4);
     }
 
     /** Preset watching both runtime flush/retire events and visual dark/sky/flash anomalies. */
     public static BlackBoxWatchSpec anomalyPreset(String label, boolean autoFreeze) {
         return new BlackBoxWatchSpec(
                 label == null || label.isBlank() ? "anomaly_watch" : label,
-                24, 8, 7, 1,
-                Set.of(TRIGGER_DISK_FLUSH, TRIGGER_DARK_SPIKE, TRIGGER_SKY_SPIKE,
-                        TRIGGER_LUMA_FLASH, TRIGGER_CAPACITY_ROLLBACK),
-                0.015, 0.025, 0.15, 64, 2,
-                autoFreeze, !autoFreeze, 4);
+                24,
+                8,
+                7,
+                1,
+                Set.of(
+                        TRIGGER_DISK_FLUSH,
+                        TRIGGER_DARK_SPIKE,
+                        TRIGGER_SKY_SPIKE,
+                        TRIGGER_LUMA_FLASH,
+                        TRIGGER_CAPACITY_ROLLBACK),
+                0.015,
+                0.025,
+                0.15,
+                64,
+                2,
+                autoFreeze,
+                !autoFreeze,
+                4);
     }
 
     /**
-     * Parses a compact system-property shorthand such as {@code "world_join"},
-     * {@code "world_join,stride=2,frames=16"}, or {@code "disk_flush,dark_spike,autoFreeze"}.
+     * Parses a compact system-property shorthand such as {@code "world_join"}, {@code
+     * "world_join,stride=2,frames=16"}, or {@code "disk_flush,dark_spike,autoFreeze"}.
      */
     public static BlackBoxWatchSpec parseShorthand(String raw) {
         if (raw == null || raw.isBlank()) {
@@ -126,7 +152,7 @@ public record BlackBoxWatchSpec(
                     case "autofreeze" -> autoFreeze = Boolean.parseBoolean(v);
                     case "rearm" -> rearm = Boolean.parseBoolean(v);
                     case "label" -> label = v;
-                    default -> { }
+                    default -> {}
                 }
             } else {
                 String low = part.toLowerCase(Locale.ROOT);
@@ -148,12 +174,29 @@ public record BlackBoxWatchSpec(
         boolean isWorldJoinOnly = trigs.size() == 1 && trigs.contains(TRIGGER_WORLD_JOIN);
         int effRing = frames > 0 ? frames : (isWorldJoinOnly ? 16 : DEFAULT_RING_SLOTS);
         int effPre = pre >= 0 ? pre : (isWorldJoinOnly ? 0 : Math.min(8, effRing / 2));
-        int effPost = post >= 0 ? post : (isWorldJoinOnly ? Math.max(0, effRing - 1) : Math.min(7, effRing - 1 - effPre));
+        int effPost =
+                post >= 0
+                        ? post
+                        : (isWorldJoinOnly
+                                ? Math.max(0, effRing - 1)
+                                : Math.min(7, effRing - 1 - effPre));
         int effStride = stride > 0 ? stride : (isWorldJoinOnly ? 3 : 1);
         String effLabel = !label.isBlank() ? label : (isWorldJoinOnly ? "world_join" : "watch");
         return new BlackBoxWatchSpec(
-                effLabel, effRing, effPre, effPost, effStride, trigs,
-                0.015, 0.025, 0.15, 64, 2, autoFreeze, rearm && !autoFreeze, 4);
+                effLabel,
+                effRing,
+                effPre,
+                effPost,
+                effStride,
+                trigs,
+                0.015,
+                0.025,
+                0.15,
+                64,
+                2,
+                autoFreeze,
+                rearm && !autoFreeze,
+                4);
     }
 
     /** Parses a flat JSON object into a {@link BlackBoxWatchSpec}. */
@@ -163,11 +206,20 @@ public record BlackBoxWatchSpec(
         boolean isWorldJoinOnly = trigs.size() == 1 && trigs.contains(TRIGGER_WORLD_JOIN);
         int ring = intField(s, "ringSlots", isWorldJoinOnly ? 16 : DEFAULT_RING_SLOTS);
         int pre = intField(s, "preFrames", isWorldJoinOnly ? 0 : Math.min(8, ring / 2));
-        int post = intField(s, "postFrames", isWorldJoinOnly ? Math.max(0, ring - 1) : Math.min(7, ring - 1 - pre));
+        int post =
+                intField(
+                        s,
+                        "postFrames",
+                        isWorldJoinOnly ? Math.max(0, ring - 1) : Math.min(7, ring - 1 - pre));
         int stride = intField(s, "sampleStride", isWorldJoinOnly ? 3 : 1);
         String label = strField(s, "label", isWorldJoinOnly ? "world_join" : "watch");
         return new BlackBoxWatchSpec(
-                label, ring, pre, post, stride, trigs,
+                label,
+                ring,
+                pre,
+                post,
+                stride,
+                trigs,
                 dblField(s, "darkSpikeDelta", 0.015),
                 dblField(s, "skySpikeDelta", 0.025),
                 dblField(s, "lumaFlashDelta", 0.15),

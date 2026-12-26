@@ -37,10 +37,13 @@ final class ProactiveColumnArchivePlanner {
 
     /**
      * Runs one bounded proactive archive sweep:
+     *
      * <ol>
-     *   <li>Phase A: outer {@code RD} rim {@code [outerRingMinCheb .. maxRingCheb]} (anti-moat priority).</li>
-     *   <li>Phase B: when {@code allowInteriorBackfill} is {@code true} and budget remains, interior
-     *       {@code [0 .. outerRingMinCheb - 1]} radially outward from {@code (camCx, camCz)}.</li>
+     *   <li>Phase A: outer {@code RD} rim {@code [outerRingMinCheb .. maxRingCheb]} (anti-moat
+     *       priority).
+     *   <li>Phase B: when {@code allowInteriorBackfill} is {@code true} and budget remains,
+     *       interior {@code [0 .. outerRingMinCheb - 1]} radially outward from {@code (camCx,
+     *       camCz)}.
      * </ol>
      */
     int runProactiveSweep(
@@ -56,7 +59,11 @@ final class ProactiveColumnArchivePlanner {
             long startNanos,
             long budgetNanos,
             ColumnProbe probe) {
-        if (maxColumnsToSubmit <= 0 || maxProbesPerPhase <= 0 || maxRingCheb < 0 || budgetNanos <= 0L || probe == null) {
+        if (maxColumnsToSubmit <= 0
+                || maxProbesPerPhase <= 0
+                || maxRingCheb < 0
+                || budgetNanos <= 0L
+                || probe == null) {
             return 0;
         }
         int clampedMinRim = Math.clamp(outerRingMinCheb, 0, maxRingCheb);
@@ -82,13 +89,26 @@ final class ProactiveColumnArchivePlanner {
                 int side = idx / (2 * r);
                 int off = (idx % (2 * r)) - r;
                 switch (side) {
-                    case 0 -> { dx = off; dz = -r; }
-                    case 1 -> { dx = r; dz = off; }
-                    case 2 -> { dx = -off; dz = r; }
-                    default -> { dx = -r; dz = -off; }
+                    case 0 -> {
+                        dx = off;
+                        dz = -r;
+                    }
+                    case 1 -> {
+                        dx = r;
+                        dz = off;
+                    }
+                    case 2 -> {
+                        dx = -off;
+                        dz = r;
+                    }
+                    default -> {
+                        dx = -r;
+                        dz = -off;
+                    }
                 }
             }
-            ProbeOutcome outcome = probe.probe(camCx + dx, camCz + dz, regionWarms < maxRegionWarms);
+            ProbeOutcome outcome =
+                    probe.probe(camCx + dx, camCz + dz, regionWarms < maxRegionWarms);
             if (outcome == ProbeOutcome.SUBMITTED) {
                 submitted++;
             } else if (outcome == ProbeOutcome.UNLOADED_REGION_WARMED) {
@@ -96,7 +116,8 @@ final class ProactiveColumnArchivePlanner {
             }
         }
 
-        // Phase B: Calm/idle radial interior backfill [0 .. clampedMinRim - 1] starting at player chunk (0, 0).
+        // Phase B: Calm/idle radial interior backfill [0 .. clampedMinRim - 1] starting at player
+        // chunk (0, 0).
         int interiorMaxRadius = clampedMinRim - 1;
         if (!allowInteriorBackfill || interiorMaxRadius < 0 || submitted >= maxColumnsToSubmit) {
             return submitted;
@@ -112,7 +133,8 @@ final class ProactiveColumnArchivePlanner {
             long packed = offsets[idx];
             int dx = unpackRadialDx(packed, interiorMaxRadius);
             int dz = unpackRadialDz(packed, interiorMaxRadius);
-            ProbeOutcome outcome = probe.probe(camCx + dx, camCz + dz, regionWarms < maxRegionWarms);
+            ProbeOutcome outcome =
+                    probe.probe(camCx + dx, camCz + dz, regionWarms < maxRegionWarms);
             if (outcome == ProbeOutcome.SUBMITTED) {
                 submitted++;
             } else if (outcome == ProbeOutcome.UNLOADED_REGION_WARMED) {

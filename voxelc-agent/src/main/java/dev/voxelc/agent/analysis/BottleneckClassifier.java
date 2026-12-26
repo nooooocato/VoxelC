@@ -3,20 +3,17 @@ package dev.voxelc.agent.analysis;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.GpuPassId;
-
 import java.util.Objects;
 
 /**
- * Classifies per-frame performance bottlenecks following the exact 8-step priority order in Spec Section 3.3.
+ * Classifies per-frame performance bottlenecks following the exact 8-step priority order in Spec
+ * Section 3.3.
  */
 public final class BottleneckClassifier {
 
-    private BottleneckClassifier() {
-    }
+    private BottleneckClassifier() {}
 
-    /**
-     * Classified frame bottleneck category.
-     */
+    /** Classified frame bottleneck category. */
     public enum BottleneckKind {
         INACTIVE,
         TILE_BINNING,
@@ -27,26 +24,29 @@ public final class BottleneckClassifier {
     }
 
     /**
-     * Classifies a frame from explicit pass aggregates using the exact Spec Section 3.3 priority order:
+     * Classifies a frame from explicit pass aggregates using the exact Spec Section 3.3 priority
+     * order:
+     *
      * <ol>
-     *   <li>{@code !viewMode.isEnabled()} -&gt; {@code INACTIVE}</li>
-     *   <li>{@code binIndexOverflows > 0} -&gt; {@code TILE_BINNING}</li>
-     *   <li>{@code cpuTotalMs > gpuTotalMs && cpuTotalMs > 2.0} -&gt; {@code CPU_BOUND}</li>
-     *   <li>{@code gpuTotalMs <= 0.001} -&gt; {@code BALANCED}</li>
-     *   <li>{@code tileBinningMs > 0.45 * gpuTotalMs} -&gt; {@code TILE_BINNING}</li>
-     *   <li>{@code bandwidthMs > 0.55 * gpuTotalMs && bandwidthMs > rasterMs + shadingMs} -&gt; {@code MEMORY_BANDWIDTH}</li>
-     *   <li>{@code rasterMs + shadingMs > 0.40 * gpuTotalMs} -&gt; {@code GPU_COMPUTE}</li>
-     *   <li>Default -&gt; {@code BALANCED}</li>
+     *   <li>{@code !viewMode.isEnabled()} -&gt; {@code INACTIVE}
+     *   <li>{@code binIndexOverflows > 0} -&gt; {@code TILE_BINNING}
+     *   <li>{@code cpuTotalMs > gpuTotalMs && cpuTotalMs > 2.0} -&gt; {@code CPU_BOUND}
+     *   <li>{@code gpuTotalMs <= 0.001} -&gt; {@code BALANCED}
+     *   <li>{@code tileBinningMs > 0.45 * gpuTotalMs} -&gt; {@code TILE_BINNING}
+     *   <li>{@code bandwidthMs > 0.55 * gpuTotalMs && bandwidthMs > rasterMs + shadingMs} -&gt;
+     *       {@code MEMORY_BANDWIDTH}
+     *   <li>{@code rasterMs + shadingMs > 0.40 * gpuTotalMs} -&gt; {@code GPU_COMPUTE}
+     *   <li>Default -&gt; {@code BALANCED}
      * </ol>
      *
-     * @param viewMode          active debug view mode
+     * @param viewMode active debug view mode
      * @param binIndexOverflows diagnostic counter {@code [0]} bin index overflows
-     * @param cpuTotalMs        CPU frame time in ms
-     * @param gpuTotalMs        disjoint GPU pass sum in ms
-     * @param tileBinningMs     prefix sum + scatter pass time in ms
-     * @param bandwidthMs       clear + blit + resolve pass time in ms
-     * @param rasterMs          quad setup + Larrabee + phase2 + translucent pass time in ms
-     * @param shadingMs         blit voxel + blit general + debug blit pass time in ms
+     * @param cpuTotalMs CPU frame time in ms
+     * @param gpuTotalMs disjoint GPU pass sum in ms
+     * @param tileBinningMs prefix sum + scatter pass time in ms
+     * @param bandwidthMs clear + blit + resolve pass time in ms
+     * @param rasterMs quad setup + Larrabee + phase2 + translucent pass time in ms
+     * @param shadingMs blit voxel + blit general + debug blit pass time in ms
      * @return classified bottleneck
      */
     public static BottleneckKind classify(
@@ -57,8 +57,7 @@ public final class BottleneckClassifier {
             double tileBinningMs,
             double bandwidthMs,
             double rasterMs,
-            double shadingMs
-    ) {
+            double shadingMs) {
         Objects.requireNonNull(viewMode, "viewMode");
         if (!viewMode.isEnabled()) {
             return BottleneckKind.INACTIVE;
@@ -96,7 +95,8 @@ public final class BottleneckClassifier {
     public static BottleneckKind classify(FrameTelemetryRecord record) {
         Objects.requireNonNull(record, "record");
         double clearMs = passOrZero(record, 0);
-        double quadSetupMs = passOrZero(record, 1) + passOrZero(record, 13) + passOrZero(record, 15);
+        double quadSetupMs =
+                passOrZero(record, 1) + passOrZero(record, 13) + passOrZero(record, 15);
         double prefixSumMs = passOrZero(record, 2);
         double scatterMs = passOrZero(record, 3);
         double rasterLarrabeeMs = passOrZero(record, 4);
@@ -112,7 +112,8 @@ public final class BottleneckClassifier {
         double tileClassifyMs = passOrZero(record, GpuPassId.TILE_CLASSIFY.ordinal());
 
         double tileBinningMs = prefixSumMs + scatterMs;
-        double shadingMs = tileClassifyMs + blitVoxelMs + blitGeneralMs + debugBlitMs + envSkyCloudsMs;
+        double shadingMs =
+                tileClassifyMs + blitVoxelMs + blitGeneralMs + debugBlitMs + envSkyCloudsMs;
         double bandwidthMs = clearMs + seedVanillaSolidMs + shadingMs + resolveMs + transferMs;
         double rasterMs = quadSetupMs + rasterLarrabeeMs + phase2Ms + translucentMs;
 
@@ -124,8 +125,7 @@ public final class BottleneckClassifier {
                 tileBinningMs,
                 bandwidthMs,
                 rasterMs,
-                shadingMs
-        );
+                shadingMs);
     }
 
     private static double passOrZero(FrameTelemetryRecord record, int ordinal) {

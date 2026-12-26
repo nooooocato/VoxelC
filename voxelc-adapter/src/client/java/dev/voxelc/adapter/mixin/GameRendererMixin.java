@@ -27,12 +27,12 @@ public abstract class GameRendererMixin {
 
     @ModifyArg(
             method = "renderLevel",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lnet/minecraft/client/renderer/ProjectionMatrixBuffer;getBuffer(Lorg/joml/Matrix4f;)Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;"
-            ),
-            index = 0
-    )
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/client/renderer/ProjectionMatrixBuffer;getBuffer(Lorg/joml/Matrix4f;)Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;"),
+            index = 0)
     private Matrix4f voxelc$captureLevelProjectionMatrix(Matrix4f projection) {
         return ClientFrameLifecycleBridge.captureLevelProjectionMatrix(projection);
     }
@@ -44,12 +44,12 @@ public abstract class GameRendererMixin {
 
     @ModifyArg(
             method = "render3dHud",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lnet/minecraft/client/renderer/ProjectionMatrixBuffer;getBuffer(Lnet/minecraft/client/renderer/Projection;)Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;"
-            ),
-            index = 0
-    )
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/client/renderer/ProjectionMatrixBuffer;getBuffer(Lnet/minecraft/client/renderer/Projection;)Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;"),
+            index = 0)
     private Projection voxelc$captureHudProjectionMatrix(Projection projection) {
         return ClientFrameLifecycleBridge.captureHudProjection(projection);
     }

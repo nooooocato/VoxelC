@@ -1,8 +1,6 @@
 package dev.voxelc.compiler.api;
 
-/**
- * Unchecked exception thrown when shader compilation or linking fails.
- */
+/** Unchecked exception thrown when shader compilation or linking fails. */
 public final class ShaderCompilationException extends RuntimeException {
 
     private final String moduleName;
@@ -11,8 +9,8 @@ public final class ShaderCompilationException extends RuntimeException {
     /**
      * Creates a new shader compilation exception.
      *
-     * @param moduleName  logical shader module name
-     * @param message     concise summary of the failure
+     * @param moduleName logical shader module name
+     * @param message concise summary of the failure
      * @param diagnostics raw compiler diagnostic output, or empty if unavailable
      */
     public ShaderCompilationException(String moduleName, String message, String diagnostics) {
@@ -24,16 +22,13 @@ public final class ShaderCompilationException extends RuntimeException {
     /**
      * Creates a new shader compilation exception with an underlying cause.
      *
-     * @param moduleName  logical shader module name
-     * @param message     concise summary of the failure
+     * @param moduleName logical shader module name
+     * @param message concise summary of the failure
      * @param diagnostics raw compiler diagnostic output, or empty if unavailable
-     * @param cause       underlying exception thrown by the compiler backend
+     * @param cause underlying exception thrown by the compiler backend
      */
     public ShaderCompilationException(
-            String moduleName,
-            String message,
-            String diagnostics,
-            Throwable cause) {
+            String moduleName, String message, String diagnostics, Throwable cause) {
         super(formatMessage(moduleName, message, diagnostics), cause);
         this.moduleName = moduleName;
         this.diagnostics = diagnostics == null ? "" : diagnostics;
@@ -61,6 +56,11 @@ public final class ShaderCompilationException extends RuntimeException {
         if (diagnostics == null || diagnostics.isBlank()) {
             return "Shader compilation failed for '" + moduleName + "': " + message;
         }
-        return "Shader compilation failed for '" + moduleName + "': " + message + "\n" + diagnostics;
+        return "Shader compilation failed for '"
+                + moduleName
+                + "': "
+                + message
+                + "\n"
+                + diagnostics;
     }
 }

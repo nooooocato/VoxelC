@@ -13,12 +13,12 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * Coordinates asynchronous Shader Pack compilation and RenderGraph hot-reload on a dedicated
- * {@code VoxelC-Slang-Compiler} daemon thread (Spec 4.5).
+ * Coordinates asynchronous Shader Pack compilation and RenderGraph hot-reload on a dedicated {@code
+ * VoxelC-Slang-Compiler} daemon thread (Spec 4.5).
  *
  * <p>On any compile error or invalid pack configuration (such as duplicate pass IDs), the bridge
- * immediately falls back to the supplied Path A ({@code vanillaDirectPack}) bundle while
- * preserving the diagnostic error message.
+ * immediately falls back to the supplied Path A ({@code vanillaDirectPack}) bundle while preserving
+ * the diagnostic error message.
  *
  * @param <T> compiled pack/pipeline bundle type
  */
@@ -41,7 +41,7 @@ public final class ShaderPackHotReloadBridge<T> implements AutoCloseable {
     /**
      * Creates a new hot-reload bridge initialized with the Path A fallback bundle.
      *
-     * @param initialPack               initial active pack bundle
+     * @param initialPack initial active pack bundle
      * @param vanillaDirectPackFallback supplier returning the Path A fallback bundle on error
      */
     public ShaderPackHotReloadBridge(T initialPack, Supplier<T> vanillaDirectPackFallback) {
@@ -51,28 +51,32 @@ public final class ShaderPackHotReloadBridge<T> implements AutoCloseable {
     /**
      * Creates a new hot-reload bridge with an explicit deferred-destruction frame count.
      *
-     * @param initialPack               initial active pack bundle
+     * @param initialPack initial active pack bundle
      * @param vanillaDirectPackFallback supplier returning the Path A fallback bundle on error
-     * @param framesInFlight            deferred destruction delay in frames
+     * @param framesInFlight deferred destruction delay in frames
      */
     public ShaderPackHotReloadBridge(
-            T initialPack,
-            Supplier<T> vanillaDirectPackFallback,
-            int framesInFlight) {
+            T initialPack, Supplier<T> vanillaDirectPackFallback, int framesInFlight) {
         Objects.requireNonNull(initialPack, "initialPack");
-        this.vanillaDirectPackFallback = Objects.requireNonNull(
-                vanillaDirectPackFallback, "vanillaDirectPackFallback");
+        this.vanillaDirectPackFallback =
+                Objects.requireNonNull(vanillaDirectPackFallback, "vanillaDirectPackFallback");
         if (framesInFlight < 0) {
             throw new IllegalArgumentException("framesInFlight must be >= 0");
         }
         this.framesInFlight = framesInFlight;
         this.reloadState = new ShaderReloadState<>(initialPack);
-        ThreadPoolExecutor exec = new ThreadPoolExecutor(
-                1, 1, 5L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), runnable -> {
-                    Thread thread = new Thread(runnable, COMPILER_THREAD_NAME);
-                    thread.setDaemon(true);
-                    return thread;
-                });
+        ThreadPoolExecutor exec =
+                new ThreadPoolExecutor(
+                        1,
+                        1,
+                        5L,
+                        TimeUnit.SECONDS,
+                        new LinkedBlockingQueue<>(),
+                        runnable -> {
+                            Thread thread = new Thread(runnable, COMPILER_THREAD_NAME);
+                            thread.setDaemon(true);
+                            return thread;
+                        });
         exec.allowCoreThreadTimeOut(true);
         this.compilerExecutor = exec;
     }
@@ -80,9 +84,9 @@ public final class ShaderPackHotReloadBridge<T> implements AutoCloseable {
     /**
      * Stages a pack reload asynchronously on {@code VoxelC-Slang-Compiler}.
      *
-     * <p>If {@code packCompiler} throws any exception (compile error, duplicate pass ID, etc.),
-     * the bridge automatically installs the Path A {@code vanillaDirectPackFallback} and records
-     * the failure reason.
+     * <p>If {@code packCompiler} throws any exception (compile error, duplicate pass ID, etc.), the
+     * bridge automatically installs the Path A {@code vanillaDirectPackFallback} and records the
+     * failure reason.
      *
      * @param packCompiler background compilation & RenderGraph validation task
      * @return future completing when staging finishes
@@ -94,55 +98,63 @@ public final class ShaderPackHotReloadBridge<T> implements AutoCloseable {
     /**
      * Stages a pack reload asynchronously on {@code VoxelC-Slang-Compiler}.
      *
-     * @param packCompiler        background compilation & RenderGraph validation task
+     * @param packCompiler background compilation & RenderGraph validation task
      * @param keepPreviousOnError when {@code true}, compile/build errors leave the active bundle
-     *                            intact in {@link ShaderReloadState} instead of replacing it with
-     *                            {@code vanillaDirectPackFallback}
+     *     intact in {@link ShaderReloadState} instead of replacing it with {@code
+     *     vanillaDirectPackFallback}
      * @return future completing when staging finishes
      */
-    public CompletableFuture<Void> requestReload(Supplier<T> packCompiler, boolean keepPreviousOnError) {
+    public CompletableFuture<Void> requestReload(
+            Supplier<T> packCompiler, boolean keepPreviousOnError) {
         Objects.requireNonNull(packCompiler, "packCompiler");
         ensureOpen();
-        return reloadState.submitAsyncReload(compilerExecutor, () -> {
-            if (closed.get()) {
-                throw new CancellationException("ShaderPackHotReloadBridge has been closed");
-            }
-            try {
-                T compiled = Objects.requireNonNull(packCompiler.get(), "packCompiler returned null");
-                usingFallback = false;
-                lastFallbackReason = null;
-                return compiled;
-            } catch (Throwable t) {
-                String reason = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
-                usingFallback = true;
-                lastFallbackReason = reason;
-                if (keepPreviousOnError) {
-                    if (t instanceof RuntimeException re) {
-                        throw re;
+        return reloadState.submitAsyncReload(
+                compilerExecutor,
+                () -> {
+                    if (closed.get()) {
+                        throw new CancellationException(
+                                "ShaderPackHotReloadBridge has been closed");
                     }
-                    if (t instanceof Error err) {
-                        throw err;
+                    try {
+                        T compiled =
+                                Objects.requireNonNull(
+                                        packCompiler.get(), "packCompiler returned null");
+                        usingFallback = false;
+                        lastFallbackReason = null;
+                        return compiled;
+                    } catch (Throwable t) {
+                        String reason =
+                                t.getMessage() != null
+                                        ? t.getMessage()
+                                        : t.getClass().getSimpleName();
+                        usingFallback = true;
+                        lastFallbackReason = reason;
+                        if (keepPreviousOnError) {
+                            if (t instanceof RuntimeException re) {
+                                throw re;
+                            }
+                            if (t instanceof Error err) {
+                                throw err;
+                            }
+                            throw new IllegalStateException(reason, t);
+                        }
+                        return Objects.requireNonNull(
+                                vanillaDirectPackFallback.get(),
+                                "vanillaDirectPackFallback returned null");
                     }
-                    throw new IllegalStateException(reason, t);
-                }
-                return Objects.requireNonNull(
-                        vanillaDirectPackFallback.get(),
-                        "vanillaDirectPackFallback returned null");
-            }
-        });
+                });
     }
 
     /**
-     * Observes the bindless descriptor set layout handle and automatically triggers a reload
-     * if it transitions from {@code 0L} to non-zero after generation {@code 0} (Spec 4.5).
+     * Observes the bindless descriptor set layout handle and automatically triggers a reload if it
+     * transitions from {@code 0L} to non-zero after generation {@code 0} (Spec 4.5).
      *
      * @param bindlessLayoutHandle current Vulkan bindless descriptor set layout handle
-     * @param packCompiler         reload task to execute if a transition occurred
+     * @param packCompiler reload task to execute if a transition occurred
      * @return optional future if a reload was triggered, otherwise empty
      */
     public Optional<CompletableFuture<Void>> onBindlessLayoutObserved(
-            long bindlessLayoutHandle,
-            Supplier<T> packCompiler) {
+            long bindlessLayoutHandle, Supplier<T> packCompiler) {
         if (reloadState.observeBindlessLayout(bindlessLayoutHandle)) {
             return Optional.of(requestReload(packCompiler));
         }
@@ -153,7 +165,7 @@ public final class ShaderPackHotReloadBridge<T> implements AutoCloseable {
      * Polls for completed background reloads on the render thread and retires superseded bundles.
      *
      * @param currentFrame current render frame index
-     * @param destroyer    callback releasing retired bundles after {@code framesInFlight} frames
+     * @param destroyer callback releasing retired bundles after {@code framesInFlight} frames
      * @return {@code true} if a new bundle was swapped in
      */
     public boolean pollRenderThread(long currentFrame, Consumer<T> destroyer) {
@@ -164,9 +176,9 @@ public final class ShaderPackHotReloadBridge<T> implements AutoCloseable {
      * Synchronously installs a newly compiled pack bundle on the render thread (e.g. immediate F9
      * reload in {@code OFF} mode) and retires any previous bundle.
      *
-     * @param bundle       newly compiled pack bundle
+     * @param bundle newly compiled pack bundle
      * @param currentFrame current render frame index
-     * @param destroyer    callback releasing retired bundles after {@code framesInFlight} frames
+     * @param destroyer callback releasing retired bundles after {@code framesInFlight} frames
      */
     public void installSync(T bundle, long currentFrame, Consumer<T> destroyer) {
         Objects.requireNonNull(bundle, "bundle");
@@ -227,7 +239,7 @@ public final class ShaderPackHotReloadBridge<T> implements AutoCloseable {
 
     @Override
     public void close() {
-        close(_ -> { });
+        close(_ -> {});
     }
 
     private void ensureOpen() {

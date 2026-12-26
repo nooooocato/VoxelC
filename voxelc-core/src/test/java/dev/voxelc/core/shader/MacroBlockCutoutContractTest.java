@@ -1,5 +1,10 @@
 package dev.voxelc.core.shader;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
@@ -8,7 +13,6 @@ import dev.voxelc.compiler.api.ShaderReflection;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.compiler.inspect.SpirvInspector;
 import dev.voxelc.core.arena.ArenaPoolId;
-import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.core.material.MacroMaskRegistry;
@@ -16,31 +20,29 @@ import dev.voxelc.core.material.TierATextureArrayPoolManager;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.runtime.SpecializationConstants;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
 
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.util.Set;
-import java.util.stream.Collectors;
-
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
  * Contract tests for Phase 4 Task 1:
+ *
  * <ul>
- *   <li>In-place Set 0 slots 9 ({@code uMacroMaskWords}) and 14 ({@code uMacroMaskHeaders}) with {@code COUNT = 18}</li>
- *   <li>Set 2 binding 2 ({@code g_AlphaArrays[]}) bound by {@code RASTER_LARRABEE_CUTOUT} and stripped from opaque PSO</li>
- *   <li>Uniform-warp fast path ({@code WaveActiveAllEqual}) guarding bindless indexing</li>
- *   <li>Resolution-scaled initial Tier A array pool capacities ({@code 64 / 16 / 8 / 4})</li>
- *   <li>Clean retirement of {@code SpecializationConstants} ID 1 ({@code kEnableCutoutAlphaMask})</li>
+ *   <li>In-place Set 0 slots 9 ({@code uMacroMaskWords}) and 14 ({@code uMacroMaskHeaders}) with
+ *       {@code COUNT = 18}
+ *   <li>Set 2 binding 2 ({@code g_AlphaArrays[]}) bound by {@code RASTER_LARRABEE_CUTOUT} and
+ *       stripped from opaque PSO
+ *   <li>Uniform-warp fast path ({@code WaveActiveAllEqual}) guarding bindless indexing
+ *   <li>Resolution-scaled initial Tier A array pool capacities ({@code 64 / 16 / 8 / 4})
+ *   <li>Clean retirement of {@code SpecializationConstants} ID 1 ({@code kEnableCutoutAlphaMask})
  * </ul>
  */
 @Tag("contract")
@@ -76,39 +78,52 @@ final class MacroBlockCutoutContractTest {
 
     @Test
     void specializationConstantsRetiresId1WithoutShiftingRemainingIds() {
-        assertArrayEquals(new int[]{0, 2, 3, 4, 5, 6}, SpecializationConstants.constantIds());
+        assertArrayEquals(new int[] {0, 2, 3, 4, 5, 6}, SpecializationConstants.constantIds());
     }
 
     @Test
     void cutoutLarrabeeBindsSet0MacroMasksAndSet2AlphaArraysWhileOpaquePsoStripsThem() {
-        CompiledArtifact cutoutSpv = compiler.compile(CompileRequest.classpath(
-                "passes/raster_larrabee",
-                ComputePassId.RASTER_LARRABEE_CUTOUT.entryPoint(),
-                ShaderStage.COMPUTE,
-                ShaderCompileOptions.spirv15()));
+        CompiledArtifact cutoutSpv =
+                compiler.compile(
+                        CompileRequest.classpath(
+                                "passes/raster_larrabee",
+                                ComputePassId.RASTER_LARRABEE_CUTOUT.entryPoint(),
+                                ShaderStage.COMPUTE,
+                                ShaderCompileOptions.spirv15()));
         ShaderReflection cutoutRefl = SpirvInspector.inspect(cutoutSpv.bytecode());
-        Set<String> cutoutBindings = cutoutRefl.bindings().stream()
-                .map(b -> b.set() + ":" + b.binding() + "=" + b.name())
-                .collect(Collectors.toSet());
+        Set<String> cutoutBindings =
+                cutoutRefl.bindings().stream()
+                        .map(b -> b.set() + ":" + b.binding() + "=" + b.name())
+                        .collect(Collectors.toSet());
 
-        assertTrue(cutoutBindings.contains("0:9=uMacroMaskWords"),
-                "RASTER_LARRABEE_CUTOUT must bind Set 0 slot 9 uMacroMaskWords, got " + cutoutBindings);
-        assertTrue(cutoutBindings.contains("0:14=uMacroMaskHeaders"),
-                "RASTER_LARRABEE_CUTOUT must bind Set 0 slot 14 uMacroMaskHeaders, got " + cutoutBindings);
-        assertTrue(cutoutBindings.contains("2:2=g_AlphaArrays"),
-                "RASTER_LARRABEE_CUTOUT must bind Set 2 slot 2 g_AlphaArrays, got " + cutoutBindings);
-        assertTrue(containsSpirvOpcode(cutoutSpv.bytecode(), 339), // OpGroupNonUniformAllEqual = 339
+        assertTrue(
+                cutoutBindings.contains("0:9=uMacroMaskWords"),
+                "RASTER_LARRABEE_CUTOUT must bind Set 0 slot 9 uMacroMaskWords, got "
+                        + cutoutBindings);
+        assertTrue(
+                cutoutBindings.contains("0:14=uMacroMaskHeaders"),
+                "RASTER_LARRABEE_CUTOUT must bind Set 0 slot 14 uMacroMaskHeaders, got "
+                        + cutoutBindings);
+        assertTrue(
+                cutoutBindings.contains("2:2=g_AlphaArrays"),
+                "RASTER_LARRABEE_CUTOUT must bind Set 2 slot 2 g_AlphaArrays, got "
+                        + cutoutBindings);
+        assertTrue(
+                containsSpirvOpcode(cutoutSpv.bytecode(), 339), // OpGroupNonUniformAllEqual = 339
                 "RASTER_LARRABEE_CUTOUT must emit OpGroupNonUniformAllEqual (WaveActiveAllEqual uniform-warp fast path)");
 
-        CompiledArtifact opaqueSpv = compiler.compile(CompileRequest.classpath(
-                "passes/raster_larrabee",
-                ComputePassId.RASTER_LARRABEE.entryPoint(),
-                ShaderStage.COMPUTE,
-                ShaderCompileOptions.spirv15()));
+        CompiledArtifact opaqueSpv =
+                compiler.compile(
+                        CompileRequest.classpath(
+                                "passes/raster_larrabee",
+                                ComputePassId.RASTER_LARRABEE.entryPoint(),
+                                ShaderStage.COMPUTE,
+                                ShaderCompileOptions.spirv15()));
         ShaderReflection opaqueRefl = SpirvInspector.inspect(opaqueSpv.bytecode());
-        Set<String> opaqueBindings = opaqueRefl.bindings().stream()
-                .map(b -> b.set() + ":" + b.binding())
-                .collect(Collectors.toSet());
+        Set<String> opaqueBindings =
+                opaqueRefl.bindings().stream()
+                        .map(b -> b.set() + ":" + b.binding())
+                        .collect(Collectors.toSet());
         assertFalse(opaqueBindings.contains("0:9"), "Opaque PSO must strip uMacroMaskWords");
         assertFalse(opaqueBindings.contains("0:14"), "Opaque PSO must strip uMacroMaskHeaders");
         assertFalse(opaqueBindings.contains("2:2"), "Opaque PSO must strip g_AlphaArrays");
@@ -123,43 +138,85 @@ final class MacroBlockCutoutContractTest {
         assertEquals(8, TierATextureArrayPoolManager.recommendedInitialLayers(512, 512));
         assertEquals(4, TierATextureArrayPoolManager.recommendedInitialLayers(1024, 1024));
 
-        BindlessTextureRegistry bindless = new BindlessTextureRegistry(new BindlessTextureRegistry.BindlessBackend() {
-            @Override public void updateDescriptorSlot(int slot, long view, long sampler) { }
-            @Override public void updateColorArrayPool(int poolId, long view, long sampler) { }
-            @Override public void updateAlphaArrayPool(int poolId, long view, long sampler) { }
-        });
-        TierATextureArrayPoolManager manager = new TierATextureArrayPoolManager(
-                bindless,
-                new TierATextureArrayPoolManager.TierAArrayBackend() {
-                    private long nextHandle = 1L;
-                    @Override
-                    public TierATextureArrayPoolManager.PoolGpuHandle createPool(
-                            TierATextureArrayPoolManager.PoolKey key, int mipLevels, int layerCapacity) {
-                        long id = nextHandle++;
-                        return new TierATextureArrayPoolManager.PoolGpuHandle(id, id, id, layerCapacity, mipLevels);
-                    }
-                    @Override
-                    public TierATextureArrayPoolManager.PoolGpuHandle growAndCopyPool(
-                            TierATextureArrayPoolManager.PoolKey key,
-                            TierATextureArrayPoolManager.PoolGpuHandle oldPool,
-                            int newLayerCapacity, int copyLayerCount, long currentFrame) {
-                        return createPool(key, oldPool.mipLevels(), newLayerCapacity);
-                    }
-                    @Override
-                    public void retirePool(TierATextureArrayPoolManager.PoolGpuHandle pool, long currentFrame) { }
-                });
+        BindlessTextureRegistry bindless =
+                new BindlessTextureRegistry(
+                        new BindlessTextureRegistry.BindlessBackend() {
+                            @Override
+                            public void updateDescriptorSlot(int slot, long view, long sampler) {}
+
+                            @Override
+                            public void updateColorArrayPool(int poolId, long view, long sampler) {}
+
+                            @Override
+                            public void updateAlphaArrayPool(int poolId, long view, long sampler) {}
+                        });
+        TierATextureArrayPoolManager manager =
+                new TierATextureArrayPoolManager(
+                        bindless,
+                        new TierATextureArrayPoolManager.TierAArrayBackend() {
+                            private long nextHandle = 1L;
+
+                            @Override
+                            public TierATextureArrayPoolManager.PoolGpuHandle createPool(
+                                    TierATextureArrayPoolManager.PoolKey key,
+                                    int mipLevels,
+                                    int layerCapacity) {
+                                long id = nextHandle++;
+                                return new TierATextureArrayPoolManager.PoolGpuHandle(
+                                        id, id, id, layerCapacity, mipLevels);
+                            }
+
+                            @Override
+                            public TierATextureArrayPoolManager.PoolGpuHandle growAndCopyPool(
+                                    TierATextureArrayPoolManager.PoolKey key,
+                                    TierATextureArrayPoolManager.PoolGpuHandle oldPool,
+                                    int newLayerCapacity,
+                                    int copyLayerCount,
+                                    long currentFrame) {
+                                return createPool(key, oldPool.mipLevels(), newLayerCapacity);
+                            }
+
+                            @Override
+                            public void retirePool(
+                                    TierATextureArrayPoolManager.PoolGpuHandle pool,
+                                    long currentFrame) {}
+                        });
 
         TierATextureArrayPoolManager.LayerAllocation lowRes =
-                manager.allocateLayers(TierATextureArrayPoolManager.PoolKind.COLOR, 16, 16, VK10.VK_FORMAT_R8G8B8A8_SRGB, 1);
-        assertEquals(64, manager.poolHandle(TierATextureArrayPoolManager.PoolKind.COLOR, lowRes.poolId()).layerCapacity());
+                manager.allocateLayers(
+                        TierATextureArrayPoolManager.PoolKind.COLOR,
+                        16,
+                        16,
+                        VK10.VK_FORMAT_R8G8B8A8_SRGB,
+                        1);
+        assertEquals(
+                64,
+                manager.poolHandle(TierATextureArrayPoolManager.PoolKind.COLOR, lowRes.poolId())
+                        .layerCapacity());
 
         TierATextureArrayPoolManager.LayerAllocation medRes =
-                manager.allocateLayers(TierATextureArrayPoolManager.PoolKind.COLOR, 256, 256, VK10.VK_FORMAT_BC7_SRGB_BLOCK, 1);
-        assertEquals(16, manager.poolHandle(TierATextureArrayPoolManager.PoolKind.COLOR, medRes.poolId()).layerCapacity());
+                manager.allocateLayers(
+                        TierATextureArrayPoolManager.PoolKind.COLOR,
+                        256,
+                        256,
+                        VK10.VK_FORMAT_BC7_SRGB_BLOCK,
+                        1);
+        assertEquals(
+                16,
+                manager.poolHandle(TierATextureArrayPoolManager.PoolKind.COLOR, medRes.poolId())
+                        .layerCapacity());
 
         TierATextureArrayPoolManager.LayerAllocation ultraRes =
-                manager.allocateLayers(TierATextureArrayPoolManager.PoolKind.COLOR, 1024, 1024, VK10.VK_FORMAT_BC7_SRGB_BLOCK, 1);
-        assertEquals(4, manager.poolHandle(TierATextureArrayPoolManager.PoolKind.COLOR, ultraRes.poolId()).layerCapacity());
+                manager.allocateLayers(
+                        TierATextureArrayPoolManager.PoolKind.COLOR,
+                        1024,
+                        1024,
+                        VK10.VK_FORMAT_BC7_SRGB_BLOCK,
+                        1);
+        assertEquals(
+                4,
+                manager.poolHandle(TierATextureArrayPoolManager.PoolKind.COLOR, ultraRes.poolId())
+                        .layerCapacity());
     }
 
     @Test
@@ -171,8 +228,14 @@ final class MacroBlockCutoutContractTest {
                 alpha[y * 16 + x] = (byte) (x < 8 ? 255 : 0);
             }
         }
-        int id = registry.registerOrGet(
-                "minecraft:block/oak_leaves", GeneralQuadLayout.ALPHA_CUTOFF_0_5, 16, 16, alpha, false);
+        int id =
+                registry.registerOrGet(
+                        "minecraft:block/oak_leaves",
+                        GeneralQuadLayout.ALPHA_CUTOFF_0_5,
+                        16,
+                        16,
+                        alpha,
+                        false);
         assertEquals(1, id);
         assertEquals(0.5f, registry.opaqueRatio(id), 1e-5f);
 
@@ -182,7 +245,8 @@ final class MacroBlockCutoutContractTest {
         assertEquals(MacroMaskHeaderLayout.MaskClassification.OPAQUE, entry.classifyCell(0, 0));
         assertEquals(MacroMaskHeaderLayout.MaskClassification.EMPTY, entry.classifyCell(1, 0));
 
-        ByteBuffer hdrBuf = ByteBuffer.allocate(MacroMaskHeaderLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer hdrBuf =
+                ByteBuffer.allocate(MacroMaskHeaderLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer wordBuf = ByteBuffer.allocate(Integer.BYTES * 4).order(ByteOrder.LITTLE_ENDIAN);
         assertEquals(1, registry.writeDirtyHeadersTo(hdrBuf, 0));
         assertEquals(1, registry.writeDirtyWordsTo(wordBuf, 0));

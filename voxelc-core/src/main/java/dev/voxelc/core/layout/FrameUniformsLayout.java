@@ -8,107 +8,164 @@ import java.util.Objects;
 
 /**
  * {@code FrameUniforms} uniform buffer layout (336 bytes = 21x {@code vec4}, 16-byte aligned,
- * column-major matrices) matching Spec Sections 2.7 and 5.2 plus Phase-1 Hi-Z {@code prevCamRelViewProj}.
+ * column-major matrices) matching Spec Sections 2.7 and 5.2 plus Phase-1 Hi-Z {@code
+ * prevCamRelViewProj}.
  */
 public final class FrameUniformsLayout {
 
     /** Size in bytes of {@code FrameUniforms}. */
     public static final int BYTE_SIZE = 336;
+
     /** Alignment in bytes of {@code FrameUniforms}. */
     public static final int ALIGNMENT = 16;
 
     /** Unified maximum raster/setup quad ceiling across config, solver, uniforms, and buffers. */
     public static final int MAX_RASTER_QUADS = 4_194_304;
-    /** Runtime resident section default ceiling in Stage 1 ({@code 16,384}), decoupled from 22-bit ABI. */
+
+    /**
+     * Runtime resident section default ceiling in Stage 1 ({@code 16,384}), decoupled from 22-bit
+     * ABI.
+     */
     public static final int MAX_RESIDENT_SECTIONS = PrimId.MAX_RESIDENT_SECTIONS;
+
     /** Locked screen-space tile dimension (32x32 pixels). */
     public static final int TILE_SIZE = 32;
+
     /** Default axial backface-cull margin for view bobbing. */
     public static final float DEFAULT_BOB_MARGIN = 0.15f;
+
     /** Reference Y-axis focal length {@code P[1][1] = 1 / tan(70 deg / 2)} at vanilla 70° FOV. */
     public static final float REFERENCE_FOCAL_P11 = LodFocalConstants.REFERENCE_FOCAL_P11;
+
     /** Reference physical Micro-LOD focal scale {@code S_micro = 1028.3 / 1.5} at 1440p 70 deg. */
     public static final float REFERENCE_MICRO_SCALE = 1028.3f / 1.5f;
+
     /** Minimum FOV focal-length gain clamp (prevents foot-level clutter culling at wide FOV). */
     public static final float MIN_LOD_FOCAL_GAIN = LodFocalConstants.MIN_LOD_FOCAL_GAIN;
+
     /** Maximum FOV focal-length gain clamp (covers spyglass ~10x-16x zoom cleanly). */
     public static final float MAX_LOD_FOCAL_GAIN = LodFocalConstants.MAX_LOD_FOCAL_GAIN;
 
     /** Offset of column-major {@code float4x4 camRelViewProj} (64B). */
     public static final int OFFSET_CAM_REL_VIEW_PROJ = 0;
+
     /** Offset of {@code float4[6] frustumPlanes} (96B). */
     public static final int OFFSET_FRUSTUM_PLANES = 64;
+
     /** Offset of {@code int4 camSectionAndSlots} (16B). */
     public static final int OFFSET_CAM_SECTION_AND_SLOTS = 160;
+
     /** Offset of {@code float4 camFracAndMaxDist} (16B). */
     public static final int OFFSET_CAM_FRAC_AND_MAX_DIST = 176;
+
     /** Offset of {@code uint4 viewportAndTiles} (16B). */
     public static final int OFFSET_VIEWPORT_AND_TILES = 192;
+
     /** Offset of {@code uint4 binAndDebug} (16B). */
     public static final int OFFSET_BIN_AND_DEBUG = 208;
+
     /** Offset of {@code float4 timingAndClip} (16B). */
     public static final int OFFSET_TIMING_AND_CLIP = 224;
+
     /** Offset of {@code uint4 hiZParams} (16B; Phase 2 patches offset 240 in-place). */
     public static final int OFFSET_HIZ_PARAMS = 240;
+
     /** Offset of {@code uint4 tuningParams} (16B): runtime device-adaptive thresholds. */
     public static final int OFFSET_TUNING_PARAMS = 256;
-    /** Offset of column-major {@code float4x4 prevCamRelViewProj} (64B) for Phase-1 Hi-Z reprojection. */
+
+    /**
+     * Offset of column-major {@code float4x4 prevCamRelViewProj} (64B) for Phase-1 Hi-Z
+     * reprojection.
+     */
     public static final int OFFSET_PREV_CAM_REL_VIEW_PROJ = 272;
 
     /** Upper bound for a micro-quad pixel threshold; the largest GPU profile caps at 64. */
     public static final int MICRO_THRESHOLD_MAX = 0xFF;
+
     /** Maximum representable {@code heavyTileChunkQuads} value ({@code 2^16 - 1}). */
     public static final int HEAVY_TILE_CHUNK_MAX = 0xFFFF;
+
     /** Upper bound for each {@code uint8} field packed into {@code tuningParams.zw}. */
     public static final int CUTOUT_PARAM_MAX = 0xFF;
 
     /** Cutout LOD master enable bit inside {@code lodFlags} ({@code tuningParams.w[31:24]}). */
     public static final int CUTOUT_LOD_FLAG_ENABLED = 1 << 0;
+
     /** Cutout LOD distance culling enable bit inside {@code lodFlags}. */
     public static final int CUTOUT_LOD_FLAG_DISTANCE_CULL = 1 << 1;
+
     /** Cutout LOD opaque promotion enable bit inside {@code lodFlags}. */
     public static final int CUTOUT_LOD_FLAG_OPAQUE_PROMO = 1 << 2;
+
     /** Cutout LOD solid-backed overlay culling enable bit inside {@code lodFlags}. */
     public static final int CUTOUT_LOD_FLAG_OVERLAY_CULL = 1 << 3;
-    /** Enables all Cutout LOD features in {@code lodFlags}. */
-    public static final int CUTOUT_LOD_FLAG_ENABLE_ALL = CUTOUT_LOD_FLAG_ENABLED
-            | CUTOUT_LOD_FLAG_DISTANCE_CULL
-            | CUTOUT_LOD_FLAG_OPAQUE_PROMO
-            | CUTOUT_LOD_FLAG_OVERLAY_CULL;
 
-    /** {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 0: tile-gated {@code uCloudLayer} active. */
+    /** Enables all Cutout LOD features in {@code lodFlags}. */
+    public static final int CUTOUT_LOD_FLAG_ENABLE_ALL =
+            CUTOUT_LOD_FLAG_ENABLED
+                    | CUTOUT_LOD_FLAG_DISTANCE_CULL
+                    | CUTOUT_LOD_FLAG_OPAQUE_PROMO
+                    | CUTOUT_LOD_FLAG_OVERLAY_CULL;
+
+    /**
+     * {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 0: tile-gated {@code uCloudLayer}
+     * active.
+     */
     public static final int FRAME_FLAG_CLOUD_LAYER_ACTIVE = FrameFlagBit.CLOUD_LAYER_ACTIVE.mask();
-    /** {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 1: Nether dynamic entity dual-light orientation. */
-    public static final int FRAME_FLAG_NETHER_ENTITY_LIGHT = FrameFlagBit.NETHER_ENTITY_LIGHT.mask();
-    /** {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 2: Vanilla solid fallback prepass depth seeded in {@code uOutDepth}. */
-    public static final int FRAME_FLAG_VANILLA_SOLID_FALLBACK = FrameFlagBit.VANILLA_SOLID_FALLBACK.mask();
-    /** {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 3: {@code HandTileRoi} active (packed in {@code camSectionAndSlots.xy}). */
+
+    /**
+     * {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 1: Nether dynamic entity dual-light
+     * orientation.
+     */
+    public static final int FRAME_FLAG_NETHER_ENTITY_LIGHT =
+            FrameFlagBit.NETHER_ENTITY_LIGHT.mask();
+
+    /**
+     * {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 2: Vanilla solid fallback prepass
+     * depth seeded in {@code uOutDepth}.
+     */
+    public static final int FRAME_FLAG_VANILLA_SOLID_FALLBACK =
+            FrameFlagBit.VANILLA_SOLID_FALLBACK.mask();
+
+    /**
+     * {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 3: {@code HandTileRoi} active (packed
+     * in {@code camSectionAndSlots.xy}).
+     */
     public static final int FRAME_FLAG_TILE_ROI_ACTIVE = FrameFlagBit.TILE_ROI_ACTIVE.mask();
-    /** {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 4: camera submerged in fluid/powder-snow fog. */
+
+    /**
+     * {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 4: camera submerged in
+     * fluid/powder-snow fog.
+     */
     public static final int FRAME_FLAG_CAMERA_SUBMERGED = FrameFlagBit.CAMERA_SUBMERGED.mask();
-    /** Default canopy solidify far distance (meters) packed into {@code tuningParams.w[23:16]} ({@code 84c26fc8}). */
+
+    /**
+     * Default canopy solidify far distance (meters) packed into {@code tuningParams.w[23:16]}
+     * ({@code 84c26fc8}).
+     */
     public static final int DEFAULT_SOLIDIFY_FAR_METERS = 84;
+
     /** Default distance dither half-band width in meters (retained alias). */
     public static final int DEFAULT_DITHER_HALF_BAND_METERS = 4;
 
     private static final int MATRIX_FLOATS = 16;
     private static final int FRUSTUM_FLOATS = 24;
 
-    private FrameUniformsLayout() {
-    }
+    private FrameUniformsLayout() {}
 
     /**
      * Camera projection, frustum planes, section origin, fractional offset, and frustum range.
      *
-     * @param camRelViewProj       column-major 4x4 camera-relative view-projection matrix (16 floats)
-     * @param frustumPlanes        six camera-relative frustum planes as {@code float4[6]} (24 floats)
-     * @param camSecX              camera section X coordinate
-     * @param camSecY              camera section Y coordinate
-     * @param camSecZ              camera section Z coordinate
-     * @param activeSectionSlots   active resident section slot count in {@code [0, MAX_RESIDENT_SECTIONS]}
-     * @param camFracX             camera fractional X position within section in {@code [0, 16)}
-     * @param camFracY             camera fractional Y position within section in {@code [0, 16)}
-     * @param camFracZ             camera fractional Z position within section in {@code [0, 16)}
+     * @param camRelViewProj column-major 4x4 camera-relative view-projection matrix (16 floats)
+     * @param frustumPlanes six camera-relative frustum planes as {@code float4[6]} (24 floats)
+     * @param camSecX camera section X coordinate
+     * @param camSecY camera section Y coordinate
+     * @param camSecZ camera section Z coordinate
+     * @param activeSectionSlots active resident section slot count in {@code [0,
+     *     MAX_RESIDENT_SECTIONS]}
+     * @param camFracX camera fractional X position within section in {@code [0, 16)}
+     * @param camFracY camera fractional Y position within section in {@code [0, 16)}
+     * @param camFracZ camera fractional Z position within section in {@code [0, 16)}
      * @param maxFrustumDistBlocks maximum frustum culling distance in blocks ({@code > 0})
      */
     public record CameraBlock(
@@ -122,14 +179,30 @@ public final class FrameUniformsLayout {
             float camFracY,
             float camFracZ,
             float maxFrustumDistBlocks,
-            float[] prevCamRelViewProj
-    ) {
+            float[] prevCamRelViewProj) {
         public CameraBlock(
-                float[] camRelViewProj, float[] frustumPlanes,
-                int camSecX, int camSecY, int camSecZ, int activeSectionSlots,
-                float camFracX, float camFracY, float camFracZ, float maxFrustumDistBlocks) {
-            this(camRelViewProj, frustumPlanes, camSecX, camSecY, camSecZ, activeSectionSlots,
-                    camFracX, camFracY, camFracZ, maxFrustumDistBlocks, camRelViewProj);
+                float[] camRelViewProj,
+                float[] frustumPlanes,
+                int camSecX,
+                int camSecY,
+                int camSecZ,
+                int activeSectionSlots,
+                float camFracX,
+                float camFracY,
+                float camFracZ,
+                float maxFrustumDistBlocks) {
+            this(
+                    camRelViewProj,
+                    frustumPlanes,
+                    camSecX,
+                    camSecY,
+                    camSecZ,
+                    activeSectionSlots,
+                    camFracX,
+                    camFracY,
+                    camFracZ,
+                    maxFrustumDistBlocks,
+                    camRelViewProj);
         }
 
         public CameraBlock {
@@ -146,7 +219,8 @@ public final class FrameUniformsLayout {
             } else if (prevCamRelViewProj.length != MATRIX_FLOATS) {
                 throw new IllegalArgumentException("prevCamRelViewProj must have 16 floats");
             }
-            LayoutBuffers.requireRange("activeSectionSlots", activeSectionSlots, 0, PrimId.ABI_MAX_OWNER_SLOTS);
+            LayoutBuffers.requireRange(
+                    "activeSectionSlots", activeSectionSlots, 0, PrimId.ABI_MAX_OWNER_SLOTS);
             validateFrac("camFracX", camFracX);
             validateFrac("camFracY", camFracY);
             validateFrac("camFracZ", camFracZ);
@@ -194,9 +268,17 @@ public final class FrameUniformsLayout {
             int result = Arrays.hashCode(camRelViewProj);
             result = 31 * result + Arrays.hashCode(frustumPlanes);
             result = 31 * result + Arrays.hashCode(prevCamRelViewProj);
-            result = 31 * result + Objects.hash(
-                    camSecX, camSecY, camSecZ, activeSectionSlots,
-                    camFracX, camFracY, camFracZ, maxFrustumDistBlocks);
+            result =
+                    31 * result
+                            + Objects.hash(
+                                    camSecX,
+                                    camSecY,
+                                    camSecZ,
+                                    activeSectionSlots,
+                                    camFracX,
+                                    camFracY,
+                                    camFracZ,
+                                    maxFrustumDistBlocks);
             return result;
         }
 
@@ -211,12 +293,13 @@ public final class FrameUniformsLayout {
     /**
      * Viewport pixel dimensions and derived 32x32 tile dimensions.
      *
-     * @param viewportWidth  viewport width in pixels
+     * @param viewportWidth viewport width in pixels
      * @param viewportHeight viewport height in pixels
-     * @param numTilesX      horizontal 32-pixel tile count
-     * @param numTilesY      vertical 32-pixel tile count
+     * @param numTilesX horizontal 32-pixel tile count
+     * @param numTilesY vertical 32-pixel tile count
      */
-    public record ViewportBlock(int viewportWidth, int viewportHeight, int numTilesX, int numTilesY) {
+    public record ViewportBlock(
+            int viewportWidth, int viewportHeight, int numTilesX, int numTilesY) {
         public static ViewportBlock ofDimensions(int width, int height) {
             return new ViewportBlock(width, height, tileCount(width), tileCount(height));
         }
@@ -226,13 +309,13 @@ public final class FrameUniformsLayout {
      * Per-frame binning capacities, debug mode, flags, animation time, and clip margins.
      *
      * @param maxTileQuadIndicesPerBin maximum quad indices per tile bin
-     * @param debugModeId              active shader debug mode identifier
-     * @param flags                    packed frame flags and heavy-tile chunk threshold
-     * @param maxSetupQuads            maximum setup quads in {@code [1, MAX_RASTER_QUADS]}
-     * @param elapsedSeconds           monotonic animation/elapsed time in seconds
-     * @param nearEpsilon              near-plane clip epsilon ({@code > 0})
-     * @param bobMargin                axial backface-cull margin for view bobbing ({@code >= 0})
-     * @param maxWorkItemsPerBin       maximum active tile work-list items per bin
+     * @param debugModeId active shader debug mode identifier
+     * @param flags packed frame flags and heavy-tile chunk threshold
+     * @param maxSetupQuads maximum setup quads in {@code [1, MAX_RASTER_QUADS]}
+     * @param elapsedSeconds monotonic animation/elapsed time in seconds
+     * @param nearEpsilon near-plane clip epsilon ({@code > 0})
+     * @param bobMargin axial backface-cull margin for view bobbing ({@code >= 0})
+     * @param maxWorkItemsPerBin maximum active tile work-list items per bin
      */
     public record FrameControls(
             int maxTileQuadIndicesPerBin,
@@ -242,8 +325,7 @@ public final class FrameUniformsLayout {
             float elapsedSeconds,
             float nearEpsilon,
             float bobMargin,
-            float maxWorkItemsPerBin
-    ) {
+            float maxWorkItemsPerBin) {
         public FrameControls {
             LayoutBuffers.requireRange("maxSetupQuads", maxSetupQuads, 1, MAX_RASTER_QUADS);
             if (!Float.isFinite(nearEpsilon) || nearEpsilon <= 0.0f) {
@@ -258,10 +340,11 @@ public final class FrameUniformsLayout {
     /**
      * Two-Phase Hi-Z culling phase mode, mip count, and base pyramid dimensions.
      *
-     * @param hiZPhaseMode Hi-Z phase mode ({@code 0}=disabled, {@code 1}=Phase 1, {@code 2}=Phase 2)
-     * @param hiZMipCount  number of Hi-Z mip levels ({@code >= 1})
-     * @param hiZWidth     base Hi-Z mip 0 width in pixels
-     * @param hiZHeight    base Hi-Z mip 0 height in pixels
+     * @param hiZPhaseMode Hi-Z phase mode ({@code 0}=disabled, {@code 1}=Phase 1, {@code 2}=Phase
+     *     2)
+     * @param hiZMipCount number of Hi-Z mip levels ({@code >= 1})
+     * @param hiZWidth base Hi-Z mip 0 width in pixels
+     * @param hiZHeight base Hi-Z mip 0 height in pixels
      */
     public record HiZBlock(int hiZPhaseMode, int hiZMipCount, int hiZWidth, int hiZHeight) {
         public HiZBlock {
@@ -273,28 +356,30 @@ public final class FrameUniformsLayout {
     }
 
     /**
-     * Runtime device-adaptive micro-quad thresholds, active section slot cap, and packed Cutout LOD parameters.
+     * Runtime device-adaptive micro-quad thresholds, active section slot cap, and packed Cutout LOD
+     * parameters.
      *
-     * @param microMaxPixels       micro-quad fast-path threshold for opaque quads in {@code [0, 255]}
-     * @param microCutoutMaxPixels micro-quad fast-path threshold for cutout quads in {@code [0, 255]}
-     * @param cutoutLodDistances   packed {@code uint8x4} shell/clutter Cutout LOD distances (or float focal gain bits)
-     * @param cutoutLodParams      packed {@code uint8x4} Cutout LOD promo/overlay/dither/flags parameters
-     * @param activeSectionSlotCap runtime resident-section slot cap packed in {@code tuningParams.x[31:8]}
-     *                             ({@code 0} = GPU default {@link #MAX_RESIDENT_SECTIONS})
+     * @param microMaxPixels micro-quad fast-path threshold for opaque quads in {@code [0, 255]}
+     * @param microCutoutMaxPixels micro-quad fast-path threshold for cutout quads in {@code [0,
+     *     255]}
+     * @param cutoutLodDistances packed {@code uint8x4} shell/clutter Cutout LOD distances (or float
+     *     focal gain bits)
+     * @param cutoutLodParams packed {@code uint8x4} Cutout LOD promo/overlay/dither/flags
+     *     parameters
+     * @param activeSectionSlotCap runtime resident-section slot cap packed in {@code
+     *     tuningParams.x[31:8]} ({@code 0} = GPU default {@link #MAX_RESIDENT_SECTIONS})
      */
     public record LodTuning(
             int microMaxPixels,
             int microCutoutMaxPixels,
             int cutoutLodDistances,
             int cutoutLodParams,
-            int activeSectionSlotCap
-    ) {
+            int activeSectionSlotCap) {
         public LodTuning(
                 int microMaxPixels,
                 int microCutoutMaxPixels,
                 int cutoutLodDistances,
-                int cutoutLodParams
-        ) {
+                int cutoutLodParams) {
             this(microMaxPixels, microCutoutMaxPixels, cutoutLodDistances, cutoutLodParams, 0);
         }
 
@@ -309,10 +394,10 @@ public final class FrameUniformsLayout {
      * Immutable CPU mirror of the 272-byte {@code FrameUniforms} GPU uniform block grouped into
      * five cohesive semantic sub-records.
      *
-     * @param camera    camera projection, frustum, section origin, and range parameters
-     * @param viewport  viewport pixel and 32x32 tile dimensions
-     * @param controls  binning capacities, debug mode, flags, and clip margins
-     * @param hiZ       Two-Phase Hi-Z culling mode and pyramid dimensions
+     * @param camera camera projection, frustum, section origin, and range parameters
+     * @param viewport viewport pixel and 32x32 tile dimensions
+     * @param controls binning capacities, debug mode, flags, and clip margins
+     * @param hiZ Two-Phase Hi-Z culling mode and pyramid dimensions
      * @param lodTuning device-adaptive micro-quad and Cutout LOD parameters
      */
     public record FrameUniforms(
@@ -320,8 +405,7 @@ public final class FrameUniformsLayout {
             ViewportBlock viewport,
             FrameControls controls,
             HiZBlock hiZ,
-            LodTuning lodTuning
-    ) {
+            LodTuning lodTuning) {
         public FrameUniforms {
             Objects.requireNonNull(camera, "camera");
             Objects.requireNonNull(viewport, "viewport");
@@ -335,42 +419,134 @@ public final class FrameUniformsLayout {
             return new Builder();
         }
 
-        public float[] camRelViewProj() { return camera.camRelViewProj(); }
-        public float[] prevCamRelViewProj() { return camera.prevCamRelViewProj(); }
-        public float[] frustumPlanes() { return camera.frustumPlanes(); }
-        public int camSecX() { return camera.camSecX(); }
-        public int camSecY() { return camera.camSecY(); }
-        public int camSecZ() { return camera.camSecZ(); }
-        public int activeSectionSlots() { return camera.activeSectionSlots(); }
-        public float camFracX() { return camera.camFracX(); }
-        public float camFracY() { return camera.camFracY(); }
-        public float camFracZ() { return camera.camFracZ(); }
-        public float maxFrustumDistBlocks() { return camera.maxFrustumDistBlocks(); }
+        public float[] camRelViewProj() {
+            return camera.camRelViewProj();
+        }
 
-        public int viewportWidth() { return viewport.viewportWidth(); }
-        public int viewportHeight() { return viewport.viewportHeight(); }
-        public int numTilesX() { return viewport.numTilesX(); }
-        public int numTilesY() { return viewport.numTilesY(); }
+        public float[] prevCamRelViewProj() {
+            return camera.prevCamRelViewProj();
+        }
 
-        public int maxTileQuadIndicesPerBin() { return controls.maxTileQuadIndicesPerBin(); }
-        public int debugModeId() { return controls.debugModeId(); }
-        public int flags() { return controls.flags(); }
-        public int maxSetupQuads() { return controls.maxSetupQuads(); }
-        public float elapsedSeconds() { return controls.elapsedSeconds(); }
-        public float nearEpsilon() { return controls.nearEpsilon(); }
-        public float bobMargin() { return controls.bobMargin(); }
-        public float maxWorkItemsPerBin() { return controls.maxWorkItemsPerBin(); }
+        public float[] frustumPlanes() {
+            return camera.frustumPlanes();
+        }
 
-        public int hiZPhaseMode() { return hiZ.hiZPhaseMode(); }
-        public int hiZMipCount() { return hiZ.hiZMipCount(); }
-        public int hiZWidth() { return hiZ.hiZWidth(); }
-        public int hiZHeight() { return hiZ.hiZHeight(); }
+        public int camSecX() {
+            return camera.camSecX();
+        }
 
-        public int microMaxPixels() { return lodTuning.microMaxPixels(); }
-        public int microCutoutMaxPixels() { return lodTuning.microCutoutMaxPixels(); }
-        public int cutoutLodDistances() { return lodTuning.cutoutLodDistances(); }
-        public int cutoutLodParams() { return lodTuning.cutoutLodParams(); }
-        public int activeSectionSlotCap() { return lodTuning.activeSectionSlotCap(); }
+        public int camSecY() {
+            return camera.camSecY();
+        }
+
+        public int camSecZ() {
+            return camera.camSecZ();
+        }
+
+        public int activeSectionSlots() {
+            return camera.activeSectionSlots();
+        }
+
+        public float camFracX() {
+            return camera.camFracX();
+        }
+
+        public float camFracY() {
+            return camera.camFracY();
+        }
+
+        public float camFracZ() {
+            return camera.camFracZ();
+        }
+
+        public float maxFrustumDistBlocks() {
+            return camera.maxFrustumDistBlocks();
+        }
+
+        public int viewportWidth() {
+            return viewport.viewportWidth();
+        }
+
+        public int viewportHeight() {
+            return viewport.viewportHeight();
+        }
+
+        public int numTilesX() {
+            return viewport.numTilesX();
+        }
+
+        public int numTilesY() {
+            return viewport.numTilesY();
+        }
+
+        public int maxTileQuadIndicesPerBin() {
+            return controls.maxTileQuadIndicesPerBin();
+        }
+
+        public int debugModeId() {
+            return controls.debugModeId();
+        }
+
+        public int flags() {
+            return controls.flags();
+        }
+
+        public int maxSetupQuads() {
+            return controls.maxSetupQuads();
+        }
+
+        public float elapsedSeconds() {
+            return controls.elapsedSeconds();
+        }
+
+        public float nearEpsilon() {
+            return controls.nearEpsilon();
+        }
+
+        public float bobMargin() {
+            return controls.bobMargin();
+        }
+
+        public float maxWorkItemsPerBin() {
+            return controls.maxWorkItemsPerBin();
+        }
+
+        public int hiZPhaseMode() {
+            return hiZ.hiZPhaseMode();
+        }
+
+        public int hiZMipCount() {
+            return hiZ.hiZMipCount();
+        }
+
+        public int hiZWidth() {
+            return hiZ.hiZWidth();
+        }
+
+        public int hiZHeight() {
+            return hiZ.hiZHeight();
+        }
+
+        public int microMaxPixels() {
+            return lodTuning.microMaxPixels();
+        }
+
+        public int microCutoutMaxPixels() {
+            return lodTuning.microCutoutMaxPixels();
+        }
+
+        public int cutoutLodDistances() {
+            return lodTuning.cutoutLodDistances();
+        }
+
+        public int cutoutLodParams() {
+            return lodTuning.cutoutLodParams();
+        }
+
+        public int activeSectionSlotCap() {
+            return lodTuning.activeSectionSlotCap();
+        }
+
         public int effectiveActiveSectionSlotCap() {
             int cap = lodTuning.activeSectionSlotCap();
             return cap > 0 ? cap : MAX_RESIDENT_SECTIONS;
@@ -415,9 +591,20 @@ public final class FrameUniformsLayout {
             private int cutoutLodParams;
             private int activeSectionSlotCap;
 
-            public Builder camRelViewProj(float[] mat) { this.camRelViewProj = mat; return this; }
-            public Builder prevCamRelViewProj(float[] mat) { this.prevCamRelViewProj = mat; return this; }
-            public Builder frustumPlanes(float[] planes) { this.frustumPlanes = planes; return this; }
+            public Builder camRelViewProj(float[] mat) {
+                this.camRelViewProj = mat;
+                return this;
+            }
+
+            public Builder prevCamRelViewProj(float[] mat) {
+                this.prevCamRelViewProj = mat;
+                return this;
+            }
+
+            public Builder frustumPlanes(float[] planes) {
+                this.frustumPlanes = planes;
+                return this;
+            }
 
             public Builder cameraSection(int sx, int sy, int sz, int activeSlots) {
                 this.camSecX = sx;
@@ -451,7 +638,8 @@ public final class FrameUniformsLayout {
                 return this;
             }
 
-            public Builder binningAndDebug(int maxIndicesPerBin, int debugModeId, int flags, int maxSetupQuads) {
+            public Builder binningAndDebug(
+                    int maxIndicesPerBin, int debugModeId, int flags, int maxSetupQuads) {
                 this.maxTileQuadIndicesPerBin = maxIndicesPerBin;
                 this.debugModeId = debugModeId;
                 this.flags = flags;
@@ -459,7 +647,8 @@ public final class FrameUniformsLayout {
                 return this;
             }
 
-            public Builder timingAndClip(float elapsedSeconds, float nearEpsilon, float bobMargin, float maxWorkItems) {
+            public Builder timingAndClip(
+                    float elapsedSeconds, float nearEpsilon, float bobMargin, float maxWorkItems) {
                 this.elapsedSeconds = elapsedSeconds;
                 this.nearEpsilon = nearEpsilon;
                 this.bobMargin = bobMargin;
@@ -475,7 +664,8 @@ public final class FrameUniformsLayout {
                 return this;
             }
 
-            public Builder lodTuning(int microMax, int microCutoutMax, int lodDistances, int lodParams) {
+            public Builder lodTuning(
+                    int microMax, int microCutoutMax, int lodDistances, int lodParams) {
                 this.microMaxPixels = microMax;
                 this.microCutoutMaxPixels = microCutoutMax;
                 this.cutoutLodDistances = lodDistances;
@@ -500,17 +690,35 @@ public final class FrameUniformsLayout {
                 int hzW = hiZWidth >= 0 ? hiZWidth : viewportWidth;
                 int hzH = hiZHeight >= 0 ? hiZHeight : viewportHeight;
                 return new FrameUniforms(
-                        new CameraBlock(camRelViewProj, frustumPlanes,
-                                camSecX, camSecY, camSecZ, activeSectionSlots,
-                                camFracX, camFracY, camFracZ, maxFrustumDistBlocks,
+                        new CameraBlock(
+                                camRelViewProj,
+                                frustumPlanes,
+                                camSecX,
+                                camSecY,
+                                camSecZ,
+                                activeSectionSlots,
+                                camFracX,
+                                camFracY,
+                                camFracZ,
+                                maxFrustumDistBlocks,
                                 prevCamRelViewProj != null ? prevCamRelViewProj : camRelViewProj),
                         new ViewportBlock(viewportWidth, viewportHeight, tilesX, tilesY),
-                        new FrameControls(maxTileQuadIndicesPerBin, debugModeId, flags, maxSetupQuads,
-                                elapsedSeconds, nearEpsilon, bobMargin, maxWorkItemsPerBin),
+                        new FrameControls(
+                                maxTileQuadIndicesPerBin,
+                                debugModeId,
+                                flags,
+                                maxSetupQuads,
+                                elapsedSeconds,
+                                nearEpsilon,
+                                bobMargin,
+                                maxWorkItemsPerBin),
                         new HiZBlock(hiZPhaseMode, hiZMipCount, hzW, hzH),
-                        new LodTuning(microMaxPixels, microCutoutMaxPixels, cutoutLodDistances, cutoutLodParams,
-                                activeSectionSlotCap)
-                );
+                        new LodTuning(
+                                microMaxPixels,
+                                microCutoutMaxPixels,
+                                cutoutLodDistances,
+                                cutoutLodParams,
+                                activeSectionSlotCap));
             }
         }
     }
@@ -523,7 +731,8 @@ public final class FrameUniformsLayout {
         return packFrameFlags(heavyTileChunkQuads, cloudLayerActive, false);
     }
 
-    public static int packFrameFlags(int heavyTileChunkQuads, boolean cloudLayerActive, boolean netherEntityLight) {
+    public static int packFrameFlags(
+            int heavyTileChunkQuads, boolean cloudLayerActive, boolean netherEntityLight) {
         requireField("heavyTileChunkQuads", heavyTileChunkQuads, HEAVY_TILE_CHUNK_MAX);
         return (heavyTileChunkQuads << 16)
                 | (cloudLayerActive ? FRAME_FLAG_CLOUD_LAYER_ACTIVE : 0)
@@ -554,7 +763,8 @@ public final class FrameUniformsLayout {
         if (!Float.isFinite(projM11) || Math.abs(projM11) <= 1e-4f) {
             return 1.0f;
         }
-        return Math.clamp(Math.abs(projM11) / REFERENCE_FOCAL_P11, MIN_LOD_FOCAL_GAIN, MAX_LOD_FOCAL_GAIN);
+        return Math.clamp(
+                Math.abs(projM11) / REFERENCE_FOCAL_P11, MIN_LOD_FOCAL_GAIN, MAX_LOD_FOCAL_GAIN);
     }
 
     public static int packLodFocalGain(float gain) {
@@ -564,13 +774,19 @@ public final class FrameUniformsLayout {
         return Float.floatToRawIntBits(Math.clamp(gain, MIN_LOD_FOCAL_GAIN, MAX_LOD_FOCAL_GAIN));
     }
 
-    /** Packs physical Micro-LOD focal scale {@code S_micro = f_y / (eps_px * k_micro)} into {@code tuningParams.z}. */
+    /**
+     * Packs physical Micro-LOD focal scale {@code S_micro = f_y / (eps_px * k_micro)} into {@code
+     * tuningParams.z}.
+     */
     public static int packMicroFocalScale(float scale) {
         if (!Float.isFinite(scale) || scale <= 0.0f) {
             return Float.floatToRawIntBits(REFERENCE_MICRO_SCALE);
         }
-        return Float.floatToRawIntBits(Math.clamp(
-                scale, MIN_LOD_FOCAL_GAIN * REFERENCE_MICRO_SCALE, MAX_LOD_FOCAL_GAIN * REFERENCE_MICRO_SCALE));
+        return Float.floatToRawIntBits(
+                Math.clamp(
+                        scale,
+                        MIN_LOD_FOCAL_GAIN * REFERENCE_MICRO_SCALE,
+                        MAX_LOD_FOCAL_GAIN * REFERENCE_MICRO_SCALE));
     }
 
     /** Decodes physical Micro-LOD focal scale {@code S_micro} from {@code tuningParams.z}. */
@@ -583,7 +799,10 @@ public final class FrameUniformsLayout {
             return REFERENCE_MICRO_SCALE;
         }
         if (v >= 32.0f) {
-            return Math.clamp(v, MIN_LOD_FOCAL_GAIN * REFERENCE_MICRO_SCALE, MAX_LOD_FOCAL_GAIN * REFERENCE_MICRO_SCALE);
+            return Math.clamp(
+                    v,
+                    MIN_LOD_FOCAL_GAIN * REFERENCE_MICRO_SCALE,
+                    MAX_LOD_FOCAL_GAIN * REFERENCE_MICRO_SCALE);
         }
         return Math.clamp(v, MIN_LOD_FOCAL_GAIN, MAX_LOD_FOCAL_GAIN) * REFERENCE_MICRO_SCALE;
     }
@@ -619,7 +838,10 @@ public final class FrameUniformsLayout {
         buf.putInt(byteOffset + OFFSET_HIZ_PARAMS, phaseMode);
     }
 
-    /** Validates that {@code buf} is non-null, little-endian, and has {@value #BYTE_SIZE} bytes at {@code byteOffset}. */
+    /**
+     * Validates that {@code buf} is non-null, little-endian, and has {@value #BYTE_SIZE} bytes at
+     * {@code byteOffset}.
+     */
     public static void requireWritable(ByteBuffer buf, int byteOffset) {
         LayoutBuffers.requireWritable(buf, byteOffset, BYTE_SIZE);
     }
@@ -631,7 +853,8 @@ public final class FrameUniformsLayout {
         CameraBlock cam = u.camera();
         for (int i = 0; i < MATRIX_FLOATS; i++) {
             buf.putFloat(byteOffset + OFFSET_CAM_REL_VIEW_PROJ + i * 4, cam.camRelViewProj[i]);
-            buf.putFloat(byteOffset + OFFSET_PREV_CAM_REL_VIEW_PROJ + i * 4, cam.prevCamRelViewProj[i]);
+            buf.putFloat(
+                    byteOffset + OFFSET_PREV_CAM_REL_VIEW_PROJ + i * 4, cam.prevCamRelViewProj[i]);
         }
         for (int i = 0; i < FRUSTUM_FLOATS; i++) {
             buf.putFloat(byteOffset + OFFSET_FRUSTUM_PLANES + i * 4, cam.frustumPlanes[i]);
@@ -641,21 +864,43 @@ public final class FrameUniformsLayout {
         HiZBlock hz = u.hiZ();
         LodTuning lod = u.lodTuning();
         writeScalarBlocks(
-                buf, byteOffset,
-                cam.camSecX(), cam.camSecY(), cam.camSecZ(), cam.activeSectionSlots(),
-                cam.camFracX(), cam.camFracY(), cam.camFracZ(), cam.maxFrustumDistBlocks(),
-                vp.viewportWidth(), vp.viewportHeight(), vp.numTilesX(), vp.numTilesY(),
-                ctrl.maxTileQuadIndicesPerBin(), ctrl.debugModeId(), ctrl.flags(), ctrl.maxSetupQuads(),
-                ctrl.elapsedSeconds(), ctrl.nearEpsilon(), ctrl.bobMargin(), ctrl.maxWorkItemsPerBin(),
-                hz.hiZPhaseMode(), hz.hiZMipCount(), hz.hiZWidth(), hz.hiZHeight(),
-                lod.microMaxPixels(), lod.microCutoutMaxPixels(), lod.cutoutLodDistances(),
-                lod.cutoutLodParams(), lod.activeSectionSlotCap());
+                buf,
+                byteOffset,
+                cam.camSecX(),
+                cam.camSecY(),
+                cam.camSecZ(),
+                cam.activeSectionSlots(),
+                cam.camFracX(),
+                cam.camFracY(),
+                cam.camFracZ(),
+                cam.maxFrustumDistBlocks(),
+                vp.viewportWidth(),
+                vp.viewportHeight(),
+                vp.numTilesX(),
+                vp.numTilesY(),
+                ctrl.maxTileQuadIndicesPerBin(),
+                ctrl.debugModeId(),
+                ctrl.flags(),
+                ctrl.maxSetupQuads(),
+                ctrl.elapsedSeconds(),
+                ctrl.nearEpsilon(),
+                ctrl.bobMargin(),
+                ctrl.maxWorkItemsPerBin(),
+                hz.hiZPhaseMode(),
+                hz.hiZMipCount(),
+                hz.hiZWidth(),
+                hz.hiZHeight(),
+                lod.microMaxPixels(),
+                lod.microCutoutMaxPixels(),
+                lod.cutoutLodDistances(),
+                lod.cutoutLodParams(),
+                lod.activeSectionSlotCap());
     }
 
     /**
-     * Zero-allocation direct writer for scalar, integer, and packed-tuning blocks of
-     * {@code FrameUniforms} ({@code [OFFSET_CAM_SECTION_AND_SLOTS .. BYTE_SIZE)}) with full
-     * validation parity against {@link FrameUniforms}.
+     * Zero-allocation direct writer for scalar, integer, and packed-tuning blocks of {@code
+     * FrameUniforms} ({@code [OFFSET_CAM_SECTION_AND_SLOTS .. BYTE_SIZE)}) with full validation
+     * parity against {@link FrameUniforms}.
      */
     public static void writeScalarBlocks(
             ByteBuffer buf,
@@ -688,10 +933,10 @@ public final class FrameUniformsLayout {
             int microCutoutMaxPixels,
             int cutoutLodDistances,
             int cutoutLodParams,
-            int activeSectionSlotCap
-    ) {
+            int activeSectionSlotCap) {
         LayoutBuffers.requireWritable(buf, byteOffset, BYTE_SIZE);
-        LayoutBuffers.requireRange("activeSectionSlots", activeSectionSlots, 0, PrimId.ABI_MAX_OWNER_SLOTS);
+        LayoutBuffers.requireRange(
+                "activeSectionSlots", activeSectionSlots, 0, PrimId.ABI_MAX_OWNER_SLOTS);
         CameraBlock.validateFrac("camFracX", camFracX);
         CameraBlock.validateFrac("camFracY", camFracY);
         CameraBlock.validateFrac("camFracZ", camFracZ);
@@ -750,8 +995,12 @@ public final class FrameUniformsLayout {
         buf.putInt(byteOffset + OFFSET_TUNING_PARAMS + 12, cutoutLodParams);
     }
 
-    /** Zero-allocation helper writing one normalized {@code float4(nx, ny, nz, d)} plane into {@code buf}. */
-    public static void writeNormalizedPlane(ByteBuffer buf, int byteOffset, float nx, float ny, float nz, float d) {
+    /**
+     * Zero-allocation helper writing one normalized {@code float4(nx, ny, nz, d)} plane into {@code
+     * buf}.
+     */
+    public static void writeNormalizedPlane(
+            ByteBuffer buf, int byteOffset, float nx, float ny, float nz, float d) {
         float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
         if (len > 1e-12f) {
             float inv = 1.0f / len;
@@ -782,7 +1031,8 @@ public final class FrameUniformsLayout {
         }
         return new FrameUniforms(
                 new CameraBlock(
-                        mat, planes,
+                        mat,
+                        planes,
                         buf.getInt(byteOffset + OFFSET_CAM_SECTION_AND_SLOTS),
                         buf.getInt(byteOffset + OFFSET_CAM_SECTION_AND_SLOTS + 4),
                         buf.getInt(byteOffset + OFFSET_CAM_SECTION_AND_SLOTS + 8),
@@ -791,14 +1041,12 @@ public final class FrameUniformsLayout {
                         buf.getFloat(byteOffset + OFFSET_CAM_FRAC_AND_MAX_DIST + 4),
                         buf.getFloat(byteOffset + OFFSET_CAM_FRAC_AND_MAX_DIST + 8),
                         buf.getFloat(byteOffset + OFFSET_CAM_FRAC_AND_MAX_DIST + 12),
-                        prevMat
-                ),
+                        prevMat),
                 new ViewportBlock(
                         buf.getInt(byteOffset + OFFSET_VIEWPORT_AND_TILES),
                         buf.getInt(byteOffset + OFFSET_VIEWPORT_AND_TILES + 4),
                         buf.getInt(byteOffset + OFFSET_VIEWPORT_AND_TILES + 8),
-                        buf.getInt(byteOffset + OFFSET_VIEWPORT_AND_TILES + 12)
-                ),
+                        buf.getInt(byteOffset + OFFSET_VIEWPORT_AND_TILES + 12)),
                 new FrameControls(
                         buf.getInt(byteOffset + OFFSET_BIN_AND_DEBUG),
                         buf.getInt(byteOffset + OFFSET_BIN_AND_DEBUG + 4),
@@ -807,21 +1055,17 @@ public final class FrameUniformsLayout {
                         buf.getFloat(byteOffset + OFFSET_TIMING_AND_CLIP),
                         buf.getFloat(byteOffset + OFFSET_TIMING_AND_CLIP + 4),
                         buf.getFloat(byteOffset + OFFSET_TIMING_AND_CLIP + 8),
-                        buf.getFloat(byteOffset + OFFSET_TIMING_AND_CLIP + 12)
-                ),
+                        buf.getFloat(byteOffset + OFFSET_TIMING_AND_CLIP + 12)),
                 new HiZBlock(
                         buf.getInt(byteOffset + OFFSET_HIZ_PARAMS),
                         buf.getInt(byteOffset + OFFSET_HIZ_PARAMS + 4),
                         buf.getInt(byteOffset + OFFSET_HIZ_PARAMS + 8),
-                        buf.getInt(byteOffset + OFFSET_HIZ_PARAMS + 12)
-                ),
+                        buf.getInt(byteOffset + OFFSET_HIZ_PARAMS + 12)),
                 new LodTuning(
                         buf.getInt(byteOffset + OFFSET_TUNING_PARAMS) & MICRO_THRESHOLD_MAX,
                         buf.getInt(byteOffset + OFFSET_TUNING_PARAMS + 4),
                         buf.getInt(byteOffset + OFFSET_TUNING_PARAMS + 8),
                         buf.getInt(byteOffset + OFFSET_TUNING_PARAMS + 12),
-                        buf.getInt(byteOffset + OFFSET_TUNING_PARAMS) >>> 8
-                )
-        );
+                        buf.getInt(byteOffset + OFFSET_TUNING_PARAMS) >>> 8));
     }
 }

@@ -4,12 +4,12 @@ import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.core.streaming.WorldSectionResidencyTable;
+import dev.voxelc.core.streaming.WorldStreamingScheduler;
 import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.schema.layout.SectionMetaLayout;
-import dev.voxelc.core.streaming.WorldSectionResidencyTable;
-import dev.voxelc.core.streaming.WorldStreamingScheduler;
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
@@ -29,11 +29,11 @@ import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 
 /**
- * {@code L1.5} deterministic headless streaming and {@link VmaRegionArena} replay benchmark
- * ({@code <= 1.5s}, zero Minecraft boot, zero Vulkan GPU required).
+ * {@code L1.5} deterministic headless streaming and {@link VmaRegionArena} replay benchmark ({@code
+ * <= 1.5s}, zero Minecraft boot, zero Vulkan GPU required).
  *
- * <p>Drives real {@link WorldStreamingScheduler}, {@link WorldSectionResidencyTable}, and
- * {@link VmaRegionArena} instances across a {@link StreamingTrace} and reports exact pool pressure,
+ * <p>Drives real {@link WorldStreamingScheduler}, {@link WorldSectionResidencyTable}, and {@link
+ * VmaRegionArena} instances across a {@link StreamingTrace} and reports exact pool pressure,
  * admission pause streaks, in-frustum {@code LOD 0} eviction violations, tick latency percentiles,
  * and steady-state heap allocation bytes/tick via {@code com.sun.management.ThreadMXBean}.
  */
@@ -42,14 +42,29 @@ public final class StreamingTraceReplayer {
     private static final int MAX_SYNTH_VOXEL_QUADS = 8_192;
     private static final int MAX_SYNTH_GENERAL_QUADS = 1_024;
     private static final float FRUSTUM_COS_HALF_FOV = 0.42f; // ~65 deg half-cone
-    private static final String TSV_HEADER = String.join("\t",
-            "timestamp", "label", "scenario", "rd", "ticks", "passed",
-            "inFrustumLod0Evictions", "admissionPauseTicks", "maxConsecutivePauseTicks",
-            "peakMaxPoolUtil", "totalUploads", "failedUploads", "totalEvictions",
-            "readmittedCount", "tickMedianMs", "tickP99Ms", "steadyAllocBytesPerTick", "elapsedMs");
+    private static final String TSV_HEADER =
+            String.join(
+                    "\t",
+                    "timestamp",
+                    "label",
+                    "scenario",
+                    "rd",
+                    "ticks",
+                    "passed",
+                    "inFrustumLod0Evictions",
+                    "admissionPauseTicks",
+                    "maxConsecutivePauseTicks",
+                    "peakMaxPoolUtil",
+                    "totalUploads",
+                    "failedUploads",
+                    "totalEvictions",
+                    "readmittedCount",
+                    "tickMedianMs",
+                    "tickP99Ms",
+                    "steadyAllocBytesPerTick",
+                    "elapsedMs");
 
-    private StreamingTraceReplayer() {
-    }
+    private StreamingTraceReplayer() {}
 
     /** Immutable summary produced by {@link #replay(StreamingTrace)}. */
     public record ReplayMetrics(
@@ -72,11 +87,11 @@ public final class StreamingTraceReplayer {
             double tickP99Ms,
             long steadyAllocBytesPerTick,
             String finalPoolSummary,
-            boolean passed
-    ) {
+            boolean passed) {
         /** Formats metrics as a single-line JSON object for CLI and agent consumption. */
         public String toJson() {
-            return String.format(Locale.ROOT,
+            return String.format(
+                    Locale.ROOT,
                     "{\"passed\":%s,\"scenario\":\"%s\",\"rd\":%d,\"ticks\":%d,\"elapsedMs\":%d,"
                             + "\"inFrustumLod0Evictions\":%d,\"admissionPauseTicks\":%d,\"maxConsecutivePauseTicks\":%d,"
                             + "\"peakResidentSections\":%d,\"peakMaxPoolUtil\":%.4f,"
@@ -84,16 +99,31 @@ public final class StreamingTraceReplayer {
                             + "\"logicalVoxelQuadsEnd\":%d,\"totalUploadedBytes\":%d,"
                             + "\"tickMedianMs\":%.4f,\"tickP99Ms\":%.4f,\"steadyAllocBytesPerTick\":%d,"
                             + "\"finalPoolSummary\":\"%s\"}",
-                    passed, escapeJson(scenario), renderDistance, ticks, elapsedMs,
-                    inFrustumLod0Evictions, admissionPauseTicks, maxConsecutivePauseTicks,
-                    peakResidentSections, peakMaxPoolUtil,
-                    totalUploads, failedUploads, totalEvictions, readmittedCount,
-                    logicalVoxelQuadsEnd, totalUploadedBytes,
-                    tickMedianMs, tickP99Ms, steadyAllocBytesPerTick,
+                    passed,
+                    escapeJson(scenario),
+                    renderDistance,
+                    ticks,
+                    elapsedMs,
+                    inFrustumLod0Evictions,
+                    admissionPauseTicks,
+                    maxConsecutivePauseTicks,
+                    peakResidentSections,
+                    peakMaxPoolUtil,
+                    totalUploads,
+                    failedUploads,
+                    totalEvictions,
+                    readmittedCount,
+                    logicalVoxelQuadsEnd,
+                    totalUploadedBytes,
+                    tickMedianMs,
+                    tickP99Ms,
+                    steadyAllocBytesPerTick,
                     escapeJson(finalPoolSummary));
         }
 
-        /** Appends a tab-separated experiment row to {@code tsvPath} (creating header if absent). */
+        /**
+         * Appends a tab-separated experiment row to {@code tsvPath} (creating header if absent).
+         */
         public void appendTsv(Path tsvPath, String label) throws IOException {
             Path normalized = tsvPath.toAbsolutePath().normalize();
             if (normalized.getParent() != null) {
@@ -105,26 +135,48 @@ public final class StreamingTraceReplayer {
                 sb.append(TSV_HEADER).append('\n');
             }
             String cleanLabel = sanitizeTsv(label == null ? "run" : label);
-            sb.append(Instant.now()).append('\t')
-                    .append(cleanLabel).append('\t')
-                    .append(sanitizeTsv(scenario)).append('\t')
-                    .append(renderDistance).append('\t')
-                    .append(ticks).append('\t')
-                    .append(passed).append('\t')
-                    .append(inFrustumLod0Evictions).append('\t')
-                    .append(admissionPauseTicks).append('\t')
-                    .append(maxConsecutivePauseTicks).append('\t')
-                    .append(String.format(Locale.ROOT, "%.4f", peakMaxPoolUtil)).append('\t')
-                    .append(totalUploads).append('\t')
-                    .append(failedUploads).append('\t')
-                    .append(totalEvictions).append('\t')
-                    .append(readmittedCount).append('\t')
-                    .append(String.format(Locale.ROOT, "%.4f", tickMedianMs)).append('\t')
-                    .append(String.format(Locale.ROOT, "%.4f", tickP99Ms)).append('\t')
-                    .append(steadyAllocBytesPerTick).append('\t')
-                    .append(elapsedMs).append('\n');
-            Files.writeString(normalized, sb.toString(), StandardCharsets.UTF_8,
-                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            sb.append(Instant.now())
+                    .append('\t')
+                    .append(cleanLabel)
+                    .append('\t')
+                    .append(sanitizeTsv(scenario))
+                    .append('\t')
+                    .append(renderDistance)
+                    .append('\t')
+                    .append(ticks)
+                    .append('\t')
+                    .append(passed)
+                    .append('\t')
+                    .append(inFrustumLod0Evictions)
+                    .append('\t')
+                    .append(admissionPauseTicks)
+                    .append('\t')
+                    .append(maxConsecutivePauseTicks)
+                    .append('\t')
+                    .append(String.format(Locale.ROOT, "%.4f", peakMaxPoolUtil))
+                    .append('\t')
+                    .append(totalUploads)
+                    .append('\t')
+                    .append(failedUploads)
+                    .append('\t')
+                    .append(totalEvictions)
+                    .append('\t')
+                    .append(readmittedCount)
+                    .append('\t')
+                    .append(String.format(Locale.ROOT, "%.4f", tickMedianMs))
+                    .append('\t')
+                    .append(String.format(Locale.ROOT, "%.4f", tickP99Ms))
+                    .append('\t')
+                    .append(steadyAllocBytesPerTick)
+                    .append('\t')
+                    .append(elapsedMs)
+                    .append('\n');
+            Files.writeString(
+                    normalized,
+                    sb.toString(),
+                    StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE,
+                    StandardOpenOption.APPEND);
         }
     }
 
@@ -174,7 +226,11 @@ public final class StreamingTraceReplayer {
         private final VmaRegionArena.SectionCoordToInt chebyshevCoords =
                 (sx, sy, sz) -> Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
         private final LongPredicate inFrustumNodeKey =
-                nk -> isInFrustum(PackedNodeKey.originSectionX(nk), PackedNodeKey.originSectionY(nk), PackedNodeKey.originSectionZ(nk));
+                nk ->
+                        isInFrustum(
+                                PackedNodeKey.originSectionX(nk),
+                                PackedNodeKey.originSectionY(nk),
+                                PackedNodeKey.originSectionZ(nk));
 
         ReplayState(
                 StreamingTrace.TraceHeader hdr,
@@ -225,7 +281,9 @@ public final class StreamingTraceReplayer {
                     pauseTicks++;
                     curPauseStreak++;
                     maxPauseStreak = Math.max(maxPauseStreak, curPauseStreak);
-                    totalEvictions += arena.evictPressureVictims(frameIndex, 64, inFrustumCoords, chebyshevCoords);
+                    totalEvictions +=
+                            arena.evictPressureVictims(
+                                    frameIndex, 64, inFrustumCoords, chebyshevCoords);
                 } else {
                     curPauseStreak = 0;
                     if (scheduler.residency().pressureEvictedCount() > 0) {
@@ -233,8 +291,13 @@ public final class StreamingTraceReplayer {
                     }
                 }
 
-                int polled = scheduler.pollNextBatch(
-                        hdr.maxUploadsPerTick(), batchKeys, batchLods, batchFlags, batchGens);
+                int polled =
+                        scheduler.pollNextBatch(
+                                hdr.maxUploadsPerTick(),
+                                batchKeys,
+                                batchLods,
+                                batchFlags,
+                                batchGens);
                 for (int b = 0; b < polled; b++) {
                     boolean ok = uploadPolledSection(batchKeys[b], batchLods[b], frameIndex);
                     if (ok) {
@@ -254,23 +317,48 @@ public final class StreamingTraceReplayer {
             }
 
             long steadyAllocEnd = currentThreadAllocatedBytes();
-            long allocPerTick = (steadyAllocStart >= 0L && steadyAllocEnd >= steadyAllocStart && steadyTicks > 0)
-                    ? (steadyAllocEnd - steadyAllocStart) / steadyTicks : -1L;
+            long allocPerTick =
+                    (steadyAllocStart >= 0L
+                                    && steadyAllocEnd >= steadyAllocStart
+                                    && steadyTicks > 0)
+                            ? (steadyAllocEnd - steadyAllocStart) / steadyTicks
+                            : -1L;
 
             Arrays.sort(tickMs);
             double medianMs = tickCount == 0 ? 0.0 : tickMs[tickCount / 2];
-            double p99Ms = tickCount == 0 ? 0.0 : tickMs[Math.min(tickCount - 1, (int) (tickCount * 0.99))];
+            double p99Ms =
+                    tickCount == 0
+                            ? 0.0
+                            : tickMs[Math.min(tickCount - 1, (int) (tickCount * 0.99))];
             long elapsedMs = (System.nanoTime() - wallStartNs) / 1_000_000L;
             int deadlockWindow = Math.max(24, (tickCount - warmupEnd) * 2 / 3);
-            boolean permanentDeadlock = tickCount >= 40 && arena.isAdmissionPaused() && curPauseStreak >= deadlockWindow;
+            boolean permanentDeadlock =
+                    tickCount >= 40
+                            && arena.isAdmissionPaused()
+                            && curPauseStreak >= deadlockWindow;
             boolean passed = inFrustumLod0Evictions == 0 && !permanentDeadlock;
 
             return new ReplayMetrics(
-                    hdr.scenarioName(), hdr.renderDistance(), tickCount, elapsedMs,
-                    totalUploads, failedUploads, totalEvictions, readmittedCount,
-                    inFrustumLod0Evictions, peakResident, peakUtil, pauseTicks, maxPauseStreak,
-                    arena.allocatedVoxelQuadSlots(), backend.totalWrittenBytes(),
-                    medianMs, p99Ms, allocPerTick, arena.poolUtilizationSummary(), passed);
+                    hdr.scenarioName(),
+                    hdr.renderDistance(),
+                    tickCount,
+                    elapsedMs,
+                    totalUploads,
+                    failedUploads,
+                    totalEvictions,
+                    readmittedCount,
+                    inFrustumLod0Evictions,
+                    peakResident,
+                    peakUtil,
+                    pauseTicks,
+                    maxPauseStreak,
+                    arena.allocatedVoxelQuadSlots(),
+                    backend.totalWrittenBytes(),
+                    medianMs,
+                    p99Ms,
+                    allocPerTick,
+                    arena.poolUtilizationSummary(),
+                    passed);
         }
 
         private void updateCamera(StreamingTrace.TraceTick tick) {
@@ -281,7 +369,8 @@ public final class StreamingTraceReplayer {
             this.fwdX = tick.fwdX();
             this.fwdZ = tick.fwdZ();
             scheduler.updateCamera(tick.camX(), tick.camY(), tick.camZ(), tick.dtSeconds(), null);
-            scheduler.updateCameraViewState(null, tick.fwdX(), tick.fwdY(), tick.fwdZ(), tick.angularVelDegPerSec());
+            scheduler.updateCameraViewState(
+                    null, tick.fwdX(), tick.fwdY(), tick.fwdZ(), tick.angularVelDegPerSec());
         }
 
         private void applyEvents(StreamingTrace.TraceTick tick) {
@@ -301,7 +390,8 @@ public final class StreamingTraceReplayer {
                     case StreamingTrace.EVENT_SECTION_DIRTY -> {
                         long nk = PackedNodeKey.packLod0(e.x(), e.y(), e.z());
                         sectionMeshHints.put(nk, packMeshHint(e.argA(), e.argB(), e.flags()));
-                        scheduler.onSectionDirty(e.x(), e.y(), e.z(), WorldSectionResidencyTable.DIRTY_GEO);
+                        scheduler.onSectionDirty(
+                                e.x(), e.y(), e.z(), WorldSectionResidencyTable.DIRTY_GEO);
                     }
                     default -> {
                         // Ignore unknown future event kinds gracefully
@@ -324,12 +414,20 @@ public final class StreamingTraceReplayer {
                 gq = 0;
             }
 
-            SectionUploadPayload.Builder builder = SectionUploadPayload.builder(
-                            new VmaRegionArena.SectionKey(sx, sy, sz), frameIndex, inFrustumObj, chebyshevObj)
-                    .voxelQuads(bufs.voxelSlice(vq), vq)
-                    .lightGrid(uniform ? bufs.uniformLightSlice() : bufs.nonUniformLightSlice())
-                    .stream0Hints(uniform ? bufs.uniformHints(vq) : bufs.nonUniformHints(vq))
-                    .lodLevel(lod);
+            SectionUploadPayload.Builder builder =
+                    SectionUploadPayload.builder(
+                                    new VmaRegionArena.SectionKey(sx, sy, sz),
+                                    frameIndex,
+                                    inFrustumObj,
+                                    chebyshevObj)
+                            .voxelQuads(bufs.voxelSlice(vq), vq)
+                            .lightGrid(
+                                    uniform
+                                            ? bufs.uniformLightSlice()
+                                            : bufs.nonUniformLightSlice())
+                            .stream0Hints(
+                                    uniform ? bufs.uniformHints(vq) : bufs.nonUniformHints(vq))
+                            .lodLevel(lod);
             if (gq > 0) {
                 builder.generalQuads(bufs.generalSlice(gq), gq);
             }
@@ -381,7 +479,9 @@ public final class StreamingTraceReplayer {
             for (int i = 0; i < snapshotCount; i++) {
                 long nk = visibleLod0KeysScratch[i];
                 if (!arena.containsSection(
-                        PackedNodeKey.originSectionX(nk), PackedNodeKey.originSectionY(nk), PackedNodeKey.originSectionZ(nk))) {
+                        PackedNodeKey.originSectionX(nk),
+                        PackedNodeKey.originSectionY(nk),
+                        PackedNodeKey.originSectionZ(nk))) {
                     violations++;
                 }
             }
@@ -396,14 +496,18 @@ public final class StreamingTraceReplayer {
     }
 
     private static final class ReusableBuffers {
-        private final ByteBuffer voxelBuf = ByteBuffer.allocate(MAX_SYNTH_VOXEL_QUADS * QuadData.BYTE_SIZE)
-                .order(ByteOrder.LITTLE_ENDIAN);
-        private final ByteBuffer generalBuf = ByteBuffer.allocate(MAX_SYNTH_GENERAL_QUADS * GeneralQuadLayout.BYTE_SIZE)
-                .order(ByteOrder.LITTLE_ENDIAN);
-        private final ByteBuffer nonUniformLight = ByteBuffer.allocate(SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION)
-                .order(ByteOrder.LITTLE_ENDIAN);
-        private final ByteBuffer uniformLight = ByteBuffer.allocate(SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION)
-                .order(ByteOrder.LITTLE_ENDIAN);
+        private final ByteBuffer voxelBuf =
+                ByteBuffer.allocate(MAX_SYNTH_VOXEL_QUADS * QuadData.BYTE_SIZE)
+                        .order(ByteOrder.LITTLE_ENDIAN);
+        private final ByteBuffer generalBuf =
+                ByteBuffer.allocate(MAX_SYNTH_GENERAL_QUADS * GeneralQuadLayout.BYTE_SIZE)
+                        .order(ByteOrder.LITTLE_ENDIAN);
+        private final ByteBuffer nonUniformLight =
+                ByteBuffer.allocate(SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION)
+                        .order(ByteOrder.LITTLE_ENDIAN);
+        private final ByteBuffer uniformLight =
+                ByteBuffer.allocate(SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION)
+                        .order(ByteOrder.LITTLE_ENDIAN);
         private final SectionMetaLayout.LightUniformity uniformMeta =
                 new SectionMetaLayout.LightUniformity(true, 0xF0);
         private final SectionMetaLayout.LightUniformity nonUniformMeta =
@@ -422,7 +526,9 @@ public final class StreamingTraceReplayer {
         }
 
         ByteBuffer generalSlice(int quads) {
-            return generalBuf.slice(0, quads * GeneralQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+            return generalBuf
+                    .slice(0, quads * GeneralQuadLayout.BYTE_SIZE)
+                    .order(ByteOrder.LITTLE_ENDIAN);
         }
 
         ByteBuffer nonUniformLightSlice() {
@@ -434,11 +540,13 @@ public final class StreamingTraceReplayer {
         }
 
         SectionMetaLayout.Stream0LayoutHints uniformHints(int vq) {
-            return SectionMetaLayout.Stream0LayoutHints.of(new int[]{vq, vq, vq, vq, vq, vq}, uniformMeta);
+            return SectionMetaLayout.Stream0LayoutHints.of(
+                    new int[] {vq, vq, vq, vq, vq, vq}, uniformMeta);
         }
 
         SectionMetaLayout.Stream0LayoutHints nonUniformHints(int vq) {
-            return SectionMetaLayout.Stream0LayoutHints.of(new int[]{vq, vq, vq, vq, vq, vq}, nonUniformMeta);
+            return SectionMetaLayout.Stream0LayoutHints.of(
+                    new int[] {vq, vq, vq, vq, vq, vq}, nonUniformMeta);
         }
     }
 
@@ -469,7 +577,8 @@ public final class StreamingTraceReplayer {
 
     private static long currentThreadAllocatedBytes() {
         var mx = ManagementFactory.getThreadMXBean();
-        if (mx instanceof com.sun.management.ThreadMXBean sunMx && sunMx.isThreadAllocatedMemorySupported()) {
+        if (mx instanceof com.sun.management.ThreadMXBean sunMx
+                && sunMx.isThreadAllocatedMemorySupported()) {
             if (!sunMx.isThreadAllocatedMemoryEnabled()) {
                 sunMx.setThreadAllocatedMemoryEnabled(true);
             }

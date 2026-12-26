@@ -31,15 +31,19 @@ public final class InMemoryHorizonArenaOracle implements HorizonArenaPort {
             long generalQuadCapacity,
             int sectionSlotsCapacity,
             int lightGridCapacity,
-            int biomePaletteCapacity
-    ) {
-        /** Balanced test-scale capacities exercising pressure watermarks cleanly within 10k frames. */
-        public static final PoolCapacities DEFAULT_TEST = new PoolCapacities(
-                1_200_000L, 180_000L, 4_096, 3_600, 4_096);
+            int biomePaletteCapacity) {
+        /**
+         * Balanced test-scale capacities exercising pressure watermarks cleanly within 10k frames.
+         */
+        public static final PoolCapacities DEFAULT_TEST =
+                new PoolCapacities(1_200_000L, 180_000L, 4_096, 3_600, 4_096);
 
         public PoolCapacities {
-            if (voxelQuadCapacity <= 0L || generalQuadCapacity <= 0L
-                    || sectionSlotsCapacity <= 0 || lightGridCapacity <= 0 || biomePaletteCapacity <= 0) {
+            if (voxelQuadCapacity <= 0L
+                    || generalQuadCapacity <= 0L
+                    || sectionSlotsCapacity <= 0
+                    || lightGridCapacity <= 0
+                    || biomePaletteCapacity <= 0) {
                 throw new IllegalArgumentException("All pool capacities must be > 0");
             }
         }
@@ -68,8 +72,7 @@ public final class InMemoryHorizonArenaOracle implements HorizonArenaPort {
         }
     }
 
-    private record QuarantinedSlot(long retireFrame, ResidentSlot slot) {
-    }
+    private record QuarantinedSlot(long retireFrame, ResidentSlot slot) {}
 
     private final PoolCapacities capacities;
     private final int quarantineDelayFrames;
@@ -94,7 +97,10 @@ public final class InMemoryHorizonArenaOracle implements HorizonArenaPort {
     private byte[] uploadOutcomeScratch = new byte[64];
     private final Map<Long, Byte> forcedOutcomesByTieredKey = new HashMap<>();
 
-    /** Creates an arena oracle with {@link PoolCapacities#DEFAULT_TEST} and strict hard-cap enforcement. */
+    /**
+     * Creates an arena oracle with {@link PoolCapacities#DEFAULT_TEST} and strict hard-cap
+     * enforcement.
+     */
     public InMemoryHorizonArenaOracle() {
         this(PoolCapacities.DEFAULT_TEST, DEFAULT_QUARANTINE_DELAY_FRAMES, true);
     }
@@ -104,28 +110,39 @@ public final class InMemoryHorizonArenaOracle implements HorizonArenaPort {
             PoolCapacities capacities, int quarantineDelayFrames, boolean enforceHardCaps) {
         this.capacities = Objects.requireNonNull(capacities, "capacities");
         if (quarantineDelayFrames < 0) {
-            throw new IllegalArgumentException("quarantineDelayFrames must be >= 0: " + quarantineDelayFrames);
+            throw new IllegalArgumentException(
+                    "quarantineDelayFrames must be >= 0: " + quarantineDelayFrames);
         }
         this.quarantineDelayFrames = quarantineDelayFrames;
         this.enforceHardCaps = enforceHardCaps;
     }
 
-    /** Configures an artificial inflight/pressure burst to simulate {@code FAILED_CAPACITY} scenarios. */
+    /**
+     * Configures an artificial inflight/pressure burst to simulate {@code FAILED_CAPACITY}
+     * scenarios.
+     */
     public void setForcedCapacityBurst(boolean active, int extraQuads, int extraSlots) {
         this.forceCapacitySpikeActive = active;
         this.forcedCapacitySpikeQuads = Math.max(0, extraQuads);
         this.forcedCapacitySpikeSlots = Math.max(0, extraSlots);
     }
 
-    /** Records pending net-new inflight work (excluding COW replacements) for {@code P_admit} accounting. */
-    public void setNetNewInflight(long voxelQuads, long generalQuads, int sectionSlots, double compileTimeEmaMs) {
+    /**
+     * Records pending net-new inflight work (excluding COW replacements) for {@code P_admit}
+     * accounting.
+     */
+    public void setNetNewInflight(
+            long voxelQuads, long generalQuads, int sectionSlots, double compileTimeEmaMs) {
         this.netNewInflightVoxelQuads = Math.max(0L, voxelQuads);
         this.netNewInflightGeneralQuads = Math.max(0L, generalQuads);
         this.netNewInflightSectionSlots = Math.max(0, sectionSlots);
         this.compileTimeEmaMs = Math.max(0.0, compileTimeEmaMs);
     }
 
-    /** Configures a one-shot per-key upload outcome fault (e.g., {@code OUTCOME_MISSING_LRU}) for testing. */
+    /**
+     * Configures a one-shot per-key upload outcome fault (e.g., {@code OUTCOME_MISSING_LRU}) for
+     * testing.
+     */
     public void injectOneShotUploadOutcome(long tieredNodeKey, byte outcome) {
         forcedOutcomesByTieredKey.put(tieredNodeKey, outcome);
     }
@@ -143,7 +160,8 @@ public final class InMemoryHorizonArenaOracle implements HorizonArenaPort {
         int failedCap = 0;
 
         // Canonical L-1a CutSetDelta order: unhideKeys -> retireKeys -> uploads -> hideKeys
-        // so Frame-1 bootstrap deltas that upload and immediately hide a straddling root stay atomic.
+        // so Frame-1 bootstrap deltas that upload and immediately hide a straddling root stay
+        // atomic.
         for (long key : delta.unhideKeys()) {
             ResidentSlot slot = residentByTieredKey.get(key);
             if (slot != null && slot.hidden) {
@@ -165,12 +183,18 @@ public final class InMemoryHorizonArenaOracle implements HorizonArenaPort {
         List<UploadTicket> uploadList = delta.uploads();
         int uploadCount = uploadList.size();
         if (uploadCount > uploadOutcomeScratch.length) {
-            uploadOutcomeScratch = Arrays.copyOf(uploadOutcomeScratch, Math.max(uploadCount, uploadOutcomeScratch.length * 2));
+            uploadOutcomeScratch =
+                    Arrays.copyOf(
+                            uploadOutcomeScratch,
+                            Math.max(uploadCount, uploadOutcomeScratch.length * 2));
         }
         for (int i = 0; i < uploadCount; i++) {
             UploadTicket ticket = uploadList.get(i);
             long key = ticket.tieredNodeKey();
-            Byte forcedOutcome = forcedOutcomesByTieredKey.isEmpty() ? null : forcedOutcomesByTieredKey.remove(key);
+            Byte forcedOutcome =
+                    forcedOutcomesByTieredKey.isEmpty()
+                            ? null
+                            : forcedOutcomesByTieredKey.remove(key);
             if (forcedOutcome != null && forcedOutcome != ApplyResult.OUTCOME_UPLOADED) {
                 uploadOutcomeScratch[i] = forcedOutcome;
                 if (forcedOutcome == ApplyResult.OUTCOME_FAILED_CAPACITY) {
@@ -180,17 +204,19 @@ public final class InMemoryHorizonArenaOracle implements HorizonArenaPort {
             }
             ResidentSlot existing = residentByTieredKey.get(key);
             if (existing != null) {
-                // Model real N+3 COW double-occupancy: new bundle allocates while old bundle sits in quarantine!
+                // Model real N+3 COW double-occupancy: new bundle allocates while old bundle sits
+                // in quarantine!
                 long newVoxel = voxelQuadsUsed + ticket.estimatedVoxelQuads();
                 long newGen = generalQuadsUsed + ticket.estimatedGeneralQuads();
                 int newSlots = totalAllocatedSlots() + 1;
                 int newLight = lightGridsUsed + 1;
                 int newBiome = biomePalettesUsed + 1;
-                boolean exceeds = newVoxel > capacities.voxelQuadCapacity()
-                        || newGen > capacities.generalQuadCapacity()
-                        || newSlots > capacities.sectionSlotsCapacity()
-                        || newLight > capacities.lightGridCapacity()
-                        || newBiome > capacities.biomePaletteCapacity();
+                boolean exceeds =
+                        newVoxel > capacities.voxelQuadCapacity()
+                                || newGen > capacities.generalQuadCapacity()
+                                || newSlots > capacities.sectionSlotsCapacity()
+                                || newLight > capacities.lightGridCapacity()
+                                || newBiome > capacities.biomePaletteCapacity();
                 if (enforceHardCaps && exceeds) {
                     failedCap++;
                     uploadOutcomeScratch[i] = ApplyResult.OUTCOME_FAILED_CAPACITY;
@@ -199,8 +225,12 @@ public final class InMemoryHorizonArenaOracle implements HorizonArenaPort {
                 if (exceeds) {
                     overCapacityEvents++;
                 }
-                ResidentSlot retiredOld = new ResidentSlot(
-                        existing.tieredKey, existing.nodeShift, existing.voxelQuads, existing.generalQuads);
+                ResidentSlot retiredOld =
+                        new ResidentSlot(
+                                existing.tieredKey,
+                                existing.nodeShift,
+                                existing.voxelQuads,
+                                existing.generalQuads);
                 quarantineQueue.addLast(new QuarantinedSlot(delta.frameIndex(), retiredOld));
                 voxelQuadsUsed = newVoxel;
                 generalQuadsUsed = newGen;
@@ -220,11 +250,12 @@ public final class InMemoryHorizonArenaOracle implements HorizonArenaPort {
                 int newSlots = totalAllocatedSlots() + 1;
                 int newLight = lightGridsUsed + 1;
                 int newBiome = biomePalettesUsed + 1;
-                boolean exceeds = newVoxel > capacities.voxelQuadCapacity()
-                        || newGen > capacities.generalQuadCapacity()
-                        || newSlots > capacities.sectionSlotsCapacity()
-                        || newLight > capacities.lightGridCapacity()
-                        || newBiome > capacities.biomePaletteCapacity();
+                boolean exceeds =
+                        newVoxel > capacities.voxelQuadCapacity()
+                                || newGen > capacities.generalQuadCapacity()
+                                || newSlots > capacities.sectionSlotsCapacity()
+                                || newLight > capacities.lightGridCapacity()
+                                || newBiome > capacities.biomePaletteCapacity();
                 if (enforceHardCaps && exceeds) {
                     failedCap++;
                     uploadOutcomeScratch[i] = ApplyResult.OUTCOME_FAILED_CAPACITY;
@@ -233,8 +264,12 @@ public final class InMemoryHorizonArenaOracle implements HorizonArenaPort {
                 if (exceeds) {
                     overCapacityEvents++;
                 }
-                ResidentSlot created = new ResidentSlot(
-                        key, ticket.nodeShift(), ticket.estimatedVoxelQuads(), ticket.estimatedGeneralQuads());
+                ResidentSlot created =
+                        new ResidentSlot(
+                                key,
+                                ticket.nodeShift(),
+                                ticket.estimatedVoxelQuads(),
+                                ticket.estimatedGeneralQuads());
                 residentByTieredKey.put(key, created);
                 voxelQuadsUsed = newVoxel;
                 generalQuadsUsed = newGen;
@@ -253,7 +288,8 @@ public final class InMemoryHorizonArenaOracle implements HorizonArenaPort {
                 hidden++;
             }
         }
-        return new ApplyResult(uploaded, hidden, unhidden, retired, failedCap, uploadOutcomeScratch, uploadCount);
+        return new ApplyResult(
+                uploaded, hidden, unhidden, retired, failedCap, uploadOutcomeScratch, uploadCount);
     }
 
     @Override
@@ -276,8 +312,7 @@ public final class InMemoryHorizonArenaOracle implements HorizonArenaPort {
                 netNewInflightGeneralQuads,
                 netNewInflightSectionSlots + spikeSlots,
                 quarantineQueue.size(),
-                compileTimeEmaMs
-        );
+                compileTimeEmaMs);
     }
 
     @Override
@@ -318,12 +353,17 @@ public final class InMemoryHorizonArenaOracle implements HorizonArenaPort {
         this.forcedOutcomesByTieredKey.clear();
     }
 
-    /** Returns {@code true} if at least one active (unhidden) resident node covers chunk {@code (cx, cz)}. */
+    /**
+     * Returns {@code true} if at least one active (unhidden) resident node covers chunk {@code (cx,
+     * cz)}.
+     */
     public boolean hasActiveCoverageForColumn(int cx, int cz) {
         return activeColumnRefCount.getOrDefault(TimelineFrame.packColumnKey(cx, cz), 0) > 0;
     }
 
-    /** Returns {@code true} if {@code tieredKey} is currently resident (active or dormant/hidden). */
+    /**
+     * Returns {@code true} if {@code tieredKey} is currently resident (active or dormant/hidden).
+     */
     public boolean isResident(long tieredKey) {
         return residentByTieredKey.containsKey(tieredKey);
     }
@@ -356,8 +396,9 @@ public final class InMemoryHorizonArenaOracle implements HorizonArenaPort {
     }
 
     /**
-     * Audits all currently active (non-hidden) resident nodes for spatial overlaps (concurrent active
-     * parent + child or active multi-tier duplicates covering the same {@code 16 m} section).
+     * Audits all currently active (non-hidden) resident nodes for spatial overlaps (concurrent
+     * active parent + child or active multi-tier duplicates covering the same {@code 16 m}
+     * section).
      *
      * @return count of conflicting active spatial overlaps
      */
@@ -366,7 +407,8 @@ public final class InMemoryHorizonArenaOracle implements HorizonArenaPort {
             return 0;
         }
         // Index active section-space cells covered by higher-shift or L0/L1 nodes.
-        // Fast O(activeSlots) check: map each active node's covered L0 section key (when shift == 0)
+        // Fast O(activeSlots) check: map each active node's covered L0 section key (when shift ==
+        // 0)
         // and check ancestors of every active node against active ancestors.
         Map<Long, Integer> activeBySpatial0 = new HashMap<>(residentByTieredKey.size() * 2);
         Map<Long, Integer> superCountBySpatial = new HashMap<>(128);
@@ -396,9 +438,12 @@ public final class InMemoryHorizonArenaOracle implements HorizonArenaPort {
             if (slot.hidden) {
                 continue;
             }
-            for (int parentShift = slot.nodeShift + 1; parentShift <= PackedNodeKey.MAX_NODE_SHIFT; parentShift++) {
-                long parentSpatial = PackedNodeKey.fromSection(
-                        parentShift, slot.originSx, slot.originSy, slot.originSz);
+            for (int parentShift = slot.nodeShift + 1;
+                    parentShift <= PackedNodeKey.MAX_NODE_SHIFT;
+                    parentShift++) {
+                long parentSpatial =
+                        PackedNodeKey.fromSection(
+                                parentShift, slot.originSx, slot.originSy, slot.originSz);
                 if (superCountBySpatial.containsKey(parentSpatial)) {
                     overlaps++;
                 }
@@ -407,7 +452,9 @@ public final class InMemoryHorizonArenaOracle implements HorizonArenaPort {
         return overlaps;
     }
 
-    /** Returns count of hard pool/slot capacity violations observed when {@code !enforceHardCaps}. */
+    /**
+     * Returns count of hard pool/slot capacity violations observed when {@code !enforceHardCaps}.
+     */
     public int overCapacityViolationCount() {
         int violations = overCapacityEvents;
         if (voxelQuadsUsed > capacities.voxelQuadCapacity()

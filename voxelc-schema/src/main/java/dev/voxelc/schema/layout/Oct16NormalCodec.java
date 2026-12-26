@@ -1,26 +1,26 @@
 package dev.voxelc.schema.layout;
 
 /**
- * Shared octahedral 16-bit ({@code 8+8} unorm) normal encoder matching
- * {@code common/packing.slang#encodeOct16Normal} for Stream 1 static general quads and
- * Stream 2 dynamic quads.
+ * Shared octahedral 16-bit ({@code 8+8} unorm) normal encoder matching {@code
+ * common/packing.slang#encodeOct16Normal} for Stream 1 static general quads and Stream 2 dynamic
+ * quads.
  */
 public final class Oct16NormalCodec {
 
     /** Neutral center quantized coordinate ({@code 128} maps to {@code ~0.0}). */
     public static final int CENTER_BYTE = 128;
+
     /** Packed neutral oct16 value ({@code (128, 128)}). */
     public static final int CENTER_OCT16 = CENTER_BYTE | (CENTER_BYTE << 8);
 
     private static final float DEGENERATE_L1_EPS = 1e-6f;
 
-    private Oct16NormalCodec() {
-    }
+    private Oct16NormalCodec() {}
 
     /**
      * Encodes a 3D normal vector (need not be unit length) into packed 16-bit octahedral form
-     * ({@code [7:0] = octX}, {@code [15:8] = octY}). Degenerate near-zero vectors return
-     * {@link #CENTER_OCT16}.
+     * ({@code [7:0] = octX}, {@code [15:8] = octY}). Degenerate near-zero vectors return {@link
+     * #CENTER_OCT16}.
      *
      * @param nx normal X component
      * @param ny normal Y component
@@ -46,8 +46,8 @@ public final class Oct16NormalCodec {
     }
 
     /**
-     * Computes the geometric cross product {@code edgeU x edgeV} and encodes it via
-     * {@link #encodeOct16(float, float, float)}.
+     * Computes the geometric cross product {@code edgeU x edgeV} and encodes it via {@link
+     * #encodeOct16(float, float, float)}.
      *
      * @param euX edge U X
      * @param euY edge U Y
@@ -58,21 +58,23 @@ public final class Oct16NormalCodec {
      * @return packed 16-bit octahedral normal
      */
     public static int encodeOct16FromEdges(
-            float euX, float euY, float euZ,
-            float evX, float evY, float evZ
-    ) {
+            float euX, float euY, float euZ, float evX, float evY, float evZ) {
         float rx = euY * evZ - euZ * evY;
         float ry = euZ * evX - euX * evZ;
         float rz = euX * evY - euY * evX;
         return encodeOct16(rx, ry, rz);
     }
 
-    /** @param oct16 packed 16-bit octahedral normal @return quantized X byte in {@code [0, 255]}. */
+    /**
+     * @param oct16 packed 16-bit octahedral normal @return quantized X byte in {@code [0, 255]}.
+     */
     public static int octX(int oct16) {
         return oct16 & 0xFF;
     }
 
-    /** @param oct16 packed 16-bit octahedral normal @return quantized Y byte in {@code [0, 255]}. */
+    /**
+     * @param oct16 packed 16-bit octahedral normal @return quantized Y byte in {@code [0, 255]}.
+     */
     public static int octY(int oct16) {
         return (oct16 >>> 8) & 0xFF;
     }

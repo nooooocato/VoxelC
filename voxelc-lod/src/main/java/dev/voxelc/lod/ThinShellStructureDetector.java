@@ -20,17 +20,21 @@ public final class ThinShellStructureDetector {
 
     /** Minimum qualifying thin-shell structure voxels inside {@code [0..15]^3}. */
     public static final int MIN_STRUCTURE_VOXELS = 16;
+
     /** Minimum exposed solid/air faces summed over qualifying thin-shell structure voxels. */
     public static final int MIN_EXPOSED_STRUCTURE_FACES = 24;
+
     /** Maximum Chebyshev chunk radius for SP/Baker {@code fine1m} baking ({@code 768 m}). */
     public static final int BAKE_FINE_1M_RADIUS_CHUNKS = 48;
+
     /** Default bounded {@code 1 m} static {@code L1} disk LRU ceiling ({@code 256 MiB}). */
     public static final long MAX_FINE_1M_DISK_BYTES = 256L * 1024L * 1024L;
 
     private static final int HALO_DIM = SectionExtractScratch.HALO_DIM;
     private static final int HALO_SLICE = SectionExtractScratch.HALO_SLICE;
     private static final int CORE_ROW_MASK = SectionExtractScratch.CORE_ROW_MASK;
-    private static final int EMISSIVE_CUTOFF = MacroVoxelDownsampler.NIGHT_VILLAGE_EMISSION_THRESHOLD;
+    private static final int EMISSIVE_CUTOFF =
+            MacroVoxelDownsampler.NIGHT_VILLAGE_EMISSION_THRESHOLD;
 
     private static final long EXCLUDED_CANDIDATE_BITS =
             BlockStateFlagBit.AIR.mask()
@@ -56,16 +60,11 @@ public final class ThinShellStructureDetector {
 
     private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
 
-    private ThinShellStructureDetector() {
-    }
+    private ThinShellStructureDetector() {}
 
     /** Zero-alloc summary returned by SWAR thin-shell detection on a section. */
     public record DetectionResult(
-            int structureVoxelCount,
-            int exposedStructureFaceCount,
-            boolean qualifiesFine1m
-    ) {
-    }
+            int structureVoxelCount, int exposedStructureFaceCount, boolean qualifiesFine1m) {}
 
     private static final class Scratch {
         final int[] haloStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
@@ -73,8 +72,11 @@ public final class ThinShellStructureDetector {
         final int[] candRows = new int[HALO_SLICE];
     }
 
-    /** Runs the SWAR thin-shell wall/roof detector across {@code snapshot} and its cardinal halos. */
-    public static DetectionResult detect(VoxelSectionView snapshot, BlockStateDescriptorTable descriptors) {
+    /**
+     * Runs the SWAR thin-shell wall/roof detector across {@code snapshot} and its cardinal halos.
+     */
+    public static DetectionResult detect(
+            VoxelSectionView snapshot, BlockStateDescriptorTable descriptors) {
         Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(descriptors, "descriptors");
         Scratch scratch = SCRATCH.get();
@@ -82,8 +84,11 @@ public final class ThinShellStructureDetector {
         return detectHalo(scratch.haloStates, descriptors, scratch);
     }
 
-    /** Runs the SWAR thin-shell wall/roof detector directly over a {@code 18³} padded state array. */
-    public static DetectionResult detectHalo(int[] haloStates, BlockStateDescriptorTable descriptors) {
+    /**
+     * Runs the SWAR thin-shell wall/roof detector directly over a {@code 18³} padded state array.
+     */
+    public static DetectionResult detectHalo(
+            int[] haloStates, BlockStateDescriptorTable descriptors) {
         Objects.requireNonNull(haloStates, "haloStates");
         Objects.requireNonNull(descriptors, "descriptors");
         return detectHalo(haloStates, descriptors, SCRATCH.get());
@@ -115,7 +120,8 @@ public final class ThinShellStructureDetector {
                         if ((f & SOLID_FLANKING_BITS) != 0L) {
                             int bit = 1 << (x + 1);
                             solidMask |= bit;
-                            if ((f & EXCLUDED_CANDIDATE_BITS) == 0L && (f & ELIGIBLE_CANDIDATE_BITS) != 0L
+                            if ((f & EXCLUDED_CANDIDATE_BITS) == 0L
+                                    && (f & ELIGIBLE_CANDIDATE_BITS) != 0L
                                     && ((f & BlockStateFlagBit.STRUCTURE.mask()) != 0L
                                             || descriptors.lightEmission(sid) < EMISSIVE_CUTOFF)) {
                                 candMask |= bit;
@@ -154,7 +160,8 @@ public final class ThinShellStructureDetector {
                     continue;
                 }
                 int center = solidRows[row];
-                // Conservative outside-halo padding prevents border stone cliffs from faking 2 m thin walls.
+                // Conservative outside-halo padding prevents border stone cliffs from faking 2 m
+                // thin walls.
                 int airPX = ~(center >>> 1);
                 int airNX = ~(center << 1);
                 int airLeft2 = ~((center << 2) | 0x3);
@@ -180,17 +187,18 @@ public final class ThinShellStructureDetector {
                 int thinQualifying = cand & (thinX | thinY | thinZ);
                 if (thinQualifying != 0) {
                     structVoxels += Integer.bitCount(thinQualifying);
-                    exposedFaces += Integer.bitCount(thinQualifying & airPX)
-                            + Integer.bitCount(thinQualifying & airNX)
-                            + Integer.bitCount(thinQualifying & airPY)
-                            + Integer.bitCount(thinQualifying & airNY)
-                            + Integer.bitCount(thinQualifying & airPZ)
-                            + Integer.bitCount(thinQualifying & airNZ);
+                    exposedFaces +=
+                            Integer.bitCount(thinQualifying & airPX)
+                                    + Integer.bitCount(thinQualifying & airNX)
+                                    + Integer.bitCount(thinQualifying & airPY)
+                                    + Integer.bitCount(thinQualifying & airNY)
+                                    + Integer.bitCount(thinQualifying & airPZ)
+                                    + Integer.bitCount(thinQualifying & airNZ);
                 }
             }
         }
-        boolean qualifies = structVoxels >= MIN_STRUCTURE_VOXELS
-                && exposedFaces >= MIN_EXPOSED_STRUCTURE_FACES;
+        boolean qualifies =
+                structVoxels >= MIN_STRUCTURE_VOXELS && exposedFaces >= MIN_EXPOSED_STRUCTURE_FACES;
         return new DetectionResult(structVoxels, exposedFaces, qualifies);
     }
 }

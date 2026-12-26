@@ -2,7 +2,6 @@ package dev.voxelc.api;
 
 import dev.voxelc.api.automation.AutomationHostBridge;
 import dev.voxelc.api.automation.ForeignAutomationHostBridge;
-
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
@@ -34,8 +33,7 @@ final class DiagnosticsSpiBridge {
     static final String KEY_AUTOMATION_HOST = "automationHostBridge";
     static final String KEY_INSPECTOR_PORT = "inspectorBoundPort";
 
-    private record CachedAdapter<T>(Object source, T proxy) {
-    }
+    private record CachedAdapter<T>(Object source, T proxy) {}
 
     private static volatile ConcurrentHashMap<String, Object> cachedSharedState;
     private static volatile AtomicReference<Object> cachedTelemetrySinkRef;
@@ -47,15 +45,30 @@ final class DiagnosticsSpiBridge {
     private static volatile CachedAdapter<AutomationHostBridge> cachedAutomationHost;
     private static volatile ForeignRecordConverter cachedRecordConverter;
 
-    private static final MethodType RECORD_CTOR_TYPE = MethodType.methodType(
-            Object.class,
-            long.class, Object.class, double.class, double.class,
-            int.class, double[].class, int[].class,
-            double.class, double.class, int.class, int.class,
-            int.class, int.class, long.class,
-            int.class, int.class, long.class,
-            boolean.class, Object.class,
-            int.class, int.class);
+    private static final MethodType RECORD_CTOR_TYPE =
+            MethodType.methodType(
+                    Object.class,
+                    long.class,
+                    Object.class,
+                    double.class,
+                    double.class,
+                    int.class,
+                    double[].class,
+                    int[].class,
+                    double.class,
+                    double.class,
+                    int.class,
+                    int.class,
+                    int.class,
+                    int.class,
+                    long.class,
+                    int.class,
+                    int.class,
+                    long.class,
+                    boolean.class,
+                    Object.class,
+                    int.class,
+                    int.class);
 
     private static final class ForeignRecordConverter {
         final ClassLoader targetLoader;
@@ -70,14 +83,17 @@ final class DiagnosticsSpiBridge {
 
         ForeignRecordConverter(ClassLoader targetLoader) throws ReflectiveOperationException {
             this.targetLoader = targetLoader;
-            this.targetRecordClass = Class.forName(FrameTelemetryRecord.class.getName(), false, targetLoader);
-            Class<?> targetModeEnum = Class.forName(DebugViewMode.class.getName(), false, targetLoader);
+            this.targetRecordClass =
+                    Class.forName(FrameTelemetryRecord.class.getName(), false, targetLoader);
+            Class<?> targetModeEnum =
+                    Class.forName(DebugViewMode.class.getName(), false, targetLoader);
             DebugViewMode[] localModes = DebugViewMode.values();
             this.foreignModes = new Object[localModes.length];
             for (int i = 0; i < localModes.length; i++) {
                 this.foreignModes[i] = convertEnumByName(localModes[i], targetModeEnum);
             }
-            Class<?> targetHwClass = Class.forName(HardwareSnapshot.class.getName(), false, targetLoader);
+            Class<?> targetHwClass =
+                    Class.forName(HardwareSnapshot.class.getName(), false, targetLoader);
             Constructor<?> resolvedHwCtor;
             int resolvedHwParams;
             try {
@@ -92,7 +108,10 @@ final class DiagnosticsSpiBridge {
             this.recordCtor = findRecordConstructor(targetRecordClass, 21);
             MethodHandle mh = null;
             try {
-                mh = MethodHandles.publicLookup().unreflectConstructor(this.recordCtor).asType(RECORD_CTOR_TYPE);
+                mh =
+                        MethodHandles.publicLookup()
+                                .unreflectConstructor(this.recordCtor)
+                                .asType(RECORD_CTOR_TYPE);
             } catch (IllegalAccessException | RuntimeException _) {
                 mh = null;
             }
@@ -109,13 +128,27 @@ final class DiagnosticsSpiBridge {
             if (recordCtorHandle != null) {
                 try {
                     return recordCtorHandle.invokeExact(
-                            rec.frameIndex(), foreignMode, rec.frameIntervalMs(), rec.cpuTotalMs(),
-                            rec.measuredPassesMask(), rec.passTimingsMs(), rec.diagnosticCounters(),
-                            rec.gpuTotalMs(), rec.gpuSpanMs(), rec.viewportWidth(), rec.viewportHeight(),
-                            rec.residentSections(), rec.activeSectionSlotBound(), rec.stagingUploadBytes(),
-                            rec.pcieCopyCount(), rec.pcieReadbackCopyCount(), rec.pcieReadbackBytes(),
-                            rec.rasterCountersAvailable(), foreignHw,
-                            rec.dynamicQuadCount(), rec.handQuadCount());
+                            rec.frameIndex(),
+                            foreignMode,
+                            rec.frameIntervalMs(),
+                            rec.cpuTotalMs(),
+                            rec.measuredPassesMask(),
+                            rec.passTimingsMs(),
+                            rec.diagnosticCounters(),
+                            rec.gpuTotalMs(),
+                            rec.gpuSpanMs(),
+                            rec.viewportWidth(),
+                            rec.viewportHeight(),
+                            rec.residentSections(),
+                            rec.activeSectionSlotBound(),
+                            rec.stagingUploadBytes(),
+                            rec.pcieCopyCount(),
+                            rec.pcieReadbackCopyCount(),
+                            rec.pcieReadbackBytes(),
+                            rec.rasterCountersAvailable(),
+                            foreignHw,
+                            rec.dynamicQuadCount(),
+                            rec.handQuadCount());
                 } catch (Throwable t) {
                     if (t instanceof Error err) {
                         throw err;
@@ -126,48 +159,90 @@ final class DiagnosticsSpiBridge {
                     if (t instanceof ReflectiveOperationException roe) {
                         throw roe;
                     }
-                    throw new IllegalStateException("Failed to invoke foreign FrameTelemetryRecord constructor", t);
+                    throw new IllegalStateException(
+                            "Failed to invoke foreign FrameTelemetryRecord constructor", t);
                 }
             }
             return recordCtor.newInstance(
-                    rec.frameIndex(), foreignMode, rec.frameIntervalMs(), rec.cpuTotalMs(),
-                    rec.measuredPassesMask(), rec.passTimingsMs(), rec.diagnosticCounters(),
-                    rec.gpuTotalMs(), rec.gpuSpanMs(), rec.viewportWidth(), rec.viewportHeight(),
-                    rec.residentSections(), rec.activeSectionSlotBound(), rec.stagingUploadBytes(),
-                    rec.pcieCopyCount(), rec.pcieReadbackCopyCount(), rec.pcieReadbackBytes(),
-                    rec.rasterCountersAvailable(), foreignHw,
-                    rec.dynamicQuadCount(), rec.handQuadCount());
+                    rec.frameIndex(),
+                    foreignMode,
+                    rec.frameIntervalMs(),
+                    rec.cpuTotalMs(),
+                    rec.measuredPassesMask(),
+                    rec.passTimingsMs(),
+                    rec.diagnosticCounters(),
+                    rec.gpuTotalMs(),
+                    rec.gpuSpanMs(),
+                    rec.viewportWidth(),
+                    rec.viewportHeight(),
+                    rec.residentSections(),
+                    rec.activeSectionSlotBound(),
+                    rec.stagingUploadBytes(),
+                    rec.pcieCopyCount(),
+                    rec.pcieReadbackCopyCount(),
+                    rec.pcieReadbackBytes(),
+                    rec.rasterCountersAvailable(),
+                    foreignHw,
+                    rec.dynamicQuadCount(),
+                    rec.handQuadCount());
         }
 
-        private Object convertHardwareSnapshot(HardwareSnapshot hw) throws ReflectiveOperationException {
+        private Object convertHardwareSnapshot(HardwareSnapshot hw)
+                throws ReflectiveOperationException {
             if (hw == null) {
                 return null;
             }
             if (hw == lastLocalHw && lastForeignHw != null) {
                 return lastForeignHw;
             }
-            Object converted = hwParamCount == 19
-                    ? hwCtor.newInstance(
-                            hw.gpuName(), hw.vendorId(), hw.architectureTier(), hw.vulkanApiVersion(),
-                            hw.computeUnits(), hw.subgroupSize(), hw.maxSharedMemoryBytes(), hw.dedicatedVramBytes(),
-                            hw.shaderBufferInt64Atomics(), hw.shaderSharedInt64Atomics(), hw.bindlessTextures(),
-                            hw.subgroupSizeControl(), hw.samplerFilterMinmax(), hw.hasPackedDp4a(),
-                            hw.microMaxPixels(), hw.microCutoutMaxPixels(),
-                            hw.heavyTileChunkQuads(), hw.rasterBatchSize(), hw.translucentBatchSize())
-                    : hwCtor.newInstance(
-                            hw.gpuName(), hw.vendorId(), hw.architectureTier(), hw.vulkanApiVersion(),
-                            hw.computeUnits(), hw.subgroupSize(), hw.maxSharedMemoryBytes(), hw.dedicatedVramBytes(),
-                            hw.shaderBufferInt64Atomics(), hw.shaderSharedInt64Atomics(), hw.bindlessTextures(),
-                            hw.subgroupSizeControl(), hw.samplerFilterMinmax(), hw.microMaxPixels(), hw.microCutoutMaxPixels(),
-                            hw.heavyTileChunkQuads(), hw.rasterBatchSize(), hw.translucentBatchSize());
+            Object converted =
+                    hwParamCount == 19
+                            ? hwCtor.newInstance(
+                                    hw.gpuName(),
+                                    hw.vendorId(),
+                                    hw.architectureTier(),
+                                    hw.vulkanApiVersion(),
+                                    hw.computeUnits(),
+                                    hw.subgroupSize(),
+                                    hw.maxSharedMemoryBytes(),
+                                    hw.dedicatedVramBytes(),
+                                    hw.shaderBufferInt64Atomics(),
+                                    hw.shaderSharedInt64Atomics(),
+                                    hw.bindlessTextures(),
+                                    hw.subgroupSizeControl(),
+                                    hw.samplerFilterMinmax(),
+                                    hw.hasPackedDp4a(),
+                                    hw.microMaxPixels(),
+                                    hw.microCutoutMaxPixels(),
+                                    hw.heavyTileChunkQuads(),
+                                    hw.rasterBatchSize(),
+                                    hw.translucentBatchSize())
+                            : hwCtor.newInstance(
+                                    hw.gpuName(),
+                                    hw.vendorId(),
+                                    hw.architectureTier(),
+                                    hw.vulkanApiVersion(),
+                                    hw.computeUnits(),
+                                    hw.subgroupSize(),
+                                    hw.maxSharedMemoryBytes(),
+                                    hw.dedicatedVramBytes(),
+                                    hw.shaderBufferInt64Atomics(),
+                                    hw.shaderSharedInt64Atomics(),
+                                    hw.bindlessTextures(),
+                                    hw.subgroupSizeControl(),
+                                    hw.samplerFilterMinmax(),
+                                    hw.microMaxPixels(),
+                                    hw.microCutoutMaxPixels(),
+                                    hw.heavyTileChunkQuads(),
+                                    hw.rasterBatchSize(),
+                                    hw.translucentBatchSize());
             lastForeignHw = converted;
             lastLocalHw = hw;
             return converted;
         }
     }
 
-    private DiagnosticsSpiBridge() {
-    }
+    private DiagnosticsSpiBridge() {}
 
     static void clearCaches() {
         cachedSink = null;
@@ -212,8 +287,11 @@ final class DiagnosticsSpiBridge {
         if (ref != null) {
             return ref;
         }
-        AtomicReference<Object> resolved = (AtomicReference<Object>) state.computeIfAbsent(
-                KEY_TELEMETRY_SINK_REF, _ -> new AtomicReference<>(state.get(KEY_TELEMETRY_SINK)));
+        AtomicReference<Object> resolved =
+                (AtomicReference<Object>)
+                        state.computeIfAbsent(
+                                KEY_TELEMETRY_SINK_REF,
+                                _ -> new AtomicReference<>(state.get(KEY_TELEMETRY_SINK)));
         cachedTelemetrySinkRef = resolved;
         return resolved;
     }
@@ -242,7 +320,8 @@ final class DiagnosticsSpiBridge {
         if (cached != null && cached.source() == raw) {
             return cached.proxy();
         }
-        TelemetrySink adapted = (raw instanceof TelemetrySink local) ? local : new ForeignTelemetrySink(raw);
+        TelemetrySink adapted =
+                (raw instanceof TelemetrySink local) ? local : new ForeignTelemetrySink(raw);
         cachedSink = new CachedAdapter<>(raw, adapted);
         return adapted;
     }
@@ -337,15 +416,18 @@ final class DiagnosticsSpiBridge {
         }
         try {
             ClassLoader targetLoader = rawProvider.getClass().getClassLoader();
-            Class<?> targetHostIface = Class.forName(ControlHostBridge.class.getName(), false, targetLoader);
-            Object adaptedHost = targetHostIface.isInstance(rawHost)
-                    ? rawHost
-                    : createForeignHostProxy(targetLoader, targetHostIface, rawHost);
+            Class<?> targetHostIface =
+                    Class.forName(ControlHostBridge.class.getName(), false, targetLoader);
+            Object adaptedHost =
+                    targetHostIface.isInstance(rawHost)
+                            ? rawHost
+                            : createForeignHostProxy(targetLoader, targetHostIface, rawHost);
             Method onAttach = rawProvider.getClass().getMethod("onAttach", targetHostIface);
             onAttach.setAccessible(true);
             onAttach.invoke(rawProvider, adaptedHost);
         } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException("Failed to invoke cross-ClassLoader DiagnosticsProvider.onAttach", e);
+            throw new IllegalStateException(
+                    "Failed to invoke cross-ClassLoader DiagnosticsProvider.onAttach", e);
         }
     }
 
@@ -362,7 +444,8 @@ final class DiagnosticsSpiBridge {
             onDetach.setAccessible(true);
             onDetach.invoke(rawProvider);
         } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException("Failed to invoke cross-ClassLoader DiagnosticsProvider.onDetach", e);
+            throw new IllegalStateException(
+                    "Failed to invoke cross-ClassLoader DiagnosticsProvider.onDetach", e);
         }
     }
 
@@ -374,21 +457,28 @@ final class DiagnosticsSpiBridge {
         } catch (ClassNotFoundException e) {
             throw new IllegalStateException("DebugViewMode missing in target ClassLoader", e);
         }
-        return Proxy.newProxyInstance(targetLoader, new Class<?>[]{targetHostIface}, (_, method, args) -> {
-            String name = method.getName();
-            if ("setViewMode".equals(name) && args != null && args.length == 1) {
-                Object foreignMode = convertEnumByName(
-                        args[0], sourceHost.getClass().getClassLoader(), DebugViewMode.class.getName());
-                Method target = findMethod(sourceHost.getClass(), "setViewMode", 1);
-                return target.invoke(sourceHost, foreignMode);
-            }
-            Method target = findMethod(sourceHost.getClass(), name, args == null ? 0 : args.length);
-            Object result = target.invoke(sourceHost, args);
-            if ("viewMode".equals(name) && result != null) {
-                return convertEnumByName(result, targetModeEnum);
-            }
-            return result;
-        });
+        return Proxy.newProxyInstance(
+                targetLoader,
+                new Class<?>[] {targetHostIface},
+                (_, method, args) -> {
+                    String name = method.getName();
+                    if ("setViewMode".equals(name) && args != null && args.length == 1) {
+                        Object foreignMode =
+                                convertEnumByName(
+                                        args[0],
+                                        sourceHost.getClass().getClassLoader(),
+                                        DebugViewMode.class.getName());
+                        Method target = findMethod(sourceHost.getClass(), "setViewMode", 1);
+                        return target.invoke(sourceHost, foreignMode);
+                    }
+                    Method target =
+                            findMethod(sourceHost.getClass(), name, args == null ? 0 : args.length);
+                    Object result = target.invoke(sourceHost, args);
+                    if ("viewMode".equals(name) && result != null) {
+                        return convertEnumByName(result, targetModeEnum);
+                    }
+                    return result;
+                });
     }
 
     static Object convertEnumByName(Object enumVal, ClassLoader targetLoader, String enumClassName)
@@ -405,7 +495,8 @@ final class DiagnosticsSpiBridge {
         return Enum.valueOf((Class<Enum>) targetEnum, ((Enum<?>) enumVal).name());
     }
 
-    static Method findMethod(Class<?> type, String name, int paramCount) throws NoSuchMethodException {
+    static Method findMethod(Class<?> type, String name, int paramCount)
+            throws NoSuchMethodException {
         for (Method m : type.getMethods()) {
             if (name.equals(m.getName()) && m.getParameterCount() == paramCount) {
                 m.setAccessible(true);
@@ -439,6 +530,7 @@ final class DiagnosticsSpiBridge {
                 return constructor;
             }
         }
-        throw new NoSuchMethodException(recordClass.getName() + " with " + componentCount + " components");
+        throw new NoSuchMethodException(
+                recordClass.getName() + " with " + componentCount + " components");
     }
 }

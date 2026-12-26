@@ -22,9 +22,9 @@ import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 
 /**
- * Dev-only coordinator wiring {@link BlackBoxFlightRecorder} to live VoxelC telemetry,
- * {@code -Dvoxelc.debug.watch=...} boot auto-arm, HTTP/CLI {@code mode=watch} commands,
- * and optional {@code autoFreeze} + Detached FreeCam freeze-on-trigger.
+ * Dev-only coordinator wiring {@link BlackBoxFlightRecorder} to live VoxelC telemetry, {@code
+ * -Dvoxelc.debug.watch=...} boot auto-arm, HTTP/CLI {@code mode=watch} commands, and optional
+ * {@code autoFreeze} + Detached FreeCam freeze-on-trigger.
  */
 final class ClientWatchService {
 
@@ -43,21 +43,27 @@ final class ClientWatchService {
             Supplier<FrameCaptureCoordinator> coordinatorSupplier) {
         this.controlController = Objects.requireNonNull(controlController, "controlController");
         this.framePipeline = Objects.requireNonNull(framePipeline, "framePipeline");
-        this.captureDirectoryManager = Objects.requireNonNull(captureDirectoryManager, "captureDirectoryManager");
-        this.coordinatorSupplier = Objects.requireNonNull(coordinatorSupplier, "coordinatorSupplier");
+        this.captureDirectoryManager =
+                Objects.requireNonNull(captureDirectoryManager, "captureDirectoryManager");
+        this.coordinatorSupplier =
+                Objects.requireNonNull(coordinatorSupplier, "coordinatorSupplier");
     }
 
     void setAutomationHost(ClientAutomationController host) {
         this.automationHost = host;
     }
 
-    /** Attaches {@link BlackBoxFlightRecorder} to {@code coordinator} and auto-arms if {@code -Dvoxelc.debug.watch} is set. */
+    /**
+     * Attaches {@link BlackBoxFlightRecorder} to {@code coordinator} and auto-arms if {@code
+     * -Dvoxelc.debug.watch} is set.
+     */
     void onGpuInitialized(FrameCaptureCoordinator coordinator) {
         if (coordinator == null) {
             return;
         }
-        BlackBoxFlightRecorder rec = new BlackBoxFlightRecorder(
-                coordinator.stagingOps(), coordinator.completionDelayFrames());
+        BlackBoxFlightRecorder rec =
+                new BlackBoxFlightRecorder(
+                        coordinator.stagingOps(), coordinator.completionDelayFrames());
         rec.setMetaSupplier(this::snapshotFrameMeta);
         coordinator.setBackgroundRecorder(rec);
         this.recorder = rec;
@@ -67,11 +73,17 @@ final class ClientWatchService {
         }
         BlackBoxWatchSpec spec = BlackBoxWatchSpec.parseShorthand(raw);
         if (spec != null) {
-            rec.arm(spec, captureDirectoryManager, ClientCaptureService.IO_EXECUTOR, this::triggerAutoFreeze);
+            rec.arm(
+                    spec,
+                    captureDirectoryManager,
+                    ClientCaptureService.IO_EXECUTOR,
+                    this::triggerAutoFreeze);
         }
     }
 
-    /** Samples read-only engine, residency, and disk-cache telemetry on Render Thread when armed. */
+    /**
+     * Samples read-only engine, residency, and disk-cache telemetry on Render Thread when armed.
+     */
     BlackBoxFrameMeta snapshotFrameMeta(long frameIndex) {
         long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
         double px = 0.0;
@@ -110,7 +122,11 @@ final class ClientWatchService {
                 frameIndex,
                 elapsedMs,
                 ht.worldEpoch(),
-                px, py, pz, yaw, pitch,
+                px,
+                py,
+                pz,
+                yaw,
+                pitch,
                 resident,
                 l0Approx,
                 ht.activeL1_2m(),
@@ -138,20 +154,28 @@ final class ClientWatchService {
         FrameCaptureCoordinator coordinator = coordinatorSupplier.get();
         BlackBoxFlightRecorder rec = this.recorder;
         if (coordinator == null || rec == null) {
-            return CompletableFuture.completedFuture(errorJson(
-                    "GPU_SESSION_NOT_READY", "GpuRenderSession is not initialized yet"));
+            return CompletableFuture.completedFuture(
+                    errorJson("GPU_SESSION_NOT_READY", "GpuRenderSession is not initialized yet"));
         }
-        String op = req.has("op") && !req.get("op").isJsonNull()
-                ? req.get("op").getAsString().trim().toLowerCase(Locale.ROOT)
-                : "status";
+        String op =
+                req.has("op") && !req.get("op").isJsonNull()
+                        ? req.get("op").getAsString().trim().toLowerCase(Locale.ROOT)
+                        : "status";
         return switch (op) {
-            case "status" -> CompletableFuture.completedFuture(formatStatus(rec.statusSnapshot(), null));
+            case "status" ->
+                    CompletableFuture.completedFuture(formatStatus(rec.statusSnapshot(), null));
             case "arm" -> handleArm(rec, req);
-            case "stop", "disarm" -> CompletableFuture.completedFuture(formatStatus(rec.disarm(), null));
+            case "stop", "disarm" ->
+                    CompletableFuture.completedFuture(formatStatus(rec.disarm(), null));
             case "dump" -> handleDump(rec, req);
             case "wait" -> handleWait(rec, req);
-            default -> CompletableFuture.completedFuture(errorJson(
-                    "UNKNOWN_WATCH_OP", "Unsupported watch op: " + op + " (expected arm|status|dump|wait|stop)"));
+            default ->
+                    CompletableFuture.completedFuture(
+                            errorJson(
+                                    "UNKNOWN_WATCH_OP",
+                                    "Unsupported watch op: "
+                                            + op
+                                            + " (expected arm|status|dump|wait|stop)"));
         };
     }
 
@@ -164,21 +188,29 @@ final class ClientWatchService {
                 spec = BlackBoxWatchSpec.fromJson(req.toString());
             }
             if (spec == null) {
-                return CompletableFuture.completedFuture(errorJson("INVALID_WATCH_SPEC", "Empty watch specification"));
+                return CompletableFuture.completedFuture(
+                        errorJson("INVALID_WATCH_SPEC", "Empty watch specification"));
             }
-            BlackBoxFlightRecorder.WatchStatus st = recorder.arm(
-                    spec, captureDirectoryManager, ClientCaptureService.IO_EXECUTOR, this::triggerAutoFreeze);
+            BlackBoxFlightRecorder.WatchStatus st =
+                    recorder.arm(
+                            spec,
+                            captureDirectoryManager,
+                            ClientCaptureService.IO_EXECUTOR,
+                            this::triggerAutoFreeze);
             return CompletableFuture.completedFuture(formatStatus(st, null));
         } catch (IllegalArgumentException | IllegalStateException ex) {
-            return CompletableFuture.completedFuture(errorJson("WATCH_ARM_FAILED", unwrapMessage(ex)));
+            return CompletableFuture.completedFuture(
+                    errorJson("WATCH_ARM_FAILED", unwrapMessage(ex)));
         }
     }
 
     private CompletableFuture<String> handleDump(BlackBoxFlightRecorder recorder, JsonObject req) {
-        String reason = req.has("reason") && !req.get("reason").isJsonNull()
-                ? req.get("reason").getAsString()
-                : "manual";
-        int timeoutSec = req.has("timeoutSec") ? Math.clamp(req.get("timeoutSec").getAsInt(), 2, 120) : 20;
+        String reason =
+                req.has("reason") && !req.get("reason").isJsonNull()
+                        ? req.get("reason").getAsString()
+                        : "manual";
+        int timeoutSec =
+                req.has("timeoutSec") ? Math.clamp(req.get("timeoutSec").getAsInt(), 2, 120) : 20;
         return recorder.triggerManualDump(reason)
                 .orTimeout(timeoutSec, TimeUnit.SECONDS)
                 .thenApply(art -> formatStatus(recorder.statusSnapshot(), art))
@@ -187,7 +219,8 @@ final class ClientWatchService {
 
     private CompletableFuture<String> handleWait(BlackBoxFlightRecorder recorder, JsonObject req) {
         int sinceDumps = req.has("sinceDumps") ? Math.max(0, req.get("sinceDumps").getAsInt()) : 0;
-        int timeoutSec = req.has("timeoutSec") ? Math.clamp(req.get("timeoutSec").getAsInt(), 2, 180) : 30;
+        int timeoutSec =
+                req.has("timeoutSec") ? Math.clamp(req.get("timeoutSec").getAsInt(), 2, 180) : 30;
         BlackBoxFlightRecorder.WatchStatus cur = recorder.statusSnapshot();
         if (cur.dumpsCompleted() > sinceDumps && !cur.lastFilmstripPng().isBlank()) {
             return CompletableFuture.completedFuture(formatStatus(cur, null));
@@ -213,17 +246,23 @@ final class ClientWatchService {
             controlController.streamingFreezeState().freeze(px, py, pz, framePipeline.frameIndex());
             ClientAutomationController host = automationHost;
             if (host != null && !host.freeCamController().isActive()) {
-                host.freeCamController().state().enable(
-                        px, py, pz,
-                        px, py + mc.player.getEyeHeight(), pz,
-                        mc.player.getYRot(), mc.player.getXRot());
+                host.freeCamController()
+                        .state()
+                        .enable(
+                                px,
+                                py,
+                                pz,
+                                px,
+                                py + mc.player.getEyeHeight(),
+                                pz,
+                                mc.player.getYRot(),
+                                mc.player.getXRot());
             }
         });
     }
 
     private static String formatStatus(
-            BlackBoxFlightRecorder.WatchStatus st,
-            BlackBoxFilmstripRenderer.ExportArtifacts art) {
+            BlackBoxFlightRecorder.WatchStatus st, BlackBoxFilmstripRenderer.ExportArtifacts art) {
         JsonObject out = new JsonObject();
         out.addProperty("ok", st.lastError().isEmpty());
         out.addProperty("armed", st.armed());

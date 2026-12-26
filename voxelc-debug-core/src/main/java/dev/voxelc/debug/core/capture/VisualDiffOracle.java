@@ -15,20 +15,26 @@ import java.util.Objects;
 import javax.imageio.ImageIO;
 
 /**
- * Dual-oracle (Vanilla / Golden) visual and depth comparison engine operating strictly in
- * top-left {@code (0, 0)} screen-space coordinates. Computes PSNR/MAE, signed luminance/RGB
- * deltas, connected anomaly clusters (including 1-pixel seams and depth inversions), and delegates
+ * Dual-oracle (Vanilla / Golden) visual and depth comparison engine operating strictly in top-left
+ * {@code (0, 0)} screen-space coordinates. Computes PSNR/MAE, signed luminance/RGB deltas,
+ * connected anomaly clusters (including 1-pixel seams and depth inversions), and delegates
  * rendering of {@code diff_2x2.png}, {@code diff_signed.png}, {@code diff_llm_overview.png}, and
  * triplet {@code REF | CAND | SIGNED DIFF} 8x zoomed strips to {@link SignedDiffRenderer}.
  */
 public final class VisualDiffOracle {
 
-    /** Side length in pixels of each zoomed tile inside a triplet anomaly crop ({@code 32 * 8 = 256}). */
+    /**
+     * Side length in pixels of each zoomed tile inside a triplet anomaly crop ({@code 32 * 8 =
+     * 256}).
+     */
     public static final int ZOOM_CROP_SIZE = 256;
+
     /** Integer nearest-neighbor magnification factor for anomaly crops. */
     public static final int ZOOM_FACTOR = 8;
+
     /** Source patch side length ({@code 32x32}) magnified into {@link #ZOOM_CROP_SIZE}. */
     public static final int ZOOM_WINDOW_PIXELS = ZOOM_CROP_SIZE / ZOOM_FACTOR;
+
     /** Default maximum number of triplet zoomed crops written per comparison. */
     public static final int DEFAULT_MAX_CROPS = 3;
 
@@ -51,20 +57,30 @@ public final class VisualDiffOracle {
             int colorDeltaThreshold,
             float depthDeltaThreshold,
             int topKClusters,
-            String depthFallbackReason
-    ) {
+            String depthFallbackReason) {
         public DiffInput {
             Objects.requireNonNull(candidateColor, "candidateColor");
             Objects.requireNonNull(referenceColor, "referenceColor");
             if (candidateColor.getWidth() != referenceColor.getWidth()
                     || candidateColor.getHeight() != referenceColor.getHeight()) {
                 throw new IllegalArgumentException(
-                        "Image dimension mismatch: candidate=" + candidateColor.getWidth() + "x"
-                                + candidateColor.getHeight() + " vs reference="
-                                + referenceColor.getWidth() + "x" + referenceColor.getHeight());
+                        "Image dimension mismatch: candidate="
+                                + candidateColor.getWidth()
+                                + "x"
+                                + candidateColor.getHeight()
+                                + " vs reference="
+                                + referenceColor.getWidth()
+                                + "x"
+                                + referenceColor.getHeight());
             }
-            candidateLabel = (candidateLabel == null || candidateLabel.isBlank()) ? "VoxelC" : candidateLabel;
-            referenceLabel = (referenceLabel == null || referenceLabel.isBlank()) ? "Reference" : referenceLabel;
+            candidateLabel =
+                    (candidateLabel == null || candidateLabel.isBlank())
+                            ? "VoxelC"
+                            : candidateLabel;
+            referenceLabel =
+                    (referenceLabel == null || referenceLabel.isBlank())
+                            ? "Reference"
+                            : referenceLabel;
             colorDeltaThreshold = Math.max(1, colorDeltaThreshold);
             depthDeltaThreshold = depthDeltaThreshold > 0.0f ? depthDeltaThreshold : 0.002f;
             topKClusters = Math.max(1, topKClusters);
@@ -88,11 +104,11 @@ public final class VisualDiffOracle {
             double meanSignedLumaDelta,
             double meanSignedR,
             double meanSignedG,
-            double meanSignedB
-    ) {
-    }
+            double meanSignedB) {}
 
-    /** Structured diff statistics including signed luminance/RGB deltas and Top-K anomaly clusters. */
+    /**
+     * Structured diff statistics including signed luminance/RGB deltas and Top-K anomaly clusters.
+     */
     public record DiffReport(
             int width,
             int height,
@@ -112,9 +128,7 @@ public final class VisualDiffOracle {
             double meanSignedB,
             int brighterPixels,
             int darkerPixels,
-            List<AnomalyCluster> topClusters
-    ) {
-    }
+            List<AnomalyCluster> topClusters) {}
 
     /** Paths to written diff artifacts. */
     public record DiffArtifactFiles(
@@ -122,29 +136,31 @@ public final class VisualDiffOracle {
             Path signedDiffPath,
             Path llmOverviewPath,
             List<Path> zoomedCropPaths,
-            Path reportJsonPath
-    ) {
-    }
+            Path reportJsonPath) {}
 
-    private VisualDiffOracle() {
-    }
+    private VisualDiffOracle() {}
 
-    /** Computes full PSNR, MAE, signed luminance/RGB stats, depth diff, and Top-K anomaly clusters. */
+    /**
+     * Computes full PSNR, MAE, signed luminance/RGB stats, depth diff, and Top-K anomaly clusters.
+     */
     public static DiffReport compare(DiffInput input) {
         Objects.requireNonNull(input, "input");
         int w = input.candidateColor().getWidth();
         int h = input.candidateColor().getHeight();
         int totalPixels = w * h;
 
-        boolean depthAvailable = input.candidateDepthOrNull() != null
-                && input.referenceDepthOrNull() != null
-                && input.candidateDepthOrNull().length >= totalPixels
-                && input.referenceDepthOrNull().length >= totalPixels;
-        String fallbackReason = depthAvailable
-                ? ""
-                : (input.depthFallbackReason() != null && !input.depthFallbackReason().isBlank()
-                        ? input.depthFallbackReason()
-                        : "Depth buffer unavailable for reference or candidate");
+        boolean depthAvailable =
+                input.candidateDepthOrNull() != null
+                        && input.referenceDepthOrNull() != null
+                        && input.candidateDepthOrNull().length >= totalPixels
+                        && input.referenceDepthOrNull().length >= totalPixels;
+        String fallbackReason =
+                depthAvailable
+                        ? ""
+                        : (input.depthFallbackReason() != null
+                                        && !input.depthFallbackReason().isBlank()
+                                ? input.depthFallbackReason()
+                                : "Depth buffer unavailable for reference or candidate");
 
         byte[] anomalyMask = new byte[totalPixels];
         int[] pixelColorDelta = new int[totalPixels];
@@ -217,7 +233,8 @@ public final class VisualDiffOracle {
                     if (nonFiniteMismatch || dd >= input.depthDeltaThreshold()) {
                         anomalyMask[idx] |= 2;
                         mismatchedDepth++;
-                        if (nonFiniteCand || isDepthInversion(cd, rd, input.depthDeltaThreshold())) {
+                        if (nonFiniteCand
+                                || isDepthInversion(cd, rd, input.depthDeltaThreshold())) {
                             depthInversions++;
                         }
                     }
@@ -227,7 +244,8 @@ public final class VisualDiffOracle {
 
         double mae = totalPixels > 0 ? sumAbsRgb / (totalPixels * 3.0) : 0.0;
         double mse = totalPixels > 0 ? sumSqRgb / (totalPixels * 3.0) : 0.0;
-        double psnr = mse <= 0.0 ? Double.POSITIVE_INFINITY : 10.0 * Math.log10((255.0 * 255.0) / mse);
+        double psnr =
+                mse <= 0.0 ? Double.POSITIVE_INFINITY : 10.0 * Math.log10((255.0 * 255.0) / mse);
         double depthMae = (depthAvailable && totalPixels > 0) ? (sumAbsDepth / totalPixels) : 0.0;
         double mismatchRatio = totalPixels > 0 ? (double) mismatchedColor / totalPixels : 0.0;
         double meanSR = totalPixels > 0 ? sumSignedR / totalPixels : 0.0;
@@ -235,14 +253,38 @@ public final class VisualDiffOracle {
         double meanSB = totalPixels > 0 ? sumSignedB / totalPixels : 0.0;
         double meanSLuma = (meanSR + meanSG + meanSB) / 3.0;
 
-        List<AnomalyCluster> clusters = extractTopClusters(
-                w, h, anomalyMask, pixelColorDelta, signedR, signedG, signedB, pixelDepthDelta, input.topKClusters());
+        List<AnomalyCluster> clusters =
+                extractTopClusters(
+                        w,
+                        h,
+                        anomalyMask,
+                        pixelColorDelta,
+                        signedR,
+                        signedG,
+                        signedB,
+                        pixelDepthDelta,
+                        input.topKClusters());
 
         return new DiffReport(
-                w, h, psnr, mae, mismatchedColor, mismatchRatio,
-                depthAvailable, fallbackReason, depthMae, maxDepthDiff,
-                mismatchedDepth, depthInversions,
-                meanSLuma, meanSR, meanSG, meanSB, brighterPixels, darkerPixels, clusters);
+                w,
+                h,
+                psnr,
+                mae,
+                mismatchedColor,
+                mismatchRatio,
+                depthAvailable,
+                fallbackReason,
+                depthMae,
+                maxDepthDiff,
+                mismatchedDepth,
+                depthInversions,
+                meanSLuma,
+                meanSR,
+                meanSG,
+                meanSB,
+                brighterPixels,
+                darkerPixels,
+                clusters);
     }
 
     /** Writes all visual diff artifacts without inline X-ray summaries. */
@@ -252,12 +294,15 @@ public final class VisualDiffOracle {
     }
 
     /**
-     * Writes {@code diff_2x2.png}, {@code diff_signed.png}, {@code diff_llm_overview.png},
-     * Top-3 triplet {@code REF | CAND | SIGNED DIFF} zoomed strips, and {@code diff_report.json}
+     * Writes {@code diff_2x2.png}, {@code diff_signed.png}, {@code diff_llm_overview.png}, Top-3
+     * triplet {@code REF | CAND | SIGNED DIFF} zoomed strips, and {@code diff_report.json}
      * (optionally embedding per-cluster X-ray JSON summaries keyed by cluster rank {@code 1..K}).
      */
     public static DiffArtifactFiles writeArtifacts(
-            DiffInput input, DiffReport report, Path outputDir, Map<Integer, String> clusterXRayJsonByRank)
+            DiffInput input,
+            DiffReport report,
+            Path outputDir,
+            Map<Integer, String> clusterXRayJsonByRank)
             throws IOException {
         Objects.requireNonNull(input, "input");
         Objects.requireNonNull(report, "report");
@@ -289,12 +334,22 @@ public final class VisualDiffOracle {
         Path reportPath = outputDir.resolve("diff_report.json");
         Files.writeString(
                 reportPath,
-                formatReportJson(report, compositePath, signedDiffPath, llmOverviewPath, cropPaths, clusterXRayJsonByRank),
+                formatReportJson(
+                        report,
+                        compositePath,
+                        signedDiffPath,
+                        llmOverviewPath,
+                        cropPaths,
+                        clusterXRayJsonByRank),
                 StandardCharsets.UTF_8);
-        return new DiffArtifactFiles(compositePath, signedDiffPath, llmOverviewPath, List.copyOf(cropPaths), reportPath);
+        return new DiffArtifactFiles(
+                compositePath, signedDiffPath, llmOverviewPath, List.copyOf(cropPaths), reportPath);
     }
 
-    /** Formats {@link DiffReport} as structured JSON including signed deltas and optional X-ray summaries. */
+    /**
+     * Formats {@link DiffReport} as structured JSON including signed deltas and optional X-ray
+     * summaries.
+     */
     public static String formatReportJson(
             DiffReport report,
             Path compositePath,
@@ -304,28 +359,63 @@ public final class VisualDiffOracle {
             Map<Integer, String> clusterXRayJsonByRank) {
         StringBuilder sb = new StringBuilder(2048);
         sb.append("{\n");
-        sb.append("  \"viewport\": {\"width\": ").append(report.width())
-                .append(", \"height\": ").append(report.height()).append("},\n");
+        sb.append("  \"viewport\": {\"width\": ")
+                .append(report.width())
+                .append(", \"height\": ")
+                .append(report.height())
+                .append("},\n");
         sb.append("  \"coordinateOrigin\": \"top-left (0, 0)\",\n");
-        sb.append(String.format(Locale.ROOT, "  \"psnrDb\": %.4f,\n",
-                Double.isFinite(report.psnrDb()) ? report.psnrDb() : 99.99));
+        sb.append(
+                String.format(
+                        Locale.ROOT,
+                        "  \"psnrDb\": %.4f,\n",
+                        Double.isFinite(report.psnrDb()) ? report.psnrDb() : 99.99));
         sb.append(String.format(Locale.ROOT, "  \"mae\": %.6f,\n", report.mae()));
-        sb.append("  \"mismatchedColorPixels\": ").append(report.mismatchedColorPixels()).append(",\n");
-        sb.append(String.format(Locale.ROOT, "  \"mismatchedColorRatio\": %.6f,\n", report.mismatchedColorRatio()));
-        sb.append(String.format(Locale.ROOT, "  \"meanSignedLumaDelta\": %.4f,\n", report.meanSignedLumaDelta()));
-        sb.append(String.format(Locale.ROOT, "  \"meanSignedRgbDelta\": [%.4f, %.4f, %.4f],\n",
-                report.meanSignedR(), report.meanSignedG(), report.meanSignedB()));
+        sb.append("  \"mismatchedColorPixels\": ")
+                .append(report.mismatchedColorPixels())
+                .append(",\n");
+        sb.append(
+                String.format(
+                        Locale.ROOT,
+                        "  \"mismatchedColorRatio\": %.6f,\n",
+                        report.mismatchedColorRatio()));
+        sb.append(
+                String.format(
+                        Locale.ROOT,
+                        "  \"meanSignedLumaDelta\": %.4f,\n",
+                        report.meanSignedLumaDelta()));
+        sb.append(
+                String.format(
+                        Locale.ROOT,
+                        "  \"meanSignedRgbDelta\": [%.4f, %.4f, %.4f],\n",
+                        report.meanSignedR(),
+                        report.meanSignedG(),
+                        report.meanSignedB()));
         sb.append("  \"brighterPixels\": ").append(report.brighterPixels()).append(",\n");
         sb.append("  \"darkerPixels\": ").append(report.darkerPixels()).append(",\n");
         sb.append("  \"depthDiffAvailable\": ").append(report.depthDiffAvailable()).append(",\n");
-        sb.append("  \"depthFallbackReason\": ").append(jsonString(report.depthFallbackReason())).append(",\n");
+        sb.append("  \"depthFallbackReason\": ")
+                .append(jsonString(report.depthFallbackReason()))
+                .append(",\n");
         sb.append(String.format(Locale.ROOT, "  \"depthMae\": %.6f,\n", report.depthMae()));
-        sb.append(String.format(Locale.ROOT, "  \"depthMaxAbsDiff\": %.6f,\n", report.depthMaxAbsDiff()));
-        sb.append("  \"mismatchedDepthPixels\": ").append(report.mismatchedDepthPixels()).append(",\n");
-        sb.append("  \"depthInversionPixels\": ").append(report.depthInversionPixels()).append(",\n");
-        sb.append("  \"composite2x2Path\": ").append(jsonString(pathStr(compositePath))).append(",\n");
-        sb.append("  \"signedDiffPath\": ").append(jsonString(pathStr(signedDiffPath))).append(",\n");
-        sb.append("  \"llmOverviewPath\": ").append(jsonString(pathStr(llmOverviewPath))).append(",\n");
+        sb.append(
+                String.format(
+                        Locale.ROOT, "  \"depthMaxAbsDiff\": %.6f,\n", report.depthMaxAbsDiff()));
+        sb.append("  \"mismatchedDepthPixels\": ")
+                .append(report.mismatchedDepthPixels())
+                .append(",\n");
+        sb.append("  \"depthInversionPixels\": ")
+                .append(report.depthInversionPixels())
+                .append(",\n");
+        sb.append("  \"composite2x2Path\": ")
+                .append(jsonString(pathStr(compositePath)))
+                .append(",\n");
+        sb.append("  \"signedDiffPath\": ")
+                .append(jsonString(pathStr(signedDiffPath)))
+                .append(",\n");
+        sb.append("  \"llmOverviewPath\": ")
+                .append(jsonString(pathStr(llmOverviewPath)))
+                .append(",\n");
         sb.append("  \"zoomedCropPaths\": [");
         if (cropPaths != null) {
             for (int i = 0; i < cropPaths.size(); i++) {
@@ -342,22 +432,47 @@ public final class VisualDiffOracle {
             if (i > 0) {
                 sb.append(",\n");
             }
-            sb.append("    {\"rank\": ").append(c.rank())
-                    .append(", \"kind\": ").append(jsonString(c.kind().name()))
-                    .append(", \"pixelCount\": ").append(c.pixelCount())
-                    .append(", \"centroidX\": ").append(c.centroidX())
-                    .append(", \"centroidY\": ").append(c.centroidY())
-                    .append(", \"bbox\": {\"minX\": ").append(c.minX())
-                    .append(", \"minY\": ").append(c.minY())
-                    .append(", \"maxX\": ").append(c.maxX())
-                    .append(", \"maxY\": ").append(c.maxY()).append("}")
-                    .append(", \"maxColorDelta\": ").append(c.maxColorDelta())
-                    .append(String.format(Locale.ROOT, ", \"meanColorDelta\": %.2f", c.meanColorDelta()))
-                    .append(String.format(Locale.ROOT, ", \"meanSignedLumaDelta\": %.2f", c.meanSignedLumaDelta()))
-                    .append(String.format(Locale.ROOT, ", \"meanSignedRgbDelta\": [%.2f, %.2f, %.2f]",
-                            c.meanSignedR(), c.meanSignedG(), c.meanSignedB()))
-                    .append(String.format(Locale.ROOT, ", \"maxDepthDelta\": %.6f", c.maxDepthDelta()));
-            String xrayJson = clusterXRayJsonByRank != null ? clusterXRayJsonByRank.get(c.rank()) : null;
+            sb.append("    {\"rank\": ")
+                    .append(c.rank())
+                    .append(", \"kind\": ")
+                    .append(jsonString(c.kind().name()))
+                    .append(", \"pixelCount\": ")
+                    .append(c.pixelCount())
+                    .append(", \"centroidX\": ")
+                    .append(c.centroidX())
+                    .append(", \"centroidY\": ")
+                    .append(c.centroidY())
+                    .append(", \"bbox\": {\"minX\": ")
+                    .append(c.minX())
+                    .append(", \"minY\": ")
+                    .append(c.minY())
+                    .append(", \"maxX\": ")
+                    .append(c.maxX())
+                    .append(", \"maxY\": ")
+                    .append(c.maxY())
+                    .append("}")
+                    .append(", \"maxColorDelta\": ")
+                    .append(c.maxColorDelta())
+                    .append(
+                            String.format(
+                                    Locale.ROOT, ", \"meanColorDelta\": %.2f", c.meanColorDelta()))
+                    .append(
+                            String.format(
+                                    Locale.ROOT,
+                                    ", \"meanSignedLumaDelta\": %.2f",
+                                    c.meanSignedLumaDelta()))
+                    .append(
+                            String.format(
+                                    Locale.ROOT,
+                                    ", \"meanSignedRgbDelta\": [%.2f, %.2f, %.2f]",
+                                    c.meanSignedR(),
+                                    c.meanSignedG(),
+                                    c.meanSignedB()))
+                    .append(
+                            String.format(
+                                    Locale.ROOT, ", \"maxDepthDelta\": %.6f", c.maxDepthDelta()));
+            String xrayJson =
+                    clusterXRayJsonByRank != null ? clusterXRayJsonByRank.get(c.rank()) : null;
             if (xrayJson != null && !xrayJson.isBlank()) {
                 sb.append(", \"xraySummary\": ").append(xrayJson);
             }
@@ -368,9 +483,15 @@ public final class VisualDiffOracle {
     }
 
     private static List<AnomalyCluster> extractTopClusters(
-            int w, int h, byte[] anomalyMask, int[] colorDelta,
-            short[] signedR, short[] signedG, short[] signedB,
-            float[] depthDelta, int topK) {
+            int w,
+            int h,
+            byte[] anomalyMask,
+            int[] colorDelta,
+            short[] signedR,
+            short[] signedG,
+            short[] signedB,
+            float[] depthDelta,
+            int topK) {
         boolean[] visited = new boolean[w * h];
         List<AnomalyCluster> rawClusters = new ArrayList<>();
         ArrayDeque<Integer> queue = new ArrayDeque<>();
@@ -457,13 +578,24 @@ public final class VisualDiffOracle {
                 double mSR = (double) sumSR / count;
                 double mSG = (double) sumSG / count;
                 double mSB = (double) sumSB / count;
-                rawClusters.add(new AnomalyCluster(
-                        0, count,
-                        (int) Math.round((double) sumX / count),
-                        (int) Math.round((double) sumY / count),
-                        minX, minY, maxX, maxY,
-                        maxC, (double) sumC / count, maxD, kind,
-                        (mSR + mSG + mSB) / 3.0, mSR, mSG, mSB));
+                rawClusters.add(
+                        new AnomalyCluster(
+                                0,
+                                count,
+                                (int) Math.round((double) sumX / count),
+                                (int) Math.round((double) sumY / count),
+                                minX,
+                                minY,
+                                maxX,
+                                maxY,
+                                maxC,
+                                (double) sumC / count,
+                                maxD,
+                                kind,
+                                (mSR + mSG + mSB) / 3.0,
+                                mSR,
+                                mSG,
+                                mSB));
             }
         }
 
@@ -472,11 +604,24 @@ public final class VisualDiffOracle {
         List<AnomalyCluster> ranked = new ArrayList<>(limit);
         for (int i = 0; i < limit; i++) {
             AnomalyCluster c = rawClusters.get(i);
-            ranked.add(new AnomalyCluster(
-                    i + 1, c.pixelCount(), c.centroidX(), c.centroidY(),
-                    c.minX(), c.minY(), c.maxX(), c.maxY(),
-                    c.maxColorDelta(), c.meanColorDelta(), c.maxDepthDelta(), c.kind(),
-                    c.meanSignedLumaDelta(), c.meanSignedR(), c.meanSignedG(), c.meanSignedB()));
+            ranked.add(
+                    new AnomalyCluster(
+                            i + 1,
+                            c.pixelCount(),
+                            c.centroidX(),
+                            c.centroidY(),
+                            c.minX(),
+                            c.minY(),
+                            c.maxX(),
+                            c.maxY(),
+                            c.maxColorDelta(),
+                            c.meanColorDelta(),
+                            c.maxDepthDelta(),
+                            c.kind(),
+                            c.meanSignedLumaDelta(),
+                            c.meanSignedR(),
+                            c.meanSignedG(),
+                            c.meanSignedB()));
         }
         return List.copyOf(ranked);
     }

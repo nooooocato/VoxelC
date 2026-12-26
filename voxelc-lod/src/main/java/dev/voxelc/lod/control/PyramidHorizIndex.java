@@ -8,8 +8,8 @@ import java.util.List;
 
 /**
  * Zero-boxing horizontal column index, compact {@code DORMANT_HIDDEN} super-node list, and
- * monotonic dirty-node ring supporting O(dirty) incremental {@code reconcileL0Precedence} in
- * {@link CutSetTreeQueries} without bloating {@link PyramidResidencyCache}.
+ * monotonic dirty-node ring supporting O(dirty) incremental {@code reconcileL0Precedence} in {@link
+ * CutSetTreeQueries} without bloating {@link PyramidResidencyCache}.
  */
 final class PyramidHorizIndex {
 
@@ -19,11 +19,15 @@ final class PyramidHorizIndex {
     private long[] keys = new long[128];
     private PyramidResidencyCache.NodeEntry[] heads = new PyramidResidencyCache.NodeEntry[128];
     private int columnCount;
-    private final ArrayList<PyramidResidencyCache.NodeEntry> activeSuperEntries = new ArrayList<>(64);
-    private final ArrayList<PyramidResidencyCache.NodeEntry> dormantSuperEntries = new ArrayList<>(64);
+    private final ArrayList<PyramidResidencyCache.NodeEntry> activeSuperEntries =
+            new ArrayList<>(64);
+    private final ArrayList<PyramidResidencyCache.NodeEntry> dormantSuperEntries =
+            new ArrayList<>(64);
     private final ArrayList<PyramidResidencyCache.NodeEntry> derivedEntries = new ArrayList<>(16);
-    private final ArrayList<PyramidResidencyCache.NodeEntry> zoomBoostedEntries = new ArrayList<>(16);
-    private final ArrayList<PyramidResidencyCache.NodeEntry> activeFine1mEntries = new ArrayList<>(16);
+    private final ArrayList<PyramidResidencyCache.NodeEntry> zoomBoostedEntries =
+            new ArrayList<>(16);
+    private final ArrayList<PyramidResidencyCache.NodeEntry> activeFine1mEntries =
+            new ArrayList<>(16);
     private final long[] dirtyNodeRing = new long[DIRTY_NODE_RING_CAP];
     private long dirtyNodeWriteSeq;
     private final FallbackL1RootSpatialIndex.PrimitiveLongCountMap l4ResidentCounts =

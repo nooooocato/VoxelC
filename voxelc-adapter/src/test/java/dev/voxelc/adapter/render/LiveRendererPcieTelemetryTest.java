@@ -1,8 +1,13 @@
 package dev.voxelc.adapter.render;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.adapter.TestHostPorts;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.world.TerrainCoordinator;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.DetailedHudProvider;
 import dev.voxelc.api.DiagnosticsProvider;
@@ -10,8 +15,6 @@ import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.GpuDiagnosticsReader;
 import dev.voxelc.api.TelemetrySink;
-import dev.voxelc.api.ConfigKey;
-import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.util.ArrayList;
@@ -19,14 +22,11 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
- * Regression coverage for FR-5's {@code VoxelCLiveRenderer.publishTelemetry} fix: the record
- * must carry real per-frame PCIe staging bytes / copy counts instead of the hard-coded
- * {@code 0L}, and {@code activeSectionSlotBound} must be the dispatched slot bound rather than
- * a duplicate of {@code residentSections}.
+ * Regression coverage for FR-5's {@code VoxelCLiveRenderer.publishTelemetry} fix: the record must
+ * carry real per-frame PCIe staging bytes / copy counts instead of the hard-coded {@code 0L}, and
+ * {@code activeSectionSlotBound} must be the dispatched slot bound rather than a duplicate of
+ * {@code residentSections}.
  */
 final class LiveRendererPcieTelemetryTest {
 
@@ -54,18 +54,22 @@ final class LiveRendererPcieTelemetryTest {
         config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
 
-        try (ClientFramePipeline renderer = new ClientFramePipeline(
-                controller,
-                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
-                new TerrainCoordinator(),
-                StubShaderCompilerBackend::new,
-                System::nanoTime)) {
-            FrameTelemetryRecord rec = renderer.buildTelemetryRecord(
-                    DebugViewMode.SHADED, 16.5, 1.25, 1280, 720,
-                    300, 28_672L, 7, 1, 80L);
+        try (ClientFramePipeline renderer =
+                new ClientFramePipeline(
+                        controller,
+                        TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
+                        new TerrainCoordinator(),
+                        StubShaderCompilerBackend::new,
+                        System::nanoTime)) {
+            FrameTelemetryRecord rec =
+                    renderer.buildTelemetryRecord(
+                            DebugViewMode.SHADED, 16.5, 1.25, 1280, 720, 300, 28_672L, 7, 1, 80L);
 
-            // PCIe counters must be forwarded verbatim — the old code hard-coded stagingUploadBytes = 0L.
-            assertEquals(28_672L, rec.stagingUploadBytes(),
+            // PCIe counters must be forwarded verbatim — the old code hard-coded stagingUploadBytes
+            // = 0L.
+            assertEquals(
+                    28_672L,
+                    rec.stagingUploadBytes(),
                     "stagingUploadBytes must never be hard-coded to 0");
             assertEquals(7, rec.pcieCopyCount());
             assertEquals(1, rec.pcieReadbackCopyCount());
@@ -82,22 +86,27 @@ final class LiveRendererPcieTelemetryTest {
         config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
 
-        try (ClientFramePipeline renderer = new ClientFramePipeline(
-                controller,
-                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
-                new TerrainCoordinator(),
-                StubShaderCompilerBackend::new,
-                System::nanoTime)) {
-            FrameTelemetryRecord active = renderer.buildTelemetryRecord(
-                    DebugViewMode.SHADED, 16.5, 1.25, 1280, 720, 300, 1024L, 3, 0, 0L);
+        try (ClientFramePipeline renderer =
+                new ClientFramePipeline(
+                        controller,
+                        TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
+                        new TerrainCoordinator(),
+                        StubShaderCompilerBackend::new,
+                        System::nanoTime)) {
+            FrameTelemetryRecord active =
+                    renderer.buildTelemetryRecord(
+                            DebugViewMode.SHADED, 16.5, 1.25, 1280, 720, 300, 1024L, 3, 0, 0L);
             assertEquals(300, active.residentSections());
             // No frame has been dispatched yet in a headless test, so the dispatched bound is 0 —
             // crucially NOT a copy of residentSections (the pre-FR-5 bug).
-            assertEquals(0, active.activeSectionSlotBound(),
+            assertEquals(
+                    0,
+                    active.activeSectionSlotBound(),
                     "activeSectionSlotBound must come from the dispatch path, not residentSections");
 
-            FrameTelemetryRecord off = renderer.buildTelemetryRecord(
-                    DebugViewMode.OFF, 16.5, 1.25, 1280, 720, 300, 0L, 0, 0, 0L);
+            FrameTelemetryRecord off =
+                    renderer.buildTelemetryRecord(
+                            DebugViewMode.OFF, 16.5, 1.25, 1280, 720, 300, 0L, 0, 0, 0L);
             // OFF frames dispatch nothing, so the resident count is the only meaningful bound.
             assertEquals(300, off.activeSectionSlotBound());
         }
@@ -112,20 +121,24 @@ final class LiveRendererPcieTelemetryTest {
         config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
 
-        try (ClientFramePipeline renderer = new ClientFramePipeline(
-                controller,
-                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
-                new TerrainCoordinator(),
-                StubShaderCompilerBackend::new,
-                System::nanoTime)) {
+        try (ClientFramePipeline renderer =
+                new ClientFramePipeline(
+                        controller,
+                        TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
+                        new TerrainCoordinator(),
+                        StubShaderCompilerBackend::new,
+                        System::nanoTime)) {
             renderer.onLevelRenderFrame(1280, 720);
 
             assertEquals(1, records.size());
             FrameTelemetryRecord rec = records.getFirst();
             assertEquals(renderer.residentSections(), rec.residentSections());
-            assertTrue(rec.activeSectionSlotBound() >= 0,
-                    "activeSectionSlotBound must be a real count, got " + rec.activeSectionSlotBound());
-            assertTrue(rec.activeSectionSlotBound() <= PrimId.MAX_RESIDENT_SECTIONS,
+            assertTrue(
+                    rec.activeSectionSlotBound() >= 0,
+                    "activeSectionSlotBound must be a real count, got "
+                            + rec.activeSectionSlotBound());
+            assertTrue(
+                    rec.activeSectionSlotBound() <= PrimId.MAX_RESIDENT_SECTIONS,
                     "activeSectionSlotBound exceeds hard ceiling: " + rec.activeSectionSlotBound());
         }
     }
@@ -139,17 +152,19 @@ final class LiveRendererPcieTelemetryTest {
         config.setViewMode(DebugViewMode.OFF, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
 
-        try (ClientFramePipeline renderer = new ClientFramePipeline(
-                controller,
-                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
-                new TerrainCoordinator(),
-                StubShaderCompilerBackend::new,
-                System::nanoTime)) {
+        try (ClientFramePipeline renderer =
+                new ClientFramePipeline(
+                        controller,
+                        TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
+                        new TerrainCoordinator(),
+                        StubShaderCompilerBackend::new,
+                        System::nanoTime)) {
             renderer.onLevelRenderFrame(1280, 720);
 
             assertEquals(1, records.size());
             FrameTelemetryRecord rec = records.getFirst();
-            // OFF frames stage nothing at all, so the counters must be exactly zero rather than stale.
+            // OFF frames stage nothing at all, so the counters must be exactly zero rather than
+            // stale.
             assertEquals(0L, rec.stagingUploadBytes());
             assertEquals(0, rec.pcieCopyCount());
             assertEquals(0, rec.pcieReadbackCopyCount());
@@ -178,12 +193,10 @@ final class LiveRendererPcieTelemetryTest {
                     }
 
                     @Override
-                    public void recordSpan(String spanName, long durationNanos) {
-                    }
+                    public void recordSpan(String spanName, long durationNanos) {}
 
                     @Override
-                    public void recordCounter(String counterName, long delta) {
-                    }
+                    public void recordCounter(String counterName, long delta) {}
                 };
             }
 

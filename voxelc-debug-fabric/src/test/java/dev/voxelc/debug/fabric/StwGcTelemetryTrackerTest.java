@@ -1,18 +1,19 @@
 package dev.voxelc.debug.fabric;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import java.lang.management.GarbageCollectorMXBean;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.management.ObjectName;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
- * Pure-Java L0 tests for {@link StwGcTelemetryTracker}: verifies strict STW-only collector filtering
- * (excluding {@code Concurrent} / {@code Cycles} beans) and immutable packed 64-bit ring slots.
+ * Pure-Java L0 tests for {@link StwGcTelemetryTracker}: verifies strict STW-only collector
+ * filtering (excluding {@code Concurrent} / {@code Cycles} beans) and immutable packed 64-bit ring
+ * slots.
  */
 final class StwGcTelemetryTrackerTest {
 
@@ -35,7 +36,8 @@ final class StwGcTelemetryTrackerTest {
         FakeGcBean concurrent = new FakeGcBean("G1 Concurrent GC");
         FakeGcBean zgcCycles = new FakeGcBean("ZGC Cycles");
 
-        StwGcTelemetryTracker tracker = new StwGcTelemetryTracker(List.of(young, concurrent, zgcCycles));
+        StwGcTelemetryTracker tracker =
+                new StwGcTelemetryTracker(List.of(young, concurrent, zgcCycles));
 
         // Concurrent GC firing 15 cycles must NOT affect STW counters or emit STW pause slots
         concurrent.count.addAndGet(15L);
@@ -65,12 +67,16 @@ final class StwGcTelemetryTrackerTest {
         assertEquals(38L, StwGcTelemetryTracker.unpackDurationMs(slot));
         assertEquals(1L, StwGcTelemetryTracker.unpackDeltaCount(slot));
 
-        // Pause occurring AFTER frame 101 Stage-2 start (before onEndWorldRender) must NOT be attributed to 101;
-        // sampleFrameIfNotSampled(101) skips, and frame 102's Stage-2 entry attributes the 130ms pause to frame 102!
+        // Pause occurring AFTER frame 101 Stage-2 start (before onEndWorldRender) must NOT be
+        // attributed to 101;
+        // sampleFrameIfNotSampled(101) skips, and frame 102's Stage-2 entry attributes the 130ms
+        // pause to frame 102!
         young.count.addAndGet(1L);
         young.timeMs.addAndGet(130L);
         tracker.sampleFrameIfNotSampled(101L);
-        assertEquals(1, tracker.snapshot(16).recentPackedSlots().length,
+        assertEquals(
+                1,
+                tracker.snapshot(16).recentPackedSlots().length,
                 "onWorldFrameCompleted must not steal mid-Stage-2 STW pauses away from the next frameIntervalMs");
         tracker.sampleFrame(102L);
         StwGcTelemetryTracker.Snapshot afterAligned = tracker.snapshot(16);
@@ -90,11 +96,34 @@ final class StwGcTelemetryTrackerTest {
             this.name = name;
         }
 
-        @Override public long getCollectionCount() { return count.get(); }
-        @Override public long getCollectionTime() { return timeMs.get(); }
-        @Override public String getName() { return name; }
-        @Override public boolean isValid() { return true; }
-        @Override public String[] getMemoryPoolNames() { return new String[0]; }
-        @Override public ObjectName getObjectName() { return null; }
+        @Override
+        public long getCollectionCount() {
+            return count.get();
+        }
+
+        @Override
+        public long getCollectionTime() {
+            return timeMs.get();
+        }
+
+        @Override
+        public String getName() {
+            return name;
+        }
+
+        @Override
+        public boolean isValid() {
+            return true;
+        }
+
+        @Override
+        public String[] getMemoryPoolNames() {
+            return new String[0];
+        }
+
+        @Override
+        public ObjectName getObjectName() {
+            return null;
+        }
     }
 }

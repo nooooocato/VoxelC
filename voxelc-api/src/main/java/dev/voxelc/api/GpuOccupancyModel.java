@@ -14,31 +14,252 @@ public final class GpuOccupancyModel {
      * Representative GPU compute architectures supported by static and live ISA occupancy analysis.
      */
     public enum ArchProfile {
-        PASCAL_SM61("sm_61", "NVIDIA Pascal (sm_61)", "NVIDIA", 32, 64, 32,
-                65_536, 4, 256, 0, 0, 1, 98_304, 256, false, 0, 0, 0, 0, true, false),
-        TURING_SM75("sm_75", "NVIDIA Turing (sm_75)", "NVIDIA", 32, 32, 16,
-                65_536, 4, 256, 0, 0, 1, 65_536, 256, false, 0, 0, 0, 0, true, false),
-        AMPERE_SM86("sm_86", "NVIDIA Ampere (sm_86)", "NVIDIA", 32, 48, 16,
-                65_536, 4, 256, 0, 0, 1, 102_400, 128, false, 0, 0, 0, 0, true, false),
-        ADA_SM89("sm_89", "NVIDIA Ada (sm_89)", "NVIDIA", 32, 48, 24,
-                65_536, 4, 256, 0, 0, 1, 102_400, 128, false, 0, 0, 0, 0, true, false),
-        BLACKWELL_SM120("sm_120", "NVIDIA Blackwell (sm_120)", "NVIDIA", 32, 48, 24,
-                65_536, 4, 256, 0, 0, 1, 102_400, 128, false, 0, 0, 0, 0, true, false),
-        RDNA2_GFX1030("gfx1030", "AMD RDNA 2 (gfx1030)", "AMD", 32, 32, 16,
-                0, 0, 0, 1_024, 8, 2, 65_536, 256, true, 0, 0, 96, 106, true, false),
-        RDNA3_GFX1100("gfx1100", "AMD RDNA 3 (gfx1100)", "AMD", 32, 32, 16,
-                0, 0, 0, 1_536, 24, 2, 65_536, 512, true, 0, 0, 96, 106, true, false),
+        PASCAL_SM61(
+                "sm_61",
+                "NVIDIA Pascal (sm_61)",
+                "NVIDIA",
+                32,
+                64,
+                32,
+                65_536,
+                4,
+                256,
+                0,
+                0,
+                1,
+                98_304,
+                256,
+                false,
+                0,
+                0,
+                0,
+                0,
+                true,
+                false),
+        TURING_SM75(
+                "sm_75",
+                "NVIDIA Turing (sm_75)",
+                "NVIDIA",
+                32,
+                32,
+                16,
+                65_536,
+                4,
+                256,
+                0,
+                0,
+                1,
+                65_536,
+                256,
+                false,
+                0,
+                0,
+                0,
+                0,
+                true,
+                false),
+        AMPERE_SM86(
+                "sm_86",
+                "NVIDIA Ampere (sm_86)",
+                "NVIDIA",
+                32,
+                48,
+                16,
+                65_536,
+                4,
+                256,
+                0,
+                0,
+                1,
+                102_400,
+                128,
+                false,
+                0,
+                0,
+                0,
+                0,
+                true,
+                false),
+        ADA_SM89(
+                "sm_89",
+                "NVIDIA Ada (sm_89)",
+                "NVIDIA",
+                32,
+                48,
+                24,
+                65_536,
+                4,
+                256,
+                0,
+                0,
+                1,
+                102_400,
+                128,
+                false,
+                0,
+                0,
+                0,
+                0,
+                true,
+                false),
+        BLACKWELL_SM120(
+                "sm_120",
+                "NVIDIA Blackwell (sm_120)",
+                "NVIDIA",
+                32,
+                48,
+                24,
+                65_536,
+                4,
+                256,
+                0,
+                0,
+                1,
+                102_400,
+                128,
+                false,
+                0,
+                0,
+                0,
+                0,
+                true,
+                false),
+        RDNA2_GFX1030(
+                "gfx1030",
+                "AMD RDNA 2 (gfx1030)",
+                "AMD",
+                32,
+                32,
+                16,
+                0,
+                0,
+                0,
+                1_024,
+                8,
+                2,
+                65_536,
+                256,
+                true,
+                0,
+                0,
+                96,
+                106,
+                true,
+                false),
+        RDNA3_GFX1100(
+                "gfx1100",
+                "AMD RDNA 3 (gfx1100)",
+                "AMD",
+                32,
+                32,
+                16,
+                0,
+                0,
+                0,
+                1_536,
+                24,
+                2,
+                65_536,
+                512,
+                true,
+                0,
+                0,
+                96,
+                106,
+                true,
+                false),
         /**
-         * Currently uses a static RDNA 3 baseline approximation pending live RDNA 4 dynamic-VGPR calibration.
+         * Currently uses a static RDNA 3 baseline approximation pending live RDNA 4 dynamic-VGPR
+         * calibration.
          */
-        RDNA4_GFX1200("gfx1200", "AMD RDNA 4 (gfx1200)", "AMD", 32, 32, 16,
-                0, 0, 0, 1_536, 24, 2, 65_536, 512, true, 0, 0, 96, 106, true, false),
-        GCN5_VEGA("gfx900", "AMD GCN 5 / Vega (gfx900)", "AMD", 64, 40, 16,
-                0, 0, 0, 256, 4, 4, 65_536, 256, true, 800, 16, 80, 102, true, false),
-        INTEL_XE_HPG("xe_hpg", "Intel Xe-HPG / Arc (xe_hpg)", "INTEL", 16, 128, 32,
-                0, 0, 0, 0, 0, 16, 65_536, 1_024, false, 0, 0, 0, 0, true, true),
-        UNMODELED("unmodeled", "Unmodeled GPU (raw stats only)", "OTHER", 32, 0, 0,
-                0, 0, 0, 0, 0, 0, 0, 0, false, 0, 0, 0, 0, false, false);
+        RDNA4_GFX1200(
+                "gfx1200",
+                "AMD RDNA 4 (gfx1200)",
+                "AMD",
+                32,
+                32,
+                16,
+                0,
+                0,
+                0,
+                1_536,
+                24,
+                2,
+                65_536,
+                512,
+                true,
+                0,
+                0,
+                96,
+                106,
+                true,
+                false),
+        GCN5_VEGA(
+                "gfx900",
+                "AMD GCN 5 / Vega (gfx900)",
+                "AMD",
+                64,
+                40,
+                16,
+                0,
+                0,
+                0,
+                256,
+                4,
+                4,
+                65_536,
+                256,
+                true,
+                800,
+                16,
+                80,
+                102,
+                true,
+                false),
+        INTEL_XE_HPG(
+                "xe_hpg",
+                "Intel Xe-HPG / Arc (xe_hpg)",
+                "INTEL",
+                16,
+                128,
+                32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                16,
+                65_536,
+                1_024,
+                false,
+                0,
+                0,
+                0,
+                0,
+                true,
+                true),
+        UNMODELED(
+                "unmodeled",
+                "Unmodeled GPU (raw stats only)",
+                "OTHER",
+                32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                false,
+                0,
+                0,
+                0,
+                0,
+                false,
+                false);
 
         private final String id;
         private final String displayName;
@@ -83,8 +304,7 @@ public final class GpuOccupancyModel {
                 int sgprSoftTarget,
                 int sgprArchCap,
                 boolean modeled,
-                boolean isIntelXe
-        ) {
+                boolean isIntelXe) {
             this.id = id;
             this.displayName = displayName;
             this.vendor = vendor;
@@ -196,19 +416,20 @@ public final class GpuOccupancyModel {
     /**
      * Computed occupancy breakdown for one kernel configuration on one {@link ArchProfile}.
      *
-     * @param profile           evaluated GPU architecture profile
+     * @param profile evaluated GPU architecture profile
      * @param activeBlocksPerCu resident workgroups (blocks) per SM/CU/subslice
-     * @param activeWarpsPerCu  resident warps/wavefronts per SM/CU/subslice
-     * @param maxWarpsPerCu     hardware maximum warps/wavefronts per SM/CU/subslice
-     * @param occupancyPct      theoretical occupancy percentage ({@code 0..100}, or {@code NaN} if unmodeled)
-     * @param limiter           dominant occupancy limiter ({@code "MaxWarps"}, {@code "LDS"}, {@code "Regs"},
-     *                          {@code "SGPR"}, {@code "MaxBlocks"}, {@code "OverLimit"}, {@code "Unmodeled"},
-     *                          or {@code "Invalid"})
-     * @param blocksByRegs      maximum resident blocks allowed by vector register / GRF usage
-     * @param blocksBySgpr      maximum resident blocks allowed by scalar register usage
-     * @param blocksByLds       maximum resident blocks allowed by shared memory / LDS usage
+     * @param activeWarpsPerCu resident warps/wavefronts per SM/CU/subslice
+     * @param maxWarpsPerCu hardware maximum warps/wavefronts per SM/CU/subslice
+     * @param occupancyPct theoretical occupancy percentage ({@code 0..100}, or {@code NaN} if
+     *     unmodeled)
+     * @param limiter dominant occupancy limiter ({@code "MaxWarps"}, {@code "LDS"}, {@code "Regs"},
+     *     {@code "SGPR"}, {@code "MaxBlocks"}, {@code "OverLimit"}, {@code "Unmodeled"}, or {@code
+     *     "Invalid"})
+     * @param blocksByRegs maximum resident blocks allowed by vector register / GRF usage
+     * @param blocksBySgpr maximum resident blocks allowed by scalar register usage
+     * @param blocksByLds maximum resident blocks allowed by shared memory / LDS usage
      * @param blocksByMaxBlocks hardware maximum resident blocks per SM/CU/subslice
-     * @param blocksByWarps     maximum resident blocks allowed by warp/wavefront slot capacity
+     * @param blocksByWarps maximum resident blocks allowed by warp/wavefront slot capacity
      */
     public record OccupancyResult(
             ArchProfile profile,
@@ -221,15 +442,15 @@ public final class GpuOccupancyModel {
             int blocksBySgpr,
             int blocksByLds,
             int blocksByMaxBlocks,
-            int blocksByWarps
-    ) {
+            int blocksByWarps) {
         public OccupancyResult {
             Objects.requireNonNull(profile, "profile");
             limiter = Objects.requireNonNullElse(limiter, "Unknown");
         }
 
         /**
-         * Formats a concise summary string (e.g. {@code "50.0% (4b, LDS)"} or {@code "N/A (unmodeled)"}).
+         * Formats a concise summary string (e.g. {@code "50.0% (4b, LDS)"} or {@code "N/A
+         * (unmodeled)"}).
          */
         public String formatCompact() {
             if (!profile.modeled() || "Unmodeled".equals(limiter)) {
@@ -238,23 +459,16 @@ public final class GpuOccupancyModel {
             if (maxWarpsPerCu <= 0 || activeBlocksPerCu < 0 || "Invalid".equals(limiter)) {
                 return "-";
             }
-            return String.format(Locale.ROOT, "%.1f%% (%db, %s)", occupancyPct, activeBlocksPerCu, limiter);
+            return String.format(
+                    Locale.ROOT, "%.1f%% (%db, %s)", occupancyPct, activeBlocksPerCu, limiter);
         }
     }
 
-    private GpuOccupancyModel() {
-    }
+    private GpuOccupancyModel() {}
 
-    /**
-     * Calculates theoretical compute occupancy using {@code profile}'s default subgroup width.
-     */
+    /** Calculates theoretical compute occupancy using {@code profile}'s default subgroup width. */
     public static OccupancyResult calculate(
-            ArchProfile profile,
-            int wgThreads,
-            int vgprs,
-            int sgprs,
-            long sharedMemBytes
-    ) {
+            ArchProfile profile, int wgThreads, int vgprs, int sgprs, long sharedMemBytes) {
         Objects.requireNonNull(profile, "profile");
         return calculate(profile, wgThreads, profile.waveSize(), vgprs, sgprs, sharedMemBytes);
     }
@@ -263,11 +477,12 @@ public final class GpuOccupancyModel {
      * Calculates theoretical compute occupancy using an explicit driver-reported subgroup width
      * {@code actualWaveSize} (supporting Wave32/Wave64 on AMD RDNA and SIMD8/16/32 on Intel Xe).
      *
-     * @param profile        target architecture profile
-     * @param wgThreads      workgroup thread count ({@code > 0})
-     * @param actualWaveSize driver-reported subgroup size ({@code <= 0} falls back to profile default)
-     * @param vgprs          vector registers or GRFs per thread/lane ({@code >= 0})
-     * @param sgprs          scalar registers per wavefront ({@code >= 0}; used on AMD)
+     * @param profile target architecture profile
+     * @param wgThreads workgroup thread count ({@code > 0})
+     * @param actualWaveSize driver-reported subgroup size ({@code <= 0} falls back to profile
+     *     default)
+     * @param vgprs vector registers or GRFs per thread/lane ({@code >= 0})
+     * @param sgprs scalar registers per wavefront ({@code >= 0}; used on AMD)
      * @param sharedMemBytes static/driver workgroup shared memory in bytes ({@code >= 0})
      * @return immutable {@link OccupancyResult}
      */
@@ -277,20 +492,21 @@ public final class GpuOccupancyModel {
             int actualWaveSize,
             int vgprs,
             int sgprs,
-            long sharedMemBytes
-    ) {
+            long sharedMemBytes) {
         Objects.requireNonNull(profile, "profile");
         if (!profile.modeled()) {
             return new OccupancyResult(profile, 0, 0, 0, Double.NaN, "Unmodeled", 0, 0, 0, 0, 0);
         }
         int wave = actualWaveSize > 0 ? actualWaveSize : profile.waveSize();
         if (wgThreads <= 0 || wave <= 0 || vgprs < 0 || sgprs < 0 || sharedMemBytes < 0L) {
-            return new OccupancyResult(profile, 0, 0, profile.maxWarpsPerCu(), 0.0, "Invalid", 0, 0, 0, 0, 0);
+            return new OccupancyResult(
+                    profile, 0, 0, profile.maxWarpsPerCu(), 0.0, "Invalid", 0, 0, 0, 0, 0);
         }
 
         int warpsPerBlock = ceilDiv(wgThreads, wave);
         if (warpsPerBlock > profile.maxWarpsPerCu()) {
-            return new OccupancyResult(profile, 0, 0, profile.maxWarpsPerCu(), 0.0, "OverLimit", 0, 0, 0, 0, 0);
+            return new OccupancyResult(
+                    profile, 0, 0, profile.maxWarpsPerCu(), 0.0, "OverLimit", 0, 0, 0, 0, 0);
         }
 
         int blocksByWarps = profile.maxWarpsPerCu() / warpsPerBlock;
@@ -298,14 +514,19 @@ public final class GpuOccupancyModel {
         int blocksByRegs = computeBlocksByRegs(profile, wave, warpsPerBlock, blocksByWarps, vgprs);
         int blocksBySgpr = computeBlocksBySgpr(profile, warpsPerBlock, blocksByWarps, sgprs);
 
-        long ldsPerBlock = sharedMemBytes > 0L ? ceilToLong(sharedMemBytes, profile.sharedAllocUnit()) : 0L;
-        int blocksByLds = ldsPerBlock > 0L
-                ? (int) Math.min(blocksByWarps, profile.maxSharedBytesPerCu() / ldsPerBlock)
-                : blocksByWarps;
+        long ldsPerBlock =
+                sharedMemBytes > 0L ? ceilToLong(sharedMemBytes, profile.sharedAllocUnit()) : 0L;
+        int blocksByLds =
+                ldsPerBlock > 0L
+                        ? (int) Math.min(blocksByWarps, profile.maxSharedBytesPerCu() / ldsPerBlock)
+                        : blocksByWarps;
 
-        int activeBlocks = Math.min(blocksByWarps,
-                Math.min(blocksByMaxBlocks,
-                        Math.min(blocksByRegs, Math.min(blocksBySgpr, blocksByLds))));
+        int activeBlocks =
+                Math.min(
+                        blocksByWarps,
+                        Math.min(
+                                blocksByMaxBlocks,
+                                Math.min(blocksByRegs, Math.min(blocksBySgpr, blocksByLds))));
         activeBlocks = Math.max(0, activeBlocks);
 
         int activeWarps = Math.min(profile.maxWarpsPerCu(), activeBlocks * warpsPerBlock);
@@ -344,9 +565,8 @@ public final class GpuOccupancyModel {
 
     /**
      * Resolves an {@link ArchProfile} by architecture id (e.g. {@code "sm_61"}, {@code "gfx1100"},
-     * {@code "xe_hpg"}, {@code "unmodeled"}) or enum name. Blank ids default to
-     * {@link ArchProfile#PASCAL_SM61}; unrecognized non-blank ids map to
-     * {@link ArchProfile#UNMODELED}.
+     * {@code "xe_hpg"}, {@code "unmodeled"}) or enum name. Blank ids default to {@link
+     * ArchProfile#PASCAL_SM61}; unrecognized non-blank ids map to {@link ArchProfile#UNMODELED}.
      */
     public static ArchProfile fromId(String id) {
         if (id == null || id.isBlank()) {
@@ -363,17 +583,29 @@ public final class GpuOccupancyModel {
 
     /**
      * Infers the matching {@link ArchProfile} from reported GPU name, PCI vendor ID, subgroup size,
-     * and maximum shared memory limit, returning {@link ArchProfile#UNMODELED} for Apple, mobile TBDR,
-     * software, or otherwise unmodeled GPUs instead of fabricating NVIDIA occupancy numbers.
+     * and maximum shared memory limit, returning {@link ArchProfile#UNMODELED} for Apple, mobile
+     * TBDR, software, or otherwise unmodeled GPUs instead of fabricating NVIDIA occupancy numbers.
      */
-    public static ArchProfile inferProfile(String gpuName, int vendorId, int subgroupSize, int maxSharedMemoryBytes) {
+    public static ArchProfile inferProfile(
+            String gpuName, int vendorId, int subgroupSize, int maxSharedMemoryBytes) {
         String lower = gpuName == null ? "" : gpuName.toLowerCase(Locale.ROOT);
-        if (vendorId == 0x10DE || lower.contains("nvidia") || lower.contains("geforce")
-                || lower.contains("quadro") || lower.contains("rtx") || lower.contains("gtx")) {
-            if (lower.contains("p100") || lower.contains("v100") || lower.contains("a100")
-                    || lower.contains("a30") || lower.contains("h100") || lower.contains("h200")
-                    || lower.contains("b100") || lower.contains("b200") || lower.contains("gb200")
-                    || lower.contains("hopper") || lower.contains("volta")) {
+        if (vendorId == 0x10DE
+                || lower.contains("nvidia")
+                || lower.contains("geforce")
+                || lower.contains("quadro")
+                || lower.contains("rtx")
+                || lower.contains("gtx")) {
+            if (lower.contains("p100")
+                    || lower.contains("v100")
+                    || lower.contains("a100")
+                    || lower.contains("a30")
+                    || lower.contains("h100")
+                    || lower.contains("h200")
+                    || lower.contains("b100")
+                    || lower.contains("b200")
+                    || lower.contains("gb200")
+                    || lower.contains("hopper")
+                    || lower.contains("volta")) {
                 return ArchProfile.UNMODELED;
             }
             if (lower.contains("rtx 50") || lower.contains("blackwell")) {
@@ -391,20 +623,36 @@ public final class GpuOccupancyModel {
             if (lower.contains("gtx 10") || lower.contains("titan x") || lower.contains("pascal")) {
                 return ArchProfile.PASCAL_SM61;
             }
-            return maxSharedMemoryBytes >= 100_000 ? ArchProfile.AMPERE_SM86 : ArchProfile.PASCAL_SM61;
+            return maxSharedMemoryBytes >= 100_000
+                    ? ArchProfile.AMPERE_SM86
+                    : ArchProfile.PASCAL_SM61;
         }
-        if (vendorId == 0x1002 || lower.contains("amd") || lower.contains("radeon") || lower.contains("radv")) {
-            if (lower.contains("rx 90") || lower.contains("rx 8") || lower.contains("rdna 4") || lower.contains("gfx12")) {
+        if (vendorId == 0x1002
+                || lower.contains("amd")
+                || lower.contains("radeon")
+                || lower.contains("radv")) {
+            if (lower.contains("rx 90")
+                    || lower.contains("rx 8")
+                    || lower.contains("rdna 4")
+                    || lower.contains("gfx12")) {
                 return ArchProfile.RDNA4_GFX1200;
             }
-            if (lower.contains("rx 7") || lower.contains("7900") || lower.contains("7800")
-                    || lower.contains("7700") || lower.contains("7600")
-                    || lower.contains("rdna 3") || lower.contains("gfx11")) {
+            if (lower.contains("rx 7")
+                    || lower.contains("7900")
+                    || lower.contains("7800")
+                    || lower.contains("7700")
+                    || lower.contains("7600")
+                    || lower.contains("rdna 3")
+                    || lower.contains("gfx11")) {
                 return ArchProfile.RDNA3_GFX1100;
             }
-            if (lower.contains("rx 6") || lower.contains("6900") || lower.contains("6800")
-                    || lower.contains("6700") || lower.contains("6600")
-                    || lower.contains("rdna 2") || lower.contains("gfx10")) {
+            if (lower.contains("rx 6")
+                    || lower.contains("6900")
+                    || lower.contains("6800")
+                    || lower.contains("6700")
+                    || lower.contains("6600")
+                    || lower.contains("rdna 2")
+                    || lower.contains("gfx10")) {
                 return ArchProfile.RDNA2_GFX1030;
             }
             if (lower.contains("vega") || lower.contains("gfx9")) {
@@ -413,13 +661,20 @@ public final class GpuOccupancyModel {
             return ArchProfile.RDNA3_GFX1100;
         }
         if (vendorId == 0x8086 || lower.contains("intel") || lower.contains("arc")) {
-            if (lower.contains("battlemage") || lower.contains("b580") || lower.contains("b570")
-                    || lower.contains("xe2") || lower.contains("lunar lake")) {
+            if (lower.contains("battlemage")
+                    || lower.contains("b580")
+                    || lower.contains("b570")
+                    || lower.contains("xe2")
+                    || lower.contains("lunar lake")) {
                 return ArchProfile.UNMODELED;
             }
-            if (lower.contains("arc") || lower.contains("xe") || lower.contains("alchemist")
-                    || lower.contains("a770") || lower.contains("a750")
-                    || lower.contains("a580") || lower.contains("a380")) {
+            if (lower.contains("arc")
+                    || lower.contains("xe")
+                    || lower.contains("alchemist")
+                    || lower.contains("a770")
+                    || lower.contains("a750")
+                    || lower.contains("a580")
+                    || lower.contains("a380")) {
                 return ArchProfile.INTEL_XE_HPG;
             }
             return ArchProfile.UNMODELED;
@@ -428,12 +683,7 @@ public final class GpuOccupancyModel {
     }
 
     private static int computeBlocksByRegs(
-            ArchProfile profile,
-            int actualWave,
-            int warpsPerBlock,
-            int blocksByWarps,
-            int vgprs
-    ) {
+            ArchProfile profile, int actualWave, int warpsPerBlock, int blocksByWarps, int vgprs) {
         if (vgprs <= 0) {
             return blocksByWarps;
         }
@@ -447,7 +697,8 @@ public final class GpuOccupancyModel {
                 return blocksByWarps;
             }
             int warpsPerSubPart = (profile.regFilePerCu() / profile.subPartitions()) / regsPerWarp;
-            int maxWarpsByRegs = Math.min(profile.maxWarpsPerCu(), warpsPerSubPart * profile.subPartitions());
+            int maxWarpsByRegs =
+                    Math.min(profile.maxWarpsPerCu(), warpsPerSubPart * profile.subPartitions());
             return maxWarpsByRegs / warpsPerBlock;
         }
         int vgprCostPerWave;
@@ -460,13 +711,15 @@ public final class GpuOccupancyModel {
         if (vgprCostPerWave <= 0) {
             return blocksByWarps;
         }
-        int maxWavesPerSimd = Math.min(
-                profile.maxWarpsPerCu() / profile.simdsPerCu(),
-                profile.vgprsPerSimd() / vgprCostPerWave);
+        int maxWavesPerSimd =
+                Math.min(
+                        profile.maxWarpsPerCu() / profile.simdsPerCu(),
+                        profile.vgprsPerSimd() / vgprCostPerWave);
         return (maxWavesPerSimd * profile.simdsPerCu()) / warpsPerBlock;
     }
 
-    private static int computeBlocksBySgpr(ArchProfile profile, int warpsPerBlock, int blocksByWarps, int sgprs) {
+    private static int computeBlocksBySgpr(
+            ArchProfile profile, int warpsPerBlock, int blocksByWarps, int sgprs) {
         if (!profile.hasSgpr() || sgprs <= 0) {
             return blocksByWarps;
         }
@@ -477,9 +730,10 @@ public final class GpuOccupancyModel {
             return blocksByWarps;
         }
         int allocSgprs = ceilToInt(sgprs, profile.sgprAllocUnit());
-        int maxWavesPerSimd = Math.min(
-                profile.maxWarpsPerCu() / profile.simdsPerCu(),
-                profile.sgprsPerSimd() / allocSgprs);
+        int maxWavesPerSimd =
+                Math.min(
+                        profile.maxWarpsPerCu() / profile.simdsPerCu(),
+                        profile.sgprsPerSimd() / allocSgprs);
         return (maxWavesPerSimd * profile.simdsPerCu()) / warpsPerBlock;
     }
 

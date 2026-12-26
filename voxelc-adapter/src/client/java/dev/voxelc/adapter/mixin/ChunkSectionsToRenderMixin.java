@@ -27,8 +27,7 @@ public abstract class ChunkSectionsToRenderMixin {
             GpuSampler sampler,
             GpuTextureView lightmap,
             boolean useOutline,
-            CallbackInfo ci
-    ) {
+            CallbackInfo ci) {
         if (ClientFrameLifecycleBridge.isVanillaTerrainRenderSuppressed()) {
             ci.cancel();
         }
@@ -41,8 +40,7 @@ public abstract class ChunkSectionsToRenderMixin {
             OitRenderPassProvider.Parameters params,
             GpuTextureView lightmap,
             GpuTextureView depth,
-            CallbackInfo ci
-    ) {
+            CallbackInfo ci) {
         if (ClientFrameLifecycleBridge.isVanillaTerrainRenderSuppressed()) {
             ci.cancel();
         }

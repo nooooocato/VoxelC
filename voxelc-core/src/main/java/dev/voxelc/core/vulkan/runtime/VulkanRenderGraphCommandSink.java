@@ -25,8 +25,8 @@ import org.lwjgl.vulkan.VkImageSubresourceRange;
 
 /**
  * Reusable zero-allocation {@link RenderGraphCommandSink} backed by live LWJGL Vulkan commands,
- * {@link Sync2BarrierEmitter} ({@code -> VulkanSync2::cmdPipelineBarrier2}), and
- * {@link VulkanFrameDescriptorBinder}.
+ * {@link Sync2BarrierEmitter} ({@code -> VulkanSync2::cmdPipelineBarrier2}), and {@link
+ * VulkanFrameDescriptorBinder}.
  */
 final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
 
@@ -35,7 +35,8 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
     private final ByteBuffer frameUniformsUploadScratch =
             ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     private final ByteBuffer skyCloudFallbackScratch =
-            ByteBuffer.allocateDirect(SkyAndCloudUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+            ByteBuffer.allocateDirect(SkyAndCloudUniformsLayout.BYTE_SIZE)
+                    .order(ByteOrder.LITTLE_ENDIAN);
     private final float[] camMatScratch = new float[16];
     private final float[] invCamMatScratch = new float[16];
     private VulkanFrameExecutor.FrameRecordContext ctx;
@@ -55,8 +56,7 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
             boolean dispatchSkyClouds,
             boolean hasVanillaSolidSeed,
             HandTileRoi handTileRoi,
-            Runnable preBarrierTransfers
-    ) {
+            Runnable preBarrierTransfers) {
         this.ctx = ctx;
         this.frameUniformsBytes = frameUniformsBytes;
         this.shadingUniformsBytes = shadingUniformsBytes;
@@ -74,16 +74,40 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
 
     @Override
     public void emitSync2Barriers(
-            int bufCount, long[] bufHandles, long[] bufSrcStage, long[] bufSrcAccess,
-            long[] bufDstStage, long[] bufDstAccess,
-            int imgCount, long[] imgHandles, long[] imgSrcStage, long[] imgSrcAccess,
-            long[] imgDstStage, long[] imgDstAccess, int[] imgOldLayout, int[] imgNewLayout,
-            int[] imgMipLevels, int[] imgAspectMasks) {
+            int bufCount,
+            long[] bufHandles,
+            long[] bufSrcStage,
+            long[] bufSrcAccess,
+            long[] bufDstStage,
+            long[] bufDstAccess,
+            int imgCount,
+            long[] imgHandles,
+            long[] imgSrcStage,
+            long[] imgSrcAccess,
+            long[] imgDstStage,
+            long[] imgDstAccess,
+            int[] imgOldLayout,
+            int[] imgNewLayout,
+            int[] imgMipLevels,
+            int[] imgAspectMasks) {
         barrierEmitter.emitFromArrays(
                 ctx.cmd(),
-                bufCount, bufHandles, bufSrcStage, bufSrcAccess, bufDstStage, bufDstAccess,
-                imgCount, imgHandles, imgSrcStage, imgSrcAccess, imgDstStage, imgDstAccess,
-                imgOldLayout, imgNewLayout, imgMipLevels, imgAspectMasks);
+                bufCount,
+                bufHandles,
+                bufSrcStage,
+                bufSrcAccess,
+                bufDstStage,
+                bufDstAccess,
+                imgCount,
+                imgHandles,
+                imgSrcStage,
+                imgSrcAccess,
+                imgDstStage,
+                imgDstAccess,
+                imgOldLayout,
+                imgNewLayout,
+                imgMipLevels,
+                imgAspectMasks);
     }
 
     private boolean activePassLabelOpen;
@@ -121,37 +145,70 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
         }
         if (!isHand) {
             runtime.flushPendingUploads(ctx.cmd(), runtime.activeFrameIndex());
-            ByteBuffer patchedFrame = patchFrameFlags(
-                    frameUniformsBytes, frameUniformsUploadScratch, dispatchSkyClouds, hasVanillaSolidSeed, null);
+            ByteBuffer patchedFrame =
+                    patchFrameFlags(
+                            frameUniformsBytes,
+                            frameUniformsUploadScratch,
+                            dispatchSkyClouds,
+                            hasVanillaSolidSeed,
+                            null);
             runtime.writeBufferOrUpdate(
-                    ctx.cmd(), runtime.activeRingBuffer(EngineGraphResource.U_FRAME, false), 0L, patchedFrame);
+                    ctx.cmd(),
+                    runtime.activeRingBuffer(EngineGraphResource.U_FRAME, false),
+                    0L,
+                    patchedFrame);
             runtime.writeBufferOrUpdate(
-                    ctx.cmd(), runtime.activeRingBuffer(EngineGraphResource.U_SHADING, false), 0L, shadingUniformsBytes);
-            ByteBuffer skyUpload = resolveSkyCloudUniformsUpload(skyCloudUniformsBytes, frameUniformsBytes);
+                    ctx.cmd(),
+                    runtime.activeRingBuffer(EngineGraphResource.U_SHADING, false),
+                    0L,
+                    shadingUniformsBytes);
+            ByteBuffer skyUpload =
+                    resolveSkyCloudUniformsUpload(skyCloudUniformsBytes, frameUniformsBytes);
             runtime.writeBufferOrUpdate(
-                    ctx.cmd(), runtime.activeRingBuffer(EngineGraphResource.U_SKY_CLOUD, false), 0L, skyUpload);
+                    ctx.cmd(),
+                    runtime.activeRingBuffer(EngineGraphResource.U_SKY_CLOUD, false),
+                    0L,
+                    skyUpload);
             VK10.vkCmdFillBuffer(
-                    ctx.cmd(), ctx.table().bufferHandle(EngineGraphResource.OCCLUDED_LIST.ordinal()), 0L, Integer.BYTES, 0);
-            long visBitsBuf = ctx.table().handle(EngineGraphResource.SECTION_VISIBLE_BITS.ordinal());
+                    ctx.cmd(),
+                    ctx.table().bufferHandle(EngineGraphResource.OCCLUDED_LIST.ordinal()),
+                    0L,
+                    Integer.BYTES,
+                    0);
+            long visBitsBuf =
+                    ctx.table().handle(EngineGraphResource.SECTION_VISIBLE_BITS.ordinal());
             long fallbackBuf = runtime.fallbackStorageBufferHandle();
             if (visBitsBuf != 0L && visBitsBuf != fallbackBuf) {
-                VK10.vkCmdFillBuffer(ctx.cmd(), visBitsBuf, 0L, VmaVulkanRuntime.SECTION_VISIBLE_BITS_BYTES, 0);
+                VK10.vkCmdFillBuffer(
+                        ctx.cmd(), visBitsBuf, 0L, VmaVulkanRuntime.SECTION_VISIBLE_BITS_BYTES, 0);
             }
         } else {
-            ByteBuffer patchedHandFrame = patchFrameFlags(
-                    frameUniformsBytes, frameUniformsUploadScratch, false, false, handTileRoi);
+            ByteBuffer patchedHandFrame =
+                    patchFrameFlags(
+                            frameUniformsBytes,
+                            frameUniformsUploadScratch,
+                            false,
+                            false,
+                            handTileRoi);
             runtime.writeBufferOrUpdate(
-                    ctx.cmd(), runtime.activeRingBuffer(EngineGraphResource.U_FRAME, true), 0L, patchedHandFrame);
+                    ctx.cmd(),
+                    runtime.activeRingBuffer(EngineGraphResource.U_FRAME, true),
+                    0L,
+                    patchedHandFrame);
             runtime.writeBufferOrUpdate(
-                    ctx.cmd(), runtime.activeRingBuffer(EngineGraphResource.U_SHADING, true), 0L, shadingUniformsBytes);
+                    ctx.cmd(),
+                    runtime.activeRingBuffer(EngineGraphResource.U_SHADING, true),
+                    0L,
+                    shadingUniformsBytes);
         }
         runtime.markViewportImagesInitialized();
-        runtime.globalDescriptorSet().updateAndBind(
-                ctx.cmd(),
-                ctx.pipelines().globalPipelineLayout(),
-                runtime.activeUniformSlot(),
-                isHand,
-                ctx.table());
+        runtime.globalDescriptorSet()
+                .updateAndBind(
+                        ctx.cmd(),
+                        ctx.pipelines().globalPipelineLayout(),
+                        runtime.activeUniformSlot(),
+                        isHand,
+                        ctx.table());
     }
 
     static ByteBuffer patchFrameFlags(
@@ -163,19 +220,22 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
         dstScratch.clear();
         dstScratch.put(0, src, src.position(), FrameUniformsLayout.BYTE_SIZE);
         int flagOff = FrameUniformsLayout.OFFSET_BIN_AND_DEBUG + 8;
-        int patchedFlags = FrameFlagBit.CLOUD_LAYER_ACTIVE.set(dstScratch.getInt(flagOff), cloudLayerActive);
+        int patchedFlags =
+                FrameFlagBit.CLOUD_LAYER_ACTIVE.set(dstScratch.getInt(flagOff), cloudLayerActive);
         patchedFlags = FrameFlagBit.VANILLA_SOLID_FALLBACK.set(patchedFlags, vanillaSolidFallback);
         patchedFlags = FrameFlagBit.TILE_ROI_ACTIVE.set(patchedFlags, roi != null);
         if (roi != null) {
             dstScratch.putInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS, roi.packedMin());
-            dstScratch.putInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 4, roi.packedMax());
+            dstScratch.putInt(
+                    FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 4, roi.packedMax());
         }
         dstScratch.putInt(flagOff, patchedFlags);
         dstScratch.position(0).limit(FrameUniformsLayout.BYTE_SIZE);
         return dstScratch;
     }
 
-    private ByteBuffer resolveSkyCloudUniformsUpload(ByteBuffer providedSkyBytes, ByteBuffer frameBytes) {
+    private ByteBuffer resolveSkyCloudUniformsUpload(
+            ByteBuffer providedSkyBytes, ByteBuffer frameBytes) {
         if (providedSkyBytes != null) {
             return providedSkyBytes;
         }
@@ -186,26 +246,30 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
 
     private static void emitFallbackImageInitBarrier(VkCommandBuffer cmd, long image) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkImageMemoryBarrier2.Buffer imgBarrier = VkImageMemoryBarrier2.calloc(1, stack)
-                    .sType(VK13.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2)
-                    .srcStageMask(VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT)
-                    .srcAccessMask(0L)
-                    .dstStageMask(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
-                    .dstAccessMask(VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT)
-                    .oldLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED)
-                    .newLayout(VK10.VK_IMAGE_LAYOUT_GENERAL)
-                    .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
-                    .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
-                    .image(image);
-            imgBarrier.get(0).subresourceRange()
+            VkImageMemoryBarrier2.Buffer imgBarrier =
+                    VkImageMemoryBarrier2.calloc(1, stack)
+                            .sType(VK13.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2)
+                            .srcStageMask(VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT)
+                            .srcAccessMask(0L)
+                            .dstStageMask(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
+                            .dstAccessMask(VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT)
+                            .oldLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED)
+                            .newLayout(VK10.VK_IMAGE_LAYOUT_GENERAL)
+                            .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                            .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                            .image(image);
+            imgBarrier
+                    .get(0)
+                    .subresourceRange()
                     .aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
                     .baseMipLevel(0)
                     .levelCount(1)
                     .baseArrayLayer(0)
                     .layerCount(1);
-            VkDependencyInfo dep = VkDependencyInfo.calloc(stack)
-                    .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
-                    .pImageMemoryBarriers(imgBarrier);
+            VkDependencyInfo dep =
+                    VkDependencyInfo.calloc(stack)
+                            .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
+                            .pImageMemoryBarriers(imgBarrier);
             VulkanSync2.cmdPipelineBarrier2(cmd, dep);
         }
     }
@@ -222,38 +286,74 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkBufferCopy.Buffer copy = VkBufferCopy.calloc(2, stack);
             copy.get(0).srcOffset(0L).dstOffset(Integer.BYTES).size(Integer.BYTES);
-            copy.get(1).srcOffset(4L * Integer.BYTES).dstOffset(5L * Integer.BYTES).size(Integer.BYTES);
+            copy.get(1)
+                    .srcOffset(4L * Integer.BYTES)
+                    .dstOffset(5L * Integer.BYTES)
+                    .size(Integer.BYTES);
             VK10.vkCmdCopyBuffer(ctx.cmd(), setupCountBuf, setupCountBuf, copy);
             VK10.vkCmdFillBuffer(ctx.cmd(), tileCountsBuf, 0L, bin0ByteSize, 0);
 
             ByteBuffer phase2Mode = stack.malloc(Integer.BYTES);
             phase2Mode.putInt(0, 2);
-            VK10.vkCmdUpdateBuffer(ctx.cmd(), uFrameBuf,
-                    FrameUniformsLayout.OFFSET_HIZ_PARAMS, phase2Mode);
+            VK10.vkCmdUpdateBuffer(
+                    ctx.cmd(), uFrameBuf, FrameUniformsLayout.OFFSET_HIZ_PARAMS, phase2Mode);
 
             ByteBuffer zeroDispatch = stack.malloc(16);
             zeroDispatch.putInt(0, 0).putInt(4, 1).putInt(8, 1).putInt(12, 0);
             VK10.vkCmdUpdateBuffer(ctx.cmd(), indirectBuf, 0L, zeroDispatch);
-            VK10.vkCmdUpdateBuffer(ctx.cmd(), indirectBuf,
-                    VulkanFrameExecutor.indirectRasterLarrabeeCutoutOffset(vr.sizing().hiZMipCount()), zeroDispatch);
-            VK10.vkCmdUpdateBuffer(ctx.cmd(), indirectBuf,
-                    VulkanFrameExecutor.indirectRasterMicroCutoutOffset(vr.sizing().hiZMipCount()), zeroDispatch);
+            VK10.vkCmdUpdateBuffer(
+                    ctx.cmd(),
+                    indirectBuf,
+                    VulkanFrameExecutor.indirectRasterLarrabeeCutoutOffset(
+                            vr.sizing().hiZMipCount()),
+                    zeroDispatch);
+            VK10.vkCmdUpdateBuffer(
+                    ctx.cmd(),
+                    indirectBuf,
+                    VulkanFrameExecutor.indirectRasterMicroCutoutOffset(vr.sizing().hiZMipCount()),
+                    zeroDispatch);
             VK10.vkCmdUpdateBuffer(ctx.cmd(), indirectBuf, 32L, zeroDispatch);
-            VK10.vkCmdUpdateBuffer(ctx.cmd(), indirectBuf, VulkanFrameExecutor.hiZBuildIndirectOffset(0), zeroDispatch);
-            VK10.vkCmdUpdateBuffer(ctx.cmd(), indirectBuf, VulkanFrameExecutor.hiZBuildIndirectOffset(1), zeroDispatch);
+            VK10.vkCmdUpdateBuffer(
+                    ctx.cmd(),
+                    indirectBuf,
+                    VulkanFrameExecutor.hiZBuildIndirectOffset(0),
+                    zeroDispatch);
+            VK10.vkCmdUpdateBuffer(
+                    ctx.cmd(),
+                    indirectBuf,
+                    VulkanFrameExecutor.hiZBuildIndirectOffset(1),
+                    zeroDispatch);
         }
     }
 
     @Override
     public void fastClearColorAndDepth(long colorImage, long depthImage) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkClearColorValue zeroClear = VkClearColorValue.calloc(stack)
-                    .float32(0, 0.0f).float32(1, 0.0f).float32(2, 0.0f).float32(3, 0.0f);
-            VkImageSubresourceRange range = VkImageSubresourceRange.calloc(stack)
-                    .aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
-                    .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
-            VK10.vkCmdClearColorImage(ctx.cmd(), colorImage, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, zeroClear, range);
-            VK10.vkCmdClearColorImage(ctx.cmd(), depthImage, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, zeroClear, range);
+            VkClearColorValue zeroClear =
+                    VkClearColorValue.calloc(stack)
+                            .float32(0, 0.0f)
+                            .float32(1, 0.0f)
+                            .float32(2, 0.0f)
+                            .float32(3, 0.0f);
+            VkImageSubresourceRange range =
+                    VkImageSubresourceRange.calloc(stack)
+                            .aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                            .baseMipLevel(0)
+                            .levelCount(1)
+                            .baseArrayLayer(0)
+                            .layerCount(1);
+            VK10.vkCmdClearColorImage(
+                    ctx.cmd(),
+                    colorImage,
+                    VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    zeroClear,
+                    range);
+            VK10.vkCmdClearColorImage(
+                    ctx.cmd(),
+                    depthImage,
+                    VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    zeroClear,
+                    range);
         }
     }
 
@@ -267,17 +367,20 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
         VulkanComputePipelineSet.PassPipeline p = ctx.pipelines().get(passId);
         try (MemoryStack stack = MemoryStack.stackPush()) {
             IntBuffer pc = stack.ints(p0, p1);
-            VK10.vkCmdPushConstants(ctx.cmd(), p.pipelineLayout(), VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0, pc);
+            VK10.vkCmdPushConstants(
+                    ctx.cmd(), p.pipelineLayout(), VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0, pc);
         }
     }
 
     @Override
-    public void pushConstants6i(ComputePassId passId, int p0, int p1, int p2, int p3, int p4, int p5) {
+    public void pushConstants6i(
+            ComputePassId passId, int p0, int p1, int p2, int p3, int p4, int p5) {
         VulkanComputePipelineSet.PassPipeline p = ctx.pipelines().get(passId);
         try (MemoryStack stack = MemoryStack.stackPush()) {
             IntBuffer pc = stack.mallocInt(6);
             pc.put(0, p0).put(1, p1).put(2, p2).put(3, p3).put(4, p4).put(5, p5);
-            VK10.vkCmdPushConstants(ctx.cmd(), p.pipelineLayout(), VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0, pc);
+            VK10.vkCmdPushConstants(
+                    ctx.cmd(), p.pipelineLayout(), VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0, pc);
         }
     }
 

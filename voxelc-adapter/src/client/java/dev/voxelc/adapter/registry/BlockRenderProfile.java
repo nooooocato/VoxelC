@@ -1,21 +1,23 @@
 package dev.voxelc.adapter.registry;
 
-import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.schema.layout.QuadDirection;
 
 /**
  * Immutable flat rendering capability descriptor for a {@code BlockState}, replacing scattered
  * block-type {@code if} chains across extraction and material resolution.
  *
- * @param streamRoute     target VoxelC geometry stream
- * @param renderLayer     {@link GeneralQuadLayout#LAYER_OPAQUE}, {@code LAYER_CUTOUT}, or {@code LAYER_TRANSLUCENT}
- * @param tintChannel     per-biome tint channel classification
- * @param emissive        whether the block emits light ({@code getLightEmission() > 0})
- * @param castsAo         whether the block casts ambient occlusion onto neighboring faces
- * @param lightPermeable  whether sky/block light passes through the block
+ * @param streamRoute target VoxelC geometry stream
+ * @param renderLayer {@link GeneralQuadLayout#LAYER_OPAQUE}, {@code LAYER_CUTOUT}, or {@code
+ *     LAYER_TRANSLUCENT}
+ * @param tintChannel per-biome tint channel classification
+ * @param emissive whether the block emits light ({@code getLightEmission() > 0})
+ * @param castsAo whether the block casts ambient occlusion onto neighboring faces
+ * @param lightPermeable whether sky/block light passes through the block
  * @param hasRandomOffset whether the block uses per-coordinate random model offsets (flowers/grass)
- * @param cutoutLodTagOverride optional explicit {@code cutoutLodTag} override ({@code -1 = auto}, {@code 0..7})
+ * @param cutoutLodTagOverride optional explicit {@code cutoutLodTag} override ({@code -1 = auto},
+ *     {@code 0..7})
  */
 public record BlockRenderProfile(
         StreamRoute streamRoute,
@@ -25,10 +27,12 @@ public record BlockRenderProfile(
         boolean castsAo,
         boolean lightPermeable,
         boolean hasRandomOffset,
-        int cutoutLodTagOverride
-) {
+        int cutoutLodTagOverride) {
 
-    /** Creates a profile with automatic physical Cutout LOD classification ({@code cutoutLodTagOverride = -1}). */
+    /**
+     * Creates a profile with automatic physical Cutout LOD classification ({@code
+     * cutoutLodTagOverride = -1}).
+     */
     public BlockRenderProfile(
             StreamRoute streamRoute,
             int renderLayer,
@@ -36,15 +40,29 @@ public record BlockRenderProfile(
             boolean emissive,
             boolean castsAo,
             boolean lightPermeable,
-            boolean hasRandomOffset
-    ) {
-        this(streamRoute, renderLayer, tintChannel, emissive, castsAo, lightPermeable, hasRandomOffset, -1);
+            boolean hasRandomOffset) {
+        this(
+                streamRoute,
+                renderLayer,
+                tintChannel,
+                emissive,
+                castsAo,
+                lightPermeable,
+                hasRandomOffset,
+                -1);
     }
 
     /** Canonical air profile. */
-    public static final BlockRenderProfile AIR = new BlockRenderProfile(
-            StreamRoute.AIR, GeneralQuadLayout.LAYER_OPAQUE, TintChannel.NONE,
-            false, false, true, false, -1);
+    public static final BlockRenderProfile AIR =
+            new BlockRenderProfile(
+                    StreamRoute.AIR,
+                    GeneralQuadLayout.LAYER_OPAQUE,
+                    TintChannel.NONE,
+                    false,
+                    false,
+                    true,
+                    false,
+                    -1);
 
     /** Geometry stream routing bucket. */
     public enum StreamRoute {

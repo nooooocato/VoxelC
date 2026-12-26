@@ -1,5 +1,8 @@
 package dev.voxelc.debug.core.trace;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -9,9 +12,6 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
  * L0 unit tests for the {@code L1.5} {@code .vctrace} binary codec, built-in stress scenarios,
  * headless {@link StreamingTraceReplayer}, and {@link StreamingTraceCli}.
@@ -20,8 +20,8 @@ final class StreamingTraceReplayerTest {
 
     @Test
     void binaryCodecRoundTripsTraceLosslessly(@TempDir Path tempDir) throws Exception {
-        StreamingTrace original = StreamingTraceScenarios.create(
-                StreamingTraceScenarios.HIGH_RD_FLIGHT, 8, 20, 42L);
+        StreamingTrace original =
+                StreamingTraceScenarios.create(StreamingTraceScenarios.HIGH_RD_FLIGHT, 8, 20, 42L);
         Path file = tempDir.resolve("sample.vctrace");
         StreamingTraceCodec.write(file, original);
 
@@ -37,10 +37,16 @@ final class StreamingTraceReplayerTest {
             StreamingTraceReplayer.ReplayMetrics m = StreamingTraceReplayer.replay(trace);
 
             assertTrue(m.passed(), "Scenario " + name + " must pass invariants: " + m.toJson());
-            assertEquals(0, m.inFrustumLod0Evictions(),
+            assertEquals(
+                    0,
+                    m.inFrustumLod0Evictions(),
                     "Scenario " + name + " must NEVER evict visible in-frustum LOD 0 sections");
-            assertTrue(m.totalUploads() > 0, "Scenario " + name + " must upload sections into VmaRegionArena");
-            assertTrue(m.peakResidentSections() > 0, "Scenario " + name + " must populate resident sections");
+            assertTrue(
+                    m.totalUploads() > 0,
+                    "Scenario " + name + " must upload sections into VmaRegionArena");
+            assertTrue(
+                    m.peakResidentSections() > 0,
+                    "Scenario " + name + " must populate resident sections");
         }
     }
 
@@ -51,31 +57,33 @@ final class StreamingTraceReplayerTest {
 
         ByteArrayOutputStream out1 = new ByteArrayOutputStream();
         ByteArrayOutputStream err1 = new ByteArrayOutputStream();
-        int rc1 = StreamingTraceCli.run(
-                new String[]{
-                        "--scenario", "light_grid_pressure",
-                        "--rd", "12",
-                        "--ticks", "60",
-                        "--export", traceFile.toString(),
-                        "--append-tsv", tsvFile.toString(),
-                        "--label", "baseline"
-                },
-                new PrintStream(out1, true, StandardCharsets.UTF_8),
-                new PrintStream(err1, true, StandardCharsets.UTF_8));
+        int rc1 =
+                StreamingTraceCli.run(
+                        new String[] {
+                            "--scenario", "light_grid_pressure",
+                            "--rd", "12",
+                            "--ticks", "60",
+                            "--export", traceFile.toString(),
+                            "--append-tsv", tsvFile.toString(),
+                            "--label", "baseline"
+                        },
+                        new PrintStream(out1, true, StandardCharsets.UTF_8),
+                        new PrintStream(err1, true, StandardCharsets.UTF_8));
         assertEquals(0, rc1, "CLI export+replay must return 0; stderr=" + err1);
         assertTrue(Files.isRegularFile(traceFile), "Exported .vctrace must exist");
         assertTrue(out1.toString(StandardCharsets.UTF_8).contains("\"passed\":true"));
 
         ByteArrayOutputStream out2 = new ByteArrayOutputStream();
         ByteArrayOutputStream err2 = new ByteArrayOutputStream();
-        int rc2 = StreamingTraceCli.run(
-                new String[]{
-                        "--trace", traceFile.toString(),
-                        "--append-tsv", tsvFile.toString(),
-                        "--label", "from_disk"
-                },
-                new PrintStream(out2, true, StandardCharsets.UTF_8),
-                new PrintStream(err2, true, StandardCharsets.UTF_8));
+        int rc2 =
+                StreamingTraceCli.run(
+                        new String[] {
+                            "--trace", traceFile.toString(),
+                            "--append-tsv", tsvFile.toString(),
+                            "--label", "from_disk"
+                        },
+                        new PrintStream(out2, true, StandardCharsets.UTF_8),
+                        new PrintStream(err2, true, StandardCharsets.UTF_8));
         assertEquals(0, rc2, "CLI disk replay must return 0; stderr=" + err2);
 
         List<String> lines = Files.readAllLines(tsvFile, StandardCharsets.UTF_8);

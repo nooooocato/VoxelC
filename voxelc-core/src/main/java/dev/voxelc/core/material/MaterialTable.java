@@ -3,16 +3,15 @@ package dev.voxelc.core.material;
 import dev.voxelc.api.contract.PackedTextureHandle;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
-
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
 /**
- * Global {@code MaterialEntry} (32B) and {@code MaterialVariant} (24B) table with weighted GCD expansion
- * ({@code <= 64} variants), D4 Jacobian classification, and clean reset on resource-pack reload
- * (Spec Sections 2.6, 4.2, and 5.2.7).
+ * Global {@code MaterialEntry} (32B) and {@code MaterialVariant} (24B) table with weighted GCD
+ * expansion ({@code <= 64} variants), D4 Jacobian classification, and clean reset on resource-pack
+ * reload (Spec Sections 2.6, 4.2, and 5.2.7).
  */
 public final class MaterialTable {
 
@@ -22,21 +21,23 @@ public final class MaterialTable {
     /**
      * Input variant specification with positive selection weight.
      *
-     * @param uvMinU         minimum atlas/sprite U
-     * @param uvMinV         minimum atlas/sprite V
-     * @param uvMaxU         maximum atlas/sprite U
-     * @param uvMaxV         maximum atlas/sprite V
-     * @param uvTransform    packed D4 UV transform
-     * @param colorTexHandle packed Tier A/B color texture handle (use {@link MaterialEntryLayout#packTierBHandle}
-     *                       or {@link MaterialEntryLayout#packTierAHandle})
-     * @param weight         positive selection weight ({@code >= 1})
+     * @param uvMinU minimum atlas/sprite U
+     * @param uvMinV minimum atlas/sprite V
+     * @param uvMaxU maximum atlas/sprite U
+     * @param uvMaxV maximum atlas/sprite V
+     * @param uvTransform packed D4 UV transform
+     * @param colorTexHandle packed Tier A/B color texture handle (use {@link
+     *     MaterialEntryLayout#packTierBHandle} or {@link MaterialEntryLayout#packTierAHandle})
+     * @param weight positive selection weight ({@code >= 1})
      */
     public record WeightedVariantInput(
-            float uvMinU, float uvMinV,
-            float uvMaxU, float uvMaxV,
-            int uvTransform, PackedTextureHandle colorTexHandle,
-            int weight
-    ) {
+            float uvMinU,
+            float uvMinV,
+            float uvMaxU,
+            float uvMaxV,
+            int uvTransform,
+            PackedTextureHandle colorTexHandle,
+            int weight) {
         public WeightedVariantInput {
             Objects.requireNonNull(colorTexHandle, "colorTexHandle").requireColorHandle();
             if (weight < 1) {
@@ -44,30 +45,67 @@ public final class MaterialTable {
             }
         }
 
-        /** Creates a Tier B block-atlas (slot 0) variant without risking a raw {@code 0} Tier A handle. */
+        /**
+         * Creates a Tier B block-atlas (slot 0) variant without risking a raw {@code 0} Tier A
+         * handle.
+         */
         public static WeightedVariantInput blockAtlas(
-                float uvMinU, float uvMinV, float uvMaxU, float uvMaxV, int uvTransform, int weight) {
+                float uvMinU,
+                float uvMinV,
+                float uvMaxU,
+                float uvMaxV,
+                int uvTransform,
+                int weight) {
             return new WeightedVariantInput(
-                    uvMinU, uvMinV, uvMaxU, uvMaxV, uvTransform,
-                    PackedTextureHandle.blockAtlas(), weight);
+                    uvMinU,
+                    uvMinV,
+                    uvMaxU,
+                    uvMaxV,
+                    uvTransform,
+                    PackedTextureHandle.blockAtlas(),
+                    weight);
         }
 
         /** Creates a Tier B bindless {@code g_Tex2D} variant targeting {@code bindlessSlot}. */
         public static WeightedVariantInput tierB(
-                float uvMinU, float uvMinV, float uvMaxU, float uvMaxV,
-                int uvTransform, int bindlessSlot, int weight) {
+                float uvMinU,
+                float uvMinV,
+                float uvMaxU,
+                float uvMaxV,
+                int uvTransform,
+                int bindlessSlot,
+                int weight) {
             return new WeightedVariantInput(
-                    uvMinU, uvMinV, uvMaxU, uvMaxV, uvTransform,
-                    PackedTextureHandle.tierB(bindlessSlot), weight);
+                    uvMinU,
+                    uvMinV,
+                    uvMaxU,
+                    uvMaxV,
+                    uvTransform,
+                    PackedTextureHandle.tierB(bindlessSlot),
+                    weight);
         }
 
-        /** Creates a Tier A {@code Sampler2DArray} variant targeting {@code (arrayPoolId, baseLayer)}. */
+        /**
+         * Creates a Tier A {@code Sampler2DArray} variant targeting {@code (arrayPoolId,
+         * baseLayer)}.
+         */
         public static WeightedVariantInput tierA(
-                float uvMinU, float uvMinV, float uvMaxU, float uvMaxV,
-                int uvTransform, int arrayPoolId, int baseLayer, int weight) {
+                float uvMinU,
+                float uvMinV,
+                float uvMaxU,
+                float uvMaxV,
+                int uvTransform,
+                int arrayPoolId,
+                int baseLayer,
+                int weight) {
             return new WeightedVariantInput(
-                    uvMinU, uvMinV, uvMaxU, uvMaxV, uvTransform,
-                    PackedTextureHandle.tierA(arrayPoolId, baseLayer), weight);
+                    uvMinU,
+                    uvMinV,
+                    uvMaxU,
+                    uvMaxV,
+                    uvTransform,
+                    PackedTextureHandle.tierA(arrayPoolId, baseLayer),
+                    weight);
         }
     }
 
@@ -75,7 +113,8 @@ public final class MaterialTable {
     private final List<MaterialVariantLayout.MaterialVariant> variants = new ArrayList<>();
 
     /**
-     * Registers a material entry without a standalone alpha texture and expands its weighted variants.
+     * Registers a material entry without a standalone alpha texture and expands its weighted
+     * variants.
      */
     public int registerMaterial(
             int tintType,
@@ -84,8 +123,7 @@ public final class MaterialTable {
             PackedTextureHandle colorTexHandle,
             int animSlot,
             int macroMaskId,
-            List<WeightedVariantInput> weighted
-    ) {
+            List<WeightedVariantInput> weighted) {
         return registerMaterial(
                 tintType,
                 flags,
@@ -94,21 +132,23 @@ public final class MaterialTable {
                 PackedTextureHandle.alphaNone(),
                 animSlot,
                 macroMaskId,
-                weighted
-        );
+                weighted);
     }
 
     /**
-     * Registers a material entry and expands its weighted variants via GCD normalization (capped at 64).
+     * Registers a material entry and expands its weighted variants via GCD normalization (capped at
+     * 64).
      *
-     * @param tintType       tint type ({@code 0..6})
-     * @param flags          packed {@code MaterialEntry.flags}
-     * @param overlayMatId   overlay material ID ({@code 0 = none})
-     * @param colorTexHandle strongly-typed Tier A/B color texture handle (rejects {@link PackedTextureHandle#alphaNone()})
-     * @param alphaTexHandle strongly-typed Tier A/B alpha texture handle ({@link PackedTextureHandle#alphaNone()} if none)
-     * @param animSlot       1-based animation slot ({@code 0 = static})
-     * @param macroMaskId    1-based macro-block mask ID ({@code 0 = none})
-     * @param weighted       non-empty list of weighted variants
+     * @param tintType tint type ({@code 0..6})
+     * @param flags packed {@code MaterialEntry.flags}
+     * @param overlayMatId overlay material ID ({@code 0 = none})
+     * @param colorTexHandle strongly-typed Tier A/B color texture handle (rejects {@link
+     *     PackedTextureHandle#alphaNone()})
+     * @param alphaTexHandle strongly-typed Tier A/B alpha texture handle ({@link
+     *     PackedTextureHandle#alphaNone()} if none)
+     * @param animSlot 1-based animation slot ({@code 0 = static})
+     * @param macroMaskId 1-based macro-block mask ID ({@code 0 = none})
+     * @param weighted non-empty list of weighted variants
      * @return assigned material ID
      */
     public int registerMaterial(
@@ -119,8 +159,7 @@ public final class MaterialTable {
             PackedTextureHandle alphaTexHandle,
             int animSlot,
             int macroMaskId,
-            List<WeightedVariantInput> weighted
-    ) {
+            List<WeightedVariantInput> weighted) {
         Objects.requireNonNull(colorTexHandle, "colorTexHandle").requireColorHandle();
         Objects.requireNonNull(alphaTexHandle, "alphaTexHandle");
         Objects.requireNonNull(weighted, "weighted");
@@ -128,7 +167,8 @@ public final class MaterialTable {
             throw new IllegalArgumentException("weighted variants must not be empty");
         }
         if (entries.size() >= MaterialEntryLayout.MAX_ENTRIES) {
-            throw new IllegalStateException("MaterialEntry table full (" + MaterialEntryLayout.MAX_ENTRIES + ")");
+            throw new IllegalStateException(
+                    "MaterialEntry table full (" + MaterialEntryLayout.MAX_ENTRIES + ")");
         }
 
         int[] counts = expandWeights(weighted);
@@ -137,14 +177,21 @@ public final class MaterialTable {
             totalExpanded += c;
         }
         if (variants.size() + totalExpanded > MaterialVariantLayout.MAX_VARIANTS) {
-            throw new IllegalStateException("MaterialVariant table full (" + MaterialVariantLayout.MAX_VARIANTS + ")");
+            throw new IllegalStateException(
+                    "MaterialVariant table full (" + MaterialVariantLayout.MAX_VARIANTS + ")");
         }
 
         int variantOffset = variants.size();
         for (int i = 0; i < weighted.size(); i++) {
             WeightedVariantInput w = weighted.get(i);
-            MaterialVariantLayout.MaterialVariant v = new MaterialVariantLayout.MaterialVariant(
-                    w.uvMinU(), w.uvMinV(), w.uvMaxU(), w.uvMaxV(), w.uvTransform(), w.colorTexHandle());
+            MaterialVariantLayout.MaterialVariant v =
+                    new MaterialVariantLayout.MaterialVariant(
+                            w.uvMinU(),
+                            w.uvMinV(),
+                            w.uvMaxU(),
+                            w.uvMaxV(),
+                            w.uvTransform(),
+                            w.colorTexHandle());
             for (int r = 0; r < counts[i]; r++) {
                 variants.add(v);
             }
@@ -152,9 +199,16 @@ public final class MaterialTable {
 
         int materialId = entries.size();
         int animAndMacroId = MaterialEntryLayout.packAnimAndMacroId(animSlot, macroMaskId);
-        entries.add(new MaterialEntryLayout.MaterialEntry(
-                variantOffset, totalExpanded, tintType, flags,
-                overlayMatId, colorTexHandle, alphaTexHandle, animAndMacroId));
+        entries.add(
+                new MaterialEntryLayout.MaterialEntry(
+                        variantOffset,
+                        totalExpanded,
+                        tintType,
+                        flags,
+                        overlayMatId,
+                        colorTexHandle,
+                        alphaTexHandle,
+                        animAndMacroId));
         return materialId;
     }
 
@@ -225,7 +279,8 @@ public final class MaterialTable {
      * @param dvDs {@code dV / ds}
      * @param duDt {@code dU / dt}
      * @param dvDt {@code dV / dt}
-     * @return packed {@code uvTransform} ({@code [1:0]} rot90, {@code [2]} flipU, {@code [3]} flipV)
+     * @return packed {@code uvTransform} ({@code [1:0]} rot90, {@code [2]} flipU, {@code [3]}
+     *     flipV)
      */
     public static int classifyD4Transform(float duDs, float dvDs, float duDt, float dvDt) {
         float det = duDs * dvDt - dvDs * duDt;
@@ -242,12 +297,16 @@ public final class MaterialTable {
         return MaterialVariantLayout.packUvTransform(rot90, flipU, false);
     }
 
-    /** @param materialId entry index @return {@link MaterialEntryLayout.MaterialEntry}. */
+    /**
+     * @param materialId entry index @return {@link MaterialEntryLayout.MaterialEntry}.
+     */
     public MaterialEntryLayout.MaterialEntry entry(int materialId) {
         return entries.get(materialId);
     }
 
-    /** @param variantIndex variant index @return {@link MaterialVariantLayout.MaterialVariant}. */
+    /**
+     * @param variantIndex variant index @return {@link MaterialVariantLayout.MaterialVariant}.
+     */
     public MaterialVariantLayout.MaterialVariant variant(int variantIndex) {
         return variants.get(variantIndex);
     }
@@ -262,21 +321,22 @@ public final class MaterialTable {
             PackedTextureHandle colorTexHandle,
             PackedTextureHandle alphaTexHandle,
             int animSlot,
-            int macroMaskId
-    ) {
+            int macroMaskId) {
         Objects.requireNonNull(colorTexHandle, "colorTexHandle").requireColorHandle();
         Objects.requireNonNull(alphaTexHandle, "alphaTexHandle");
         MaterialEntryLayout.MaterialEntry prev = entries.get(materialId);
         int animAndMacroId = MaterialEntryLayout.packAnimAndMacroId(animSlot, macroMaskId);
-        entries.set(materialId, new MaterialEntryLayout.MaterialEntry(
-                prev.variantOffset(),
-                prev.variantCount(),
-                prev.tintType(),
-                prev.flags(),
-                prev.overlayMatId(),
-                colorTexHandle,
-                alphaTexHandle,
-                animAndMacroId));
+        entries.set(
+                materialId,
+                new MaterialEntryLayout.MaterialEntry(
+                        prev.variantOffset(),
+                        prev.variantCount(),
+                        prev.tintType(),
+                        prev.flags(),
+                        prev.overlayMatId(),
+                        colorTexHandle,
+                        alphaTexHandle,
+                        animAndMacroId));
     }
 
     /**
@@ -286,21 +346,27 @@ public final class MaterialTable {
     public void updateVariantColorHandle(int variantIndex, PackedTextureHandle colorTexHandle) {
         Objects.requireNonNull(colorTexHandle, "colorTexHandle").requireColorHandle();
         MaterialVariantLayout.MaterialVariant prev = variants.get(variantIndex);
-        variants.set(variantIndex, new MaterialVariantLayout.MaterialVariant(
-                prev.uvMinU(),
-                prev.uvMinV(),
-                prev.uvMaxU(),
-                prev.uvMaxV(),
-                prev.uvTransform(),
-                colorTexHandle));
+        variants.set(
+                variantIndex,
+                new MaterialVariantLayout.MaterialVariant(
+                        prev.uvMinU(),
+                        prev.uvMinV(),
+                        prev.uvMaxU(),
+                        prev.uvMaxV(),
+                        prev.uvTransform(),
+                        colorTexHandle));
     }
 
-    /** @return number of registered material entries. */
+    /**
+     * @return number of registered material entries.
+     */
     public int entryCount() {
         return entries.size();
     }
 
-    /** @return number of expanded material variants. */
+    /**
+     * @return number of expanded material variants.
+     */
     public int variantCount() {
         return variants.size();
     }
@@ -308,28 +374,33 @@ public final class MaterialTable {
     /**
      * Writes all material entries into {@code buf} starting at {@code byteOffset}.
      *
-     * @param buf        target little-endian buffer
+     * @param buf target little-endian buffer
      * @param byteOffset starting byte offset
      */
     public void writeEntriesTo(ByteBuffer buf, int byteOffset) {
         for (int i = 0; i < entries.size(); i++) {
-            MaterialEntryLayout.writeTo(entries.get(i), buf, byteOffset + i * MaterialEntryLayout.BYTE_SIZE);
+            MaterialEntryLayout.writeTo(
+                    entries.get(i), buf, byteOffset + i * MaterialEntryLayout.BYTE_SIZE);
         }
     }
 
     /**
      * Writes all material variants into {@code buf} starting at {@code byteOffset}.
      *
-     * @param buf        target little-endian buffer
+     * @param buf target little-endian buffer
      * @param byteOffset starting byte offset
      */
     public void writeVariantsTo(ByteBuffer buf, int byteOffset) {
         for (int i = 0; i < variants.size(); i++) {
-            MaterialVariantLayout.writeTo(variants.get(i), buf, byteOffset + i * MaterialVariantLayout.BYTE_SIZE);
+            MaterialVariantLayout.writeTo(
+                    variants.get(i), buf, byteOffset + i * MaterialVariantLayout.BYTE_SIZE);
         }
     }
 
-    /** Resets both entry and variant tables on resource-pack reload (prevents orphan growth, Spec 5.2.7). */
+    /**
+     * Resets both entry and variant tables on resource-pack reload (prevents orphan growth, Spec
+     * 5.2.7).
+     */
     public void reset() {
         entries.clear();
         variants.clear();

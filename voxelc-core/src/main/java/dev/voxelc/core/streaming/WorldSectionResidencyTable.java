@@ -6,14 +6,14 @@ import java.util.function.LongPredicate;
 
 /**
  * Single Source of Truth (SSOT) open-addressed primitive SoA table tracking authoritative section
- * and macro-node residency, {@link SectionSourceKind} provenance, compile state fenced by
- * {@code (worldEpoch, generation)}, GPU presence, face visibility, and {@code octantFullOpaque8}
- * keyed strictly by 55-bit {@link PackedNodeKey}.
+ * and macro-node residency, {@link SectionSourceKind} provenance, compile state fenced by {@code
+ * (worldEpoch, generation)}, GPU presence, face visibility, and {@code octantFullOpaque8} keyed
+ * strictly by 55-bit {@link PackedNodeKey}.
  *
  * <p>Owned single-threaded by the Render Thread (zero full-table {@code synchronized} monitor):
- * cross-thread worker drop and {@code octantFullOpaque8} events arrive through
- * {@link MpscSectionDropRing}, and column surface tops + neighbor {@code octantFullOpaque8}
- * are mirrored into {@link SeqlockedPrimitiveMap} instances for lock-free worker reads.
+ * cross-thread worker drop and {@code octantFullOpaque8} events arrive through {@link
+ * MpscSectionDropRing}, and column surface tops + neighbor {@code octantFullOpaque8} are mirrored
+ * into {@link SeqlockedPrimitiveMap} instances for lock-free worker reads.
  */
 public final class WorldSectionResidencyTable {
 
@@ -31,30 +31,51 @@ public final class WorldSectionResidencyTable {
     public static final byte STATE_IN_FLIGHT = 2;
     public static final byte STATE_RESIDENT = 3;
     public static final byte STATE_EMPTY = 4;
-    /** Explicit tombstone alias for all-air resident sections (zero GPU slot, zero re-stream churn). */
+
+    /**
+     * Explicit tombstone alias for all-air resident sections (zero GPU slot, zero re-stream churn).
+     */
     public static final byte STATE_RESIDENT_EMPTY = STATE_EMPTY;
-    /** Evicted or rejected under arena pool pressure (held back until pressure drops <= 75% to prevent livelock). */
+
+    /**
+     * Evicted or rejected under arena pool pressure (held back until pressure drops <= 75% to
+     * prevent livelock).
+     */
     public static final byte STATE_PRESSURE_EVICTED = 5;
 
     public static final int DIRTY_GEO = 1;
     public static final int DIRTY_LIGHT = 1 << 1;
     public static final int DIRTY_BIOME = 1 << 2;
     public static final int DIRTY_HIGH_PRIORITY = 1 << 3;
-    /** Marks the single directly-edited section eligible for synchronous Render-Thread compile (never neighbors). */
+
+    /**
+     * Marks the single directly-edited section eligible for synchronous Render-Thread compile
+     * (never neighbors).
+     */
     public static final int DIRTY_SYNC_EDIT = 1 << 4;
 
     /** GPU arena occupancy mask bit for live {@code LOD 0} section slots. */
     public static final int GPU_LIVE_SLOTS = 1;
+
     /** GPU arena occupancy mask bit for {@code .vclod} horizon proxy slots ({@code LOD >= 1}). */
     public static final int GPU_HORIZON_SLOTS = 1 << 1;
 
-    /** Number of camera-relative Chebyshev XZ ring buckets ({@code 0..31} plus {@code 32+} overflow). */
+    /**
+     * Number of camera-relative Chebyshev XZ ring buckets ({@code 0..31} plus {@code 32+}
+     * overflow).
+     */
     public static final int RADIAL_RING_BUCKET_COUNT = 33;
+
     /** Overflow bucket index holding dirty nodes at Chebyshev XZ distance {@code >= 32}. */
     public static final int RADIAL_OVERFLOW_BUCKET = RADIAL_RING_BUCKET_COUNT - 1;
+
     /** Inner Chebyshev rings ({@code 0..4}) always scanned in full for strict radial ordering. */
     public static final int STRICT_INNER_RADIAL_RINGS = 4;
-    /** Hard per-poll cap on high-priority dirty visits during bounded radial polls (prevents O(N) stalls). */
+
+    /**
+     * Hard per-poll cap on high-priority dirty visits during bounded radial polls (prevents O(N)
+     * stalls).
+     */
     public static final int MAX_HIGH_PRIO_VISITS_PER_BOUNDED_POLL = 256;
 
     private static final byte SLOT_EMPTY = 0;
@@ -62,6 +83,7 @@ public final class WorldSectionResidencyTable {
     private static final byte SLOT_TOMBSTONE = 2;
     private static final int INITIAL_CAPACITY = 4096;
     private static final int INITIAL_COLUMN_CAPACITY = 1024;
+
     /** Sentinel returned when a chunk column has no recorded top non-air section Y. */
     public static final int UNKNOWN_TOP_SECTION_Y = Integer.MIN_VALUE;
 
@@ -81,7 +103,10 @@ public final class WorldSectionResidencyTable {
         boolean canStopBeforeRing(int nextChebRing);
     }
 
-    /** Zero-allocation mid-ring early-stop predicate checked periodically inside outer rings ({@code r > 4}). */
+    /**
+     * Zero-allocation mid-ring early-stop predicate checked periodically inside outer rings ({@code
+     * r > 4}).
+     */
     @FunctionalInterface
     public interface OuterRingEntryStopPredicate {
         boolean shouldStopNow();
@@ -146,7 +171,9 @@ public final class WorldSectionResidencyTable {
         return worldEpoch;
     }
 
-    /** Monotonic version incremented whenever the dirty set changes (for O(1) dirty-count caching). */
+    /**
+     * Monotonic version incremented whenever the dirty set changes (for O(1) dirty-count caching).
+     */
     public long dirtyVersion() {
         drainPendingWorkerEvents();
         return dirtyVersion;
@@ -167,7 +194,10 @@ public final class WorldSectionResidencyTable {
         return dirtyCount;
     }
 
-    /** O(1) exact count of {@code STATE_DIRTY} visible surface sections that do not yet hold a GPU slot. */
+    /**
+     * O(1) exact count of {@code STATE_DIRTY} visible surface sections that do not yet hold a GPU
+     * slot.
+     */
     public int unrenderedSurfaceDirtyCount() {
         drainPendingWorkerEvents();
         return radialIndex.unrenderedSurfaceDirtyCount();
@@ -204,7 +234,9 @@ public final class WorldSectionResidencyTable {
     public SectionSourceKind sourceAuthority(long nodeKey) {
         drainPendingWorkerEvents();
         int idx = findSlot(nodeKey);
-        return idx >= 0 ? SectionSourceKind.fromCode(sourceAuthorities[idx]) : SectionSourceKind.NONE;
+        return idx >= 0
+                ? SectionSourceKind.fromCode(sourceAuthorities[idx])
+                : SectionSourceKind.NONE;
     }
 
     public int dirtyFlagsOf(long nodeKey) {
@@ -254,46 +286,67 @@ public final class WorldSectionResidencyTable {
         return idx >= 0 && gpuPresence[idx] != 0;
     }
 
-    /** Returns {@code true} if any bits in {@code gpuMask} are present on GPU for {@code nodeKey}. */
+    /**
+     * Returns {@code true} if any bits in {@code gpuMask} are present on GPU for {@code nodeKey}.
+     */
     public boolean hasGpuPresence(long nodeKey, int gpuMask) {
         drainPendingWorkerEvents();
         int idx = findSlot(nodeKey);
         return idx >= 0 && ((gpuPresence[idx] & gpuMask) != 0);
     }
 
-    /** Lock-free worker read of cached neighbor {@code octantFullOpaque8} ({@code 0x00} when unbaked). */
+    /**
+     * Lock-free worker read of cached neighbor {@code octantFullOpaque8} ({@code 0x00} when
+     * unbaked).
+     */
     public byte readNeighborOctantFullOpaque8(long neighborNodeKey) {
         return (byte) (octantOpaqueTable.get(neighborNodeKey) & 0xFF);
     }
 
-    /** Generalized {@code nodeFullOpaque8} alias for {@link #readNeighborOctantFullOpaque8(long)} ({@code nodeShift 0..4}). */
+    /**
+     * Generalized {@code nodeFullOpaque8} alias for {@link #readNeighborOctantFullOpaque8(long)}
+     * ({@code nodeShift 0..4}).
+     */
     public byte readNeighborNodeFullOpaque8(long neighborNodeKey) {
         return readNeighborOctantFullOpaque8(neighborNodeKey);
     }
 
-    /** Returns the Render-Thread recorded {@code nodeFullOpaque8} byte for {@code nodeKey} ({@code 0} if absent). */
+    /**
+     * Returns the Render-Thread recorded {@code nodeFullOpaque8} byte for {@code nodeKey} ({@code
+     * 0} if absent).
+     */
     public byte readNodeFullOpaque8(long nodeKey) {
         drainPendingWorkerEvents();
         int idx = findSlot(nodeKey);
         return idx >= 0 ? octantFullOpaque8[idx] : 0;
     }
 
-    /** Lock-free MPSC worker publication of {@code octantFullOpaque8} fenced by {@code (epoch, generation)}. */
-    public boolean publishOctantFullOpaque8(long nodeKey, long epoch, long generation, byte octantMask8) {
+    /**
+     * Lock-free MPSC worker publication of {@code octantFullOpaque8} fenced by {@code (epoch,
+     * generation)}.
+     */
+    public boolean publishOctantFullOpaque8(
+            long nodeKey, long epoch, long generation, byte octantMask8) {
         return workerRing.offerOctantOpaque(nodeKey, epoch, generation, octantMask8);
     }
 
     /** Generalized {@code nodeFullOpaque8} alias for {@link #publishOctantFullOpaque8}. */
-    public boolean publishNodeFullOpaque8(long nodeKey, long epoch, long generation, byte nodeOpaqueMask8) {
+    public boolean publishNodeFullOpaque8(
+            long nodeKey, long epoch, long generation, byte nodeOpaqueMask8) {
         return publishOctantFullOpaque8(nodeKey, epoch, generation, nodeOpaqueMask8);
     }
 
-    /** Marks a {@code LOD 0} section dirty with {@code flags}, advancing its monotonic generation. */
+    /**
+     * Marks a {@code LOD 0} section dirty with {@code flags}, advancing its monotonic generation.
+     */
     public long markSectionDirty(int sx, int sy, int sz, int flags) {
         return markSectionDirty(PackedNodeKey.packLod0(sx, sy, sz), flags);
     }
 
-    /** Marks a packed {@link PackedNodeKey} dirty with {@code flags}, advancing its monotonic generation. */
+    /**
+     * Marks a packed {@link PackedNodeKey} dirty with {@code flags}, advancing its monotonic
+     * generation.
+     */
     public long markSectionDirty(long nodeKey, int flags) {
         drainPendingWorkerEvents();
         return markNodeDirtyInternal(nodeKey, flags, SectionSourceKind.LIVE_WORLD);
@@ -344,8 +397,11 @@ public final class WorldSectionResidencyTable {
         }
         byte st = states[idx];
         boolean buriedSolidTombstone = st == STATE_EMPTY && octantFullOpaque8[idx] != 0;
-        if (st != STATE_RESIDENT && st != STATE_IN_FLIGHT && st != STATE_PRESSURE_EVICTED
-                && gpuPresence[idx] == 0 && !buriedSolidTombstone) {
+        if (st != STATE_RESIDENT
+                && st != STATE_IN_FLIGHT
+                && st != STATE_PRESSURE_EVICTED
+                && gpuPresence[idx] == 0
+                && !buriedSolidTombstone) {
             return false;
         }
         int cleanFlags = (flags & 0xFF) == 0 ? DIRTY_GEO : (flags & 0xFF);
@@ -353,7 +409,10 @@ public final class WorldSectionResidencyTable {
         return true;
     }
 
-    /** Clears pending dirty flags at {@code nodeKey} and moves it back to {@code READY} (if resident) for tests. */
+    /**
+     * Clears pending dirty flags at {@code nodeKey} and moves it back to {@code READY} (if
+     * resident) for tests.
+     */
     public void clearDirtyFlags(long nodeKey) {
         drainPendingWorkerEvents();
         int idx = findSlot(nodeKey);
@@ -370,7 +429,9 @@ public final class WorldSectionResidencyTable {
         }
     }
 
-    /** Commutative chunk-load transition enforcing {@code LIVE_WORLD} authority without losing work. */
+    /**
+     * Commutative chunk-load transition enforcing {@code LIVE_WORLD} authority without losing work.
+     */
     public void onChunkLoad(long nodeKey, long stamp) {
         drainPendingWorkerEvents();
         int idx = findOrInsertSlot(nodeKey);
@@ -378,9 +439,12 @@ public final class WorldSectionResidencyTable {
         sourceAuthorities[idx] = SectionSourceKind.LIVE_WORLD.code();
         byte st = states[idx];
         if (st == STATE_DIRTY
-                || (st == STATE_IN_FLIGHT && inFlightSources[idx] == SectionSourceKind.LIVE_WORLD.code())
-                || (st == STATE_RESIDENT && prevAuth == SectionSourceKind.LIVE_WORLD.code()
-                        && residentLods[idx] == 0 && (gpuPresence[idx] & GPU_LIVE_SLOTS) != 0)) {
+                || (st == STATE_IN_FLIGHT
+                        && inFlightSources[idx] == SectionSourceKind.LIVE_WORLD.code())
+                || (st == STATE_RESIDENT
+                        && prevAuth == SectionSourceKind.LIVE_WORLD.code()
+                        && residentLods[idx] == 0
+                        && (gpuPresence[idx] & GPU_LIVE_SLOTS) != 0)) {
             return;
         }
         transitionToDirty(idx, DIRTY_GEO);
@@ -398,14 +462,18 @@ public final class WorldSectionResidencyTable {
         }
     }
 
-    /** Records a {@code .vclod} cache hit without ever overwriting live {@code LOD 0} residency/in-flight. */
+    /**
+     * Records a {@code .vclod} cache hit without ever overwriting live {@code LOD 0}
+     * residency/in-flight.
+     */
     public void onVclodHit(long nodeKey, byte lod, long stamp) {
         drainPendingWorkerEvents();
         int idx = findSlot(nodeKey);
         if (idx >= 0) {
             boolean isLive = sourceAuthorities[idx] == SectionSourceKind.LIVE_WORLD.code();
-            if (isLive && ((residentLods[idx] == 0 && (gpuPresence[idx] & GPU_LIVE_SLOTS) != 0)
-                    || (states[idx] == STATE_IN_FLIGHT && inFlightLods[idx] == 0))) {
+            if (isLive
+                    && ((residentLods[idx] == 0 && (gpuPresence[idx] & GPU_LIVE_SLOTS) != 0)
+                            || (states[idx] == STATE_IN_FLIGHT && inFlightLods[idx] == 0))) {
                 return;
             }
             if (states[idx] == STATE_RESIDENT
@@ -434,9 +502,10 @@ public final class WorldSectionResidencyTable {
         }
         if (sourceAuthorities[idx] == SectionSourceKind.LIVE_WORLD.code()) {
             gpuPresence[idx] = (byte) ((gpuPresence[idx] & 0xFF) & ~GPU_LIVE_SLOTS);
-            sourceAuthorities[idx] = (gpuPresence[idx] != 0)
-                    ? SectionSourceKind.VCLOD_CACHE.code()
-                    : SectionSourceKind.NONE.code();
+            sourceAuthorities[idx] =
+                    (gpuPresence[idx] != 0)
+                            ? SectionSourceKind.VCLOD_CACHE.code()
+                            : SectionSourceKind.NONE.code();
             if (states[idx] == STATE_RESIDENT && gpuPresence[idx] == 0) {
                 residentCount--;
                 states[idx] = STATE_DIRTY;
@@ -471,7 +540,10 @@ public final class WorldSectionResidencyTable {
         return generations[idx];
     }
 
-    /** Commits GPU upload result guarded by generation, authority, and {@code octantFullOpaque8} diff. */
+    /**
+     * Commits GPU upload result guarded by generation, authority, and {@code octantFullOpaque8}
+     * diff.
+     */
     public boolean onGpuCommit(
             long nodeKey,
             byte lod,
@@ -525,11 +597,16 @@ public final class WorldSectionResidencyTable {
         return false;
     }
 
-    /** Marks an entire loaded chunk column {@code [minSecY..maxSecY]} dirty for geometry streaming. */
+    /**
+     * Marks an entire loaded chunk column {@code [minSecY..maxSecY]} dirty for geometry streaming.
+     */
     public void markChunkColumnLoaded(int chunkX, int chunkZ, int minSecY, int maxSecY) {
         drainPendingWorkerEvents();
         for (int sy = minSecY; sy <= maxSecY; sy++) {
-            markNodeDirtyInternal(PackedNodeKey.packLod0(chunkX, sy, chunkZ), DIRTY_GEO, SectionSourceKind.LIVE_WORLD);
+            markNodeDirtyInternal(
+                    PackedNodeKey.packLod0(chunkX, sy, chunkZ),
+                    DIRTY_GEO,
+                    SectionSourceKind.LIVE_WORLD);
         }
     }
 
@@ -546,7 +623,10 @@ public final class WorldSectionResidencyTable {
         return removed;
     }
 
-    /** Records the highest non-air section Y for column {@code (chunkX, chunkZ)} to gate subsurface caves. */
+    /**
+     * Records the highest non-air section Y for column {@code (chunkX, chunkZ)} to gate subsurface
+     * caves.
+     */
     public void setColumnTopSectionY(int chunkX, int chunkZ, int topSecY) {
         if (topSecY == UNKNOWN_TOP_SECTION_Y) {
             clearColumnTopSectionY(chunkX, chunkZ);
@@ -559,7 +639,8 @@ public final class WorldSectionResidencyTable {
             return;
         }
         columnTopTable.put(colKey, clamped);
-        if (dirtyCount > 0 && (prevTop != UNKNOWN_TOP_SECTION_Y || radialIndex.unknownTopDirtyCount() > 0)) {
+        if (dirtyCount > 0
+                && (prevTop != UNKNOWN_TOP_SECTION_Y || radialIndex.unknownTopDirtyCount() > 0)) {
             reclassifyDirtyColumn(chunkX, chunkZ);
         }
     }
@@ -583,8 +664,8 @@ public final class WorldSectionResidencyTable {
     }
 
     /**
-     * Returns {@code true} if this column's own surface/canopy cap ({@code topSy} or {@code topSy - 1})
-     * is still {@code STATE_DIRTY} or {@code STATE_IN_FLIGHT} without an existing GPU slot.
+     * Returns {@code true} if this column's own surface/canopy cap ({@code topSy} or {@code topSy -
+     * 1}) is still {@code STATE_DIRTY} or {@code STATE_IN_FLIGHT} without an existing GPU slot.
      */
     public boolean isColumnSurfaceCapPending(int chunkX, int chunkZ, int topSy) {
         return isCapSectionPending(PackedNodeKey.packLod0(chunkX, topSy, chunkZ))
@@ -647,27 +728,35 @@ public final class WorldSectionResidencyTable {
         return markInFlightAtSlotNoDrain(findSlot(nodeKey), nodeKey, targetLod);
     }
 
-    /** Fast-path {@link #markInFlight} for {@link WorldStreamingScheduler} right after radial poll drain. */
+    /**
+     * Fast-path {@link #markInFlight} for {@link WorldStreamingScheduler} right after radial poll
+     * drain.
+     */
     long markInFlightAtSlotNoDrain(int slotHint, long nodeKey, byte targetLod) {
-        int idx = (slotHint >= 0 && slotHint < keys.length
-                && slotOccupancy[slotHint] == SLOT_OCCUPIED && keys[slotHint] == nodeKey)
-                ? slotHint
-                : findSlot(nodeKey);
+        int idx =
+                (slotHint >= 0
+                                && slotHint < keys.length
+                                && slotOccupancy[slotHint] == SLOT_OCCUPIED
+                                && keys[slotHint] == nodeKey)
+                        ? slotHint
+                        : findSlot(nodeKey);
         if (idx < 0 || states[idx] != STATE_DIRTY) {
             return -1L;
         }
         removeDirtySlot(idx);
         states[idx] = STATE_IN_FLIGHT;
         inFlightLods[idx] = targetLod;
-        inFlightSources[idx] = targetLod > 0
-                ? SectionSourceKind.VCLOD_CACHE.code()
-                : SectionSourceKind.LIVE_WORLD.code();
+        inFlightSources[idx] =
+                targetLod > 0
+                        ? SectionSourceKind.VCLOD_CACHE.code()
+                        : SectionSourceKind.LIVE_WORLD.code();
         dirtyFlags[idx] = 0;
         return generations[idx];
     }
 
     /** Records a completed worker/upload result guarded by {@code (epoch, generation)}. */
-    public boolean markCompleted(long nodeKey, long epoch, long generation, byte lod, boolean empty) {
+    public boolean markCompleted(
+            long nodeKey, long epoch, long generation, byte lod, boolean empty) {
         drainPendingWorkerEvents();
         if (epoch != worldEpoch) {
             return false;
@@ -688,7 +777,8 @@ public final class WorldSectionResidencyTable {
         return markUploadOutcome(
                 nodeKey,
                 lod,
-                empty ? SectionSourceKind.EMPTY_TOMBSTONE
+                empty
+                        ? SectionSourceKind.EMPTY_TOMBSTONE
                         : (lod == 0 ? SectionSourceKind.LIVE_WORLD : SectionSourceKind.VCLOD_CACHE),
                 uploaded,
                 empty);
@@ -761,7 +851,10 @@ public final class WorldSectionResidencyTable {
         return workerRing.drainEvents(workerEventConsumer);
     }
 
-    /** Drains an external {@link MpscSectionDropRing} (e.g. worker {@code octantFullOpaque8} publications). */
+    /**
+     * Drains an external {@link MpscSectionDropRing} (e.g. worker {@code octantFullOpaque8}
+     * publications).
+     */
     public int drainEvents(MpscSectionDropRing ring, long expectedEpoch) {
         if (iteratingDirty || ring == null || !ring.hasPending()) {
             return 0;
@@ -770,7 +863,8 @@ public final class WorldSectionResidencyTable {
         return ring.drainEvents(workerEventConsumer);
     }
 
-    private void applyWorkerEvent(byte kind, long nodeKey, long eventEpoch, long generation, int payload) {
+    private void applyWorkerEvent(
+            byte kind, long nodeKey, long eventEpoch, long generation, int payload) {
         if (eventEpoch != activeDrainEpoch) {
             return;
         }
@@ -795,7 +889,8 @@ public final class WorldSectionResidencyTable {
         }
     }
 
-    private void updateOctantMaskAndDirtyNeighbors(int idx, long nodeKey, byte prevMask, byte nextMask) {
+    private void updateOctantMaskAndDirtyNeighbors(
+            int idx, long nodeKey, byte prevMask, byte nextMask) {
         octantFullOpaque8[idx] = nextMask;
         octantOpaqueTable.put(nodeKey, nextMask & 0xFF);
         if ((prevMask & ~nextMask) != 0) {
@@ -807,16 +902,22 @@ public final class WorldSectionResidencyTable {
                 int qx = nx + FACE_DX[d];
                 int qy = ny + FACE_DY[d];
                 int qz = nz + FACE_DZ[d];
-                if (qx >= PackedNodeKey.MIN_NXZ && qx <= PackedNodeKey.MAX_NXZ
-                        && qz >= PackedNodeKey.MIN_NXZ && qz <= PackedNodeKey.MAX_NXZ
-                        && qy >= PackedNodeKey.MIN_NY && qy <= PackedNodeKey.MAX_NY) {
+                if (qx >= PackedNodeKey.MIN_NXZ
+                        && qx <= PackedNodeKey.MAX_NXZ
+                        && qz >= PackedNodeKey.MIN_NXZ
+                        && qz <= PackedNodeKey.MAX_NXZ
+                        && qy >= PackedNodeKey.MIN_NY
+                        && qy <= PackedNodeKey.MAX_NY) {
                     markDirtyIfTrackedInternal(PackedNodeKey.pack(shift, qx, qz, qy), DIRTY_GEO);
                 }
             }
         }
     }
 
-    /** Re-marks an in-flight section as {@code DIRTY} when cancelled/backpressured (generation-checked). */
+    /**
+     * Re-marks an in-flight section as {@code DIRTY} when cancelled/backpressured
+     * (generation-checked).
+     */
     public boolean markCancelled(long nodeKey, long epoch, long generation, int restoredFlags) {
         drainPendingWorkerEvents();
         if (epoch != worldEpoch) {
@@ -827,7 +928,10 @@ public final class WorldSectionResidencyTable {
             return false;
         }
         states[idx] = STATE_DIRTY;
-        dirtyFlags[idx] = (byte) ((dirtyFlags[idx] & 0xFF) | ((restoredFlags & 0xFF) == 0 ? DIRTY_GEO : restoredFlags));
+        dirtyFlags[idx] =
+                (byte)
+                        ((dirtyFlags[idx] & 0xFF)
+                                | ((restoredFlags & 0xFF) == 0 ? DIRTY_GEO : restoredFlags));
         addDirtySlot(idx);
         return true;
     }
@@ -857,7 +961,8 @@ public final class WorldSectionResidencyTable {
     /**
      * Synchronizes non-pressure GPU eviction (retention sweep / swap retire / unload) without
      * marking {@link #STATE_PRESSURE_EVICTED}, eliminating {@code evict <-> readmit} ping-pong
-     * while preserving automatic {@code LOD 0} re-promotion if the camera moves back within {@code R0}.
+     * while preserving automatic {@code LOD 0} re-promotion if the camera moves back within {@code
+     * R0}.
      */
     public boolean markRetentionEvictedFromArena(long nodeKey) {
         drainPendingWorkerEvents();
@@ -882,7 +987,10 @@ public final class WorldSectionResidencyTable {
         return false;
     }
 
-    /** Readmits up to {@code maxCount} {@code STATE_PRESSURE_EVICTED} entries matching {@code predicate}. */
+    /**
+     * Readmits up to {@code maxCount} {@code STATE_PRESSURE_EVICTED} entries matching {@code
+     * predicate}.
+     */
     public int readmitPressureEvicted(LongPredicate predicate, int maxCount) {
         drainPendingWorkerEvents();
         if (pressureEvictedCount == 0 || maxCount <= 0) {
@@ -930,11 +1038,13 @@ public final class WorldSectionResidencyTable {
         for (int i = highPrioDirtyCount - 1; i >= 0; i--) {
             int idx = highPrioDirtySlotList[i];
             long key = keyArr[idx];
-            int chebXz = Math.max(
-                    Math.abs(PackedNodeKey.originSectionX(key) - camSecX),
-                    Math.abs(PackedNodeKey.originSectionZ(key) - camSecZ));
+            int chebXz =
+                    Math.max(
+                            Math.abs(PackedNodeKey.originSectionX(key) - camSecX),
+                            Math.abs(PackedNodeKey.originSectionZ(key) - camSecZ));
             if (chebXz > maxChebXz) {
-                int remainingFlags = (flagArr[idx] & 0xFF) & ~(DIRTY_HIGH_PRIORITY | DIRTY_SYNC_EDIT);
+                int remainingFlags =
+                        (flagArr[idx] & 0xFF) & ~(DIRTY_HIGH_PRIORITY | DIRTY_SYNC_EDIT);
                 flagArr[idx] = (byte) (remainingFlags == 0 ? DIRTY_GEO : remainingFlags);
                 removeHighPrioSlot(idx);
                 refreshDirtySlotClassification(idx);
@@ -963,7 +1073,8 @@ public final class WorldSectionResidencyTable {
             int start = dirtyScanCursor >= count ? 0 : dirtyScanCursor;
             for (int k = 0; k < maxEntries; k++) {
                 int idx = dirtySlotList[(start + k) % count];
-                visitor.accept(keys[idx], dirtyFlags[idx] & 0xFF, generations[idx], residentLods[idx]);
+                visitor.accept(
+                        keys[idx], dirtyFlags[idx] & 0xFF, generations[idx], residentLods[idx]);
             }
             dirtyScanCursor = (start + maxEntries) % count;
             int hpCount = highPrioDirtyCount;
@@ -975,7 +1086,11 @@ public final class WorldSectionResidencyTable {
                         rel += count;
                     }
                     if (rel >= maxEntries) {
-                        visitor.accept(keys[idx], dirtyFlags[idx] & 0xFF, generations[idx], residentLods[idx]);
+                        visitor.accept(
+                                keys[idx],
+                                dirtyFlags[idx] & 0xFF,
+                                generations[idx],
+                                residentLods[idx]);
                     }
                 }
             }
@@ -985,8 +1100,8 @@ public final class WorldSectionResidencyTable {
     }
 
     /**
-     * Visits dirty sections strictly radially outward from {@code (camSecX, camSecZ)} across
-     * 33 Chebyshev XZ distance buckets ({@code 0..31} and {@code 32+} overflow), always visiting
+     * Visits dirty sections strictly radially outward from {@code (camSecX, camSecZ)} across 33
+     * Chebyshev XZ distance buckets ({@code 0..31} and {@code 32+} overflow), always visiting
      * {@link #DIRTY_HIGH_PRIORITY} slots first and visiting every slot at most once with zero
      * steady-state heap allocation.
      */
@@ -1011,13 +1126,15 @@ public final class WorldSectionResidencyTable {
             RingStopPredicate stopPredicate,
             OuterRingEntryStopPredicate outerEntryStop,
             DirtyEntryVisitor visitor) {
-        forEachDirtyRadial(camSecX, camSecZ, maxChebDist, stopPredicate, outerEntryStop, 0, visitor);
+        forEachDirtyRadial(
+                camSecX, camSecZ, maxChebDist, stopPredicate, outerEntryStop, 0, visitor);
     }
 
     /**
-     * Time/entry-bounded radial dirty iterator with optional per-outer-ring slice cap
-     * ({@code maxEntriesPerOuterRing > 0} saves the ring's rolling cursor and advances to the next
-     * Chebyshev ring so outer rings {@code r+1..maxChebDist} are never starved behind one dense ring).
+     * Time/entry-bounded radial dirty iterator with optional per-outer-ring slice cap ({@code
+     * maxEntriesPerOuterRing > 0} saves the ring's rolling cursor and advances to the next
+     * Chebyshev ring so outer rings {@code r+1..maxChebDist} are never starved behind one dense
+     * ring).
      */
     public void forEachDirtyRadial(
             int camSecX,
@@ -1028,14 +1145,21 @@ public final class WorldSectionResidencyTable {
             int maxEntriesPerOuterRing,
             DirtyEntryVisitor visitor) {
         forEachDirtyRadial(
-                camSecX, camSecZ, maxChebDist, stopPredicate, outerEntryStop,
-                maxEntriesPerOuterRing, 0, visitor);
+                camSecX,
+                camSecZ,
+                maxChebDist,
+                stopPredicate,
+                outerEntryStop,
+                maxEntriesPerOuterRing,
+                0,
+                visitor);
     }
 
     /**
-     * Entry-bounded radial dirty iterator with strided per-outer-ring sampling ({@code maxEntriesPerOuterRing > 0})
-     * and an optional total outer-ring visit ceiling ({@code maxTotalOuterVisits > 0}) so warm Render-Thread polls
-     * sample all 360 degrees of every outer ring in O(1) bounded work without scanning thousands of entries.
+     * Entry-bounded radial dirty iterator with strided per-outer-ring sampling ({@code
+     * maxEntriesPerOuterRing > 0}) and an optional total outer-ring visit ceiling ({@code
+     * maxTotalOuterVisits > 0}) so warm Render-Thread polls sample all 360 degrees of every outer
+     * ring in O(1) bounded work without scanning thousands of entries.
      */
     public void forEachDirtyRadial(
             int camSecX,
@@ -1047,11 +1171,23 @@ public final class WorldSectionResidencyTable {
             int maxTotalOuterVisits,
             DirtyEntryVisitor visitor) {
         forEachDirtyRadialCore(
-                camSecX, camSecZ, maxChebDist, RadialDirtyBucketIndex.TIER_ALL, true,
-                stopPredicate, outerEntryStop, maxEntriesPerOuterRing, maxTotalOuterVisits, visitor, null);
+                camSecX,
+                camSecZ,
+                maxChebDist,
+                RadialDirtyBucketIndex.TIER_ALL,
+                true,
+                stopPredicate,
+                outerEntryStop,
+                maxEntriesPerOuterRing,
+                maxTotalOuterVisits,
+                visitor,
+                null);
     }
 
-    /** Monomorphic direct-dispatch tiered radial poll entry point for {@link WorldStreamingScheduler}. */
+    /**
+     * Monomorphic direct-dispatch tiered radial poll entry point for {@link
+     * WorldStreamingScheduler}.
+     */
     void forEachDirtyRadialDirect(
             int camSecX,
             int camSecZ,
@@ -1064,8 +1200,17 @@ public final class WorldSectionResidencyTable {
             int maxTotalOuterVisits,
             WorldStreamingScheduler directScheduler) {
         forEachDirtyRadialCore(
-                camSecX, camSecZ, maxChebDist, tier, visitHighPrio,
-                stopPredicate, outerEntryStop, maxEntriesPerOuterRing, maxTotalOuterVisits, null, directScheduler);
+                camSecX,
+                camSecZ,
+                maxChebDist,
+                tier,
+                visitHighPrio,
+                stopPredicate,
+                outerEntryStop,
+                maxEntriesPerOuterRing,
+                maxTotalOuterVisits,
+                null,
+                directScheduler);
     }
 
     private void forEachDirtyRadialCore(
@@ -1097,12 +1242,30 @@ public final class WorldSectionResidencyTable {
             if (visitHighPrio && highPrioDirtyCount > 0) {
                 visitHighPrioritySlots(
                         maxTotalOuterVisits > 0 || outerEntryStop != null,
-                        keyArr, flagArr, genArr, lodArr, gpuArr, visitor, directScheduler);
+                        keyArr,
+                        flagArr,
+                        genArr,
+                        lodArr,
+                        gpuArr,
+                        visitor,
+                        directScheduler);
             }
             radialIndex.visitRadial(
-                    tier, camSecX, camSecZ, maxChebDist,
-                    stopPredicate, outerEntryStop, maxEntriesPerOuterRing, maxTotalOuterVisits,
-                    keyArr, flagArr, genArr, lodArr, gpuArr, visitor, directScheduler);
+                    tier,
+                    camSecX,
+                    camSecZ,
+                    maxChebDist,
+                    stopPredicate,
+                    outerEntryStop,
+                    maxEntriesPerOuterRing,
+                    maxTotalOuterVisits,
+                    keyArr,
+                    flagArr,
+                    genArr,
+                    lodArr,
+                    gpuArr,
+                    visitor,
+                    directScheduler);
         } finally {
             iteratingDirty = false;
         }
@@ -1110,8 +1273,13 @@ public final class WorldSectionResidencyTable {
 
     private void visitHighPrioritySlots(
             boolean boundedPoll,
-            long[] keyArr, byte[] flagArr, long[] genArr, byte[] lodArr, byte[] gpuArr,
-            DirtyEntryVisitor visitor, WorldStreamingScheduler directScheduler) {
+            long[] keyArr,
+            byte[] flagArr,
+            long[] genArr,
+            byte[] lodArr,
+            byte[] gpuArr,
+            DirtyEntryVisitor visitor,
+            WorldStreamingScheduler directScheduler) {
         int hpCount = highPrioDirtyCount;
         if (!boundedPoll || hpCount <= MAX_HIGH_PRIO_VISITS_PER_BOUNDED_POLL) {
             for (int i = 0; i < hpCount; i++) {
@@ -1142,43 +1310,91 @@ public final class WorldSectionResidencyTable {
         highPrioScanCursor = (start + MAX_HIGH_PRIO_VISITS_PER_BOUNDED_POLL) % hpCount;
     }
 
-    /** Counts {@code STATE_DIRTY} nodes within {@code maxChebDist} XZ chunks in O(33) when radially anchored. */
+    /**
+     * Counts {@code STATE_DIRTY} nodes within {@code maxChebDist} XZ chunks in O(33) when radially
+     * anchored.
+     */
     public int countDirtyWithinChebyshevXz(int camSecX, int camSecZ, int maxChebDist) {
         drainPendingWorkerEvents();
         return radialIndex.countDirtyWithinChebyshevXzCapped(
-                camSecX, camSecZ, maxChebDist, Integer.MAX_VALUE, false, dirtyCount, dirtySlotList, keys);
+                camSecX,
+                camSecZ,
+                maxChebDist,
+                Integer.MAX_VALUE,
+                false,
+                dirtyCount,
+                dirtySlotList,
+                keys);
     }
 
-    /** Returns {@code true} if at least one {@code STATE_DIRTY} node lies within {@code maxChebDist} XZ chunks. */
+    /**
+     * Returns {@code true} if at least one {@code STATE_DIRTY} node lies within {@code maxChebDist}
+     * XZ chunks.
+     */
     public boolean hasDirtyWithinChebyshevXz(int camSecX, int camSecZ, int maxChebDist) {
         return hasDirtyWithinChebyshevXzAtLeast(camSecX, camSecZ, maxChebDist, 1);
     }
 
-    /** Returns {@code true} if at least {@code threshold} {@code STATE_DIRTY} nodes lie within {@code maxChebDist} XZ chunks (early-exit). */
-    public boolean hasDirtyWithinChebyshevXzAtLeast(int camSecX, int camSecZ, int maxChebDist, int threshold) {
+    /**
+     * Returns {@code true} if at least {@code threshold} {@code STATE_DIRTY} nodes lie within
+     * {@code maxChebDist} XZ chunks (early-exit).
+     */
+    public boolean hasDirtyWithinChebyshevXzAtLeast(
+            int camSecX, int camSecZ, int maxChebDist, int threshold) {
         if (threshold <= 0) {
             return true;
         }
         drainPendingWorkerEvents();
         return radialIndex.countDirtyWithinChebyshevXzCapped(
-                camSecX, camSecZ, maxChebDist, threshold, false, dirtyCount, dirtySlotList, keys) >= threshold;
+                        camSecX,
+                        camSecZ,
+                        maxChebDist,
+                        threshold,
+                        false,
+                        dirtyCount,
+                        dirtySlotList,
+                        keys)
+                >= threshold;
     }
 
-    /** Counts unrendered ({@code gpuPresence == 0}) visible surface {@code STATE_DIRTY} nodes within {@code maxChebDist} XZ chunks. */
-    public int countUnrenderedSurfaceDirtyWithinChebyshevXz(int camSecX, int camSecZ, int maxChebDist) {
+    /**
+     * Counts unrendered ({@code gpuPresence == 0}) visible surface {@code STATE_DIRTY} nodes within
+     * {@code maxChebDist} XZ chunks.
+     */
+    public int countUnrenderedSurfaceDirtyWithinChebyshevXz(
+            int camSecX, int camSecZ, int maxChebDist) {
         drainPendingWorkerEvents();
         return radialIndex.countDirtyWithinChebyshevXzCapped(
-                camSecX, camSecZ, maxChebDist, Integer.MAX_VALUE, true, dirtyCount, dirtySlotList, keys);
+                camSecX,
+                camSecZ,
+                maxChebDist,
+                Integer.MAX_VALUE,
+                true,
+                dirtyCount,
+                dirtySlotList,
+                keys);
     }
 
-    /** Returns {@code true} if at least {@code threshold} unrendered visible surface {@code STATE_DIRTY} nodes lie within {@code maxChebDist} XZ chunks. */
-    public boolean hasUnrenderedSurfaceDirtyWithinAtLeast(int camSecX, int camSecZ, int maxChebDist, int threshold) {
+    /**
+     * Returns {@code true} if at least {@code threshold} unrendered visible surface {@code
+     * STATE_DIRTY} nodes lie within {@code maxChebDist} XZ chunks.
+     */
+    public boolean hasUnrenderedSurfaceDirtyWithinAtLeast(
+            int camSecX, int camSecZ, int maxChebDist, int threshold) {
         if (threshold <= 0) {
             return true;
         }
         drainPendingWorkerEvents();
         return radialIndex.countDirtyWithinChebyshevXzCapped(
-                camSecX, camSecZ, maxChebDist, threshold, true, dirtyCount, dirtySlotList, keys) >= threshold;
+                        camSecX,
+                        camSecZ,
+                        maxChebDist,
+                        threshold,
+                        true,
+                        dirtyCount,
+                        dirtySlotList,
+                        keys)
+                >= threshold;
     }
 
     public void forEachDirty(DirtyEntryVisitor visitor) {
@@ -1232,7 +1448,10 @@ public final class WorldSectionResidencyTable {
      * persistent table cursor, bounding single-frame Render-Thread work on large residency tables.
      */
     public int reDirtyMismatchedLodsBounded(
-            ResidentLodPredicate predicate, int maxTableSlots, int maxCheckedResidents, int[] outSlotsScanned) {
+            ResidentLodPredicate predicate,
+            int maxTableSlots,
+            int maxCheckedResidents,
+            int[] outSlotsScanned) {
         drainPendingWorkerEvents();
         if (outSlotsScanned != null && outSlotsScanned.length > 0) {
             outSlotsScanned[0] = 0;
@@ -1256,7 +1475,8 @@ public final class WorldSectionResidencyTable {
             byte st = stateArr[cursor];
             if (st == STATE_RESIDENT || (st == STATE_EMPTY && (lodArr[cursor] & 0xFF) != 0)) {
                 checked++;
-                if (predicate.needsLodTransition(keyArr[cursor], lodArr[cursor], st == STATE_EMPTY)) {
+                if (predicate.needsLodTransition(
+                        keyArr[cursor], lodArr[cursor], st == STATE_EMPTY)) {
                     transitionToDirty(cursor, DIRTY_GEO);
                     requeued++;
                 }
@@ -1273,7 +1493,9 @@ public final class WorldSectionResidencyTable {
         return requeued;
     }
 
-    /** Clears all residency entries and advances {@code worldEpoch} on dimension change or unload. */
+    /**
+     * Clears all residency entries and advances {@code worldEpoch} on dimension change or unload.
+     */
     public long resetWorld() {
         long nextEpoch = worldEpoch + 1L;
         worldEpoch = nextEpoch;
@@ -1310,8 +1532,11 @@ public final class WorldSectionResidencyTable {
 
     private byte classifyDirtySlot(int idx) {
         long key = keys[idx];
-        int colTopSy = columnTopSectionY(PackedNodeKey.originSectionX(key), PackedNodeKey.originSectionZ(key));
-        return RadialDirtyBucketIndex.classify(key, dirtyFlags[idx] & 0xFF, gpuPresence[idx] != 0, colTopSy);
+        int colTopSy =
+                columnTopSectionY(
+                        PackedNodeKey.originSectionX(key), PackedNodeKey.originSectionZ(key));
+        return RadialDirtyBucketIndex.classify(
+                key, dirtyFlags[idx] & 0xFF, gpuPresence[idx] != 0, colTopSy);
     }
 
     private void refreshDirtySlotClassification(int idx) {

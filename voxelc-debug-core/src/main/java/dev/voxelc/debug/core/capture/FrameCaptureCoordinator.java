@@ -52,7 +52,8 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
     private final FrameCaptureCommandSink captureSink;
     private final FrameCaptureCommandSink.VulkanCopyRecorder vulkanCopyRecorder =
             new FrameCaptureCommandSink.VulkanCopyRecorder();
-    private final CapturePassTimestampRecorder passTimestampRecorder = new CapturePassTimestampRecorder();
+    private final CapturePassTimestampRecorder passTimestampRecorder =
+            new CapturePassTimestampRecorder();
     private final int completionDelayFrames;
     private final ArrayDeque<CaptureSession> armedQueue = new ArrayDeque<>();
     private final List<CaptureSession> inFlightSessions = new ArrayList<>();
@@ -64,27 +65,37 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
     private volatile boolean hasRetiredStaging;
     private boolean closed;
 
-    private record CompletedOutcome(CaptureSession session, CaptureSnapshot snapshot, Throwable failure) {
-    }
+    private record CompletedOutcome(
+            CaptureSession session, CaptureSnapshot snapshot, Throwable failure) {}
 
     /** Creates a coordinator backed by a real VMA allocator. */
     public static FrameCaptureCoordinator forVmaAllocator(long allocator) {
-        return new FrameCaptureCoordinator(new CaptureStagingPool.VmaStagingOps(allocator), DEFAULT_COMPLETION_DELAY_FRAMES);
+        return new FrameCaptureCoordinator(
+                new CaptureStagingPool.VmaStagingOps(allocator), DEFAULT_COMPLETION_DELAY_FRAMES);
     }
 
-    /** Creates a coordinator backed by custom {@link CaptureStagingPool.StagingOps} (for tests or VMA). */
-    public FrameCaptureCoordinator(CaptureStagingPool.StagingOps stagingOps, int completionDelayFrames) {
+    /**
+     * Creates a coordinator backed by custom {@link CaptureStagingPool.StagingOps} (for tests or
+     * VMA).
+     */
+    public FrameCaptureCoordinator(
+            CaptureStagingPool.StagingOps stagingOps, int completionDelayFrames) {
         if (completionDelayFrames < 0) {
-            throw new IllegalArgumentException("completionDelayFrames must be >= 0: " + completionDelayFrames);
+            throw new IllegalArgumentException(
+                    "completionDelayFrames must be >= 0: " + completionDelayFrames);
         }
         this.stagingOps = Objects.requireNonNull(stagingOps, "stagingOps");
         this.stagingPool = new CaptureStagingPool(stagingOps, Math.max(1, completionDelayFrames));
-        this.temporalBurstRecorder = new TemporalBurstRecorder(stagingOps, Math.max(1, completionDelayFrames));
+        this.temporalBurstRecorder =
+                new TemporalBurstRecorder(stagingOps, Math.max(1, completionDelayFrames));
         this.captureSink = new FrameCaptureCommandSink(stagingPool);
         this.completionDelayFrames = completionDelayFrames;
     }
 
-    /** Arms a new cold-path capture session to execute on the next rendered World (+ optional Hand) frame. */
+    /**
+     * Arms a new cold-path capture session to execute on the next rendered World (+ optional Hand)
+     * frame.
+     */
     public synchronized CompletableFuture<CaptureSnapshot> armCapture(CaptureRequest request) {
         return armCapture(request, null);
     }
@@ -98,7 +109,8 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
             CaptureRequest request, Runnable onFrameBound) {
         Objects.requireNonNull(request, "request");
         if (closed) {
-            return CompletableFuture.failedFuture(new IllegalStateException("FrameCaptureCoordinator is closed"));
+            return CompletableFuture.failedFuture(
+                    new IllegalStateException("FrameCaptureCoordinator is closed"));
         }
         CaptureSession session = new CaptureSession(request, onFrameBound);
         armedQueue.addLast(session);
@@ -106,39 +118,53 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
         return session.future();
     }
 
-    /** @return {@code true} if at least one capture request is queued to record on the next frame. */
+    /**
+     * @return {@code true} if at least one capture request is queued to record on the next frame.
+     */
     public boolean hasArmedCapture() {
         return hasArmed;
     }
 
-    /** @return shared single-slab {@link TemporalBurstRecorder} reusing the same VMA allocator. */
+    /**
+     * @return shared single-slab {@link TemporalBurstRecorder} reusing the same VMA allocator.
+     */
     public TemporalBurstRecorder temporalBurstRecorder() {
         return temporalBurstRecorder;
     }
 
-    /** @return underlying staging buffer allocator ops shared with companion background recorders. */
+    /**
+     * @return underlying staging buffer allocator ops shared with companion background recorders.
+     */
     public CaptureStagingPool.StagingOps stagingOps() {
         return stagingOps;
     }
 
-    /** @return configured N+k async readback completion delay in frames. */
+    /**
+     * @return configured N+k async readback completion delay in frames.
+     */
     public int completionDelayFrames() {
         return completionDelayFrames;
     }
 
-    /** Registers or clears an optional passive {@link BackgroundRecorder} (closed with this coordinator). */
+    /**
+     * Registers or clears an optional passive {@link BackgroundRecorder} (closed with this
+     * coordinator).
+     */
     public void setBackgroundRecorder(BackgroundRecorder recorder) {
         this.backgroundRecorder = recorder;
     }
 
-    /** @return {@code true} if any capture session is awaiting N+3 GPU completion. */
+    /**
+     * @return {@code true} if any capture session is awaiting N+3 GPU completion.
+     */
     public boolean hasInFlightCapture() {
         return hasInFlight;
     }
 
     /**
-     * Polls any in-flight capture sessions whose {@code captureFrameIndex + completionDelayFrames <= currentFrameIndex}
-     * and drains expired staging buffers from {@link CaptureStagingPool}. Zero allocations when idle.
+     * Polls any in-flight capture sessions whose {@code captureFrameIndex + completionDelayFrames
+     * <= currentFrameIndex} and drains expired staging buffers from {@link CaptureStagingPool}.
+     * Zero allocations when idle.
      */
     public void pollCompleted(long currentFrameIndex) {
         temporalBurstRecorder.pollCompleted(currentFrameIndex);
@@ -166,12 +192,18 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
                         if (outcomes == null) {
                             outcomes = new ArrayList<>(2);
                         }
-                        CapturePassTimestampRecorder.TimestampSlot tsSlot = session.takeTimestampSlot();
+                        CapturePassTimestampRecorder.TimestampSlot tsSlot =
+                                session.takeTimestampSlot();
                         try {
                             CapturePassTimestampRecorder.PassTimings timings =
-                                    passTimestampRecorder.readAndRelease(tsSlot, stagingPool, currentFrameIndex);
-                            CaptureSnapshot snap = session.extractAndRetire(
-                                    stagingPool, currentFrameIndex, timings.worldMs(), timings.handMs());
+                                    passTimestampRecorder.readAndRelease(
+                                            tsSlot, stagingPool, currentFrameIndex);
+                            CaptureSnapshot snap =
+                                    session.extractAndRetire(
+                                            stagingPool,
+                                            currentFrameIndex,
+                                            timings.worldMs(),
+                                            timings.handMs());
                             outcomes.add(new CompletedOutcome(session, snap, null));
                         } catch (RuntimeException ex) {
                             outcomes.add(new CompletedOutcome(session, null, ex));
@@ -195,30 +227,34 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
         }
     }
 
-    /** Production World-frame entry point wiring {@link VmaVulkanRuntime}'s capture hook when armed. */
+    /**
+     * Production World-frame entry point wiring {@link VmaVulkanRuntime}'s capture hook when armed.
+     */
     public void beginWorldFrame(
             long frameIndex,
             VkCommandBuffer cmd,
             VmaVulkanRuntime runtime,
             ViewportSizing sizing,
-            ComputeOutputTarget target
-    ) {
+            ComputeOutputTarget target) {
         beginWorldFrame(frameIndex, cmd, runtime, sizing, target, null);
     }
 
-    /** Production World-frame entry point supporting cold-path captures, temporal bursts, and background watch. */
+    /**
+     * Production World-frame entry point supporting cold-path captures, temporal bursts, and
+     * background watch.
+     */
     public void beginWorldFrame(
             long frameIndex,
             VkCommandBuffer cmd,
             VmaVulkanRuntime runtime,
             ViewportSizing sizing,
             ComputeOutputTarget target,
-            TemporalBurstRecorder.FrameTelemetrySupplier burstTelemetry
-    ) {
+            TemporalBurstRecorder.FrameTelemetrySupplier burstTelemetry) {
         attachedNonSessionHook = false;
         if (temporalBurstRecorder.isRecording()) {
             vulkanCopyRecorder.bind(cmd, null);
-            temporalBurstRecorder.bindLiveFrame(frameIndex, sizing, target, vulkanCopyRecorder, burstTelemetry);
+            temporalBurstRecorder.bindLiveFrame(
+                    frameIndex, sizing, target, vulkanCopyRecorder, burstTelemetry);
             runtime.setPassBoundaryCaptureHook(temporalBurstRecorder.captureHook());
             attachedNonSessionHook = true;
             return;
@@ -226,7 +262,12 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
         if (hasArmed) {
             CaptureSession session = dequeueArmed();
             if (session != null) {
-                session.bindFrame(frameIndex, sizing.width(), sizing.height(), target.colorPrecision(), sizing.hiZMipCount());
+                session.bindFrame(
+                        frameIndex,
+                        sizing.width(),
+                        sizing.height(),
+                        target.colorPrecision(),
+                        sizing.hiZMipCount());
                 session.runOnFrameBound();
                 CapturePassTimestampRecorder.TimestampSlot tsSlot =
                         passTimestampRecorder.beginWorldFrame(cmd, stagingPool, frameIndex);
@@ -241,7 +282,8 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
         BackgroundRecorder bg = backgroundRecorder;
         if (bg != null && bg.isArmed()) {
             vulkanCopyRecorder.bind(cmd, null);
-            PassBoundaryCaptureHook bgHook = bg.bindFrame(frameIndex, sizing, target, vulkanCopyRecorder);
+            PassBoundaryCaptureHook bgHook =
+                    bg.bindFrame(frameIndex, sizing, target, vulkanCopyRecorder);
             if (bgHook != null) {
                 runtime.setPassBoundaryCaptureHook(bgHook);
                 attachedNonSessionHook = true;
@@ -251,7 +293,10 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
         }
     }
 
-    /** Production World-frame completion point detaching the capture hook and moving the session in-flight. */
+    /**
+     * Production World-frame completion point detaching the capture hook and moving the session
+     * in-flight.
+     */
     public void endWorldFrame(long frameIndex, VmaVulkanRuntime runtime) {
         if (activeFrameSession == null || !activeFrameSession.isBoundToFrame(frameIndex)) {
             if (attachedNonSessionHook || temporalBurstRecorder.isBusy()) {
@@ -274,10 +319,11 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
             VkCommandBuffer cmd,
             VmaVulkanRuntime runtime,
             ViewportSizing sizing,
-            ComputeOutputTarget target
-    ) {
+            ComputeOutputTarget target) {
         CaptureSession session = activeFrameSession;
-        if (session == null || !session.isBoundToFrame(frameIndex) || !session.request().includeHand()) {
+        if (session == null
+                || !session.isBoundToFrame(frameIndex)
+                || !session.request().includeHand()) {
             return;
         }
         passTimestampRecorder.bindHandSubFrameSlot(session.timestampSlot());
@@ -299,14 +345,16 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
         activeFrameSession = null;
     }
 
-    /** Headless/unit-test World-frame entry point binding a custom {@link FrameCaptureCommandSink.CopyRecorder}. */
+    /**
+     * Headless/unit-test World-frame entry point binding a custom {@link
+     * FrameCaptureCommandSink.CopyRecorder}.
+     */
     public void beginWorldFrame(
             long frameIndex,
             ViewportSizing sizing,
             ComputeOutputTarget target,
             FrameCaptureCommandSink.CopyRecorder copyRecorder,
-            RenderGraphExecutor executor
-    ) {
+            RenderGraphExecutor executor) {
         if (!hasArmed) {
             return;
         }
@@ -314,7 +362,12 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
         if (session == null) {
             return;
         }
-        session.bindFrame(frameIndex, sizing.width(), sizing.height(), target.colorPrecision(), sizing.hiZMipCount());
+        session.bindFrame(
+                frameIndex,
+                sizing.width(),
+                sizing.height(),
+                target.colorPrecision(),
+                sizing.hiZMipCount());
         session.runOnFrameBound();
         captureSink.bind(session, sizing, target, copyRecorder);
         activeFrameSession = session;
@@ -331,16 +384,20 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
         enqueueInFlight(activeFrameSession);
     }
 
-    /** Headless/unit-test Hand sub-frame entry point sharing the World frame's {@link CaptureSession}. */
+    /**
+     * Headless/unit-test Hand sub-frame entry point sharing the World frame's {@link
+     * CaptureSession}.
+     */
     public void beginHandSubFrame(
             long frameIndex,
             ViewportSizing sizing,
             ComputeOutputTarget target,
             FrameCaptureCommandSink.CopyRecorder copyRecorder,
-            RenderGraphExecutor executor
-    ) {
+            RenderGraphExecutor executor) {
         CaptureSession session = activeFrameSession;
-        if (session == null || !session.isBoundToFrame(frameIndex) || !session.request().includeHand()) {
+        if (session == null
+                || !session.isBoundToFrame(frameIndex)
+                || !session.request().includeHand()) {
             return;
         }
         captureSink.bind(session, sizing, target, copyRecorder);
@@ -371,11 +428,12 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
         }
     }
 
-    /** Allocates a bounded scratch directory under {@code directoryManager} and decodes {@code snapshot} into it. */
+    /**
+     * Allocates a bounded scratch directory under {@code directoryManager} and decodes {@code
+     * snapshot} into it.
+     */
     public static PassArtifactDecoder.ArtifactManifest writeArtifactsToDirectory(
-            CaptureSnapshot snapshot,
-            CaptureDirectoryManager directoryManager
-    ) throws IOException {
+            CaptureSnapshot snapshot, CaptureDirectoryManager directoryManager) throws IOException {
         Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(directoryManager, "directoryManager");
         Path dir = directoryManager.allocateCaptureDirectory(snapshot.label());
@@ -385,7 +443,8 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
     @Override
     public void close() {
         List<CaptureSession> cancelledSessions = new ArrayList<>();
-        IllegalStateException cancelled = new IllegalStateException("FrameCaptureCoordinator closed before completion");
+        IllegalStateException cancelled =
+                new IllegalStateException("FrameCaptureCoordinator closed before completion");
         synchronized (this) {
             if (closed) {
                 return;
@@ -393,13 +452,15 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
             closed = true;
             while (!armedQueue.isEmpty()) {
                 CaptureSession s = armedQueue.pollFirst();
-                passTimestampRecorder.releaseWithoutRead(s.takeTimestampSlot(), stagingPool, Long.MAX_VALUE);
+                passTimestampRecorder.releaseWithoutRead(
+                        s.takeTimestampSlot(), stagingPool, Long.MAX_VALUE);
                 if (s.retireForCancellation(stagingPool, Long.MAX_VALUE)) {
                     cancelledSessions.add(s);
                 }
             }
             for (CaptureSession session : inFlightSessions) {
-                passTimestampRecorder.releaseWithoutRead(session.takeTimestampSlot(), stagingPool, Long.MAX_VALUE);
+                passTimestampRecorder.releaseWithoutRead(
+                        session.takeTimestampSlot(), stagingPool, Long.MAX_VALUE);
                 if (session.retireForCancellation(stagingPool, Long.MAX_VALUE)) {
                     cancelledSessions.add(session);
                 }

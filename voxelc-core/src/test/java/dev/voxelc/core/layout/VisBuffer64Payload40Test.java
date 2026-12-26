@@ -1,8 +1,13 @@
 package dev.voxelc.core.layout;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.voxelc.api.ConfigKey;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.VmaBufferFactory;
-import dev.voxelc.api.ConfigKey;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.core.rendergraph.resource.ViewportSizing;
@@ -12,16 +17,11 @@ import java.nio.ByteOrder;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
- * Stage 1 Phase 1 tests for 40-bit {@link VisBuffer64} ({@code revZ24 + 22b ownerSlot + 16b localIndex}),
- * ABI vs runtime resident-section capacity decoupling (preventing 29.1 GiB VRAM / heap OOM on 8 GB GPUs),
- * subnormal depth sky-alias guard, {@code RasterQuad.edgeCornerBits[31:24]} hi8 storage, and
- * {@code FrameUniforms.activeSectionSlotCap}.
+ * Stage 1 Phase 1 tests for 40-bit {@link VisBuffer64} ({@code revZ24 + 22b ownerSlot + 16b
+ * localIndex}), ABI vs runtime resident-section capacity decoupling (preventing 29.1 GiB VRAM /
+ * heap OOM on 8 GB GPUs), subnormal depth sky-alias guard, {@code RasterQuad.edgeCornerBits[31:24]}
+ * hi8 storage, and {@code FrameUniforms.activeSectionSlotCap}.
  */
 final class VisBuffer64Payload40Test {
 
@@ -34,22 +34,32 @@ final class VisBuffer64Payload40Test {
 
         // Simulate 8 GiB desktop GPU (GTX 1070 GP104)
         VulkanPhysicalDeviceInfo gtx1070 = HardwareProbeFixtures.pascal1070();
-        AdaptiveParameterSolver.SolvedParameters solved = AdaptiveParameterSolver.solve(gtx1070, 1920, 1080);
-        assertEquals(PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS, solved.maxResidentSections(),
+        AdaptiveParameterSolver.SolvedParameters solved =
+                AdaptiveParameterSolver.solve(gtx1070, 1920, 1080);
+        assertEquals(
+                PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS,
+                solved.maxResidentSections(),
                 "Arena V3 8 GiB GPU unlocks 262,144 resident sections while staying far below 4,194,304 ABI cap");
 
-        VmaBufferFactory.ArenaCapacityConfig decoupled = AdaptiveParameterSolver.solveArenaCapacityConfig(gtx1070);
+        VmaBufferFactory.ArenaCapacityConfig decoupled =
+                AdaptiveParameterSolver.solveArenaCapacityConfig(gtx1070);
         Map<ArenaPoolId, VmaBufferFactory.PoolSpec> pools =
                 VmaBufferFactory.createDecoupledArenaPoolSpecs(decoupled);
-        long totalArenaBytes = pools.values().stream().mapToLong(VmaBufferFactory.PoolSpec::byteSize).sum();
-        assertTrue(totalArenaBytes + VmaBufferFactory.CLIPMAP_VOLUME_3D_BYTES
+        long totalArenaBytes =
+                pools.values().stream().mapToLong(VmaBufferFactory.PoolSpec::byteSize).sum();
+        assertTrue(
+                totalArenaBytes + VmaBufferFactory.CLIPMAP_VOLUME_3D_BYTES
                         <= VmaBufferFactory.VRAM_8GB_ARENA_AND_VOLUME_CAP_BYTES,
-                "8 GiB GPU decoupled Arena V3 + 24 MiB ClipmapVolume3D must stay <= 1.8 GiB, got " + totalArenaBytes);
+                "8 GiB GPU decoupled Arena V3 + 24 MiB ClipmapVolume3D must stay <= 1.8 GiB, got "
+                        + totalArenaBytes);
 
-        ViewportSizing sizing = ViewportSizing.compute(1920, 1080, solved.maxSetupQuads(), 2_097_152);
+        ViewportSizing sizing =
+                ViewportSizing.compute(1920, 1080, solved.maxSetupQuads(), 2_097_152);
         assertEquals((1L + 16_384L) * 4L, sizing.occludedSectionListBytes());
         assertEquals(16_384L * 4L, sizing.sectionOrderBytes());
-        assertEquals(262_144L * 8L, sizing.occludedQuadsBytes(),
+        assertEquals(
+                262_144L * 8L,
+                sizing.occludedQuadsBytes(),
                 "uOccludedQuads widened to uint2 (8B/entry = 2 MiB)");
     }
 
@@ -62,7 +72,9 @@ final class VisBuffer64Payload40Test {
         assertEquals(65_535, PrimId.localIndex40(voxel40));
         assertEquals(0x3F, PrimId.payloadHi8(voxel40));
         assertEquals(0xFFFF_FFFF, PrimId.payloadLo32(voxel40));
-        assertEquals(voxel40, PrimId.fromLo32Hi8(PrimId.payloadLo32(voxel40), PrimId.payloadHi8(voxel40)));
+        assertEquals(
+                voxel40,
+                PrimId.fromLo32Hi8(PrimId.payloadLo32(voxel40), PrimId.payloadHi8(voxel40)));
 
         long general40 = PrimId.packStaticGeneral40(100_000, 1_234);
         assertEquals(PrimId.STREAM_STATIC_GENERAL_80B, PrimId.streamType40(general40));
@@ -80,7 +92,9 @@ final class VisBuffer64Payload40Test {
         assertEquals(0xFF_FFFF_FFFFL, PrimId.EMPTY_VIS_PAYLOAD_40);
         assertTrue(PrimId.isEmpty40(PrimId.EMPTY_VIS_PAYLOAD_40));
 
-        assertThrows(IllegalArgumentException.class, () -> PrimId.packStaticVoxel40(PrimId.ABI_MAX_OWNER_SLOTS, 0));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> PrimId.packStaticVoxel40(PrimId.ABI_MAX_OWNER_SLOTS, 0));
         assertThrows(IllegalArgumentException.class, () -> PrimId.packStaticGeneral40(-1, 0));
         assertThrows(IllegalArgumentException.class, () -> PrimId.packStaticVoxel40(0, 65_536));
     }
@@ -111,7 +125,8 @@ final class VisBuffer64Payload40Test {
         assertTrue(VisBuffer64.compareUnsigned(tieLow, tieHigh) < 0);
         assertEquals(tieHigh, VisBuffer64.maxUnsigned(tieLow, tieHigh));
 
-        // Subnormal sky-alias guard: float bits 1..63 shift down to revZ24 == 0 -> must map to EMPTY_VIS_ENTRY
+        // Subnormal sky-alias guard: float bits 1..63 shift down to revZ24 == 0 -> must map to
+        // EMPTY_VIS_ENTRY
         float subnormalZero = Float.intBitsToFloat(63);
         assertTrue(subnormalZero > 0.0f);
         assertEquals(0, VisBuffer64.quantizeRevZ24(subnormalZero));
@@ -140,17 +155,19 @@ final class VisBuffer64Payload40Test {
 
     @Test
     void frameUniformsPacksActiveSectionSlotCapInsideTuningParamsXWithoutGrowing272B() {
-        FrameUniformsLayout.FrameUniforms uniforms = FrameUniformsLayout.FrameUniforms.builder()
-                .camRelViewProj(new float[16])
-                .frustumPlanes(new float[24])
-                .cameraSection(0, 0, 0, 128)
-                .cameraFrac(0.0f, 0.0f, 0.0f, 128.0f)
-                .viewport(1280, 720)
-                .microThresholds(16, 8)
-                .activeSectionSlotCap(65_536)
-                .build();
+        FrameUniformsLayout.FrameUniforms uniforms =
+                FrameUniformsLayout.FrameUniforms.builder()
+                        .camRelViewProj(new float[16])
+                        .frustumPlanes(new float[24])
+                        .cameraSection(0, 0, 0, 128)
+                        .cameraFrac(0.0f, 0.0f, 0.0f, 128.0f)
+                        .viewport(1280, 720)
+                        .microThresholds(16, 8)
+                        .activeSectionSlotCap(65_536)
+                        .build();
 
-        ByteBuffer buf = ByteBuffer.allocate(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer buf =
+                ByteBuffer.allocate(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         FrameUniformsLayout.writeTo(uniforms, buf, 0);
         FrameUniformsLayout.FrameUniforms decoded = FrameUniformsLayout.readFrom(buf, 0);
 

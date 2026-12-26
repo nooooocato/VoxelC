@@ -15,15 +15,21 @@ public final class SubmergedColumnCarrier {
 
     /** Number of XZ columns in one {@code 16×16} chunk ({@code 256}). */
     public static final int COLUMN_COUNT = 256;
+
     /** Exact primitive payload footprint ({@code 512 + 1024 + 512 + 512 = 2,560 B = 2.5 KB}). */
     public static final int BYTE_FOOTPRINT =
             COLUMN_COUNT * Short.BYTES
                     + COLUMN_COUNT * Integer.BYTES
                     + COLUMN_COUNT * Short.BYTES
                     + COLUMN_COUNT * Short.BYTES;
+
     /** Sentinel Y indicating no seabed or submerged flora recorded yet in this column. */
     public static final short UNKNOWN_Y = Short.MIN_VALUE;
-    /** Maximum water depth below surface over which submerged kelp/seagrass/coral modulates seabed optics. */
+
+    /**
+     * Maximum water depth below surface over which submerged kelp/seagrass/coral modulates seabed
+     * optics.
+     */
     public static final int MAX_OPTICAL_FLORA_DEPTH = 24;
 
     private static final int DEEP_SEABED_FALLBACK_ARGB = 0xFF4A5044;
@@ -37,7 +43,9 @@ public final class SubmergedColumnCarrier {
         reset();
     }
 
-    /** Resets all 256 columns with zero heap allocation before scanning a chunk column bottom-up. */
+    /**
+     * Resets all 256 columns with zero heap allocation before scanning a chunk column bottom-up.
+     */
     public void reset() {
         Arrays.fill(seabedY, UNKNOWN_Y);
         Arrays.fill(seabedRgb, DEEP_SEABED_FALLBACK_ARGB);
@@ -57,7 +65,8 @@ public final class SubmergedColumnCarrier {
     }
 
     /** Loads all 256 column arrays from raw primitive buffers with zero heap allocation. */
-    public void loadFromArrays(short[] srcSeabedY, int[] srcSeabedRgb, short[] srcKelpTopY, short[] srcKelpRgb565) {
+    public void loadFromArrays(
+            short[] srcSeabedY, int[] srcSeabedRgb, short[] srcKelpTopY, short[] srcKelpRgb565) {
         System.arraycopy(srcSeabedY, 0, this.seabedY, 0, COLUMN_COUNT);
         System.arraycopy(srcSeabedRgb, 0, this.seabedRgb, 0, COLUMN_COUNT);
         System.arraycopy(srcKelpTopY, 0, this.kelpTopY, 0, COLUMN_COUNT);
@@ -65,7 +74,8 @@ public final class SubmergedColumnCarrier {
     }
 
     /** Copies all 256 column arrays out to raw primitive buffers with zero heap allocation. */
-    public void copyToArrays(short[] dstSeabedY, int[] dstSeabedRgb, short[] dstKelpTopY, short[] dstKelpRgb565) {
+    public void copyToArrays(
+            short[] dstSeabedY, int[] dstSeabedRgb, short[] dstKelpTopY, short[] dstKelpRgb565) {
         System.arraycopy(this.seabedY, 0, dstSeabedY, 0, COLUMN_COUNT);
         System.arraycopy(this.seabedRgb, 0, dstSeabedRgb, 0, COLUMN_COUNT);
         System.arraycopy(this.kelpTopY, 0, dstKelpTopY, 0, COLUMN_COUNT);
@@ -90,8 +100,9 @@ public final class SubmergedColumnCarrier {
     }
 
     /**
-     * Scans one {@code 16×16×16} section bottom-up ({@code ly = 0..15}) at world section Y {@code sectionY},
-     * updating {@code seabedY/Rgb} and {@code kelpTopY/Rgb565} across stacked ocean sections.
+     * Scans one {@code 16×16×16} section bottom-up ({@code ly = 0..15}) at world section Y {@code
+     * sectionY}, updating {@code seabedY/Rgb} and {@code kelpTopY/Rgb565} across stacked ocean
+     * sections.
      */
     public void scanSectionBottomUp(
             VoxelSectionView snapshot, int sectionY, BlockStateDescriptorTable descriptors) {
@@ -136,7 +147,10 @@ public final class SubmergedColumnCarrier {
         return seabedRgb[columnIndex(lx, lz)];
     }
 
-    /** Returns recorded submerged flora top world Y for column {@code (lx, lz)}, or {@link #UNKNOWN_Y}. */
+    /**
+     * Returns recorded submerged flora top world Y for column {@code (lx, lz)}, or {@link
+     * #UNKNOWN_Y}.
+     */
     public int kelpTopY(int lx, int lz) {
         return kelpTopY[columnIndex(lx, lz)];
     }
@@ -148,8 +162,8 @@ public final class SubmergedColumnCarrier {
 
     /**
      * Resolves packed {@code (effectiveDepth << 32) | (opticalSeabedRgb & 0xFFFFFFFFL)} across a
-     * {@code cellDim × cellDim} macro water footprint so single submerged kelp/seagrass/coral stalks
-     * anywhere inside the cell are preserved without center-column aliasing.
+     * {@code cellDim × cellDim} macro water footprint so single submerged kelp/seagrass/coral
+     * stalks anywhere inside the cell are preserved without center-column aliasing.
      */
     public long resolveWaterCell(int baseX, int baseZ, int cellDim, int waterSurfaceWorldY) {
         int dim = Math.max(1, cellDim);
@@ -190,13 +204,18 @@ public final class SubmergedColumnCarrier {
             }
         }
         int effDepth = minDepth == Integer.MAX_VALUE ? 12 : minDepth;
-        int bedRgb = bedCount > 0
-                ? MacroCellAggregator.packRgb(bedR / bedCount, bedG / bedCount, bedB / bedCount)
-                : DEEP_SEABED_FALLBACK_ARGB;
+        int bedRgb =
+                bedCount > 0
+                        ? MacroCellAggregator.packRgb(
+                                bedR / bedCount, bedG / bedCount, bedB / bedCount)
+                        : DEEP_SEABED_FALLBACK_ARGB;
         if (kelpCount > 0) {
-            int avgKelp = MacroCellAggregator.packRgb(kelpR / kelpCount, kelpG / kelpCount, kelpB / kelpCount);
+            int avgKelp =
+                    MacroCellAggregator.packRgb(
+                            kelpR / kelpCount, kelpG / kelpCount, kelpB / kelpCount);
             float atten = 1.0f - (float) minKelpDepth / (float) (MAX_OPTICAL_FLORA_DEPTH + 4);
-            float cov = Math.min(1.0f, (float) kelpCount / Math.max(1.0f, (float) (dim * dim) * 0.25f));
+            float cov =
+                    Math.min(1.0f, (float) kelpCount / Math.max(1.0f, (float) (dim * dim) * 0.25f));
             float blend = Math.clamp(0.45f + 0.40f * atten * (0.5f + 0.5f * cov), 0.45f, 0.85f);
             bedRgb = MacroVoxelDownsampler.lerpArgb(bedRgb, avgKelp, blend);
             effDepth = Math.max(1, Math.min(effDepth, minKelpDepth + 1));
@@ -206,15 +225,14 @@ public final class SubmergedColumnCarrier {
 
     /**
      * Resolves packed {@code (effectiveDepth << 32) | (opticalSeabedRgb & 0xFFFFFFFFL)} for a water
-     * surface at {@code (lx, waterSurfaceWorldY, lz)} using cross-section carried seabed and kelp state.
+     * surface at {@code (lx, waterSurfaceWorldY, lz)} using cross-section carried seabed and kelp
+     * state.
      */
     public long resolveWaterColumn(int lx, int waterSurfaceWorldY, int lz) {
         int col = columnIndex(lx, lz);
         int floorY = seabedY[col];
         int bedRgb = floorY != UNKNOWN_Y ? seabedRgb[col] : DEEP_SEABED_FALLBACK_ARGB;
-        int effDepth = floorY != UNKNOWN_Y
-                ? Math.max(1, waterSurfaceWorldY - floorY)
-                : 12;
+        int effDepth = floorY != UNKNOWN_Y ? Math.max(1, waterSurfaceWorldY - floorY) : 12;
 
         int kTop = kelpTopY[col];
         if (kTop != UNKNOWN_Y && kTop <= waterSurfaceWorldY) {

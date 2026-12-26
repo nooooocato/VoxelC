@@ -2,13 +2,10 @@ package dev.voxelc.agent;
 
 import dev.voxelc.api.ProbeHooks;
 
-/**
- * Agent-side facade delegating to {@link ProbeHooks} in {@code voxelc-api}.
- */
+/** Agent-side facade delegating to {@link ProbeHooks} in {@code voxelc-api}. */
 public final class ProbeRuntime {
 
-    private ProbeRuntime() {
-    }
+    private ProbeRuntime() {}
 
     public static long onMethodEnter(String probeId) {
         return ProbeHooks.onMethodEnter(probeId);

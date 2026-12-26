@@ -36,10 +36,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Live Renderpearl {@link VulkanHostGraphicsPort} implementation that unwraps Minecraft 26.3's active
- * Vulkan device, runs hardware probing and {@link CapabilityEvaluator} /
- * {@link AdaptiveParameterSolver} lazily on first frame, and coordinates resolve target lifecycle
- * (Spec Sections 3.7 &amp; 4.1).
+ * Live Renderpearl {@link VulkanHostGraphicsPort} implementation that unwraps Minecraft 26.3's
+ * active Vulkan device, runs hardware probing and {@link CapabilityEvaluator} / {@link
+ * AdaptiveParameterSolver} lazily on first frame, and coordinates resolve target lifecycle (Spec
+ * Sections 3.7 &amp; 4.1).
  */
 public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPort {
 
@@ -48,13 +48,13 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
     /**
      * Immutable outcome of lazy hardware probing and capability evaluation.
      *
-     * @param decision                evaluated backend capability decision
-     * @param hardwareSnapshot        probed GPU hardware snapshot
-     * @param solvedParameters        solved adaptive parameters when probing succeeded
-     * @param minSubgroupSize         minimum Vulkan subgroup size reported by the physical device
-     * @param maxSubgroupSize         maximum Vulkan subgroup size reported by the physical device
+     * @param decision evaluated backend capability decision
+     * @param hardwareSnapshot probed GPU hardware snapshot
+     * @param solvedParameters solved adaptive parameters when probing succeeded
+     * @param minSubgroupSize minimum Vulkan subgroup size reported by the physical device
+     * @param maxSubgroupSize maximum Vulkan subgroup size reported by the physical device
      * @param compressionCapabilities negotiated GPU texture compression capabilities
-     * @param maxSamplerAnisotropy    clamped physical device {@code maxSamplerAnisotropy} limit
+     * @param maxSamplerAnisotropy clamped physical device {@code maxSamplerAnisotropy} limit
      */
     public record ProbeResult(
             CapabilityEvaluator.CapabilityDecision decision,
@@ -63,16 +63,16 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
             int minSubgroupSize,
             int maxSubgroupSize,
             GpuTextureFormatNegotiator.CompressionCapabilities compressionCapabilities,
-            int maxSamplerAnisotropy
-    ) {
+            int maxSamplerAnisotropy) {
         /** Validates non-null components on {@link ProbeResult}. */
         public ProbeResult {
             Objects.requireNonNull(decision, "decision");
             Objects.requireNonNull(hardwareSnapshot, "hardwareSnapshot");
             Objects.requireNonNull(solvedParameters, "solvedParameters");
-            compressionCapabilities = compressionCapabilities != null
-                    ? compressionCapabilities
-                    : GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED;
+            compressionCapabilities =
+                    compressionCapabilities != null
+                            ? compressionCapabilities
+                            : GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED;
             maxSamplerAnisotropy = Math.clamp(maxSamplerAnisotropy, 1, 16);
         }
 
@@ -80,26 +80,42 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
         public ProbeResult(
                 CapabilityEvaluator.CapabilityDecision decision,
                 HardwareSnapshot hardwareSnapshot,
-                Optional<AdaptiveParameterSolver.SolvedParameters> solvedParameters
-        ) {
-            this(decision, hardwareSnapshot, solvedParameters, 32, 32,
-                    GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED, 1);
+                Optional<AdaptiveParameterSolver.SolvedParameters> solvedParameters) {
+            this(
+                    decision,
+                    hardwareSnapshot,
+                    solvedParameters,
+                    32,
+                    32,
+                    GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED,
+                    1);
         }
 
-        /** Constructs a {@link ProbeResult} defaulting texture compression capabilities to uncompressed. */
+        /**
+         * Constructs a {@link ProbeResult} defaulting texture compression capabilities to
+         * uncompressed.
+         */
         public ProbeResult(
                 CapabilityEvaluator.CapabilityDecision decision,
                 HardwareSnapshot hardwareSnapshot,
                 Optional<AdaptiveParameterSolver.SolvedParameters> solvedParameters,
                 int minSubgroupSize,
-                int maxSubgroupSize
-        ) {
-            this(decision, hardwareSnapshot, solvedParameters, minSubgroupSize, maxSubgroupSize,
-                    GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED, 1);
+                int maxSubgroupSize) {
+            this(
+                    decision,
+                    hardwareSnapshot,
+                    solvedParameters,
+                    minSubgroupSize,
+                    maxSubgroupSize,
+                    GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED,
+                    1);
         }
     }
 
-    /** Low-level backend probe source decoupled from live RenderSystem singletons for headless tests. */
+    /**
+     * Low-level backend probe source decoupled from live RenderSystem singletons for headless
+     * tests.
+     */
     public interface BackendProbeSource {
         /** Returns whether a Vulkan device backend is currently active. */
         boolean isVulkanBackendActive();
@@ -142,8 +158,7 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
                 boolean shaderBufferInt64Atomics,
                 boolean shaderSharedInt64Atomics,
                 boolean bindlessTextures,
-                boolean subgroupSizeControl
-        );
+                boolean subgroupSizeControl);
     }
 
     /** Returns the active Renderpearl {@link VkDevice}, or {@code null} if unavailable. */
@@ -157,18 +172,20 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
     }
 
     /** Evaluates capability decision for a {@link HostGraphicsPort} (used in headless tests). */
-    public static CapabilityEvaluator.CapabilityDecision evaluateFallbackCapabilities(HostGraphicsPort port) {
+    public static CapabilityEvaluator.CapabilityDecision evaluateFallbackCapabilities(
+            HostGraphicsPort port) {
         boolean vulkanActive = port.isVulkanBackendActive();
         boolean int64Atomics = port.isBufferInt64AtomicsEnabled();
-        return CapabilityEvaluator.evaluate(CapabilityEvaluator.CapabilityInput.builder()
-                .enabledByUser(true)
-                .vulkanBackendAvailable(vulkanActive)
-                .shaderInt64(int64Atomics)
-                .shaderBufferInt64Atomics(int64Atomics)
-                .shaderSharedInt64Atomics(port.isSharedInt64AtomicsEnabled())
-                .bindlessTextures(port.isBindlessTexturesEnabled())
-                .subgroupSizeControl(port.isSubgroupSizeControlEnabled())
-                .build());
+        return CapabilityEvaluator.evaluate(
+                CapabilityEvaluator.CapabilityInput.builder()
+                        .enabledByUser(true)
+                        .vulkanBackendAvailable(vulkanActive)
+                        .shaderInt64(int64Atomics)
+                        .shaderBufferInt64Atomics(int64Atomics)
+                        .shaderSharedInt64Atomics(port.isSharedInt64AtomicsEnabled())
+                        .bindlessTextures(port.isBindlessTexturesEnabled())
+                        .subgroupSizeControl(port.isSubgroupSizeControlEnabled())
+                        .build());
     }
 
     private final BackendProbeSource source;
@@ -178,12 +195,20 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
 
     /** Creates a live backend port backed by Minecraft 26.3's active RenderSystem device. */
     public RenderpearlVulkanBackendPort() {
-        this(new LiveRenderpearlProbeSource(), RenderpearlVulkanBackendPort::defaultMainRenderTarget, null);
+        this(
+                new LiveRenderpearlProbeSource(),
+                RenderpearlVulkanBackendPort::defaultMainRenderTarget,
+                null);
     }
 
-    /** Creates a live backend port sharing an explicit {@link RenderpearlResolveBridge} instance. */
+    /**
+     * Creates a live backend port sharing an explicit {@link RenderpearlResolveBridge} instance.
+     */
     public RenderpearlVulkanBackendPort(RenderpearlResolveBridge sharedResolveBridge) {
-        this(new LiveRenderpearlProbeSource(), RenderpearlVulkanBackendPort::defaultMainRenderTarget, sharedResolveBridge);
+        this(
+                new LiveRenderpearlProbeSource(),
+                RenderpearlVulkanBackendPort::defaultMainRenderTarget,
+                sharedResolveBridge);
     }
 
     /** Creates a backend port backed by a custom {@link BackendProbeSource} (for unit testing). */
@@ -193,18 +218,18 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
 
     /** Creates a backend port with an injected probe source and main render-target supplier. */
     public RenderpearlVulkanBackendPort(
-            BackendProbeSource source,
-            Supplier<RenderTarget> mainTargetSupplier
-    ) {
+            BackendProbeSource source, Supplier<RenderTarget> mainTargetSupplier) {
         this(source, mainTargetSupplier, null);
     }
 
-    /** Creates a backend port with an injected probe source, target supplier, and shared resolve bridge. */
+    /**
+     * Creates a backend port with an injected probe source, target supplier, and shared resolve
+     * bridge.
+     */
     public RenderpearlVulkanBackendPort(
             BackendProbeSource source,
             Supplier<RenderTarget> mainTargetSupplier,
-            RenderpearlResolveBridge sharedResolveBridge
-    ) {
+            RenderpearlResolveBridge sharedResolveBridge) {
         this.source = Objects.requireNonNull(source, "source");
         this.mainTargetSupplier = Objects.requireNonNull(mainTargetSupplier, "mainTargetSupplier");
         this.resolveBridge = sharedResolveBridge;
@@ -213,7 +238,9 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
     private static RenderTarget defaultMainRenderTarget() {
         try {
             Minecraft mc = Minecraft.getInstance();
-            return (mc != null && mc.gameRenderer != null) ? mc.gameRenderer.mainRenderTarget() : null;
+            return (mc != null && mc.gameRenderer != null)
+                    ? mc.gameRenderer.mainRenderTarget()
+                    : null;
         } catch (Throwable _) {
             return null;
         }
@@ -364,7 +391,8 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
     }
 
     @Override
-    public void ensureResolveTargets(int width, int height, boolean diffCompareActive, long frameIndex) {
+    public void ensureResolveTargets(
+            int width, int height, boolean diffCompareActive, long frameIndex) {
         if (width <= 0 || height <= 0) {
             return;
         }
@@ -382,8 +410,9 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
             boolean requiresHdrSceneColor,
             ViewportResourceSet fallbackResources,
             boolean internalImagesInitialized) {
-        return resolveBridge().acquireComputeOutputTarget(
-                requiresHdrSceneColor, fallbackResources, internalImagesInitialized);
+        return resolveBridge()
+                .acquireComputeOutputTarget(
+                        requiresHdrSceneColor, fallbackResources, internalImagesInitialized);
     }
 
     @Override
@@ -443,24 +472,33 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
             boolean vulkanActive = source.isVulkanBackendActive();
             Optional<FeatureSet> fs = vulkanActive ? source.enabledFeatureSet() : Optional.empty();
             Set<String> features = vulkanActive ? source.enabledFeatures() : Set.of();
-            boolean shaderInt64 = (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.INT64_ATOMICS))
-                    || hasFeature(features, "shaderInt64");
-            boolean bufferInt64Atomics = (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.INT64_ATOMICS))
-                    || hasFeature(features, "shaderBufferInt64Atomics");
-            boolean sharedInt64Atomics = (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.SHARED_INT64_ATOMICS))
-                    || hasFeature(features, "shaderSharedInt64Atomics");
-            boolean bindless = (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.BINDLESS_TEXTURES))
-                    || hasFeature(features, "descriptorIndexing")
-                    || hasFeature(features, "runtimeDescriptorArray")
-                    || hasFeature(features, "VK_EXT_descriptor_indexing");
-            boolean subgroupControl = (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.SUBGROUP_SIZE_CONTROL))
-                    || hasFeature(features, "subgroupSizeControl")
-                    || hasFeature(features, "VK_EXT_subgroup_size_control");
-            boolean integerDotProduct = (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.SHADER_INTEGER_DOT_PRODUCT))
-                    || hasFeature(features, "shaderIntegerDotProduct")
-                    || hasFeature(features, "VK_KHR_shader_integer_dot_product");
-            boolean samplerAnisotropy = (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.SAMPLER_ANISOTROPY))
-                    || hasFeature(features, "samplerAnisotropy");
+            boolean shaderInt64 =
+                    (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.INT64_ATOMICS))
+                            || hasFeature(features, "shaderInt64");
+            boolean bufferInt64Atomics =
+                    (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.INT64_ATOMICS))
+                            || hasFeature(features, "shaderBufferInt64Atomics");
+            boolean sharedInt64Atomics =
+                    (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.SHARED_INT64_ATOMICS))
+                            || hasFeature(features, "shaderSharedInt64Atomics");
+            boolean bindless =
+                    (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.BINDLESS_TEXTURES))
+                            || hasFeature(features, "descriptorIndexing")
+                            || hasFeature(features, "runtimeDescriptorArray")
+                            || hasFeature(features, "VK_EXT_descriptor_indexing");
+            boolean subgroupControl =
+                    (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.SUBGROUP_SIZE_CONTROL))
+                            || hasFeature(features, "subgroupSizeControl")
+                            || hasFeature(features, "VK_EXT_subgroup_size_control");
+            boolean integerDotProduct =
+                    (fs.isPresent()
+                                    && fs.get()
+                                            .contains(VoxelCFeatureSets.SHADER_INTEGER_DOT_PRODUCT))
+                            || hasFeature(features, "shaderIntegerDotProduct")
+                            || hasFeature(features, "VK_KHR_shader_integer_dot_product");
+            boolean samplerAnisotropy =
+                    (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.SAMPLER_ANISOTROPY))
+                            || hasFeature(features, "samplerAnisotropy");
 
             boolean samplerFilterMinmax = false;
             boolean fastHalf = false;
@@ -475,71 +513,86 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
                     GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED;
 
             if (vulkanActive) {
-                Optional<VulkanPhysicalDeviceInfo> vkInfoOpt = source.probeVulkanPhysicalDevice(
-                        shaderInt64, bufferInt64Atomics, sharedInt64Atomics, bindless, subgroupControl
-                );
+                Optional<VulkanPhysicalDeviceInfo> vkInfoOpt =
+                        source.probeVulkanPhysicalDevice(
+                                shaderInt64,
+                                bufferInt64Atomics,
+                                sharedInt64Atomics,
+                                bindless,
+                                subgroupControl);
                 if (vkInfoOpt.isPresent()) {
                     VulkanPhysicalDeviceInfo vkInfo = vkInfoOpt.get();
                     samplerFilterMinmax = vkInfo.samplerFilterMinmax();
-                    fastHalf = AdaptiveParameterSolver.supportsFastHalf(vkInfo, vkInfo.shaderFloat16());
+                    fastHalf =
+                            AdaptiveParameterSolver.supportsFastHalf(
+                                    vkInfo, vkInfo.shaderFloat16());
                     r32SfloatStorageImage = vkInfo.r32SfloatStorageImage();
                     minSubgroupSize = vkInfo.minSubgroupSize();
                     maxSubgroupSize = vkInfo.maxSubgroupSize();
                     if (samplerAnisotropy && vkInfo.maxSamplerAnisotropy() > 0.0f) {
-                        maxSamplerAnisotropy = Math.clamp((int) Math.floor(vkInfo.maxSamplerAnisotropy()), 1, 16);
+                        maxSamplerAnisotropy =
+                                Math.clamp((int) Math.floor(vkInfo.maxSamplerAnisotropy()), 1, 16);
                     }
                     AdaptiveParameterSolver.SolvedParameters solved =
                             AdaptiveParameterSolver.solve(vkInfo);
                     architectureTier = solved.architectureTier();
-                    compressionCapabilities = GpuTextureFormatNegotiator.fromDevice(vkInfo, architectureTier)
-                            .capabilities();
-                    hwSnapshot = solved.toHardwareSnapshot(vkInfo)
-                            .withHasPackedDp4a(vkInfo.hasPackedDp4a() && integerDotProduct);
+                    compressionCapabilities =
+                            GpuTextureFormatNegotiator.fromDevice(vkInfo, architectureTier)
+                                    .capabilities();
+                    hwSnapshot =
+                            solved.toHardwareSnapshot(vkInfo)
+                                    .withHasPackedDp4a(vkInfo.hasPackedDp4a() && integerDotProduct);
                     solvedOpt = Optional.of(solved);
                 }
             }
 
-            CapabilityEvaluator.CapabilityDecision decision = CapabilityEvaluator.evaluate(
-                    CapabilityEvaluator.CapabilityInput.builder()
-                            .enabledByUser(enabledByUser)
-                            .vulkanBackendAvailable(vulkanActive)
-                            .shaderInt64(shaderInt64)
-                            .shaderBufferInt64Atomics(bufferInt64Atomics)
-                            .shaderSharedInt64Atomics(sharedInt64Atomics)
-                            .bindlessTextures(bindless)
-                            .subgroupSizeControl(subgroupControl)
-                            .samplerFilterMinmax(samplerFilterMinmax)
-                            .fastHalf(fastHalf)
-                            .architectureTier(architectureTier)
-                            .r32SfloatStorageImage(r32SfloatStorageImage)
-                            .build()
-            );
+            CapabilityEvaluator.CapabilityDecision decision =
+                    CapabilityEvaluator.evaluate(
+                            CapabilityEvaluator.CapabilityInput.builder()
+                                    .enabledByUser(enabledByUser)
+                                    .vulkanBackendAvailable(vulkanActive)
+                                    .shaderInt64(shaderInt64)
+                                    .shaderBufferInt64Atomics(bufferInt64Atomics)
+                                    .shaderSharedInt64Atomics(sharedInt64Atomics)
+                                    .bindlessTextures(bindless)
+                                    .subgroupSizeControl(subgroupControl)
+                                    .samplerFilterMinmax(samplerFilterMinmax)
+                                    .fastHalf(fastHalf)
+                                    .architectureTier(architectureTier)
+                                    .r32SfloatStorageImage(r32SfloatStorageImage)
+                                    .build());
 
             logProbeSummary(decision, hwSnapshot);
             return new ProbeResult(
-                    decision, hwSnapshot, solvedOpt, minSubgroupSize, maxSubgroupSize,
-                    compressionCapabilities, maxSamplerAnisotropy);
+                    decision,
+                    hwSnapshot,
+                    solvedOpt,
+                    minSubgroupSize,
+                    maxSubgroupSize,
+                    compressionCapabilities,
+                    maxSamplerAnisotropy);
         } catch (Throwable t) {
             String reason = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
-            LOGGER.error("[VoxelC] Vulkan backend probe failed (falling back to vanilla): {}", reason, t);
-            CapabilityEvaluator.CapabilityDecision failed = CapabilityEvaluator.evaluate(
-                    CapabilityEvaluator.CapabilityInput.builder()
-                            .enabledByUser(enabledByUser)
-                            .vulkanBackendAvailable(true)
-                            .shaderInt64(true)
-                            .shaderBufferInt64Atomics(true)
-                            .initFailed(true)
-                            .initFailureReason(reason)
-                            .build()
-            );
+            LOGGER.error(
+                    "[VoxelC] Vulkan backend probe failed (falling back to vanilla): {}",
+                    reason,
+                    t);
+            CapabilityEvaluator.CapabilityDecision failed =
+                    CapabilityEvaluator.evaluate(
+                            CapabilityEvaluator.CapabilityInput.builder()
+                                    .enabledByUser(enabledByUser)
+                                    .vulkanBackendAvailable(true)
+                                    .shaderInt64(true)
+                                    .shaderBufferInt64Atomics(true)
+                                    .initFailed(true)
+                                    .initFailureReason(reason)
+                                    .build());
             return new ProbeResult(failed, HardwareSnapshot.UNKNOWN, Optional.empty());
         }
     }
 
     private static void logProbeSummary(
-            CapabilityEvaluator.CapabilityDecision decision,
-            HardwareSnapshot hw
-    ) {
+            CapabilityEvaluator.CapabilityDecision decision, HardwareSnapshot hw) {
         if (decision.isActive()) {
             LOGGER.info(
                     "[VoxelC] Backend ACTIVE | GPU: {} | Vulkan: {} | Tier: {} | Optional[sharedInt64={}, bindless={}, subgroupCtrl={}]",
@@ -548,8 +601,7 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
                     hw.architectureTier(),
                     decision.shaderSharedInt64Atomics(),
                     decision.bindlessTextures(),
-                    decision.subgroupSizeControl()
-            );
+                    decision.subgroupSizeControl());
         } else {
             LOGGER.warn(
                     "[VoxelC] Backend {} | Reason: {} | GPU: {} | Vulkan: {} | Tier: {}",
@@ -557,8 +609,7 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
                     decision.reason(),
                     hw.gpuName(),
                     hw.vulkanApiVersion(),
-                    hw.architectureTier()
-            );
+                    hw.architectureTier());
         }
     }
 
@@ -618,7 +669,8 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
             if (vd == null) {
                 return Optional.empty();
             }
-            return Optional.ofNullable(((VulkanDeviceAccessor) (Object) vd).voxelc$getEnabledFeatures());
+            return Optional.ofNullable(
+                    ((VulkanDeviceAccessor) (Object) vd).voxelc$getEnabledFeatures());
         }
 
         @Override
@@ -642,20 +694,19 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
                 boolean shaderBufferInt64Atomics,
                 boolean shaderSharedInt64Atomics,
                 boolean bindlessTextures,
-                boolean subgroupSizeControl
-        ) {
+                boolean subgroupSizeControl) {
             VkDevice device = unwrapVkDevice();
             if (device == null || device.getPhysicalDevice() == null) {
                 return Optional.empty();
             }
-            return Optional.of(VulkanPhysicalDeviceProber.probe(
-                    device.getPhysicalDevice(),
-                    shaderInt64,
-                    shaderBufferInt64Atomics,
-                    shaderSharedInt64Atomics,
-                    bindlessTextures,
-                    subgroupSizeControl
-            ));
+            return Optional.of(
+                    VulkanPhysicalDeviceProber.probe(
+                            device.getPhysicalDevice(),
+                            shaderInt64,
+                            shaderBufferInt64Atomics,
+                            shaderSharedInt64Atomics,
+                            bindlessTextures,
+                            subgroupSizeControl));
         }
 
         static VulkanDevice unwrapVulkanDevice() {
@@ -682,9 +733,11 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
             if (vd == null) {
                 return null;
             }
-            VulkanCommandEncoder encoder = ((VulkanDeviceAccessor) (Object) vd).voxelc$getCommandEncoder();
+            VulkanCommandEncoder encoder =
+                    ((VulkanDeviceAccessor) (Object) vd).voxelc$getCommandEncoder();
             return encoder != null
-                    ? ((VulkanCommandEncoderAccessor) (Object) encoder).voxelc$getCurrentCommandBuffer()
+                    ? ((VulkanCommandEncoderAccessor) (Object) encoder)
+                            .voxelc$getCurrentCommandBuffer()
                     : null;
         }
     }

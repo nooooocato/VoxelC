@@ -2,6 +2,18 @@ package dev.voxelc.adapter.render;
 
 import dev.voxelc.adapter.lod.AdapterHorizonArenaPort;
 import dev.voxelc.adapter.lod.VclodPyramidDataSource;
+import dev.voxelc.adapter.world.SectionCompileHooks;
+import dev.voxelc.adapter.world.TerrainCoordinator;
+import dev.voxelc.api.ConfigTable;
+import dev.voxelc.core.arena.GpuVisibilityFeedbackController;
+import dev.voxelc.core.arena.VmaBufferFactory;
+import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.core.layout.PrimId;
+import dev.voxelc.core.visibility.RenderDebugFilter;
+import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
+import dev.voxelc.core.vulkan.compute.SectionSortOrder;
+import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
+import dev.voxelc.lod.LodParameterSolver;
 import dev.voxelc.lod.control.ColumnEmptyMaskView;
 import dev.voxelc.lod.control.CutSetDelta;
 import dev.voxelc.lod.control.CutSetSolverPacingState;
@@ -10,21 +22,9 @@ import dev.voxelc.lod.control.LodDesiredField;
 import dev.voxelc.lod.control.NestedMonotoneResidencyController;
 import dev.voxelc.lod.control.PyramidResidencyCache;
 import dev.voxelc.lod.storage.VclodRegionDiskCache;
-import dev.voxelc.adapter.world.SectionCompileHooks;
-import dev.voxelc.adapter.world.TerrainCoordinator;
-import dev.voxelc.api.ConfigTable;
-import dev.voxelc.core.arena.GpuVisibilityFeedbackController;
-import dev.voxelc.core.arena.VmaBufferFactory;
-import dev.voxelc.core.arena.VmaRegionArena;
-import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.ResidencyTier;
 import dev.voxelc.schema.layout.SectionMetaLayout;
-import dev.voxelc.lod.LodParameterSolver;
-import dev.voxelc.core.visibility.RenderDebugFilter;
-import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
-import dev.voxelc.core.vulkan.compute.SectionSortOrder;
-import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import java.util.Objects;
 import java.util.function.IntConsumer;
 import net.minecraft.client.Minecraft;
@@ -32,10 +32,10 @@ import net.minecraft.core.BlockPos;
 import org.lwjgl.vulkan.VkCommandBuffer;
 
 /**
- * Owns GPU section residency lifecycle, frustum-prioritized {@code L0_LIVE} upload draining,
- * {@code L-1a} {@link NestedMonotoneResidencyController} horizon control via
- * {@link AdapterHorizonArenaPort}, retention eviction, visibility dispatch ordering, and
- * {@code uSectionOrder} PCIe transfer scheduling extracted from {@link GpuRenderSession}.
+ * Owns GPU section residency lifecycle, frustum-prioritized {@code L0_LIVE} upload draining, {@code
+ * L-1a} {@link NestedMonotoneResidencyController} horizon control via {@link
+ * AdapterHorizonArenaPort}, retention eviction, visibility dispatch ordering, and {@code
+ * uSectionOrder} PCIe transfer scheduling extracted from {@link GpuRenderSession}.
  */
 public final class SectionResidencyCoordinator implements AutoCloseable {
 
@@ -43,17 +43,26 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private static final double HARD_TELEPORT_DIST_SQ = 64.0 * 64.0;
     private static final long POST_TELEPORT_IMMEDIATE_SWEEP_FRAMES = 8L;
 
-    /** Callback notifying {@code CowSectionStreamDriver} when a resident {@code L0_LIVE} section is evicted. */
+    /**
+     * Callback notifying {@code CowSectionStreamDriver} when a resident {@code L0_LIVE} section is
+     * evicted.
+     */
     @FunctionalInterface
     interface ArenaEvictionListener {
         void onArenaSectionEvicted(int sx, int sy, int sz, VmaRegionArena.EvictionReason reason);
 
-        /** Returns {@code true} iff {@code (cx, cz)} is explicitly retained in {@link RetainedLod0HandoffTracker}. */
+        /**
+         * Returns {@code true} iff {@code (cx, cz)} is explicitly retained in {@link
+         * RetainedLod0HandoffTracker}.
+         */
         default boolean isRetainedLod0Column(int cx, int cz) {
             return false;
         }
 
-        /** Fast O(1) guard allowing retention eviction to skip per-section retained-column checks when none exist. */
+        /**
+         * Fast O(1) guard allowing retention eviction to skip per-section retained-column checks
+         * when none exist.
+         */
         default boolean hasRetainedLod0Columns() {
             return true;
         }
@@ -62,7 +71,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private final SectionUploadController sectionUploadController;
     private final SectionSortOrder sectionSortOrder = new SectionSortOrder();
     private final VanillaVisibilityBridge vanillaVisibilityBridge;
-    private final GpuVisibilityFeedbackController gpuVisibilityFeedback = new GpuVisibilityFeedbackController();
+    private final GpuVisibilityFeedbackController gpuVisibilityFeedback =
+            new GpuVisibilityFeedbackController();
     private final BlockPos.MutableBlockPos caveProbePos = new BlockPos.MutableBlockPos();
     private final ReusableSectionOrderSink sectionOrderSink = new ReusableSectionOrderSink();
     private static final DualWatermarkPressureController.ControlConfig LIVE_HORIZON_CONTROL_CONFIG =
@@ -140,7 +150,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     }
 
     /** Allocates the backing {@link VmaRegionArena} with decoupled Arena V3 capacities. */
-    void initializeArena(VmaVulkanRuntime runtime, VmaBufferFactory.ArenaCapacityConfig capacityConfig) {
+    void initializeArena(
+            VmaVulkanRuntime runtime, VmaBufferFactory.ArenaCapacityConfig capacityConfig) {
         Objects.requireNonNull(runtime, "runtime");
         Objects.requireNonNull(capacityConfig, "capacityConfig");
         if (closed || arena != null) {
@@ -155,7 +166,9 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         }
     }
 
-    /** Allocates the backing {@link VmaRegionArena} once the {@link VmaVulkanRuntime} is created. */
+    /**
+     * Allocates the backing {@link VmaRegionArena} once the {@link VmaVulkanRuntime} is created.
+     */
     void initializeArena(VmaVulkanRuntime runtime, int quadCapacitySlots, int maxResidentSections) {
         Objects.requireNonNull(runtime, "runtime");
         if (closed || arena != null) {
@@ -313,7 +326,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         return arena != null && !closed ? arena.lightGridPoolUtilizationPct() : 0;
     }
 
-    void collectStream1Audit(double camX, double camY, double camZ, int[] outNear16, int[] outFar16) {
+    void collectStream1Audit(
+            double camX, double camY, double camZ, int[] outNear16, int[] outFar16) {
         if (arena != null && !closed) {
             arena.collectStream1Audit(camX, camY, camZ, outNear16, outFar16);
         }
@@ -333,8 +347,10 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         return arena.evictPressureVictimsByNode(
                 frameIndex,
                 512,
-                nk -> frustumPlanes != null && SectionFrustumCuller.intersectsNode(
-                        frustumPlanes, nk, camX, camY, camZ),
+                nk ->
+                        frustumPlanes != null
+                                && SectionFrustumCuller.intersectsNode(
+                                        frustumPlanes, nk, camX, camY, camZ),
                 (sx, sy, sz) -> Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)));
     }
 
@@ -351,13 +367,16 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         }
         int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
         int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
-        int evicted = arena.evictRetainedLod0UnderPressure(
-                frameIndex,
-                liveRdDist,
-                maxVictimSections,
-                nk -> frustumPlanes != null && SectionFrustumCuller.intersectsNode(
-                        frustumPlanes, nk, camX, camY, camZ),
-                (sx, sy, sz) -> Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)));
+        int evicted =
+                arena.evictRetainedLod0UnderPressure(
+                        frameIndex,
+                        liveRdDist,
+                        maxVictimSections,
+                        nk ->
+                                frustumPlanes != null
+                                        && SectionFrustumCuller.intersectsNode(
+                                                frustumPlanes, nk, camX, camY, camZ),
+                        (sx, sy, sz) -> Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)));
         if (evicted > 0) {
             allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
             sectionSortDirty = true;
@@ -369,7 +388,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         if (arena == null || closed) {
             return false;
         }
-        long l0Key = PackedNodeKey.withTier(PackedNodeKey.packLod0(sx, sy, sz), ResidencyTier.L0_LIVE);
+        long l0Key =
+                PackedNodeKey.withTier(PackedNodeKey.packLod0(sx, sy, sz), ResidencyTier.L0_LIVE);
         if (arena.evictNode(l0Key)) {
             allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
             sectionSortDirty = true;
@@ -384,7 +404,10 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         }
     }
 
-    /** Polls the completed triple-buffered GPU Hi-Z visibility bitset without blocking the Render Thread. */
+    /**
+     * Polls the completed triple-buffered GPU Hi-Z visibility bitset without blocking the Render
+     * Thread.
+     */
     int pollGpuVisibilityFeedback(long frameIndex, VmaVulkanRuntime runtime) {
         if (arena == null || runtime == null || closed || lastVisibilityPollFrame == frameIndex) {
             return 0;
@@ -394,12 +417,18 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             arena.setGpuVisibilityFeedbackActive(false);
             return 0;
         }
-        return gpuVisibilityFeedback.pollCompletedReadback(frameIndex, runtime::mapSectionVisibleReadback, arena);
+        return gpuVisibilityFeedback.pollCompletedReadback(
+                frameIndex, runtime::mapSectionVisibleReadback, arena);
     }
 
-    /** Records frame submission metadata for async GPU visibility-feedback warmup/fast-turn guards. */
+    /**
+     * Records frame submission metadata for async GPU visibility-feedback warmup/fast-turn guards.
+     */
     void recordGpuVisibilitySubmission(
-            long frameIndex, int hiZMode, double angularVelocityDegPerSec, boolean activeRenderFrame) {
+            long frameIndex,
+            int hiZMode,
+            double angularVelocityDegPerSec,
+            boolean activeRenderFrame) {
         if (!closed) {
             gpuVisibilityFeedback.recordFrameSubmission(
                     frameIndex, hiZMode, angularVelocityDegPerSec, activeRenderFrame);
@@ -414,10 +443,19 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             ColumnEmptyMaskView l0Mask,
             boolean streamingFrozen) {
         return stepHorizonResidency(
-                diskCache, frameIndex, camera, l0Mask, streamingFrozen, 0L, CutSetSolverPacingState.CruiseSolverPhase.FULL);
+                diskCache,
+                frameIndex,
+                camera,
+                l0Mask,
+                streamingFrozen,
+                0L,
+                CutSetSolverPacingState.CruiseSolverPhase.FULL);
     }
 
-    /** Executes one closed-loop {@code L-1a} horizon residency step bounded by {@code nonUrgentBudgetNanos}. */
+    /**
+     * Executes one closed-loop {@code L-1a} horizon residency step bounded by {@code
+     * nonUrgentBudgetNanos}.
+     */
     NestedMonotoneResidencyController.StepResult stepHorizonResidency(
             VclodRegionDiskCache diskCache,
             long frameIndex,
@@ -427,14 +465,21 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             long nonUrgentBudgetNanos,
             CutSetSolverPacingState.CruiseSolverPhase cruiseSolverPhase) {
         return stepHorizonResidency(
-                diskCache, frameIndex, camera, l0Mask, streamingFrozen,
+                diskCache,
+                frameIndex,
+                camera,
+                l0Mask,
+                streamingFrozen,
                 nonUrgentBudgetNanos,
                 nonUrgentBudgetNanos > CutSetSolverPacingState.MAX_SHARED_WARM_SOLVE_BUDGET_NANOS,
                 -1.0,
                 cruiseSolverPhase);
     }
 
-    /** Executes one closed-loop {@code L-1a} horizon residency step with explicit ceiling and wall-clock host speed. */
+    /**
+     * Executes one closed-loop {@code L-1a} horizon residency step with explicit ceiling and
+     * wall-clock host speed.
+     */
     NestedMonotoneResidencyController.StepResult stepHorizonResidency(
             VclodRegionDiskCache diskCache,
             long frameIndex,
@@ -462,24 +507,29 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
 
         long readableVer = pyramidDataSource.readableDataVersion();
         long maskVer = l0Mask != null ? l0Mask.mutationVersion() : 0L;
-        boolean canSkipSteadyStep = !streamingFrozen
-                && horizonConsecutiveQuietFrames >= 3
-                && !camera.zoomActive()
-                && !lastHorizonStepZoomActive
-                && !Double.isNaN(lastHorizonStepCamX)
-                && readableVer == lastHorizonStepReadableVer
-                && !diskCache.hasPendingAsyncLoads()
-                && maskVer == lastHorizonStepMaskVer
-                && camera.maxActiveLod() == lastHorizonStepMaxLod
-                && camera.viewportHeight() == lastHorizonStepViewportH
-                && Float.isFinite(lastHorizonStepClipmapLodScale)
-                && Math.abs(camera.clipmapLodScale() - lastHorizonStepClipmapLodScale) < 1e-4f
-                && Float.isFinite(lastObservedBaselineFovDeg)
-                && Math.abs(camera.baselineFovDeg() - lastObservedBaselineFovDeg) < 0.01f
-                && !arena.isHorizonAdmissionPaused()
-                && arena.quarantinePendingSlots() == 0
-                && ((camera.camX() - lastHorizonStepCamX) * (camera.camX() - lastHorizonStepCamX)
-                        + (camera.camZ() - lastHorizonStepCamZ) * (camera.camZ() - lastHorizonStepCamZ)) < 4.0;
+        boolean canSkipSteadyStep =
+                !streamingFrozen
+                        && horizonConsecutiveQuietFrames >= 3
+                        && !camera.zoomActive()
+                        && !lastHorizonStepZoomActive
+                        && !Double.isNaN(lastHorizonStepCamX)
+                        && readableVer == lastHorizonStepReadableVer
+                        && !diskCache.hasPendingAsyncLoads()
+                        && maskVer == lastHorizonStepMaskVer
+                        && camera.maxActiveLod() == lastHorizonStepMaxLod
+                        && camera.viewportHeight() == lastHorizonStepViewportH
+                        && Float.isFinite(lastHorizonStepClipmapLodScale)
+                        && Math.abs(camera.clipmapLodScale() - lastHorizonStepClipmapLodScale)
+                                < 1e-4f
+                        && Float.isFinite(lastObservedBaselineFovDeg)
+                        && Math.abs(camera.baselineFovDeg() - lastObservedBaselineFovDeg) < 0.01f
+                        && !arena.isHorizonAdmissionPaused()
+                        && arena.quarantinePendingSlots() == 0
+                        && ((camera.camX() - lastHorizonStepCamX)
+                                                * (camera.camX() - lastHorizonStepCamX)
+                                        + (camera.camZ() - lastHorizonStepCamZ)
+                                                * (camera.camZ() - lastHorizonStepCamZ))
+                                < 4.0;
 
         NestedMonotoneResidencyController.StepResult step = null;
         if (canSkipSteadyStep) {
@@ -515,22 +565,37 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
                 horizonConsecutiveQuietFrames++;
             }
         }
-        boolean sprintOnlyFovToggle = !camera.zoomActive()
-                && Float.isFinite(lastObservedBaselineFovDeg)
-                && Math.abs(camera.baselineFovDeg() - lastObservedBaselineFovDeg) < 0.01f
-                && Float.isFinite(lastObservedLiveFovDeg)
-                && Math.abs(camera.liveFovDeg() - lastObservedLiveFovDeg) > 0.5f;
+        boolean sprintOnlyFovToggle =
+                !camera.zoomActive()
+                        && Float.isFinite(lastObservedBaselineFovDeg)
+                        && Math.abs(camera.baselineFovDeg() - lastObservedBaselineFovDeg) < 0.01f
+                        && Float.isFinite(lastObservedLiveFovDeg)
+                        && Math.abs(camera.liveFovDeg() - lastObservedLiveFovDeg) > 0.5f;
         if (sprintOnlyFovToggle) {
-            // Baseline-FOV LodDesiredField is mathematically sprint-FOV invariant; verify zero delta churn.
-            var altCam = new LodDesiredField.CameraFieldInput(
-                    camera.camX(), camera.camY(), camera.camZ(),
-                    camera.lookDirX(), camera.lookDirY(), camera.lookDirZ(),
-                    camera.baselineFovDeg(), lastObservedLiveFovDeg,
-                    camera.viewportHeight(), camera.errorPx(),
-                    camera.vanillaRdChunks(), camera.horizonRadiusChunks(),
-                    false, 1.0f, camera.zoomHalfAngleDeg(),
-                    camera.maxActiveLod(), camera.minSecY(), camera.maxSecY(), camera.allowFine1m(),
-                    camera.clipmapLodScale());
+            // Baseline-FOV LodDesiredField is mathematically sprint-FOV invariant; verify zero
+            // delta churn.
+            var altCam =
+                    new LodDesiredField.CameraFieldInput(
+                            camera.camX(),
+                            camera.camY(),
+                            camera.camZ(),
+                            camera.lookDirX(),
+                            camera.lookDirY(),
+                            camera.lookDirZ(),
+                            camera.baselineFovDeg(),
+                            lastObservedLiveFovDeg,
+                            camera.viewportHeight(),
+                            camera.errorPx(),
+                            camera.vanillaRdChunks(),
+                            camera.horizonRadiusChunks(),
+                            false,
+                            1.0f,
+                            camera.zoomHalfAngleDeg(),
+                            camera.maxActiveLod(),
+                            camera.minSecY(),
+                            camera.maxSecY(),
+                            camera.allowFine1m(),
+                            camera.clipmapLodScale());
             if (!LodDesiredField.solveBaselineRingRadii(camera)
                     .equals(LodDesiredField.solveBaselineRingRadii(altCam))) {
                 sprintFovChurnCount++;
@@ -576,9 +641,15 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         return horizonController.pressureController().isAdmissionPaused();
     }
 
-    /** Returns {@code true} while {@link NestedMonotoneResidencyController} is still converging after motion/teleport. */
+    /**
+     * Returns {@code true} while {@link NestedMonotoneResidencyController} is still converging
+     * after motion/teleport.
+     */
     boolean isHorizonSettling() {
-        return arena != null && !closed && !horizonController.isStreamingFrozen() && horizonConsecutiveQuietFrames < 3;
+        return arena != null
+                && !closed
+                && !horizonController.isStreamingFrozen()
+                && horizonConsecutiveQuietFrames < 3;
     }
 
     void onUnfreezeReconcile() {
@@ -612,9 +683,15 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             return false;
         }
         arena.drainDeferredFrees(ctx != null ? ctx.frameIndex() : 0L);
-        boolean uploaded = sectionUploadController.drainAndUploadSections(
-                arena, runtime, coordinator, maxUploads, ctx,
-                uploadTimeBudgetNanos, lod0StagingWatermarkBytes);
+        boolean uploaded =
+                sectionUploadController.drainAndUploadSections(
+                        arena,
+                        runtime,
+                        coordinator,
+                        maxUploads,
+                        ctx,
+                        uploadTimeBudgetNanos,
+                        lod0StagingWatermarkBytes);
         if (uploaded) {
             allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
             sectionSortDirty = true;
@@ -640,7 +717,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             double camX,
             double camY,
             double camZ) {
-        evictRetentionSectionsIfDue(frameIndex, config, liveRdChunks, frustumPlanes, camX, camY, camZ, false);
+        evictRetentionSectionsIfDue(
+                frameIndex, config, liveRdChunks, frustumPlanes, camX, camY, camZ, false);
     }
 
     void evictRetentionSectionsIfDue(
@@ -658,17 +736,24 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         lastRetentionCheckFrame = frameIndex;
         int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
         int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
-        boolean hardTeleport = !Double.isNaN(lastRetentionCamX)
-                && ((camX - lastRetentionCamX) * (camX - lastRetentionCamX)
-                        + (camZ - lastRetentionCamZ) * (camZ - lastRetentionCamZ)) >= HARD_TELEPORT_DIST_SQ;
+        boolean hardTeleport =
+                !Double.isNaN(lastRetentionCamX)
+                        && ((camX - lastRetentionCamX) * (camX - lastRetentionCamX)
+                                        + (camZ - lastRetentionCamZ) * (camZ - lastRetentionCamZ))
+                                >= HARD_TELEPORT_DIST_SQ;
         if (hardTeleport) {
-            postTeleportImmediateSweepUntilFrame = frameIndex + POST_TELEPORT_IMMEDIATE_SWEEP_FRAMES;
+            postTeleportImmediateSweepUntilFrame =
+                    frameIndex + POST_TELEPORT_IMMEDIATE_SWEEP_FRAMES;
         }
-        boolean inTeleportSweepWindow = hardTeleport || frameIndex <= postTeleportImmediateSweepUntilFrame;
-        boolean movedChunk = lastRetentionCamSecX == Integer.MIN_VALUE
-                || camSecX != lastRetentionCamSecX || camSecZ != lastRetentionCamSecZ;
-        boolean periodicSweepDue = lastRetentionSweepFrame == Long.MIN_VALUE
-                || (frameIndex - lastRetentionSweepFrame) >= 120L;
+        boolean inTeleportSweepWindow =
+                hardTeleport || frameIndex <= postTeleportImmediateSweepUntilFrame;
+        boolean movedChunk =
+                lastRetentionCamSecX == Integer.MIN_VALUE
+                        || camSecX != lastRetentionCamSecX
+                        || camSecZ != lastRetentionCamSecZ;
+        boolean periodicSweepDue =
+                lastRetentionSweepFrame == Long.MIN_VALUE
+                        || (frameIndex - lastRetentionSweepFrame) >= 120L;
         lastRetentionCamX = camX;
         lastRetentionCamZ = camZ;
         if (!inTeleportSweepWindow && !movedChunk && !periodicSweepDue) {
@@ -679,39 +764,57 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         lastRetentionCamSecZ = camSecZ;
         // Keep macro LODs across 360-deg horizon [0 .. max(liveRd, effectiveHorizonDist) + 2].
         // Keep ordinary L0_LIVE strictly bounded to liveRd + 2, and ONLY exempt columns explicitly
-        // tracked in RetainedLod0HandoffTracker within liveRd + 6 while VRAM utilization < 75% (bypassed on teleport).
+        // tracked in RetainedLod0HandoffTracker within liveRd + 6 while VRAM utilization < 75%
+        // (bypassed on teleport).
         int horizonDist = LodParameterSolver.effectiveHorizonDistanceChunks(config);
         int retentionDist = Math.max(liveRdChunks, horizonDist) + HORIZON_UNLOAD_MARGIN_CHUNKS + 1;
         double maxUtil = arena.maxPoolUtilization();
-        int effectiveLiveRd = liveRdChunks > 0
-                ? LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(config, liveRdChunks)
-                : 0;
+        int effectiveLiveRd =
+                liveRdChunks > 0
+                        ? LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(
+                                config, liveRdChunks)
+                        : 0;
         int maxLod0Dist = liveRdChunks <= 0 ? retentionDist : (effectiveLiveRd + 2);
-        int maxRetainedLod0Dist = liveRdChunks <= 0
-                ? retentionDist
-                : Math.min(retentionDist, effectiveLiveRd + RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS);
+        int maxRetainedLod0Dist =
+                liveRdChunks <= 0
+                        ? retentionDist
+                        : Math.min(
+                                retentionDist,
+                                effectiveLiveRd
+                                        + RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS);
         ArenaEvictionListener listener = arenaEvictionListener;
-        ArenaEvictionListener retainedChecker = (!inTeleportSweepWindow
-                && liveRdChunks > 0 && maxUtil < VmaRegionArena.PRESSURE_LOW_WATER
-                && listener != null && listener.hasRetainedLod0Columns()) ? listener : null;
-        long graceFrames = inTeleportSweepWindow ? 0L : VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES;
-        int evicted = arena.evictLod0OutOfRetentionWithGraceByNode(
-                retentionDist,
-                retentionDist,
-                retentionDist,
-                maxLod0Dist,
-                frameIndex,
-                graceFrames,
-                nk -> frustumPlanes != null
-                        && SectionFrustumCuller.intersectsNode(frustumPlanes, nk, camX, camY, camZ),
-                (sx, sy, sz) -> {
-                    int rawCheb = Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
-                    if (retainedChecker != null && rawCheb > maxLod0Dist && rawCheb <= maxRetainedLod0Dist
-                            && retainedChecker.isRetainedLod0Column(sx, sz)) {
-                        return maxLod0Dist;
-                    }
-                    return rawCheb;
-                });
+        ArenaEvictionListener retainedChecker =
+                (!inTeleportSweepWindow
+                                && liveRdChunks > 0
+                                && maxUtil < VmaRegionArena.PRESSURE_LOW_WATER
+                                && listener != null
+                                && listener.hasRetainedLod0Columns())
+                        ? listener
+                        : null;
+        long graceFrames =
+                inTeleportSweepWindow ? 0L : VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES;
+        int evicted =
+                arena.evictLod0OutOfRetentionWithGraceByNode(
+                        retentionDist,
+                        retentionDist,
+                        retentionDist,
+                        maxLod0Dist,
+                        frameIndex,
+                        graceFrames,
+                        nk ->
+                                frustumPlanes != null
+                                        && SectionFrustumCuller.intersectsNode(
+                                                frustumPlanes, nk, camX, camY, camZ),
+                        (sx, sy, sz) -> {
+                            int rawCheb = Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
+                            if (retainedChecker != null
+                                    && rawCheb > maxLod0Dist
+                                    && rawCheb <= maxRetainedLod0Dist
+                                    && retainedChecker.isRetainedLod0Column(sx, sz)) {
+                                return maxLod0Dist;
+                            }
+                            return rawCheb;
+                        });
         if (evicted > 0) {
             allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
             sectionSortDirty = true;
@@ -729,8 +832,16 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             RenderDebugFilter renderFilter,
             float angularVelocityDegPerSec) {
         return prepareSectionDispatch(
-                mc, config, frustumPlanes, camX, camY, camZ, frameIndex,
-                renderFilter, angularVelocityDegPerSec, false);
+                mc,
+                config,
+                frustumPlanes,
+                camX,
+                camY,
+                camZ,
+                frameIndex,
+                renderFilter,
+                angularVelocityDegPerSec,
+                false);
     }
 
     int prepareSectionDispatch(
@@ -745,8 +856,17 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             float angularVelocityDegPerSec,
             boolean streamingFrozen) {
         return prepareSectionDispatch(
-                mc, config, frustumPlanes, camX, camY, camZ, frameIndex,
-                renderFilter, angularVelocityDegPerSec, streamingFrozen, false);
+                mc,
+                config,
+                frustumPlanes,
+                camX,
+                camY,
+                camZ,
+                frameIndex,
+                renderFilter,
+                angularVelocityDegPerSec,
+                streamingFrozen,
+                false);
     }
 
     int prepareSectionDispatch(
@@ -767,32 +887,53 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             pendingUploadFallbackSort = false;
             return 0;
         }
-        boolean bypassCaveCulling = streamingFrozen || shouldBypassCaveCulling(mc, camX, camY, camZ);
-        int liveRd = (mc != null && mc.options != null) ? mc.options.getEffectiveRenderDistance() : 12;
+        boolean bypassCaveCulling =
+                streamingFrozen || shouldBypassCaveCulling(mc, camX, camY, camZ);
+        int liveRd =
+                (mc != null && mc.options != null) ? mc.options.getEffectiveRenderDistance() : 12;
         int bfsCap = Math.clamp(liveRd, 6, 8);
-        int effectiveMaxFrustumDist = Math.max(
-                liveRd, LodParameterSolver.effectiveHorizonDistanceChunks(config));
+        int effectiveMaxFrustumDist =
+                Math.max(liveRd, LodParameterSolver.effectiveHorizonDistanceChunks(config));
         if (streamingFrozen) {
             effectiveMaxFrustumDist = Math.max(effectiveMaxFrustumDist * 2 + 32, 256);
         }
-        int dispatchedSections = vanillaVisibilityBridge.preparePrimaryCameraDispatch(
-                arena, bfsCap, effectiveMaxFrustumDist, frustumPlanes, camX, camY, camZ,
-                compactDispatchSlots, bypassCaveCulling, renderFilter,
-                angularVelocityDegPerSec, cameraUnderSolidRoof);
+        int dispatchedSections =
+                vanillaVisibilityBridge.preparePrimaryCameraDispatch(
+                        arena,
+                        bfsCap,
+                        effectiveMaxFrustumDist,
+                        frustumPlanes,
+                        camX,
+                        camY,
+                        camZ,
+                        compactDispatchSlots,
+                        bypassCaveCulling,
+                        renderFilter,
+                        angularVelocityDegPerSec,
+                        cameraUnderSolidRoof);
         boolean useHybridSlots = dispatchedSections >= 0;
-        pendingUploadHybridSlots = useHybridSlots && (sectionSortDirty || !vanillaVisibilityBridge.wasLastDispatchClean());
+        pendingUploadHybridSlots =
+                useHybridSlots
+                        && (sectionSortDirty || !vanillaVisibilityBridge.wasLastDispatchClean());
         pendingUploadFallbackSort = !useHybridSlots;
         pendingPrevSortDirty = sectionSortDirty;
         if (useHybridSlots) {
             double maxUtil = arena.maxPoolUtilization();
-            // Skip LRU slot touches completely below 60% VRAM utilization (40%+ free headroom, no pressure).
+            // Skip LRU slot touches completely below 60% VRAM utilization (40%+ free headroom, no
+            // pressure).
             if (maxUtil >= 0.60) {
                 if (dispatchedSections > 256) {
-                    // HOT_SECTION_PROTECTION_FRAMES is 180 frames; widen rolling stripe to 16 under low
-                    // VRAM pressure (< 70%) and tighten back to 4 under pressure to cut L3 cache misses 4x.
+                    // HOT_SECTION_PROTECTION_FRAMES is 180 frames; widen rolling stripe to 16 under
+                    // low
+                    // VRAM pressure (< 70%) and tighten back to 4 under pressure to cut L3 cache
+                    // misses 4x.
                     int stride = maxUtil < 0.70 ? 16 : 4;
                     arena.touchSectionSlotsStrided(
-                            compactDispatchSlots, dispatchedSections, frameIndex, stride, (int) (frameIndex & (stride - 1)));
+                            compactDispatchSlots,
+                            dispatchedSections,
+                            frameIndex,
+                            stride,
+                            (int) (frameIndex & (stride - 1)));
                 } else {
                     arena.touchSectionSlots(compactDispatchSlots, dispatchedSections, frameIndex);
                 }
@@ -805,7 +946,10 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         return dispatchedSections;
     }
 
-    /** Returns {@code true} if {@link #flushSectionOrderTransfers} will write a fresh {@code SECTION_ORDER} buffer this frame. */
+    /**
+     * Returns {@code true} if {@link #flushSectionOrderTransfers} will write a fresh {@code
+     * SECTION_ORDER} buffer this frame.
+     */
     boolean willUploadSectionOrder(double camX, double camY, double camZ, int dispatchedSections) {
         if (arena == null || closed || dispatchedSections <= 0) {
             return false;
@@ -814,7 +958,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             return true;
         }
         return pendingUploadFallbackSort
-                && sectionSortOrder.needsResort(camX, camY, camZ, dispatchedSections, pendingPrevSortDirty);
+                && sectionSortOrder.needsResort(
+                        camX, camY, camZ, dispatchedSections, pendingPrevSortDirty);
     }
 
     void flushSectionOrderTransfers(
@@ -831,8 +976,10 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             sectionOrderSink.bind(cmd, runtime);
             try {
                 sectionSortOrder.uploadFilteredSlots(
-                        runtime.activeSectionOrder().buffer(), compactDispatchSlots,
-                        dispatchedSections, sectionOrderSink);
+                        runtime.activeSectionOrder().buffer(),
+                        compactDispatchSlots,
+                        dispatchedSections,
+                        sectionOrderSink);
             } finally {
                 sectionOrderSink.unbind();
             }
@@ -840,8 +987,14 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             sectionOrderSink.bind(cmd, runtime);
             try {
                 sectionSortOrder.updateAndUpload(
-                        runtime.activeSectionOrder().buffer(), camX, camY, camZ,
-                        dispatchedSections, arena, pendingPrevSortDirty, sectionOrderSink);
+                        runtime.activeSectionOrder().buffer(),
+                        camX,
+                        camY,
+                        camZ,
+                        dispatchedSections,
+                        arena,
+                        pendingPrevSortDirty,
+                        sectionOrderSink);
             } finally {
                 sectionOrderSink.unbind();
             }
@@ -901,7 +1054,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         }
     }
 
-    private static final class ReusableSectionOrderSink implements SectionSortOrder.ChunkUploadSink {
+    private static final class ReusableSectionOrderSink
+            implements SectionSortOrder.ChunkUploadSink {
         private VkCommandBuffer cmd;
         private VmaVulkanRuntime runtime;
 

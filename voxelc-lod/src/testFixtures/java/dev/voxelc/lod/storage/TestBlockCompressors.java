@@ -6,29 +6,33 @@ import java.util.zip.Deflater;
 import java.util.zip.Inflater;
 
 /**
- * Reusable pure-JDK {@link BlockCompressor} test implementations exported from
- * {@code :voxelc-lod} {@code testFixtures} for Loom-free, LZ4-free L0 tests and {@code T-1}
- * storage crash/soak oracles.
+ * Reusable pure-JDK {@link BlockCompressor} test implementations exported from {@code :voxelc-lod}
+ * {@code testFixtures} for Loom-free, LZ4-free L0 tests and {@code T-1} storage crash/soak oracles.
  */
 public final class TestBlockCompressors {
 
     private static final BlockCompressor IDENTITY = new IdentityBlockCompressor();
     private static final BlockCompressor DEFLATE = new DeflateBlockCompressor();
 
-    private TestBlockCompressors() {
-    }
+    private TestBlockCompressors() {}
 
     /** Zero-overhead passthrough compressor copying raw bytes verbatim (0 B heap overhead). */
     public static BlockCompressor identity() {
         return IDENTITY;
     }
 
-    /** Pure-JDK {@link Deflater}/{@link Inflater} compressor exercising real size reduction without LZ4. */
+    /**
+     * Pure-JDK {@link Deflater}/{@link Inflater} compressor exercising real size reduction without
+     * LZ4.
+     */
     public static BlockCompressor deflate() {
         return DEFLATE;
     }
 
-    /** Test-only {@link BlockCompressor.Provider} using {@link #identity()} on LZ4-free test classpaths. */
+    /**
+     * Test-only {@link BlockCompressor.Provider} using {@link #identity()} on LZ4-free test
+     * classpaths.
+     */
     public static final class IdentityServiceProvider implements BlockCompressor.Provider {
         @Override
         public BlockCompressor fastCompressor() {
@@ -43,19 +47,22 @@ public final class TestBlockCompressors {
 
     private static final class IdentityBlockCompressor implements BlockCompressor {
         @Override
-        public int compress(ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
+        public int compress(
+                ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
             return copyZeroAlloc(src, srcOff, srcLen, dst, dstOff, maxDstLen);
         }
 
         @Override
-        public int decompress(ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
+        public int decompress(
+                ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
             return copyZeroAlloc(src, srcOff, srcLen, dst, dstOff, maxDstLen);
         }
 
         private static int copyZeroAlloc(
                 ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
             if (srcLen > maxDstLen) {
-                throw new IllegalArgumentException("Destination buffer too small: " + maxDstLen + " < " + srcLen);
+                throw new IllegalArgumentException(
+                        "Destination buffer too small: " + maxDstLen + " < " + srcLen);
             }
             if (srcOff + srcLen <= src.limit() && dstOff + srcLen <= dst.limit()) {
                 dst.put(dstOff, src, srcOff, srcLen);
@@ -66,18 +73,22 @@ public final class TestBlockCompressors {
         }
 
         @Override
-        public int compress(byte[] src, int srcOff, int srcLen, byte[] dst, int dstOff, int maxDstLen) {
+        public int compress(
+                byte[] src, int srcOff, int srcLen, byte[] dst, int dstOff, int maxDstLen) {
             if (srcLen > maxDstLen) {
-                throw new IllegalArgumentException("Destination buffer too small: " + maxDstLen + " < " + srcLen);
+                throw new IllegalArgumentException(
+                        "Destination buffer too small: " + maxDstLen + " < " + srcLen);
             }
             System.arraycopy(src, srcOff, dst, dstOff, srcLen);
             return srcLen;
         }
 
         @Override
-        public int decompress(byte[] src, int srcOff, int srcLen, byte[] dst, int dstOff, int maxDstLen) {
+        public int decompress(
+                byte[] src, int srcOff, int srcLen, byte[] dst, int dstOff, int maxDstLen) {
             if (srcLen > maxDstLen) {
-                throw new IllegalArgumentException("Destination buffer too small: " + maxDstLen + " < " + srcLen);
+                throw new IllegalArgumentException(
+                        "Destination buffer too small: " + maxDstLen + " < " + srcLen);
             }
             System.arraycopy(src, srcOff, dst, dstOff, srcLen);
             return srcLen;
@@ -86,7 +97,8 @@ public final class TestBlockCompressors {
 
     private static final class DeflateBlockCompressor implements BlockCompressor {
         @Override
-        public int compress(ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
+        public int compress(
+                ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
             byte[] in = new byte[srcLen];
             src.duplicate().clear().get(srcOff, in, 0, srcLen);
             Deflater def = new Deflater(Deflater.BEST_SPEED, true);
@@ -96,7 +108,8 @@ public final class TestBlockCompressors {
                 byte[] out = new byte[maxDstLen];
                 int n = def.deflate(out, 0, maxDstLen);
                 if (!def.finished()) {
-                    throw new IllegalArgumentException("Deflate output exceeded maxDstLen=" + maxDstLen);
+                    throw new IllegalArgumentException(
+                            "Deflate output exceeded maxDstLen=" + maxDstLen);
                 }
                 dst.duplicate().clear().put(dstOff, out, 0, n);
                 return n;
@@ -106,7 +119,8 @@ public final class TestBlockCompressors {
         }
 
         @Override
-        public int decompress(ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
+        public int decompress(
+                ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
             byte[] in = new byte[srcLen];
             src.duplicate().clear().get(srcOff, in, 0, srcLen);
             Inflater inf = new Inflater(true);

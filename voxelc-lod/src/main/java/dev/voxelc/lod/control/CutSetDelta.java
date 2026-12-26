@@ -16,7 +16,8 @@ public final class CutSetDelta {
     private static final long[] EMPTY_LONGS = new long[0];
 
     /** Empty no-op transition batch. */
-    public static final CutSetDelta EMPTY = new CutSetDelta(0L, 0L, List.of(), EMPTY_LONGS, EMPTY_LONGS, EMPTY_LONGS);
+    public static final CutSetDelta EMPTY =
+            new CutSetDelta(0L, 0L, List.of(), EMPTY_LONGS, EMPTY_LONGS, EMPTY_LONGS);
 
     private final long frameIndex;
     private final long worldEpoch;
@@ -31,8 +32,7 @@ public final class CutSetDelta {
             List<UploadTicket> uploads,
             long[] hideKeys,
             long[] unhideKeys,
-            long[] retireKeys
-    ) {
+            long[] retireKeys) {
         this.frameIndex = frameIndex;
         this.worldEpoch = worldEpoch;
         this.uploads = uploads == null || uploads.isEmpty() ? List.of() : List.copyOf(uploads);
@@ -58,7 +58,10 @@ public final class CutSetDelta {
         return uploads;
     }
 
-    /** Defensive copy of tiered parent node keys transitioning to dormant/hidden (stays pinned in VRAM). */
+    /**
+     * Defensive copy of tiered parent node keys transitioning to dormant/hidden (stays pinned in
+     * VRAM).
+     */
     public long[] hideKeys() {
         return hideKeys.length == 0 ? EMPTY_LONGS : hideKeys.clone();
     }
@@ -86,7 +89,10 @@ public final class CutSetDelta {
     }
 
     public boolean isEmpty() {
-        return uploads.isEmpty() && hideKeys.length == 0 && unhideKeys.length == 0 && retireKeys.length == 0;
+        return uploads.isEmpty()
+                && hideKeys.length == 0
+                && unhideKeys.length == 0
+                && retireKeys.length == 0;
     }
 
     @Override
@@ -116,11 +122,18 @@ public final class CutSetDelta {
 
     @Override
     public String toString() {
-        return "CutSetDelta[frame=" + frameIndex
-                + ", epoch=" + worldEpoch
-                + ", uploads=" + uploads.size()
-                + ", hide=" + hideKeys.length
-                + ", unhide=" + unhideKeys.length
-                + ", retire=" + retireKeys.length + "]";
+        return "CutSetDelta[frame="
+                + frameIndex
+                + ", epoch="
+                + worldEpoch
+                + ", uploads="
+                + uploads.size()
+                + ", hide="
+                + hideKeys.length
+                + ", unhide="
+                + unhideKeys.length
+                + ", retire="
+                + retireKeys.length
+                + "]";
     }
 }

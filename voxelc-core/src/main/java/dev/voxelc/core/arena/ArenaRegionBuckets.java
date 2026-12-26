@@ -4,21 +4,25 @@ import dev.voxelc.schema.layout.PackedNodeKey;
 import java.util.Arrays;
 
 /**
- * Primitive {@code 8×8}-chunk spatial region buckets maintained in {@code O(1)} alongside
- * {@link ArenaResidentTracker} for hierarchical coarse frustum culling in
- * {@code SectionVisibilityTraverser}.
+ * Primitive {@code 8×8}-chunk spatial region buckets maintained in {@code O(1)} alongside {@link
+ * ArenaResidentTracker} for hierarchical coarse frustum culling in {@code
+ * SectionVisibilityTraverser}.
  *
- * <p>Eliminates per-frame scanning of {@code 75–80%} of the {@code 128}-chunk Clipmap horizon
- * whose {@code 128m × height × 128m} region boxes lie completely outside the camera frustum.
+ * <p>Eliminates per-frame scanning of {@code 75–80%} of the {@code 128}-chunk Clipmap horizon whose
+ * {@code 128m × height × 128m} region boxes lie completely outside the camera frustum.
  */
 public final class ArenaRegionBuckets {
 
     /** Shift converting section XZ coordinates to {@code 8×8} chunk region coordinates. */
     public static final int REGION_SHIFT = 3;
+
     /** Width of one region in sections ({@code 8} sections = {@code 128} blocks). */
     public static final int REGION_SECTIONS = 1 << REGION_SHIFT;
 
-    /** Contiguous primitive bucket storing all resident primary slots in one {@code 8×8} chunk region. */
+    /**
+     * Contiguous primitive bucket storing all resident primary slots in one {@code 8×8} chunk
+     * region.
+     */
     public static final class RegionBucket {
         public int rx;
         public int rz;
@@ -71,7 +75,10 @@ public final class ArenaRegionBuckets {
             this.shiftGt0Count = 0;
         }
 
-        /** Returns node extent in meters ({@code 16 << nodeShift}) for bucket slot index {@code idx}. */
+        /**
+         * Returns node extent in meters ({@code 16 << nodeShift}) for bucket slot index {@code
+         * idx}.
+         */
         public int nodeExtentMeters(int idx) {
             return PackedNodeKey.extentMeters(nodeKeys[idx]);
         }
@@ -122,8 +129,11 @@ public final class ArenaRegionBuckets {
             resetBounds();
             for (int i = 0; i < count; i++) {
                 long nk = nodeKeys[i];
-                expandBounds(PackedNodeKey.originSectionX(nk), PackedNodeKey.originSectionY(nk),
-                        PackedNodeKey.originSectionZ(nk), PackedNodeKey.nodeShift(nk));
+                expandBounds(
+                        PackedNodeKey.originSectionX(nk),
+                        PackedNodeKey.originSectionY(nk),
+                        PackedNodeKey.originSectionZ(nk),
+                        PackedNodeKey.nodeShift(nk));
             }
         }
     }
@@ -192,7 +202,10 @@ public final class ArenaRegionBuckets {
         return tableKeys.length;
     }
 
-    /** Backing array of active {@link RegionBucket}s (valid indices {@code [0 .. activeBucketCount() - 1]}). */
+    /**
+     * Backing array of active {@link RegionBucket}s (valid indices {@code [0 .. activeBucketCount()
+     * - 1]}).
+     */
     public RegionBucket[] activeBucketsArray() {
         return activeBuckets;
     }
@@ -209,7 +222,8 @@ public final class ArenaRegionBuckets {
         addPrimarySlot(slot, packed, nodeKey, sx, sy, sz, false);
     }
 
-    void addPrimarySlot(int slot, long packed, long nodeKey, int sx, int sy, int sz, boolean hasContinuations) {
+    void addPrimarySlot(
+            int slot, long packed, long nodeKey, int sx, int sy, int sz, boolean hasContinuations) {
         if (slotState[slot] == SLOT_VISIBLE) {
             detachFromActiveBucket(slot, slotHasContinuations[slot]);
         } else if (slotState[slot] == SLOT_HIDDEN) {
@@ -224,8 +238,8 @@ public final class ArenaRegionBuckets {
 
     /**
      * Idempotently detaches a resident primary {@code slot} from active traversal buckets without
-     * freeing VRAM slabs (dormant nested parent). Returns {@code true} iff state changed
-     * ({@code VISIBLE -> HIDDEN}).
+     * freeing VRAM slabs (dormant nested parent). Returns {@code true} iff state changed ({@code
+     * VISIBLE -> HIDDEN}).
      */
     public boolean hideSlot(int slot) {
         if (slot < 0 || slot >= slotState.length || slotState[slot] != SLOT_VISIBLE) {
@@ -239,7 +253,8 @@ public final class ArenaRegionBuckets {
 
     /**
      * Idempotently re-attaches a dormant hidden primary {@code slot} to its active traversal bucket
-     * with {@code 0 B} VRAM allocation. Returns {@code true} iff state changed ({@code HIDDEN -> VISIBLE}).
+     * with {@code 0 B} VRAM allocation. Returns {@code true} iff state changed ({@code HIDDEN ->
+     * VISIBLE}).
      */
     public boolean unhideSlot(int slot) {
         if (slot < 0 || slot >= slotState.length || slotState[slot] != SLOT_HIDDEN) {
@@ -320,7 +335,9 @@ public final class ArenaRegionBuckets {
             bucket.nodeKeys[pos] = bucket.nodeKeys[lastPos];
             slotInBucketPos[movedSlot] = pos;
         }
-        if (pos >= 0 && ArenaResidentTracker.unpackLod(removedPacked) == 0 && bucket.lod0Count > 0) {
+        if (pos >= 0
+                && ArenaResidentTracker.unpackLod(removedPacked) == 0
+                && bucket.lod0Count > 0) {
             bucket.lod0Count--;
         }
         int removedShift = PackedNodeKey.nodeShift(removedNk);
@@ -364,9 +381,10 @@ public final class ArenaRegionBuckets {
 
     private RegionBucket getOrCreateBucket(int rx, int rz) {
         if ((tableUsed + 1) * 10 >= tableKeys.length * 7) {
-            int nextCap = (activeCount + 1) * 2 >= tableKeys.length
-                    ? tableKeys.length * 2
-                    : tableKeys.length;
+            int nextCap =
+                    (activeCount + 1) * 2 >= tableKeys.length
+                            ? tableKeys.length * 2
+                            : tableKeys.length;
             rehash(nextCap);
         }
         long key = packRegionKey(rx, rz);

@@ -7,18 +7,17 @@ import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDependencyInfo;
 
 /**
- * Dispatches Synchronization2 pipeline barriers using Vulkan 1.3 core
- * ({@code vkCmdPipelineBarrier2}) when available or {@code VK_KHR_synchronization2}
- * ({@code vkCmdPipelineBarrier2KHR}) on Vulkan 1.2 devices such as Renderpearl.
+ * Dispatches Synchronization2 pipeline barriers using Vulkan 1.3 core ({@code
+ * vkCmdPipelineBarrier2}) when available or {@code VK_KHR_synchronization2} ({@code
+ * vkCmdPipelineBarrier2KHR}) on Vulkan 1.2 devices such as Renderpearl.
  */
 public final class VulkanSync2 {
 
-    private VulkanSync2() {
-    }
+    private VulkanSync2() {}
 
     /**
-     * Emits a Synchronization2 pipeline barrier on {@code cmd}, selecting core Vulkan 1.3 or
-     * {@code VK_KHR_synchronization2} based on the command buffer's loaded device capabilities.
+     * Emits a Synchronization2 pipeline barrier on {@code cmd}, selecting core Vulkan 1.3 or {@code
+     * VK_KHR_synchronization2} based on the command buffer's loaded device capabilities.
      *
      * @param cmd active Vulkan command buffer
      * @param dep dependency info struct

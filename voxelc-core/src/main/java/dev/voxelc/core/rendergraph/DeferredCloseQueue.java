@@ -8,16 +8,15 @@ import java.util.Objects;
  * Triple-buffered (or N-frame) deferred destruction queue for native Vulkan resources such as
  * {@code VulkanComputePipelineSet} or resized viewport targets.
  *
- * <p>Resources retired at {@code retiredAtFrame} are closed only once
- * {@code currentFrame - retiredAtFrame >= framesInFlight}, guaranteeing in-flight GPU command
- * buffers have completed without stalling the render thread on {@code vkDeviceWaitIdle}.
+ * <p>Resources retired at {@code retiredAtFrame} are closed only once {@code currentFrame -
+ * retiredAtFrame >= framesInFlight}, guaranteeing in-flight GPU command buffers have completed
+ * without stalling the render thread on {@code vkDeviceWaitIdle}.
  *
  * @param <T> resource type implementing {@link AutoCloseable}
  */
 public final class DeferredCloseQueue<T extends AutoCloseable> implements AutoCloseable {
 
-    private record Entry<T>(T resource, long retiredAtFrame) {
-    }
+    private record Entry<T>(T resource, long retiredAtFrame) {}
 
     private final int framesInFlight;
     private final Deque<Entry<T>> pending = new ArrayDeque<>();
@@ -29,7 +28,8 @@ public final class DeferredCloseQueue<T extends AutoCloseable> implements AutoCl
      */
     public DeferredCloseQueue(int framesInFlight) {
         if (framesInFlight < 0) {
-            throw new IllegalArgumentException("framesInFlight must be >= 0, got " + framesInFlight);
+            throw new IllegalArgumentException(
+                    "framesInFlight must be >= 0, got " + framesInFlight);
         }
         this.framesInFlight = framesInFlight;
     }
@@ -37,7 +37,7 @@ public final class DeferredCloseQueue<T extends AutoCloseable> implements AutoCl
     /**
      * Enqueues {@code resource} for deferred closure after {@code framesInFlight} frames.
      *
-     * @param resource       resource to close (no-op if {@code null})
+     * @param resource resource to close (no-op if {@code null})
      * @param retiredAtFrame render frame index at retirement
      */
     public void retire(T resource, long retiredAtFrame) {

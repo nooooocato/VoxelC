@@ -1,12 +1,12 @@
 package dev.voxelc.schema.layout;
 
 /**
- * Frozen {@code C-0} runtime residency tier tags stored in {@link PackedNodeKey} bits
- * {@code [56:55]} for GPU arena isolation ({@code L-1a} / {@code L-1b}).
+ * Frozen {@code C-0} runtime residency tier tags stored in {@link PackedNodeKey} bits {@code
+ * [56:55]} for GPU arena isolation ({@code L-1a} / {@code L-1b}).
  *
  * <p>{@link #L0_LIVE} is strictly {@code 0} so all legacy 55-bit {@code PackedNodeKey} values
- * remain bit-identical. Storage/disk/cache boundaries MUST clear bits {@code [56:55]} via
- * {@link PackedNodeKey#stripTier(long)} prior to persistence.
+ * remain bit-identical. Storage/disk/cache boundaries MUST clear bits {@code [56:55]} via {@link
+ * PackedNodeKey#stripTier(long)} prior to persistence.
  */
 public enum ResidencyTier {
     /** Live vanilla chunk section ({@code tier == 0}, bit-identical with untiered 55-bit keys). */
@@ -36,7 +36,8 @@ public enum ResidencyTier {
             case 1 -> L1_1M;
             case 2 -> L1_2M;
             case 3 -> SUPER;
-            default -> throw new IllegalArgumentException("ResidencyTier bits out of [0..3]: " + bits);
+            default ->
+                    throw new IllegalArgumentException("ResidencyTier bits out of [0..3]: " + bits);
         };
     }
 }

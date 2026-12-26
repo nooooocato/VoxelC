@@ -6,23 +6,20 @@ import java.util.Objects;
 /**
  * Synchronization2 barrier batch emitted immediately before a single compiled RenderGraph pass.
  *
- * @param passId         target pass identifier
+ * @param passId target pass identifier
  * @param bufferBarriers buffer memory barriers to emit before the pass
- * @param imageBarriers  image memory barriers to emit before the pass
+ * @param imageBarriers image memory barriers to emit before the pass
  */
 public record BarrierBatch(
-        String passId,
-        List<BufferBarrier> bufferBarriers,
-        List<ImageBarrier> imageBarriers
-) {
+        String passId, List<BufferBarrier> bufferBarriers, List<ImageBarrier> imageBarriers) {
 
     /**
      * Single Vulkan Synchronization2 buffer memory barrier.
      *
-     * @param resourceName  target buffer resource name
-     * @param srcStageMask  source pipeline stage mask
+     * @param resourceName target buffer resource name
+     * @param srcStageMask source pipeline stage mask
      * @param srcAccessMask source access mask
-     * @param dstStageMask  destination pipeline stage mask
+     * @param dstStageMask destination pipeline stage mask
      * @param dstAccessMask destination access mask
      */
     public record BufferBarrier(
@@ -30,8 +27,7 @@ public record BarrierBatch(
             long srcStageMask,
             long srcAccessMask,
             long dstStageMask,
-            long dstAccessMask
-    ) {
+            long dstAccessMask) {
         public BufferBarrier {
             Objects.requireNonNull(resourceName, "resourceName");
         }
@@ -40,14 +36,14 @@ public record BarrierBatch(
     /**
      * Single Vulkan Synchronization2 image memory barrier.
      *
-     * @param resourceName  target image resource name
-     * @param srcStageMask  source pipeline stage mask
+     * @param resourceName target image resource name
+     * @param srcStageMask source pipeline stage mask
      * @param srcAccessMask source access mask
-     * @param dstStageMask  destination pipeline stage mask
+     * @param dstStageMask destination pipeline stage mask
      * @param dstAccessMask destination access mask
-     * @param oldLayout     previous Vulkan image layout
-     * @param newLayout     new Vulkan image layout
-     * @param mipmapped     whether the barrier covers the full mip chain
+     * @param oldLayout previous Vulkan image layout
+     * @param newLayout new Vulkan image layout
+     * @param mipmapped whether the barrier covers the full mip chain
      */
     public record ImageBarrier(
             String resourceName,
@@ -57,8 +53,7 @@ public record BarrierBatch(
             long dstAccessMask,
             int oldLayout,
             int newLayout,
-            boolean mipmapped
-    ) {
+            boolean mipmapped) {
         public ImageBarrier {
             Objects.requireNonNull(resourceName, "resourceName");
         }

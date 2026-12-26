@@ -6,14 +6,14 @@ import dev.voxelc.api.DetailedHudProvider;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.GpuPassId;
 import dev.voxelc.api.HardwareSnapshot;
-
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
 /**
  * Formats the 18-20 line tagged {@code [VoxelC|*]} detailed F7 diagnostic HUD view, strictly
- * rendering unmeasured GPU timings and counters as {@code n/a} rather than {@code 0} (Spec Sections 3.1, 3.3).
+ * rendering unmeasured GPU timings and counters as {@code n/a} rather than {@code 0} (Spec Sections
+ * 3.1, 3.3).
  */
 public final class DetailedF7HudFormatter implements DetailedHudProvider {
 
@@ -50,91 +50,177 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
         String intervalStr = r.frameIntervalMs() > 0.0 ? fmtMs(r.frameIntervalMs()) : NA;
         String gpuTotalStr = active && Double.isFinite(r.gpuTotalMs()) ? fmtMs(r.gpuTotalMs()) : NA;
         String gpuSpanStr = active && Double.isFinite(r.gpuSpanMs()) ? fmtMs(r.gpuSpanMs()) : NA;
-        String unattributedStr = active && Double.isFinite(r.gpuSpanMs()) && Double.isFinite(r.gpuTotalMs())
-                ? fmtMs(Math.max(0.0, r.gpuSpanMs() - r.gpuTotalMs()))
-                : NA;
+        String unattributedStr =
+                active && Double.isFinite(r.gpuSpanMs()) && Double.isFinite(r.gpuTotalMs())
+                        ? fmtMs(Math.max(0.0, r.gpuSpanMs() - r.gpuTotalMs()))
+                        : NA;
 
         int visibleSec = r.diagnosticCounter(1);
         int culledSec = r.diagnosticCounter(2);
         int hiZCulled = r.diagnosticCounter(8);
         int hiZResurrected = r.diagnosticCounter(9);
         int netHiZCulled = Math.max(0, hiZCulled - hiZResurrected);
-        String hiZRateStr = active && (visibleSec + netHiZCulled) > 0
-                ? String.format(Locale.ROOT, "%.1f%%", (netHiZCulled * 100.0) / (visibleSec + netHiZCulled))
-                : NA;
+        String hiZRateStr =
+                active && (visibleSec + netHiZCulled) > 0
+                        ? String.format(
+                                Locale.ROOT,
+                                "%.1f%%",
+                                (netHiZCulled * 100.0) / (visibleSec + netHiZCulled))
+                        : NA;
 
         int activeTiles = r.diagnosticCounter(6);
         int maxTileQuads = r.diagnosticCounter(5);
         int totalTileQuads = r.diagnosticCounter(7);
-        String avgTileStr = active && activeTiles > 0
-                ? String.format(Locale.ROOT, "%.1f", totalTileQuads / (double) activeTiles)
-                : NA;
+        String avgTileStr =
+                active && activeTiles > 0
+                        ? String.format(Locale.ROOT, "%.1f", totalTileQuads / (double) activeTiles)
+                        : NA;
 
         boolean occAvail = active && r.rasterCountersAvailable();
-        int minTileQuads = FfmGpuDiagnosticsReader.decodeMinActiveTileQuads(r.diagnosticCounter(15));
+        int minTileQuads =
+                FfmGpuDiagnosticsReader.decodeMinActiveTileQuads(r.diagnosticCounter(15));
         int heaviestTileId = FfmGpuDiagnosticsReader.decodeHeaviestTileId(r.diagnosticCounter(16));
         String minTileStr = occAvail ? Integer.toString(minTileQuads) : NA;
-        String heaviestTileStr = occAvail && heaviestTileId >= 0 ? Integer.toString(heaviestTileId) : NA;
-        String imbalanceStr = occAvail ? Integer.toString(Math.max(0, maxTileQuads - minTileQuads)) : NA;
+        String heaviestTileStr =
+                occAvail && heaviestTileId >= 0 ? Integer.toString(heaviestTileId) : NA;
+        String imbalanceStr =
+                occAvail ? Integer.toString(Math.max(0, maxTileQuads - minTileQuads)) : NA;
 
         int slotsTested = r.diagnosticCounter(18);
         int slotsAccepted = r.diagnosticCounter(19);
-        String subblockAcceptStr = occAvail && slotsTested > 0
-                ? String.format(Locale.ROOT, "%.1f%%", (slotsAccepted * 100.0) / slotsTested)
-                : NA;
+        String subblockAcceptStr =
+                occAvail && slotsTested > 0
+                        ? String.format(
+                                Locale.ROOT, "%.1f%%", (slotsAccepted * 100.0) / slotsTested)
+                        : NA;
 
         return List.of(
                 "[VoxelC|Status] Mode=" + r.viewMode().displayLabel() + " Bottleneck=" + bottleneck,
-                "[VoxelC|Frame] Index=" + r.frameIndex() + " Interval=" + intervalStr
-                        + " Viewport=" + r.viewportWidth() + "x" + r.viewportHeight(),
-                "[VoxelC|CPU] Total=" + fmtMs(r.cpuTotalMs()) + " Staging=" + r.stagingUploadBytes() + "B"
-                        + " UpCopies=" + r.pcieCopyCount(),
-                "[VoxelC|GPU] Total=" + gpuTotalStr + " Span=" + gpuSpanStr + " Unattributed=" + unattributedStr,
-                "[VoxelC|Pass0] Clear=" + passStr(r, GpuPassId.CLEAR, active)
-                        + " QuadSetup=" + passStr(r, GpuPassId.QUAD_SETUP, active)
-                        + " QsGen=" + passStr(r, GpuPassId.QUAD_SETUP_GENERAL, active)
-                        + " QsDyn=" + passStr(r, GpuPassId.QUAD_SETUP_DYNAMIC, active),
-                "[VoxelC|Pass2] PrefixSum=" + passStr(r, GpuPassId.TILE_PREFIX_SUM, active)
-                        + " Scatter=" + passStr(r, GpuPassId.TILE_SCATTER, active),
-                "[VoxelC|Pass3] Larrabee=" + passStr(r, GpuPassId.RASTER_LARRABEE, active)
-                        + " HiZ=" + passStr(r, GpuPassId.HIZ_BUILD, active)
-                        + " Phase2=" + passStr(r, GpuPassId.PHASE2, active),
-                "[VoxelC|Pass4] TileCls=" + passStr(r, GpuPassId.TILE_CLASSIFY, active)
-                        + " SeedVanilla=" + passStr(r, GpuPassId.SEED_VANILLA_SOLID, active)
-                        + " BlitVoxel=" + passStr(r, GpuPassId.BLIT_VOXEL, active)
-                        + " BlitGeneral=" + passStr(r, GpuPassId.BLIT_GENERAL, active)
-                        + " Sky=" + passStr(r, GpuPassId.ENV_SKY_CLOUDS, active)
-                        + " DebugBlit=" + passStr(r, GpuPassId.DEBUG_BLIT, active),
-                "[VoxelC|Pass5] Translucent=" + passStr(r, GpuPassId.TRANSLUCENT, active)
-                        + " Resolve=" + passStr(r, GpuPassId.RESOLVE, active)
-                        + " Hand=" + passStr(r, GpuPassId.HAND_SUBFRAME, active),
-                "[VoxelC|Culling] VisSec=" + activeInt(active, visibleSec) + " Culled=" + activeInt(active, culledSec)
-                        + " HiZRate=" + hiZRateStr,
-                "[VoxelC|HiZ] Culled=" + activeInt(active, hiZCulled)
-                        + " Resurrected=" + activeInt(active, hiZResurrected),
-                "[VoxelC|Routing] MicroQuads=" + activeInt(active, r.diagnosticCounter(11))
-                        + " SplitTiles=" + activeInt(active, r.diagnosticCounter(12))
-                        + " CutoutHits=" + activeInt(active, r.diagnosticCounter(13)),
-                "[VoxelC|EarlyZ] SubblockPruned=" + activeInt(active, r.diagnosticCounter(14))
-                        + " RasterQuads=" + activeInt(active, r.diagnosticCounter(4)),
-                "[VoxelC|Tiles] Active=" + activeInt(active, activeTiles) + " Avg=" + avgTileStr
-                        + " Max=" + activeInt(active, maxTileQuads) + " Min=" + minTileStr,
-                "[VoxelC|Hotspot] HeaviestTile=" + heaviestTileStr + " Imbalance=" + imbalanceStr
-                        + " Overflows=" + activeInt(active, r.diagnosticCounter(0))
-                        + "/" + activeInt(active, r.diagnosticCounter(10)),
-                "[VoxelC|Subblock] Accept=" + subblockAcceptStr
-                        + " LdsWrites=" + (occAvail ? Integer.toString(r.diagnosticCounter(17)) : NA),
-                "[VoxelC|Arena] Resident=" + r.residentSections() + " SlotBound=" + r.activeSectionSlotBound(),
-                "[VoxelC|PCIe] Upload=" + (active ? r.stagingUploadBytes() + "B" : NA)
-                        + " Readback=" + (active ? r.pcieReadbackBytes() + "B" : NA)
-                        + " UpCopies=" + (active ? Integer.toString(r.pcieCopyCount()) : NA)
-                        + " RbCopies=" + (active ? Integer.toString(r.pcieReadbackCopyCount()) : NA)
-                        + " UpBW=" + (active && bw.pcieUploadBytes() > 0L ? fmtMbps(bw.pcieUploadGbps()) : NA)
-                        + " Transfer=" + passStr(r, GpuPassId.TRANSFER, active),
-                "[VoxelC|Bandwidth] Est=" + String.format(Locale.ROOT, "%.2f GB/s", bw.gbps())
-                        + " (" + bw.estimatedBytes() + "B)",
-                "[VoxelC|Hardware] " + hw.gpuName() + " [" + hw.architectureTier() + " CU=" + hw.computeUnits() + "]"
-        );
+                "[VoxelC|Frame] Index="
+                        + r.frameIndex()
+                        + " Interval="
+                        + intervalStr
+                        + " Viewport="
+                        + r.viewportWidth()
+                        + "x"
+                        + r.viewportHeight(),
+                "[VoxelC|CPU] Total="
+                        + fmtMs(r.cpuTotalMs())
+                        + " Staging="
+                        + r.stagingUploadBytes()
+                        + "B"
+                        + " UpCopies="
+                        + r.pcieCopyCount(),
+                "[VoxelC|GPU] Total="
+                        + gpuTotalStr
+                        + " Span="
+                        + gpuSpanStr
+                        + " Unattributed="
+                        + unattributedStr,
+                "[VoxelC|Pass0] Clear="
+                        + passStr(r, GpuPassId.CLEAR, active)
+                        + " QuadSetup="
+                        + passStr(r, GpuPassId.QUAD_SETUP, active)
+                        + " QsGen="
+                        + passStr(r, GpuPassId.QUAD_SETUP_GENERAL, active)
+                        + " QsDyn="
+                        + passStr(r, GpuPassId.QUAD_SETUP_DYNAMIC, active),
+                "[VoxelC|Pass2] PrefixSum="
+                        + passStr(r, GpuPassId.TILE_PREFIX_SUM, active)
+                        + " Scatter="
+                        + passStr(r, GpuPassId.TILE_SCATTER, active),
+                "[VoxelC|Pass3] Larrabee="
+                        + passStr(r, GpuPassId.RASTER_LARRABEE, active)
+                        + " HiZ="
+                        + passStr(r, GpuPassId.HIZ_BUILD, active)
+                        + " Phase2="
+                        + passStr(r, GpuPassId.PHASE2, active),
+                "[VoxelC|Pass4] TileCls="
+                        + passStr(r, GpuPassId.TILE_CLASSIFY, active)
+                        + " SeedVanilla="
+                        + passStr(r, GpuPassId.SEED_VANILLA_SOLID, active)
+                        + " BlitVoxel="
+                        + passStr(r, GpuPassId.BLIT_VOXEL, active)
+                        + " BlitGeneral="
+                        + passStr(r, GpuPassId.BLIT_GENERAL, active)
+                        + " Sky="
+                        + passStr(r, GpuPassId.ENV_SKY_CLOUDS, active)
+                        + " DebugBlit="
+                        + passStr(r, GpuPassId.DEBUG_BLIT, active),
+                "[VoxelC|Pass5] Translucent="
+                        + passStr(r, GpuPassId.TRANSLUCENT, active)
+                        + " Resolve="
+                        + passStr(r, GpuPassId.RESOLVE, active)
+                        + " Hand="
+                        + passStr(r, GpuPassId.HAND_SUBFRAME, active),
+                "[VoxelC|Culling] VisSec="
+                        + activeInt(active, visibleSec)
+                        + " Culled="
+                        + activeInt(active, culledSec)
+                        + " HiZRate="
+                        + hiZRateStr,
+                "[VoxelC|HiZ] Culled="
+                        + activeInt(active, hiZCulled)
+                        + " Resurrected="
+                        + activeInt(active, hiZResurrected),
+                "[VoxelC|Routing] MicroQuads="
+                        + activeInt(active, r.diagnosticCounter(11))
+                        + " SplitTiles="
+                        + activeInt(active, r.diagnosticCounter(12))
+                        + " CutoutHits="
+                        + activeInt(active, r.diagnosticCounter(13)),
+                "[VoxelC|EarlyZ] SubblockPruned="
+                        + activeInt(active, r.diagnosticCounter(14))
+                        + " RasterQuads="
+                        + activeInt(active, r.diagnosticCounter(4)),
+                "[VoxelC|Tiles] Active="
+                        + activeInt(active, activeTiles)
+                        + " Avg="
+                        + avgTileStr
+                        + " Max="
+                        + activeInt(active, maxTileQuads)
+                        + " Min="
+                        + minTileStr,
+                "[VoxelC|Hotspot] HeaviestTile="
+                        + heaviestTileStr
+                        + " Imbalance="
+                        + imbalanceStr
+                        + " Overflows="
+                        + activeInt(active, r.diagnosticCounter(0))
+                        + "/"
+                        + activeInt(active, r.diagnosticCounter(10)),
+                "[VoxelC|Subblock] Accept="
+                        + subblockAcceptStr
+                        + " LdsWrites="
+                        + (occAvail ? Integer.toString(r.diagnosticCounter(17)) : NA),
+                "[VoxelC|Arena] Resident="
+                        + r.residentSections()
+                        + " SlotBound="
+                        + r.activeSectionSlotBound(),
+                "[VoxelC|PCIe] Upload="
+                        + (active ? r.stagingUploadBytes() + "B" : NA)
+                        + " Readback="
+                        + (active ? r.pcieReadbackBytes() + "B" : NA)
+                        + " UpCopies="
+                        + (active ? Integer.toString(r.pcieCopyCount()) : NA)
+                        + " RbCopies="
+                        + (active ? Integer.toString(r.pcieReadbackCopyCount()) : NA)
+                        + " UpBW="
+                        + (active && bw.pcieUploadBytes() > 0L ? fmtMbps(bw.pcieUploadGbps()) : NA)
+                        + " Transfer="
+                        + passStr(r, GpuPassId.TRANSFER, active),
+                "[VoxelC|Bandwidth] Est="
+                        + String.format(Locale.ROOT, "%.2f GB/s", bw.gbps())
+                        + " ("
+                        + bw.estimatedBytes()
+                        + "B)",
+                "[VoxelC|Hardware] "
+                        + hw.gpuName()
+                        + " ["
+                        + hw.architectureTier()
+                        + " CU="
+                        + hw.computeUnits()
+                        + "]");
     }
 
     private static List<String> buildEmptyLines() {
@@ -158,8 +244,7 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
                 "[VoxelC|Arena] Resident=n/a SlotBound=n/a",
                 "[VoxelC|PCIe] Upload=n/a Readback=n/a UpCopies=n/a RbCopies=n/a UpBW=n/a Transfer=n/a",
                 "[VoxelC|Bandwidth] Est=n/a",
-                "[VoxelC|Hardware] unknown [OTHER]"
-        );
+                "[VoxelC|Hardware] unknown [OTHER]");
     }
 
     private static String passStr(FrameTelemetryRecord record, GpuPassId pass, boolean active) {

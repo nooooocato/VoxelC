@@ -11,38 +11,37 @@ import java.util.Set;
  * Stream 1 Cutout/Micro-LOD, 4-Layer Translucency &amp; Fluids, Two-Phase Hi-Z Occlusion, and
  * Stream 2 Dynamic Entities/BlockEntities/First-Person Hand.
  *
- * <p>Force-loads target chunks, engages server tick-freeze before placing fluids (with
- * {@code updateNeighbors=false}), and journals every mutation into {@link UndoSnapshotJournal}
- * for one-command idempotent teardown.
+ * <p>Force-loads target chunks, engages server tick-freeze before placing fluids (with {@code
+ * updateNeighbors=false}), and journals every mutation into {@link UndoSnapshotJournal} for
+ * one-command idempotent teardown.
  */
 public final class RenderTestbenchBuilder {
 
     /** Inclusive relative axis-aligned bounding box of a testbench station. */
     public record RelativeBounds(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
-        /** @return {@code true} if this box intersects {@code other}. */
+        /**
+         * @return {@code true} if this box intersects {@code other}.
+         */
         public boolean intersects(RelativeBounds other) {
-            return this.minX <= other.maxX && this.maxX >= other.minX
-                    && this.minY <= other.maxY && this.maxY >= other.minY
-                    && this.minZ <= other.maxZ && this.maxZ >= other.minZ;
+            return this.minX <= other.maxX
+                    && this.maxX >= other.minX
+                    && this.minY <= other.maxY
+                    && this.maxY >= other.minY
+                    && this.minZ <= other.maxZ
+                    && this.maxZ >= other.minZ;
         }
     }
 
     /** Relative block placement inside a station blueprint. */
-    public record BlockPlacement(int dx, int dy, int dz, String blockSpec, boolean updateNeighbors) {
-    }
+    public record BlockPlacement(
+            int dx, int dy, int dz, String blockSpec, boolean updateNeighbors) {}
 
     /** Relative entity spawn inside a station blueprint. */
-    public record EntityPlacement(double dx, double dy, double dz, String entityId, boolean noAi) {
-    }
+    public record EntityPlacement(double dx, double dy, double dz, String entityId, boolean noAi) {}
 
     /** Preset bookmark pose relative to the testbench origin. */
     public record PresetBookmark(
-            String id,
-            String description,
-            PoseLockState.PoseSpec pose,
-            String heldItemSpec
-    ) {
-    }
+            String id, String description, PoseLockState.PoseSpec pose, String heldItemSpec) {}
 
     /** Complete specification for one testbench station. */
     public record StationSpec(
@@ -56,13 +55,10 @@ public final class RenderTestbenchBuilder {
             float camPitch,
             String heldItemSpec,
             List<BlockPlacement> blocks,
-            List<EntityPlacement> entities
-    ) {
-    }
+            List<EntityPlacement> entities) {}
 
     /** Immutable 5-station blueprint. */
-    public record Blueprint(List<StationSpec> stations) {
-    }
+    public record Blueprint(List<StationSpec> stations) {}
 
     /** Result of constructing the testbench in-world. */
     public record BuildResult(
@@ -73,8 +69,7 @@ public final class RenderTestbenchBuilder {
             int originZ,
             int placedBlocks,
             int spawnedEntities,
-            List<PresetBookmark> bookmarks
-    ) {
+            List<PresetBookmark> bookmarks) {
         /** Normalizes nullable fields. */
         public BuildResult {
             error = Objects.requireNonNullElse(error, "");
@@ -99,12 +94,13 @@ public final class RenderTestbenchBuilder {
      * @return immutable 5-station blueprint
      */
     public static Blueprint createDefaultBlueprint() {
-        return new Blueprint(List.of(
-                buildStation1AoDarkroom(),
-                buildStation2CutoutLod(),
-                buildStation3TranslucentLayers(),
-                buildStation4HiZOcclusion(),
-                buildStation5DynamicHand()));
+        return new Blueprint(
+                List.of(
+                        buildStation1AoDarkroom(),
+                        buildStation2CutoutLod(),
+                        buildStation3TranslucentLayers(),
+                        buildStation4HiZOcclusion(),
+                        buildStation5DynamicHand()));
     }
 
     /**
@@ -123,7 +119,8 @@ public final class RenderTestbenchBuilder {
         // 1. Engage tick-freeze BEFORE placing any blocks or fluids
         WorldPuppetController.ActionOutcome freezeRes = puppet.setTickFrozen(true);
         if (!freezeRes.ok()) {
-            return new BuildResult(false, freezeRes.message(), originX, originY, originZ, 0, 0, List.of());
+            return new BuildResult(
+                    false, freezeRes.message(), originX, originY, originZ, 0, 0, List.of());
         }
 
         // 2. Force-load every chunk overlapped by the 5 stations
@@ -144,57 +141,75 @@ public final class RenderTestbenchBuilder {
             }
         }
 
-        // 3. Place all blocks & spawn NoAI entities through WorldPuppetController (recorded in UndoSnapshotJournal)
+        // 3. Place all blocks & spawn NoAI entities through WorldPuppetController (recorded in
+        // UndoSnapshotJournal)
         int placedBlocks = 0;
         int spawnedEntities = 0;
         List<PresetBookmark> bookmarks = new ArrayList<>(blueprint.stations().size());
         for (StationSpec station : blueprint.stations()) {
             for (BlockPlacement bp : station.blocks()) {
-                WorldPuppetController.ActionOutcome res = puppet.placeBlock(
-                        originX + bp.dx(),
-                        originY + bp.dy(),
-                        originZ + bp.dz(),
-                        bp.blockSpec(),
-                        bp.updateNeighbors());
+                WorldPuppetController.ActionOutcome res =
+                        puppet.placeBlock(
+                                originX + bp.dx(),
+                                originY + bp.dy(),
+                                originZ + bp.dz(),
+                                bp.blockSpec(),
+                                bp.updateNeighbors());
                 if (!res.ok()) {
                     puppet.rollbackAll();
-                    return new BuildResult(false, res.message(), originX, originY, originZ,
-                            0, 0, List.of());
+                    return new BuildResult(
+                            false, res.message(), originX, originY, originZ, 0, 0, List.of());
                 }
                 placedBlocks++;
             }
             for (EntityPlacement ep : station.entities()) {
-                WorldPuppetController.ActionOutcome res = puppet.spawnTestEntity(
-                        ep.entityId(),
-                        originX + ep.dx(),
-                        originY + ep.dy(),
-                        originZ + ep.dz(),
-                        ep.noAi());
+                WorldPuppetController.ActionOutcome res =
+                        puppet.spawnTestEntity(
+                                ep.entityId(),
+                                originX + ep.dx(),
+                                originY + ep.dy(),
+                                originZ + ep.dz(),
+                                ep.noAi());
                 if (!res.ok()) {
                     puppet.rollbackAll();
-                    return new BuildResult(false,
-                            "Failed spawning testbench entity " + ep.entityId() + ": " + res.message(),
-                            originX, originY, originZ, 0, 0, List.of());
+                    return new BuildResult(
+                            false,
+                            "Failed spawning testbench entity "
+                                    + ep.entityId()
+                                    + ": "
+                                    + res.message(),
+                            originX,
+                            originY,
+                            originZ,
+                            0,
+                            0,
+                            List.of());
                 }
                 spawnedEntities++;
             }
-            PoseLockState.PoseSpec pose = new PoseLockState.PoseSpec(
-                    originX + station.camDx(),
-                    originY + station.camDy(),
-                    originZ + station.camDz(),
-                    station.camYaw(),
-                    station.camPitch(),
-                    70,
-                    "FIRST_PERSON",
-                    6_000L,
-                    "clear",
-                    true,
-                    0.0f);
-            bookmarks.add(new PresetBookmark(
-                    station.bookmarkId(), station.description(), pose, station.heldItemSpec()));
+            PoseLockState.PoseSpec pose =
+                    new PoseLockState.PoseSpec(
+                            originX + station.camDx(),
+                            originY + station.camDy(),
+                            originZ + station.camDz(),
+                            station.camYaw(),
+                            station.camPitch(),
+                            70,
+                            "FIRST_PERSON",
+                            6_000L,
+                            "clear",
+                            true,
+                            0.0f);
+            bookmarks.add(
+                    new PresetBookmark(
+                            station.bookmarkId(),
+                            station.description(),
+                            pose,
+                            station.heldItemSpec()));
         }
 
-        return new BuildResult(true, "", originX, originY, originZ, placedBlocks, spawnedEntities, bookmarks);
+        return new BuildResult(
+                true, "", originX, originY, originZ, placedBlocks, spawnedEntities, bookmarks);
     }
 
     private static StationSpec buildStation1AoDarkroom() {
@@ -202,7 +217,14 @@ public final class RenderTestbenchBuilder {
         // Floor (y=0) & enclosed darkroom walls/ceiling (x=0..12, y=0..6, z=4..14)
         for (int x = 0; x <= 12; x++) {
             for (int z = 0; z <= 14; z++) {
-                blocks.add(solid(x, 0, z, (x + z) % 2 == 0 ? "minecraft:smooth_stone" : "minecraft:stone_bricks"));
+                blocks.add(
+                        solid(
+                                x,
+                                0,
+                                z,
+                                (x + z) % 2 == 0
+                                        ? "minecraft:smooth_stone"
+                                        : "minecraft:stone_bricks"));
             }
         }
         // Back wall, side walls, and solid ceiling covering z=4..14 for 0..15 light ramp
@@ -233,8 +255,14 @@ public final class RenderTestbenchBuilder {
                 "bench_stream0_ao_light",
                 "Stream 0 greedy solid quads, stairs/slabs, AO corners & enclosed 0..15 darkroom light ramp",
                 new RelativeBounds(0, 0, 0, 12, 6, 14),
-                6.5, 2.2, 1.5, 0.0f, 5.0f, "",
-                List.copyOf(blocks), List.of());
+                6.5,
+                2.2,
+                1.5,
+                0.0f,
+                5.0f,
+                "",
+                List.copyOf(blocks),
+                List.of());
     }
 
     private static StationSpec buildStation2CutoutLod() {
@@ -274,8 +302,14 @@ public final class RenderTestbenchBuilder {
                 "bench_stream1_cutout_lod",
                 "Stream 1 stretched vertical/horizontal chains, biome-tinted foliage, panes, fences, torches & spore blossom",
                 new RelativeBounds(ox, 0, 0, ox + 12, 6, 12),
-                ox + 6.5, 2.2, 1.5, 0.0f, 5.0f, "",
-                List.copyOf(blocks), List.of());
+                ox + 6.5,
+                2.2,
+                1.5,
+                0.0f,
+                5.0f,
+                "",
+                List.copyOf(blocks),
+                List.of());
     }
 
     private static StationSpec buildStation3TranslucentLayers() {
@@ -294,10 +328,10 @@ public final class RenderTestbenchBuilder {
         }
         // 4 sequential layers of overlapping stained glass panes along +Z
         String[] glassLayers = {
-                "minecraft:red_stained_glass_pane",
-                "minecraft:green_stained_glass_pane",
-                "minecraft:blue_stained_glass_pane",
-                "minecraft:yellow_stained_glass_pane"
+            "minecraft:red_stained_glass_pane",
+            "minecraft:green_stained_glass_pane",
+            "minecraft:blue_stained_glass_pane",
+            "minecraft:yellow_stained_glass_pane"
         };
         for (int layer = 0; layer < glassLayers.length; layer++) {
             int z = 5 + layer * 2;
@@ -312,8 +346,14 @@ public final class RenderTestbenchBuilder {
                 "bench_translucent_layers",
                 "Frozen still/flowing water columns over solid floor + 4-layer overlapping stained glass K-buffer stress",
                 new RelativeBounds(ox, 0, 0, ox + 12, 5, 14),
-                ox + 6.5, 2.2, 1.5, 0.0f, 5.0f, "",
-                List.copyOf(blocks), List.of());
+                ox + 6.5,
+                2.2,
+                1.5,
+                0.0f,
+                5.0f,
+                "",
+                List.copyOf(blocks),
+                List.of());
     }
 
     private static StationSpec buildStation4HiZOcclusion() {
@@ -346,8 +386,14 @@ public final class RenderTestbenchBuilder {
                 "bench_hiz_occlusion",
                 "Thick solid occluder wall with 1-block peepholes and hidden towers exercising Two-Phase Hi-Z culling",
                 new RelativeBounds(ox, 0, 0, ox + 12, 7, 14),
-                ox + 6.5, 2.5, 1.5, 0.0f, 3.0f, "",
-                List.copyOf(blocks), List.of());
+                ox + 6.5,
+                2.5,
+                1.5,
+                0.0f,
+                3.0f,
+                "",
+                List.copyOf(blocks),
+                List.of());
     }
 
     private static StationSpec buildStation5DynamicHand() {
@@ -363,16 +409,23 @@ public final class RenderTestbenchBuilder {
         blocks.add(solid(ox + 5, 1, 7, "minecraft:oak_sign[rotation=8]"));
         blocks.add(solid(ox + 7, 1, 7, "minecraft:white_banner[rotation=8]"));
 
-        List<EntityPlacement> entities = List.of(
-                new EntityPlacement(ox + 4.5, 1.0, 9.5, "minecraft:villager", true),
-                new EntityPlacement(ox + 8.5, 1.0, 9.5, "minecraft:armor_stand", true));
+        List<EntityPlacement> entities =
+                List.of(
+                        new EntityPlacement(ox + 4.5, 1.0, 9.5, "minecraft:villager", true),
+                        new EntityPlacement(ox + 8.5, 1.0, 9.5, "minecraft:armor_stand", true));
 
         return new StationSpec(
                 "bench_stream2_dynamic_hand",
                 "Stream 2 NoAI entities, chest/sign/banner BlockEntities & equipped held item for first-person hand",
                 new RelativeBounds(ox, 0, 0, ox + 12, 5, 12),
-                ox + 6.5, 2.2, 1.5, 0.0f, 5.0f, "minecraft:diamond_sword",
-                List.copyOf(blocks), entities);
+                ox + 6.5,
+                2.2,
+                1.5,
+                0.0f,
+                5.0f,
+                "minecraft:diamond_sword",
+                List.copyOf(blocks),
+                entities);
     }
 
     private static BlockPlacement solid(int dx, int dy, int dz, String spec) {

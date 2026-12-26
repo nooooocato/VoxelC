@@ -5,10 +5,11 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * Inclusive 32x32 screen-space tile Region-of-Interest ({@code [minTileX..maxTileX] x [minTileY..maxTileY]})
- * constraining First-Person Hand sub-frame passes ({@code hand_clear}, {@code hand_quad_setup_dynamic},
- * {@code hand_blit_general}, {@code hand_debug_blit}, and {@code hand_raster_translucent}) inside the
- * {@code Prev} slot of {@code visBufferRing} (Stage 1 Phase 2 Task 3).
+ * Inclusive 32x32 screen-space tile Region-of-Interest ({@code [minTileX..maxTileX] x
+ * [minTileY..maxTileY]}) constraining First-Person Hand sub-frame passes ({@code hand_clear},
+ * {@code hand_quad_setup_dynamic}, {@code hand_blit_general}, {@code hand_debug_blit}, and {@code
+ * hand_raster_translucent}) inside the {@code Prev} slot of {@code visBufferRing} (Stage 1 Phase 2
+ * Task 3).
  *
  * @param minTileX inclusive minimum 32x32 tile X coordinate ({@code >= 0})
  * @param minTileY inclusive minimum 32x32 tile Y coordinate ({@code >= 0})
@@ -19,15 +20,23 @@ public record HandTileRoi(int minTileX, int minTileY, int maxTileX, int maxTileY
 
     /** 12 edge pairs connecting the 8 corners of an axis-aligned 3D bounding box. */
     private static final int[] AABB_EDGE_PAIRS = {
-            0, 1,  2, 3,  4, 5,  6, 7,
-            0, 2,  1, 3,  4, 6,  5, 7,
-            0, 4,  1, 5,  2, 6,  3, 7
+        0, 1, 2, 3, 4, 5, 6, 7,
+        0, 2, 1, 3, 4, 6, 5, 7,
+        0, 4, 1, 5, 2, 6, 3, 7
     };
 
     public HandTileRoi {
         if (minTileX < 0 || minTileY < 0 || maxTileX < minTileX || maxTileY < minTileY) {
             throw new IllegalArgumentException(
-                    "Invalid HandTileRoi: [" + minTileX + ".." + maxTileX + "] x [" + minTileY + ".." + maxTileY + "]");
+                    "Invalid HandTileRoi: ["
+                            + minTileX
+                            + ".."
+                            + maxTileX
+                            + "] x ["
+                            + minTileY
+                            + ".."
+                            + maxTileY
+                            + "]");
         }
     }
 
@@ -40,36 +49,63 @@ public record HandTileRoi(int minTileX, int minTileY, int maxTileX, int maxTileY
 
     /**
      * Zero-copy variant of {@link #fromAabb} reading column-major {@code camRelViewProj} directly
-     * from {@code frameUniformsBuf} at {@code byteOffset + FrameUniformsLayout.OFFSET_CAM_REL_VIEW_PROJ}.
+     * from {@code frameUniformsBuf} at {@code byteOffset +
+     * FrameUniformsLayout.OFFSET_CAM_REL_VIEW_PROJ}.
      */
     public static HandTileRoi fromAabb(
-            float minX, float minY, float minZ,
-            float maxX, float maxY, float maxZ,
+            float minX,
+            float minY,
+            float minZ,
+            float maxX,
+            float maxY,
+            float maxZ,
             ByteBuffer frameUniformsBuf,
             int byteOffset,
             int width,
             int height,
-            float nearEps
-    ) {
-        if (frameUniformsBuf == null || width <= 0 || height <= 0
-                || minX > maxX || minY > maxY || minZ > maxZ) {
+            float nearEps) {
+        if (frameUniformsBuf == null
+                || width <= 0
+                || height <= 0
+                || minX > maxX
+                || minY > maxY
+                || minZ > maxZ) {
             return fullScreen(width, height);
         }
         if (frameUniformsBuf.order() != ByteOrder.LITTLE_ENDIAN) {
-            throw new IllegalArgumentException("GPU layout buffers must use LITTLE_ENDIAN byte order");
+            throw new IllegalArgumentException(
+                    "GPU layout buffers must use LITTLE_ENDIAN byte order");
         }
         int base = byteOffset + FrameUniformsLayout.OFFSET_CAM_REL_VIEW_PROJ;
         if (byteOffset < 0 || base > frameUniformsBuf.capacity() - 64) {
             throw new IndexOutOfBoundsException(
-                    "Offset " + base + " + size 64 exceeds capacity " + frameUniformsBuf.capacity());
+                    "Offset "
+                            + base
+                            + " + size 64 exceeds capacity "
+                            + frameUniformsBuf.capacity());
         }
         return fromAabbMatrixElements(
-                minX, minY, minZ, maxX, maxY, maxZ,
-                frameUniformsBuf.getFloat(base), frameUniformsBuf.getFloat(base + 4), frameUniformsBuf.getFloat(base + 12),
-                frameUniformsBuf.getFloat(base + 16), frameUniformsBuf.getFloat(base + 20), frameUniformsBuf.getFloat(base + 28),
-                frameUniformsBuf.getFloat(base + 32), frameUniformsBuf.getFloat(base + 36), frameUniformsBuf.getFloat(base + 44),
-                frameUniformsBuf.getFloat(base + 48), frameUniformsBuf.getFloat(base + 52), frameUniformsBuf.getFloat(base + 60),
-                width, height, nearEps);
+                minX,
+                minY,
+                minZ,
+                maxX,
+                maxY,
+                maxZ,
+                frameUniformsBuf.getFloat(base),
+                frameUniformsBuf.getFloat(base + 4),
+                frameUniformsBuf.getFloat(base + 12),
+                frameUniformsBuf.getFloat(base + 16),
+                frameUniformsBuf.getFloat(base + 20),
+                frameUniformsBuf.getFloat(base + 28),
+                frameUniformsBuf.getFloat(base + 32),
+                frameUniformsBuf.getFloat(base + 36),
+                frameUniformsBuf.getFloat(base + 44),
+                frameUniformsBuf.getFloat(base + 48),
+                frameUniformsBuf.getFloat(base + 52),
+                frameUniformsBuf.getFloat(base + 60),
+                width,
+                height,
+                nearEps);
     }
 
     /**
@@ -77,37 +113,71 @@ public record HandTileRoi(int minTileX, int minTileY, int maxTileX, int maxTileY
      * near-plane ({@code w >= nearEps}) edge clipping and a conservative +1 tile safety margin.
      */
     public static HandTileRoi fromAabb(
-            float minX, float minY, float minZ,
-            float maxX, float maxY, float maxZ,
+            float minX,
+            float minY,
+            float minZ,
+            float maxX,
+            float maxY,
+            float maxZ,
             float[] camRelViewProj,
             int width,
             int height,
-            float nearEps
-    ) {
-        if (camRelViewProj == null || camRelViewProj.length < 16 || width <= 0 || height <= 0
-                || minX > maxX || minY > maxY || minZ > maxZ) {
+            float nearEps) {
+        if (camRelViewProj == null
+                || camRelViewProj.length < 16
+                || width <= 0
+                || height <= 0
+                || minX > maxX
+                || minY > maxY
+                || minZ > maxZ) {
             return fullScreen(width, height);
         }
         return fromAabbMatrixElements(
-                minX, minY, minZ, maxX, maxY, maxZ,
-                camRelViewProj[0], camRelViewProj[1], camRelViewProj[3],
-                camRelViewProj[4], camRelViewProj[5], camRelViewProj[7],
-                camRelViewProj[8], camRelViewProj[9], camRelViewProj[11],
-                camRelViewProj[12], camRelViewProj[13], camRelViewProj[15],
-                width, height, nearEps);
+                minX,
+                minY,
+                minZ,
+                maxX,
+                maxY,
+                maxZ,
+                camRelViewProj[0],
+                camRelViewProj[1],
+                camRelViewProj[3],
+                camRelViewProj[4],
+                camRelViewProj[5],
+                camRelViewProj[7],
+                camRelViewProj[8],
+                camRelViewProj[9],
+                camRelViewProj[11],
+                camRelViewProj[12],
+                camRelViewProj[13],
+                camRelViewProj[15],
+                width,
+                height,
+                nearEps);
     }
 
     private static HandTileRoi fromAabbMatrixElements(
-            float minX, float minY, float minZ,
-            float maxX, float maxY, float maxZ,
-            float m0, float m1, float m3,
-            float m4, float m5, float m7,
-            float m8, float m9, float m11,
-            float m12, float m13, float m15,
+            float minX,
+            float minY,
+            float minZ,
+            float maxX,
+            float maxY,
+            float maxZ,
+            float m0,
+            float m1,
+            float m3,
+            float m4,
+            float m5,
+            float m7,
+            float m8,
+            float m9,
+            float m11,
+            float m12,
+            float m13,
+            float m15,
             int width,
             int height,
-            float nearEps
-    ) {
+            float nearEps) {
         float eps = Math.max(nearEps, 1e-4f);
 
         float[] cx = new float[8];
@@ -134,10 +204,18 @@ public record HandTileRoi(int minTileX, int minTileY, int maxTileX, int maxTileY
                 float invW = 1.0f / cw[i];
                 float px = (cx[i] * invW * 0.5f + 0.5f) * fw;
                 float py = (cy[i] * invW * 0.5f + 0.5f) * fh;
-                if (px < minPx) { minPx = px; }
-                if (py < minPy) { minPy = py; }
-                if (px > maxPx) { maxPx = px; }
-                if (py > maxPy) { maxPy = py; }
+                if (px < minPx) {
+                    minPx = px;
+                }
+                if (py < minPy) {
+                    minPy = py;
+                }
+                if (px > maxPx) {
+                    maxPx = px;
+                }
+                if (py > maxPy) {
+                    maxPy = py;
+                }
             }
         }
 
@@ -148,18 +226,27 @@ public record HandTileRoi(int minTileX, int minTileY, int maxTileX, int maxTileY
             boolean bIn = cw[b] >= eps;
             if (aIn != bIn) {
                 float denom = cw[b] - cw[a];
-                float t = Math.abs(denom) > 1e-12f
-                        ? Math.max(0.0f, Math.min(1.0f, (eps - cw[a]) / denom))
-                        : 0.0f;
+                float t =
+                        Math.abs(denom) > 1e-12f
+                                ? Math.max(0.0f, Math.min(1.0f, (eps - cw[a]) / denom))
+                                : 0.0f;
                 float ix = cx[a] + (cx[b] - cx[a]) * t;
                 float iy = cy[a] + (cy[b] - cy[a]) * t;
                 float invW = 1.0f / eps;
                 float px = (ix * invW * 0.5f + 0.5f) * fw;
                 float py = (iy * invW * 0.5f + 0.5f) * fh;
-                if (px < minPx) { minPx = px; }
-                if (py < minPy) { minPy = py; }
-                if (px > maxPx) { maxPx = px; }
-                if (py > maxPy) { maxPy = py; }
+                if (px < minPx) {
+                    minPx = px;
+                }
+                if (py < minPy) {
+                    minPy = py;
+                }
+                if (px > maxPx) {
+                    maxPx = px;
+                }
+                if (py > maxPy) {
+                    maxPy = py;
+                }
             }
         }
 
@@ -195,24 +282,30 @@ public record HandTileRoi(int minTileX, int minTileY, int maxTileX, int maxTileY
         return new HandTileRoi(tx0, ty0, tx1, ty1);
     }
 
-    /** @return number of 32x32 tiles horizontally in this ROI. */
+    /**
+     * @return number of 32x32 tiles horizontally in this ROI.
+     */
     public int tileWidth() {
         return maxTileX - minTileX + 1;
     }
 
-    /** @return number of 32x32 tiles vertically in this ROI. */
+    /**
+     * @return number of 32x32 tiles vertically in this ROI.
+     */
     public int tileHeight() {
         return maxTileY - minTileY + 1;
     }
 
-    /** @return total 32x32 tile count in this ROI. */
+    /**
+     * @return total 32x32 tile count in this ROI.
+     */
     public int tileCount() {
         return tileWidth() * tileHeight();
     }
 
     /**
-     * Returns the 64-wide workgroup count for ROI-scoped {@code hand_clear}, covering both
-     * {@code tileCount() * 1024} visibility entries and {@code totalTiles * 2} tile-count metadata.
+     * Returns the 64-wide workgroup count for ROI-scoped {@code hand_clear}, covering both {@code
+     * tileCount() * 1024} visibility entries and {@code totalTiles * 2} tile-count metadata.
      */
     public int clearWorkgroups(int totalTiles) {
         long visEntries = (long) tileCount() * 1024L;
@@ -221,22 +314,32 @@ public record HandTileRoi(int minTileX, int minTileY, int maxTileX, int maxTileY
         return Math.max(1, (int) ((count + 63L) / 64L));
     }
 
-    /** @return 8x8 compute workgroups along X covering this ROI ({@code tileWidth() * 4}). */
+    /**
+     * @return 8x8 compute workgroups along X covering this ROI ({@code tileWidth() * 4}).
+     */
     public int blit8x8WorkgroupsX() {
         return tileWidth() * 4;
     }
 
-    /** @return 8x8 compute workgroups along Y covering this ROI ({@code tileHeight() * 4}). */
+    /**
+     * @return 8x8 compute workgroups along Y covering this ROI ({@code tileHeight() * 4}).
+     */
     public int blit8x8WorkgroupsY() {
         return tileHeight() * 4;
     }
 
-    /** @return packed {@code (minTileY << 16) | minTileX} for {@code FrameUniforms.camSectionAndSlots.x}. */
+    /**
+     * @return packed {@code (minTileY << 16) | minTileX} for {@code
+     *     FrameUniforms.camSectionAndSlots.x}.
+     */
     public int packedMin() {
         return ((minTileY & 0xFFFF) << 16) | (minTileX & 0xFFFF);
     }
 
-    /** @return packed {@code (maxTileY << 16) | maxTileX} for {@code FrameUniforms.camSectionAndSlots.y}. */
+    /**
+     * @return packed {@code (maxTileY << 16) | maxTileX} for {@code
+     *     FrameUniforms.camSectionAndSlots.y}.
+     */
     public int packedMax() {
         return ((maxTileY & 0xFFFF) << 16) | (maxTileX & 0xFFFF);
     }

@@ -1,15 +1,14 @@
 package dev.voxelc.lod;
 
 import dev.voxelc.schema.layout.GeneralQuadLayout;
-
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
 /**
- * Primitive Structure-of-Arrays ({@code int[20 * n]} quad words) Stream-1 builder matching
- * {@code std430} {@link GeneralQuadLayout} word offsets.
+ * Primitive Structure-of-Arrays ({@code int[20 * n]} quad words) Stream-1 builder matching {@code
+ * std430} {@link GeneralQuadLayout} word offsets.
  */
 public final class Stream1SoaBuilder {
 
@@ -47,19 +46,48 @@ public final class Stream1SoaBuilder {
         this.quadWords = new int[cap * WORDS_PER_QUAD];
     }
 
-    public int size() { return size; }
-    public int capacity() { return capacity; }
-    public boolean isEmpty() { return size == 0; }
-    public int[] quadWords() { return quadWords; }
-    public void clear() { size = 0; }
+    public int size() {
+        return size;
+    }
+
+    public int capacity() {
+        return capacity;
+    }
+
+    public boolean isEmpty() {
+        return size == 0;
+    }
+
+    public int[] quadWords() {
+        return quadWords;
+    }
+
+    public void clear() {
+        size = 0;
+    }
 
     /** Appends one Stream-1 quad directly into primitive {@code int[20 * n]} storage. */
     public void addQuad(
-            float ox, float oy, float oz, int packedMeta,
-            float eux, float euy, float euz, int packedColor,
-            float evx, float evy, float evz, int packedLight,
-            float uo, float vo, float uau, float uav, float vau, float vav,
-            int bakedShadeOrAux, int auxFlags) {
+            float ox,
+            float oy,
+            float oz,
+            int packedMeta,
+            float eux,
+            float euy,
+            float euz,
+            int packedColor,
+            float evx,
+            float evy,
+            float evz,
+            int packedLight,
+            float uo,
+            float vo,
+            float uau,
+            float uav,
+            float vau,
+            float vav,
+            int bakedShadeOrAux,
+            int auxFlags) {
         ensureCapacity(size + 1);
         int qBase = size * WORDS_PER_QUAD;
         int[] qw = this.quadWords;
@@ -89,7 +117,12 @@ public final class Stream1SoaBuilder {
     /** Copies entry {@code srcIdx} from {@code src} into this builder without boxing. */
     public void copyEntryFrom(Stream1SoaBuilder src, int srcIdx) {
         ensureCapacity(size + 1);
-        System.arraycopy(src.quadWords, srcIdx * WORDS_PER_QUAD, quadWords, size * WORDS_PER_QUAD, WORDS_PER_QUAD);
+        System.arraycopy(
+                src.quadWords,
+                srcIdx * WORDS_PER_QUAD,
+                quadWords,
+                size * WORDS_PER_QUAD,
+                WORDS_PER_QUAD);
         size++;
     }
 
@@ -113,11 +146,27 @@ public final class Stream1SoaBuilder {
         ensureCapacity(n);
         for (int i = 0; i < n; i++) {
             GeneralQuadLayout.GeneralQuad q = quads.get(i);
-            addQuad(q.originX(), q.originY(), q.originZ(), q.packedMeta(),
-                    q.edgeUX(), q.edgeUY(), q.edgeUZ(), q.packedColor(),
-                    q.edgeVX(), q.edgeVY(), q.edgeVZ(), q.packedLight(),
-                    q.uvOriginU(), q.uvOriginV(), q.uvAxisUU(), q.uvAxisUV(), q.uvAxisVU(), q.uvAxisVV(),
-                    q.bakedShadeOrAux(), q.auxFlags());
+            addQuad(
+                    q.originX(),
+                    q.originY(),
+                    q.originZ(),
+                    q.packedMeta(),
+                    q.edgeUX(),
+                    q.edgeUY(),
+                    q.edgeUZ(),
+                    q.packedColor(),
+                    q.edgeVX(),
+                    q.edgeVY(),
+                    q.edgeVZ(),
+                    q.packedLight(),
+                    q.uvOriginU(),
+                    q.uvOriginV(),
+                    q.uvAxisUU(),
+                    q.uvAxisUV(),
+                    q.uvAxisVU(),
+                    q.uvAxisVV(),
+                    q.bakedShadeOrAux(),
+                    q.auxFlags());
         }
     }
 
@@ -128,27 +177,28 @@ public final class Stream1SoaBuilder {
         int[] qw = this.quadWords;
         for (int i = 0; i < size; i++) {
             int qb = i * WORDS_PER_QUAD;
-            outQuads.add(new GeneralQuadLayout.GeneralQuad(
-                    Float.intBitsToFloat(qw[qb + W_OX]),
-                    Float.intBitsToFloat(qw[qb + W_OY]),
-                    Float.intBitsToFloat(qw[qb + W_OZ]),
-                    qw[qb + W_PACKED_META],
-                    Float.intBitsToFloat(qw[qb + W_EUX]),
-                    Float.intBitsToFloat(qw[qb + W_EUY]),
-                    Float.intBitsToFloat(qw[qb + W_EUZ]),
-                    qw[qb + W_PACKED_COLOR],
-                    Float.intBitsToFloat(qw[qb + W_EVX]),
-                    Float.intBitsToFloat(qw[qb + W_EVY]),
-                    Float.intBitsToFloat(qw[qb + W_EVZ]),
-                    qw[qb + W_PACKED_LIGHT],
-                    Float.intBitsToFloat(qw[qb + W_UV_ORIGIN_U]),
-                    Float.intBitsToFloat(qw[qb + W_UV_ORIGIN_V]),
-                    Float.intBitsToFloat(qw[qb + W_UV_AXIS_UU]),
-                    Float.intBitsToFloat(qw[qb + W_UV_AXIS_UV]),
-                    Float.intBitsToFloat(qw[qb + W_UV_AXIS_VU]),
-                    Float.intBitsToFloat(qw[qb + W_UV_AXIS_VV]),
-                    qw[qb + W_BAKED_SHADE],
-                    qw[qb + W_AUX_FLAGS]));
+            outQuads.add(
+                    new GeneralQuadLayout.GeneralQuad(
+                            Float.intBitsToFloat(qw[qb + W_OX]),
+                            Float.intBitsToFloat(qw[qb + W_OY]),
+                            Float.intBitsToFloat(qw[qb + W_OZ]),
+                            qw[qb + W_PACKED_META],
+                            Float.intBitsToFloat(qw[qb + W_EUX]),
+                            Float.intBitsToFloat(qw[qb + W_EUY]),
+                            Float.intBitsToFloat(qw[qb + W_EUZ]),
+                            qw[qb + W_PACKED_COLOR],
+                            Float.intBitsToFloat(qw[qb + W_EVX]),
+                            Float.intBitsToFloat(qw[qb + W_EVY]),
+                            Float.intBitsToFloat(qw[qb + W_EVZ]),
+                            qw[qb + W_PACKED_LIGHT],
+                            Float.intBitsToFloat(qw[qb + W_UV_ORIGIN_U]),
+                            Float.intBitsToFloat(qw[qb + W_UV_ORIGIN_V]),
+                            Float.intBitsToFloat(qw[qb + W_UV_AXIS_UU]),
+                            Float.intBitsToFloat(qw[qb + W_UV_AXIS_UV]),
+                            Float.intBitsToFloat(qw[qb + W_UV_AXIS_VU]),
+                            Float.intBitsToFloat(qw[qb + W_UV_AXIS_VV]),
+                            qw[qb + W_BAKED_SHADE],
+                            qw[qb + W_AUX_FLAGS]));
         }
     }
 

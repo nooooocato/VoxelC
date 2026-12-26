@@ -3,27 +3,48 @@ package dev.voxelc.schema.world;
 /**
  * Closed-domain decoration routing archetype ({@code 6} classifications) packed directly into the
  * reserved {@code flags64[63:36]} slice ({@link BlockStateFlagBit#DECO_ARCHETYPE_RESERVED_SHIFT})
- * with {@code 0 B/state} overhead in {@code BakeDictionary.bin} v3 (Track {@code L-2} {@code FR-2}).
+ * with {@code 0 B/state} overhead in {@code BakeDictionary.bin} v3 (Track {@code L-2} {@code
+ * FR-2}).
  */
 public enum DecoArchetype {
     /** Standard terrain, air, fluid, canopy, or legacy flags-only descriptor. */
     NONE(0),
-    /** Ground-cover geometry ({@code crops, carpets, snow layers, moss}) routed strictly to Stream-0. */
+    /**
+     * Ground-cover geometry ({@code crops, carpets, snow layers, moss}) routed strictly to
+     * Stream-0.
+     */
     SURFACE_COVER(1),
-    /** Open-sky linear infrastructure ({@code rails, redstone dust}) 1D chain-merged on {@code G1 P1}. */
+    /**
+     * Open-sky linear infrastructure ({@code rails, redstone dust}) 1D chain-merged on {@code G1
+     * P1}.
+     */
     LINEAR_INFRASTRUCTURE(2),
-    /** Connected horizontal props ({@code fences, walls, panes, bars, grates, scaffolding}) using baked {@code connMask}. */
+    /**
+     * Connected horizontal props ({@code fences, walls, panes, bars, grates, scaffolding}) using
+     * baked {@code connMask}.
+     */
     CONNECTED_PROP(3),
-    /** Tall vertical/cross flora ({@code bamboo, sugarcane, vines, tall grass, flowers}) routed to {@code P2/P3}. */
+    /**
+     * Tall vertical/cross flora ({@code bamboo, sugarcane, vines, tall grass, flowers}) routed to
+     * {@code P2/P3}.
+     */
     TALL_RIBBON(4),
-    /** Micro-decorations and beacons ({@code D3..D7}) absorbed into Stream-0 optics + sparse Stream-2 beacons. */
+    /**
+     * Micro-decorations and beacons ({@code D3..D7}) absorbed into Stream-0 optics + sparse
+     * Stream-2 beacons.
+     */
     MICRO_ABSORB(5);
 
     /** Bit shift for the 3-bit {@link DecoArchetype} code inside {@code flags64[63:36]}. */
     public static final int ARCHETYPE_SHIFT = BlockStateFlagBit.DECO_ARCHETYPE_RESERVED_SHIFT;
+
     /** 3-bit mask at {@code flags64[38:36]} holding the encoded {@link DecoArchetype} ordinal. */
     public static final long ARCHETYPE_MASK = 0x7L << ARCHETYPE_SHIFT;
-    /** Sub-flag inside {@code flags64[63:36]} distinguishing redstone dust from rails within {@link #LINEAR_INFRASTRUCTURE}. */
+
+    /**
+     * Sub-flag inside {@code flags64[63:36]} distinguishing redstone dust from rails within {@link
+     * #LINEAR_INFRASTRUCTURE}.
+     */
     public static final long FLAG_LINEAR_REDSTONE = 1L << (ARCHETYPE_SHIFT + 3);
 
     private static final DecoArchetype[] BY_CODE = values();
@@ -39,19 +60,27 @@ public enum DecoArchetype {
         return code;
     }
 
-    /** Decodes the {@link DecoArchetype} packed in {@code flags64[38:36]} (defaults to {@link #NONE}). */
+    /**
+     * Decodes the {@link DecoArchetype} packed in {@code flags64[38:36]} (defaults to {@link
+     * #NONE}).
+     */
     public static DecoArchetype fromFlags(long flags64) {
         int raw = (int) ((flags64 >>> ARCHETYPE_SHIFT) & 0x7L);
         return (raw >= 0 && raw < BY_CODE.length) ? BY_CODE[raw] : NONE;
     }
 
-    /** Packs {@code archetype} into {@code flags64[38:36]} without altering {@link BlockStateFlagBit} bits {@code [35:0]}. */
+    /**
+     * Packs {@code archetype} into {@code flags64[38:36]} without altering {@link
+     * BlockStateFlagBit} bits {@code [35:0]}.
+     */
     public static long packIntoFlags(long baseFlags64, DecoArchetype archetype) {
         int c = archetype != null ? archetype.code : 0;
         return (baseFlags64 & ~ARCHETYPE_MASK) | (((long) c) << ARCHETYPE_SHIFT);
     }
 
-    /** Returns {@code true} when {@link #FLAG_LINEAR_REDSTONE} is set inside {@code flags64[63:36]}. */
+    /**
+     * Returns {@code true} when {@link #FLAG_LINEAR_REDSTONE} is set inside {@code flags64[63:36]}.
+     */
     public static boolean isLinearRedstone(long flags64) {
         return (flags64 & FLAG_LINEAR_REDSTONE) != 0L;
     }
@@ -70,13 +99,14 @@ public enum DecoArchetype {
         if (propName == null || propValue == null) {
             return 0;
         }
-        int dirBit = switch (propName) {
-            case "north" -> 1 << 0;
-            case "south" -> 1 << 1;
-            case "east" -> 1 << 2;
-            case "west" -> 1 << 3;
-            default -> 0;
-        };
+        int dirBit =
+                switch (propName) {
+                    case "north" -> 1 << 0;
+                    case "south" -> 1 << 1;
+                    case "east" -> 1 << 2;
+                    case "west" -> 1 << 3;
+                    default -> 0;
+                };
         if (dirBit != 0) {
             return isConnectedDirectionalValue(propValue) ? dirBit : 0;
         }

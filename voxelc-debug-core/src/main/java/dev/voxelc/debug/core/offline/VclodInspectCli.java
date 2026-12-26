@@ -16,8 +16,7 @@ import java.util.Locale;
  */
 public final class VclodInspectCli {
 
-    private VclodInspectCli() {
-    }
+    private VclodInspectCli() {}
 
     public static void main(String[] args) {
         int rc = run(args, System.out, System.err);
@@ -26,7 +25,10 @@ public final class VclodInspectCli {
         }
     }
 
-    /** Executes {@code summary|audit|column|page|map <cacheDir> [flags]} returning a POSIX exit code. */
+    /**
+     * Executes {@code summary|audit|column|page|map <cacheDir> [flags]} returning a POSIX exit
+     * code.
+     */
     public static int run(String[] args, PrintStream out, PrintStream err) {
         if (args == null || args.length == 0 || "--help".equals(args[0]) || "-h".equals(args[0])) {
             printUsage(out);
@@ -68,7 +70,8 @@ public final class VclodInspectCli {
             switch (sub) {
                 case "summary" -> out.println(VclodOfflineAnalyzer.summarize(index).toJson());
                 case "audit" -> {
-                    VclodOfflineAnalyzer.AuditReport report = VclodOfflineAnalyzer.audit(index, policyHash);
+                    VclodOfflineAnalyzer.AuditReport report =
+                            VclodOfflineAnalyzer.audit(index, policyHash);
                     out.println(report.toJson());
                     if (strict && !report.passed()) {
                         return 1;
@@ -134,13 +137,15 @@ public final class VclodInspectCli {
     }
 
     private static void printUsage(PrintStream out) {
-        out.println("""
+        out.println(
+                """
                 Usage: vclod-inspect <summary|audit|column|page|map|delta-histogram> <cacheDir> [options]
                   summary         <cacheDir>
                   audit           <cacheDir> [--policy-hash HEX] [--strict]
                   column          <cacheDir> [--cx X --cz Z | X Z]
                   page            <cacheDir> [--lod L --px X --pz Z | L X Z]
                   map             <cacheDir> [--out lod_map.png]
-                  delta-histogram <cacheDir> [--out report.json]""");
+                  delta-histogram <cacheDir> [--out report.json]\
+                """);
     }
 }

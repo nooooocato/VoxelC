@@ -1,5 +1,7 @@
 package dev.voxelc.agent.inspector;
 
+import static dev.voxelc.agent.inspector.automation.AutomationHttpRouter.sendJson;
+
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import dev.voxelc.agent.inspector.automation.AutomationHttpRouter;
@@ -8,7 +10,6 @@ import dev.voxelc.api.ControlHostBridge;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.HardwareSnapshot;
-
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -30,21 +31,22 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 
-import static dev.voxelc.agent.inspector.automation.AutomationHttpRouter.sendJson;
-
 /**
  * Embedded HTTP Web Inspector bound to {@code 127.0.0.1:26300} (with ephemeral port fallback on
- * {@link BindException}) enforcing strict {@code Host}/{@code Origin} security and HTTP error contracts
- * per Spec Section 3.6.
+ * {@link BindException}) enforcing strict {@code Host}/{@code Origin} security and HTTP error
+ * contracts per Spec Section 3.6.
  */
 public final class WebInspectorServer implements AutoCloseable {
 
     /** Default loopback host. */
     public static final String BIND_HOST = "127.0.0.1";
+
     /** Default Web Inspector port. */
     public static final int DEFAULT_PORT = 26_300;
+
     /** Maximum allowed POST body size in bytes (4 KiB). */
     public static final int MAX_BODY_BYTES = 4_096;
+
     /** Default timeout for client-thread mutations/actions (10 seconds). */
     public static final Duration DEFAULT_CLIENT_TIMEOUT = Duration.ofSeconds(10);
 
@@ -53,16 +55,14 @@ public final class WebInspectorServer implements AutoCloseable {
     /**
      * Snapshot supplied to {@code GET /api/metrics}.
      *
-     * @param latest   latest frame telemetry record (may be {@code null})
-     * @param history  rolling frame history
+     * @param latest latest frame telemetry record (may be {@code null})
+     * @param history rolling frame history
      * @param hardware hardware snapshot
      */
     public record MetricsSnapshot(
             FrameTelemetryRecord latest,
             List<FrameTelemetryRecord> history,
-            HardwareSnapshot hardware
-    ) {
-    }
+            HardwareSnapshot hardware) {}
 
     private final int requestedPort;
     private final ControlHostBridge controlHost;
@@ -76,48 +76,60 @@ public final class WebInspectorServer implements AutoCloseable {
     private volatile int boundPort = -1;
 
     /**
-     * Creates a Web Inspector server using the default port {@code 26300} and 10-second client timeout.
+     * Creates a Web Inspector server using the default port {@code 26300} and 10-second client
+     * timeout.
      *
-     * @param controlHost          runtime control bridge
-     * @param metricsSupplier      metrics snapshot supplier
+     * @param controlHost runtime control bridge
+     * @param metricsSupplier metrics snapshot supplier
      * @param clientThreadExecutor executor marshalling mutations to the client thread
      */
     public WebInspectorServer(
             ControlHostBridge controlHost,
             Supplier<MetricsSnapshot> metricsSupplier,
-            Executor clientThreadExecutor
-    ) {
-        this(DEFAULT_PORT, controlHost, metricsSupplier, clientThreadExecutor, DEFAULT_CLIENT_TIMEOUT);
+            Executor clientThreadExecutor) {
+        this(
+                DEFAULT_PORT,
+                controlHost,
+                metricsSupplier,
+                clientThreadExecutor,
+                DEFAULT_CLIENT_TIMEOUT);
     }
 
     /**
-     * Creates a Web Inspector server with explicit port and client-thread timeout (useful for tests).
+     * Creates a Web Inspector server with explicit port and client-thread timeout (useful for
+     * tests).
      *
-     * @param requestedPort        port to bind ({@code 0} for ephemeral)
-     * @param controlHost          runtime control bridge
-     * @param metricsSupplier      metrics snapshot supplier
+     * @param requestedPort port to bind ({@code 0} for ephemeral)
+     * @param controlHost runtime control bridge
+     * @param metricsSupplier metrics snapshot supplier
      * @param clientThreadExecutor executor marshalling mutations to the client thread
-     * @param clientTimeout        timeout for client-thread tasks
+     * @param clientTimeout timeout for client-thread tasks
      */
     public WebInspectorServer(
             int requestedPort,
             ControlHostBridge controlHost,
             Supplier<MetricsSnapshot> metricsSupplier,
             Executor clientThreadExecutor,
-            Duration clientTimeout
-    ) {
-        this(requestedPort, controlHost, metricsSupplier, clientThreadExecutor, clientTimeout, new ShaderIsaStore());
+            Duration clientTimeout) {
+        this(
+                requestedPort,
+                controlHost,
+                metricsSupplier,
+                clientThreadExecutor,
+                clientTimeout,
+                new ShaderIsaStore());
     }
 
     /**
-     * Creates a Web Inspector server with explicit port, client-thread timeout, and shader ISA store.
+     * Creates a Web Inspector server with explicit port, client-thread timeout, and shader ISA
+     * store.
      *
-     * @param requestedPort        port to bind ({@code 0} for ephemeral)
-     * @param controlHost          runtime control bridge
-     * @param metricsSupplier      metrics snapshot supplier
+     * @param requestedPort port to bind ({@code 0} for ephemeral)
+     * @param controlHost runtime control bridge
+     * @param metricsSupplier metrics snapshot supplier
      * @param clientThreadExecutor executor marshalling mutations to the client thread
-     * @param clientTimeout        timeout for client-thread tasks
-     * @param shaderIsaStore       store for captured pipeline executable ISA/statistics reports
+     * @param clientTimeout timeout for client-thread tasks
+     * @param shaderIsaStore store for captured pipeline executable ISA/statistics reports
      */
     public WebInspectorServer(
             int requestedPort,
@@ -125,13 +137,20 @@ public final class WebInspectorServer implements AutoCloseable {
             Supplier<MetricsSnapshot> metricsSupplier,
             Executor clientThreadExecutor,
             Duration clientTimeout,
-            ShaderIsaStore shaderIsaStore
-    ) {
-        this(requestedPort, controlHost, metricsSupplier, clientThreadExecutor, clientTimeout, shaderIsaStore, null);
+            ShaderIsaStore shaderIsaStore) {
+        this(
+                requestedPort,
+                controlHost,
+                metricsSupplier,
+                clientThreadExecutor,
+                clientTimeout,
+                shaderIsaStore,
+                null);
     }
 
     /**
-     * Creates a Web Inspector server with explicit shader ISA store and runtime {@link ClassHotReloader}.
+     * Creates a Web Inspector server with explicit shader ISA store and runtime {@link
+     * ClassHotReloader}.
      */
     public WebInspectorServer(
             int requestedPort,
@@ -140,20 +159,20 @@ public final class WebInspectorServer implements AutoCloseable {
             Executor clientThreadExecutor,
             Duration clientTimeout,
             ShaderIsaStore shaderIsaStore,
-            ClassHotReloader hotReloader
-    ) {
+            ClassHotReloader hotReloader) {
         this.requestedPort = requestedPort;
         this.controlHost = Objects.requireNonNull(controlHost, "controlHost");
         this.metricsSupplier = Objects.requireNonNull(metricsSupplier, "metricsSupplier");
-        this.clientThreadExecutor = clientThreadExecutor != null ? clientThreadExecutor : Runnable::run;
+        this.clientThreadExecutor =
+                clientThreadExecutor != null ? clientThreadExecutor : Runnable::run;
         this.clientTimeout = Objects.requireNonNull(clientTimeout, "clientTimeout");
         this.shaderIsaStore = shaderIsaStore != null ? shaderIsaStore : new ShaderIsaStore();
         this.hotReloader = hotReloader;
     }
 
     /**
-     * Starts the HTTP server on {@code 127.0.0.1:<requestedPort>}, falling back to ephemeral port {@code 0}
-     * if {@link BindException} occurs.
+     * Starts the HTTP server on {@code 127.0.0.1:<requestedPort>}, falling back to ephemeral port
+     * {@code 0} if {@link BindException} occurs.
      *
      * @throws IOException if binding fails even on an ephemeral port
      */
@@ -174,7 +193,9 @@ public final class WebInspectorServer implements AutoCloseable {
         DiagnosticsSpi.publishInspectorPort(boundPort);
     }
 
-    /** @return actual bound loopback port, or {@code -1} if not started. */
+    /**
+     * @return actual bound loopback port, or {@code -1} if not started.
+     */
     public int boundPort() {
         return boundPort;
     }
@@ -182,29 +203,43 @@ public final class WebInspectorServer implements AutoCloseable {
     private void handleRequest(HttpExchange ex) throws IOException {
         try {
             if (!isAllowedHostAndOrigin(ex)) {
-                sendJson(ex, 403, "{\"error\":\"forbidden\",\"message\":\"Invalid Host or Origin header\"}");
+                sendJson(
+                        ex,
+                        403,
+                        "{\"error\":\"forbidden\",\"message\":\"Invalid Host or Origin header\"}");
                 return;
             }
             String path = ex.getRequestURI().getPath();
             String method = ex.getRequestMethod();
             switch (path) {
-                case "/", "/index.html" -> serveAsset(ex, method, "index.html", "text/html; charset=utf-8");
-                case "/styles.css" -> serveAsset(ex, method, "styles.css", "text/css; charset=utf-8");
-                case "/app.js" -> serveAsset(ex, method, "app.js", "text/javascript; charset=utf-8");
-                case "/charts.js" -> serveAsset(ex, method, "charts.js", "text/javascript; charset=utf-8");
-                case "/gpu_profiler.js" -> serveAsset(ex, method, "gpu_profiler.js", "text/javascript; charset=utf-8");
-                case "/debug_harness.js" -> serveAsset(ex, method, "debug_harness.js", "text/javascript; charset=utf-8");
-                case "/lod_workbench.js" -> serveAsset(ex, method, "lod_workbench.js", "text/javascript; charset=utf-8");
+                case "/", "/index.html" ->
+                        serveAsset(ex, method, "index.html", "text/html; charset=utf-8");
+                case "/styles.css" ->
+                        serveAsset(ex, method, "styles.css", "text/css; charset=utf-8");
+                case "/app.js" ->
+                        serveAsset(ex, method, "app.js", "text/javascript; charset=utf-8");
+                case "/charts.js" ->
+                        serveAsset(ex, method, "charts.js", "text/javascript; charset=utf-8");
+                case "/gpu_profiler.js" ->
+                        serveAsset(ex, method, "gpu_profiler.js", "text/javascript; charset=utf-8");
+                case "/debug_harness.js" ->
+                        serveAsset(
+                                ex, method, "debug_harness.js", "text/javascript; charset=utf-8");
+                case "/lod_workbench.js" ->
+                        serveAsset(
+                                ex, method, "lod_workbench.js", "text/javascript; charset=utf-8");
                 case "/api/metrics" -> handleMetrics(ex, method);
                 case "/api/config" -> handleConfig(ex, method);
                 case "/api/actions" -> handleActions(ex, method);
                 case "/api/inspect/crosshair" -> handleCrosshairInspect(ex, method);
                 case "/api/shader-isa" -> handleShaderIsa(ex, method);
                 case "/api/gpu-profile" -> handleGpuProfile(ex, method);
-                case "/api/agent/hot-reload" -> HotReloadHttpHandler.handle(ex, method, hotReloader);
+                case "/api/agent/hot-reload" ->
+                        HotReloadHttpHandler.handle(ex, method, hotReloader);
                 default -> {
                     if (!AutomationHttpRouter.tryHandle(ex, path, method)) {
-                        sendJson(ex, 404, "{\"error\":\"not_found\",\"message\":\"Unknown route\"}");
+                        sendJson(
+                                ex, 404, "{\"error\":\"not_found\",\"message\":\"Unknown route\"}");
                     }
                 }
             }
@@ -229,8 +264,8 @@ public final class WebInspectorServer implements AutoCloseable {
         }
     }
 
-    private static void sendErrorIfUncommitted(HttpExchange ex, int status, String code, String message)
-            throws IOException {
+    private static void sendErrorIfUncommitted(
+            HttpExchange ex, int status, String code, String message) throws IOException {
         if (ex.getResponseCode() == -1) {
             sendJson(ex, status, errorJson(code, message));
         }
@@ -250,14 +285,16 @@ public final class WebInspectorServer implements AutoCloseable {
         String origin = ex.getRequestHeaders().getFirst("Origin");
         if (origin != null) {
             String lowerOrigin = origin.trim().toLowerCase(Locale.ROOT);
-            if (!lowerOrigin.equals("http://" + expectedIp) && !lowerOrigin.equals("http://" + expectedLocal)) {
+            if (!lowerOrigin.equals("http://" + expectedIp)
+                    && !lowerOrigin.equals("http://" + expectedLocal)) {
                 return false;
             }
         }
         return true;
     }
 
-    private void serveAsset(HttpExchange ex, String method, String name, String contentType) throws IOException {
+    private void serveAsset(HttpExchange ex, String method, String name, String contentType)
+            throws IOException {
         if (!"GET".equals(method)) {
             sendJson(ex, 405, errorJson("method_not_allowed", "Expected GET"));
             return;
@@ -283,11 +320,11 @@ public final class WebInspectorServer implements AutoCloseable {
             return;
         }
         MetricsSnapshot snap = metricsSupplier.get();
-        String json = MetricsJsonSerializer.serializeMetricsPayload(
-                snap == null ? null : snap.latest(),
-                snap == null ? List.of() : snap.history(),
-                snap == null ? HardwareSnapshot.UNKNOWN : snap.hardware()
-        );
+        String json =
+                MetricsJsonSerializer.serializeMetricsPayload(
+                        snap == null ? null : snap.latest(),
+                        snap == null ? List.of() : snap.history(),
+                        snap == null ? HardwareSnapshot.UNKNOWN : snap.hardware());
         sendJson(ex, 200, json);
     }
 
@@ -306,10 +343,11 @@ public final class WebInspectorServer implements AutoCloseable {
             return;
         }
         ConfigTable patch = RuntimeConfigSchema.validateConfigPatch(body);
-        String responseJson = runOnClientThread(() -> {
-            controlHost.applyConfigRawPatch(patch.snapshotRawBits(), patch.presentMask());
-            return RuntimeConfigSchema.serializeConfigResponse(controlHost);
-        });
+        String responseJson =
+                runOnClientThread(() -> {
+                    controlHost.applyConfigRawPatch(patch.snapshotRawBits(), patch.presentMask());
+                    return RuntimeConfigSchema.serializeConfigResponse(controlHost);
+                });
         sendJson(ex, 200, responseJson);
     }
 
@@ -324,14 +362,17 @@ public final class WebInspectorServer implements AutoCloseable {
             return;
         }
         String action = RuntimeConfigSchema.validateActionRequest(body);
-        boolean ok = runOnClientThread(() -> switch (action) {
-            case "reloadShaders" -> controlHost.reloadShaders();
-            case "rebuildSections" -> controlHost.rebuildSections();
-            case "resetDefaults" -> controlHost.resetDefaults();
-            default -> false;
-        });
+        boolean ok =
+                runOnClientThread(() ->
+                        switch (action) {
+                            case "reloadShaders" -> controlHost.reloadShaders();
+                            case "rebuildSections" -> controlHost.rebuildSections();
+                            case "resetDefaults" -> controlHost.resetDefaults();
+                            default -> false;
+                        });
         String msg = ok ? "ok" : "action_rejected";
-        String json = "{\"action\":\"" + action + "\",\"ok\":" + ok + ",\"message\":\"" + msg + "\"}";
+        String json =
+                "{\"action\":\"" + action + "\",\"ok\":" + ok + ",\"message\":\"" + msg + "\"}";
         sendJson(ex, ok ? 200 : 409, json);
     }
 
@@ -341,17 +382,21 @@ public final class WebInspectorServer implements AutoCloseable {
             sendJson(ex, 405, errorJson("method_not_allowed", "Expected GET"));
             return;
         }
-        String report = runOnClientThread(() -> {
-            String r = controlHost.inspectCrosshair();
-            return r != null ? r : "";
-        });
+        String report =
+                runOnClientThread(() -> {
+                    String r = controlHost.inspectCrosshair();
+                    return r != null ? r : "";
+                });
         sendJson(ex, 200, "{\"report\":\"" + MetricsJsonSerializer.escapeJson(report) + "\"}");
     }
 
     private String readJsonBody(HttpExchange ex) throws IOException {
         String ct = ex.getRequestHeaders().getFirst("Content-Type");
         if (ct == null || !ct.toLowerCase(Locale.ROOT).startsWith("application/json")) {
-            sendJson(ex, 415, errorJson("unsupported_media_type", "Content-Type must be application/json"));
+            sendJson(
+                    ex,
+                    415,
+                    errorJson("unsupported_media_type", "Content-Type must be application/json"));
             return null;
         }
         byte[] buf = ex.getRequestBody().readNBytes(MAX_BODY_BYTES + 1);
@@ -384,7 +429,8 @@ public final class WebInspectorServer implements AutoCloseable {
         if (query != null && query.contains("format=text")) {
             byte[] bytes = shaderIsaStore.toTextDump().getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
-            ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"voxelc-shader-isa.txt\"");
+            ex.getResponseHeaders()
+                    .set("Content-Disposition", "attachment; filename=\"voxelc-shader-isa.txt\"");
             ex.getResponseHeaders().set("Cache-Control", "no-store");
             ex.sendResponseHeaders(200, bytes.length);
             try (OutputStream out = ex.getResponseBody()) {
@@ -393,7 +439,10 @@ public final class WebInspectorServer implements AutoCloseable {
             return;
         }
         MetricsSnapshot snap = metricsSupplier.get();
-        HardwareSnapshot hw = snap == null || snap.hardware() == null ? HardwareSnapshot.UNKNOWN : snap.hardware();
+        HardwareSnapshot hw =
+                snap == null || snap.hardware() == null
+                        ? HardwareSnapshot.UNKNOWN
+                        : snap.hardware();
         sendJson(ex, 200, shaderIsaStore.toJson(hw));
     }
 
@@ -405,11 +454,13 @@ public final class WebInspectorServer implements AutoCloseable {
         MetricsSnapshot snap = metricsSupplier.get();
         String query = ex.getRequestURI().getRawQuery();
         if (query != null && query.contains("format=markdown")) {
-            byte[] bytes = GpuMicroarchAdvisor.toMarkdownReport(
-                    snap, shaderIsaStore.snapshot(), shaderIsaStore.compileConfig())
-                    .getBytes(StandardCharsets.UTF_8);
+            byte[] bytes =
+                    GpuMicroarchAdvisor.toMarkdownReport(
+                                    snap, shaderIsaStore.snapshot(), shaderIsaStore.compileConfig())
+                            .getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().set("Content-Type", "text/markdown; charset=utf-8");
-            ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"voxelc-gpu-triage.md\"");
+            ex.getResponseHeaders()
+                    .set("Content-Disposition", "attachment; filename=\"voxelc-gpu-triage.md\"");
             ex.getResponseHeaders().set("Cache-Control", "no-store");
             ex.sendResponseHeaders(200, bytes.length);
             try (OutputStream out = ex.getResponseBody()) {
@@ -417,13 +468,19 @@ public final class WebInspectorServer implements AutoCloseable {
             }
             return;
         }
-        sendJson(ex, 200, GpuMicroarchAdvisor.toJson(
-                snap, shaderIsaStore.snapshot(), shaderIsaStore.compileConfig()));
+        sendJson(
+                ex,
+                200,
+                GpuMicroarchAdvisor.toJson(
+                        snap, shaderIsaStore.snapshot(), shaderIsaStore.compileConfig()));
     }
 
     private static String errorJson(String code, String message) {
-        return "{\"error\":\"" + MetricsJsonSerializer.escapeJson(code)
-                + "\",\"message\":\"" + MetricsJsonSerializer.escapeJson(message == null ? "" : message) + "\"}";
+        return "{\"error\":\""
+                + MetricsJsonSerializer.escapeJson(code)
+                + "\",\"message\":\""
+                + MetricsJsonSerializer.escapeJson(message == null ? "" : message)
+                + "\"}";
     }
 
     @Override

@@ -7,10 +7,10 @@ import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlResolveBridge;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
-import dev.voxelc.adapter.config.GsonConfigStore;
-import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.baker.BakeDictionaryExporter;
 import dev.voxelc.adapter.baker.ChildJvmMcaBakerLauncher;
+import dev.voxelc.adapter.config.GsonConfigStore;
+import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.control.VoxelCKeybinds;
 import dev.voxelc.adapter.debug.CrosshairRenderInspector;
 import dev.voxelc.adapter.debug.VoxelCDebugExtension;
@@ -26,10 +26,10 @@ import dev.voxelc.adapter.texture.TierATextureCoordinator;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
-import dev.voxelc.api.DiagnosticsSpi;
-import dev.voxelc.api.VoxelCApi;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.api.DiagnosticsSpi;
+import dev.voxelc.api.VoxelCApi;
 import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.core.VoxelCCore;
@@ -74,24 +74,60 @@ import org.slf4j.LoggerFactory;
  * Layer 2 — Pure Composition Root and cold lifecycle coordinator for all {@code voxelc-adapter}
  * runtime state. Constructs leaf components cleanly without circular reference hacks, shares a
  * single {@link RenderpearlResolveBridge}, owns the isolated {@link ResourcePackAssetContext},
- * wires the synchronous {@link ClientLifecycleBus}, and delegates hot-path frame hooks directly
- * to {@link ClientFramePipeline}.
+ * wires the synchronous {@link ClientLifecycleBus}, and delegates hot-path frame hooks directly to
+ * {@link ClientFramePipeline}.
  */
 public final class VoxelCClientRuntime implements AutoCloseable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
 
-    private static final HostGraphicsPort UNAVAILABLE_BACKEND_PORT = new HostGraphicsPort() {
-        @Override public boolean isVulkanBackendActive() { return false; }
-        @Override public long physicalDeviceHandle() { return 0L; }
-        @Override public long deviceHandle() { return 0L; }
-        @Override public long currentCommandBufferHandle() { return 0L; }
-        @Override public Set<String> enabledFeatures() { return Set.of(); }
-        @Override public boolean isBufferInt64AtomicsEnabled() { return false; }
-        @Override public boolean isSharedInt64AtomicsEnabled() { return false; }
-        @Override public boolean isBindlessTexturesEnabled() { return false; }
-        @Override public boolean isSubgroupSizeControlEnabled() { return false; }
-    };
+    private static final HostGraphicsPort UNAVAILABLE_BACKEND_PORT =
+            new HostGraphicsPort() {
+                @Override
+                public boolean isVulkanBackendActive() {
+                    return false;
+                }
+
+                @Override
+                public long physicalDeviceHandle() {
+                    return 0L;
+                }
+
+                @Override
+                public long deviceHandle() {
+                    return 0L;
+                }
+
+                @Override
+                public long currentCommandBufferHandle() {
+                    return 0L;
+                }
+
+                @Override
+                public Set<String> enabledFeatures() {
+                    return Set.of();
+                }
+
+                @Override
+                public boolean isBufferInt64AtomicsEnabled() {
+                    return false;
+                }
+
+                @Override
+                public boolean isSharedInt64AtomicsEnabled() {
+                    return false;
+                }
+
+                @Override
+                public boolean isBindlessTexturesEnabled() {
+                    return false;
+                }
+
+                @Override
+                public boolean isSubgroupSizeControlEnabled() {
+                    return false;
+                }
+            };
 
     private final ConfigTable config;
     private final ResourcePackAssetContext resourcePackAssets;
@@ -127,8 +163,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
             Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier,
             Path gameDir,
-            boolean registerLiveKeybinds
-    ) {
+            boolean registerLiveKeybinds) {
         this.graphicsPort = Objects.requireNonNull(graphicsPort, "graphicsPort");
         this.resourcePackAssets = Objects.requireNonNull(resourcePackAssets, "resourcePackAssets");
         this.crosshairInspector = new CrosshairRenderInspector(this.resourcePackAssets);
@@ -138,97 +173,128 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         this.sectionCompileHooks = new SectionCompileHooks();
         this.dynamicCaptureSession = new DynamicFrameCaptureSession();
 
-        ConfigTable[] bootLayers = initialLayers != null
-                ? initialLayers : new ConfigTable[ConfigKey.LAYER_COUNT];
+        ConfigTable[] bootLayers =
+                initialLayers != null ? initialLayers : new ConfigTable[ConfigKey.LAYER_COUNT];
         if (gameDir != null) {
             GsonConfigStore.loadBootLayers(gameDir, bootLayers);
         }
         VulkanCapabilityClamp.HardwareLimits limits =
-                VulkanCapabilityClamp.HardwareLimits.forHostCpu(Runtime.getRuntime().availableProcessors());
-        this.controller = new VoxelCControlController(config, bootLayers, limits, createRuntimeHooks());
+                VulkanCapabilityClamp.HardwareLimits.forHostCpu(
+                        Runtime.getRuntime().availableProcessors());
+        this.controller =
+                new VoxelCControlController(config, bootLayers, limits, createRuntimeHooks());
         this.config = this.controller.config();
-        this.activePolicyTable = gameDir != null
-                ? GsonConfigStore.loadLodPolicy(gameDir.resolve(GsonConfigStore.POLICY_RELATIVE_PATH), 12, false).table()
-                : CompiledLodPolicyTable.u1Default();
+        this.activePolicyTable =
+                gameDir != null
+                        ? GsonConfigStore.loadLodPolicy(
+                                        gameDir.resolve(GsonConfigStore.POLICY_RELATIVE_PATH),
+                                        12,
+                                        false)
+                                .table()
+                        : CompiledLodPolicyTable.u1Default();
         this.resourcePackAssets.setActivePolicyTable(this.activePolicyTable);
 
         this.terrainCoordinator = new TerrainCoordinator(this.config);
 
-        this.shaderManager = compilerFactory != null
-                ? new ShaderPipelineManager(compilerFactory, nanoTimeSupplier, null)
-                : ClientFramePipeline.createDiskBackedShaderManager(gameDir, nanoTimeSupplier, this.resourcePackAssets);
+        this.shaderManager =
+                compilerFactory != null
+                        ? new ShaderPipelineManager(compilerFactory, nanoTimeSupplier, null)
+                        : ClientFramePipeline.createDiskBackedShaderManager(
+                                gameDir, nanoTimeSupplier, this.resourcePackAssets);
 
-        this.gpuSession = new GpuRenderSession(
-                this.sectionCompileHooks, this.skyAndCloudExtractor, this.resourcePackAssets, this.resolveBridge);
-        Path textureCacheDir = gameDir != null ? gameDir.resolve(".voxelc-cache").resolve("textures") : null;
-        this.tierATextureCoordinator = new TierATextureCoordinator(
-                textureCacheDir, this.config.getInt(ConfigKey.TEXTURE_ENCODE_THREADS));
+        this.gpuSession =
+                new GpuRenderSession(
+                        this.sectionCompileHooks,
+                        this.skyAndCloudExtractor,
+                        this.resourcePackAssets,
+                        this.resolveBridge);
+        Path textureCacheDir =
+                gameDir != null ? gameDir.resolve(".voxelc-cache").resolve("textures") : null;
+        this.tierATextureCoordinator =
+                new TierATextureCoordinator(
+                        textureCacheDir, this.config.getInt(ConfigKey.TEXTURE_ENCODE_THREADS));
         this.tierATextureCoordinator.setStreamingCompilationEnabled(
                 this.config.getBool(ConfigKey.ENABLE_STREAMING_TEXTURE_COMPILE));
         this.gpuSession.setTierATextureCoordinator(this.tierATextureCoordinator);
-        this.resourcePackAssets.blockMaterials().setSpriteIngestionListener(
-                (sprite, matId, varIndices, isCutout) -> {
+        this.resourcePackAssets
+                .blockMaterials()
+                .setSpriteIngestionListener((sprite, matId, varIndices, isCutout) -> {
                     if (!this.graphicsPort.isVulkanBackendActive()) {
                         return;
                     }
                     this.tierATextureCoordinator.ingestAtlasSprite(
-                            sprite, matId, varIndices, isCutout, this.resourcePackAssets.blockMaterials());
-                });
-        this.resourcePackAssets.blockMaterials().setSyntheticSpriteIngestionListener(
-                (spriteKey, srcSprite, fallbackArgb, w, h, rgba, matId, varIndices) -> {
-                    if (!this.graphicsPort.isVulkanBackendActive()) {
-                        return;
-                    }
-                    this.tierATextureCoordinator.ingestSyntheticCutoutSprite(
-                            spriteKey, srcSprite, fallbackArgb, w, h, rgba, matId, varIndices,
+                            sprite,
+                            matId,
+                            varIndices,
+                            isCutout,
                             this.resourcePackAssets.blockMaterials());
                 });
+        this.resourcePackAssets
+                .blockMaterials()
+                .setSyntheticSpriteIngestionListener(
+                        (spriteKey, srcSprite, fallbackArgb, w, h, rgba, matId, varIndices) -> {
+                            if (!this.graphicsPort.isVulkanBackendActive()) {
+                                return;
+                            }
+                            this.tierATextureCoordinator.ingestSyntheticCutoutSprite(
+                                    spriteKey,
+                                    srcSprite,
+                                    fallbackArgb,
+                                    w,
+                                    h,
+                                    rgba,
+                                    matId,
+                                    varIndices,
+                                    this.resourcePackAssets.blockMaterials());
+                        });
 
         this.gpuSession.onConfigChanged(this.config);
 
-        this.framePipeline = new ClientFramePipeline(
-                this.controller,
-                this.graphicsPort,
-                this.terrainCoordinator,
-                this.cameraExtractor,
-                this.skyAndCloudExtractor,
-                this.sectionCompileHooks,
-                this.dynamicCaptureSession,
-                this.resourcePackAssets,
-                this.shaderManager,
-                this.gpuSession,
-                nanoTimeSupplier,
-                RenderpearlHandleUnwrapper::unwrapBlockAtlas);
+        this.framePipeline =
+                new ClientFramePipeline(
+                        this.controller,
+                        this.graphicsPort,
+                        this.terrainCoordinator,
+                        this.cameraExtractor,
+                        this.skyAndCloudExtractor,
+                        this.sectionCompileHooks,
+                        this.dynamicCaptureSession,
+                        this.resourcePackAssets,
+                        this.shaderManager,
+                        this.gpuSession,
+                        nanoTimeSupplier,
+                        RenderpearlHandleUnwrapper::unwrapBlockAtlas);
         this.framePipeline.setTierATextureCoordinator(this.tierATextureCoordinator);
 
         this.lifecycleBus = buildLifecycleBus(gameDir);
         this.framePipeline.setFallbackReloadHandler(this.lifecycleBus::onFallbackAtlasChanged);
 
-        this.hostClientPort = registerLiveKeybinds
-                ? MinecraftHostClientPort.createLive(
-                        _ -> { },
-                        this::buildRawHudLines)
-                : new MinecraftHostClientPort(
-                        () -> false,
-                        () -> 1280,
-                        () -> 720,
-                        () -> Optional.ofNullable(gameDir),
-                        _ -> { },
-                        this::buildRawHudLines);
+        this.hostClientPort =
+                registerLiveKeybinds
+                        ? MinecraftHostClientPort.createLive(_ -> {}, this::buildRawHudLines)
+                        : new MinecraftHostClientPort(
+                                () -> false,
+                                () -> 1280,
+                                () -> 720,
+                                () -> Optional.ofNullable(gameDir),
+                                _ -> {},
+                                this::buildRawHudLines);
 
-        this.debugExtension = registerLiveKeybinds
-                ? VoxelCDebugExtension.discoverOrNoOp()
-                : VoxelCDebugExtension.NO_OP;
+        this.debugExtension =
+                registerLiveKeybinds
+                        ? VoxelCDebugExtension.discoverOrNoOp()
+                        : VoxelCDebugExtension.NO_OP;
         if (this.debugExtension != VoxelCDebugExtension.NO_OP) {
-            this.debugExtension.attach(new VoxelCDebugRuntimeContext(
-                    gameDir,
-                    this.controller,
-                    this.terrainCoordinator,
-                    this.shaderManager,
-                    this.framePipeline,
-                    this.hostClientPort,
-                    this.resourcePackAssets,
-                    this.crosshairInspector));
+            this.debugExtension.attach(
+                    new VoxelCDebugRuntimeContext(
+                            gameDir,
+                            this.controller,
+                            this.terrainCoordinator,
+                            this.shaderManager,
+                            this.framePipeline,
+                            this.hostClientPort,
+                            this.resourcePackAssets,
+                            this.crosshairInspector));
         }
 
         this.keybinds = registerLiveKeybinds ? VoxelCKeybinds.register() : null;
@@ -264,7 +330,8 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 }
                 mc.execute(() -> {
                     if (mc.levelExtractor != null && mc.level != null) {
-                        LOGGER.info("VoxelC forcing full section rebuild via stream re-seed + LevelExtractor.allChanged().");
+                        LOGGER.info(
+                                "VoxelC forcing full section rebuild via stream re-seed + LevelExtractor.allChanged().");
                         mc.levelExtractor.allChanged();
                     }
                 });
@@ -302,14 +369,16 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     }
 
     private ClientLifecycleBus buildLifecycleBus(Path gameDir) {
-        Path userTextureRules = gameDir != null
-                ? gameDir.resolve(TierATextureCoordinator.USER_RULES_RELATIVE_PATH)
-                : null;
+        Path userTextureRules =
+                gameDir != null
+                        ? gameDir.resolve(TierATextureCoordinator.USER_RULES_RELATIVE_PATH)
+                        : null;
         return new ClientLifecycleBus(
                 framePipeline::frameIndex,
                 RenderpearlHandleUnwrapper::unwrapBlockAtlas,
                 List.of(
-                        // Participant #1: Advance TerrainCoordinator.worldEpoch FIRST before clearing any caches/registries.
+                        // Participant #1: Advance TerrainCoordinator.worldEpoch FIRST before
+                        // clearing any caches/registries.
                         new ClientLifecycleParticipant() {
                             @Override
                             public void onResourceReload(ReloadContext ctx) {
@@ -326,7 +395,8 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                                 terrainCoordinator.onChunkUnload(chunkX, chunkZ);
                             }
                         },
-                        // Participant #2: Abort active Stream 2 capture, reset DynamicQuadRing, and invalidate RenderType cache.
+                        // Participant #2: Abort active Stream 2 capture, reset DynamicQuadRing, and
+                        // invalidate RenderType cache.
                         new ClientLifecycleParticipant() {
                             @Override
                             public void onResourceReload(ReloadContext ctx) {
@@ -342,9 +412,12 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                                 gpuSession.registrySync().resetDynamicQuadRing();
                             }
                         },
-                        // Participant #3: Clear GPU cutout-mask, animation, Tier A pool, and bindless registries FIRST (3-frame deferred reclaim)
-                        // so subsequent descriptor baking ingests fresh sprite bindings without getting wiped.
-                        // Strict split: resource reload prepares Tier A off-main-thread then atomically swaps; world unload preserves pack caches.
+                        // Participant #3: Clear GPU cutout-mask, animation, Tier A pool, and
+                        // bindless registries FIRST (3-frame deferred reclaim)
+                        // so subsequent descriptor baking ingests fresh sprite bindings without
+                        // getting wiped.
+                        // Strict split: resource reload prepares Tier A off-main-thread then
+                        // atomically swaps; world unload preserves pack caches.
                         new ClientLifecycleParticipant() {
                             @Override
                             public Object prepareResourceReload(ResourceManager resourceManager) {
@@ -352,29 +425,46 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                                     logNonVulkanDisabledOnceIfApplicable(resourceManager != null);
                                     return TierATextureCoordinator.PreparedReload.emptyNoOp();
                                 }
-                                return tierATextureCoordinator.prepareResourceReload(resourceManager, userTextureRules);
+                                return tierATextureCoordinator.prepareResourceReload(
+                                        resourceManager, userTextureRules);
                             }
 
                             @Override
                             public void onResourceReload(ReloadContext ctx) {
                                 if (!graphicsPort.isVulkanBackendActive()) {
-                                    logNonVulkanDisabledOnceIfApplicable(ctx.resourceManager() != null);
-                                    tierATextureCoordinator.resetGpuStateForRegistryClear(ctx.frameIndex());
-                                    gpuSession.registrySync().clearOnResourceReload(
-                                            ctx.frameIndex(), ctx.atlasViewHandle(), ctx.atlasSamplerHandle());
+                                    logNonVulkanDisabledOnceIfApplicable(
+                                            ctx.resourceManager() != null);
+                                    tierATextureCoordinator.resetGpuStateForRegistryClear(
+                                            ctx.frameIndex());
+                                    gpuSession
+                                            .registrySync()
+                                            .clearOnResourceReload(
+                                                    ctx.frameIndex(),
+                                                    ctx.atlasViewHandle(),
+                                                    ctx.atlasSamplerHandle());
                                     return;
                                 }
                                 Object preparedObj = ctx.preparedData(this);
-                                if (preparedObj instanceof TierATextureCoordinator.PreparedReload prepared) {
-                                    if (!tierATextureCoordinator.applyPreparedResourceReload(ctx.frameIndex(), prepared)) {
-                                        tierATextureCoordinator.resetGpuStateForRegistryClear(ctx.frameIndex());
+                                if (preparedObj
+                                        instanceof
+                                        TierATextureCoordinator.PreparedReload prepared) {
+                                    if (!tierATextureCoordinator.applyPreparedResourceReload(
+                                            ctx.frameIndex(), prepared)) {
+                                        tierATextureCoordinator.resetGpuStateForRegistryClear(
+                                                ctx.frameIndex());
                                     }
                                 } else {
                                     tierATextureCoordinator.onResourceReload(
-                                            ctx.frameIndex(), ctx.resourceManager(), userTextureRules);
+                                            ctx.frameIndex(),
+                                            ctx.resourceManager(),
+                                            userTextureRules);
                                 }
-                                gpuSession.registrySync().clearOnResourceReload(
-                                        ctx.frameIndex(), ctx.atlasViewHandle(), ctx.atlasSamplerHandle());
+                                gpuSession
+                                        .registrySync()
+                                        .clearOnResourceReload(
+                                                ctx.frameIndex(),
+                                                ctx.atlasViewHandle(),
+                                                ctx.atlasSamplerHandle());
                             }
 
                             @Override
@@ -384,26 +474,44 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                                         RenderpearlHandleUnwrapper.unwrapBlockAtlas();
                                 long atlasView = atlas != null ? atlas.imageViewHandle() : 0L;
                                 long atlasSampler = atlas != null ? atlas.samplerHandle() : 0L;
-                                gpuSession.registrySync().clearOnWorldUnload(
-                                        framePipeline.frameIndex(), atlasView, atlasSampler);
+                                gpuSession
+                                        .registrySync()
+                                        .clearOnWorldUnload(
+                                                framePipeline.frameIndex(),
+                                                atlasView,
+                                                atlasSampler);
                             }
                         },
-                        // Participant #4: Reload ResourcePackAssetContext & bake BlockStateDescriptorTable AFTER Tier-A clear
+                        // Participant #4: Reload ResourcePackAssetContext & bake
+                        // BlockStateDescriptorTable AFTER Tier-A clear
                         // ONLY on onResourceReload (NEVER onWorldUnload!).
                         new ClientLifecycleParticipant() {
                             @Override
                             public void onResourceReload(ReloadContext ctx) {
-                                controller.applyPackLodLayer(GsonConfigStore.loadPackLodLayer(ctx.resourceManager()));
+                                controller.applyPackLodLayer(
+                                        GsonConfigStore.loadPackLodLayer(ctx.resourceManager()));
                                 if (gameDir != null) {
-                                    int rd = lastSyncedRenderDistance > 0 ? lastSyncedRenderDistance : 12;
-                                    activePolicyTable = GsonConfigStore.loadLodPolicy(
-                                            gameDir.resolve(GsonConfigStore.POLICY_RELATIVE_PATH), rd, false).table();
+                                    int rd =
+                                            lastSyncedRenderDistance > 0
+                                                    ? lastSyncedRenderDistance
+                                                    : 12;
+                                    activePolicyTable =
+                                            GsonConfigStore.loadLodPolicy(
+                                                            gameDir.resolve(
+                                                                    GsonConfigStore
+                                                                            .POLICY_RELATIVE_PATH),
+                                                            rd,
+                                                            false)
+                                                    .table();
                                     resourcePackAssets.setActivePolicyTable(activePolicyTable);
                                 }
-                                resourcePackAssets.reload(ctx.resourceManager(), gpuSession.registrySync().macroMaskRegistry());
+                                resourcePackAssets.reload(
+                                        ctx.resourceManager(),
+                                        gpuSession.registrySync().macroMaskRegistry());
                             }
                         },
-                        // Participant #5: Queue async Slang recompile if Micro-LOD GPU table changed.
+                        // Participant #5: Queue async Slang recompile if Micro-LOD GPU table
+                        // changed.
                         new ClientLifecycleParticipant() {
                             @Override
                             public void onResourceReload(ReloadContext ctx) {
@@ -424,19 +532,22 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                                 skyAndCloudExtractor.invalidateTextureSlots();
                             }
                         },
-                        // Participant #7: GPU arena, visibility, FrameContext, chunk column eviction, and config changes.
+                        // Participant #7: GPU arena, visibility, FrameContext, chunk column
+                        // eviction, and config changes.
                         new ClientLifecycleParticipant() {
                             @Override
                             public void onResourceReload(ReloadContext ctx) {
                                 framePipeline.resetGpuAndVisibility(false);
-                                LOGGER.info("VoxelC resource reload complete (worldEpoch={}).",
+                                LOGGER.info(
+                                        "VoxelC resource reload complete (worldEpoch={}).",
                                         terrainCoordinator.worldEpoch());
                             }
 
                             @Override
                             public void onWorldUnload() {
                                 framePipeline.resetGpuAndVisibility(true);
-                                LOGGER.info("VoxelC world unloaded; cleared GPU arena & advanced terrain worldEpoch to {}.",
+                                LOGGER.info(
+                                        "VoxelC world unloaded; cleared GPU arena & advanced terrain worldEpoch to {}.",
                                         terrainCoordinator.worldEpoch());
                             }
 
@@ -455,17 +566,31 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
     /** Creates and initializes the production {@link VoxelCClientRuntime}. */
     public static VoxelCClientRuntime createLive() {
-        LOGGER.info("VoxelC client initialization starting (mod id: {}, java: {}).",
-                VoxelCCore.modId(), System.getProperty("java.version"));
+        LOGGER.info(
+                "VoxelC client initialization starting (mod id: {}, java: {}).",
+                VoxelCCore.modId(),
+                System.getProperty("java.version"));
         ResourcePackAssetContext assets = ResourcePackAssetContext.createWithServiceLoader();
         assets.loadInitialFromClient();
         RenderpearlResolveBridge sharedResolveBridge = new RenderpearlResolveBridge();
         HostGraphicsPort backendPort = discoverVulkanBackendPort(sharedResolveBridge);
         Path gameDir = resolveCacheRoot();
-        VoxelCClientRuntime runtime = new VoxelCClientRuntime(
-                null, null, backendPort, sharedResolveBridge, assets, null, System::nanoTime, gameDir, true);
-        LOGGER.info("VoxelC client adapter initialized (mod id: {}, agent attached: {}, backendPort: {}).",
-                VoxelCCore.modId(), DiagnosticsSpi.isAgentAttached(), backendPort.getClass().getSimpleName());
+        VoxelCClientRuntime runtime =
+                new VoxelCClientRuntime(
+                        null,
+                        null,
+                        backendPort,
+                        sharedResolveBridge,
+                        assets,
+                        null,
+                        System::nanoTime,
+                        gameDir,
+                        true);
+        LOGGER.info(
+                "VoxelC client adapter initialized (mod id: {}, agent attached: {}, backendPort: {}).",
+                VoxelCCore.modId(),
+                DiagnosticsSpi.isAgentAttached(),
+                backendPort.getClass().getSimpleName());
         return runtime;
     }
 
@@ -474,22 +599,24 @@ public final class VoxelCClientRuntime implements AutoCloseable {
             ConfigTable config,
             HostGraphicsPort graphicsPort,
             Supplier<ShaderCompilerBackend> compilerFactory,
-            LongSupplier nanoTimeSupplier
-    ) {
+            LongSupplier nanoTimeSupplier) {
         return createForTesting(config, graphicsPort, compilerFactory, nanoTimeSupplier, null);
     }
 
-    /** Creates an isolated headless {@link VoxelCClientRuntime} backed by an explicit test {@code gameDir}. */
+    /**
+     * Creates an isolated headless {@link VoxelCClientRuntime} backed by an explicit test {@code
+     * gameDir}.
+     */
     static VoxelCClientRuntime createForTesting(
             ConfigTable config,
             HostGraphicsPort graphicsPort,
             Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier,
-            Path gameDir
-    ) {
-        RenderpearlResolveBridge sharedBridge = graphicsPort instanceof RenderpearlVulkanBackendPort rp
-                ? rp.resolveBridge()
-                : new RenderpearlResolveBridge();
+            Path gameDir) {
+        RenderpearlResolveBridge sharedBridge =
+                graphicsPort instanceof RenderpearlVulkanBackendPort rp
+                        ? rp.resolveBridge()
+                        : new RenderpearlResolveBridge();
         return new VoxelCClientRuntime(
                 config,
                 null,
@@ -502,11 +629,14 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 false);
     }
 
-    private static HostGraphicsPort discoverVulkanBackendPort(RenderpearlResolveBridge sharedResolveBridge) {
+    private static HostGraphicsPort discoverVulkanBackendPort(
+            RenderpearlResolveBridge sharedResolveBridge) {
         try {
             return new RenderpearlVulkanBackendPort(sharedResolveBridge);
         } catch (Throwable t) {
-            LOGGER.error("Failed to instantiate RenderpearlVulkanBackendPort; falling back to unavailable port.", t);
+            LOGGER.error(
+                    "Failed to instantiate RenderpearlVulkanBackendPort; falling back to unavailable port.",
+                    t);
             return UNAVAILABLE_BACKEND_PORT;
         }
     }
@@ -532,8 +662,9 @@ public final class VoxelCClientRuntime implements AutoCloseable {
             return;
         }
         if (nonVulkanDisabledLogged.compareAndSet(false, true)) {
-            LOGGER.warn("[VoxelC] Disabled: active graphics backend is not Vulkan "
-                    + "(running in vanilla passthrough mode; switch Graphics Backend to Vulkan in Video Settings to enable VoxelC).");
+            LOGGER.warn(
+                    "[VoxelC] Disabled: active graphics backend is not Vulkan "
+                            + "(running in vanilla passthrough mode; switch Graphics Backend to Vulkan in Video Settings to enable VoxelC).");
         }
     }
 
@@ -546,54 +677,94 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     }
 
     /** Returns the active resolved {@link ConfigTable}. */
-    public ConfigTable config() { return config; }
+    public ConfigTable config() {
+        return config;
+    }
 
-    /** Returns the active compiled {@link CompiledLodPolicyTable} loaded from {@code lod_policy.json}. */
-    public CompiledLodPolicyTable activePolicyTable() { return activePolicyTable; }
+    /**
+     * Returns the active compiled {@link CompiledLodPolicyTable} loaded from {@code
+     * lod_policy.json}.
+     */
+    public CompiledLodPolicyTable activePolicyTable() {
+        return activePolicyTable;
+    }
 
     /** Returns the resource-pack-scoped {@link ResourcePackAssetContext}. */
-    public ResourcePackAssetContext resourcePackAssets() { return resourcePackAssets; }
+    public ResourcePackAssetContext resourcePackAssets() {
+        return resourcePackAssets;
+    }
 
     /** Returns the shared {@link RenderpearlResolveBridge}. */
-    public RenderpearlResolveBridge resolveBridge() { return resolveBridge; }
+    public RenderpearlResolveBridge resolveBridge() {
+        return resolveBridge;
+    }
 
     /** Returns the {@link VoxelCControlController} managing modes, config, and diagnostics. */
-    public VoxelCControlController controller() { return controller; }
+    public VoxelCControlController controller() {
+        return controller;
+    }
 
     /** Returns the {@link HostGraphicsPort} wrapping Renderpearl's Vulkan backend. */
-    public HostGraphicsPort graphicsPort() { return graphicsPort; }
+    public HostGraphicsPort graphicsPort() {
+        return graphicsPort;
+    }
 
     /** Returns the {@link MinecraftHostClientPort} providing viewport and HUD hooks. */
-    public MinecraftHostClientPort hostClientPort() { return hostClientPort; }
+    public MinecraftHostClientPort hostClientPort() {
+        return hostClientPort;
+    }
 
     /** Returns the two-lane {@link TerrainCoordinator}. */
-    public TerrainCoordinator terrainCoordinator() { return terrainCoordinator; }
+    public TerrainCoordinator terrainCoordinator() {
+        return terrainCoordinator;
+    }
 
     /** Returns the stateless {@link RenderpearlCameraExtractor}. */
-    public RenderpearlCameraExtractor cameraExtractor() { return cameraExtractor; }
+    public RenderpearlCameraExtractor cameraExtractor() {
+        return cameraExtractor;
+    }
 
     /** Returns the {@link SkyAndCloudExtractor}. */
-    public SkyAndCloudExtractor skyAndCloudExtractor() { return skyAndCloudExtractor; }
+    public SkyAndCloudExtractor skyAndCloudExtractor() {
+        return skyAndCloudExtractor;
+    }
 
     /** Returns the {@link SectionCompileHooks} tracking section compilation and visibility. */
-    public SectionCompileHooks sectionCompileHooks() { return sectionCompileHooks; }
+    public SectionCompileHooks sectionCompileHooks() {
+        return sectionCompileHooks;
+    }
 
     /** Returns the Stream 2 {@link DynamicFrameCaptureSession} FSM. */
-    public DynamicFrameCaptureSession dynamicCaptureSession() { return dynamicCaptureSession; }
+    public DynamicFrameCaptureSession dynamicCaptureSession() {
+        return dynamicCaptureSession;
+    }
 
     /** Returns the 4-stage {@link ClientFramePipeline}. */
-    public ClientFramePipeline framePipeline() { return framePipeline; }
+    public ClientFramePipeline framePipeline() {
+        return framePipeline;
+    }
 
     /** Returns the live {@link GpuRenderSession}. */
-    public GpuRenderSession gpuSession() { return gpuSession; }
+    public GpuRenderSession gpuSession() {
+        return gpuSession;
+    }
 
-    /** Returns the runtime-owned {@link TierATextureCoordinator} and {@code TextureRegistryApi} host. */
-    public TierATextureCoordinator tierATextureCoordinator() { return tierATextureCoordinator; }
+    /**
+     * Returns the runtime-owned {@link TierATextureCoordinator} and {@code TextureRegistryApi}
+     * host.
+     */
+    public TierATextureCoordinator tierATextureCoordinator() {
+        return tierATextureCoordinator;
+    }
 
     /** Returns the synchronous {@link ClientLifecycleBus}. */
-    public ClientLifecycleBus lifecycleBus() { return lifecycleBus; }
+    public ClientLifecycleBus lifecycleBus() {
+        return lifecycleBus;
+    }
 
-    /** Pre-warms shaders, syncs Minecraft render distance changes via cold bus, and polls hotkeys. */
+    /**
+     * Pre-warms shaders, syncs Minecraft render distance changes via cold bus, and polls hotkeys.
+     */
     public void onClientTick(Minecraft client) {
         if (closed) {
             return;
@@ -616,13 +787,15 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         debugExtension.onClientTick(client, shiftHeld);
     }
 
-    /** Stage 0 &amp; Stage 1: Frame-boundary atlas check, ingest/prepare, single drain, and Stream 2 open. */
+    /**
+     * Stage 0 &amp; Stage 1: Frame-boundary atlas check, ingest/prepare, single drain, and Stream 2
+     * open.
+     */
     public void onBeforeLevelRender(
             LevelRenderState levelRenderState,
             CameraRenderState cameraRenderState,
             Vector4f fogColor,
-            boolean renderSky
-    ) {
+            boolean renderSky) {
         if (closed) {
             return;
         }
@@ -641,12 +814,17 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 isVanillaTerrainRenderSuppressed());
     }
 
-    /** Stage 2 (Normal): Flushes Stream 2 capture and dispatches VoxelC before Vanilla's main pass. */
+    /**
+     * Stage 2 (Normal): Flushes Stream 2 capture and dispatches VoxelC before Vanilla's main pass.
+     */
     public void onBeforeMainPassExecute() {
         onBeforeMainPassExecute(null);
     }
 
-    /** Stage 2 (Normal): Flushes Stream 2 capture and dispatches VoxelC with optional Vanilla solid prepass. */
+    /**
+     * Stage 2 (Normal): Flushes Stream 2 capture and dispatches VoxelC with optional Vanilla solid
+     * prepass.
+     */
     public void onBeforeMainPassExecute(FeatureRenderDispatcher.PreparedFrame preparedFrame) {
         if (!closed && !isDiffCompareActive()) {
             if (debugExtension != VoxelCDebugExtension.NO_OP) {
@@ -657,22 +835,32 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         }
     }
 
-    /** Returns and clears whether Vanilla {@code executeSolid} was already executed in VoxelC's prepass. */
+    /**
+     * Returns and clears whether Vanilla {@code executeSolid} was already executed in VoxelC's
+     * prepass.
+     */
     public boolean consumeVanillaSolidPrepassed() {
         return !closed && framePipeline.consumeVanillaSolidPrepassed();
     }
 
-    /** Stage 2 (Diff View): Flushes Stream 2 capture and dispatches VoxelC after Vanilla's framegraph. */
+    /**
+     * Stage 2 (Diff View): Flushes Stream 2 capture and dispatches VoxelC after Vanilla's
+     * framegraph.
+     */
     public void onAfterFrameGraphExecute() {
         if (!closed && isDiffCompareActive()) {
             if (debugExtension != VoxelCDebugExtension.NO_OP) {
                 debugExtension.onBeforeFrameIntervalSample(framePipeline.frameIndex());
             }
-            framePipeline.onLevelRenderFrame(hostClientPort.viewportWidth(), hostClientPort.viewportHeight());
+            framePipeline.onLevelRenderFrame(
+                    hostClientPort.viewportWidth(), hostClientPort.viewportHeight());
         }
     }
 
-    /** Handles world render pass entry, recovering any unclosed dynamic capture state from prior aborts. */
+    /**
+     * Handles world render pass entry, recovering any unclosed dynamic capture state from prior
+     * aborts.
+     */
     public void onBeginWorldRender() {
         if (!closed) {
             debugExtension.onBeginWorldRender();
@@ -680,19 +868,26 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         }
     }
 
-    /** Stage 4: Publishes telemetry, aborts any unclosed Stream 2 capture, and resets FrameContext flags. */
+    /**
+     * Stage 4: Publishes telemetry, aborts any unclosed Stream 2 capture, and resets FrameContext
+     * flags.
+     */
     public void onEndWorldRender() {
         boolean uploaded = framePipeline.frameContext().sectionsUploadedThisFrame();
         framePipeline.onEndWorldRender();
         if (debugExtension != VoxelCDebugExtension.NO_OP) {
             debugExtension.onWorldFrameCompleted(
                     safeMinecraft(),
-                    graphicsPort.deviceHandle() != 0L ? RenderpearlVulkanBackendPort.tryUnwrapVkDevice() : null,
+                    graphicsPort.deviceHandle() != 0L
+                            ? RenderpearlVulkanBackendPort.tryUnwrapVkDevice()
+                            : null,
                     uploaded);
         }
     }
 
-    /** Records the latest level projection matrix into reusable {@link FrameContext} (zero alloc). */
+    /**
+     * Records the latest level projection matrix into reusable {@link FrameContext} (zero alloc).
+     */
     public void captureLevelProjectionMatrix(Matrix4f projection) {
         framePipeline.captureLevelProjectionMatrix(projection);
     }
@@ -705,18 +900,24 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     /** Stage 3 (Begin): Opens Stream 2 capture for first-person hand rendering. */
     public void onBeginFirstPersonHand() {
         if (!closed) {
-            framePipeline.beginFirstPersonHand(isVanillaHandRenderSuppressed(), isDiffCompareActive());
+            framePipeline.beginFirstPersonHand(
+                    isVanillaHandRenderSuppressed(), isDiffCompareActive());
         }
     }
 
-    /** Stage 3 (End): Finishes Stream 2 hand capture and executes the isolated hand compute sub-frame. */
+    /**
+     * Stage 3 (End): Finishes Stream 2 hand capture and executes the isolated hand compute
+     * sub-frame.
+     */
     public void onEndFirstPersonHand() {
         if (!closed) {
             framePipeline.endFirstPersonHand();
         }
     }
 
-    /** Marks a newly loaded client chunk column dirty in VoxelC's authoritative streaming scheduler. */
+    /**
+     * Marks a newly loaded client chunk column dirty in VoxelC's authoritative streaming scheduler.
+     */
     public void onChunkLoaded(ClientLevel level, int chunkX, int chunkZ) {
         if (!closed && graphicsPort.isVulkanBackendActive()) {
             lifecycleBus.markWorldActive();
@@ -764,23 +965,30 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         }
     }
 
-    /** Evicts an unloaded chunk column across all lifecycle participants via {@link ClientLifecycleBus}. */
+    /**
+     * Evicts an unloaded chunk column across all lifecycle participants via {@link
+     * ClientLifecycleBus}.
+     */
     public void onChunkUnload(int chunkX, int chunkZ) {
         if (!closed) {
             lifecycleBus.onChunkUnload(chunkX, chunkZ);
         }
     }
 
-    /** Retains unloading chunks within VoxelC's 128-chunk {@code .vclod} horizon or hard-evicts beyond it. */
-    public void onChunkUnload(
-            ClientLevel level,
-            LevelChunk chunk) {
+    /**
+     * Retains unloading chunks within VoxelC's 128-chunk {@code .vclod} horizon or hard-evicts
+     * beyond it.
+     */
+    public void onChunkUnload(ClientLevel level, LevelChunk chunk) {
         if (!closed && chunk != null && graphicsPort.isVulkanBackendActive()) {
             framePipeline.onLiveChunkUnloading(level, chunk, lifecycleBus::onChunkUnload);
         }
     }
 
-    /** Read-only pre-teleport column-atomic {@code L1} archive hook (never evicts live {@code L0} slots). */
+    /**
+     * Read-only pre-teleport column-atomic {@code L1} archive hook (never evicts live {@code L0}
+     * slots).
+     */
     public void onChunkPreTeleportArchive(ClientLevel level, LevelChunk chunk) {
         if (!closed && chunk != null && graphicsPort.isVulkanBackendActive()) {
             framePipeline.onLiveChunkPreTeleportArchive(level, chunk);
@@ -794,7 +1002,10 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         }
     }
 
-    /** Proactively pre-warms nearby {@code L4} skeleton pages as soon as the initial chunk center packet lands. */
+    /**
+     * Proactively pre-warms nearby {@code L4} skeleton pages as soon as the initial chunk center
+     * packet lands.
+     */
     public void onInitialViewCenter(int chunkX, int chunkZ) {
         if (!closed && graphicsPort.isVulkanBackendActive()) {
             framePipeline.prefetchHorizonSkeletonAt(chunkX, chunkZ);
@@ -822,11 +1033,15 @@ public final class VoxelCClientRuntime implements AutoCloseable {
             if (mc != null) {
                 var sp = mc.getSingleplayerServer();
                 if (sp != null) {
-                    Path saveDir = sp.getWorldPath(LevelResource.ROOT)
-                            .toAbsolutePath().normalize().getFileName();
-                    String folderId = (saveDir != null && !saveDir.toString().isBlank())
-                            ? saveDir.toString()
-                            : sp.getWorldData().getLevelName();
+                    Path saveDir =
+                            sp.getWorldPath(LevelResource.ROOT)
+                                    .toAbsolutePath()
+                                    .normalize()
+                                    .getFileName();
+                    String folderId =
+                            (saveDir != null && !saveDir.toString().isBlank())
+                                    ? saveDir.toString()
+                                    : sp.getWorldData().getLevelName();
                     worldName = "sp_" + folderId;
                 } else if (mc.getCurrentServer() != null && mc.getCurrentServer().ip != null) {
                     worldName = "mp_" + mc.getCurrentServer().ip;
@@ -835,9 +1050,10 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         } catch (Throwable _) {
             // Headless unit test without live Minecraft client.
         }
-        String dimId = (level.dimension() != null && level.dimension().identifier() != null)
-                ? level.dimension().identifier().toString()
-                : "overworld";
+        String dimId =
+                (level.dimension() != null && level.dimension().identifier() != null)
+                        ? level.dimension().identifier().toString()
+                        : "overworld";
         return worldName + "__" + dimId;
     }
 
@@ -870,7 +1086,9 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     /** Returns whether Vanilla cloud rendering should be suppressed. */
     public boolean isVanillaCloudsSuppressed() {
         return isGpuSkyCloudsSuppressed()
-                || (!closed && controller.viewMode().isOverlay() && framePipeline.isTerrainReadyForTakeover());
+                || (!closed
+                        && controller.viewMode().isOverlay()
+                        && framePipeline.isTerrainReadyForTakeover());
     }
 
     /** Returns whether Vanilla first-person hand drawing should be suppressed. */
@@ -892,10 +1110,14 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
     private List<String> buildRawHudLines() {
         CompactF3HudFormatter.CompactHudSnapshot snapshot = framePipeline.buildCompactHudSnapshot();
-        return CompactF3HudFormatter.buildHudLines(snapshot, config.getBool(ConfigKey.DETAILED_F3_MODE));
+        return CompactF3HudFormatter.buildHudLines(
+                snapshot, config.getBool(ConfigKey.DETAILED_F3_MODE));
     }
 
-    /** Clears pending paced-redraw tracking when Vanilla compiles a section in {@code OFF}/{@code F10}. */
+    /**
+     * Clears pending paced-redraw tracking when Vanilla compiles a section in {@code OFF}/{@code
+     * F10}.
+     */
     public void onVanillaSectionCompiled(SectionPos sectionPos) {
         if (!closed) {
             sectionCompileHooks.onVanillaSectionCompiled(sectionPos);
@@ -907,8 +1129,12 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         return sectionCompileHooks.isVanillaCompileShortCircuited();
     }
 
-    /** Builds empty Vanilla section compile results while still tracking visibility for occlusion recovery. */
-    public SectionCompiler.Results compileLightweightResults(SectionPos sectionPos, RenderSectionRegion region) {
+    /**
+     * Builds empty Vanilla section compile results while still tracking visibility for occlusion
+     * recovery.
+     */
+    public SectionCompiler.Results compileLightweightResults(
+            SectionPos sectionPos, RenderSectionRegion region) {
         return sectionCompileHooks.compileLightweightResults(sectionPos, region);
     }
 
@@ -917,7 +1143,10 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         return dynamicCaptureSession.captureParticles(submits);
     }
 
-    /** Returns a Stream 2 suppressing consumer for {@code renderer}/{@code renderType}, or {@code null}. */
+    /**
+     * Returns a Stream 2 suppressing consumer for {@code renderer}/{@code renderType}, or {@code
+     * null}.
+     */
     public VertexConsumer tryCaptureSuppressed(FeatureRenderer<?> renderer, RenderType renderType) {
         return dynamicCaptureSession.tryCaptureSuppressed(renderer, renderType);
     }
@@ -933,7 +1162,9 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         dynamicCaptureSession.flushCurrentBatch();
     }
 
-    /** Returns whether the attached dev debug extension currently engages deterministic Pose Lock. */
+    /**
+     * Returns whether the attached dev debug extension currently engages deterministic Pose Lock.
+     */
     public boolean isPoseLockActive() {
         return debugExtension.isPoseLockActive();
     }
@@ -944,8 +1175,8 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
     /**
      * Resolves the canonical {@code baker_state} directory for the active singleplayer world
-     * ({@code selectedWorldFolderId == null}) or a selected save folder ID on {@code SelectWorldScreen},
-     * ensuring each world's pre-bake progress bar stays strictly isolated.
+     * ({@code selectedWorldFolderId == null}) or a selected save folder ID on {@code
+     * SelectWorldScreen}, ensuring each world's pre-bake progress bar stays strictly isolated.
      */
     public Path resolveOfflinePreBakeWorkDir(String selectedWorldFolderId) {
         Minecraft mc = safeMinecraft();
@@ -968,11 +1199,11 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
     /**
      * Exports {@code BakeDictionary.bin} for the active or selected singleplayer world and starts
-     * (or resumes) the isolated child-JVM {@code .mca} pre-baker (with automatic 1-thread pause-only
-     * fallback).
+     * (or resumes) the isolated child-JVM {@code .mca} pre-baker (with automatic 1-thread
+     * pause-only fallback).
      *
-     * @param selectedWorldFolderId non-null save folder ID when invoked from {@code SelectWorldScreen},
-     *                              or {@code null} when invoked from in-world {@code PauseScreen}
+     * @param selectedWorldFolderId non-null save folder ID when invoked from {@code
+     *     SelectWorldScreen}, or {@code null} when invoked from in-world {@code PauseScreen}
      */
     public String startOfflineMcaPreBake(String selectedWorldFolderId) {
         Minecraft mc = safeMinecraft();
@@ -1002,12 +1233,15 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         Path inboxDir = scopeCacheDir.resolve("inbox");
         Path workDir = scopeCacheDir.resolve("baker_state");
         Path dictFile = workDir.resolve("BakeDictionary.bin");
-        long packHash = resourcePackAssets.blockMaterials().computeResourcePackHash()
-                ^ VclodCodec.MACRO_GEOMETRY_ABI_SALT;
-        // Must match VclodRegionDiskCache.ensurePyramidStore -> scope.resourcePackHash exactly (VALID, not STALE).
+        long packHash =
+                resourcePackAssets.blockMaterials().computeResourcePackHash()
+                        ^ VclodCodec.MACRO_GEOMETRY_ABI_SALT;
+        // Must match VclodRegionDiskCache.ensurePyramidStore -> scope.resourcePackHash exactly
+        // (VALID, not STALE).
         long opticalHash = packHash;
         try {
-            BakeDictionaryExporter.exportToFile(dictFile, mc.level, resourcePackAssets, packHash, opticalHash);
+            BakeDictionaryExporter.exportToFile(
+                    dictFile, mc.level, resourcePackAssets, packHash, opticalHash);
         } catch (IOException ex) {
             return "Failed to export BakeDictionary.bin: " + ex.getMessage();
         }
@@ -1017,21 +1251,33 @@ public final class VoxelCClientRuntime implements AutoCloseable {
             camCx = mc.player.blockPosition().getX() >> 4;
             camCz = mc.player.blockPosition().getZ() >> 4;
         } else {
-            int[] offlineCenter = ChildJvmMcaBakerLauncher.resolveOfflineWorldCenterChunk(worldRoot);
+            int[] offlineCenter =
+                    ChildJvmMcaBakerLauncher.resolveOfflineWorldCenterChunk(worldRoot);
             camCx = offlineCenter[0];
             camCz = offlineCenter[1];
         }
-        int serverRd = mc.getSingleplayerServer() != null
-                ? mc.getSingleplayerServer().getPlayerList().getViewDistance()
-                : 0;
+        int serverRd =
+                mc.getSingleplayerServer() != null
+                        ? mc.getSingleplayerServer().getPlayerList().getViewDistance()
+                        : 0;
         boolean hasSky = mc.level == null || mc.level.dimensionType().hasSkyLight();
-        ChildJvmMcaBakerLauncher.LaunchRequest req = new ChildJvmMcaBakerLauncher.LaunchRequest(
-                gameDir, regionDir, dictFile, inboxDir, workDir,
-                mcaBakerLauncher.configuredThreads(), camCx, camCz,
-                VclodV5Codec.MAX_PYRAMID_DISK_RADIUS_CHUNKS,
-                serverRd, hasSky, packHash, false);
-        ChildJvmMcaBakerLauncher.LauncherStatus st = mcaBakerLauncher.startOrResume(
-                req, () -> mc.level == null || mc.isPaused());
+        ChildJvmMcaBakerLauncher.LaunchRequest req =
+                new ChildJvmMcaBakerLauncher.LaunchRequest(
+                        gameDir,
+                        regionDir,
+                        dictFile,
+                        inboxDir,
+                        workDir,
+                        mcaBakerLauncher.configuredThreads(),
+                        camCx,
+                        camCz,
+                        VclodV5Codec.MAX_PYRAMID_DISK_RADIUS_CHUNKS,
+                        serverRd,
+                        hasSky,
+                        packHash,
+                        false);
+        ChildJvmMcaBakerLauncher.LauncherStatus st =
+                mcaBakerLauncher.startOrResume(req, () -> mc.level == null || mc.isPaused());
         return "Pre-baker started (" + st.mode() + ", " + st.state() + ").";
     }
 
@@ -1042,7 +1288,9 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         Path worldRoot = mc.getSingleplayerServer().getWorldPath(LevelResource.ROOT);
         String dimNamespace = "minecraft";
         String dimPath = "overworld";
-        if (mc.level != null && mc.level.dimension() != null && mc.level.dimension().identifier() != null) {
+        if (mc.level != null
+                && mc.level.dimension() != null
+                && mc.level.dimension().identifier() != null) {
             dimNamespace = mc.level.dimension().identifier().getNamespace();
             dimPath = mc.level.dimension().identifier().getPath();
         }
@@ -1054,7 +1302,8 @@ public final class VoxelCClientRuntime implements AutoCloseable {
      * dimension storage ({@code dimensions/<namespace>/<path>/region}) and legacy pre-26.x layouts
      * ({@code region}, {@code DIM-1/region}, {@code DIM1/region}).
      */
-    public static Path resolveDimensionRegionDir(Path worldRoot, String dimNamespace, String dimPath) {
+    public static Path resolveDimensionRegionDir(
+            Path worldRoot, String dimNamespace, String dimPath) {
         if (worldRoot == null) {
             return null;
         }
@@ -1095,7 +1344,8 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 VoxelCApi.resetTextureRegistry();
             }
             debugExtension.close();
-            // Halt async texture compilation threads before framePipeline destroys Tier-A Vulkan pools & VMA.
+            // Halt async texture compilation threads before framePipeline destroys Tier-A Vulkan
+            // pools & VMA.
             tierATextureCoordinator.close();
             framePipeline.close();
             graphicsPort.close();

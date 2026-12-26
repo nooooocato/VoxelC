@@ -11,21 +11,17 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Thin Mixin preventing physical OS mouse cursor capture/warping under automation, locking
- * rotation during Pose Lock, and routing mouse look + scroll wheel speed into Detached FreeCam.
+ * Thin Mixin preventing physical OS mouse cursor capture/warping under automation, locking rotation
+ * during Pose Lock, and routing mouse look + scroll wheel speed into Detached FreeCam.
  */
 @Mixin(MouseHandler.class)
 public abstract class MouseHandlerAutomationMixin {
 
-    @Shadow
-    @Final
-    private Minecraft minecraft;
+    @Shadow @Final private Minecraft minecraft;
 
-    @Shadow
-    private double accumulatedDX;
+    @Shadow private double accumulatedDX;
 
-    @Shadow
-    private double accumulatedDY;
+    @Shadow private double accumulatedDY;
 
     @Inject(method = "grabMouse", at = @At("HEAD"), cancellable = true)
     private void voxelc$suppressAutomationMouseGrab(CallbackInfo ci) {
@@ -37,7 +33,8 @@ public abstract class MouseHandlerAutomationMixin {
     @Inject(method = "onScroll", at = @At("HEAD"), cancellable = true)
     private void voxelc$adjustFreeCamSpeedOnScroll(
             long window, double xOffset, double yOffset, CallbackInfo ci) {
-        if (minecraft != null && (minecraft.gui == null || minecraft.gui.screen() == null)
+        if (minecraft != null
+                && (minecraft.gui == null || minecraft.gui.screen() == null)
                 && DebugAutomationMixinBridge.onFreeCamMouseScroll(yOffset)) {
             ci.cancel();
         }
@@ -50,9 +47,10 @@ public abstract class MouseHandlerAutomationMixin {
             return;
         }
         if (DebugAutomationMixinBridge.isInspectionFreeCamActive()) {
-            double sens = minecraft != null && minecraft.options != null
-                    ? minecraft.options.sensitivity().get() * 0.6 + 0.2
-                    : 0.5;
+            double sens =
+                    minecraft != null && minecraft.options != null
+                            ? minecraft.options.sensitivity().get() * 0.6 + 0.2
+                            : 0.5;
             double mult = sens * sens * sens * 8.0;
             double dx = accumulatedDX * mult;
             double dy = accumulatedDY * mult;

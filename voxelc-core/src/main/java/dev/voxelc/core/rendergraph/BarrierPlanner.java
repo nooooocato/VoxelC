@@ -15,8 +15,8 @@ import org.lwjgl.vulkan.VK13;
 
 /**
  * On-demand static Synchronization2 barrier planner ({@code initialPlan} for Frame 0 / post-resize
- * and {@code steadyStatePlan} for Frame 1+ preserving persistent resources such as {@code hiz_pyramid})
- * per Spec Sections 3.5 and 5.2.4.
+ * and {@code steadyStatePlan} for Frame 1+ preserving persistent resources such as {@code
+ * hiz_pyramid}) per Spec Sections 3.5 and 5.2.4.
  */
 public final class BarrierPlanner {
 
@@ -60,14 +60,14 @@ public final class BarrierPlanner {
             long accessMask,
             int imageLayout,
             boolean wasWrite,
-            ResourceAccessMode concurrentWriteMode
-    ) {
-    }
+            ResourceAccessMode concurrentWriteMode) {}
 
-    private BarrierPlanner() {
-    }
+    private BarrierPlanner() {}
 
-    /** Coalesces duplicate resource usages within a single pass into a single access mode per resource. */
+    /**
+     * Coalesces duplicate resource usages within a single pass into a single access mode per
+     * resource.
+     */
     public static Map<String, ResourceAccessMode> coalescePassUsages(List<ResourceUsage> usages) {
         Objects.requireNonNull(usages, "usages");
         Map<String, ResourceAccessMode> coalesced = new LinkedHashMap<>();
@@ -75,8 +75,7 @@ public final class BarrierPlanner {
             coalesced.merge(
                     usage.resourceName(),
                     usage.accessMode(),
-                    ResourceAccessMode::coalesceIntraPass
-            );
+                    ResourceAccessMode::coalesceIntraPass);
         }
         return Collections.unmodifiableMap(coalesced);
     }
@@ -87,11 +86,12 @@ public final class BarrierPlanner {
         return plan(compiled.livePasses(), compiled.resourceSpecs());
     }
 
-    /** Generates both {@code initialPlan} and {@code steadyStatePlan} for the given ordered live passes. */
+    /**
+     * Generates both {@code initialPlan} and {@code steadyStatePlan} for the given ordered live
+     * passes.
+     */
     public static DualBarrierPlans plan(
-            List<RenderPassSpec> livePasses,
-            Map<String, ResourceSpec> resourceSpecs
-    ) {
+            List<RenderPassSpec> livePasses, Map<String, ResourceSpec> resourceSpecs) {
         Objects.requireNonNull(livePasses, "livePasses");
         Objects.requireNonNull(resourceSpecs, "resourceSpecs");
 
@@ -107,8 +107,7 @@ public final class BarrierPlanner {
     private static BarrierPlan buildSingleFramePlan(
             List<RenderPassSpec> livePasses,
             Map<String, ResourceSpec> resourceSpecs,
-            Map<String, ResourceState> stateMap
-    ) {
+            Map<String, ResourceState> stateMap) {
         List<BarrierBatch> batches = new ArrayList<>(livePasses.size());
 
         for (RenderPassSpec pass : livePasses) {
@@ -141,8 +140,7 @@ public final class BarrierPlanner {
             String resName,
             ResourceAccessMode mode,
             ResourceState prev,
-            List<BarrierBatch.BufferBarrier> out
-    ) {
+            List<BarrierBatch.BufferBarrier> out) {
         if (prev == null) {
             return;
         }
@@ -153,13 +151,9 @@ public final class BarrierPlanner {
             return;
         }
         long srcAccess = prev.wasWrite() ? prev.accessMask() : 0L;
-        out.add(new BarrierBatch.BufferBarrier(
-                resName,
-                prev.stageMask(),
-                srcAccess,
-                mode.stageMask(),
-                mode.accessMask()
-        ));
+        out.add(
+                new BarrierBatch.BufferBarrier(
+                        resName, prev.stageMask(), srcAccess, mode.stageMask(), mode.accessMask()));
     }
 
     private static void planImageBarrier(
@@ -167,20 +161,19 @@ public final class BarrierPlanner {
             ResourceSpec spec,
             ResourceAccessMode mode,
             ResourceState prev,
-            List<BarrierBatch.ImageBarrier> out
-    ) {
+            List<BarrierBatch.ImageBarrier> out) {
         int targetLayout = mode.imageLayout();
         if (prev == null) {
-            out.add(new BarrierBatch.ImageBarrier(
-                    resName,
-                    VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
-                    0L,
-                    mode.stageMask(),
-                    mode.accessMask(),
-                    VK10.VK_IMAGE_LAYOUT_UNDEFINED,
-                    targetLayout,
-                    spec.mipmapped()
-            ));
+            out.add(
+                    new BarrierBatch.ImageBarrier(
+                            resName,
+                            VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
+                            0L,
+                            mode.stageMask(),
+                            mode.accessMask(),
+                            VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                            targetLayout,
+                            spec.mipmapped()));
             return;
         }
 
@@ -188,21 +181,23 @@ public final class BarrierPlanner {
         if (!layoutChanged && !prev.wasWrite() && !mode.isWrite()) {
             return;
         }
-        if (!layoutChanged && prev.concurrentWriteMode() != null && prev.concurrentWriteMode() == mode) {
+        if (!layoutChanged
+                && prev.concurrentWriteMode() != null
+                && prev.concurrentWriteMode() == mode) {
             return;
         }
 
         long srcAccess = prev.wasWrite() ? prev.accessMask() : 0L;
-        out.add(new BarrierBatch.ImageBarrier(
-                resName,
-                prev.stageMask(),
-                srcAccess,
-                mode.stageMask(),
-                mode.accessMask(),
-                prev.imageLayout(),
-                targetLayout,
-                spec.mipmapped()
-        ));
+        out.add(
+                new BarrierBatch.ImageBarrier(
+                        resName,
+                        prev.stageMask(),
+                        srcAccess,
+                        mode.stageMask(),
+                        mode.accessMask(),
+                        prev.imageLayout(),
+                        targetLayout,
+                        spec.mipmapped()));
     }
 
     private static ResourceState nextBufferState(ResourceState prev, ResourceAccessMode mode) {
@@ -212,54 +207,55 @@ public final class BarrierPlanner {
                     prev.accessMask() | mode.accessMask(),
                     VK10.VK_IMAGE_LAYOUT_UNDEFINED,
                     false,
-                    null
-            );
+                    null);
         }
-        if (prev != null && prev.concurrentWriteMode() != null && prev.concurrentWriteMode() == mode) {
+        if (prev != null
+                && prev.concurrentWriteMode() != null
+                && prev.concurrentWriteMode() == mode) {
             return new ResourceState(
                     prev.stageMask() | mode.stageMask(),
                     prev.accessMask() | mode.accessMask(),
                     VK10.VK_IMAGE_LAYOUT_UNDEFINED,
                     true,
-                    mode
-            );
+                    mode);
         }
         return new ResourceState(
                 mode.stageMask(),
                 mode.accessMask(),
                 VK10.VK_IMAGE_LAYOUT_UNDEFINED,
                 mode.isWrite(),
-                mode.isConcurrentWrite() ? mode : null
-        );
+                mode.isConcurrentWrite() ? mode : null);
     }
 
     private static ResourceState nextImageState(ResourceState prev, ResourceAccessMode mode) {
-        if (prev != null && !prev.wasWrite() && !mode.isWrite() && prev.imageLayout() == mode.imageLayout()) {
+        if (prev != null
+                && !prev.wasWrite()
+                && !mode.isWrite()
+                && prev.imageLayout() == mode.imageLayout()) {
             return new ResourceState(
                     prev.stageMask() | mode.stageMask(),
                     prev.accessMask() | mode.accessMask(),
                     mode.imageLayout(),
                     false,
-                    null
-            );
+                    null);
         }
-        if (prev != null && prev.concurrentWriteMode() != null
-                && prev.concurrentWriteMode() == mode && prev.imageLayout() == mode.imageLayout()) {
+        if (prev != null
+                && prev.concurrentWriteMode() != null
+                && prev.concurrentWriteMode() == mode
+                && prev.imageLayout() == mode.imageLayout()) {
             return new ResourceState(
                     prev.stageMask() | mode.stageMask(),
                     prev.accessMask() | mode.accessMask(),
                     mode.imageLayout(),
                     true,
-                    mode
-            );
+                    mode);
         }
         return new ResourceState(
                 mode.stageMask(),
                 mode.accessMask(),
                 mode.imageLayout(),
                 mode.isWrite(),
-                mode.isConcurrentWrite() ? mode : null
-        );
+                mode.isConcurrentWrite() ? mode : null);
     }
 
     private static ResourceSpec resolveSpec(String name, Map<String, ResourceSpec> specs) {

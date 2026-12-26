@@ -1,20 +1,19 @@
 package dev.voxelc.core.arena;
 
-import dev.voxelc.schema.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.PrimId;
-import dev.voxelc.schema.layout.SectionMetaLayout;
-import dev.voxelc.testutil.FakeDynamicQuadRingBackend;
-import dev.voxelc.testutil.RecordingArenaPoolBackend;
-import org.junit.jupiter.api.Test;
-
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.util.List;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.voxelc.core.layout.PrimId;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.SectionMetaLayout;
+import dev.voxelc.testutil.FakeDynamicQuadRingBackend;
+import dev.voxelc.testutil.RecordingArenaPoolBackend;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.List;
+import org.junit.jupiter.api.Test;
 
 class ArenaSystemTest {
 
@@ -52,12 +51,12 @@ class ArenaSystemTest {
         assertFalse(ArenaEvictionHelper.shouldRetain(false, 20, 32, 16));
         assertTrue(ArenaEvictionHelper.shouldRetain(false, 16, 32, 16));
 
-        var candidates = List.of(
-                new ArenaEvictionHelper.ResidentCandidate<>("inFrustumOld", true, 1L, 30),
-                new ArenaEvictionHelper.ResidentCandidate<>("outNearOld", false, 5L, 10),
-                new ArenaEvictionHelper.ResidentCandidate<>("outFarOld", false, 5L, 25),
-                new ArenaEvictionHelper.ResidentCandidate<>("outOlder", false, 2L, 8)
-        );
+        var candidates =
+                List.of(
+                        new ArenaEvictionHelper.ResidentCandidate<>("inFrustumOld", true, 1L, 30),
+                        new ArenaEvictionHelper.ResidentCandidate<>("outNearOld", false, 5L, 10),
+                        new ArenaEvictionHelper.ResidentCandidate<>("outFarOld", false, 5L, 25),
+                        new ArenaEvictionHelper.ResidentCandidate<>("outOlder", false, 2L, 8));
         var sorted = candidates.stream().sorted(ArenaEvictionHelper.evictionOrder()).toList();
         assertEquals("outOlder", sorted.get(0).key());
         assertEquals("outFarOld", sorted.get(1).key());
@@ -68,7 +67,8 @@ class ArenaSystemTest {
     @Test
     void vmaRegionArenaAllocates9PoolsEnforces16384CeilingReusesSlotAndHandlesZeroQuads() {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(
+                IllegalArgumentException.class,
                 () -> new VmaRegionArena(backend, 1024, PrimId.MAX_RESIDENT_SECTIONS + 1));
 
         VmaRegionArena arena = new VmaRegionArena(backend, 64, 4);
@@ -84,32 +84,39 @@ class ArenaSystemTest {
         ByteBuffer quads = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer empty = ByteBuffer.allocate(0).order(ByteOrder.LITTLE_ENDIAN);
 
-        var first = arena.uploadSection(SectionUploadPayload.builder(key, 1L, _ -> true, _ -> 1)
-                .voxelQuads(quads, 2)
-                .generalQuads(empty, 0)
-                .lightGrid(empty)
-                .biomePalette(empty)
-                .build());
+        var first =
+                arena.uploadSection(
+                        SectionUploadPayload.builder(key, 1L, _ -> true, _ -> 1)
+                                .voxelQuads(quads, 2)
+                                .generalQuads(empty, 0)
+                                .lightGrid(empty)
+                                .biomePalette(empty)
+                                .build());
         assertEquals(0, first.sectionSlot());
         assertEquals(2, first.voxelQuadCount());
         assertEquals(0, first.generalQuadOffset());
         assertEquals(0, first.generalQuadCount());
 
-        // COW N+3 re-upload allocates a fresh sectionSlot and defers freeing old slot until frameIndex + 3
-        var second = arena.uploadSection(SectionUploadPayload.builder(key, 2L, _ -> true, _ -> 1)
-                .voxelQuads(empty, 0)
-                .generalQuads(empty, 0)
-                .lightGrid(empty)
-                .biomePalette(empty)
-                .hasTranslucent(true)
-                .build());
-        assertTrue(first.sectionSlot() != second.sectionSlot(),
+        // COW N+3 re-upload allocates a fresh sectionSlot and defers freeing old slot until
+        // frameIndex + 3
+        var second =
+                arena.uploadSection(
+                        SectionUploadPayload.builder(key, 2L, _ -> true, _ -> 1)
+                                .voxelQuads(empty, 0)
+                                .generalQuads(empty, 0)
+                                .lightGrid(empty)
+                                .biomePalette(empty)
+                                .hasTranslucent(true)
+                                .build());
+        assertTrue(
+                first.sectionSlot() != second.sectionSlot(),
                 "COW N+3 re-upload must allocate a new ownerSlot while old slot remains readable for in-flight GPU frames");
         assertEquals(1, arena.deferredFreePendingCount());
         assertEquals(0, second.voxelQuadOffset());
         assertEquals(0, second.voxelQuadCount());
 
-        // Eviction removes from CPU residency immediately and retires GPU SectionMeta at frameIndex + 3
+        // Eviction removes from CPU residency immediately and retires GPU SectionMeta at frameIndex
+        // + 3
         arena.evictSection(key);
         assertEquals(0, arena.residentCount());
         assertEquals(2, arena.deferredFreePendingCount());
@@ -136,10 +143,28 @@ class ArenaSystemTest {
 
         // Frame 1: append 2 quads, rollback 2nd -> only 1 quad (80B) uploaded to ring slot 1
         ring.beginFrame(1);
-        var quad = new GeneralQuadLayout.GeneralQuad(
-                1f, 2f, 3f, 0, 1f, 0f, 0f, 0xFFFFFFFF, 0f, 1f, 0f, 0,
-                0f, 0f, 1f, 0f, 0f, 1f, 1, 0
-        );
+        var quad =
+                new GeneralQuadLayout.GeneralQuad(
+                        1f,
+                        2f,
+                        3f,
+                        0,
+                        1f,
+                        0f,
+                        0f,
+                        0xFFFFFFFF,
+                        0f,
+                        1f,
+                        0f,
+                        0,
+                        0f,
+                        0f,
+                        1f,
+                        0f,
+                        0f,
+                        1f,
+                        1,
+                        0);
         assertEquals(0, ring.appendQuad(quad));
         assertEquals(1, ring.appendQuad(quad));
         ring.rollbackLastQuad();

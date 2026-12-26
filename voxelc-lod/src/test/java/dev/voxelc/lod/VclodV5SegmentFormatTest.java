@@ -47,7 +47,8 @@ final class VclodV5SegmentFormatTest {
         int recLen = (int) VclodV5SegmentFormat.totalRecordBytes(16);
         ByteBuffer rec = ByteBuffer.allocate(recLen).order(ByteOrder.LITTLE_ENDIAN);
         VclodV5SegmentFormat.writeDeferredPrefixMetadata(rec, 0, pageKey, 16);
-        assertNull(VclodV5SegmentFormat.readRecordPrefix(rec, 0),
+        assertNull(
+                VclodV5SegmentFormat.readRecordPrefix(rec, 0),
                 "Record must stay invisible until trailing CRC32 and RECORD_MAGIC are committed last");
         for (int i = 0; i < VclodV5Codec.HEADER_BYTES + 16; i++) {
             rec.put(VclodV5SegmentFormat.RECORD_PREFIX_BYTES + i, (byte) (i + 3));
@@ -71,6 +72,7 @@ final class VclodV5SegmentFormatTest {
 
         VclodV5SegmentFormat.writeRecordPrefix(buf, 4, pageKey, 64);
         buf.limit(12);
-        assertNull(VclodV5SegmentFormat.readRecordPrefix(buf, 4), "Must respect ByteBuffer.limit()");
+        assertNull(
+                VclodV5SegmentFormat.readRecordPrefix(buf, 4), "Must respect ByteBuffer.limit()");
     }
 }

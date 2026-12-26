@@ -8,7 +8,6 @@ import dev.voxelc.compiler.api.ShaderReflection;
 import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.compiler.cache.ShaderCacheKey;
-
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -23,9 +22,9 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Shared two-level (in-process L1 + persistent on-disk L2) Slang compiler for test suites.
  *
- * <p>Avoids creating redundant {@code GlobalSession} instances and recompiling unchanged
- * {@code .slang} passes across test classes and Gradle invocations. Persists compiled artifacts
- * under {@code .gradle/voxelc-test-shader-cache} (override with {@code -Dvoxelc.test.shaderCacheDir=...})
+ * <p>Avoids creating redundant {@code GlobalSession} instances and recompiling unchanged {@code
+ * .slang} passes across test classes and Gradle invocations. Persists compiled artifacts under
+ * {@code .gradle/voxelc-test-shader-cache} (override with {@code -Dvoxelc.test.shaderCacheDir=...})
  * and can be bypassed with {@code -Dvoxelc.test.shaderCache=false}.
  */
 public final class SharedTestShaderCompiler {
@@ -35,8 +34,7 @@ public final class SharedTestShaderCompiler {
     private static final String DEFAULT_RESOURCE_ROOT = "assets/voxelc/shaders/";
     private static final String TEST_GPU_IDENTITY = "test-shared";
 
-    private SharedTestShaderCompiler() {
-    }
+    private SharedTestShaderCompiler() {}
 
     /**
      * Returns whether test shader caching is enabled ({@code true} by default).
@@ -57,16 +55,19 @@ public final class SharedTestShaderCompiler {
         if (configured != null && !configured.isBlank()) {
             return Path.of(configured).toAbsolutePath().normalize();
         }
-        return findRepoRoot().resolve(".gradle/voxelc-test-shader-cache").toAbsolutePath().normalize();
+        return findRepoRoot()
+                .resolve(".gradle/voxelc-test-shader-cache")
+                .toAbsolutePath()
+                .normalize();
     }
 
     /**
      * Returns a {@link ShaderCompilerBackend} backed by the shared L1/L2 test cache (or a fresh
      * uncached {@link RefuxSlangBackend} when {@code -Dvoxelc.test.shaderCache=false}).
      *
-     * <p>When caching is enabled, {@link ShaderCompilerBackend#close()} on the returned handle is
-     * a no-op so {@code try-with-resources} blocks in individual tests do not tear down the
-     * shared JVM singleton.
+     * <p>When caching is enabled, {@link ShaderCompilerBackend#close()} on the returned handle is a
+     * no-op so {@code try-with-resources} blocks in individual tests do not tear down the shared
+     * JVM singleton.
      *
      * @return compiler backend handle
      */
@@ -94,7 +95,8 @@ public final class SharedTestShaderCompiler {
     private static final class SharedState {
         private final ShaderArtifactCache diskCache;
         private final RefuxSlangBackend delegate;
-        private final ConcurrentHashMap<String, CompiledArtifact> l1Cache = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<String, CompiledArtifact> l1Cache =
+                new ConcurrentHashMap<>();
         private final Object compileLock = new Object();
         private final ShaderCompilerBackend handle;
 
@@ -104,12 +106,15 @@ public final class SharedTestShaderCompiler {
             } catch (IOException ex) {
                 throw new UncheckedIOException("Failed to initialize shared test shader cache", ex);
             }
-            this.delegate = new RefuxSlangBackend(
-                    SharedTestShaderCompiler.class.getClassLoader(),
-                    DEFAULT_RESOURCE_ROOT,
-                    diskCache,
-                    TEST_GPU_IDENTITY);
-            Runtime.getRuntime().addShutdownHook(new Thread(delegate::close, "VoxelC-TestShaderCache-Shutdown"));
+            this.delegate =
+                    new RefuxSlangBackend(
+                            SharedTestShaderCompiler.class.getClassLoader(),
+                            DEFAULT_RESOURCE_ROOT,
+                            diskCache,
+                            TEST_GPU_IDENTITY);
+            Runtime.getRuntime()
+                    .addShutdownHook(
+                            new Thread(delegate::close, "VoxelC-TestShaderCache-Shutdown"));
             this.handle = new NonClosingCachedBackend(this);
         }
 
@@ -139,21 +144,25 @@ public final class SharedTestShaderCompiler {
         private CompiledArtifact compileInlineCached(CompileRequest request) {
             ShaderCompileOptions opts = request.options();
             String baseDigest = delegate.baseSourceDigest();
-            String inlineDigest = ShaderCacheKey.sha256Hex(
-                    request.inlineSource() + "|" + (baseDigest != null ? baseDigest : "none"));
-            ShaderCacheKey key = ShaderCacheKey.forArtifact(
-                    delegate.compilerVersionTag(),
-                    opts.target().name(),
-                    opts.profile(),
-                    opts.capabilities(),
-                    opts.defines(),
-                    inlineDigest,
-                    opts.overlay().contentDigest(),
-                    TEST_GPU_IDENTITY,
-                    "inline/" + request.moduleName(),
-                    request.entryPoint(),
-                    opts.optimizationLevel().name(),
-                    opts.matrixLayout().name());
+            String inlineDigest =
+                    ShaderCacheKey.sha256Hex(
+                            request.inlineSource()
+                                    + "|"
+                                    + (baseDigest != null ? baseDigest : "none"));
+            ShaderCacheKey key =
+                    ShaderCacheKey.forArtifact(
+                            delegate.compilerVersionTag(),
+                            opts.target().name(),
+                            opts.profile(),
+                            opts.capabilities(),
+                            opts.defines(),
+                            inlineDigest,
+                            opts.overlay().contentDigest(),
+                            TEST_GPU_IDENTITY,
+                            "inline/" + request.moduleName(),
+                            request.entryPoint(),
+                            opts.optimizationLevel().name(),
+                            opts.matrixLayout().name());
             var fromDisk = diskCache.loadShader(key);
             if (fromDisk.isPresent()) {
                 return new CompiledArtifact(
@@ -189,17 +198,27 @@ public final class SharedTestShaderCompiler {
             ShaderCompileOptions opts = request.options();
             StringBuilder sb = new StringBuilder(256);
             sb.append(request.moduleName())
-                    .append('|').append(request.entryPoint())
-                    .append('|').append(request.stage() != null ? request.stage().name() : "auto")
-                    .append('|').append(opts.target().name())
-                    .append('|').append(opts.profile())
-                    .append('|').append(opts.optimizationLevel().name())
-                    .append('|').append(opts.matrixLayout().name())
-                    .append('|').append(String.join(",", opts.capabilities()))
-                    .append('|').append(opts.overlay().contentDigest())
-                    .append('|').append(request.inlineSource() != null
-                            ? ShaderCacheKey.sha256Hex(request.inlineSource())
-                            : "classpath");
+                    .append('|')
+                    .append(request.entryPoint())
+                    .append('|')
+                    .append(request.stage() != null ? request.stage().name() : "auto")
+                    .append('|')
+                    .append(opts.target().name())
+                    .append('|')
+                    .append(opts.profile())
+                    .append('|')
+                    .append(opts.optimizationLevel().name())
+                    .append('|')
+                    .append(opts.matrixLayout().name())
+                    .append('|')
+                    .append(String.join(",", opts.capabilities()))
+                    .append('|')
+                    .append(opts.overlay().contentDigest())
+                    .append('|')
+                    .append(
+                            request.inlineSource() != null
+                                    ? ShaderCacheKey.sha256Hex(request.inlineSource())
+                                    : "classpath");
             for (Map.Entry<String, String> e : new TreeMap<>(opts.defines()).entrySet()) {
                 sb.append('|').append(e.getKey()).append('=').append(e.getValue());
             }

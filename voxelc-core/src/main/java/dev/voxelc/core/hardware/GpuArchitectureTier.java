@@ -1,12 +1,9 @@
 package dev.voxelc.core.hardware;
 
+import java.util.Locale;
 import org.lwjgl.vulkan.VK10;
 
-import java.util.Locale;
-
-/**
- * Classified GPU rasterization architecture tier driving adaptive Nanite/Larrabee tuning.
- */
+/** Classified GPU rasterization architecture tier driving adaptive Nanite/Larrabee tuning. */
 public enum GpuArchitectureTier {
     TBDR,
     IMR_DISCRETE,
@@ -21,9 +18,9 @@ public enum GpuArchitectureTier {
     /**
      * Classifies a Vulkan physical device into its architecture tier.
      *
-     * @param vendorId     PCI vendor identifier
+     * @param vendorId PCI vendor identifier
      * @param vkDeviceType Vulkan {@code VkPhysicalDeviceType} enum value
-     * @param deviceName   reported device name (may be {@code null})
+     * @param deviceName reported device name (may be {@code null})
      * @return classified architecture tier
      */
     public static GpuArchitectureTier classify(int vendorId, int vkDeviceType, String deviceName) {

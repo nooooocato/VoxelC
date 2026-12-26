@@ -7,35 +7,35 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSyntaxException;
 import dev.voxelc.api.SpriteCompressionProfile;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Immutable 3-tier layered semantic JSON configuration for VoxelC's texture pipeline.
  *
  * <p>Precedence order during resolution:
+ *
  * <ol>
- *   <li>{@link Defaults} resolution thresholds and cutout defaults</li>
- *   <li>Wildcard {@code overrides} (entries containing {@code '*'} or {@code '?'})</li>
- *   <li>Exact single-sprite overrides (exact entries in {@code overrides} or {@code exactOverrides})</li>
+ *   <li>{@link Defaults} resolution thresholds and cutout defaults
+ *   <li>Wildcard {@code overrides} (entries containing {@code '*'} or {@code '?'})
+ *   <li>Exact single-sprite overrides (exact entries in {@code overrides} or {@code
+ *       exactOverrides})
  * </ol>
  *
- * @param defaultSettings   Tier 1 resolution-threshold and macro-block defaults
+ * @param defaultSettings Tier 1 resolution-threshold and macro-block defaults
  * @param wildcardOverrides Tier 2 wildcard glob overrides evaluated in declaration order
- * @param exactOverrides    Tier 3 exact single-sprite key overrides
+ * @param exactOverrides Tier 3 exact single-sprite key overrides
  */
 public record TextureRuleConfig(
         Defaults defaultSettings,
         List<RuleOverride> wildcardOverrides,
-        Map<String, RuleOverride> exactOverrides
-) {
+        Map<String, RuleOverride> exactOverrides) {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(TextureRuleConfig.class);
 
@@ -44,21 +44,25 @@ public record TextureRuleConfig(
 
     public TextureRuleConfig {
         Objects.requireNonNull(defaultSettings, "defaultSettings");
-        wildcardOverrides = List.copyOf(Objects.requireNonNull(wildcardOverrides, "wildcardOverrides"));
+        wildcardOverrides =
+                List.copyOf(Objects.requireNonNull(wildcardOverrides, "wildcardOverrides"));
         exactOverrides = Map.copyOf(Objects.requireNonNull(exactOverrides, "exactOverrides"));
     }
 
     /**
      * Tier 1 global defaults governing resolution thresholds and macro-block cutout baking.
      *
-     * @param losslessMaxRes            maximum sprite dimension ({@code max(w, h)}) kept {@link SpriteCompressionProfile#LOSSLESS}
-     * @param highResColorProfile       default color compression profile for sprites exceeding {@code losslessMaxRes}
-     * @param cutoutAlphaProfile        default standalone alpha profile for high-res cutout sprites
-     * @param macroBlockEnabled         whether macro-block baking is enabled globally for cutouts
-     * @param macroBlockEnabledMinRes   minimum sprite dimension ({@code max(w, h)}) required to enable macro-block masks
-     * @param macroBlockCellSize        default macro-block cell edge length in texels ({@code >= 1})
+     * @param losslessMaxRes maximum sprite dimension ({@code max(w, h)}) kept {@link
+     *     SpriteCompressionProfile#LOSSLESS}
+     * @param highResColorProfile default color compression profile for sprites exceeding {@code
+     *     losslessMaxRes}
+     * @param cutoutAlphaProfile default standalone alpha profile for high-res cutout sprites
+     * @param macroBlockEnabled whether macro-block baking is enabled globally for cutouts
+     * @param macroBlockEnabledMinRes minimum sprite dimension ({@code max(w, h)}) required to
+     *     enable macro-block masks
+     * @param macroBlockCellSize default macro-block cell edge length in texels ({@code >= 1})
      * @param macroBlockMaxMipThreshold default maximum analytic mip level for macro-block culling
-     * @param alphaCutoff               default cutout alpha threshold in {@code (0, 1]}
+     * @param alphaCutoff default cutout alpha threshold in {@code (0, 1]}
      */
     public record Defaults(
             int losslessMaxRes,
@@ -68,23 +72,26 @@ public record TextureRuleConfig(
             int macroBlockEnabledMinRes,
             int macroBlockCellSize,
             int macroBlockMaxMipThreshold,
-            float alphaCutoff
-    ) {
-        /** Built-in default rule set: {@code <= 32} lossless, {@code > 32} UASTC, {@code 8x8} macro-blocks. */
-        public static final Defaults STANDARD = new Defaults(
-                32,
-                SpriteCompressionProfile.UASTC,
-                SpriteCompressionProfile.UASTC,
-                true,
-                16,
-                8,
-                1,
-                0.5f
-        );
+            float alphaCutoff) {
+        /**
+         * Built-in default rule set: {@code <= 32} lossless, {@code > 32} UASTC, {@code 8x8}
+         * macro-blocks.
+         */
+        public static final Defaults STANDARD =
+                new Defaults(
+                        32,
+                        SpriteCompressionProfile.UASTC,
+                        SpriteCompressionProfile.UASTC,
+                        true,
+                        16,
+                        8,
+                        1,
+                        0.5f);
 
         public Defaults {
             if (losslessMaxRes < 0) {
-                throw new IllegalArgumentException("losslessMaxRes must be >= 0, got " + losslessMaxRes);
+                throw new IllegalArgumentException(
+                        "losslessMaxRes must be >= 0, got " + losslessMaxRes);
             }
             Objects.requireNonNull(highResColorProfile, "highResColorProfile");
             Objects.requireNonNull(cutoutAlphaProfile, "cutoutAlphaProfile");
@@ -93,14 +100,16 @@ public record TextureRuleConfig(
                         "macroBlockEnabledMinRes must be >= 1, got " + macroBlockEnabledMinRes);
             }
             if (macroBlockCellSize < 1) {
-                throw new IllegalArgumentException("macroBlockCellSize must be >= 1, got " + macroBlockCellSize);
+                throw new IllegalArgumentException(
+                        "macroBlockCellSize must be >= 1, got " + macroBlockCellSize);
             }
             if (macroBlockMaxMipThreshold < 0) {
                 throw new IllegalArgumentException(
                         "macroBlockMaxMipThreshold must be >= 0, got " + macroBlockMaxMipThreshold);
             }
             if (!Float.isFinite(alphaCutoff) || alphaCutoff <= 0.0f || alphaCutoff > 1.0f) {
-                throw new IllegalArgumentException("alphaCutoff must be in (0, 1], got " + alphaCutoff);
+                throw new IllegalArgumentException(
+                        "alphaCutoff must be in (0, 1], got " + alphaCutoff);
             }
         }
     }
@@ -109,14 +118,15 @@ public record TextureRuleConfig(
      * Partial override applied at Tier 2 (wildcard glob) or Tier 3 (exact single-sprite match).
      * {@code null} fields inherit from lower-precedence tiers.
      *
-     * @param match                     glob pattern or exact sprite key
-     * @param colorProfile              optional color compression profile override
-     * @param alphaProfile              optional cutout alpha compression profile override
-     * @param macroBlockEnabled         optional macro-block enable toggle
-     * @param macroBlockCellSize        optional macro-block cell size override ({@code >= 1})
-     * @param macroBlockMaxMipThreshold optional macro-block max mip threshold override ({@code >= 0})
-     * @param alphaCutoff               optional alpha cutoff override in {@code (0, 1]}
-     * @param debugTargetOverride       optional hardware target override for diagnostics
+     * @param match glob pattern or exact sprite key
+     * @param colorProfile optional color compression profile override
+     * @param alphaProfile optional cutout alpha compression profile override
+     * @param macroBlockEnabled optional macro-block enable toggle
+     * @param macroBlockCellSize optional macro-block cell size override ({@code >= 1})
+     * @param macroBlockMaxMipThreshold optional macro-block max mip threshold override ({@code >=
+     *     0})
+     * @param alphaCutoff optional alpha cutoff override in {@code (0, 1]}
+     * @param debugTargetOverride optional hardware target override for diagnostics
      */
     public record RuleOverride(
             String match,
@@ -126,29 +136,36 @@ public record TextureRuleConfig(
             Integer macroBlockCellSize,
             Integer macroBlockMaxMipThreshold,
             Float alphaCutoff,
-            String debugTargetOverride
-    ) {
+            String debugTargetOverride) {
         public RuleOverride {
             Objects.requireNonNull(match, "match");
             if (match.isBlank()) {
                 throw new IllegalArgumentException("Override match pattern must not be blank");
             }
             if (macroBlockCellSize != null && macroBlockCellSize < 1) {
-                throw new IllegalArgumentException("macroBlockCellSize must be >= 1, got " + macroBlockCellSize);
+                throw new IllegalArgumentException(
+                        "macroBlockCellSize must be >= 1, got " + macroBlockCellSize);
             }
             if (macroBlockMaxMipThreshold != null && macroBlockMaxMipThreshold < 0) {
                 throw new IllegalArgumentException(
                         "macroBlockMaxMipThreshold must be >= 0, got " + macroBlockMaxMipThreshold);
             }
-            if (alphaCutoff != null && (!Float.isFinite(alphaCutoff) || alphaCutoff <= 0.0f || alphaCutoff > 1.0f)) {
-                throw new IllegalArgumentException("alphaCutoff must be in (0, 1], got " + alphaCutoff);
+            if (alphaCutoff != null
+                    && (!Float.isFinite(alphaCutoff)
+                            || alphaCutoff <= 0.0f
+                            || alphaCutoff > 1.0f)) {
+                throw new IllegalArgumentException(
+                        "alphaCutoff must be in (0, 1], got " + alphaCutoff);
             }
             if (debugTargetOverride != null && debugTargetOverride.isBlank()) {
                 debugTargetOverride = null;
             }
         }
 
-        /** Returns {@code true} if {@link #match()} contains wildcard characters ({@code '*'} or {@code '?'}). */
+        /**
+         * Returns {@code true} if {@link #match()} contains wildcard characters ({@code '*'} or
+         * {@code '?'}).
+         */
         public boolean isWildcard() {
             return match.indexOf('*') >= 0 || match.indexOf('?') >= 0;
         }
@@ -203,7 +220,8 @@ public record TextureRuleConfig(
             for (Map.Entry<String, JsonElement> entry : exactMap.entrySet()) {
                 String spriteKey = entry.getKey();
                 JsonObject obj = requireObject(entry.getValue(), "exactOverrides." + spriteKey);
-                RuleOverride override = parseOverrideFields(spriteKey, obj, "exactOverrides." + spriteKey);
+                RuleOverride override =
+                        parseOverrideFields(spriteKey, obj, "exactOverrides." + spriteKey);
                 exacts.put(spriteKey, override);
             }
         }
@@ -238,24 +256,35 @@ public record TextureRuleConfig(
         Defaults base = Defaults.STANDARD;
 
         int losslessMaxRes = optionalInt(obj, "losslessMaxRes", base.losslessMaxRes(), "defaults");
-        SpriteCompressionProfile highRes = optionalProfile(
-                obj, "highResColorProfile", base.highResColorProfile(), "defaults");
-        SpriteCompressionProfile cutoutAlpha = optionalProfile(
-                obj, "cutoutAlphaProfile", base.cutoutAlphaProfile(), "defaults");
+        SpriteCompressionProfile highRes =
+                optionalProfile(obj, "highResColorProfile", base.highResColorProfile(), "defaults");
+        SpriteCompressionProfile cutoutAlpha =
+                optionalProfile(obj, "cutoutAlphaProfile", base.cutoutAlphaProfile(), "defaults");
         float alphaCutoff = optionalFloat(obj, "alphaCutoff", base.alphaCutoff(), "defaults");
 
-        boolean macroEnabled = optionalBool(obj, "macroBlockEnabled", base.macroBlockEnabled(), "defaults");
-        int macroMinRes = optionalInt(obj, "macroBlockEnabledMinRes", base.macroBlockEnabledMinRes(), "defaults");
-        int macroCellSize = optionalInt(obj, "macroBlockCellSize", base.macroBlockCellSize(), "defaults");
-        int macroMaxMip = optionalInt(obj, "macroBlockMaxMipThreshold", base.macroBlockMaxMipThreshold(), "defaults");
+        boolean macroEnabled =
+                optionalBool(obj, "macroBlockEnabled", base.macroBlockEnabled(), "defaults");
+        int macroMinRes =
+                optionalInt(
+                        obj, "macroBlockEnabledMinRes", base.macroBlockEnabledMinRes(), "defaults");
+        int macroCellSize =
+                optionalInt(obj, "macroBlockCellSize", base.macroBlockCellSize(), "defaults");
+        int macroMaxMip =
+                optionalInt(
+                        obj,
+                        "macroBlockMaxMipThreshold",
+                        base.macroBlockMaxMipThreshold(),
+                        "defaults");
 
         JsonElement macroRaw = obj.get("macroBlock");
         if (macroRaw != null && !macroRaw.isJsonNull()) {
             JsonObject macroObj = requireObject(macroRaw, "defaults.macroBlock");
             macroEnabled = optionalBool(macroObj, "enabled", macroEnabled, "defaults.macroBlock");
-            macroMinRes = optionalInt(macroObj, "enabledMinRes", macroMinRes, "defaults.macroBlock");
+            macroMinRes =
+                    optionalInt(macroObj, "enabledMinRes", macroMinRes, "defaults.macroBlock");
             macroCellSize = optionalInt(macroObj, "cellSize", macroCellSize, "defaults.macroBlock");
-            macroMaxMip = optionalInt(macroObj, "maxMipThreshold", macroMaxMip, "defaults.macroBlock");
+            macroMaxMip =
+                    optionalInt(macroObj, "maxMipThreshold", macroMaxMip, "defaults.macroBlock");
         }
 
         return new Defaults(
@@ -266,8 +295,7 @@ public record TextureRuleConfig(
                 macroMinRes,
                 macroCellSize,
                 macroMaxMip,
-                alphaCutoff
-        );
+                alphaCutoff);
     }
 
     private static RuleOverride parseOverrideFields(String match, JsonObject obj, String path) {
@@ -284,13 +312,28 @@ public record TextureRuleConfig(
             JsonObject macroObj = requireObject(macroRaw, path + ".macroBlock");
             Boolean nestedEnabled = optionalNullableBool(macroObj, "enabled", path + ".macroBlock");
             Integer nestedCell = optionalNullableInt(macroObj, "cellSize", path + ".macroBlock");
-            Integer nestedMaxMip = optionalNullableInt(macroObj, "maxMipThreshold", path + ".macroBlock");
-            if (nestedEnabled != null) { macroEnabled = nestedEnabled; }
-            if (nestedCell != null) { macroCell = nestedCell; }
-            if (nestedMaxMip != null) { macroMaxMip = nestedMaxMip; }
+            Integer nestedMaxMip =
+                    optionalNullableInt(macroObj, "maxMipThreshold", path + ".macroBlock");
+            if (nestedEnabled != null) {
+                macroEnabled = nestedEnabled;
+            }
+            if (nestedCell != null) {
+                macroCell = nestedCell;
+            }
+            if (nestedMaxMip != null) {
+                macroMaxMip = nestedMaxMip;
+            }
         }
 
-        return new RuleOverride(match, color, alpha, macroEnabled, macroCell, macroMaxMip, alphaCutoff, debugTarget);
+        return new RuleOverride(
+                match,
+                color,
+                alpha,
+                macroEnabled,
+                macroCell,
+                macroMaxMip,
+                alphaCutoff,
+                debugTarget);
     }
 
     private static JsonObject requireObject(JsonElement raw, String path) {
@@ -316,15 +359,21 @@ public record TextureRuleConfig(
 
     private static String optionalNullableString(JsonObject obj, String key, String path) {
         JsonElement raw = obj.get(key);
-        if (raw == null || raw.isJsonNull()) { return null; }
-        if (raw instanceof JsonPrimitive p && p.isString()) { return p.getAsString(); }
+        if (raw == null || raw.isJsonNull()) {
+            return null;
+        }
+        if (raw instanceof JsonPrimitive p && p.isString()) {
+            return p.getAsString();
+        }
         throw new IllegalArgumentException(path + "." + key + " must be a string");
     }
 
     private static SpriteCompressionProfile optionalProfile(
             JsonObject obj, String key, SpriteCompressionProfile fallback, String path) {
         JsonElement raw = obj.get(key);
-        if (raw == null || raw.isJsonNull()) { return fallback; }
+        if (raw == null || raw.isJsonNull()) {
+            return fallback;
+        }
         if (!(raw instanceof JsonPrimitive p && p.isString())) {
             throw new IllegalArgumentException(path + "." + key + " must be a profile string");
         }
@@ -333,8 +382,14 @@ public record TextureRuleConfig(
             return SpriteCompressionProfile.valueOf(s.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException(
-                    "Invalid compression profile '" + s + "' at " + path + "." + key
-                            + " (expected LOSSLESS, UASTC, or ETC1S)", e);
+                    "Invalid compression profile '"
+                            + s
+                            + "' at "
+                            + path
+                            + "."
+                            + key
+                            + " (expected LOSSLESS, UASTC, or ETC1S)",
+                    e);
         }
     }
 
@@ -345,8 +400,12 @@ public record TextureRuleConfig(
 
     private static Boolean optionalNullableBool(JsonObject obj, String key, String path) {
         JsonElement raw = obj.get(key);
-        if (raw == null || raw.isJsonNull()) { return null; }
-        if (raw instanceof JsonPrimitive p && p.isBoolean()) { return p.getAsBoolean(); }
+        if (raw == null || raw.isJsonNull()) {
+            return null;
+        }
+        if (raw instanceof JsonPrimitive p && p.isBoolean()) {
+            return p.getAsBoolean();
+        }
         throw new IllegalArgumentException(path + "." + key + " must be a boolean");
     }
 
@@ -357,7 +416,9 @@ public record TextureRuleConfig(
 
     private static Integer optionalNullableInt(JsonObject obj, String key, String path) {
         JsonElement raw = obj.get(key);
-        if (raw == null || raw.isJsonNull()) { return null; }
+        if (raw == null || raw.isJsonNull()) {
+            return null;
+        }
         if (raw instanceof JsonPrimitive p && p.isNumber()) {
             String text = p.getAsString();
             if (text.indexOf('.') < 0 && text.indexOf('e') < 0 && text.indexOf('E') < 0) {
@@ -378,8 +439,12 @@ public record TextureRuleConfig(
 
     private static Float optionalNullableFloat(JsonObject obj, String key, String path) {
         JsonElement raw = obj.get(key);
-        if (raw == null || raw.isJsonNull()) { return null; }
-        if (raw instanceof JsonPrimitive p && p.isNumber()) { return p.getAsFloat(); }
+        if (raw == null || raw.isJsonNull()) {
+            return null;
+        }
+        if (raw instanceof JsonPrimitive p && p.isNumber()) {
+            return p.getAsFloat();
+        }
         throw new IllegalArgumentException(path + "." + key + " must be a number");
     }
 }

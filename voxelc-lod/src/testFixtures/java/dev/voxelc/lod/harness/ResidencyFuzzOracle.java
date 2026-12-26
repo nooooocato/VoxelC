@@ -19,11 +19,11 @@ public final class ResidencyFuzzOracle {
     private static final int MAX_SAMPLE_VIOLATIONS = 24;
     private static final int BANG_BANG_WINDOW_FRAMES = 2;
 
-    private ResidencyFuzzOracle() {
-    }
+    private ResidencyFuzzOracle() {}
 
     /** Executes the standard 10,000-frame seeded residency soak against {@code driver}. */
-    public static ResidencyFuzzVerdict runStandardSoak(long seed, ResidencyControllerDriver driver) {
+    public static ResidencyFuzzVerdict runStandardSoak(
+            long seed, ResidencyControllerDriver driver) {
         List<TimelineFrame> timeline = ResidencyTimelineGenerator.generateStandardSoak(seed);
         InMemoryHorizonArenaOracle arena = new InMemoryHorizonArenaOracle();
         return run(seed, timeline, arena, driver);
@@ -73,7 +73,8 @@ public final class ResidencyFuzzOracle {
             if (frame.forcedCapacityBurst()) {
                 long spikeQuads = (long) (arena.capacities().voxelQuadCapacity() * 0.45);
                 int spikeSlots = (int) (arena.capacities().sectionSlotsCapacity() * 0.45);
-                arena.setForcedCapacityBurst(true, (int) Math.min(Integer.MAX_VALUE, spikeQuads), spikeSlots);
+                arena.setForcedCapacityBurst(
+                        true, (int) Math.min(Integer.MAX_VALUE, spikeQuads), spikeSlots);
             } else {
                 arena.setForcedCapacityBurst(false, 0, 0);
             }
@@ -95,16 +96,24 @@ public final class ResidencyFuzzOracle {
 
             // Audit hysteresis unlock & rapid pause/unpause bang-bang oscillation
             if (prevPaused && !paused) {
-                boolean unlockAllowed = prePressure.pEvict() <= ResidencyFuzzVerdict.UNLOCK_P_EVICT_MAX
-                        && prePressure.pAdmit() < ResidencyFuzzVerdict.UNLOCK_P_ADMIT_MAX;
+                boolean unlockAllowed =
+                        prePressure.pEvict() <= ResidencyFuzzVerdict.UNLOCK_P_EVICT_MAX
+                                && prePressure.pAdmit() < ResidencyFuzzVerdict.UNLOCK_P_ADMIT_MAX;
                 if (!unlockAllowed) {
                     bangBangCycles++;
-                    addSample(samples, frame.frameIndex(), String.format(Locale.ROOT,
-                            "hysteresis_unlock_violation(pEvict=%.3f,pAdmit=%.3f)",
-                            prePressure.pEvict(), prePressure.pAdmit()));
+                    addSample(
+                            samples,
+                            frame.frameIndex(),
+                            String.format(
+                                    Locale.ROOT,
+                                    "hysteresis_unlock_violation(pEvict=%.3f,pAdmit=%.3f)",
+                                    prePressure.pEvict(),
+                                    prePressure.pAdmit()));
                 }
                 lastPauseTransitionFrame = frame.frameIndex();
-            } else if (!prevPaused && paused && (frame.frameIndex() - lastPauseTransitionFrame) <= BANG_BANG_WINDOW_FRAMES
+            } else if (!prevPaused
+                    && paused
+                    && (frame.frameIndex() - lastPauseTransitionFrame) <= BANG_BANG_WINDOW_FRAMES
                     && !frame.forcedCapacityBurst()) {
                 bangBangCycles++;
                 addSample(samples, frame.frameIndex(), "bang_bang_re_pause");
@@ -115,7 +124,9 @@ public final class ResidencyFuzzOracle {
             for (long diskKey : outcome.diskBoundKeys()) {
                 if ((diskKey & PackedNodeKey.TIER_BITS) != 0L) {
                     unstrippedTierViolations++;
-                    addSample(samples, frame.frameIndex(),
+                    addSample(
+                            samples,
+                            frame.frameIndex(),
                             "unstripped_tier_key(tier=" + PackedNodeKey.tier(diskKey) + ")");
                 }
             }
@@ -124,8 +135,14 @@ public final class ResidencyFuzzOracle {
             int curOverCap = arena.overCapacityViolationCount();
             if (curOverCap > prevOverCapCount || pEvict > 1.0) {
                 oomCount++;
-                addSample(samples, frame.frameIndex(), String.format(Locale.ROOT,
-                        "pool_oom(pEvict=%.3f,overCap=%d)", pEvict, curOverCap));
+                addSample(
+                        samples,
+                        frame.frameIndex(),
+                        String.format(
+                                Locale.ROOT,
+                                "pool_oom(pEvict=%.3f,overCap=%d)",
+                                pEvict,
+                                curOverCap));
             }
             prevOverCapCount = curOverCap;
 
@@ -133,10 +150,14 @@ public final class ResidencyFuzzOracle {
             int frameOverlaps = arena.countActiveSpatialOverlaps();
             if (frameOverlaps > 0) {
                 overlapCount += frameOverlaps;
-                addSample(samples, frame.frameIndex(), "spatial_overlap(count=" + frameOverlaps + ")");
+                addSample(
+                        samples,
+                        frame.frameIndex(),
+                        "spatial_overlap(count=" + frameOverlaps + ")");
             }
 
-            // Audit horizon coverage holes (strictly skip frame 0 cold reset only if caller populates on frame 0)
+            // Audit horizon coverage holes (strictly skip frame 0 cold reset only if caller
+            // populates on frame 0)
             int frameHoles = 0;
             for (long colKey : frame.requiredHorizonColumns()) {
                 int cx = TimelineFrame.unpackColumnX(colKey);
@@ -161,7 +182,10 @@ public final class ResidencyFuzzOracle {
             }
             if (frameGhosts > 0) {
                 ghostEmptyResurrections += frameGhosts;
-                addSample(samples, frame.frameIndex(), "ghost_empty_resurrection(count=" + frameGhosts + ")");
+                addSample(
+                        samples,
+                        frame.frameIndex(),
+                        "ghost_empty_resurrection(count=" + frameGhosts + ")");
             }
         }
 

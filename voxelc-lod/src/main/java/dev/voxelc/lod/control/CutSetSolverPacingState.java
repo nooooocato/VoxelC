@@ -8,87 +8,181 @@ import java.util.List;
  *
  * <p>Eliminates redundant full-cache sweeps on smooth moving frames without delaying urgent L0
  * precedence, RD-edge hole closure, or high-pressure coarsening:
+ *
  * <ul>
  *   <li>Skips {@code reconcileL0Precedence} in O(1) whenever {@code l0Mask.mutationVersion()} and
- *       {@code cache.mutationVersion()} are unchanged and no prior urgent RD-edge work remains.</li>
+ *       {@code cache.mutationVersion()} are unchanged and no prior urgent RD-edge work remains.
  *   <li>Gates full-cache {@code collectCoarsenCandidates} to {@code >= 4.0 m} camera movement,
- *       every {@code 8} moving frames, {@code pEvict >= 0.70}, zoom/radii change, or truncated retry.</li>
- *   <li>Gates full-cache {@code admitPacedRefinements} to {@code >= 2.0 m} camera movement,
- *       every {@code 4} moving frames, {@code dataRevision}/cache/zoom/radii change, or pending retry.</li>
+ *       every {@code 8} moving frames, {@code pEvict >= 0.70}, zoom/radii change, or truncated
+ *       retry.
+ *   <li>Gates full-cache {@code admitPacedRefinements} to {@code >= 2.0 m} camera movement, every
+ *       {@code 4} moving frames, {@code dataRevision}/cache/zoom/radii change, or pending retry.
  *   <li>Enforces a {@code 450 us} soft Render-Thread budget on non-urgent Phase 3/6 sweeps while
- *       never starving urgent Phase 1/2/5 safety paths.</li>
+ *       never starving urgent Phase 1/2/5 safety paths.
  * </ul>
  */
 public final class CutSetSolverPacingState {
 
     /** Default soft Render-Thread time budget ({@code 450 us}) for non-urgent Phase 3/6 scans. */
     static final long DEFAULT_SOFT_NON_URGENT_BUDGET_NANOS = 450_000L;
-    /** Max resident nodes inspected per frame during cruise rolling {@code admitPacedRefinements} scan. */
+
+    /**
+     * Max resident nodes inspected per frame during cruise rolling {@code admitPacedRefinements}
+     * scan.
+     */
     static final int MAX_REFINE_SCAN_PER_FRAME = 768;
-    /** Expanded refine slice during sprint flight ({@code >= 35 m/s}) bounded by {@link #REFINE_SCAN_BUDGET_NANOS}. */
+
+    /**
+     * Expanded refine slice during sprint flight ({@code >= 35 m/s}) bounded by {@link
+     * #REFINE_SCAN_BUDGET_NANOS}.
+     */
     static final int SPRINT_REFINE_SCAN_PER_FRAME = 3_072;
-    /** Dedicated per-frame scan cap over compact {@code ACTIVE SUPER} ({@code L2..L4}) nodes before optional {@code fine1m}. */
+
+    /**
+     * Dedicated per-frame scan cap over compact {@code ACTIVE SUPER} ({@code L2..L4}) nodes before
+     * optional {@code fine1m}.
+     */
     static final int MAX_ACTIVE_SUPER_SCAN_PER_FRAME = 1_024;
+
     /** Expanded {@code ACTIVE SUPER} scan cap during sprint flight ({@code >= 35 m/s}). */
     static final int SPRINT_ACTIVE_SUPER_SCAN_PER_FRAME = 4_096;
-    /** Max resident nodes inspected per frame during cruise rolling {@code collectCoarsenCandidates} scan. */
+
+    /**
+     * Max resident nodes inspected per frame during cruise rolling {@code collectCoarsenCandidates}
+     * scan.
+     */
     static final int MAX_COARSEN_SCAN_PER_FRAME = 1_024;
-    /** Expanded coarsen slice during sprint flight ({@code >= 35 m/s}) bounded by {@link #COARSEN_SCAN_BUDGET_NANOS}. */
+
+    /**
+     * Expanded coarsen slice during sprint flight ({@code >= 35 m/s}) bounded by {@link
+     * #COARSEN_SCAN_BUDGET_NANOS}.
+     */
     static final int SPRINT_COARSEN_SCAN_PER_FRAME = 4_096;
+
     /** Dedicated Render-Thread time cap ({@code 150 us}) for rolling refine candidate scanning. */
     static final long REFINE_SCAN_BUDGET_NANOS = 150_000L;
+
     /** Dedicated Render-Thread time cap ({@code 250 us}) for committing grouped refinements. */
     static final long REFINE_COMMIT_BUDGET_NANOS = 250_000L;
+
     /** Dedicated Render-Thread time cap ({@code 150 us}) for rolling coarsen candidate scanning. */
     static final long COARSEN_SCAN_BUDGET_NANOS = 150_000L;
+
     /** Dedicated Render-Thread time cap ({@code 200 us}) for committing 0-B coarsen transitions. */
     static final long COARSEN_COMMIT_BUDGET_NANOS = 200_000L;
-    /** Dedicated Render-Thread time cap ({@code 100 us}) for incremental dormant super-node dataRev sweeps. */
+
+    /**
+     * Dedicated Render-Thread time cap ({@code 100 us}) for incremental dormant super-node dataRev
+     * sweeps.
+     */
     static final long DORMANT_RECONCILE_BUDGET_NANOS = 100_000L;
-    /** Dedicated Render-Thread time cap ({@code 80 us}) for rolling {@code DERIVED -> NATIVE} upgrade slices. */
+
+    /**
+     * Dedicated Render-Thread time cap ({@code 80 us}) for rolling {@code DERIVED -> NATIVE}
+     * upgrade slices.
+     */
     static final long DERIVED_UPGRADE_BUDGET_NANOS = 80_000L;
-    /** Minimum guaranteed structural scan floor ({@code 50 us}) when warm deadline expired before refine scan. */
+
+    /**
+     * Minimum guaranteed structural scan floor ({@code 50 us}) when warm deadline expired before
+     * refine scan.
+     */
     static final long EXPIRED_REFINE_SCAN_FLOOR_NANOS = 50_000L;
-    /** Bounded probe ceiling ({@code 80 us}) for committing >= 1 structural refine group after warm deadline expiry. */
+
+    /**
+     * Bounded probe ceiling ({@code 80 us}) for committing >= 1 structural refine group after warm
+     * deadline expiry.
+     */
     static final long EXPIRED_REFINE_COMMIT_FLOOR_NANOS = 80_000L;
-    /** Consecutive deadline-deferred refine frames before unlocking one bounded anti-livelock forward-progress pass. */
+
+    /**
+     * Consecutive deadline-deferred refine frames before unlocking one bounded anti-livelock
+     * forward-progress pass.
+     */
     static final int MAX_CONSECUTIVE_REFINE_BUDGET_DEFERRALS = 3;
-    /** Shared total warm-frame solve ceiling ({@code 220 us}) across all non-urgent phases combined. */
+
+    /**
+     * Shared total warm-frame solve ceiling ({@code 220 us}) across all non-urgent phases combined.
+     */
     public static final long MAX_SHARED_WARM_SOLVE_BUDGET_NANOS = 220_000L;
-    /** Shared total post-teleport grace solve ceiling ({@code 1000 us}) preventing multi-ms teleport spikes without starving VVL catchup. */
+
+    /**
+     * Shared total post-teleport grace solve ceiling ({@code 1000 us}) preventing multi-ms teleport
+     * spikes without starving VVL catchup.
+     */
     public static final long MAX_TELEPORT_SOLVE_BUDGET_NANOS = 1_000_000L;
-    /** Minimum guaranteed scan budget ({@code 100 us}) for mandatory ring refinement during fast flight. */
+
+    /**
+     * Minimum guaranteed scan budget ({@code 100 us}) for mandatory ring refinement during fast
+     * flight.
+     */
     static final long FAST_FLIGHT_MIN_REFINE_SCAN_BUDGET_NANOS = 100_000L;
-    /** Minimum guaranteed commit budget ({@code 120 us}) for mandatory ring refinement during fast flight. */
+
+    /**
+     * Minimum guaranteed commit budget ({@code 120 us}) for mandatory ring refinement during fast
+     * flight.
+     */
     static final long FAST_FLIGHT_MIN_REFINE_COMMIT_BUDGET_NANOS = 120_000L;
+
     /** Calm-cruise 2-phase solver split across alternating {@code SOLVER_ONLY} ticks. */
     public enum CruiseSolverPhase {
-        /** Full unsplit solver (bootstrap, teleport, pressure, {@code >= 38 m/s} flight, {@code > 64} retained, tests). */
+        /**
+         * Full unsplit solver (bootstrap, teleport, pressure, {@code >= 38 m/s} flight, {@code >
+         * 64} retained, tests).
+         */
         FULL,
-        /** Calm cruise Phase A (chunk crossing / even solver tick): coarsen + urgent backfill + roots, skip non-urgent refine. */
+        /**
+         * Calm cruise Phase A (chunk crossing / even solver tick): coarsen + urgent backfill +
+         * roots, skip non-urgent refine.
+         */
         COARSEN_AND_HANDOFF,
-        /** Calm cruise Phase B (odd solver tick, 2 frames later): urgent backfill + refine + retention, skip non-urgent coarsen. */
+        /**
+         * Calm cruise Phase B (odd solver tick, 2 frames later): urgent backfill + refine +
+         * retention, skip non-urgent coarsen.
+         */
         REFINE_AND_RETENTION,
-        /** Atomic L0-mask precedence & urgent RD-edge reconciliation only (calm SNAPSHOT_ONLY frames; skips non-urgent coarsen/refine/roots). */
+        /**
+         * Atomic L0-mask precedence & urgent RD-edge reconciliation only (calm SNAPSHOT_ONLY
+         * frames; skips non-urgent coarsen/refine/roots).
+         */
         L0_MASK_RECONCILE_ONLY
     }
 
-    /** Max Phase-6 horizon uploads emitted per warm cruise frame (1 atomic structural group may still exceed). */
+    /**
+     * Max Phase-6 horizon uploads emitted per warm cruise frame (1 atomic structural group may
+     * still exceed).
+     */
     static final int WARM_CRUISE_PHASE6_UPLOAD_CAP = 24;
+
     /** Max Phase-6 horizon uploads emitted per calm interleaved {@code SOLVER_ONLY} cruise tick. */
     static final int WARM_INTERLEAVE_CRUISE_PHASE6_UPLOAD_CAP = 6;
-    /** Max Phase-6 horizon uploads emitted per warm sprint/zoom frame (90 m/s fastFlight headroom without RT bursts). */
+
+    /**
+     * Max Phase-6 horizon uploads emitted per warm sprint/zoom frame (90 m/s fastFlight headroom
+     * without RT bursts).
+     */
     static final int WARM_SPRINT_PHASE6_UPLOAD_CAP = 48;
-    /** Max {@code DERIVED -> NATIVE} COW upgrades emitted per calm interleaved {@code SOLVER_ONLY} cruise tick. */
+
+    /**
+     * Max {@code DERIVED -> NATIVE} COW upgrades emitted per calm interleaved {@code SOLVER_ONLY}
+     * cruise tick.
+     */
     static final int WARM_INTERLEAVE_CRUISE_DERIVED_UPGRADE_CAP = 4;
+
     /** Max optional {@code L1_1M} fine-detail upgrades emitted per warm cruise frame. */
     static final int WARM_CRUISE_FINE1M_UPLOAD_CAP = 4;
-    /** Max optional {@code L1_1M} fine-detail upgrades emitted per calm interleaved {@code SOLVER_ONLY} cruise tick. */
+
+    /**
+     * Max optional {@code L1_1M} fine-detail upgrades emitted per calm interleaved {@code
+     * SOLVER_ONLY} cruise tick.
+     */
     static final int WARM_INTERLEAVE_CRUISE_FINE1M_UPLOAD_CAP = 2;
+
     /** Max optional {@code L1_1M} fine-detail upgrades emitted per warm sprint frame. */
     static final int WARM_SPRINT_FINE1M_UPLOAD_CAP = 8;
+
     private static final double COARSEN_MIN_MOVE_SQ = 16.0; // 4.0 m
-    private static final double REFINE_MIN_MOVE_SQ = 4.0;   // 2.0 m
+    private static final double REFINE_MIN_MOVE_SQ = 4.0; // 2.0 m
     private static final double FAST_FLIGHT_STEP_METERS = 2.0;
     private static final double SPRINT_FLIGHT_STEP_METERS = 4.0;
     private static final double FAST_FLIGHT_WINDOW_METERS = 2.4;
@@ -102,7 +196,8 @@ public final class CutSetSolverPacingState {
     private boolean warmStrictDeadlineEnabled;
     private CruiseSolverPhase cruiseSolverPhase = CruiseSolverPhase.FULL;
 
-    // Flight velocity detector: prefers FPS-invariant wall-clock speed from host when provided (< 0 falls back to deterministic frame-window detector for pure-JDK tests).
+    // Flight velocity detector: prefers FPS-invariant wall-clock speed from host when provided (< 0
+    // falls back to deterministic frame-window detector for pure-JDK tests).
     private double hostHorizSpeedMps = -1.0;
     private boolean hasPrevFramePos;
     private double prevFrameCamX;
@@ -150,7 +245,8 @@ public final class CutSetSolverPacingState {
     private boolean hasSuperRefreshState;
     private long lastSuperRefreshDataRevision;
 
-    // Rolling DERIVED -> NATIVE upgrade state (O(1) skip when readableDataVersion & derived count unchanged)
+    // Rolling DERIVED -> NATIVE upgrade state (O(1) skip when readableDataVersion & derived count
+    // unchanged)
     private long lastDerivedUpgradeReadableVer = Long.MIN_VALUE;
     private int lastDerivedUpgradeCount = -1;
     private int derivedUpgradeCursor;
@@ -272,7 +368,10 @@ public final class CutSetSolverPacingState {
         refineBudgetDeferredThisSweep = false;
     }
 
-    /** Binds an FPS-invariant wall-clock horizontal speed (m/s) from the host ({@code < 0} restores frame-window fallback). */
+    /**
+     * Binds an FPS-invariant wall-clock horizontal speed (m/s) from the host ({@code < 0} restores
+     * frame-window fallback).
+     */
     public void setHostHorizSpeedMps(double speedMps) {
         this.hostHorizSpeedMps = Double.isFinite(speedMps) ? speedMps : -1.0;
     }
@@ -286,10 +385,13 @@ public final class CutSetSolverPacingState {
             sprintFlightHoldFrames--;
         }
         if (hostHorizSpeedMps >= 0.0) {
-            double stepDist = hasPrevFramePos
-                    ? Math.hypot(camera.camX() - prevFrameCamX, camera.camZ() - prevFrameCamZ)
-                    : 0.0;
-            if (stepDist >= SPRINT_FLIGHT_STEP_METERS || hostHorizSpeedMps >= HOST_SPRINT_FLIGHT_SPEED_MPS) {
+            double stepDist =
+                    hasPrevFramePos
+                            ? Math.hypot(
+                                    camera.camX() - prevFrameCamX, camera.camZ() - prevFrameCamZ)
+                            : 0.0;
+            if (stepDist >= SPRINT_FLIGHT_STEP_METERS
+                    || hostHorizSpeedMps >= HOST_SPRINT_FLIGHT_SPEED_MPS) {
                 sprintFlightHoldFrames = Math.max(sprintFlightHoldFrames, 32);
                 fastFlightHoldFrames = Math.max(fastFlightHoldFrames, 32);
             } else if (hostHorizSpeedMps >= HOST_FAST_FLIGHT_SPEED_MPS) {
@@ -335,7 +437,10 @@ public final class CutSetSolverPacingState {
         return fastFlightHoldFrames > 0;
     }
 
-    /** Fast-flight deadline/scan override is active only in unsplit {@link CruiseSolverPhase#FULL} mode. */
+    /**
+     * Fast-flight deadline/scan override is active only in unsplit {@link CruiseSolverPhase#FULL}
+     * mode.
+     */
     boolean isFastFlightBudgetOverrideActive() {
         return cruiseSolverPhase == CruiseSolverPhase.FULL && fastFlightHoldFrames > 0;
     }
@@ -344,12 +449,17 @@ public final class CutSetSolverPacingState {
         return sprintFlightHoldFrames > 0;
     }
 
-    /** Sprint scan/upload expansion is active only in unsplit {@link CruiseSolverPhase#FULL} mode. */
+    /**
+     * Sprint scan/upload expansion is active only in unsplit {@link CruiseSolverPhase#FULL} mode.
+     */
     boolean isSprintFlightBudgetOverrideActive() {
         return cruiseSolverPhase == CruiseSolverPhase.FULL && sprintFlightHoldFrames > 0;
     }
 
-    /** Configures the active calm-cruise 2-phase split mode ({@code null} defaults to {@link CruiseSolverPhase#FULL}). */
+    /**
+     * Configures the active calm-cruise 2-phase split mode ({@code null} defaults to {@link
+     * CruiseSolverPhase#FULL}).
+     */
     void setCruiseSolverPhase(CruiseSolverPhase phase) {
         this.cruiseSolverPhase = phase != null ? phase : CruiseSolverPhase.FULL;
     }
@@ -363,19 +473,27 @@ public final class CutSetSolverPacingState {
     }
 
     long coarsenScanBudgetNanos() {
-        return softNonUrgentBudgetNanos > 0L ? Math.min(COARSEN_SCAN_BUDGET_NANOS, softNonUrgentBudgetNanos) : 0L;
+        return softNonUrgentBudgetNanos > 0L
+                ? Math.min(COARSEN_SCAN_BUDGET_NANOS, softNonUrgentBudgetNanos)
+                : 0L;
     }
 
     long coarsenCommitBudgetNanos() {
-        return softNonUrgentBudgetNanos > 0L ? Math.min(COARSEN_COMMIT_BUDGET_NANOS, softNonUrgentBudgetNanos) : 0L;
+        return softNonUrgentBudgetNanos > 0L
+                ? Math.min(COARSEN_COMMIT_BUDGET_NANOS, softNonUrgentBudgetNanos)
+                : 0L;
     }
 
     long refineScanBudgetNanos() {
-        return softNonUrgentBudgetNanos > 0L ? Math.min(REFINE_SCAN_BUDGET_NANOS, softNonUrgentBudgetNanos) : 0L;
+        return softNonUrgentBudgetNanos > 0L
+                ? Math.min(REFINE_SCAN_BUDGET_NANOS, softNonUrgentBudgetNanos)
+                : 0L;
     }
 
     long refineCommitBudgetNanos() {
-        return softNonUrgentBudgetNanos > 0L ? Math.min(REFINE_COMMIT_BUDGET_NANOS, softNonUrgentBudgetNanos) : 0L;
+        return softNonUrgentBudgetNanos > 0L
+                ? Math.min(REFINE_COMMIT_BUDGET_NANOS, softNonUrgentBudgetNanos)
+                : 0L;
     }
 
     /**
@@ -389,15 +507,19 @@ public final class CutSetSolverPacingState {
         return solveStartNanos + softNonUrgentBudgetNanos;
     }
 
-    /** Enables or disables the shared warm-frame total solve deadline (active on warm non-bootstrap frames). */
+    /**
+     * Enables or disables the shared warm-frame total solve deadline (active on warm non-bootstrap
+     * frames).
+     */
     void setWarmStrictDeadlineEnabled(boolean enabled) {
         this.warmStrictDeadlineEnabled = enabled;
     }
 
     /**
-     * Returns the effective nanosecond budget for a non-urgent phase under {@code solveDeadlineNanos}:
-     * {@code 0L} when unbounded, {@code -1L} when the shared frame budget is already exhausted,
-     * otherwise a positive cap bounded by both {@code phaseCapNanos} and remaining frame budget.
+     * Returns the effective nanosecond budget for a non-urgent phase under {@code
+     * solveDeadlineNanos}: {@code 0L} when unbounded, {@code -1L} when the shared frame budget is
+     * already exhausted, otherwise a positive cap bounded by both {@code phaseCapNanos} and
+     * remaining frame budget.
      */
     long remainingPhaseBudgetNanos(long solveDeadlineNanos, long phaseCapNanos) {
         if (solveDeadlineNanos <= 0L) {
@@ -419,7 +541,8 @@ public final class CutSetSolverPacingState {
             }
             return 0;
         }
-        boolean newRev = readableVer > 0L ? (readableVer != lastDormantReadableVer) : dataRevisionChanged;
+        boolean newRev =
+                readableVer > 0L ? (readableVer != lastDormantReadableVer) : dataRevisionChanged;
         if (newRev) {
             if (readableVer > 0L) {
                 lastDormantReadableVer = readableVer;
@@ -462,14 +585,17 @@ public final class CutSetSolverPacingState {
             }
             return 0;
         }
-        if (readableVer > 0L && readableVer == lastDerivedUpgradeReadableVer
-                && totalDerived == lastDerivedUpgradeCount && derivedUpgradeRemaining == 0) {
+        if (readableVer > 0L
+                && readableVer == lastDerivedUpgradeReadableVer
+                && totalDerived == lastDerivedUpgradeCount
+                && derivedUpgradeRemaining == 0) {
             return 0;
         }
-        boolean restart = readableVer <= 0L
-                || readableVer != lastDerivedUpgradeReadableVer
-                || totalDerived != lastDerivedUpgradeCount
-                || (dataRevisionChanged && readableVer == 0L);
+        boolean restart =
+                readableVer <= 0L
+                        || readableVer != lastDerivedUpgradeReadableVer
+                        || totalDerived != lastDerivedUpgradeCount
+                        || (dataRevisionChanged && readableVer == 0L);
         if (restart) {
             derivedUpgradeRemaining = totalDerived;
             if (derivedUpgradeCursor >= totalDerived) {
@@ -512,9 +638,10 @@ public final class CutSetSolverPacingState {
     }
 
     long effectiveRefineCommitBudgetNanos(long solveDeadlineNanos, boolean fastFlight) {
-        long budget = solveDeadlineNanos > 0L
-                ? remainingPhaseBudgetNanos(solveDeadlineNanos, refineCommitBudgetNanos())
-                : refineCommitBudgetNanos();
+        long budget =
+                solveDeadlineNanos > 0L
+                        ? remainingPhaseBudgetNanos(solveDeadlineNanos, refineCommitBudgetNanos())
+                        : refineCommitBudgetNanos();
         if (fastFlight && budget < FAST_FLIGHT_MIN_REFINE_COMMIT_BUDGET_NANOS) {
             return FAST_FLIGHT_MIN_REFINE_COMMIT_BUDGET_NANOS;
         }
@@ -535,7 +662,8 @@ public final class CutSetSolverPacingState {
         return cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY;
     }
 
-    boolean shouldStopRefineCommit(long commitBudgetNs, long commitStartNs, int structuralCommitted, boolean zoomActive) {
+    boolean shouldStopRefineCommit(
+            long commitBudgetNs, long commitStartNs, int structuralCommitted, boolean zoomActive) {
         if (commitBudgetNs == 0L) {
             return false;
         }
@@ -572,11 +700,15 @@ public final class CutSetSolverPacingState {
     }
 
     int maxCoarsenScanPerFrame() {
-        return isSprintFlightBudgetOverrideActive() ? SPRINT_COARSEN_SCAN_PER_FRAME : MAX_COARSEN_SCAN_PER_FRAME;
+        return isSprintFlightBudgetOverrideActive()
+                ? SPRINT_COARSEN_SCAN_PER_FRAME
+                : MAX_COARSEN_SCAN_PER_FRAME;
     }
 
     int maxRefineScanPerFrame() {
-        return isSprintFlightBudgetOverrideActive() ? SPRINT_REFINE_SCAN_PER_FRAME : MAX_REFINE_SCAN_PER_FRAME;
+        return isSprintFlightBudgetOverrideActive()
+                ? SPRINT_REFINE_SCAN_PER_FRAME
+                : MAX_REFINE_SCAN_PER_FRAME;
     }
 
     int coarsenCursor() {
@@ -615,7 +747,8 @@ public final class CutSetSolverPacingState {
             return 0;
         }
         dormantCoarsenDoneInCycle = false;
-        if (dormantCoarsenRemainingInCycle <= 0 || dormantCoarsenRemainingInCycle > totalDormantSupers) {
+        if (dormantCoarsenRemainingInCycle <= 0
+                || dormantCoarsenRemainingInCycle > totalDormantSupers) {
             dormantCoarsenRemainingInCycle = totalDormantSupers;
         }
         return Math.min(cap, dormantCoarsenRemainingInCycle);
@@ -703,9 +836,10 @@ public final class CutSetSolverPacingState {
             superRefineDoneInCycle = true;
             return 0;
         }
-        int cap = isSprintFlightBudgetOverrideActive()
-                ? SPRINT_ACTIVE_SUPER_SCAN_PER_FRAME
-                : MAX_ACTIVE_SUPER_SCAN_PER_FRAME;
+        int cap =
+                isSprintFlightBudgetOverrideActive()
+                        ? SPRINT_ACTIVE_SUPER_SCAN_PER_FRAME
+                        : MAX_ACTIVE_SUPER_SCAN_PER_FRAME;
         if (forceFullScan) {
             superRefineDoneInCycle = false;
             superRefineRemainingInCycle = totalActiveSupers;
@@ -778,7 +912,8 @@ public final class CutSetSolverPacingState {
     /**
      * Populates {@code out4} with {@code [unionMinCx, unionMaxCx, unionMinCz, unionMaxCz]} covering
      * both the current live {@code L0} AABB and the previous reconcile's {@code L0} AABB so newly
-     * evicted boundary columns are always reconciled. Returns {@code false} when bounds are unavailable.
+     * evicted boundary columns are always reconciled. Returns {@code false} when bounds are
+     * unavailable.
      */
     boolean populateUnionL0Aabb(ColumnEmptyMaskView mask, int[] out4) {
         if (!mask.hasLiveL0Bounds() || !hasPrevL0Bounds) {
@@ -830,7 +965,10 @@ public final class CutSetSolverPacingState {
         return skippedMissingFine1mLookups;
     }
 
-    /** Configures the soft non-urgent RT time budget in nanoseconds ({@code <= 0} disables budget cap). */
+    /**
+     * Configures the soft non-urgent RT time budget in nanoseconds ({@code <= 0} disables budget
+     * cap).
+     */
     void setSoftNonUrgentBudgetNanos(long budgetNanos) {
         this.softNonUrgentBudgetNanos = budgetNanos;
     }
@@ -848,7 +986,9 @@ public final class CutSetSolverPacingState {
     }
 
     boolean hasIncrementalL0Baseline(ColumnEmptyMaskView mask) {
-        return hasL0ReconcileState && mask == lastL0MaskInstance && mask instanceof ColumnEmptyMaskTable;
+        return hasL0ReconcileState
+                && mask == lastL0MaskInstance
+                && mask instanceof ColumnEmptyMaskTable;
     }
 
     PrimitiveLongHashSet acquireHideSet() {
@@ -890,7 +1030,10 @@ public final class CutSetSolverPacingState {
         return refineDesiredScratch;
     }
 
-    /** Caps per-frame Phase-6 admission budget on warm non-bootstrap frames so GPU upload bursts stay bounded. */
+    /**
+     * Caps per-frame Phase-6 admission budget on warm non-bootstrap frames so GPU upload bursts
+     * stay bounded.
+     */
     int capWarmPhase6Budget(int budget, long solveDeadlineNanos, boolean zoomActive) {
         if (cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY) {
             return 0;
@@ -909,7 +1052,10 @@ public final class CutSetSolverPacingState {
         return Math.min(budget, cap);
     }
 
-    /** Caps {@code DERIVED -> NATIVE} COW upgrades on calm interleaved cruise ticks while leaving {@code FULL} uncapped. */
+    /**
+     * Caps {@code DERIVED -> NATIVE} COW upgrades on calm interleaved cruise ticks while leaving
+     * {@code FULL} uncapped.
+     */
     int maxDerivedUpgradesPerFrame(int defaultCap) {
         if (cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY) {
             return 0;
@@ -919,7 +1065,10 @@ public final class CutSetSolverPacingState {
                 : defaultCap;
     }
 
-    /** Caps optional {@code L1_1M} fine-detail uploads per warm frame while leaving bootstrap/zoom uncapped. */
+    /**
+     * Caps optional {@code L1_1M} fine-detail uploads per warm frame while leaving bootstrap/zoom
+     * uncapped.
+     */
     int warmFine1mUploadCap(long solveDeadlineNanos, boolean zoomActive) {
         if (solveDeadlineNanos <= 0L || zoomActive) {
             return Integer.MAX_VALUE;
@@ -927,24 +1076,33 @@ public final class CutSetSolverPacingState {
         if (cruiseSolverPhase != CruiseSolverPhase.FULL) {
             return WARM_INTERLEAVE_CRUISE_FINE1M_UPLOAD_CAP;
         }
-        return isSprintFlightBudgetOverrideActive() ? WARM_SPRINT_FINE1M_UPLOAD_CAP : WARM_CRUISE_FINE1M_UPLOAD_CAP;
+        return isSprintFlightBudgetOverrideActive()
+                ? WARM_SPRINT_FINE1M_UPLOAD_CAP
+                : WARM_CRUISE_FINE1M_UPLOAD_CAP;
     }
 
-    /** Defers non-urgent refinement on calm Phase-A ticks or when the shared warm solve deadline is already exhausted. */
+    /**
+     * Defers non-urgent refinement on calm Phase-A ticks or when the shared warm solve deadline is
+     * already exhausted.
+     */
     boolean shouldDeferRefineForCruisePhaseOrBudget(
             boolean zoomActive,
             boolean hadPhase6RootUploads,
             int currentUploadCount,
             long solveStartNanos,
             long solveDeadlineNanos) {
-        if (!zoomActive && (cruiseSolverPhase == CruiseSolverPhase.COARSEN_AND_HANDOFF
-                || cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY)) {
+        if (!zoomActive
+                && (cruiseSolverPhase == CruiseSolverPhase.COARSEN_AND_HANDOFF
+                        || cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY)) {
             markRefineDeferred();
             cruisePhaseDeferredRefines++;
             return true;
         }
-        if (!zoomActive && !isFastFlightBudgetOverrideActive()
-                && ((hadPhase6RootUploads && currentUploadCount >= 16 && isNonUrgentBudgetExceeded(solveStartNanos))
+        if (!zoomActive
+                && !isFastFlightBudgetOverrideActive()
+                && ((hadPhase6RootUploads
+                                && currentUploadCount >= 16
+                                && isNonUrgentBudgetExceeded(solveStartNanos))
                         || (solveDeadlineNanos > 0L && System.nanoTime() >= solveDeadlineNanos))) {
             if (currentUploadCount == 0 && isRefineBudgetStarved()) {
                 return false;
@@ -1012,17 +1170,22 @@ public final class CutSetSolverPacingState {
             long readableVer,
             boolean dataRevisionChanged,
             boolean phase1RetiredAny) {
-        boolean effectiveDataChange = (readableVer != lastL0ReadableVer)
-                || (dataRevisionChanged && readableVer == 0L);
-        if (!hasL0ReconcileState || effectiveDataChange || phase1RetiredAny
-                || lastL0HadUrgentRdEdge || dormantDataRevRemaining > 0) {
+        boolean effectiveDataChange =
+                (readableVer != lastL0ReadableVer) || (dataRevisionChanged && readableVer == 0L);
+        if (!hasL0ReconcileState
+                || effectiveDataChange
+                || phase1RetiredAny
+                || lastL0HadUrgentRdEdge
+                || dormantDataRevRemaining > 0) {
             return false;
         }
         if (mask != lastL0MaskInstance) {
             return false;
         }
         long maskVer = mask.mutationVersion();
-        if (mask != ColumnEmptyMaskView.EMPTY && !(mask instanceof ColumnEmptyMaskTable) && maskVer == 0L) {
+        if (mask != ColumnEmptyMaskView.EMPTY
+                && !(mask instanceof ColumnEmptyMaskTable)
+                && maskVer == 0L) {
             // Anonymous test stubs returning default 0L mutationVersion must never be skipped.
             return false;
         }
@@ -1069,7 +1232,10 @@ public final class CutSetSolverPacingState {
         }
     }
 
-    /** Returns {@code true} when Phase 4 super-node in-place refresh should inspect resident super-nodes. */
+    /**
+     * Returns {@code true} when Phase 4 super-node in-place refresh should inspect resident
+     * super-nodes.
+     */
     boolean shouldRefreshUpdatedSuperNodes(long dataRev, boolean dataRevisionChanged) {
         if (cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY || !dataRevisionChanged) {
             return false;
@@ -1089,7 +1255,10 @@ public final class CutSetSolverPacingState {
         }
     }
 
-    /** Returns {@code true} when rolling/full {@code collectCoarsenCandidates} should execute this frame. */
+    /**
+     * Returns {@code true} when rolling/full {@code collectCoarsenCandidates} should execute this
+     * frame.
+     */
     boolean shouldRunFullCoarsenSweep(
             LodDesiredField.CameraFieldInput camera,
             LodDesiredField.BaselineRingRadii radii,
@@ -1097,31 +1266,39 @@ public final class CutSetSolverPacingState {
         return shouldRunFullCoarsenSweep(camera, radii, directive, false);
     }
 
-    /** Returns {@code true} when rolling/full {@code collectCoarsenCandidates} should execute this frame. */
+    /**
+     * Returns {@code true} when rolling/full {@code collectCoarsenCandidates} should execute this
+     * frame.
+     */
     boolean shouldRunFullCoarsenSweep(
             LodDesiredField.CameraFieldInput camera,
             LodDesiredField.BaselineRingRadii radii,
             DualWatermarkPressureController.ControlDirective directive,
             boolean hasZoomCleanup) {
-        boolean urgentCoarsen = directive.targetRetireSlots() > 0
-                || directive.admissionPaused()
-                || camera.zoomActive()
-                || lastCoarsenZoomActive
-                || hasZoomCleanup;
+        boolean urgentCoarsen =
+                directive.targetRetireSlots() > 0
+                        || directive.admissionPaused()
+                        || camera.zoomActive()
+                        || lastCoarsenZoomActive
+                        || hasZoomCleanup;
         if ((cruiseSolverPhase == CruiseSolverPhase.REFINE_AND_RETENTION
-                || cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY) && !urgentCoarsen) {
+                        || cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY)
+                && !urgentCoarsen) {
             skippedCoarsenSweeps++;
             return false;
         }
-        boolean freshTrigger = !hasCoarsenState
-                || urgentCoarsen
-                || computeRadiiHash(camera, radii) != lastCoarsenRadiiHash;
+        boolean freshTrigger =
+                !hasCoarsenState
+                        || urgentCoarsen
+                        || computeRadiiHash(camera, radii) != lastCoarsenRadiiHash;
         if (!freshTrigger) {
-            double distSq = horizMoveSq(camera.camX(), camera.camZ(), lastCoarsenCamX, lastCoarsenCamZ);
+            double distSq =
+                    horizMoveSq(camera.camX(), camera.camZ(), lastCoarsenCamX, lastCoarsenCamZ);
             double dy = Math.abs(camera.camY() - lastCoarsenCamY);
             if (distSq >= COARSEN_MIN_MOVE_SQ || dy >= 4.0) {
                 freshTrigger = true;
-            } else if ((distSq > 0.0 || dy > 0.0) && ++framesSinceLastCoarsen >= COARSEN_MAX_SKIP_FRAMES) {
+            } else if ((distSq > 0.0 || dy > 0.0)
+                    && ++framesSinceLastCoarsen >= COARSEN_MAX_SKIP_FRAMES) {
                 freshTrigger = true;
             }
         }
@@ -1158,7 +1335,10 @@ public final class CutSetSolverPacingState {
         framesSinceLastCoarsen = 0;
     }
 
-    /** Returns {@code true} when rolling/full {@code admitPacedRefinements} should execute this frame. */
+    /**
+     * Returns {@code true} when rolling/full {@code admitPacedRefinements} should execute this
+     * frame.
+     */
     boolean shouldRunPacedRefineSweep(
             LodDesiredField.CameraFieldInput camera,
             LodDesiredField.BaselineRingRadii radii,
@@ -1166,25 +1346,30 @@ public final class CutSetSolverPacingState {
             long readableVer,
             boolean dataRevisionChanged,
             boolean hadPhase6RootUploads) {
-        boolean effectiveDataChange = (readableVer != lastRefineReadableVer)
-                || (dataRevisionChanged && readableVer == 0L);
-        boolean freshTrigger = !hasRefineState
-                || effectiveDataChange
-                || hadPhase6RootUploads
-                || camera.zoomActive()
-                || lastRefineZoomActive
-                || computeRadiiHash(camera, radii) != lastRefineRadiiHash;
+        boolean effectiveDataChange =
+                (readableVer != lastRefineReadableVer)
+                        || (dataRevisionChanged && readableVer == 0L);
+        boolean freshTrigger =
+                !hasRefineState
+                        || effectiveDataChange
+                        || hadPhase6RootUploads
+                        || camera.zoomActive()
+                        || lastRefineZoomActive
+                        || computeRadiiHash(camera, radii) != lastRefineRadiiHash;
         if (!freshTrigger) {
-            double distSq = horizMoveSq(camera.camX(), camera.camZ(), lastRefineCamX, lastRefineCamZ);
+            double distSq =
+                    horizMoveSq(camera.camX(), camera.camZ(), lastRefineCamX, lastRefineCamZ);
             double dy = Math.abs(camera.camY() - lastRefineCamY);
             if (distSq >= REFINE_MIN_MOVE_SQ || dy >= 2.0) {
                 freshTrigger = true;
-            } else if ((distSq > 0.0 || dy > 0.0) && ++framesSinceLastRefine >= REFINE_MAX_SKIP_FRAMES) {
+            } else if ((distSq > 0.0 || dy > 0.0)
+                    && ++framesSinceLastRefine >= REFINE_MAX_SKIP_FRAMES) {
                 freshTrigger = true;
             }
         }
         if (freshTrigger) {
-            // Restart full-ring coverage count on a fresh trigger while preserving refineCursor fairness.
+            // Restart full-ring coverage count on a fresh trigger while preserving refineCursor
+            // fairness.
             refineRemainingInCycle = 0;
             superRefineRemainingInCycle = 0;
             superRefineDoneInCycle = false;

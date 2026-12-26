@@ -10,7 +10,10 @@ import dev.voxelc.core.vulkan.compute.ComputePassId;
  */
 public interface RenderGraphCommandSink {
 
-    /** Returns the flat {@link dev.voxelc.core.rendergraph.resource.EngineGraphResource} ordinal handle table. */
+    /**
+     * Returns the flat {@link dev.voxelc.core.rendergraph.resource.EngineGraphResource} ordinal
+     * handle table.
+     */
     RuntimeResourceStateTracker.ResourceHandleTable handleTable();
 
     /** Emits a Synchronization2 dependency barrier from flat pre-allocated primitive arrays. */
@@ -30,26 +33,32 @@ public interface RenderGraphCommandSink {
             int[] imgOldLayout,
             int[] imgNewLayout,
             int[] imgMipLevels,
-            int[] imgAspectMasks
-    );
+            int[] imgAspectMasks);
 
     /** Notifies the sink when a RenderGraph pass begins or ends (no-op in production Vulkan). */
-    default void onPassBoundary(String passId, boolean begin) {
-    }
+    default void onPassBoundary(String passId, boolean begin) {}
 
     /** Records a GPU pass timestamp start/end marker. */
     void timestamp(GpuPassId pass, boolean isStart);
 
-    /** Executes pre-barrier transfer work (e.g. staging belt flush, uniform updates, occludedList fill). */
+    /**
+     * Executes pre-barrier transfer work (e.g. staging belt flush, uniform updates, occludedList
+     * fill).
+     */
     void performPreFrameTransfers(boolean isHand);
 
-    /** Executes mid-frame Phase-2 transfer patches (watermark copy, Bin 0 clear, hiZParams=2, 5 indirect resets). */
+    /**
+     * Executes mid-frame Phase-2 transfer patches (watermark copy, Bin 0 clear, hiZParams=2, 5
+     * indirect resets).
+     */
     void performPhase2Transfers();
 
     /** Records {@code vkCmdClearColorImage(0,0,0,0)} on {@code uOutColor} and {@code uOutDepth}. */
     void fastClearColorAndDepth(long colorImage, long depthImage);
 
-    /** Binds pipeline and pushes per-pass descriptors (with per-sampler layout &amp; Hi-Z stage). */
+    /**
+     * Binds pipeline and pushes per-pass descriptors (with per-sampler layout &amp; Hi-Z stage).
+     */
     void pushDescriptors(ComputePassId passId, int hiZStage, int hiZSamplerLayout);
 
     /** Pushes 2-int push constants (e.g. {@code QUAD_SETUP_DYNAMIC}). */

@@ -5,13 +5,12 @@ import java.util.Objects;
 import java.util.function.IntUnaryOperator;
 
 /**
- * Package-private packing, classification, and little-endian {@code std430} serialization
- * codec for {@link GeneralQuadLayout}.
+ * Package-private packing, classification, and little-endian {@code std430} serialization codec for
+ * {@link GeneralQuadLayout}.
  */
 final class GeneralQuadCodec {
 
-    private GeneralQuadCodec() {
-    }
+    private GeneralQuadCodec() {}
 
     static int packMeta(
             int renderLayer,
@@ -96,8 +95,7 @@ final class GeneralQuadCodec {
     }
 
     static int resolveCutoutMaskId(
-            GeneralQuadLayout.GeneralQuad quad,
-            IntUnaryOperator materialCutoutMaskLookup) {
+            GeneralQuadLayout.GeneralQuad quad, IntUnaryOperator materialCutoutMaskLookup) {
         Objects.requireNonNull(quad, "quad");
         Objects.requireNonNull(materialCutoutMaskLookup, "materialCutoutMaskLookup");
         if (GeneralQuadLayout.isCameraRelative(quad.packedMeta())) {
@@ -118,7 +116,7 @@ final class GeneralQuadCodec {
                 && ((quad.packedColor() >>> 24) & 0xFF) != 0
                 && (GeneralQuadLayout.isTranslucentSolidAlpha(meta)
                         || ((GeneralQuadLayout.useSmoothLightGrid(meta)
-                                || GeneralQuadLayout.hasBakedVertexLight(meta))
+                                        || GeneralQuadLayout.hasBakedVertexLight(meta))
                                 && GeneralQuadLayout.packedCutoutMaskId(quad.packedLight()) != 0));
     }
 
@@ -143,7 +141,8 @@ final class GeneralQuadCodec {
         buf.putFloat(byteOffset + GeneralQuadLayout.OFFSET_UV_AXIS_U + 4, quad.uvAxisUV());
         buf.putFloat(byteOffset + GeneralQuadLayout.OFFSET_UV_AXIS_V, quad.uvAxisVU());
         buf.putFloat(byteOffset + GeneralQuadLayout.OFFSET_UV_AXIS_V + 4, quad.uvAxisVV());
-        buf.putInt(byteOffset + GeneralQuadLayout.OFFSET_BAKED_SHADE_OR_AUX, quad.bakedShadeOrAux());
+        buf.putInt(
+                byteOffset + GeneralQuadLayout.OFFSET_BAKED_SHADE_OR_AUX, quad.bakedShadeOrAux());
         buf.putInt(byteOffset + GeneralQuadLayout.OFFSET_AUX_FLAGS, quad.auxFlags());
     }
 
@@ -169,7 +168,6 @@ final class GeneralQuadCodec {
                 buf.getFloat(byteOffset + GeneralQuadLayout.OFFSET_UV_AXIS_V),
                 buf.getFloat(byteOffset + GeneralQuadLayout.OFFSET_UV_AXIS_V + 4),
                 buf.getInt(byteOffset + GeneralQuadLayout.OFFSET_BAKED_SHADE_OR_AUX),
-                buf.getInt(byteOffset + GeneralQuadLayout.OFFSET_AUX_FLAGS)
-        );
+                buf.getInt(byteOffset + GeneralQuadLayout.OFFSET_AUX_FLAGS));
     }
 }

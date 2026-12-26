@@ -15,13 +15,26 @@ import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.automation.AutomationHostBridge;
 import dev.voxelc.api.host.HostClientPort;
 import dev.voxelc.core.arena.Stream1LodClassAudit;
-import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.debug.core.offline.VclodOfflineHttpRouter;
 import dev.voxelc.debug.fabric.repro.ClientReproExportService;
 import dev.voxelc.debug.fabric.xray.ClientFrameVramAuditService;
 import dev.voxelc.debug.fabric.xray.ClientLodInspectService;
 import dev.voxelc.debug.fabric.xray.ClientPixelXRayService;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
+import java.lang.management.ThreadMXBean;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntSupplier;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -39,24 +52,10 @@ import org.lwjgl.util.vma.Vma;
 import org.lwjgl.util.vma.VmaTotalStatistics;
 import org.lwjgl.vulkan.VkDevice;
 
-import java.lang.management.ManagementFactory;
-import java.lang.management.ThreadInfo;
-import java.lang.management.ThreadMXBean;
-import java.nio.file.Path;
-import java.time.Instant;
-import java.util.Locale;
-import java.util.Objects;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.BooleanSupplier;
-import java.util.function.IntSupplier;
-import java.util.function.LongSupplier;
-import java.util.function.Supplier;
-
 /**
  * Instance-scoped client automation controller implementing {@link AutomationHostBridge},
- * coordinating {@link InstanceDiscoveryManager}, {@link VvlErrorTracker},
- * {@link SteadyFrameCoordinator}, live {@code .slang} hot-reload awaiting, and graceful shutdown.
+ * coordinating {@link InstanceDiscoveryManager}, {@link VvlErrorTracker}, {@link
+ * SteadyFrameCoordinator}, live {@code .slang} hot-reload awaiting, and graceful shutdown.
  */
 public final class ClientAutomationController implements AutomationHostBridge, AutoCloseable {
 
@@ -114,13 +113,13 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     /**
      * Creates an instance-scoped automation controller owned by {@code VoxelCClientRuntime}.
      *
-     * @param bootConfig         automation boot configuration
-     * @param gameDir            Minecraft game directory (nullable in headless unit tests)
-     * @param controlController  runtime control controller
+     * @param bootConfig automation boot configuration
+     * @param gameDir Minecraft game directory (nullable in headless unit tests)
+     * @param controlController runtime control controller
      * @param terrainCoordinator VoxelC terrain coordinator
-     * @param shaderManager      shader pipeline manager
-     * @param framePipeline      client frame pipeline
-     * @param hostClientPort     host client port
+     * @param shaderManager shader pipeline manager
+     * @param framePipeline client frame pipeline
+     * @param hostClientPort host client port
      */
     public ClientAutomationController(
             AutomationBootConfig bootConfig,
@@ -130,8 +129,16 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             ShaderPipelineManager shaderManager,
             ClientFramePipeline framePipeline,
             HostClientPort hostClientPort) {
-        this(bootConfig, gameDir, controlController, terrainCoordinator,
-                shaderManager, framePipeline, hostClientPort, null, null);
+        this(
+                bootConfig,
+                gameDir,
+                controlController,
+                terrainCoordinator,
+                shaderManager,
+                framePipeline,
+                hostClientPort,
+                null,
+                null);
     }
 
     public ClientAutomationController(
@@ -144,8 +151,16 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             HostClientPort hostClientPort,
             CrosshairRenderInspector crosshairInspector,
             ResourcePackAssetContext resourcePackAssets) {
-        this(bootConfig, gameDir, controlController, terrainCoordinator, shaderManager,
-                framePipeline, hostClientPort, crosshairInspector, resourcePackAssets,
+        this(
+                bootConfig,
+                gameDir,
+                controlController,
+                terrainCoordinator,
+                shaderManager,
+                framePipeline,
+                hostClientPort,
+                crosshairInspector,
+                resourcePackAssets,
                 () -> System.nanoTime() / 1_000_000L);
     }
 
@@ -158,8 +173,18 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             ClientFramePipeline framePipeline,
             HostClientPort hostClientPort,
             LongSupplier idleClockMs) {
-        this(bootConfig, gameDir, controlController, terrainCoordinator, shaderManager,
-                framePipeline, hostClientPort, null, null, idleClockMs, null);
+        this(
+                bootConfig,
+                gameDir,
+                controlController,
+                terrainCoordinator,
+                shaderManager,
+                framePipeline,
+                hostClientPort,
+                null,
+                null,
+                idleClockMs,
+                null);
     }
 
     ClientAutomationController(
@@ -171,9 +196,18 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             ClientFramePipeline framePipeline,
             HostClientPort hostClientPort,
             WorldPuppetController.WorldAuthorityAdapter authorityOverride) {
-        this(bootConfig, gameDir, controlController, terrainCoordinator, shaderManager,
-                framePipeline, hostClientPort, null, null,
-                () -> System.nanoTime() / 1_000_000L, authorityOverride);
+        this(
+                bootConfig,
+                gameDir,
+                controlController,
+                terrainCoordinator,
+                shaderManager,
+                framePipeline,
+                hostClientPort,
+                null,
+                null,
+                () -> System.nanoTime() / 1_000_000L,
+                authorityOverride);
     }
 
     private ClientAutomationController(
@@ -187,8 +221,18 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             CrosshairRenderInspector crosshairInspector,
             ResourcePackAssetContext resourcePackAssets,
             LongSupplier idleClockMs) {
-        this(bootConfig, gameDir, controlController, terrainCoordinator, shaderManager,
-                framePipeline, hostClientPort, crosshairInspector, resourcePackAssets, idleClockMs, null);
+        this(
+                bootConfig,
+                gameDir,
+                controlController,
+                terrainCoordinator,
+                shaderManager,
+                framePipeline,
+                hostClientPort,
+                crosshairInspector,
+                resourcePackAssets,
+                idleClockMs,
+                null);
     }
 
     private ClientAutomationController(
@@ -210,105 +254,158 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         this.framePipeline = Objects.requireNonNull(framePipeline, "framePipeline");
         this.hostClientPort = Objects.requireNonNull(hostClientPort, "hostClientPort");
         this.gameDir = gameDir;
-        this.instanceLock = (bootConfig.automationEnabled() && gameDir != null)
-                ? AutomationInstanceLock.acquireOrThrow(gameDir)
-                : null;
+        this.instanceLock =
+                (bootConfig.automationEnabled() && gameDir != null)
+                        ? AutomationInstanceLock.acquireOrThrow(gameDir)
+                        : null;
         ProcessHandle self = ProcessHandle.current();
-        long startedAtMs = self.info().startInstant()
-                .map(Instant::toEpochMilli)
-                .orElse(System.currentTimeMillis());
-        this.instanceDiscovery = new InstanceDiscoveryManager(
-                gameDir, self.pid(), startedAtMs,
-                bootConfig.javaBuildStamp(), bootConfig.automationEnabled());
-        this.vvlTracker = new VvlErrorTracker(
-                gameDir != null ? gameDir.resolve("logs").resolve("latest.log") : null);
-        this.puppetController = new WorldPuppetController(
-                authorityOverride != null
-                        ? authorityOverride
-                        : new MinecraftWorldAuthorityAdapter(this.controlController));
+        long startedAtMs =
+                self.info()
+                        .startInstant()
+                        .map(Instant::toEpochMilli)
+                        .orElse(System.currentTimeMillis());
+        this.instanceDiscovery =
+                new InstanceDiscoveryManager(
+                        gameDir,
+                        self.pid(),
+                        startedAtMs,
+                        bootConfig.javaBuildStamp(),
+                        bootConfig.automationEnabled());
+        this.vvlTracker =
+                new VvlErrorTracker(
+                        gameDir != null ? gameDir.resolve("logs").resolve("latest.log") : null);
+        this.puppetController =
+                new WorldPuppetController(
+                        authorityOverride != null
+                                ? authorityOverride
+                                : new MinecraftWorldAuthorityAdapter(this.controlController));
         this.testbenchBuilder = new RenderTestbenchBuilder(this.puppetController);
         this.bookmarkStore = new BookmarkStore(gameDir);
         if (!bootConfig.isFlatPreset()) {
             this.bookmarkStore.seedMissing(AutoTestWorldCreator.defaultTerrainBookmarks());
         }
-        this.captureService = new ClientCaptureService(
-                gameDir, this.controlController, this.framePipeline, this.steadyCoordinator, this.vvlTracker);
-        this.pixelXRayService = new ClientPixelXRayService(
-                this.framePipeline, this.captureService::captureCoordinator,
-                crosshairInspector, resourcePackAssets, this.captureService.directoryManager());
-        this.frameVramAuditService = new ClientFrameVramAuditService(
-                this.framePipeline, this.captureService::captureCoordinator);
-        this.captureService.setDiagnosticCollaborators(this::statusJson, () -> this.pixelXRayService);
+        this.captureService =
+                new ClientCaptureService(
+                        gameDir,
+                        this.controlController,
+                        this.framePipeline,
+                        this.steadyCoordinator,
+                        this.vvlTracker);
+        this.pixelXRayService =
+                new ClientPixelXRayService(
+                        this.framePipeline,
+                        this.captureService::captureCoordinator,
+                        crosshairInspector,
+                        resourcePackAssets,
+                        this.captureService.directoryManager());
+        this.frameVramAuditService =
+                new ClientFrameVramAuditService(
+                        this.framePipeline, this.captureService::captureCoordinator);
+        this.captureService.setDiagnosticCollaborators(
+                this::statusJson, () -> this.pixelXRayService);
         this.captureService.setAutomationHost(this);
-        this.reproExportService = new ClientReproExportService(
-                gameDir, this.framePipeline, this.captureService::captureCoordinator, resourcePackAssets);
+        this.reproExportService =
+                new ClientReproExportService(
+                        gameDir,
+                        this.framePipeline,
+                        this.captureService::captureCoordinator,
+                        resourcePackAssets);
         this.actionDispatcher = new AutomationActionDispatcher(this);
-        this.freeCamController = new InspectionFreeCamController(this.controlController, this.framePipeline);
-        this.lodInspectService = new ClientLodInspectService(
-                this.framePipeline, this.controlController, this.freeCamController::isActive);
+        this.freeCamController =
+                new InspectionFreeCamController(this.controlController, this.framePipeline);
+        this.lodInspectService =
+                new ClientLodInspectService(
+                        this.framePipeline,
+                        this.controlController,
+                        this.freeCamController::isActive);
         this.pixelXRayService.setLodInspectService(this.lodInspectService);
         this.lodInspectService.setCenterPixelXRayRunner(() -> {
             JsonObject req = new JsonObject();
             req.addProperty("center", true);
             return this.pixelXRayService.handleInspectPixel(req);
         });
-        this.idleThrottle = IdleFpsThrottle.fromBootConfig(
-                bootConfig, Objects.requireNonNull(idleClockMs, "idleClockMs"), this::onIdleThrottleTargetChanged);
+        this.idleThrottle =
+                IdleFpsThrottle.fromBootConfig(
+                        bootConfig,
+                        Objects.requireNonNull(idleClockMs, "idleClockMs"),
+                        this::onIdleThrottleTargetChanged);
         this.e2aWatchdog = E2aWatchdog.fromBootConfig(bootConfig, this::requestGracefulShutdown);
         this.e2aWatchdog.start();
     }
 
-    /** @return immutable automation boot configuration. */
+    /**
+     * @return immutable automation boot configuration.
+     */
     public AutomationBootConfig bootConfig() {
         return bootConfig;
     }
 
-    /** @return steady-frame convergence coordinator. */
+    /**
+     * @return steady-frame convergence coordinator.
+     */
     public SteadyFrameCoordinator steadyCoordinator() {
         return steadyCoordinator;
     }
 
-    /** @return VVL and render error tracker. */
+    /**
+     * @return VVL and render error tracker.
+     */
     public VvlErrorTracker vvlTracker() {
         return vvlTracker;
     }
 
-    /** @return singleplayer world puppet &amp; undo rollback controller. */
+    /**
+     * @return singleplayer world puppet &amp; undo rollback controller.
+     */
     public WorldPuppetController puppetController() {
         return puppetController;
     }
 
-    /** @return deterministic 5-station render testbench builder. */
+    /**
+     * @return deterministic 5-station render testbench builder.
+     */
     public RenderTestbenchBuilder testbenchBuilder() {
         return testbenchBuilder;
     }
 
-    /** @return cold-path capture and visual diff service. */
+    /**
+     * @return cold-path capture and visual diff service.
+     */
     public ClientCaptureService captureService() {
         return captureService;
     }
 
-    /** @return zero-intrusion arbitrary-pixel X-ray inspection service. */
+    /**
+     * @return zero-intrusion arbitrary-pixel X-ray inspection service.
+     */
     public ClientPixelXRayService pixelXRayService() {
         return pixelXRayService;
     }
 
-    /** @return single-frame VRAM + full-screen {@code VIS_BUFFER} + transition-band audit service. */
+    /**
+     * @return single-frame VRAM + full-screen {@code VIS_BUFFER} + transition-band audit service.
+     */
     public ClientFrameVramAuditService frameVramAuditService() {
         return frameVramAuditService;
     }
 
-    /** @return compact headless {@code .voxelc-repro} bundle export service. */
+    /**
+     * @return compact headless {@code .voxelc-repro} bundle export service.
+     */
     public ClientReproExportService reproExportService() {
         return reproExportService;
     }
 
-    /** @return detached FreeCam + Freeze + RenderDebugFilter controller. */
+    /**
+     * @return detached FreeCam + Freeze + RenderDebugFilter controller.
+     */
     public InspectionFreeCamController freeCamController() {
         return freeCamController;
     }
 
-    /** @return live 4-layer LOD/Quadtree inspection &amp; crosshair X-ray service. */
+    /**
+     * @return live 4-layer LOD/Quadtree inspection &amp; crosshair X-ray service.
+     */
     public ClientLodInspectService lodInspectService() {
         return lodInspectService;
     }
@@ -318,17 +415,23 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         lodInspectService.triggerCrosshairXRay(mc);
     }
 
-    /** Executes an offline {@code .vclod5} inspection request asynchronously for {@code /api/offline/*}. */
+    /**
+     * Executes an offline {@code .vclod5} inspection request asynchronously for {@code
+     * /api/offline/*}.
+     */
     public CompletableFuture<String> handleOfflineInspectAsync(JsonObject req) {
-        String op = req != null && req.has("op") && !req.get("op").isJsonNull()
-                ? req.get("op").getAsString()
-                : "summary";
+        String op =
+                req != null && req.has("op") && !req.get("op").isJsonNull()
+                        ? req.get("op").getAsString()
+                        : "summary";
         Path defaultRoot = gameDir != null ? gameDir.resolve("cache/voxelc/lod") : null;
         return CompletableFuture.supplyAsync(
                 () -> VclodOfflineHttpRouter.handleOfflineRequest(op, req, defaultRoot));
     }
 
-    /** @return persistent scene bookmark store. */
+    /**
+     * @return persistent scene bookmark store.
+     */
     public BookmarkStore bookmarkStore() {
         return bookmarkStore;
     }
@@ -342,7 +445,10 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         return mc.submit(() -> saveCurrentBookmark(mc, name));
     }
 
-    /** Serializes a mutating in-game {@code /voxelc} client command through {@link StatefulActionMutex}. */
+    /**
+     * Serializes a mutating in-game {@code /voxelc} client command through {@link
+     * StatefulActionMutex}.
+     */
     CompletableFuture<String> runCommandMutationAsync(
             String actionName, Supplier<CompletableFuture<String>> task) {
         if (closed) {
@@ -352,7 +458,10 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         return actionDispatcher.submitClientCommandAsync(actionName, task);
     }
 
-    /** Saves the current camera pose and inspection state (anchor, Freeze, FreeCam, filter) as a named bookmark. */
+    /**
+     * Saves the current camera pose and inspection state (anchor, Freeze, FreeCam, filter) as a
+     * named bookmark.
+     */
     public String saveCurrentBookmark(Minecraft mc, String name) {
         if (mc == null || mc.player == null) {
             return "Cannot save bookmark: no player in world";
@@ -360,7 +469,14 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         var p = mc.player;
         double eyeOffset = p.getEyeY() - p.getY();
         return saveBookmarkWithPlayerPose(
-                name, p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot(), eyeOffset, currentHeldItemId(mc));
+                name,
+                p.getX(),
+                p.getY(),
+                p.getZ(),
+                p.getYRot(),
+                p.getXRot(),
+                eyeOffset,
+                currentHeldItemId(mc));
     }
 
     String saveBookmarkWithPlayerPose(
@@ -372,30 +488,43 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             float playerPitch,
             double eyeOffset,
             String heldItemId) {
-        BookmarkStore.InspectionState inspectionState = freeCamController.captureBookmarkInspectionState(
-                playerX, playerY, playerZ, playerYaw, playerPitch);
-        PoseLockState.PoseSpec pose = inspectionState.freecamEnabled() && inspectionState.freecamPose() != null
-                ? PoseLockState.PoseSpec.simple(
-                        inspectionState.freecamPose().x(),
-                        inspectionState.freecamPose().y() - eyeOffset,
-                        inspectionState.freecamPose().z(),
-                        inspectionState.freecamPose().yaw(),
-                        inspectionState.freecamPose().pitch())
-                : PoseLockState.PoseSpec.simple(playerX, playerY, playerZ, playerYaw, playerPitch);
-        String desc = inspectionState.freecamEnabled()
-                ? "Saved in-game (FreeCam)"
-                : (inspectionState.streamingFrozen() ? "Saved in-game (Frozen)" : "Saved in-game");
-        bookmarkStore.put(new BookmarkStore.SceneBookmark(
-                name, desc, pose, heldItemId, inspectionState));
+        BookmarkStore.InspectionState inspectionState =
+                freeCamController.captureBookmarkInspectionState(
+                        playerX, playerY, playerZ, playerYaw, playerPitch);
+        PoseLockState.PoseSpec pose =
+                inspectionState.freecamEnabled() && inspectionState.freecamPose() != null
+                        ? PoseLockState.PoseSpec.simple(
+                                inspectionState.freecamPose().x(),
+                                inspectionState.freecamPose().y() - eyeOffset,
+                                inspectionState.freecamPose().z(),
+                                inspectionState.freecamPose().yaw(),
+                                inspectionState.freecamPose().pitch())
+                        : PoseLockState.PoseSpec.simple(
+                                playerX, playerY, playerZ, playerYaw, playerPitch);
+        String desc =
+                inspectionState.freecamEnabled()
+                        ? "Saved in-game (FreeCam)"
+                        : (inspectionState.streamingFrozen()
+                                ? "Saved in-game (Frozen)"
+                                : "Saved in-game");
+        bookmarkStore.put(
+                new BookmarkStore.SceneBookmark(name, desc, pose, heldItemId, inspectionState));
         return String.format(
                 Locale.ROOT,
                 "Saved bookmark '%s' @ (%.1f, %.1f, %.1f) yaw=%.1f pitch=%.1f%s%s",
-                name, pose.x(), pose.y(), pose.z(), pose.yaw(), pose.pitch(),
+                name,
+                pose.x(),
+                pose.y(),
+                pose.z(),
+                pose.yaw(),
+                pose.pitch(),
                 inspectionState.streamingFrozen() ? " [Frozen]" : "",
                 inspectionState.freecamEnabled() ? " [FreeCam]" : "");
     }
 
-    /** Quick-saves a timestamped bookmark on {@code F6} and notifies the player in chat + actionbar. */
+    /**
+     * Quick-saves a timestamped bookmark on {@code F6} and notifies the player in chat + actionbar.
+     */
     public void quickSaveBookmark(Minecraft mc) {
         String msg = saveCurrentBookmark(mc, "quick_" + (System.currentTimeMillis() / 1_000L));
         if (mc != null && mc.player != null) {
@@ -405,7 +534,10 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
     }
 
-    /** Teleports and locks pose to a saved bookmark by {@code name}, restoring Freeze/FreeCam/Filter state. */
+    /**
+     * Teleports and locks pose to a saved bookmark by {@code name}, restoring Freeze/FreeCam/Filter
+     * state.
+     */
     public String gotoBookmark(String name) {
         var found = bookmarkStore.get(name);
         if (found.isEmpty()) {
@@ -423,8 +555,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
 
     /**
      * Asynchronously teleports to a saved bookmark, deferring {@code streamingFrozen=true} until
-     * anchor chunks converge when teleporting far or starting cold (freezing immediately when already
-     * loaded nearby).
+     * anchor chunks converge when teleporting far or starting cold (freezing immediately when
+     * already loaded nearby).
      */
     public CompletableFuture<String> gotoBookmarkAsync(String name) {
         return gotoBookmarkAsync(
@@ -450,60 +582,67 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         BookmarkStore.SceneBookmark bm = found.get();
         BookmarkStore.InspectionState ins = bm.inspectionState();
         boolean hasInspectionMode = ins != null && (ins.freecamEnabled() || ins.streamingFrozen());
-        PoseLockState.PoseSpec targetPlayerPose = hasInspectionMode ? ins.playerAnchorPose() : bm.pose();
+        PoseLockState.PoseSpec targetPlayerPose =
+                hasInspectionMode ? ins.playerAnchorPose() : bm.pose();
         boolean nearbyBefore = isPoseNearbyCurrentCamera(targetPlayerPose, 32.0);
         WorldPuppetController.ActionOutcome res = prepareAndTeleportToBookmark(bm, ins);
         if (!res.ok()) {
-            return CompletableFuture.completedFuture("Failed goto '" + name + "': " + res.message());
+            return CompletableFuture.completedFuture(
+                    "Failed goto '" + name + "': " + res.message());
         }
-        boolean needsWarmup = ins != null
-                && ins.streamingFrozen()
-                && hasLiveLoop.getAsBoolean()
-                && !(nearbyBefore
-                        && pendingSupplier.getAsInt() == 0
-                        && residentSupplier.getAsInt() > 0
-                        && !framePipeline.isHorizonNearPending());
+        boolean needsWarmup =
+                ins != null
+                        && ins.streamingFrozen()
+                        && hasLiveLoop.getAsBoolean()
+                        && !(nearbyBefore
+                                && pendingSupplier.getAsInt() == 0
+                                && residentSupplier.getAsInt() > 0
+                                && !framePipeline.isHorizonNearPending());
         if (!needsWarmup) {
             freeCamController.applyBookmarkInspectionState(ins, bm.pose());
             return CompletableFuture.completedFuture(formatBookmarkGotoMessage(bm, ins));
         }
         freeCamController.applyBookmarkRenderFilter(ins);
-        return CompletableFuture.supplyAsync(() -> {
-            long initialDelayMs = Math.min(250L, Math.max(0L, pollIntervalMs * 2L));
-            if (initialDelayMs > 0L) {
-                sleepQuietly(initialDelayMs);
-            }
-            long deadline = System.nanoTime() + Math.max(0L, maxWaitMs) * 1_000_000L;
-            while (!closed && System.nanoTime() < deadline) {
-                if (residentSupplier.getAsInt() > 0
-                        && pendingSupplier.getAsInt() == 0
-                        && !framePipeline.isHorizonNearPending()) {
-                    break;
-                }
-                sleepQuietly(Math.max(1L, pollIntervalMs));
-            }
-            if (!closed) {
-                Minecraft mc = safeMinecraft();
-                Runnable apply = () -> {
-                    if (!closed) {
-                        freeCamController.applyBookmarkInspectionState(ins, bm.pose());
+        return CompletableFuture.supplyAsync(
+                () -> {
+                    long initialDelayMs = Math.min(250L, Math.max(0L, pollIntervalMs * 2L));
+                    if (initialDelayMs > 0L) {
+                        sleepQuietly(initialDelayMs);
                     }
-                };
-                if (mc != null && !mc.isSameThread()) {
-                    mc.submit(apply).join();
-                } else {
-                    apply.run();
-                }
-            }
-            return formatBookmarkGotoMessage(bm, ins);
-        }, ClientCaptureService.IO_EXECUTOR);
+                    long deadline = System.nanoTime() + Math.max(0L, maxWaitMs) * 1_000_000L;
+                    while (!closed && System.nanoTime() < deadline) {
+                        if (residentSupplier.getAsInt() > 0
+                                && pendingSupplier.getAsInt() == 0
+                                && !framePipeline.isHorizonNearPending()) {
+                            break;
+                        }
+                        sleepQuietly(Math.max(1L, pollIntervalMs));
+                    }
+                    if (!closed) {
+                        Minecraft mc = safeMinecraft();
+                        Runnable apply =
+                                () -> {
+                                    if (!closed) {
+                                        freeCamController.applyBookmarkInspectionState(
+                                                ins, bm.pose());
+                                    }
+                                };
+                        if (mc != null && !mc.isSameThread()) {
+                            mc.submit(apply).join();
+                        } else {
+                            apply.run();
+                        }
+                    }
+                    return formatBookmarkGotoMessage(bm, ins);
+                },
+                ClientCaptureService.IO_EXECUTOR);
     }
 
     private WorldPuppetController.ActionOutcome prepareAndTeleportToBookmark(
-            BookmarkStore.SceneBookmark bm,
-            BookmarkStore.InspectionState ins) {
+            BookmarkStore.SceneBookmark bm, BookmarkStore.InspectionState ins) {
         boolean hasInspectionMode = ins != null && (ins.freecamEnabled() || ins.streamingFrozen());
-        PoseLockState.PoseSpec targetPlayerPose = hasInspectionMode ? ins.playerAnchorPose() : bm.pose();
+        PoseLockState.PoseSpec targetPlayerPose =
+                hasInspectionMode ? ins.playerAnchorPose() : bm.pose();
         freeCamController.prepareForBookmarkGoto();
         steadyCoordinator.markWorldMutated();
         WorldPuppetController.ActionOutcome res = puppetController.applyPoseLock(targetPlayerPose);
@@ -514,13 +653,15 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     }
 
     private static String formatBookmarkGotoMessage(
-            BookmarkStore.SceneBookmark bm,
-            BookmarkStore.InspectionState ins) {
-        return "Locked pose to bookmark '" + bm.id() + "'"
+            BookmarkStore.SceneBookmark bm, BookmarkStore.InspectionState ins) {
+        return "Locked pose to bookmark '"
+                + bm.id()
+                + "'"
                 + (ins != null && ins.freecamEnabled() ? " [FreeCam]" : "");
     }
 
-    private boolean isPoseNearbyCurrentCamera(PoseLockState.PoseSpec target, double maxHorizontalDist) {
+    private boolean isPoseNearbyCurrentCamera(
+            PoseLockState.PoseSpec target, double maxHorizontalDist) {
         if (target == null) {
             return false;
         }
@@ -558,7 +699,11 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     public String applyScenarioPreset(String presetId) {
         var found = ScenarioPresetCatalog.get(presetId);
         if (found.isEmpty()) {
-            return "Unknown scenario preset: " + presetId + " (available: " + ScenarioPresetCatalog.listIds() + ")";
+            return "Unknown scenario preset: "
+                    + presetId
+                    + " (available: "
+                    + ScenarioPresetCatalog.listIds()
+                    + ")";
         }
         ScenarioPresetCatalog.ScenarioPreset preset = found.get();
         steadyCoordinator.markWorldMutated();
@@ -570,14 +715,18 @@ public final class ClientAutomationController implements AutomationHostBridge, A
 
     /** Builds the 5-station testbench at default origin and registers preset bookmarks. */
     public String buildDefaultTestbenchSummary() {
-        RenderTestbenchBuilder.BuildResult res = testbenchBuilder.buildAt(0, defaultTestbenchOriginY(), 0);
+        RenderTestbenchBuilder.BuildResult res =
+                testbenchBuilder.buildAt(0, defaultTestbenchOriginY(), 0);
         if (!res.ok()) {
             return "Testbench build failed: " + res.error();
         }
         bookmarkStore.registerPresets(res.bookmarks());
         steadyCoordinator.markWorldMutated();
-        return "Built 5-station testbench (" + res.placedBlocks() + " blocks, "
-                + res.spawnedEntities() + " entities, 5 bookmarks registered)";
+        return "Built 5-station testbench ("
+                + res.placedBlocks()
+                + " blocks, "
+                + res.spawnedEntities()
+                + " entities, 5 bookmarks registered)";
     }
 
     /** Rolls back all active automation mutations and returns a summary line. */
@@ -585,8 +734,11 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         steadyCoordinator.markWorldMutated();
         WorldPuppetController.RollbackOutcome res = puppetController.rollbackAll();
         return res.ok()
-                ? "Rolled back " + res.summary().restoredBlocks() + " blocks and "
-                        + res.summary().removedEntities() + " entities"
+                ? "Rolled back "
+                        + res.summary().restoredBlocks()
+                        + " blocks and "
+                        + res.summary().removedEntities()
+                        + " entities"
                 : "Rollback failed: " + res.error();
     }
 
@@ -633,7 +785,9 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         if (bootConfig.shouldMuteMasterInMemory() && mc.getSoundManager() != null) {
             mc.getSoundManager().updateCategoryVolume(SoundSource.MASTER, 0.0f);
         }
-        if (bootConfig.syncValRenderDistance() > 0 && !syncValRenderDistanceApplied && mc.options != null) {
+        if (bootConfig.syncValRenderDistance() > 0
+                && !syncValRenderDistanceApplied
+                && mc.options != null) {
             syncValRenderDistanceApplied = true;
             savedRenderDistance = mc.options.renderDistance().get();
             mc.options.renderDistance().set(bootConfig.syncValRenderDistance());
@@ -668,17 +822,16 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
 
         steadyCoordinator.onClientStateCheck(
-                cachedWorldLoaded,
-                cachedBlockingScreenClass,
-                hostClientPort.isWindowIconified());
+                cachedWorldLoaded, cachedBlockingScreenClass, hostClientPort.isWindowIconified());
         puppetController.maintainPoseLockTick();
-        boolean canThrottle = perfDisplayOptionsApplied
-                && cachedWorldLoaded
-                && cachedPlayerReady
-                && cachedBlockingScreenClass == null
-                && !hostClientPort.isWindowIconified()
-                && !isActionOrMotionActive()
-                && !isShaderOrTerrainBusy();
+        boolean canThrottle =
+                perfDisplayOptionsApplied
+                        && cachedWorldLoaded
+                        && cachedPlayerReady
+                        && cachedBlockingScreenClass == null
+                        && !hostClientPort.isWindowIconified()
+                        && !isActionOrMotionActive()
+                        && !isShaderOrTerrainBusy();
         idleThrottle.evaluateTick(canThrottle);
         syncPendingFramerateOnRenderThread(mc);
         if (flightRecorder.isRecording() && mc.player != null) {
@@ -694,8 +847,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
 
     /**
      * Exact Stage-2 entry hook invoked immediately before {@code frameIntervalMs} is sampled for
-     * {@code frameIndex}, keeping STW GC pause deltas strictly aligned to the same
-     * {@code [Stage2_start(F-1), Stage2_start(F)]} wall-clock window as {@code frameIntervalMs[F]}.
+     * {@code frameIndex}, keeping STW GC pause deltas strictly aligned to the same {@code
+     * [Stage2_start(F-1), Stage2_start(F)]} wall-clock window as {@code frameIntervalMs[F]}.
      */
     public void onBeforeFrameIntervalSample(long frameIndex) {
         if (!closed) {
@@ -707,8 +860,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
      * Per-frame completion hook invoked at {@code onEndWorldRender} to advance dual-pipeline
      * steady-frame convergence and lazily attach the Vulkan debug messenger.
      *
-     * @param mc                active Minecraft client (nullable in unit tests)
-     * @param vkDevice          active Vulkan device (nullable)
+     * @param mc active Minecraft client (nullable in unit tests)
+     * @param vkDevice active Vulkan device (nullable)
      * @param uploadedThisFrame whether VoxelC uploaded sections during this frame
      */
     public void onWorldFrameCompleted(Minecraft mc, VkDevice vkDevice, boolean uploadedThisFrame) {
@@ -722,17 +875,19 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         stwGcTracker.sampleFrameIfNotSampled(framePipeline.frameIndex());
         captureService.recordFrameUploadFlag(uploadedThisFrame);
         FrameContext ctx = framePipeline.frameContext();
-        int effectiveTerrainPending = controlController.viewMode().isEnabled() ? terrainPendingFastCheck() : 0;
-        steadyCoordinator.onWorldFrameCompleted(new SteadyFrameCoordinator.FrameConvergenceSample(
-                framePipeline.frameIndex(),
-                mc == null || cachedWorldLoaded,
-                cachedBlockingScreenClass,
-                ctx.windowIconified(),
-                framePipeline.pipelineState(),
-                shaderManager.isReloadInFlight() || shaderManager.pendingShaderReload(),
-                effectiveTerrainPending,
-                cachedVanillaChunksCompiling,
-                uploadedThisFrame));
+        int effectiveTerrainPending =
+                controlController.viewMode().isEnabled() ? terrainPendingFastCheck() : 0;
+        steadyCoordinator.onWorldFrameCompleted(
+                new SteadyFrameCoordinator.FrameConvergenceSample(
+                        framePipeline.frameIndex(),
+                        mc == null || cachedWorldLoaded,
+                        cachedBlockingScreenClass,
+                        ctx.windowIconified(),
+                        framePipeline.pipelineState(),
+                        shaderManager.isReloadInFlight() || shaderManager.pendingShaderReload(),
+                        effectiveTerrainPending,
+                        cachedVanillaChunksCompiling,
+                        uploadedThisFrame));
     }
 
     private void refreshClientSnapshot(Minecraft mc) {
@@ -757,8 +912,9 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
         long fi = framePipeline.frameIndex();
         if (loaded) {
-            cachedCameraUnderSolidRoof = (framePipeline != null && framePipeline.frameContext().cameraUnderSolidRoof())
-                    || isCameraUnderSolidRoof(mc);
+            cachedCameraUnderSolidRoof =
+                    (framePipeline != null && framePipeline.frameContext().cameraUnderSolidRoof())
+                            || isCameraUnderSolidRoof(mc);
             cachedHorizonPendingNearCount = 0;
             cachedHorizonOverdueLod1Count = 0;
             cachedHorizonHoleCount = 0;
@@ -800,15 +956,17 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         int terrainPending = terrainPendingCount();
         int vanillaPending = cachedVanillaChunksCompiling;
         ShaderPipelineManager.PipelineState pState = framePipeline.pipelineState();
-        boolean ready = worldLoaded
-                && playerReady
-                && blockingScreen == null
-                && !iconified
-                && pState == ShaderPipelineManager.PipelineState.READY
-                && !shaderManager.isReloadInFlight()
-                && !shaderManager.pendingShaderReload()
-                && terrainPending == 0
-                && steadyCoordinator.consecutiveSteadyFrames() >= SteadyFrameCoordinator.DEFAULT_MIN_STEADY_FRAMES;
+        boolean ready =
+                worldLoaded
+                        && playerReady
+                        && blockingScreen == null
+                        && !iconified
+                        && pState == ShaderPipelineManager.PipelineState.READY
+                        && !shaderManager.isReloadInFlight()
+                        && !shaderManager.pendingShaderReload()
+                        && terrainPending == 0
+                        && steadyCoordinator.consecutiveSteadyFrames()
+                                >= SteadyFrameCoordinator.DEFAULT_MIN_STEADY_FRAMES;
 
         JsonObject out = new JsonObject();
         out.addProperty("available", !closed);
@@ -843,21 +1001,36 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             out.addProperty("terrainDirtyCount", sched.residency().dirtyCount());
             out.addProperty("terrainHighPrioDirtyCount", sched.residency().highPrioDirtyCount());
             out.addProperty("horizonNearPending", framePipeline.isHorizonNearPending());
-            out.addProperty("unlitLoadedColumnsCount", framePipeline.streamDriver().unlitLoadedColumnCount());
+            out.addProperty(
+                    "unlitLoadedColumnsCount",
+                    framePipeline.streamDriver().unlitLoadedColumnCount());
             out.addProperty("pressureEvictedCount", sched.residency().pressureEvictedCount());
-            out.addProperty("lod0PressureEvictionCount", framePipeline.gpuSession().lod0PressureEvictionCount());
-            out.addProperty("pausedAdmissionRejectCount", framePipeline.gpuSession().pausedAdmissionRejectCount());
+            out.addProperty(
+                    "lod0PressureEvictionCount",
+                    framePipeline.gpuSession().lod0PressureEvictionCount());
+            out.addProperty(
+                    "pausedAdmissionRejectCount",
+                    framePipeline.gpuSession().pausedAdmissionRejectCount());
             out.addProperty("arenaPaused", framePipeline.gpuSession().isArenaAdmissionPaused());
-            out.addProperty("arenaMaxPoolUtil", framePipeline.gpuSession().maxArenaPoolUtilization());
-            out.addProperty("voxelPoolUtilPct", framePipeline.gpuSession().voxelPoolUtilizationPct());
-            out.addProperty("generalPoolUtilPct", framePipeline.gpuSession().generalPoolUtilizationPct());
-            out.addProperty("lightGridPoolUtilPct", framePipeline.gpuSession().lightGridPoolUtilizationPct());
-            out.addProperty("policyMaxActiveLod", framePipeline.gpuSession().lodPolicyTable().maxActiveLod());
+            out.addProperty(
+                    "arenaMaxPoolUtil", framePipeline.gpuSession().maxArenaPoolUtilization());
+            out.addProperty(
+                    "voxelPoolUtilPct", framePipeline.gpuSession().voxelPoolUtilizationPct());
+            out.addProperty(
+                    "generalPoolUtilPct", framePipeline.gpuSession().generalPoolUtilizationPct());
+            out.addProperty(
+                    "lightGridPoolUtilPct",
+                    framePipeline.gpuSession().lightGridPoolUtilizationPct());
+            out.addProperty(
+                    "policyMaxActiveLod",
+                    framePipeline.gpuSession().lodPolicyTable().maxActiveLod());
             out.addProperty("sprintFovRingChurn", framePipeline.gpuSession().sprintFovChurnCount());
             out.addProperty("arenaPools", framePipeline.gpuSession().arenaPoolSummary());
             if (liveCam != null) {
-                out.add("stream1LodAudit", buildStream1AuditJson(
-                        liveCam.camPosX(), liveCam.camPosY(), liveCam.camPosZ()));
+                out.add(
+                        "stream1LodAudit",
+                        buildStream1AuditJson(
+                                liveCam.camPosX(), liveCam.camPosY(), liveCam.camPosZ()));
             }
             out.addProperty("uploadFailedCount", framePipeline.gpuSession().failedUploadCount());
             out.addProperty("frameIndex", framePipeline.frameIndex());
@@ -868,17 +1041,24 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         out.addProperty("vvlVoxelCErrorCount", vvlTracker.voxelCErrorCount());
         out.addProperty("externalHostWarningCount", vvlTracker.externalHostWarningCount());
         out.addProperty("debugUtilsNamingActive", vvlTracker.isDebugUtilsNamingAvailable());
-        out.add("recentVvlErrors", AutomationActionDispatcher.toJsonArray(vvlTracker.recentErrors()));
-        out.add("externalHostWarnings", AutomationActionDispatcher.toJsonArray(vvlTracker.recentExternalHostWarnings()));
+        out.add(
+                "recentVvlErrors",
+                AutomationActionDispatcher.toJsonArray(vvlTracker.recentErrors()));
+        out.add(
+                "externalHostWarnings",
+                AutomationActionDispatcher.toJsonArray(vvlTracker.recentExternalHostWarnings()));
         out.addProperty("javaBuildStamp", bootConfig.javaBuildStamp());
         out.addProperty("activeWorldName", cachedActiveWorldName);
         out.addProperty("boundPort", instanceDiscovery.boundPort());
         out.addProperty("pid", ProcessHandle.current().pid());
         out.addProperty("startedAtEpochMs", instanceDiscovery.startedAtEpochMs());
         out.addProperty("autotestPreset", bootConfig.autotestPreset());
-        out.addProperty("worldSeed", bootConfig.isFlatPreset() ? 0L : AutoTestWorldCreator.TERRAIN_WORLD_SEED);
+        out.addProperty(
+                "worldSeed",
+                bootConfig.isFlatPreset() ? 0L : AutoTestWorldCreator.TERRAIN_WORLD_SEED);
         out.addProperty("vvlEnabled", isVvlLayerEnabled());
-        out.addProperty("debugAllocatorEnabled", Boolean.getBoolean("org.lwjgl.util.DebugAllocator"));
+        out.addProperty(
+                "debugAllocatorEnabled", Boolean.getBoolean("org.lwjgl.util.DebugAllocator"));
         out.addProperty("syncValEnabled", Boolean.getBoolean("voxelc.syncVal"));
         out.addProperty("enableVsync", cachedEnableVsync);
         int pendingFps = pendingFramerateLimit.get();
@@ -887,12 +1067,16 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         out.addProperty("idleThrottled", idleThrottle.isThrottled());
         out.addProperty("idleThrottleFps", idleThrottle.idleFps());
         out.addProperty("idleThrottleDelayMs", idleThrottle.idleDelayMs());
-        out.addProperty("renderDistance", mc != null && mc.options != null ? mc.options.renderDistance().get() : 12);
+        out.addProperty(
+                "renderDistance",
+                mc != null && mc.options != null ? mc.options.renderDistance().get() : 12);
         if (!bootConfig.e2aNonce().isEmpty()) {
             out.addProperty("e2aNonce", bootConfig.e2aNonce());
         }
         out.addProperty("busy", actionDispatcher != null && actionDispatcher.isBusy());
-        out.addProperty("activeAction", actionDispatcher != null ? actionDispatcher.activeActionName() : "");
+        out.addProperty(
+                "activeAction",
+                actionDispatcher != null ? actionDispatcher.activeActionName() : "");
         out.add("hostTelemetry", buildHostTelemetryJson(mc));
         return out.toString();
     }
@@ -929,7 +1113,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         host.addProperty("liveThreadCount", tmx.getThreadCount());
         long allocBytes = 0L;
         long voxelcClientAllocBytes = 0L;
-        if (tmx instanceof com.sun.management.ThreadMXBean sunTmx && sunTmx.isThreadAllocatedMemorySupported()) {
+        if (tmx instanceof com.sun.management.ThreadMXBean sunTmx
+                && sunTmx.isThreadAllocatedMemorySupported()) {
             long[] ids = tmx.getAllThreadIds();
             long[] perThread = sunTmx.getThreadAllocatedBytes(ids);
             ThreadInfo[] infos = tmx.getThreadInfo(ids, 0);
@@ -937,9 +1122,12 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 long b = perThread[i];
                 if (b > 0L) {
                     allocBytes += b;
-                    String name = (infos != null && i < infos.length && infos[i] != null)
-                            ? infos[i].getThreadName() : null;
-                    if (name != null && ("Render thread".equals(name) || name.startsWith("voxelc-"))) {
+                    String name =
+                            (infos != null && i < infos.length && infos[i] != null)
+                                    ? infos[i].getThreadName()
+                                    : null;
+                    if (name != null
+                            && ("Render thread".equals(name) || name.startsWith("voxelc-"))) {
                         voxelcClientAllocBytes += b;
                     }
                 }
@@ -978,7 +1166,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     }
 
     @Override
-    public CompletableFuture<String> executeAsync(String action, String requestJson, long timeoutMs) {
+    public CompletableFuture<String> executeAsync(
+            String action, String requestJson, long timeoutMs) {
         if (closed) {
             return NO_OP_FUTURE;
         }
@@ -988,8 +1177,10 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     }
 
     int defaultTestbenchOriginY() {
-        boolean isFlat = bootConfig.isFlatPreset()
-                || AutomationBootConfig.AUTOTEST_FLAT_WORLD_NAME.equals(cachedActiveWorldName);
+        boolean isFlat =
+                bootConfig.isFlatPreset()
+                        || AutomationBootConfig.AUTOTEST_FLAT_WORLD_NAME.equals(
+                                cachedActiveWorldName);
         return AutoTestWorldCreator.defaultTestbenchOriginY(isFlat);
     }
 
@@ -1148,22 +1339,29 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             return "minecraft:air";
         }
         ItemStack stack = mc.player.getMainHandItem();
-        return stack.isEmpty() ? "minecraft:air" : BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+        return stack.isEmpty()
+                ? "minecraft:air"
+                : BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
     }
 
     private int terrainPendingFastCheck() {
-        int active = terrainCoordinator.queuedCount()
-                + terrainCoordinator.pendingUploadCount()
-                + terrainCoordinator.currentEpochInFlightCount();
+        int active =
+                terrainCoordinator.queuedCount()
+                        + terrainCoordinator.pendingUploadCount()
+                        + terrainCoordinator.currentEpochInFlightCount();
         if (active > 0) {
             return active;
         }
-        return (framePipeline != null && framePipeline.streamDriver().scheduler().hasInRangeDirty()) ? 1 : 0;
+        return (framePipeline != null && framePipeline.streamDriver().scheduler().hasInRangeDirty())
+                ? 1
+                : 0;
     }
 
     private int terrainPendingCount() {
-        int schedulerDirty = framePipeline != null
-                ? framePipeline.streamDriver().scheduler().inRangeDirtyCount() : 0;
+        int schedulerDirty =
+                framePipeline != null
+                        ? framePipeline.streamDriver().scheduler().inRangeDirtyCount()
+                        : 0;
         int horizonNear = (framePipeline != null && framePipeline.isHorizonNearPending()) ? 1 : 0;
         return terrainCoordinator.queuedCount()
                 + terrainCoordinator.pendingUploadCount()
@@ -1223,12 +1421,14 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         if (mc == null || mc.level == null || mc.player == null) {
             return false;
         }
-        BlockPos eyePos = BlockPos.containing(mc.player.getX(), mc.player.getEyeY(), mc.player.getZ());
+        BlockPos eyePos =
+                BlockPos.containing(mc.player.getX(), mc.player.getEyeY(), mc.player.getZ());
         if (mc.level.canSeeSky(eyePos) || mc.level.getBrightness(LightLayer.SKY, eyePos) > 0) {
             return false;
         }
         int maxY = mc.level.getMaxY();
-        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos(eyePos.getX(), eyePos.getY() + 1, eyePos.getZ());
+        BlockPos.MutableBlockPos cursor =
+                new BlockPos.MutableBlockPos(eyePos.getX(), eyePos.getY() + 1, eyePos.getZ());
         for (int y = eyePos.getY() + 1; y < maxY; y++) {
             cursor.setY(y);
             if (!mc.level.getBlockState(cursor).isAir()) {

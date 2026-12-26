@@ -4,8 +4,8 @@ import java.lang.reflect.Method;
 import java.util.List;
 
 /**
- * Cross-ClassLoader {@link DetailedHudProvider} adapter forwarding F7 HUD line queries to a
- * foreign {@link ClassLoader}'s provider implementation.
+ * Cross-ClassLoader {@link DetailedHudProvider} adapter forwarding F7 HUD line queries to a foreign
+ * {@link ClassLoader}'s provider implementation.
  */
 final class ForeignDetailedHudProvider implements DetailedHudProvider {
 

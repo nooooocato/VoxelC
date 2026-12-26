@@ -2,33 +2,32 @@ package dev.voxelc.core.vulkan.compute;
 
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.simd.VectorApiSupport;
-
 import java.util.Objects;
 
 /**
- * Pure-Java 6-plane frustum-AABB intersection helper matching {@code quad_math.slang:intersectsFrustumAabb}.
- * Evaluates camera-relative section bounding boxes {@code [sx*16 - camX, sx*16 + 16 - camX]} against the
- * 6 Reversed-Z frustum planes stored in {@code FrameUniforms.frustumPlanes} (24 floats).
+ * Pure-Java 6-plane frustum-AABB intersection helper matching {@code
+ * quad_math.slang:intersectsFrustumAabb}. Evaluates camera-relative section bounding boxes {@code
+ * [sx*16 - camX, sx*16 + 16 - camX]} against the 6 Reversed-Z frustum planes stored in {@code
+ * FrameUniforms.frustumPlanes} (24 floats).
  */
 public final class SectionFrustumCuller {
 
     /** Expected length of the flattened 6-plane array ({@code 6 * 4 = 24} floats). */
     public static final int FRUSTUM_PLANE_FLOATS = 24;
 
-    private SectionFrustumCuller() {
-    }
+    private SectionFrustumCuller() {}
 
     /**
-     * Returns {@code true} if the 16×16×16 world section {@code (sx, sy, sz)} intersects the frustum
-     * defined by {@code frustumPlanes} around {@code (camBlockX, camBlockY, camBlockZ)}.
+     * Returns {@code true} if the 16×16×16 world section {@code (sx, sy, sz)} intersects the
+     * frustum defined by {@code frustumPlanes} around {@code (camBlockX, camBlockY, camBlockZ)}.
      *
      * @param frustumPlanes 24-float array {@code [nx, ny, nz, d] * 6}
-     * @param sx            section X coordinate
-     * @param sy            section Y coordinate
-     * @param sz            section Z coordinate
-     * @param camBlockX     camera world X in blocks
-     * @param camBlockY     camera world Y in blocks
-     * @param camBlockZ     camera world Z in blocks
+     * @param sx section X coordinate
+     * @param sy section Y coordinate
+     * @param sz section Z coordinate
+     * @param camBlockX camera world X in blocks
+     * @param camBlockY camera world Y in blocks
+     * @param camBlockZ camera world Z in blocks
      * @return {@code true} if the section AABB is inside or intersects all 6 frustum half-spaces
      */
     public static boolean intersectsSection(
@@ -38,13 +37,14 @@ public final class SectionFrustumCuller {
             int sz,
             double camBlockX,
             double camBlockY,
-            double camBlockZ
-    ) {
+            double camBlockZ) {
         Objects.requireNonNull(frustumPlanes, "frustumPlanes");
         if (frustumPlanes.length < FRUSTUM_PLANE_FLOATS) {
             throw new IllegalArgumentException(
-                    "frustumPlanes must have at least " + FRUSTUM_PLANE_FLOATS + " floats, got " + frustumPlanes.length
-            );
+                    "frustumPlanes must have at least "
+                            + FRUSTUM_PLANE_FLOATS
+                            + " floats, got "
+                            + frustumPlanes.length);
         }
 
         double minX = (sx << 4) - camBlockX;
@@ -80,48 +80,62 @@ public final class SectionFrustumCuller {
             long nodeKey,
             double camBlockX,
             double camBlockY,
-            double camBlockZ
-    ) {
+            double camBlockZ) {
         int nodeShift = PackedNodeKey.nodeShift(nodeKey);
         float extent = (float) (16 << nodeShift);
         float minX = (float) (((long) PackedNodeKey.originSectionX(nodeKey) << 4) - camBlockX);
         float minY = (float) (((long) PackedNodeKey.originSectionY(nodeKey) << 4) - camBlockY);
         float minZ = (float) (((long) PackedNodeKey.originSectionZ(nodeKey) << 4) - camBlockZ);
         float skirtMeters = nodeShift > 0 ? (2.0f * (1 << nodeShift)) : 0.0f;
-        return intersectsRelativeAabb(frustumPlanes, minX, minY - skirtMeters, minZ,
-                minX + extent, minY + extent, minZ + extent);
+        return intersectsRelativeAabb(
+                frustumPlanes,
+                minX,
+                minY - skirtMeters,
+                minZ,
+                minX + extent,
+                minY + extent,
+                minZ + extent);
     }
 
-    /** Evaluates section AABB lowering {@code bmin.y} by {@code 2.0 * cellScale} when {@code sectionLod > 0}. */
+    /**
+     * Evaluates section AABB lowering {@code bmin.y} by {@code 2.0 * cellScale} when {@code
+     * sectionLod > 0}.
+     */
     public static boolean intersectsSectionForLod(
             float[] frustumPlanes,
-            int sx, int sy, int sz,
-            int sectionLod, boolean fine1m,
-            double camBlockX, double camBlockY, double camBlockZ) {
+            int sx,
+            int sy,
+            int sz,
+            int sectionLod,
+            boolean fine1m,
+            double camBlockX,
+            double camBlockY,
+            double camBlockZ) {
         float minX = (float) (((long) sx << 4) - camBlockX);
         float minY = (float) (((long) sy << 4) - camBlockY);
         float minZ = (float) (((long) sz << 4) - camBlockZ);
         float skirt = sectionLod > 0 ? (2.0f * (1 << (fine1m ? 0 : sectionLod))) : 0.0f;
-        return intersectsRelativeAabb(frustumPlanes, minX, minY - skirt, minZ,
-                minX + 16.0f, minY + 16.0f, minZ + 16.0f);
+        return intersectsRelativeAabb(
+                frustumPlanes, minX, minY - skirt, minZ, minX + 16.0f, minY + 16.0f, minZ + 16.0f);
     }
 
     /**
-     * Evaluates a single camera-relative 16×16×16 section AABB {@code [min, min + 16]} against the 6
-     * frustum planes in single-precision float.
+     * Evaluates a single camera-relative 16×16×16 section AABB {@code [min, min + 16]} against the
+     * 6 frustum planes in single-precision float.
      */
-    public static boolean intersectsRelativeBox(float[] frustumPlanes, float minX, float minY, float minZ) {
+    public static boolean intersectsRelativeBox(
+            float[] frustumPlanes, float minX, float minY, float minZ) {
         return intersectsRelativeBox(frustumPlanes, minX, minY, minZ, 16.0f);
     }
 
     /**
-     * Evaluates a single camera-relative cubic AABB {@code [min, min + extent]} (e.g. {@code 16 << lod}
-     * for Clipmap LOD sections) against the 6 frustum planes in single-precision float.
+     * Evaluates a single camera-relative cubic AABB {@code [min, min + extent]} (e.g. {@code 16 <<
+     * lod} for Clipmap LOD sections) against the 6 frustum planes in single-precision float.
      */
     public static boolean intersectsRelativeBox(
             float[] frustumPlanes, float minX, float minY, float minZ, float extent) {
-        return intersectsRelativeAabb(frustumPlanes, minX, minY, minZ,
-                minX + extent, minY + extent, minZ + extent);
+        return intersectsRelativeAabb(
+                frustumPlanes, minX, minY, minZ, minX + extent, minY + extent, minZ + extent);
     }
 
     /**
@@ -130,8 +144,12 @@ public final class SectionFrustumCuller {
      */
     public static boolean intersectsRelativeAabb(
             float[] frustumPlanes,
-            float minX, float minY, float minZ,
-            float maxX, float maxY, float maxZ) {
+            float minX,
+            float minY,
+            float minZ,
+            float maxX,
+            float maxY,
+            float maxZ) {
         for (int i = 0; i < 6; i++) {
             int base = i << 2;
             float nx = frustumPlanes[base];
@@ -163,8 +181,7 @@ public final class SectionFrustumCuller {
             int[] candidateSlots,
             int count,
             int[] outSlots,
-            int outOffset
-    ) {
+            int outOffset) {
         if (count <= 0 || outOffset >= outSlots.length) {
             return outOffset;
         }

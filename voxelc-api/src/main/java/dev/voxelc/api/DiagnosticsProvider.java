@@ -7,7 +7,8 @@ package dev.voxelc.api;
 public interface DiagnosticsProvider {
 
     /**
-     * Returns a stable identifier for this diagnostics provider (for example, {@code "voxelc-agent"}).
+     * Returns a stable identifier for this diagnostics provider (for example, {@code
+     * "voxelc-agent"}).
      *
      * @return non-blank provider identifier
      */
@@ -63,12 +64,10 @@ public interface DiagnosticsProvider {
      *
      * @param hostBridge active control host bridge
      */
-    default void onAttach(ControlHostBridge hostBridge) {
-    }
+    default void onAttach(ControlHostBridge hostBridge) {}
 
     /**
      * Callback invoked when this provider is detached or {@link DiagnosticsSpi#reset()} is called.
      */
-    default void onDetach() {
-    }
+    default void onDetach() {}
 }

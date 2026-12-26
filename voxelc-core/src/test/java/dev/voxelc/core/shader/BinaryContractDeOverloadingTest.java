@@ -7,15 +7,15 @@ import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.testutil.SpirvTestAssertions;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * SPIR-V 1.5 contract tests verifying zero-conflict binary struct de-overloading in {@code v2_types.slang}:
- * {@code MaterialEntry} (32B), {@code MaterialVariant} (24B), {@code DynamicAnimFrame} (32B),
- * {@code GeneralQuad} (80B), and {@code MacroMaskHeader} (16B).
+ * SPIR-V 1.5 contract tests verifying zero-conflict binary struct de-overloading in {@code
+ * v2_types.slang}: {@code MaterialEntry} (32B), {@code MaterialVariant} (24B), {@code
+ * DynamicAnimFrame} (32B), {@code GeneralQuad} (80B), and {@code MacroMaskHeader} (16B).
  */
 @Tag("contract")
 final class BinaryContractDeOverloadingTest {
@@ -36,7 +36,8 @@ final class BinaryContractDeOverloadingTest {
 
     @Test
     void probeCompilesDeOverloadedContractsWithExactSpirvArrayStrides() {
-        String probeSource = """
+        String probeSource =
+                """
                 module test_deoverloaded_contracts;
                 import common.v2_types;
                 import common.material_eval;
@@ -75,12 +76,14 @@ final class BinaryContractDeOverloadingTest {
                 }
                 """;
 
-        CompiledArtifact compiled = compiler.compile(CompileRequest.inline(
-                "test_deoverloaded_contracts",
-                probeSource,
-                "probeMain",
-                ShaderStage.COMPUTE,
-                ShaderCompileOptions.spirv15()));
+        CompiledArtifact compiled =
+                compiler.compile(
+                        CompileRequest.inline(
+                                "test_deoverloaded_contracts",
+                                probeSource,
+                                "probeMain",
+                                ShaderStage.COMPUTE,
+                                ShaderCompileOptions.spirv15()));
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
         SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);

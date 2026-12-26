@@ -1,20 +1,19 @@
 package dev.voxelc.debug.fabric;
 
-import dev.voxelc.core.visibility.RenderDebugFilter;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.List;
-import java.util.Optional;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.voxelc.core.visibility.RenderDebugFilter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class BookmarkStoreJsonTest {
 
@@ -23,10 +22,22 @@ class BookmarkStoreJsonTest {
         BookmarkStore store = new BookmarkStore(gameDir);
         assertTrue(store.listAll().isEmpty());
 
-        PoseLockState.PoseSpec pose = new PoseLockState.PoseSpec(
-                12.5, -58.0, 4.25, 135.0f, -10.5f, 70, "FIRST_PERSON", 6_000L, "clear", true, 3.5f);
-        BookmarkStore.SceneBookmark saved = new BookmarkStore.SceneBookmark(
-                "ao_corner_bug", "Concave AO corner", pose, "minecraft:torch");
+        PoseLockState.PoseSpec pose =
+                new PoseLockState.PoseSpec(
+                        12.5,
+                        -58.0,
+                        4.25,
+                        135.0f,
+                        -10.5f,
+                        70,
+                        "FIRST_PERSON",
+                        6_000L,
+                        "clear",
+                        true,
+                        3.5f);
+        BookmarkStore.SceneBookmark saved =
+                new BookmarkStore.SceneBookmark(
+                        "ao_corner_bug", "Concave AO corner", pose, "minecraft:torch");
         store.put(saved);
 
         Path jsonFile = BookmarkStore.bookmarksFilePath(gameDir);
@@ -36,7 +47,9 @@ class BookmarkStoreJsonTest {
         BookmarkStore reloaded = new BookmarkStore(gameDir);
         Optional<BookmarkStore.SceneBookmark> found = reloaded.get("ao_corner_bug");
         assertTrue(found.isPresent());
-        assertNull(found.get().inspectionState(), "Legacy bookmarks without inspectionState must remain null");
+        assertNull(
+                found.get().inspectionState(),
+                "Legacy bookmarks without inspectionState must remain null");
         assertEquals("Concave AO corner", found.get().description());
         assertEquals(12.5, found.get().pose().x(), 1e-6);
         assertEquals(135.0f, found.get().pose().yaw(), 1e-6f);
@@ -49,12 +62,20 @@ class BookmarkStoreJsonTest {
 
         // Register all 5 testbench preset bookmarks
         RenderTestbenchBuilder.Blueprint bp = RenderTestbenchBuilder.createDefaultBlueprint();
-        List<RenderTestbenchBuilder.PresetBookmark> presets = bp.stations().stream()
-                .map(s -> new RenderTestbenchBuilder.PresetBookmark(
-                        s.bookmarkId(), s.description(),
-                        PoseLockState.PoseSpec.simple(s.camDx(), s.camDy(), s.camDz(), s.camYaw(), s.camPitch()),
-                        s.heldItemSpec()))
-                .toList();
+        List<RenderTestbenchBuilder.PresetBookmark> presets =
+                bp.stations().stream()
+                        .map(s ->
+                                new RenderTestbenchBuilder.PresetBookmark(
+                                        s.bookmarkId(),
+                                        s.description(),
+                                        PoseLockState.PoseSpec.simple(
+                                                s.camDx(),
+                                                s.camDy(),
+                                                s.camDz(),
+                                                s.camYaw(),
+                                                s.camPitch()),
+                                        s.heldItemSpec()))
+                        .toList();
         reloaded.registerPresets(presets);
         assertEquals(6, reloaded.listAll().size());
 
@@ -64,11 +85,12 @@ class BookmarkStoreJsonTest {
     }
 
     @Test
-    void roundTripsInspectionStateAndLoadsLegacyBookmarksWithoutInspectionState(@TempDir Path gameDir)
-            throws Exception {
+    void roundTripsInspectionStateAndLoadsLegacyBookmarksWithoutInspectionState(
+            @TempDir Path gameDir) throws Exception {
         Path file = BookmarkStore.bookmarksFilePath(gameDir);
         Files.createDirectories(file.getParent());
-        String legacyJson = """
+        String legacyJson =
+                """
                 {
                   "bookmarks": [
                     {
@@ -102,13 +124,25 @@ class BookmarkStoreJsonTest {
         assertEquals("minecraft:spyglass", legacy.heldItemSpec());
 
         PoseLockState.PoseSpec anchor = PoseLockState.PoseSpec.simple(0.5, 118.0, 0.5, 15.0f, 5.0f);
-        PoseLockState.PoseSpec camView = PoseLockState.PoseSpec.simple(448.1, -237.02, 66.1, -120.5f, -45.1f);
-        BookmarkStore.FreeCamPose fcPose = new BookmarkStore.FreeCamPose(448.1, -235.4, 66.1, -120.5f, -45.1f, 96.0);
+        PoseLockState.PoseSpec camView =
+                PoseLockState.PoseSpec.simple(448.1, -237.02, 66.1, -120.5f, -45.1f);
+        BookmarkStore.FreeCamPose fcPose =
+                new BookmarkStore.FreeCamPose(448.1, -235.4, 66.1, -120.5f, -45.1f, 96.0);
         RenderDebugFilter filter = new RenderDebugFilter(0b01100, false, true, true, false);
-        BookmarkStore.InspectionState ins = new BookmarkStore.InspectionState(
-                anchor, true, true, fcPose, BookmarkStore.RenderFilterSpec.fromFilter(filter));
-        store.put(new BookmarkStore.SceneBookmark(
-                "quick_freecam_void", "Saved in-game (FreeCam)", camView, "minecraft:air", ins));
+        BookmarkStore.InspectionState ins =
+                new BookmarkStore.InspectionState(
+                        anchor,
+                        true,
+                        true,
+                        fcPose,
+                        BookmarkStore.RenderFilterSpec.fromFilter(filter));
+        store.put(
+                new BookmarkStore.SceneBookmark(
+                        "quick_freecam_void",
+                        "Saved in-game (FreeCam)",
+                        camView,
+                        "minecraft:air",
+                        ins));
 
         BookmarkStore reloaded = new BookmarkStore(gameDir);
         BookmarkStore.SceneBookmark loaded = reloaded.get("quick_freecam_void").orElseThrow();

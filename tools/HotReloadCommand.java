@@ -26,8 +26,8 @@ import java.util.stream.Stream;
 /**
  * JBR DCEVM class hot-reload command ({@code hot-reload}) for {@link VoxelCDebugCli}.
  *
- * <p>Compiles modified Java modules incrementally, discovers changed {@code .class} files (including
- * inner {@code $*} classes), runs a local {@code @Mixin} pre-flight check using JDK 25's
+ * <p>Compiles modified Java modules incrementally, discovers changed {@code .class} files
+ * (including inner {@code $*} classes), runs a local {@code @Mixin} pre-flight check using JDK 25's
  * {@link ClassFile} API, pushes definitions to {@code POST /api/agent/hot-reload}, and returns exit
  * code {@code 3} ({@code NEEDS_RESTART}) whenever live redefinition cannot safely proceed.
  */
@@ -40,18 +40,30 @@ public final class HotReloadCommand {
 
     private static final String MIXIN_DESCRIPTOR = "Lorg/spongepowered/asm/mixin/Mixin;";
     private static final String STAMP_REL_PATH = "build/.voxelc-hotreload.stamp";
-    private static final List<String> DEFAULT_MODULES = List.of(
-            "voxelc-schema", "voxelc-lod", "voxelc-core", "voxelc-adapter",
-            "voxelc-debug-core", "voxelc-debug-fabric");
-    private static final Set<String> KNOWN_MODULES = Set.of(
-            "voxelc-api", "voxelc-schema", "voxelc-lod", "voxelc-texture", "voxelc-shader-compiler",
-            "voxelc-core", "voxelc-adapter", "voxelc-agent", "voxelc-debug-core", "voxelc-debug-fabric");
+    private static final List<String> DEFAULT_MODULES =
+            List.of(
+                    "voxelc-schema",
+                    "voxelc-lod",
+                    "voxelc-core",
+                    "voxelc-adapter",
+                    "voxelc-debug-core",
+                    "voxelc-debug-fabric");
+    private static final Set<String> KNOWN_MODULES =
+            Set.of(
+                    "voxelc-api",
+                    "voxelc-schema",
+                    "voxelc-lod",
+                    "voxelc-texture",
+                    "voxelc-shader-compiler",
+                    "voxelc-core",
+                    "voxelc-adapter",
+                    "voxelc-agent",
+                    "voxelc-debug-core",
+                    "voxelc-debug-fabric");
 
-    private record ClassCandidate(String className, Path classFile) {
-    }
+    private record ClassCandidate(String className, Path classFile) {}
 
-    private record DiscoveryResult(List<ClassCandidate> candidates, long maxMtimeMs) {
-    }
+    private record DiscoveryResult(List<ClassCandidate> candidates, long maxMtimeMs) {}
 
     private static final class CorruptClassFileException extends Exception {
         CorruptClassFileException(String message, Throwable cause) {
@@ -66,12 +78,9 @@ public final class HotReloadCommand {
             Long sinceMs,
             boolean reloadShaders,
             boolean rebuildSections,
-            boolean dryRun
-    ) {
-    }
+            boolean dryRun) {}
 
-    private HotReloadCommand() {
-    }
+    private HotReloadCommand() {}
 
     static int handleHotReload(
             HttpClient http,
@@ -80,8 +89,8 @@ public final class HotReloadCommand {
             Path repoRoot,
             List<String> args,
             PrintStream out,
-            PrintStream err
-    ) throws Exception {
+            PrintStream err)
+            throws Exception {
         Options opt = parseOptions(args);
         List<ClassCandidate> candidates;
         long nextStampMs = System.currentTimeMillis();
@@ -90,14 +99,21 @@ public final class HotReloadCommand {
             candidates = opt.explicitClasses();
         } else {
             long sinceMs = resolveSinceMs(opt.sinceMs(), inst, repoRoot);
-            List<String> targetModules = opt.modules().isEmpty()
-                    ? detectModifiedModules(repoRoot)
-                    : opt.modules();
+            List<String> targetModules =
+                    opt.modules().isEmpty() ? detectModifiedModules(repoRoot) : opt.modules();
             if (!opt.noCompile() && !targetModules.isEmpty()) {
                 int compileRc = compileModules(repoRoot, targetModules, err);
                 if (compileRc != 0) {
-                    out.println(jsonOf("ok", false, "status", "compile_failed", "needsRestart", false,
-                            "error", "gradle compile failed with exit code " + compileRc));
+                    out.println(
+                            jsonOf(
+                                    "ok",
+                                    false,
+                                    "status",
+                                    "compile_failed",
+                                    "needsRestart",
+                                    false,
+                                    "error",
+                                    "gradle compile failed with exit code " + compileRc));
                     return EXIT_ERROR;
                 }
             }
@@ -108,8 +124,18 @@ public final class HotReloadCommand {
         }
 
         if (candidates.isEmpty()) {
-            out.println(jsonOf("ok", true, "status", "no_changes", "needsRestart", false,
-                    "redefinedCount", 0, "candidates", List.of()));
+            out.println(
+                    jsonOf(
+                            "ok",
+                            true,
+                            "status",
+                            "no_changes",
+                            "needsRestart",
+                            false,
+                            "redefinedCount",
+                            0,
+                            "candidates",
+                            List.of()));
             return EXIT_OK;
         }
 
@@ -118,8 +144,16 @@ public final class HotReloadCommand {
             restartReasons = detectLocalRestartBlockers(candidates);
         } catch (CorruptClassFileException ex) {
             err.println("[HOT_RELOAD] " + ex.getMessage());
-            out.println(jsonOf("ok", false, "status", "invalid_classfile", "needsRestart", false,
-                    "error", ex.getMessage()));
+            out.println(
+                    jsonOf(
+                            "ok",
+                            false,
+                            "status",
+                            "invalid_classfile",
+                            "needsRestart",
+                            false,
+                            "error",
+                            ex.getMessage()));
             return EXIT_ERROR;
         }
         if (!restartReasons.isEmpty()) {
@@ -133,7 +167,8 @@ public final class HotReloadCommand {
         }
 
         String payload = buildPostPayload(candidates);
-        HttpResponse<String> res = VoxelCDebugCli.post(http, port, "/api/agent/hot-reload", payload, 30);
+        HttpResponse<String> res =
+                VoxelCDebugCli.post(http, port, "/api/agent/hot-reload", payload, 30);
         String body = res.body() == null ? "" : res.body();
         int code = res.statusCode();
         Map<String, Object> parsed = parseJsonObjectOrNull(body);
@@ -141,15 +176,25 @@ public final class HotReloadCommand {
         boolean ok = jsonBool(parsed, "ok", code == 200 && parsed != null);
 
         if (code == 409 || code == 503 || needsRestart) {
-            out.println(body.isBlank()
-                    ? jsonOf("ok", false, "status", "needs_restart", "needsRestart", true, "httpStatus", code)
-                    : body);
+            out.println(
+                    body.isBlank()
+                            ? jsonOf(
+                                    "ok",
+                                    false,
+                                    "status",
+                                    "needs_restart",
+                                    "needsRestart",
+                                    true,
+                                    "httpStatus",
+                                    code)
+                            : body);
             return EXIT_NEEDS_RESTART;
         }
         if (code != 200 || !ok) {
-            out.println(body.isBlank()
-                    ? jsonOf("ok", false, "status", "http_error", "httpStatus", code)
-                    : body);
+            out.println(
+                    body.isBlank()
+                            ? jsonOf("ok", false, "status", "http_error", "httpStatus", code)
+                            : body);
             return EXIT_ERROR;
         }
 
@@ -158,23 +203,39 @@ public final class HotReloadCommand {
         }
 
         if (opt.reloadShaders()) {
-            HttpResponse<String> shRes = VoxelCDebugCli.post(http, port, "/api/automation/reload", "{}", 50);
+            HttpResponse<String> shRes =
+                    VoxelCDebugCli.post(http, port, "/api/automation/reload", "{}", 50);
             String shBody = shRes.body() == null ? "" : shRes.body();
             Map<String, Object> shParsed = parseJsonObjectOrNull(shBody);
             if (shRes.statusCode() != 200 || !jsonBool(shParsed, "ok", shParsed != null)) {
-                err.println("[HOT_RELOAD] Shader reload failed (HTTP " + shRes.statusCode() + "): " + shBody);
-                out.println(shBody.isBlank() ? jsonOf("ok", false, "error", "shader_reload_failed") : shBody);
+                err.println(
+                        "[HOT_RELOAD] Shader reload failed (HTTP "
+                                + shRes.statusCode()
+                                + "): "
+                                + shBody);
+                out.println(
+                        shBody.isBlank()
+                                ? jsonOf("ok", false, "error", "shader_reload_failed")
+                                : shBody);
                 return EXIT_ERROR;
             }
         }
         if (opt.rebuildSections()) {
-            HttpResponse<String> rbRes = VoxelCDebugCli.post(
-                    http, port, "/api/actions", "{\"action\":\"rebuildSections\"}", 30);
+            HttpResponse<String> rbRes =
+                    VoxelCDebugCli.post(
+                            http, port, "/api/actions", "{\"action\":\"rebuildSections\"}", 30);
             String rbBody = rbRes.body() == null ? "" : rbRes.body();
             Map<String, Object> rbParsed = parseJsonObjectOrNull(rbBody);
             if (rbRes.statusCode() != 200 || !jsonBool(rbParsed, "ok", rbParsed != null)) {
-                err.println("[HOT_RELOAD] Rebuild sections failed (HTTP " + rbRes.statusCode() + "): " + rbBody);
-                out.println(rbBody.isBlank() ? jsonOf("ok", false, "error", "rebuild_sections_failed") : rbBody);
+                err.println(
+                        "[HOT_RELOAD] Rebuild sections failed (HTTP "
+                                + rbRes.statusCode()
+                                + "): "
+                                + rbBody);
+                out.println(
+                        rbBody.isBlank()
+                                ? jsonOf("ok", false, "error", "rebuild_sections_failed")
+                                : rbBody);
                 return EXIT_ERROR;
             }
         }
@@ -205,25 +266,29 @@ public final class HotReloadCommand {
                             continue;
                         }
                         if (!KNOWN_MODULES.contains(m)) {
-                            throw new IllegalArgumentException("Unknown module for --modules: " + m);
+                            throw new IllegalArgumentException(
+                                    "Unknown module for --modules: " + m);
                         }
                         modules.add(m);
                         added++;
                     }
                     if (added == 0) {
-                        throw new IllegalArgumentException("--modules requires at least one module name");
+                        throw new IllegalArgumentException(
+                                "--modules requires at least one module name");
                     }
                 }
                 case "--class" -> {
                     String spec = requireValue(args, ++i, "--class");
                     int eq = spec.indexOf('=');
                     if (eq <= 0 || eq == spec.length() - 1) {
-                        throw new IllegalArgumentException("--class requires <fqcn>=<path> (got " + spec + ")");
+                        throw new IllegalArgumentException(
+                                "--class requires <fqcn>=<path> (got " + spec + ")");
                     }
                     String fqcn = spec.substring(0, eq).trim();
                     String pathStr = spec.substring(eq + 1).trim();
                     if (fqcn.isEmpty() || pathStr.isEmpty()) {
-                        throw new IllegalArgumentException("--class requires non-empty <fqcn>=<path>");
+                        throw new IllegalArgumentException(
+                                "--class requires non-empty <fqcn>=<path>");
                     }
                     if (!seenExplicitNames.add(fqcn)) {
                         throw new IllegalArgumentException("Duplicate --class entry: " + fqcn);
@@ -231,7 +296,8 @@ public final class HotReloadCommand {
                     Path path = Path.of(pathStr).toAbsolutePath().normalize();
                     Path fileName = path.getFileName();
                     if (fileName == null || !fileName.toString().endsWith(".class")) {
-                        throw new IllegalArgumentException("--class file must end with .class: " + path);
+                        throw new IllegalArgumentException(
+                                "--class file must end with .class: " + path);
                     }
                     if (!Files.isRegularFile(path)) {
                         throw new IllegalArgumentException("--class file does not exist: " + path);
@@ -243,22 +309,31 @@ public final class HotReloadCommand {
                     try {
                         long parsed = Long.parseLong(val.trim());
                         if (parsed < 0L) {
-                            throw new IllegalArgumentException("--since-ms must be >= 0 (got " + val + ")");
+                            throw new IllegalArgumentException(
+                                    "--since-ms must be >= 0 (got " + val + ")");
                         }
                         sinceMs = parsed;
                     } catch (NumberFormatException ex) {
-                        throw new IllegalArgumentException("Invalid --since-ms integer: " + val, ex);
+                        throw new IllegalArgumentException(
+                                "Invalid --since-ms integer: " + val, ex);
                     }
                 }
                 case "--no-compile" -> noCompile = true;
                 case "--reload-shaders" -> reloadShaders = true;
                 case "--rebuild-sections" -> rebuildSections = true;
                 case "--dry-run" -> dryRun = true;
-                default -> throw new IllegalArgumentException("Unknown option for hot-reload: " + a);
+                default ->
+                        throw new IllegalArgumentException("Unknown option for hot-reload: " + a);
             }
         }
-        return new Options(List.copyOf(modules), List.copyOf(explicitClasses),
-                noCompile, sinceMs, reloadShaders, rebuildSections, dryRun);
+        return new Options(
+                List.copyOf(modules),
+                List.copyOf(explicitClasses),
+                noCompile,
+                sinceMs,
+                reloadShaders,
+                rebuildSections,
+                dryRun);
     }
 
     private static String requireValue(List<String> args, int idx, String flag) {
@@ -272,14 +347,16 @@ public final class HotReloadCommand {
         return val;
     }
 
-    private static long resolveSinceMs(Long explicitSinceMs, VoxelCDebugCli.InstanceInfo inst, Path repoRoot) {
+    private static long resolveSinceMs(
+            Long explicitSinceMs, VoxelCDebugCli.InstanceInfo inst, Path repoRoot) {
         if (explicitSinceMs != null) {
             return explicitSinceMs;
         }
         Path stampFile = repoRoot.resolve(STAMP_REL_PATH);
         if (Files.isRegularFile(stampFile)) {
             try {
-                long parsed = Long.parseLong(Files.readString(stampFile, StandardCharsets.UTF_8).trim());
+                long parsed =
+                        Long.parseLong(Files.readString(stampFile, StandardCharsets.UTF_8).trim());
                 if (parsed > 0L) {
                     return parsed;
                 }
@@ -296,11 +373,13 @@ public final class HotReloadCommand {
     private static List<String> detectModifiedModules(Path repoRoot) {
         Set<String> found = new LinkedHashSet<>();
         try {
-            ProcessBuilder pb = new ProcessBuilder("git", "--no-optional-locks", "status", "--porcelain");
+            ProcessBuilder pb =
+                    new ProcessBuilder("git", "--no-optional-locks", "status", "--porcelain");
             pb.directory(repoRoot.toFile());
             pb.redirectErrorStream(true);
             Process proc = pb.start();
-            String output = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            String output =
+                    new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             if (proc.waitFor(10, TimeUnit.SECONDS) && proc.exitValue() == 0) {
                 for (String line : output.split("\\R")) {
                     if (line.length() < 4) {
@@ -334,7 +413,8 @@ public final class HotReloadCommand {
 
     private static int compileModules(Path repoRoot, List<String> modules, PrintStream err)
             throws IOException, InterruptedException {
-        boolean isWindows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+        boolean isWindows =
+                System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
         Path wrapper = repoRoot.resolve(isWindows ? "gradlew.bat" : "gradlew");
         List<String> cmd = new ArrayList<>();
         if (isWindows) {
@@ -378,8 +458,8 @@ public final class HotReloadCommand {
         return proc.exitValue();
     }
 
-    private static DiscoveryResult discoverChangedClasses(Path repoRoot, List<String> modules, long sinceMs)
-            throws IOException {
+    private static DiscoveryResult discoverChangedClasses(
+            Path repoRoot, List<String> modules, long sinceMs) throws IOException {
         Map<String, ClassCandidate> found = new LinkedHashMap<>();
         long maxMtimeMs = 0L;
         for (String mod : modules) {
@@ -389,20 +469,25 @@ public final class HotReloadCommand {
                     continue;
                 }
                 try (Stream<Path> walk = Files.walk(classRoot)) {
-                    List<Path> files = walk
-                            .filter(Files::isRegularFile)
-                            .filter(p -> p.getFileName().toString().endsWith(".class"))
-                            .sorted(Comparator.comparing(Path::toString))
-                            .toList();
+                    List<Path> files =
+                            walk.filter(Files::isRegularFile)
+                                    .filter(p -> p.getFileName().toString().endsWith(".class"))
+                                    .sorted(Comparator.comparing(Path::toString))
+                                    .toList();
                     for (Path file : files) {
                         long mtime = Files.getLastModifiedTime(file).toMillis();
                         if (mtime >= sinceMs) {
                             String rel = classRoot.relativize(file).toString().replace('\\', '/');
-                            String fqcn = rel.substring(0, rel.length() - ".class".length()).replace('/', '.');
+                            String fqcn =
+                                    rel.substring(0, rel.length() - ".class".length())
+                                            .replace('/', '.');
                             if (!"module-info".equals(fqcn)
                                     && !"package-info".equals(fqcn)
                                     && !fqcn.endsWith(".package-info")) {
-                                found.put(fqcn, new ClassCandidate(fqcn, file.toAbsolutePath().normalize()));
+                                found.put(
+                                        fqcn,
+                                        new ClassCandidate(
+                                                fqcn, file.toAbsolutePath().normalize()));
                                 if (mtime > maxMtimeMs) {
                                     maxMtimeMs = mtime;
                                 }
@@ -439,7 +524,11 @@ public final class HotReloadCommand {
                 || (bytes[2] & 0xFF) != 0xBA
                 || (bytes[3] & 0xFF) != 0xBE) {
             throw new CorruptClassFileException(
-                    "Invalid classfile magic header for " + candidate.className() + " (" + candidate.classFile() + ")",
+                    "Invalid classfile magic header for "
+                            + candidate.className()
+                            + " ("
+                            + candidate.classFile()
+                            + ")",
                     null);
         }
         ClassModel model;
@@ -447,7 +536,11 @@ public final class HotReloadCommand {
             model = ClassFile.of().parse(bytes);
         } catch (IllegalArgumentException | IndexOutOfBoundsException ex) {
             throw new CorruptClassFileException(
-                    "Corrupt .class file for " + candidate.className() + " (" + candidate.classFile() + "): "
+                    "Corrupt .class file for "
+                            + candidate.className()
+                            + " ("
+                            + candidate.classFile()
+                            + "): "
                             + ex.getMessage(),
                     ex);
         }
@@ -478,8 +571,10 @@ public final class HotReloadCommand {
                 sb.append(',');
             }
             ClassCandidate c = candidates.get(i);
-            sb.append("{\"className\":").append(VoxelCDebugCli.quote(c.className()))
-                    .append(",\"classFile\":").append(VoxelCDebugCli.quote(c.classFile().toString()))
+            sb.append("{\"className\":")
+                    .append(VoxelCDebugCli.quote(c.className()))
+                    .append(",\"classFile\":")
+                    .append(VoxelCDebugCli.quote(c.classFile().toString()))
                     .append('}');
         }
         sb.append("]}");
@@ -499,13 +594,16 @@ public final class HotReloadCommand {
             String status,
             boolean needsRestart,
             List<ClassCandidate> candidates,
-            List<String> restartReasons
-    ) {
+            List<String> restartReasons) {
         StringBuilder sb = new StringBuilder(256);
-        sb.append("{\"ok\":").append(ok)
-                .append(",\"status\":").append(VoxelCDebugCli.quote(status))
-                .append(",\"needsRestart\":").append(needsRestart)
-                .append(",\"candidateCount\":").append(candidates.size())
+        sb.append("{\"ok\":")
+                .append(ok)
+                .append(",\"status\":")
+                .append(VoxelCDebugCli.quote(status))
+                .append(",\"needsRestart\":")
+                .append(needsRestart)
+                .append(",\"candidateCount\":")
+                .append(candidates.size())
                 .append(",\"candidates\":[");
         for (int i = 0; i < candidates.size(); i++) {
             if (i > 0) {

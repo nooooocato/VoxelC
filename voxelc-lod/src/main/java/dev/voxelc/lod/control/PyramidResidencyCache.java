@@ -14,14 +14,14 @@ import java.util.Set;
  * Pure-JDK 1-Slice Nested Monotone residency state cache ({@code Track L-1a FR-1}).
  *
  * <p>Enforces the nested monotone invariant: whenever any child node is resident ({@code ACTIVE} or
- * {@code DORMANT_HIDDEN}), its coarser parent remains resident in the GPU arena as
- * {@code DORMANT_HIDDEN} (never freed). Coarsening children is therefore strictly a {@code 0 B}
- * allocation visibility transition ({@code unhideKeys} parent + {@code retireKeys} descendants via
- * {@code N+3} quarantine).
+ * {@code DORMANT_HIDDEN}), its coarser parent remains resident in the GPU arena as {@code
+ * DORMANT_HIDDEN} (never freed). Coarsening children is therefore strictly a {@code 0 B} allocation
+ * visibility transition ({@code unhideKeys} parent + {@code retireKeys} descendants via {@code N+3}
+ * quarantine).
  *
- * <p>Also exposes read-only inspection and telemetry snapshots so Wave 2 can migrate
- * {@code QuadtreeTelemetrySnapshotter}, {@code StreamingFreezeState}, and {@code RenderDebugFilter}
- * hooks cleanly off legacy {@code RadialHorizonQuadtreeStreamer}.
+ * <p>Also exposes read-only inspection and telemetry snapshots so Wave 2 can migrate {@code
+ * QuadtreeTelemetrySnapshotter}, {@code StreamingFreezeState}, and {@code RenderDebugFilter} hooks
+ * cleanly off legacy {@code RadialHorizonQuadtreeStreamer}.
  */
 public final class PyramidResidencyCache {
 
@@ -32,7 +32,10 @@ public final class PyramidResidencyCache {
     public enum NodeResidencyState {
         /** Resident in GPU arena and active in {@code uSectionOrder}. */
         ACTIVE,
-        /** Resident and pinned in GPU arena, hidden from {@code uSectionOrder} while descendants or {@code L0} cover it. */
+        /**
+         * Resident and pinned in GPU arena, hidden from {@code uSectionOrder} while descendants or
+         * {@code L0} cover it.
+         */
         DORMANT_HIDDEN,
         /** Retired from visibility; awaiting {@code N+3} quarantine drain before slot reuse. */
         RETIRING_QUARANTINE
@@ -52,9 +55,7 @@ public final class PyramidResidencyCache {
             long parentTieredKey,
             int childCount,
             int estimatedVoxelQuads,
-            int estimatedGeneralQuads
-    ) {
-    }
+            int estimatedGeneralQuads) {}
 
     /** Immutable aggregate telemetry snapshot for debug/inspector endpoints. */
     public record CacheTelemetrySnapshot(
@@ -68,9 +69,7 @@ public final class PyramidResidencyCache {
             int rootCount,
             int activeL1_1mCount,
             int activeL1_2mCount,
-            int activeSuperCount
-    ) {
-    }
+            int activeSuperCount) {}
 
     /** Deterministic invariant audit result over the entire resident cut-set. */
     public record InvariantAudit(
@@ -79,8 +78,7 @@ public final class PyramidResidencyCache {
             int ghostOnEmptyCount,
             int orphanedChildCount,
             int unstrippedCacheKeyCount,
-            int persistedDerivedViolationCount
-    ) {
+            int persistedDerivedViolationCount) {
         /** Returns {@code true} iff every hard residency invariant holds with zero violations. */
         public boolean isClean() {
             return holeCount == 0
@@ -92,7 +90,10 @@ public final class PyramidResidencyCache {
         }
     }
 
-    /** Mutable internal node record (package-private for zero-copy access by {@link CutSetMaskSolver}). */
+    /**
+     * Mutable internal node record (package-private for zero-copy access by {@link
+     * CutSetMaskSolver}).
+     */
     static final class NodeEntry {
         final long tieredKey;
         final long canonicalKey;
@@ -178,9 +179,19 @@ public final class PyramidResidencyCache {
 
         NodeSnapshot toSnapshot() {
             return new NodeSnapshot(
-                    tieredKey, canonicalKey, tier, lodLevel, nodeShift, state,
-                    derivedChild, zoomBoosted, hiddenByL0, parentTieredKey,
-                    childCount, estimatedVoxelQuads, estimatedGeneralQuads);
+                    tieredKey,
+                    canonicalKey,
+                    tier,
+                    lodLevel,
+                    nodeShift,
+                    state,
+                    derivedChild,
+                    zoomBoosted,
+                    hiddenByL0,
+                    parentTieredKey,
+                    childCount,
+                    estimatedVoxelQuads,
+                    estimatedGeneralQuads);
         }
     }
 
@@ -234,12 +245,18 @@ public final class PyramidResidencyCache {
         this.mutationVersion++;
     }
 
-    /** Monotonic sequence incremented strictly when a coarse super-node ({@code shift >= 3}) becomes {@code DORMANT_HIDDEN}. */
+    /**
+     * Monotonic sequence incremented strictly when a coarse super-node ({@code shift >= 3}) becomes
+     * {@code DORMANT_HIDDEN}.
+     */
     long coarseSuperSplitWriteSeq() {
         return coarseSuperSplitWriteSeq;
     }
 
-    /** Copies canonical keys of coarse super-nodes ({@code shift >= 3}) hidden since {@code sinceSeq}; returns {@code false} on ring overflow. */
+    /**
+     * Copies canonical keys of coarse super-nodes ({@code shift >= 3}) hidden since {@code
+     * sinceSeq}; returns {@code false} on ring overflow.
+     */
     boolean copyCoarseSuperSplitsSince(long sinceSeq, PrimitiveLongList outCanonicalKeys) {
         long cur = coarseSuperSplitWriteSeq;
         if (sinceSeq >= cur) {
@@ -273,12 +290,17 @@ public final class PyramidResidencyCache {
         this.lastFrameIndex = frameIndex;
     }
 
-    /** Drains {@code N+3} quarantined keys whose completion frame {@code <= completedFrameIndex}. */
+    /**
+     * Drains {@code N+3} quarantined keys whose completion frame {@code <= completedFrameIndex}.
+     */
     public int drainQuarantine(long completedFrameIndex) {
         return quarantineExpiryByTieredKey.removeValuesAtMost(completedFrameIndex);
     }
 
-    /** Returns {@code true} iff any rootless fallback {@code L1_2M} ({@code shift=0}) root is currently resident. */
+    /**
+     * Returns {@code true} iff any rootless fallback {@code L1_2M} ({@code shift=0}) root is
+     * currently resident.
+     */
     boolean hasFallbackL1Roots() {
         return !fallbackL1Index.isEmpty();
     }
@@ -287,12 +309,18 @@ public final class PyramidResidencyCache {
         return fallbackL1Index;
     }
 
-    /** Returns {@code true} iff {@code tieredNodeKey} is currently awaiting {@code N+3} quarantine drain. */
+    /**
+     * Returns {@code true} iff {@code tieredNodeKey} is currently awaiting {@code N+3} quarantine
+     * drain.
+     */
     public boolean isInQuarantine(long tieredNodeKey) {
         return quarantineExpiryByTieredKey.containsKey(tieredNodeKey);
     }
 
-    /** Returns {@code true} iff any currently resident non-retired node overlaps the 3D bounds of {@code canonicalKey}. */
+    /**
+     * Returns {@code true} iff any currently resident non-retired node overlaps the 3D bounds of
+     * {@code canonicalKey}.
+     */
     boolean hasAnyResidentInBounds(long canonicalKey, PrimitiveLongHashSet retireSet) {
         if (denseEntries.isEmpty()) {
             return false;
@@ -333,16 +361,22 @@ public final class PyramidResidencyCache {
             int ey0 = PackedNodeKey.originSectionY(e.canonicalKey);
             int ez0 = PackedNodeKey.originSectionZ(e.canonicalKey);
             int eExt = PackedNodeKey.extentSections(e.canonicalKey);
-            if (ex0 < x1 && ex0 + eExt > x0
-                    && ey0 < y1 && ey0 + eExt > y0
-                    && ez0 < z1 && ez0 + eExt > z0) {
+            if (ex0 < x1
+                    && ex0 + eExt > x0
+                    && ey0 < y1
+                    && ey0 + eExt > y0
+                    && ez0 < z1
+                    && ez0 + eExt > z0) {
                 return true;
             }
         }
         return false;
     }
 
-    /** Returns {@code true} iff {@code tieredNodeKey} is currently resident ({@code ACTIVE} or {@code DORMANT_HIDDEN}). */
+    /**
+     * Returns {@code true} iff {@code tieredNodeKey} is currently resident ({@code ACTIVE} or
+     * {@code DORMANT_HIDDEN}).
+     */
     public boolean isResident(long tieredNodeKey) {
         return getEntry(tieredNodeKey) != null;
     }
@@ -368,7 +402,10 @@ public final class PyramidResidencyCache {
         return quarantineExpiryByTieredKey.size();
     }
 
-    /** Registers a newly uploaded node into the cache (enforcing monotone parent linkage when non-root). */
+    /**
+     * Registers a newly uploaded node into the cache (enforcing monotone parent linkage when
+     * non-root).
+     */
     void registerResident(
             UploadTicket ticket,
             long parentTieredKey,
@@ -380,7 +417,8 @@ public final class PyramidResidencyCache {
         long canonicalKey = PackedNodeKey.stripTier(tieredKey);
         ResidencyTier tier = PackedNodeKey.residencyTier(tieredKey);
         if (tier == ResidencyTier.L0_LIVE) {
-            throw new IllegalArgumentException("Horizon residency cache must not store L0_LIVE keys");
+            throw new IllegalArgumentException(
+                    "Horizon residency cache must not store L0_LIVE keys");
         }
         quarantineExpiryByTieredKey.remove(tieredKey);
         NodeEntry existing = getEntry(tieredKey);
@@ -393,11 +431,13 @@ public final class PyramidResidencyCache {
                 derivedCount = Math.max(0, derivedCount - 1);
                 horizIndex.trackDerived(existing, false);
             }
-            // COW halo re-bake / in-place replacement preserves visibility state governed by unhideKeys/hideKeys.
+            // COW halo re-bake / in-place replacement preserves visibility state governed by
+            // unhideKeys/hideKeys.
             if (!ticket.replacesExistingSlot()) {
-                boolean newlyDormantCoarse = existing.nodeShift >= 3
-                        && existing.state != NodeResidencyState.DORMANT_HIDDEN
-                        && initialState == NodeResidencyState.DORMANT_HIDDEN;
+                boolean newlyDormantCoarse =
+                        existing.nodeShift >= 3
+                                && existing.state != NodeResidencyState.DORMANT_HIDDEN
+                                && initialState == NodeResidencyState.DORMANT_HIDDEN;
                 setEntryState(existing, initialState, hiddenByL0);
                 setEntryZoomBoosted(existing, zoomBoosted);
                 if (newlyDormantCoarse) {
@@ -412,14 +452,25 @@ public final class PyramidResidencyCache {
         if (parentTieredKey != NO_PARENT) {
             parent = getEntry(parentTieredKey);
             if (parent == null) {
-                throw new IllegalStateException("Monotone invariant violation: parent not resident for " + tieredKey);
+                throw new IllegalStateException(
+                        "Monotone invariant violation: parent not resident for " + tieredKey);
             }
         }
-        NodeEntry entry = new NodeEntry(
-                tieredKey, canonicalKey, tier, ticket.lodLevel(), ticket.nodeShift(),
-                ticket.fine1m(), ticket.derivedChild(), parentTieredKey,
-                initialState, zoomBoosted, hiddenByL0,
-                ticket.estimatedVoxelQuads(), ticket.estimatedGeneralQuads());
+        NodeEntry entry =
+                new NodeEntry(
+                        tieredKey,
+                        canonicalKey,
+                        tier,
+                        ticket.lodLevel(),
+                        ticket.nodeShift(),
+                        ticket.fine1m(),
+                        ticket.derivedChild(),
+                        parentTieredKey,
+                        initialState,
+                        zoomBoosted,
+                        hiddenByL0,
+                        ticket.estimatedVoxelQuads(),
+                        ticket.estimatedGeneralQuads());
         if (parent != null) {
             parent.addChild(tieredKey);
             horizIndex.recordDirtyNode(parentTieredKey);
@@ -447,7 +498,8 @@ public final class PyramidResidencyCache {
         if (e.state == NodeResidencyState.DORMANT_HIDDEN && e.hiddenByL0 == hiddenByL0) {
             return false;
         }
-        boolean newlyDormantCoarse = e.nodeShift >= 3 && e.state != NodeResidencyState.DORMANT_HIDDEN;
+        boolean newlyDormantCoarse =
+                e.nodeShift >= 3 && e.state != NodeResidencyState.DORMANT_HIDDEN;
         setEntryState(e, NodeResidencyState.DORMANT_HIDDEN, hiddenByL0);
         if (newlyDormantCoarse) {
             recordCoarseSuperSplit(e.canonicalKey);
@@ -493,12 +545,12 @@ public final class PyramidResidencyCache {
     }
 
     /**
-     * In-place zero-VRAM, zero-quarantine reparenting of an already-resident node under
-     * {@code newParentTieredKey} (or {@link #NO_PARENT} to promote to root).
+     * In-place zero-VRAM, zero-quarantine reparenting of an already-resident node under {@code
+     * newParentTieredKey} (or {@link #NO_PARENT} to promote to root).
      *
-     * <p>Used during zero-flash {@code L1 -> L4} handoff when newly rolled-up {@code L4 -> L3 -> L2}
-     * ancestors upload as {@code DORMANT_HIDDEN} and adopt already-resident {@code L1_2M} fallback
-     * roots in-place without deleting, re-uploading, or quarantining any VRAM slabs.
+     * <p>Used during zero-flash {@code L1 -> L4} handoff when newly rolled-up {@code L4 -> L3 ->
+     * L2} ancestors upload as {@code DORMANT_HIDDEN} and adopt already-resident {@code L1_2M}
+     * fallback roots in-place without deleting, re-uploading, or quarantining any VRAM slabs.
      */
     public boolean reparentNode(long childTieredKey, long newParentTieredKey) {
         NodeEntry child = getEntry(childTieredKey);
@@ -518,7 +570,9 @@ public final class PyramidResidencyCache {
             if (newParent == null) {
                 throw new IllegalStateException(
                         "Monotone invariant violation: new parent not resident for reparent "
-                                + childTieredKey + " -> " + newParentTieredKey);
+                                + childTieredKey
+                                + " -> "
+                                + newParentTieredKey);
             }
         }
         if (oldParentKey != NO_PARENT) {
@@ -576,7 +630,9 @@ public final class PyramidResidencyCache {
         return true;
     }
 
-    /** Collects all resident descendant tiered keys under {@code parentTieredKey} (bottom-up order). */
+    /**
+     * Collects all resident descendant tiered keys under {@code parentTieredKey} (bottom-up order).
+     */
     void collectDescendants(long parentTieredKey, List<Long> out) {
         NodeEntry parent = getEntry(parentTieredKey);
         if (parent == null || parent.childCount == 0) {
@@ -697,7 +753,10 @@ public final class PyramidResidencyCache {
             return direct.toSnapshot();
         }
         long stripped = PackedNodeKey.stripTier(tieredOrCanonicalKey);
-        for (ResidencyTier tier : new ResidencyTier[]{ResidencyTier.L1_1M, ResidencyTier.L1_2M, ResidencyTier.SUPER}) {
+        for (ResidencyTier tier :
+                new ResidencyTier[] {
+                    ResidencyTier.L1_1M, ResidencyTier.L1_2M, ResidencyTier.SUPER
+                }) {
             NodeEntry match = getEntry(PackedNodeKey.withTier(stripped, tier));
             if (match != null) {
                 return match.toSnapshot();
@@ -732,7 +791,10 @@ public final class PyramidResidencyCache {
         return Collections.unmodifiableList(out);
     }
 
-    /** Returns all currently {@code ACTIVE} horizon nodes intersecting chunk column {@code (cx, cz)}. */
+    /**
+     * Returns all currently {@code ACTIVE} horizon nodes intersecting chunk column {@code (cx,
+     * cz)}.
+     */
     public List<NodeSnapshot> inspectActiveNodesInColumn(int cx, int cz) {
         List<NodeSnapshot> out = new ArrayList<>();
         for (int i = 0; i < denseEntries.size(); i++) {
@@ -750,7 +812,10 @@ public final class PyramidResidencyCache {
         return Collections.unmodifiableList(out);
     }
 
-    /** Returns an immutable snapshot of all resident ({@code ACTIVE} + {@code DORMANT_HIDDEN}) nodes. */
+    /**
+     * Returns an immutable snapshot of all resident ({@code ACTIVE} + {@code DORMANT_HIDDEN})
+     * nodes.
+     */
     public List<NodeSnapshot> inspectAllResidentNodes() {
         List<NodeSnapshot> out = new ArrayList<>(denseEntries.size());
         for (int i = 0; i < denseEntries.size(); i++) {
@@ -779,7 +844,10 @@ public final class PyramidResidencyCache {
                 activeSuperCount);
     }
 
-    /** Populates {@code outL2L3L4} ({@code [0]=LOD2, [1]=LOD3, [2]=LOD4+}) over currently active super-nodes. */
+    /**
+     * Populates {@code outL2L3L4} ({@code [0]=LOD2, [1]=LOD3, [2]=LOD4+}) over currently active
+     * super-nodes.
+     */
     public void fillActiveSuperLodCounts(int[] outL2L3L4) {
         if (outL2L3L4 == null || outL2L3L4.length < 3) {
             return;
@@ -810,7 +878,8 @@ public final class PyramidResidencyCache {
     }
 
     /** Overload checking non-empty terrain bounds against {@code dataSource} when available. */
-    public InvariantAudit auditInvariants(ColumnEmptyMaskView l0Mask, PyramidDataSource dataSource) {
+    public InvariantAudit auditInvariants(
+            ColumnEmptyMaskView l0Mask, PyramidDataSource dataSource) {
         ColumnEmptyMaskView mask = l0Mask != null ? l0Mask : ColumnEmptyMaskView.EMPTY;
         int holes = 0;
         int overlaps = 0;
@@ -839,7 +908,8 @@ public final class PyramidResidencyCache {
             }
         }
 
-        // Verify exact partition (0 holes, 0 overlaps, 0 ghosts) across every resident root subtree.
+        // Verify exact partition (0 holes, 0 overlaps, 0 ghosts) across every resident root
+        // subtree.
         int[] counts = new int[3]; // [holes, overlaps, ghosts]
         for (int i = 0; i < denseRootCount; i++) {
             NodeEntry root = getEntry(denseRoots[i]);
@@ -851,18 +921,23 @@ public final class PyramidResidencyCache {
         overlaps += counts[1];
         ghosts = counts[2];
 
-        return new InvariantAudit(holes, overlaps, ghosts, orphans, unstripped, derivedPersistViolations);
+        return new InvariantAudit(
+                holes, overlaps, ghosts, orphans, unstripped, derivedPersistViolations);
     }
 
     private void auditSubtreeCoverage(
-            NodeEntry node, ColumnEmptyMaskView l0Mask, PyramidDataSource dataSource, int[] outCounts) {
+            NodeEntry node,
+            ColumnEmptyMaskView l0Mask,
+            PyramidDataSource dataSource,
+            int[] outCounts) {
         int x0 = PackedNodeKey.originSectionX(node.canonicalKey);
         int y0 = PackedNodeKey.originSectionY(node.canonicalKey);
         int z0 = PackedNodeKey.originSectionZ(node.canonicalKey);
         int ext = PackedNodeKey.extentSections(node.canonicalKey);
 
         if (node.state == NodeResidencyState.ACTIVE) {
-            // Fast AABB rejection: skip per-section checks if no live L0 column intersects this node's XZ footprint.
+            // Fast AABB rejection: skip per-section checks if no live L0 column intersects this
+            // node's XZ footprint.
             if (!l0Mask.mayIntersectL0Columns(x0, x0 + ext, z0, z0 + ext)) {
                 return;
             }
@@ -873,7 +948,9 @@ public final class PyramidResidencyCache {
                         continue;
                     }
                     for (int sy = y0; sy < y0 + ext; sy++) {
-                        if (dataSource != null && !dataSource.hasNonEmptyTerrainInBounds(PackedNodeKey.packLod0(sx, sy, sz))) {
+                        if (dataSource != null
+                                && !dataSource.hasNonEmptyTerrainInBounds(
+                                        PackedNodeKey.packLod0(sx, sy, sz))) {
                             continue;
                         }
                         if (l0Mask.isL0Empty(sx, sy, sz)) {
@@ -897,7 +974,9 @@ public final class PyramidResidencyCache {
             for (int sx = x0; sx < x0 + ext; sx++) {
                 for (int sz = z0; sz < z0 + ext; sz++) {
                     for (int sy = y0; sy < y0 + ext; sy++) {
-                        if (dataSource != null && !dataSource.hasNonEmptyTerrainInBounds(PackedNodeKey.packLod0(sx, sy, sz))) {
+                        if (dataSource != null
+                                && !dataSource.hasNonEmptyTerrainInBounds(
+                                        PackedNodeKey.packLod0(sx, sy, sz))) {
                             continue;
                         }
                         if (!l0Mask.isL0Known(sx, sy, sz)) {
@@ -910,7 +989,8 @@ public final class PyramidResidencyCache {
             return;
         }
 
-        // Split parent: recurse into children and verify non-empty non-L0 sections are covered by exactly 1 child.
+        // Split parent: recurse into children and verify non-empty non-L0 sections are covered by
+        // exactly 1 child.
         if (node.nodeShift == 0) {
             // L1_2M -> L1_1M split (1-to-1 same section).
             if (node.childCount > 1) {
@@ -933,7 +1013,8 @@ public final class PyramidResidencyCache {
             }
         }
 
-        // Verify direct child spatial partition covers every non-empty non-L0 child cell with count == 1.
+        // Verify direct child spatial partition covers every non-empty non-L0 child cell with count
+        // == 1.
         int childShift = node.nodeShift == 2 ? 0 : (node.nodeShift - 1);
         ResidencyTier childTier = childShift == 0 ? ResidencyTier.L1_2M : ResidencyTier.SUPER;
         int childExt = 1 << childShift;
@@ -948,10 +1029,14 @@ public final class PyramidResidencyCache {
                     if (dataSource != null && !dataSource.hasNonEmptyTerrainInBounds(subKey)) {
                         continue;
                     }
-                    boolean allL0 = mayHitL0 && isAllNonEmptyL0Known(sx, sy, sz, childExt, l0Mask, dataSource);
+                    boolean allL0 =
+                            mayHitL0
+                                    && isAllNonEmptyL0Known(
+                                            sx, sy, sz, childExt, l0Mask, dataSource);
                     long expectedChildTiered = PackedNodeKey.withTier(subKey, childTier);
                     NodeEntry directChild = getEntry(expectedChildTiered);
-                    boolean covered = directChild != null && directChild.parentTieredKey == node.tieredKey;
+                    boolean covered =
+                            directChild != null && directChild.parentTieredKey == node.tieredKey;
                     if (!allL0 && !covered) {
                         outCounts[0]++;
                     }
@@ -961,7 +1046,12 @@ public final class PyramidResidencyCache {
     }
 
     private boolean isAllNonEmptyL0Known(
-            int x0, int y0, int z0, int ext, ColumnEmptyMaskView l0Mask, PyramidDataSource dataSource) {
+            int x0,
+            int y0,
+            int z0,
+            int ext,
+            ColumnEmptyMaskView l0Mask,
+            PyramidDataSource dataSource) {
         if (!l0Mask.mayIntersectL0Columns(x0, x0 + ext, z0, z0 + ext)) {
             return false;
         }
@@ -972,14 +1062,17 @@ public final class PyramidResidencyCache {
                         return false;
                     }
                     for (int sy = y0; sy < y0 + ext; sy++) {
-                        if (dataSource.hasNonEmptyTerrainInBounds(PackedNodeKey.packLod0(sx, sy, sz))) {
+                        if (dataSource.hasNonEmptyTerrainInBounds(
+                                PackedNodeKey.packLod0(sx, sy, sz))) {
                             return false;
                         }
                     }
                     continue;
                 }
                 for (int sy = y0; sy < y0 + ext; sy++) {
-                    if (dataSource != null && !dataSource.hasNonEmptyTerrainInBounds(PackedNodeKey.packLod0(sx, sy, sz))) {
+                    if (dataSource != null
+                            && !dataSource.hasNonEmptyTerrainInBounds(
+                                    PackedNodeKey.packLod0(sx, sy, sz))) {
                         continue;
                     }
                     if (!l0Mask.isL0Known(sx, sy, sz)) {
@@ -996,9 +1089,7 @@ public final class PyramidResidencyCache {
         int y0 = PackedNodeKey.originSectionY(canonicalKey);
         int z0 = PackedNodeKey.originSectionZ(canonicalKey);
         int ext = PackedNodeKey.extentSections(canonicalKey);
-        return sx >= x0 && sx < x0 + ext
-                && sy >= y0 && sy < y0 + ext
-                && sz >= z0 && sz < z0 + ext;
+        return sx >= x0 && sx < x0 + ext && sy >= y0 && sy < y0 + ext && sz >= z0 && sz < z0 + ext;
     }
 
     private void incrementCountersOnAdd(NodeEntry e) {

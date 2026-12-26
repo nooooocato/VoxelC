@@ -15,10 +15,11 @@ public final class LiveColumnArchivePolicy {
         void accept(int chunkX, int chunkZ);
     }
 
-    private LiveColumnArchivePolicy() {
-    }
+    private LiveColumnArchivePolicy() {}
 
-    /** Matches Vanilla {@code ClientChunkCache.calculateStorageRange(int)} ({@code max(2, rd) + 3}). */
+    /**
+     * Matches Vanilla {@code ClientChunkCache.calculateStorageRange(int)} ({@code max(2, rd) + 3}).
+     */
     public static int calculateClientStorageRadius(int chunkDistance) {
         return Math.max(2, chunkDistance) + 3;
     }
@@ -33,11 +34,12 @@ public final class LiveColumnArchivePolicy {
 
     /**
      * Returns {@code true} for any non-zero {@code ClientChunkCache.updateViewCenter} shift so
-     * trailing columns leaving {@code storage.inRange(cx, cz)} are archived read-only before
-     * {@code viewCenterX/Z} mutates.
+     * trailing columns leaving {@code storage.inRange(cx, cz)} are archived read-only before {@code
+     * viewCenterX/Z} mutates.
      */
     public static boolean shouldArchiveOnViewCenterShift(int prevX, int prevZ, int newX, int newZ) {
-        return Math.max(Math.abs(newX - prevX), Math.abs(newZ - prevZ)) >= VIEW_CENTER_TELEPORT_MIN_CHEB;
+        return Math.max(Math.abs(newX - prevX), Math.abs(newZ - prevZ))
+                >= VIEW_CENTER_TELEPORT_MIN_CHEB;
     }
 
     /**
@@ -46,8 +48,15 @@ public final class LiveColumnArchivePolicy {
      * {@code viewCenterX/Z}, in strict {@code O(shift * storageRadius)} time with zero duplicates.
      */
     public static void forEachOutOfRangeColumnOnViewCenterShift(
-            int prevX, int prevZ, int newX, int newZ, int storageRadius, ChunkCoordConsumer consumer) {
-        if (consumer == null || storageRadius <= 0 || !shouldArchiveOnViewCenterShift(prevX, prevZ, newX, newZ)) {
+            int prevX,
+            int prevZ,
+            int newX,
+            int newZ,
+            int storageRadius,
+            ChunkCoordConsumer consumer) {
+        if (consumer == null
+                || storageRadius <= 0
+                || !shouldArchiveOnViewCenterShift(prevX, prevZ, newX, newZ)) {
             return;
         }
         int minX = prevX - storageRadius;
@@ -88,7 +97,8 @@ public final class LiveColumnArchivePolicy {
 
     /**
      * Returns {@code true} when a live {@code L0_LIVE} section evicted by retention sweep belongs
-     * to a column that still needs column-atomic {@code L1} archiving before {@code L0} leaves VRAM.
+     * to a column that still needs column-atomic {@code L1} archiving before {@code L0} leaves
+     * VRAM.
      */
     public static boolean shouldArchiveRetentionEvictedColumn(
             boolean horizonEnabled,
@@ -102,12 +112,13 @@ public final class LiveColumnArchivePolicy {
     }
 
     /** Pure decision record for an unloading live chunk column. */
-    public record UnloadDisposition(boolean archiveColumn, boolean deferGpuUnload, boolean hardEvictNow) {
-    }
+    public record UnloadDisposition(
+            boolean archiveColumn, boolean deferGpuUnload, boolean hardEvictNow) {}
 
     /**
      * Returns {@code true} when an unloading live chunk should be archived column-atomically into
-     * {@code VclodRegionDiskCache} (preserving {@code L1} even across long teleports {@code > horizon}).
+     * {@code VclodRegionDiskCache} (preserving {@code L1} even across long teleports {@code >
+     * horizon}).
      */
     public static boolean shouldArchiveUnloadingColumn(boolean horizonEnabled, int activeMaxLod) {
         return horizonEnabled && activeMaxLod > 0;

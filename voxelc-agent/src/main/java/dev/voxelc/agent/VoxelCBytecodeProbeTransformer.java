@@ -23,8 +23,9 @@ import java.util.function.Predicate;
 
 /**
  * JDK 25 Class-File API ({@code java.lang.classfile}) transformer injecting lightweight entry/exit
- * timing and counter probes into selected {@code dev.voxelc.core.*} and {@code dev.voxelc.adapter.*}
- * methods using symbolic {@link ClassDesc} and {@link MethodTypeDesc} descriptors.
+ * timing and counter probes into selected {@code dev.voxelc.core.*} and {@code
+ * dev.voxelc.adapter.*} methods using symbolic {@link ClassDesc} and {@link MethodTypeDesc}
+ * descriptors.
  */
 public final class VoxelCBytecodeProbeTransformer implements ClassFileTransformer {
 
@@ -34,30 +35,30 @@ public final class VoxelCBytecodeProbeTransformer implements ClassFileTransforme
     private static final MethodTypeDesc MTD_OnMethodExitSlot =
             MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_int, ConstantDescs.CD_long);
 
-    private static final Set<String> DEFAULT_TARGET_PREFIXES = Set.of(
-            "dev.voxelc.schema.meshing.",
-            "dev.voxelc.core.meshing.",
-            "dev.voxelc.core.arena.",
-            "dev.voxelc.core.rendergraph.",
-            "dev.voxelc.core.telemetry.",
-            "dev.voxelc.core.vulkan.",
-            "dev.voxelc.adapter."
-    );
+    private static final Set<String> DEFAULT_TARGET_PREFIXES =
+            Set.of(
+                    "dev.voxelc.schema.meshing.",
+                    "dev.voxelc.core.meshing.",
+                    "dev.voxelc.core.arena.",
+                    "dev.voxelc.core.rendergraph.",
+                    "dev.voxelc.core.telemetry.",
+                    "dev.voxelc.core.vulkan.",
+                    "dev.voxelc.adapter.");
 
-    private static final Set<String> DEFAULT_TARGET_METHODS = Set.of(
-            "mesh",
-            "meshSection",
-            "extract",
-            "flush",
-            "upload",
-            "uploadSection",
-            "recordFrame",
-            "execute",
-            "executeWorld",
-            "executeHand",
-            "readback",
-            "pollReadback"
-    );
+    private static final Set<String> DEFAULT_TARGET_METHODS =
+            Set.of(
+                    "mesh",
+                    "meshSection",
+                    "extract",
+                    "flush",
+                    "upload",
+                    "uploadSection",
+                    "recordFrame",
+                    "execute",
+                    "executeWorld",
+                    "executeHand",
+                    "readback",
+                    "pollReadback");
 
     private final Predicate<String> classNameFilter;
     private final Predicate<String> methodNameFilter;
@@ -65,13 +66,11 @@ public final class VoxelCBytecodeProbeTransformer implements ClassFileTransforme
     /**
      * Creates a bytecode probe transformer with custom dot-separated class and method filters.
      *
-     * @param classNameFilter  predicate receiving dot-separated binary class names
+     * @param classNameFilter predicate receiving dot-separated binary class names
      * @param methodNameFilter predicate receiving method names
      */
     public VoxelCBytecodeProbeTransformer(
-            Predicate<String> classNameFilter,
-            Predicate<String> methodNameFilter
-    ) {
+            Predicate<String> classNameFilter, Predicate<String> methodNameFilter) {
         this.classNameFilter = Objects.requireNonNull(classNameFilter, "classNameFilter");
         this.methodNameFilter = Objects.requireNonNull(methodNameFilter, "methodNameFilter");
     }
@@ -92,8 +91,7 @@ public final class VoxelCBytecodeProbeTransformer implements ClassFileTransforme
                     }
                     return false;
                 },
-                DEFAULT_TARGET_METHODS::contains
-        );
+                DEFAULT_TARGET_METHODS::contains);
     }
 
     @Override
@@ -102,8 +100,7 @@ public final class VoxelCBytecodeProbeTransformer implements ClassFileTransforme
             String className,
             Class<?> classBeingRedefined,
             ProtectionDomain protectionDomain,
-            byte[] classfileBuffer
-    ) {
+            byte[] classfileBuffer) {
         if (className == null || classfileBuffer == null) {
             return null;
         }
@@ -130,17 +127,20 @@ public final class VoxelCBytecodeProbeTransformer implements ClassFileTransforme
 
         ClassFile classFile = ClassFile.of();
         ClassModel model = classFile.parse(classfileBuffer);
-        ClassTransform classTransform = (classBuilder, classElement) -> {
-            if (classElement instanceof MethodModel methodModel && shouldInstrument(methodModel)) {
-                String probeId = binaryClassName + "#" + methodModel.methodName().stringValue();
-                int slotId = ProbeHooks.registerProbe(probeId);
-                classBuilder.transformMethod(methodModel, MethodTransform.transformingCode(
-                        probeCodeTransform(slotId)
-                ));
-            } else {
-                classBuilder.with(classElement);
-            }
-        };
+        ClassTransform classTransform =
+                (classBuilder, classElement) -> {
+                    if (classElement instanceof MethodModel methodModel
+                            && shouldInstrument(methodModel)) {
+                        String probeId =
+                                binaryClassName + "#" + methodModel.methodName().stringValue();
+                        int slotId = ProbeHooks.registerProbe(probeId);
+                        classBuilder.transformMethod(
+                                methodModel,
+                                MethodTransform.transformingCode(probeCodeTransform(slotId)));
+                    } else {
+                        classBuilder.with(classElement);
+                    }
+                };
         return classFile.transformClass(model, classTransform);
     }
 
@@ -150,7 +150,12 @@ public final class VoxelCBytecodeProbeTransformer implements ClassFileTransforme
             return false;
         }
         int flags = method.flags().flagsMask();
-        if ((flags & (ClassFile.ACC_ABSTRACT | ClassFile.ACC_NATIVE | ClassFile.ACC_SYNTHETIC | ClassFile.ACC_BRIDGE)) != 0) {
+        if ((flags
+                        & (ClassFile.ACC_ABSTRACT
+                                | ClassFile.ACC_NATIVE
+                                | ClassFile.ACC_SYNTHETIC
+                                | ClassFile.ACC_BRIDGE))
+                != 0) {
             return false;
         }
         return methodNameFilter.test(name);

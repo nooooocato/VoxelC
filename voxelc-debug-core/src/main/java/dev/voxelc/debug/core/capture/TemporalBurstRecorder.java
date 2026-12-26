@@ -8,10 +8,6 @@ import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import dev.voxelc.debug.core.probe.ProbeSpec;
 import dev.voxelc.debug.core.probe.TemporalOscilloscope;
-import org.lwjgl.system.MemoryUtil;
-import org.lwjgl.vulkan.VK10;
-
-import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
 import java.io.IOException;
@@ -25,13 +21,17 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
+import javax.imageio.ImageIO;
+import org.lwjgl.system.MemoryUtil;
+import org.lwjgl.vulkan.VK10;
 
 /**
- * Zero-observer-effect {@code <= 720p} single-slab temporal burst recorder. Pre-allocates and reuses
- * one pinned {@code HOST_CACHED | MAPPED} VMA slab ({@code <= 256 MiB}), copies {@code OUT_COLOR},
- * {@code OUT_DEPTH}, and {@code HIZ_PYRAMID} Mip 3 at frame tail with narrowed restore barriers,
- * invalidates once post-{@code N+3}, evaluates {@link TemporalOscilloscope} directly over mapped memory,
- * and exports {@code DataBufferInt} PNGs strictly for anomalous {@code (k*-1, k*, k*+1)} triplets.
+ * Zero-observer-effect {@code <= 720p} single-slab temporal burst recorder. Pre-allocates and
+ * reuses one pinned {@code HOST_CACHED | MAPPED} VMA slab ({@code <= 256 MiB}), copies {@code
+ * OUT_COLOR}, {@code OUT_DEPTH}, and {@code HIZ_PYRAMID} Mip 3 at frame tail with narrowed restore
+ * barriers, invalidates once post-{@code N+3}, evaluates {@link TemporalOscilloscope} directly over
+ * mapped memory, and exports {@code DataBufferInt} PNGs strictly for anomalous {@code (k*-1, k*,
+ * k*+1)} triplets.
  */
 public final class TemporalBurstRecorder implements AutoCloseable {
 
@@ -44,9 +44,7 @@ public final class TemporalBurstRecorder implements AutoCloseable {
             long lastFrameIndex,
             int width,
             int height,
-            List<Path> exportedPngs
-    ) {
-    }
+            List<Path> exportedPngs) {}
 
     /** Per-frame telemetry supplier invoked once per recorded World frame (zero allocations). */
     @FunctionalInterface
@@ -75,38 +73,62 @@ public final class TemporalBurstRecorder implements AutoCloseable {
     private ComputeOutputTarget liveTarget;
     private long liveFrameIndex;
 
-    private final PassBoundaryCaptureHook hook = (passId, begin, isHand, tracker, sink) -> {
-        if (begin && !isHand && "present_transition".equals(passId) && isRecording()) {
-            TemporalOscilloscope.FrameMeta m = telemetrySupplier != null
-                    ? telemetrySupplier.snapshot(recordedCount, liveFrameIndex)
-                    : new TemporalOscilloscope.FrameMeta(liveFrameIndex, 0L, false, 0, 0f, 0f, 70f, 0, 0, 0, 0f, 0f);
-            recordFrameTail(m, liveSizing, liveTarget, liveCopyRecorder, tracker, sink);
-        }
-    };
+    private final PassBoundaryCaptureHook hook =
+            (passId, begin, isHand, tracker, sink) -> {
+                if (begin && !isHand && "present_transition".equals(passId) && isRecording()) {
+                    TemporalOscilloscope.FrameMeta m =
+                            telemetrySupplier != null
+                                    ? telemetrySupplier.snapshot(recordedCount, liveFrameIndex)
+                                    : new TemporalOscilloscope.FrameMeta(
+                                            liveFrameIndex,
+                                            0L,
+                                            false,
+                                            0,
+                                            0f,
+                                            0f,
+                                            70f,
+                                            0,
+                                            0,
+                                            0,
+                                            0f,
+                                            0f);
+                    recordFrameTail(m, liveSizing, liveTarget, liveCopyRecorder, tracker, sink);
+                }
+            };
 
     public TemporalBurstRecorder(CaptureStagingPool.StagingOps ops, int completionDelayFrames) {
         this.ops = Objects.requireNonNull(ops, "ops");
         this.completionDelayFrames = Math.max(1, completionDelayFrames);
     }
 
-    /** @return {@code true} while actively recording burst frames into the mapped slab. */
+    /**
+     * @return {@code true} while actively recording burst frames into the mapped slab.
+     */
     public synchronized boolean isRecording() {
         return activeFuture != null && recordedCount < activeSpec.frames();
     }
 
-    /** @return {@code true} when a burst is recording or awaiting {@code N+3} completion. */
+    /**
+     * @return {@code true} when a burst is recording or awaiting {@code N+3} completion.
+     */
     public synchronized boolean isBusy() {
         return activeFuture != null;
     }
 
-    /** @return zero-alloc {@link PassBoundaryCaptureHook} attached during active burst frames. */
+    /**
+     * @return zero-alloc {@link PassBoundaryCaptureHook} attached during active burst frames.
+     */
     public PassBoundaryCaptureHook captureHook() {
         return hook;
     }
 
     /** Binds per-frame live Vulkan handles before {@code present_transition} executes. */
-    public void bindLiveFrame(long frameIndex, ViewportSizing sizing, ComputeOutputTarget target,
-                              FrameCaptureCommandSink.CopyRecorder copyRecorder, FrameTelemetrySupplier supplier) {
+    public void bindLiveFrame(
+            long frameIndex,
+            ViewportSizing sizing,
+            ComputeOutputTarget target,
+            FrameCaptureCommandSink.CopyRecorder copyRecorder,
+            FrameTelemetrySupplier supplier) {
         this.liveFrameIndex = frameIndex;
         this.liveSizing = sizing;
         this.liveTarget = target;
@@ -121,10 +143,12 @@ public final class TemporalBurstRecorder implements AutoCloseable {
         Objects.requireNonNull(sizing, "sizing");
         Objects.requireNonNull(target, "target");
         if (closed) {
-            return CompletableFuture.failedFuture(new IllegalStateException("TemporalBurstRecorder is closed"));
+            return CompletableFuture.failedFuture(
+                    new IllegalStateException("TemporalBurstRecorder is closed"));
         }
         if (activeFuture != null) {
-            return CompletableFuture.failedFuture(new IllegalStateException("Another temporal burst is already active"));
+            return CompletableFuture.failedFuture(
+                    new IllegalStateException("Another temporal burst is already active"));
         }
         int w = sizing.width();
         int h = sizing.height();
@@ -139,7 +163,8 @@ public final class TemporalBurstRecorder implements AutoCloseable {
         long stride = (cBytes + dBytes + hBytes + 255L) & ~255L;
         long totalBytes = stride * spec.frames();
         if (totalBytes > MAX_SLAB_BYTES) {
-            throw new IllegalArgumentException("Burst slab " + totalBytes + " B exceeds 256 MiB cap");
+            throw new IllegalArgumentException(
+                    "Burst slab " + totalBytes + " B exceeds 256 MiB cap");
         }
         if (slab == null || slab.byteSize() < totalBytes) {
             if (slab != null) {
@@ -167,48 +192,116 @@ public final class TemporalBurstRecorder implements AutoCloseable {
         return this.activeFuture;
     }
 
-    /** Records 3 single-region frame-tail copies into the pre-allocated slab with narrowed restore barriers. */
+    /**
+     * Records 3 single-region frame-tail copies into the pre-allocated slab with narrowed restore
+     * barriers.
+     */
     public synchronized void recordFrameTail(
-            long frameIndex, long gameTick, boolean uploaded, int terrainPending,
-            float yawDeg, float pitchDeg, float fovDeg, double posX, double posY, double posZ,
-            ViewportSizing sizing, ComputeOutputTarget target,
+            long frameIndex,
+            long gameTick,
+            boolean uploaded,
+            int terrainPending,
+            float yawDeg,
+            float pitchDeg,
+            float fovDeg,
+            double posX,
+            double posY,
+            double posZ,
+            ViewportSizing sizing,
+            ComputeOutputTarget target,
             FrameCaptureCommandSink.CopyRecorder copyRecorder,
-            RuntimeResourceStateTracker tracker, RenderGraphCommandSink sink) {
-        recordFrameTail(new TemporalOscilloscope.FrameMeta(
-                        frameIndex, gameTick, uploaded, terrainPending,
-                        yawDeg, pitchDeg, fovDeg, posX, posY, posZ, 0f, 0f),
-                sizing, target, copyRecorder, tracker, sink);
+            RuntimeResourceStateTracker tracker,
+            RenderGraphCommandSink sink) {
+        recordFrameTail(
+                new TemporalOscilloscope.FrameMeta(
+                        frameIndex,
+                        gameTick,
+                        uploaded,
+                        terrainPending,
+                        yawDeg,
+                        pitchDeg,
+                        fovDeg,
+                        posX,
+                        posY,
+                        posZ,
+                        0f,
+                        0f),
+                sizing,
+                target,
+                copyRecorder,
+                tracker,
+                sink);
     }
 
     /**
-     * Records 3 single-region frame-tail copies using a caller-supplied {@link TemporalOscilloscope.FrameMeta}
-     * (preserving Stage-2 telemetry scalars with zero duplicate record allocation and guarding against mid-burst
-     * viewport/precision changes).
+     * Records 3 single-region frame-tail copies using a caller-supplied {@link
+     * TemporalOscilloscope.FrameMeta} (preserving Stage-2 telemetry scalars with zero duplicate
+     * record allocation and guarding against mid-burst viewport/precision changes).
      */
     public synchronized void recordFrameTail(
             TemporalOscilloscope.FrameMeta meta,
-            ViewportSizing sizing, ComputeOutputTarget target,
+            ViewportSizing sizing,
+            ComputeOutputTarget target,
             FrameCaptureCommandSink.CopyRecorder copyRecorder,
-            RuntimeResourceStateTracker tracker, RenderGraphCommandSink sink) {
+            RuntimeResourceStateTracker tracker,
+            RenderGraphCommandSink sink) {
         if (activeFuture == null || recordedCount >= activeSpec.frames() || slab == null) {
             return;
         }
-        int liveBpp = target.colorPrecision() == ComputeOutputTarget.ColorPrecision.HDR_RGBA16F ? 8 : 4;
+        int liveBpp =
+                target.colorPrecision() == ComputeOutputTarget.ColorPrecision.HDR_RGBA16F ? 8 : 4;
         if (sizing.width() != width || sizing.height() != height || liveBpp != colorBpp) {
             CompletableFuture<BurstResult> aborted = activeFuture;
             activeFuture = null;
-            aborted.completeExceptionally(new IllegalStateException(
-                    "Viewport or color precision changed mid-burst (" + width + "x" + height
-                            + " bpp=" + colorBpp + " -> " + sizing.width() + "x" + sizing.height()
-                            + " bpp=" + liveBpp + ")"));
+            aborted.completeExceptionally(
+                    new IllegalStateException(
+                            "Viewport or color precision changed mid-burst ("
+                                    + width
+                                    + "x"
+                                    + height
+                                    + " bpp="
+                                    + colorBpp
+                                    + " -> "
+                                    + sizing.width()
+                                    + "x"
+                                    + sizing.height()
+                                    + " bpp="
+                                    + liveBpp
+                                    + ")"));
             return;
         }
         int slot = recordedCount;
         long baseOff = slot * frameStride;
-        copyTailImage(slab.bufferHandle(), EngineGraphResource.OUT_COLOR, 0, width, height, baseOff, copyRecorder, tracker, sink);
-        copyTailImage(slab.bufferHandle(), EngineGraphResource.OUT_DEPTH, 0, width, height, baseOff + colorBytes, copyRecorder, tracker, sink);
-        copyTailImage(slab.bufferHandle(), EngineGraphResource.HIZ_PYRAMID, hizMip, hizW, hizH,
-                baseOff + colorBytes + depthBytes, copyRecorder, tracker, sink);
+        copyTailImage(
+                slab.bufferHandle(),
+                EngineGraphResource.OUT_COLOR,
+                0,
+                width,
+                height,
+                baseOff,
+                copyRecorder,
+                tracker,
+                sink);
+        copyTailImage(
+                slab.bufferHandle(),
+                EngineGraphResource.OUT_DEPTH,
+                0,
+                width,
+                height,
+                baseOff + colorBytes,
+                copyRecorder,
+                tracker,
+                sink);
+        copyTailImage(
+                slab.bufferHandle(),
+                EngineGraphResource.HIZ_PYRAMID,
+                hizMip,
+                hizW,
+                hizH,
+                baseOff + colorBytes + depthBytes,
+                copyRecorder,
+                tracker,
+                sink);
         metas[slot] = meta;
         if (firstFrameIndex < 0L) {
             firstFrameIndex = meta.frameIndex();
@@ -217,12 +310,20 @@ public final class TemporalBurstRecorder implements AutoCloseable {
         recordedCount++;
     }
 
-    /** Shared readback-barrier + single-mip image-to-buffer tail copy helper reused by black-box watch. */
+    /**
+     * Shared readback-barrier + single-mip image-to-buffer tail copy helper reused by black-box
+     * watch.
+     */
     public static void copyTailImage(
             long dstBufferHandle,
-            EngineGraphResource res, int mip, int mw, int mh, long dstOffset,
+            EngineGraphResource res,
+            int mip,
+            int mw,
+            int mh,
+            long dstOffset,
             FrameCaptureCommandSink.CopyRecorder copyRecorder,
-            RuntimeResourceStateTracker tracker, RenderGraphCommandSink sink) {
+            RuntimeResourceStateTracker tracker,
+            RenderGraphCommandSink sink) {
         var handles = sink.handleTable();
         int ord = res.ordinal();
         long srcHandle = handles.handle(ord);
@@ -236,18 +337,30 @@ public final class TemporalBurstRecorder implements AutoCloseable {
         if (prevLayout == VK10.VK_IMAGE_LAYOUT_UNDEFINED) {
             return;
         }
-        copyRecorder.copyImageSingleMipToBuffer(srcHandle, VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                dstBufferHandle, dstOffset, mip, mw, mh, handles.aspectMask(ord));
-        tracker.restoreImageAfterReadback(sink, handles, res, prevLayout, prevStage, prevAccess, prevWrite, true);
+        copyRecorder.copyImageSingleMipToBuffer(
+                srcHandle,
+                VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                dstBufferHandle,
+                dstOffset,
+                mip,
+                mw,
+                mh,
+                handles.aspectMask(ord));
+        tracker.restoreImageAfterReadback(
+                sink, handles, res, prevLayout, prevStage, prevAccess, prevWrite, true);
     }
 
-    /** Completes the active burst once {@code currentFrameIndex >= lastFrameIndex + completionDelayFrames}. */
+    /**
+     * Completes the active burst once {@code currentFrameIndex >= lastFrameIndex +
+     * completionDelayFrames}.
+     */
     public void pollCompleted(long currentFrameIndex) {
         CompletableFuture<BurstResult> futureToComplete;
         BurstResult result = null;
         Throwable failure = null;
         synchronized (this) {
-            if (activeFuture == null || recordedCount < activeSpec.frames()
+            if (activeFuture == null
+                    || recordedCount < activeSpec.frames()
                     || currentFrameIndex < lastFrameIndex + completionDelayFrames) {
                 return;
             }
@@ -256,17 +369,31 @@ public final class TemporalBurstRecorder implements AutoCloseable {
             try {
                 ops.invalidate(slab);
                 int totalIntBytes = Math.toIntExact(frameStride * recordedCount);
-                ByteBuffer mapped = MemoryUtil.memByteBuffer(slab.mappedPtr(), totalIntBytes)
-                        .order(ByteOrder.LITTLE_ENDIAN);
+                ByteBuffer mapped =
+                        MemoryUtil.memByteBuffer(slab.mappedPtr(), totalIntBytes)
+                                .order(ByteOrder.LITTLE_ENDIAN);
                 List<TemporalOscilloscope.FrameSample> samples = new ArrayList<>(recordedCount);
                 for (int k = 0; k < recordedCount; k++) {
                     int off = Math.toIntExact(k * frameStride);
-                    samples.add(new TemporalOscilloscope.FrameSample(
-                            k, width, height, mapped, off, colorBpp, mapped, off + (int) colorBytes, metas[k]));
+                    samples.add(
+                            new TemporalOscilloscope.FrameSample(
+                                    k,
+                                    width,
+                                    height,
+                                    mapped,
+                                    off,
+                                    colorBpp,
+                                    mapped,
+                                    off + (int) colorBytes,
+                                    metas[k]));
                 }
-                TemporalOscilloscope.Report report = TemporalOscilloscope.evaluate(activeSpec, samples, List.of());
-                List<Path> pngs = exportAnomalyTriplets(samples, report.flaggedFrames(), artifactDir);
-                result = new BurstResult(report, firstFrameIndex, lastFrameIndex, width, height, pngs);
+                TemporalOscilloscope.Report report =
+                        TemporalOscilloscope.evaluate(activeSpec, samples, List.of());
+                List<Path> pngs =
+                        exportAnomalyTriplets(samples, report.flaggedFrames(), artifactDir);
+                result =
+                        new BurstResult(
+                                report, firstFrameIndex, lastFrameIndex, width, height, pngs);
             } catch (Throwable t) {
                 failure = t;
             }
@@ -279,7 +406,8 @@ public final class TemporalBurstRecorder implements AutoCloseable {
     }
 
     private static List<Path> exportAnomalyTriplets(
-            List<TemporalOscilloscope.FrameSample> samples, List<Integer> flagged, Path outDir) throws IOException {
+            List<TemporalOscilloscope.FrameSample> samples, List<Integer> flagged, Path outDir)
+            throws IOException {
         if (flagged.isEmpty() || outDir == null) {
             return List.of();
         }
@@ -320,7 +448,8 @@ public final class TemporalBurstRecorder implements AutoCloseable {
     public synchronized void close() {
         closed = true;
         if (activeFuture != null) {
-            activeFuture.completeExceptionally(new IllegalStateException("TemporalBurstRecorder closed"));
+            activeFuture.completeExceptionally(
+                    new IllegalStateException("TemporalBurstRecorder closed"));
             activeFuture = null;
         }
         if (slab != null) {

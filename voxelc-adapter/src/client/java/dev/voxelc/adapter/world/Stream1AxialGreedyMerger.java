@@ -1,8 +1,8 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.lod.Stream1QuadList;
 import dev.voxelc.lod.Stream1SoaBuilder;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.schema.meshing.PlanarGreedyMergeKernel;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -10,12 +10,14 @@ import java.util.List;
 
 /**
  * Zero-allocation Stream 1 greedy merger combining:
+ *
  * <ol>
- *   <li>6-direction 2D greedy merge for non-baked unit axial quads via {@link PlanarGreedyMergeKernel}.</li>
+ *   <li>6-direction 2D greedy merge for non-baked unit axial quads via {@link
+ *       PlanarGreedyMergeKernel}.
  *   <li>Phase 4c ({@code [DEC-20261212-01]}) CPU static {@code L >= 2} 1D-chain merge-tiling for
  *       vertical axial/45° diagonal chains (hanging vines, weeping/twisting vines, sugarcane,
- *       coplanar bamboo) and straight horizontal 1D chains (rails, redstone) using
- *       {@code !hasBakedVertexLight + useSmoothLightGrid + u8×u8 tileSpan}.</li>
+ *       coplanar bamboo) and straight horizontal 1D chains (rails, redstone) using {@code
+ *       !hasBakedVertexLight + useSmoothLightGrid + u8×u8 tileSpan}.
  * </ol>
  */
 final class Stream1AxialGreedyMerger {
@@ -23,13 +25,22 @@ final class Stream1AxialGreedyMerger {
     private static final float EPS = 1e-4f;
     private static final float SLICE_EPS = 1e-2f;
     private static final int CHAIN_CELLS = 16;
-    /** Hard per-segment span cap bounding oblique screen AABB bloat (O(L^2)) and Hi-Z occlusion granularity. */
+
+    /**
+     * Hard per-segment span cap bounding oblique screen AABB bloat (O(L^2)) and Hi-Z occlusion
+     * granularity.
+     */
     static final int MAX_CHAIN_SPAN = 4;
-    /** Per-axis span cap for 2D greedy-merged canopy Shell-0/Shell-1 quads to bound holeFill4/Hi-Z granularity. */
+
+    /**
+     * Per-axis span cap for 2D greedy-merged canopy Shell-0/Shell-1 quads to bound holeFill4/Hi-Z
+     * granularity.
+     */
     static final int MAX_CANOPY_MERGE_SPAN = 4;
 
     /**
-     * Primitive zero-allocation open-addressed 1D chain grouping table reused via {@link ThreadLocal}.
+     * Primitive zero-allocation open-addressed 1D chain grouping table reused via {@link
+     * ThreadLocal}.
      */
     private static final class ChainGroupTable {
         private int hashMask;
@@ -43,7 +54,7 @@ final class Stream1AxialGreedyMerger {
         private int[] groupSeed;
         private int[] groupCountPer;
         private byte[] groupStepMeta; // bits: [1:0]=stepAxis, [2]=stepOnU, [3]=stepPos
-        private int[] groupCells;     // groupId * 16 + cell -> quad index or -1
+        private int[] groupCells; // groupId * 16 + cell -> quad index or -1
 
         private int[] passthrough = new int[256];
         private int passthroughCount;
@@ -79,7 +90,8 @@ final class Stream1AxialGreedyMerger {
             touchedCount = 0;
             groupCount = 0;
             passthroughCount = 0;
-            int minTable = Math.max(256, Integer.highestOneBit(Math.max(1, quadCount * 4 - 1)) << 1);
+            int minTable =
+                    Math.max(256, Integer.highestOneBit(Math.max(1, quadCount * 4 - 1)) << 1);
             if (tableGroup.length < minTable) {
                 allocateHashTable(minTable);
             }
@@ -161,7 +173,8 @@ final class Stream1AxialGreedyMerger {
     }
 
     private static final class AxialMergeScratch {
-        final PlanarGreedyMergeKernel.PlaneBucketTable table = new PlanarGreedyMergeKernel.PlaneBucketTable();
+        final PlanarGreedyMergeKernel.PlaneBucketTable table =
+                new PlanarGreedyMergeKernel.PlaneBucketTable();
         final ChainGroupTable chainTable = new ChainGroupTable();
         final Stream1SoaBuilder inSoa = new Stream1SoaBuilder(512);
         final Stream1SoaBuilder outSoa = new Stream1SoaBuilder(512);
@@ -177,18 +190,24 @@ final class Stream1AxialGreedyMerger {
             int qb = candIdx * Stream1SoaBuilder.WORDS_PER_QUAD;
             int metaA = qw[qa + Stream1SoaBuilder.W_PACKED_META];
             if (metaA != qw[qb + Stream1SoaBuilder.W_PACKED_META]
-                    || qw[qa + Stream1SoaBuilder.W_PACKED_COLOR] != qw[qb + Stream1SoaBuilder.W_PACKED_COLOR]
-                    || qw[qa + Stream1SoaBuilder.W_PACKED_LIGHT] != qw[qb + Stream1SoaBuilder.W_PACKED_LIGHT]
+                    || qw[qa + Stream1SoaBuilder.W_PACKED_COLOR]
+                            != qw[qb + Stream1SoaBuilder.W_PACKED_COLOR]
+                    || qw[qa + Stream1SoaBuilder.W_PACKED_LIGHT]
+                            != qw[qb + Stream1SoaBuilder.W_PACKED_LIGHT]
                     || !sameUvWords(qw, qa, qb)) {
                 return false;
             }
             if (!GeneralQuadLayout.hasBakedVertexLight(metaA)) {
-                return qw[qa + Stream1SoaBuilder.W_BAKED_SHADE] == qw[qb + Stream1SoaBuilder.W_BAKED_SHADE]
-                        && qw[qa + Stream1SoaBuilder.W_AUX_FLAGS] == qw[qb + Stream1SoaBuilder.W_AUX_FLAGS];
+                return qw[qa + Stream1SoaBuilder.W_BAKED_SHADE]
+                                == qw[qb + Stream1SoaBuilder.W_BAKED_SHADE]
+                        && qw[qa + Stream1SoaBuilder.W_AUX_FLAGS]
+                                == qw[qb + Stream1SoaBuilder.W_AUX_FLAGS];
             }
-            // Baked uniform-shade quads convert to smooth 3x3 LightGrid on merge, so per-cell auxFlags need not match.
+            // Baked uniform-shade quads convert to smooth 3x3 LightGrid on merge, so per-cell
+            // auxFlags need not match.
             return GeneralQuadLayout.isShell1Backplate(metaA)
-                    || qw[qa + Stream1SoaBuilder.W_BAKED_SHADE] == qw[qb + Stream1SoaBuilder.W_BAKED_SHADE];
+                    || qw[qa + Stream1SoaBuilder.W_BAKED_SHADE]
+                            == qw[qb + Stream1SoaBuilder.W_BAKED_SHADE];
         }
 
         private void acceptAxialRect(int seedIdx, int gu, int gv, int w, int h) {
@@ -209,8 +228,7 @@ final class Stream1AxialGreedyMerger {
             }
         }
 
-        private void emitAxialSubRect(
-                int[] qw, int qb, int srcMeta, int gu, int gv, int w, int h) {
+        private void emitAxialSubRect(int[] qw, int qb, int srcMeta, int gu, int gv, int w, int h) {
             int uAxis = (activePlaneKey >>> 13) & 0x3;
             int vAxis = (activePlaneKey >>> 15) & 0x3;
             boolean uPos = (activePlaneKey & (1 << 17)) != 0;
@@ -218,16 +236,32 @@ final class Stream1AxialGreedyMerger {
             float origU = uPos ? gu : (gu + w);
             float origV = vPos ? gv : (gv + h);
 
-            float ox = uAxis == 0 ? origU : (vAxis == 0 ? origV : Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OX]));
-            float oy = uAxis == 1 ? origU : (vAxis == 1 ? origV : Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OY]));
-            float oz = uAxis == 2 ? origU : (vAxis == 2 ? origV : Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OZ]));
+            float ox =
+                    uAxis == 0
+                            ? origU
+                            : (vAxis == 0
+                                    ? origV
+                                    : Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OX]));
+            float oy =
+                    uAxis == 1
+                            ? origU
+                            : (vAxis == 1
+                                    ? origV
+                                    : Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OY]));
+            float oz =
+                    uAxis == 2
+                            ? origU
+                            : (vAxis == 2
+                                    ? origV
+                                    : Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OZ]));
 
             int packedMeta = srcMeta;
             int bakedShadeOrAux = qw[qb + Stream1SoaBuilder.W_BAKED_SHADE];
             int auxFlags = qw[qb + Stream1SoaBuilder.W_AUX_FLAGS];
             if (GeneralQuadLayout.hasBakedVertexLight(packedMeta)) {
-                packedMeta = (packedMeta & ~GeneralQuadLayout.META_HAS_BAKED_VERTEX_LIGHT)
-                        | GeneralQuadLayout.META_USE_SMOOTH_LIGHT_GRID;
+                packedMeta =
+                        (packedMeta & ~GeneralQuadLayout.META_HAS_BAKED_VERTEX_LIGHT)
+                                | GeneralQuadLayout.META_USE_SMOOTH_LIGHT_GRID;
                 bakedShadeOrAux = (w & 0xFF) | ((h & 0xFF) << 8);
                 auxFlags = 0;
             } else if (bakedShadeOrAux == 0) {
@@ -235,7 +269,10 @@ final class Stream1AxialGreedyMerger {
             }
 
             outSoa.addQuad(
-                    ox, oy, oz, packedMeta,
+                    ox,
+                    oy,
+                    oz,
+                    packedMeta,
                     Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EUX]) * w,
                     Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EUY]) * w,
                     Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EUZ]) * w,
@@ -258,8 +295,7 @@ final class Stream1AxialGreedyMerger {
     private static final ThreadLocal<AxialMergeScratch> SCRATCH =
             ThreadLocal.withInitial(AxialMergeScratch::new);
 
-    private Stream1AxialGreedyMerger() {
-    }
+    private Stream1AxialGreedyMerger() {}
 
     /** Zero-allocation in-place merge operating directly on primitive {@link Stream1SoaBuilder}. */
     static void mergeSoa(Stream1SoaBuilder soa) {
@@ -335,9 +371,10 @@ final class Stream1AxialGreedyMerger {
      * Phase 4c zero-allocation 1D chain merge-tiling pass.
      *
      * @param verticalAndZPass {@code true} merges vertical Y chains (axial &amp; 45° diagonal) and
-     *                         horizontal Z chains; {@code false} merges remaining horizontal X chains
+     *     horizontal Z chains; {@code false} merges remaining horizontal X chains
      */
-    private static void mergeChains1D(Stream1SoaBuilder soa, AxialMergeScratch sc, boolean verticalAndZPass) {
+    private static void mergeChains1D(
+            Stream1SoaBuilder soa, AxialMergeScratch sc, boolean verticalAndZPass) {
         int originalSize = soa.size();
         ChainGroupTable ct = sc.chainTable;
         ct.resetForCount(originalSize);
@@ -414,7 +451,8 @@ final class Stream1AxialGreedyMerger {
                 if (segLen == 1) {
                     out.copyEntryFrom(src, segSeedIdx);
                 } else {
-                    emitMergedChainQuad(qw, segSeedIdx, segStart, segLen, stepAxis, stepOnU, stepPos, out);
+                    emitMergedChainQuad(
+                            qw, segSeedIdx, segStart, segLen, stepAxis, stepOnU, stepPos, out);
                 }
                 segStart += segLen;
             }
@@ -443,9 +481,11 @@ final class Stream1AxialGreedyMerger {
         int srcMeta = qw[qb + Stream1SoaBuilder.W_PACKED_META];
         int srcBakedShade = qw[qb + Stream1SoaBuilder.W_BAKED_SHADE];
         boolean wasBaked = GeneralQuadLayout.hasBakedVertexLight(srcMeta);
-        // Clear hasBakedVertexLight [11], enable 3x3 B-spline useSmoothLightGrid [6], preserve oct16 & materialId.
-        int outMeta = (srcMeta & ~GeneralQuadLayout.META_HAS_BAKED_VERTEX_LIGHT)
-                | GeneralQuadLayout.META_USE_SMOOTH_LIGHT_GRID;
+        // Clear hasBakedVertexLight [11], enable 3x3 B-spline useSmoothLightGrid [6], preserve
+        // oct16 & materialId.
+        int outMeta =
+                (srcMeta & ~GeneralQuadLayout.META_HAS_BAKED_VERTEX_LIGHT)
+                        | GeneralQuadLayout.META_USE_SMOOTH_LIGHT_GRID;
         if (wasBaked && srcBakedShade == 0xFFFFFFFF) {
             outMeta |= GeneralQuadLayout.META_DISABLE_DIR_SHADE;
         }
@@ -454,7 +494,10 @@ final class Stream1AxialGreedyMerger {
         int tileSpanWord = (tileU & 0xFF) | ((tileV & 0xFF) << 8);
 
         out.addQuad(
-                ox, oy, oz, outMeta,
+                ox,
+                oy,
+                oz,
+                outMeta,
                 Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EUX]) * scaleU,
                 Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EUY]) * scaleU,
                 Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EUZ]) * scaleU,
@@ -476,7 +519,8 @@ final class Stream1AxialGreedyMerger {
     /**
      * Classifies a quad for Phase 4c 1D chain merging.
      *
-     * @return packed {@code cell[3:0] | (stepAxis[1:0] << 4) | (stepOnU << 6) | (stepPos << 7)}, or {@code -1}
+     * @return packed {@code cell[3:0] | (stepAxis[1:0] << 4) | (stepOnU << 6) | (stepPos << 7)}, or
+     *     {@code -1}
      */
     private static int classifyChain1D(int[] qw, int qb, boolean verticalAndZPass) {
         if (!isChainCandidate(qw, qb)) {
@@ -490,24 +534,35 @@ final class Stream1AxialGreedyMerger {
         float evz = Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EVZ]);
 
         if (verticalAndZPass) {
-            // 1) Vertical Y chain (axial wall vines/bamboo OR 45° diagonal sugarcane/weeping_vines/twisting_vines)
+            // 1) Vertical Y chain (axial wall vines/bamboo OR 45° diagonal
+            // sugarcane/weeping_vines/twisting_vines)
             int yOnU = unitSingleAxisSign(eux, euy, euz, 1);
             if (yOnU != 0 && Math.abs(evy) <= EPS && (evx * evx + evz * evz) > EPS * EPS) {
-                return packStepCell(Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OY]), 1, true, yOnU > 0);
+                return packStepCell(
+                        Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OY]), 1, true, yOnU > 0);
             }
             int yOnV = unitSingleAxisSign(evx, evy, evz, 1);
             if (yOnV != 0 && Math.abs(euy) <= EPS && (eux * eux + euz * euz) > EPS * EPS) {
-                return packStepCell(Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OY]), 1, false, yOnV > 0);
+                return packStepCell(
+                        Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OY]), 1, false, yOnV > 0);
             }
             // 2) Horizontal Z chain (straight north-south rails / redstone)
             if (Math.abs(euy) <= EPS && Math.abs(evy) <= EPS) {
                 int zOnU = unitSingleAxisSign(eux, euy, euz, 2);
                 if (zOnU != 0 && Math.abs(evz) <= EPS && Math.abs(evx) > EPS) {
-                    return packStepCell(Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OZ]), 2, true, zOnU > 0);
+                    return packStepCell(
+                            Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OZ]),
+                            2,
+                            true,
+                            zOnU > 0);
                 }
                 int zOnV = unitSingleAxisSign(evx, evy, evz, 2);
                 if (zOnV != 0 && Math.abs(euz) <= EPS && Math.abs(eux) > EPS) {
-                    return packStepCell(Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OZ]), 2, false, zOnV > 0);
+                    return packStepCell(
+                            Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OZ]),
+                            2,
+                            false,
+                            zOnV > 0);
                 }
             }
             return -1;
@@ -517,17 +572,20 @@ final class Stream1AxialGreedyMerger {
         if (Math.abs(euy) <= EPS && Math.abs(evy) <= EPS) {
             int xOnU = unitSingleAxisSign(eux, euy, euz, 0);
             if (xOnU != 0 && Math.abs(evx) <= EPS && Math.abs(evz) > EPS) {
-                return packStepCell(Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OX]), 0, true, xOnU > 0);
+                return packStepCell(
+                        Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OX]), 0, true, xOnU > 0);
             }
             int xOnV = unitSingleAxisSign(evx, evy, evz, 0);
             if (xOnV != 0 && Math.abs(eux) <= EPS && Math.abs(euz) > EPS) {
-                return packStepCell(Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OX]), 0, false, xOnV > 0);
+                return packStepCell(
+                        Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OX]), 0, false, xOnV > 0);
             }
         }
         return -1;
     }
 
-    private static int packStepCell(float origCoord, int stepAxis, boolean stepOnU, boolean stepPos) {
+    private static int packStepCell(
+            float origCoord, int stepAxis, boolean stepOnU, boolean stepPos) {
         int oRounded = Math.round(origCoord);
         if (Math.abs(origCoord - oRounded) > EPS) {
             return -1;
@@ -539,7 +597,10 @@ final class Stream1AxialGreedyMerger {
         return cell | (stepAxis << 4) | (stepOnU ? (1 << 6) : 0) | (stepPos ? (1 << 7) : 0);
     }
 
-    /** Returns {@code +1} if vector is {@code +1} on {@code axis}, {@code -1} if {@code -1}, else {@code 0}. */
+    /**
+     * Returns {@code +1} if vector is {@code +1} on {@code axis}, {@code -1} if {@code -1}, else
+     * {@code 0}.
+     */
     private static int unitSingleAxisSign(float x, float y, float z, int axis) {
         float primary = axisComp(x, y, z, axis);
         if (Math.abs(Math.abs(primary) - 1.0f) > EPS) {
@@ -556,7 +617,8 @@ final class Stream1AxialGreedyMerger {
     private static boolean isChainCandidate(int[] qw, int qb) {
         int meta = qw[qb + Stream1SoaBuilder.W_PACKED_META];
         int layer = GeneralQuadLayout.renderLayer(meta);
-        // Strictly reject LAYER_TRANSLUCENT so CUTOUT/OPAQUE smooth LightGrid chains have 0 raster_translucent collision.
+        // Strictly reject LAYER_TRANSLUCENT so CUTOUT/OPAQUE smooth LightGrid chains have 0
+        // raster_translucent collision.
         if (layer == GeneralQuadLayout.LAYER_TRANSLUCENT
                 || GeneralQuadLayout.isTriangle(meta)
                 || GeneralQuadLayout.isCameraRelative(meta)
@@ -568,7 +630,8 @@ final class Stream1AxialGreedyMerger {
         if (!GeneralQuadLayout.hasBakedVertexLight(meta)) {
             return bakedShade == 0;
         }
-        // Preserve baked emissive blocks and smooth-lighting corner AO gradients; merge uniform-shade chains cleanly.
+        // Preserve baked emissive blocks and smooth-lighting corner AO gradients; merge
+        // uniform-shade chains cleanly.
         int aux = qw[qb + Stream1SoaBuilder.W_AUX_FLAGS];
         if (aux == 0xFFFFFFFF || (aux & 0x0F0F0F0F) == 0x0F0F0F0F) {
             return false;
@@ -581,17 +644,33 @@ final class Stream1AxialGreedyMerger {
         return shadeWord == (b0 * 0x01010101);
     }
 
-    private static long computeChainHash(int[] qw, int qb, int stepAxis, boolean stepOnU, boolean stepPos) {
+    private static long computeChainHash(
+            int[] qw, int qb, int stepAxis, boolean stepOnU, boolean stepPos) {
         long h = 0xcbf29ce484222325L;
         h = fnvStep(h, stepAxis | (stepOnU ? 4 : 0) | (stepPos ? 8 : 0));
         if (stepAxis != 0) {
-            h = fnvStep(h, Math.round(Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OX]) * 256.0f));
+            h =
+                    fnvStep(
+                            h,
+                            Math.round(
+                                    Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OX])
+                                            * 256.0f));
         }
         if (stepAxis != 1) {
-            h = fnvStep(h, Math.round(Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OY]) * 256.0f));
+            h =
+                    fnvStep(
+                            h,
+                            Math.round(
+                                    Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OY])
+                                            * 256.0f));
         }
         if (stepAxis != 2) {
-            h = fnvStep(h, Math.round(Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OZ]) * 256.0f));
+            h =
+                    fnvStep(
+                            h,
+                            Math.round(
+                                    Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OZ])
+                                            * 256.0f));
         }
         h = fnvStep(h, Math.round(Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EUX]) * 256.0f));
         h = fnvStep(h, Math.round(Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EUY]) * 256.0f));
@@ -620,9 +699,12 @@ final class Stream1AxialGreedyMerger {
         int qa = seedIdx * Stream1SoaBuilder.WORDS_PER_QUAD;
         int qb = candIdx * Stream1SoaBuilder.WORDS_PER_QUAD;
         if (qw[qa + Stream1SoaBuilder.W_PACKED_META] != qw[qb + Stream1SoaBuilder.W_PACKED_META]
-                || qw[qa + Stream1SoaBuilder.W_PACKED_COLOR] != qw[qb + Stream1SoaBuilder.W_PACKED_COLOR]
-                || qw[qa + Stream1SoaBuilder.W_PACKED_LIGHT] != qw[qb + Stream1SoaBuilder.W_PACKED_LIGHT]
-                || qw[qa + Stream1SoaBuilder.W_BAKED_SHADE] != qw[qb + Stream1SoaBuilder.W_BAKED_SHADE]
+                || qw[qa + Stream1SoaBuilder.W_PACKED_COLOR]
+                        != qw[qb + Stream1SoaBuilder.W_PACKED_COLOR]
+                || qw[qa + Stream1SoaBuilder.W_PACKED_LIGHT]
+                        != qw[qb + Stream1SoaBuilder.W_PACKED_LIGHT]
+                || qw[qa + Stream1SoaBuilder.W_BAKED_SHADE]
+                        != qw[qb + Stream1SoaBuilder.W_BAKED_SHADE]
                 || !sameUvWords(qw, qa, qb)) {
             return false;
         }
@@ -644,16 +726,25 @@ final class Stream1AxialGreedyMerger {
     }
 
     private static boolean near(int[] qw, int qa, int qb, int wordOff) {
-        return Math.abs(Float.intBitsToFloat(qw[qa + wordOff]) - Float.intBitsToFloat(qw[qb + wordOff])) <= EPS;
+        return Math.abs(
+                        Float.intBitsToFloat(qw[qa + wordOff])
+                                - Float.intBitsToFloat(qw[qb + wordOff]))
+                <= EPS;
     }
 
     private static boolean sameUvWords(int[] qw, int qa, int qb) {
-        return normRawBits(qw[qa + Stream1SoaBuilder.W_UV_ORIGIN_U]) == normRawBits(qw[qb + Stream1SoaBuilder.W_UV_ORIGIN_U])
-                && normRawBits(qw[qa + Stream1SoaBuilder.W_UV_ORIGIN_V]) == normRawBits(qw[qb + Stream1SoaBuilder.W_UV_ORIGIN_V])
-                && normRawBits(qw[qa + Stream1SoaBuilder.W_UV_AXIS_UU]) == normRawBits(qw[qb + Stream1SoaBuilder.W_UV_AXIS_UU])
-                && normRawBits(qw[qa + Stream1SoaBuilder.W_UV_AXIS_UV]) == normRawBits(qw[qb + Stream1SoaBuilder.W_UV_AXIS_UV])
-                && normRawBits(qw[qa + Stream1SoaBuilder.W_UV_AXIS_VU]) == normRawBits(qw[qb + Stream1SoaBuilder.W_UV_AXIS_VU])
-                && normRawBits(qw[qa + Stream1SoaBuilder.W_UV_AXIS_VV]) == normRawBits(qw[qb + Stream1SoaBuilder.W_UV_AXIS_VV]);
+        return normRawBits(qw[qa + Stream1SoaBuilder.W_UV_ORIGIN_U])
+                        == normRawBits(qw[qb + Stream1SoaBuilder.W_UV_ORIGIN_U])
+                && normRawBits(qw[qa + Stream1SoaBuilder.W_UV_ORIGIN_V])
+                        == normRawBits(qw[qb + Stream1SoaBuilder.W_UV_ORIGIN_V])
+                && normRawBits(qw[qa + Stream1SoaBuilder.W_UV_AXIS_UU])
+                        == normRawBits(qw[qb + Stream1SoaBuilder.W_UV_AXIS_UU])
+                && normRawBits(qw[qa + Stream1SoaBuilder.W_UV_AXIS_UV])
+                        == normRawBits(qw[qb + Stream1SoaBuilder.W_UV_AXIS_UV])
+                && normRawBits(qw[qa + Stream1SoaBuilder.W_UV_AXIS_VU])
+                        == normRawBits(qw[qb + Stream1SoaBuilder.W_UV_AXIS_VU])
+                && normRawBits(qw[qa + Stream1SoaBuilder.W_UV_AXIS_VV])
+                        == normRawBits(qw[qb + Stream1SoaBuilder.W_UV_AXIS_VV]);
     }
 
     /** In-place merge for mutable lists delegating to {@link #mergeSoa}. */
@@ -671,7 +762,10 @@ final class Stream1AxialGreedyMerger {
         soa.clear();
     }
 
-    /** Merges coplanar axial faces in 2D and {@code L >= 2} 1D chains within the section's 16x16x16 grid. */
+    /**
+     * Merges coplanar axial faces in 2D and {@code L >= 2} 1D chains within the section's 16x16x16
+     * grid.
+     */
     static Stream1QuadList merge(Stream1QuadList stream1) {
         if (stream1 == null || stream1.size() < 2) {
             return stream1 != null ? stream1 : Stream1QuadList.EMPTY;
@@ -694,14 +788,16 @@ final class Stream1AxialGreedyMerger {
         if (!isEligible(qw, qb)) {
             return -1;
         }
-        int uCode = unitAxisCode(
-                Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EUX]),
-                Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EUY]),
-                Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EUZ]));
-        int vCode = unitAxisCode(
-                Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EVX]),
-                Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EVY]),
-                Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EVZ]));
+        int uCode =
+                unitAxisCode(
+                        Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EUX]),
+                        Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EUY]),
+                        Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EUZ]));
+        int vCode =
+                unitAxisCode(
+                        Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EVX]),
+                        Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EVY]),
+                        Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_EVZ]));
         if (uCode < 0 || vCode < 0) {
             return -1;
         }
@@ -722,7 +818,8 @@ final class Stream1AxialGreedyMerger {
         int ou = Math.round(origU);
         int ov = Math.round(origV);
         int sliceKey = Math.round(origN * 16.0f);
-        if (Math.abs(origU - ou) > EPS || Math.abs(origV - ov) > EPS
+        if (Math.abs(origU - ou) > EPS
+                || Math.abs(origV - ov) > EPS
                 || Math.abs(origN * 16.0f - sliceKey) > SLICE_EPS) {
             return -1;
         }
@@ -735,7 +832,8 @@ final class Stream1AxialGreedyMerger {
         return ((cellV << 4) | cellU) | (packedKey << 8);
     }
 
-    private static int packPlaneKey(int nAxis, int uAxis, boolean uPos, int vAxis, boolean vPos, int sliceKey) {
+    private static int packPlaneKey(
+            int nAxis, int uAxis, boolean uPos, int vAxis, boolean vPos, int sliceKey) {
         return ((sliceKey + 1024) & 0x7FF)
                 | (nAxis << 11)
                 | (uAxis << 13)
@@ -759,9 +857,11 @@ final class Stream1AxialGreedyMerger {
         }
         int layer = GeneralQuadLayout.renderLayer(meta);
         // Restrict baked -> smooth-LightGrid 2D merge strictly to canopy leaves (Shell 0 / Shell 1)
-        // so 1D chains (rails/redstone/vines) stay on mergeChains1D with MAX_CHAIN_SPAN=4, and baked
+        // so 1D chains (rails/redstone/vines) stay on mergeChains1D with MAX_CHAIN_SPAN=4, and
+        // baked
         // LAYER_TRANSLUCENT glass never enters raster_translucent's smooth-LightGrid water path.
-        if (layer == GeneralQuadLayout.LAYER_TRANSLUCENT || !GeneralQuadLayout.hasLayerFlag15(meta)) {
+        if (layer == GeneralQuadLayout.LAYER_TRANSLUCENT
+                || !GeneralQuadLayout.hasLayerFlag15(meta)) {
             return false;
         }
         int aux = qw[qb + Stream1SoaBuilder.W_AUX_FLAGS];
@@ -774,24 +874,27 @@ final class Stream1AxialGreedyMerger {
         if (GeneralQuadLayout.isShell1Backplate(meta)) {
             return true;
         }
-        // Preserve Tier-B macro-masks: only clear hasBakedVertexLight on cutout quads when Tier-A materialId > 0
+        // Preserve Tier-B macro-masks: only clear hasBakedVertexLight on cutout quads when Tier-A
+        // materialId > 0
         // (getMaterialMacroMaskId(mat)) or when no per-quad cutoutMaskId was bound.
         if (layer == GeneralQuadLayout.LAYER_CUTOUT
                 && GeneralQuadLayout.materialIdOrTexSlot(meta) == 0
                 && (qw[qb + Stream1SoaBuilder.W_PACKED_LIGHT] & 0xFFFF) != 0) {
             return false;
         }
-        return matchesUnoccludedCardinalShade(GeneralQuadLayout.normalDirHint(meta), bakedShade & 0xFF);
+        return matchesUnoccludedCardinalShade(
+                GeneralQuadLayout.normalDirHint(meta), bakedShade & 0xFF);
     }
 
     private static boolean matchesUnoccludedCardinalShade(int dirHint, int shadeByte) {
-        int expected = switch (dirHint) {
-            case 2 -> 255;       // UP (+Y): 1.0
-            case 3 -> 128;       // DOWN (-Y): 0.5
-            case 4, 5 -> 204;    // SOUTH/NORTH (+/-Z): 0.8
-            case 0, 1 -> 153;    // EAST/WEST (+/-X): 0.6
-            default -> -1;
-        };
+        int expected =
+                switch (dirHint) {
+                    case 2 -> 255; // UP (+Y): 1.0
+                    case 3 -> 128; // DOWN (-Y): 0.5
+                    case 4, 5 -> 204; // SOUTH/NORTH (+/-Z): 0.8
+                    case 0, 1 -> 153; // EAST/WEST (+/-X): 0.6
+                    default -> -1;
+                };
         return expected >= 0 && Math.abs(shadeByte - expected) <= 2;
     }
 

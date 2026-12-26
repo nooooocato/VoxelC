@@ -29,11 +29,11 @@ import org.lwjgl.system.MemoryUtil;
  *
  * <p>Reuses a single pinned {@code HOST_CACHED | MAPPED} circular VMA slab ({@code <= 220 MiB})
  * copying {@code OUT_COLOR} (mip 0) + {@code HIZ_PYRAMID} (mip 3) at {@code present_transition}
- * with zero CPU stalls. Supports 0-frame synchronous event triggers ({@code world_join},
- * {@code disk_flush}, {@code view_center_jump}, {@code retire_spike}, {@code capacity_rollback})
- * and {@code N+3} completed visual edge triggers ({@code dark_spike}, {@code sky_spike},
- * {@code luma_flash}), exporting {@code filmstrip.png} + {@code trigger_frame.png} +
- * {@code timeline.json} asynchronously on an I/O executor.
+ * with zero CPU stalls. Supports 0-frame synchronous event triggers ({@code world_join}, {@code
+ * disk_flush}, {@code view_center_jump}, {@code retire_spike}, {@code capacity_rollback}) and
+ * {@code N+3} completed visual edge triggers ({@code dark_spike}, {@code sky_spike}, {@code
+ * luma_flash}), exporting {@code filmstrip.png} + {@code trigger_frame.png} + {@code timeline.json}
+ * asynchronously on an I/O executor.
  */
 public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.BackgroundRecorder {
 
@@ -57,9 +57,7 @@ public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.Bac
             String lastDumpDir,
             String lastFilmstripPng,
             String lastTimelineJson,
-            String lastError
-    ) {
-    }
+            String lastError) {}
 
     private enum State {
         IDLE,
@@ -124,11 +122,12 @@ public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.Bac
     private MetaSupplier liveMetaSupplier;
     private boolean bottomUp = true;
 
-    private final PassBoundaryCaptureHook hook = (passId, begin, isHand, tracker, sink) -> {
-        if (begin && !isHand && "present_transition".equals(passId) && armed) {
-            onPresentTransition(tracker, sink);
-        }
-    };
+    private final PassBoundaryCaptureHook hook =
+            (passId, begin, isHand, tracker, sink) -> {
+                if (begin && !isHand && "present_transition".equals(passId) && armed) {
+                    onPresentTransition(tracker, sink);
+                }
+            };
 
     public BlackBoxFlightRecorder(CaptureStagingPool.StagingOps ops, int completionDelayFrames) {
         this.ops = Objects.requireNonNull(ops, "ops");
@@ -203,7 +202,10 @@ public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.Bac
         return statusSnapshot();
     }
 
-    /** Notifies recorder of a world/dimension reset so {@code world_join} fires cleanly on the next join. */
+    /**
+     * Notifies recorder of a world/dimension reset so {@code world_join} fires cleanly on the next
+     * join.
+     */
     public synchronized void onWorldReset() {
         if (!armed) {
             return;
@@ -215,15 +217,19 @@ public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.Bac
     }
 
     /** Triggers an immediate manual dump of the rolling ring window and returns its future. */
-    public synchronized CompletableFuture<BlackBoxFilmstripRenderer.ExportArtifacts> triggerManualDump(String reason) {
+    public synchronized CompletableFuture<BlackBoxFilmstripRenderer.ExportArtifacts>
+            triggerManualDump(String reason) {
         if (!armed || state == State.IDLE) {
-            return CompletableFuture.failedFuture(new IllegalStateException("BlackBoxFlightRecorder is not armed"));
+            return CompletableFuture.failedFuture(
+                    new IllegalStateException("BlackBoxFlightRecorder is not armed"));
         }
         if (writeSeq <= 0L) {
-            return CompletableFuture.failedFuture(new IllegalStateException("No frames recorded yet"));
+            return CompletableFuture.failedFuture(
+                    new IllegalStateException("No frames recorded yet"));
         }
         if (state == State.WATCHING) {
-            fireTriggerLocked(writeSeq - 1L, reason == null || reason.isBlank() ? "manual" : reason, 0);
+            fireTriggerLocked(
+                    writeSeq - 1L, reason == null || reason.isBlank() ? "manual" : reason, 0);
         }
         if (pendingDumpFuture == null) {
             pendingDumpFuture = new CompletableFuture<>();
@@ -231,8 +237,12 @@ public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.Bac
         return pendingDumpFuture;
     }
 
-    /** Returns a future that completes on the next completed dump (or immediately if already completed). */
-    public synchronized CompletableFuture<BlackBoxFilmstripRenderer.ExportArtifacts> awaitNextDump() {
+    /**
+     * Returns a future that completes on the next completed dump (or immediately if already
+     * completed).
+     */
+    public synchronized CompletableFuture<BlackBoxFilmstripRenderer.ExportArtifacts>
+            awaitNextDump() {
         if (pendingDumpFuture == null) {
             pendingDumpFuture = new CompletableFuture<>();
         }
@@ -265,8 +275,8 @@ public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.Bac
     }
 
     /**
-     * Polls {@code N+3} completed ring slots for visual edge triggers and finalizes any
-     * {@code DRAINING_N3} triggered dump once {@code currentFrameIndex >= lastCapturedFrameIndex + delay}.
+     * Polls {@code N+3} completed ring slots for visual edge triggers and finalizes any {@code
+     * DRAINING_N3} triggered dump once {@code currentFrameIndex >= lastCapturedFrameIndex + delay}.
      */
     @Override
     public void pollCompleted(long currentFrameIndex) {
@@ -281,7 +291,10 @@ public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.Bac
             if (state == State.DRAINING_N3
                     && currentFrameIndex >= lastCapturedFrameIndex + completionDelayFrames) {
                 exportTask = prepareDumpExportLocked();
-            } else if (state == State.WATCHING && spec != null && spec.hasVisualTrigger() && writeSeq > 0L) {
+            } else if (state == State.WATCHING
+                    && spec != null
+                    && spec.hasVisualTrigger()
+                    && writeSeq > 0L) {
                 inspectCompletedVisualSlotsLocked(currentFrameIndex);
             }
         }
@@ -290,7 +303,8 @@ public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.Bac
         }
     }
 
-    private synchronized void onPresentTransition(RuntimeResourceStateTracker tracker, RenderGraphCommandSink sink) {
+    private synchronized void onPresentTransition(
+            RuntimeResourceStateTracker tracker, RenderGraphCommandSink sink) {
         if (!armed || spec == null || state == State.IDLE || state == State.DRAINING_N3) {
             return;
         }
@@ -303,10 +317,38 @@ public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.Bac
         if (slab == null || ringCapacity <= 0) {
             return;
         }
-        BlackBoxFrameMeta meta = liveMetaSupplier != null
-                ? liveMetaSupplier.capture(liveFrameIndex)
-                : new BlackBoxFrameMeta(liveFrameIndex, 0L, 0L, 0, 0, 0, 0f, 0f,
-                        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, 0, false, 0L, 0, 0, false);
+        BlackBoxFrameMeta meta =
+                liveMetaSupplier != null
+                        ? liveMetaSupplier.capture(liveFrameIndex)
+                        : new BlackBoxFrameMeta(
+                                liveFrameIndex,
+                                0L,
+                                0L,
+                                0,
+                                0,
+                                0,
+                                0f,
+                                0f,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0L,
+                                0,
+                                false,
+                                0L,
+                                0,
+                                0,
+                                false);
 
         if (lastEventMeta != null && meta.worldEpoch() != lastEventMeta.worldEpoch()) {
             resetRingState(true);
@@ -315,15 +357,17 @@ public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.Bac
 
         Optional<String> eventTrig = Optional.empty();
         if (state == State.WATCHING) {
-            eventTrig = BlackBoxTriggerEvaluator.evaluateEventTrigger(spec, lastEventMeta, meta, worldJoinPending);
+            eventTrig =
+                    BlackBoxTriggerEvaluator.evaluateEventTrigger(
+                            spec, lastEventMeta, meta, worldJoinPending);
             lastEventMeta = meta;
             if (worldJoinPending && spec.hasTrigger(BlackBoxWatchSpec.TRIGGER_WORLD_JOIN)) {
                 worldJoinPending = false;
             }
         }
 
-        boolean mustRecordThisFrame = eventTrig.isPresent()
-                || (strideCounter % spec.sampleStride()) == 0L;
+        boolean mustRecordThisFrame =
+                eventTrig.isPresent() || (strideCounter % spec.sampleStride()) == 0L;
         strideCounter++;
         if (!mustRecordThisFrame) {
             return;
@@ -332,11 +376,26 @@ public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.Bac
         long seq = writeSeq++;
         int slot = (int) (seq % ringCapacity);
         long baseOff = slot * frameStride;
-        TemporalBurstRecorder.copyTailImage(slab.bufferHandle(),
-                EngineGraphResource.OUT_COLOR, 0, width, height, baseOff, liveCopyRecorder, tracker, sink);
-        TemporalBurstRecorder.copyTailImage(slab.bufferHandle(),
-                EngineGraphResource.HIZ_PYRAMID, hizMip, hizW, hizH,
-                baseOff + colorBytes, liveCopyRecorder, tracker, sink);
+        TemporalBurstRecorder.copyTailImage(
+                slab.bufferHandle(),
+                EngineGraphResource.OUT_COLOR,
+                0,
+                width,
+                height,
+                baseOff,
+                liveCopyRecorder,
+                tracker,
+                sink);
+        TemporalBurstRecorder.copyTailImage(
+                slab.bufferHandle(),
+                EngineGraphResource.HIZ_PYRAMID,
+                hizMip,
+                hizW,
+                hizH,
+                baseOff + colorBytes,
+                liveCopyRecorder,
+                tracker,
+                sink);
         ringMeta[slot] = meta;
         ringVisual[slot] = BlackBoxTriggerEvaluator.VisualStats.INVALID;
         ringSeq[slot] = seq;
@@ -355,7 +414,8 @@ public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.Bac
         this.lastTriggerReason = reason;
         int clampedPost = Math.min(postFrames, Math.max(0, ringCapacity - 1 - spec.preFrames()));
         this.stopCaptureSeq = trigSeq + clampedPost;
-        this.state = (writeSeq - 1L) >= this.stopCaptureSeq ? State.DRAINING_N3 : State.POST_CAPTURE;
+        this.state =
+                (writeSeq - 1L) >= this.stopCaptureSeq ? State.DRAINING_N3 : State.POST_CAPTURE;
         if (spec.autoFreeze() && onAutoFreeze != null) {
             onAutoFreeze.run();
         }
@@ -376,19 +436,32 @@ public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.Bac
             }
             if (mapped == null) {
                 ops.invalidate(slab);
-                mapped = MemoryUtil.memByteBuffer(slab.mappedPtr(), Math.toIntExact(frameStride * ringCapacity))
-                        .order(ByteOrder.LITTLE_ENDIAN);
+                mapped =
+                        MemoryUtil.memByteBuffer(
+                                        slab.mappedPtr(),
+                                        Math.toIntExact(frameStride * ringCapacity))
+                                .order(ByteOrder.LITTLE_ENDIAN);
             }
             int baseOff = Math.toIntExact(slot * frameStride);
-            BlackBoxTriggerEvaluator.VisualStats stats = BlackBoxTriggerEvaluator.computeVisualStats(
-                    mapped, baseOff, colorBpp, width, height,
-                    baseOff + (int) colorBytes, hizW, hizH, bottomUp);
+            BlackBoxTriggerEvaluator.VisualStats stats =
+                    BlackBoxTriggerEvaluator.computeVisualStats(
+                            mapped,
+                            baseOff,
+                            colorBpp,
+                            width,
+                            height,
+                            baseOff + (int) colorBytes,
+                            hizW,
+                            hizH,
+                            bottomUp);
             ringVisual[slot] = stats;
             lastInspectedSeq = seq;
-            Optional<String> visTrig = BlackBoxTriggerEvaluator.evaluateVisualTrigger(spec, lastVisualStats, stats);
+            Optional<String> visTrig =
+                    BlackBoxTriggerEvaluator.evaluateVisualTrigger(spec, lastVisualStats, stats);
             lastVisualStats = stats;
             if (visTrig.isPresent()) {
-                // Visual trigger fires N+3 frames after the anomalous slot; keep preFrames before seq
+                // Visual trigger fires N+3 frames after the anomalous slot; keep preFrames before
+                // seq
                 // and preserve already-captured post frames up to spec.postFrames() after seq.
                 fireTriggerLocked(seq, visTrig.get(), spec.postFrames());
                 break;
@@ -399,7 +472,9 @@ public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.Bac
     private Runnable prepareDumpExportLocked() {
         ops.invalidate(slab);
         int totalBytes = Math.toIntExact(frameStride * ringCapacity);
-        ByteBuffer mapped = MemoryUtil.memByteBuffer(slab.mappedPtr(), totalBytes).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer mapped =
+                MemoryUtil.memByteBuffer(slab.mappedPtr(), totalBytes)
+                        .order(ByteOrder.LITTLE_ENDIAN);
 
         long earliestInRing = Math.max(0L, writeSeq - ringCapacity);
         long firstSeq = Math.max(earliestInRing, triggerSeq - spec.preFrames());
@@ -414,13 +489,28 @@ public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.Bac
             int baseOff = Math.toIntExact(slot * frameStride);
             BlackBoxTriggerEvaluator.VisualStats vis = ringVisual[slot];
             if (vis == null || !vis.valid()) {
-                vis = BlackBoxTriggerEvaluator.computeVisualStats(
-                        mapped, baseOff, colorBpp, width, height,
-                        baseOff + (int) colorBytes, hizW, hizH, bottomUp);
+                vis =
+                        BlackBoxTriggerEvaluator.computeVisualStats(
+                                mapped,
+                                baseOff,
+                                colorBpp,
+                                width,
+                                height,
+                                baseOff + (int) colorBytes,
+                                hizW,
+                                hizH,
+                                bottomUp);
             }
             int[] argb = decodeArgb(mapped, baseOff, colorBpp, width, height, pxCount, bottomUp);
-            frames.add(new BlackBoxFilmstripRenderer.ExportFrame(
-                    frames.size(), seq == triggerSeq, width, height, argb, ringMeta[slot], vis));
+            frames.add(
+                    new BlackBoxFilmstripRenderer.ExportFrame(
+                            frames.size(),
+                            seq == triggerSeq,
+                            width,
+                            height,
+                            argb,
+                            ringMeta[slot],
+                            vis));
         }
 
         String dumpLabel = spec.label();
@@ -456,7 +546,10 @@ public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.Bac
                 }
             } catch (IOException | RuntimeException ex) {
                 synchronized (BlackBoxFlightRecorder.this) {
-                    lastError = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                    lastError =
+                            ex.getMessage() != null
+                                    ? ex.getMessage()
+                                    : ex.getClass().getSimpleName();
                 }
                 if (future != null) {
                     future.completeExceptionally(ex);
@@ -466,9 +559,16 @@ public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.Bac
     }
 
     private static int[] decodeArgb(
-            ByteBuffer mapped, int colorOff, int colorBpp, int w, int h, int pxCount, boolean bottomUp) {
-        TemporalOscilloscope.FrameSample sample = new TemporalOscilloscope.FrameSample(
-                0, w, h, mapped, colorOff, colorBpp, mapped, colorOff, bottomUp, null);
+            ByteBuffer mapped,
+            int colorOff,
+            int colorBpp,
+            int w,
+            int h,
+            int pxCount,
+            boolean bottomUp) {
+        TemporalOscilloscope.FrameSample sample =
+                new TemporalOscilloscope.FrameSample(
+                        0, w, h, mapped, colorOff, colorBpp, mapped, colorOff, bottomUp, null);
         int[] out = new int[pxCount];
         for (int gpuY = 0; gpuY < h; gpuY++) {
             int dstRow = (bottomUp ? (h - 1 - gpuY) : gpuY) * w;
@@ -490,10 +590,17 @@ public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.Bac
         long cBytes = (long) w * h * bpp;
         long hBytes = (long) hw * hh * Float.BYTES;
         long stride = (cBytes + hBytes + 255L) & ~255L;
-        int maxSlotsByBudget = (int) Math.max(4L, Math.min(spec.ringSlots(), MAX_RING_SLAB_BYTES / Math.max(256L, stride)));
+        int maxSlotsByBudget =
+                (int)
+                        Math.max(
+                                4L,
+                                Math.min(
+                                        spec.ringSlots(),
+                                        MAX_RING_SLAB_BYTES / Math.max(256L, stride)));
         long totalBytes = stride * maxSlotsByBudget;
 
-        boolean geomChanged = (w != width || h != height || bpp != colorBpp || maxSlotsByBudget != ringCapacity);
+        boolean geomChanged =
+                (w != width || h != height || bpp != colorBpp || maxSlotsByBudget != ringCapacity);
         if (slab == null || slab.byteSize() < totalBytes || geomChanged) {
             if (slab == null || slab.byteSize() < totalBytes) {
                 if (slab != null) {
@@ -544,7 +651,8 @@ public final class BlackBoxFlightRecorder implements FrameCaptureCoordinator.Bac
         armed = false;
         state = State.IDLE;
         if (pendingDumpFuture != null) {
-            pendingDumpFuture.completeExceptionally(new IllegalStateException("BlackBoxFlightRecorder closed"));
+            pendingDumpFuture.completeExceptionally(
+                    new IllegalStateException("BlackBoxFlightRecorder closed"));
             pendingDumpFuture = null;
         }
         if (slab != null) {

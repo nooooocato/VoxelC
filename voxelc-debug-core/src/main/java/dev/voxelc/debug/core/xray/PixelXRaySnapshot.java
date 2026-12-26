@@ -17,45 +17,60 @@ public final class PixelXRaySnapshot {
 
     /** Decoded {@code SectionMeta} slice for an active resident {@code ownerSlot}. */
     public record SectionMetaInfo(
-            int secX, int secY, int secZ,
-            int voxelQuadOffset, int voxelQuadCount,
-            int generalQuadOffset, int generalQuadCount,
-            int lodAndFlags, int lightGridSlot, int uniformLightAndReserved
-    ) {
-    }
+            int secX,
+            int secY,
+            int secZ,
+            int voxelQuadOffset,
+            int voxelQuadCount,
+            int generalQuadOffset,
+            int generalQuadCount,
+            int lodAndFlags,
+            int lightGridSlot,
+            int uniformLightAndReserved) {}
 
     /** Decoded Stream 1 or Stream 2 {@code GeneralQuad} (80B) fields. */
     public record GeneralQuadInfo(
-            float ox, float oy, float oz,
-            float ux, float uy, float uz,
-            float vx, float vy, float vz,
-            float uvOx, float uvOy,
-            float uvUx, float uvUy,
-            float uvVx, float uvVy,
+            float ox,
+            float oy,
+            float oz,
+            float ux,
+            float uy,
+            float uz,
+            float vx,
+            float vy,
+            float vz,
+            float uvOx,
+            float uvOy,
+            float uvUx,
+            float uvUy,
+            float uvVx,
+            float uvVy,
             int packedMeta,
             int packedColor,
             int packedLight,
             int bakedShadeOrAux,
-            int auxFlags
-    ) {
-    }
+            int auxFlags) {}
 
     /** Composite key identifying a static primitive by {@code (ownerSlot, localIndex)}. */
-    public record StaticPrimKey(int ownerSlot, int localIndex) {
-    }
+    public record StaticPrimKey(int ownerSlot, int localIndex) {}
 
     /**
      * Texture mip-chain metadata {@code (width, height, mipCount)} for CPU↔GPU Mip LOD parity.
      *
-     * @param width    base mip width in texels
-     * @param height   base mip height in texels
+     * @param width base mip width in texels
+     * @param height base mip height in texels
      * @param mipCount total mipmap level count
      */
     public record TextureDims(int width, int height, int mipCount) {
         public TextureDims {
             if (width <= 0 || height <= 0 || mipCount <= 0) {
                 throw new IllegalArgumentException(
-                        "TextureDims must be positive: " + width + "x" + height + " mips=" + mipCount);
+                        "TextureDims must be positive: "
+                                + width
+                                + "x"
+                                + height
+                                + " mips="
+                                + mipCount);
             }
         }
     }
@@ -114,29 +129,97 @@ public final class PixelXRaySnapshot {
         this.bindlessTex2DDims = Map.copyOf(b.bindlessTex2DDims);
     }
 
-    public int viewportWidth() { return viewportWidth; }
-    public int viewportHeight() { return viewportHeight; }
-    public float[] camRelViewProj() { return camRelViewProj.clone(); }
-    public int camSecX() { return camSecX; }
-    public int camSecY() { return camSecY; }
-    public int camSecZ() { return camSecZ; }
-    public float camFracX() { return camFracX; }
-    public float camFracY() { return camFracY; }
-    public float camFracZ() { return camFracZ; }
-    public long[] visWindow3x3() { return visWindow3x3.clone(); }
-    public SectionMetaInfo sectionMeta(int ownerSlot) { return sectionMetas.get(ownerSlot); }
-    public QuadData voxelQuad(int ownerSlot, int localIdx) { return voxelQuads.get(new StaticPrimKey(ownerSlot, localIdx)); }
-    public GeneralQuadInfo staticGeneralQuad(int ownerSlot, int localIdx) { return staticGeneralQuads.get(new StaticPrimKey(ownerSlot, localIdx)); }
-    public GeneralQuadInfo dynamicQuad(int dynamicIdx) { return dynamicQuads.get(dynamicIdx); }
-    public MaterialEntryLayout.MaterialEntry material(int matId) { return materials.get(matId); }
-    public MaterialVariantLayout.MaterialVariant materialVariant(int varIdx) { return materialVariants.get(varIdx); }
-    public MacroMaskHeaderLayout.MacroMaskEntry cutoutMask(int maskId) { return cutoutMasks.get(maskId); }
-    public byte[] lightGrid(int slot) { return lightGrids.get(slot); }
-    public int[] biomePalette(int ownerSlot) { return biomePalettes.get(ownerSlot); }
-    public Map<String, float[]> stageColors() { return stageColors; }
-    public TextureDims blockAtlasDims() { return blockAtlasDims; }
-    public TextureDims tierAColorPoolDims(int poolId) { return tierAColorPoolDims.get(poolId); }
-    public TextureDims bindlessTex2DDims(int slot) { return bindlessTex2DDims.get(slot); }
+    public int viewportWidth() {
+        return viewportWidth;
+    }
+
+    public int viewportHeight() {
+        return viewportHeight;
+    }
+
+    public float[] camRelViewProj() {
+        return camRelViewProj.clone();
+    }
+
+    public int camSecX() {
+        return camSecX;
+    }
+
+    public int camSecY() {
+        return camSecY;
+    }
+
+    public int camSecZ() {
+        return camSecZ;
+    }
+
+    public float camFracX() {
+        return camFracX;
+    }
+
+    public float camFracY() {
+        return camFracY;
+    }
+
+    public float camFracZ() {
+        return camFracZ;
+    }
+
+    public long[] visWindow3x3() {
+        return visWindow3x3.clone();
+    }
+
+    public SectionMetaInfo sectionMeta(int ownerSlot) {
+        return sectionMetas.get(ownerSlot);
+    }
+
+    public QuadData voxelQuad(int ownerSlot, int localIdx) {
+        return voxelQuads.get(new StaticPrimKey(ownerSlot, localIdx));
+    }
+
+    public GeneralQuadInfo staticGeneralQuad(int ownerSlot, int localIdx) {
+        return staticGeneralQuads.get(new StaticPrimKey(ownerSlot, localIdx));
+    }
+
+    public GeneralQuadInfo dynamicQuad(int dynamicIdx) {
+        return dynamicQuads.get(dynamicIdx);
+    }
+
+    public MaterialEntryLayout.MaterialEntry material(int matId) {
+        return materials.get(matId);
+    }
+
+    public MaterialVariantLayout.MaterialVariant materialVariant(int varIdx) {
+        return materialVariants.get(varIdx);
+    }
+
+    public MacroMaskHeaderLayout.MacroMaskEntry cutoutMask(int maskId) {
+        return cutoutMasks.get(maskId);
+    }
+
+    public byte[] lightGrid(int slot) {
+        return lightGrids.get(slot);
+    }
+
+    public int[] biomePalette(int ownerSlot) {
+        return biomePalettes.get(ownerSlot);
+    }
+
+    public Map<String, float[]> stageColors() {
+        return stageColors;
+    }
+
+    public TextureDims blockAtlasDims() {
+        return blockAtlasDims;
+    }
+
+    public TextureDims tierAColorPoolDims(int poolId) {
+        return tierAColorPoolDims.get(poolId);
+    }
+
+    public TextureDims bindlessTex2DDims(int slot) {
+        return bindlessTex2DDims.get(slot);
+    }
 
     /** Fluent builder for {@link PixelXRaySnapshot}. */
     public static final class Builder {
@@ -152,11 +235,15 @@ public final class PixelXRaySnapshot {
         private final long[] visWindow3x3 = new long[9];
         private final Map<Integer, SectionMetaInfo> sectionMetas = new LinkedHashMap<>();
         private final Map<StaticPrimKey, QuadData> voxelQuads = new LinkedHashMap<>();
-        private final Map<StaticPrimKey, GeneralQuadInfo> staticGeneralQuads = new LinkedHashMap<>();
+        private final Map<StaticPrimKey, GeneralQuadInfo> staticGeneralQuads =
+                new LinkedHashMap<>();
         private final Map<Integer, GeneralQuadInfo> dynamicQuads = new LinkedHashMap<>();
-        private final Map<Integer, MaterialEntryLayout.MaterialEntry> materials = new LinkedHashMap<>();
-        private final Map<Integer, MaterialVariantLayout.MaterialVariant> materialVariants = new LinkedHashMap<>();
-        private final Map<Integer, MacroMaskHeaderLayout.MacroMaskEntry> cutoutMasks = new LinkedHashMap<>();
+        private final Map<Integer, MaterialEntryLayout.MaterialEntry> materials =
+                new LinkedHashMap<>();
+        private final Map<Integer, MaterialVariantLayout.MaterialVariant> materialVariants =
+                new LinkedHashMap<>();
+        private final Map<Integer, MacroMaskHeaderLayout.MacroMaskEntry> cutoutMasks =
+                new LinkedHashMap<>();
         private final Map<Integer, byte[]> lightGrids = new LinkedHashMap<>();
         private final Map<Integer, int[]> biomePalettes = new LinkedHashMap<>();
         private final Map<String, float[]> stageColors = new LinkedHashMap<>();
@@ -212,12 +299,14 @@ public final class PixelXRaySnapshot {
         }
 
         public Builder voxelQuad(int ownerSlot, int localIdx, QuadData quad) {
-            this.voxelQuads.put(new StaticPrimKey(ownerSlot, localIdx), Objects.requireNonNull(quad, "quad"));
+            this.voxelQuads.put(
+                    new StaticPrimKey(ownerSlot, localIdx), Objects.requireNonNull(quad, "quad"));
             return this;
         }
 
         public Builder staticGeneralQuad(int ownerSlot, int localIdx, GeneralQuadInfo gq) {
-            this.staticGeneralQuads.put(new StaticPrimKey(ownerSlot, localIdx), Objects.requireNonNull(gq, "gq"));
+            this.staticGeneralQuads.put(
+                    new StaticPrimKey(ownerSlot, localIdx), Objects.requireNonNull(gq, "gq"));
             return this;
         }
 
@@ -231,7 +320,8 @@ public final class PixelXRaySnapshot {
             return this;
         }
 
-        public Builder materialVariant(int variantIdx, MaterialVariantLayout.MaterialVariant variant) {
+        public Builder materialVariant(
+                int variantIdx, MaterialVariantLayout.MaterialVariant variant) {
             this.materialVariants.put(variantIdx, Objects.requireNonNull(variant, "variant"));
             return this;
         }
@@ -252,7 +342,8 @@ public final class PixelXRaySnapshot {
         }
 
         public Builder stageColor(String stageName, float[] rgba) {
-            this.stageColors.put(Objects.requireNonNull(stageName, "stageName"),
+            this.stageColors.put(
+                    Objects.requireNonNull(stageName, "stageName"),
                     Objects.requireNonNull(rgba, "rgba").clone());
             return this;
         }

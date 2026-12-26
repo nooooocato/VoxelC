@@ -6,12 +6,12 @@ import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
-import dev.voxelc.schema.layout.ResidencyTier;
-import dev.voxelc.schema.layout.SectionMetaLayout;
-import dev.voxelc.lod.PackedSectionPayload;
-import dev.voxelc.lod.SectionPayloadPacker;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
+import dev.voxelc.lod.PackedSectionPayload;
+import dev.voxelc.lod.SectionPayloadPacker;
+import dev.voxelc.schema.layout.ResidencyTier;
+import dev.voxelc.schema.layout.SectionMetaLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Objects;
@@ -35,7 +35,10 @@ final class SectionUploadController {
     static final double DEFAULT_STAGING_WATERMARK_RATIO = 0.75;
     static final int MIN_UPLOADS_BEFORE_TIME_BUDGET = 2;
 
-    /** Callback notifying Minecraft's renderer to retire {@code TransientBlock}s replaced by a compiled section. */
+    /**
+     * Callback notifying Minecraft's renderer to retire {@code TransientBlock}s replaced by a
+     * compiled section.
+     */
     @FunctionalInterface
     interface TransientBlockRemovalNotifier {
         void removeTransientBlocksInSection(long sectionNode, long compileStartNanos);
@@ -44,10 +47,14 @@ final class SectionUploadController {
     /** Callback notifying {@code CowSectionStreamDriver} of the real GPU upload/empty outcome. */
     @FunctionalInterface
     interface SectionUploadOutcomeListener {
-        void onSectionUploadOutcome(int sx, int sy, int sz, byte lodLevel, boolean uploaded, boolean empty);
+        void onSectionUploadOutcome(
+                int sx, int sy, int sz, byte lodLevel, boolean uploaded, boolean empty);
     }
 
-    /** Predicate checking whether chunk column {@code (chunkX, chunkZ)} is currently live-loaded in Vanilla. */
+    /**
+     * Predicate checking whether chunk column {@code (chunkX, chunkZ)} is currently live-loaded in
+     * Vanilla.
+     */
     @FunctionalInterface
     interface LiveChunkLoadedChecker {
         boolean isLiveChunkLoaded(int chunkX, int chunkZ);
@@ -72,8 +79,9 @@ final class SectionUploadController {
             SectionCompileHooks sectionCompileHooks,
             TransientBlockRemovalNotifier transientBlockRemovalNotifier) {
         this.sectionCompileHooks = sectionCompileHooks;
-        this.transientBlockRemovalNotifier = Objects.requireNonNull(
-                transientBlockRemovalNotifier, "transientBlockRemovalNotifier");
+        this.transientBlockRemovalNotifier =
+                Objects.requireNonNull(
+                        transientBlockRemovalNotifier, "transientBlockRemovalNotifier");
     }
 
     private static void removeLiveTransientBlocks(long sectionNode, long compileStartNanos) {
@@ -113,10 +121,16 @@ final class SectionUploadController {
             int maxUploads,
             FrameContext ctx) {
         long stagingCapacityBytes = runtime != null ? runtime.stagingSlabCapacityBytes() : 0L;
-        long stagingWatermarkBytes = (long) (stagingCapacityBytes * DEFAULT_STAGING_WATERMARK_RATIO);
+        long stagingWatermarkBytes =
+                (long) (stagingCapacityBytes * DEFAULT_STAGING_WATERMARK_RATIO);
         return drainAndUploadSections(
-                arena, runtime, coordinator, maxUploads, ctx,
-                DEFAULT_UPLOAD_TIME_BUDGET_NANOS, stagingWatermarkBytes);
+                arena,
+                runtime,
+                coordinator,
+                maxUploads,
+                ctx,
+                DEFAULT_UPLOAD_TIME_BUDGET_NANOS,
+                stagingWatermarkBytes);
     }
 
     boolean drainAndUploadSections(
@@ -140,43 +154,62 @@ final class SectionUploadController {
         int camSecZ = camFrame != null ? Math.floorDiv((int) Math.floor(camZ), 16) : 0;
         long frameIndex = ctx.frameIndex();
         long stagingCapacityBytes = runtime.stagingSlabCapacityBytes();
-        long effectiveTimeBudgetNanos = uploadTimeBudgetNanos > 0L
-                ? uploadTimeBudgetNanos
-                : DEFAULT_UPLOAD_TIME_BUDGET_NANOS;
-        long stagingWatermarkBytes = lod0StagingWatermarkBytes > 0L
-                ? Math.min(lod0StagingWatermarkBytes, stagingCapacityBytes)
-                : (long) (stagingCapacityBytes * DEFAULT_STAGING_WATERMARK_RATIO);
+        long effectiveTimeBudgetNanos =
+                uploadTimeBudgetNanos > 0L
+                        ? uploadTimeBudgetNanos
+                        : DEFAULT_UPLOAD_TIME_BUDGET_NANOS;
+        long stagingWatermarkBytes =
+                lod0StagingWatermarkBytes > 0L
+                        ? Math.min(lod0StagingWatermarkBytes, stagingCapacityBytes)
+                        : (long) (stagingCapacityBytes * DEFAULT_STAGING_WATERMARK_RATIO);
 
         boolean[] anyAdmitted = {false};
         // Even while Schmidt-trigger admission pause is active, keep draining a bounded slice so
         // empty tombstones, DIRTY_LIGHT updates, and visible in-frustum LOD 0 sections never stall
-        // behind a full 128-item pendingUpload queue (VmaRegionArena still rejects non-urgent items).
+        // behind a full 128-item pendingUpload queue (VmaRegionArena still rejects non-urgent
+        // items).
         int bgBudget = arena.isAdmissionPaused() ? Math.min(16, maxUploads) : maxUploads;
-        int minUploads = (uploadTimeBudgetNanos > 0L
-                && uploadTimeBudgetNanos <= WorldStreamingStage1Coordinator.STAGE1_UPLOAD_BUDGET_CAP_NANOS)
-                ? 1 : MIN_UPLOADS_BEFORE_TIME_BUDGET;
-        int uploadedCount = drainWithDualBudget(
-                coordinator,
-                bgBudget,
-                effectiveTimeBudgetNanos,
-                stagingWatermarkBytes,
-                stagingCapacityBytes,
-                runtime::stagingSlabUsedBytes,
-                System::nanoTime,
-                () -> false,
-                minUploads,
-                sec -> {
-                    if (uploadCompletedSection(
-                            arena, sec, camSecX, camSecZ, frameIndex,
-                            hasFrustum, frustumPlanes, camX, camY, camZ)) {
-                        anyAdmitted[0] = true;
-                    }
-                });
+        int minUploads =
+                (uploadTimeBudgetNanos > 0L
+                                && uploadTimeBudgetNanos
+                                        <= WorldStreamingStage1Coordinator
+                                                .STAGE1_UPLOAD_BUDGET_CAP_NANOS)
+                        ? 1
+                        : MIN_UPLOADS_BEFORE_TIME_BUDGET;
+        int uploadedCount =
+                drainWithDualBudget(
+                        coordinator,
+                        bgBudget,
+                        effectiveTimeBudgetNanos,
+                        stagingWatermarkBytes,
+                        stagingCapacityBytes,
+                        runtime::stagingSlabUsedBytes,
+                        System::nanoTime,
+                        () -> false,
+                        minUploads,
+                        sec -> {
+                            if (uploadCompletedSection(
+                                    arena,
+                                    sec,
+                                    camSecX,
+                                    camSecZ,
+                                    frameIndex,
+                                    hasFrustum,
+                                    frustumPlanes,
+                                    camX,
+                                    camY,
+                                    camZ)) {
+                                anyAdmitted[0] = true;
+                            }
+                        });
 
         if (!loggedFirstSectionUpload && anyAdmitted[0] && arena.residentCount() > 0) {
             loggedFirstSectionUpload = true;
-            LOGGER.info("VoxelC uploaded first {} sections (total resident={}, allocatedQuadSlots={}).",
-                    uploadedCount, arena.residentCount(), arena.allocatedVoxelQuadSlots());
+            LOGGER.info(
+                    "VoxelC uploaded first {} sections (total resident={}, allocatedQuadSlots={}).",
+                    uploadedCount,
+                    arena.residentCount(),
+                    arena.allocatedVoxelQuadSlots());
         }
         return anyAdmitted[0];
     }
@@ -190,8 +223,14 @@ final class SectionUploadController {
             LongSupplier nanoTimeSupplier,
             Consumer<TerrainCoordinator.CompletedSection> uploader) {
         return drainWithDualBudget(
-                coordinator, maxUploads, timeBudgetNanos, stagingWatermarkBytes,
-                0L, stagingUsedBytesSupplier, nanoTimeSupplier, uploader);
+                coordinator,
+                maxUploads,
+                timeBudgetNanos,
+                stagingWatermarkBytes,
+                0L,
+                stagingUsedBytesSupplier,
+                nanoTimeSupplier,
+                uploader);
     }
 
     static int drainWithDualBudget(
@@ -204,8 +243,15 @@ final class SectionUploadController {
             LongSupplier nanoTimeSupplier,
             Consumer<TerrainCoordinator.CompletedSection> uploader) {
         return drainWithDualBudget(
-                coordinator, maxUploads, timeBudgetNanos, stagingWatermarkBytes, hardStagingCapacityBytes,
-                stagingUsedBytesSupplier, nanoTimeSupplier, () -> false, uploader);
+                coordinator,
+                maxUploads,
+                timeBudgetNanos,
+                stagingWatermarkBytes,
+                hardStagingCapacityBytes,
+                stagingUsedBytesSupplier,
+                nanoTimeSupplier,
+                () -> false,
+                uploader);
     }
 
     static int drainWithDualBudget(
@@ -219,8 +265,16 @@ final class SectionUploadController {
             BooleanSupplier stopBackgroundUploads,
             Consumer<TerrainCoordinator.CompletedSection> uploader) {
         return drainWithDualBudget(
-                coordinator, maxUploads, timeBudgetNanos, stagingWatermarkBytes, hardStagingCapacityBytes,
-                stagingUsedBytesSupplier, nanoTimeSupplier, stopBackgroundUploads, 1, uploader);
+                coordinator,
+                maxUploads,
+                timeBudgetNanos,
+                stagingWatermarkBytes,
+                hardStagingCapacityBytes,
+                stagingUsedBytesSupplier,
+                nanoTimeSupplier,
+                stopBackgroundUploads,
+                1,
+                uploader);
     }
 
     static int drainWithDualBudget(
@@ -253,8 +307,10 @@ final class SectionUploadController {
         }
 
         while (true) {
-            if ((uploaded >= minTimeUploads && (nanoTimeSupplier.getAsLong() - startNanos) >= timeBudgetNanos)
-                    || (uploaded >= 1 && stagingUsedBytesSupplier.getAsLong() >= stagingWatermarkBytes)) {
+            if ((uploaded >= minTimeUploads
+                            && (nanoTimeSupplier.getAsLong() - startNanos) >= timeBudgetNanos)
+                    || (uploaded >= 1
+                            && stagingUsedBytesSupplier.getAsLong() >= stagingWatermarkBytes)) {
                 break;
             }
             TerrainCoordinator.CompletedSection prio = coordinator.pollPriorityUpload();
@@ -269,8 +325,10 @@ final class SectionUploadController {
             if (stopBackgroundUploads != null && stopBackgroundUploads.getAsBoolean()) {
                 break;
             }
-            if ((uploaded >= minTimeUploads && (nanoTimeSupplier.getAsLong() - startNanos) >= timeBudgetNanos)
-                    || (uploaded >= 1 && stagingUsedBytesSupplier.getAsLong() >= stagingWatermarkBytes)) {
+            if ((uploaded >= minTimeUploads
+                            && (nanoTimeSupplier.getAsLong() - startNanos) >= timeBudgetNanos)
+                    || (uploaded >= 1
+                            && stagingUsedBytesSupplier.getAsLong() >= stagingWatermarkBytes)) {
                 break;
             }
             TerrainCoordinator.CompletedSection bg = coordinator.pollBackgroundUpload();
@@ -291,7 +349,8 @@ final class SectionUploadController {
             int camSecX,
             int camSecZ,
             long frameIndex) {
-        return uploadCompletedSection(arena, sec, camSecX, camSecZ, frameIndex, false, null, 0, 0, 0);
+        return uploadCompletedSection(
+                arena, sec, camSecX, camSecZ, frameIndex, false, null, 0, 0, 0);
     }
 
     private boolean uploadCompletedSection(
@@ -305,17 +364,22 @@ final class SectionUploadController {
             double lastCamX,
             double lastCamY,
             double lastCamZ) {
-        PackedSectionPayload packed = sec.packed() != null
-                ? sec.packed()
-                : SectionPayloadPacker.packDirect(
-                        sec.extracted().snapshot(), sec.extracted().stream1().quads(), true);
+        PackedSectionPayload packed =
+                sec.packed() != null
+                        ? sec.packed()
+                        : SectionPayloadPacker.packDirect(
+                                sec.extracted().snapshot(),
+                                sec.extracted().stream1().quads(),
+                                true);
         int voxelQuadCount = packed.voxelQuadCount();
         ByteBuffer voxelBuf = ByteBuffer.wrap(packed.voxelQuads()).order(ByteOrder.LITTLE_ENDIAN);
         int generalQuadCount = packed.generalQuadCount();
-        ByteBuffer generalBuf = ByteBuffer.wrap(packed.generalQuads()).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer generalBuf =
+                ByteBuffer.wrap(packed.generalQuads()).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer lightBuf = ByteBuffer.wrap(packed.lightGrid()).order(ByteOrder.LITTLE_ENDIAN);
-        ByteBuffer biomeBuf = ByteBuffer.wrap(packed.biomePalette(), 0, packed.biomePaletteBytes())
-                .order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer biomeBuf =
+                ByteBuffer.wrap(packed.biomePalette(), 0, packed.biomePaletteBytes())
+                        .order(ByteOrder.LITTLE_ENDIAN);
         boolean hasTranslucent = packed.hasTranslucent();
         short visibilityMask = packed.visibilityMask();
 
@@ -325,22 +389,38 @@ final class SectionUploadController {
         long compileStartNanos = sec.compileStartNanos();
         // Never commit a late-arriving in-flight LOD 0 upload for a chunk that has already unloaded
         // from ClientChunkCache (prevents stale LOD 0 slots stranding past RD+2).
-        if (packed.lodLevel() == 0 && !liveChunkLoadedChecker.isLiveChunkLoaded(sec.sectionX(), sec.sectionZ())) {
-            notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) 0, false, false);
+        if (packed.lodLevel() == 0
+                && !liveChunkLoadedChecker.isLiveChunkLoaded(sec.sectionX(), sec.sectionZ())) {
+            notifyUploadOutcome(
+                    sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) 0, false, false);
             return false;
         }
         // Single GPU writer per tier: SectionUploadController uploads strictly L0_LIVE sections;
         // NestedMonotoneResidencyController owns 100% of horizon (L1_1M / L1_2M / SUPER) residency.
         if (packed.lodLevel() > 0) {
-            notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) packed.lodLevel(), false, true);
+            notifyUploadOutcome(
+                    sec.sectionX(),
+                    sec.sectionY(),
+                    sec.sectionZ(),
+                    (byte) packed.lodLevel(),
+                    false,
+                    true);
             return false;
         }
         if (packed.lightOnly()) {
             SectionMetaLayout.LightUniformity uniformity =
                     SectionMetaLayout.detectUniformLight(packed.lightGrid());
             int chebDist = chebyshevDistXz(sectionKey, camSecX, camSecZ);
-            boolean updated = arena.updateSectionLighting(sectionKey, lightBuf, uniformity, frameIndex, chebDist);
-            notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) packed.lodLevel(), updated, false);
+            boolean updated =
+                    arena.updateSectionLighting(
+                            sectionKey, lightBuf, uniformity, frameIndex, chebDist);
+            notifyUploadOutcome(
+                    sec.sectionX(),
+                    sec.sectionY(),
+                    sec.sectionZ(),
+                    (byte) packed.lodLevel(),
+                    updated,
+                    false);
             return updated;
         }
         boolean hasRenderableQuads = voxelQuadCount > 0 || generalQuadCount > 0;
@@ -349,36 +429,62 @@ final class SectionUploadController {
         }
         if (!hasRenderableQuads) {
             arena.recordEmptySection(sectionKey, visibilityMask);
-            notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) packed.lodLevel(), false, true);
+            notifyUploadOutcome(
+                    sec.sectionX(),
+                    sec.sectionY(),
+                    sec.sectionZ(),
+                    (byte) packed.lodLevel(),
+                    false,
+                    true);
             if (compileStartNanos > 0L) {
-                transientBlockRemovalNotifier.removeTransientBlocksInSection(sectionNode, compileStartNanos);
+                transientBlockRemovalNotifier.removeTransientBlocksInSection(
+                        sectionNode, compileStartNanos);
             }
             return false;
         }
 
-        boolean uploaded = arena.uploadSection(SectionUploadPayload.builder(
-                        sectionKey,
-                        frameIndex,
-                        key -> !hasLastCamera || SectionFrustumCuller.intersectsSection(
-                                lastFrustumPlanes, key.sx(), key.sy(), key.sz(), lastCamX, lastCamY, lastCamZ),
-                        key -> chebyshevDistXz(key, camSecX, camSecZ))
-                .voxelQuads(voxelBuf, voxelQuadCount)
-                .generalQuads(generalBuf, generalQuadCount)
-                .lightGrid(lightBuf)
-                .biomePalette(biomeBuf)
-                .hasTranslucent(hasTranslucent)
-                .visibilityMask(visibilityMask)
-                .stream1Bounds(packed.stream1Bounds())
-                .stream0Hints(packed.stream0Hints())
-                .lodLevel(packed.lodLevel())
-                .residencyTier(ResidencyTier.L0_LIVE)
-                .build()) != null;
-        notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) packed.lodLevel(), uploaded, false);
+        boolean uploaded =
+                arena.uploadSection(
+                                SectionUploadPayload.builder(
+                                                sectionKey,
+                                                frameIndex,
+                                                key ->
+                                                        !hasLastCamera
+                                                                || SectionFrustumCuller
+                                                                        .intersectsSection(
+                                                                                lastFrustumPlanes,
+                                                                                key.sx(),
+                                                                                key.sy(),
+                                                                                key.sz(),
+                                                                                lastCamX,
+                                                                                lastCamY,
+                                                                                lastCamZ),
+                                                key -> chebyshevDistXz(key, camSecX, camSecZ))
+                                        .voxelQuads(voxelBuf, voxelQuadCount)
+                                        .generalQuads(generalBuf, generalQuadCount)
+                                        .lightGrid(lightBuf)
+                                        .biomePalette(biomeBuf)
+                                        .hasTranslucent(hasTranslucent)
+                                        .visibilityMask(visibilityMask)
+                                        .stream1Bounds(packed.stream1Bounds())
+                                        .stream0Hints(packed.stream0Hints())
+                                        .lodLevel(packed.lodLevel())
+                                        .residencyTier(ResidencyTier.L0_LIVE)
+                                        .build())
+                        != null;
+        notifyUploadOutcome(
+                sec.sectionX(),
+                sec.sectionY(),
+                sec.sectionZ(),
+                (byte) packed.lodLevel(),
+                uploaded,
+                false);
         if (!uploaded) {
             failedUploadCount++;
         }
         if (uploaded && compileStartNanos > 0L) {
-            transientBlockRemovalNotifier.removeTransientBlocksInSection(sectionNode, compileStartNanos);
+            transientBlockRemovalNotifier.removeTransientBlocksInSection(
+                    sectionNode, compileStartNanos);
         }
         return uploaded;
     }
@@ -387,7 +493,8 @@ final class SectionUploadController {
         return failedUploadCount;
     }
 
-    private void notifyUploadOutcome(int sx, int sy, int sz, byte lodLevel, boolean uploaded, boolean empty) {
+    private void notifyUploadOutcome(
+            int sx, int sy, int sz, byte lodLevel, boolean uploaded, boolean empty) {
         SectionUploadOutcomeListener listener = uploadOutcomeListener;
         if (listener != null) {
             listener.onSectionUploadOutcome(sx, sy, sz, lodLevel, uploaded, empty);

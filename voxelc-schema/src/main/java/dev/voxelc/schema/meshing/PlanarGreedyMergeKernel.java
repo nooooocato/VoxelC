@@ -4,8 +4,8 @@ import java.util.Arrays;
 
 /**
  * Unified zero-allocation 2D greedy merging kernel and open-addressing plane bucket table shared
- * across Stream-0 {@code LOD 0} ({@link GreedyMesher}), Macro {@code LOD 1..4}
- * ({@code MacroSectionMesher}), Stream-1 Axial, and Flat Fluid merging ({@code FR-2}).
+ * across Stream-0 {@code LOD 0} ({@link GreedyMesher}), Macro {@code LOD 1..4} ({@code
+ * MacroSectionMesher}), Stream-1 Axial, and Flat Fluid merging ({@code FR-2}).
  */
 public final class PlanarGreedyMergeKernel {
 
@@ -15,7 +15,10 @@ public final class PlanarGreedyMergeKernel {
         void accept(int u, int v, int width, int height, long key);
     }
 
-    /** Equivalence predicate for indexed {@code int[]} plane cells ({@code seedIdx, candidateIdx >= 0}). */
+    /**
+     * Equivalence predicate for indexed {@code int[]} plane cells ({@code seedIdx, candidateIdx >=
+     * 0}).
+     */
     @FunctionalInterface
     public interface IntCellEquivalence {
         boolean sameCell(int seedIdx, int candidateIdx);
@@ -49,7 +52,10 @@ public final class PlanarGreedyMergeKernel {
             Arrays.fill(htVals, -1);
         }
 
-        /** Resets active planes and passthrough count in O(active buckets) with zero heap allocations. */
+        /**
+         * Resets active planes and passthrough count in O(active buckets) with zero heap
+         * allocations.
+         */
         public void reset() {
             passthroughCount = 0;
             if (planeCount > 0) {
@@ -89,7 +95,9 @@ public final class PlanarGreedyMergeKernel {
             return planeCounts[planeIdx];
         }
 
-        /** Looks up or initializes the {@code 16×16} {@code int[256]} grid for {@code packedKey}. */
+        /**
+         * Looks up or initializes the {@code 16×16} {@code int[256]} grid for {@code packedKey}.
+         */
         public int getOrCreatePlane(int packedKey) {
             if ((planeCount + 1) * 10 >= htKeys.length * 7) {
                 rehash(htKeys.length * 2);
@@ -147,20 +155,16 @@ public final class PlanarGreedyMergeKernel {
         }
     }
 
-    private PlanarGreedyMergeKernel() {
-    }
+    private PlanarGreedyMergeKernel() {}
 
     /**
-     * Greedily merges a {@code dim × dim} {@code long[]} key grid in-place (clearing consumed cells to
-     * {@code 0L}). When {@code noVerticalMergeMask != 0L} and {@code (key & noVerticalMergeMask) != 0L},
-     * enforces strict {@code h = 1} horizontal-only merging (preventing diagonal stair-step distortion
-     * on {@code drop4 > 0} side faces).
+     * Greedily merges a {@code dim × dim} {@code long[]} key grid in-place (clearing consumed cells
+     * to {@code 0L}). When {@code noVerticalMergeMask != 0L} and {@code (key & noVerticalMergeMask)
+     * != 0L}, enforces strict {@code h = 1} horizontal-only merging (preventing diagonal stair-step
+     * distortion on {@code drop4 > 0} side faces).
      */
     public static void mergeLongGrid(
-            long[] gridKeys,
-            int dim,
-            long noVerticalMergeMask,
-            LongRectConsumer out) {
+            long[] gridKeys, int dim, long noVerticalMergeMask, LongRectConsumer out) {
         for (int v = 0; v < dim; v++) {
             int rowBase = v * dim;
             for (int u = 0; u < dim; u++) {
@@ -197,15 +201,11 @@ public final class PlanarGreedyMergeKernel {
     }
 
     /**
-     * Greedily merges an indexed {@code dim × dim} {@code int[]} plane grid in-place (empty slots {@code < 0}),
-     * matching cells with {@code eq} and clearing merged slots to {@code -1}.
+     * Greedily merges an indexed {@code dim × dim} {@code int[]} plane grid in-place (empty slots
+     * {@code < 0}), matching cells with {@code eq} and clearing merged slots to {@code -1}.
      */
     public static void mergeIntGrid(
-            int[] grid,
-            int dim,
-            int stride,
-            IntCellEquivalence eq,
-            IntRectConsumer out) {
+            int[] grid, int dim, int stride, IntCellEquivalence eq, IntRectConsumer out) {
         for (int v = 0; v < dim; v++) {
             int rowBase = v * stride;
             for (int u = 0; u < dim; u++) {

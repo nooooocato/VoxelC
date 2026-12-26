@@ -3,23 +3,21 @@ package dev.voxelc.core.rendergraph;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import java.util.Objects;
 
-/**
- * Sealed dispatch geometry specification for a compute or transfer RenderGraph pass.
- */
-public sealed interface DispatchRule permits
-        DispatchRule.FullScreen8x8,
-        DispatchRule.HalfScreen8x8,
-        DispatchRule.Tile32,
-        DispatchRule.Indirect,
-        DispatchRule.ViewportIndirect,
-        DispatchRule.Custom,
-        DispatchRule.HiZStageA16x16,
-        DispatchRule.VisBufferClear,
-        DispatchRule.HandRoiClear,
-        DispatchRule.HandRoi8x8,
-        DispatchRule.SectionSlots,
-        DispatchRule.DynamicQuads64,
-        DispatchRule.Transfer {
+/** Sealed dispatch geometry specification for a compute or transfer RenderGraph pass. */
+public sealed interface DispatchRule
+        permits DispatchRule.FullScreen8x8,
+                DispatchRule.HalfScreen8x8,
+                DispatchRule.Tile32,
+                DispatchRule.Indirect,
+                DispatchRule.ViewportIndirect,
+                DispatchRule.Custom,
+                DispatchRule.HiZStageA16x16,
+                DispatchRule.VisBufferClear,
+                DispatchRule.HandRoiClear,
+                DispatchRule.HandRoi8x8,
+                DispatchRule.SectionSlots,
+                DispatchRule.DynamicQuads64,
+                DispatchRule.Transfer {
 
     /**
      * Concrete 3D workgroup count for direct dispatches.
@@ -32,8 +30,13 @@ public sealed interface DispatchRule permits
         public WorkgroupDimensions {
             if (x <= 0 || y <= 0 || z <= 0) {
                 throw new IllegalArgumentException(
-                        "Workgroup dimensions must be positive, got (" + x + ", " + y + ", " + z + ")"
-                );
+                        "Workgroup dimensions must be positive, got ("
+                                + x
+                                + ", "
+                                + y
+                                + ", "
+                                + z
+                                + ")");
             }
         }
     }
@@ -64,7 +67,9 @@ public sealed interface DispatchRule permits
         }
     }
 
-    /** Screen-space 32x32 tile compute dispatch: {@code (ceil(width / 32), ceil(height / 32), 1)}. */
+    /**
+     * Screen-space 32x32 tile compute dispatch: {@code (ceil(width / 32), ceil(height / 32), 1)}.
+     */
     record Tile32() implements DispatchRule {
         /** Shared singleton instance. */
         public static final Tile32 INSTANCE = new Tile32();
@@ -73,10 +78,7 @@ public sealed interface DispatchRule permits
         public WorkgroupDimensions resolve(int width, int height) {
             requirePositiveViewport(width, height);
             return new WorkgroupDimensions(
-                    FrameUniformsLayout.tileCount(width),
-                    FrameUniformsLayout.tileCount(height),
-                    1
-            );
+                    FrameUniformsLayout.tileCount(width), FrameUniformsLayout.tileCount(height), 1);
         }
     }
 
@@ -88,18 +90,22 @@ public sealed interface DispatchRule permits
     record Indirect(int indirectSlotIndex) implements DispatchRule {
         public Indirect {
             if (indirectSlotIndex < 0) {
-                throw new IllegalArgumentException("indirectSlotIndex must be >= 0, got " + indirectSlotIndex);
+                throw new IllegalArgumentException(
+                        "indirectSlotIndex must be >= 0, got " + indirectSlotIndex);
             }
         }
 
-        /** @return byte offset {@code indirectSlotIndex * 16L} into {@code indirectArgs}. */
+        /**
+         * @return byte offset {@code indirectSlotIndex * 16L} into {@code indirectArgs}.
+         */
         public long byteOffset() {
             return indirectSlotIndex * 16L;
         }
     }
 
     /**
-     * Indirect compute dispatch whose {@code indirectArgs} slot offset depends on {@code hiZMipCount}.
+     * Indirect compute dispatch whose {@code indirectArgs} slot offset depends on {@code
+     * hiZMipCount}.
      *
      * @param kind viewport-dependent indirect slot kind
      */
@@ -144,18 +150,28 @@ public sealed interface DispatchRule permits
         public Custom {
             if (x <= 0 || y <= 0 || z <= 0) {
                 throw new IllegalArgumentException(
-                        "Custom dispatch counts must be positive, got (" + x + ", " + y + ", " + z + ")"
-                );
+                        "Custom dispatch counts must be positive, got ("
+                                + x
+                                + ", "
+                                + y
+                                + ", "
+                                + z
+                                + ")");
             }
         }
 
-        /** @return fixed workgroup dimensions. */
+        /**
+         * @return fixed workgroup dimensions.
+         */
         public WorkgroupDimensions toDimensions() {
             return new WorkgroupDimensions(x, y, z);
         }
     }
 
-    /** Two-stage merged SPD Hi-Z Stage A direct 16x16 dispatch ({@code ceil(w/16) x ceil(h/16) x 1}). */
+    /**
+     * Two-stage merged SPD Hi-Z Stage A direct 16x16 dispatch ({@code ceil(w/16) x ceil(h/16) x
+     * 1}).
+     */
     record HiZStageA16x16() implements DispatchRule {
         public static final HiZStageA16x16 INSTANCE = new HiZStageA16x16();
 
@@ -166,7 +182,10 @@ public sealed interface DispatchRule permits
         }
     }
 
-    /** Visibility-buffer clear dispatch covering {@code totalTiles * 1024} (SSBO) or {@code w * h} (image). */
+    /**
+     * Visibility-buffer clear dispatch covering {@code totalTiles * 1024} (SSBO) or {@code w * h}
+     * (image).
+     */
     record VisBufferClear(boolean usesStorageImage) implements DispatchRule {
         /** Resolves workgroup dimensions for clearing the visibility buffer. */
         public WorkgroupDimensions resolve(int width, int height) {
@@ -185,12 +204,18 @@ public sealed interface DispatchRule permits
         }
     }
 
-    /** ROI-scoped First-Person Hand 8x8 compute dispatch ({@code tileWidth * 4 x tileHeight * 4 x 1}). */
+    /**
+     * ROI-scoped First-Person Hand 8x8 compute dispatch ({@code tileWidth * 4 x tileHeight * 4 x
+     * 1}).
+     */
     record HandRoi8x8() implements DispatchRule {
         public static final HandRoi8x8 INSTANCE = new HandRoi8x8();
     }
 
-    /** Direct dispatch with X workgroup count equal to active section slots ({@code max(1, activeSectionSlots)}). */
+    /**
+     * Direct dispatch with X workgroup count equal to active section slots ({@code max(1,
+     * activeSectionSlots)}).
+     */
     record SectionSlots() implements DispatchRule {
         public static final SectionSlots INSTANCE = new SectionSlots();
 
@@ -203,7 +228,9 @@ public sealed interface DispatchRule permits
         }
     }
 
-    /** Direct 64-wide dispatch over dynamic quads ({@code max(1, ceilDiv(dynamicQuadCount, 64))}). */
+    /**
+     * Direct 64-wide dispatch over dynamic quads ({@code max(1, ceilDiv(dynamicQuadCount, 64))}).
+     */
     record DynamicQuads64() implements DispatchRule {
         public static final DynamicQuads64 INSTANCE = new DynamicQuads64();
 
@@ -223,15 +250,18 @@ public sealed interface DispatchRule permits
 
     /** Computes the workgroup count for {@code clearMain} ({@code localX = 64}). */
     static int clearDispatchGroups(int width, int height, boolean usesStorageImage) {
-        long count = usesStorageImage
-                ? (long) width * height
-                : (long) FrameUniformsLayout.tileCount(width)
-                        * FrameUniformsLayout.tileCount(height)
-                        * 1024L;
+        long count =
+                usesStorageImage
+                        ? (long) width * height
+                        : (long) FrameUniformsLayout.tileCount(width)
+                                * FrameUniformsLayout.tileCount(height)
+                                * 1024L;
         return Math.max(1, (int) ((count + 63L) / 64L));
     }
 
-    /** Returns the byte offset into {@code indirectDispatchArgs} for {@code RASTER_LARRABEE_CUTOUT}. */
+    /**
+     * Returns the byte offset into {@code indirectDispatchArgs} for {@code RASTER_LARRABEE_CUTOUT}.
+     */
     static long indirectRasterLarrabeeCutoutOffset(int hiZMipCount) {
         if (hiZMipCount < 0) {
             throw new IllegalArgumentException("hiZMipCount must be >= 0: " + hiZMipCount);
@@ -239,7 +269,10 @@ public sealed interface DispatchRule permits
         return (4L + hiZMipCount) * 16L;
     }
 
-    /** Returns the byte offset into {@code indirectDispatchArgs} for Phase-2 indirect {@code TILE_PREFIX_SUM}. */
+    /**
+     * Returns the byte offset into {@code indirectDispatchArgs} for Phase-2 indirect {@code
+     * TILE_PREFIX_SUM}.
+     */
     static long indirectPhase2PrefixSumOffset(int hiZMipCount) {
         if (hiZMipCount < 0) {
             throw new IllegalArgumentException("hiZMipCount must be >= 0: " + hiZMipCount);
@@ -247,7 +280,10 @@ public sealed interface DispatchRule permits
         return (5L + hiZMipCount) * 16L;
     }
 
-    /** Returns the byte offset into {@code indirectDispatchArgs} for indirect 8x8 {@code BLIT_VOXEL}. */
+    /**
+     * Returns the byte offset into {@code indirectDispatchArgs} for indirect 8x8 {@code
+     * BLIT_VOXEL}.
+     */
     static long indirectBlitVoxelOffset(int hiZMipCount) {
         if (hiZMipCount < 0) {
             throw new IllegalArgumentException("hiZMipCount must be >= 0: " + hiZMipCount);
@@ -255,7 +291,10 @@ public sealed interface DispatchRule permits
         return (6L + hiZMipCount) * 16L;
     }
 
-    /** Returns the byte offset into {@code indirectDispatchArgs} for indirect 8x8 {@code BLIT_GENERAL}. */
+    /**
+     * Returns the byte offset into {@code indirectDispatchArgs} for indirect 8x8 {@code
+     * BLIT_GENERAL}.
+     */
     static long indirectBlitGeneralOffset(int hiZMipCount) {
         if (hiZMipCount < 0) {
             throw new IllegalArgumentException("hiZMipCount must be >= 0: " + hiZMipCount);
@@ -263,7 +302,10 @@ public sealed interface DispatchRule permits
         return (7L + hiZMipCount) * 16L;
     }
 
-    /** Returns the byte offset into {@code indirectDispatchArgs} for indirect {@code RASTER_MICRO_CUTOUT}. */
+    /**
+     * Returns the byte offset into {@code indirectDispatchArgs} for indirect {@code
+     * RASTER_MICRO_CUTOUT}.
+     */
     static long indirectRasterMicroCutoutOffset(int hiZMipCount) {
         if (hiZMipCount < 0) {
             throw new IllegalArgumentException("hiZMipCount must be >= 0: " + hiZMipCount);
@@ -274,8 +316,7 @@ public sealed interface DispatchRule permits
     private static void requirePositiveViewport(int width, int height) {
         if (width <= 0 || height <= 0) {
             throw new IllegalArgumentException(
-                    "Viewport dimensions must be positive, got " + width + "x" + height
-            );
+                    "Viewport dimensions must be positive, got " + width + "x" + height);
         }
     }
 

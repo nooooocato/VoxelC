@@ -16,9 +16,10 @@ import java.util.Optional;
 import java.util.Properties;
 
 /**
- * OS-kernel-enforced single-instance exclusive lock ({@code <gameDir>/voxelc-automation/automation.lock}
- * plus host-wide {@code ~/.voxelc/gpu-client.lock}) preventing multiple {@code -Dvoxelc.automation=true}
- * clients—even across separate git worktrees—from running concurrently and exhausting system RAM/VRAM.
+ * OS-kernel-enforced single-instance exclusive lock ({@code
+ * <gameDir>/voxelc-automation/automation.lock} plus host-wide {@code ~/.voxelc/gpu-client.lock})
+ * preventing multiple {@code -Dvoxelc.automation=true} clients—even across separate git
+ * worktrees—from running concurrently and exhausting system RAM/VRAM.
  *
  * <p>Because {@link FileLock} is held by the OS kernel, hard-killing a process (e.g. {@code Ctrl+C}
  * or crash) releases both locks immediately without stale-lock deadlocks.
@@ -27,10 +28,16 @@ public final class AutomationInstanceLock implements AutoCloseable {
 
     /** Exclusive lock file name under {@code <gameDir>/voxelc-automation/}. */
     public static final String LOCK_FILE_NAME = "automation.lock";
-    /** JVM system property overriding the host-wide GPU lock file path ({@code "none"} disables in tests). */
+
+    /**
+     * JVM system property overriding the host-wide GPU lock file path ({@code "none"} disables in
+     * tests).
+     */
     public static final String PROP_GLOBAL_LOCK_FILE = "voxelc.automation.globalLockFile";
+
     /** Default host-wide GPU lock file name under {@code ~/.voxelc/}. */
     public static final String GLOBAL_LOCK_FILE_NAME = "gpu-client.lock";
+
     /** Diagnostic metadata sidecar storing active owner PID and {@code gameDir}. */
     public static final String GLOBAL_OWNER_FILE_NAME = "gpu-client.owner";
 
@@ -96,32 +103,37 @@ public final class AutomationInstanceLock implements AutoCloseable {
         Objects.requireNonNull(globalLockPath, "globalLockPath");
         Path fileNamePath = globalLockPath.getFileName();
         String fileName = fileNamePath != null ? fileNamePath.toString() : GLOBAL_LOCK_FILE_NAME;
-        String ownerName = fileName.toLowerCase(Locale.ROOT).endsWith(".lock")
-                ? fileName.substring(0, fileName.length() - ".lock".length()) + ".owner"
-                : fileName + ".owner";
+        String ownerName =
+                fileName.toLowerCase(Locale.ROOT).endsWith(".lock")
+                        ? fileName.substring(0, fileName.length() - ".lock".length()) + ".owner"
+                        : fileName + ".owner";
         Path parent = globalLockPath.getParent();
         return parent != null ? parent.resolve(ownerName) : Path.of(ownerName);
     }
 
     /**
      * Attempts to acquire both the per-{@code gameDir} and host-wide cross-worktree GPU locks.
-     * Fails fast with an actionable diagnostic message if another live automation client holds either.
+     * Fails fast with an actionable diagnostic message if another live automation client holds
+     * either.
      */
     public static AutomationInstanceLock acquireOrThrow(Path gameDir) {
         return acquireOrThrow(gameDir, resolveGlobalLockPath(System.getProperties()));
     }
 
     /**
-     * Attempts to acquire the per-{@code gameDir} lock plus an optional host-wide {@code globalLockPath}
-     * (pass {@code null} to opt out of host-wide locking).
+     * Attempts to acquire the per-{@code gameDir} lock plus an optional host-wide {@code
+     * globalLockPath} (pass {@code null} to opt out of host-wide locking).
      */
     public static AutomationInstanceLock acquireOrThrow(Path gameDir, Path globalLockPath) {
-        Path normalizedGameDir = Objects.requireNonNull(gameDir, "gameDir").toAbsolutePath().normalize();
+        Path normalizedGameDir =
+                Objects.requireNonNull(gameDir, "gameDir").toAbsolutePath().normalize();
         Path localLockPath = lockFilePath(normalizedGameDir).toAbsolutePath().normalize();
-        Path normalizedGlobal = globalLockPath != null ? globalLockPath.toAbsolutePath().normalize() : null;
+        Path normalizedGlobal =
+                globalLockPath != null ? globalLockPath.toAbsolutePath().normalize() : null;
         if (normalizedGlobal != null && isSameLockPath(normalizedGlobal, localLockPath)) {
             throw new IllegalArgumentException(
-                    "Global GPU lock path must not equal local gameDir lock path: " + localLockPath);
+                    "Global GPU lock path must not equal local gameDir lock path: "
+                            + localLockPath);
         }
 
         FileChannel localCh = null;
@@ -140,7 +152,11 @@ public final class AutomationInstanceLock implements AutoCloseable {
                 if (normalizedGlobal.getParent() != null) {
                     Files.createDirectories(normalizedGlobal.getParent());
                 }
-                globalCh = FileChannel.open(normalizedGlobal, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                globalCh =
+                        FileChannel.open(
+                                normalizedGlobal,
+                                StandardOpenOption.CREATE,
+                                StandardOpenOption.WRITE);
                 globalLock = tryLockQuietly(globalCh);
                 if (globalLock == null) {
                     throw new IllegalStateException(formatCrossWorktreeMessage(normalizedGlobal));
@@ -153,10 +169,13 @@ public final class AutomationInstanceLock implements AutoCloseable {
                         "Local automation lock path is a directory, not a file: " + localLockPath);
             }
             Files.createDirectories(localLockPath.getParent());
-            localCh = FileChannel.open(localLockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            localCh =
+                    FileChannel.open(
+                            localLockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
             localLock = tryLockQuietly(localCh);
             if (localLock == null) {
-                throw new IllegalStateException(formatDuplicateMessage(normalizedGameDir, localLockPath));
+                throw new IllegalStateException(
+                        formatDuplicateMessage(normalizedGameDir, localLockPath));
             }
 
             // Purge any stale instance.json left behind by a previously hard-killed process.
@@ -172,7 +191,8 @@ public final class AutomationInstanceLock implements AutoCloseable {
             acquired = true;
             return new AutomationInstanceLock(localCh, localLock, globalCh, globalLock, ownerPath);
         } catch (IOException e) {
-            throw new IllegalStateException("Failed to acquire automation single-instance lock: " + activePath, e);
+            throw new IllegalStateException(
+                    "Failed to acquire automation single-instance lock: " + activePath, e);
         } finally {
             if (!acquired) {
                 releaseAndClose(localLock, localCh);
@@ -192,7 +212,8 @@ public final class AutomationInstanceLock implements AutoCloseable {
         } catch (IOException _) {
             // Fall through to case-insensitive Windows check
         }
-        boolean isWindows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+        boolean isWindows =
+                System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
         return isWindows && a.toString().equalsIgnoreCase(b.toString());
     }
 
@@ -205,14 +226,25 @@ public final class AutomationInstanceLock implements AutoCloseable {
     }
 
     private static void writeOwnerMetadataQuietly(Path ownerPath, Path gameDir) {
-        Path tmpPath = ownerPath.resolveSibling(ownerPath.getFileName() + ".tmp." + ProcessHandle.current().pid());
+        Path tmpPath =
+                ownerPath.resolveSibling(
+                        ownerPath.getFileName() + ".tmp." + ProcessHandle.current().pid());
         try {
-            String meta = "pid=" + ProcessHandle.current().pid()
-                    + "\ngameDir=" + gameDir
-                    + "\nstartedAtEpochMs=" + System.currentTimeMillis() + "\n";
+            String meta =
+                    "pid="
+                            + ProcessHandle.current().pid()
+                            + "\ngameDir="
+                            + gameDir
+                            + "\nstartedAtEpochMs="
+                            + System.currentTimeMillis()
+                            + "\n";
             Files.writeString(tmpPath, meta, StandardCharsets.UTF_8);
             try {
-                Files.move(tmpPath, ownerPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                Files.move(
+                        tmpPath,
+                        ownerPath,
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE);
             } catch (IOException _) {
                 Files.move(tmpPath, ownerPath, StandardCopyOption.REPLACE_EXISTING);
             }
@@ -238,23 +270,32 @@ public final class AutomationInstanceLock implements AutoCloseable {
                 // Ignore unreadable diagnostic sidecar
             }
         }
-        return "Another VoxelC GPU automation client already holds host lock " + globalLockPath + ownerSummary
+        return "Another VoxelC GPU automation client already holds host lock "
+                + globalLockPath
+                + ownerSummary
                 + ". Only one live GPU client may run at a time across worktrees; keep running headless L0-L2 tests "
                 + "or shut down the active client before launching another.";
     }
 
     private static String formatDuplicateMessage(Path gameDir, Path lockPath) {
-        Optional<InstanceDiscoveryManager.InstanceRecord> existing = InstanceDiscoveryManager.readLiveInstance(
-                gameDir,
-                pid -> ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false));
+        Optional<InstanceDiscoveryManager.InstanceRecord> existing =
+                InstanceDiscoveryManager.readLiveInstance(
+                        gameDir,
+                        pid -> ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false));
         if (existing.isPresent()) {
             InstanceDiscoveryManager.InstanceRecord rec = existing.get();
-            return "Another VoxelC automation instance is already running (pid=" + rec.pid()
-                    + ", port=" + rec.port() + ", world=" + rec.worldName()
-                    + "). Shut it down first via POST http://127.0.0.1:" + rec.port()
+            return "Another VoxelC automation instance is already running (pid="
+                    + rec.pid()
+                    + ", port="
+                    + rec.port()
+                    + ", world="
+                    + rec.worldName()
+                    + "). Shut it down first via POST http://127.0.0.1:"
+                    + rec.port()
                     + "/api/automation/shutdown or close its window before starting a new instance.";
         }
-        return "Another VoxelC automation instance already holds " + lockPath
+        return "Another VoxelC automation instance already holds "
+                + lockPath
                 + ". Shut down the existing automation client before starting a new one.";
     }
 

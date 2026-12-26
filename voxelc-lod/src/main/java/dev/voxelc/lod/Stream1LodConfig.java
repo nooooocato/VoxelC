@@ -9,13 +9,14 @@ import java.util.Set;
 
 /**
  * Immutable data-driven Stream-1 {@code BSK-on-80B} LOD configuration compiled from Tier-1
- * resource-pack {@code assets/<ns>/voxelc/stream1_lod.json} + {@code #voxelc:*} tags and
- * Tier-2 {@code config/voxelc/lod_policy.json} ({@code [DEC-20261212-01]}).
+ * resource-pack {@code assets/<ns>/voxelc/stream1_lod.json} + {@code #voxelc:*} tags and Tier-2
+ * {@code config/voxelc/lod_policy.json} ({@code [DEC-20261212-01]}).
  */
 public final class Stream1LodConfig {
 
     /** Canonical tag exempting volumetric cutout blocks from 2-shell erosion. */
     public static final String TAG_DISABLE_VOLUMETRIC_CUTOUT = "#voxelc:disable_volumetric_cutout";
+
     /** Canonical tag marking blocks exempt from Stream-1 BSK distance culling (always-keep). */
     public static final String TAG_DISABLE_BSK_CULL = "#voxelc:disable_stream1_lod";
 
@@ -26,7 +27,10 @@ public final class Stream1LodConfig {
          * silhouette up to {@code 1.0 * R_live} ({@code 0} cell-by-cell shortening).
          */
         PHASE4C_MERGE_TILING,
-        /** Legacy opt-in: bottom-to-top anchor retraction {@code key_k = D_chain * (1 - 0.6 * k / N)}. */
+        /**
+         * Legacy opt-in: bottom-to-top anchor retraction {@code key_k = D_chain * (1 - 0.6 * k /
+         * N)}.
+         */
         V1_ANCHOR_RETRACT,
         /** Optional config override: whole vertical strand shares finite {@code D_chain}. */
         V2_WHOLE_STRAND
@@ -68,37 +72,102 @@ public final class Stream1LodConfig {
         this.shell1CullFraction = b.shell1CullFraction;
         this.disabledBlocks = Collections.unmodifiableSet(new HashSet<>(b.disabledBlocks));
         this.disabledTags = Collections.unmodifiableSet(new HashSet<>(b.disabledTags));
-        this.disableVolumetricTags = Collections.unmodifiableSet(new HashSet<>(b.disableVolumetricTags));
-        this.blockSurvivalMetersOverrides = Collections.unmodifiableMap(new HashMap<>(b.blockSurvivalMetersOverrides));
-        this.tagSurvivalMetersOverrides = Collections.unmodifiableMap(new HashMap<>(b.tagSurvivalMetersOverrides));
+        this.disableVolumetricTags =
+                Collections.unmodifiableSet(new HashSet<>(b.disableVolumetricTags));
+        this.blockSurvivalMetersOverrides =
+                Collections.unmodifiableMap(new HashMap<>(b.blockSurvivalMetersOverrides));
+        this.tagSurvivalMetersOverrides =
+                Collections.unmodifiableMap(new HashMap<>(b.tagSurvivalMetersOverrides));
     }
 
     public static Builder builder() {
         return new Builder();
     }
 
-    public VineRetractionMode vineRetractionMode() { return vineRetractionMode; }
-    public float vineChainMeters() { return vineChainMeters; }
-    public float crossSecondaryMeters() { return crossSecondaryMeters; }
-    public float cropPrimaryMeters() { return cropPrimaryMeters; }
-    public float cropSecondaryMeters() { return cropSecondaryMeters; }
-    public float fireOuterMeters() { return fireOuterMeters; }
-    public float distinctGlassInnerMeters() { return distinctGlassInnerMeters; }
-    public float shell1BackplateMeters() { return shell1BackplateMeters; }
-    public float solidifyFarMeters() { return solidifyFarMeters; }
-    /** Validated K3b frontier start fraction (GPU shader enforces compile-time-locked {@code 0.72 * R_live}). */
-    public float holeFillStartFraction() { return holeFillStartFraction; }
-    /** Validated K3b frontier end fraction (GPU shader enforces compile-time-locked {@code 0.85 * R_live}). */
-    public float holeFillEndFraction() { return holeFillEndFraction; }
-    /** Validated K3b Shell-1 cull fraction (GPU shader enforces compile-time-locked {@code 0.88 * R_live}). */
-    public float shell1CullFraction() { return shell1CullFraction; }
-    public Set<String> disabledBlocks() { return disabledBlocks; }
-    public Set<String> disabledTags() { return disabledTags; }
-    public Set<String> disableVolumetricTags() { return disableVolumetricTags; }
-    public Map<String, Float> blockSurvivalMetersOverrides() { return blockSurvivalMetersOverrides; }
-    public Map<String, Float> tagSurvivalMetersOverrides() { return tagSurvivalMetersOverrides; }
+    public VineRetractionMode vineRetractionMode() {
+        return vineRetractionMode;
+    }
 
-    /** Returns {@code true} if {@code blockId} or any of {@code blockTags} disables Stream-1 BSK culling. */
+    public float vineChainMeters() {
+        return vineChainMeters;
+    }
+
+    public float crossSecondaryMeters() {
+        return crossSecondaryMeters;
+    }
+
+    public float cropPrimaryMeters() {
+        return cropPrimaryMeters;
+    }
+
+    public float cropSecondaryMeters() {
+        return cropSecondaryMeters;
+    }
+
+    public float fireOuterMeters() {
+        return fireOuterMeters;
+    }
+
+    public float distinctGlassInnerMeters() {
+        return distinctGlassInnerMeters;
+    }
+
+    public float shell1BackplateMeters() {
+        return shell1BackplateMeters;
+    }
+
+    public float solidifyFarMeters() {
+        return solidifyFarMeters;
+    }
+
+    /**
+     * Validated K3b frontier start fraction (GPU shader enforces compile-time-locked {@code 0.72 *
+     * R_live}).
+     */
+    public float holeFillStartFraction() {
+        return holeFillStartFraction;
+    }
+
+    /**
+     * Validated K3b frontier end fraction (GPU shader enforces compile-time-locked {@code 0.85 *
+     * R_live}).
+     */
+    public float holeFillEndFraction() {
+        return holeFillEndFraction;
+    }
+
+    /**
+     * Validated K3b Shell-1 cull fraction (GPU shader enforces compile-time-locked {@code 0.88 *
+     * R_live}).
+     */
+    public float shell1CullFraction() {
+        return shell1CullFraction;
+    }
+
+    public Set<String> disabledBlocks() {
+        return disabledBlocks;
+    }
+
+    public Set<String> disabledTags() {
+        return disabledTags;
+    }
+
+    public Set<String> disableVolumetricTags() {
+        return disableVolumetricTags;
+    }
+
+    public Map<String, Float> blockSurvivalMetersOverrides() {
+        return blockSurvivalMetersOverrides;
+    }
+
+    public Map<String, Float> tagSurvivalMetersOverrides() {
+        return tagSurvivalMetersOverrides;
+    }
+
+    /**
+     * Returns {@code true} if {@code blockId} or any of {@code blockTags} disables Stream-1 BSK
+     * culling.
+     */
     public boolean isDisabledBlock(String blockId, Set<String> blockTags) {
         if (blockId != null && disabledBlocks.contains(blockId)) {
             return true;
@@ -126,7 +195,9 @@ public final class Stream1LodConfig {
         return false;
     }
 
-    /** Resolves an explicit block/tag survival distance override in meters, or {@code -1f} if none. */
+    /**
+     * Resolves an explicit block/tag survival distance override in meters, or {@code -1f} if none.
+     */
     public float resolveSurvivalOverrideMeters(String blockId, Set<String> blockTags) {
         if (blockId != null) {
             Float direct = blockSurvivalMetersOverrides.get(blockId);
@@ -161,11 +232,12 @@ public final class Stream1LodConfig {
         private float shell1CullFraction = 0.88f;
         private final Set<String> disabledBlocks = new HashSet<>();
         private final Set<String> disabledTags = new HashSet<>(Set.of(TAG_DISABLE_BSK_CULL));
-        private final Set<String> disableVolumetricTags = new HashSet<>(Set.of(TAG_DISABLE_VOLUMETRIC_CUTOUT));
+        private final Set<String> disableVolumetricTags =
+                new HashSet<>(Set.of(TAG_DISABLE_VOLUMETRIC_CUTOUT));
         private final Map<String, Float> blockSurvivalMetersOverrides = new HashMap<>();
         private final Map<String, Float> tagSurvivalMetersOverrides = new HashMap<>();
 
-        private Builder() { }
+        private Builder() {}
 
         public Builder vineRetractionMode(VineRetractionMode mode) {
             this.vineRetractionMode = Objects.requireNonNull(mode, "mode");
@@ -181,17 +253,20 @@ public final class Stream1LodConfig {
 
         public Builder crossSecondaryMeters(float meters) {
             if (Float.isFinite(meters) && meters >= 4.0f) {
-                this.crossSecondaryMeters = Math.clamp(meters, 4.0f, BskSurvivalCodec.MAX_FINITE_METERS);
+                this.crossSecondaryMeters =
+                        Math.clamp(meters, 4.0f, BskSurvivalCodec.MAX_FINITE_METERS);
             }
             return this;
         }
 
         public Builder cropMeters(float primaryMeters, float secondaryMeters) {
             if (Float.isFinite(primaryMeters) && primaryMeters >= 8.0f) {
-                this.cropPrimaryMeters = Math.clamp(primaryMeters, 8.0f, BskSurvivalCodec.MAX_FINITE_METERS);
+                this.cropPrimaryMeters =
+                        Math.clamp(primaryMeters, 8.0f, BskSurvivalCodec.MAX_FINITE_METERS);
             }
             if (Float.isFinite(secondaryMeters) && secondaryMeters >= 4.0f) {
-                this.cropSecondaryMeters = Math.clamp(secondaryMeters, 4.0f, this.cropPrimaryMeters);
+                this.cropSecondaryMeters =
+                        Math.clamp(secondaryMeters, 4.0f, this.cropPrimaryMeters);
             }
             return this;
         }
@@ -205,14 +280,16 @@ public final class Stream1LodConfig {
 
         public Builder distinctGlassInnerMeters(float meters) {
             if (Float.isFinite(meters) && meters >= 8.0f) {
-                this.distinctGlassInnerMeters = Math.clamp(meters, 8.0f, BskSurvivalCodec.MAX_FINITE_METERS);
+                this.distinctGlassInnerMeters =
+                        Math.clamp(meters, 8.0f, BskSurvivalCodec.MAX_FINITE_METERS);
             }
             return this;
         }
 
         public Builder shell1BackplateMeters(float meters) {
             if (Float.isFinite(meters) && meters >= 16.0f) {
-                this.shell1BackplateMeters = Math.clamp(meters, 16.0f, BskSurvivalCodec.MAX_FINITE_METERS);
+                this.shell1BackplateMeters =
+                        Math.clamp(meters, 16.0f, BskSurvivalCodec.MAX_FINITE_METERS);
             }
             return this;
         }
@@ -226,8 +303,14 @@ public final class Stream1LodConfig {
 
         public Builder frontierFractions(float holeFillStart, float holeFillEnd, float shell1Cull) {
             float s1 = Float.isFinite(shell1Cull) ? Math.clamp(shell1Cull, 0.50f, 0.98f) : 0.88f;
-            float hfEnd = Float.isFinite(holeFillEnd) ? Math.clamp(holeFillEnd, 0.30f, s1 - 0.02f) : Math.min(0.85f, s1 - 0.02f);
-            float hfStart = Float.isFinite(holeFillStart) ? Math.clamp(holeFillStart, 0.10f, hfEnd - 0.05f) : Math.min(0.72f, hfEnd - 0.05f);
+            float hfEnd =
+                    Float.isFinite(holeFillEnd)
+                            ? Math.clamp(holeFillEnd, 0.30f, s1 - 0.02f)
+                            : Math.min(0.85f, s1 - 0.02f);
+            float hfStart =
+                    Float.isFinite(holeFillStart)
+                            ? Math.clamp(holeFillStart, 0.10f, hfEnd - 0.05f)
+                            : Math.min(0.72f, hfEnd - 0.05f);
             this.holeFillStartFraction = hfStart;
             this.holeFillEndFraction = hfEnd;
             this.shell1CullFraction = s1;

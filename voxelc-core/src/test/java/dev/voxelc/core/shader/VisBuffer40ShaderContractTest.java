@@ -1,5 +1,8 @@
 package dev.voxelc.core.shader;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
@@ -17,13 +20,10 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
  * Contract tests for Stage 1 Phase 1 Task 1: 40-bit {@code VisBuffer64} ({@code revZ24 + 22b/16b}),
- * {@code RasterQuad.edgeCornerBits[31:24]} depth-bias preservation, {@code RWStructuredBuffer<uint2> uOccludedQuads},
- * and 0-atomic 32-bit SoA {@code raster_larrabee}.
+ * {@code RasterQuad.edgeCornerBits[31:24]} depth-bias preservation, {@code
+ * RWStructuredBuffer<uint2> uOccludedQuads}, and 0-atomic 32-bit SoA {@code raster_larrabee}.
  */
 @Tag("contract")
 final class VisBuffer40ShaderContractTest {
@@ -44,7 +44,8 @@ final class VisBuffer40ShaderContractTest {
 
     @Test
     void visBuffer40HelpersAndDepthBiasPreserveHighPayloadBitsInSpirv() {
-        String probe = """
+        String probe =
+                """
                 import common.config;
                 import common.v2_types;
                 import common.visibility;
@@ -90,48 +91,83 @@ final class VisBuffer40ShaderContractTest {
                     uOut[tid.x] = packed ^ uint64_t(decodedSlot + (culled ? 1u : 0u));
                 }
                 """;
-        CompiledArtifact artifact = compiler.compile(CompileRequest.inline(
-                "vis40_contract_probe", probe, "probeMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        CompiledArtifact artifact =
+                compiler.compile(
+                        CompileRequest.inline(
+                                "vis40_contract_probe",
+                                probe,
+                                "probeMain",
+                                ShaderStage.COMPUTE,
+                                ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(artifact.bytecode());
     }
 
     @Test
-    void shaderSourcesEnforceDepthBiasMaskUint2OccludedQuadsAndZeroAtomicSoaLarrabee() throws IOException {
+    void shaderSourcesEnforceDepthBiasMaskUint2OccludedQuadsAndZeroAtomicSoaLarrabee()
+            throws IOException {
         Path shadersRoot = Path.of("src/main/resources/assets/voxelc/shaders");
-        String clipSrc = Files.readString(shadersRoot.resolve("common/quad_clip_homography.slang"), StandardCharsets.UTF_8);
-        assertTrue(clipSrc.contains("0xFFFFFCFFu"),
+        String clipSrc =
+                Files.readString(
+                        shadersRoot.resolve("common/quad_clip_homography.slang"),
+                        StandardCharsets.UTF_8);
+        assertTrue(
+                clipSrc.contains("0xFFFFFCFFu"),
                 "applyDepthBiasTier must mask with 0xFFFFFCFFu to preserve edgeCornerBits[31:24] payloadHi8");
-        assertFalse(clipSrc.contains("rq.edgeCornerBits & 0xFFu"),
+        assertFalse(
+                clipSrc.contains("rq.edgeCornerBits & 0xFFu"),
                 "applyDepthBiasTier must not wipe edgeCornerBits[31:24]");
 
-        String larrabeeSrc = Files.readString(shadersRoot.resolve("passes/raster_larrabee.slang"), StandardCharsets.UTF_8);
-        assertTrue(larrabeeSrc.contains("groupshared uint g_TileDepth[1024];")
+        String larrabeeSrc =
+                Files.readString(
+                        shadersRoot.resolve("passes/raster_larrabee.slang"),
+                        StandardCharsets.UTF_8);
+        assertTrue(
+                larrabeeSrc.contains("groupshared uint g_TileDepth[1024];")
                         && larrabeeSrc.contains("groupshared uint g_TilePrim[1024];"),
                 "raster_larrabee must keep 0-atomic 32-bit SoA g_TileDepth/g_TilePrim");
-        assertTrue(larrabeeSrc.contains("| 0xFFu"),
+        assertTrue(
+                larrabeeSrc.contains("| 0xFFu"),
                 "raster_larrabee classifyBatch must pack maxZBits with | 0xFFu conservative tie-break ceiling");
-        assertTrue(larrabeeSrc.contains("revZ24 != 0u"),
+        assertTrue(
+                larrabeeSrc.contains("revZ24 != 0u"),
                 "raster_larrabee must guard against subnormal revZ24 == 0 sky alias");
 
-        String clearSrc = Files.readString(shadersRoot.resolve("passes/clear.slang"), StandardCharsets.UTF_8);
-        assertTrue(clearSrc.contains("RWStructuredBuffer<uint2> uOccludedQuads;"),
+        String clearSrc =
+                Files.readString(shadersRoot.resolve("passes/clear.slang"), StandardCharsets.UTF_8);
+        assertTrue(
+                clearSrc.contains("RWStructuredBuffer<uint2> uOccludedQuads;"),
                 "clear.slang must widen uOccludedQuads to RWStructuredBuffer<uint2>");
 
-        String prefixSrc = Files.readString(shadersRoot.resolve("passes/tile_prefix_sum.slang"), StandardCharsets.UTF_8);
-        assertTrue(prefixSrc.contains("StructuredBuffer<uint2> uOccludedQuads;"),
+        String prefixSrc =
+                Files.readString(
+                        shadersRoot.resolve("passes/tile_prefix_sum.slang"),
+                        StandardCharsets.UTF_8);
+        assertTrue(
+                prefixSrc.contains("StructuredBuffer<uint2> uOccludedQuads;"),
                 "tile_prefix_sum.slang must read uint2 uOccludedQuads");
 
-        String setupSrc = Files.readString(shadersRoot.resolve("passes/quad_setup.slang"), StandardCharsets.UTF_8);
-        assertTrue(setupSrc.contains("RWStructuredBuffer<uint2> uOccludedQuads;"),
+        String setupSrc =
+                Files.readString(
+                        shadersRoot.resolve("passes/quad_setup.slang"), StandardCharsets.UTF_8);
+        assertTrue(
+                setupSrc.contains("RWStructuredBuffer<uint2> uOccludedQuads;"),
                 "quad_setup.slang must widen uOccludedQuads to RWStructuredBuffer<uint2>");
 
-        String setupGenSrc = Files.readString(shadersRoot.resolve("passes/quad_setup_general.slang"), StandardCharsets.UTF_8);
-        assertTrue(setupGenSrc.contains("RWStructuredBuffer<uint2> uOccludedQuads;"),
+        String setupGenSrc =
+                Files.readString(
+                        shadersRoot.resolve("passes/quad_setup_general.slang"),
+                        StandardCharsets.UTF_8);
+        assertTrue(
+                setupGenSrc.contains("RWStructuredBuffer<uint2> uOccludedQuads;"),
                 "quad_setup_general.slang must widen uOccludedQuads to RWStructuredBuffer<uint2>");
 
-        CompiledArtifact larrabee = compiler.compile(CompileRequest.classpath(
-                "passes/raster_larrabee", ComputePassId.RASTER_LARRABEE.entryPoint(),
-                ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        CompiledArtifact larrabee =
+                compiler.compile(
+                        CompileRequest.classpath(
+                                "passes/raster_larrabee",
+                                ComputePassId.RASTER_LARRABEE.entryPoint(),
+                                ShaderStage.COMPUTE,
+                                ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(larrabee.bytecode());
     }
 }

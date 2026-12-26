@@ -6,17 +6,16 @@ import java.util.List;
  * Pure stateless Phase-4 in-place COW replacement &amp; derived-to-native upgrade planner extracted
  * from {@link CutSetMaskSolver}.
  *
- * <p>Guarantees that every {@code replacesExistingSlot == true} upload preserves
- * {@link PyramidResidencyCache.NodeResidencyState#DORMANT_HIDDEN} visibility on the GPU arena by
- * staging the replaced key in {@code hideSet} whenever it is not explicitly scheduled for unhide.
+ * <p>Guarantees that every {@code replacesExistingSlot == true} upload preserves {@link
+ * PyramidResidencyCache.NodeResidencyState#DORMANT_HIDDEN} visibility on the GPU arena by staging
+ * the replaced key in {@code hideSet} whenever it is not explicitly scheduled for unhide.
  */
 final class CutSetCowReplacementPlanner {
 
     static final int MAX_UPGRADES_PER_FRAME = 64;
     private static final int MAX_SUPER_REFRESHES_PER_FRAME = 64;
 
-    private CutSetCowReplacementPlanner() {
-    }
+    private CutSetCowReplacementPlanner() {}
 
     static void passThroughCowReplacements(
             List<UploadTicket> cowReplacementTickets,
@@ -37,9 +36,14 @@ final class CutSetCowReplacementPlanner {
             if (cache.isResident(tk) && !retireSet.contains(tk)) {
                 uploads.add(cow);
                 PyramidResidencyCache.NodeEntry existing = cache.entry(tk);
-                plannedUploads.add(new CutSetMaskSolver.PlannedUpload(
-                        cow, existing.parentTieredKey, existing.state,
-                        existing.zoomBoosted, existing.hiddenByL0, false));
+                plannedUploads.add(
+                        new CutSetMaskSolver.PlannedUpload(
+                                cow,
+                                existing.parentTieredKey,
+                                existing.state,
+                                existing.zoomBoosted,
+                                existing.hiddenByL0,
+                                false));
                 preserveDormantHiddenOnCowReplace(existing, unhideSet, hideSet);
             }
         }
@@ -58,8 +62,21 @@ final class CutSetCowReplacementPlanner {
             List<CutSetMaskSolver.PlannedUpload> plannedUploads,
             boolean[] pendingWork) {
         upgradeDerivedNodesToNative(
-                frameIndex, cache, dataSource, dataSource.readableDataVersion(), true, null, 0L,
-                maxUpgradesPerFrame, retireSet, unhideSet, hideSet, plannedHides, uploads, plannedUploads, pendingWork);
+                frameIndex,
+                cache,
+                dataSource,
+                dataSource.readableDataVersion(),
+                true,
+                null,
+                0L,
+                maxUpgradesPerFrame,
+                retireSet,
+                unhideSet,
+                hideSet,
+                plannedHides,
+                uploads,
+                plannedUploads,
+                pendingWork);
     }
 
     static void upgradeDerivedNodesToNative(
@@ -86,16 +103,21 @@ final class CutSetCowReplacementPlanner {
             }
             return;
         }
-        int sliceCap = pacing != null
-                ? pacing.beginDerivedUpgradeSlice(readableVer, dataRevisionChanged, totalDerived)
-                : totalDerived;
+        int sliceCap =
+                pacing != null
+                        ? pacing.beginDerivedUpgradeSlice(
+                                readableVer, dataRevisionChanged, totalDerived)
+                        : totalDerived;
         if (sliceCap <= 0) {
             return;
         }
         int start = pacing != null ? Math.floorMod(pacing.derivedUpgradeCursor(), totalDerived) : 0;
-        long budgetNs = (pacing != null && solveDeadlineNanos > 0L)
-                ? pacing.remainingPhaseBudgetNanos(solveDeadlineNanos, CutSetSolverPacingState.DERIVED_UPGRADE_BUDGET_NANOS)
-                : 0L;
+        long budgetNs =
+                (pacing != null && solveDeadlineNanos > 0L)
+                        ? pacing.remainingPhaseBudgetNanos(
+                                solveDeadlineNanos,
+                                CutSetSolverPacingState.DERIVED_UPGRADE_BUDGET_NANOS)
+                        : 0L;
         if (budgetNs < 0L) {
             budgetNs = CutSetSolverPacingState.DERIVED_UPGRADE_BUDGET_NANOS >>> 1;
         }
@@ -106,7 +128,9 @@ final class CutSetCowReplacementPlanner {
         boolean retiredObsolete = false;
         int scanned = 0;
         for (; scanned < sliceCap; scanned++) {
-            if (budgetNs > 0L && scanned >= 32 && (scanned & 15) == 0
+            if (budgetNs > 0L
+                    && scanned >= 32
+                    && (scanned & 15) == 0
                     && (System.nanoTime() - startNs) >= budgetNs) {
                 break;
             }
@@ -122,9 +146,12 @@ final class CutSetCowReplacementPlanner {
                 if (dataSource.isDataLoadPending(e.canonicalKey, e.tier)) {
                     pendingWork[0] = true;
                 } else if (!dataSource.hasNonEmptyTerrainInBounds(e.canonicalKey)) {
-                    // Async native L1 region load finished and confirmed this vertical slice is empty/culled
-                    // in a baked L1 column (e.g., enclosed underground section): retire the temporary DERIVED
-                    // proxy (0 B) so it never lingers as a mixed-LOD/ringMismatch ghost beneath native L1.
+                    // Async native L1 region load finished and confirmed this vertical slice is
+                    // empty/culled
+                    // in a baked L1 column (e.g., enclosed underground section): retire the
+                    // temporary DERIVED
+                    // proxy (0 B) so it never lingers as a mixed-LOD/ringMismatch ghost beneath
+                    // native L1.
                     retireSet.add(e.tieredKey);
                     unhideSet.remove(e.tieredKey);
                     hideSet.remove(e.tieredKey);
@@ -138,25 +165,36 @@ final class CutSetCowReplacementPlanner {
                 break;
             }
             int nativeLod = e.nodeShift == 0 ? 1 : e.nodeShift;
-            UploadTicket nativeReplace = new UploadTicket(
-                    e.tieredKey,
-                    nativeLod,
-                    e.nodeShift,
-                    e.fine1m,
-                    false,
-                    true,
-                    Math.max(0, dataSource.estimatedVoxelQuads(e.canonicalKey, e.tier)),
-                    Math.max(0, dataSource.estimatedGeneralQuads(e.canonicalKey, e.tier)),
-                    frameIndex);
+            UploadTicket nativeReplace =
+                    new UploadTicket(
+                            e.tieredKey,
+                            nativeLod,
+                            e.nodeShift,
+                            e.fine1m,
+                            false,
+                            true,
+                            Math.max(0, dataSource.estimatedVoxelQuads(e.canonicalKey, e.tier)),
+                            Math.max(0, dataSource.estimatedGeneralQuads(e.canonicalKey, e.tier)),
+                            frameIndex);
             uploads.add(nativeReplace);
-            plannedUploads.add(new CutSetMaskSolver.PlannedUpload(
-                    nativeReplace, e.parentTieredKey, e.state, e.zoomBoosted, e.hiddenByL0, false));
+            plannedUploads.add(
+                    new CutSetMaskSolver.PlannedUpload(
+                            nativeReplace,
+                            e.parentTieredKey,
+                            e.state,
+                            e.zoomBoosted,
+                            e.hiddenByL0,
+                            false));
             preserveDormantHiddenOnCowReplace(e, unhideSet, hideSet);
             upgraded++;
         }
         if (pacing != null) {
             pacing.advanceDerivedUpgradeCursor(
-                    start, scanned, totalDerived, readableVer, hitUpgradeCap || retiredObsolete || upgraded > 0);
+                    start,
+                    scanned,
+                    totalDerived,
+                    readableVer,
+                    hitUpgradeCap || retiredObsolete || upgraded > 0);
             if (pacing.hasDerivedUpgradeRemaining()) {
                 pendingWork[0] = true;
             }
@@ -167,9 +205,10 @@ final class CutSetCowReplacementPlanner {
     }
 
     /**
-     * Emits zero-net-new-slot COW replacement tickets ({@code replacesExistingSlot = true}) whenever a
-     * background page rollup enriches an already-resident {@code L2..L4} super-node (e.g., folding newly
-     * archived child {@code L1} columns into a partial {@code L2} ocean/cliff block).
+     * Emits zero-net-new-slot COW replacement tickets ({@code replacesExistingSlot = true})
+     * whenever a background page rollup enriches an already-resident {@code L2..L4} super-node
+     * (e.g., folding newly archived child {@code L1} columns into a partial {@code L2} ocean/cliff
+     * block).
      */
     static boolean refreshUpdatedSuperNodesInPlace(
             long frameIndex,
@@ -204,20 +243,22 @@ final class CutSetCowReplacementPlanner {
                 capped = true;
                 break;
             }
-            UploadTicket cow = new UploadTicket(
-                    e.tieredKey,
-                    e.lodLevel,
-                    e.nodeShift,
-                    false,
-                    false,
-                    true,
-                    liveVq,
-                    liveGq,
-                    frameIndex);
+            UploadTicket cow =
+                    new UploadTicket(
+                            e.tieredKey,
+                            e.lodLevel,
+                            e.nodeShift,
+                            false,
+                            false,
+                            true,
+                            liveVq,
+                            liveGq,
+                            frameIndex);
             uploads.add(cow);
             uploadedKeySet.add(e.tieredKey);
-            plannedUploads.add(new CutSetMaskSolver.PlannedUpload(
-                    cow, e.parentTieredKey, e.state, e.zoomBoosted, e.hiddenByL0, false));
+            plannedUploads.add(
+                    new CutSetMaskSolver.PlannedUpload(
+                            cow, e.parentTieredKey, e.state, e.zoomBoosted, e.hiddenByL0, false));
             preserveDormantHiddenOnCowReplace(e, unhideSet, hideSet);
             refreshed++;
         }
@@ -245,16 +286,18 @@ final class CutSetCowReplacementPlanner {
                 }
                 if (retireSet.contains(tk)
                         || (pu.parentTieredKey() != PyramidResidencyCache.NO_PARENT
-                        && (retireSet.contains(pu.parentTieredKey()) || dropped.contains(pu.parentTieredKey())))) {
+                                && (retireSet.contains(pu.parentTieredKey())
+                                        || dropped.contains(pu.parentTieredKey())))) {
                     dropped.add(tk);
                     changed = true;
                 }
             }
         }
         if (!plannedReparents.isEmpty()) {
-            plannedReparents.removeIf(pr -> retireSet.contains(pr.childTieredKey())
-                    || retireSet.contains(pr.newParentTieredKey())
-                    || dropped.contains(pr.newParentTieredKey()));
+            plannedReparents.removeIf(pr ->
+                    retireSet.contains(pr.childTieredKey())
+                            || retireSet.contains(pr.newParentTieredKey())
+                            || dropped.contains(pr.newParentTieredKey()));
         }
         if (dropped.isEmpty()) {
             return;
@@ -272,7 +315,8 @@ final class CutSetCowReplacementPlanner {
         if (plannedHandoffRetires.isEmpty()) {
             return;
         }
-        PrimitiveLongHashSet liveUploadKeys = new PrimitiveLongHashSet(Math.max(4, uploads.size() * 2));
+        PrimitiveLongHashSet liveUploadKeys =
+                new PrimitiveLongHashSet(Math.max(4, uploads.size() * 2));
         for (UploadTicket ut : uploads) {
             liveUploadKeys.add(ut.tieredNodeKey());
         }

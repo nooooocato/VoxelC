@@ -23,11 +23,14 @@ public final class ColumnAtomicArchiver {
     private static final int[] EMPTY_INTS = new int[0];
     private static final byte[] EMPTY_BYTES = new byte[0];
 
-    private ColumnAtomicArchiver() {
-    }
+    private ColumnAtomicArchiver() {}
 
-    /** Creates an explicit empty-section tombstone {@link VclodV5Codec.PageNodeEntry} for {@code (cx, sy, cz)}. */
-    public static VclodV5Codec.PageNodeEntry tombstonePageNode(int chunkX, int sectionY, int chunkZ) {
+    /**
+     * Creates an explicit empty-section tombstone {@link VclodV5Codec.PageNodeEntry} for {@code
+     * (cx, sy, cz)}.
+     */
+    public static VclodV5Codec.PageNodeEntry tombstonePageNode(
+            int chunkX, int sectionY, int chunkZ) {
         long canonicalKey = PackedNodeKey.packLod0(chunkX, sectionY, chunkZ);
         return new VclodV5Codec.PageNodeEntry(
                 canonicalKey,
@@ -60,7 +63,8 @@ public final class ColumnAtomicArchiver {
             int maxSecY,
             List<VclodCodec.RegionEntry> occupiedEntries) {
         if (minSecY > maxSecY) {
-            throw new IllegalArgumentException("minSecY (" + minSecY + ") > maxSecY (" + maxSecY + ")");
+            throw new IllegalArgumentException(
+                    "minSecY (" + minSecY + ") > maxSecY (" + maxSecY + ")");
         }
         Map<Integer, VclodCodec.RegionEntry> bySy = new LinkedHashMap<>();
         if (occupiedEntries != null) {
@@ -73,8 +77,15 @@ public final class ColumnAtomicArchiver {
                 int ez = PackedNodeKey.nz(canonicalKey);
                 if (ex != chunkX || ez != chunkZ) {
                     throw new IllegalArgumentException(
-                            "Column entry coordinate mismatch: expected (" + chunkX + "," + chunkZ
-                                    + "), got (" + ex + "," + ez + ")");
+                            "Column entry coordinate mismatch: expected ("
+                                    + chunkX
+                                    + ","
+                                    + chunkZ
+                                    + "), got ("
+                                    + ex
+                                    + ","
+                                    + ez
+                                    + ")");
                 }
                 int sy = PackedNodeKey.ny(canonicalKey);
                 if (sy < minSecY || sy > maxSecY) {
@@ -84,12 +95,20 @@ public final class ColumnAtomicArchiver {
                     bySy.remove(sy);
                     continue;
                 }
-                VclodCodec.RegionEntry normalized = canonicalKey == entry.sectionKey()
-                        ? entry
-                        : new VclodCodec.RegionEntry(
-                                canonicalKey, entry.lodLevel(), entry.visibilityMask(), entry.uniformLight(),
-                                entry.packedVoxelQuads(), entry.biomePalette(), entry.macroCards16(),
-                                entry.octantFullOpaque8(), entry.volumetricSidecar(), entry.fine1m());
+                VclodCodec.RegionEntry normalized =
+                        canonicalKey == entry.sectionKey()
+                                ? entry
+                                : new VclodCodec.RegionEntry(
+                                        canonicalKey,
+                                        entry.lodLevel(),
+                                        entry.visibilityMask(),
+                                        entry.uniformLight(),
+                                        entry.packedVoxelQuads(),
+                                        entry.biomePalette(),
+                                        entry.macroCards16(),
+                                        entry.octantFullOpaque8(),
+                                        entry.volumetricSidecar(),
+                                        entry.fine1m());
                 bySy.put(sy, normalized);
             }
         }
@@ -100,8 +119,9 @@ public final class ColumnAtomicArchiver {
             if (existing != null) {
                 out.add(existing);
             } else {
-                out.add(CanonicalColumnSectionCarrier.tombstoneRegionEntry(
-                        PackedNodeKey.packLod0(chunkX, sy, chunkZ)));
+                out.add(
+                        CanonicalColumnSectionCarrier.tombstoneRegionEntry(
+                                PackedNodeKey.packLod0(chunkX, sy, chunkZ)));
             }
         }
         return List.copyOf(out);
@@ -118,7 +138,8 @@ public final class ColumnAtomicArchiver {
             int maxSecY,
             List<VclodV5Codec.PageNodeEntry> occupiedNodes) {
         if (minSecY > maxSecY) {
-            throw new IllegalArgumentException("minSecY (" + minSecY + ") > maxSecY (" + maxSecY + ")");
+            throw new IllegalArgumentException(
+                    "minSecY (" + minSecY + ") > maxSecY (" + maxSecY + ")");
         }
         Map<Integer, VclodV5Codec.PageNodeEntry> bySy = new LinkedHashMap<>();
         if (occupiedNodes != null) {
@@ -131,22 +152,42 @@ public final class ColumnAtomicArchiver {
                 int ez = PackedNodeKey.nz(canonicalKey);
                 if (ex != chunkX || ez != chunkZ) {
                     throw new IllegalArgumentException(
-                            "Column node coordinate mismatch: expected (" + chunkX + "," + chunkZ
-                                    + "), got (" + ex + "," + ez + ")");
+                            "Column node coordinate mismatch: expected ("
+                                    + chunkX
+                                    + ","
+                                    + chunkZ
+                                    + "), got ("
+                                    + ex
+                                    + ","
+                                    + ez
+                                    + ")");
                 }
                 int sy = PackedNodeKey.ny(canonicalKey);
-                if (sy < minSecY || sy > maxSecY || CanonicalColumnSectionCarrier.isTombstone(node)) {
+                if (sy < minSecY
+                        || sy > maxSecY
+                        || CanonicalColumnSectionCarrier.isTombstone(node)) {
                     bySy.remove(sy);
                     continue;
                 }
-                VclodV5Codec.PageNodeEntry normalized = canonicalKey == node.nodeKey()
-                        ? node
-                        : new VclodV5Codec.PageNodeEntry(
-                                canonicalKey, node.lodLevel(), node.nodeFullOpaque8(), node.uniformLight(),
-                                node.visibilityMask(), node.minWorldY(), node.maxWorldY(),
-                                node.packedVoxelQuads(), node.macroCards16(), node.localBiomePalette(),
-                                node.volumetricSidecar(), node.fine1m(),
-                                node.deltaXzU8(), node.deltaYU8(), node.hasDeltaFields());
+                VclodV5Codec.PageNodeEntry normalized =
+                        canonicalKey == node.nodeKey()
+                                ? node
+                                : new VclodV5Codec.PageNodeEntry(
+                                        canonicalKey,
+                                        node.lodLevel(),
+                                        node.nodeFullOpaque8(),
+                                        node.uniformLight(),
+                                        node.visibilityMask(),
+                                        node.minWorldY(),
+                                        node.maxWorldY(),
+                                        node.packedVoxelQuads(),
+                                        node.macroCards16(),
+                                        node.localBiomePalette(),
+                                        node.volumetricSidecar(),
+                                        node.fine1m(),
+                                        node.deltaXzU8(),
+                                        node.deltaYU8(),
+                                        node.hasDeltaFields());
                 bySy.put(sy, normalized);
             }
         }
@@ -160,9 +201,9 @@ public final class ColumnAtomicArchiver {
     }
 
     /**
-     * Counts vertical strata breaks across a column's atomic span: non-tombstone sunlit/unsealed gaps
-     * between occupied {@code LOD 1} sections in the same column without intervening tombstones or
-     * contiguous coverage.
+     * Counts vertical strata breaks across a column's atomic span: non-tombstone sunlit/unsealed
+     * gaps between occupied {@code LOD 1} sections in the same column without intervening
+     * tombstones or contiguous coverage.
      */
     public static int countVerticalStrataBreaks(List<VclodCodec.RegionEntry> columnEntries) {
         Objects.requireNonNull(columnEntries, "columnEntries");

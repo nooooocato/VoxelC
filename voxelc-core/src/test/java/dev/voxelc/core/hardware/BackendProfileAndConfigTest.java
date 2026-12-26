@@ -1,64 +1,73 @@
 package dev.voxelc.core.hardware;
 
-import dev.voxelc.compiler.api.VirtualShaderOverlay;
-import dev.voxelc.testutil.HardwareProbeFixtures;
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.voxelc.compiler.api.VirtualShaderOverlay;
+import dev.voxelc.testutil.HardwareProbeFixtures;
+import org.junit.jupiter.api.Test;
 
 class BackendProfileAndConfigTest {
 
     @Test
     void mapsHardwareProbeFixturesToThreeWiredSsboProfiles() {
         assertEquals(3, BackendProfile.values().length);
-        assertEquals(BackendProfile.IMR_SSBO_MINMAX,
+        assertEquals(
+                BackendProfile.IMR_SSBO_MINMAX,
                 CapabilityEvaluator.resolveProfile(HardwareProbeFixtures.pascal1070()));
-        assertEquals(BackendProfile.IMR_SSBO_MODERN_FP16,
+        assertEquals(
+                BackendProfile.IMR_SSBO_MODERN_FP16,
                 CapabilityEvaluator.resolveProfile(HardwareProbeFixtures.rtx4090()));
-        assertEquals(BackendProfile.BASELINE_SSBO,
+        assertEquals(
+                BackendProfile.BASELINE_SSBO,
                 CapabilityEvaluator.resolveProfile(HardwareProbeFixtures.intelIrisXe32k()));
-        assertEquals(BackendProfile.BASELINE_SSBO,
+        assertEquals(
+                BackendProfile.BASELINE_SSBO,
                 CapabilityEvaluator.resolveProfile(HardwareProbeFixtures.armMaliTbdr()));
     }
 
     @Test
     void capabilityDecisionIncludesResolvedProfileAndSupportsGoldenBaselineOverride() {
-        CapabilityEvaluator.CapabilityInput rtxInput = CapabilityEvaluator.CapabilityInput.builder()
-                .vulkanBackendAvailable(true)
-                .shaderInt64(true)
-                .shaderBufferInt64Atomics(true)
-                .shaderSharedInt64Atomics(true)
-                .bindlessTextures(true)
-                .subgroupSizeControl(true)
-                .samplerFilterMinmax(true)
-                .fastHalf(true)
-                .architectureTier(GpuArchitectureTier.IMR_DISCRETE)
-                .build();
-
-        CapabilityEvaluator.CapabilityDecision autoDecision = CapabilityEvaluator.evaluate(rtxInput);
-        assertEquals(BackendProfile.IMR_SSBO_MODERN_FP16, autoDecision.backendProfile());
-
-        CapabilityEvaluator.CapabilityDecision forcedBaseline = CapabilityEvaluator.evaluate(
+        CapabilityEvaluator.CapabilityInput rtxInput =
                 CapabilityEvaluator.CapabilityInput.builder()
                         .vulkanBackendAvailable(true)
                         .shaderInt64(true)
                         .shaderBufferInt64Atomics(true)
                         .shaderSharedInt64Atomics(true)
+                        .bindlessTextures(true)
+                        .subgroupSizeControl(true)
                         .samplerFilterMinmax(true)
                         .fastHalf(true)
                         .architectureTier(GpuArchitectureTier.IMR_DISCRETE)
-                        .profileOverride(BackendProfile.BASELINE_SSBO)
-                        .build());
+                        .build();
+
+        CapabilityEvaluator.CapabilityDecision autoDecision =
+                CapabilityEvaluator.evaluate(rtxInput);
+        assertEquals(BackendProfile.IMR_SSBO_MODERN_FP16, autoDecision.backendProfile());
+
+        CapabilityEvaluator.CapabilityDecision forcedBaseline =
+                CapabilityEvaluator.evaluate(
+                        CapabilityEvaluator.CapabilityInput.builder()
+                                .vulkanBackendAvailable(true)
+                                .shaderInt64(true)
+                                .shaderBufferInt64Atomics(true)
+                                .shaderSharedInt64Atomics(true)
+                                .samplerFilterMinmax(true)
+                                .fastHalf(true)
+                                .architectureTier(GpuArchitectureTier.IMR_DISCRETE)
+                                .profileOverride(BackendProfile.BASELINE_SSBO)
+                                .build());
         assertEquals(BackendProfile.BASELINE_SSBO, forcedBaseline.backendProfile());
     }
 
     @Test
     void generatesDeterministicVirtualBackendConfigSlangForEachProfile() {
-        VirtualShaderOverlay baselineA = BackendConfigGenerator.generateOverlay(BackendProfile.BASELINE_SSBO);
-        VirtualShaderOverlay baselineB = BackendConfigGenerator.generateOverlay(BackendProfile.BASELINE_SSBO);
+        VirtualShaderOverlay baselineA =
+                BackendConfigGenerator.generateOverlay(BackendProfile.BASELINE_SSBO);
+        VirtualShaderOverlay baselineB =
+                BackendConfigGenerator.generateOverlay(BackendProfile.BASELINE_SSBO);
         assertEquals(baselineA.contentDigest(), baselineB.contentDigest());
 
         String baselineSrc = baselineA.files().get(BackendConfigGenerator.BACKEND_CONFIG_PATH);
@@ -82,7 +91,8 @@ class BackendProfileAndConfigTest {
         assertTrue(minmaxSrc.contains("kProfilePackedDp4a = true;"));
 
         VirtualShaderOverlay modernNoWave32 =
-                BackendConfigGenerator.generateOverlay(BackendProfile.IMR_SSBO_MODERN_FP16, false, false);
+                BackendConfigGenerator.generateOverlay(
+                        BackendProfile.IMR_SSBO_MODERN_FP16, false, false);
         String modernSrc = modernNoWave32.files().get(BackendConfigGenerator.BACKEND_CONFIG_PATH);
         assertTrue(modernSrc.contains("typealias ActiveHiZQuery = HiZMinmaxSampler;"));
         assertTrue(modernSrc.contains("typealias ActiveSubgroupMath = SubgroupGeneric;"));

@@ -14,14 +14,16 @@ import java.util.Objects;
 
 /**
  * Shared JSON request dispatcher for {@code /api/offline/*} routes used identically by both the
- * standalone offline Web Inspector server ({@code FR-5}) and the live attached Minecraft debug host.
+ * standalone offline Web Inspector server ({@code FR-5}) and the live attached Minecraft debug
+ * host.
  */
 public final class VclodOfflineHttpRouter {
 
-    private VclodOfflineHttpRouter() {
-    }
+    private VclodOfflineHttpRouter() {}
 
-    /** Executes an offline {@code summary|audit|column|page|map|caches} operation and returns JSON. */
+    /**
+     * Executes an offline {@code summary|audit|column|page|map|caches} operation and returns JSON.
+     */
     public static String handleOfflineRequest(String op, JsonObject req, Path defaultCacheRoot) {
         String safeOp = op == null ? "" : op.trim().toLowerCase(Locale.ROOT);
         JsonObject safeReq = req != null ? req : new JsonObject();
@@ -55,7 +57,9 @@ public final class VclodOfflineHttpRouter {
                 }
                 case "delta-histogram", "delta_histogram" ->
                         VclodOfflineAnalyzer.analyzeDeltaHistogram(index).toJson();
-                default -> errorJson("UNSUPPORTED_OFFLINE_OP", "Unknown offline inspect op: " + safeOp);
+                default ->
+                        errorJson(
+                                "UNSUPPORTED_OFFLINE_OP", "Unknown offline inspect op: " + safeOp);
             };
         } catch (IllegalArgumentException ex) {
             return errorJson("INVALID_OFFLINE_REQUEST", ex.getMessage());
@@ -95,7 +99,8 @@ public final class VclodOfflineHttpRouter {
         JsonObject out = new JsonObject();
         out.addProperty("ok", true);
         if (defaultCacheRoot != null) {
-            out.addProperty("defaultRoot", defaultCacheRoot.toAbsolutePath().normalize().toString());
+            out.addProperty(
+                    "defaultRoot", defaultCacheRoot.toAbsolutePath().normalize().toString());
         }
         JsonArray arr = new JsonArray();
         for (Path d : dirs) {
@@ -105,7 +110,8 @@ public final class VclodOfflineHttpRouter {
         return out.toString();
     }
 
-    private static Path resolveRequestedCacheDir(JsonObject req, Path defaultCacheRoot) throws IOException {
+    private static Path resolveRequestedCacheDir(JsonObject req, Path defaultCacheRoot)
+            throws IOException {
         String explicit = parseStringOr(req, "cacheDir", "");
         if (!explicit.isEmpty()) {
             return Path.of(explicit);
@@ -120,7 +126,8 @@ public final class VclodOfflineHttpRouter {
         if (defaultCacheRoot != null && Files.isDirectory(defaultCacheRoot)) {
             return defaultCacheRoot;
         }
-        throw new IllegalArgumentException("No 'cacheDir' specified and no default .vclod5 cache found");
+        throw new IllegalArgumentException(
+                "No 'cacheDir' specified and no default .vclod5 cache found");
     }
 
     private static boolean containsVclod5Packs(Path dir) throws IOException {
@@ -128,8 +135,9 @@ public final class VclodOfflineHttpRouter {
             return false;
         }
         try (var s = Files.list(dir)) {
-            return s.anyMatch(p -> Files.isRegularFile(p)
-                    && VclodV5SegmentFormat.isPackFileName(p.getFileName().toString()));
+            return s.anyMatch(p ->
+                    Files.isRegularFile(p)
+                            && VclodV5SegmentFormat.isPackFileName(p.getFileName().toString()));
         }
     }
 

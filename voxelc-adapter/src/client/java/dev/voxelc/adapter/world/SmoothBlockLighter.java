@@ -13,16 +13,17 @@ import org.joml.Vector3fc;
  * Indigo-inspired smooth trilinear AO and light calculator for Stream 1 static block models.
  *
  * <p>Key improvements over vanilla {@code BlockModelLighter}:
+ *
  * <ul>
  *   <li>Fixes {@code MC-138211} (samples diagonal permeability on the actual face plane rather than
- *       offsetting an extra block along the face normal).</li>
+ *       offsetting an extra block along the face normal).
  *   <li>Blends inner ({@code pos}) and outer ({@code pos + face}) face AO/light planes by exact
  *       vertex inset depth, eliminating harsh AO jumps on beds, fences, stairs, slabs, and other
- *       non-full-cube models.</li>
+ *       non-full-cube models.
  *   <li>Preserves inner light when an inset face sits near an opaque neighbor so contact shadows
- *       darken AO smoothly without crushing block/sky light to zero.</li>
+ *       darken AO smoothly without crushing block/sky light to zero.
  *   <li>Uses the exact same {@code smoothBlendCorner} formula as Stream 0 {@code blit_voxel.slang}
- *       for seamless Stream 0 / Stream 1 transitions.</li>
+ *       for seamless Stream 0 / Stream 1 transitions.
  * </ul>
  */
 public final class SmoothBlockLighter {
@@ -38,8 +39,7 @@ public final class SmoothBlockLighter {
     }
 
     /** Per-quad baked lighting output: 4×uint8 shade + 4×uint8 packed (sky<<4 | block). */
-    public record BakedQuadLight(int shadeWord, int lightWord) {
-    }
+    public record BakedQuadLight(int shadeWord, int lightWord) {}
 
     private final FacePlaneData[] outerPlanes = new FacePlaneData[6];
     private final FacePlaneData[] innerPlanes = new FacePlaneData[6];
@@ -83,15 +83,15 @@ public final class SmoothBlockLighter {
     }
 
     /**
-     * Evaluates Indigo-{@code HYBRID}-aligned smooth AO and light for all 4 vertices of {@code quad}:
-     * flush outer faces (and full-collision blocks) sample the outer {@code pos + face} plane;
-     * inset sub-block faces (such as {@code dirt_path}, beds, fences, slabs, stairs) sample the
-     * inner {@code pos} plane for crisp contact AO while pulling center light from {@code pos + face}
-     * whenever the outer neighbor is non-solid, with {@code MC-138211} fixed on both planes.
+     * Evaluates Indigo-{@code HYBRID}-aligned smooth AO and light for all 4 vertices of {@code
+     * quad}: flush outer faces (and full-collision blocks) sample the outer {@code pos + face}
+     * plane; inset sub-block faces (such as {@code dirt_path}, beds, fences, slabs, stairs) sample
+     * the inner {@code pos} plane for crisp contact AO while pulling center light from {@code pos +
+     * face} whenever the outer neighbor is non-solid, with {@code MC-138211} fixed on both planes.
      *
-     * @param quad         baked static model quad
+     * @param quad baked static model quad
      * @param quadEmission per-quad light emission in {@code [0, 15]}
-     * @param fullBright   whether the quad is emissive / full-bright
+     * @param fullBright whether the quad is emissive / full-bright
      * @return packed {@link BakedQuadLight}
      */
     public BakedQuadLight lightQuadAo(BakedQuad quad, int quadEmission, boolean fullBright) {
@@ -99,7 +99,10 @@ public final class SmoothBlockLighter {
         return new BakedQuadLight((int) (packed >>> 32), (int) packed);
     }
 
-    /** Zero-allocation packed variant returning {@code ((long) shadeWord << 32) | (lightWord & 0xFFFFFFFFL)}. */
+    /**
+     * Zero-allocation packed variant returning {@code ((long) shadeWord << 32) | (lightWord &
+     * 0xFFFFFFFFL)}.
+     */
     public long lightQuadAoPacked(BakedQuad quad, int quadEmission, boolean fullBright) {
         Direction face = quad.direction();
         if (face == null) {
@@ -175,11 +178,13 @@ public final class SmoothBlockLighter {
         // pull center light from pos + face whenever the outer neighbor is not a solid opaque cube.
         int cLight;
         if (!outer) {
-            samplePos.set(blockX + face.getStepX(), blockY + face.getStepY(), blockZ + face.getStepZ());
+            samplePos.set(
+                    blockX + face.getStepX(), blockY + face.getStepY(), blockZ + face.getStepZ());
             BlockState outerState = level.getBlockState(samplePos);
-            cLight = !outerState.isSolidRender()
-                    ? sampleLightCoords(outerState, samplePos)
-                    : sampleLightCoords(blockState, basePos);
+            cLight =
+                    !outerState.isSolidRender()
+                            ? sampleLightCoords(outerState, samplePos)
+                            : sampleLightCoords(blockState, basePos);
         } else {
             cLight = sampleLightCoords(cState, basePos);
         }
@@ -217,7 +222,8 @@ public final class SmoothBlockLighter {
         boolean lpV1 = sV1.isLightPermeable();
         int lV1 = sampleLightCoords(sV1, samplePos);
 
-        // Corner (0, 0): -u, -v (only occlude diagonal if both edges are actual AO occluders < 0.8).
+        // Corner (0, 0): -u, -v (only occlude diagonal if both edges are actual AO occluders <
+        // 0.8).
         float dSh00 = Math.min(shU0, shV0);
         int dL00 = 0;
         if (lpU0 || lpV0 || shU0 >= 0.8f || shV0 >= 0.8f) {
@@ -270,7 +276,9 @@ public final class SmoothBlockLighter {
         out.sky01 = smoothBlendSky(cBlk, cSky, lU0, lV1, dL01);
     }
 
-    /** Uses vanilla shade brightness so solid luminous cubes still cast AO onto neighboring blocks. */
+    /**
+     * Uses vanilla shade brightness so solid luminous cubes still cast AO onto neighboring blocks.
+     */
     private float sampleAoShade(BlockState state, BlockPos pos) {
         return state.getShadeBrightness(level, pos);
     }
@@ -280,7 +288,10 @@ public final class SmoothBlockLighter {
                 LightCoordsUtil.BrightnessGetter.DEFAULT, level, state, pos);
     }
 
-    /** Matches Stream 0 {@code evalBSpline3x3SeamlessLight} block-light channel with seamless diagonal fallback. */
+    /**
+     * Matches Stream 0 {@code evalBSpline3x3SeamlessLight} block-light channel with seamless
+     * diagonal fallback.
+     */
     static float smoothBlendBlock(float cBlk, float cSky, int l1, int l2, int lDiag) {
         float b1 = LightCoordsUtil.block(l1), s1 = LightCoordsUtil.sky(l1);
         float b2 = LightCoordsUtil.block(l2), s2 = LightCoordsUtil.sky(l2);
@@ -297,7 +308,10 @@ public final class SmoothBlockLighter {
         return (cBlk + b1 + b2 + bd) * 0.25f;
     }
 
-    /** Matches Stream 0 {@code evalBSpline3x3SeamlessLight} sky-light channel with seamless diagonal fallback. */
+    /**
+     * Matches Stream 0 {@code evalBSpline3x3SeamlessLight} sky-light channel with seamless diagonal
+     * fallback.
+     */
     static float smoothBlendSky(float cBlk, float cSky, int l1, int l2, int lDiag) {
         float b1 = LightCoordsUtil.block(l1), s1 = LightCoordsUtil.sky(l1);
         float b2 = LightCoordsUtil.block(l2), s2 = LightCoordsUtil.sky(l2);

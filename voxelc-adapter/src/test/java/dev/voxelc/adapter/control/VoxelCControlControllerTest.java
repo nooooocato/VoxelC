@@ -1,8 +1,14 @@
 package dev.voxelc.adapter.control;
 
-import dev.voxelc.api.DebugViewMode;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.api.LodPreset;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
@@ -12,12 +18,6 @@ import dev.voxelc.testutil.HardwareProbeFixtures;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VoxelCControlControllerTest {
 
@@ -38,7 +38,8 @@ class VoxelCControlControllerTest {
         assertTrue(controller.reloadShaders());
         assertEquals(1, hooks.queuedReloads.get());
 
-        // F8 forward: OFF -> SHADED flips vanilla suppression false -> true -> triggers section rebuild
+        // F8 forward: OFF -> SHADED flips vanilla suppression false -> true -> triggers section
+        // rebuild
         assertEquals(DebugViewMode.SHADED, controller.cycleViewMode(false));
         assertTrue(controller.isVanillaSuppressionEffective());
         assertEquals(1, hooks.rebuilds.get());
@@ -80,13 +81,15 @@ class VoxelCControlControllerTest {
         int[] patchBits = new int[ConfigKey.COUNT];
         patchBits[ConfigKey.MAX_FRUSTUM_DISTANCE.ordinal()] = 64;
         patchBits[ConfigKey.DETAILED_F3_MODE.ordinal()] = 1;
-        controller.applyConfigRawPatch(patchBits,
-                ConfigKey.MAX_FRUSTUM_DISTANCE.bit() | ConfigKey.DETAILED_F3_MODE.bit());
+        controller.applyConfigRawPatch(
+                patchBits, ConfigKey.MAX_FRUSTUM_DISTANCE.bit() | ConfigKey.DETAILED_F3_MODE.bit());
         assertEquals(1, hooks.rebuilds.get());
 
         assertTrue(controller.resetDefaults());
         assertEquals(DebugViewMode.SHADED, controller.viewMode());
-        assertEquals(ConfigKey.MAX_FRUSTUM_DISTANCE.defaultInt(), config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
+        assertEquals(
+                ConfigKey.MAX_FRUSTUM_DISTANCE.defaultInt(),
+                config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
         assertFalse(config.getBool(ConfigKey.DETAILED_F3_MODE));
         // Startup-only fields preserved
         assertEquals(1_048_576, config.getInt(ConfigKey.QUAD_ARENA_CAPACITY_SLOTS));
@@ -105,11 +108,17 @@ class VoxelCControlControllerTest {
         int[] badBits = new int[ConfigKey.COUNT];
         badBits[ConfigKey.MAX_FRUSTUM_DISTANCE.ordinal()] = 48;
         badBits[ConfigKey.QUAD_ARENA_CAPACITY_SLOTS.ordinal()] = 1024;
-        assertThrows(IllegalArgumentException.class, () ->
-                controller.applyConfigRawPatch(badBits,
-                        ConfigKey.MAX_FRUSTUM_DISTANCE.bit() | ConfigKey.QUAD_ARENA_CAPACITY_SLOTS.bit()));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        controller.applyConfigRawPatch(
+                                badBits,
+                                ConfigKey.MAX_FRUSTUM_DISTANCE.bit()
+                                        | ConfigKey.QUAD_ARENA_CAPACITY_SLOTS.bit()));
         // Original value untouched because patch validation is atomic
-        assertEquals(ConfigKey.MAX_FRUSTUM_DISTANCE.defaultInt(), config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
+        assertEquals(
+                ConfigKey.MAX_FRUSTUM_DISTANCE.defaultInt(),
+                config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
     }
 
     @Test
@@ -156,7 +165,8 @@ class VoxelCControlControllerTest {
 
         controller.setCutoutLodEnabled(false);
         assertFalse(config.getBool(ConfigKey.CUTOUT_LOD_ENABLED));
-        assertEquals(0, hooks.rebuilds.get(), "Cutout LOD master toggle must not force section rebuild");
+        assertEquals(
+                0, hooks.rebuilds.get(), "Cutout LOD master toggle must not force section rebuild");
     }
 
     @Test
@@ -164,8 +174,7 @@ class VoxelCControlControllerTest {
         RecordingHooks hooks = new RecordingHooks();
         ConfigTable config = ConfigTable.defaults();
         VoxelCControlController controller = new VoxelCControlController(config, hooks);
-        var solved8Gb = AdaptiveParameterSolver.solve(
-                HardwareProbeFixtures.pascal1070());
+        var solved8Gb = AdaptiveParameterSolver.solve(HardwareProbeFixtures.pascal1070());
         assertEquals(128, solved8Gb.maxFrustumDistance());
 
         // Order A: tick syncs RD=16 BEFORE Vulkan probe applies 128-chunk baseline
@@ -174,16 +183,17 @@ class VoxelCControlControllerTest {
         assertEquals(128, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
         assertEquals(128, config.getInt(ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE));
 
-        // Order B: user lowers Vanilla RD to 8 or raises to 32 AFTER baseline -> still keeps 128-chunk horizon!
+        // Order B: user lowers Vanilla RD to 8 or raises to 32 AFTER baseline -> still keeps
+        // 128-chunk horizon!
         controller.applyAutoRenderDistance(8);
         assertEquals(128, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
         controller.applyAutoRenderDistance(32);
         assertEquals(128, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
 
         // Order C: mobile TBDR (16-chunk baseline) with RD=12 -> stays at 16 (not 128)!
-        var solvedMobile = AdaptiveParameterSolver.solve(
-                HardwareProbeFixtures.armMaliTbdr());
-        VoxelCControlController mobileCtrl = new VoxelCControlController(ConfigTable.defaults(), hooks);
+        var solvedMobile = AdaptiveParameterSolver.solve(HardwareProbeFixtures.armMaliTbdr());
+        VoxelCControlController mobileCtrl =
+                new VoxelCControlController(ConfigTable.defaults(), hooks);
         mobileCtrl.applyAutoRenderDistance(12);
         mobileCtrl.applyAutoBaseline(solvedMobile);
         assertEquals(16, mobileCtrl.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
@@ -210,17 +220,38 @@ class VoxelCControlControllerTest {
         assertEquals(640, config.getInt(ConfigKey.HORIZON_MAX_DISTANCE));
 
         // Hardware-aware VRAM safety cap on preset selection (TBDR / <4 GB caps horizon at 256c)
-        controller.setHardwareSnapshot(new HardwareSnapshot(
-                "ARM Mali-G78", 0x13B5, "TBDR", "1.2.0", 16, 16, 32768, 3L << 30,
-                true, false, true, false, false, false, 16, 8, 256, 8, 4));
+        controller.setHardwareSnapshot(
+                new HardwareSnapshot(
+                        "ARM Mali-G78",
+                        0x13B5,
+                        "TBDR",
+                        "1.2.0",
+                        16,
+                        16,
+                        32768,
+                        3L << 30,
+                        true,
+                        false,
+                        true,
+                        false,
+                        false,
+                        false,
+                        16,
+                        8,
+                        256,
+                        8,
+                        4));
         int[] vistaBits = new int[ConfigKey.COUNT];
         vistaBits[ConfigKey.LOD_PRESET.ordinal()] = LodPreset.VISTA_2048.configOrdinal();
         controller.applyConfigRawPatch(vistaBits, ConfigKey.LOD_PRESET.bit());
-        assertEquals(256, config.getInt(ConfigKey.HORIZON_MAX_DISTANCE),
+        assertEquals(
+                256,
+                config.getInt(ConfigKey.HORIZON_MAX_DISTANCE),
                 "TBDR hardware snapshot must clamp VISTA_2048 horizon to 256c safety ceiling");
     }
 
-    private static final class RecordingHooks implements VoxelCControlController.ClientRuntimeHooks {
+    private static final class RecordingHooks
+            implements VoxelCControlController.ClientRuntimeHooks {
         final AtomicInteger rebuilds = new AtomicInteger();
         final AtomicInteger queuedReloads = new AtomicInteger();
         final AtomicReference<Throwable> lastError = new AtomicReference<>();

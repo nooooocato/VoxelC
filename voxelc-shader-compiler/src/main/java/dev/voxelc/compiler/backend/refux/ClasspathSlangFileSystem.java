@@ -2,7 +2,6 @@ package dev.voxelc.compiler.backend.refux;
 
 import dev.voxelc.compiler.api.VirtualShaderOverlay;
 import io.github.refux.slang.SlangFileSystem;
-
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
@@ -21,17 +20,19 @@ import java.util.stream.Stream;
 
 /**
  * {@link SlangFileSystem} implementation that resolves shader modules from:
+ *
  * <ol>
- *   <li>an optional {@link VirtualShaderOverlay} (generated config modules or inline tests),</li>
+ *   <li>an optional {@link VirtualShaderOverlay} (generated config modules or inline tests),
  *   <li>an optional live workspace source directory ({@code -Dvoxelc.shaderDir} or auto-discovered
- *       {@code voxelc-core/src/main/resources/<resourceRoot>}), and</li>
- *   <li>the classpath root (defaulting to {@code assets/voxelc/shaders/}) for production JARs.</li>
+ *       {@code voxelc-core/src/main/resources/<resourceRoot>}), and
+ *   <li>the classpath root (defaulting to {@code assets/voxelc/shaders/}) for production JARs.
  * </ol>
  */
 public final class ClasspathSlangFileSystem implements SlangFileSystem {
 
     /** Default classpath root for VoxelC Slang shader assets. */
     public static final String DEFAULT_SHADER_ROOT = "assets/voxelc/shaders/";
+
     private static final String SHADER_DIR_PROPERTY = "voxelc.shaderDir";
 
     private final ClassLoader classLoader;
@@ -40,23 +41,22 @@ public final class ClasspathSlangFileSystem implements SlangFileSystem {
     private final Path devShaderDir;
 
     /**
-     * Creates a filesystem with an optional virtual overlay and auto-discovered dev shader directory.
+     * Creates a filesystem with an optional virtual overlay and auto-discovered dev shader
+     * directory.
      *
-     * @param classLoader  class loader resolving packaged shader resources
+     * @param classLoader class loader resolving packaged shader resources
      * @param resourceRoot classpath prefix such as {@code "assets/voxelc/shaders/"}
-     * @param overlay      virtual shader file overlay
+     * @param overlay virtual shader file overlay
      */
     public ClasspathSlangFileSystem(
-            ClassLoader classLoader,
-            String resourceRoot,
-            VirtualShaderOverlay overlay) {
+            ClassLoader classLoader, String resourceRoot, VirtualShaderOverlay overlay) {
         this(classLoader, resourceRoot, overlay, discoverDevShaderDir(normalizeRoot(resourceRoot)));
     }
 
     /**
      * Creates a filesystem with no virtual overlay.
      *
-     * @param classLoader  class loader resolving packaged shader resources
+     * @param classLoader class loader resolving packaged shader resources
      * @param resourceRoot classpath prefix such as {@code "assets/voxelc/shaders/"}
      */
     public ClasspathSlangFileSystem(ClassLoader classLoader, String resourceRoot) {
@@ -66,9 +66,9 @@ public final class ClasspathSlangFileSystem implements SlangFileSystem {
     /**
      * Creates a filesystem with explicit overlay and dev shader directory.
      *
-     * @param classLoader  class loader resolving packaged shader resources
+     * @param classLoader class loader resolving packaged shader resources
      * @param resourceRoot classpath prefix
-     * @param overlay      virtual shader file overlay
+     * @param overlay virtual shader file overlay
      * @param devShaderDir optional live workspace shader directory (nullable)
      */
     public ClasspathSlangFileSystem(
@@ -98,7 +98,8 @@ public final class ClasspathSlangFileSystem implements SlangFileSystem {
             }
         }
 
-        throw new FileNotFoundException("Slang shader resource not found: " + resourceRoot + normalized);
+        throw new FileNotFoundException(
+                "Slang shader resource not found: " + resourceRoot + normalized);
     }
 
     private byte[] tryLoadCandidate(String relativePath) throws IOException {
@@ -132,12 +133,13 @@ public final class ClasspathSlangFileSystem implements SlangFileSystem {
         }
         Path dir = Path.of("").toAbsolutePath().normalize();
         for (int depth = 0; depth < 5 && dir != null; depth++, dir = dir.getParent()) {
-            Path candidate = dir.resolve("voxelc-core")
-                    .resolve("src")
-                    .resolve("main")
-                    .resolve("resources")
-                    .resolve(normalizedRoot)
-                    .normalize();
+            Path candidate =
+                    dir.resolve("voxelc-core")
+                            .resolve("src")
+                            .resolve("main")
+                            .resolve("resources")
+                            .resolve(normalizedRoot)
+                            .normalize();
             if (Files.isDirectory(candidate)) {
                 return candidate;
             }
@@ -157,9 +159,10 @@ public final class ClasspathSlangFileSystem implements SlangFileSystem {
         Map<String, byte[]> sources = new TreeMap<>();
         if (devShaderDir != null && Files.isDirectory(devShaderDir)) {
             try (Stream<Path> walk = Files.walk(devShaderDir)) {
-                for (Path file : walk.filter(Files::isRegularFile)
-                        .filter(p -> p.getFileName().toString().endsWith(".slang"))
-                        .toList()) {
+                for (Path file :
+                        walk.filter(Files::isRegularFile)
+                                .filter(p -> p.getFileName().toString().endsWith(".slang"))
+                                .toList()) {
                     String relative = devShaderDir.relativize(file).toString().replace('\\', '/');
                     sources.put(relative, Files.readAllBytes(file));
                 }
@@ -178,10 +181,13 @@ public final class ClasspathSlangFileSystem implements SlangFileSystem {
         if ("file".equals(root.getProtocol())) {
             Path dir = Path.of(URI.create(root.toString()));
             try (Stream<Path> walk = Files.walk(dir)) {
-                for (Path file : walk.filter(Files::isRegularFile)
-                        .filter(p -> p.getFileName().toString().endsWith(".slang"))
-                        .toList()) {
-                    into.put(dir.relativize(file).toString().replace('\\', '/'), Files.readAllBytes(file));
+                for (Path file :
+                        walk.filter(Files::isRegularFile)
+                                .filter(p -> p.getFileName().toString().endsWith(".slang"))
+                                .toList()) {
+                    into.put(
+                            dir.relativize(file).toString().replace('\\', '/'),
+                            Files.readAllBytes(file));
                 }
             }
             return;
@@ -198,7 +204,9 @@ public final class ClasspathSlangFileSystem implements SlangFileSystem {
                 while (entries.hasMoreElements()) {
                     JarEntry entry = entries.nextElement();
                     String name = entry.getName();
-                    if (entry.isDirectory() || !name.startsWith(resourceRoot) || !name.endsWith(".slang")) {
+                    if (entry.isDirectory()
+                            || !name.startsWith(resourceRoot)
+                            || !name.endsWith(".slang")) {
                         continue;
                     }
                     try (InputStream stream = jar.getInputStream(entry)) {

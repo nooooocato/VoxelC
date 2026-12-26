@@ -25,20 +25,20 @@ import org.lwjgl.vulkan.VkCommandBuffer;
 public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
 
     private static final EngineGraphResource[] HAND_SCATTER_COUNTER_BUFFERS = {
-            EngineGraphResource.SETUP_COUNT_BUF,
-            EngineGraphResource.INDIRECT_ARGS,
-            EngineGraphResource.TILE_COUNTS,
-            EngineGraphResource.TILE_TOTAL_COUNTS,
-            EngineGraphResource.OCCLUDED_LIST
+        EngineGraphResource.SETUP_COUNT_BUF,
+        EngineGraphResource.INDIRECT_ARGS,
+        EngineGraphResource.TILE_COUNTS,
+        EngineGraphResource.TILE_TOTAL_COUNTS,
+        EngineGraphResource.OCCLUDED_LIST
     };
 
     private static final EngineGraphResource[] PHASE_COUNTER_BUFFERS = {
-            EngineGraphResource.SETUP_COUNT_BUF,
-            EngineGraphResource.INDIRECT_ARGS,
-            EngineGraphResource.TILE_COUNTS,
-            EngineGraphResource.TILE_TOTAL_COUNTS,
-            EngineGraphResource.OCCLUDED_LIST,
-            EngineGraphResource.DIAG_COUNTERS
+        EngineGraphResource.SETUP_COUNT_BUF,
+        EngineGraphResource.INDIRECT_ARGS,
+        EngineGraphResource.TILE_COUNTS,
+        EngineGraphResource.TILE_TOTAL_COUNTS,
+        EngineGraphResource.OCCLUDED_LIST,
+        EngineGraphResource.DIAG_COUNTERS
     };
 
     /** Pluggable copy command recorder decoupling Vulkan command buffers for L0 unit testing. */
@@ -53,21 +53,30 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
                 int height,
                 int mipLevels,
                 int bytesPerTexel,
-                int aspectMask
-        );
+                int aspectMask);
 
-        /** Copies a single image mip level into {@code dstBuffer} at {@code dstOffset} (zero-alloc burst readback). */
+        /**
+         * Copies a single image mip level into {@code dstBuffer} at {@code dstOffset} (zero-alloc
+         * burst readback).
+         */
         default void copyImageSingleMipToBuffer(
-                long srcImage, int srcLayout, long dstBuffer, long dstOffset,
-                int mipLevel, int mipW, int mipH, int aspectMask) {
-        }
+                long srcImage,
+                int srcLayout,
+                long dstBuffer,
+                long dstOffset,
+                int mipLevel,
+                int mipW,
+                int mipH,
+                int aspectMask) {}
 
         /** Optional cold-path hook for per-pass World + Hand hardware GPU timestamps. */
-        default void onPassTimestamp(String passId, boolean begin, boolean isHand) {
-        }
+        default void onPassTimestamp(String passId, boolean begin, boolean isHand) {}
     }
 
-    /** Production LWJGL Vulkan {@link CopyRecorder} issuing {@code vkCmdCopyBuffer} / {@code vkCmdCopyImageToBuffer}. */
+    /**
+     * Production LWJGL Vulkan {@link CopyRecorder} issuing {@code vkCmdCopyBuffer} / {@code
+     * vkCmdCopyImageToBuffer}.
+     */
     public static final class VulkanCopyRecorder implements CopyRecorder {
         private VkCommandBuffer cmd;
         private CapturePassTimestampRecorder passTimestamps;
@@ -94,7 +103,8 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
         }
 
         @Override
-        public void copyBuffer(long srcBuffer, long srcOffset, long dstBuffer, long dstOffset, long size) {
+        public void copyBuffer(
+                long srcBuffer, long srcOffset, long dstBuffer, long dstOffset, long size) {
             if (cmd == null || srcBuffer == 0L || dstBuffer == 0L || size <= 0L) {
                 return;
             }
@@ -114,9 +124,13 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
                 int height,
                 int mipLevels,
                 int bytesPerTexel,
-                int aspectMask
-        ) {
-            if (cmd == null || srcImage == 0L || dstBuffer == 0L || width <= 0 || height <= 0 || mipLevels <= 0) {
+                int aspectMask) {
+            if (cmd == null
+                    || srcImage == 0L
+                    || dstBuffer == 0L
+                    || width <= 0
+                    || height <= 0
+                    || mipLevels <= 0) {
                 return;
             }
             try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -142,8 +156,14 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
 
         @Override
         public void copyImageSingleMipToBuffer(
-                long srcImage, int srcLayout, long dstBuffer, long dstOffset,
-                int mipLevel, int mipW, int mipH, int aspectMask) {
+                long srcImage,
+                int srcLayout,
+                long dstBuffer,
+                long dstOffset,
+                int mipLevel,
+                int mipW,
+                int mipH,
+                int aspectMask) {
             if (cmd == null || srcImage == 0L || dstBuffer == 0L || mipW <= 0 || mipH <= 0) {
                 return;
             }
@@ -151,7 +171,11 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
                 VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack);
                 VkBufferImageCopy r = region.get(0);
                 r.bufferOffset(dstOffset).bufferRowLength(0).bufferImageHeight(0);
-                r.imageSubresource().aspectMask(aspectMask).mipLevel(mipLevel).baseArrayLayer(0).layerCount(1);
+                r.imageSubresource()
+                        .aspectMask(aspectMask)
+                        .mipLevel(mipLevel)
+                        .baseArrayLayer(0)
+                        .layerCount(1);
                 r.imageOffset().set(0, 0, 0);
                 r.imageExtent().set(mipW, mipH, 1);
                 VK10.vkCmdCopyImageToBuffer(cmd, srcImage, srcLayout, dstBuffer, region);
@@ -173,8 +197,7 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
             CaptureSession session,
             ViewportSizing sizing,
             ComputeOutputTarget target,
-            CopyRecorder copyRecorder
-    ) {
+            CopyRecorder copyRecorder) {
         this.session = Objects.requireNonNull(session, "session");
         this.sizing = Objects.requireNonNull(sizing, "sizing");
         this.target = Objects.requireNonNull(target, "target");
@@ -194,8 +217,7 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
             boolean begin,
             boolean isHand,
             RuntimeResourceStateTracker tracker,
-            RenderGraphCommandSink sink
-    ) {
+            RenderGraphCommandSink sink) {
         if (session == null || copyRecorder == null || sizing == null || target == null) {
             return;
         }
@@ -206,13 +228,19 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
         if (req.preset() == CapturePreset.PROFILE_ONLY) {
             if (!begin && !isHand && "phase2_tile_scatter".equals(passId)) {
                 session.markPhase2Executed();
-            } else if (begin && isHand && req.includeHand() && "present_transition".equals(passId)) {
+            } else if (begin
+                    && isHand
+                    && req.includeHand()
+                    && "present_transition".equals(passId)) {
                 session.markHandCaptured();
             }
             return;
         }
         if (req.preset() == CapturePreset.RAW_SLICE) {
-            if ((!isHand || req.includeHand()) && !begin && !session.hasRawSlice() && passId.equals(req.rawSlicePassId())) {
+            if ((!isHand || req.includeHand())
+                    && !begin
+                    && !session.hasRawSlice()
+                    && passId.equals(req.rawSlicePassId())) {
                 if (req.rawSliceResource() != null) {
                     captureRawSlice(req, tracker, sink);
                 }
@@ -232,14 +260,19 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
             } else if (begin && "present_transition".equals(passId)) {
                 session.markHandCaptured();
                 captureColorAndDepthStage(CaptureStage.AFTER_HAND, tracker, sink);
-                captureHandBuffers(new EngineGraphResource[]{EngineGraphResource.DIAG_COUNTERS}, tracker, sink);
+                captureHandBuffers(
+                        new EngineGraphResource[] {EngineGraphResource.DIAG_COUNTERS},
+                        tracker,
+                        sink);
             }
             return;
         }
 
         boolean stageStrip = req.preset() == CapturePreset.STAGE_STRIP;
         if (begin) {
-            if (stageStrip && "blit_voxel".equals(passId) && !session.hasStageColor(CaptureStage.AFTER_SEED)) {
+            if (stageStrip
+                    && "blit_voxel".equals(passId)
+                    && !session.hasStageColor(CaptureStage.AFTER_SEED)) {
                 captureColorAndDepthStage(CaptureStage.AFTER_SEED, tracker, sink);
             } else if ("present_transition".equals(passId)) {
                 if (!session.hasStageColor(CaptureStage.AFTER_TRANSLUCENT)) {
@@ -297,15 +330,12 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
                     captureHiZPyramid(tracker, sink);
                 }
             }
-            default -> { }
+            default -> {}
         }
     }
 
     private void capturePhaseBuffers(
-            boolean isPhase1,
-            RuntimeResourceStateTracker tracker,
-            RenderGraphCommandSink sink
-    ) {
+            boolean isPhase1, RuntimeResourceStateTracker tracker, RenderGraphCommandSink sink) {
         RuntimeResourceStateTracker.ResourceHandleTable handles = sink.handleTable();
         for (EngineGraphResource res : PHASE_COUNTER_BUFFERS) {
             long byteSize = res.computeByteSize(sizing);
@@ -313,9 +343,10 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
             if (byteSize <= 0L || srcHandle == 0L) {
                 continue;
             }
-            CaptureStagingPool.StagingBuffer staging = isPhase1
-                    ? session.acquirePhase1BufferStaging(res, byteSize, stagingPool)
-                    : session.acquirePhase2BufferStaging(res, byteSize, stagingPool);
+            CaptureStagingPool.StagingBuffer staging =
+                    isPhase1
+                            ? session.acquirePhase1BufferStaging(res, byteSize, stagingPool)
+                            : session.acquirePhase2BufferStaging(res, byteSize, stagingPool);
             tracker.emitBufferReadbackPreBarrier(sink, handles, res);
             copyRecorder.copyBuffer(srcHandle, 0L, staging.bufferHandle(), 0L, byteSize);
         }
@@ -324,8 +355,7 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
     private void captureHandBuffers(
             EngineGraphResource[] resources,
             RuntimeResourceStateTracker tracker,
-            RenderGraphCommandSink sink
-    ) {
+            RenderGraphCommandSink sink) {
         RuntimeResourceStateTracker.ResourceHandleTable handles = sink.handleTable();
         for (EngineGraphResource res : resources) {
             long byteSize = res.computeByteSize(sizing);
@@ -333,18 +363,17 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
             if (byteSize <= 0L || srcHandle == 0L) {
                 continue;
             }
-            CaptureStagingPool.StagingBuffer staging = session.acquireHandBufferStaging(res, byteSize, stagingPool);
+            CaptureStagingPool.StagingBuffer staging =
+                    session.acquireHandBufferStaging(res, byteSize, stagingPool);
             tracker.emitBufferReadbackPreBarrier(sink, handles, res);
             copyRecorder.copyBuffer(srcHandle, 0L, staging.bufferHandle(), 0L, byteSize);
         }
     }
 
     private void captureColorAndDepthStage(
-            CaptureStage stage,
-            RuntimeResourceStateTracker tracker,
-            RenderGraphCommandSink sink
-    ) {
-        int colorBpp = target.colorPrecision() == ComputeOutputTarget.ColorPrecision.HDR_RGBA16F ? 8 : 4;
+            CaptureStage stage, RuntimeResourceStateTracker tracker, RenderGraphCommandSink sink) {
+        int colorBpp =
+                target.colorPrecision() == ComputeOutputTarget.ColorPrecision.HDR_RGBA16F ? 8 : 4;
         long colorBytes = (long) sizing.width() * sizing.height() * colorBpp;
         long depthBytes = (long) sizing.width() * sizing.height() * Float.BYTES;
 
@@ -366,19 +395,22 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
                 sink);
     }
 
-    private void captureVisBuffer(RuntimeResourceStateTracker tracker, RenderGraphCommandSink sink) {
+    private void captureVisBuffer(
+            RuntimeResourceStateTracker tracker, RenderGraphCommandSink sink) {
         RuntimeResourceStateTracker.ResourceHandleTable handles = sink.handleTable();
         long srcHandle = handles.handle(EngineGraphResource.VIS_BUFFER.ordinal());
         long byteSize = sizing.visBufferBytes();
         if (srcHandle == 0L || byteSize <= 0L) {
             return;
         }
-        CaptureStagingPool.StagingBuffer staging = session.acquireVisBufferStaging(byteSize, stagingPool);
+        CaptureStagingPool.StagingBuffer staging =
+                session.acquireVisBufferStaging(byteSize, stagingPool);
         tracker.emitBufferReadbackPreBarrier(sink, handles, EngineGraphResource.VIS_BUFFER);
         copyRecorder.copyBuffer(srcHandle, 0L, staging.bufferHandle(), 0L, byteSize);
     }
 
-    private void captureHiZPyramid(RuntimeResourceStateTracker tracker, RenderGraphCommandSink sink) {
+    private void captureHiZPyramid(
+            RuntimeResourceStateTracker tracker, RenderGraphCommandSink sink) {
         int mips = sizing.hiZMipCount();
         long totalBytes = computeMipChainBytes(sizing.width(), sizing.height(), mips, Float.BYTES);
         captureImageResource(
@@ -392,10 +424,7 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
     }
 
     private void captureRawSlice(
-            CaptureRequest req,
-            RuntimeResourceStateTracker tracker,
-            RenderGraphCommandSink sink
-    ) {
+            CaptureRequest req, RuntimeResourceStateTracker tracker, RenderGraphCommandSink sink) {
         EngineGraphResource res = req.rawSliceResource();
         RuntimeResourceStateTracker.ResourceHandleTable handles = sink.handleTable();
         long srcHandle = handles.handle(res.ordinal());
@@ -408,16 +437,18 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
             if (offset < 0L || (fullSize > 0L && offset >= fullSize)) {
                 return;
             }
-            long len = req.rawSliceByteLength() > 0L
-                    ? req.rawSliceByteLength()
-                    : (fullSize > 0L ? fullSize - offset : 0L);
+            long len =
+                    req.rawSliceByteLength() > 0L
+                            ? req.rawSliceByteLength()
+                            : (fullSize > 0L ? fullSize - offset : 0L);
             if (fullSize > 0L) {
                 len = Math.min(len, fullSize - offset);
             }
             if (len <= 0L) {
                 return;
             }
-            CaptureStagingPool.StagingBuffer staging = session.acquireRawSliceStaging(len, stagingPool);
+            CaptureStagingPool.StagingBuffer staging =
+                    session.acquireRawSliceStaging(len, stagingPool);
             tracker.emitBufferReadbackPreBarrier(sink, handles, res);
             copyRecorder.copyBuffer(srcHandle, offset, staging.bufferHandle(), 0L, len);
         } else {
@@ -425,9 +456,13 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
             int bpp = resolveImageBytesPerTexel(res, target.colorPrecision());
             long totalBytes = computeMipChainBytes(sizing.width(), sizing.height(), mips, bpp);
             captureImageResource(
-                    res, mips, bpp, totalBytes,
+                    res,
+                    mips,
+                    bpp,
+                    totalBytes,
                     () -> session.acquireRawSliceStaging(totalBytes, stagingPool),
-                    tracker, sink);
+                    tracker,
+                    sink);
         }
     }
 
@@ -443,10 +478,12 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
                     VK10.VK_FORMAT_R32G32_SFLOAT,
                     VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
                     VK10.VK_FORMAT_R16G16B16A16_UNORM,
-                    VK10.VK_FORMAT_R16G16B16A16_UINT -> 8;
+                    VK10.VK_FORMAT_R16G16B16A16_UINT ->
+                    8;
             case VK10.VK_FORMAT_R32G32B32A32_SFLOAT,
                     VK10.VK_FORMAT_R32G32B32A32_UINT,
-                    VK10.VK_FORMAT_R32G32B32A32_SINT -> 16;
+                    VK10.VK_FORMAT_R32G32B32A32_SINT ->
+                    16;
             default -> 4;
         };
     }
@@ -454,8 +491,7 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
     private void captureExtraSlices(
             List<CaptureRequest.BufferSliceSpec> slices,
             RuntimeResourceStateTracker tracker,
-            RenderGraphCommandSink sink
-    ) {
+            RenderGraphCommandSink sink) {
         RuntimeResourceStateTracker.ResourceHandleTable handles = sink.handleTable();
         for (CaptureRequest.BufferSliceSpec spec : slices) {
             EngineGraphResource res = spec.resource();
@@ -492,8 +528,7 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
             long totalBytes,
             Supplier<CaptureStagingPool.StagingBuffer> stagingSupplier,
             RuntimeResourceStateTracker tracker,
-            RenderGraphCommandSink sink
-    ) {
+            RenderGraphCommandSink sink) {
         RuntimeResourceStateTracker.ResourceHandleTable handles = sink.handleTable();
         int ord = res.ordinal();
         long srcHandle = handles.handle(ord);
@@ -517,14 +552,19 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
                 mipLevels,
                 bytesPerTexel,
                 handles.aspectMask(ord));
-        tracker.restoreImageAfterReadback(sink, handles, res, prevLayout, prevStage, prevAccess, prevWasWrite);
+        tracker.restoreImageAfterReadback(
+                sink, handles, res, prevLayout, prevStage, prevAccess, prevWasWrite);
     }
 
     /** Computes tightly-packed byte count across {@code mipLevels} of a 2D image. */
-    public static long computeMipChainBytes(int width, int height, int mipLevels, int bytesPerTexel) {
+    public static long computeMipChainBytes(
+            int width, int height, int mipLevels, int bytesPerTexel) {
         long total = 0L;
         for (int m = 0; m < mipLevels; m++) {
-            total += (long) ViewportSizing.mipDim(width, m) * ViewportSizing.mipDim(height, m) * bytesPerTexel;
+            total +=
+                    (long) ViewportSizing.mipDim(width, m)
+                            * ViewportSizing.mipDim(height, m)
+                            * bytesPerTexel;
         }
         return total;
     }

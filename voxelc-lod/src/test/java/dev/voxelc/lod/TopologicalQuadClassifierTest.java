@@ -1,25 +1,27 @@
 package dev.voxelc.lod;
 
-import dev.voxelc.testutil.AllocationAssertions;
-import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.voxelc.testutil.AllocationAssertions;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
 /**
- * L0/L2 tests for {@link Stream1SectionScratch} (2.2 KB L1 core bitsets) and
- * {@link TopologicalQuadClassifier} 18^3 SWAR exterior-air flood-fill &amp; conservative 2-shell erosion.
+ * L0/L2 tests for {@link Stream1SectionScratch} (2.2 KB L1 core bitsets) and {@link
+ * TopologicalQuadClassifier} 18^3 SWAR exterior-air flood-fill &amp; conservative 2-shell erosion.
  */
 final class TopologicalQuadClassifierTest {
 
     @Test
     void stream1SectionScratchCoreSwarFootprintFitsTwoPointTwoKilobytesL1() {
         Stream1SectionScratch scratch = new Stream1SectionScratch();
-        assertTrue(scratch.coreSwarBitsetBytes() <= 2_304,
+        assertTrue(
+                scratch.coreSwarBitsetBytes() <= 2_304,
                 "3x long[92] SWAR 18^3 occupancy/air/canopy bitsets must fit <= 2.2 KB L1, got "
-                        + scratch.coreSwarBitsetBytes() + " B");
+                        + scratch.coreSwarBitsetBytes()
+                        + " B");
     }
 
     @Test
@@ -41,16 +43,20 @@ final class TopologicalQuadClassifierTest {
         TopologicalQuadClassifier.floodFillExteriorAir(scratch);
 
         // Sealed cavity interior cells must NOT be exterior-reachable.
-        assertTrue(TopologicalQuadClassifier.isSealedCavityCell(scratch, 4, 4, 4),
+        assertTrue(
+                TopologicalQuadClassifier.isSealedCavityCell(scratch, 4, 4, 4),
                 "Sealed vault interior must be flagged as SEALED (culled at 0m)");
         assertFalse(TopologicalQuadClassifier.isExteriorReachable(scratch, 3, 3, 3));
 
-        // Open a 1-block louver/stair/hopper shaft at (6, 4, 4) connecting the interior cavity to exterior air.
+        // Open a 1-block louver/stair/hopper shaft at (6, 4, 4) connecting the interior cavity to
+        // exterior air.
         scratch.clearSolid(6, 4, 4);
         TopologicalQuadClassifier.floodFillExteriorAir(scratch);
 
-        // Open courtyard / pipe / louver / hopper interior must become 100% EXTERIOR (0 false holes).
-        assertTrue(TopologicalQuadClassifier.isExteriorReachable(scratch, 4, 4, 4),
+        // Open courtyard / pipe / louver / hopper interior must become 100% EXTERIOR (0 false
+        // holes).
+        assertTrue(
+                TopologicalQuadClassifier.isExteriorReachable(scratch, 4, 4, 4),
                 "Open vault with 1-cell louver must flood cleanly to EXTERIOR");
         assertFalse(TopologicalQuadClassifier.isSealedCavityCell(scratch, 3, 5, 3));
     }
@@ -84,7 +90,9 @@ final class TopologicalQuadClassifierTest {
                 },
                 "TopologicalQuadClassifier.swarFloodAndTwoShell");
         long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
-        assertTrue(elapsedMs < 2_000L, "1500x SWAR flood+erode should finish well under 2s, took " + elapsedMs + "ms");
+        assertTrue(
+                elapsedMs < 2_000L,
+                "1500x SWAR flood+erode should finish well under 2s, took " + elapsedMs + "ms");
     }
 
     @Test

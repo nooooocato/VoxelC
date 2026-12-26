@@ -5,8 +5,8 @@ import java.util.Arrays;
 import java.util.HashMap;
 
 /**
- * Content-addressed refcounted deduplication index for immutable {@code LOD >= 1} {@code BIOME_PALETTE}
- * slots in {@link VmaRegionArena}.
+ * Content-addressed refcounted deduplication index for immutable {@code LOD >= 1} {@code
+ * BIOME_PALETTE} slots in {@link VmaRegionArena}.
  *
  * <p>All sections decoded from the same {@code 256 m} {@code pyramid_v5} page share one identical
  * biome palette; deduplicating them shrinks 128-chunk horizon {@code BIOME_PALETTE} usage from
@@ -44,7 +44,10 @@ final class BiomePaletteDedupIndex {
         }
     }
 
-    /** Zero-allocation lookup probe matching {@link PaletteKey} directly against a {@link ByteBuffer}. */
+    /**
+     * Zero-allocation lookup probe matching {@link PaletteKey} directly against a {@link
+     * ByteBuffer}.
+     */
     private static final class BufferProbe {
         private ByteBuffer buf;
         private byte[] arr;
@@ -81,7 +84,8 @@ final class BiomePaletteDedupIndex {
             }
             byte[] keyBytes = key.bytes;
             if (this.arr != null) {
-                return Arrays.equals(this.arr, this.pos, this.pos + this.len, keyBytes, 0, keyBytes.length);
+                return Arrays.equals(
+                        this.arr, this.pos, this.pos + this.len, keyBytes, 0, keyBytes.length);
             }
             for (int i = 0; i < this.len; i++) {
                 if (this.buf.get(this.pos + i) != keyBytes[i]) {
@@ -146,7 +150,10 @@ final class BiomePaletteDedupIndex {
 
     /** Registers a freshly allocated {@code BIOME_PALETTE} slot with {@code refCount = 1}. */
     void registerNewSlot(int slot, ByteBuffer paletteBuf) {
-        if (slot < 0 || slot >= refCounts.length || paletteBuf == null || paletteBuf.remaining() <= 0) {
+        if (slot < 0
+                || slot >= refCounts.length
+                || paletteBuf == null
+                || paletteBuf.remaining() <= 0) {
             return;
         }
         int pos = paletteBuf.position();
@@ -177,8 +184,8 @@ final class BiomePaletteDedupIndex {
      * Releases one reference to {@code slot}.
      *
      * @return {@code true} if the caller must free {@code slot} (either unshared {@code LOD 0} slot
-     *         or shared slot whose refcount just reached {@code 0}); {@code false} if other active
-     *         sections still reference {@code slot}
+     *     or shared slot whose refcount just reached {@code 0}); {@code false} if other active
+     *     sections still reference {@code slot}
      */
     boolean releaseSlot(int slot) {
         if (slot < 0 || slot >= refCounts.length || refCounts[slot] <= 0) {
@@ -196,7 +203,10 @@ final class BiomePaletteDedupIndex {
         return true;
     }
 
-    /** Returns {@code true} if evicting a section using {@code slot} will immediately reclaim a VRAM slot. */
+    /**
+     * Returns {@code true} if evicting a section using {@code slot} will immediately reclaim a VRAM
+     * slot.
+     */
     boolean willReclaimOnRelease(int slot) {
         return slot < 0 || slot >= refCounts.length || refCounts[slot] <= 1;
     }

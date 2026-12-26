@@ -12,7 +12,6 @@ import io.github.refux.slang.MatrixLayout;
 import io.github.refux.slang.OptimizationLevel;
 import io.github.refux.slang.Session;
 import io.github.refux.slang.SlangFileSystem;
-
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -87,7 +86,8 @@ final class SlangSessionPool implements AutoCloseable {
 
     @FunctionalInterface
     interface SessionFactory {
-        Session create(ShaderCompileOptions options, SlangFileSystem fileSystem, List<String> diagnostics);
+        Session create(
+                ShaderCompileOptions options, SlangFileSystem fileSystem, List<String> diagnostics);
     }
 
     private static final class Bucket {
@@ -148,7 +148,8 @@ final class SlangSessionPool implements AutoCloseable {
                         bucket.wait();
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
-                        throw new IllegalStateException("Interrupted while waiting for a Slang session", e);
+                        throw new IllegalStateException(
+                                "Interrupted while waiting for a Slang session", e);
                     }
                 }
             }
@@ -163,8 +164,11 @@ final class SlangSessionPool implements AutoCloseable {
                 try {
                     List<String> diagnostics = Collections.synchronizedList(new ArrayList<>());
                     SlangFileSystem fs = fileSystemFactory.apply(options.overlay());
-                    PooledSession fresh = new PooledSession(
-                            sessionFactory.create(options, fs, diagnostics), diagnostics, createGen);
+                    PooledSession fresh =
+                            new PooledSession(
+                                    sessionFactory.create(options, fs, diagnostics),
+                                    diagnostics,
+                                    createGen);
                     return new Lease(key, fresh);
                 } catch (Throwable t) {
                     synchronized (bucket) {
@@ -184,7 +188,8 @@ final class SlangSessionPool implements AutoCloseable {
             shouldClose = true;
         } else {
             synchronized (bucket) {
-                if (closed || pooled.generation() != poolGeneration.get()
+                if (closed
+                        || pooled.generation() != poolGeneration.get()
                         || bucket.idle.size() >= MAX_SESSIONS_PER_CONFIG) {
                     bucket.created = Math.max(0, bucket.created - 1);
                     shouldClose = true;
@@ -219,13 +224,17 @@ final class SlangSessionPool implements AutoCloseable {
             ShaderCompileOptions options,
             SlangFileSystem fileSystem,
             List<String> diagnostics) {
-        var builder = globalSession.newSession()
-                .target(toRefuxTarget(options.target()), targetOpts -> targetOpts.profile(options.profile()))
-                .matrixLayout(toRefuxMatrixLayout(options.matrixLayout()))
-                .optimization(toRefuxOptLevel(options.optimizationLevel()))
-                .searchPath(Path.of("."))
-                .fileSystem(fileSystem)
-                .onDiagnostics(diagnostics::add);
+        var builder =
+                globalSession
+                        .newSession()
+                        .target(
+                                toRefuxTarget(options.target()),
+                                targetOpts -> targetOpts.profile(options.profile()))
+                        .matrixLayout(toRefuxMatrixLayout(options.matrixLayout()))
+                        .optimization(toRefuxOptLevel(options.optimizationLevel()))
+                        .searchPath(Path.of("."))
+                        .fileSystem(fileSystem)
+                        .onDiagnostics(diagnostics::add);
         for (String capability : options.capabilities()) {
             builder.capability(capability);
         }

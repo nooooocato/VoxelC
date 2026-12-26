@@ -15,7 +15,8 @@ import net.minecraft.client.Minecraft;
 /**
  * Minecraft 26.3 implementation of {@link HostClientPort}, deriving viewport dimensions exclusively
  * from {@code mainRenderTarget.width / height} and reporting {@code 0x0} whenever the host window
- * is iconified ({@code Window.isIconified()}) so VoxelC never clamps minimized windows to {@code 1x1}.
+ * is iconified ({@code Window.isIconified()}) so VoxelC never clamps minimized windows to {@code
+ * 1x1}.
  */
 public final class MinecraftHostClientPort implements HostClientPort {
 
@@ -26,11 +27,11 @@ public final class MinecraftHostClientPort implements HostClientPort {
     private final Consumer<float[]> projectionConsumer;
     private final Supplier<List<String>> debugLinesSupplier;
 
-    /** Creates a live Minecraft 26.3 {@link HostClientPort} reading directly from {@link Minecraft}. */
+    /**
+     * Creates a live Minecraft 26.3 {@link HostClientPort} reading directly from {@link Minecraft}.
+     */
     public static MinecraftHostClientPort createLive(
-            Consumer<float[]> projectionConsumer,
-            Supplier<List<String>> debugLinesSupplier
-    ) {
+            Consumer<float[]> projectionConsumer, Supplier<List<String>> debugLinesSupplier) {
         return new MinecraftHostClientPort(
                 () -> {
                     Minecraft mc = Minecraft.getInstance();
@@ -55,8 +56,7 @@ public final class MinecraftHostClientPort implements HostClientPort {
                     }
                 },
                 projectionConsumer,
-                debugLinesSupplier
-        );
+                debugLinesSupplier);
     }
 
     /** Creates an injectable {@link MinecraftHostClientPort} for headless unit testing. */
@@ -66,11 +66,12 @@ public final class MinecraftHostClientPort implements HostClientPort {
             IntSupplier mainTargetHeightSupplier,
             Supplier<Optional<Path>> gameDirSupplier,
             Consumer<float[]> projectionConsumer,
-            Supplier<List<String>> debugLinesSupplier
-    ) {
+            Supplier<List<String>> debugLinesSupplier) {
         this.iconifiedSupplier = Objects.requireNonNull(iconifiedSupplier, "iconifiedSupplier");
-        this.mainTargetWidthSupplier = Objects.requireNonNull(mainTargetWidthSupplier, "mainTargetWidthSupplier");
-        this.mainTargetHeightSupplier = Objects.requireNonNull(mainTargetHeightSupplier, "mainTargetHeightSupplier");
+        this.mainTargetWidthSupplier =
+                Objects.requireNonNull(mainTargetWidthSupplier, "mainTargetWidthSupplier");
+        this.mainTargetHeightSupplier =
+                Objects.requireNonNull(mainTargetHeightSupplier, "mainTargetHeightSupplier");
         this.gameDirSupplier = Objects.requireNonNull(gameDirSupplier, "gameDirSupplier");
         this.projectionConsumer = Objects.requireNonNull(projectionConsumer, "projectionConsumer");
         this.debugLinesSupplier = Objects.requireNonNull(debugLinesSupplier, "debugLinesSupplier");
@@ -79,7 +80,9 @@ public final class MinecraftHostClientPort implements HostClientPort {
     private static RenderTarget resolveMainTarget() {
         try {
             Minecraft mc = Minecraft.getInstance();
-            return (mc != null && mc.gameRenderer != null) ? mc.gameRenderer.mainRenderTarget() : null;
+            return (mc != null && mc.gameRenderer != null)
+                    ? mc.gameRenderer.mainRenderTarget()
+                    : null;
         } catch (Throwable _) {
             return null;
         }

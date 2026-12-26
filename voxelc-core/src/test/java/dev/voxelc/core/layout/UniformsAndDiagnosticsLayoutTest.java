@@ -1,14 +1,13 @@
 package dev.voxelc.core.layout;
 
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import org.junit.jupiter.api.Test;
 
 class UniformsAndDiagnosticsLayoutTest {
 
@@ -40,19 +39,21 @@ class UniformsAndDiagnosticsLayoutTest {
         planes[0] = 1f;
         planes[23] = -5f;
 
-        FrameUniformsLayout.FrameUniforms uniforms = FrameUniformsLayout.FrameUniforms.builder()
-                .camRelViewProj(mat)
-                .frustumPlanes(planes)
-                .cameraSection(10, 4, -8, 16_384)
-                .cameraFrac(3.5f, 12.25f, 0.0f, 512.0f)
-                .viewport(1920, 1080, 60, 34)
-                .binningAndDebug(2_097_152, 5, 1, FrameUniformsLayout.MAX_RASTER_QUADS)
-                .timingAndClip(12.5f, 0.05f, 0.15f, 10_240.0f)
-                .hiZ(1, 8, 1920, 1080)
-                .microThresholds(24, 12)
-                .build();
+        FrameUniformsLayout.FrameUniforms uniforms =
+                FrameUniformsLayout.FrameUniforms.builder()
+                        .camRelViewProj(mat)
+                        .frustumPlanes(planes)
+                        .cameraSection(10, 4, -8, 16_384)
+                        .cameraFrac(3.5f, 12.25f, 0.0f, 512.0f)
+                        .viewport(1920, 1080, 60, 34)
+                        .binningAndDebug(2_097_152, 5, 1, FrameUniformsLayout.MAX_RASTER_QUADS)
+                        .timingAndClip(12.5f, 0.05f, 0.15f, 10_240.0f)
+                        .hiZ(1, 8, 1920, 1080)
+                        .microThresholds(24, 12)
+                        .build();
 
-        ByteBuffer buf = ByteBuffer.allocate(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer buf =
+                ByteBuffer.allocate(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         FrameUniformsLayout.writeTo(uniforms, buf, 0);
         assertEquals(1.0f, buf.getFloat(0));
         assertEquals(-5.0f, buf.getFloat(64 + 23 * 4));
@@ -63,24 +64,27 @@ class UniformsAndDiagnosticsLayoutTest {
         assertEquals(12, buf.getInt(FrameUniformsLayout.OFFSET_TUNING_PARAMS + 4));
         assertEquals(uniforms, FrameUniformsLayout.readFrom(buf, 0));
 
-        // tuningParams.z (lodFocalGain float bits) and tuningParams.w (dither band + master LOD flags)
+        // tuningParams.z (lodFocalGain float bits) and tuningParams.w (dither band + master LOD
+        // flags)
         int lodFocalGainBits = FrameUniformsLayout.packLodFocalGain(1.5f);
-        int lodParams = ((FrameUniformsLayout.DEFAULT_DITHER_HALF_BAND_METERS & 0xFF) << 16)
-                | ((FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL & 0xFF) << 24);
+        int lodParams =
+                ((FrameUniformsLayout.DEFAULT_DITHER_HALF_BAND_METERS & 0xFF) << 16)
+                        | ((FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL & 0xFF) << 24);
         assertEquals(1.5f, FrameUniformsLayout.decodeLodFocalGain(lodFocalGainBits), 1e-6f);
         assertEquals(FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL, (lodParams >>> 24) & 0xFF);
 
-        FrameUniformsLayout.FrameUniforms lodUniforms = FrameUniformsLayout.FrameUniforms.builder()
-                .camRelViewProj(mat)
-                .frustumPlanes(planes)
-                .cameraSection(10, 4, -8, 16_384)
-                .cameraFrac(3.5f, 12.25f, 0.0f, 512.0f)
-                .viewport(1920, 1080, 60, 34)
-                .binningAndDebug(2_097_152, 5, 1, FrameUniformsLayout.MAX_RASTER_QUADS)
-                .timingAndClip(12.5f, 0.05f, 0.15f, 10_240.0f)
-                .hiZ(1, 8, 1920, 1080)
-                .lodTuning(24, 12, lodFocalGainBits, lodParams)
-                .build();
+        FrameUniformsLayout.FrameUniforms lodUniforms =
+                FrameUniformsLayout.FrameUniforms.builder()
+                        .camRelViewProj(mat)
+                        .frustumPlanes(planes)
+                        .cameraSection(10, 4, -8, 16_384)
+                        .cameraFrac(3.5f, 12.25f, 0.0f, 512.0f)
+                        .viewport(1920, 1080, 60, 34)
+                        .binningAndDebug(2_097_152, 5, 1, FrameUniformsLayout.MAX_RASTER_QUADS)
+                        .timingAndClip(12.5f, 0.05f, 0.15f, 10_240.0f)
+                        .hiZ(1, 8, 1920, 1080)
+                        .lodTuning(24, 12, lodFocalGainBits, lodParams)
+                        .build();
         FrameUniformsLayout.writeTo(lodUniforms, buf, 0);
         assertEquals(lodFocalGainBits, buf.getInt(FrameUniformsLayout.OFFSET_TUNING_PARAMS + 8));
         assertEquals(lodParams, buf.getInt(FrameUniformsLayout.OFFSET_TUNING_PARAMS + 12));
@@ -90,26 +94,35 @@ class UniformsAndDiagnosticsLayoutTest {
         assertEquals(2, buf.getInt(FrameUniformsLayout.OFFSET_HIZ_PARAMS));
 
         // Overflow checks (22-bit ABI ownerSlot cap + MAX_RASTER_QUADS)
-        assertThrows(IllegalArgumentException.class, () -> FrameUniformsLayout.FrameUniforms.builder()
-                .camRelViewProj(mat).frustumPlanes(planes)
-                .cameraSection(0, 0, 0, PrimId.ABI_MAX_OWNER_SLOTS + 1)
-                .cameraFrac(0f, 0f, 0f, 256f)
-                .viewport(1920, 1080, 60, 34)
-                .binningAndDebug(2_097_152, 5, 0, 2_097_152)
-                .timingAndClip(0f, 0.05f, 0.15f, 4096f)
-                .hiZ(0, 1, 1920, 1080)
-                .microThresholds(16, 8)
-                .build());
-        assertThrows(IllegalArgumentException.class, () -> FrameUniformsLayout.FrameUniforms.builder()
-                .camRelViewProj(mat).frustumPlanes(planes)
-                .cameraSection(0, 0, 0, 100)
-                .cameraFrac(0f, 0f, 0f, 256f)
-                .viewport(1920, 1080, 60, 34)
-                .binningAndDebug(2_097_152, 5, 0, FrameUniformsLayout.MAX_RASTER_QUADS + 1)
-                .timingAndClip(0f, 0.05f, 0.15f, 4096f)
-                .hiZ(0, 1, 1920, 1080)
-                .microThresholds(16, 8)
-                .build());
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        FrameUniformsLayout.FrameUniforms.builder()
+                                .camRelViewProj(mat)
+                                .frustumPlanes(planes)
+                                .cameraSection(0, 0, 0, PrimId.ABI_MAX_OWNER_SLOTS + 1)
+                                .cameraFrac(0f, 0f, 0f, 256f)
+                                .viewport(1920, 1080, 60, 34)
+                                .binningAndDebug(2_097_152, 5, 0, 2_097_152)
+                                .timingAndClip(0f, 0.05f, 0.15f, 4096f)
+                                .hiZ(0, 1, 1920, 1080)
+                                .microThresholds(16, 8)
+                                .build());
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        FrameUniformsLayout.FrameUniforms.builder()
+                                .camRelViewProj(mat)
+                                .frustumPlanes(planes)
+                                .cameraSection(0, 0, 0, 100)
+                                .cameraFrac(0f, 0f, 0f, 256f)
+                                .viewport(1920, 1080, 60, 34)
+                                .binningAndDebug(
+                                        2_097_152, 5, 0, FrameUniformsLayout.MAX_RASTER_QUADS + 1)
+                                .timingAndClip(0f, 0.05f, 0.15f, 4096f)
+                                .hiZ(0, 1, 1920, 1080)
+                                .microThresholds(16, 8)
+                                .build());
     }
 
     @Test
@@ -122,8 +135,10 @@ class UniformsAndDiagnosticsLayoutTest {
         assertEquals(48, ShadingUniformsLayout.OFFSET_SHADE_XY);
         assertEquals(64, ShadingUniformsLayout.OFFSET_SHADE_Z_AND_DEPTH);
 
-        ShadingUniformsLayout.ShadingUniforms defaults = ShadingUniformsLayout.vanillaOverworldDefaults();
-        ByteBuffer buf = ByteBuffer.allocate(ShadingUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ShadingUniformsLayout.ShadingUniforms defaults =
+                ShadingUniformsLayout.vanillaOverworldDefaults();
+        ByteBuffer buf =
+                ByteBuffer.allocate(ShadingUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         ShadingUniformsLayout.writeTo(defaults, buf, 0);
 
         assertEquals(0.75f, buf.getFloat(0));
@@ -156,8 +171,9 @@ class UniformsAndDiagnosticsLayoutTest {
         assertEquals(0xFFFFFFFF, GpuDiagnosticCountersLayout.UNSET_SENTINEL);
         assertTrue(GpuDiagnosticCountersLayout.ROUTING_COUNTERS_WIRED);
 
-        ByteBuffer buf = ByteBuffer.allocate(GpuDiagnosticCountersLayout.BYTE_SIZE)
-                .order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer buf =
+                ByteBuffer.allocate(GpuDiagnosticCountersLayout.BYTE_SIZE)
+                        .order(ByteOrder.LITTLE_ENDIAN);
         GpuDiagnosticCountersLayout.writeClearInitialState(buf, 0);
 
         for (int i = 0; i < 20; i++) {
@@ -165,7 +181,8 @@ class UniformsAndDiagnosticsLayoutTest {
             assertEquals(expected, buf.getInt(i * 4));
         }
 
-        GpuDiagnosticCountersLayout.GpuDiagnosticCounters cleared = GpuDiagnosticCountersLayout.readFrom(buf, 0);
+        GpuDiagnosticCountersLayout.GpuDiagnosticCounters cleared =
+                GpuDiagnosticCountersLayout.readFrom(buf, 0);
         assertEquals(0L, cleared.minActiveTileQuads());
         assertFalse(cleared.minActiveTileQuadsMeasured());
         assertEquals(-1, cleared.heaviestTileId());
@@ -189,7 +206,8 @@ class UniformsAndDiagnosticsLayoutTest {
         buf.putInt(GpuDiagnosticCountersLayout.IDX_SUBBLOCK_SLOTS_TESTED * 4, 1_000);
         buf.putInt(GpuDiagnosticCountersLayout.IDX_SUBBLOCK_SLOTS_ACCEPTED * 4, 250);
 
-        GpuDiagnosticCountersLayout.GpuDiagnosticCounters c = GpuDiagnosticCountersLayout.readFrom(buf, 0);
+        GpuDiagnosticCountersLayout.GpuDiagnosticCounters c =
+                GpuDiagnosticCountersLayout.readFrom(buf, 0);
         assertEquals(0, c.heaviestTileId());
         assertTrue(c.heaviestTileIdMeasured());
         assertEquals(12L, c.minActiveTileQuads());
@@ -199,13 +217,18 @@ class UniformsAndDiagnosticsLayoutTest {
         assertEquals(388L, c.tileWorkImbalanceQuads());
         assertEquals(25.0, c.subblockAcceptRatePercent(), 1e-9);
 
-        long expectedBytes = 1920L * 1080L * 48L + 400L * 32L + 50_000L * 12L + 10_000L * 16L + 4096L;
+        long expectedBytes =
+                1920L * 1080L * 48L + 400L * 32L + 50_000L * 12L + 10_000L * 16L + 4096L;
         assertEquals(expectedBytes, c.estimateBandwidthBytes(true, 1920, 1080, 4096L));
         assertEquals(4096L, c.estimateBandwidthBytes(false, 1920, 1080, 4096L));
-        assertEquals((expectedBytes / 1e9) / (2.0 / 1000.0),
-                GpuDiagnosticCountersLayout.estimateBandwidthGbps(expectedBytes, 2.0, 1.5), 1e-9);
+        assertEquals(
+                (expectedBytes / 1e9) / (2.0 / 1000.0),
+                GpuDiagnosticCountersLayout.estimateBandwidthGbps(expectedBytes, 2.0, 1.5),
+                1e-9);
         // 50 us floor when gpuWindowMs < 0.05
-        assertEquals((1_000_000L / 1e9) / (0.05 / 1000.0),
-                GpuDiagnosticCountersLayout.estimateBandwidthGbps(1_000_000L, 0.0, 0.01), 1e-9);
+        assertEquals(
+                (1_000_000L / 1e9) / (0.05 / 1000.0),
+                GpuDiagnosticCountersLayout.estimateBandwidthGbps(1_000_000L, 0.0, 0.01),
+                1e-9);
     }
 }

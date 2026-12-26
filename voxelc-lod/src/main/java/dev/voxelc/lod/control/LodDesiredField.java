@@ -7,39 +7,51 @@ import java.util.Objects;
 
 /**
  * Pure stateless desired-LOD field evaluator ({@code Track L-1a FR-2}):
+ *
  * <ul>
  *   <li>Computes optical ring radii and screen-space error strictly from <b>baseline (non-sprint)
- *       vertical FOV</b> so sprint/speed FOV toggling ({@code 70 deg <-> 80.5 deg}) causes
- *       {@code 0%} ring-tile churn.</li>
+ *       vertical FOV</b> so sprint/speed FOV toggling ({@code 70 deg <-> 80.5 deg}) causes {@code
+ *       0%} ring-tile churn.
  *   <li>Weights node SSE using {@code 1B}'s 2-byte {@code (delta_xz, delta_y)} geometric error
  *       passed through a strictly concave sublinear clamp ({@code cap * d / (d + knee)}) so steep
- *       cliffs refine cleanly while extreme lone spires cannot cause runaway slot blowup.</li>
- *   <li>Folds narrow view-cone Spyglass zoom directly into the desired field (capped at
- *       {@link #MAX_EXTRA_ZOOM_SLOTS} extra zoom slots) while preserving strict {@code 360 deg}
- *       rotational invariance outside the zoom cone.</li>
+ *       cliffs refine cleanly while extreme lone spires cannot cause runaway slot blowup.
+ *   <li>Folds narrow view-cone Spyglass zoom directly into the desired field (capped at {@link
+ *       #MAX_EXTRA_ZOOM_SLOTS} extra zoom slots) while preserving strict {@code 360 deg} rotational
+ *       invariance outside the zoom cone.
  * </ul>
  */
 public final class LodDesiredField {
 
     /** Hard ceiling on extra slots admitted solely due to narrow view-cone Spyglass zoom. */
     public static final int MAX_EXTRA_ZOOM_SLOTS = 4096;
+
     /** Default baseline vertical FOV in degrees (vanilla 70 deg). */
     public static final float DEFAULT_BASELINE_FOV_DEG = 70.0f;
+
     /** Default perceptual screen-space error threshold in pixels. */
     public static final float DEFAULT_ERROR_PX = 1.5f;
-    /** Default half-saturation knee (in meters) for the concave {@code (delta_xz, delta_y)} clamp. */
+
+    /**
+     * Default half-saturation knee (in meters) for the concave {@code (delta_xz, delta_y)} clamp.
+     */
     public static final float DEFAULT_CONCAVE_KNEE_METERS = 2.0f;
+
     /** Default asymptotic ceiling (in meters) for the concave {@code (delta_xz, delta_y)} clamp. */
     public static final float DEFAULT_CONCAVE_CAP_METERS = 4.0f;
+
     /** Default narrow Spyglass zoom cone half-angle in degrees. */
     public static final float DEFAULT_ZOOM_HALF_ANGLE_DEG = 12.0f;
-    /** Minimum effective viewport height ({@code 720 px}) so small dev windows keep realistic concentric LOD rings. */
+
+    /**
+     * Minimum effective viewport height ({@code 720 px}) so small dev windows keep realistic
+     * concentric LOD rings.
+     */
     public static final int MIN_EFFECTIVE_VIEWPORT_HEIGHT = 720;
+
     /** Bounded radial refinement gain per clamped error meter ({@code max +25% at 4 m cap}). */
     private static final double DELTA_DISTANCE_BOOST_PER_METER = 0.0625;
 
-    private LodDesiredField() {
-    }
+    private LodDesiredField() {}
 
     /**
      * Immutable per-frame camera and policy inputs for {@link LodDesiredField}.
@@ -67,11 +79,13 @@ public final class LodDesiredField {
             int minSecY,
             int maxSecY,
             boolean allowFine1m,
-            float clipmapLodScale
-    ) {
+            float clipmapLodScale) {
         public CameraFieldInput {
-            if (!Float.isFinite(baselineFovDeg) || baselineFovDeg <= 1.0f || baselineFovDeg >= 179.0f) {
-                throw new IllegalArgumentException("baselineFovDeg out of (1, 179): " + baselineFovDeg);
+            if (!Float.isFinite(baselineFovDeg)
+                    || baselineFovDeg <= 1.0f
+                    || baselineFovDeg >= 179.0f) {
+                throw new IllegalArgumentException(
+                        "baselineFovDeg out of (1, 179): " + baselineFovDeg);
             }
             if (viewportHeight <= 0) {
                 throw new IllegalArgumentException("viewportHeight must be > 0: " + viewportHeight);
@@ -80,16 +94,19 @@ public final class LodDesiredField {
                 throw new IllegalArgumentException("errorPx must be finite > 0: " + errorPx);
             }
             if (vanillaRdChunks < 1) {
-                throw new IllegalArgumentException("vanillaRdChunks must be >= 1: " + vanillaRdChunks);
+                throw new IllegalArgumentException(
+                        "vanillaRdChunks must be >= 1: " + vanillaRdChunks);
             }
             if (horizonRadiusChunks < 1) {
-                throw new IllegalArgumentException("horizonRadiusChunks must be >= 1: " + horizonRadiusChunks);
+                throw new IllegalArgumentException(
+                        "horizonRadiusChunks must be >= 1: " + horizonRadiusChunks);
             }
             if (maxActiveLod < 1 || maxActiveLod > 4) {
                 throw new IllegalArgumentException("maxActiveLod out of [1..4]: " + maxActiveLod);
             }
             if (maxSecY < minSecY) {
-                throw new IllegalArgumentException("maxSecY < minSecY: " + maxSecY + " < " + minSecY);
+                throw new IllegalArgumentException(
+                        "maxSecY < minSecY: " + maxSecY + " < " + minSecY);
             }
             clipmapLodScale = clampClipmapLodScale(clipmapLodScale);
         }
@@ -115,30 +132,58 @@ public final class LodDesiredField {
                 int minSecY,
                 int maxSecY,
                 boolean allowFine1m) {
-            this(camX, camY, camZ,
-                    lookDirX, lookDirY, lookDirZ,
-                    baselineFovDeg, liveFovDeg,
-                    viewportHeight, errorPx,
-                    vanillaRdChunks, horizonRadiusChunks,
-                    zoomActive, zoomFactor, zoomHalfAngleDeg,
-                    maxActiveLod, minSecY, maxSecY,
-                    allowFine1m, 1.0f);
+            this(
+                    camX,
+                    camY,
+                    camZ,
+                    lookDirX,
+                    lookDirY,
+                    lookDirZ,
+                    baselineFovDeg,
+                    liveFovDeg,
+                    viewportHeight,
+                    errorPx,
+                    vanillaRdChunks,
+                    horizonRadiusChunks,
+                    zoomActive,
+                    zoomFactor,
+                    zoomHalfAngleDeg,
+                    maxActiveLod,
+                    minSecY,
+                    maxSecY,
+                    allowFine1m,
+                    1.0f);
         }
 
         /** Returns a copy with {@code clipmapLodScale} clamped into {@code [0.25, 4.0]}. */
         public CameraFieldInput withClipmapLodScale(float scale) {
             return new CameraFieldInput(
-                    camX, camY, camZ,
-                    lookDirX, lookDirY, lookDirZ,
-                    baselineFovDeg, liveFovDeg,
-                    viewportHeight, errorPx,
-                    vanillaRdChunks, horizonRadiusChunks,
-                    zoomActive, zoomFactor, zoomHalfAngleDeg,
-                    maxActiveLod, minSecY, maxSecY,
-                    allowFine1m, scale);
+                    camX,
+                    camY,
+                    camZ,
+                    lookDirX,
+                    lookDirY,
+                    lookDirZ,
+                    baselineFovDeg,
+                    liveFovDeg,
+                    viewportHeight,
+                    errorPx,
+                    vanillaRdChunks,
+                    horizonRadiusChunks,
+                    zoomActive,
+                    zoomFactor,
+                    zoomHalfAngleDeg,
+                    maxActiveLod,
+                    minSecY,
+                    maxSecY,
+                    allowFine1m,
+                    scale);
         }
 
-        /** Standard factory with Overworld default Y bounds ({@code [-4..19]}), {@code 1.5 px} error, {@code 12 deg} zoom cone, and {@code clipmapLodScale = 1.0f}. */
+        /**
+         * Standard factory with Overworld default Y bounds ({@code [-4..19]}), {@code 1.5 px}
+         * error, {@code 12 deg} zoom cone, and {@code clipmapLodScale = 1.0f}.
+         */
         public static CameraFieldInput standard(
                 double camX,
                 double camY,
@@ -155,13 +200,26 @@ public final class LodDesiredField {
                 float zoomFactor,
                 int maxActiveLod) {
             return new CameraFieldInput(
-                    camX, camY, camZ,
-                    lookDirX, lookDirY, lookDirZ,
-                    baselineFovDeg, liveFovDeg,
-                    viewportHeight, DEFAULT_ERROR_PX,
-                    vanillaRdChunks, horizonRadiusChunks,
-                    zoomActive, zoomFactor, DEFAULT_ZOOM_HALF_ANGLE_DEG,
-                    maxActiveLod, -4, 19, true, 1.0f);
+                    camX,
+                    camY,
+                    camZ,
+                    lookDirX,
+                    lookDirY,
+                    lookDirZ,
+                    baselineFovDeg,
+                    liveFovDeg,
+                    viewportHeight,
+                    DEFAULT_ERROR_PX,
+                    vanillaRdChunks,
+                    horizonRadiusChunks,
+                    zoomActive,
+                    zoomFactor,
+                    DEFAULT_ZOOM_HALF_ANGLE_DEG,
+                    maxActiveLod,
+                    -4,
+                    19,
+                    true,
+                    1.0f);
         }
     }
 
@@ -173,11 +231,14 @@ public final class LodDesiredField {
             double r2Blocks,
             double r3Blocks,
             double rMaxBlocks,
-            double baselineFocalPixelsY
-    ) {
+            double baselineFocalPixelsY) {
         public BaselineRingRadii(
-                double r0Blocks, double r1Fine1mBlocks, double r1Blocks,
-                double r2Blocks, double r3Blocks, double rMaxBlocks) {
+                double r0Blocks,
+                double r1Fine1mBlocks,
+                double r1Blocks,
+                double r2Blocks,
+                double r3Blocks,
+                double rMaxBlocks) {
             this(r0Blocks, r1Fine1mBlocks, r1Blocks, r2Blocks, r3Blocks, rMaxBlocks, 1028.3);
         }
     }
@@ -190,9 +251,7 @@ public final class LodDesiredField {
             double effectiveDeltaMeters,
             double ssePx,
             double nearestDistMeters,
-            double viewRayCosAngle
-    ) {
-    }
+            double viewRayCosAngle) {}
 
     /** Zero-allocation reusable holder for hot-loop {@link #evaluateNodeMetersInto} evaluations. */
     public static final class MutableDesiredNodeResult {
@@ -204,17 +263,31 @@ public final class LodDesiredField {
         public double nearestDistMeters;
         public double viewRayCosAngle;
 
-        /** Materializes an immutable {@link DesiredNodeResult} snapshot only for accepted candidates. */
+        /**
+         * Materializes an immutable {@link DesiredNodeResult} snapshot only for accepted
+         * candidates.
+         */
         public DesiredNodeResult toImmutable() {
             return new DesiredNodeResult(
-                    desiredLod, fine1mDesired, zoomBoosted,
-                    effectiveDeltaMeters, ssePx, nearestDistMeters, viewRayCosAngle);
+                    desiredLod,
+                    fine1mDesired,
+                    zoomBoosted,
+                    effectiveDeltaMeters,
+                    ssePx,
+                    nearestDistMeters,
+                    viewRayCosAngle);
         }
     }
 
-    /** Computes screen-space vertical focal length in pixels strictly from {@code baselineFovDeg} with a {@code 720p} floor. */
+    /**
+     * Computes screen-space vertical focal length in pixels strictly from {@code baselineFovDeg}
+     * with a {@code 720p} floor.
+     */
     public static float baselineFocalPixelsY(int viewportHeight, float baselineFovDeg) {
-        if (viewportHeight <= 0 || !Float.isFinite(baselineFovDeg) || baselineFovDeg <= 1.0f || baselineFovDeg >= 179.0f) {
+        if (viewportHeight <= 0
+                || !Float.isFinite(baselineFovDeg)
+                || baselineFovDeg <= 1.0f
+                || baselineFovDeg >= 179.0f) {
             return 1028.3f;
         }
         int effectiveHeight = Math.max(viewportHeight, MIN_EFFECTIVE_VIEWPORT_HEIGHT);
@@ -237,27 +310,36 @@ public final class LodDesiredField {
         return DEFAULT_CONCAVE_CAP_METERS * (raw / (raw + DEFAULT_CONCAVE_KNEE_METERS));
     }
 
-    /** Decodes {@code 1B} 2-byte {@code (deltaXzU8, deltaYU8)} via {@link VclodV5Codec#decodeDeltaMeters(int)} and applies the concave clamp. */
+    /**
+     * Decodes {@code 1B} 2-byte {@code (deltaXzU8, deltaYU8)} via {@link
+     * VclodV5Codec#decodeDeltaMeters(int)} and applies the concave clamp.
+     */
     public static double concaveClampDeltaU8(int deltaXzU8, int deltaYU8) {
         return concaveClampDeltaMeters(
                 VclodV5Codec.decodeDeltaMeters(deltaXzU8),
                 VclodV5Codec.decodeDeltaMeters(deltaYU8));
     }
 
-    /** Clamps {@code clipmapLodScale} into {@code [0.25, 4.0]} (defaulting non-finite inputs to {@code 1.0}). */
+    /**
+     * Clamps {@code clipmapLodScale} into {@code [0.25, 4.0]} (defaulting non-finite inputs to
+     * {@code 1.0}).
+     */
     public static float clampClipmapLodScale(float scale) {
         return Float.isFinite(scale) ? Math.clamp(scale, 0.25f, 4.0f) : 1.0f;
     }
 
     /**
-     * Computes effective pixel error threshold {@code max(0.25, errorPx) / clamp(clipmapLodScale, 0.25, 4.0)}.
-     * Larger {@code clipmapLodScale} lowers effective pixel error and expands optical detail rings outward.
+     * Computes effective pixel error threshold {@code max(0.25, errorPx) / clamp(clipmapLodScale,
+     * 0.25, 4.0)}. Larger {@code clipmapLodScale} lowers effective pixel error and expands optical
+     * detail rings outward.
      */
     public static double effectiveErrorPx(float errorPx, float clipmapLodScale) {
         return Math.max(0.25, errorPx) / clampClipmapLodScale(clipmapLodScale);
     }
 
-    /** Solves monotone baseline ring outer radii in blocks using strictly {@code baselineFovDeg}. */
+    /**
+     * Solves monotone baseline ring outer radii in blocks using strictly {@code baselineFovDeg}.
+     */
     public static BaselineRingRadii solveBaselineRingRadii(CameraFieldInput input) {
         Objects.requireNonNull(input, "input");
         float fy = baselineFocalPixelsY(input.viewportHeight(), input.baselineFovDeg());
@@ -284,7 +366,10 @@ public final class LodDesiredField {
         return new BaselineRingRadii(r0, r1Fine, r1, r2, r3, rMax, fy);
     }
 
-    /** Evaluates desired LOD and SSE for a node using quantized {@code (deltaXzU8, deltaYU8)} from {@link VclodV5Codec}. */
+    /**
+     * Evaluates desired LOD and SSE for a node using quantized {@code (deltaXzU8, deltaYU8)} from
+     * {@link VclodV5Codec}.
+     */
     public static DesiredNodeResult evaluateNode(
             CameraFieldInput input, long canonicalNodeKey, int deltaXzU8, int deltaYU8) {
         return evaluateNodeMeters(
@@ -294,9 +379,15 @@ public final class LodDesiredField {
                 VclodV5Codec.decodeDeltaMeters(deltaYU8));
     }
 
-    /** Evaluates desired LOD and SSE for a node using raw geometric error meters {@code (deltaXzMeters, deltaYMeters)}. */
+    /**
+     * Evaluates desired LOD and SSE for a node using raw geometric error meters {@code
+     * (deltaXzMeters, deltaYMeters)}.
+     */
     public static DesiredNodeResult evaluateNodeMeters(
-            CameraFieldInput input, long canonicalNodeKey, float deltaXzMeters, float deltaYMeters) {
+            CameraFieldInput input,
+            long canonicalNodeKey,
+            float deltaXzMeters,
+            float deltaYMeters) {
         Objects.requireNonNull(input, "input");
         BaselineRingRadii radii = solveBaselineRingRadii(input);
         return evaluateNodeMeters(input, radii, canonicalNodeKey, deltaXzMeters, deltaYMeters);
@@ -314,7 +405,10 @@ public final class LodDesiredField {
         return out.toImmutable();
     }
 
-    /** Zero-allocation overload populating caller-owned {@code out} with pre-solved {@link BaselineRingRadii}. */
+    /**
+     * Zero-allocation overload populating caller-owned {@code out} with pre-solved {@link
+     * BaselineRingRadii}.
+     */
     public static void evaluateNodeMetersInto(
             CameraFieldInput input,
             BaselineRingRadii radii,
@@ -332,8 +426,14 @@ public final class LodDesiredField {
         double maxY = minY + extent;
         double maxZ = minZ + extent;
 
-        double dx = input.camX() < minX ? (minX - input.camX()) : (input.camX() > maxX ? (input.camX() - maxX) : 0.0);
-        double dz = input.camZ() < minZ ? (minZ - input.camZ()) : (input.camZ() > maxZ ? (input.camZ() - maxZ) : 0.0);
+        double dx =
+                input.camX() < minX
+                        ? (minX - input.camX())
+                        : (input.camX() > maxX ? (input.camX() - maxX) : 0.0);
+        double dz =
+                input.camZ() < minZ
+                        ? (minZ - input.camZ())
+                        : (input.camZ() > maxZ ? (input.camZ() - maxZ) : 0.0);
         double nearestHoriz = Math.sqrt(dx * dx + dz * dz);
 
         double clampedDelta = concaveClampDeltaMeters(deltaXzMeters, deltaYMeters);
@@ -343,10 +443,11 @@ public final class LodDesiredField {
         double viewRayCos = 0.0;
         double zoomGain = 1.0;
         if (input.zoomActive() && Float.isFinite(input.zoomFactor()) && input.zoomFactor() > 1.0f) {
-            double lookLen = Math.sqrt(
-                    input.lookDirX() * input.lookDirX()
-                            + input.lookDirY() * input.lookDirY()
-                            + input.lookDirZ() * input.lookDirZ());
+            double lookLen =
+                    Math.sqrt(
+                            input.lookDirX() * input.lookDirX()
+                                    + input.lookDirY() * input.lookDirY()
+                                    + input.lookDirZ() * input.lookDirZ());
             if (lookLen > 1e-6) {
                 double lx = input.lookDirX() / lookLen;
                 double ly = input.lookDirY() / lookLen;
@@ -357,13 +458,18 @@ public final class LodDesiredField {
                 double centerDist = Math.sqrt(cx * cx + cy * cy + cz * cz);
                 if (centerDist > 1e-4) {
                     viewRayCos = (cx * lx + cy * ly + cz * lz) / centerDist;
-                    double halfAngleRad = Math.toRadians(Math.clamp(input.zoomHalfAngleDeg(), 1.0f, 30.0f));
+                    double halfAngleRad =
+                            Math.toRadians(Math.clamp(input.zoomHalfAngleDeg(), 1.0f, 30.0f));
                     double boundRadius = extent * 0.8660254037844386; // sqrt(3)/2 * extent
-                    double angRadius = centerDist <= boundRadius ? Math.PI : Math.asin(boundRadius / centerDist);
+                    double angRadius =
+                            centerDist <= boundRadius
+                                    ? Math.PI
+                                    : Math.asin(boundRadius / centerDist);
                     double angle = Math.acos(Math.clamp(viewRayCos, -1.0, 1.0));
                     if (angle - angRadius <= halfAngleRad) {
                         zoomBoosted = true;
-                        zoomGain = Math.min(input.zoomFactor(), LodFocalConstants.MAX_LOD_FOCAL_GAIN);
+                        zoomGain =
+                                Math.min(input.zoomFactor(), LodFocalConstants.MAX_LOD_FOCAL_GAIN);
                     }
                 }
             }
@@ -387,9 +493,8 @@ public final class LodDesiredField {
             desiredLod = maxLod;
         }
 
-        boolean fine1mDesired = input.allowFine1m()
-                && desiredLod == 1
-                && effectiveDist <= radii.r1Fine1mBlocks();
+        boolean fine1mDesired =
+                input.allowFine1m() && desiredLod == 1 && effectiveDist <= radii.r1Fine1mBlocks();
 
         out.desiredLod = desiredLod;
         out.fine1mDesired = fine1mDesired;

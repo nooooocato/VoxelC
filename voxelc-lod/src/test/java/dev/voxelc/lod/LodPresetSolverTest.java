@@ -1,13 +1,13 @@
 package dev.voxelc.lod;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.api.LodPreset;
 import org.junit.jupiter.api.Test;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * L0 unit tests for {@link LodPresetSolver} verifying auto-seeding of the 4 presets bounded by
@@ -17,18 +17,48 @@ final class LodPresetSolverTest {
 
     private static HardwareSnapshot pascal1070Snapshot() {
         return new HardwareSnapshot(
-                "NVIDIA GeForce GTX 1070", 0x10DE, "IMR_DISCRETE", "1.3.280",
-                15, 32, 49_152, 8L << 30,
-                true, true, true, true, true, true,
-                16, 8, 256, 12, 8);
+                "NVIDIA GeForce GTX 1070",
+                0x10DE,
+                "IMR_DISCRETE",
+                "1.3.280",
+                15,
+                32,
+                49_152,
+                8L << 30,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                16,
+                8,
+                256,
+                12,
+                8);
     }
 
     private static HardwareSnapshot armMaliTbdrSnapshot() {
         return new HardwareSnapshot(
-                "ARM Mali-G78", 0x13B5, "TBDR", "1.3.250",
-                12, 16, 32_768, 3L << 30,
-                true, false, true, false, false, false,
-                8, 4, 128, 8, 4);
+                "ARM Mali-G78",
+                0x13B5,
+                "TBDR",
+                "1.3.250",
+                12,
+                16,
+                32_768,
+                3L << 30,
+                true,
+                false,
+                true,
+                false,
+                false,
+                false,
+                8,
+                4,
+                128,
+                8,
+                4);
     }
 
     @Test
@@ -65,7 +95,8 @@ final class LodPresetSolverTest {
         // 4 GB / TBDR GPUs safely clamp VISTA horizon down from 2048c
         HardwareSnapshot mali = armMaliTbdrSnapshot();
         ConfigTable clampedVista = LodPresetSolver.seedPresetLayer(mali, LodPreset.VISTA_2048, 12);
-        assertTrue(clampedVista.getInt(ConfigKey.HORIZON_MAX_DISTANCE) <= 256,
+        assertTrue(
+                clampedVista.getInt(ConfigKey.HORIZON_MAX_DISTANCE) <= 256,
                 "Sub-4 GiB / TBDR GPUs must safely bound VISTA horizon");
     }
 

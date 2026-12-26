@@ -1,5 +1,8 @@
 package dev.voxelc.core.arena;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.core.telemetry.TransferStatsLedger;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 import java.nio.ByteBuffer;
@@ -8,13 +11,10 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
- * Verifies {@link SectionSortOrder.ChunkUploadSink#recordingTo} attributes every chunked
- * {@code vkCmdUpdateBuffer} to the PCIe ledger, which is what makes {@code sectionOrder}
- * re-sorts show up as upload bandwidth in FR-5 telemetry.
+ * Verifies {@link SectionSortOrder.ChunkUploadSink#recordingTo} attributes every chunked {@code
+ * vkCmdUpdateBuffer} to the PCIe ledger, which is what makes {@code sectionOrder} re-sorts show up
+ * as upload bandwidth in FR-5 telemetry.
  */
 class SectionSortOrderTransferRecordingTest {
 
@@ -25,12 +25,14 @@ class SectionSortOrderTransferRecordingTest {
         SectionSortOrder sortOrder = new SectionSortOrder();
         List<Long> offsets = new ArrayList<>();
 
-        SectionSortOrder.ChunkUploadSink recorder = new SectionSortOrder.ChunkUploadSink() {
-            @Override
-            public void updateBuffer(long dstBuffer, long dstOffsetBytes, ByteBuffer chunkData) {
-                offsets.add(dstOffsetBytes);
-            }
-        }.recordingTo(ledger);
+        SectionSortOrder.ChunkUploadSink recorder =
+                new SectionSortOrder.ChunkUploadSink() {
+                    @Override
+                    public void updateBuffer(
+                            long dstBuffer, long dstOffsetBytes, ByteBuffer chunkData) {
+                        offsets.add(dstOffsetBytes);
+                    }
+                }.recordingTo(ledger);
 
         // 5000 slots -> one full 16 KiB chunk (4096 slots) plus a 904-slot tail.
         int count = 5000;
@@ -42,7 +44,9 @@ class SectionSortOrderTransferRecordingTest {
 
         int expectedFirst = SectionSortOrder.CHUNK_BYTES;
         int expectedSecond = (count - SectionSortOrder.CHUNK_INTS) * Integer.BYTES;
-        assertEquals(expectedFirst + expectedSecond, ledger.uploadBytes(),
+        assertEquals(
+                expectedFirst + expectedSecond,
+                ledger.uploadBytes(),
                 "ledger must see exactly the bytes written");
         assertEquals(2, ledger.uploadCopyCount(), "one vkCmdUpdateBuffer per chunk");
         assertEquals(0, ledger.readbackCopyCount());
@@ -58,9 +62,11 @@ class SectionSortOrderTransferRecordingTest {
         SectionSortOrder sortOrder = new SectionSortOrder();
         List<ByteBuffer> seen = new ArrayList<>();
 
-        SectionSortOrder.ChunkUploadSink recording = ((SectionSortOrder.ChunkUploadSink)
-                (dstBuffer, dstOffsetBytes, chunkData) -> seen.add(chunkData.duplicate()))
-                .recordingTo(ledger);
+        SectionSortOrder.ChunkUploadSink recording =
+                ((SectionSortOrder.ChunkUploadSink)
+                                (dstBuffer, dstOffsetBytes, chunkData) ->
+                                        seen.add(chunkData.duplicate()))
+                        .recordingTo(ledger);
 
         int count = 10;
         int[] slots = new int[count];
@@ -83,11 +89,17 @@ class SectionSortOrderTransferRecordingTest {
         ledger.beginFrame();
         SectionSortOrder sortOrder = new SectionSortOrder();
 
-        int written = sortOrder.uploadFilteredSlots(
-                0x3000L, new int[0], 0,
-                ((SectionSortOrder.ChunkUploadSink) (_, _, _) -> {
-                    throw new AssertionError("no chunk should be uploaded for count=0");
-                }).recordingTo(ledger));
+        int written =
+                sortOrder.uploadFilteredSlots(
+                        0x3000L,
+                        new int[0],
+                        0,
+                        ((SectionSortOrder.ChunkUploadSink)
+                                        (_, _, _) -> {
+                                            throw new AssertionError(
+                                                    "no chunk should be uploaded for count=0");
+                                        })
+                                .recordingTo(ledger));
 
         assertEquals(0, written);
         assertEquals(0L, ledger.uploadBytes());

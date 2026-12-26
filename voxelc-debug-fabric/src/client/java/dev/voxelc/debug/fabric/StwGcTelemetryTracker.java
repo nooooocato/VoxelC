@@ -9,18 +9,20 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongArray;
 
 /**
- * Lock-free, zero-allocation diagnostic STW-only GC pause tracker backed by immutable packed
- * 64-bit ring slots. Strictly excludes concurrent background GC cycles (e.g. {@code G1 Concurrent GC},
- * {@code ZGC Cycles}, {@code Shenandoah Cycles}) and is strictly diagnostic — NEVER subtracted from FPS.
+ * Lock-free, zero-allocation diagnostic STW-only GC pause tracker backed by immutable packed 64-bit
+ * ring slots. Strictly excludes concurrent background GC cycles (e.g. {@code G1 Concurrent GC},
+ * {@code ZGC Cycles}, {@code Shenandoah Cycles}) and is strictly diagnostic — NEVER subtracted from
+ * FPS.
  */
 final class StwGcTelemetryTracker {
 
     /** Power-of-two ring capacity for immutable packed STW pause slots. */
     static final int RING_CAPACITY = 256;
+
     private static final int RING_MASK = RING_CAPACITY - 1;
     private static final long FRAME_MASK = 0xF_FFFF_FFFFL; // 36 bits
-    private static final long DURATION_MASK = 0xFFFFL;      // 16 bits (up to 65,535 ms)
-    private static final long COUNT_MASK = 0xFFFL;          // 12 bits (up to 4,095 pauses)
+    private static final long DURATION_MASK = 0xFFFFL; // 16 bits (up to 65,535 ms)
+    private static final long COUNT_MASK = 0xFFFL; // 12 bits (up to 4,095 pauses)
 
     private final GarbageCollectorMXBean[] stwCollectors;
     private final String stwCollectorNames;
@@ -37,9 +39,7 @@ final class StwGcTelemetryTracker {
             String excludedConcurrentNames,
             long stwCollectionCount,
             long stwCollectionTimeMs,
-            long[] recentPackedSlots
-    ) {
-    }
+            long[] recentPackedSlots) {}
 
     StwGcTelemetryTracker() {
         this(ManagementFactory.getGarbageCollectorMXBeans());
@@ -85,7 +85,10 @@ final class StwGcTelemetryTracker {
         return !lower.contains("concurrent") && !lower.contains("cycles");
     }
 
-    /** Packs frame index, STW pause duration (ms), and pause count delta into one immutable 64-bit slot. */
+    /**
+     * Packs frame index, STW pause duration (ms), and pause count delta into one immutable 64-bit
+     * slot.
+     */
     static long packSlot(long frameIndex, long durationMs, long deltaCount) {
         long f = Math.max(0L, frameIndex) & FRAME_MASK;
         long d = Math.clamp(durationMs, 0L, DURATION_MASK);
@@ -105,7 +108,10 @@ final class StwGcTelemetryTracker {
         return packedSlot & COUNT_MASK;
     }
 
-    /** Zero-allocation render-thread sample recording an immutable packed ring slot only when an STW GC fires. */
+    /**
+     * Zero-allocation render-thread sample recording an immutable packed ring slot only when an STW
+     * GC fires.
+     */
     void sampleFrame(long frameIndex) {
         lastSampledFrameIndex = frameIndex;
         long count = readCumulativeCount();
@@ -121,14 +127,19 @@ final class StwGcTelemetryTracker {
         }
     }
 
-    /** Fallback sample for frames where Stage-2 entry did not run; prevents double-sampling or 1-frame shift. */
+    /**
+     * Fallback sample for frames where Stage-2 entry did not run; prevents double-sampling or
+     * 1-frame shift.
+     */
     void sampleFrameIfNotSampled(long frameIndex) {
         if (frameIndex != lastSampledFrameIndex) {
             sampleFrame(frameIndex);
         }
     }
 
-    /** Reads current STW-only totals and up to {@code maxEvents} most recent immutable packed slots. */
+    /**
+     * Reads current STW-only totals and up to {@code maxEvents} most recent immutable packed slots.
+     */
     Snapshot snapshot(int maxEvents) {
         long count = readCumulativeCount();
         long timeMs = readCumulativeTimeMs();

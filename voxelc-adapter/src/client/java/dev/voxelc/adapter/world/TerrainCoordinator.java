@@ -2,9 +2,8 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
-import dev.voxelc.lod.PackedSectionPayload;
 import dev.voxelc.core.streaming.SectionSourceKind;
-
+import dev.voxelc.lod.PackedSectionPayload;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -20,24 +19,28 @@ import java.util.function.Supplier;
  * Coordinates background chunk-section extraction and meshing with two-lane priority scheduling,
  * camera-distance ordering, epoch invalidation, air-only short-circuiting, and strict backpressure.
  *
- * <p>High-priority live edits (near-camera / already-resident / synchronous player rebuilds) run
- * on a dedicated {@code voxelc-priority-mesher-*} lane and bypass background backpressure so block
+ * <p>High-priority live edits (near-camera / already-resident / synchronous player rebuilds) run on
+ * a dedicated {@code voxelc-priority-mesher-*} lane and bypass background backpressure so block
  * placement, breaking, and explosions never stall behind distant chunk loading.
  */
 public final class TerrainCoordinator implements AutoCloseable {
 
     /**
-     * Computes the unified CPU-hot VoxelC worker budget {@code clamp(P_phys - 3, 1, 4)}
-     * (e.g. {@code 3} total threads on a {@code 6C/12T} i7-8700, reserving headroom for MC Render Thread,
+     * Computes the unified CPU-hot VoxelC worker budget {@code clamp(P_phys - 3, 1, 4)} (e.g.
+     * {@code 3} total threads on a {@code 6C/12T} i7-8700, reserving headroom for MC Render Thread,
      * integrated server, GC, and OS).
      */
     public static int computeUnifiedWorkerThreadCount(int availableProcessors) {
-        int physicalCores = availableProcessors >= 4 ? (availableProcessors / 2) : Math.max(1, availableProcessors);
+        int physicalCores =
+                availableProcessors >= 4
+                        ? (availableProcessors / 2)
+                        : Math.max(1, availableProcessors);
         return Math.clamp(physicalCores - 3, 1, 4);
     }
 
     /**
-     * Computes conservative default background mesher concurrency slots for backward-compatible callers.
+     * Computes conservative default background mesher concurrency slots for backward-compatible
+     * callers.
      */
     public static int computeMesherThreadCount(int availableProcessors) {
         int maxTotal = Math.max(1, availableProcessors);
@@ -64,22 +67,30 @@ public final class TerrainCoordinator implements AutoCloseable {
     /** Maximum pending completed background upload payload bytes (48 MiB byte watermark). */
     public static final long MAX_PENDING_UPLOAD_BYTES = 48L * 1024L * 1024L;
 
-    /** Hard cap on queued {@code LANE_CODEC} live {@code LOD 1} archive tasks (~360 chunks headroom under fast flight). */
+    /**
+     * Hard cap on queued {@code LANE_CODEC} live {@code LOD 1} archive tasks (~360 chunks headroom
+     * under fast flight).
+     */
     public static final int MAX_QUEUED_CODEC_TASKS = 4096;
-    /** Dedicated burst ceiling for last-chance unloading-chunk {@code LANE_CODEC} archival before MC drops the chunk. */
+
+    /**
+     * Dedicated burst ceiling for last-chance unloading-chunk {@code LANE_CODEC} archival before MC
+     * drops the chunk.
+     */
     public static final int MAX_UNLOAD_CODEC_TASKS = MAX_QUEUED_CODEC_TASKS * 2;
 
     /**
      * Section extraction result queued for GPU upload.
      *
-     * @param sectionX          world section X
-     * @param sectionY          world section Y
-     * @param sectionZ          world section Z
-     * @param epoch             {@code worldEpoch} at submission time
-     * @param seq               per-section monotonic sequence number for stale-worker deduplication
-     * @param compileStartNanos captured Vanilla compile start timestamp ({@code Util.getNanos()}) for transient block eviction
-     * @param extracted         extracted section payload
-     * @param packed            pre-meshed and pre-packed binary payload (built on background mesher thread)
+     * @param sectionX world section X
+     * @param sectionY world section Y
+     * @param sectionZ world section Z
+     * @param epoch {@code worldEpoch} at submission time
+     * @param seq per-section monotonic sequence number for stale-worker deduplication
+     * @param compileStartNanos captured Vanilla compile start timestamp ({@code Util.getNanos()})
+     *     for transient block eviction
+     * @param extracted extracted section payload
+     * @param packed pre-meshed and pre-packed binary payload (built on background mesher thread)
      */
     public record CompletedSection(
             int sectionX,
@@ -90,8 +101,7 @@ public final class TerrainCoordinator implements AutoCloseable {
             long compileStartNanos,
             SectionSourceKind sourceKind,
             SubchunkExtractor.ExtractedSection extracted,
-            PackedSectionPayload packed
-    ) {
+            PackedSectionPayload packed) {
         public CompletedSection {
             sourceKind = sourceKind != null ? sourceKind : SectionSourceKind.LIVE_WORLD;
             if (extracted == null && packed == null) {
@@ -107,10 +117,17 @@ public final class TerrainCoordinator implements AutoCloseable {
                 long seq,
                 long compileStartNanos,
                 SubchunkExtractor.ExtractedSection extracted,
-                PackedSectionPayload packed
-        ) {
-            this(sectionX, sectionY, sectionZ, epoch, seq, compileStartNanos,
-                    SectionSourceKind.LIVE_WORLD, extracted, packed);
+                PackedSectionPayload packed) {
+            this(
+                    sectionX,
+                    sectionY,
+                    sectionZ,
+                    epoch,
+                    seq,
+                    compileStartNanos,
+                    SectionSourceKind.LIVE_WORLD,
+                    extracted,
+                    packed);
         }
 
         public CompletedSection(
@@ -120,10 +137,17 @@ public final class TerrainCoordinator implements AutoCloseable {
                 long epoch,
                 long seq,
                 SubchunkExtractor.ExtractedSection extracted,
-                PackedSectionPayload packed
-        ) {
-            this(sectionX, sectionY, sectionZ, epoch, seq, 0L,
-                    SectionSourceKind.LIVE_WORLD, extracted, packed);
+                PackedSectionPayload packed) {
+            this(
+                    sectionX,
+                    sectionY,
+                    sectionZ,
+                    epoch,
+                    seq,
+                    0L,
+                    SectionSourceKind.LIVE_WORLD,
+                    extracted,
+                    packed);
         }
 
         public CompletedSection(
@@ -132,10 +156,17 @@ public final class TerrainCoordinator implements AutoCloseable {
                 int sectionZ,
                 long epoch,
                 SubchunkExtractor.ExtractedSection extracted,
-                PackedSectionPayload packed
-        ) {
-            this(sectionX, sectionY, sectionZ, epoch, 0L, 0L,
-                    SectionSourceKind.LIVE_WORLD, extracted, packed);
+                PackedSectionPayload packed) {
+            this(
+                    sectionX,
+                    sectionY,
+                    sectionZ,
+                    epoch,
+                    0L,
+                    0L,
+                    SectionSourceKind.LIVE_WORLD,
+                    extracted,
+                    packed);
         }
 
         public CompletedSection(
@@ -143,14 +174,24 @@ public final class TerrainCoordinator implements AutoCloseable {
                 int sectionY,
                 int sectionZ,
                 long epoch,
-                SubchunkExtractor.ExtractedSection extracted
-        ) {
-            this(sectionX, sectionY, sectionZ, epoch, 0L, 0L,
-                    SectionSourceKind.LIVE_WORLD, extracted, null);
+                SubchunkExtractor.ExtractedSection extracted) {
+            this(
+                    sectionX,
+                    sectionY,
+                    sectionZ,
+                    epoch,
+                    0L,
+                    0L,
+                    SectionSourceKind.LIVE_WORLD,
+                    extracted,
+                    null);
         }
     }
 
-    /** Callback invoked whenever a queued, in-flight, or pending-upload section is dropped without reaching GPU upload. */
+    /**
+     * Callback invoked whenever a queued, in-flight, or pending-upload section is dropped without
+     * reaching GPU upload.
+     */
     @FunctionalInterface
     public interface SectionDropListener {
         void onSectionDropped(int sectionX, int sectionY, int sectionZ);
@@ -166,8 +207,7 @@ public final class TerrainCoordinator implements AutoCloseable {
         REJECTED_CLOSED
     }
 
-    record SectionCoordKey(int x, int y, int z) {
-    }
+    record SectionCoordKey(int x, int y, int z) {}
 
     record QueuedSection(
             int sectionX,
@@ -178,8 +218,7 @@ public final class TerrainCoordinator implements AutoCloseable {
             long compileStartNanos,
             SectionSourceKind sourceKind,
             Supplier<SubchunkExtractor.ExtractedSection> task,
-            Supplier<PackedSectionPayload> packedTask
-    ) {
+            Supplier<PackedSectionPayload> packedTask) {
         QueuedSection(
                 int sectionX,
                 int sectionY,
@@ -187,10 +226,17 @@ public final class TerrainCoordinator implements AutoCloseable {
                 long epoch,
                 long seq,
                 long compileStartNanos,
-                Supplier<SubchunkExtractor.ExtractedSection> task
-        ) {
-            this(sectionX, sectionY, sectionZ, epoch, seq, compileStartNanos,
-                    SectionSourceKind.LIVE_WORLD, task, null);
+                Supplier<SubchunkExtractor.ExtractedSection> task) {
+            this(
+                    sectionX,
+                    sectionY,
+                    sectionZ,
+                    epoch,
+                    seq,
+                    compileStartNanos,
+                    SectionSourceKind.LIVE_WORLD,
+                    task,
+                    null);
         }
 
         QueuedSection(
@@ -199,10 +245,17 @@ public final class TerrainCoordinator implements AutoCloseable {
                 int sectionZ,
                 long epoch,
                 long seq,
-                Supplier<SubchunkExtractor.ExtractedSection> task
-        ) {
-            this(sectionX, sectionY, sectionZ, epoch, seq, 0L,
-                    SectionSourceKind.LIVE_WORLD, task, null);
+                Supplier<SubchunkExtractor.ExtractedSection> task) {
+            this(
+                    sectionX,
+                    sectionY,
+                    sectionZ,
+                    epoch,
+                    seq,
+                    0L,
+                    SectionSourceKind.LIVE_WORLD,
+                    task,
+                    null);
         }
     }
 
@@ -227,16 +280,21 @@ public final class TerrainCoordinator implements AutoCloseable {
     private final Consumer<QueuedSection> notifyDroppedConsumer =
             q -> uploadQueues.notifySectionDropped(q.sectionX(), q.sectionY(), q.sectionZ());
     private final Consumer<QueuedSection> incrementTrackedConsumer =
-            q -> uploadQueues.incrementTracked(
-                    q.epoch(), new SectionCoordKey(q.sectionX(), q.sectionY(), q.sectionZ()));
+            q ->
+                    uploadQueues.incrementTracked(
+                            q.epoch(),
+                            new SectionCoordKey(q.sectionX(), q.sectionY(), q.sectionZ()));
 
     /**
      * Creates a coordinator backed by a unified priority {@code voxelc-mesher-*} pool capped at
      * {@link #computeUnifiedWorkerThreadCount(int)}.
      */
     public TerrainCoordinator() {
-        this(computeUnifiedWorkerThreadCount(Runtime.getRuntime().availableProcessors()),
-                MAX_PENDING_UPLOAD_BYTES, MAX_PENDING_UPLOADS, ConfigKey.MAX_QUEUED_SECTIONS.defaultInt(),
+        this(
+                computeUnifiedWorkerThreadCount(Runtime.getRuntime().availableProcessors()),
+                MAX_PENDING_UPLOAD_BYTES,
+                MAX_PENDING_UPLOADS,
+                ConfigKey.MAX_QUEUED_SECTIONS.defaultInt(),
                 MAX_IN_FLIGHT);
     }
 
@@ -248,8 +306,11 @@ public final class TerrainCoordinator implements AutoCloseable {
      */
     public TerrainCoordinator(ConfigTable config) {
         this(
-                Math.clamp(Objects.requireNonNull(config, "config").getInt(ConfigKey.MESHER_THREADS),
-                        1, computeUnifiedWorkerThreadCount(Runtime.getRuntime().availableProcessors())),
+                Math.clamp(
+                        Objects.requireNonNull(config, "config").getInt(ConfigKey.MESHER_THREADS),
+                        1,
+                        computeUnifiedWorkerThreadCount(
+                                Runtime.getRuntime().availableProcessors())),
                 MAX_PENDING_UPLOAD_BYTES,
                 MAX_PENDING_UPLOADS,
                 config.getInt(ConfigKey.MAX_QUEUED_SECTIONS),
@@ -257,19 +318,26 @@ public final class TerrainCoordinator implements AutoCloseable {
     }
 
     /**
-     * Creates a coordinator with explicit unified worker thread count and backpressure limits (primarily for testing).
+     * Creates a coordinator with explicit unified worker thread count and backpressure limits
+     * (primarily for testing).
      *
-     * @param workerThreads         unified worker thread count
+     * @param workerThreads unified worker thread count
      * @param maxPendingUploadBytes byte watermark for pending background uploads
-     * @param maxPendingUploads     count safety cap for pending background uploads
+     * @param maxPendingUploads count safety cap for pending background uploads
      */
-    public TerrainCoordinator(int workerThreads, long maxPendingUploadBytes, int maxPendingUploads) {
-        this(workerThreads, maxPendingUploadBytes, maxPendingUploads,
-                ConfigKey.MAX_QUEUED_SECTIONS.defaultInt(), Math.max(1, workerThreads) * 2);
+    public TerrainCoordinator(
+            int workerThreads, long maxPendingUploadBytes, int maxPendingUploads) {
+        this(
+                workerThreads,
+                maxPendingUploadBytes,
+                maxPendingUploads,
+                ConfigKey.MAX_QUEUED_SECTIONS.defaultInt(),
+                Math.max(1, workerThreads) * 2);
     }
 
     /**
-     * Creates a coordinator with explicit worker budget, backpressure limits, and priority queue cap.
+     * Creates a coordinator with explicit worker budget, backpressure limits, and priority queue
+     * cap.
      */
     public TerrainCoordinator(
             int mesherThreads,
@@ -277,8 +345,11 @@ public final class TerrainCoordinator implements AutoCloseable {
             long maxPendingUploadBytes,
             int maxPendingUploads,
             int maxQueuedSections) {
-        this(Math.clamp(Math.max(1, mesherThreads) + Math.max(0, priorityThreads), 1, 4),
-                maxPendingUploadBytes, maxPendingUploads, maxQueuedSections,
+        this(
+                Math.clamp(Math.max(1, mesherThreads) + Math.max(0, priorityThreads), 1, 4),
+                maxPendingUploadBytes,
+                maxPendingUploads,
+                maxQueuedSections,
                 Math.max(1, mesherThreads) * 2);
     }
 
@@ -332,8 +403,8 @@ public final class TerrainCoordinator implements AutoCloseable {
     }
 
     /**
-     * Updates camera section, normalized forward/flight direction, and 2D XZ retention distance
-     * for flight-aware prioritization and dual-node Stale Culling.
+     * Updates camera section, normalized forward/flight direction, and 2D XZ retention distance for
+     * flight-aware prioritization and dual-node Stale Culling.
      */
     public void updateCameraState(
             int camSecX,
@@ -342,25 +413,26 @@ public final class TerrainCoordinator implements AutoCloseable {
             double fwdX,
             double fwdY,
             double fwdZ,
-            int maxRetentionDistanceSections
-    ) {
+            int maxRetentionDistanceSections) {
         priorityQueue.updateCameraState(
                 camSecX, camSecY, camSecZ, fwdX, fwdY, fwdZ, maxRetentionDistanceSections);
     }
 
-    /** @return {@code true} if the given section is within Chebyshev {@code radius} of the camera. */
+    /**
+     * @return {@code true} if the given section is within Chebyshev {@code radius} of the camera.
+     */
     public boolean isWithinCameraRadius(int sectionX, int sectionY, int sectionZ, int radius) {
         return priorityQueue.isWithinCameraRadius(sectionX, sectionY, sectionZ, radius);
     }
 
-    /** @return {@code true} if the section is currently queued, meshing, or waiting for GPU upload. */
+    /**
+     * @return {@code true} if the section is currently queued, meshing, or waiting for GPU upload.
+     */
     public boolean isSectionTracked(int sectionX, int sectionY, int sectionZ) {
         return uploadQueues.isSectionTracked(sectionX, sectionY, sectionZ);
     }
 
-    /**
-     * Resets per-frame budgets (such as the 1 out-of-frustum submission/frame cap).
-     */
+    /** Resets per-frame budgets (such as the 1 out-of-frustum submission/frame cap). */
     public void beginFrame() {
         outOfFrustumThisFrame.set(0);
     }
@@ -378,8 +450,9 @@ public final class TerrainCoordinator implements AutoCloseable {
     }
 
     /**
-     * Purges all queued, completed, and in-flight entries for unloaded chunk column {@code (chunkX, chunkZ)}
-     * and removes per-section sequence map entries so stale workers neither resurrect chunks nor leak memory.
+     * Purges all queued, completed, and in-flight entries for unloaded chunk column {@code (chunkX,
+     * chunkZ)} and removes per-section sequence map entries so stale workers neither resurrect
+     * chunks nor leak memory.
      */
     public void onChunkUnload(int chunkX, int chunkZ) {
         uploadQueues.purgeChunkColumn(chunkX, chunkZ, priorityQueue);
@@ -401,41 +474,82 @@ public final class TerrainCoordinator implements AutoCloseable {
     }
 
     public void enqueueSection(
-            int sectionX, int sectionY, int sectionZ, Supplier<SubchunkExtractor.ExtractedSection> task) {
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            Supplier<SubchunkExtractor.ExtractedSection> task) {
         enqueueSection(sectionX, sectionY, sectionZ, false, 0L, task);
     }
 
     public void enqueueSection(
-            int sectionX, int sectionY, int sectionZ, boolean highPriority,
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            boolean highPriority,
             Supplier<SubchunkExtractor.ExtractedSection> task) {
         enqueueSection(sectionX, sectionY, sectionZ, highPriority, 0L, task);
     }
 
     public void enqueueSection(
-            int sectionX, int sectionY, int sectionZ, boolean highPriority, long compileStartNanos,
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            boolean highPriority,
+            long compileStartNanos,
             Supplier<SubchunkExtractor.ExtractedSection> task) {
-        enqueueInternal(sectionX, sectionY, sectionZ, highPriority, compileStartNanos,
-                SectionSourceKind.LIVE_WORLD, Objects.requireNonNull(task, "task"), null);
+        enqueueInternal(
+                sectionX,
+                sectionY,
+                sectionZ,
+                highPriority,
+                compileStartNanos,
+                SectionSourceKind.LIVE_WORLD,
+                Objects.requireNonNull(task, "task"),
+                null);
     }
 
     public void enqueuePackedSection(
-            int sectionX, int sectionY, int sectionZ, boolean highPriority, long compileStartNanos,
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            boolean highPriority,
+            long compileStartNanos,
             Supplier<PackedSectionPayload> packedTask) {
         enqueuePackedSection(
-                sectionX, sectionY, sectionZ, highPriority, compileStartNanos,
-                SectionSourceKind.LIVE_WORLD, packedTask);
+                sectionX,
+                sectionY,
+                sectionZ,
+                highPriority,
+                compileStartNanos,
+                SectionSourceKind.LIVE_WORLD,
+                packedTask);
     }
 
     public void enqueuePackedSection(
-            int sectionX, int sectionY, int sectionZ, boolean highPriority, long compileStartNanos,
-            SectionSourceKind sourceKind, Supplier<PackedSectionPayload> packedTask) {
-        enqueueInternal(sectionX, sectionY, sectionZ, highPriority, compileStartNanos,
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            boolean highPriority,
+            long compileStartNanos,
+            SectionSourceKind sourceKind,
+            Supplier<PackedSectionPayload> packedTask) {
+        enqueueInternal(
+                sectionX,
+                sectionY,
+                sectionZ,
+                highPriority,
+                compileStartNanos,
                 Objects.requireNonNull(sourceKind, "sourceKind"),
-                null, Objects.requireNonNull(packedTask, "packedTask"));
+                null,
+                Objects.requireNonNull(packedTask, "packedTask"));
     }
 
     private void enqueueInternal(
-            int sx, int sy, int sz, boolean highPriority, long compileStartNanos,
+            int sx,
+            int sy,
+            int sz,
+            boolean highPriority,
+            long compileStartNanos,
             SectionSourceKind sourceKind,
             Supplier<SubchunkExtractor.ExtractedSection> task,
             Supplier<PackedSectionPayload> packedTask) {
@@ -457,34 +571,63 @@ public final class TerrainCoordinator implements AutoCloseable {
                 long seq = uploadQueues.assignSectionSeq(epoch, key);
                 if (packedTask != null) {
                     workers.submitPriorityPackedSection(
-                            sx, sy, sz, epoch, seq, compileStartNanos, sourceKind, packedTask,
-                            worldEpoch::get, () -> closed, uploadQueues, priorityQueue);
+                            sx,
+                            sy,
+                            sz,
+                            epoch,
+                            seq,
+                            compileStartNanos,
+                            sourceKind,
+                            packedTask,
+                            worldEpoch::get,
+                            () -> closed,
+                            uploadQueues,
+                            priorityQueue);
                 } else {
                     workers.submitPrioritySection(
-                            sx, sy, sz, epoch, seq, compileStartNanos, sourceKind, task,
-                            worldEpoch::get, () -> closed, uploadQueues, priorityQueue);
+                            sx,
+                            sy,
+                            sz,
+                            epoch,
+                            seq,
+                            compileStartNanos,
+                            sourceKind,
+                            task,
+                            worldEpoch::get,
+                            () -> closed,
+                            uploadQueues,
+                            priorityQueue);
                 }
                 return;
             }
             long seq = uploadQueues.assignSectionSeq(epoch, key);
             priorityQueue.enqueue(
-                    new QueuedSection(sx, sy, sz, epoch, seq, compileStartNanos, sourceKind, task, packedTask),
+                    new QueuedSection(
+                            sx,
+                            sy,
+                            sz,
+                            epoch,
+                            seq,
+                            compileStartNanos,
+                            sourceKind,
+                            task,
+                            packedTask),
                     k -> uploadQueues.incrementTracked(epoch, k));
         }
         pumpQueuedSections();
     }
 
     /**
-     * Synchronously extracts and packs an immediate render-thread section update (matching Vanilla's
-     * {@code RenderSection.compileSync} contract for player block edits, pistons, and falling blocks)
-     * directly into the unbounded synchronous upload queue so the GPU arena updates on the exact same frame.
+     * Synchronously extracts and packs an immediate render-thread section update (matching
+     * Vanilla's {@code RenderSection.compileSync} contract for player block edits, pistons, and
+     * falling blocks) directly into the unbounded synchronous upload queue so the GPU arena updates
+     * on the exact same frame.
      */
     public void enqueueSectionSync(
             int sectionX,
             int sectionY,
             int sectionZ,
-            Supplier<SubchunkExtractor.ExtractedSection> task
-    ) {
+            Supplier<SubchunkExtractor.ExtractedSection> task) {
         enqueueSectionSync(sectionX, sectionY, sectionZ, 0L, task);
     }
 
@@ -497,8 +640,7 @@ public final class TerrainCoordinator implements AutoCloseable {
             int sectionY,
             int sectionZ,
             long compileStartNanos,
-            Supplier<SubchunkExtractor.ExtractedSection> task
-    ) {
+            Supplier<SubchunkExtractor.ExtractedSection> task) {
         Objects.requireNonNull(task, "task");
         SectionCoordKey key = new SectionCoordKey(sectionX, sectionY, sectionZ);
         final long capturedEpoch;
@@ -518,8 +660,16 @@ public final class TerrainCoordinator implements AutoCloseable {
             uploadQueues.incrementTracked(capturedEpoch, key);
         }
         workers.runSyncExtractAndPackTracked(
-                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, task,
-                worldEpoch::get, () -> closed, uploadQueues);
+                sectionX,
+                sectionY,
+                sectionZ,
+                capturedEpoch,
+                capturedSeq,
+                compileStartNanos,
+                task,
+                worldEpoch::get,
+                () -> closed,
+                uploadQueues);
     }
 
     /**
@@ -531,8 +681,7 @@ public final class TerrainCoordinator implements AutoCloseable {
             int sectionY,
             int sectionZ,
             long compileStartNanos,
-            Supplier<PackedSectionPayload> packedTask
-    ) {
+            Supplier<PackedSectionPayload> packedTask) {
         Objects.requireNonNull(packedTask, "packedTask");
         SectionCoordKey key = new SectionCoordKey(sectionX, sectionY, sectionZ);
         final long capturedEpoch;
@@ -553,13 +702,21 @@ public final class TerrainCoordinator implements AutoCloseable {
             uploadQueues.incrementTracked(capturedEpoch, key);
         }
         workers.runSyncPackedTracked(
-                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, packedTask,
-                epochSupplier, closedSupplier, uploadQueues);
+                sectionX,
+                sectionY,
+                sectionZ,
+                capturedEpoch,
+                capturedSeq,
+                compileStartNanos,
+                packedTask,
+                epochSupplier,
+                closedSupplier,
+                uploadQueues);
     }
 
     /**
-     * Dispatches queued background section extraction jobs in nearest-to-camera order while
-     * {@code inFlightCount < MAX_IN_FLIGHT} and {@code pendingUploadCount < MAX_PENDING_UPLOADS}.
+     * Dispatches queued background section extraction jobs in nearest-to-camera order while {@code
+     * inFlightCount < MAX_IN_FLIGHT} and {@code pendingUploadCount < MAX_PENDING_UPLOADS}.
      *
      * @return number of jobs dispatched
      */
@@ -567,7 +724,8 @@ public final class TerrainCoordinator implements AutoCloseable {
         if (closed
                 || priorityQueue.isEmpty()
                 || workers.backgroundInFlightCount() >= workers.maxInFlight()
-                || (workers.backgroundInFlightCount() + uploadQueues.backgroundPendingUploadCount()) >= maxPendingUploads
+                || (workers.backgroundInFlightCount() + uploadQueues.backgroundPendingUploadCount())
+                        >= maxPendingUploads
                 || uploadQueues.pendingUploadBytes() >= maxPendingUploadBytes) {
             return 0;
         }
@@ -577,28 +735,38 @@ public final class TerrainCoordinator implements AutoCloseable {
         try {
             int inFlight = workers.backgroundInFlightCount();
             int availInFlight = workers.maxInFlight() - inFlight;
-            int availPending = maxPendingUploads
-                    - (inFlight + uploadQueues.backgroundPendingUploadCount());
+            int availPending =
+                    maxPendingUploads - (inFlight + uploadQueues.backgroundPendingUploadCount());
             int budget = Math.min(availInFlight, availPending);
             if (budget <= 0 || uploadQueues.pendingUploadBytes() >= maxPendingUploadBytes) {
                 return 0;
             }
-            List<QueuedSection> batch = priorityQueue.popBatch(
-                    budget,
-                    worldEpoch.get(),
-                    closedSupplier,
-                    decrementTrackedConsumer,
-                    notifyDroppedConsumer);
+            List<QueuedSection> batch =
+                    priorityQueue.popBatch(
+                            budget,
+                            worldEpoch.get(),
+                            closedSupplier,
+                            decrementTrackedConsumer,
+                            notifyDroppedConsumer);
             if (batch.isEmpty()) {
                 return 0;
             }
             int dispatched = 0;
             for (int i = 0; i < batch.size(); i++) {
                 QueuedSection current = batch.get(i);
-                SubmitResult res = submitBackgroundInternal(
-                        current.sectionX(), current.sectionY(), current.sectionZ(),
-                        true, false, current.task(), current.packedTask(),
-                        current.compileStartNanos(), current.sourceKind(), current.epoch(), current.seq());
+                SubmitResult res =
+                        submitBackgroundInternal(
+                                current.sectionX(),
+                                current.sectionY(),
+                                current.sectionZ(),
+                                true,
+                                false,
+                                current.task(),
+                                current.packedTask(),
+                                current.compileStartNanos(),
+                                current.sourceKind(),
+                                current.epoch(),
+                                current.seq());
                 if (res == SubmitResult.ACCEPTED) {
                     dispatched++;
                 } else if (res == SubmitResult.REJECTED_IN_FLIGHT_CAP
@@ -614,23 +782,46 @@ public final class TerrainCoordinator implements AutoCloseable {
         }
     }
 
-    /** @return number of sections currently waiting in the extraction backlog queue. */
+    /**
+     * @return number of sections currently waiting in the extraction backlog queue.
+     */
     public int queuedCount() {
         return priorityQueue.size();
     }
 
     public SubmitResult submitSection(
-            int sectionX, int sectionY, int sectionZ, boolean inFrustum, boolean airOnly,
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            boolean inFrustum,
+            boolean airOnly,
             Supplier<SubchunkExtractor.ExtractedSection> task) {
-        return submitBackgroundInternal(sectionX, sectionY, sectionZ, inFrustum, airOnly,
-                Objects.requireNonNull(task, "task"), null, 0L, SectionSourceKind.LIVE_WORLD, -1L, 0L);
+        return submitBackgroundInternal(
+                sectionX,
+                sectionY,
+                sectionZ,
+                inFrustum,
+                airOnly,
+                Objects.requireNonNull(task, "task"),
+                null,
+                0L,
+                SectionSourceKind.LIVE_WORLD,
+                -1L,
+                0L);
     }
 
     private SubmitResult submitBackgroundInternal(
-            int sx, int sy, int sz, boolean inFrustum, boolean airOnly,
+            int sx,
+            int sy,
+            int sz,
+            boolean inFrustum,
+            boolean airOnly,
             Supplier<SubchunkExtractor.ExtractedSection> task,
             Supplier<PackedSectionPayload> packedTask,
-            long compileStartNanos, SectionSourceKind sourceKind, long preAssignedEpoch, long preAssignedSeq) {
+            long compileStartNanos,
+            SectionSourceKind sourceKind,
+            long preAssignedEpoch,
+            long preAssignedSeq) {
         if (closed) {
             closeQuietly(task);
             closeQuietly(packedTask);
@@ -641,7 +832,9 @@ public final class TerrainCoordinator implements AutoCloseable {
             closeQuietly(packedTask);
             return SubmitResult.SKIPPED_AIR_ONLY;
         }
-        if (packedTask == null && !inFrustum && outOfFrustumThisFrame.get() >= MAX_OUT_OF_FRUSTUM_PER_FRAME) {
+        if (packedTask == null
+                && !inFrustum
+                && outOfFrustumThisFrame.get() >= MAX_OUT_OF_FRUSTUM_PER_FRAME) {
             return SubmitResult.REJECTED_OUT_OF_FRUSTUM_BUDGET;
         }
         if (uploadQueues.backgroundPendingUploadCount() >= maxPendingUploads
@@ -664,15 +857,40 @@ public final class TerrainCoordinator implements AutoCloseable {
                 return SubmitResult.REJECTED_CLOSED;
             }
             long capturedEpoch = worldEpoch.get();
-            long capturedSeq = preAssignedSeq > 0L ? preAssignedSeq : uploadQueues.assignSectionSeq(capturedEpoch, key);
+            long capturedSeq =
+                    preAssignedSeq > 0L
+                            ? preAssignedSeq
+                            : uploadQueues.assignSectionSeq(capturedEpoch, key);
             if (packedTask != null) {
                 workers.submitBackgroundPackedSection(
-                        sx, sy, sz, capturedEpoch, capturedSeq, compileStartNanos, sourceKind, packedTask,
-                        epochSupplier, closedSupplier, uploadQueues, priorityQueue, pumpQueuedCallback);
+                        sx,
+                        sy,
+                        sz,
+                        capturedEpoch,
+                        capturedSeq,
+                        compileStartNanos,
+                        sourceKind,
+                        packedTask,
+                        epochSupplier,
+                        closedSupplier,
+                        uploadQueues,
+                        priorityQueue,
+                        pumpQueuedCallback);
             } else {
                 workers.submitBackgroundSection(
-                        sx, sy, sz, capturedEpoch, capturedSeq, compileStartNanos, sourceKind, task,
-                        epochSupplier, closedSupplier, uploadQueues, priorityQueue, pumpQueuedCallback);
+                        sx,
+                        sy,
+                        sz,
+                        capturedEpoch,
+                        capturedSeq,
+                        compileStartNanos,
+                        sourceKind,
+                        task,
+                        epochSupplier,
+                        closedSupplier,
+                        uploadQueues,
+                        priorityQueue,
+                        pumpQueuedCallback);
             }
         }
         return SubmitResult.ACCEPTED;
@@ -691,15 +909,17 @@ public final class TerrainCoordinator implements AutoCloseable {
     }
 
     /**
-     * Drains all synchronous edits first, then high-priority completed sections, then up to
-     * {@code maxUploads} background completed sections belonging to the current epoch and sequence.
+     * Drains all synchronous edits first, then high-priority completed sections, then up to {@code
+     * maxUploads} background completed sections belonging to the current epoch and sequence.
      *
      * @param maxUploads maximum background sections to drain this frame
      * @return list of valid completed sections ready for GPU staging
      */
     public List<CompletedSection> drainPendingUploads(int maxUploads) {
         long currentEpoch = worldEpoch.get();
-        List<CompletedSection> drained = new ArrayList<>(Math.max(4, Math.min(Math.max(maxUploads, 0), MAX_PENDING_UPLOADS)));
+        List<CompletedSection> drained =
+                new ArrayList<>(
+                        Math.max(4, Math.min(Math.max(maxUploads, 0), MAX_PENDING_UPLOADS)));
         CompletedSection syncItem;
         while ((syncItem = uploadQueues.pollSyncUpload(currentEpoch)) != null) {
             drained.add(syncItem);
@@ -721,7 +941,10 @@ public final class TerrainCoordinator implements AutoCloseable {
         return drained;
     }
 
-    /** Polls the next valid synchronous edit ({@code syncPendingUploads}) verifying epoch and sequence. */
+    /**
+     * Polls the next valid synchronous edit ({@code syncPendingUploads}) verifying epoch and
+     * sequence.
+     */
     public CompletedSection pollSyncUpload() {
         return uploadQueues.pollSyncUpload(worldEpoch.get());
     }
@@ -745,7 +968,10 @@ public final class TerrainCoordinator implements AutoCloseable {
         return uploadQueues.pollBackgroundUpload(worldEpoch.get(), priorityQueue);
     }
 
-    /** @return number of lowest-priority {@code LANE_CODEC} live-archive tasks currently queued or running. */
+    /**
+     * @return number of lowest-priority {@code LANE_CODEC} live-archive tasks currently queued or
+     *     running.
+     */
     public int queuedCodecTaskCount() {
         return workers.queuedCodecCount();
     }
@@ -757,7 +983,8 @@ public final class TerrainCoordinator implements AutoCloseable {
 
     /**
      * Returns {@code true} iff {@code LANE_CODEC} has headroom for either proactive archiving
-     * ({@link #MAX_QUEUED_CODEC_TASKS}) or last-chance unloading-chunk archival ({@link #MAX_UNLOAD_CODEC_TASKS}).
+     * ({@link #MAX_QUEUED_CODEC_TASKS}) or last-chance unloading-chunk archival ({@link
+     * #MAX_UNLOAD_CODEC_TASKS}).
      */
     public boolean hasCodecQueueHeadroom(boolean urgentUnload) {
         int cap = urgentUnload ? MAX_UNLOAD_CODEC_TASKS : MAX_QUEUED_CODEC_TASKS;
@@ -767,45 +994,59 @@ public final class TerrainCoordinator implements AutoCloseable {
     /**
      * Enqueues a lowest-priority {@code LANE_CODEC} task (strictly preempted by {@code EDIT},
      * {@code VISIBLE}, and {@code HORIZON} lanes) bounded by {@link #MAX_QUEUED_CODEC_TASKS}.
-     * Always invokes {@code onDrop} if rejected, invalidated by {@link #onWorldSwitch()}, or closed.
+     * Always invokes {@code onDrop} if rejected, invalidated by {@link #onWorldSwitch()}, or
+     * closed.
      */
     public boolean trySubmitCodecTask(long expectedEpoch, Runnable task, Runnable onDrop) {
         return trySubmitCodecTask(expectedEpoch, false, task, onDrop);
     }
 
     /**
-     * Enqueues a {@code LANE_CODEC} task using {@link #MAX_UNLOAD_CODEC_TASKS} when {@code urgentUnload}
-     * is {@code true} (last-chance unload/pre-teleport capture before Minecraft destroys {@code LevelChunk}),
-     * or {@link #MAX_QUEUED_CODEC_TASKS} for proactive speculative archiving.
+     * Enqueues a {@code LANE_CODEC} task using {@link #MAX_UNLOAD_CODEC_TASKS} when {@code
+     * urgentUnload} is {@code true} (last-chance unload/pre-teleport capture before Minecraft
+     * destroys {@code LevelChunk}), or {@link #MAX_QUEUED_CODEC_TASKS} for proactive speculative
+     * archiving.
      */
-    public boolean trySubmitCodecTask(long expectedEpoch, boolean urgentUnload, Runnable task, Runnable onDrop) {
+    public boolean trySubmitCodecTask(
+            long expectedEpoch, boolean urgentUnload, Runnable task, Runnable onDrop) {
         Objects.requireNonNull(task, "task");
         int cap = urgentUnload ? MAX_UNLOAD_CODEC_TASKS : MAX_QUEUED_CODEC_TASKS;
         return workers.trySubmitCodecTask(
                 expectedEpoch, cap, worldEpoch::get, () -> closed, task, onDrop);
     }
 
-    /** @return current monotonic {@code worldEpoch}. */
+    /**
+     * @return current monotonic {@code worldEpoch}.
+     */
     public long worldEpoch() {
         return worldEpoch.get();
     }
 
-    /** @return current number of in-flight extraction jobs across all epochs. */
+    /**
+     * @return current number of in-flight extraction jobs across all epochs.
+     */
     public int inFlightCount() {
         return workers.totalInFlightCount();
     }
 
-    /** @return current number of in-flight extraction jobs belonging to the active {@code worldEpoch}. */
+    /**
+     * @return current number of in-flight extraction jobs belonging to the active {@code
+     *     worldEpoch}.
+     */
     public int currentEpochInFlightCount() {
         return uploadQueues.currentEpochInFlightCount();
     }
 
-    /** @return current number of completed uploads queued for staging. */
+    /**
+     * @return current number of completed uploads queued for staging.
+     */
     public int pendingUploadCount() {
         return uploadQueues.totalPendingUploadCount();
     }
 
-    /** @return current byte size of completed background uploads queued for staging. */
+    /**
+     * @return current byte size of completed background uploads queued for staging.
+     */
     public long pendingUploadBytes() {
         return uploadQueues.pendingUploadBytes();
     }

@@ -5,7 +5,6 @@ import dev.voxelc.agent.analysis.BottleneckClassifier;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.GpuPassId;
 import dev.voxelc.api.HardwareSnapshot;
-
 import java.util.List;
 import java.util.Locale;
 
@@ -20,12 +19,11 @@ public final class MetricsJsonSerializer {
 
     private static final int UNSET_SENTINEL = 0xFFFFFFFF;
 
-    private MetricsJsonSerializer() {
-    }
+    private MetricsJsonSerializer() {}
 
     /**
-     * Formats a floating-point number with {@code %.4f} and trailing zeros stripped;
-     * non-finite values serialize as {@code "0"}.
+     * Formats a floating-point number with {@code %.4f} and trailing zeros stripped; non-finite
+     * values serialize as {@code "0"}.
      *
      * @param value double value
      * @return formatted JSON number token
@@ -49,16 +47,15 @@ public final class MetricsJsonSerializer {
     /**
      * Serializes the full {@code /api/metrics} JSON payload.
      *
-     * @param latest   latest frame telemetry record (may be {@code null})
-     * @param history  rolling frame history (capped to last {@link #MAX_HISTORY} entries)
+     * @param latest latest frame telemetry record (may be {@code null})
+     * @param history rolling frame history (capped to last {@link #MAX_HISTORY} entries)
      * @param hardware hardware snapshot (defaults to {@link HardwareSnapshot#UNKNOWN} if null)
      * @return JSON payload string
      */
     public static String serializeMetricsPayload(
             FrameTelemetryRecord latest,
             List<FrameTelemetryRecord> history,
-            HardwareSnapshot hardware
-    ) {
+            HardwareSnapshot hardware) {
         StringBuilder sb = new StringBuilder(4096);
         sb.append("{\"latest\":");
         sb.append(latest == null ? "null" : serializeSample(latest));
@@ -110,11 +107,18 @@ public final class MetricsJsonSerializer {
                 sb.append(',');
             }
             GpuPassId pass = passes[i];
-            sb.append("{\"ordinal\":").append(pass.ordinal())
-                    .append(",\"name\":\"").append(escapeJson(pass.name())).append('"')
-                    .append(",\"displayName\":\"").append(escapeJson(pass.displayName())).append('"')
-                    .append(",\"hasHardwareQueries\":").append(pass.hasHardwareQueries())
-                    .append(",\"includedInGpuTotal\":").append(pass.includedInGpuTotal())
+            sb.append("{\"ordinal\":")
+                    .append(pass.ordinal())
+                    .append(",\"name\":\"")
+                    .append(escapeJson(pass.name()))
+                    .append('"')
+                    .append(",\"displayName\":\"")
+                    .append(escapeJson(pass.displayName()))
+                    .append('"')
+                    .append(",\"hasHardwareQueries\":")
+                    .append(pass.hasHardwareQueries())
+                    .append(",\"includedInGpuTotal\":")
+                    .append(pass.includedInGpuTotal())
                     .append(",\"shaderPassNames\":[");
             List<String> names = pass.shaderPassNames();
             for (int j = 0; j < names.size(); j++) {
@@ -140,8 +144,10 @@ public final class MetricsJsonSerializer {
         sb.append("{\"frameIndex\":").append(r.frameIndex());
         sb.append(",\"viewMode\":\"").append(escapeJson(r.viewMode().name())).append('"');
         sb.append(",\"frameIntervalMs\":");
-        sb.append(r.frameIntervalMs() > 0.0 && Double.isFinite(r.frameIntervalMs())
-                ? formatFloat(r.frameIntervalMs()) : "null");
+        sb.append(
+                r.frameIntervalMs() > 0.0 && Double.isFinite(r.frameIntervalMs())
+                        ? formatFloat(r.frameIntervalMs())
+                        : "null");
         sb.append(",\"cpuTotalMs\":").append(formatFloat(r.cpuTotalMs()));
         sb.append(",\"viewportWidth\":").append(r.viewportWidth());
         sb.append(",\"viewportHeight\":").append(r.viewportHeight());
@@ -171,7 +177,8 @@ public final class MetricsJsonSerializer {
                 sb.append("null");
             }
             sb.append("],\"minActiveTileQuads\":null,\"heaviestTileId\":null");
-            sb.append(",\"rasterSharedAtomics\":null,\"subblockSlotsTested\":null,\"subblockSlotsAccepted\":null");
+            sb.append(
+                    ",\"rasterSharedAtomics\":null,\"subblockSlotsTested\":null,\"subblockSlotsAccepted\":null");
             sb.append(",\"diagnosticCounters\":null}");
             return sb.toString();
         }
@@ -181,7 +188,10 @@ public final class MetricsJsonSerializer {
         sb.append(",\"gpuTotalMs\":").append(hasGpuTotal ? formatFloat(r.gpuTotalMs()) : "null");
         sb.append(",\"gpuSpanMs\":").append(hasGpuSpan ? formatFloat(r.gpuSpanMs()) : "null");
         sb.append(",\"unattributedGpuMs\":");
-        sb.append(hasGpuTotal && hasGpuSpan ? formatFloat(Math.max(0.0, r.gpuSpanMs() - r.gpuTotalMs())) : "null");
+        sb.append(
+                hasGpuTotal && hasGpuSpan
+                        ? formatFloat(Math.max(0.0, r.gpuSpanMs() - r.gpuTotalMs()))
+                        : "null");
 
         sb.append(",\"passTimingsMs\":[");
         for (int i = 0; i < FrameTelemetryRecord.PASS_COUNT; i++) {
@@ -189,7 +199,8 @@ public final class MetricsJsonSerializer {
                 sb.append(',');
             }
             double timing = r.passTimingMs(i);
-            sb.append(r.isPassMeasured(i) && Double.isFinite(timing) ? formatFloat(timing) : "null");
+            sb.append(
+                    r.isPassMeasured(i) && Double.isFinite(timing) ? formatFloat(timing) : "null");
         }
         sb.append(']');
 
@@ -197,7 +208,10 @@ public final class MetricsJsonSerializer {
         int rawMin = r.diagnosticCounter(15);
         int rawHeaviest = r.diagnosticCounter(16);
         sb.append(",\"minActiveTileQuads\":");
-        sb.append(occOk && rawMin != UNSET_SENTINEL ? Long.toString(Integer.toUnsignedLong(rawMin)) : "null");
+        sb.append(
+                occOk && rawMin != UNSET_SENTINEL
+                        ? Long.toString(Integer.toUnsignedLong(rawMin))
+                        : "null");
         sb.append(",\"heaviestTileId\":");
         sb.append(occOk && rawHeaviest != UNSET_SENTINEL ? Integer.toString(rawHeaviest) : "null");
         sb.append(",\"rasterSharedAtomics\":");

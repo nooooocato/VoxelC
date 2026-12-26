@@ -1,9 +1,9 @@
 package dev.voxelc.schema;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
 import dev.voxelc.testutil.AllocationAssertions;
 import org.junit.jupiter.api.Test;
-
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Verifies {@link AllocationAssertions#assertZeroAllocations} catches both per-iteration and
@@ -19,15 +19,24 @@ final class AllocationAssertionsTest {
         AllocationAssertions.assertZeroAllocations(
                 500, 500, () -> sink[0] = (sink[0] + 1) & 0xFF, "purePrimitiveIncrement");
 
-        assertThrows(AssertionError.class, () -> AllocationAssertions.assertZeroAllocations(
-                200, 100, () -> blackhole = new byte[24], "perIterationAlloc"));
+        assertThrows(
+                AssertionError.class,
+                () ->
+                        AllocationAssertions.assertZeroAllocations(
+                                200, 100, () -> blackhole = new byte[24], "perIterationAlloc"));
 
         int[] counter = {0};
-        assertThrows(AssertionError.class, () -> AllocationAssertions.assertZeroAllocations(
-                200, 200, () -> {
-                    if ((++counter[0] % 100) == 0) {
-                        blackhole = new byte[32];
-                    }
-                }, "periodicAllocEvery100"));
+        assertThrows(
+                AssertionError.class,
+                () ->
+                        AllocationAssertions.assertZeroAllocations(
+                                200,
+                                200,
+                                () -> {
+                                    if ((++counter[0] % 100) == 0) {
+                                        blackhole = new byte[32];
+                                    }
+                                },
+                                "periodicAllocEvery100"));
     }
 }

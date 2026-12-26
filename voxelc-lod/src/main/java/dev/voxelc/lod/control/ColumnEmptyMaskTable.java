@@ -170,7 +170,10 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
         }
     }
 
-    /** Sets 128-section per-column masks ({@code lo} = offsets {@code 0..63}, {@code hi} = {@code 64..127}). */
+    /**
+     * Sets 128-section per-column masks ({@code lo} = offsets {@code 0..63}, {@code hi} = {@code
+     * 64..127}).
+     */
     public void setColumnMasks128(
             int cx, int cz, int minSecY, long knownLo, long knownHi, long emptyLo, long emptyHi) {
         if (knownLo == 0L && knownHi == 0L) {
@@ -280,10 +283,10 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
     }
 
     /**
-     * Prunes any live {@code L0} column mask strictly outside {@code maxCheb} chunks of
-     * {@code (camCx, camCz)}, keeping {@code l0CpuEmptyMask} synchronized with retention-evicted
-     * {@code L0} VRAM slots after fast teleports. Executes in {@code O(1)} (4 comparisons) during
-     * steady state when all tracked columns lie within bounds.
+     * Prunes any live {@code L0} column mask strictly outside {@code maxCheb} chunks of {@code
+     * (camCx, camCz)}, keeping {@code l0CpuEmptyMask} synchronized with retention-evicted {@code
+     * L0} VRAM slots after fast teleports. Executes in {@code O(1)} (4 comparisons) during steady
+     * state when all tracked columns lie within bounds.
      */
     public int pruneOutsideChebyshev(int camCx, int camCz, int maxCheb) {
         if (size == 0 || maxCheb < 0) {
@@ -305,7 +308,8 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
         int i = 0;
         while (i < values.length) {
             ColumnMask v = values[i];
-            if (v != null && (v.cx < minKeepX || v.cx > maxKeepX || v.cz < minKeepZ || v.cz > maxKeepZ)) {
+            if (v != null
+                    && (v.cx < minKeepX || v.cx > maxKeepX || v.cz < minKeepZ || v.cz > maxKeepZ)) {
                 long removedKey = keys[i];
                 deleteSlot(i, mask);
                 size--;
@@ -354,8 +358,9 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
     }
 
     /**
-     * Copies every column key mutated since {@code sinceSeq} into {@code outColKeys} (deduplicated).
-     * Returns {@code false} when the ring overflowed or {@link #clear()} invalidated incremental state.
+     * Copies every column key mutated since {@code sinceSeq} into {@code outColKeys}
+     * (deduplicated). Returns {@code false} when the ring overflowed or {@link #clear()}
+     * invalidated incremental state.
      */
     boolean copyDirtyColumnsSince(long sinceSeq, PrimitiveLongHashSet outColKeys) {
         long delta = dirtyWriteSeq - sinceSeq;
@@ -368,12 +373,17 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
         return true;
     }
 
-    /** Monotonic removed-column write cursor for zero-gap atomic {@code L0 -> L1} handoff priority. */
+    /**
+     * Monotonic removed-column write cursor for zero-gap atomic {@code L0 -> L1} handoff priority.
+     */
     long removedWriteSeq() {
         return removedWriteSeq;
     }
 
-    /** Copies columns removed or replaced since {@code sinceSeq} into {@code outColKeys}; returns {@code false} on overflow. */
+    /**
+     * Copies columns removed or replaced since {@code sinceSeq} into {@code outColKeys}; returns
+     * {@code false} on overflow.
+     */
     boolean copyRemovedColumnsSince(long sinceSeq, PrimitiveLongHashSet outColKeys) {
         long delta = removedWriteSeq - sinceSeq;
         if (delta < 0L || delta > REMOVED_RING_CAP) {
@@ -409,7 +419,8 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
     }
 
     @Override
-    public boolean mayIntersectL0Columns(int minCxQuery, int maxCxExcl, int minCzQuery, int maxCzExcl) {
+    public boolean mayIntersectL0Columns(
+            int minCxQuery, int maxCxExcl, int minCzQuery, int maxCzExcl) {
         return size > 0
                 && maxCxExcl > minCx
                 && minCxQuery <= maxCx
@@ -446,7 +457,10 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
         return maxCz;
     }
 
-    /** Returns {@code true} iff column {@code (cx, cz)} already has at least one occupied (non-empty) live {@code L0} section. */
+    /**
+     * Returns {@code true} iff column {@code (cx, cz)} already has at least one occupied
+     * (non-empty) live {@code L0} section.
+     */
     public boolean hasAnyOccupiedInColumn(int cx, int cz) {
         if (size == 0 || cx < minCx || cx > maxCx || cz < minCz || cz > maxCz) {
             return false;
@@ -457,7 +471,11 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
 
     @Override
     public boolean isColumnLiveLoaded(int cx, int cz) {
-        return size > 0 && cx >= minCx && cx <= maxCx && cz >= minCz && cz <= maxCz
+        return size > 0
+                && cx >= minCx
+                && cx <= maxCx
+                && cz >= minCz
+                && cz <= maxCz
                 && getMask(packColumnKey(cx, cz)) != null;
     }
 

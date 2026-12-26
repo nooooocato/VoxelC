@@ -8,9 +8,9 @@ import java.util.function.BiFunction;
  * Controls 3D-only Stream 2 dynamic geometry collection and per-category A/B vanilla fallback
  * toggles (Spec Section 4.3).
  *
- * <p>Outside the {@link #beginWorld3D(long)} / {@link #endWorld3DAndUpload()} window,
- * {@link #interceptCollector(DynamicCategory, Object)} always returns the untouched delegate so 2D
- * GUI/HUD rendering is never intercepted.
+ * <p>Outside the {@link #beginWorld3D(long)} / {@link #endWorld3DAndUpload()} window, {@link
+ * #interceptCollector(DynamicCategory, Object)} always returns the untouched delegate so 2D GUI/HUD
+ * rendering is never intercepted.
  */
 public final class DynamicCollectionController {
 
@@ -30,7 +30,7 @@ public final class DynamicCollectionController {
     /**
      * Creates a controller with a custom collector wrapper factory.
      *
-     * @param ringBuffer       triple-buffered Stream 2 quad ring
+     * @param ringBuffer triple-buffered Stream 2 quad ring
      * @param collectorWrapper function wrapping a vanilla collector for a given category
      */
     public DynamicCollectionController(
@@ -48,20 +48,29 @@ public final class DynamicCollectionController {
         this.inWorld3D = true;
     }
 
-    /** Closes the 3D world collection window and uploads recorded dynamic quads to the active ring slot. */
+    /**
+     * Closes the 3D world collection window and uploads recorded dynamic quads to the active ring
+     * slot.
+     */
     public int endWorld3DAndUpload() {
         this.inWorld3D = false;
         return this.ringBuffer.flushAndUpload();
     }
 
-    /** Opens the post-world first-person hand collection sub-window without resetting {@code ringBuffer}. */
+    /**
+     * Opens the post-world first-person hand collection sub-window without resetting {@code
+     * ringBuffer}.
+     */
     public int beginFirstPersonHand() {
         this.inFirstPersonHand = true;
         this.ringBuffer.beginSubRangeBounds();
         return this.ringBuffer.quadCount();
     }
 
-    /** Closes the first-person hand sub-window and uploads only {@code [startQuadIndex .. quadCount)}. */
+    /**
+     * Closes the first-person hand sub-window and uploads only {@code [startQuadIndex ..
+     * quadCount)}.
+     */
     public int endFirstPersonHandAndUpload(int startQuadIndex) {
         this.inFirstPersonHand = false;
         this.ringBuffer.endSubRangeBounds();
@@ -95,7 +104,10 @@ public final class DynamicCollectionController {
         };
     }
 
-    /** Wraps a submission collector delegate during 3D rendering, returning {@code delegate} untouched otherwise. */
+    /**
+     * Wraps a submission collector delegate during 3D rendering, returning {@code delegate}
+     * untouched otherwise.
+     */
     @SuppressWarnings("unchecked")
     public <T> T interceptCollector(DynamicCategory category, T delegate) {
         Objects.requireNonNull(category, "category");
@@ -105,12 +117,16 @@ public final class DynamicCollectionController {
         return (T) collectorWrapper.apply(category, delegate);
     }
 
-    /** @return {@code true} while inside the 3D world collection window. */
+    /**
+     * @return {@code true} while inside the 3D world collection window.
+     */
     public boolean isInWorld3D() {
         return inWorld3D;
     }
 
-    /** @return frame index passed to the most recent {@link #beginWorld3D(long)}. */
+    /**
+     * @return frame index passed to the most recent {@link #beginWorld3D(long)}.
+     */
     public long activeFrameIndex() {
         return activeFrameIndex;
     }

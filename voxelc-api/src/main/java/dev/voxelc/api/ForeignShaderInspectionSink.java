@@ -7,9 +7,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Cross-ClassLoader {@link ShaderInspectionSink} adapter converting {@link PipelineExecutableReport},
- * {@link ExecutableStatistic}, {@link InternalRepresentation}, and {@link PipelineCompileConfig}
- * records across ClassLoader boundaries.
+ * Cross-ClassLoader {@link ShaderInspectionSink} adapter converting {@link
+ * PipelineExecutableReport}, {@link ExecutableStatistic}, {@link InternalRepresentation}, and
+ * {@link PipelineCompileConfig} records across ClassLoader boundaries.
  */
 final class ForeignShaderInspectionSink implements ShaderInspectionSink {
 
@@ -33,17 +33,25 @@ final class ForeignShaderInspectionSink implements ShaderInspectionSink {
             this.publishReportMethod.setAccessible(true);
             this.clearReportsMethod = delegate.getClass().getMethod("clearReports");
             this.clearReportsMethod.setAccessible(true);
-            this.foreignStatCtor = statCls.getConstructor(
-                    String.class, String.class, String.class, String.class);
-            this.foreignIrCtor = irCls.getConstructor(
-                    String.class, String.class, boolean.class, String.class, byte[].class);
-            this.foreignReportCtor = reportCls.getConstructor(
-                    String.class, String.class, String.class, int.class, List.class, List.class);
+            this.foreignStatCtor =
+                    statCls.getConstructor(String.class, String.class, String.class, String.class);
+            this.foreignIrCtor =
+                    irCls.getConstructor(
+                            String.class, String.class, boolean.class, String.class, byte[].class);
+            this.foreignReportCtor =
+                    reportCls.getConstructor(
+                            String.class,
+                            String.class,
+                            String.class,
+                            int.class,
+                            List.class,
+                            List.class);
             Method resolvedConfigMethod = null;
             Constructor<?> resolvedConfigCtor = null;
             try {
                 Class<?> cfgCls = Class.forName(PipelineCompileConfig.class.getName(), false, cl);
-                resolvedConfigMethod = delegate.getClass().getMethod("publishCompileConfig", cfgCls);
+                resolvedConfigMethod =
+                        delegate.getClass().getMethod("publishCompileConfig", cfgCls);
                 resolvedConfigMethod.setAccessible(true);
                 resolvedConfigCtor = cfgCls.getConstructor(String.class, Map.class, Map.class);
             } catch (ClassNotFoundException | NoSuchMethodException _) {
@@ -64,19 +72,28 @@ final class ForeignShaderInspectionSink implements ShaderInspectionSink {
         try {
             List<Object> stats = new ArrayList<>(report.statistics().size());
             for (ExecutableStatistic s : report.statistics()) {
-                stats.add(foreignStatCtor.newInstance(s.name(), s.description(), s.format(), s.value()));
+                stats.add(
+                        foreignStatCtor.newInstance(
+                                s.name(), s.description(), s.format(), s.value()));
             }
             List<Object> irs = new ArrayList<>(report.internalRepresentations().size());
             for (InternalRepresentation ir : report.internalRepresentations()) {
-                irs.add(foreignIrCtor.newInstance(
-                        ir.name(), ir.description(), ir.isText(), ir.text(), ir.data()));
+                irs.add(
+                        foreignIrCtor.newInstance(
+                                ir.name(), ir.description(), ir.isText(), ir.text(), ir.data()));
             }
-            Object foreignReport = foreignReportCtor.newInstance(
-                    report.passName(), report.executableName(), report.stages(),
-                    report.subgroupSize(), stats, irs);
+            Object foreignReport =
+                    foreignReportCtor.newInstance(
+                            report.passName(),
+                            report.executableName(),
+                            report.stages(),
+                            report.subgroupSize(),
+                            stats,
+                            irs);
             publishReportMethod.invoke(delegate, foreignReport);
         } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException("Failed to forward PipelineExecutableReport across ClassLoaders", e);
+            throw new IllegalStateException(
+                    "Failed to forward PipelineExecutableReport across ClassLoaders", e);
         }
     }
 
@@ -91,15 +108,21 @@ final class ForeignShaderInspectionSink implements ShaderInspectionSink {
 
     @Override
     public void publishCompileConfig(PipelineCompileConfig config) {
-        if (config == null || publishCompileConfigMethod == null || foreignCompileConfigCtor == null) {
+        if (config == null
+                || publishCompileConfigMethod == null
+                || foreignCompileConfigCtor == null) {
             return;
         }
         try {
-            Object foreignConfig = foreignCompileConfigCtor.newInstance(
-                    config.backendProfile(), config.compileMacros(), config.specConstants());
+            Object foreignConfig =
+                    foreignCompileConfigCtor.newInstance(
+                            config.backendProfile(),
+                            config.compileMacros(),
+                            config.specConstants());
             publishCompileConfigMethod.invoke(delegate, foreignConfig);
         } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException("Failed to forward PipelineCompileConfig across ClassLoaders", e);
+            throw new IllegalStateException(
+                    "Failed to forward PipelineCompileConfig across ClassLoaders", e);
         }
     }
 }

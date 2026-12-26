@@ -99,14 +99,17 @@ public final class RuntimeResourceStateTracker {
     }
 
     /**
-     * Creates a state tracker supporting {@code slotCount} flat ordinal slots
-     * ({@code [0, EngineGraphResource.COUNT)} pre-baked from engine metadata; remaining dynamic
-     * slots configurable via {@link #configureDynamicSlot(int, boolean, boolean)}).
+     * Creates a state tracker supporting {@code slotCount} flat ordinal slots ({@code [0,
+     * EngineGraphResource.COUNT)} pre-baked from engine metadata; remaining dynamic slots
+     * configurable via {@link #configureDynamicSlot(int, boolean, boolean)}).
      */
     public RuntimeResourceStateTracker(int slotCount) {
         if (slotCount < EngineGraphResource.COUNT) {
             throw new IllegalArgumentException(
-                    "slotCount must be >= EngineGraphResource.COUNT (" + EngineGraphResource.COUNT + "), got " + slotCount);
+                    "slotCount must be >= EngineGraphResource.COUNT ("
+                            + EngineGraphResource.COUNT
+                            + "), got "
+                            + slotCount);
         }
         this.slotCount = slotCount;
         this.slotFlags = new byte[slotCount];
@@ -136,7 +139,9 @@ public final class RuntimeResourceStateTracker {
         this.imgAspectMasks = new int[slotCount];
     }
 
-    /** @return total tracked slot count (built-in plus any dynamic slots). */
+    /**
+     * @return total tracked slot count (built-in plus any dynamic slots).
+     */
     public int slotCount() {
         return slotCount;
     }
@@ -145,7 +150,12 @@ public final class RuntimeResourceStateTracker {
     public void configureDynamicSlot(int slot, boolean isBuffer, boolean isUniformBuffer) {
         if (slot < EngineGraphResource.COUNT || slot >= slotCount) {
             throw new IllegalArgumentException(
-                    "Dynamic slot must be in [" + EngineGraphResource.COUNT + ", " + slotCount + "), got " + slot);
+                    "Dynamic slot must be in ["
+                            + EngineGraphResource.COUNT
+                            + ", "
+                            + slotCount
+                            + "), got "
+                            + slot);
         }
         byte f = 0;
         if (isBuffer) {
@@ -158,11 +168,11 @@ public final class RuntimeResourceStateTracker {
     }
 
     /**
-     * Resets transient per-frame image states while preserving persistent viewport images
-     * ({@code hiz_pyramid}, {@code uCloudLayer}) and shared GPU buffer states when
-     * {@code preservePersistentState} is {@code true} (Frame {@code N >= 1}), so Frame {@code N}'s
-     * {@code world_pre_transfer} and {@code world_clear} emit exact inter-frame Sync2 WAR/WAW
-     * barriers against Frame {@code N - 1}'s in-flight compute passes.
+     * Resets transient per-frame image states while preserving persistent viewport images ({@code
+     * hiz_pyramid}, {@code uCloudLayer}) and shared GPU buffer states when {@code
+     * preservePersistentState} is {@code true} (Frame {@code N >= 1}), so Frame {@code N}'s {@code
+     * world_pre_transfer} and {@code world_clear} emit exact inter-frame Sync2 WAR/WAW barriers
+     * against Frame {@code N - 1}'s in-flight compute passes.
      */
     public void beginFrame(boolean preservePersistentState) {
         if (!preservePersistentState) {
@@ -183,10 +193,10 @@ public final class RuntimeResourceStateTracker {
 
     /**
      * Resets transient image states for a same-command-buffer sub-frame (such as First-Person Hand
-     * recorded immediately after World) while preserving persistent viewport images
-     * ({@code hiz_pyramid}, {@code uCloudLayer}) and all shared GPU buffer states. Call
-     * {@link #selectVisBufferHandle(long)} immediately after to park/load the active
-     * {@code visBufferRing} handle slot with zero false intra-frame World -&gt; Hand dependency.
+     * recorded immediately after World) while preserving persistent viewport images ({@code
+     * hiz_pyramid}, {@code uCloudLayer}) and all shared GPU buffer states. Call {@link
+     * #selectVisBufferHandle(long)} immediately after to park/load the active {@code visBufferRing}
+     * handle slot with zero false intra-frame World -&gt; Hand dependency.
      */
     public void beginSubFramePreservingBuffers() {
         for (int i = 0; i < slotCount; i++) {
@@ -203,7 +213,8 @@ public final class RuntimeResourceStateTracker {
     /**
      * Parks the previously active {@code VIS_BUFFER} handle's Sync2 state into its 2-slot shadow
      * entry and loads the tracked state for {@code nextVisHandle} (clearing {@code VIS_BUFFER} only
-     * if {@code nextVisHandle} is unseen, such as first use of {@code Prev} or post-resize handles).
+     * if {@code nextVisHandle} is unseen, such as first use of {@code Prev} or post-resize
+     * handles).
      */
     public void selectVisBufferHandle(long nextVisHandle) {
         if (activeVisHandle != 0L && known[VIS_ORD]) {
@@ -280,8 +291,7 @@ public final class RuntimeResourceStateTracker {
             RenderGraphCommandSink sink,
             ResourceHandleTable handles,
             int[] resOrdinals,
-            int usageCount
-    ) {
+            int usageCount) {
         int bufCount = 0;
         for (int i = 0; i < usageCount; i++) {
             int ord = resOrdinals[i];
@@ -291,9 +301,10 @@ public final class RuntimeResourceStateTracker {
             long handle = handles.handle(ord);
             if (handle != 0L) {
                 bufHandles[bufCount] = handle;
-                bufSrcStage[bufCount] = stageMask[ord] != 0L
-                        ? stageMask[ord]
-                        : VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                bufSrcStage[bufCount] =
+                        stageMask[ord] != 0L
+                                ? stageMask[ord]
+                                : VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
                 bufSrcAccess[bufCount] = wasWrite[ord] ? accessMask[ord] : 0L;
                 bufDstStage[bufCount] = VK13.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
                 bufDstAccess[bufCount] = VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT;
@@ -304,9 +315,22 @@ public final class RuntimeResourceStateTracker {
             return false;
         }
         sink.emitSync2Barriers(
-                bufCount, bufHandles, bufSrcStage, bufSrcAccess, bufDstStage, bufDstAccess,
-                0, imgHandles, imgSrcStage, imgSrcAccess, imgDstStage, imgDstAccess,
-                imgOldLayout, imgNewLayout, imgMipLevels, imgAspectMasks);
+                bufCount,
+                bufHandles,
+                bufSrcStage,
+                bufSrcAccess,
+                bufDstStage,
+                bufDstAccess,
+                0,
+                imgHandles,
+                imgSrcStage,
+                imgSrcAccess,
+                imgDstStage,
+                imgDstAccess,
+                imgOldLayout,
+                imgNewLayout,
+                imgMipLevels,
+                imgAspectMasks);
         return true;
     }
 
@@ -327,8 +351,7 @@ public final class RuntimeResourceStateTracker {
             long initialStage,
             long initialAccess,
             int initialLayout,
-            boolean initialWasWrite
-    ) {
+            boolean initialWasWrite) {
         int ord = res.ordinal();
         stageMask[ord] = initialStage;
         accessMask[ord] = initialAccess;
@@ -364,15 +387,12 @@ public final class RuntimeResourceStateTracker {
     }
 
     /**
-     * Emits a cold-path Sync2 buffer barrier via {@code sink} making prior writes visible to
-     * {@code TRANSFER_READ} while preserving write-visibility tracking for subsequent compute readers
-     * and recording {@code TRANSFER_BIT} in {@code stageMask} so future writers synchronize WAR.
+     * Emits a cold-path Sync2 buffer barrier via {@code sink} making prior writes visible to {@code
+     * TRANSFER_READ} while preserving write-visibility tracking for subsequent compute readers and
+     * recording {@code TRANSFER_BIT} in {@code stageMask} so future writers synchronize WAR.
      */
     public boolean emitBufferReadbackPreBarrier(
-            RenderGraphCommandSink sink,
-            ResourceHandleTable handles,
-            EngineGraphResource res
-    ) {
+            RenderGraphCommandSink sink, ResourceHandleTable handles, EngineGraphResource res) {
         int ord = res.ordinal();
         long handle = handles.handle(ord);
         if (handle == 0L) {
@@ -380,18 +400,38 @@ public final class RuntimeResourceStateTracker {
         }
         if (known[ord]) {
             bufHandles[0] = handle;
-            long priorStage = stageMask[ord] != 0L ? stageMask[ord] : VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-            bufSrcStage[0] = priorStage | VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
-                    | VK13.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-            bufSrcAccess[0] = wasWrite[ord]
-                    ? accessMask[ord]
-                    : (VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            long priorStage =
+                    stageMask[ord] != 0L
+                            ? stageMask[ord]
+                            : VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            bufSrcStage[0] =
+                    priorStage
+                            | VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
+                            | VK13.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+            bufSrcAccess[0] =
+                    wasWrite[ord]
+                            ? accessMask[ord]
+                            : (VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT
+                                    | VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT);
             bufDstStage[0] = VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT;
             bufDstAccess[0] = VK13.VK_ACCESS_2_TRANSFER_READ_BIT;
             sink.emitSync2Barriers(
-                    1, bufHandles, bufSrcStage, bufSrcAccess, bufDstStage, bufDstAccess,
-                    0, imgHandles, imgSrcStage, imgSrcAccess, imgDstStage, imgDstAccess,
-                    imgOldLayout, imgNewLayout, imgMipLevels, imgAspectMasks);
+                    1,
+                    bufHandles,
+                    bufSrcStage,
+                    bufSrcAccess,
+                    bufDstStage,
+                    bufDstAccess,
+                    0,
+                    imgHandles,
+                    imgSrcStage,
+                    imgSrcAccess,
+                    imgDstStage,
+                    imgDstAccess,
+                    imgOldLayout,
+                    imgNewLayout,
+                    imgMipLevels,
+                    imgAspectMasks);
             stageMask[ord] |= VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT;
             concurrentMode[ord] = null;
             return true;
@@ -404,15 +444,13 @@ public final class RuntimeResourceStateTracker {
     }
 
     /**
-     * Transitions a known image from its live tracked layout to {@code VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL}
-     * via {@code sink} for cold-path readback. Returns the original layout (or
-     * {@code VK_IMAGE_LAYOUT_UNDEFINED} if the image is not yet initialized and must be skipped).
+     * Transitions a known image from its live tracked layout to {@code
+     * VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL} via {@code sink} for cold-path readback. Returns the
+     * original layout (or {@code VK_IMAGE_LAYOUT_UNDEFINED} if the image is not yet initialized and
+     * must be skipped).
      */
     public int emitImageReadbackPreBarrier(
-            RenderGraphCommandSink sink,
-            ResourceHandleTable handles,
-            EngineGraphResource res
-    ) {
+            RenderGraphCommandSink sink, ResourceHandleTable handles, EngineGraphResource res) {
         int ord = res.ordinal();
         long handle = handles.handle(ord);
         int prevLayout = known[ord] ? imageLayout[ord] : VK10.VK_IMAGE_LAYOUT_UNDEFINED;
@@ -420,7 +458,8 @@ public final class RuntimeResourceStateTracker {
             return VK10.VK_IMAGE_LAYOUT_UNDEFINED;
         }
         imgHandles[0] = handle;
-        imgSrcStage[0] = stageMask[ord] != 0L ? stageMask[ord] : VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        imgSrcStage[0] =
+                stageMask[ord] != 0L ? stageMask[ord] : VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
         imgSrcAccess[0] = wasWrite[ord] ? accessMask[ord] : 0L;
         imgDstStage[0] = VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT;
         imgDstAccess[0] = VK13.VK_ACCESS_2_TRANSFER_READ_BIT;
@@ -429,16 +468,29 @@ public final class RuntimeResourceStateTracker {
         imgMipLevels[0] = handles.mipLevels(ord);
         imgAspectMasks[0] = handles.aspectMask(ord);
         sink.emitSync2Barriers(
-                0, bufHandles, bufSrcStage, bufSrcAccess, bufDstStage, bufDstAccess,
-                1, imgHandles, imgSrcStage, imgSrcAccess, imgDstStage, imgDstAccess,
-                imgOldLayout, imgNewLayout, imgMipLevels, imgAspectMasks);
+                0,
+                bufHandles,
+                bufSrcStage,
+                bufSrcAccess,
+                bufDstStage,
+                bufDstAccess,
+                1,
+                imgHandles,
+                imgSrcStage,
+                imgSrcAccess,
+                imgDstStage,
+                imgDstAccess,
+                imgOldLayout,
+                imgNewLayout,
+                imgMipLevels,
+                imgAspectMasks);
         imageLayout[ord] = VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         return prevLayout;
     }
 
     /**
-     * Restores an image from {@code VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL} back to {@code prevLayout}
-     * strictly via {@code sink} and restores its tracked stage/access/write state.
+     * Restores an image from {@code VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL} back to {@code
+     * prevLayout} strictly via {@code sink} and restores its tracked stage/access/write state.
      */
     public void restoreImageAfterReadback(
             RenderGraphCommandSink sink,
@@ -447,16 +499,16 @@ public final class RuntimeResourceStateTracker {
             int prevLayout,
             long prevStage,
             long prevAccess,
-            boolean prevWasWrite
-    ) {
-        restoreImageAfterReadback(sink, handles, res, prevLayout, prevStage, prevAccess, prevWasWrite, false);
+            boolean prevWasWrite) {
+        restoreImageAfterReadback(
+                sink, handles, res, prevLayout, prevStage, prevAccess, prevWasWrite, false);
     }
 
     /**
-     * Restores an image from {@code VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL}; when {@code tailFragmentOnly}
-     * is {@code true} (frame-tail burst readback), narrows {@code SHADER_READ_ONLY_OPTIMAL} restores to
-     * {@code FRAGMENT_SHADER_BIT} and {@code GENERAL} restores to {@code COMPUTE_SHADER_BIT} to avoid
-     * {@code ALL_COMMANDS_BIT} stalls.
+     * Restores an image from {@code VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL}; when {@code
+     * tailFragmentOnly} is {@code true} (frame-tail burst readback), narrows {@code
+     * SHADER_READ_ONLY_OPTIMAL} restores to {@code FRAGMENT_SHADER_BIT} and {@code GENERAL}
+     * restores to {@code COMPUTE_SHADER_BIT} to avoid {@code ALL_COMMANDS_BIT} stalls.
      */
     public void restoreImageAfterReadback(
             RenderGraphCommandSink sink,
@@ -466,16 +518,16 @@ public final class RuntimeResourceStateTracker {
             long prevStage,
             long prevAccess,
             boolean prevWasWrite,
-            boolean tailFragmentOnly
-    ) {
+            boolean tailFragmentOnly) {
         int ord = res.ordinal();
         long handle = handles.handle(ord);
         if (handle == 0L || prevLayout == VK10.VK_IMAGE_LAYOUT_UNDEFINED) {
             return;
         }
-        boolean invalidDstStage = prevStage == 0L
-                || prevStage == VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT
-                || prevStage == VK13.VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
+        boolean invalidDstStage =
+                prevStage == 0L
+                        || prevStage == VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT
+                        || prevStage == VK13.VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
         long safeDstStage;
         long safeDstAccess;
         if (tailFragmentOnly && prevLayout == VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
@@ -483,13 +535,15 @@ public final class RuntimeResourceStateTracker {
             safeDstAccess = VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
         } else if (tailFragmentOnly) {
             safeDstStage = VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-            safeDstAccess = VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT
-                    | VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT
-                    | VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+            safeDstAccess =
+                    VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT
+                            | VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT
+                            | VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
         } else {
-            safeDstStage = invalidDstStage
-                    ? VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
-                    : (prevStage | VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+            safeDstStage =
+                    invalidDstStage
+                            ? VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
+                            : (prevStage | VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
             safeDstAccess = VK13.VK_ACCESS_2_MEMORY_READ_BIT | VK13.VK_ACCESS_2_MEMORY_WRITE_BIT;
         }
         imgHandles[0] = handle;
@@ -502,12 +556,27 @@ public final class RuntimeResourceStateTracker {
         imgMipLevels[0] = handles.mipLevels(ord);
         imgAspectMasks[0] = handles.aspectMask(ord);
         sink.emitSync2Barriers(
-                0, bufHandles, bufSrcStage, bufSrcAccess, bufDstStage, bufDstAccess,
-                1, imgHandles, imgSrcStage, imgSrcAccess, imgDstStage, imgDstAccess,
-                imgOldLayout, imgNewLayout, imgMipLevels, imgAspectMasks);
+                0,
+                bufHandles,
+                bufSrcStage,
+                bufSrcAccess,
+                bufDstStage,
+                bufDstAccess,
+                1,
+                imgHandles,
+                imgSrcStage,
+                imgSrcAccess,
+                imgDstStage,
+                imgDstAccess,
+                imgOldLayout,
+                imgNewLayout,
+                imgMipLevels,
+                imgAspectMasks);
         imageLayout[ord] = prevLayout;
-        stageMask[ord] = tailFragmentOnly ? safeDstStage
-                : (invalidDstStage ? VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT : prevStage);
+        stageMask[ord] =
+                tailFragmentOnly
+                        ? safeDstStage
+                        : (invalidDstStage ? VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT : prevStage);
         accessMask[ord] = tailFragmentOnly ? safeDstAccess : prevAccess;
         wasWrite[ord] = prevWasWrite;
         known[ord] = true;
@@ -523,8 +592,7 @@ public final class RuntimeResourceStateTracker {
             ResourceHandleTable handles,
             int[] resOrdinals,
             ResourceAccessMode[] modes,
-            int usageCount
-    ) {
+            int usageCount) {
         int bufCount = 0;
         int imgCount = 0;
 
@@ -539,7 +607,8 @@ public final class RuntimeResourceStateTracker {
                 }
                 if (known[ord] && handle != 0L) {
                     boolean rar = !wasWrite[ord] && !mode.isWrite();
-                    boolean sameConcurrent = concurrentMode[ord] != null && concurrentMode[ord] == mode;
+                    boolean sameConcurrent =
+                            concurrentMode[ord] != null && concurrentMode[ord] == mode;
                     if (!rar && !sameConcurrent) {
                         bufHandles[bufCount] = handle;
                         bufSrcStage[bufCount] = stageMask[ord];
@@ -555,12 +624,16 @@ public final class RuntimeResourceStateTracker {
                 int prevLayout = known[ord] ? imageLayout[ord] : VK10.VK_IMAGE_LAYOUT_UNDEFINED;
                 boolean layoutChanged = prevLayout != targetLayout;
                 boolean rar = known[ord] && !layoutChanged && !wasWrite[ord] && !mode.isWrite();
-                boolean sameConcurrent = known[ord] && !layoutChanged
-                        && concurrentMode[ord] != null && concurrentMode[ord] == mode;
+                boolean sameConcurrent =
+                        known[ord]
+                                && !layoutChanged
+                                && concurrentMode[ord] != null
+                                && concurrentMode[ord] == mode;
 
                 if ((!known[ord] || layoutChanged || (!rar && !sameConcurrent)) && handle != 0L) {
                     imgHandles[imgCount] = handle;
-                    imgSrcStage[imgCount] = known[ord] ? stageMask[ord] : VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+                    imgSrcStage[imgCount] =
+                            known[ord] ? stageMask[ord] : VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
                     imgSrcAccess[imgCount] = (known[ord] && wasWrite[ord]) ? accessMask[ord] : 0L;
                     imgDstStage[imgCount] = mode.stageMask();
                     imgDstAccess[imgCount] = mode.accessMask();
@@ -578,14 +651,29 @@ public final class RuntimeResourceStateTracker {
             return false;
         }
         sink.emitSync2Barriers(
-                bufCount, bufHandles, bufSrcStage, bufSrcAccess, bufDstStage, bufDstAccess,
-                imgCount, imgHandles, imgSrcStage, imgSrcAccess, imgDstStage, imgDstAccess,
-                imgOldLayout, imgNewLayout, imgMipLevels, imgAspectMasks
-        );
+                bufCount,
+                bufHandles,
+                bufSrcStage,
+                bufSrcAccess,
+                bufDstStage,
+                bufDstAccess,
+                imgCount,
+                imgHandles,
+                imgSrcStage,
+                imgSrcAccess,
+                imgDstStage,
+                imgDstAccess,
+                imgOldLayout,
+                imgNewLayout,
+                imgMipLevels,
+                imgAspectMasks);
         return true;
     }
 
-    /** Records a host/transfer buffer write for consolidated {@link #publishTransferBuffersToCompute} sync. */
+    /**
+     * Records a host/transfer buffer write for consolidated {@link
+     * #publishTransferBuffersToCompute} sync.
+     */
     public void recordTransferBufferWrite(int ord) {
         if ((slotFlags[ord] & FLAG_BUFFER) != 0) {
             stageMask[ord] = VK13.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
@@ -597,13 +685,12 @@ public final class RuntimeResourceStateTracker {
     }
 
     /**
-     * Emits a single consolidated {@code TRANSFER -> COMPUTE} barrier for all buffers written during
-     * a pre-frame {@code TRANSFER} pass so downstream concurrent setup passes need zero transfer barriers.
+     * Emits a single consolidated {@code TRANSFER -> COMPUTE} barrier for all buffers written
+     * during a pre-frame {@code TRANSFER} pass so downstream concurrent setup passes need zero
+     * transfer barriers.
      */
     public boolean publishTransferBuffersToCompute(
-            RenderGraphCommandSink sink,
-            ResourceHandleTable handles
-    ) {
+            RenderGraphCommandSink sink, ResourceHandleTable handles) {
         int bufCount = 0;
         for (int ord = 0; ord < slotCount; ord++) {
             byte flags = slotFlags[ord];
@@ -614,16 +701,19 @@ public final class RuntimeResourceStateTracker {
                 boolean isIndirect = (flags & FLAG_INDIRECT_ARGS) != 0;
                 boolean isUniformCapable = (flags & FLAG_UNIFORM_BUFFER) != 0;
                 long uniformReadBit = isUniformCapable ? VK13.VK_ACCESS_2_UNIFORM_READ_BIT : 0L;
-                long dstStage = isIndirect
-                        ? VK13.VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
-                        : VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-                long dstAccess = (isIndirect
-                        ? VK13.VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT
-                                | VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT
-                                | VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT
-                        : VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT
-                                | VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT)
-                        | uniformReadBit;
+                long dstStage =
+                        isIndirect
+                                ? VK13.VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT
+                                        | VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
+                                : VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+                long dstAccess =
+                        (isIndirect
+                                        ? VK13.VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT
+                                                | VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT
+                                                | VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT
+                                        : VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT
+                                                | VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT)
+                                | uniformReadBit;
                 long handle = handles.handle(ord);
                 if (handle != 0L) {
                     bufHandles[bufCount] = handle;
@@ -634,10 +724,12 @@ public final class RuntimeResourceStateTracker {
                     bufCount++;
                 }
                 stageMask[ord] = dstStage;
-                accessMask[ord] = (isIndirect
-                        ? VK13.VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT
-                        : VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT)
-                        | uniformReadBit;
+                accessMask[ord] =
+                        (isIndirect
+                                        ? VK13.VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT
+                                                | VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT
+                                        : VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT)
+                                | uniformReadBit;
                 wasWrite[ord] = false;
                 concurrentMode[ord] = null;
             }
@@ -646,15 +738,28 @@ public final class RuntimeResourceStateTracker {
             return false;
         }
         sink.emitSync2Barriers(
-                bufCount, bufHandles, bufSrcStage, bufSrcAccess, bufDstStage, bufDstAccess,
-                0, imgHandles, imgSrcStage, imgSrcAccess, imgDstStage, imgDstAccess,
-                imgOldLayout, imgNewLayout, imgMipLevels, imgAspectMasks
-        );
+                bufCount,
+                bufHandles,
+                bufSrcStage,
+                bufSrcAccess,
+                bufDstStage,
+                bufDstAccess,
+                0,
+                imgHandles,
+                imgSrcStage,
+                imgSrcAccess,
+                imgDstStage,
+                imgDstAccess,
+                imgOldLayout,
+                imgNewLayout,
+                imgMipLevels,
+                imgAspectMasks);
         return true;
     }
 
     /**
-     * Explicitly transitions an image resource from its currently tracked layout to {@code dstLayout}.
+     * Explicitly transitions an image resource from its currently tracked layout to {@code
+     * dstLayout}.
      */
     public boolean transitionImage(
             RenderGraphCommandSink sink,
@@ -663,22 +768,35 @@ public final class RuntimeResourceStateTracker {
             long dstStage,
             long dstAccess,
             int dstLayout,
-            boolean dstWrites
-    ) {
-        int imgCount = appendImageTransition(handles, res, dstStage, dstAccess, dstLayout, dstWrites, 0);
+            boolean dstWrites) {
+        int imgCount =
+                appendImageTransition(handles, res, dstStage, dstAccess, dstLayout, dstWrites, 0);
         if (imgCount == 0) {
             return false;
         }
         sink.emitSync2Barriers(
-                0, bufHandles, bufSrcStage, bufSrcAccess, bufDstStage, bufDstAccess,
-                imgCount, imgHandles, imgSrcStage, imgSrcAccess, imgDstStage, imgDstAccess,
-                imgOldLayout, imgNewLayout, imgMipLevels, imgAspectMasks
-        );
+                0,
+                bufHandles,
+                bufSrcStage,
+                bufSrcAccess,
+                bufDstStage,
+                bufDstAccess,
+                imgCount,
+                imgHandles,
+                imgSrcStage,
+                imgSrcAccess,
+                imgDstStage,
+                imgDstAccess,
+                imgOldLayout,
+                imgNewLayout,
+                imgMipLevels,
+                imgAspectMasks);
         return true;
     }
 
     /**
-     * Explicitly transitions two image resources in a single batched {@code vkCmdPipelineBarrier2} call.
+     * Explicitly transitions two image resources in a single batched {@code vkCmdPipelineBarrier2}
+     * call.
      */
     public boolean transitionImages2(
             RenderGraphCommandSink sink,
@@ -689,18 +807,32 @@ public final class RuntimeResourceStateTracker {
             int dstLayoutB,
             long dstStage,
             long dstAccess,
-            boolean dstWrites
-    ) {
-        int imgCount = appendImageTransition(handles, resA, dstStage, dstAccess, dstLayoutA, dstWrites, 0);
-        imgCount = appendImageTransition(handles, resB, dstStage, dstAccess, dstLayoutB, dstWrites, imgCount);
+            boolean dstWrites) {
+        int imgCount =
+                appendImageTransition(handles, resA, dstStage, dstAccess, dstLayoutA, dstWrites, 0);
+        imgCount =
+                appendImageTransition(
+                        handles, resB, dstStage, dstAccess, dstLayoutB, dstWrites, imgCount);
         if (imgCount == 0) {
             return false;
         }
         sink.emitSync2Barriers(
-                0, bufHandles, bufSrcStage, bufSrcAccess, bufDstStage, bufDstAccess,
-                imgCount, imgHandles, imgSrcStage, imgSrcAccess, imgDstStage, imgDstAccess,
-                imgOldLayout, imgNewLayout, imgMipLevels, imgAspectMasks
-        );
+                0,
+                bufHandles,
+                bufSrcStage,
+                bufSrcAccess,
+                bufDstStage,
+                bufDstAccess,
+                imgCount,
+                imgHandles,
+                imgSrcStage,
+                imgSrcAccess,
+                imgDstStage,
+                imgDstAccess,
+                imgOldLayout,
+                imgNewLayout,
+                imgMipLevels,
+                imgAspectMasks);
         return true;
     }
 
@@ -711,8 +843,7 @@ public final class RuntimeResourceStateTracker {
             long dstAccess,
             int dstLayout,
             boolean dstWrites,
-            int imgCount
-    ) {
+            int imgCount) {
         int ord = res.ordinal();
         long handle = handles.handle(ord);
         int oldLayout = known[ord] ? imageLayout[ord] : VK10.VK_IMAGE_LAYOUT_UNDEFINED;
@@ -723,7 +854,8 @@ public final class RuntimeResourceStateTracker {
         }
         if (handle != 0L) {
             imgHandles[imgCount] = handle;
-            imgSrcStage[imgCount] = known[ord] ? stageMask[ord] : VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+            imgSrcStage[imgCount] =
+                    known[ord] ? stageMask[ord] : VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
             imgSrcAccess[imgCount] = (known[ord] && wasWrite[ord]) ? accessMask[ord] : 0L;
             imgDstStage[imgCount] = dstStage;
             imgDstAccess[imgCount] = dstAccess;
@@ -767,8 +899,10 @@ public final class RuntimeResourceStateTracker {
             accessMask[ord] |= mode.accessMask();
             return;
         }
-        if (known[ord] && imageLayout[ord] == targetLayout
-                && concurrentMode[ord] != null && concurrentMode[ord] == mode) {
+        if (known[ord]
+                && imageLayout[ord] == targetLayout
+                && concurrentMode[ord] != null
+                && concurrentMode[ord] == mode) {
             stageMask[ord] |= mode.stageMask();
             accessMask[ord] |= mode.accessMask();
             wasWrite[ord] = true;

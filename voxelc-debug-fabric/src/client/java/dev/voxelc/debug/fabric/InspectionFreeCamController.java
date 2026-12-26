@@ -15,22 +15,21 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 
 /**
- * Dev-only coordinator for player-anchored Detached Inspection FreeCam, Streaming Freeze,
- * and orthogonal {@link RenderDebugFilter} controls ({@code FR-1}, {@code FR-2}, {@code FR-5}).
+ * Dev-only coordinator for player-anchored Detached Inspection FreeCam, Streaming Freeze, and
+ * orthogonal {@link RenderDebugFilter} controls ({@code FR-1}, {@code FR-2}, {@code FR-5}).
  */
 public final class InspectionFreeCamController {
 
-    private record FilterPreset(String label, RenderDebugFilter filter) {
-    }
+    private record FilterPreset(String label, RenderDebugFilter filter) {}
 
-    private static final List<FilterPreset> CYCLE_PRESETS = List.of(
-            new FilterPreset("ALL", RenderDebugFilter.ALL),
-            new FilterPreset("L0", RenderDebugFilter.onlyLod(0)),
-            new FilterPreset("L1", RenderDebugFilter.onlyLod(1)),
-            new FilterPreset("L0|L1", RenderDebugFilter.pairwiseLod(0, 1)),
-            new FilterPreset("L1|L2", RenderDebugFilter.pairwiseLod(1, 2)),
-            new FilterPreset("L2|L3", RenderDebugFilter.pairwiseLod(2, 3))
-    );
+    private static final List<FilterPreset> CYCLE_PRESETS =
+            List.of(
+                    new FilterPreset("ALL", RenderDebugFilter.ALL),
+                    new FilterPreset("L0", RenderDebugFilter.onlyLod(0)),
+                    new FilterPreset("L1", RenderDebugFilter.onlyLod(1)),
+                    new FilterPreset("L0|L1", RenderDebugFilter.pairwiseLod(0, 1)),
+                    new FilterPreset("L1|L2", RenderDebugFilter.pairwiseLod(1, 2)),
+                    new FilterPreset("L2|L3", RenderDebugFilter.pairwiseLod(2, 3)));
 
     private final VoxelCControlController controlController;
     private final ClientFramePipeline framePipeline;
@@ -39,8 +38,7 @@ public final class InspectionFreeCamController {
     private int presetIndex;
 
     public InspectionFreeCamController(
-            VoxelCControlController controlController,
-            ClientFramePipeline framePipeline) {
+            VoxelCControlController controlController, ClientFramePipeline framePipeline) {
         this.controlController = Objects.requireNonNull(controlController, "controlController");
         this.framePipeline = Objects.requireNonNull(framePipeline, "framePipeline");
     }
@@ -54,12 +52,13 @@ public final class InspectionFreeCamController {
     }
 
     /**
-     * Captures the active player anchor, Streaming Freeze, Detached FreeCam pose, and
-     * {@link RenderDebugFilter} for 1:1 WYSIWYG {@code F6} bookmark persistence.
+     * Captures the active player anchor, Streaming Freeze, Detached FreeCam pose, and {@link
+     * RenderDebugFilter} for 1:1 WYSIWYG {@code F6} bookmark persistence.
      */
     BookmarkStore.InspectionState captureBookmarkInspectionState(Minecraft mc) {
         LocalPlayer p = mc.player;
-        return captureBookmarkInspectionState(p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot());
+        return captureBookmarkInspectionState(
+                p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot());
     }
 
     BookmarkStore.InspectionState captureBookmarkInspectionState(
@@ -69,12 +68,18 @@ public final class InspectionFreeCamController {
         double ax = fromFreeCam ? state.anchorX() : playerX;
         double ay = fromFreeCam ? state.anchorY() : playerY;
         double az = fromFreeCam ? state.anchorZ() : playerZ;
-        PoseLockState.PoseSpec anchorPose = PoseLockState.PoseSpec.simple(
-                ax, ay, az, playerYaw, playerPitch);
-        BookmarkStore.FreeCamPose freecamPose = fromFreeCam
-                ? new BookmarkStore.FreeCamPose(
-                        state.x(), state.y(), state.z(), state.yaw(), state.pitch(), state.speed())
-                : null;
+        PoseLockState.PoseSpec anchorPose =
+                PoseLockState.PoseSpec.simple(ax, ay, az, playerYaw, playerPitch);
+        BookmarkStore.FreeCamPose freecamPose =
+                fromFreeCam
+                        ? new BookmarkStore.FreeCamPose(
+                                state.x(),
+                                state.y(),
+                                state.z(),
+                                state.yaw(),
+                                state.pitch(),
+                                state.speed())
+                        : null;
         return new BookmarkStore.InspectionState(
                 anchorPose,
                 streamingFrozen,
@@ -83,28 +88,34 @@ public final class InspectionFreeCamController {
                 BookmarkStore.RenderFilterSpec.fromFilter(controlController.renderDebugFilter()));
     }
 
-    /** Disables FreeCam and unfreezes streaming prior to locking a bookmark's player anchor pose. */
+    /**
+     * Disables FreeCam and unfreezes streaming prior to locking a bookmark's player anchor pose.
+     */
     void prepareForBookmarkGoto() {
         state.disable();
         controlController.streamingFreezeState().unfreeze(framePipeline.frameIndex());
     }
 
-    /** Applies only the saved {@link RenderDebugFilter} (used while waiting for anchor chunks before freezing). */
+    /**
+     * Applies only the saved {@link RenderDebugFilter} (used while waiting for anchor chunks before
+     * freezing).
+     */
     void applyBookmarkRenderFilter(BookmarkStore.InspectionState ins) {
-        RenderDebugFilter filter = (ins != null && ins.renderDebugFilter() != null)
-                ? ins.renderDebugFilter().toFilter()
-                : RenderDebugFilter.ALL;
+        RenderDebugFilter filter =
+                (ins != null && ins.renderDebugFilter() != null)
+                        ? ins.renderDebugFilter().toFilter()
+                        : RenderDebugFilter.ALL;
         controlController.setRenderDebugFilter(filter);
         presetIndex = findPresetIndex(filter);
     }
 
     /**
      * Restores saved Streaming Freeze, Detached FreeCam pose, and {@link RenderDebugFilter} after
-     * the player entity is safely anchored, or resets {@link RenderDebugFilter#ALL} for legacy bookmarks.
+     * the player entity is safely anchored, or resets {@link RenderDebugFilter#ALL} for legacy
+     * bookmarks.
      */
     void applyBookmarkInspectionState(
-            BookmarkStore.InspectionState ins,
-            PoseLockState.PoseSpec fallbackPose) {
+            BookmarkStore.InspectionState ins, PoseLockState.PoseSpec fallbackPose) {
         if (ins == null) {
             controlController.setRenderDebugFilter(RenderDebugFilter.ALL);
             presetIndex = 0;
@@ -112,19 +123,33 @@ public final class InspectionFreeCamController {
         }
         PoseLockState.PoseSpec anchor = ins.playerAnchorPose();
         if (ins.streamingFrozen()) {
-            controlController.streamingFreezeState().freeze(
-                    anchor.x(), anchor.y(), anchor.z(), framePipeline.frameIndex());
+            controlController
+                    .streamingFreezeState()
+                    .freeze(anchor.x(), anchor.y(), anchor.z(), framePipeline.frameIndex());
         }
         if (ins.freecamEnabled()) {
             BookmarkStore.FreeCamPose fc = ins.freecamPose();
             if (fc != null) {
-                state.enable(anchor.x(), anchor.y(), anchor.z(),
-                        fc.x(), fc.y(), fc.z(), fc.yaw(), fc.pitch());
+                state.enable(
+                        anchor.x(),
+                        anchor.y(),
+                        anchor.z(),
+                        fc.x(),
+                        fc.y(),
+                        fc.z(),
+                        fc.yaw(),
+                        fc.pitch());
                 state.setSpeed(fc.speed());
             } else {
-                state.enable(anchor.x(), anchor.y(), anchor.z(),
-                        fallbackPose.x(), fallbackPose.y() + 1.62, fallbackPose.z(),
-                        fallbackPose.yaw(), fallbackPose.pitch());
+                state.enable(
+                        anchor.x(),
+                        anchor.y(),
+                        anchor.z(),
+                        fallbackPose.x(),
+                        fallbackPose.y() + 1.62,
+                        fallbackPose.z(),
+                        fallbackPose.yaw(),
+                        fallbackPose.pitch());
             }
             lastRenderNanos = System.nanoTime();
         }
@@ -141,42 +166,47 @@ public final class InspectionFreeCamController {
     }
 
     /**
-     * Resolves the current bookmark pose: uses the detached FreeCam eye position (converted to player
-     * feet Y) and look angles when FreeCam is active, otherwise falls back to {@code mc.player}.
+     * Resolves the current bookmark pose: uses the detached FreeCam eye position (converted to
+     * player feet Y) and look angles when FreeCam is active, otherwise falls back to {@code
+     * mc.player}.
      */
     PoseLockState.PoseSpec resolveBookmarkPose(Minecraft mc) {
         LocalPlayer p = mc.player;
         if (state.isActive()) {
             double eyeOffset = p.getEyeY() - p.getY();
             return PoseLockState.PoseSpec.simple(
-                    state.x(), state.y() - eyeOffset, state.z(),
-                    state.yaw(), state.pitch());
+                    state.x(), state.y() - eyeOffset, state.z(), state.yaw(), state.pitch());
         }
         return PoseLockState.PoseSpec.simple(
-                p.getX(), p.getY(), p.getZ(),
-                p.getYRot(), p.getXRot());
+                p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot());
     }
 
-    /** Advances FreeCam WASD + Space/Shift motion once per render frame using live keyboard state. */
+    /**
+     * Advances FreeCam WASD + Space/Shift motion once per render frame using live keyboard state.
+     */
     public void onRenderFrame(Minecraft mc) {
         long now = System.nanoTime();
         if (!state.isActive() || mc == null || mc.player == null || mc.level == null) {
             lastRenderNanos = now;
             return;
         }
-        double dtSec = lastRenderNanos > 0L
-                ? Math.clamp((now - lastRenderNanos) / 1_000_000_000.0, 0.0, 0.1)
-                : (1.0 / 60.0);
+        double dtSec =
+                lastRenderNanos > 0L
+                        ? Math.clamp((now - lastRenderNanos) / 1_000_000_000.0, 0.0, 0.1)
+                        : (1.0 / 60.0);
         lastRenderNanos = now;
         if ((mc.gui != null && mc.gui.screen() != null) || mc.options == null) {
             return;
         }
-        float forward = (mc.options.keyUp.isDown() ? 1.0f : 0.0f)
-                - (mc.options.keyDown.isDown() ? 1.0f : 0.0f);
-        float strafe = (mc.options.keyRight.isDown() ? 1.0f : 0.0f)
-                - (mc.options.keyLeft.isDown() ? 1.0f : 0.0f);
-        float vertical = (mc.options.keyJump.isDown() ? 1.0f : 0.0f)
-                - (mc.options.keyShift.isDown() ? 1.0f : 0.0f);
+        float forward =
+                (mc.options.keyUp.isDown() ? 1.0f : 0.0f)
+                        - (mc.options.keyDown.isDown() ? 1.0f : 0.0f);
+        float strafe =
+                (mc.options.keyRight.isDown() ? 1.0f : 0.0f)
+                        - (mc.options.keyLeft.isDown() ? 1.0f : 0.0f);
+        float vertical =
+                (mc.options.keyJump.isDown() ? 1.0f : 0.0f)
+                        - (mc.options.keyShift.isDown() ? 1.0f : 0.0f);
         state.stepMovement(forward, strafe, vertical, dtSec);
     }
 
@@ -190,13 +220,21 @@ public final class InspectionFreeCamController {
             return;
         }
         enableFreezeAndFreeCamAtPlayer(mc);
-        notifyPlayer(mc, String.format(
-                Locale.ROOT,
-                "[VoxelC] Freeze + FreeCam ON @ (%.1f, %.1f, %.1f) speed=%.0f b/s",
-                state.x(), state.y(), state.z(), state.speed()));
+        notifyPlayer(
+                mc,
+                String.format(
+                        Locale.ROOT,
+                        "[VoxelC] Freeze + FreeCam ON @ (%.1f, %.1f, %.1f) speed=%.0f b/s",
+                        state.x(),
+                        state.y(),
+                        state.z(),
+                        state.speed()));
     }
 
-    /** Cycles {@code ALL -> L0 -> L1 -> L0|L1 -> L1|L2 -> L2|L3} (or backwards when {@code reverse}). */
+    /**
+     * Cycles {@code ALL -> L0 -> L1 -> L0|L1 -> L1|L2 -> L2|L3} (or backwards when {@code
+     * reverse}).
+     */
     public void cycleLodMaskPreset(Minecraft mc, boolean reverse) {
         int n = CYCLE_PRESETS.size();
         presetIndex = reverse ? ((presetIndex - 1 + n) % n) : ((presetIndex + 1) % n);
@@ -209,11 +247,14 @@ public final class InspectionFreeCamController {
     public String handleControlFreeze(JsonObject req, Minecraft mc) {
         StreamingFreezeState freeze = controlController.streamingFreezeState();
         Boolean requestedFrozen = optionalBooleanNullable(req, "frozen");
-        String action = req.has("action") && !req.get("action").isJsonNull()
-                ? req.get("action").getAsString().trim().toLowerCase(Locale.ROOT)
-                : "";
-        boolean withFreecam = req.has("withFreecam") && !req.get("withFreecam").isJsonNull()
-                && req.get("withFreecam").getAsBoolean();
+        String action =
+                req.has("action") && !req.get("action").isJsonNull()
+                        ? req.get("action").getAsString().trim().toLowerCase(Locale.ROOT)
+                        : "";
+        boolean withFreecam =
+                req.has("withFreecam")
+                        && !req.get("withFreecam").isJsonNull()
+                        && req.get("withFreecam").getAsBoolean();
 
         if ("toggle".equals(action)) {
             requestedFrozen = !freeze.isFrozen();
@@ -242,42 +283,73 @@ public final class InspectionFreeCamController {
         return freezeStatusJson(freeze);
     }
 
-    /** Handles {@code /api/control/freecam} requests (enable, disable, teleport pose, speed, return). */
+    /**
+     * Handles {@code /api/control/freecam} requests (enable, disable, teleport pose, speed,
+     * return).
+     */
     public String handleControlFreecam(JsonObject req, Minecraft mc) {
         Boolean enabled = optionalBooleanNullable(req, "enabled");
         if (Boolean.TRUE.equals(enabled)) {
             if (!state.isActive()) {
                 double[] anchor = resolvePlayerAnchor(mc);
-                state.enable(anchor[0], anchor[1], anchor[2],
-                        anchor[0], anchor[3], anchor[2], (float) anchor[4], (float) anchor[5]);
+                state.enable(
+                        anchor[0],
+                        anchor[1],
+                        anchor[2],
+                        anchor[0],
+                        anchor[3],
+                        anchor[2],
+                        (float) anchor[4],
+                        (float) anchor[5]);
                 lastRenderNanos = System.nanoTime();
             }
         } else if (Boolean.FALSE.equals(enabled)) {
             state.disable();
         }
-        if (req.has("returnToOrigin") && !req.get("returnToOrigin").isJsonNull()
+        if (req.has("returnToOrigin")
+                && !req.get("returnToOrigin").isJsonNull()
                 && req.get("returnToOrigin").getAsBoolean()) {
             state.returnToOrigin();
         }
         if (req.has("speed") && !req.get("speed").isJsonNull()) {
             state.setSpeed(req.get("speed").getAsDouble());
         }
-        boolean hasPoseCoords = req.has("x") || req.has("y") || req.has("z")
-                || req.has("yaw") || req.has("pitch");
+        boolean hasPoseCoords =
+                req.has("x") || req.has("y") || req.has("z") || req.has("yaw") || req.has("pitch");
         if (hasPoseCoords) {
             if (!state.isActive() && !Boolean.FALSE.equals(enabled)) {
                 double[] anchor = resolvePlayerAnchor(mc);
-                state.enable(anchor[0], anchor[1], anchor[2],
-                        anchor[0], anchor[3], anchor[2], (float) anchor[4], (float) anchor[5]);
+                state.enable(
+                        anchor[0],
+                        anchor[1],
+                        anchor[2],
+                        anchor[0],
+                        anchor[3],
+                        anchor[2],
+                        (float) anchor[4],
+                        (float) anchor[5]);
                 lastRenderNanos = System.nanoTime();
             }
-            double nextX = req.has("x") && !req.get("x").isJsonNull() ? req.get("x").getAsDouble() : state.x();
-            double nextY = req.has("y") && !req.get("y").isJsonNull() ? req.get("y").getAsDouble() : state.y();
-            double nextZ = req.has("z") && !req.get("z").isJsonNull() ? req.get("z").getAsDouble() : state.z();
-            float nextYaw = req.has("yaw") && !req.get("yaw").isJsonNull()
-                    ? req.get("yaw").getAsFloat() : state.yaw();
-            float nextPitch = req.has("pitch") && !req.get("pitch").isJsonNull()
-                    ? req.get("pitch").getAsFloat() : state.pitch();
+            double nextX =
+                    req.has("x") && !req.get("x").isJsonNull()
+                            ? req.get("x").getAsDouble()
+                            : state.x();
+            double nextY =
+                    req.has("y") && !req.get("y").isJsonNull()
+                            ? req.get("y").getAsDouble()
+                            : state.y();
+            double nextZ =
+                    req.has("z") && !req.get("z").isJsonNull()
+                            ? req.get("z").getAsDouble()
+                            : state.z();
+            float nextYaw =
+                    req.has("yaw") && !req.get("yaw").isJsonNull()
+                            ? req.get("yaw").getAsFloat()
+                            : state.yaw();
+            float nextPitch =
+                    req.has("pitch") && !req.get("pitch").isJsonNull()
+                            ? req.get("pitch").getAsFloat()
+                            : state.pitch();
             state.setPose(nextX, nextY, nextZ, nextYaw, nextPitch);
         }
         return freecamStatusJson();
@@ -301,20 +373,24 @@ public final class InspectionFreeCamController {
             }
             current = current.withLodMask5(rawMask);
         }
-        boolean fine1m = req.has("allowLod1Fine1m") && !req.get("allowLod1Fine1m").isJsonNull()
-                ? req.get("allowLod1Fine1m").getAsBoolean()
-                : current.allowLod1Fine1m();
-        boolean coarse2m = req.has("allowLod1Coarse2m") && !req.get("allowLod1Coarse2m").isJsonNull()
-                ? req.get("allowLod1Coarse2m").getAsBoolean()
-                : current.allowLod1Coarse2m();
+        boolean fine1m =
+                req.has("allowLod1Fine1m") && !req.get("allowLod1Fine1m").isJsonNull()
+                        ? req.get("allowLod1Fine1m").getAsBoolean()
+                        : current.allowLod1Fine1m();
+        boolean coarse2m =
+                req.has("allowLod1Coarse2m") && !req.get("allowLod1Coarse2m").isJsonNull()
+                        ? req.get("allowLod1Coarse2m").getAsBoolean()
+                        : current.allowLod1Coarse2m();
         current = current.withLod1SubFilters(fine1m, coarse2m);
 
-        boolean stream0 = req.has("allowStream0Voxel") && !req.get("allowStream0Voxel").isJsonNull()
-                ? req.get("allowStream0Voxel").getAsBoolean()
-                : current.allowStream0Voxel();
-        boolean stream1 = req.has("allowStream1General") && !req.get("allowStream1General").isJsonNull()
-                ? req.get("allowStream1General").getAsBoolean()
-                : current.allowStream1General();
+        boolean stream0 =
+                req.has("allowStream0Voxel") && !req.get("allowStream0Voxel").isJsonNull()
+                        ? req.get("allowStream0Voxel").getAsBoolean()
+                        : current.allowStream0Voxel();
+        boolean stream1 =
+                req.has("allowStream1General") && !req.get("allowStream1General").isJsonNull()
+                        ? req.get("allowStream1General").getAsBoolean()
+                        : current.allowStream1General();
         current = current.withStreamFilters(stream0, stream1);
 
         controlController.setRenderDebugFilter(current);
@@ -333,7 +409,8 @@ public final class InspectionFreeCamController {
             case "L1|L2" -> RenderDebugFilter.pairwiseLod(1, 2);
             case "L2|L3" -> RenderDebugFilter.pairwiseLod(2, 3);
             case "L3|L4" -> RenderDebugFilter.pairwiseLod(3, 4);
-            default -> throw new IllegalArgumentException("Unknown render-filter preset: " + preset);
+            default ->
+                    throw new IllegalArgumentException("Unknown render-filter preset: " + preset);
         };
     }
 
@@ -343,10 +420,18 @@ public final class InspectionFreeCamController {
 
     private void enableFreezeAndFreeCamAtPlayer(Minecraft mc) {
         double[] anchor = resolvePlayerAnchor(mc);
-        controlController.streamingFreezeState().freeze(
-                anchor[0], anchor[1], anchor[2], framePipeline.frameIndex());
-        state.enable(anchor[0], anchor[1], anchor[2],
-                anchor[0], anchor[3], anchor[2], (float) anchor[4], (float) anchor[5]);
+        controlController
+                .streamingFreezeState()
+                .freeze(anchor[0], anchor[1], anchor[2], framePipeline.frameIndex());
+        state.enable(
+                anchor[0],
+                anchor[1],
+                anchor[2],
+                anchor[0],
+                anchor[3],
+                anchor[2],
+                (float) anchor[4],
+                (float) anchor[5]);
         lastRenderNanos = System.nanoTime();
     }
 
@@ -364,18 +449,20 @@ public final class InspectionFreeCamController {
             if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) {
                 throw new IllegalArgumentException("Freeze origin coordinates must be finite");
             }
-            return new double[]{x, y, z};
+            return new double[] {x, y, z};
         }
         double[] anchor = resolvePlayerAnchor(mc);
-        return new double[]{anchor[0], anchor[1], anchor[2]};
+        return new double[] {anchor[0], anchor[1], anchor[2]};
     }
 
     private static double[] resolvePlayerAnchor(Minecraft mc) {
         if (mc != null && mc.player != null) {
             LocalPlayer p = mc.player;
-            return new double[]{p.getX(), p.getY(), p.getZ(), p.getEyeY(), p.getYRot(), p.getXRot()};
+            return new double[] {
+                p.getX(), p.getY(), p.getZ(), p.getEyeY(), p.getYRot(), p.getXRot()
+            };
         }
-        return new double[]{0.0, 64.0, 0.0, 65.62, 0.0, 0.0};
+        return new double[] {0.0, 64.0, 0.0, 65.62, 0.0, 0.0};
     }
 
     private static Boolean optionalBooleanNullable(JsonObject req, String key) {

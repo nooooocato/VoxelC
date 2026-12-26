@@ -14,58 +14,68 @@ import java.util.function.Supplier;
  */
 public final class StatefulActionMutex {
 
-    /** Default per-action timeout safety net preventing hung tasks from stalling the FIFO queue forever. */
+    /**
+     * Default per-action timeout safety net preventing hung tasks from stalling the FIFO queue
+     * forever.
+     */
     public static final long DEFAULT_TIMEOUT_MS = 60_000L;
 
     private record PendingTask<T>(
             String actionName,
             long timeoutMs,
             Supplier<CompletableFuture<T>> taskSupplier,
-            CompletableFuture<T> resultFuture
-    ) {
-    }
+            CompletableFuture<T> resultFuture) {}
 
     private final ArrayDeque<PendingTask<?>> queue = new ArrayDeque<>();
     private String activeActionName;
     private boolean draining;
 
-    /** @return {@code true} if a stateful action is currently executing. */
+    /**
+     * @return {@code true} if a stateful action is currently executing.
+     */
     public synchronized boolean isBusy() {
         return activeActionName != null;
     }
 
-    /** @return name of the currently executing stateful action, or empty string when idle. */
+    /**
+     * @return name of the currently executing stateful action, or empty string when idle.
+     */
     public synchronized String activeActionName() {
         return activeActionName != null ? activeActionName : "";
     }
 
-    /** @return number of queued tasks waiting behind the active action. */
+    /**
+     * @return number of queued tasks waiting behind the active action.
+     */
     public synchronized int queuedCount() {
         return queue.size();
     }
 
     /**
-     * Submits an asynchronous stateful task for strict FIFO execution using {@link #DEFAULT_TIMEOUT_MS}.
-     * When {@code failIfBusy} is {@code true} and another action is already running, returns
-     * {@code busyResponseSupplier.get()} immediately without queueing.
+     * Submits an asynchronous stateful task for strict FIFO execution using {@link
+     * #DEFAULT_TIMEOUT_MS}. When {@code failIfBusy} is {@code true} and another action is already
+     * running, returns {@code busyResponseSupplier.get()} immediately without queueing.
      */
     public <T> CompletableFuture<T> submit(
             String actionName,
             boolean failIfBusy,
             Supplier<T> busyResponseSupplier,
             Supplier<CompletableFuture<T>> taskSupplier) {
-        return submit(actionName, failIfBusy, DEFAULT_TIMEOUT_MS, busyResponseSupplier, taskSupplier);
+        return submit(
+                actionName, failIfBusy, DEFAULT_TIMEOUT_MS, busyResponseSupplier, taskSupplier);
     }
 
     /**
-     * Submits an asynchronous stateful task for strict FIFO execution with an explicit timeout guard.
+     * Submits an asynchronous stateful task for strict FIFO execution with an explicit timeout
+     * guard.
      *
-     * @param actionName           diagnostic action name
-     * @param failIfBusy           if {@code true}, reject immediately via {@code busyResponseSupplier} when busy
-     * @param timeoutMs            maximum runtime in milliseconds before timing out and advancing the queue
-     *                             (values {@code <= 0} fall back to {@link #DEFAULT_TIMEOUT_MS})
+     * @param actionName diagnostic action name
+     * @param failIfBusy if {@code true}, reject immediately via {@code busyResponseSupplier} when
+     *     busy
+     * @param timeoutMs maximum runtime in milliseconds before timing out and advancing the queue
+     *     (values {@code <= 0} fall back to {@link #DEFAULT_TIMEOUT_MS})
      * @param busyResponseSupplier fallback payload when {@code failIfBusy} rejects a task
-     * @param taskSupplier         deferred async action supplier invoked once at the head of the FIFO queue
+     * @param taskSupplier deferred async action supplier invoked once at the head of the FIFO queue
      * @return future resolving to the action's result
      */
     public <T> CompletableFuture<T> submit(
@@ -116,9 +126,10 @@ public final class StatefulActionMutex {
     }
 
     /**
-     * Starts {@code task}. If {@code task} completes synchronously (or throws / is already cancelled),
-     * polls the next queued task and returns it to the iterative trampoline without recursing;
-     * otherwise attaches async completion/cancellation callbacks and returns {@code null}.
+     * Starts {@code task}. If {@code task} completes synchronously (or throws / is already
+     * cancelled), polls the next queued task and returns it to the iterative trampoline without
+     * recursing; otherwise attaches async completion/cancellation callbacks and returns {@code
+     * null}.
      */
     private <T> PendingTask<?> startTask(PendingTask<T> task) {
         if (task.resultFuture().isCancelled()) {
@@ -151,13 +162,14 @@ public final class StatefulActionMutex {
         }
 
         CompletableFuture<T> rawInner = inner;
-        task.resultFuture().whenComplete((_, err) -> {
-            if (task.resultFuture().isCancelled() && settled.compareAndSet(false, true)) {
-                rawInner.cancel(true);
-                guarded.cancel(true);
-                resumeQueueAsync();
-            }
-        });
+        task.resultFuture()
+                .whenComplete((_, err) -> {
+                    if (task.resultFuture().isCancelled() && settled.compareAndSet(false, true)) {
+                        rawInner.cancel(true);
+                        guarded.cancel(true);
+                        resumeQueueAsync();
+                    }
+                });
 
         guarded.whenComplete((val, err) -> {
             if (!settled.compareAndSet(false, true)) {
@@ -212,7 +224,8 @@ public final class StatefulActionMutex {
         }
     }
 
-    private static <T> void completeFromDoneFuture(CompletableFuture<T> target, CompletableFuture<T> done) {
+    private static <T> void completeFromDoneFuture(
+            CompletableFuture<T> target, CompletableFuture<T> done) {
         done.whenComplete((val, err) -> {
             if (err != null) {
                 target.completeExceptionally(err);

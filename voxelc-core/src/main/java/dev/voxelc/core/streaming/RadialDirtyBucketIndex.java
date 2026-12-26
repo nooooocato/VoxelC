@@ -4,17 +4,20 @@ import dev.voxelc.schema.layout.PackedNodeKey;
 import java.util.Arrays;
 
 /**
- * Dual-tier camera-relative Chebyshev XZ radial bucket index for {@link WorldSectionResidencyTable}.
+ * Dual-tier camera-relative Chebyshev XZ radial bucket index for {@link
+ * WorldSectionResidencyTable}.
  *
  * <p>Partitions {@code STATE_DIRTY} slots into:
+ *
  * <ul>
- *   <li>{@link #TIER_SURFACE}: visible surface/unclassified geometry and high-priority edits;</li>
- *   <li>{@link #TIER_SUBSURFACE}: deep subsurface caves ({@code sy < colTopSy - 2}) and
- *       light-only tweaks on already-resident GPU sections.</li>
+ *   <li>{@link #TIER_SURFACE}: visible surface/unclassified geometry and high-priority edits;
+ *   <li>{@link #TIER_SUBSURFACE}: deep subsurface caves ({@code sy < colTopSy - 2}) and light-only
+ *       tweaks on already-resident GPU sections.
  * </ul>
+ *
  * Also maintains an exact O(1) {@link #unrenderedSurfaceDirtyCount()} counter and per-ring
- * unrendered-surface counts so Stage-1 regime selection and outer-ring surface polling never
- * drown behind thousands of underground cave or light-update entries.
+ * unrendered-surface counts so Stage-1 regime selection and outer-ring surface polling never drown
+ * behind thousands of underground cave or light-update entries.
  */
 final class RadialDirtyBucketIndex {
 
@@ -72,7 +75,8 @@ final class RadialDirtyBucketIndex {
         }
         int sy = PackedNodeKey.originSectionY(key);
         boolean deepSubsurface = !unknownTop && sy < colTopSy - 2;
-        boolean lightOnlyResident = hasGpuSlot && (dirtyFlags & ~WorldSectionResidencyTable.DIRTY_LIGHT) == 0;
+        boolean lightOnlyResident =
+                hasGpuSlot && (dirtyFlags & ~WorldSectionResidencyTable.DIRTY_LIGHT) == 0;
         boolean highPrio = (dirtyFlags & WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY) != 0;
         if (!highPrio && (deepSubsurface || lightOnlyResident)) {
             cls |= CLASS_TIER_SUBSURFACE;
@@ -261,22 +265,39 @@ final class RadialDirtyBucketIndex {
             WorldSectionResidencyTable.DirtyEntryVisitor visitor,
             WorldStreamingScheduler directScheduler) {
         int anchorDrift = anchorDrift(camSecX, camSecZ);
-        int maxDistWithDrift = maxChebDist >= OVERFLOW_BUCKET - anchorDrift
-                ? OVERFLOW_BUCKET
-                : Math.max(0, maxChebDist + anchorDrift);
+        int maxDistWithDrift =
+                maxChebDist >= OVERFLOW_BUCKET - anchorDrift
+                        ? OVERFLOW_BUCKET
+                        : Math.max(0, maxChebDist + anchorDrift);
         int strictInnerLimit = STRICT_INNER_RINGS + anchorDrift;
-        boolean unboundedOuter = outerEntryStop == null && maxEntriesPerOuterRing <= 0 && maxTotalOuterVisits <= 0;
+        boolean unboundedOuter =
+                outerEntryStop == null && maxEntriesPerOuterRing <= 0 && maxTotalOuterVisits <= 0;
         int totalOuterVisited = 0;
         for (int r = 0; r <= maxDistWithDrift; r++) {
-            if (stopPredicate != null && stopPredicate.canStopBeforeRing(Math.max(0, r - anchorDrift))) {
+            if (stopPredicate != null
+                    && stopPredicate.canStopBeforeRing(Math.max(0, r - anchorDrift))) {
                 break;
             }
             if (tier == TIER_SURFACE || tier == TIER_ALL) {
-                int delta = visitRingBucket(
-                        r, strictInnerLimit, unboundedOuter,
-                        surfaceBuckets[r], surfaceCounts[r], surfaceCursors,
-                        maxEntriesPerOuterRing, maxTotalOuterVisits, totalOuterVisited,
-                        keyArr, flagArr, genArr, lodArr, gpuArr, outerEntryStop, visitor, directScheduler);
+                int delta =
+                        visitRingBucket(
+                                r,
+                                strictInnerLimit,
+                                unboundedOuter,
+                                surfaceBuckets[r],
+                                surfaceCounts[r],
+                                surfaceCursors,
+                                maxEntriesPerOuterRing,
+                                maxTotalOuterVisits,
+                                totalOuterVisited,
+                                keyArr,
+                                flagArr,
+                                genArr,
+                                lodArr,
+                                gpuArr,
+                                outerEntryStop,
+                                visitor,
+                                directScheduler);
                 if (delta < 0) {
                     return;
                 }
@@ -285,11 +306,25 @@ final class RadialDirtyBucketIndex {
                 }
             }
             if (tier == TIER_SUBSURFACE || tier == TIER_ALL) {
-                int delta = visitRingBucket(
-                        r, strictInnerLimit, unboundedOuter,
-                        subsurfaceBuckets[r], subsurfaceCounts[r], subsurfaceCursors,
-                        maxEntriesPerOuterRing, maxTotalOuterVisits, totalOuterVisited,
-                        keyArr, flagArr, genArr, lodArr, gpuArr, outerEntryStop, visitor, directScheduler);
+                int delta =
+                        visitRingBucket(
+                                r,
+                                strictInnerLimit,
+                                unboundedOuter,
+                                subsurfaceBuckets[r],
+                                subsurfaceCounts[r],
+                                subsurfaceCursors,
+                                maxEntriesPerOuterRing,
+                                maxTotalOuterVisits,
+                                totalOuterVisited,
+                                keyArr,
+                                flagArr,
+                                genArr,
+                                lodArr,
+                                gpuArr,
+                                outerEntryStop,
+                                visitor,
+                                directScheduler);
                 if (delta < 0) {
                     return;
                 }
@@ -301,9 +336,14 @@ final class RadialDirtyBucketIndex {
     }
 
     int countDirtyWithinChebyshevXzCapped(
-            int camSecX, int camSecZ, int maxChebDist, int stopAt,
+            int camSecX,
+            int camSecZ,
+            int maxChebDist,
+            int stopAt,
             boolean unrenderedSurfaceOnly,
-            int dirtyCount, int[] dirtySlotList, long[] keyArr) {
+            int dirtyCount,
+            int[] dirtySlotList,
+            long[] keyArr) {
         int totalAvailable = unrenderedSurfaceOnly ? totalUnrenderedSurfaceCount : dirtyCount;
         if (totalAvailable == 0 || maxChebDist < 0) {
             return 0;
@@ -316,28 +356,46 @@ final class RadialDirtyBucketIndex {
             int matched = 0;
             int guaranteedMax = Math.min(maxChebDist - drift, OVERFLOW_BUCKET - 1);
             for (int r = 0; r <= guaranteedMax; r++) {
-                matched += unrenderedSurfaceOnly
-                        ? surfaceUnrenderedCounts[r]
-                        : (surfaceCounts[r] + subsurfaceCounts[r]);
+                matched +=
+                        unrenderedSurfaceOnly
+                                ? surfaceUnrenderedCounts[r]
+                                : (surfaceCounts[r] + subsurfaceCounts[r]);
                 if (matched >= stopAt) {
                     return matched;
                 }
             }
             int bandStart = Math.max(0, guaranteedMax + 1);
-            int bandEnd = maxChebDist >= OVERFLOW_BUCKET - drift
-                    ? OVERFLOW_BUCKET
-                    : Math.min(OVERFLOW_BUCKET, maxChebDist + drift);
+            int bandEnd =
+                    maxChebDist >= OVERFLOW_BUCKET - drift
+                            ? OVERFLOW_BUCKET
+                            : Math.min(OVERFLOW_BUCKET, maxChebDist + drift);
             for (int r = bandStart; r <= bandEnd; r++) {
-                matched = countBucketMatches(
-                        surfaceBuckets[r], surfaceCounts[r], camSecX, camSecZ, maxChebDist,
-                        stopAt, unrenderedSurfaceOnly, keyArr, matched);
+                matched =
+                        countBucketMatches(
+                                surfaceBuckets[r],
+                                surfaceCounts[r],
+                                camSecX,
+                                camSecZ,
+                                maxChebDist,
+                                stopAt,
+                                unrenderedSurfaceOnly,
+                                keyArr,
+                                matched);
                 if (matched >= stopAt) {
                     return matched;
                 }
                 if (!unrenderedSurfaceOnly) {
-                    matched = countBucketMatches(
-                            subsurfaceBuckets[r], subsurfaceCounts[r], camSecX, camSecZ, maxChebDist,
-                            stopAt, false, keyArr, matched);
+                    matched =
+                            countBucketMatches(
+                                    subsurfaceBuckets[r],
+                                    subsurfaceCounts[r],
+                                    camSecX,
+                                    camSecZ,
+                                    maxChebDist,
+                                    stopAt,
+                                    false,
+                                    keyArr,
+                                    matched);
                     if (matched >= stopAt) {
                         return matched;
                     }
@@ -355,7 +413,8 @@ final class RadialDirtyBucketIndex {
             long key = keyArr[idx];
             int sx = PackedNodeKey.originSectionX(key);
             int sz = PackedNodeKey.originSectionZ(key);
-            if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxChebDist && ++matched >= stopAt) {
+            if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxChebDist
+                    && ++matched >= stopAt) {
                 return matched;
             }
         }
@@ -363,8 +422,15 @@ final class RadialDirtyBucketIndex {
     }
 
     private int countBucketMatches(
-            int[] bucket, int rCount, int camSecX, int camSecZ, int maxChebDist,
-            int stopAt, boolean unrenderedSurfaceOnly, long[] keyArr, int matched) {
+            int[] bucket,
+            int rCount,
+            int camSecX,
+            int camSecZ,
+            int maxChebDist,
+            int stopAt,
+            boolean unrenderedSurfaceOnly,
+            long[] keyArr,
+            int matched) {
         if (rCount == 0) {
             return matched;
         }
@@ -377,7 +443,8 @@ final class RadialDirtyBucketIndex {
             long key = keyArr[idx];
             int sx = PackedNodeKey.originSectionX(key);
             int sz = PackedNodeKey.originSectionZ(key);
-            if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxChebDist && ++matched >= stopAt) {
+            if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxChebDist
+                    && ++matched >= stopAt) {
                 return matched;
             }
         }
@@ -413,7 +480,8 @@ final class RadialDirtyBucketIndex {
                     if ((flags & WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY) != 0) {
                         continue;
                     }
-                    directScheduler.visitDirtyFromTable(idx, keyArr[idx], flags, lodArr[idx], gpuArr[idx] != 0);
+                    directScheduler.visitDirtyFromTable(
+                            idx, keyArr[idx], flags, lodArr[idx], gpuArr[idx] != 0);
                 }
             } else {
                 for (int i = 0; i < rCount; i++) {
@@ -434,17 +502,52 @@ final class RadialDirtyBucketIndex {
         boolean hasTotalCap = maxTotalOuterVisits > 0;
         return (maxEntriesPerOuterRing > 0 && rCount > maxEntriesPerOuterRing)
                 ? visitOuterRingStrided(
-                        r, bucket, rCount, cursors, keyArr, flagArr, genArr, lodArr, gpuArr,
-                        maxEntriesPerOuterRing, remTotal, hasTotalCap, outerEntryStop, visitor, directScheduler)
+                        r,
+                        bucket,
+                        rCount,
+                        cursors,
+                        keyArr,
+                        flagArr,
+                        genArr,
+                        lodArr,
+                        gpuArr,
+                        maxEntriesPerOuterRing,
+                        remTotal,
+                        hasTotalCap,
+                        outerEntryStop,
+                        visitor,
+                        directScheduler)
                 : visitOuterRingSequential(
-                        r, bucket, rCount, cursors, keyArr, flagArr, genArr, lodArr, gpuArr,
-                        maxEntriesPerOuterRing, remTotal, hasTotalCap, outerEntryStop, visitor, directScheduler);
+                        r,
+                        bucket,
+                        rCount,
+                        cursors,
+                        keyArr,
+                        flagArr,
+                        genArr,
+                        lodArr,
+                        gpuArr,
+                        maxEntriesPerOuterRing,
+                        remTotal,
+                        hasTotalCap,
+                        outerEntryStop,
+                        visitor,
+                        directScheduler);
     }
 
     private static int visitOuterRingStrided(
-            int ring, int[] bucket, int rCount, int[] cursors,
-            long[] keyArr, byte[] flagArr, long[] genArr, byte[] lodArr, byte[] gpuArr,
-            int maxPerRing, int remTotal, boolean hasTotalCap,
+            int ring,
+            int[] bucket,
+            int rCount,
+            int[] cursors,
+            long[] keyArr,
+            byte[] flagArr,
+            long[] genArr,
+            byte[] lodArr,
+            byte[] gpuArr,
+            int maxPerRing,
+            int remTotal,
+            boolean hasTotalCap,
             WorldSectionResidencyTable.OuterRingEntryStopPredicate outerEntryStop,
             WorldSectionResidencyTable.DirtyEntryVisitor visitor,
             WorldStreamingScheduler directScheduler) {
@@ -462,7 +565,8 @@ final class RadialDirtyBucketIndex {
                 continue;
             }
             if (directScheduler != null) {
-                directScheduler.visitDirtyFromTable(idx, keyArr[idx], flags, lodArr[idx], gpuArr[idx] != 0);
+                directScheduler.visitDirtyFromTable(
+                        idx, keyArr[idx], flags, lodArr[idx], gpuArr[idx] != 0);
             } else {
                 visitor.accept(keyArr[idx], flags, genArr[idx], lodArr[idx]);
             }
@@ -478,9 +582,18 @@ final class RadialDirtyBucketIndex {
     }
 
     private static int visitOuterRingSequential(
-            int ring, int[] bucket, int rCount, int[] cursors,
-            long[] keyArr, byte[] flagArr, long[] genArr, byte[] lodArr, byte[] gpuArr,
-            int maxPerRing, int remTotal, boolean hasTotalCap,
+            int ring,
+            int[] bucket,
+            int rCount,
+            int[] cursors,
+            long[] keyArr,
+            byte[] flagArr,
+            long[] genArr,
+            byte[] lodArr,
+            byte[] gpuArr,
+            int maxPerRing,
+            int remTotal,
+            boolean hasTotalCap,
             WorldSectionResidencyTable.OuterRingEntryStopPredicate outerEntryStop,
             WorldSectionResidencyTable.DirtyEntryVisitor visitor,
             WorldStreamingScheduler directScheduler) {
@@ -501,7 +614,8 @@ final class RadialDirtyBucketIndex {
                 continue;
             }
             if (directScheduler != null) {
-                directScheduler.visitDirtyFromTable(idx, keyArr[idx], flags, lodArr[idx], gpuArr[idx] != 0);
+                directScheduler.visitDirtyFromTable(
+                        idx, keyArr[idx], flags, lodArr[idx], gpuArr[idx] != 0);
             } else {
                 visitor.accept(keyArr[idx], flags, genArr[idx], lodArr[idx]);
             }

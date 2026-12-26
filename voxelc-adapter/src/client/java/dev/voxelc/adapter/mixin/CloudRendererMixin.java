@@ -13,17 +13,14 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Suppresses Vanilla {@link CloudRenderer} draws when VoxelC's GPU {@code ENV_SKY_CLOUDS} pass is active.
+ * Suppresses Vanilla {@link CloudRenderer} draws when VoxelC's GPU {@code ENV_SKY_CLOUDS} pass is
+ * active.
  */
 @Mixin(CloudRenderer.class)
 public abstract class CloudRendererMixin {
 
     @Inject(method = "render", at = @At("HEAD"), cancellable = true)
-    private void voxelc$onRenderHead(
-            CloudStatus status,
-            RenderPass renderPass,
-            CallbackInfo ci
-    ) {
+    private void voxelc$onRenderHead(CloudStatus status, RenderPass renderPass, CallbackInfo ci) {
         if (ClientFrameLifecycleBridge.isVanillaCloudsSuppressed()) {
             ci.cancel();
         }
@@ -35,8 +32,7 @@ public abstract class CloudRendererMixin {
             OitStage stage,
             GpuTextureView depthView,
             OitRenderPassProvider.Parameters params,
-            CallbackInfo ci
-    ) {
+            CallbackInfo ci) {
         if (ClientFrameLifecycleBridge.isVanillaCloudsSuppressed()) {
             ci.cancel();
         }

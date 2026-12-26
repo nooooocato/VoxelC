@@ -10,36 +10,48 @@ import java.util.List;
  *
  * <p>Stores 255-level logarithmic survival keys at {@code +0 B} VRAM on existing {@code 80 B}
  * {@link GeneralQuadLayout.GeneralQuad}:
+ *
  * <ul>
- *   <li>Non-translucent static quads ({@code OPAQUE}, {@code CUTOUT}): {@code packedColor[31:24]}</li>
- *   <li>Cardinal translucent static quads ({@code TRANSLUCENT && dirHint < 6}): {@code packedLight[31:24]}</li>
- *   <li>Non-cardinal translucent and dynamic Stream-2 quads: always {@link #KEY_ALWAYS_KEEP} ({@code 0xFF})</li>
+ *   <li>Non-translucent static quads ({@code OPAQUE}, {@code CUTOUT}): {@code packedColor[31:24]}
+ *   <li>Cardinal translucent static quads ({@code TRANSLUCENT && dirHint < 6}): {@code
+ *       packedLight[31:24]}
+ *   <li>Non-cardinal translucent and dynamic Stream-2 quads: always {@link #KEY_ALWAYS_KEEP}
+ *       ({@code 0xFF})
  * </ul>
  *
- * <p>Key mapping ({@code exp2(k * 9.0 / 254.0)}): {@code 0} = culled ({@code 0 m}),
- * {@code 1..253} = finite logarithmic survival distances ({@code ~1.025 m .. 499.6 m}),
- * {@code 254} = prominent {@code rank 0} flora bridge ({@code 1.0 * R_live}, {@code 512 m} cap),
- * {@code 255} ({@code 0xFF}) = always-keep ({@code +inf}).
+ * <p>Key mapping ({@code exp2(k * 9.0 / 254.0)}): {@code 0} = culled ({@code 0 m}), {@code 1..253}
+ * = finite logarithmic survival distances ({@code ~1.025 m .. 499.6 m}), {@code 254} = prominent
+ * {@code rank 0} flora bridge ({@code 1.0 * R_live}, {@code 512 m} cap), {@code 255} ({@code 0xFF})
+ * = always-keep ({@code +inf}).
  */
 public final class BskSurvivalCodec {
 
     /** Culled at 0 m (never emitted to GPU in production). */
     public static final int KEY_CULLED = 0;
+
     /** Smallest finite logarithmic survival key (~1.025 m). */
     public static final int KEY_MIN_FINITE = 1;
+
     /** Largest general finite survival key (~499.6 m). */
     public static final int KEY_MAX_FINITE = 253;
+
     /** Prominent {@code rank 0} flora bridge key extending up to {@code 1.0 * R_live}. */
     public static final int KEY_PROMINENT_BRIDGE = 254;
+
     /** Infinite / always-keep survival key ({@code 0xFF}). */
     public static final int KEY_ALWAYS_KEEP = 0xFF;
 
     /** Maximum finite distance representable by keys {@code 1..254} (blocks). */
     public static final float MAX_FINITE_METERS = 512.0f;
+
     /** Exponent range {@code log2(MAX_FINITE_METERS)} matching Slang {@code BSK_LOG2_SPAN}. */
     public static final float LOG2_SPAN = 9.0f;
-    /** Per-key log2 step ({@code 9.0 / 254.0}), identical to Slang {@code decodeBskSurvivalMeters}. */
+
+    /**
+     * Per-key log2 step ({@code 9.0 / 254.0}), identical to Slang {@code decodeBskSurvivalMeters}.
+     */
     public static final float KEY_TO_LOG2_SCALE = LOG2_SPAN / 254.0f;
+
     private static final double INV_LOG2 = 1.0 / Math.log(2.0);
     private static final float LOG2_TO_KEY_SCALE = 254.0f / LOG2_SPAN;
 
@@ -58,15 +70,15 @@ public final class BskSurvivalCodec {
         }
     }
 
-    private static final ThreadLocal<SortScratch> SORT_SCRATCH = ThreadLocal.withInitial(SortScratch::new);
+    private static final ThreadLocal<SortScratch> SORT_SCRATCH =
+            ThreadLocal.withInitial(SortScratch::new);
 
-    private BskSurvivalCodec() {
-    }
+    private BskSurvivalCodec() {}
 
     /**
-     * Encodes a finite survival distance in meters into logarithmic {@code u8} key {@code [0..254]}.
-     * Non-positive values return {@link #KEY_CULLED}; non-finite / {@code >= Float.MAX_VALUE}
-     * values return {@link #KEY_ALWAYS_KEEP}.
+     * Encodes a finite survival distance in meters into logarithmic {@code u8} key {@code
+     * [0..254]}. Non-positive values return {@link #KEY_CULLED}; non-finite / {@code >=
+     * Float.MAX_VALUE} values return {@link #KEY_ALWAYS_KEEP}.
      */
     public static int encodeMeters(float meters) {
         if (Float.isNaN(meters) || meters <= 0.0f) {
@@ -82,7 +94,8 @@ public final class BskSurvivalCodec {
     }
 
     /**
-     * Decodes a {@code u8} survival key into meters matching Slang {@code decodeBskSurvivalMeters(uint)}.
+     * Decodes a {@code u8} survival key into meters matching Slang {@code
+     * decodeBskSurvivalMeters(uint)}.
      */
     public static float decodeMeters(int key) {
         int k = key & 0xFF;
@@ -120,13 +133,16 @@ public final class BskSurvivalCodec {
         return (packedColor & 0x00FFFFFF) | ((dSurv & 0xFF) << 24);
     }
 
-    /** Packs {@code dSurv} into {@code packedLight[31:24]} for cardinal translucent static quads. */
+    /**
+     * Packs {@code dSurv} into {@code packedLight[31:24]} for cardinal translucent static quads.
+     */
     public static int packCardinalTranslucentLightWithKey(int packedLight, int dSurv) {
         return (packedLight & 0x00FFFFFF) | ((dSurv & 0xFF) << 24);
     }
 
     /** Returns a copy of {@code q} with its layer-appropriate {@code u8 dSurv} field updated. */
-    public static GeneralQuadLayout.GeneralQuad withKey(GeneralQuadLayout.GeneralQuad q, int dSurv) {
+    public static GeneralQuadLayout.GeneralQuad withKey(
+            GeneralQuadLayout.GeneralQuad q, int dSurv) {
         int meta = q.packedMeta();
         if (GeneralQuadLayout.isCameraRelative(meta)) {
             return q;
@@ -139,11 +155,26 @@ public final class BskSurvivalCodec {
                 return q;
             }
             return new GeneralQuadLayout.GeneralQuad(
-                    q.originX(), q.originY(), q.originZ(), meta,
-                    q.edgeUX(), q.edgeUY(), q.edgeUZ(), newColor,
-                    q.edgeVX(), q.edgeVY(), q.edgeVZ(), q.packedLight(),
-                    q.uvOriginU(), q.uvOriginV(), q.uvAxisUU(), q.uvAxisUV(), q.uvAxisVU(), q.uvAxisVV(),
-                    q.bakedShadeOrAux(), q.auxFlags());
+                    q.originX(),
+                    q.originY(),
+                    q.originZ(),
+                    meta,
+                    q.edgeUX(),
+                    q.edgeUY(),
+                    q.edgeUZ(),
+                    newColor,
+                    q.edgeVX(),
+                    q.edgeVY(),
+                    q.edgeVZ(),
+                    q.packedLight(),
+                    q.uvOriginU(),
+                    q.uvOriginV(),
+                    q.uvAxisUU(),
+                    q.uvAxisUV(),
+                    q.uvAxisVU(),
+                    q.uvAxisVV(),
+                    q.bakedShadeOrAux(),
+                    q.auxFlags());
         }
         if (GeneralQuadLayout.normalDirHint(meta) < GeneralQuadLayout.NORMAL_DIR_HINT_OCT16) {
             int newLight = packCardinalTranslucentLightWithKey(q.packedLight(), key);
@@ -151,11 +182,26 @@ public final class BskSurvivalCodec {
                 return q;
             }
             return new GeneralQuadLayout.GeneralQuad(
-                    q.originX(), q.originY(), q.originZ(), meta,
-                    q.edgeUX(), q.edgeUY(), q.edgeUZ(), q.packedColor(),
-                    q.edgeVX(), q.edgeVY(), q.edgeVZ(), newLight,
-                    q.uvOriginU(), q.uvOriginV(), q.uvAxisUU(), q.uvAxisUV(), q.uvAxisVU(), q.uvAxisVV(),
-                    q.bakedShadeOrAux(), q.auxFlags());
+                    q.originX(),
+                    q.originY(),
+                    q.originZ(),
+                    meta,
+                    q.edgeUX(),
+                    q.edgeUY(),
+                    q.edgeUZ(),
+                    q.packedColor(),
+                    q.edgeVX(),
+                    q.edgeVY(),
+                    q.edgeVZ(),
+                    newLight,
+                    q.uvOriginU(),
+                    q.uvOriginV(),
+                    q.uvAxisUU(),
+                    q.uvAxisUV(),
+                    q.uvAxisVU(),
+                    q.uvAxisVV(),
+                    q.bakedShadeOrAux(),
+                    q.auxFlags());
         }
         return q;
     }
@@ -243,9 +289,11 @@ public final class BskSurvivalCodec {
     }
 
     /**
-     * Stable {@code O(n + 256)} descending counting sort returning boxed {@link SectionMetaLayout.Stream1Bounds}.
+     * Stable {@code O(n + 256)} descending counting sort returning boxed {@link
+     * SectionMetaLayout.Stream1Bounds}.
      */
-    public static SectionMetaLayout.Stream1Bounds sortDescendingInPlace(List<GeneralQuadLayout.GeneralQuad> quads) {
+    public static SectionMetaLayout.Stream1Bounds sortDescendingInPlace(
+            List<GeneralQuadLayout.GeneralQuad> quads) {
         int packed = sortDescendingInPlacePacked(quads);
         return packed < 0
                 ? SectionMetaLayout.Stream1Bounds.EMPTY
@@ -256,7 +304,8 @@ public final class BskSurvivalCodec {
      * Verifies descending {@code u8 dSurv} monotonicity and computes {@code SectionMeta.reserved.x}
      * ({@code alwaysCount[15:0] | (maxFiniteKey[7:0] << 16)}).
      */
-    public static SectionMetaLayout.Stream1Bounds computeBounds(List<GeneralQuadLayout.GeneralQuad> quads) {
+    public static SectionMetaLayout.Stream1Bounds computeBounds(
+            List<GeneralQuadLayout.GeneralQuad> quads) {
         if (quads == null || quads.isEmpty()) {
             return new SectionMetaLayout.Stream1Bounds(true, 0, 0);
         }
@@ -279,6 +328,7 @@ public final class BskSurvivalCodec {
                 maxFiniteKey = k;
             }
         }
-        return new SectionMetaLayout.Stream1Bounds(true, packSectionReservedX(alwaysCount, maxFiniteKey), 0);
+        return new SectionMetaLayout.Stream1Bounds(
+                true, packSectionReservedX(alwaysCount, maxFiniteKey), 0);
     }
 }

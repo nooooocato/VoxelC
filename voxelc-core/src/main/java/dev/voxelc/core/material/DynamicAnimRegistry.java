@@ -1,7 +1,6 @@
 package dev.voxelc.core.material;
 
 import dev.voxelc.core.layout.DynamicAnimFrameLayout;
-
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -9,8 +8,8 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Registry of animated sprites mapped to 1-based {@code animSlot} indices ({@code 0} = static;
- * GPU SSBO index is {@code animSlot - 1}) backed by 32B {@link DynamicAnimFrameLayout.DynamicAnimFrame}
+ * Registry of animated sprites mapped to 1-based {@code animSlot} indices ({@code 0} = static; GPU
+ * SSBO index is {@code animSlot - 1}) backed by 32B {@link DynamicAnimFrameLayout.DynamicAnimFrame}
  * flat primitive arrays (Spec Section 2.6) for zero-allocation per-frame animation updates.
  */
 public final class DynamicAnimRegistry {
@@ -30,7 +29,7 @@ public final class DynamicAnimRegistry {
     /**
      * Registers or returns an existing 1-based {@code animSlot} for {@code spriteKey}.
      *
-     * @param spriteKey    animated sprite key
+     * @param spriteKey animated sprite key
      * @param initialFrame initial animation frame state
      * @return 1-based {@code animSlot}
      */
@@ -40,11 +39,16 @@ public final class DynamicAnimRegistry {
         Integer existing = keyToSlot.get(spriteKey);
         if (existing != null) {
             int idx = DynamicAnimFrameLayout.ssboIndexForAnimSlot(existing);
-            setSlotIfChanged(idx,
-                    initialFrame.offsetBitsAX(), initialFrame.offsetBitsAY(),
-                    initialFrame.offsetBitsBX(), initialFrame.offsetBitsBY(),
-                    initialFrame.uvSizeU(), initialFrame.uvSizeV(),
-                    initialFrame.blendFactor(), initialFrame.flags());
+            setSlotIfChanged(
+                    idx,
+                    initialFrame.offsetBitsAX(),
+                    initialFrame.offsetBitsAY(),
+                    initialFrame.offsetBitsBX(),
+                    initialFrame.offsetBitsBY(),
+                    initialFrame.uvSizeU(),
+                    initialFrame.uvSizeV(),
+                    initialFrame.blendFactor(),
+                    initialFrame.flags());
             return existing;
         }
         int idx = count;
@@ -65,10 +69,11 @@ public final class DynamicAnimRegistry {
     }
 
     /**
-     * Updates an existing 1-based {@code animSlot} with the latest per-frame UV interpolation state.
+     * Updates an existing 1-based {@code animSlot} with the latest per-frame UV interpolation
+     * state.
      *
      * @param animSlot 1-based slot index
-     * @param frame    updated animation frame
+     * @param frame updated animation frame
      */
     public void updateFrame(int animSlot, DynamicAnimFrameLayout.DynamicAnimFrame frame) {
         Objects.requireNonNull(frame, "frame");
@@ -76,14 +81,22 @@ public final class DynamicAnimRegistry {
         if (idx >= count) {
             throw new IllegalArgumentException("Unknown animSlot: " + animSlot);
         }
-        setSlotIfChanged(idx,
-                frame.offsetBitsAX(), frame.offsetBitsAY(),
-                frame.offsetBitsBX(), frame.offsetBitsBY(),
-                frame.uvSizeU(), frame.uvSizeV(),
-                frame.blendFactor(), frame.flags());
+        setSlotIfChanged(
+                idx,
+                frame.offsetBitsAX(),
+                frame.offsetBitsAY(),
+                frame.offsetBitsBX(),
+                frame.offsetBitsBY(),
+                frame.uvSizeU(),
+                frame.uvSizeV(),
+                frame.blendFactor(),
+                frame.flags());
     }
 
-    /** Zero-allocation Tier A layer-mode animation update matching {@link DynamicAnimFrameLayout.DynamicAnimFrame#ofLayerMode}. */
+    /**
+     * Zero-allocation Tier A layer-mode animation update matching {@link
+     * DynamicAnimFrameLayout.DynamicAnimFrame#ofLayerMode}.
+     */
     public void updateLayerFrame(
             int animSlot,
             int layerOffsetA,
@@ -95,16 +108,24 @@ public final class DynamicAnimRegistry {
         if (idx >= count) {
             throw new IllegalArgumentException("Unknown animSlot: " + animSlot);
         }
-        int packedFlags = DynamicAnimFrameLayout.FLAG_LAYER_MODE
-                | (interpolateEnabled ? DynamicAnimFrameLayout.FLAG_INTERPOLATE_ENABLED : 0)
-                | (labPbrSync ? DynamicAnimFrameLayout.FLAG_LAB_PBR_SYNC : 0);
-        setSlotIfChanged(idx, layerOffsetA, 0, layerOffsetB, 0, 1.0f, 1.0f, Math.clamp(blend, 0.0f, 1.0f), packedFlags);
+        int packedFlags =
+                DynamicAnimFrameLayout.FLAG_LAYER_MODE
+                        | (interpolateEnabled ? DynamicAnimFrameLayout.FLAG_INTERPOLATE_ENABLED : 0)
+                        | (labPbrSync ? DynamicAnimFrameLayout.FLAG_LAB_PBR_SYNC : 0);
+        setSlotIfChanged(
+                idx,
+                layerOffsetA,
+                0,
+                layerOffsetB,
+                0,
+                1.0f,
+                1.0f,
+                Math.clamp(blend, 0.0f, 1.0f),
+                packedFlags);
     }
 
     private void setSlotIfChanged(
-            int idx,
-            int ax, int ay, int bx, int by,
-            float su, float sv, float blend, int flg) {
+            int idx, int ax, int ay, int bx, int by, float su, float sv, float blend, int flg) {
         if (offsetBitsAX[idx] == ax
                 && offsetBitsAY[idx] == ay
                 && offsetBitsBX[idx] == bx
@@ -142,30 +163,40 @@ public final class DynamicAnimRegistry {
     }
 
     /**
-     * Writes all active animation frames contiguously into {@code buf} starting at {@code byteOffset}.
+     * Writes all active animation frames contiguously into {@code buf} starting at {@code
+     * byteOffset}.
      *
-     * @param buf        target little-endian buffer
+     * @param buf target little-endian buffer
      * @param byteOffset starting byte offset
      * @return total bytes written
      */
     public int writeAllTo(ByteBuffer buf, int byteOffset) {
         for (int i = 0; i < count; i++) {
             DynamicAnimFrameLayout.writeRaw(
-                    buf, byteOffset + i * DynamicAnimFrameLayout.BYTE_SIZE,
-                    offsetBitsAX[i], offsetBitsAY[i],
-                    offsetBitsBX[i], offsetBitsBY[i],
-                    uvSizeU[i], uvSizeV[i],
-                    blendFactor[i], flags[i]);
+                    buf,
+                    byteOffset + i * DynamicAnimFrameLayout.BYTE_SIZE,
+                    offsetBitsAX[i],
+                    offsetBitsAY[i],
+                    offsetBitsBX[i],
+                    offsetBitsBY[i],
+                    uvSizeU[i],
+                    uvSizeV[i],
+                    blendFactor[i],
+                    flags[i]);
         }
         return count * DynamicAnimFrameLayout.BYTE_SIZE;
     }
 
-    /** @return count of registered animated sprites. */
+    /**
+     * @return count of registered animated sprites.
+     */
     public int activeCount() {
         return count;
     }
 
-    /** @return monotonic change counter incremented only when registered frames actually change. */
+    /**
+     * @return monotonic change counter incremented only when registered frames actually change.
+     */
     public long version() {
         return version;
     }

@@ -1,43 +1,53 @@
 package dev.voxelc.schema.world;
 
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.junit.jupiter.api.Test;
+
 /**
- * L0 contract tests for {@link DecoArchetype} packing inside {@code flags64[63:36]} and
- * {@link BlockStateDescriptorTable} baked horizontal {@code connMask} lookup (Track {@code L-2} {@code FR-2}).
+ * L0 contract tests for {@link DecoArchetype} packing inside {@code flags64[63:36]} and {@link
+ * BlockStateDescriptorTable} baked horizontal {@code connMask} lookup (Track {@code L-2} {@code
+ * FR-2}).
  */
 final class DecoArchetypeAndConnMaskTest {
 
     @Test
     void packsAndUnpacksAllSixDecoArchetypesInReservedUpperBitsWithoutCollidingWithFlagBits() {
-        assertEquals(6, DecoArchetype.values().length, "Exactly 6 DecoArchetype classifications required");
+        assertEquals(
+                6,
+                DecoArchetype.values().length,
+                "Exactly 6 DecoArchetype classifications required");
         long lowerAll = (1L << BlockStateFlagBit.MAX_ORDINAL_EXCLUSIVE) - 1L;
         for (DecoArchetype archetype : DecoArchetype.values()) {
             long packed = DecoArchetype.packIntoFlags(lowerAll, archetype);
-            assertEquals(lowerAll, packed & ~BlockStateFlagBit.DECO_ARCHETYPE_RESERVED_MASK,
+            assertEquals(
+                    lowerAll,
+                    packed & ~BlockStateFlagBit.DECO_ARCHETYPE_RESERVED_MASK,
                     "Packing DecoArchetype must preserve all BlockStateFlagBit ordinals [0..35]");
             assertEquals(archetype, DecoArchetype.fromFlags(packed));
 
             long redstonePacked = DecoArchetype.packLinearRedstone(packed, true);
             assertEquals(archetype, DecoArchetype.fromFlags(redstonePacked));
             assertTrue(DecoArchetype.isLinearRedstone(redstonePacked));
-            assertEquals(lowerAll, redstonePacked & ~BlockStateFlagBit.DECO_ARCHETYPE_RESERVED_MASK);
+            assertEquals(
+                    lowerAll, redstonePacked & ~BlockStateFlagBit.DECO_ARCHETYPE_RESERVED_MASK);
         }
     }
 
     @Test
     void extractsHorizontalConnMaskForFencesWallsRedstoneAndRails() {
-        assertEquals(0b0101,
+        assertEquals(
+                0b0101,
                 DecoArchetype.extractHorizontalConnMask("north", "true")
                         | DecoArchetype.extractHorizontalConnMask("east", "true"));
-        assertEquals(0b1010,
+        assertEquals(
+                0b1010,
                 DecoArchetype.extractHorizontalConnMask("south", "low")
                         | DecoArchetype.extractHorizontalConnMask("west", "tall"));
-        assertEquals(0b1111,
+        assertEquals(
+                0b1111,
                 DecoArchetype.extractHorizontalConnMask("north", "side")
                         | DecoArchetype.extractHorizontalConnMask("south", "up")
                         | DecoArchetype.extractHorizontalConnMask("east", "side")
@@ -53,8 +63,9 @@ final class DecoArchetypeAndConnMaskTest {
     @Test
     void descriptorTableTracksBakedConnectionMaskSeparatelyFromUnsetDefault() {
         BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(4);
-        long fenceFlags = DecoArchetype.packIntoFlags(
-                BlockStateFlagBit.WOODEN_FENCE.mask(), DecoArchetype.CONNECTED_PROP);
+        long fenceFlags =
+                DecoArchetype.packIntoFlags(
+                        BlockStateFlagBit.WOODEN_FENCE.mask(), DecoArchetype.CONNECTED_PROP);
         b.set(1, fenceFlags, 0, 0, 0.5f, 10, 0, 0xFFA2824E, 0f, 0f);
         b.setConnectionMask(1, 0b0100); // east=true only
         b.set(2, BlockStateFlagBit.WOODEN_FENCE.mask(), 0, 0, 0.5f, 10, 0, 0xFFA2824E, 0f, 0f);

@@ -4,8 +4,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongArray;
 
 /**
- * Lock-free, zero-node-allocation bounded MPMC array pool (Vyukov sequence ring) replacing
- * {@code ConcurrentLinkedDeque + AtomicInteger} for pooled COW snapshot and palette buffers.
+ * Lock-free, zero-node-allocation bounded MPMC array pool (Vyukov sequence ring) replacing {@code
+ * ConcurrentLinkedDeque + AtomicInteger} for pooled COW snapshot and palette buffers.
  *
  * <p>Eliminates per-return {@code Node} allocations and head/tail CAS contention between
  * Render-Thread {@link #poll()} consumers and background-worker {@link #offer(Object)} producers.
@@ -21,7 +21,8 @@ final class BoundedArrayPool<T> {
 
     BoundedArrayPool(int capacityPowerOfTwo) {
         if (capacityPowerOfTwo <= 0 || (capacityPowerOfTwo & (capacityPowerOfTwo - 1)) != 0) {
-            throw new IllegalArgumentException("capacityPowerOfTwo must be a positive power of two: " + capacityPowerOfTwo);
+            throw new IllegalArgumentException(
+                    "capacityPowerOfTwo must be a positive power of two: " + capacityPowerOfTwo);
         }
         this.capacity = capacityPowerOfTwo;
         this.mask = capacityPowerOfTwo - 1;

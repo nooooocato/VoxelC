@@ -1,13 +1,12 @@
 package dev.voxelc.core.telemetry;
 
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import org.junit.jupiter.api.Test;
 
 /**
  * Unit tests for {@link TransferStatsLedger} covering per-frame PCIe upload/readback byte
- * accounting and {@code vkCmdCopyBuffer}/{@code vkCmdUpdateBuffer} submission counting
- * (Spec FR-5).
+ * accounting and {@code vkCmdCopyBuffer}/{@code vkCmdUpdateBuffer} submission counting (Spec FR-5).
  */
 class TransferStatsLedgerTest {
 
@@ -67,7 +66,8 @@ class TransferStatsLedgerTest {
         ledger.recordReadback(0, 1);
         ledger.recordReadback(-1, 1);
 
-        // A non-positive length means no transfer happened, so it contributes neither bytes nor copies.
+        // A non-positive length means no transfer happened, so it contributes neither bytes nor
+        // copies.
         assertEquals(64L, ledger.uploadBytes(), "only the positive upload contributes bytes");
         assertEquals(0L, ledger.readbackBytes());
         assertEquals(1, ledger.copyCommandCount(), "only the real upload counts as a submission");

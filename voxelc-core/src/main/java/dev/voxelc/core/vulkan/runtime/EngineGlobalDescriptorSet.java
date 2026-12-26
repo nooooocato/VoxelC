@@ -24,19 +24,21 @@ import org.lwjgl.vulkan.VkWriteDescriptorSet;
 /**
  * Owns the persistent read-only global descriptor set ({@code set=0}, 20 fixed bindings derived
  * from {@link EngineGraphResource#bySet0Binding(int)}):
+ *
  * <ul>
- *   <li>{@code 0..3}: Triple-buffered per-frame rings ({@code uFrame}, {@code uShading},
- *       {@code uSkyCloud}, {@code uSectionOrder})</li>
- *   <li>{@code 4}: Stream 2 dynamic quads ({@code uDynamicGeneralQuads})</li>
- *   <li>{@code 5..15}: 11 persistent {@code ArenaPoolId} SSBOs</li>
- *   <li>{@code 16..17}: Global external samplers ({@code uBlockAtlas}, {@code uLightmap})</li>
- *   <li>{@code 18..19}: Toroidal 3D clipmap volume dual samplers ({@code uClipmapVolume3D}, {@code uClipmapVolume3DMax})</li>
+ *   <li>{@code 0..3}: Triple-buffered per-frame rings ({@code uFrame}, {@code uShading}, {@code
+ *       uSkyCloud}, {@code uSectionOrder})
+ *   <li>{@code 4}: Stream 2 dynamic quads ({@code uDynamicGeneralQuads})
+ *   <li>{@code 5..15}: 11 persistent {@code ArenaPoolId} SSBOs
+ *   <li>{@code 16..17}: Global external samplers ({@code uBlockAtlas}, {@code uLightmap})
+ *   <li>{@code 18..19}: Toroidal 3D clipmap volume dual samplers ({@code uClipmapVolume3D}, {@code
+ *       uClipmapVolume3DMax})
  * </ul>
  *
- * <p>Allocates triple-buffered {@code worldSets[3]} and {@code handSets[3]} from a dedicated
- * {@code VkDescriptorPool}. Per-slot dirty tracking issues a single batched
- * {@code vkUpdateDescriptorSets} only when backing handles change, achieving zero host descriptor
- * updates and zero heap allocations in steady state.
+ * <p>Allocates triple-buffered {@code worldSets[3]} and {@code handSets[3]} from a dedicated {@code
+ * VkDescriptorPool}. Per-slot dirty tracking issues a single batched {@code vkUpdateDescriptorSets}
+ * only when backing handles change, achieving zero host descriptor updates and zero heap
+ * allocations in steady state.
  */
 public final class EngineGlobalDescriptorSet implements AutoCloseable {
 
@@ -49,18 +51,13 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
     /**
      * Pure-Java Set 0 binding specification for headless contract verification.
      *
-     * @param binding        zero-based Set 0 binding index in {@code [0, 19]}
+     * @param binding zero-based Set 0 binding index in {@code [0, 19]}
      * @param descriptorType Vulkan {@code VkDescriptorType} constant
-     * @param stageFlags     Vulkan {@code VkShaderStageFlags} mask
-     * @param resource       canonical {@link EngineGraphResource} bound at this slot
+     * @param stageFlags Vulkan {@code VkShaderStageFlags} mask
+     * @param resource canonical {@link EngineGraphResource} bound at this slot
      */
     public record BindingSpec(
-            int binding,
-            int descriptorType,
-            int stageFlags,
-            EngineGraphResource resource
-    ) {
-    }
+            int binding, int descriptorType, int stageFlags, EngineGraphResource resource) {}
 
     /**
      * Pure-Java {@code VkDescriptorPoolSize} specification emitted only for descriptor types with
@@ -69,7 +66,8 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
     public record PoolSizeSpec(int descriptorType, int descriptorCount) {
         public PoolSizeSpec {
             if (descriptorCount <= 0) {
-                throw new IllegalArgumentException("VkDescriptorPoolSize descriptorCount must be > 0, got " + descriptorCount);
+                throw new IllegalArgumentException(
+                        "VkDescriptorPoolSize descriptorCount must be > 0, got " + descriptorCount);
             }
         }
     }
@@ -109,7 +107,10 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
     private final int[] scratchLayouts;
     private boolean closed;
 
-    /** Creates the Set 0 layout, dedicated descriptor pool, and 6 triple-buffered sets (world + hand). */
+    /**
+     * Creates the Set 0 layout, dedicated descriptor pool, and 6 triple-buffered sets (world +
+     * hand).
+     */
     public EngineGlobalDescriptorSet(VkDevice device) {
         this(new LwjglDescriptorOps(Objects.requireNonNull(device, "device")));
     }
@@ -152,20 +153,24 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
         List<BindingSpec> specs = new ArrayList<>(BINDING_COUNT);
         for (int i = 0; i < BINDING_COUNT; i++) {
             EngineGraphResource res = EngineGraphResource.bySet0Binding(i);
-            specs.add(new BindingSpec(i, res.set0VkDescriptorType(), VK10.VK_SHADER_STAGE_COMPUTE_BIT, res));
+            specs.add(
+                    new BindingSpec(
+                            i, res.set0VkDescriptorType(), VK10.VK_SHADER_STAGE_COMPUTE_BIT, res));
         }
         return List.copyOf(specs);
     }
 
-    /** Computes dynamic {@code count > 0} {@link PoolSizeSpec} entries for the live Set 0 layout. */
+    /**
+     * Computes dynamic {@code count > 0} {@link PoolSizeSpec} entries for the live Set 0 layout.
+     */
     public static List<PoolSizeSpec> describePoolSizes() {
         return describePoolSizes(describeBindings());
     }
 
     /**
-     * Dynamically counts each Vulkan descriptor type present in {@code bindings} across
-     * {@link #TOTAL_SET_SLOTS} sets, emitting only entries with {@code descriptorCount > 0}
-     * (satisfying Vulkan VUID-VkDescriptorPoolSize-descriptorCount-00302 across SSBO/UBO/Sampler evolutions).
+     * Dynamically counts each Vulkan descriptor type present in {@code bindings} across {@link
+     * #TOTAL_SET_SLOTS} sets, emitting only entries with {@code descriptorCount > 0} (satisfying
+     * Vulkan VUID-VkDescriptorPoolSize-descriptorCount-00302 across SSBO/UBO/Sampler evolutions).
      */
     public static List<PoolSizeSpec> describePoolSizes(List<BindingSpec> bindings) {
         Objects.requireNonNull(bindings, "bindings");
@@ -183,8 +188,8 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
     }
 
     /**
-     * Creates a deterministic, Vulkan Spec 14.2.2 layout-compatible Set 0
-     * {@code VkDescriptorSetLayout} owned by the caller.
+     * Creates a deterministic, Vulkan Spec 14.2.2 layout-compatible Set 0 {@code
+     * VkDescriptorSetLayout} owned by the caller.
      */
     public static long createLayout(VkDevice device) {
         Objects.requireNonNull(device, "device");
@@ -199,9 +204,10 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
                         .descriptorCount(1)
                         .stageFlags(VK10.VK_SHADER_STAGE_COMPUTE_BIT);
             }
-            VkDescriptorSetLayoutCreateInfo info = VkDescriptorSetLayoutCreateInfo.calloc(stack)
-                    .sType(VK10.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO)
-                    .pBindings(bindings);
+            VkDescriptorSetLayoutCreateInfo info =
+                    VkDescriptorSetLayoutCreateInfo.calloc(stack)
+                            .sType(VK10.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO)
+                            .pBindings(bindings);
             LongBuffer pLayout = stack.mallocLong(1);
             int err = VK10.vkCreateDescriptorSetLayout(device, info, null, pLayout);
             if (err != VK10.VK_SUCCESS) {
@@ -212,25 +218,26 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
         }
     }
 
-    /** @return native {@code VkDescriptorSetLayout} handle for {@code set=0}. */
+    /**
+     * @return native {@code VkDescriptorSetLayout} handle for {@code set=0}.
+     */
     public long descriptorSetLayout() {
         ensureOpen();
         return descriptorSetLayout;
     }
 
     /**
-     * Performs zero-allocation dirty checking against the cached descriptors for {@code (isHand, slot)},
-     * issues a single batched {@code vkUpdateDescriptorSets} if any binding changed, and binds
-     * {@code set=0} once for the frame (remaining undisturbed across all compute pipelines per
-     * Vulkan Spec 14.2.2).
+     * Performs zero-allocation dirty checking against the cached descriptors for {@code (isHand,
+     * slot)}, issues a single batched {@code vkUpdateDescriptorSets} if any binding changed, and
+     * binds {@code set=0} once for the frame (remaining undisturbed across all compute pipelines
+     * per Vulkan Spec 14.2.2).
      */
     void updateAndBind(
             VkCommandBuffer cmd,
             long pipelineLayout,
             int uniformSlot,
             boolean isHand,
-            FrameResourceTable table
-    ) {
+            FrameResourceTable table) {
         ensureOpen();
         for (int b = 0; b < bindingCount; b++) {
             EngineGraphResource res = EngineGraphResource.bySet0Binding(b);
@@ -246,7 +253,13 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
             }
         }
         applyDirtyTrackingAndBind(
-                cmd, pipelineLayout, uniformSlot, isHand, scratchHandles, scratchSamplers, scratchLayouts);
+                cmd,
+                pipelineLayout,
+                uniformSlot,
+                isHand,
+                scratchHandles,
+                scratchSamplers,
+                scratchLayouts);
     }
 
     long applyDirtyTrackingAndBind(
@@ -256,11 +269,11 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
             boolean isHand,
             long[] handles,
             long[] samplers,
-            int[] layouts
-    ) {
+            int[] layouts) {
         ensureOpen();
-        int slotIdx = (isHand ? VmaVulkanRuntime.BAR_RING_SLOTS : 0)
-                + Math.floorMod(uniformSlot, VmaVulkanRuntime.BAR_RING_SLOTS);
+        int slotIdx =
+                (isHand ? VmaVulkanRuntime.BAR_RING_SLOTS : 0)
+                        + Math.floorMod(uniformSlot, VmaVulkanRuntime.BAR_RING_SLOTS);
         long[] prevHandles = cachedHandles[slotIdx];
         long[] prevSamplers = cachedSamplers[slotIdx];
         int[] prevLayouts = cachedLayouts[slotIdx];
@@ -269,7 +282,9 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
         int dirtyBufCount = 0;
         int dirtyImgCount = 0;
         for (int b = 0; b < bindingCount; b++) {
-            if (prevHandles[b] != handles[b] || prevSamplers[b] != samplers[b] || prevLayouts[b] != layouts[b]) {
+            if (prevHandles[b] != handles[b]
+                    || prevSamplers[b] != samplers[b]
+                    || prevLayouts[b] != layouts[b]) {
                 dirtyMask |= (1L << b);
                 if (bindingKind(b) == ResourceKind.BUFFER) {
                     dirtyBufCount++;
@@ -281,7 +296,8 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
 
         long set0 = sets[slotIdx];
         if (dirtyMask != 0L) {
-            ops.updateDescriptors(set0, dirtyMask, dirtyBufCount, dirtyImgCount, handles, samplers, layouts);
+            ops.updateDescriptors(
+                    set0, dirtyMask, dirtyBufCount, dirtyImgCount, handles, samplers, layouts);
             for (int b = 0; b < bindingCount; b++) {
                 if ((dirtyMask & (1L << b)) != 0L) {
                     prevHandles[b] = handles[b];
@@ -303,18 +319,21 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
     private static long createPool(VkDevice device) {
         List<PoolSizeSpec> specs = describePoolSizes();
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkDescriptorPoolSize.Buffer poolSizes = VkDescriptorPoolSize.calloc(specs.size(), stack);
+            VkDescriptorPoolSize.Buffer poolSizes =
+                    VkDescriptorPoolSize.calloc(specs.size(), stack);
             for (int i = 0; i < specs.size(); i++) {
                 PoolSizeSpec spec = specs.get(i);
-                poolSizes.get(i)
+                poolSizes
+                        .get(i)
                         .type(spec.descriptorType())
                         .descriptorCount(spec.descriptorCount());
             }
 
-            VkDescriptorPoolCreateInfo info = VkDescriptorPoolCreateInfo.calloc(stack)
-                    .sType(VK10.VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO)
-                    .maxSets(TOTAL_SET_SLOTS)
-                    .pPoolSizes(poolSizes);
+            VkDescriptorPoolCreateInfo info =
+                    VkDescriptorPoolCreateInfo.calloc(stack)
+                            .sType(VK10.VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO)
+                            .maxSets(TOTAL_SET_SLOTS)
+                            .pPoolSizes(poolSizes);
             LongBuffer pPool = stack.mallocLong(1);
             int err = VK10.vkCreateDescriptorPool(device, info, null, pPool);
             if (err != VK10.VK_SUCCESS) {
@@ -331,10 +350,11 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
             for (int i = 0; i < TOTAL_SET_SLOTS; i++) {
                 layouts.put(i, layout);
             }
-            VkDescriptorSetAllocateInfo info = VkDescriptorSetAllocateInfo.calloc(stack)
-                    .sType(VK10.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO)
-                    .descriptorPool(pool)
-                    .pSetLayouts(layouts);
+            VkDescriptorSetAllocateInfo info =
+                    VkDescriptorSetAllocateInfo.calloc(stack)
+                            .sType(VK10.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO)
+                            .descriptorPool(pool)
+                            .pSetLayouts(layouts);
             LongBuffer pSets = stack.mallocLong(TOTAL_SET_SLOTS);
             int err = VK10.vkAllocateDescriptorSets(device, info, pSets);
             if (err != VK10.VK_SUCCESS) {
@@ -379,15 +399,18 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
                 int dirtyImgCount,
                 long[] handles,
                 long[] samplers,
-                int[] layouts
-        ) {
+                int[] layouts) {
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 int totalDirty = dirtyBufCount + dirtyImgCount;
                 VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(totalDirty, stack);
-                VkDescriptorBufferInfo.Buffer bufInfos = dirtyBufCount > 0
-                        ? VkDescriptorBufferInfo.calloc(dirtyBufCount, stack) : null;
-                VkDescriptorImageInfo.Buffer imgInfos = dirtyImgCount > 0
-                        ? VkDescriptorImageInfo.calloc(dirtyImgCount, stack) : null;
+                VkDescriptorBufferInfo.Buffer bufInfos =
+                        dirtyBufCount > 0
+                                ? VkDescriptorBufferInfo.calloc(dirtyBufCount, stack)
+                                : null;
+                VkDescriptorImageInfo.Buffer imgInfos =
+                        dirtyImgCount > 0
+                                ? VkDescriptorImageInfo.calloc(dirtyImgCount, stack)
+                                : null;
 
                 int wIdx = 0;
                 int bufCursor = 0;
@@ -428,7 +451,12 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
         public void bindSet0(VkCommandBuffer cmd, long pipelineLayout, long set0) {
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 VK10.vkCmdBindDescriptorSets(
-                        cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0, stack.longs(set0), null);
+                        cmd,
+                        VK10.VK_PIPELINE_BIND_POINT_COMPUTE,
+                        pipelineLayout,
+                        0,
+                        stack.longs(set0),
+                        null);
             }
         }
 

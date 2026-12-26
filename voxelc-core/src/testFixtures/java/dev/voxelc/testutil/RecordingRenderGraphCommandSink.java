@@ -12,17 +12,18 @@ import java.util.Map;
 
 /**
  * Headless {@link RenderGraphCommandSink} recording executed passes, Synchronization2 barriers,
- * exact per-resource image layout transitions, dispatches, push constants, and timestamps for tests.
+ * exact per-resource image layout transitions, dispatches, push constants, and timestamps for
+ * tests.
  */
 public final class RecordingRenderGraphCommandSink implements RenderGraphCommandSink {
 
     /**
      * Recorded Vulkan Synchronization2 buffer barrier emitted before a RenderGraph pass.
      *
-     * @param bufferHandle  target buffer handle
-     * @param srcStageMask  source {@code VkPipelineStageFlags2}
+     * @param bufferHandle target buffer handle
+     * @param srcStageMask source {@code VkPipelineStageFlags2}
      * @param srcAccessMask source {@code VkAccessFlags2}
-     * @param dstStageMask  destination {@code VkPipelineStageFlags2}
+     * @param dstStageMask destination {@code VkPipelineStageFlags2}
      * @param dstAccessMask destination {@code VkAccessFlags2}
      */
     public record RecordedBufferBarrier(
@@ -30,9 +31,7 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
             long srcStageMask,
             long srcAccessMask,
             long dstStageMask,
-            long dstAccessMask
-    ) {
-    }
+            long dstAccessMask) {}
 
     public record RecordedImageBarrier(
             long imageHandle,
@@ -41,18 +40,18 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
             long dstStageMask,
             long dstAccessMask,
             int oldLayout,
-            int newLayout
-    ) {
-    }
+            int newLayout) {}
 
-    public record RecordedCommand(String type, String passId, ComputePassId computePassId, long arg0, long arg1) {
-    }
+    public record RecordedCommand(
+            String type, String passId, ComputePassId computePassId, long arg0, long arg1) {}
 
     private final List<String> executedPasses = new ArrayList<>();
     private final Map<String, Integer> barriersBeforePass = new LinkedHashMap<>();
     private final Map<String, Integer> barrierCallsBeforePass = new LinkedHashMap<>();
-    private final Map<String, List<RecordedBufferBarrier>> bufferBarriersByPass = new LinkedHashMap<>();
-    private final Map<String, List<RecordedImageBarrier>> imageBarriersByPass = new LinkedHashMap<>();
+    private final Map<String, List<RecordedBufferBarrier>> bufferBarriersByPass =
+            new LinkedHashMap<>();
+    private final Map<String, List<RecordedImageBarrier>> imageBarriersByPass =
+            new LinkedHashMap<>();
     private final List<GpuPassId> recordedTimestamps = new ArrayList<>();
     private final List<String> timestampTimeline = new ArrayList<>();
     private final List<RecordedCommand> commands = new ArrayList<>();
@@ -123,30 +122,38 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
             int[] imgOldLayout,
             int[] imgNewLayout,
             int[] imgMipLevels,
-            int[] imgAspectMasks
-    ) {
+            int[] imgAspectMasks) {
         if (currentPassId == null) {
             return;
         }
         barrierCallsBeforePass.merge(currentPassId, 1, Integer::sum);
         barriersBeforePass.merge(currentPassId, bufCount + imgCount, Integer::sum);
         if (bufCount > 0) {
-            List<RecordedBufferBarrier> list = bufferBarriersByPass.computeIfAbsent(
-                    currentPassId, _ -> new ArrayList<>());
+            List<RecordedBufferBarrier> list =
+                    bufferBarriersByPass.computeIfAbsent(currentPassId, _ -> new ArrayList<>());
             for (int i = 0; i < bufCount; i++) {
-                list.add(new RecordedBufferBarrier(
-                        bufHandles[i], bufSrcStage[i], bufSrcAccess[i],
-                        bufDstStage[i], bufDstAccess[i]));
+                list.add(
+                        new RecordedBufferBarrier(
+                                bufHandles[i],
+                                bufSrcStage[i],
+                                bufSrcAccess[i],
+                                bufDstStage[i],
+                                bufDstAccess[i]));
             }
         }
         if (imgCount > 0) {
-            List<RecordedImageBarrier> list = imageBarriersByPass.computeIfAbsent(
-                    currentPassId, _ -> new ArrayList<>());
+            List<RecordedImageBarrier> list =
+                    imageBarriersByPass.computeIfAbsent(currentPassId, _ -> new ArrayList<>());
             for (int i = 0; i < imgCount; i++) {
-                list.add(new RecordedImageBarrier(
-                        imgHandles[i], imgSrcStage[i], imgSrcAccess[i],
-                        imgDstStage[i], imgDstAccess[i],
-                        imgOldLayout[i], imgNewLayout[i]));
+                list.add(
+                        new RecordedImageBarrier(
+                                imgHandles[i],
+                                imgSrcStage[i],
+                                imgSrcAccess[i],
+                                imgDstStage[i],
+                                imgDstAccess[i],
+                                imgOldLayout[i],
+                                imgNewLayout[i]));
             }
         }
     }
@@ -176,7 +183,8 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
 
     @Override
     public void performPreFrameTransfers(boolean isHand) {
-        commands.add(new RecordedCommand("PRE_TRANSFER", currentPassId, null, isHand ? 1L : 0L, 0L));
+        commands.add(
+                new RecordedCommand("PRE_TRANSFER", currentPassId, null, isHand ? 1L : 0L, 0L));
     }
 
     @Override
@@ -188,12 +196,15 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
     @Override
     public void fastClearColorAndDepth(long colorImage, long depthImage) {
         fastCleared = true;
-        commands.add(new RecordedCommand("FAST_CLEAR", currentPassId, null, colorImage, depthImage));
+        commands.add(
+                new RecordedCommand("FAST_CLEAR", currentPassId, null, colorImage, depthImage));
     }
 
     @Override
     public void pushDescriptors(ComputePassId passId, int hiZStage, int hiZSamplerLayout) {
-        commands.add(new RecordedCommand("PUSH_DESC", currentPassId, passId, hiZStage, hiZSamplerLayout));
+        commands.add(
+                new RecordedCommand(
+                        "PUSH_DESC", currentPassId, passId, hiZStage, hiZSamplerLayout));
     }
 
     @Override
@@ -202,7 +213,8 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
     }
 
     @Override
-    public void pushConstants6i(ComputePassId passId, int p0, int p1, int p2, int p3, int p4, int p5) {
+    public void pushConstants6i(
+            ComputePassId passId, int p0, int p1, int p2, int p3, int p4, int p5) {
         commands.add(new RecordedCommand("PUSH_CONST_6I", currentPassId, passId, p0, p3));
     }
 
@@ -213,7 +225,9 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
 
     @Override
     public void dispatchIndirect(long indirectBuffer, long byteOffset) {
-        commands.add(new RecordedCommand("DISPATCH_INDIRECT", currentPassId, null, indirectBuffer, byteOffset));
+        commands.add(
+                new RecordedCommand(
+                        "DISPATCH_INDIRECT", currentPassId, null, indirectBuffer, byteOffset));
     }
 
     public List<String> executedPasses() {
@@ -260,7 +274,8 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
      * Returns the first recorded buffer barrier for {@code resource} emitted before {@code passId},
      * or {@code null} if none was recorded.
      */
-    public RecordedBufferBarrier findBufferBarrierOrNull(String passId, EngineGraphResource resource) {
+    public RecordedBufferBarrier findBufferBarrierOrNull(
+            String passId, EngineGraphResource resource) {
         long expectedHandle = handleTable.handle(resource.ordinal());
         List<RecordedBufferBarrier> list = bufferBarriersByPass.getOrDefault(passId, List.of());
         for (RecordedBufferBarrier b : list) {
@@ -274,7 +289,7 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
     /**
      * Returns the first recorded buffer barrier for {@code resource} emitted before {@code passId}.
      *
-     * @param passId   pass identifier
+     * @param passId pass identifier
      * @param resource target graph resource
      * @return recorded buffer barrier
      */
@@ -284,8 +299,14 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
             return found;
         }
         List<RecordedBufferBarrier> list = bufferBarriersByPass.getOrDefault(passId, List.of());
-        throw new AssertionError("No buffer barrier for " + resource + " before pass " + passId
-                + " (found: " + list + ")");
+        throw new AssertionError(
+                "No buffer barrier for "
+                        + resource
+                        + " before pass "
+                        + passId
+                        + " (found: "
+                        + list
+                        + ")");
     }
 
     /** Returns the first recorded {@code DISPATCH} command emitted for {@code passId}. */
@@ -314,7 +335,13 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
                 return b;
             }
         }
-        throw new AssertionError("No image barrier for " + resource + " before pass " + passId
-                + " (found: " + list + ")");
+        throw new AssertionError(
+                "No image barrier for "
+                        + resource
+                        + " before pass "
+                        + passId
+                        + " (found: "
+                        + list
+                        + ")");
     }
 }

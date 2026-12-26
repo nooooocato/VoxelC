@@ -7,13 +7,13 @@ import java.util.Objects;
 /**
  * Immutable configuration for a shader compilation session.
  *
- * @param target            compilation output format
- * @param profile           target profile name (e.g. {@code "spirv_1_5"})
- * @param capabilities      explicit compiler capability atoms to enable
- * @param defines           preprocessor macro definitions
- * @param matrixLayout      default matrix memory layout
+ * @param target compilation output format
+ * @param profile target profile name (e.g. {@code "spirv_1_5"})
+ * @param capabilities explicit compiler capability atoms to enable
+ * @param defines preprocessor macro definitions
+ * @param matrixLayout default matrix memory layout
  * @param optimizationLevel compiler optimization level
- * @param overlay           virtual shader file overlay (e.g. {@code common/backend_config.slang})
+ * @param overlay virtual shader file overlay (e.g. {@code common/backend_config.slang})
  */
 public record ShaderCompileOptions(
         ShaderTarget target,
@@ -34,11 +34,8 @@ public record ShaderCompileOptions(
     public static final String PROFILE_PTX = "sm_6_1";
 
     /** Required SPIR-V capabilities for VoxelC Hybrid Nanite + Larrabee compute passes. */
-    public static final List<String> DEFAULT_SPIRV_CAPABILITIES = List.of(
-            "spvGroupNonUniformBallot",
-            "spvGroupNonUniformQuad",
-            "spvInt64Atomics"
-    );
+    public static final List<String> DEFAULT_SPIRV_CAPABILITIES =
+            List.of("spvGroupNonUniformBallot", "spvGroupNonUniformQuad", "spvInt64Atomics");
 
     public ShaderCompileOptions {
         Objects.requireNonNull(target, "target");
@@ -56,11 +53,11 @@ public record ShaderCompileOptions(
     /**
      * Convenience constructor with an empty {@link VirtualShaderOverlay}.
      *
-     * @param target            compilation output format
-     * @param profile           target profile name
-     * @param capabilities      explicit compiler capability atoms
-     * @param defines           preprocessor macro definitions
-     * @param matrixLayout      default matrix memory layout
+     * @param target compilation output format
+     * @param profile target profile name
+     * @param capabilities explicit compiler capability atoms
+     * @param defines preprocessor macro definitions
+     * @param matrixLayout default matrix memory layout
      * @param optimizationLevel compiler optimization level
      */
     public ShaderCompileOptions(
@@ -70,7 +67,14 @@ public record ShaderCompileOptions(
             Map<String, String> defines,
             ShaderMatrixLayout matrixLayout,
             ShaderOptLevel optimizationLevel) {
-        this(target, profile, capabilities, defines, matrixLayout, optimizationLevel, VirtualShaderOverlay.empty());
+        this(
+                target,
+                profile,
+                capabilities,
+                defines,
+                matrixLayout,
+                optimizationLevel,
+                VirtualShaderOverlay.empty());
     }
 
     /**
@@ -91,7 +95,8 @@ public record ShaderCompileOptions(
      * @param overlay virtual shader overlay
      * @return immutable SPIR-V 1.5 compile options
      */
-    public static ShaderCompileOptions spirv15(Map<String, String> defines, VirtualShaderOverlay overlay) {
+    public static ShaderCompileOptions spirv15(
+            Map<String, String> defines, VirtualShaderOverlay overlay) {
         return new ShaderCompileOptions(
                 ShaderTarget.SPIRV,
                 PROFILE_SPIRV_1_5,
@@ -99,8 +104,7 @@ public record ShaderCompileOptions(
                 defines,
                 ShaderMatrixLayout.COLUMN_MAJOR,
                 ShaderOptLevel.HIGH,
-                overlay
-        );
+                overlay);
     }
 
     /**
@@ -126,8 +130,7 @@ public record ShaderCompileOptions(
                 defines,
                 ShaderMatrixLayout.COLUMN_MAJOR,
                 ShaderOptLevel.HIGH,
-                VirtualShaderOverlay.empty()
-        );
+                VirtualShaderOverlay.empty());
     }
 
     /**
@@ -137,7 +140,8 @@ public record ShaderCompileOptions(
      * @param overlay virtual shader overlay
      * @return immutable PTX compile options
      */
-    public static ShaderCompileOptions ptx(Map<String, String> defines, VirtualShaderOverlay overlay) {
+    public static ShaderCompileOptions ptx(
+            Map<String, String> defines, VirtualShaderOverlay overlay) {
         return new ShaderCompileOptions(
                 ShaderTarget.PTX,
                 PROFILE_PTX,
@@ -145,8 +149,7 @@ public record ShaderCompileOptions(
                 defines,
                 ShaderMatrixLayout.COLUMN_MAJOR,
                 ShaderOptLevel.HIGH,
-                overlay
-        );
+                overlay);
     }
 
     /**
@@ -157,6 +160,12 @@ public record ShaderCompileOptions(
      */
     public ShaderCompileOptions withOverlay(VirtualShaderOverlay newOverlay) {
         return new ShaderCompileOptions(
-                target, profile, capabilities, defines, matrixLayout, optimizationLevel, newOverlay);
+                target,
+                profile,
+                capabilities,
+                defines,
+                matrixLayout,
+                optimizationLevel,
+                newOverlay);
     }
 }

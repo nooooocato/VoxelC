@@ -6,22 +6,23 @@ import java.util.Arrays;
 import java.util.Objects;
 
 /**
- * Pure stateless Epoch-4 {@code LOD 1} volumetric optical sidecar codec and grid extractor
- * (Track {@code U3.1} {@code FR-2.3}).
+ * Pure stateless Epoch-4 {@code LOD 1} volumetric optical sidecar codec and grid extractor (Track
+ * {@code U3.1} {@code FR-2.3}).
  *
- * <p>Attaches strictly to eligible non-empty, non-fully-buried ({@code fullOpaque8 != 0xFF})
- * {@code LOD 1} sections ({@code 0 B} on air sections, {@code 0 B} on {@code 0xFF} buried rock,
- * {@code 0 B} on {@code LOD 2..4} pages, {@code 0 B} GPU VRAM). Encodes:
+ * <p>Attaches strictly to eligible non-empty, non-fully-buried ({@code fullOpaque8 != 0xFF}) {@code
+ * LOD 1} sections ({@code 0 B} on air sections, {@code 0 B} on {@code 0xFF} buried rock, {@code 0
+ * B} on {@code LOD 2..4} pages, {@code 0 B} GPU VRAM). Encodes:
+ *
  * <ul>
- *   <li>{@code 1 B} flags ({@code bit 0 = HAS_FLUID_MASK}, {@code bit 1 = COMPACT_2B},
- *       {@code bit 2 = HAS_OPTICAL_WORDS});</li>
- *   <li>{@code 64 B} {@code solidCellMask512} ({@code 8×8×8} occupied {@code 2 m} cell bits);</li>
- *   <li>optional {@code 64 B} {@code fluidMask512} (when any fluid cell exists);</li>
- *   <li>{@code 16 B} {@code top64} ({@code topOccupied64 + topFull64});</li>
- *   <li>optional {@code 64 B} {@code opticalWordMask512} + contiguous {@code 4 B} {@code CellOpticalWord}
- *       (or {@code 2 B} compact kill-switch word) strictly for non-uniform / non-plain-opaque surface
- *       and cavity-shell cells (plain full-opaque solid cells inherit exact defaults from
- *       {@code solidCellMask512} with {@code 0 B} per-cell word overhead).</li>
+ *   <li>{@code 1 B} flags ({@code bit 0 = HAS_FLUID_MASK}, {@code bit 1 = COMPACT_2B}, {@code bit 2
+ *       = HAS_OPTICAL_WORDS});
+ *   <li>{@code 64 B} {@code solidCellMask512} ({@code 8×8×8} occupied {@code 2 m} cell bits);
+ *   <li>optional {@code 64 B} {@code fluidMask512} (when any fluid cell exists);
+ *   <li>{@code 16 B} {@code top64} ({@code topOccupied64 + topFull64});
+ *   <li>optional {@code 64 B} {@code opticalWordMask512} + contiguous {@code 4 B} {@code
+ *       CellOpticalWord} (or {@code 2 B} compact kill-switch word) strictly for non-uniform /
+ *       non-plain-opaque surface and cavity-shell cells (plain full-opaque solid cells inherit
+ *       exact defaults from {@code solidCellMask512} with {@code 0 B} per-cell word overhead).
  * </ul>
  */
 public final class VolumetricSidecar {
@@ -29,7 +30,11 @@ public final class VolumetricSidecar {
     public static final int FLAG_HAS_FLUID_MASK = 1 << 0;
     public static final int FLAG_COMPACT_2B = 1 << 1;
     public static final int FLAG_HAS_OPTICAL_WORDS = 1 << 2;
-    /** In-RAM-only trailer carrying exact {@code 16×16×16} solid/fluid bitmasks for lossless {@code LOD 2->3->4} rollup. */
+
+    /**
+     * In-RAM-only trailer carrying exact {@code 16×16×16} solid/fluid bitmasks for lossless {@code
+     * LOD 2->3->4} rollup.
+     */
     public static final int FLAG_EXACT_GRID16 = 1 << 7;
 
     public static final int ROLE_SOLID = 0;
@@ -42,20 +47,22 @@ public final class VolumetricSidecar {
     public static final int ROLE_VERTICAL_LOG = 7;
 
     /** Default optical word implied by {@code solidCellMask512 == 1 && opticalWordMask512 == 0}. */
-    public static final int DEFAULT_FULL_SOLID_WORD = packCellOpticalWord4B(15, 15, 15, 15, 0, 0, ROLE_SOLID);
+    public static final int DEFAULT_FULL_SOLID_WORD =
+            packCellOpticalWord4B(15, 15, 15, 15, 0, 0, ROLE_SOLID);
 
     /** Hard L1.5 overhead gates triggering automatic {@code 4 B -> 2 B} optical word downgrade. */
     public static final int MAX_SIDECAR_OVERHEAD_PCT = 25;
+
     public static final long MAX_PAGE_ROLLUP_NANOS = 2_500_000L;
     public static final int AMORTIZED_BYTES_PER_SECTION_BUDGET = 64;
 
     private static final byte[] EMPTY_BYTES = new byte[0];
     private static final long[] EMPTY_LONGS = new long[0];
     private static final int[] EMPTY_INTS = new int[0];
-    private static final ThreadLocal<int[]> SCRATCH_TEMP_WORDS = ThreadLocal.withInitial(() -> new int[512]);
+    private static final ThreadLocal<int[]> SCRATCH_TEMP_WORDS =
+            ThreadLocal.withInitial(() -> new int[512]);
 
-    private VolumetricSidecar() {
-    }
+    private VolumetricSidecar() {}
 
     /** Decoded Epoch-4 volumetric optical summary for one {@code LOD 1} ({@code 8×8×8}) section. */
     public record SectionSidecar(
@@ -65,8 +72,7 @@ public final class VolumetricSidecar {
             long topFull64,
             long[] opticalWordMask512,
             int[] opticalWords,
-            boolean compact2B
-    ) {
+            boolean compact2B) {
         public SectionSidecar {
             solidCellMask512 = solidCellMask512 != null ? solidCellMask512 : new long[8];
             fluidMask512 = fluidMask512 != null ? fluidMask512 : EMPTY_LONGS;
@@ -88,9 +94,18 @@ public final class VolumetricSidecar {
         return lodLevel == 1 && (nodeFullOpaque8 & 0xFF) != 0xFF && hasGeometry;
     }
 
-    /** Packs one 32-bit {@code CellOpticalWord} ({@code alphaX4|alphaY4|alphaZ4|sigmaOrFill4|selfEmit4|haloBlk4|role4}). */
+    /**
+     * Packs one 32-bit {@code CellOpticalWord} ({@code
+     * alphaX4|alphaY4|alphaZ4|sigmaOrFill4|selfEmit4|haloBlk4|role4}).
+     */
     public static int packCellOpticalWord4B(
-            int alphaX4, int alphaY4, int alphaZ4, int sigmaOrFill4, int selfEmit4, int haloBlk4, int role4) {
+            int alphaX4,
+            int alphaY4,
+            int alphaZ4,
+            int sigmaOrFill4,
+            int selfEmit4,
+            int haloBlk4,
+            int role4) {
         return (alphaX4 & 0xF)
                 | ((alphaY4 & 0xF) << 4)
                 | ((alphaZ4 & 0xF) << 8)
@@ -100,21 +115,45 @@ public final class VolumetricSidecar {
                 | ((role4 & 0xF) << 24);
     }
 
-    public static int unpackAlphaX4(int word) { return word & 0xF; }
-    public static int unpackAlphaY4(int word) { return (word >>> 4) & 0xF; }
-    public static int unpackAlphaZ4(int word) { return (word >>> 8) & 0xF; }
-    public static int unpackSigmaOrFill4(int word) { return (word >>> 12) & 0xF; }
-    public static int unpackSelfEmit4(int word) { return (word >>> 16) & 0xF; }
-    public static int unpackHaloBlk4(int word) { return (word >>> 20) & 0xF; }
-    public static int unpackRole4(int word) { return (word >>> 24) & 0xF; }
+    public static int unpackAlphaX4(int word) {
+        return word & 0xF;
+    }
 
-    /** Compresses a {@code 4 B} {@code CellOpticalWord} to {@code 2 B} for fallback kill-switch mode. */
+    public static int unpackAlphaY4(int word) {
+        return (word >>> 4) & 0xF;
+    }
+
+    public static int unpackAlphaZ4(int word) {
+        return (word >>> 8) & 0xF;
+    }
+
+    public static int unpackSigmaOrFill4(int word) {
+        return (word >>> 12) & 0xF;
+    }
+
+    public static int unpackSelfEmit4(int word) {
+        return (word >>> 16) & 0xF;
+    }
+
+    public static int unpackHaloBlk4(int word) {
+        return (word >>> 20) & 0xF;
+    }
+
+    public static int unpackRole4(int word) {
+        return (word >>> 24) & 0xF;
+    }
+
+    /**
+     * Compresses a {@code 4 B} {@code CellOpticalWord} to {@code 2 B} for fallback kill-switch
+     * mode.
+     */
     public static short encodeCompact2B(int word4B) {
         int aMean = (unpackAlphaX4(word4B) + unpackAlphaY4(word4B) + unpackAlphaZ4(word4B) + 1) / 3;
         int fill = unpackSigmaOrFill4(word4B);
         int emit = Math.max(unpackSelfEmit4(word4B), unpackHaloBlk4(word4B));
         int role = unpackRole4(word4B);
-        return (short) ((aMean & 0xF) | ((fill & 0xF) << 4) | ((emit & 0xF) << 8) | ((role & 0xF) << 12));
+        return (short)
+                ((aMean & 0xF) | ((fill & 0xF) << 4) | ((emit & 0xF) << 8) | ((role & 0xF) << 12));
     }
 
     /** Expands a compact {@code 2 B} word back to symmetric {@code 4 B} {@code CellOpticalWord}. */
@@ -132,10 +171,16 @@ public final class VolumetricSidecar {
         return Math.clamp(Math.round(v * 15.0f), 0, 15);
     }
 
-    /** Extracts and encodes the lean Epoch-4 sidecar directly from an already-built {@code LOD 1} SoA grid. */
+    /**
+     * Extracts and encodes the lean Epoch-4 sidecar directly from an already-built {@code LOD 1}
+     * SoA grid.
+     */
     public static byte[] extractFromLod1Grid(
             MacroCellAggregator.MacroCellGridSoa grid, boolean hasGeometry, boolean compact2B) {
-        if (grid == null || grid.lodLevel != 1 || (grid.cellsPerAxis != 8 && grid.cellsPerAxis != 16) || !hasGeometry) {
+        if (grid == null
+                || grid.lodLevel != 1
+                || (grid.cellsPerAxis != 8 && grid.cellsPerAxis != 16)
+                || !hasGeometry) {
             return EMPTY_BYTES;
         }
         long[] solidMask = new long[8];
@@ -160,7 +205,9 @@ public final class VolumetricSidecar {
                         for (int dy = 0; dy < 2; dy++) {
                             for (int dz = 0; dz < 2; dz++) {
                                 for (int dx = 0; dx < 2; dx++) {
-                                    int idx = grid.index((cx << 1) | dx, (cy << 1) | dy, (cz << 1) | dz);
+                                    int idx =
+                                            grid.index(
+                                                    (cx << 1) | dx, (cy << 1) | dy, (cz << 1) | dz);
                                     short f = grid.flags[idx];
                                     boolean solid = (f & MacroCellAggregator.FLAG_SOLID) != 0;
                                     boolean fluid = (f & MacroCellAggregator.FLAG_FLUID) != 0;
@@ -194,8 +241,15 @@ public final class VolumetricSidecar {
                         }
                         float avgFill = sumFill * 0.125f;
                         int effHalo = Math.max(maxEmit, maxHalo);
-                        int word = packCellOpticalWord4B(quantizeUnit4(maxAx), quantizeUnit4(maxAy),
-                                quantizeUnit4(maxAz), quantizeUnit4(avgFill), maxEmit, effHalo, role);
+                        int word =
+                                packCellOpticalWord4B(
+                                        quantizeUnit4(maxAx),
+                                        quantizeUnit4(maxAy),
+                                        quantizeUnit4(maxAz),
+                                        quantizeUnit4(avgFill),
+                                        maxEmit,
+                                        effHalo,
+                                        role);
                         if (word != DEFAULT_FULL_SOLID_WORD) {
                             if (optMask == null) optMask = new long[8];
                             optMask[cy] |= bit;
@@ -205,40 +259,40 @@ public final class VolumetricSidecar {
                 }
             }
         } else {
-        for (int cy = 0; cy < 8; cy++) {
-            int yBase = cy << 6;
-            for (int cz = 0; cz < 8; cz++) {
-                int zRow = cz << 3;
-                for (int cx = 0; cx < 8; cx++) {
-                    int bitPos = zRow | cx;
-                    long bit = 1L << bitPos;
-                    int idx = yBase | bitPos;
-                    short f = grid.flags[idx];
-                    boolean solid = (f & MacroCellAggregator.FLAG_SOLID) != 0;
-                    boolean fluid = (f & MacroCellAggregator.FLAG_FLUID) != 0;
-                    if (!solid && !fluid) {
-                        continue;
-                    }
-                    if (solid) {
-                        solidMask[cy] |= bit;
-                    }
-                    if (fluid) {
-                        if (fluidMask == null) {
-                            fluidMask = new long[8];
+            for (int cy = 0; cy < 8; cy++) {
+                int yBase = cy << 6;
+                for (int cz = 0; cz < 8; cz++) {
+                    int zRow = cz << 3;
+                    for (int cx = 0; cx < 8; cx++) {
+                        int bitPos = zRow | cx;
+                        long bit = 1L << bitPos;
+                        int idx = yBase | bitPos;
+                        short f = grid.flags[idx];
+                        boolean solid = (f & MacroCellAggregator.FLAG_SOLID) != 0;
+                        boolean fluid = (f & MacroCellAggregator.FLAG_FLUID) != 0;
+                        if (!solid && !fluid) {
+                            continue;
                         }
-                        fluidMask[cy] |= bit;
-                    }
-                    int word = packWordFromGridCell(grid, idx);
-                    if (word != DEFAULT_FULL_SOLID_WORD) {
-                        if (optMask == null) {
-                            optMask = new long[8];
+                        if (solid) {
+                            solidMask[cy] |= bit;
                         }
-                        optMask[cy] |= bit;
-                        tempWords[optCount++] = word;
+                        if (fluid) {
+                            if (fluidMask == null) {
+                                fluidMask = new long[8];
+                            }
+                            fluidMask[cy] |= bit;
+                        }
+                        int word = packWordFromGridCell(grid, idx);
+                        if (word != DEFAULT_FULL_SOLID_WORD) {
+                            if (optMask == null) {
+                                optMask = new long[8];
+                            }
+                            optMask[cy] |= bit;
+                            tempWords[optCount++] = word;
+                        }
                     }
                 }
             }
-        }
         }
         boolean anyFluid = fluidMask != null;
         for (int bitPos = 0; bitPos < 64; bitPos++) {
@@ -268,14 +322,15 @@ public final class VolumetricSidecar {
             return EMPTY_BYTES;
         }
         int[] exactWords = optCount > 0 ? Arrays.copyOf(tempWords, optCount) : EMPTY_INTS;
-        return encode(new SectionSidecar(
-                solidMask,
-                fluidMask != null ? fluidMask : EMPTY_LONGS,
-                topOccupied64,
-                topFull64,
-                optMask != null ? optMask : EMPTY_LONGS,
-                exactWords,
-                compact2B));
+        return encode(
+                new SectionSidecar(
+                        solidMask,
+                        fluidMask != null ? fluidMask : EMPTY_LONGS,
+                        topOccupied64,
+                        topFull64,
+                        optMask != null ? optMask : EMPTY_LONGS,
+                        exactWords,
+                        compact2B));
     }
 
     private static int packWordFromGridCell(MacroCellAggregator.MacroCellGridSoa grid, int idx) {
@@ -287,14 +342,22 @@ public final class VolumetricSidecar {
         int ax = quantizeUnit4(grid.alphaX[idx]);
         int ay = quantizeUnit4(grid.alphaY[idx]);
         int az = quantizeUnit4(grid.alphaZ[idx]);
-        if (role == ROLE_SOLID && ax == 15 && ay == 15 && az == 15 && fill == 15
-                && emit == 0 && halo < MacroVoxelDownsampler.NIGHT_HALO_EMISSION_THRESHOLD) {
+        if (role == ROLE_SOLID
+                && ax == 15
+                && ay == 15
+                && az == 15
+                && fill == 15
+                && emit == 0
+                && halo < MacroVoxelDownsampler.NIGHT_HALO_EMISSION_THRESHOLD) {
             return DEFAULT_FULL_SOLID_WORD;
         }
         return packCellOpticalWord4B(ax, ay, az, fill, emit, halo, role);
     }
 
-    /** Encodes a {@link SectionSidecar} into compact little-endian bytes ({@code 0 B} length-prefix). */
+    /**
+     * Encodes a {@link SectionSidecar} into compact little-endian bytes ({@code 0 B}
+     * length-prefix).
+     */
     public static byte[] encode(SectionSidecar sidecar) {
         if (sidecar == null) {
             return EMPTY_BYTES;
@@ -308,12 +371,18 @@ public final class VolumetricSidecar {
             }
         }
         boolean hasOptical = wordCount > 0;
-        int totalBytes = 1 + 64 + (hasFluid ? 64 : 0) + 16 + (hasOptical ? (64 + wordCount * (compact2B ? 2 : 4)) : 0);
+        int totalBytes =
+                1
+                        + 64
+                        + (hasFluid ? 64 : 0)
+                        + 16
+                        + (hasOptical ? (64 + wordCount * (compact2B ? 2 : 4)) : 0);
         byte[] out = new byte[totalBytes];
         ByteBuffer buf = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN);
-        int flags = (hasFluid ? FLAG_HAS_FLUID_MASK : 0)
-                | (compact2B ? FLAG_COMPACT_2B : 0)
-                | (hasOptical ? FLAG_HAS_OPTICAL_WORDS : 0);
+        int flags =
+                (hasFluid ? FLAG_HAS_FLUID_MASK : 0)
+                        | (compact2B ? FLAG_COMPACT_2B : 0)
+                        | (hasOptical ? FLAG_HAS_OPTICAL_WORDS : 0);
         buf.put((byte) flags);
         for (int cy = 0; cy < 8; cy++) {
             buf.putLong(sidecar.solidCellMask512()[cy]);
@@ -342,7 +411,10 @@ public final class VolumetricSidecar {
         return out;
     }
 
-    /** Computes exact encoded byte length inside {@code rawBuf[offset..]} with strictly {@code 0 B} heap alloc. */
+    /**
+     * Computes exact encoded byte length inside {@code rawBuf[offset..]} with strictly {@code 0 B}
+     * heap alloc.
+     */
     public static int encodedLengthFromBuffer(ByteBuffer rawBuf, int offset, int limit) {
         Objects.requireNonNull(rawBuf, "rawBuf");
         if (offset < 0 || offset >= limit) {
@@ -404,7 +476,8 @@ public final class VolumetricSidecar {
         long topFull = buf.getLong(pos + 8);
         pos += 16;
         if (!hasOptical) {
-            return new SectionSidecar(solid, fluid, topOcc, topFull, EMPTY_LONGS, EMPTY_INTS, compact2B);
+            return new SectionSidecar(
+                    solid, fluid, topOcc, topFull, EMPTY_LONGS, EMPTY_INTS, compact2B);
         }
         long[] optMask = new long[8];
         for (int cy = 0; cy < 8; cy++) {
@@ -429,10 +502,14 @@ public final class VolumetricSidecar {
         if (rollupAndEncodeNanos > MAX_PAGE_ROLLUP_NANOS) {
             return true;
         }
-        return baseLod1Bytes > 0L && (sidecarBytes * 100L) > (baseLod1Bytes * MAX_SIDECAR_OVERHEAD_PCT);
+        return baseLod1Bytes > 0L
+                && (sidecarBytes * 100L) > (baseLod1Bytes * MAX_SIDECAR_OVERHEAD_PCT);
     }
 
-    /** Re-encodes an existing {@code 4 B} sidecar payload into {@code 2 B} compact kill-switch bytes without intermediate objects. */
+    /**
+     * Re-encodes an existing {@code 4 B} sidecar payload into {@code 2 B} compact kill-switch bytes
+     * without intermediate objects.
+     */
     public static byte[] rewriteAsCompact2B(byte[] encoded) {
         if (encoded == null || encoded.length == 0) {
             return EMPTY_BYTES;
@@ -459,10 +536,11 @@ public final class VolumetricSidecar {
         int srcPos = prefixLen;
         int dstPos = prefixLen;
         for (int i = 0; i < wordCount; i++) {
-            int word4B = (encoded[srcPos] & 0xFF)
-                    | ((encoded[srcPos + 1] & 0xFF) << 8)
-                    | ((encoded[srcPos + 2] & 0xFF) << 16)
-                    | ((encoded[srcPos + 3] & 0xFF) << 24);
+            int word4B =
+                    (encoded[srcPos] & 0xFF)
+                            | ((encoded[srcPos + 1] & 0xFF) << 8)
+                            | ((encoded[srcPos + 2] & 0xFF) << 16)
+                            | ((encoded[srcPos + 3] & 0xFF) << 24);
             short compact = encodeCompact2B(word4B);
             out[dstPos] = (byte) compact;
             out[dstPos + 1] = (byte) (compact >>> 8);
@@ -472,9 +550,16 @@ public final class VolumetricSidecar {
         return out;
     }
 
-    /** Zero-allocation decode of {@code encoded} sidecar into caller-owned {@code long[8]} and {@code int[512]} scratch arrays. */
+    /**
+     * Zero-allocation decode of {@code encoded} sidecar into caller-owned {@code long[8]} and
+     * {@code int[512]} scratch arrays.
+     */
     public static boolean decodeInto(
-            byte[] encoded, long[] outSolid8, long[] outFluid8, long[] outOptMask8, int[] outOptWords512) {
+            byte[] encoded,
+            long[] outSolid8,
+            long[] outFluid8,
+            long[] outOptMask8,
+            int[] outOptWords512) {
         if (encoded == null || encoded.length < 1 + 64 + 16) {
             return false;
         }
@@ -524,18 +609,23 @@ public final class VolumetricSidecar {
                 short w2 = (short) ((encoded[pos] & 0xFF) | ((encoded[pos + 1] & 0xFF) << 8));
                 outOptWords512[i] = expandCompact2B(w2);
             } else {
-                outOptWords512[i] = (encoded[pos] & 0xFF)
-                        | ((encoded[pos + 1] & 0xFF) << 8)
-                        | ((encoded[pos + 2] & 0xFF) << 16)
-                        | ((encoded[pos + 3] & 0xFF) << 24);
+                outOptWords512[i] =
+                        (encoded[pos] & 0xFF)
+                                | ((encoded[pos + 1] & 0xFF) << 8)
+                                | ((encoded[pos + 2] & 0xFF) << 16)
+                                | ((encoded[pos + 3] & 0xFF) << 24);
             }
             pos += stride;
         }
         return true;
     }
 
-    /** Zero-allocation decode of the in-RAM exact {@code 16×16×16} solid/fluid bitmasks appended to {@code LOD 2/3} sidecars. */
-    public static boolean decodeExactGrid16Masks(byte[] encoded, long[] outSolid64, long[] outFluid64) {
+    /**
+     * Zero-allocation decode of the in-RAM exact {@code 16×16×16} solid/fluid bitmasks appended to
+     * {@code LOD 2/3} sidecars.
+     */
+    public static boolean decodeExactGrid16Masks(
+            byte[] encoded, long[] outSolid64, long[] outFluid64) {
         if (encoded == null || encoded.length < 1 + 64 + 16 + 512) {
             return false;
         }
@@ -576,7 +666,10 @@ public final class VolumetricSidecar {
         return true;
     }
 
-    /** Downsamples a {@code 16×16×16} rolled-up grid into an {@code 8×8×8} optical summary + exact {@code 16³} in-RAM masks for {@code LOD 2->3->4}. */
+    /**
+     * Downsamples a {@code 16×16×16} rolled-up grid into an {@code 8×8×8} optical summary + exact
+     * {@code 16³} in-RAM masks for {@code LOD 2->3->4}.
+     */
     public static byte[] extractFromParentGridSummary(MacroCellAggregator.MacroCellGridSoa grid) {
         if (grid == null || grid.cellsPerAxis != 16) {
             return EMPTY_BYTES;
@@ -648,9 +741,15 @@ public final class VolumetricSidecar {
                     }
                     topOcc64 |= bit;
                     int fill4 = quantizeUnit4(count > 0 ? (fillSum / count) : 0f);
-                    int word = packCellOpticalWord4B(quantizeUnit4(maxAx), quantizeUnit4(maxAy),
-                            quantizeUnit4(maxAz), fill4, maxEmit,
-                            Math.max(maxEmit, maxHalo), bestRole);
+                    int word =
+                            packCellOpticalWord4B(
+                                    quantizeUnit4(maxAx),
+                                    quantizeUnit4(maxAy),
+                                    quantizeUnit4(maxAz),
+                                    fill4,
+                                    maxEmit,
+                                    Math.max(maxEmit, maxHalo),
+                                    bestRole);
                     if (word != DEFAULT_FULL_SOLID_WORD || count < 8) {
                         if (optMask == null) optMask = new long[8];
                         optMask[py] |= bit;
@@ -662,19 +761,23 @@ public final class VolumetricSidecar {
         if (topOcc64 == 0L) {
             return EMPTY_BYTES;
         }
-        byte[] base = encode(new SectionSidecar(
-                solidMask,
-                fluidMask != null ? fluidMask : EMPTY_LONGS,
-                topOcc64, topFull64,
-                optMask != null ? optMask : EMPTY_LONGS,
-                optCount > 0 ? Arrays.copyOf(tempWords, optCount) : EMPTY_INTS,
-                false));
+        byte[] base =
+                encode(
+                        new SectionSidecar(
+                                solidMask,
+                                fluidMask != null ? fluidMask : EMPTY_LONGS,
+                                topOcc64,
+                                topFull64,
+                                optMask != null ? optMask : EMPTY_LONGS,
+                                optCount > 0 ? Arrays.copyOf(tempWords, optCount) : EMPTY_INTS,
+                                false));
         boolean hasFluid = fluidMask != null;
         int extraBytes = 512 + (hasFluid ? 512 : 0);
         byte[] out = new byte[base.length + extraBytes];
         System.arraycopy(base, 0, out, 0, base.length);
         out[0] = (byte) ((out[0] & 0xFF) | FLAG_EXACT_GRID16);
-        ByteBuffer tail = ByteBuffer.wrap(out, base.length, extraBytes).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer tail =
+                ByteBuffer.wrap(out, base.length, extraBytes).order(ByteOrder.LITTLE_ENDIAN);
         for (int i = 0; i < 64; i++) {
             tail.putLong(solid4096[i]);
         }

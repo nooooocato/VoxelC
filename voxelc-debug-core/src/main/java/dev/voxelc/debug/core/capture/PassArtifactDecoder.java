@@ -28,8 +28,12 @@ import javax.imageio.ImageIO;
  */
 public final class PassArtifactDecoder {
 
-    /** Bright magenta sentinel highlighting {@code depth == 0.0} or non-finite ({@code NaN}/Inf) pixels. */
+    /**
+     * Bright magenta sentinel highlighting {@code depth == 0.0} or non-finite ({@code NaN}/Inf)
+     * pixels.
+     */
     public static final int MAGENTA_ARGB = 0xFFFF00FF;
+
     private static final int SKY_VIS_ARGB = 0xFF10141C;
     private static final int SHEET_BG_ARGB = 0xFF1E222A;
     private static final int STREAM0_VOXEL_ARGB = 0xFF38B261;
@@ -41,18 +45,13 @@ public final class PassArtifactDecoder {
     private static final int TILE_COUNT_MASK = 0x1FFFFFFF;
 
     /** Summary manifest of artifacts written for one {@link CaptureSnapshot}. */
-    public record ArtifactManifest(
-            Path outputDir,
-            List<Path> writtenFiles,
-            String countersJson
-    ) {
-    }
+    public record ArtifactManifest(Path outputDir, List<Path> writtenFiles, String countersJson) {}
 
-    private PassArtifactDecoder() {
-    }
+    private PassArtifactDecoder() {}
 
     /** Writes all PNG, binary, and JSON artifacts for {@code snapshot} into {@code outputDir}. */
-    public static ArtifactManifest writeArtifacts(CaptureSnapshot snapshot, Path outputDir) throws IOException {
+    public static ArtifactManifest writeArtifacts(CaptureSnapshot snapshot, Path outputDir)
+            throws IOException {
         Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(outputDir, "outputDir");
         Files.createDirectories(outputDir);
@@ -61,15 +60,20 @@ public final class PassArtifactDecoder {
         for (CaptureStage stage : CaptureStage.values()) {
             byte[] colorBytes = snapshot.stageColor(stage);
             if (colorBytes != null && colorBytes.length > 0) {
-                BufferedImage img = decodeColorImage(
-                        colorBytes, snapshot.width(), snapshot.height(), snapshot.colorPrecision());
+                BufferedImage img =
+                        decodeColorImage(
+                                colorBytes,
+                                snapshot.width(),
+                                snapshot.height(),
+                                snapshot.colorPrecision());
                 Path p = outputDir.resolve(stage.fileStem() + ".png");
                 ImageIO.write(img, "png", p.toFile());
                 written.add(p);
             }
             byte[] depthBytes = snapshot.stageDepth(stage);
             if (depthBytes != null && depthBytes.length > 0) {
-                BufferedImage img = decodeFloatDepthImage(depthBytes, snapshot.width(), snapshot.height());
+                BufferedImage img =
+                        decodeFloatDepthImage(depthBytes, snapshot.width(), snapshot.height());
                 Path p = outputDir.resolve(stage.fileStem() + "_depth.png");
                 ImageIO.write(img, "png", p.toFile());
                 written.add(p);
@@ -77,25 +81,35 @@ public final class PassArtifactDecoder {
         }
 
         if (snapshot.visBufferBytes() != null && snapshot.visBufferBytes().length > 0) {
-            BufferedImage visPrim = decodeVisPrimImage(snapshot.visBufferBytes(), snapshot.width(), snapshot.height());
+            BufferedImage visPrim =
+                    decodeVisPrimImage(
+                            snapshot.visBufferBytes(), snapshot.width(), snapshot.height());
             Path primPath = outputDir.resolve("vis_prim.png");
             ImageIO.write(visPrim, "png", primPath.toFile());
             written.add(primPath);
 
-            BufferedImage visDepth = decodeVisDepthImage(snapshot.visBufferBytes(), snapshot.width(), snapshot.height());
+            BufferedImage visDepth =
+                    decodeVisDepthImage(
+                            snapshot.visBufferBytes(), snapshot.width(), snapshot.height());
             Path depthPath = outputDir.resolve("vis_depth.png");
             ImageIO.write(visDepth, "png", depthPath.toFile());
             written.add(depthPath);
 
-            BufferedImage visStream = decodeVisStreamImage(snapshot.visBufferBytes(), snapshot.width(), snapshot.height());
+            BufferedImage visStream =
+                    decodeVisStreamImage(
+                            snapshot.visBufferBytes(), snapshot.width(), snapshot.height());
             Path streamPath = outputDir.resolve("vis_stream.png");
             ImageIO.write(visStream, "png", streamPath.toFile());
             written.add(streamPath);
         }
 
         if (snapshot.hiZMipBytes() != null && snapshot.hiZMipBytes().length > 0) {
-            BufferedImage hiZSheet = decodeHiZMipContactSheet(
-                    snapshot.hiZMipBytes(), snapshot.width(), snapshot.height(), snapshot.hiZMipCount());
+            BufferedImage hiZSheet =
+                    decodeHiZMipContactSheet(
+                            snapshot.hiZMipBytes(),
+                            snapshot.width(),
+                            snapshot.height(),
+                            snapshot.hiZMipCount());
             Path hiZPath = outputDir.resolve("hiz_mips.png");
             ImageIO.write(hiZSheet, "png", hiZPath.toFile());
             written.add(hiZPath);
@@ -154,7 +168,10 @@ public final class PassArtifactDecoder {
         return img;
     }
 
-    /** Decodes {@code R32_SFLOAT} depth bytes into top-left orientation; highlights {@code depth <= 0} and NaN/Inf in magenta. */
+    /**
+     * Decodes {@code R32_SFLOAT} depth bytes into top-left orientation; highlights {@code depth <=
+     * 0} and NaN/Inf in magenta.
+     */
     public static BufferedImage decodeFloatDepthImage(byte[] raw, int width, int height) {
         BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
@@ -167,7 +184,10 @@ public final class PassArtifactDecoder {
         return img;
     }
 
-    /** Decodes tile-subblock-swizzled {@link VisBuffer64} primitive IDs into top-left pseudo-color pixels. */
+    /**
+     * Decodes tile-subblock-swizzled {@link VisBuffer64} primitive IDs into top-left pseudo-color
+     * pixels.
+     */
     public static BufferedImage decodeVisPrimImage(byte[] visBytes, int width, int height) {
         BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         ByteBuffer bb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
@@ -176,7 +196,10 @@ public final class PassArtifactDecoder {
         for (int gpuY = 0; gpuY < height; gpuY++) {
             int imgY = height - 1 - gpuY;
             for (int x = 0; x < width; x++) {
-                int idx = swizzled ? VisBuffer64.tileSubblockIndex(x, gpuY, width) : (gpuY * width + x);
+                int idx =
+                        swizzled
+                                ? VisBuffer64.tileSubblockIndex(x, gpuY, width)
+                                : (gpuY * width + x);
                 if (idx < 0 || idx >= maxEntries) {
                     continue;
                 }
@@ -191,7 +214,10 @@ public final class PassArtifactDecoder {
         return img;
     }
 
-    /** Decodes tile-subblock-swizzled {@link VisBuffer64} Reversed-Z depths into top-left orientation; highlights {@code 0.0} and NaN/Inf in magenta. */
+    /**
+     * Decodes tile-subblock-swizzled {@link VisBuffer64} Reversed-Z depths into top-left
+     * orientation; highlights {@code 0.0} and NaN/Inf in magenta.
+     */
     public static BufferedImage decodeVisDepthImage(byte[] visBytes, int width, int height) {
         BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         ByteBuffer bb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
@@ -200,7 +226,10 @@ public final class PassArtifactDecoder {
         for (int gpuY = 0; gpuY < height; gpuY++) {
             int imgY = height - 1 - gpuY;
             for (int x = 0; x < width; x++) {
-                int idx = swizzled ? VisBuffer64.tileSubblockIndex(x, gpuY, width) : (gpuY * width + x);
+                int idx =
+                        swizzled
+                                ? VisBuffer64.tileSubblockIndex(x, gpuY, width)
+                                : (gpuY * width + x);
                 if (idx < 0 || idx >= maxEntries) {
                     continue;
                 }
@@ -213,7 +242,10 @@ public final class PassArtifactDecoder {
         return img;
     }
 
-    /** Decodes tile-subblock-swizzled {@link VisBuffer64} stream routing (Stream 0=green, Stream 1=amber, Stream 2=cyan). */
+    /**
+     * Decodes tile-subblock-swizzled {@link VisBuffer64} stream routing (Stream 0=green, Stream
+     * 1=amber, Stream 2=cyan).
+     */
     public static BufferedImage decodeVisStreamImage(byte[] visBytes, int width, int height) {
         BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         ByteBuffer bb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
@@ -222,7 +254,10 @@ public final class PassArtifactDecoder {
         for (int gpuY = 0; gpuY < height; gpuY++) {
             int imgY = height - 1 - gpuY;
             for (int x = 0; x < width; x++) {
-                int idx = swizzled ? VisBuffer64.tileSubblockIndex(x, gpuY, width) : (gpuY * width + x);
+                int idx =
+                        swizzled
+                                ? VisBuffer64.tileSubblockIndex(x, gpuY, width)
+                                : (gpuY * width + x);
                 if (idx < 0 || idx >= maxEntries) {
                     continue;
                 }
@@ -232,12 +267,13 @@ public final class PassArtifactDecoder {
                     continue;
                 }
                 int stream = PrimId.streamType40(VisBuffer64.unpackPayload40(packed));
-                int color = switch (stream) {
-                    case PrimId.STREAM_STATIC_VOXEL_8B -> STREAM0_VOXEL_ARGB;
-                    case PrimId.STREAM_STATIC_GENERAL_80B -> STREAM1_GENERAL_ARGB;
-                    case PrimId.STREAM_DYNAMIC_GENERAL_80B -> STREAM2_DYNAMIC_ARGB;
-                    default -> MAGENTA_ARGB;
-                };
+                int color =
+                        switch (stream) {
+                            case PrimId.STREAM_STATIC_VOXEL_8B -> STREAM0_VOXEL_ARGB;
+                            case PrimId.STREAM_STATIC_GENERAL_80B -> STREAM1_GENERAL_ARGB;
+                            case PrimId.STREAM_DYNAMIC_GENERAL_80B -> STREAM2_DYNAMIC_ARGB;
+                            default -> MAGENTA_ARGB;
+                        };
                 img.setRGB(x, imgY, color);
             }
         }
@@ -245,32 +281,43 @@ public final class PassArtifactDecoder {
     }
 
     /**
-     * Decodes a snapshot's World color ({@link CaptureStage#AFTER_TRANSLUCENT}) and, when
-     * {@code includeHand} is enabled and {@link CaptureStage#AFTER_HAND} is present, alpha-composites
-     * the Hand sub-frame over it matching Renderpearl's premultiplied-alpha resolve blend.
+     * Decodes a snapshot's World color ({@link CaptureStage#AFTER_TRANSLUCENT}) and, when {@code
+     * includeHand} is enabled and {@link CaptureStage#AFTER_HAND} is present, alpha-composites the
+     * Hand sub-frame over it matching Renderpearl's premultiplied-alpha resolve blend.
      */
-    public static BufferedImage decodeCompositedColorImage(CaptureSnapshot snapshot, boolean includeHand) {
+    public static BufferedImage decodeCompositedColorImage(
+            CaptureSnapshot snapshot, boolean includeHand) {
         if (snapshot == null) {
             return null;
         }
         byte[] worldBytes = snapshot.stageColor(CaptureStage.AFTER_TRANSLUCENT);
         byte[] handBytes = includeHand ? snapshot.stageColor(CaptureStage.AFTER_HAND) : null;
-        BufferedImage worldImg = (worldBytes != null && worldBytes.length > 0)
-                ? decodeColorImage(worldBytes, snapshot.width(), snapshot.height(), snapshot.colorPrecision())
-                : null;
+        BufferedImage worldImg =
+                (worldBytes != null && worldBytes.length > 0)
+                        ? decodeColorImage(
+                                worldBytes,
+                                snapshot.width(),
+                                snapshot.height(),
+                                snapshot.colorPrecision())
+                        : null;
         if (handBytes != null && handBytes.length > 0) {
-            BufferedImage handImg = decodeColorImage(
-                    handBytes, snapshot.width(), snapshot.height(), snapshot.colorPrecision());
+            BufferedImage handImg =
+                    decodeColorImage(
+                            handBytes,
+                            snapshot.width(),
+                            snapshot.height(),
+                            snapshot.colorPrecision());
             return compositePremultipliedOver(worldImg, handImg);
         }
         return worldImg;
     }
 
     /**
-     * Alpha-composites a premultiplied-alpha overlay image over {@code base},
-     * delegating to {@link ImageRoiAndGridComposer#compositePremultipliedOver}.
+     * Alpha-composites a premultiplied-alpha overlay image over {@code base}, delegating to {@link
+     * ImageRoiAndGridComposer#compositePremultipliedOver}.
      */
-    public static BufferedImage compositePremultipliedOver(BufferedImage base, BufferedImage overlay) {
+    public static BufferedImage compositePremultipliedOver(
+            BufferedImage base, BufferedImage overlay) {
         return ImageRoiAndGridComposer.compositePremultipliedOver(base, overlay);
     }
 
@@ -280,7 +327,8 @@ public final class PassArtifactDecoder {
     }
 
     /** Composes labeled multi-view debug captures with optional coordinate rulers. */
-    public static BufferedImage composeViewGrid(Map<String, BufferedImage> labeledViews, boolean withRuler) {
+    public static BufferedImage composeViewGrid(
+            Map<String, BufferedImage> labeledViews, boolean withRuler) {
         return ImageRoiAndGridComposer.composeViewGrid(labeledViews, withRuler);
     }
 
@@ -292,7 +340,8 @@ public final class PassArtifactDecoder {
     }
 
     /** Packs all {@code R32_SFLOAT} Hi-Z mip levels into a single contact sheet image. */
-    public static BufferedImage decodeHiZMipContactSheet(byte[] raw, int width, int height, int mipLevels) {
+    public static BufferedImage decodeHiZMipContactSheet(
+            byte[] raw, int width, int height, int mipLevels) {
         int safeMips = Math.max(1, mipLevels);
         int rightWidth = safeMips > 1 ? ViewportSizing.mipDim(width, 1) : 0;
         int sheetW = width + (rightWidth > 0 ? 2 + rightWidth : 0);
@@ -334,7 +383,10 @@ public final class PassArtifactDecoder {
         return sheet;
     }
 
-    /** Formats separated Phase 1 &amp; Phase 2 counters, indirect args, and tile percentiles as JSON. */
+    /**
+     * Formats separated Phase 1 &amp; Phase 2 counters, indirect args, and tile percentiles as
+     * JSON.
+     */
     public static String formatCountersJson(CaptureSnapshot snap) {
         int tilesX = Math.max(1, (snap.width() + 31) / 32);
         StringBuilder sb = new StringBuilder(2048);
@@ -342,16 +394,22 @@ public final class PassArtifactDecoder {
         sb.append("  \"label\": ").append(jsonString(snap.label())).append(",\n");
         sb.append("  \"preset\": ").append(jsonString(snap.preset().name())).append(",\n");
         sb.append("  \"captureFrameIndex\": ").append(snap.captureFrameIndex()).append(",\n");
-        sb.append("  \"viewport\": {\"width\": ").append(snap.width())
-                .append(", \"height\": ").append(snap.height()).append("},\n");
-        sb.append("  \"colorPrecision\": ").append(jsonString(snap.colorPrecision().name())).append(",\n");
+        sb.append("  \"viewport\": {\"width\": ")
+                .append(snap.width())
+                .append(", \"height\": ")
+                .append(snap.height())
+                .append("},\n");
+        sb.append("  \"colorPrecision\": ")
+                .append(jsonString(snap.colorPrecision().name()))
+                .append(",\n");
         sb.append("  \"hiZMipCount\": ").append(snap.hiZMipCount()).append(",\n");
         sb.append("  \"phase2Executed\": ").append(snap.phase2Executed()).append(",\n");
         sb.append("  \"handCaptured\": ").append(snap.handCaptured()).append(",\n");
         boolean perturbed = snap.preset() != CapturePreset.PROFILE_ONLY;
         sb.append("  \"timingsPerturbedByReadback\": ").append(perturbed).append(",\n");
         if (perturbed) {
-            sb.append("  \"timingsNote\": \"Readback copies/barriers were recorded in this frame; use 'profile-passes --samples 5' (PROFILE_ONLY) for unperturbed GPU timings.\",\n");
+            sb.append(
+                    "  \"timingsNote\": \"Readback copies/barriers were recorded in this frame; use 'profile-passes --samples 5' (PROFILE_ONLY) for unperturbed GPU timings.\",\n");
         }
         sb.append("  \"phase1\": ");
         appendPhaseStatsJson(sb, snap.phase1Buffers(), tilesX);
@@ -383,7 +441,9 @@ public final class PassArtifactDecoder {
                 sb.append(",\n");
             }
             double ms = e.getValue() != null && Double.isFinite(e.getValue()) ? e.getValue() : 0.0;
-            sb.append("    ").append(jsonString(e.getKey())).append(": ")
+            sb.append("    ")
+                    .append(jsonString(e.getKey()))
+                    .append(": ")
                     .append(String.format(Locale.ROOT, "%.4f", ms));
         }
         sb.append("\n  }");
@@ -399,12 +459,18 @@ public final class PassArtifactDecoder {
         byte[] setupBytes = buffers.get(EngineGraphResource.SETUP_COUNT_BUF);
         int setupTotal = readIntLE(setupBytes, 0, 0);
         int phase1Watermark = readIntLE(setupBytes, 4, 0);
-        sb.append("    \"setupTotalQuads\": ").append(Integer.toUnsignedLong(setupTotal)).append(",\n");
-        sb.append("    \"phase1Watermark\": ").append(Integer.toUnsignedLong(phase1Watermark)).append(",\n");
+        sb.append("    \"setupTotalQuads\": ")
+                .append(Integer.toUnsignedLong(setupTotal))
+                .append(",\n");
+        sb.append("    \"phase1Watermark\": ")
+                .append(Integer.toUnsignedLong(phase1Watermark))
+                .append(",\n");
 
         byte[] occludedBytes = buffers.get(EngineGraphResource.OCCLUDED_LIST);
         int occludedCount = readIntLE(occludedBytes, 0, 0);
-        sb.append("    \"occludedSectionCount\": ").append(Integer.toUnsignedLong(occludedCount)).append(",\n");
+        sb.append("    \"occludedSectionCount\": ")
+                .append(Integer.toUnsignedLong(occludedCount))
+                .append(",\n");
 
         sb.append("    \"indirectArgs\": ");
         appendIndirectArgsJson(sb, buffers.get(EngineGraphResource.INDIRECT_ARGS));
@@ -432,10 +498,14 @@ public final class PassArtifactDecoder {
                 sb.append(", ");
             }
             int off = s * 16;
-            sb.append("{\"slot\": ").append(s)
-                    .append(", \"gx\": ").append(Integer.toUnsignedLong(bb.getInt(off)))
-                    .append(", \"gy\": ").append(Integer.toUnsignedLong(bb.getInt(off + 4)))
-                    .append(", \"gz\": ").append(Integer.toUnsignedLong(bb.getInt(off + 8)))
+            sb.append("{\"slot\": ")
+                    .append(s)
+                    .append(", \"gx\": ")
+                    .append(Integer.toUnsignedLong(bb.getInt(off)))
+                    .append(", \"gy\": ")
+                    .append(Integer.toUnsignedLong(bb.getInt(off + 4)))
+                    .append(", \"gz\": ")
+                    .append(Integer.toUnsignedLong(bb.getInt(off + 8)))
                     .append("}");
         }
         sb.append("]");
@@ -447,21 +517,35 @@ public final class PassArtifactDecoder {
             return;
         }
         ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-        GpuDiagnosticCountersLayout.GpuDiagnosticCounters c = GpuDiagnosticCountersLayout.readFrom(bb, 0);
+        GpuDiagnosticCountersLayout.GpuDiagnosticCounters c =
+                GpuDiagnosticCountersLayout.readFrom(bb, 0);
         sb.append("{")
-                .append("\"visibleSections\": ").append(c.visibleSections())
-                .append(", \"culledSections\": ").append(c.culledSections())
-                .append(", \"hiZCulledSections\": ").append(c.hiZCulledSections())
-                .append(", \"hiZResurrectedSections\": ").append(c.hiZResurrectedSections())
-                .append(", \"binnedQuads\": ").append(c.binnedQuads())
-                .append(", \"rasterizedQuads\": ").append(c.rasterizedQuads())
-                .append(", \"microRasterizedQuads\": ").append(c.microRasterizedQuads())
-                .append(", \"cutoutMaskHits\": ").append(c.cutoutMaskHits())
-                .append(", \"activeTiles\": ").append(c.activeTiles())
-                .append(", \"maxTileQuads\": ").append(c.maxTileQuads())
-                .append(", \"heaviestTileId\": ").append(c.heaviestTileId())
-                .append(", \"setupOverflows\": ").append(c.setupOverflows())
-                .append(", \"binIndexOverflows\": ").append(c.binIndexOverflows())
+                .append("\"visibleSections\": ")
+                .append(c.visibleSections())
+                .append(", \"culledSections\": ")
+                .append(c.culledSections())
+                .append(", \"hiZCulledSections\": ")
+                .append(c.hiZCulledSections())
+                .append(", \"hiZResurrectedSections\": ")
+                .append(c.hiZResurrectedSections())
+                .append(", \"binnedQuads\": ")
+                .append(c.binnedQuads())
+                .append(", \"rasterizedQuads\": ")
+                .append(c.rasterizedQuads())
+                .append(", \"microRasterizedQuads\": ")
+                .append(c.microRasterizedQuads())
+                .append(", \"cutoutMaskHits\": ")
+                .append(c.cutoutMaskHits())
+                .append(", \"activeTiles\": ")
+                .append(c.activeTiles())
+                .append(", \"maxTileQuads\": ")
+                .append(c.maxTileQuads())
+                .append(", \"heaviestTileId\": ")
+                .append(c.heaviestTileId())
+                .append(", \"setupOverflows\": ")
+                .append(c.setupOverflows())
+                .append(", \"binIndexOverflows\": ")
+                .append(c.binIndexOverflows())
                 .append("}");
     }
 
@@ -494,7 +578,7 @@ public final class PassArtifactDecoder {
             if (v > 0) {
                 nonZero[nzCount++] = v;
                 sum += v;
-                topTiles.add(new int[]{i, v});
+                topTiles.add(new int[] {i, v});
             }
         }
         Arrays.sort(nonZero, 0, nzCount);
@@ -505,17 +589,28 @@ public final class PassArtifactDecoder {
         int p99 = percentile(nonZero, nzCount, 0.99);
         int max = nzCount > 0 ? nonZero[nzCount - 1] : 0;
 
-        sb.append("{\"totalTiles\": ").append(count)
-                .append(", \"nonZeroTiles\": ").append(nzCount)
-                .append(", \"generalTiles\": ").append(generalTiles)
-                .append(", \"microTiles\": ").append(microTiles)
-                .append(", \"cutoutTiles\": ").append(cutoutTiles)
-                .append(", \"sum\": ").append(sum)
-                .append(", \"min\": ").append(min)
-                .append(", \"p50\": ").append(p50)
-                .append(", \"p90\": ").append(p90)
-                .append(", \"p99\": ").append(p99)
-                .append(", \"max\": ").append(max)
+        sb.append("{\"totalTiles\": ")
+                .append(count)
+                .append(", \"nonZeroTiles\": ")
+                .append(nzCount)
+                .append(", \"generalTiles\": ")
+                .append(generalTiles)
+                .append(", \"microTiles\": ")
+                .append(microTiles)
+                .append(", \"cutoutTiles\": ")
+                .append(cutoutTiles)
+                .append(", \"sum\": ")
+                .append(sum)
+                .append(", \"min\": ")
+                .append(min)
+                .append(", \"p50\": ")
+                .append(p50)
+                .append(", \"p90\": ")
+                .append(p90)
+                .append(", \"p99\": ")
+                .append(p99)
+                .append(", \"max\": ")
+                .append(max)
                 .append(", \"heaviestTiles\": [");
         int tilesY = Math.max(1, (count + Math.max(1, tilesX) - 1) / Math.max(1, tilesX));
         int limit = Math.min(5, topTiles.size());
@@ -527,11 +622,17 @@ public final class PassArtifactDecoder {
             int quads = topTiles.get(i)[1];
             int gpuTy = tileId / tilesX;
             int screenTy = Math.max(0, tilesY - 1 - gpuTy);
-            sb.append("{\"tileId\": ").append(tileId)
-                    .append(", \"tx\": ").append(tileId % tilesX)
-                    .append(", \"ty\": ").append(gpuTy)
-                    .append(", \"screenTy\": ").append(screenTy)
-                    .append(", \"quadCount\": ").append(quads).append("}");
+            sb.append("{\"tileId\": ")
+                    .append(tileId)
+                    .append(", \"tx\": ")
+                    .append(tileId % tilesX)
+                    .append(", \"ty\": ")
+                    .append(gpuTy)
+                    .append(", \"screenTy\": ")
+                    .append(screenTy)
+                    .append(", \"quadCount\": ")
+                    .append(quads)
+                    .append("}");
         }
         sb.append("]}");
     }
@@ -543,8 +644,13 @@ public final class PassArtifactDecoder {
         StringBuilder sb = new StringBuilder(512);
         sb.append("{\n");
         sb.append("  \"passId\": ").append(jsonString(snap.rawSlicePassId())).append(",\n");
-        sb.append("  \"resource\": ").append(jsonString(
-                snap.rawSliceResource() != null ? snap.rawSliceResource().name() : "")).append(",\n");
+        sb.append("  \"resource\": ")
+                .append(
+                        jsonString(
+                                snap.rawSliceResource() != null
+                                        ? snap.rawSliceResource().name()
+                                        : ""))
+                .append(",\n");
         sb.append("  \"byteOffset\": ").append(snap.rawSliceByteOffset()).append(",\n");
         sb.append("  \"byteLength\": ").append(raw.length).append(",\n");
         sb.append("  \"uint32Preview\": [");
@@ -569,7 +675,9 @@ public final class PassArtifactDecoder {
 
     private static int hashPayload40ToArgb(long payload40) {
         int stream = PrimId.streamType40(payload40);
-        int h = (PrimId.payloadLo32(payload40) ^ (PrimId.payloadHi8(payload40) * 0x9E3779B9)) * 0x45D9F3B;
+        int h =
+                (PrimId.payloadLo32(payload40) ^ (PrimId.payloadHi8(payload40) * 0x9E3779B9))
+                        * 0x45D9F3B;
         h = (h ^ (h >>> 16)) * 0x45D9F3B;
         h ^= (h >>> 16);
         int r = 64 + ((h) & 0xBF);

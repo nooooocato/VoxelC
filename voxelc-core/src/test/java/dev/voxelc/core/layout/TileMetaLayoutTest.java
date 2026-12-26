@@ -1,5 +1,9 @@
 package dev.voxelc.core.layout;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.FramePassActivation;
@@ -8,21 +12,16 @@ import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.testutil.RecordingRenderGraphCommandSink;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
 
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
- * Pure-Java unit tests for Stage 1 Phase 3 Task 1:
- * {@link TileMetaLayout} 16-byte {@code std430} binary contract ({@code payloadLo32} in word3,
- * {@code payloadHi8} in word0[31:24]), {@code swizzleQuad8x4(0..63)} bijection + 2x2 quad / 8x4 subblock
- * invariants, and {@code tile_classify -> blit_voxel / blit_general} RenderGraph indirect dispatch wiring.
+ * Pure-Java unit tests for Stage 1 Phase 3 Task 1: {@link TileMetaLayout} 16-byte {@code std430}
+ * binary contract ({@code payloadLo32} in word3, {@code payloadHi8} in word0[31:24]), {@code
+ * swizzleQuad8x4(0..63)} bijection + 2x2 quad / 8x4 subblock invariants, and {@code tile_classify
+ * -> blit_voxel / blit_general} RenderGraph indirect dispatch wiring.
  */
 final class TileMetaLayoutTest {
 
@@ -39,8 +38,8 @@ final class TileMetaLayoutTest {
         int payloadHi8 = 0xB7;
         int payloadLo32 = 0xDEADBEEF;
         int minRevZBits = Float.floatToRawIntBits(0.25f);
-        TileMetaLayout.TileMeta meta = TileMetaLayout.TileMeta.of(
-                319, 179, flags, payloadHi8, minRevZBits, payloadLo32);
+        TileMetaLayout.TileMeta meta =
+                TileMetaLayout.TileMeta.of(319, 179, flags, payloadHi8, minRevZBits, payloadLo32);
 
         assertEquals(319, meta.tile8x8X());
         assertEquals(179, meta.tile8x8Y());
@@ -51,7 +50,8 @@ final class TileMetaLayoutTest {
         assertTrue(meta.isUniformVoxelPrim());
         assertFalse(meta.isUniformGeneralPrim());
 
-        ByteBuffer buf = ByteBuffer.allocate(TileMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer buf =
+                ByteBuffer.allocate(TileMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         TileMetaLayout.writeTo(meta, buf, 0);
         assertEquals(payloadHi8, (buf.getInt(0) >>> 24) & 0xFF);
         assertEquals(flags, buf.getInt(0) & 0xFF);
@@ -72,7 +72,8 @@ final class TileMetaLayoutTest {
             assertFalse(visited[ly][lx], "Duplicate pixel for gtid=" + gtid);
             visited[ly][lx] = true;
 
-            // Wave 0 (0..31) strictly inside top 8x4 subblock; Wave 1 (32..63) strictly inside bottom 8x4
+            // Wave 0 (0..31) strictly inside top 8x4 subblock; Wave 1 (32..63) strictly inside
+            // bottom 8x4
             if (gtid < 32) {
                 assertTrue(ly < 4, "Warp 0 gtid=" + gtid + " must map to y in [0..3], got " + ly);
             } else {
@@ -102,35 +103,62 @@ final class TileMetaLayoutTest {
 
         RenderGraphExecutor executor = new RenderGraphExecutor(1920, 1080, false);
         RecordingRenderGraphCommandSink sink = new RecordingRenderGraphCommandSink();
-        ComputeOutputTarget target = ComputeOutputTarget.externalDirect(
-                1001L, 1002L, 1003L, 1004L,
-                VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_UNDEFINED,
-                VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+        ComputeOutputTarget target =
+                ComputeOutputTarget.externalDirect(
+                        1001L,
+                        1002L,
+                        1003L,
+                        1004L,
+                        VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                        VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                        VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
 
-        executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 32, 8, 0,
-                FramePassActivation.worldMask(DebugViewMode.SHADED, true, 8, false, true, false),
-                false, target), sink);
+        executor.executeWorld(
+                new RenderGraphExecutor.ExecutionParams(
+                        DebugViewMode.SHADED,
+                        32,
+                        8,
+                        0,
+                        FramePassActivation.worldMask(
+                                DebugViewMode.SHADED, true, 8, false, true, false),
+                        false,
+                        target),
+                sink);
 
         int classifyIdx = sink.executedPasses().indexOf("tile_classify");
         int voxelIdx = sink.executedPasses().indexOf("blit_voxel");
         int generalIdx = sink.executedPasses().indexOf("blit_general");
-        assertTrue(classifyIdx >= 0 && classifyIdx < voxelIdx && voxelIdx < generalIdx,
-                "Expected tile_classify -> blit_voxel -> blit_general order: " + sink.executedPasses());
+        assertTrue(
+                classifyIdx >= 0 && classifyIdx < voxelIdx && voxelIdx < generalIdx,
+                "Expected tile_classify -> blit_voxel -> blit_general order: "
+                        + sink.executedPasses());
 
-        assertTrue(sink.barrierCountBefore("blit_voxel") > 0,
+        assertTrue(
+                sink.barrierCountBefore("blit_voxel") > 0,
                 "blit_voxel must wait on tile_classify TILE_META and INDIRECT_ARGS writes");
-        assertEquals(0, sink.barrierCountBefore("blit_general"),
+        assertEquals(
+                0,
+                sink.barrierCountBefore("blit_general"),
                 "blit_voxel and blit_general must stay barrier-free concurrent");
 
-        // Verify indirect dispatch offsets for blit_voxel (6 + hiZMips) and blit_general (7 + hiZMips)
+        // Verify indirect dispatch offsets for blit_voxel (6 + hiZMips) and blit_general (7 +
+        // hiZMips)
         long expectedVoxelOff = (6L + sizing.hiZMipCount()) * 16L;
         long expectedGeneralOff = (7L + sizing.hiZMipCount()) * 16L;
-        assertTrue(sink.commands().stream().anyMatch(
-                c -> "DISPATCH_INDIRECT".equals(c.type()) && "blit_voxel".equals(c.passId()) && c.arg1() == expectedVoxelOff));
-        assertTrue(sink.commands().stream().anyMatch(
-                c -> "DISPATCH_INDIRECT".equals(c.type()) && "blit_general".equals(c.passId()) && c.arg1() == expectedGeneralOff));
+        assertTrue(
+                sink.commands().stream()
+                        .anyMatch(c ->
+                                "DISPATCH_INDIRECT".equals(c.type())
+                                        && "blit_voxel".equals(c.passId())
+                                        && c.arg1() == expectedVoxelOff));
+        assertTrue(
+                sink.commands().stream()
+                        .anyMatch(c ->
+                                "DISPATCH_INDIRECT".equals(c.type())
+                                        && "blit_general".equals(c.passId())
+                                        && c.arg1() == expectedGeneralOff));
         assertTrue(EngineGraphResource.TILE_META.isViewportBuffer());
     }
 }

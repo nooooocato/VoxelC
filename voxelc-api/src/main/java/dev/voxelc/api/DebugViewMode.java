@@ -3,9 +3,7 @@ package dev.voxelc.api;
 import java.util.Locale;
 import java.util.Optional;
 
-/**
- * Canonical VoxelC viewport rendering and debug visualization modes in exact F8 cycle order.
- */
+/** Canonical VoxelC viewport rendering and debug visualization modes in exact F8 cycle order. */
 public enum DebugViewMode {
     OFF(0, "Off", BlitBranch.NONE, false, false, false),
     SHADED(5, "Shaded", BlitBranch.SHADED_SPLIT, true, true, true),
@@ -35,8 +33,7 @@ public enum DebugViewMode {
             BlitBranch blitBranch,
             boolean writesDepth,
             boolean autoSuppressesVanilla,
-            boolean dispatchesTranslucent
-    ) {
+            boolean dispatchesTranslucent) {
         this.shaderModeId = shaderModeId;
         this.displayLabel = displayLabel;
         this.blitBranch = blitBranch;
@@ -45,9 +42,7 @@ public enum DebugViewMode {
         this.dispatchesTranslucent = dispatchesTranslucent;
     }
 
-    /**
-     * Blit pass routing branch associated with a {@link DebugViewMode}.
-     */
+    /** Blit pass routing branch associated with a {@link DebugViewMode}. */
     public enum BlitBranch {
         NONE,
         SHADED_SPLIT,
@@ -91,7 +86,8 @@ public enum DebugViewMode {
     }
 
     /**
-     * Returns whether this mode renders as a blended debug overlay rather than a depth-writing shaded pass.
+     * Returns whether this mode renders as a blended debug overlay rather than a depth-writing
+     * shaded pass.
      *
      * @return {@code true} for debug overlay modes
      */
@@ -100,7 +96,8 @@ public enum DebugViewMode {
     }
 
     /**
-     * Returns whether this mode automatically suppresses vanilla terrain rendering without manual F10 override.
+     * Returns whether this mode automatically suppresses vanilla terrain rendering without manual
+     * F10 override.
      *
      * @return {@code true} if vanilla terrain is automatically suppressed
      */
@@ -127,7 +124,8 @@ public enum DebugViewMode {
     }
 
     /**
-     * Returns whether this mode routes through the split shaded blit ({@code blit_voxel} + {@code blit_general}).
+     * Returns whether this mode routes through the split shaded blit ({@code blit_voxel} + {@code
+     * blit_general}).
      *
      * @return {@code true} for shaded split modes
      */
@@ -145,7 +143,8 @@ public enum DebugViewMode {
     }
 
     /**
-     * Cycles backward to the previous mode in Shift+F8 order, wrapping from {@link #OFF} to {@link #WHITE_AO}.
+     * Cycles backward to the previous mode in Shift+F8 order, wrapping from {@link #OFF} to {@link
+     * #WHITE_AO}.
      *
      * @return previous view mode
      */

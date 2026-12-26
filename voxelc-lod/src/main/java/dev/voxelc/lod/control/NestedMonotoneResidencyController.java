@@ -11,8 +11,8 @@ import java.util.Set;
  *
  * <p>Drives {@link HorizonArenaPort} via {@link PyramidResidencyCache}, {@link LodDesiredField},
  * {@link CutSetMaskSolver}, and {@link DualWatermarkPressureController} with zero Vulkan, LWJGL,
- * Minecraft, Fabric, or LZ4 dependencies. Consumed directly by both {@code T-1}'s headless
- * {@code ResidencyFuzzOracle} and Wave 2's {@code :voxelc-adapter} runtime cutover.
+ * Minecraft, Fabric, or LZ4 dependencies. Consumed directly by both {@code T-1}'s headless {@code
+ * ResidencyFuzzOracle} and Wave 2's {@code :voxelc-adapter} runtime cutover.
  */
 public final class NestedMonotoneResidencyController {
 
@@ -32,8 +32,7 @@ public final class NestedMonotoneResidencyController {
             boolean capacityRollbackExecuted,
             int coarsenCount,
             int derivedChildrenSynthesized,
-            boolean hasPendingWork
-    ) {
+            boolean hasPendingWork) {
         /** Backwards-compatible 9-arg constructor defaulting {@code hasPendingWork = false}. */
         public StepResult(
                 long frameIndex,
@@ -45,8 +44,17 @@ public final class NestedMonotoneResidencyController {
                 boolean capacityRollbackExecuted,
                 int coarsenCount,
                 int derivedChildrenSynthesized) {
-            this(frameIndex, emittedDelta, applyResult, pressureSnapshot, directive, telemetry,
-                    capacityRollbackExecuted, coarsenCount, derivedChildrenSynthesized, false);
+            this(
+                    frameIndex,
+                    emittedDelta,
+                    applyResult,
+                    pressureSnapshot,
+                    directive,
+                    telemetry,
+                    capacityRollbackExecuted,
+                    coarsenCount,
+                    derivedChildrenSynthesized,
+                    false);
         }
     }
 
@@ -65,11 +73,10 @@ public final class NestedMonotoneResidencyController {
     }
 
     public NestedMonotoneResidencyController(
-            HorizonArenaPort arenaPort,
-            DualWatermarkPressureController.ControlConfig config) {
+            HorizonArenaPort arenaPort, DualWatermarkPressureController.ControlConfig config) {
         this.arenaPort = Objects.requireNonNull(arenaPort, "arenaPort");
-        this.pressureController = new DualWatermarkPressureController(
-                Objects.requireNonNull(config, "config"));
+        this.pressureController =
+                new DualWatermarkPressureController(Objects.requireNonNull(config, "config"));
     }
 
     /** Executes one deterministic residency control-plane frame with no COW replacement tickets. */
@@ -83,13 +90,17 @@ public final class NestedMonotoneResidencyController {
 
     /**
      * Executes one deterministic residency control-plane frame:
+     *
      * <ol>
-     *   <li>Drains {@code N+3} deferred-free quarantine on both {@link HorizonArenaPort} and {@link PyramidResidencyCache}.</li>
-     *   <li>Samples {@link ArenaPressureSnapshot} and evaluates {@link DualWatermarkPressureController}.</li>
-     *   <li>Solves nested-monotone {@link CutSetDelta} via {@link CutSetMaskSolver} (unless streaming-frozen).</li>
-     *   <li>Applies the delta to {@link HorizonArenaPort}; if {@code failedCapacityCount > 0}, executes
-     *       a {@code 0 B} monotone rollback restoring already-resident parents so {@code 0} holes and
-     *       {@code 0} overlaps hold strictly at frame end.</li>
+     *   <li>Drains {@code N+3} deferred-free quarantine on both {@link HorizonArenaPort} and {@link
+     *       PyramidResidencyCache}.
+     *   <li>Samples {@link ArenaPressureSnapshot} and evaluates {@link
+     *       DualWatermarkPressureController}.
+     *   <li>Solves nested-monotone {@link CutSetDelta} via {@link CutSetMaskSolver} (unless
+     *       streaming-frozen).
+     *   <li>Applies the delta to {@link HorizonArenaPort}; if {@code failedCapacityCount > 0},
+     *       executes a {@code 0 B} monotone rollback restoring already-resident parents so {@code
+     *       0} holes and {@code 0} overlaps hold strictly at frame end.
      * </ol>
      */
     public StepResult stepFrame(
@@ -112,27 +123,35 @@ public final class NestedMonotoneResidencyController {
         if (streamingFrozen) {
             lastFailedCapacityCount = 0;
             return new StepResult(
-                    frameIndex, CutSetDelta.EMPTY, HorizonArenaPort.ApplyResult.EMPTY,
-                    pressure, directive, cache.telemetrySnapshot(), false, 0, 0);
+                    frameIndex,
+                    CutSetDelta.EMPTY,
+                    HorizonArenaPort.ApplyResult.EMPTY,
+                    pressure,
+                    directive,
+                    cache.telemetrySnapshot(),
+                    false,
+                    0,
+                    0);
         }
 
         int physicalHeadroom = Math.max(0, pressure.sectionSlotHeadroom());
         long currentDataRev = dataSource.dataRevision();
         boolean dataRevisionChanged = currentDataRev != lastObservedDataRevision;
-        CutSetMaskSolver.SolvePlan plan = CutSetMaskSolver.solve(
-                frameIndex,
-                worldEpoch,
-                cache,
-                camera,
-                l0Mask,
-                dataSource,
-                directive,
-                physicalHeadroom,
-                pressureController.config().quarantineFrames(),
-                cowReplacementTickets,
-                dataRevisionChanged,
-                rootScanner,
-                pacingState);
+        CutSetMaskSolver.SolvePlan plan =
+                CutSetMaskSolver.solve(
+                        frameIndex,
+                        worldEpoch,
+                        cache,
+                        camera,
+                        l0Mask,
+                        dataSource,
+                        directive,
+                        physicalHeadroom,
+                        pressureController.config().quarantineFrames(),
+                        cowReplacementTickets,
+                        dataRevisionChanged,
+                        rootScanner,
+                        pacingState);
 
         CutSetDelta delta = plan.delta();
         if (delta.isEmpty()) {
@@ -146,9 +165,16 @@ public final class NestedMonotoneResidencyController {
                 lastObservedDataRevision = currentDataRev;
             }
             return new StepResult(
-                    frameIndex, delta, HorizonArenaPort.ApplyResult.EMPTY,
-                    pressure, directive, cache.telemetrySnapshot(), false,
-                    plan.coarsenCount(), plan.derivedChildrenSynthesized(), plan.hasPendingWork());
+                    frameIndex,
+                    delta,
+                    HorizonArenaPort.ApplyResult.EMPTY,
+                    pressure,
+                    directive,
+                    cache.telemetrySnapshot(),
+                    false,
+                    plan.coarsenCount(),
+                    plan.derivedChildrenSynthesized(),
+                    plan.hasPendingWork());
         }
 
         List<CutSetMaskSolver.PlannedHandoffRetire> handoffRetires = plan.plannedHandoffRetires();
@@ -160,9 +186,14 @@ public final class NestedMonotoneResidencyController {
                 handoffRetireKeySet.add(phr.fallbackTieredKey());
             }
             long[] initialRetires = filterOutKeys(delta.retireKeys(), handoffRetireKeySet);
-            initialDelta = new CutSetDelta(
-                    delta.frameIndex(), delta.worldEpoch(), delta.uploads(),
-                    delta.hideKeys(), delta.unhideKeys(), initialRetires);
+            initialDelta =
+                    new CutSetDelta(
+                            delta.frameIndex(),
+                            delta.worldEpoch(),
+                            delta.uploads(),
+                            delta.hideKeys(),
+                            delta.unhideKeys(),
+                            initialRetires);
         }
 
         HorizonArenaPort.ApplyResult applyResult = arenaPort.applyDelta(initialDelta);
@@ -183,8 +214,14 @@ public final class NestedMonotoneResidencyController {
         if (allUploaded) {
             if (handoffRetireKeySet != null && !handoffRetireKeySet.isEmpty()) {
                 long[] retireArr = handoffRetireKeySet.toArray();
-                arenaPort.applyDelta(new CutSetDelta(
-                        frameIndex, worldEpoch, List.of(), EMPTY_LONGS, EMPTY_LONGS, retireArr));
+                arenaPort.applyDelta(
+                        new CutSetDelta(
+                                frameIndex,
+                                worldEpoch,
+                                List.of(),
+                                EMPTY_LONGS,
+                                EMPTY_LONGS,
+                                retireArr));
             }
             commitPlanToCache(plan);
             lastFailedCapacityCount = 0;
@@ -192,14 +229,16 @@ public final class NestedMonotoneResidencyController {
                 lastObservedDataRevision = currentDataRev;
             }
         } else if (!hasOutcomes) {
-            rollbackExecuted = executeZeroByteCapacityRollback(frameIndex, plan, handoffRetireKeySet);
+            rollbackExecuted =
+                    executeZeroByteCapacityRollback(frameIndex, plan, handoffRetireKeySet);
             lastFailedCapacityCount = applyResult.failedCapacityCount();
             pressureController.notifyRollbackAfterFailedCapacity();
             outcomeRetryNeeded = true;
             rootScanner.invalidate();
             pacingState.invalidate();
         } else {
-            int flags = commitPlanByUploadOutcomes(frameIndex, plan, applyResult, handoffRetireKeySet);
+            int flags =
+                    commitPlanByUploadOutcomes(frameIndex, plan, applyResult, handoffRetireKeySet);
             rollbackExecuted = (flags & OUTCOME_FLAG_ROLLBACK) != 0;
             boolean sawFailedCap = (flags & OUTCOME_FLAG_FAILED_CAPACITY) != 0;
             outcomeRetryNeeded = (flags & OUTCOME_FLAG_RETRY_NEEDED) != 0;
@@ -234,7 +273,10 @@ public final class NestedMonotoneResidencyController {
                 plan.hasPendingWork() || rollbackExecuted || outcomeRetryNeeded);
     }
 
-    /** Clears all horizon residency state and notifies {@link HorizonArenaPort} on world/dimension change. */
+    /**
+     * Clears all horizon residency state and notifies {@link HorizonArenaPort} on world/dimension
+     * change.
+     */
     public void resetForEpoch(long newWorldEpoch) {
         this.worldEpoch = newWorldEpoch;
         this.lastFailedCapacityCount = 0;
@@ -246,7 +288,9 @@ public final class NestedMonotoneResidencyController {
         arenaPort.resetForEpoch(newWorldEpoch);
     }
 
-    /** Freezes or resumes streaming mutations cleanly for Wave 2 {@code StreamingFreezeState} hooks. */
+    /**
+     * Freezes or resumes streaming mutations cleanly for Wave 2 {@code StreamingFreezeState} hooks.
+     */
     public void setStreamingFrozen(boolean frozen) {
         this.streamingFrozen = frozen;
     }
@@ -269,12 +313,18 @@ public final class NestedMonotoneResidencyController {
         return pacingState;
     }
 
-    /** Configures the active calm-cruise 2-phase solver split mode ({@code null} defaults to {@code FULL}). */
+    /**
+     * Configures the active calm-cruise 2-phase solver split mode ({@code null} defaults to {@code
+     * FULL}).
+     */
     public void setCruiseSolverPhase(CutSetSolverPacingState.CruiseSolverPhase phase) {
         pacingState.setCruiseSolverPhase(phase);
     }
 
-    /** Binds the host's FPS-invariant wall-clock horizontal speed (m/s) to the solver pacing detector. */
+    /**
+     * Binds the host's FPS-invariant wall-clock horizontal speed (m/s) to the solver pacing
+     * detector.
+     */
     public void setHostHorizSpeedMps(double speedMps) {
         pacingState.setHostHorizSpeedMps(speedMps);
     }
@@ -288,26 +338,29 @@ public final class NestedMonotoneResidencyController {
     }
 
     /**
-     * Configures the per-frame shared solve budget: steady warm frames clamp strictly to
-     * {@link CutSetSolverPacingState#MAX_SHARED_WARM_SOLVE_BUDGET_NANOS}, while post-teleport grace
-     * frames ({@code teleportGrace == true}) permit up to
-     * {@link CutSetSolverPacingState#MAX_TELEPORT_SOLVE_BUDGET_NANOS} so VVL ring catchup converges
+     * Configures the per-frame shared solve budget: steady warm frames clamp strictly to {@link
+     * CutSetSolverPacingState#MAX_SHARED_WARM_SOLVE_BUDGET_NANOS}, while post-teleport grace frames
+     * ({@code teleportGrace == true}) permit up to {@link
+     * CutSetSolverPacingState#MAX_TELEPORT_SOLVE_BUDGET_NANOS} so VVL ring catchup converges
      * cleanly without multi-millisecond unbounded solver spikes.
      */
     public void setFrameSolveBudgetNanos(long budgetNanos, boolean teleportGrace) {
         if (budgetNanos > 0L) {
-            long ceiling = teleportGrace
-                    ? CutSetSolverPacingState.MAX_TELEPORT_SOLVE_BUDGET_NANOS
-                    : CutSetSolverPacingState.MAX_SHARED_WARM_SOLVE_BUDGET_NANOS;
+            long ceiling =
+                    teleportGrace
+                            ? CutSetSolverPacingState.MAX_TELEPORT_SOLVE_BUDGET_NANOS
+                            : CutSetSolverPacingState.MAX_SHARED_WARM_SOLVE_BUDGET_NANOS;
             long bounded = Math.min(ceiling, budgetNanos);
             pacingState.setSoftNonUrgentBudgetNanos(bounded);
             pacingState.setWarmStrictDeadlineEnabled(true);
             rootScanner.setFallbackTimeBudgetNanos(
                     Math.min(RootHorizonGridScanner.DEFAULT_FALLBACK_TIME_BUDGET_NANOS, bounded));
         } else {
-            pacingState.setSoftNonUrgentBudgetNanos(CutSetSolverPacingState.DEFAULT_SOFT_NON_URGENT_BUDGET_NANOS);
+            pacingState.setSoftNonUrgentBudgetNanos(
+                    CutSetSolverPacingState.DEFAULT_SOFT_NON_URGENT_BUDGET_NANOS);
             pacingState.setWarmStrictDeadlineEnabled(false);
-            rootScanner.setFallbackTimeBudgetNanos(RootHorizonGridScanner.DEFAULT_FALLBACK_TIME_BUDGET_NANOS);
+            rootScanner.setFallbackTimeBudgetNanos(
+                    RootHorizonGridScanner.DEFAULT_FALLBACK_TIME_BUDGET_NANOS);
         }
     }
 
@@ -335,7 +388,11 @@ public final class NestedMonotoneResidencyController {
         // 3. Uploads (parents must precede children in plan order; mark hidden parents first)
         for (CutSetMaskSolver.PlannedUpload pu : plan.plannedUploads()) {
             cache.registerResident(
-                    pu.ticket(), pu.parentTieredKey(), pu.initialState(), pu.zoomBoosted(), pu.hiddenByL0());
+                    pu.ticket(),
+                    pu.parentTieredKey(),
+                    pu.initialState(),
+                    pu.zoomBoosted(),
+                    pu.hiddenByL0());
         }
         // 3.5. In-place reparents (zero VRAM mutation, zero N+3 quarantine)
         for (CutSetMaskSolver.PlannedReparent pr : plan.plannedReparents()) {
@@ -361,15 +418,18 @@ public final class NestedMonotoneResidencyController {
     }
 
     /**
-     * Per-group FM-2 outcome commit/rollback driven strictly by {@link HorizonArenaPort.ApplyResult#uploadOutcomes()}:
+     * Per-group FM-2 outcome commit/rollback driven strictly by {@link
+     * HorizonArenaPort.ApplyResult#uploadOutcomes()}:
+     *
      * <ul>
-     *   <li>Groups where any member hit {@code OUTCOME_FAILED_CAPACITY} or {@code OUTCOME_MISSING_LRU}
-     *       (or a {@code DORMANT_HIDDEN} intermediate parent did not upload) roll back atomically:
-     *       already-uploaded siblings in that group are retired and the {@code forRefinement} parent is
-     *       unhidden/kept {@code ACTIVE} (never hiding a parent for a failed or LRU-missed child).</li>
+     *   <li>Groups where any member hit {@code OUTCOME_FAILED_CAPACITY} or {@code
+     *       OUTCOME_MISSING_LRU} (or a {@code DORMANT_HIDDEN} intermediate parent did not upload)
+     *       roll back atomically: already-uploaded siblings in that group are retired and the
+     *       {@code forRefinement} parent is unhidden/kept {@code ACTIVE} (never hiding a parent for
+     *       a failed or LRU-missed child).
      *   <li>Leaf uploads returning {@code OUTCOME_EMPTY_GEOMETRY} or {@code OUTCOME_EMPTY_SHED} are
-     *       omitted from {@link PyramidResidencyCache} (zero ghost {@code ACTIVE} entries) while valid
-     *       siblings and parent hides commit cleanly.</li>
+     *       omitted from {@link PyramidResidencyCache} (zero ghost {@code ACTIVE} entries) while
+     *       valid siblings and parent hides commit cleanly.
      * </ul>
      */
     private int commitPlanByUploadOutcomes(
@@ -396,7 +456,8 @@ public final class NestedMonotoneResidencyController {
 
         List<CutSetMaskSolver.PlannedUpload> plannedUploads = plan.plannedUploads();
         int uploadCount = plannedUploads.size();
-        PrimitiveLongLongMap newUploadParentMap = new PrimitiveLongLongMap(Math.max(16, uploadCount * 2));
+        PrimitiveLongLongMap newUploadParentMap =
+                new PrimitiveLongLongMap(Math.max(16, uploadCount * 2));
         for (int i = 0; i < uploadCount; i++) {
             CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
             if (!pu.ticket().replacesExistingSlot()) {
@@ -415,7 +476,11 @@ public final class NestedMonotoneResidencyController {
             if (pu.ticket().replacesExistingSlot()) {
                 if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_UPLOADED) {
                     cache.registerResident(
-                            pu.ticket(), pu.parentTieredKey(), pu.initialState(), pu.zoomBoosted(), pu.hiddenByL0());
+                            pu.ticket(),
+                            pu.parentTieredKey(),
+                            pu.initialState(),
+                            pu.zoomBoosted(),
+                            pu.hiddenByL0());
                 } else if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_FAILED_CAPACITY) {
                     sawFailedCap = true;
                     sawRetryNeeded = true;
@@ -434,16 +499,19 @@ public final class NestedMonotoneResidencyController {
                 failedGroups.add(gRoot);
                 sawRetryNeeded = true;
             } else if ((outcome == HorizonArenaPort.ApplyResult.OUTCOME_EMPTY_GEOMETRY
-                    || outcome == HorizonArenaPort.ApplyResult.OUTCOME_EMPTY_SHED)
-                    && pu.initialState() == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
+                            || outcome == HorizonArenaPort.ApplyResult.OUTCOME_EMPTY_SHED)
+                    && pu.initialState()
+                            == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
                 failedGroups.add(gRoot);
             }
         }
 
-        // 2. Commit all SUCCEEDED groups (skipping EMPTY_GEOMETRY / EMPTY_SHED leaves -> 0 ghost entries).
-        PrimitiveLongHashSet succeededUploadKeys = handoffRetireKeySet != null
-                ? new PrimitiveLongHashSet(Math.max(8, uploadCount * 2))
-                : null;
+        // 2. Commit all SUCCEEDED groups (skipping EMPTY_GEOMETRY / EMPTY_SHED leaves -> 0 ghost
+        // entries).
+        PrimitiveLongHashSet succeededUploadKeys =
+                handoffRetireKeySet != null
+                        ? new PrimitiveLongHashSet(Math.max(8, uploadCount * 2))
+                        : null;
         for (int i = 0; i < uploadCount; i++) {
             CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
             if (pu.ticket().replacesExistingSlot()) {
@@ -455,7 +523,11 @@ public final class NestedMonotoneResidencyController {
             }
             if (applyResult.outcomeAt(i) == HorizonArenaPort.ApplyResult.OUTCOME_UPLOADED) {
                 cache.registerResident(
-                        pu.ticket(), pu.parentTieredKey(), pu.initialState(), pu.zoomBoosted(), pu.hiddenByL0());
+                        pu.ticket(),
+                        pu.parentTieredKey(),
+                        pu.initialState(),
+                        pu.zoomBoosted(),
+                        pu.hiddenByL0());
                 if (succeededUploadKeys != null) {
                     succeededUploadKeys.add(pu.ticket().tieredNodeKey());
                 }
@@ -477,7 +549,8 @@ public final class NestedMonotoneResidencyController {
             }
         }
 
-        // 2.5. Commit conditional fallback L1_2M handoff retires strictly for replacement uploads that succeeded.
+        // 2.5. Commit conditional fallback L1_2M handoff retires strictly for replacement uploads
+        // that succeeded.
         Set<Long> committedHandoffRetires = null;
         if (handoffRetireKeySet != null) {
             for (CutSetMaskSolver.PlannedHandoffRetire phr : plan.plannedHandoffRetires()) {
@@ -495,7 +568,8 @@ public final class NestedMonotoneResidencyController {
             }
         }
 
-        // 3. Compensate FAILED groups: retire partial uploaded siblings & keep/unhide resident parents.
+        // 3. Compensate FAILED groups: retire partial uploaded siblings & keep/unhide resident
+        // parents.
         Set<Long> rollbackUnhides = new LinkedHashSet<>();
         Set<Long> rollbackRetires = new LinkedHashSet<>();
         if (!failedGroups.isEmpty()) {
@@ -511,10 +585,12 @@ public final class NestedMonotoneResidencyController {
                 if (applyResult.outcomeAt(i) == HorizonArenaPort.ApplyResult.OUTCOME_UPLOADED) {
                     rollbackRetires.add(pu.ticket().tieredNodeKey());
                 }
-                if (pu.urgentRdEdge() && capacityFailedGroups.contains(gRoot)
+                if (pu.urgentRdEdge()
+                        && capacityFailedGroups.contains(gRoot)
                         && pu.parentTieredKey() != PyramidResidencyCache.NO_PARENT
                         && cache.isResident(pu.parentTieredKey())) {
-                    retireOwningRootInCache(pu.parentTieredKey(), plan.retireReadyFrame(), rollbackRetires);
+                    retireOwningRootInCache(
+                            pu.parentTieredKey(), plan.retireReadyFrame(), rollbackRetires);
                 }
             }
             for (CutSetMaskSolver.PlannedHide ph : plan.plannedHides()) {
@@ -527,10 +603,13 @@ public final class NestedMonotoneResidencyController {
                 }
                 if (ph.urgentRdEdge() || ph.hadL0SkippedChild()) {
                     if (capacityFailedGroups.contains(gRoot)) {
-                        retireOwningRootInCache(ph.tieredKey(), plan.retireReadyFrame(), rollbackRetires);
+                        retireOwningRootInCache(
+                                ph.tieredKey(), plan.retireReadyFrame(), rollbackRetires);
                     } else {
-                        // Transient MISSING_LRU on an L0-straddling split: hide ONLY the straddling parent
-                        // (zero L0/LOD overlap) without nuking the owning 256 m L4 root and innocent siblings.
+                        // Transient MISSING_LRU on an L0-straddling split: hide ONLY the straddling
+                        // parent
+                        // (zero L0/LOD overlap) without nuking the owning 256 m L4 root and
+                        // innocent siblings.
                         cache.markHidden(ph.tieredKey(), true);
                     }
                 } else if (ph.wasActive() && !rollbackRetires.contains(ph.tieredKey())) {
@@ -547,8 +626,9 @@ public final class NestedMonotoneResidencyController {
         if (!rollbackUnhides.isEmpty() || !rollbackRetires.isEmpty()) {
             long[] unhideArr = toLongArray(rollbackUnhides);
             long[] retireArr = toLongArray(rollbackRetires);
-            CutSetDelta followUpDelta = new CutSetDelta(
-                    frameIndex, worldEpoch, List.of(), EMPTY_LONGS, unhideArr, retireArr);
+            CutSetDelta followUpDelta =
+                    new CutSetDelta(
+                            frameIndex, worldEpoch, List.of(), EMPTY_LONGS, unhideArr, retireArr);
             arenaPort.applyDelta(followUpDelta);
         }
         int flags = 0;
@@ -583,8 +663,11 @@ public final class NestedMonotoneResidencyController {
      * refinement batch failed — keeping {@code 0} holes and {@code 0} overlaps at frame end.
      */
     private boolean executeZeroByteCapacityRollback(
-            long frameIndex, CutSetMaskSolver.SolvePlan plan, PrimitiveLongHashSet handoffRetireKeySet) {
-        // Commit the 0-B safe coarsen & L0-reconcile transitions first (never retiring deferred handoff L1s).
+            long frameIndex,
+            CutSetMaskSolver.SolvePlan plan,
+            PrimitiveLongHashSet handoffRetireKeySet) {
+        // Commit the 0-B safe coarsen & L0-reconcile transitions first (never retiring deferred
+        // handoff L1s).
         for (long uk : plan.plannedUnhides()) {
             cache.markActive(uk);
         }
@@ -600,17 +683,21 @@ public final class NestedMonotoneResidencyController {
             }
         }
 
-        // Roll back any net-new uploads and restore parents that were hidden solely for failed refinements.
+        // Roll back any net-new uploads and restore parents that were hidden solely for failed
+        // refinements.
         Set<Long> rollbackUnhides = new LinkedHashSet<>();
         Set<Long> rollbackRetires = new LinkedHashSet<>();
         for (CutSetMaskSolver.PlannedUpload pu : plan.plannedUploads()) {
             if (!pu.ticket().replacesExistingSlot()) {
                 rollbackRetires.add(pu.ticket().tieredNodeKey());
-                // If an urgent RD-edge fill failed on an already-resident split parent, retire its owning root cleanly
+                // If an urgent RD-edge fill failed on an already-resident split parent, retire its
+                // owning root cleanly
                 // so neither a hole nor an L0 overlap remains on this frame.
-                if (pu.urgentRdEdge() && pu.parentTieredKey() != PyramidResidencyCache.NO_PARENT
+                if (pu.urgentRdEdge()
+                        && pu.parentTieredKey() != PyramidResidencyCache.NO_PARENT
                         && cache.isResident(pu.parentTieredKey())) {
-                    retireOwningRootInCache(pu.parentTieredKey(), plan.retireReadyFrame(), rollbackRetires);
+                    retireOwningRootInCache(
+                            pu.parentTieredKey(), plan.retireReadyFrame(), rollbackRetires);
                 }
             }
         }
@@ -633,13 +720,15 @@ public final class NestedMonotoneResidencyController {
 
         long[] unhideArr = toLongArray(rollbackUnhides);
         long[] retireArr = toLongArray(rollbackRetires);
-        CutSetDelta rollbackDelta = new CutSetDelta(
-                frameIndex, worldEpoch, List.of(), EMPTY_LONGS, unhideArr, retireArr);
+        CutSetDelta rollbackDelta =
+                new CutSetDelta(
+                        frameIndex, worldEpoch, List.of(), EMPTY_LONGS, unhideArr, retireArr);
         arenaPort.applyDelta(rollbackDelta);
         return true;
     }
 
-    private void retireOwningRootInCache(long nodeTieredKey, long retireReadyFrame, Set<Long> rollbackRetires) {
+    private void retireOwningRootInCache(
+            long nodeTieredKey, long retireReadyFrame, Set<Long> rollbackRetires) {
         PyramidResidencyCache.NodeEntry cur = cache.entry(nodeTieredKey);
         if (cur == null) {
             return;

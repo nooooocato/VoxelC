@@ -17,51 +17,97 @@ import java.util.UUID;
 
 /**
  * JDK 25 JEP 458 sibling CLI handler for {@code frame-audit}, {@code probe}, {@code e2a-plan},
- * {@code semantic-probe}, {@code watertight-probe}, {@code p33-probe}, and {@code e2a-run}.
- * Heavy pixel-XRay semantic &amp; P3.3 visual probes live in {@link VisualOracleProbes}; shared
+ * {@code semantic-probe}, {@code watertight-probe}, {@code p33-probe}, and {@code e2a-run}. Heavy
+ * pixel-XRay semantic &amp; P3.3 visual probes live in {@link VisualOracleProbes}; shared
  * parsing/process/hashing helpers live in {@link CliSupport}.
  */
 public final class ProbeCommand {
 
-    record SemanticOutcome(boolean passed, String json) {
-    }
+    record SemanticOutcome(boolean passed, String json) {}
 
-    /** Canonical scene IDs for {@code runWatertightFiveSceneSuite} and {@code --scene} filtering. */
-    private static final List<String> ALL_WATERTIGHT_SCENES = List.of(
-            "submergedSeafloor", "cliffRims", "highAltitudeTurn", "lodWaterSeam", "unloadedFrontier");
+    /**
+     * Canonical scene IDs for {@code runWatertightFiveSceneSuite} and {@code --scene} filtering.
+     */
+    private static final List<String> ALL_WATERTIGHT_SCENES =
+            List.of(
+                    "submergedSeafloor",
+                    "cliffRims",
+                    "highAltitudeTurn",
+                    "lodWaterSeam",
+                    "unloadedFrontier");
 
-    private static final Set<String> KNOWN_TOP_DIRS = Set.of(
-            "voxelc-api", "voxelc-schema", "voxelc-lod", "voxelc-texture", "voxelc-shader-compiler",
-            "voxelc-core", "voxelc-adapter", "voxelc-agent", "voxelc-debug-core", "voxelc-debug-fabric",
-            "kratos", "scripts", "tools", "config", "gradle", "research");
+    private static final Set<String> KNOWN_TOP_DIRS =
+            Set.of(
+                    "voxelc-api",
+                    "voxelc-schema",
+                    "voxelc-lod",
+                    "voxelc-texture",
+                    "voxelc-shader-compiler",
+                    "voxelc-core",
+                    "voxelc-adapter",
+                    "voxelc-agent",
+                    "voxelc-debug-core",
+                    "voxelc-debug-fabric",
+                    "kratos",
+                    "scripts",
+                    "tools",
+                    "config",
+                    "gradle",
+                    "research");
 
-    private static final List<String> RENDER_LANE_PREFIXES = List.of(
-            "voxelc-schema/src/main/", "voxelc-lod/src/main/",
-            "voxelc-core/src/main/", "voxelc-adapter/src/client/",
-            "voxelc-debug-core/src/main/", "voxelc-debug-fabric/src/client/",
-            "tools/");
+    private static final List<String> RENDER_LANE_PREFIXES =
+            List.of(
+                    "voxelc-schema/src/main/",
+                    "voxelc-lod/src/main/",
+                    "voxelc-core/src/main/",
+                    "voxelc-adapter/src/client/",
+                    "voxelc-debug-core/src/main/",
+                    "voxelc-debug-fabric/src/client/",
+                    "tools/");
 
-    private static final List<String> PERF_LANE_MARKERS = List.of(
-            "voxelc-lod/src/main/java/dev/voxelc/lod/control/",
-            "voxelc-lod/src/main/java/dev/voxelc/lod/storage/",
-            "Streaming", "Visibility", "Residency", "Vclod", "Arena", "MacroCell", "MacroSection",
-            "Snapshot", "TerrainCoordinator", "SubchunkSource", "LodParameter", "RingStagingBelt",
-            "E2aLive", "Pyramid", "CutSet", "LodDesired", "DualWatermark", "Rollup", "Downsampler");
+    private static final List<String> PERF_LANE_MARKERS =
+            List.of(
+                    "voxelc-lod/src/main/java/dev/voxelc/lod/control/",
+                    "voxelc-lod/src/main/java/dev/voxelc/lod/storage/",
+                    "Streaming",
+                    "Visibility",
+                    "Residency",
+                    "Vclod",
+                    "Arena",
+                    "MacroCell",
+                    "MacroSection",
+                    "Snapshot",
+                    "TerrainCoordinator",
+                    "SubchunkSource",
+                    "LodParameter",
+                    "RingStagingBelt",
+                    "E2aLive",
+                    "Pyramid",
+                    "CutSet",
+                    "LodDesired",
+                    "DualWatermark",
+                    "Rollup",
+                    "Downsampler");
 
-    private ProbeCommand() {
-    }
+    private ProbeCommand() {}
 
-    /** Executes single-frame VRAM + full-screen {@code VIS_BUFFER} + {@code R0_xz} transition-band audit. */
-    static int handleFrameAudit(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
+    /**
+     * Executes single-frame VRAM + full-screen {@code VIS_BUFFER} + {@code R0_xz} transition-band
+     * audit.
+     */
+    static int handleFrameAudit(
+            HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
             throws Exception {
         String label = VoxelCDebugCli.parseStrOpt(args, "--label", "frame_audit");
         boolean strict = args.contains("--strict");
         boolean strict360 = args.contains("--strict360");
         boolean xrayFirst = args.contains("--xray-first");
-        String body = strict360
-                ? "{\"label\":" + VoxelCDebugCli.quote(label) + ",\"strict360\":true}"
-                : "{\"label\":" + VoxelCDebugCli.quote(label) + "}";
-        HttpResponse<String> res = VoxelCDebugCli.post(http, port, "/api/inspect/frame-audit", body, 65);
+        String body =
+                strict360
+                        ? "{\"label\":" + VoxelCDebugCli.quote(label) + ",\"strict360\":true}"
+                        : "{\"label\":" + VoxelCDebugCli.quote(label) + "}";
+        HttpResponse<String> res =
+                VoxelCDebugCli.post(http, port, "/api/inspect/frame-audit", body, 65);
         String resp = res.body() == null ? "" : res.body();
         out.println(resp);
         boolean ok = res.statusCode() == 200 && !resp.contains("\"ok\":false");
@@ -76,12 +122,15 @@ public final class ProbeCommand {
             if (sx >= 0 && sy >= 0) {
                 int w = Math.max(1, VoxelCDebugCli.extractInt(resp, "viewportWidth", 1280));
                 int h = Math.max(1, VoxelCDebugCli.extractInt(resp, "viewportHeight", 720));
-                // sampleX/sampleY/centerX/centerY from frame-audit are already in native viewport coordinates.
-                out.println("{\"autoXray\":" + inspectPixelRaw(http, port, sx, sy, w, h, false) + "}");
+                // sampleX/sampleY/centerX/centerY from frame-audit are already in native viewport
+                // coordinates.
+                out.println(
+                        "{\"autoXray\":" + inspectPixelRaw(http, port, sx, sy, w, h, false) + "}");
             }
         }
         if (!ok || (strict && !passed)) {
-            err.println("[FRAME_AUDIT_FAILED] Full-screen VRAM / transition-band audit detected defects");
+            err.println(
+                    "[FRAME_AUDIT_FAILED] Full-screen VRAM / transition-band audit detected defects");
             return 1;
         }
         return 0;
@@ -92,16 +141,18 @@ public final class ProbeCommand {
         return VoxelCDebugCli.post(http, port, "/api/inspect/frame-audit", body, 65).body();
     }
 
-    static int handleProbe(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
+    static int handleProbe(
+            HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
             throws Exception {
         String body = buildProbeBody(args);
         HttpResponse<String> res = VoxelCDebugCli.post(http, port, "/api/capture/probe", body, 65);
         String resp = res.body() == null ? "" : res.body();
         out.println(resp);
-        boolean ok = res.statusCode() == 200
-                && !resp.contains("\"ok\":false")
-                && !resp.contains("\"passed\":false")
-                && VoxelCDebugCli.extractInt(resp, "vvlVoxelCErrorCount", 0) == 0;
+        boolean ok =
+                res.statusCode() == 200
+                        && !resp.contains("\"ok\":false")
+                        && !resp.contains("\"passed\":false")
+                        && VoxelCDebugCli.extractInt(resp, "vvlVoxelCErrorCount", 0) == 0;
         if (!ok) {
             err.println("[PROBE_FAILED] Temporal probe failed or reported VoxelC VVL errors");
             return 1;
@@ -109,7 +160,8 @@ public final class ProbeCommand {
         return 0;
     }
 
-    static int handleE2aPlan(Path repoRoot, List<String> args, PrintStream out, PrintStream err) throws Exception {
+    static int handleE2aPlan(Path repoRoot, List<String> args, PrintStream out, PrintStream err)
+            throws Exception {
         List<String> explicitPaths = new ArrayList<>();
         boolean hasFilesOpt = false;
         for (int i = 0; i < args.size(); i++) {
@@ -129,9 +181,11 @@ public final class ProbeCommand {
             err.println("Usage: e2a-plan [--base <sha>] [--files <path1,path2|path1 path2...>]");
             return 2;
         }
-        List<String> paths = hasFilesOpt
-                ? explicitPaths
-                : gitChangedPaths(repoRoot, VoxelCDebugCli.parseStrOpt(args, "--base", "HEAD~1"));
+        List<String> paths =
+                hasFilesOpt
+                        ? explicitPaths
+                        : gitChangedPaths(
+                                repoRoot, VoxelCDebugCli.parseStrOpt(args, "--base", "HEAD~1"));
         out.println(classifyChangedPaths(paths));
         return 0;
     }
@@ -148,7 +202,9 @@ public final class ProbeCommand {
     }
 
     private static boolean isUnknownTopLevelArea(String normalizedPath) {
-        if (normalizedPath.equals("..") || normalizedPath.startsWith("../") || normalizedPath.contains("/../")) {
+        if (normalizedPath.equals("..")
+                || normalizedPath.startsWith("../")
+                || normalizedPath.contains("/../")) {
             return true;
         }
         int slashIdx = normalizedPath.indexOf('/');
@@ -162,7 +218,10 @@ public final class ProbeCommand {
         return !KNOWN_TOP_DIRS.contains(topDir);
     }
 
-    /** Deterministically classifies changed file paths into mandatory 4-lane E2A verification tiers (fail-closed). */
+    /**
+     * Deterministically classifies changed file paths into mandatory 4-lane E2A verification tiers
+     * (fail-closed).
+     */
     public static String classifyChangedPaths(List<String> rawPaths) {
         boolean tA = false, tB = false, tC = false, tP = false, unknownArea = false;
         for (String p : rawPaths) {
@@ -181,18 +240,28 @@ public final class ProbeCommand {
                 tP = true;
                 continue;
             }
-            if (n.contains("/src/test/") || n.contains("/src/testFixtures/")
-                    || n.endsWith(".md") || n.startsWith("kratos/") || n.startsWith(".agents/")) {
+            if (n.contains("/src/test/")
+                    || n.contains("/src/testFixtures/")
+                    || n.endsWith(".md")
+                    || n.startsWith("kratos/")
+                    || n.startsWith(".agents/")) {
                 continue;
             }
-            if (n.contains("VulkanSync2") || n.contains("RenderGraph") || n.contains("ResourceState")
-                    || n.contains("ViewportResourceSet") || n.contains("VulkanFrameExecutor")
-                    || n.contains("RingStagingBelt") || n.contains("DynamicQuadRing")
-                    || n.contains("StagingSlab") || n.contains("CaptureCommandSink") || n.contains("visBuffer")) {
+            if (n.contains("VulkanSync2")
+                    || n.contains("RenderGraph")
+                    || n.contains("ResourceState")
+                    || n.contains("ViewportResourceSet")
+                    || n.contains("VulkanFrameExecutor")
+                    || n.contains("RingStagingBelt")
+                    || n.contains("DynamicQuadRing")
+                    || n.contains("StagingSlab")
+                    || n.contains("CaptureCommandSink")
+                    || n.contains("visBuffer")) {
                 tC = true;
                 tB = true;
                 tA = true;
-            } else if (n.endsWith(".slang") || RENDER_LANE_PREFIXES.stream().anyMatch(n::startsWith)) {
+            } else if (n.endsWith(".slang")
+                    || RENDER_LANE_PREFIXES.stream().anyMatch(n::startsWith)) {
                 tB = true;
                 tA = true;
             } else if (n.startsWith("voxelc-shader-compiler/src/main/")) {
@@ -218,28 +287,45 @@ public final class ProbeCommand {
             }
             if (tC) {
                 lanes.add("\"T-C\"");
-                cmds.add("\"node ./scripts/run-gradle.mjs :voxelc-adapter:runClientSyncVal \\\"-Dvoxelc.automation=true\\\"\"");
+                cmds.add(
+                        "\"node ./scripts/run-gradle.mjs :voxelc-adapter:runClientSyncVal \\\"-Dvoxelc.automation=true\\\"\"");
             }
             if (tP) {
                 lanes.add("\"T-P\"");
                 cmds.add("\"npm run debug:cli -- e2a-live --mode warm\"");
             }
         }
-        return "{\"changedCount\":" + rawPaths.size()
-                + ",\"unknownAreaTriggered\":" + unknownArea
-                + ",\"T-A\":" + tA + ",\"T-B\":" + tB + ",\"T-C\":" + tC + ",\"T-P\":" + tP
-                + ",\"lanes\":[" + String.join(",", lanes) + "]"
-                + ",\"recommendedCommands\":[" + String.join(",", cmds) + "]}";
+        return "{\"changedCount\":"
+                + rawPaths.size()
+                + ",\"unknownAreaTriggered\":"
+                + unknownArea
+                + ",\"T-A\":"
+                + tA
+                + ",\"T-B\":"
+                + tB
+                + ",\"T-C\":"
+                + tC
+                + ",\"T-P\":"
+                + tP
+                + ",\"lanes\":["
+                + String.join(",", lanes)
+                + "]"
+                + ",\"recommendedCommands\":["
+                + String.join(",", cmds)
+                + "]}";
     }
 
     /**
      * Runs live semantic visual &amp; material oracles ({@code B1} ocean cross-ring height/color,
      * {@code B2} canopy leaf saturation / zero water-UV animation / {@code +Y} luma parity, and
-     * {@code B3} stained glass {@code 130–150m} color continuity) using existing automation endpoints.
+     * {@code B3} stained glass {@code 130–150m} color continuity) using existing automation
+     * endpoints.
      */
     static int handleSemanticProbe(
-            HttpClient http, int port, List<String> args, PrintStream out, PrintStream err) throws Exception {
-        String which = VoxelCDebugCli.parseStrOpt(args, "--oracles", "B1,B2,B3").toUpperCase(Locale.ROOT);
+            HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
+            throws Exception {
+        String which =
+                VoxelCDebugCli.parseStrOpt(args, "--oracles", "B1,B2,B3").toUpperCase(Locale.ROOT);
         boolean reportOnly = args.contains("--report-only");
         boolean all = which.contains("ALL");
         boolean runB1 = all || which.contains("B1");
@@ -247,24 +333,45 @@ public final class ProbeCommand {
         boolean runB3 = all || which.contains("B3");
         boolean runSprintFov = all || which.contains("SPRINT_FOV") || which.contains("SPRINTFOV");
         boolean runCaveBfs = all || which.contains("CAVE_BFS") || which.contains("UNDER_ROOF");
-        boolean runBaseAlbedo = all || which.contains("BASE_ALBEDO") || which.contains("BASEALBEDO");
-        boolean runSteepSlope = all || which.contains("STEEP_SLOPE") || which.contains("STEEPSLOPE");
-        boolean runBackwardFlight = all || which.contains("BACKWARD_FLIGHT") || which.contains("BACKWARDFLIGHT");
-        boolean runColdBackward = all || which.contains("COLD_BACKWARD_FRONTIER") || which.contains("COLDBACKWARDFRONTIER");
-        boolean runColdRandom = which.contains("COLD_RANDOM_FLIGHT") || which.contains("COLDRANDOMFLIGHT");
-        boolean runRadialLoad = all || which.contains("RADIAL_LOAD") || which.contains("RADIALLOAD");
+        boolean runBaseAlbedo =
+                all || which.contains("BASE_ALBEDO") || which.contains("BASEALBEDO");
+        boolean runSteepSlope =
+                all || which.contains("STEEP_SLOPE") || which.contains("STEEPSLOPE");
+        boolean runBackwardFlight =
+                all || which.contains("BACKWARD_FLIGHT") || which.contains("BACKWARDFLIGHT");
+        boolean runColdBackward =
+                all
+                        || which.contains("COLD_BACKWARD_FRONTIER")
+                        || which.contains("COLDBACKWARDFRONTIER");
+        boolean runColdRandom =
+                which.contains("COLD_RANDOM_FLIGHT") || which.contains("COLDRANDOMFLIGHT");
+        boolean runRadialLoad =
+                all || which.contains("RADIAL_LOAD") || which.contains("RADIALLOAD");
         boolean hasExplicitOrigin = !VoxelCDebugCli.parseStrOpt(args, "--origin", "").isBlank();
-        double[] coldOrigin = ColdFrontierAndFlightCommand.parseOriginOpt(args, new double[]{
-                ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_X,
-                ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_Y,
-                ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_Z});
-        double coldSpeedMps = parseDoubleOpt(args, "--speed-mps",
-                runColdRandom && !runColdBackward ? ColdRandomFlightOracle.DEFAULT_SPEED_MPS
-                        : ColdFrontierAndFlightCommand.DEFAULT_COLD_SPEED_MPS);
-        double coldDurationSec = parseDoubleOpt(args, "--duration-sec",
-                runColdRandom && !runColdBackward ? ColdRandomFlightOracle.DEFAULT_DURATION_SEC
-                        : ColdFrontierAndFlightCommand.DEFAULT_COLD_DURATION_SEC);
-        long randomSeed = ColdRandomFlightOracle.parseSeedOpt(args, ColdRandomFlightOracle.DEFAULT_SEED);
+        double[] coldOrigin =
+                ColdFrontierAndFlightCommand.parseOriginOpt(
+                        args,
+                        new double[] {
+                            ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_X,
+                            ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_Y,
+                            ColdFrontierAndFlightCommand.DEFAULT_ORIGIN_Z
+                        });
+        double coldSpeedMps =
+                parseDoubleOpt(
+                        args,
+                        "--speed-mps",
+                        runColdRandom && !runColdBackward
+                                ? ColdRandomFlightOracle.DEFAULT_SPEED_MPS
+                                : ColdFrontierAndFlightCommand.DEFAULT_COLD_SPEED_MPS);
+        double coldDurationSec =
+                parseDoubleOpt(
+                        args,
+                        "--duration-sec",
+                        runColdRandom && !runColdBackward
+                                ? ColdRandomFlightOracle.DEFAULT_DURATION_SEC
+                                : ColdFrontierAndFlightCommand.DEFAULT_COLD_DURATION_SEC);
+        long randomSeed =
+                ColdRandomFlightOracle.parseSeedOpt(args, ColdRandomFlightOracle.DEFAULT_SEED);
         String b1Json = "{\"id\":\"B1\",\"skipped\":true,\"passed\":true}";
         String b2Json = "{\"id\":\"B2\",\"skipped\":true,\"passed\":true}";
         String b3Json = "{\"id\":\"B3\",\"skipped\":true,\"passed\":true}";
@@ -273,11 +380,17 @@ public final class ProbeCommand {
         String albedoJson = "{\"id\":\"BASE_ALBEDO\",\"skipped\":true,\"passed\":true}";
         String slopeJson = "{\"id\":\"STEEP_SLOPE\",\"skipped\":true,\"passed\":true}";
         String backwardJson = "{\"id\":\"BACKWARD_FLIGHT\",\"skipped\":true,\"passed\":true}";
-        String coldBackwardJson = "{\"id\":\"COLD_BACKWARD_FRONTIER\",\"skipped\":true,\"passed\":true}";
+        String coldBackwardJson =
+                "{\"id\":\"COLD_BACKWARD_FRONTIER\",\"skipped\":true,\"passed\":true}";
         String coldRandomJson = "{\"id\":\"COLD_RANDOM_FLIGHT\",\"skipped\":true,\"passed\":true}";
         String radialLoadJson = "{\"id\":\"RADIAL_LOAD\",\"skipped\":true,\"passed\":true}";
         boolean b1Ok = true, b2Ok = true, b3Ok = true;
-        boolean sprintOk = true, caveOk = true, albedoOk = true, slopeOk = true, backwardOk = true, coldBackwardOk = true;
+        boolean sprintOk = true,
+                caveOk = true,
+                albedoOk = true,
+                slopeOk = true,
+                backwardOk = true,
+                coldBackwardOk = true;
         boolean coldRandomOk = true, radialLoadOk = true;
         String initStatus = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
         int liveW = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportWidth", 1280));
@@ -289,16 +402,23 @@ public final class ProbeCommand {
         int prevMaxFrustum = 128;
         try {
             String cfgBody = VoxelCDebugCli.get(http, port, "/api/config", 10).body();
-            prevClipmapMaxLod = Math.max(0, VoxelCDebugCli.extractInt(cfgBody, "clipmapMaxLod", policyMaxLod));
-            prevMaxFrustum = Math.max(2, VoxelCDebugCli.extractInt(cfgBody, "maxFrustumDistance", 128));
+            prevClipmapMaxLod =
+                    Math.max(0, VoxelCDebugCli.extractInt(cfgBody, "clipmapMaxLod", policyMaxLod));
+            prevMaxFrustum =
+                    Math.max(2, VoxelCDebugCli.extractInt(cfgBody, "maxFrustumDistance", 128));
         } catch (Exception _) {
             // Keep policyMaxLod / 128 defaults
         }
         try {
             if (runB1 || runB2 || runBaseAlbedo) {
-                VoxelCDebugCli.post(http, port, "/api/config",
-                        "{\"clipmapMaxLod\":" + policyMaxLod
-                                + ",\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
+                VoxelCDebugCli.post(
+                        http,
+                        port,
+                        "/api/config",
+                        "{\"clipmapMaxLod\":"
+                                + policyMaxLod
+                                + ",\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}",
+                        15);
                 VisualOracleProbes.warmHorizonCorridor(http, port, rdChunks, liveW, liveH);
             }
             if (runB1) {
@@ -307,59 +427,83 @@ public final class ProbeCommand {
                 b1Json = r.json();
             }
             if (runB2) {
-                SemanticOutcome r = VisualOracleProbes.runB2CanopyProbe(http, port, liveW, liveH, r0Xz);
+                SemanticOutcome r =
+                        VisualOracleProbes.runB2CanopyProbe(http, port, liveW, liveH, r0Xz);
                 b2Ok = r.passed();
                 b2Json = r.json();
             }
             if (runB3) {
-                SemanticOutcome r = VisualOracleProbes.runB3StainedGlassProbe(http, port, liveW, liveH);
+                SemanticOutcome r =
+                        VisualOracleProbes.runB3StainedGlassProbe(http, port, liveW, liveH);
                 b3Ok = r.passed();
                 b3Json = r.json();
             }
             if (runSprintFov) {
-                SemanticOutcome r = VisualOracleProbes.runSprintFovChurnProbe(http, port, liveW, liveH, reportOnly);
+                SemanticOutcome r =
+                        VisualOracleProbes.runSprintFovChurnProbe(
+                                http, port, liveW, liveH, reportOnly);
                 sprintOk = r.passed();
                 sprintJson = r.json();
             }
             if (runCaveBfs) {
-                SemanticOutcome r = VisualOracleProbes.runUnderRoofCaveBfsLeakProbe(http, port, liveW, liveH, reportOnly);
+                SemanticOutcome r =
+                        VisualOracleProbes.runUnderRoofCaveBfsLeakProbe(
+                                http, port, liveW, liveH, reportOnly);
                 caveOk = r.passed();
                 caveJson = r.json();
             }
             if (runBaseAlbedo) {
-                SemanticOutcome r = VisualOracleProbes.runCleanBaseAlbedoSeamProbe(
-                        http, port, liveW, liveH, r0Xz, reportOnly);
+                SemanticOutcome r =
+                        VisualOracleProbes.runCleanBaseAlbedoSeamProbe(
+                                http, port, liveW, liveH, r0Xz, reportOnly);
                 albedoOk = r.passed();
                 albedoJson = r.json();
             }
             if (runSteepSlope) {
-                SemanticOutcome r = VisualOracleProbes.runSteepSlopeCrossLodSeamProbe(
-                        http, port, liveW, liveH, r0Xz, reportOnly);
+                SemanticOutcome r =
+                        VisualOracleProbes.runSteepSlopeCrossLodSeamProbe(
+                                http, port, liveW, liveH, r0Xz, reportOnly);
                 slopeOk = r.passed();
                 slopeJson = r.json();
             }
             if (runBackwardFlight) {
-                SemanticOutcome r = VisualOracleProbes.runBackwardFlightProbe(
-                        http, port, liveW, liveH, reportOnly);
+                SemanticOutcome r =
+                        VisualOracleProbes.runBackwardFlightProbe(
+                                http, port, liveW, liveH, reportOnly);
                 backwardOk = r.passed();
                 backwardJson = r.json();
             }
             if (runColdBackward) {
-                SemanticOutcome r = ColdFrontierAndFlightCommand.runColdBackwardFrontierProbe(
-                        http, port, coldOrigin, coldSpeedMps, coldDurationSec, reportOnly, 100L);
+                SemanticOutcome r =
+                        ColdFrontierAndFlightCommand.runColdBackwardFrontierProbe(
+                                http,
+                                port,
+                                coldOrigin,
+                                coldSpeedMps,
+                                coldDurationSec,
+                                reportOnly,
+                                100L);
                 coldBackwardOk = r.passed();
                 coldBackwardJson = r.json();
             }
             if (runColdRandom) {
-                SemanticOutcome r = ColdRandomFlightOracle.runColdRandomFlightProbe(
-                        http, port, randomSeed, hasExplicitOrigin ? coldOrigin : null,
-                        coldSpeedMps, coldDurationSec, reportOnly, 100L);
+                SemanticOutcome r =
+                        ColdRandomFlightOracle.runColdRandomFlightProbe(
+                                http,
+                                port,
+                                randomSeed,
+                                hasExplicitOrigin ? coldOrigin : null,
+                                coldSpeedMps,
+                                coldDurationSec,
+                                reportOnly,
+                                100L);
                 coldRandomOk = r.passed();
                 coldRandomJson = r.json();
             }
             if (runRadialLoad) {
-                SemanticOutcome r = ColdFrontierAndFlightCommand.runRadialLoadOrderProbe(
-                        http, port, coldOrigin, rdChunks, reportOnly, 150L);
+                SemanticOutcome r =
+                        ColdFrontierAndFlightCommand.runRadialLoadOrderProbe(
+                                http, port, coldOrigin, rdChunks, reportOnly, 150L);
                 radialLoadOk = r.passed();
                 radialLoadJson = r.json();
             }
@@ -367,24 +511,63 @@ public final class ProbeCommand {
             VisualOracleProbes.safeCommand(http, port, "fill 110 259 -2 146 263 18 air");
             VisualOracleProbes.safeCommand(http, port, "fill 0 259 0 11 270 11 air");
             try {
-                VoxelCDebugCli.post(http, port, "/api/config",
-                        "{\"clipmapMaxLod\":" + prevClipmapMaxLod
+                VoxelCDebugCli.post(
+                        http,
+                        port,
+                        "/api/config",
+                        "{\"clipmapMaxLod\":"
+                                + prevClipmapMaxLod
                                 + ",\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"microLodScale\":1.0,"
-                                + "\"maxFrustumDistance\":" + prevMaxFrustum + "}", 15);
+                                + "\"maxFrustumDistance\":"
+                                + prevMaxFrustum
+                                + "}",
+                        15);
             } catch (Exception _) {
                 // Best effort config restoration
             }
         }
-        boolean passed = b1Ok && b2Ok && b3Ok && sprintOk && caveOk && albedoOk && slopeOk
-                && backwardOk && coldBackwardOk && coldRandomOk && radialLoadOk;
-        String resp = "{\"ok\":" + passed + ",\"passed\":" + passed + ",\"reportOnly\":" + reportOnly
-                + ",\"B1\":" + b1Json + ",\"B2\":" + b2Json + ",\"B3\":" + b3Json
-                + ",\"SPRINT_FOV\":" + sprintJson + ",\"CAVE_BFS\":" + caveJson
-                + ",\"BASE_ALBEDO\":" + albedoJson + ",\"STEEP_SLOPE\":" + slopeJson
-                + ",\"BACKWARD_FLIGHT\":" + backwardJson
-                + ",\"COLD_BACKWARD_FRONTIER\":" + coldBackwardJson
-                + ",\"COLD_RANDOM_FLIGHT\":" + coldRandomJson
-                + ",\"RADIAL_LOAD\":" + radialLoadJson + "}";
+        boolean passed =
+                b1Ok
+                        && b2Ok
+                        && b3Ok
+                        && sprintOk
+                        && caveOk
+                        && albedoOk
+                        && slopeOk
+                        && backwardOk
+                        && coldBackwardOk
+                        && coldRandomOk
+                        && radialLoadOk;
+        String resp =
+                "{\"ok\":"
+                        + passed
+                        + ",\"passed\":"
+                        + passed
+                        + ",\"reportOnly\":"
+                        + reportOnly
+                        + ",\"B1\":"
+                        + b1Json
+                        + ",\"B2\":"
+                        + b2Json
+                        + ",\"B3\":"
+                        + b3Json
+                        + ",\"SPRINT_FOV\":"
+                        + sprintJson
+                        + ",\"CAVE_BFS\":"
+                        + caveJson
+                        + ",\"BASE_ALBEDO\":"
+                        + albedoJson
+                        + ",\"STEEP_SLOPE\":"
+                        + slopeJson
+                        + ",\"BACKWARD_FLIGHT\":"
+                        + backwardJson
+                        + ",\"COLD_BACKWARD_FRONTIER\":"
+                        + coldBackwardJson
+                        + ",\"COLD_RANDOM_FLIGHT\":"
+                        + coldRandomJson
+                        + ",\"RADIAL_LOAD\":"
+                        + radialLoadJson
+                        + "}";
         out.println(resp);
         if (!passed) {
             err.println("[SEMANTIC_PROBE_FAILED] One or more semantic visual oracles failed");
@@ -394,8 +577,9 @@ public final class ProbeCommand {
     }
 
     /**
-     * Parses a comma-separated {@code --scene} filter into canonical scene names (empty set = all 5 scenes).
-     * Accepts short letters ({@code a..e}), aliases ({@code seafloor,cliff,turn,water,frontier}), or exact names.
+     * Parses a comma-separated {@code --scene} filter into canonical scene names (empty set = all 5
+     * scenes). Accepts short letters ({@code a..e}), aliases ({@code
+     * seafloor,cliff,turn,water,frontier}), or exact names.
      */
     public static Set<String> parseSceneFilter(String raw) {
         if (raw == null || raw.isBlank()) {
@@ -407,47 +591,62 @@ public final class ProbeCommand {
             if (tok.isEmpty() || "all".equals(tok)) {
                 return Set.of();
             }
-            String canonical = switch (tok) {
-                case "a", "seafloor", "submerged", "submergedseafloor" -> "submergedSeafloor";
-                case "b", "cliff", "cliffs", "rims", "cliffrims" -> "cliffRims";
-                case "c", "turn", "highalt", "rotation", "highaltitudeturn" -> "highAltitudeTurn";
-                case "d", "water", "seam", "waterseam", "lodwaterseam" -> "lodWaterSeam";
-                case "e", "frontier", "unloaded", "horizon", "unloadedfrontier" -> "unloadedFrontier";
-                default -> throw new IllegalArgumentException(
-                        "Unknown --scene value '" + part.trim()
-                                + "' (expected seafloor|cliff|turn|water|frontier or a..e)");
-            };
+            String canonical =
+                    switch (tok) {
+                        case "a", "seafloor", "submerged", "submergedseafloor" ->
+                                "submergedSeafloor";
+                        case "b", "cliff", "cliffs", "rims", "cliffrims" -> "cliffRims";
+                        case "c", "turn", "highalt", "rotation", "highaltitudeturn" ->
+                                "highAltitudeTurn";
+                        case "d", "water", "seam", "waterseam", "lodwaterseam" -> "lodWaterSeam";
+                        case "e", "frontier", "unloaded", "horizon", "unloadedfrontier" ->
+                                "unloadedFrontier";
+                        default ->
+                                throw new IllegalArgumentException(
+                                        "Unknown --scene value '"
+                                                + part.trim()
+                                                + "' (expected seafloor|cliff|turn|water|frontier or a..e)");
+                    };
             selected.add(canonical);
         }
         return Set.copyOf(selected);
     }
 
     /**
-     * Runs the 5 mandatory {@code U1-0} Watertight &amp; Seam Oracles:
-     * (a) submerged seafloor, (b) cliff rims &amp; black rim walls, (c) high-altitude fast yaw/pitch turn,
-     * (d) {@code LOD 0 <-> LOD 1} shallow-sand &amp; deep-ocean water seams, and (e) unloaded horizon frontier.
+     * Runs the 5 mandatory {@code U1-0} Watertight &amp; Seam Oracles: (a) submerged seafloor, (b)
+     * cliff rims &amp; black rim walls, (c) high-altitude fast yaw/pitch turn, (d) {@code LOD 0 <->
+     * LOD 1} shallow-sand &amp; deep-ocean water seams, and (e) unloaded horizon frontier.
      */
     static int handleWatertightProbe(
-            HttpClient http, int port, List<String> args, PrintStream out, PrintStream err) throws Exception {
+            HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
+            throws Exception {
         String initStatus = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
         int liveW = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportWidth", 1280));
         int liveH = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportHeight", 720));
         int rdChunks = Math.max(2, VoxelCDebugCli.extractInt(initStatus, "renderDistance", 12));
         Set<String> sceneFilter = parseSceneFilter(VoxelCDebugCli.parseStrOpt(args, "--scene", ""));
         boolean failFast = !args.contains("--no-fail-fast");
-        SemanticOutcome outcome = runWatertightFiveSceneSuite(
-                http, port, liveW, liveH, rdChunks, sceneFilter, failFast);
+        SemanticOutcome outcome =
+                runWatertightFiveSceneSuite(
+                        http, port, liveW, liveH, rdChunks, sceneFilter, failFast);
         out.println(outcome.json());
         if (!outcome.passed()) {
-            err.println("[WATERTIGHT_PROBE_FAILED] One or more U1 5-scene watertight/seam oracles failed");
+            err.println(
+                    "[WATERTIGHT_PROBE_FAILED] One or more U1 5-scene watertight/seam oracles failed");
             return 1;
         }
         return 0;
     }
 
     private static SemanticOutcome runWatertightFiveSceneSuite(
-            HttpClient http, int port, int liveW, int liveH, int rdChunks,
-            Set<String> sceneFilter, boolean failFast) throws Exception {
+            HttpClient http,
+            int port,
+            int liveW,
+            int liveH,
+            int rdChunks,
+            Set<String> sceneFilter,
+            boolean failFast)
+            throws Exception {
         double r0Xz = rdChunks * 16.0 + 16.0;
         boolean runAll = sceneFilter == null || sceneFilter.isEmpty();
         boolean allOk = true;
@@ -467,7 +666,8 @@ public final class ProbeCommand {
             long seafloorSettleMs = rdChunks >= 24 ? 60_000L : 15_000L;
             setPoseOnly(http, port, -95.0, 54.0, -135.0, 145.0, 35.0, false);
             waitForPendingZero(http, port, seafloorSettleMs);
-            VisualOracleProbes.waitUntilLodZeroLoaded(http, port, 640, 620, liveW, liveH, Math.min(8_000L, seafloorSettleMs));
+            VisualOracleProbes.waitUntilLodZeroLoaded(
+                    http, port, 640, 620, liveW, liveH, Math.min(8_000L, seafloorSettleMs));
             lockPoseAndSteady(http, port, -95.0, 54.0, -135.0, 145.0, 35.0, true);
             String seafloorAudit = runFrameAudit(http, port, "u1_seafloor");
             boolean ok = isWatertightAuditClean(seafloorAudit, 5_000, false);
@@ -501,37 +701,54 @@ public final class ProbeCommand {
         }
 
         if (!abortedEarly && (runAll || sceneFilter.contains("highAltitudeTurn"))) {
-            long altSettleMs = Math.max(12_000L, rdChunks >= 24 ? 90_000L : (rdChunks >= 12 ? 40_000L : 12_000L));
+            long altSettleMs =
+                    Math.max(
+                            12_000L,
+                            rdChunks >= 24 ? 90_000L : (rdChunks >= 12 ? 40_000L : 12_000L));
             setPoseOnly(http, port, 0.5, 280.0, 0.5, 0.0, 40.0, true);
             waitForPendingZero(http, port, altSettleMs);
             boolean probeOk = true;
             int rotHoles = 0;
             String turnProbeBody = "";
             if (liveW <= 1280 && liveH <= 720) {
-                String turnProbeReq = "{\"schema\":1,\"frames\":16,\"yawDegPerFrame\":8.0,\"pitchDegPerFrame\":-1.0,"
-                        + "\"moveVecPerFrame\":[0.0,0.0,0.0],\"settle\":\"steady\","
-                        + "\"oracles\":[\"abaFlicker\",\"rotationalHole\",\"flash\"],\"label\":\"u1_high_alt_turn\"}";
-                turnProbeBody = VoxelCDebugCli.post(http, port, "/api/capture/probe", turnProbeReq, 65).body();
+                String turnProbeReq =
+                        "{\"schema\":1,\"frames\":16,\"yawDegPerFrame\":8.0,\"pitchDegPerFrame\":-1.0,"
+                                + "\"moveVecPerFrame\":[0.0,0.0,0.0],\"settle\":\"steady\","
+                                + "\"oracles\":[\"abaFlicker\",\"rotationalHole\",\"flash\"],\"label\":\"u1_high_alt_turn\"}";
+                turnProbeBody =
+                        VoxelCDebugCli.post(http, port, "/api/capture/probe", turnProbeReq, 65)
+                                .body();
                 probeOk = isProbeOk(turnProbeBody);
                 rotHoles = VoxelCDebugCli.extractInt(turnProbeBody, "rotationalHoleCount", 0);
             } else {
-                for (double turnYaw : new double[]{90.0, 180.0, 270.0}) {
+                for (double turnYaw : new double[] {90.0, 180.0, 270.0}) {
                     setPoseOnly(http, port, 0.5, 280.0, 0.5, turnYaw, 40.0, true);
                     waitForPendingZero(http, port, altSettleMs);
                     String stepAudit = runFrameAudit(http, port, "u1_high_alt_yaw" + (int) turnYaw);
-                    rotHoles += Math.max(0, VoxelCDebugCli.extractInt(stepAudit, "interiorSkyHolePixelCount", 0));
+                    rotHoles +=
+                            Math.max(
+                                    0,
+                                    VoxelCDebugCli.extractInt(
+                                            stepAudit, "interiorSkyHolePixelCount", 0));
                     if (!isWatertightAuditClean(stepAudit, 5_000, false)) {
                         probeOk = false;
-                        logAuditFailure(http, port, System.err, "highAltitudeTurn_yaw" + (int) turnYaw, stepAudit, null);
+                        logAuditFailure(
+                                http,
+                                port,
+                                System.err,
+                                "highAltitudeTurn_yaw" + (int) turnYaw,
+                                stepAudit,
+                                null);
                     }
                 }
                 lockPoseAndSteady(http, port, 0.5, 280.0, 0.5, 0.0, 40.0, true);
             }
             String turnAudit = runFrameAudit(http, port, "u1_high_alt_turn");
-            boolean ok = probeOk && rotHoles == 0
-                    && isWatertightAuditClean(turnAudit, 5_000, false);
+            boolean ok =
+                    probeOk && rotHoles == 0 && isWatertightAuditClean(turnAudit, 5_000, false);
             if (!ok) {
-                logAuditFailure(http, port, System.err, "highAltitudeTurn", turnAudit, turnProbeBody);
+                logAuditFailure(
+                        http, port, System.err, "highAltitudeTurn", turnAudit, turnProbeBody);
             }
             executedScenes.add("highAltitudeTurn");
             sceneEntries.add("\"highAltitudeTurn\":" + ok);
@@ -546,14 +763,20 @@ public final class ProbeCommand {
                 VisualOracleProbes.warmHorizonCorridor(http, port, rdChunks, liveW, liveH);
                 horizonWarmed = true;
             }
-            SemanticOutcome waterSeamOut = VisualOracleProbes.runB1OceanProbe(http, port, liveW, liveH);
-            SemanticOutcome biomeSeamOut = VisualOracleProbes.runP33BiomeFidelity(http, port, liveW, liveH, r0Xz);
+            SemanticOutcome waterSeamOut =
+                    VisualOracleProbes.runB1OceanProbe(http, port, liveW, liveH);
+            SemanticOutcome biomeSeamOut =
+                    VisualOracleProbes.runP33BiomeFidelity(http, port, liveW, liveH, r0Xz);
             String seamAudit = runFrameAudit(http, port, "u1_lod_water_seam");
             setPoseOnly(http, port, 0.5, 130.0, 0.5, 145.0, 12.0, true);
             waitForPendingZero(http, port, 12_000L);
-            boolean pairwiseOk = runFrozenPairwiseSeamProbe(http, port, r0Xz, r0Xz * 2.0, System.err);
-            boolean ok = waterSeamOut.passed() && biomeSeamOut.passed()
-                    && isWatertightAuditClean(seamAudit, 10_000, true) && pairwiseOk;
+            boolean pairwiseOk =
+                    runFrozenPairwiseSeamProbe(http, port, r0Xz, r0Xz * 2.0, System.err);
+            boolean ok =
+                    waterSeamOut.passed()
+                            && biomeSeamOut.passed()
+                            && isWatertightAuditClean(seamAudit, 10_000, true)
+                            && pairwiseOk;
             if (!ok) {
                 logAuditFailure(http, port, System.err, "lodWaterSeam", seamAudit, null);
             }
@@ -571,7 +794,8 @@ public final class ProbeCommand {
             long frontierSettleMs = rdChunks >= 24 ? 60_000L : 15_000L;
             setPoseOnly(http, port, 2500.5, 140.0, 2500.5, 15.0, 16.0, false);
             waitForPendingZero(http, port, frontierSettleMs);
-            VisualOracleProbes.waitUntilLodZeroLoaded(http, port, 640, 560, liveW, liveH, Math.min(8_000L, frontierSettleMs));
+            VisualOracleProbes.waitUntilLodZeroLoaded(
+                    http, port, 640, 560, liveW, liveH, Math.min(8_000L, frontierSettleMs));
             lockPoseAndSteady(http, port, 2500.5, 140.0, 2500.5, 15.0, 16.0, true);
             String frontierAudit = runFrameAudit(http, port, "u1_unloaded_frontier");
             boolean ok = isWatertightAuditClean(frontierAudit, 5_000, false);
@@ -581,7 +805,8 @@ public final class ProbeCommand {
             executedScenes.add("unloadedFrontier");
             sceneEntries.add("\"unloadedFrontier\":" + ok);
             allOk &= ok;
-            // Restore player spawn near origin so level.dat is not stranded at 2500.5 for subsequent e2a-live runs.
+            // Restore player spawn near origin so level.dat is not stranded at 2500.5 for
+            // subsequent e2a-live runs.
             setPoseOnly(http, port, 0.5, 118.0, 0.5, 15.0, 16.0, false);
             CliSupport.awaitPoseDrain(http, port, 5_000L);
         } else {
@@ -589,21 +814,33 @@ public final class ProbeCommand {
         }
 
         boolean passed = !executedScenes.isEmpty() && allOk;
-        String json = String.format(Locale.ROOT,
-                "{\"id\":\"U1_WATERTIGHT_FIVE_SCENE\",\"passed\":%s,\"semanticOraclesRun\":true,"
-                        + "\"semanticOraclesPassed\":%s,\"rdChunks\":%d,\"abortedEarly\":%s,"
-                        + "\"executedScenes\":%s,\"skippedScenes\":%s,"
-                        + "\"scenes\":{%s},"
-                        + "\"waterSeam\":%s,\"terrainSeam\":%s}",
-                passed, passed, rdChunks, abortedEarly,
-                CliSupport.quoteStringList(executedScenes), CliSupport.quoteStringList(skippedScenes),
-                String.join(",", sceneEntries),
-                waterSeamJson, biomeSeamJson);
+        String json =
+                String.format(
+                        Locale.ROOT,
+                        "{\"id\":\"U1_WATERTIGHT_FIVE_SCENE\",\"passed\":%s,\"semanticOraclesRun\":true,"
+                                + "\"semanticOraclesPassed\":%s,\"rdChunks\":%d,\"abortedEarly\":%s,"
+                                + "\"executedScenes\":%s,\"skippedScenes\":%s,"
+                                + "\"scenes\":{%s},"
+                                + "\"waterSeam\":%s,\"terrainSeam\":%s}",
+                        passed,
+                        passed,
+                        rdChunks,
+                        abortedEarly,
+                        CliSupport.quoteStringList(executedScenes),
+                        CliSupport.quoteStringList(skippedScenes),
+                        String.join(",", sceneEntries),
+                        waterSeamJson,
+                        biomeSeamJson);
         return new SemanticOutcome(passed, json);
     }
 
     private static void logAuditFailure(
-            HttpClient http, int port, PrintStream err, String scene, String audit, String probeBody) {
+            HttpClient http,
+            int port,
+            PrintStream err,
+            String scene,
+            String audit,
+            String probeBody) {
         int terrainPx = VoxelCDebugCli.extractInt(audit, "terrainPixelCount", -1);
         int holes = VoxelCDebugCli.extractInt(audit, "interiorSkyHolePixelCount", -1);
         int moats = VoxelCDebugCli.extractInt(audit, "seamMoatSkyPixelCount", -1);
@@ -616,19 +853,38 @@ public final class ProbeCommand {
         int mixedCols = VoxelCDebugCli.extractInt(audit, "mixedLodColumnCount", 0);
         int ringMis = VoxelCDebugCli.extractInt(audit, "lodRingMismatchSlotCount", 0);
         int rdEvict = VoxelCDebugCli.extractInt(audit, "insideRdEvictedSectionCount", 0);
-        err.printf(Locale.ROOT,
+        err.printf(
+                Locale.ROOT,
                 "[WATERTIGHT_DETAIL] scene=%s ok=%s terrainPx=%d holePx=%d moatPx=%d rdMacroPx=%d black=%d missCols=%d zeroLight=%d disLod=%d staleL0=%d mixed=%d ringMis=%d rdEvict=%d",
-                scene, audit != null && audit.contains("\"ok\":true"), terrainPx, holes, moats,
-                insideRdMacro, blacks, missingCols, zeroLight, disLod, staleL0, mixedCols, ringMis, rdEvict);
+                scene,
+                audit != null && audit.contains("\"ok\":true"),
+                terrainPx,
+                holes,
+                moats,
+                insideRdMacro,
+                blacks,
+                missingCols,
+                zeroLight,
+                disLod,
+                staleL0,
+                mixedCols,
+                ringMis,
+                rdEvict);
         if (ringMis > 0 && audit != null) {
             int idx = audit.indexOf("\"lodIntegrity\":");
             if (idx >= 0) {
-                err.printf(Locale.ROOT, " lodInt=%s", audit.substring(idx, Math.min(audit.length(), idx + 420)));
+                err.printf(
+                        Locale.ROOT,
+                        " lodInt=%s",
+                        audit.substring(idx, Math.min(audit.length(), idx + 420)));
             }
         }
         if (probeBody != null) {
-            err.printf(Locale.ROOT, " probeOk=%s rotHoles=%d",
-                    isProbeOk(probeBody), VoxelCDebugCli.extractInt(probeBody, "rotationalHoleCount", -1));
+            err.printf(
+                    Locale.ROOT,
+                    " probeOk=%s rotHoles=%d",
+                    isProbeOk(probeBody),
+                    VoxelCDebugCli.extractInt(probeBody, "rotationalHoleCount", -1));
         }
         if (audit != null && !audit.contains("\"ok\":true")) {
             String snippet = audit.length() > 240 ? audit.substring(0, 240) : audit;
@@ -639,8 +895,9 @@ public final class ProbeCommand {
     }
 
     /**
-     * Freezes world &amp; LOD streaming, flies detached FreeCam close to {@code L0|L1} and
-     * {@code L1|L2} ring seams under pairwise {@code RenderDebugFilter} masks, and asserts zero close-up holes.
+     * Freezes world &amp; LOD streaming, flies detached FreeCam close to {@code L0|L1} and {@code
+     * L1|L2} ring seams under pairwise {@code RenderDebugFilter} masks, and asserts zero close-up
+     * holes.
      */
     static boolean runFrozenPairwiseSeamProbe(
             HttpClient http, int port, double r0Xz, double r1Xz, PrintStream err) {
@@ -651,7 +908,8 @@ public final class ProbeCommand {
             double liveR0 = r0Xz;
             double liveR1 = r1Xz;
             try {
-                HttpResponse<String> mapRes = VoxelCDebugCli.get(http, port, "/api/inspect/lod-map?radius=2", 10);
+                HttpResponse<String> mapRes =
+                        VoxelCDebugCli.get(http, port, "/api/inspect/lod-map?radius=2", 10);
                 if (mapRes.statusCode() == 200) {
                     Map<String, Object> parsed = CliSupport.parseJsonObject(mapRes.body());
                     anchorX = CliSupport.jsonDouble(parsed, "ringCenterX", anchorX);
@@ -670,15 +928,19 @@ public final class ProbeCommand {
                 // Fall back to explicit caller radii when lod-map is absent or minimal in tests
             }
 
-            VoxelCDebugCli.post(http, port, "/api/control/freeze",
-                    "{\"frozen\":true,\"withFreecam\":true}", 15);
+            VoxelCDebugCli.post(
+                    http,
+                    port,
+                    "/api/control/freeze",
+                    "{\"frozen\":true,\"withFreecam\":true}",
+                    15);
             double yawDeg = 145.0;
             double yawRad = Math.toRadians(yawDeg);
             double dirX = -Math.sin(yawRad);
             double dirZ = Math.cos(yawRad);
             String[][] seamChecks = {
-                    {"L0|L1", Double.toString(Math.max(48.0, liveR0 - 28.0)), "u1_seam_closeup_l0_l1"},
-                    {"L1|L2", Double.toString(Math.max(96.0, liveR1 - 28.0)), "u1_seam_closeup_l1_l2"},
+                {"L0|L1", Double.toString(Math.max(48.0, liveR0 - 28.0)), "u1_seam_closeup_l0_l1"},
+                {"L1|L2", Double.toString(Math.max(96.0, liveR1 - 28.0)), "u1_seam_closeup_l1_l2"},
             };
             for (String[] sc : seamChecks) {
                 String preset = sc[0];
@@ -686,31 +948,54 @@ public final class ProbeCommand {
                 double fx = anchorX + dirX * dist;
                 double fz = anchorZ + dirZ * dist;
                 String label = sc[2];
-                VoxelCDebugCli.post(http, port, "/api/control/render-filter",
-                        "{\"preset\":" + VoxelCDebugCli.quote(preset) + "}", 15);
-                VoxelCDebugCli.post(http, port, "/api/control/freecam",
-                        String.format(Locale.ROOT,
+                VoxelCDebugCli.post(
+                        http,
+                        port,
+                        "/api/control/render-filter",
+                        "{\"preset\":" + VoxelCDebugCli.quote(preset) + "}",
+                        15);
+                VoxelCDebugCli.post(
+                        http,
+                        port,
+                        "/api/control/freecam",
+                        String.format(
+                                Locale.ROOT,
                                 "{\"enabled\":true,\"x\":%.2f,\"y\":110.0,\"z\":%.2f,\"yaw\":%.1f,\"pitch\":56.0}",
-                                fx, fz, yawDeg),
+                                fx,
+                                fz,
+                                yawDeg),
                         15);
                 String audit = runFrameAudit(http, port, label);
-                String centerXray = VoxelCDebugCli.post(
-                        http, port, "/api/inspect/pixel", "{\"center\":true}", 20).body();
+                String centerXray =
+                        VoxelCDebugCli.post(
+                                        http, port, "/api/inspect/pixel", "{\"center\":true}", 20)
+                                .body();
                 Map<String, Object> auditObj = CliSupport.parseJsonObject(audit);
                 int holes = CliSupport.jsonInt(auditObj, "interiorSkyHolePixelCount", 1);
                 int moats = CliSupport.jsonInt(auditObj, "seamMoatSkyPixelCount", 1);
                 Map<String, Object> centerObj = CliSupport.parseJsonObject(centerXray);
                 Map<String, Object> gpuObj = CliSupport.jsonObj(centerObj, "gpu");
-                boolean centerSky = gpuObj.isEmpty()
-                        ? Boolean.TRUE.equals(centerObj.get("isSky"))
-                        : Boolean.TRUE.equals(gpuObj.get("isSky"));
-                boolean ok = Boolean.TRUE.equals(auditObj.get("ok"))
-                        && holes == 0 && moats == 0 && !centerSky;
+                boolean centerSky =
+                        gpuObj.isEmpty()
+                                ? Boolean.TRUE.equals(centerObj.get("isSky"))
+                                : Boolean.TRUE.equals(gpuObj.get("isSky"));
+                boolean ok =
+                        Boolean.TRUE.equals(auditObj.get("ok"))
+                                && holes == 0
+                                && moats == 0
+                                && !centerSky;
                 if (!ok) {
                     allOk = false;
-                    err.printf(Locale.ROOT,
+                    err.printf(
+                            Locale.ROOT,
                             "[PAIRWISE_SEAM_FAIL] preset=%s dist=%.1f fx=%.1f fz=%.1f holes=%d moats=%d centerSky=%s%n",
-                            preset, dist, fx, fz, holes, moats, centerSky);
+                            preset,
+                            dist,
+                            fx,
+                            fz,
+                            holes,
+                            moats,
+                            centerSky);
                     CliSupport.captureFourLayerForensics(http, port, label, audit, err);
                 }
             }
@@ -719,13 +1004,18 @@ public final class ProbeCommand {
             allOk = false;
         } finally {
             try {
-                VoxelCDebugCli.post(http, port, "/api/control/render-filter", "{\"reset\":true}", 15);
+                VoxelCDebugCli.post(
+                        http, port, "/api/control/render-filter", "{\"reset\":true}", 15);
             } catch (Exception _) {
                 // Best-effort reset on cleanup
             }
             try {
-                VoxelCDebugCli.post(http, port, "/api/control/freeze",
-                        "{\"frozen\":false,\"withFreecam\":true}", 15);
+                VoxelCDebugCli.post(
+                        http,
+                        port,
+                        "/api/control/freeze",
+                        "{\"frozen\":false,\"withFreecam\":true}",
+                        15);
             } catch (Exception _) {
                 // Best-effort unfreeze on cleanup
             }
@@ -733,7 +1023,8 @@ public final class ProbeCommand {
         return allOk;
     }
 
-    public static boolean isWatertightAuditClean(String audit, int minTerrainPx, boolean checkBlackSections) {
+    public static boolean isWatertightAuditClean(
+            String audit, int minTerrainPx, boolean checkBlackSections) {
         if (audit == null || !audit.contains("\"ok\":true")) {
             return false;
         }
@@ -741,21 +1032,34 @@ public final class ProbeCommand {
         int holes = VoxelCDebugCli.extractInt(audit, "interiorSkyHolePixelCount", 1);
         int moats = VoxelCDebugCli.extractInt(audit, "seamMoatSkyPixelCount", 1);
         int insideRdMacro = VoxelCDebugCli.extractInt(audit, "insideRdMacroPixelCount", 1);
-        int blacks = checkBlackSections ? VoxelCDebugCli.extractInt(audit, "blackSectionCount", 1) : 0;
+        int blacks =
+                checkBlackSections ? VoxelCDebugCli.extractInt(audit, "blackSectionCount", 1) : 0;
         int disLod = VoxelCDebugCli.extractInt(audit, "disallowedLodSlotCount", 0);
         int staleL0 = VoxelCDebugCli.extractInt(audit, "outsideRdStaleLod0SlotCount", 0);
         int mixedCols = VoxelCDebugCli.extractInt(audit, "mixedLodColumnCount", 0);
         int ringMis = VoxelCDebugCli.extractInt(audit, "lodRingMismatchSlotCount", 0);
         int rdEvict = VoxelCDebugCli.extractInt(audit, "insideRdEvictedSectionCount", 0);
-        return terrainPx > minTerrainPx && holes == 0 && moats == 0 && insideRdMacro == 0 && blacks == 0
-                && disLod == 0 && staleL0 == 0 && mixedCols == 0 && ringMis == 0 && rdEvict == 0;
+        return terrainPx > minTerrainPx
+                && holes == 0
+                && moats == 0
+                && insideRdMacro == 0
+                && blacks == 0
+                && disLod == 0
+                && staleL0 == 0
+                && mixedCols == 0
+                && ringMis == 0
+                && rdEvict == 0;
     }
 
-    /** Runs the 6 live {@code FR-6} ({@code P3.3}) player-scenario continuity &amp; visual oracles. */
+    /**
+     * Runs the 6 live {@code FR-6} ({@code P3.3}) player-scenario continuity &amp; visual oracles.
+     */
     static int handleP33Probe(
-            HttpClient http, int port, List<String> args, PrintStream out, PrintStream err) throws Exception {
-        String which = VoxelCDebugCli.parseStrOpt(args, "--oracles", "RD,MOAT,MONO,WATERTIGHT,BIOME,LIGHT")
-                .toUpperCase(Locale.ROOT);
+            HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
+            throws Exception {
+        String which =
+                VoxelCDebugCli.parseStrOpt(args, "--oracles", "RD,MOAT,MONO,WATERTIGHT,BIOME,LIGHT")
+                        .toUpperCase(Locale.ROOT);
         String initStatus = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
         int liveW = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportWidth", 1280));
         int liveH = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportHeight", 720));
@@ -766,8 +1070,10 @@ public final class ProbeCommand {
         int prevMaxFrustum = 128;
         try {
             String cfgBody = VoxelCDebugCli.get(http, port, "/api/config", 10).body();
-            prevClipmapMaxLod = Math.max(0, VoxelCDebugCli.extractInt(cfgBody, "clipmapMaxLod", activeMaxLod));
-            prevMaxFrustum = Math.max(2, VoxelCDebugCli.extractInt(cfgBody, "maxFrustumDistance", 128));
+            prevClipmapMaxLod =
+                    Math.max(0, VoxelCDebugCli.extractInt(cfgBody, "clipmapMaxLod", activeMaxLod));
+            prevMaxFrustum =
+                    Math.max(2, VoxelCDebugCli.extractInt(cfgBody, "maxFrustumDistance", 128));
         } catch (Exception _) {
             // Keep policy defaults
         }
@@ -775,14 +1081,20 @@ public final class ProbeCommand {
         boolean okAll = true;
         List<String> parts = new ArrayList<>();
         try {
-            VoxelCDebugCli.post(http, port, "/api/config",
-                    "{\"clipmapMaxLod\":" + activeMaxLod
-                            + ",\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
+            VoxelCDebugCli.post(
+                    http,
+                    port,
+                    "/api/config",
+                    "{\"clipmapMaxLod\":"
+                            + activeMaxLod
+                            + ",\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}",
+                    15);
             if (!"RD".equals(which)) {
                 VisualOracleProbes.warmHorizonCorridor(http, port, rdChunks, liveW, liveH);
             }
             if (which.contains("RD")) {
-                SemanticOutcome o = VisualOracleProbes.runP33VanillaRdBoundary(http, port, liveW, liveH);
+                SemanticOutcome o =
+                        VisualOracleProbes.runP33VanillaRdBoundary(http, port, liveW, liveH);
                 okAll &= o.passed();
                 parts.add("\"RD\":" + o.json());
             }
@@ -792,7 +1104,8 @@ public final class ProbeCommand {
                 parts.add("\"MOAT\":" + o.json());
             }
             if (which.contains("MONO")) {
-                SemanticOutcome o = VisualOracleProbes.runP33CrossLodMonotonicity(http, port, liveW, liveH);
+                SemanticOutcome o =
+                        VisualOracleProbes.runP33CrossLodMonotonicity(http, port, liveW, liveH);
                 okAll &= o.passed();
                 parts.add("\"MONO\":" + o.json());
             }
@@ -802,27 +1115,42 @@ public final class ProbeCommand {
                 parts.add("\"WATERTIGHT\":" + o.json());
             }
             if (which.contains("BIOME")) {
-                SemanticOutcome o = VisualOracleProbes.runP33BiomeFidelity(http, port, liveW, liveH, r0Xz);
+                SemanticOutcome o =
+                        VisualOracleProbes.runP33BiomeFidelity(http, port, liveW, liveH, r0Xz);
                 okAll &= o.passed();
                 parts.add("\"BIOME\":" + o.json());
             }
             if (which.contains("LIGHT")) {
-                SemanticOutcome o = VisualOracleProbes.runP33MacroLightContrast(http, port, liveW, liveH);
+                SemanticOutcome o =
+                        VisualOracleProbes.runP33MacroLightContrast(http, port, liveW, liveH);
                 okAll &= o.passed();
                 parts.add("\"LIGHT\":" + o.json());
             }
         } finally {
             try {
-                VoxelCDebugCli.post(http, port, "/api/config",
-                        "{\"clipmapMaxLod\":" + prevClipmapMaxLod
+                VoxelCDebugCli.post(
+                        http,
+                        port,
+                        "/api/config",
+                        "{\"clipmapMaxLod\":"
+                                + prevClipmapMaxLod
                                 + ",\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":"
-                                + prevMaxFrustum + "}", 15);
+                                + prevMaxFrustum
+                                + "}",
+                        15);
             } catch (Exception _) {
                 // Best effort restoration
             }
         }
-        String resp = "{\"ok\":" + okAll + ",\"passed\":" + okAll + ",\"rdChunks\":" + rdChunks
-                + (parts.isEmpty() ? "" : "," + String.join(",", parts)) + "}";
+        String resp =
+                "{\"ok\":"
+                        + okAll
+                        + ",\"passed\":"
+                        + okAll
+                        + ",\"rdChunks\":"
+                        + rdChunks
+                        + (parts.isEmpty() ? "" : "," + String.join(",", parts))
+                        + "}";
         out.println(resp);
         if (!okAll) {
             err.println("[P33_PROBE_FAILED] One or more P3.3 player-scenario oracles failed");
@@ -849,7 +1177,12 @@ public final class ProbeCommand {
                     && VoxelCDebugCli.extractInt(st, "terrainPendingUploadCount", 0) == 0
                     && VoxelCDebugCli.extractInt(st, "vanillaChunksCompiling", 0) == 0) {
                 if (VoxelCDebugCli.extractInt(st, "steadyFrames", 0) < 3) {
-                    VoxelCDebugCli.post(http, port, "/api/automation/await-steady", "{\"minSteadyFrames\":3}", 30);
+                    VoxelCDebugCli.post(
+                            http,
+                            port,
+                            "/api/automation/await-steady",
+                            "{\"minSteadyFrames\":3}",
+                            30);
                 }
                 String after = VoxelCDebugCli.get(http, port, "/api/automation/status", 10).body();
                 if (!after.contains("\"arenaPaused\":true")
@@ -864,35 +1197,68 @@ public final class ProbeCommand {
     }
 
     static void setPoseOnly(
-            HttpClient http, int port, double x, double y, double z, double yaw, double pitch, boolean tickFreeze)
+            HttpClient http,
+            int port,
+            double x,
+            double y,
+            double z,
+            double yaw,
+            double pitch,
+            boolean tickFreeze)
             throws Exception {
-        String poseReq = String.format(Locale.ROOT,
-                "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":%.2f,\"pitch\":%.2f,\"fov\":70,"
-                        + "\"timeOfDay\":6000,\"weather\":\"clear\",\"tickFreeze\":%s}",
-                x, y, z, yaw, pitch, tickFreeze);
+        String poseReq =
+                String.format(
+                        Locale.ROOT,
+                        "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":%.2f,\"pitch\":%.2f,\"fov\":70,"
+                                + "\"timeOfDay\":6000,\"weather\":\"clear\",\"tickFreeze\":%s}",
+                        x,
+                        y,
+                        z,
+                        yaw,
+                        pitch,
+                        tickFreeze);
         VoxelCDebugCli.post(http, port, "/api/automation/pose", poseReq, 30);
     }
 
     static void lockPoseAndSteady(
-            HttpClient http, int port, double x, double y, double z, double yaw, double pitch, boolean tickFreeze)
+            HttpClient http,
+            int port,
+            double x,
+            double y,
+            double z,
+            double yaw,
+            double pitch,
+            boolean tickFreeze)
             throws Exception {
         setPoseOnly(http, port, x, y, z, yaw, pitch, tickFreeze);
-        VoxelCDebugCli.post(http, port, "/api/automation/await-steady", "{\"minSteadyFrames\":3}", 60);
+        VoxelCDebugCli.post(
+                http, port, "/api/automation/await-steady", "{\"minSteadyFrames\":3}", 60);
     }
 
-    static String inspectPixel(HttpClient http, int port, int x720, int y720, int liveW, int liveH) throws Exception {
+    static String inspectPixel(HttpClient http, int port, int x720, int y720, int liveW, int liveH)
+            throws Exception {
         int sx = Math.clamp((int) Math.round(x720 * (liveW / 1280.0)), 0, liveW - 1);
         int sy = Math.clamp((int) Math.round(y720 * (liveH / 720.0)), 0, liveH - 1);
         return inspectPixelRaw(http, port, sx, sy, liveW, liveH, true);
     }
 
     static String inspectPixelRaw(
-            HttpClient http, int port, int rawX, int rawY, int liveW, int liveH, boolean gpuOnly) throws Exception {
+            HttpClient http, int port, int rawX, int rawY, int liveW, int liveH, boolean gpuOnly)
+            throws Exception {
         int sx = Math.clamp(rawX, 0, Math.max(0, liveW - 1));
         int sy = Math.clamp(rawY, 0, Math.max(0, liveH - 1));
-        String req = "{\"x\":" + sx + ",\"y\":" + sy
-                + ",\"viewportWidth\":" + liveW + ",\"viewportHeight\":" + liveH
-                + ",\"gpuOnly\":" + gpuOnly + ",\"exportPatch\":false}";
+        String req =
+                "{\"x\":"
+                        + sx
+                        + ",\"y\":"
+                        + sy
+                        + ",\"viewportWidth\":"
+                        + liveW
+                        + ",\"viewportHeight\":"
+                        + liveH
+                        + ",\"gpuOnly\":"
+                        + gpuOnly
+                        + ",\"exportPatch\":false}";
         return VoxelCDebugCli.post(http, port, "/api/inspect/pixel", req, 45).body();
     }
 
@@ -901,25 +1267,30 @@ public final class ProbeCommand {
      * scaling to {@code liveW x liveH} and falling back transparently to single-pixel requests.
      */
     static List<String> inspectPixels(
-            HttpClient http, int port, List<int[]> coords720, int liveW, int liveH) throws Exception {
+            HttpClient http, int port, List<int[]> coords720, int liveW, int liveH)
+            throws Exception {
         if (coords720 == null || coords720.isEmpty()) {
             return List.of();
         }
         List<int[]> scaled = new ArrayList<>(coords720.size());
         for (int[] c : coords720) {
-            int sx = Math.clamp((int) Math.round(c[0] * (liveW / 1280.0)), 0, Math.max(0, liveW - 1));
-            int sy = Math.clamp((int) Math.round(c[1] * (liveH / 720.0)), 0, Math.max(0, liveH - 1));
-            scaled.add(new int[]{sx, sy});
+            int sx =
+                    Math.clamp(
+                            (int) Math.round(c[0] * (liveW / 1280.0)), 0, Math.max(0, liveW - 1));
+            int sy =
+                    Math.clamp((int) Math.round(c[1] * (liveH / 720.0)), 0, Math.max(0, liveH - 1));
+            scaled.add(new int[] {sx, sy});
         }
         return inspectPixelsRaw(http, port, scaled, liveW, liveH);
     }
 
     /**
-     * Single-frame batch GPU X-ray helper accepting native {@code liveW x liveH} viewport coordinates
-     * with zero rescaling and transparent legacy single-pixel fallback.
+     * Single-frame batch GPU X-ray helper accepting native {@code liveW x liveH} viewport
+     * coordinates with zero rescaling and transparent legacy single-pixel fallback.
      */
     static List<String> inspectPixelsRaw(
-            HttpClient http, int port, List<int[]> rawCoords, int liveW, int liveH) throws Exception {
+            HttpClient http, int port, List<int[]> rawCoords, int liveW, int liveH)
+            throws Exception {
         if (rawCoords == null || rawCoords.isEmpty()) {
             return List.of();
         }
@@ -938,10 +1309,13 @@ public final class ProbeCommand {
             }
             sb.append('[').append(sx).append(',').append(sy).append(']');
         }
-        sb.append("],\"viewportWidth\":").append(liveW)
-                .append(",\"viewportHeight\":").append(liveH)
+        sb.append("],\"viewportWidth\":")
+                .append(liveW)
+                .append(",\"viewportHeight\":")
+                .append(liveH)
                 .append(",\"gpuOnly\":true,\"exportPatch\":false}");
-        String resp = VoxelCDebugCli.post(http, port, "/api/inspect/pixel", sb.toString(), 60).body();
+        String resp =
+                VoxelCDebugCli.post(http, port, "/api/inspect/pixel", sb.toString(), 60).body();
         List<String> parsed = extractBatchResultObjects(resp);
         if (parsed.size() == rawCoords.size()) {
             return parsed;
@@ -1004,7 +1378,10 @@ public final class ProbeCommand {
     public static double deltaE76(float[] a, float[] b) {
         double[] la = srgbToLab(a[0], a[1], a[2]);
         double[] lb = srgbToLab(b[0], b[1], b[2]);
-        return Math.sqrt(Math.pow(la[0] - lb[0], 2) + Math.pow(la[1] - lb[1], 2) + Math.pow(la[2] - lb[2], 2));
+        return Math.sqrt(
+                Math.pow(la[0] - lb[0], 2)
+                        + Math.pow(la[1] - lb[1], 2)
+                        + Math.pow(la[2] - lb[2], 2));
     }
 
     public static double hsvSaturation(float[] rgb) {
@@ -1029,14 +1406,17 @@ public final class ProbeCommand {
         double fx = labF((0.4124564 * rl + 0.3575761 * gl + 0.1804375 * bl) / 0.95047);
         double fy = labF(0.2126729 * rl + 0.7151522 * gl + 0.0721750 * bl);
         double fz = labF((0.0193339 * rl + 0.1191920 * gl + 0.9503041 * bl) / 1.08883);
-        return new double[]{116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)};
+        return new double[] {116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)};
     }
 
     private static double labF(double t) {
         return t > 0.008856 ? Math.cbrt(t) : (7.787 * t) + (16.0 / 116.0);
     }
 
-    /** Rejects forged/incomplete verdicts lacking exact orchestrator nonce, clean VVL, top-level passed=true, or verified teardown. */
+    /**
+     * Rejects forged/incomplete verdicts lacking exact orchestrator nonce, clean VVL, top-level
+     * passed=true, or verified teardown.
+     */
     public static boolean validateVerdictJson(String expectedNonce, String json) {
         if (expectedNonce == null || expectedNonce.isBlank() || json == null || json.isBlank()) {
             return false;
@@ -1055,15 +1435,25 @@ public final class ProbeCommand {
                 && Boolean.TRUE.equals(root.get("teardownVerified"));
     }
 
-    /** Computes exact Minecraft horizontal forward flight vector {@code [dx, dz]} for {@code yawDeg} and {@code speed}. */
+    /**
+     * Computes exact Minecraft horizontal forward flight vector {@code [dx, dz]} for {@code yawDeg}
+     * and {@code speed}.
+     */
     public static double[] computeFlightVector(double yawDeg, double speed) {
         double rad = Math.toRadians(yawDeg);
-        return new double[]{-Math.sin(rad) * speed, Math.cos(rad) * speed};
+        return new double[] {-Math.sin(rad) * speed, Math.cos(rad) * speed};
     }
 
     static int handleE2aRun(
-            HttpClient http, int port, VoxelCDebugCli.InstanceInfo inst, Path instanceFile, Path repoRoot,
-            List<String> args, PrintStream out, PrintStream err) throws Exception {
+            HttpClient http,
+            int port,
+            VoxelCDebugCli.InstanceInfo inst,
+            Path instanceFile,
+            Path repoRoot,
+            List<String> args,
+            PrintStream out,
+            PrintStream err)
+            throws Exception {
         String nonce = VoxelCDebugCli.parseStrOpt(args, "--nonce", UUID.randomUUID().toString());
         boolean warmIter = args.contains("--warm-iter");
         boolean reuseRunning = warmIter || args.contains("--reuse-running");
@@ -1076,17 +1466,20 @@ public final class ProbeCommand {
         int rdOverride = VoxelCDebugCli.parseIntOpt(args, "--rd", 0);
         String sceneArg = VoxelCDebugCli.parseStrOpt(args, "--scene", "");
         Set<String> sceneFilter = parseSceneFilter(sceneArg);
-        boolean isSceneFiltered = !sceneFilter.isEmpty() && sceneFilter.size() < ALL_WATERTIGHT_SCENES.size();
+        boolean isSceneFiltered =
+                !sceneFilter.isEmpty() && sceneFilter.size() < ALL_WATERTIGHT_SCENES.size();
         String seedRaw = VoxelCDebugCli.parseStrOpt(args, "--flight-seed", "");
-        long flightSeed = seedRaw.isBlank()
-                ? (System.currentTimeMillis() ^ ((long) nonce.hashCode() << 32))
-                : Long.parseLong(seedRaw.trim());
+        long flightSeed =
+                seedRaw.isBlank()
+                        ? (System.currentTimeMillis() ^ ((long) nonce.hashCode() << 32))
+                        : Long.parseLong(seedRaw.trim());
         double randomYawDeg = Math.round(new Random(flightSeed).nextDouble() * 3600.0) / 10.0;
         double[] randomMove = computeFlightVector(randomYawDeg, 0.75);
         String outFileArg = VoxelCDebugCli.parseStrOpt(args, "--out", "");
-        Path verdictPath = outFileArg.isBlank()
-                ? repoRoot.resolve("build/reports/e2a/e2a_verdict.json")
-                : Path.of(outFileArg).toAbsolutePath().normalize();
+        Path verdictPath =
+                outFileArg.isBlank()
+                        ? repoRoot.resolve("build/reports/e2a/e2a_verdict.json")
+                        : Path.of(outFileArg).toAbsolutePath().normalize();
 
         Process launched = null;
         int livePort = port;
@@ -1110,18 +1503,27 @@ public final class ProbeCommand {
         boolean teardownVerified = false;
         try {
             if (!reuseRunning) {
-                String task = args.contains("--syncval")
-                        ? ":voxelc-adapter:runClientSyncVal"
-                        : ":voxelc-adapter:runClientVvl";
-                launched = CliSupport.spawnClient(repoRoot, task, nonce, "", rdOverride, null, 0, 2);
+                String task =
+                        args.contains("--syncval")
+                                ? ":voxelc-adapter:runClientSyncVal"
+                                : ":voxelc-adapter:runClientVvl";
+                launched =
+                        CliSupport.spawnClient(repoRoot, task, nonce, "", rdOverride, null, 0, 2);
                 CliSupport.waitForInstanceFile(instanceFile, 120_000L);
             }
             VoxelCDebugCli.InstanceInfo liveInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
             livePort = liveInst != null && liveInst.port() > 0 ? liveInst.port() : port;
             ByteArrayOutputStream sinkOut = new ByteArrayOutputStream();
-            int readyCode = VoxelCDebugCli.handleWaitReady(
-                    http, instanceFile, livePort, List.of("--timeout", "180"), null, null,
-                    new PrintStream(sinkOut, true, StandardCharsets.UTF_8), err);
+            int readyCode =
+                    VoxelCDebugCli.handleWaitReady(
+                            http,
+                            instanceFile,
+                            livePort,
+                            List.of("--timeout", "180"),
+                            null,
+                            null,
+                            new PrintStream(sinkOut, true, StandardCharsets.UTF_8),
+                            err);
             if (readyCode != 0) {
                 err.println("[E2A_RUN] wait-ready failed with exit " + readyCode);
                 return readyCode;
@@ -1141,7 +1543,8 @@ public final class ProbeCommand {
                 probeArgs.add("steady");
             }
             String probeReq = buildProbeBody(probeArgs);
-            probeBody = VoxelCDebugCli.post(http, livePort, "/api/capture/probe", probeReq, 65).body();
+            probeBody =
+                    VoxelCDebugCli.post(http, livePort, "/api/capture/probe", probeReq, 65).body();
             boolean probeOk = isProbeOk(probeBody);
             if (failFast && !probeOk) {
                 abortedEarly = true;
@@ -1153,7 +1556,14 @@ public final class ProbeCommand {
                 if (failFast && !fixedFlightOk) {
                     abortedEarly = true;
                 } else {
-                    randomFlightBody = runFlightLeg(http, livePort, randomYawDeg, randomMove[0], randomMove[1], "e2a_random_flight");
+                    randomFlightBody =
+                            runFlightLeg(
+                                    http,
+                                    livePort,
+                                    randomYawDeg,
+                                    randomMove[0],
+                                    randomMove[1],
+                                    "e2a_random_flight");
                     randomFlightOk = isProbeOk(randomFlightBody);
                     if (failFast && !randomFlightOk) {
                         abortedEarly = true;
@@ -1162,10 +1572,15 @@ public final class ProbeCommand {
             }
 
             if (doubleDeterminism && !abortedEarly) {
-                String detReq = "{\"schema\":1,\"frames\":8,\"yawDegPerFrame\":0.0,\"settle\":\"steady\","
-                        + "\"oracles\":[\"abaFlicker\",\"flash\"],\"label\":\"e2a_det\"}";
-                String r1 = VoxelCDebugCli.post(http, livePort, "/api/capture/probe", detReq, 65).body();
-                String r2 = VoxelCDebugCli.post(http, livePort, "/api/capture/probe", detReq, 65).body();
+                String detReq =
+                        "{\"schema\":1,\"frames\":8,\"yawDegPerFrame\":0.0,\"settle\":\"steady\","
+                                + "\"oracles\":[\"abaFlicker\",\"flash\"],\"label\":\"e2a_det\"}";
+                String r1 =
+                        VoxelCDebugCli.post(http, livePort, "/api/capture/probe", detReq, 65)
+                                .body();
+                String r2 =
+                        VoxelCDebugCli.post(http, livePort, "/api/capture/probe", detReq, 65)
+                                .body();
                 String h1 = CliSupport.extractStr(r1, "statsHash", "");
                 probeHash2 = CliSupport.extractStr(r2, "statsHash", "");
                 determinismOk = !h1.isEmpty() && h1.equals(probeHash2);
@@ -1174,28 +1589,46 @@ public final class ProbeCommand {
                 }
             }
             if (compareVanilla && !abortedEarly) {
-                compareBody = VoxelCDebugCli.post(http, livePort, "/api/capture/run",
-                        "{\"mode\":\"compare\",\"oracle\":\"vanilla\",\"label\":\"e2a_vanilla\",\"name\":\"e2a_vanilla\",\"autoXRay\":false}",
-                        65).body();
+                compareBody =
+                        VoxelCDebugCli.post(
+                                        http,
+                                        livePort,
+                                        "/api/capture/run",
+                                        "{\"mode\":\"compare\",\"oracle\":\"vanilla\",\"label\":\"e2a_vanilla\",\"name\":\"e2a_vanilla\",\"autoXRay\":false}",
+                                        65)
+                                .body();
                 compareOk = compareBody != null && !compareBody.contains("\"ok\":false");
                 if (failFast && !compareOk) {
                     abortedEarly = true;
                 }
             }
-            liveRdChunks = Math.max(2, VoxelCDebugCli.extractInt(statusBody, "renderDistance", liveRdChunks));
+            liveRdChunks =
+                    Math.max(
+                            2,
+                            VoxelCDebugCli.extractInt(statusBody, "renderDistance", liveRdChunks));
             if (runSemantic && !abortedEarly) {
-                int liveW = Math.max(1, VoxelCDebugCli.extractInt(statusBody, "viewportWidth", 1280));
-                int liveH = Math.max(1, VoxelCDebugCli.extractInt(statusBody, "viewportHeight", 720));
-                SemanticOutcome wt = runWatertightFiveSceneSuite(
-                        http, livePort, liveW, liveH, liveRdChunks, sceneFilter, failFast);
+                int liveW =
+                        Math.max(1, VoxelCDebugCli.extractInt(statusBody, "viewportWidth", 1280));
+                int liveH =
+                        Math.max(1, VoxelCDebugCli.extractInt(statusBody, "viewportHeight", 720));
+                SemanticOutcome wt =
+                        runWatertightFiveSceneSuite(
+                                http, livePort, liveW, liveH, liveRdChunks, sceneFilter, failFast);
                 semanticOk = wt.passed();
                 watertightJson = wt.json();
                 if (watertightJson.contains("\"abortedEarly\":true")) {
                     abortedEarly = true;
                 }
             }
-            runPassed = probeOk && fixedFlightOk && randomFlightOk && determinismOk && compareOk
-                    && semanticOk && maxLocalMemBytes == 0L && !abortedEarly;
+            runPassed =
+                    probeOk
+                            && fixedFlightOk
+                            && randomFlightOk
+                            && determinismOk
+                            && compareOk
+                            && semanticOk
+                            && maxLocalMemBytes == 0L
+                            && !abortedEarly;
         } finally {
             VoxelCDebugCli.InstanceInfo tearInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
             if (tearInst == null) {
@@ -1205,9 +1638,18 @@ public final class ProbeCommand {
                 teardownVerified = false;
             } else {
                 ByteArrayOutputStream sdOut = new ByteArrayOutputStream();
-                int sdCode = VoxelCDebugCli.handleShutdown(http, livePort, tearInst, instanceFile,
-                        new PrintStream(sdOut, true, StandardCharsets.UTF_8), err);
-                teardownVerified = sdCode == 0 && sdOut.toString(StandardCharsets.UTF_8).contains("\"teardownVerified\":true");
+                int sdCode =
+                        VoxelCDebugCli.handleShutdown(
+                                http,
+                                livePort,
+                                tearInst,
+                                instanceFile,
+                                new PrintStream(sdOut, true, StandardCharsets.UTF_8),
+                                err);
+                teardownVerified =
+                        sdCode == 0
+                                && sdOut.toString(StandardCharsets.UTF_8)
+                                        .contains("\"teardownVerified\":true");
                 if (launched != null && launched.isAlive()) {
                     launched.descendants().forEach(ProcessHandle::destroyForcibly);
                     launched.destroyForcibly();
@@ -1215,70 +1657,152 @@ public final class ProbeCommand {
             }
         }
 
-        String clientNonce = CliSupport.extractStr(probeBody, "nonce", CliSupport.extractStr(statusBody, "e2aNonce", ""));
-        long pid = VoxelCDebugCli.extractLong(probeBody, "pid", VoxelCDebugCli.extractLong(statusBody, "pid", -1L));
-        long startedAt = VoxelCDebugCli.extractLong(probeBody, "startedAtEpochMs",
-                VoxelCDebugCli.extractLong(statusBody, "startedAtEpochMs", 0L));
-        long seed = VoxelCDebugCli.extractLong(probeBody, "worldSeed",
-                VoxelCDebugCli.extractLong(statusBody, "worldSeed", 0L));
-        int vvlCount = Math.max(
-                Math.max(VoxelCDebugCli.extractInt(probeBody, "vvlVoxelCErrorCount", 0),
-                        VoxelCDebugCli.extractInt(statusBody, "vvlVoxelCErrorCount", 0)),
-                Math.max(VoxelCDebugCli.extractInt(fixedFlightBody, "vvlVoxelCErrorCount", 0),
-                        VoxelCDebugCli.extractInt(randomFlightBody, "vvlVoxelCErrorCount", 0)));
+        String clientNonce =
+                CliSupport.extractStr(
+                        probeBody, "nonce", CliSupport.extractStr(statusBody, "e2aNonce", ""));
+        long pid =
+                VoxelCDebugCli.extractLong(
+                        probeBody, "pid", VoxelCDebugCli.extractLong(statusBody, "pid", -1L));
+        long startedAt =
+                VoxelCDebugCli.extractLong(
+                        probeBody,
+                        "startedAtEpochMs",
+                        VoxelCDebugCli.extractLong(statusBody, "startedAtEpochMs", 0L));
+        long seed =
+                VoxelCDebugCli.extractLong(
+                        probeBody,
+                        "worldSeed",
+                        VoxelCDebugCli.extractLong(statusBody, "worldSeed", 0L));
+        int vvlCount =
+                Math.max(
+                        Math.max(
+                                VoxelCDebugCli.extractInt(probeBody, "vvlVoxelCErrorCount", 0),
+                                VoxelCDebugCli.extractInt(statusBody, "vvlVoxelCErrorCount", 0)),
+                        Math.max(
+                                VoxelCDebugCli.extractInt(
+                                        fixedFlightBody, "vvlVoxelCErrorCount", 0),
+                                VoxelCDebugCli.extractInt(
+                                        randomFlightBody, "vvlVoxelCErrorCount", 0)));
         int extWarn = VoxelCDebugCli.extractInt(statusBody, "externalHostWarningCount", 0);
         String gitHead = CliSupport.runGit(repoRoot, "rev-parse", "HEAD").trim();
         String dirtyDiffSha = E2aLiveCommand.computeDirtyWorktreeSha(repoRoot);
-        String artifactSha = CliSupport.sha256Hex(probeBody + "|" + fixedFlightBody + "|" + randomFlightBody + "|" + compareBody);
-        boolean fullMatrix = !warmIter && !keepRunning && !skipFlight && runSemantic && !isSceneFiltered && !abortedEarly;
-        boolean finalPassed = runPassed && teardownVerified && vvlCount == 0 && nonce.equals(clientNonce) && pid > 0L;
+        String artifactSha =
+                CliSupport.sha256Hex(
+                        probeBody
+                                + "|"
+                                + fixedFlightBody
+                                + "|"
+                                + randomFlightBody
+                                + "|"
+                                + compareBody);
+        boolean fullMatrix =
+                !warmIter
+                        && !keepRunning
+                        && !skipFlight
+                        && runSemantic
+                        && !isSceneFiltered
+                        && !abortedEarly;
+        boolean finalPassed =
+                runPassed
+                        && teardownVerified
+                        && vvlCount == 0
+                        && nonce.equals(clientNonce)
+                        && pid > 0L;
 
-        String verdict = "{"
-                + "\"ok\":" + finalPassed
-                + ",\"passed\":" + finalPassed
-                + ",\"nonce\":" + VoxelCDebugCli.quote(clientNonce)
-                + ",\"pid\":" + pid
-                + ",\"startedAtEpochMs\":" + startedAt
-                + ",\"firstFrameIndex\":" + VoxelCDebugCli.extractLong(probeBody, "firstFrameIndex", -1L)
-                + ",\"lastFrameIndex\":" + VoxelCDebugCli.extractLong(probeBody, "lastFrameIndex", -1L)
-                + ",\"worldSeed\":" + seed
-                + ",\"preset\":" + VoxelCDebugCli.quote(CliSupport.extractStr(statusBody, "autotestPreset", "terrain"))
-                + ",\"syncValEnabled\":" + statusBody.contains("\"syncValEnabled\":true")
-                + ",\"vvlVoxelCErrorCount\":" + vvlCount
-                + ",\"externalHostWarningCount\":" + extWarn
-                + ",\"abaFlickerCount\":" + VoxelCDebugCli.extractInt(probeBody, "abaFlickerCount", 0)
-                + ",\"probeSummary\":" + VoxelCDebugCli.quote(CliSupport.extractStr(probeBody, "summary", ""))
-                + ",\"rotationalHoleCount\":" + VoxelCDebugCli.extractInt(probeBody, "rotationalHoleCount", 0)
-                + ",\"flashCount\":" + VoxelCDebugCli.extractInt(probeBody, "flashCount", 0)
-                + ",\"statsHash\":" + VoxelCDebugCli.quote(CliSupport.extractStr(probeBody, "statsHash", ""))
-                + ",\"flightSeed\":" + flightSeed
-                + ",\"fixedFlightYawDeg\":0.0"
-                + ",\"fixedFlightPassed\":" + fixedFlightOk
-                + ",\"fixedFlightStatsHash\":" + VoxelCDebugCli.quote(CliSupport.extractStr(fixedFlightBody, "statsHash", ""))
-                + ",\"fixedFlightAbaFlicker\":" + VoxelCDebugCli.extractInt(fixedFlightBody, "abaFlickerCount", 0)
-                + ",\"fixedFlightFlash\":" + VoxelCDebugCli.extractInt(fixedFlightBody, "flashCount", 0)
-                + ",\"randomFlightYawDeg\":" + randomYawDeg
-                + ",\"randomFlightMoveVec\":[" + String.format(Locale.ROOT, "%.4f,0.0,%.4f", randomMove[0], randomMove[1]) + "]"
-                + ",\"randomFlightPassed\":" + randomFlightOk
-                + ",\"randomFlightStatsHash\":" + VoxelCDebugCli.quote(CliSupport.extractStr(randomFlightBody, "statsHash", ""))
-                + ",\"randomFlightAbaFlicker\":" + VoxelCDebugCli.extractInt(randomFlightBody, "abaFlickerCount", 0)
-                + ",\"randomFlightFlash\":" + VoxelCDebugCli.extractInt(randomFlightBody, "flashCount", 0)
-                + ",\"determinismSecondHash\":" + VoxelCDebugCli.quote(probeHash2)
-                + ",\"maxHotVgpr\":" + maxHotVgpr
-                + ",\"localMemBytes\":" + maxLocalMemBytes
-                + ",\"semanticOraclesRun\":" + runSemantic
-                + ",\"semanticOraclesPassed\":" + semanticOk
-                + ",\"fullMatrix\":" + fullMatrix
-                + ",\"rdChunks\":" + liveRdChunks
-                + ",\"sceneFilter\":" + VoxelCDebugCli.quote(sceneArg)
-                + ",\"failFast\":" + failFast
-                + ",\"abortedEarly\":" + abortedEarly
-                + ",\"watertightOracles\":" + watertightJson
-                + ",\"artifactSha256\":" + VoxelCDebugCli.quote(artifactSha)
-                + ",\"gitHead\":" + VoxelCDebugCli.quote(gitHead)
-                + ",\"dirtyDiffSha\":" + VoxelCDebugCli.quote(dirtyDiffSha)
-                + ",\"teardownVerified\":" + teardownVerified
-                + "}";
+        String verdict =
+                "{"
+                        + "\"ok\":"
+                        + finalPassed
+                        + ",\"passed\":"
+                        + finalPassed
+                        + ",\"nonce\":"
+                        + VoxelCDebugCli.quote(clientNonce)
+                        + ",\"pid\":"
+                        + pid
+                        + ",\"startedAtEpochMs\":"
+                        + startedAt
+                        + ",\"firstFrameIndex\":"
+                        + VoxelCDebugCli.extractLong(probeBody, "firstFrameIndex", -1L)
+                        + ",\"lastFrameIndex\":"
+                        + VoxelCDebugCli.extractLong(probeBody, "lastFrameIndex", -1L)
+                        + ",\"worldSeed\":"
+                        + seed
+                        + ",\"preset\":"
+                        + VoxelCDebugCli.quote(
+                                CliSupport.extractStr(statusBody, "autotestPreset", "terrain"))
+                        + ",\"syncValEnabled\":"
+                        + statusBody.contains("\"syncValEnabled\":true")
+                        + ",\"vvlVoxelCErrorCount\":"
+                        + vvlCount
+                        + ",\"externalHostWarningCount\":"
+                        + extWarn
+                        + ",\"abaFlickerCount\":"
+                        + VoxelCDebugCli.extractInt(probeBody, "abaFlickerCount", 0)
+                        + ",\"probeSummary\":"
+                        + VoxelCDebugCli.quote(CliSupport.extractStr(probeBody, "summary", ""))
+                        + ",\"rotationalHoleCount\":"
+                        + VoxelCDebugCli.extractInt(probeBody, "rotationalHoleCount", 0)
+                        + ",\"flashCount\":"
+                        + VoxelCDebugCli.extractInt(probeBody, "flashCount", 0)
+                        + ",\"statsHash\":"
+                        + VoxelCDebugCli.quote(CliSupport.extractStr(probeBody, "statsHash", ""))
+                        + ",\"flightSeed\":"
+                        + flightSeed
+                        + ",\"fixedFlightYawDeg\":0.0"
+                        + ",\"fixedFlightPassed\":"
+                        + fixedFlightOk
+                        + ",\"fixedFlightStatsHash\":"
+                        + VoxelCDebugCli.quote(
+                                CliSupport.extractStr(fixedFlightBody, "statsHash", ""))
+                        + ",\"fixedFlightAbaFlicker\":"
+                        + VoxelCDebugCli.extractInt(fixedFlightBody, "abaFlickerCount", 0)
+                        + ",\"fixedFlightFlash\":"
+                        + VoxelCDebugCli.extractInt(fixedFlightBody, "flashCount", 0)
+                        + ",\"randomFlightYawDeg\":"
+                        + randomYawDeg
+                        + ",\"randomFlightMoveVec\":["
+                        + String.format(Locale.ROOT, "%.4f,0.0,%.4f", randomMove[0], randomMove[1])
+                        + "]"
+                        + ",\"randomFlightPassed\":"
+                        + randomFlightOk
+                        + ",\"randomFlightStatsHash\":"
+                        + VoxelCDebugCli.quote(
+                                CliSupport.extractStr(randomFlightBody, "statsHash", ""))
+                        + ",\"randomFlightAbaFlicker\":"
+                        + VoxelCDebugCli.extractInt(randomFlightBody, "abaFlickerCount", 0)
+                        + ",\"randomFlightFlash\":"
+                        + VoxelCDebugCli.extractInt(randomFlightBody, "flashCount", 0)
+                        + ",\"determinismSecondHash\":"
+                        + VoxelCDebugCli.quote(probeHash2)
+                        + ",\"maxHotVgpr\":"
+                        + maxHotVgpr
+                        + ",\"localMemBytes\":"
+                        + maxLocalMemBytes
+                        + ",\"semanticOraclesRun\":"
+                        + runSemantic
+                        + ",\"semanticOraclesPassed\":"
+                        + semanticOk
+                        + ",\"fullMatrix\":"
+                        + fullMatrix
+                        + ",\"rdChunks\":"
+                        + liveRdChunks
+                        + ",\"sceneFilter\":"
+                        + VoxelCDebugCli.quote(sceneArg)
+                        + ",\"failFast\":"
+                        + failFast
+                        + ",\"abortedEarly\":"
+                        + abortedEarly
+                        + ",\"watertightOracles\":"
+                        + watertightJson
+                        + ",\"artifactSha256\":"
+                        + VoxelCDebugCli.quote(artifactSha)
+                        + ",\"gitHead\":"
+                        + VoxelCDebugCli.quote(gitHead)
+                        + ",\"dirtyDiffSha\":"
+                        + VoxelCDebugCli.quote(dirtyDiffSha)
+                        + ",\"teardownVerified\":"
+                        + teardownVerified
+                        + "}";
         if (verdictPath.getParent() != null) {
             Files.createDirectories(verdictPath.getParent());
         }
@@ -1288,29 +1812,41 @@ public final class ProbeCommand {
             return 0;
         }
         if (!finalPassed || !validateVerdictJson(nonce, verdict)) {
-            err.println("[E2A_VERDICT_INVALID] Verdict failed gate/nonce/VVL/teardown verification (passed="
-                    + finalPassed + "): " + verdictPath);
+            err.println(
+                    "[E2A_VERDICT_INVALID] Verdict failed gate/nonce/VVL/teardown verification (passed="
+                            + finalPassed
+                            + "): "
+                            + verdictPath);
             return 1;
         }
         return 0;
     }
 
     private static boolean isProbeOk(String body) {
-        return body != null && !body.contains("\"passed\":false") && !body.contains("\"ok\":false")
+        return body != null
+                && !body.contains("\"passed\":false")
+                && !body.contains("\"ok\":false")
                 && VoxelCDebugCli.extractInt(body, "vvlVoxelCErrorCount", 0) == 0;
     }
 
     private static String runFlightLeg(
-            HttpClient http, int port, double yawDeg, double dx, double dz, String label) throws Exception {
-        String poseReq = String.format(Locale.ROOT,
-                "{\"x\":0.5,\"y\":145.0,\"z\":0.5,\"yaw\":%.2f,\"pitch\":18.0,\"fov\":70,\"timeOfDay\":6000,\"weather\":\"clear\",\"tickFreeze\":true}",
-                yawDeg);
+            HttpClient http, int port, double yawDeg, double dx, double dz, String label)
+            throws Exception {
+        String poseReq =
+                String.format(
+                        Locale.ROOT,
+                        "{\"x\":0.5,\"y\":145.0,\"z\":0.5,\"yaw\":%.2f,\"pitch\":18.0,\"fov\":70,\"timeOfDay\":6000,\"weather\":\"clear\",\"tickFreeze\":true}",
+                        yawDeg);
         VoxelCDebugCli.post(http, port, "/api/automation/pose", poseReq, 30);
-        String probeReq = String.format(Locale.ROOT,
-                "{\"schema\":1,\"frames\":24,\"yawDegPerFrame\":0.0,\"pitchDegPerFrame\":0.0,"
-                        + "\"moveVecPerFrame\":[%.4f,0.0,%.4f],\"settle\":\"none\","
-                        + "\"oracles\":[\"abaFlicker\",\"flash\"],\"label\":%s}",
-                dx, dz, VoxelCDebugCli.quote(label));
+        String probeReq =
+                String.format(
+                        Locale.ROOT,
+                        "{\"schema\":1,\"frames\":24,\"yawDegPerFrame\":0.0,\"pitchDegPerFrame\":0.0,"
+                                + "\"moveVecPerFrame\":[%.4f,0.0,%.4f],\"settle\":\"none\","
+                                + "\"oracles\":[\"abaFlicker\",\"flash\"],\"label\":%s}",
+                        dx,
+                        dz,
+                        VoxelCDebugCli.quote(label));
         return VoxelCDebugCli.post(http, port, "/api/capture/probe", probeReq, 65).body();
     }
 
@@ -1328,27 +1864,50 @@ public final class ProbeCommand {
         String trigArg = VoxelCDebugCli.parseStrOpt(args, "--trigger-arg", "");
         String view = VoxelCDebugCli.parseStrOpt(args, "--view", "SHADED");
         String settle = VoxelCDebugCli.parseStrOpt(args, "--settle", "none");
-        String oracles = VoxelCDebugCli.parseStrOpt(args, "--oracles", "abaFlicker,rotationalHole,flash,steadyRef");
+        String oracles =
+                VoxelCDebugCli.parseStrOpt(
+                        args, "--oracles", "abaFlicker,rotationalHole,flash,steadyRef");
         String label = VoxelCDebugCli.parseStrOpt(args, "--label", "probe");
         String[] mp = move.split(",");
-        String moveJson = "[" + (mp.length > 0 ? mp[0].trim() : "0") + ","
-                + (mp.length > 1 ? mp[1].trim() : "0") + "," + (mp.length > 2 ? mp[2].trim() : "0") + "]";
+        String moveJson =
+                "["
+                        + (mp.length > 0 ? mp[0].trim() : "0")
+                        + ","
+                        + (mp.length > 1 ? mp[1].trim() : "0")
+                        + ","
+                        + (mp.length > 2 ? mp[2].trim() : "0")
+                        + "]";
         List<String> oracleList = new ArrayList<>();
         for (String op : oracles.split(",")) {
             oracleList.add(op.trim());
         }
-        return "{\"schema\":1,\"frames\":" + frames
-                + ",\"yawDegPerFrame\":" + yaw + ",\"pitchDegPerFrame\":" + pitch
-                + ",\"moveVecPerFrame\":" + moveJson
-                + ",\"triggerAtFrame\":" + trigAt + ",\"triggerAction\":" + VoxelCDebugCli.quote(trig)
-                + ",\"triggerArg\":" + VoxelCDebugCli.quote(trigArg)
-                + ",\"viewMode\":" + VoxelCDebugCli.quote(view)
-                + ",\"settle\":" + VoxelCDebugCli.quote(settle)
-                + ",\"oracles\":" + CliSupport.quoteStringList(oracleList)
-                + ",\"label\":" + VoxelCDebugCli.quote(label) + "}";
+        return "{\"schema\":1,\"frames\":"
+                + frames
+                + ",\"yawDegPerFrame\":"
+                + yaw
+                + ",\"pitchDegPerFrame\":"
+                + pitch
+                + ",\"moveVecPerFrame\":"
+                + moveJson
+                + ",\"triggerAtFrame\":"
+                + trigAt
+                + ",\"triggerAction\":"
+                + VoxelCDebugCli.quote(trig)
+                + ",\"triggerArg\":"
+                + VoxelCDebugCli.quote(trigArg)
+                + ",\"viewMode\":"
+                + VoxelCDebugCli.quote(view)
+                + ",\"settle\":"
+                + VoxelCDebugCli.quote(settle)
+                + ",\"oracles\":"
+                + CliSupport.quoteStringList(oracleList)
+                + ",\"label\":"
+                + VoxelCDebugCli.quote(label)
+                + "}";
     }
 
-    private static List<String> gitChangedPaths(Path repoRoot, String base) throws IOException, InterruptedException {
+    private static List<String> gitChangedPaths(Path repoRoot, String base)
+            throws IOException, InterruptedException {
         String out = CliSupport.runGit(repoRoot, "diff", "--name-only", base);
         List<String> list = new ArrayList<>();
         for (String line : out.split("\\R")) {

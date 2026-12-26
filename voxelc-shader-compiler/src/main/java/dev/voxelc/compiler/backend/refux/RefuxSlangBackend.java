@@ -18,7 +18,6 @@ import io.github.refux.slang.Session;
 import io.github.refux.slang.Slang;
 import io.github.refux.slang.SlangException;
 import io.github.refux.slang.Stage;
-
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
@@ -34,10 +33,10 @@ import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
@@ -54,7 +53,8 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
     public static final String COMPILER_THREAD_NAME = "VoxelC-Slang-Parallel";
 
     private static final Pattern SLANG_IMPORT_PATTERN =
-            Pattern.compile("(?m)^\\s*(?:(?:__exported|public)\\s+)?import\\s+([A-Za-z0-9_./]+)\\s*;");
+            Pattern.compile(
+                    "(?m)^\\s*(?:(?:__exported|public)\\s+)?import\\s+([A-Za-z0-9_./]+)\\s*;");
     private static final Pattern SLANG_INCLUDE_PATTERN =
             Pattern.compile("(?m)^\\s*#include\\s+\"([^\"]+)\"");
 
@@ -70,11 +70,10 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
     private final AtomicLong sourceCacheGeneration = new AtomicLong();
     private final AtomicBoolean closed = new AtomicBoolean();
 
-    /**
-     * Creates a backend using the default classpath shader root with no on-disk cache.
-     */
+    /** Creates a backend using the default classpath shader root with no on-disk cache. */
     public RefuxSlangBackend() {
-        this(RefuxSlangBackend.class.getClassLoader(),
+        this(
+                RefuxSlangBackend.class.getClassLoader(),
                 ClasspathSlangFileSystem.DEFAULT_SHADER_ROOT,
                 null,
                 "none");
@@ -83,7 +82,7 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
     /**
      * Creates a backend with an explicit class loader and shader resource root.
      *
-     * @param classLoader  class loader used to resolve shader resources
+     * @param classLoader class loader used to resolve shader resources
      * @param resourceRoot classpath prefix (e.g. {@code "assets/voxelc/shaders/"})
      */
     public RefuxSlangBackend(ClassLoader classLoader, String resourceRoot) {
@@ -93,10 +92,10 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
     /**
      * Creates a backend with an optional on-disk artifact cache and GPU identity.
      *
-     * @param classLoader   class loader used to resolve shader resources
-     * @param resourceRoot  classpath prefix
+     * @param classLoader class loader used to resolve shader resources
+     * @param resourceRoot classpath prefix
      * @param artifactCache on-disk cache, or {@code null} to disable caching
-     * @param gpuIdentity   stable GPU/driver identity folded into the cache key
+     * @param gpuIdentity stable GPU/driver identity folded into the cache key
      */
     public RefuxSlangBackend(
             ClassLoader classLoader,
@@ -106,18 +105,28 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
         this.classLoader = Objects.requireNonNull(classLoader, "classLoader");
         this.resourceRoot = Objects.requireNonNull(resourceRoot, "resourceRoot");
         this.globalSession = Slang.createGlobalSession();
-        this.sessionPool = new SlangSessionPool(
-                (options, fileSystem, diagnostics) -> SlangSessionPool.defaultSessionFactory(
-                        globalSession, options, fileSystem, diagnostics),
-                overlay -> new ClasspathSlangFileSystem(this.classLoader, this.resourceRoot, overlay));
+        this.sessionPool =
+                new SlangSessionPool(
+                        (options, fileSystem, diagnostics) ->
+                                SlangSessionPool.defaultSessionFactory(
+                                        globalSession, options, fileSystem, diagnostics),
+                        overlay ->
+                                new ClasspathSlangFileSystem(
+                                        this.classLoader, this.resourceRoot, overlay));
         this.artifactCache = artifactCache;
         this.gpuIdentity = gpuIdentity == null || gpuIdentity.isBlank() ? "none" : gpuIdentity;
-        ThreadPoolExecutor exec = new ThreadPoolExecutor(
-                1, 1, 5L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), runnable -> {
-                    Thread thread = new Thread(runnable, COMPILER_THREAD_NAME);
-                    thread.setDaemon(true);
-                    return thread;
-                });
+        ThreadPoolExecutor exec =
+                new ThreadPoolExecutor(
+                        1,
+                        1,
+                        5L,
+                        TimeUnit.SECONDS,
+                        new LinkedBlockingQueue<>(),
+                        runnable -> {
+                            Thread thread = new Thread(runnable, COMPILER_THREAD_NAME);
+                            thread.setDaemon(true);
+                            return thread;
+                        });
         exec.allowCoreThreadTimeOut(true);
         this.compileExecutor = exec;
     }
@@ -149,8 +158,8 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
                     diagnostics);
         }
 
-        ShaderCacheKey cacheKey = cacheKeyFor(
-                request.moduleName(), request.entryPoint(), request.options());
+        ShaderCacheKey cacheKey =
+                cacheKeyFor(request.moduleName(), request.entryPoint(), request.options());
         if (artifactCache != null && cacheKey != null) {
             var cached = artifactCache.loadShader(cacheKey);
             if (cached.isPresent()) {
@@ -165,12 +174,13 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
         }
 
         List<String> diagnostics = new ArrayList<>();
-        CompiledArtifact compiled = compilePooled(
-                request.moduleName(),
-                request.entryPoint(),
-                request.stage(),
-                request.options(),
-                diagnostics);
+        CompiledArtifact compiled =
+                compilePooled(
+                        request.moduleName(),
+                        request.entryPoint(),
+                        request.stage(),
+                        request.options(),
+                        diagnostics);
 
         if (artifactCache != null && cacheKey != null) {
             try {
@@ -191,12 +201,13 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
         }
         List<Future<CompiledArtifact>> futures = new ArrayList<>(requests.size());
         for (CompileRequest request : requests) {
-            futures.add(compileExecutor.submit(() -> {
-                if (closed.get()) {
-                    throw new IllegalStateException("RefuxSlangBackend has been closed");
-                }
-                return compile(request);
-            }));
+            futures.add(
+                    compileExecutor.submit(() -> {
+                        if (closed.get()) {
+                            throw new IllegalStateException("RefuxSlangBackend has been closed");
+                        }
+                        return compile(request);
+                    }));
         }
         List<CompiledArtifact> results = new ArrayList<>(requests.size());
         try {
@@ -227,12 +238,16 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
         return artifactCache != null ? artifactCache.missCount() : 0L;
     }
 
-    /** @return number of Slang sessions currently pooled. */
+    /**
+     * @return number of Slang sessions currently pooled.
+     */
     public int pooledSessionCount() {
         return sessionPool.sessionsCreated();
     }
 
-    /** @return number of distinct session configurations seen. */
+    /**
+     * @return number of distinct session configurations seen.
+     */
     public int sessionBucketCount() {
         return sessionPool.bucketCount();
     }
@@ -243,12 +258,13 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
         sourceCacheGeneration.incrementAndGet();
         cachedBaseSources = null;
         moduleDigestCache.clear();
-        Runnable evictAndReset = () -> {
-            sourceCacheGeneration.incrementAndGet();
-            cachedBaseSources = null;
-            moduleDigestCache.clear();
-            sessionPool.evictIdleSessions();
-        };
+        Runnable evictAndReset =
+                () -> {
+                    sourceCacheGeneration.incrementAndGet();
+                    cachedBaseSources = null;
+                    moduleDigestCache.clear();
+                    sessionPool.evictIdleSessions();
+                };
         if (COMPILER_THREAD_NAME.equals(Thread.currentThread().getName())) {
             evictAndReset.run();
             return;
@@ -257,19 +273,22 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
             compileExecutor.submit(evictAndReset).get();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Interrupted while invalidating Slang source caches", e);
+            throw new IllegalStateException(
+                    "Interrupted while invalidating Slang source caches", e);
         } catch (ExecutionException e) {
             if (e.getCause() instanceof RuntimeException runtime) {
                 throw runtime;
             }
-            throw new IllegalStateException("Failed to invalidate Slang source caches", e.getCause());
+            throw new IllegalStateException(
+                    "Failed to invalidate Slang source caches", e.getCause());
         }
     }
 
     @Override
     public void close() {
         if (closed.compareAndSet(false, true)) {
-            CompileExecutorLifecycle.shutdownGracefullyWithoutInterrupt(compileExecutor, 5, TimeUnit.SECONDS);
+            CompileExecutorLifecycle.shutdownGracefullyWithoutInterrupt(
+                    compileExecutor, 5, TimeUnit.SECONDS);
             sessionPool.close();
             globalSession.close();
         }
@@ -285,8 +304,15 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
         try (lease) {
             List<String> sessionDiagnostics = lease.diagnostics();
             try (Module module = lease.session().loadModule(moduleName)) {
-                CompiledArtifact compiled = linkAndEmit(
-                        lease.session(), module, moduleName, entryPoint, stage, options, sessionDiagnostics);
+                CompiledArtifact compiled =
+                        linkAndEmit(
+                                lease.session(),
+                                module,
+                                moduleName,
+                                entryPoint,
+                                stage,
+                                options,
+                                sessionDiagnostics);
                 diagnostics.addAll(sessionDiagnostics);
                 return compiled;
             } catch (ShaderCompilationException e) {
@@ -307,15 +333,18 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
             ShaderStage stage,
             ShaderCompileOptions options,
             List<String> diagnostics) {
-        VirtualShaderOverlay combinedOverlay = options.overlay().withFile(moduleName + ".slang", source);
+        VirtualShaderOverlay combinedOverlay =
+                options.overlay().withFile(moduleName + ".slang", source);
         ClasspathSlangFileSystem fileSystem =
                 new ClasspathSlangFileSystem(classLoader, resourceRoot, combinedOverlay);
-        Session session = SlangSessionPool.defaultSessionFactory(
-                globalSession, options, fileSystem, diagnostics);
+        Session session =
+                SlangSessionPool.defaultSessionFactory(
+                        globalSession, options, fileSystem, diagnostics);
         try (session) {
             Module module = session.loadModuleFromSource(moduleName, source);
             try (module) {
-                return linkAndEmit(session, module, moduleName, entryPoint, stage, options, diagnostics);
+                return linkAndEmit(
+                        session, module, moduleName, entryPoint, stage, options, diagnostics);
             }
         } catch (ShaderCompilationException e) {
             throw e;
@@ -334,11 +363,12 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
             ShaderCompileOptions options,
             List<String> diagnostics) {
         Stage refuxStage = toRefuxStage(stage);
-        try (EntryPoint entryPoint = refuxStage == null
-                ? module.entryPoint(entryPointName)
-                : module.entryPoint(entryPointName, refuxStage);
-             ComponentType composed = session.composite(module, entryPoint);
-             ComponentType linked = composed.link()) {
+        try (EntryPoint entryPoint =
+                        refuxStage == null
+                                ? module.entryPoint(entryPointName)
+                                : module.entryPoint(entryPointName, refuxStage);
+                ComponentType composed = session.composite(module, entryPoint);
+                ComponentType linked = composed.link()) {
             byte[] code = linked.entryPointCode(0, 0);
             if (code == null || code.length == 0) {
                 throw new ShaderCompilationException(
@@ -347,14 +377,17 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
                         String.join("\n", diagnostics));
             }
             return new CompiledArtifact(
-                    moduleName, entryPointName, options.target(), code, diagnostics, ShaderReflection.empty());
+                    moduleName,
+                    entryPointName,
+                    options.target(),
+                    code,
+                    diagnostics,
+                    ShaderReflection.empty());
         }
     }
 
     private ShaderCacheKey cacheKeyFor(
-            String moduleName,
-            String entryPoint,
-            ShaderCompileOptions options) {
+            String moduleName, String entryPoint, ShaderCompileOptions options) {
         String digest = sourceDigestForModule(moduleName);
         if (digest == null) {
             return null;
@@ -375,16 +408,17 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
     }
 
     /**
-     * Computes a fine-grained SHA-256 digest of all base shader sources relevant to {@code moduleName}:
-     * the target module itself (if present), all shared non-{@code passes/} modules, and any
-     * transitive {@code import}/{@code #include} targets. Falls back to hashing all sources when
-     * {@code moduleName} is not a base source (e.g. overlay-only module).
+     * Computes a fine-grained SHA-256 digest of all base shader sources relevant to {@code
+     * moduleName}: the target module itself (if present), all shared non-{@code passes/} modules,
+     * and any transitive {@code import}/{@code #include} targets. Falls back to hashing all sources
+     * when {@code moduleName} is not a base source (e.g. overlay-only module).
      *
      * @param moduleName module name (e.g. {@code "passes/clear"} or {@code "passes/clear.slang"})
      * @param allSources map of relative {@code .slang} paths to raw source bytes
      * @return lowercase hex SHA-256 digest, or {@code null} if {@code allSources} is empty
      */
-    public static String computeModuleSourceDigest(String moduleName, Map<String, byte[]> allSources) {
+    public static String computeModuleSourceDigest(
+            String moduleName, Map<String, byte[]> allSources) {
         if (allSources == null || allSources.isEmpty()) {
             return null;
         }
@@ -408,8 +442,10 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
                     continue;
                 }
                 String text = new String(raw, StandardCharsets.UTF_8);
-                enqueueReferencedModules(SLANG_IMPORT_PATTERN.matcher(text), true, sortedAll, relevant, queue);
-                enqueueReferencedModules(SLANG_INCLUDE_PATTERN.matcher(text), false, sortedAll, relevant, queue);
+                enqueueReferencedModules(
+                        SLANG_IMPORT_PATTERN.matcher(text), true, sortedAll, relevant, queue);
+                enqueueReferencedModules(
+                        SLANG_INCLUDE_PATTERN.matcher(text), false, sortedAll, relevant, queue);
             }
         } else {
             relevant = sortedAll.keySet();
@@ -420,8 +456,11 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
             if (!relevant.contains(path)) {
                 continue;
             }
-            sb.append(path).append(':')
-                    .append(HexFormat.of().formatHex(ShaderCacheKey.sha256Bytes(sortedAll.get(path))))
+            sb.append(path)
+                    .append(':')
+                    .append(
+                            HexFormat.of()
+                                    .formatHex(ShaderCacheKey.sha256Bytes(sortedAll.get(path))))
                     .append('\n');
         }
         return ShaderCacheKey.sha256Hex(sb.toString());
@@ -437,7 +476,9 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
             String ref = matcher.group(1);
             String candidate = dottedImport ? ref.replace('.', '/') : ref;
             String normalized = normalizeModulePath(candidate);
-            if (normalized != null && allSources.containsKey(normalized) && relevant.add(normalized)) {
+            if (normalized != null
+                    && allSources.containsKey(normalized)
+                    && relevant.add(normalized)) {
                 queue.add(normalized);
             }
         }
@@ -491,7 +532,8 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
         }
         try {
             Map<String, byte[]> sources =
-                    new ClasspathSlangFileSystem(classLoader, resourceRoot, VirtualShaderOverlay.empty())
+                    new ClasspathSlangFileSystem(
+                                    classLoader, resourceRoot, VirtualShaderOverlay.empty())
                             .listBaseShaderSources();
             if (sources.isEmpty()) {
                 return null;

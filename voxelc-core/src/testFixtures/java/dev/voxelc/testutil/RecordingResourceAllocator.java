@@ -16,16 +16,14 @@ public final class RecordingResourceAllocator implements RenderResourceRegistry.
     /**
      * Recorded allocation event.
      *
-     * @param spec   resource specification
-     * @param key    validity key
+     * @param spec resource specification
+     * @param key validity key
      * @param handle allocated handle
      */
     public record AllocationEvent(
             ResourceSpec spec,
             RenderResourceRegistry.ResourceKey key,
-            RenderResourceRegistry.AllocatedHandle handle
-    ) {
-    }
+            RenderResourceRegistry.AllocatedHandle handle) {}
 
     private long nextHandle = 1000L;
     private final List<AllocationEvent> allocations = new ArrayList<>();
@@ -33,20 +31,13 @@ public final class RecordingResourceAllocator implements RenderResourceRegistry.
 
     @Override
     public RenderResourceRegistry.AllocatedHandle allocate(
-            ResourceSpec spec,
-            RenderResourceRegistry.ResourceKey key
-    ) {
+            ResourceSpec spec, RenderResourceRegistry.ResourceKey key) {
         long handle = nextHandle++;
         long view = spec.kind() == ResourceKind.IMAGE ? nextHandle++ : 0L;
         int mipLevels = spec.mipmapped() ? computeMipLevels(key.width(), key.height()) : 1;
-        RenderResourceRegistry.AllocatedHandle allocated = new RenderResourceRegistry.AllocatedHandle(
-                spec.name(),
-                spec.kind(),
-                handle,
-                view,
-                mipLevels,
-                key
-        );
+        RenderResourceRegistry.AllocatedHandle allocated =
+                new RenderResourceRegistry.AllocatedHandle(
+                        spec.name(), spec.kind(), handle, view, mipLevels, key);
         allocations.add(new AllocationEvent(spec, key, allocated));
         return allocated;
     }
@@ -94,9 +85,7 @@ public final class RecordingResourceAllocator implements RenderResourceRegistry.
         return destructions.stream().filter(h -> h.name().equals(resourceName)).count();
     }
 
-    /**
-     * Clears all recorded events without resetting the monotonic handle counter.
-     */
+    /** Clears all recorded events without resetting the monotonic handle counter. */
     public void clearEvents() {
         allocations.clear();
         destructions.clear();

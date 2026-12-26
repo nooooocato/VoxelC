@@ -1,7 +1,6 @@
 package dev.voxelc.compiler.cache;
 
 import dev.voxelc.compiler.api.VirtualShaderOverlay;
-
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -17,21 +16,21 @@ import java.util.TreeMap;
  * Cache identity for one compiled shader artifact.
  *
  * <p>Includes {@code compilerBuildTag}, {@code target}, {@code profile}, {@code capabilities},
- * {@code defines}, {@code sourceDigest}, {@code overlayDigest}, {@code gpuIdentity},
- * {@code moduleName}, {@code entryPoint}, {@code optimizationLevel}, and {@code matrixLayout}.
+ * {@code defines}, {@code sourceDigest}, {@code overlayDigest}, {@code gpuIdentity}, {@code
+ * moduleName}, {@code entryPoint}, {@code optimizationLevel}, and {@code matrixLayout}.
  *
- * @param compilerBuildTag  compiler build tag
- * @param target            compilation target name (e.g. {@code SPIRV})
- * @param profile           target profile (e.g. {@code spirv_1_5})
- * @param capabilities      compiler capability atoms in canonical order
- * @param defines           preprocessor defines, normalized to sorted-key order
- * @param sourceDigest      lowercase hex SHA-256 over the base shader sources
- * @param overlayDigest     lowercase hex SHA-256 over any virtual overlay sources
- * @param gpuIdentity       stable GPU/driver identity string
- * @param moduleName        classpath-relative module name (e.g. {@code "resolve"})
- * @param entryPoint        entry point function the artifact was built from
+ * @param compilerBuildTag compiler build tag
+ * @param target compilation target name (e.g. {@code SPIRV})
+ * @param profile target profile (e.g. {@code spirv_1_5})
+ * @param capabilities compiler capability atoms in canonical order
+ * @param defines preprocessor defines, normalized to sorted-key order
+ * @param sourceDigest lowercase hex SHA-256 over the base shader sources
+ * @param overlayDigest lowercase hex SHA-256 over any virtual overlay sources
+ * @param gpuIdentity stable GPU/driver identity string
+ * @param moduleName classpath-relative module name (e.g. {@code "resolve"})
+ * @param entryPoint entry point function the artifact was built from
  * @param optimizationLevel compiler optimization level (e.g. {@code DEFAULT})
- * @param matrixLayout      compiler matrix layout (e.g. {@code COLUMN_MAJOR})
+ * @param matrixLayout compiler matrix layout (e.g. {@code COLUMN_MAJOR})
  */
 public record ShaderCacheKey(
         String compilerBuildTag,
@@ -47,7 +46,10 @@ public record ShaderCacheKey(
         String optimizationLevel,
         String matrixLayout) {
 
-    /** Version of the on-disk artifact format; bumped to 4 for optimization level + matrix layout + SHA-256 payload digest. */
+    /**
+     * Version of the on-disk artifact format; bumped to 4 for optimization level + matrix layout +
+     * SHA-256 payload digest.
+     */
     public static final int SCHEMA_VERSION = 4;
 
     public ShaderCacheKey {
@@ -69,18 +71,18 @@ public record ShaderCacheKey(
     /**
      * Builds a key for one compiled artifact including optimization level and matrix layout.
      *
-     * @param compilerBuildTag  compiler build tag
-     * @param target            compilation target name
-     * @param profile           target profile
-     * @param capabilities      compiler capability atoms
-     * @param defines           preprocessor defines
-     * @param sourceDigest      lowercase hex SHA-256 over base shader sources
-     * @param overlayDigest     lowercase hex SHA-256 over virtual overlay sources
-     * @param gpuIdentity       stable GPU/driver identity string
-     * @param moduleName        classpath-relative module name
-     * @param entryPoint        entry point function name
+     * @param compilerBuildTag compiler build tag
+     * @param target compilation target name
+     * @param profile target profile
+     * @param capabilities compiler capability atoms
+     * @param defines preprocessor defines
+     * @param sourceDigest lowercase hex SHA-256 over base shader sources
+     * @param overlayDigest lowercase hex SHA-256 over virtual overlay sources
+     * @param gpuIdentity stable GPU/driver identity string
+     * @param moduleName classpath-relative module name
+     * @param entryPoint entry point function name
      * @param optimizationLevel compiler optimization level name
-     * @param matrixLayout      compiler matrix layout name
+     * @param matrixLayout compiler matrix layout name
      * @return immutable cache key
      */
     public static ShaderCacheKey forArtifact(
@@ -115,15 +117,15 @@ public record ShaderCacheKey(
      * Builds a key for one compiled artifact with default optimization level and matrix layout.
      *
      * @param compilerBuildTag compiler build tag
-     * @param target           compilation target name
-     * @param profile          target profile
-     * @param capabilities     compiler capability atoms
-     * @param defines          preprocessor defines
-     * @param sourceDigest     lowercase hex SHA-256 over base shader sources
-     * @param overlayDigest    lowercase hex SHA-256 over virtual overlay sources
-     * @param gpuIdentity      stable GPU/driver identity string
-     * @param moduleName       classpath-relative module name
-     * @param entryPoint       entry point function name
+     * @param target compilation target name
+     * @param profile target profile
+     * @param capabilities compiler capability atoms
+     * @param defines preprocessor defines
+     * @param sourceDigest lowercase hex SHA-256 over base shader sources
+     * @param overlayDigest lowercase hex SHA-256 over virtual overlay sources
+     * @param gpuIdentity stable GPU/driver identity string
+     * @param moduleName classpath-relative module name
+     * @param entryPoint entry point function name
      * @return immutable cache key
      */
     public static ShaderCacheKey forArtifact(
@@ -156,13 +158,13 @@ public record ShaderCacheKey(
      * Convenience overload with empty capabilities and empty virtual overlay digest.
      *
      * @param compilerBuildTag compiler build tag
-     * @param target           compilation target name
-     * @param profile          target profile
-     * @param defines          preprocessor defines
-     * @param sourceDigest     lowercase hex SHA-256 over base shader sources
-     * @param gpuIdentity      stable GPU/driver identity string
-     * @param moduleName       classpath-relative module name
-     * @param entryPoint       entry point function name
+     * @param target compilation target name
+     * @param profile target profile
+     * @param defines preprocessor defines
+     * @param sourceDigest lowercase hex SHA-256 over base shader sources
+     * @param gpuIdentity stable GPU/driver identity string
+     * @param moduleName classpath-relative module name
+     * @param entryPoint entry point function name
      * @return immutable cache key
      */
     public static ShaderCacheKey forArtifact(
@@ -255,16 +257,23 @@ public record ShaderCacheKey(
     /**
      * Normalizes a raw GPU presence into a whitespace-free identity token.
      *
-     * @param vendorId          device vendor id
-     * @param deviceId          device id
-     * @param driverVersion     packed driver version
+     * @param vendorId device vendor id
+     * @param deviceId device id
+     * @param driverVersion packed driver version
      * @param pipelineCacheUuid short hex pipeline-cache UUID, or {@code null}
      * @return identity string
      */
-    public static String gpuIdentity(long vendorId, long deviceId, long driverVersion, String pipelineCacheUuid) {
-        return String.format(Locale.ROOT, "vendor=0x%04x;device=0x%04x;driver=0x%08x;uuid=%s",
-                vendorId & 0xFFFF, deviceId & 0xFFFF, driverVersion & 0xFFFFFFFFL,
-                pipelineCacheUuid == null || pipelineCacheUuid.isBlank() ? "none" : pipelineCacheUuid);
+    public static String gpuIdentity(
+            long vendorId, long deviceId, long driverVersion, String pipelineCacheUuid) {
+        return String.format(
+                Locale.ROOT,
+                "vendor=0x%04x;device=0x%04x;driver=0x%08x;uuid=%s",
+                vendorId & 0xFFFF,
+                deviceId & 0xFFFF,
+                driverVersion & 0xFFFFFFFFL,
+                pipelineCacheUuid == null || pipelineCacheUuid.isBlank()
+                        ? "none"
+                        : pipelineCacheUuid);
     }
 
     private static String requireText(String name, String value) {

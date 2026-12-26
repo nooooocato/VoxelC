@@ -3,19 +3,18 @@ package dev.voxelc.schema.visibility;
 import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.schema.meshing.VoxelCoords;
 import dev.voxelc.schema.simd.VectorApiSupport;
-
 import java.util.Arrays;
 import java.util.Objects;
 
 /**
  * Pure {@code voxelc-core} 15-bit 6-face section visibility graph builder (FR-4.1).
  *
- * <p>Computes the symmetric {@code C(6, 2) = 15}-bit face-to-face connectivity mask from a section's
- * {@code solidOpaque[18^3]} array using a zero-allocation {@link ThreadLocal} flood-fill scratch
- * buffer (~5–15 us on complex cave sections, O(1) on empty or solid-filled sections).
+ * <p>Computes the symmetric {@code C(6, 2) = 15}-bit face-to-face connectivity mask from a
+ * section's {@code solidOpaque[18^3]} array using a zero-allocation {@link ThreadLocal} flood-fill
+ * scratch buffer (~5–15 us on complex cave sections, O(1) on empty or solid-filled sections).
  *
- * <p>Face indices follow {@link QuadDirection}:
- * {@code 0=EAST (+X), 1=WEST (-X), 2=UP (+Y), 3=DOWN (-Y), 4=SOUTH (+Z), 5=NORTH (-Z)}.
+ * <p>Face indices follow {@link QuadDirection}: {@code 0=EAST (+X), 1=WEST (-X), 2=UP (+Y), 3=DOWN
+ * (-Y), 4=SOUTH (+Z), 5=NORTH (-Z)}.
  */
 public final class SectionVisibilityBuilder {
 
@@ -28,7 +27,9 @@ public final class SectionVisibilityBuilder {
     private static final int FACE_COUNT = 6;
     private static final int SIZE = VoxelCoords.SECTION_SIZE;
     private static final int CORE_VOLUME = VoxelCoords.CORE_VOLUME;
-    private static final int WORDS = CORE_VOLUME >>> 6; // 64 longs = 512 bytes (4 Z-rows of 16 X-bits per word)
+    private static final int WORDS =
+            CORE_VOLUME >>> 6; // 64 longs = 512 bytes (4 Z-rows of 16 X-bits per word)
+
     /** Minimum solid-block vertex cut required to separate any two faces of a 16x16x16 cube. */
     private static final int MIN_CUT_SOLID_VOXELS = SIZE * SIZE;
 
@@ -46,10 +47,10 @@ public final class SectionVisibilityBuilder {
         final long[] comp = new long[WORDS];
     }
 
-    private static final ThreadLocal<FloodScratch> SCRATCH = ThreadLocal.withInitial(FloodScratch::new);
+    private static final ThreadLocal<FloodScratch> SCRATCH =
+            ThreadLocal.withInitial(FloodScratch::new);
 
-    private SectionVisibilityBuilder() {
-    }
+    private SectionVisibilityBuilder() {}
 
     private static int[][] buildPairBitTable() {
         int[][] table = new int[FACE_COUNT][FACE_COUNT];
@@ -100,8 +101,8 @@ public final class SectionVisibilityBuilder {
      * according to the 15-bit symmetric {@code visibilityMask}.
      *
      * @param visibilityMask 15-bit section visibility mask
-     * @param fromFace       entry face index in {@code [0, 5]}
-     * @param toFace         exit face index in {@code [0, 5]}
+     * @param fromFace entry face index in {@code [0, 5]}
+     * @param toFace exit face index in {@code [0, 5]}
      * @return {@code true} if {@code fromFace == toFace} or the pair bit is set
      */
     public static boolean canSeeThrough(short visibilityMask, int fromFace, int toFace) {
@@ -112,7 +113,8 @@ public final class SectionVisibilityBuilder {
     }
 
     /**
-     * Computes the 15-bit 6-face visibility mask from a padded {@code 18^3} {@code solidOpaque} array.
+     * Computes the 15-bit 6-face visibility mask from a padded {@code 18^3} {@code solidOpaque}
+     * array.
      *
      * @param solidOpaque18x18x18 padded solid-opaque voxel flags ({@code length >= 5,832})
      * @return 15-bit symmetric visibility mask
@@ -135,18 +137,22 @@ public final class SectionVisibilityBuilder {
     }
 
     /**
-     * Computes the 15-bit 6-face visibility mask from {@code solidOpaque18x18x18} using a pre-counted
-     * {@code solidVoxelCount} to enable O(1) fast paths for empty/sparse and completely solid sections.
+     * Computes the 15-bit 6-face visibility mask from {@code solidOpaque18x18x18} using a
+     * pre-counted {@code solidVoxelCount} to enable O(1) fast paths for empty/sparse and completely
+     * solid sections.
      *
      * @param solidOpaque18x18x18 padded solid-opaque voxel flags ({@code length >= 5,832})
-     * @param solidVoxelCount     number of solid opaque voxels in the {@code 16^3} core
+     * @param solidVoxelCount number of solid opaque voxels in the {@code 16^3} core
      * @return 15-bit symmetric visibility mask
      */
     public static short build(boolean[] solidOpaque18x18x18, int solidVoxelCount) {
         Objects.requireNonNull(solidOpaque18x18x18, "solidOpaque18x18x18");
         if (solidOpaque18x18x18.length < VoxelCoords.PADDED_VOLUME) {
             throw new IllegalArgumentException(
-                    "solidOpaque length must be >= " + VoxelCoords.PADDED_VOLUME + ", got " + solidOpaque18x18x18.length);
+                    "solidOpaque length must be >= "
+                            + VoxelCoords.PADDED_VOLUME
+                            + ", got "
+                            + solidOpaque18x18x18.length);
         }
         if (solidVoxelCount < MIN_CUT_SOLID_VOXELS) {
             return ALL_VISIBLE;
@@ -241,9 +247,11 @@ public final class SectionVisibilityBuilder {
             long boundaryOpen = open[w] & BOUNDARY_MASK[w];
             while (boundaryOpen != 0L) {
                 long seedBit = boundaryOpen & -boundaryOpen;
-                int touchedFaces = useVectorApi
-                        ? SectionVisibilityVectorKernel.floodComponent(w, seedBit, open, comp)
-                        : floodComponentSwar(w, seedBit, open, comp);
+                int touchedFaces =
+                        useVectorApi
+                                ? SectionVisibilityVectorKernel.floodComponent(
+                                        w, seedBit, open, comp)
+                                : floodComponentSwar(w, seedBit, open, comp);
                 resultMask |= faceMaskToPairMask(touchedFaces);
                 if (resultMask == ALL_VISIBLE) {
                     return ALL_VISIBLE;
@@ -349,11 +357,8 @@ public final class SectionVisibilityBuilder {
     private static long dilateWord(int w, long[] comp) {
         long v = comp[w];
         // Intra-word X (±1 within each 16-bit lane) and Z (±16 bits across the 4 Z-rows)
-        long spread = v
-                | ((v & ~EAST_MASK) << 1)
-                | ((v & ~WEST_MASK) >>> 1)
-                | (v << 16)
-                | (v >>> 16);
+        long spread =
+                v | ((v & ~EAST_MASK) << 1) | ((v & ~WEST_MASK) >>> 1) | (v << 16) | (v >>> 16);
         int zGroup = w & 3;
         if (zGroup > 0) {
             spread |= comp[w - 1] >>> 48;

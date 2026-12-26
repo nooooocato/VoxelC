@@ -6,8 +6,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Flat forward-compatible temporal probe specification ({@code schema: 1}).
- * Unknown JSON keys are ignored so Stage 2/3 fields remain backwards compatible.
+ * Flat forward-compatible temporal probe specification ({@code schema: 1}). Unknown JSON keys are
+ * ignored so Stage 2/3 fields remain backwards compatible.
  */
 public record ProbeSpec(
         int schema,
@@ -23,8 +23,7 @@ public record ProbeSpec(
         String viewMode,
         String settle,
         int oracleMask,
-        String label
-) {
+        String label) {
     public static final int MAX_WIDTH = 1280;
     public static final int MAX_HEIGHT = 720;
     public static final int MAX_FRAMES = 64;
@@ -32,22 +31,32 @@ public record ProbeSpec(
     public static final int ORACLE_ROTATIONAL_HOLE = 1 << 1;
     public static final int ORACLE_FLASH = 1 << 2;
     public static final int ORACLE_STEADY_REF = 1 << 3;
-    public static final int ORACLE_ALL = ORACLE_ABA_FLICKER | ORACLE_ROTATIONAL_HOLE | ORACLE_FLASH | ORACLE_STEADY_REF;
+    public static final int ORACLE_ALL =
+            ORACLE_ABA_FLICKER | ORACLE_ROTATIONAL_HOLE | ORACLE_FLASH | ORACLE_STEADY_REF;
 
     public ProbeSpec {
         triggerAction = Objects.requireNonNullElse(triggerAction, "").trim();
         triggerArg = Objects.requireNonNullElse(triggerArg, "").trim();
-        viewMode = viewMode == null || viewMode.isBlank() ? "SHADED" : viewMode.trim().toUpperCase(Locale.ROOT);
-        settle = "steady".equalsIgnoreCase(Objects.requireNonNullElse(settle, "").trim()) ? "steady" : "none";
+        viewMode =
+                viewMode == null || viewMode.isBlank()
+                        ? "SHADED"
+                        : viewMode.trim().toUpperCase(Locale.ROOT);
+        settle =
+                "steady".equalsIgnoreCase(Objects.requireNonNullElse(settle, "").trim())
+                        ? "steady"
+                        : "none";
         label = Objects.requireNonNullElse(label, "probe").trim();
     }
 
     /** Creates a default stationary probe specification with all temporal oracles enabled. */
     public static ProbeSpec defaults(int frames) {
-        return new ProbeSpec(1, frames, 0f, 0f, 0f, 0f, 0f, -1, "", "", "SHADED", "none", ORACLE_ALL, "probe");
+        return new ProbeSpec(
+                1, frames, 0f, 0f, 0f, 0f, 0f, -1, "", "", "SHADED", "none", ORACLE_ALL, "probe");
     }
 
-    /** @return {@code true} if the specified oracle bit is enabled. */
+    /**
+     * @return {@code true} if the specified oracle bit is enabled.
+     */
     public boolean hasOracle(int bit) {
         return (oracleMask & bit) != 0;
     }
@@ -56,10 +65,18 @@ public record ProbeSpec(
     public void validateDimensions(int width, int height) {
         if (width <= 0 || height <= 0 || width > MAX_WIDTH || height > MAX_HEIGHT) {
             throw new IllegalArgumentException(
-                    "Probe viewport " + width + "x" + height + " exceeds max " + MAX_WIDTH + "x" + MAX_HEIGHT);
+                    "Probe viewport "
+                            + width
+                            + "x"
+                            + height
+                            + " exceeds max "
+                            + MAX_WIDTH
+                            + "x"
+                            + MAX_HEIGHT);
         }
         if (frames <= 0 || frames > MAX_FRAMES) {
-            throw new IllegalArgumentException("Probe frames " + frames + " exceeds [1.." + MAX_FRAMES + "]");
+            throw new IllegalArgumentException(
+                    "Probe frames " + frames + " exceeds [1.." + MAX_FRAMES + "]");
         }
     }
 
@@ -78,12 +95,14 @@ public record ProbeSpec(
         String settle = parseStr(src, "settle", "none");
         int mask = parseOracles(src);
         String label = parseStr(src, "label", "probe");
-        return new ProbeSpec(schema, frames, yaw, pitch, move[0], move[1], move[2],
-                trigAt, trigAct, trigArg, view, settle, mask, label);
+        return new ProbeSpec(
+                schema, frames, yaw, pitch, move[0], move[1], move[2], trigAt, trigAct, trigArg,
+                view, settle, mask, label);
     }
 
     private static double parseNum(String json, String key, double def) {
-        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*(-?[0-9]+(?:\\.[0-9]+)?)").matcher(json);
+        Matcher m =
+                Pattern.compile("\"" + key + "\"\\s*:\\s*(-?[0-9]+(?:\\.[0-9]+)?)").matcher(json);
         return m.find() ? Double.parseDouble(m.group(1)) : def;
     }
 

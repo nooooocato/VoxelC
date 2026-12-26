@@ -1,31 +1,31 @@
 package dev.voxelc.compiler.inspect;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderReflection;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
-import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.Test;
-
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 
 @Tag("contract")
 class SpirvInspectorTest {
 
     @Test
     void inspectsBindingsSpecConstantsWorkgroupSizeAndSharedMemory() {
-        String source = """
+        String source =
+                """
                 [[vk::constant_id(7)]]
                 const uint kBatch = 16u;
 
@@ -48,15 +48,24 @@ class SpirvInspectorTest {
                 """;
 
         try (RefuxSlangBackend backend = new RefuxSlangBackend()) {
-            CompiledArtifact artifact = backend.compile(CompileRequest.inline(
-                    "inspect_probe", source, "inspectMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+            CompiledArtifact artifact =
+                    backend.compile(
+                            CompileRequest.inline(
+                                    "inspect_probe",
+                                    source,
+                                    "inspectMain",
+                                    ShaderStage.COMPUTE,
+                                    ShaderCompileOptions.spirv15()));
 
             ShaderReflection reflection = SpirvInspector.inspect(artifact.bytecode());
             assertEquals(List.of(8, 4, 1), reflection.workgroupSize());
-            assertTrue(reflection.bindings().stream().anyMatch(b -> b.set() == 0 && b.binding() == 0));
-            assertTrue(reflection.bindings().stream().anyMatch(b -> b.set() == 0 && b.binding() == 1));
+            assertTrue(
+                    reflection.bindings().stream().anyMatch(b -> b.set() == 0 && b.binding() == 0));
+            assertTrue(
+                    reflection.bindings().stream().anyMatch(b -> b.set() == 0 && b.binding() == 1));
             assertTrue(reflection.specConstants().stream().anyMatch(s -> s.constantId() == 7));
-            assertTrue(reflection.sharedMemoryBytes() >= 256,
+            assertTrue(
+                    reflection.sharedMemoryBytes() >= 256,
                     "Expected >= 256 bytes shared memory, got " + reflection.sharedMemoryBytes());
 
             String asm = SpirvInspector.disassemble(artifact.bytecode());
@@ -70,7 +79,8 @@ class SpirvInspectorTest {
 
     @Test
     void inspectsStructFieldOffsetsArrayStrideAndPaddingWaste() {
-        String source = """
+        String source =
+                """
                 struct PaddedSample
                 {
                     float3 pos;
@@ -90,14 +100,25 @@ class SpirvInspectorTest {
                 """;
 
         try (RefuxSlangBackend backend = new RefuxSlangBackend()) {
-            CompiledArtifact artifact = backend.compile(CompileRequest.inline(
-                    "struct_probe", source, "structMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+            CompiledArtifact artifact =
+                    backend.compile(
+                            CompileRequest.inline(
+                                    "struct_probe",
+                                    source,
+                                    "structMain",
+                                    ShaderStage.COMPUTE,
+                                    ShaderCompileOptions.spirv15()));
 
             ShaderReflection reflection = SpirvInspector.inspect(artifact.bytecode());
-            ShaderReflection.StructLayout layout = reflection.structs().stream()
-                    .filter(s -> s.name().equals("PaddedSample") || s.name().startsWith("PaddedSample_"))
-                    .findFirst()
-                    .orElseThrow(() -> new AssertionError("Missing PaddedSample in " + reflection.structs()));
+            ShaderReflection.StructLayout layout =
+                    reflection.structs().stream()
+                            .filter(s ->
+                                    s.name().equals("PaddedSample")
+                                            || s.name().startsWith("PaddedSample_"))
+                            .findFirst()
+                            .orElseThrow(() ->
+                                    new AssertionError(
+                                            "Missing PaddedSample in " + reflection.structs()));
 
             assertEquals(96, layout.arrayStride());
             assertEquals(4, layout.fields().size());
@@ -116,7 +137,8 @@ class SpirvInspectorTest {
 
     @Test
     void countsSfuOpsIncludingOpFDivLengthDistanceNormalizeAndPow() {
-        String pureAluSource = """
+        String pureAluSource =
+                """
                 [[vk::binding(0, 0)]] RWStructuredBuffer<float> g_Out;
 
                 [shader("compute")]
@@ -127,7 +149,8 @@ class SpirvInspectorTest {
                     g_Out[tid.x] = a * 2.0 + 1.0;
                 }
                 """;
-        String sfuSource = """
+        String sfuSource =
+                """
                 [[vk::binding(0, 0)]] RWStructuredBuffer<float4> g_In;
                 [[vk::binding(1, 0)]] RWStructuredBuffer<float4> g_Out;
 
@@ -147,27 +170,50 @@ class SpirvInspectorTest {
                 """;
 
         try (RefuxSlangBackend backend = new RefuxSlangBackend()) {
-            CompiledArtifact alu = backend.compile(CompileRequest.inline(
-                    "alu_sfu_probe", pureAluSource, "aluMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
-            CompiledArtifact sfu = backend.compile(CompileRequest.inline(
-                    "sfu_ops_probe", sfuSource, "sfuMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+            CompiledArtifact alu =
+                    backend.compile(
+                            CompileRequest.inline(
+                                    "alu_sfu_probe",
+                                    pureAluSource,
+                                    "aluMain",
+                                    ShaderStage.COMPUTE,
+                                    ShaderCompileOptions.spirv15()));
+            CompiledArtifact sfu =
+                    backend.compile(
+                            CompileRequest.inline(
+                                    "sfu_ops_probe",
+                                    sfuSource,
+                                    "sfuMain",
+                                    ShaderStage.COMPUTE,
+                                    ShaderCompileOptions.spirv15()));
 
-            assertEquals(0, SpirvInspector.countSfuOps(alu.bytecode()),
+            assertEquals(
+                    0,
+                    SpirvInspector.countSfuOps(alu.bytecode()),
                     "Pure FMA/add shader must report 0 SFU ops");
             int sfuCount = SpirvInspector.countSfuOps(sfu.bytecode());
-            assertTrue(sfuCount >= 5,
-                    "Expected OpFDiv + Length + Distance + Normalize + Pow to yield >= 5 SFU ops, got " + sfuCount);
+            assertTrue(
+                    sfuCount >= 5,
+                    "Expected OpFDiv + Length + Distance + Normalize + Pow to yield >= 5 SFU ops, got "
+                            + sfuCount);
             assertTrue(SpirvInspector.isGlslStd450SfuOpcode(26), "GLSL Pow (26) must count as SFU");
-            assertTrue(SpirvInspector.isGlslStd450SfuOpcode(66), "GLSL Length (66) must count as SFU");
-            assertTrue(SpirvInspector.isGlslStd450SfuOpcode(67), "GLSL Distance (67) must count as SFU");
-            assertTrue(SpirvInspector.isGlslStd450SfuOpcode(69), "GLSL Normalize (69) must count as SFU");
-            assertFalse(SpirvInspector.isGlslStd450SfuOpcode(68), "GLSL Cross (68) is FMA, not SFU");
+            assertTrue(
+                    SpirvInspector.isGlslStd450SfuOpcode(66), "GLSL Length (66) must count as SFU");
+            assertTrue(
+                    SpirvInspector.isGlslStd450SfuOpcode(67),
+                    "GLSL Distance (67) must count as SFU");
+            assertTrue(
+                    SpirvInspector.isGlslStd450SfuOpcode(69),
+                    "GLSL Normalize (69) must count as SFU");
+            assertFalse(
+                    SpirvInspector.isGlslStd450SfuOpcode(68), "GLSL Cross (68) is FMA, not SFU");
         }
     }
 
     @Test
     void extractsWc4RowMajorAndColMajorAndMatrixStrideDecorations() {
-        // Synthetic little-endian SPIR-V 1.5 with OpMemberDecorate RowMajor (4, wc=4) & ColMajor (5, wc=4).
+        // Synthetic little-endian SPIR-V 1.5 with OpMemberDecorate RowMajor (4, wc=4) & ColMajor
+        // (5, wc=4).
         // %1=float(32), %2=vec4(float,4), %3=mat4(vec4,4), %4=struct(%3, %3)
         List<Integer> w = new ArrayList<>();
         w.add(0x07230203); // Magic
@@ -178,22 +224,23 @@ class SpirvInspectorTest {
         emitName(w, 5, 4, "ProbeStruct");
         emitMemberName(w, 6, 4, 0, "rm");
         emitMemberName(w, 6, 4, 1, "cm");
-        emitOp(w, 72, 4, 0, 35, 0);    // OpMemberDecorate %4 0 Offset 0
-        emitOp(w, 72, 4, 0, 4);        // OpMemberDecorate %4 0 RowMajor (wc == 4!)
-        emitOp(w, 72, 4, 0, 7, 16);    // OpMemberDecorate %4 0 MatrixStride 16
-        emitOp(w, 72, 4, 1, 35, 64);   // OpMemberDecorate %4 1 Offset 64
-        emitOp(w, 72, 4, 1, 5);        // OpMemberDecorate %4 1 ColMajor (wc == 4!)
-        emitOp(w, 72, 4, 1, 7, 16);    // OpMemberDecorate %4 1 MatrixStride 16
-        emitOp(w, 22, 1, 32);          // OpTypeFloat %1 32
-        emitOp(w, 23, 2, 1, 4);        // OpTypeVector %2 %1 4
-        emitOp(w, 24, 3, 2, 4);        // OpTypeMatrix %3 %2 4
-        emitOp(w, 30, 4, 3, 3);        // OpTypeStruct %4 %3 %3
+        emitOp(w, 72, 4, 0, 35, 0); // OpMemberDecorate %4 0 Offset 0
+        emitOp(w, 72, 4, 0, 4); // OpMemberDecorate %4 0 RowMajor (wc == 4!)
+        emitOp(w, 72, 4, 0, 7, 16); // OpMemberDecorate %4 0 MatrixStride 16
+        emitOp(w, 72, 4, 1, 35, 64); // OpMemberDecorate %4 1 Offset 64
+        emitOp(w, 72, 4, 1, 5); // OpMemberDecorate %4 1 ColMajor (wc == 4!)
+        emitOp(w, 72, 4, 1, 7, 16); // OpMemberDecorate %4 1 MatrixStride 16
+        emitOp(w, 22, 1, 32); // OpTypeFloat %1 32
+        emitOp(w, 23, 2, 1, 4); // OpTypeVector %2 %1 4
+        emitOp(w, 24, 3, 2, 4); // OpTypeMatrix %3 %2 4
+        emitOp(w, 30, 4, 3, 3); // OpTypeStruct %4 %3 %3
 
         ShaderReflection reflection = SpirvInspector.inspect(toSpirvBytes(w));
-        ShaderReflection.StructLayout layout = reflection.structs().stream()
-                .filter(s -> s.name().equals("ProbeStruct"))
-                .findFirst()
-                .orElseThrow();
+        ShaderReflection.StructLayout layout =
+                reflection.structs().stream()
+                        .filter(s -> s.name().equals("ProbeStruct"))
+                        .findFirst()
+                        .orElseThrow();
         assertEquals(128, layout.arrayStride());
         assertEquals(2, layout.fields().size());
         assertEquals(ShaderReflection.MatrixOrder.ROW_MAJOR, layout.fields().get(0).matrixOrder());
@@ -206,7 +253,8 @@ class SpirvInspectorTest {
         assertTrue(asm.contains("ColMajor"));
         assertTrue(asm.contains("MatrixStride 16"));
 
-        String slangSource = """
+        String slangSource =
+                """
                 struct MatrixOrderProbe
                 {
                     column_major float4x4 colMat;
@@ -224,27 +272,48 @@ class SpirvInspectorTest {
                 }
                 """;
         try (RefuxSlangBackend backend = new RefuxSlangBackend()) {
-            CompiledArtifact artifact = backend.compile(CompileRequest.inline(
-                    "matrix_order_probe", slangSource, "matrixMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+            CompiledArtifact artifact =
+                    backend.compile(
+                            CompileRequest.inline(
+                                    "matrix_order_probe",
+                                    slangSource,
+                                    "matrixMain",
+                                    ShaderStage.COMPUTE,
+                                    ShaderCompileOptions.spirv15()));
             ShaderReflection slangRef = SpirvInspector.inspect(artifact.bytecode());
-            ShaderReflection.StructLayout slangLayout = slangRef.structs().stream()
-                    .filter(s -> s.name().startsWith("MatrixOrderProbe"))
-                    .findFirst()
-                    .orElseThrow();
+            ShaderReflection.StructLayout slangLayout =
+                    slangRef.structs().stream()
+                            .filter(s -> s.name().startsWith("MatrixOrderProbe"))
+                            .findFirst()
+                            .orElseThrow();
             assertEquals(2, slangLayout.fields().size());
             assertEquals(16, slangLayout.fields().get(0).matrixStride());
             assertEquals(16, slangLayout.fields().get(1).matrixStride());
-            assertTrue(slangLayout.fields().get(0).matrixOrder() != ShaderReflection.MatrixOrder.NONE);
-            assertTrue(slangLayout.fields().get(1).matrixOrder() != ShaderReflection.MatrixOrder.NONE);
-            assertFalse(slangLayout.fields().get(0).matrixOrder().equals(slangLayout.fields().get(1).matrixOrder()),
+            assertTrue(
+                    slangLayout.fields().get(0).matrixOrder() != ShaderReflection.MatrixOrder.NONE);
+            assertTrue(
+                    slangLayout.fields().get(1).matrixOrder() != ShaderReflection.MatrixOrder.NONE);
+            assertFalse(
+                    slangLayout
+                            .fields()
+                            .get(0)
+                            .matrixOrder()
+                            .equals(slangLayout.fields().get(1).matrixOrder()),
                     "column_major vs row_major in Slang must emit opposite SPIR-V matrix orders");
         }
     }
 
     @Test
     void rejectsInvalidSpirvBinary() {
-        assertThrows(IllegalArgumentException.class, () -> SpirvInspector.inspect(new byte[]{1, 2, 3}));
-        assertThrows(IllegalArgumentException.class, () -> SpirvInspector.disassemble(new byte[]{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
+        assertThrows(
+                IllegalArgumentException.class, () -> SpirvInspector.inspect(new byte[] {1, 2, 3}));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        SpirvInspector.disassemble(
+                                new byte[] {
+                                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+                                }));
     }
 
     private static void emitOp(List<Integer> out, int opcode, int... operands) {
@@ -262,7 +331,8 @@ class SpirvInspectorTest {
         appendStringWords(out, bytes, stringWords);
     }
 
-    private static void emitMemberName(List<Integer> out, int opcode, int targetId, int memberIdx, String name) {
+    private static void emitMemberName(
+            List<Integer> out, int opcode, int targetId, int memberIdx, String name) {
         byte[] bytes = name.getBytes(StandardCharsets.UTF_8);
         int stringWords = (bytes.length + 1 + 3) / 4;
         out.add(((3 + stringWords) << 16) | opcode);
@@ -284,7 +354,8 @@ class SpirvInspectorTest {
     }
 
     private static byte[] toSpirvBytes(List<Integer> words) {
-        ByteBuffer buf = ByteBuffer.allocate(words.size() * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer buf =
+                ByteBuffer.allocate(words.size() * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
         for (int w : words) {
             buf.putInt(w);
         }

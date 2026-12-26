@@ -1,15 +1,15 @@
 package dev.voxelc.core.vulkan.runtime;
 
-import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
-import dev.voxelc.core.rendergraph.resource.ViewportSizing;
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ViewportSizing;
+import org.junit.jupiter.api.Test;
 
 /**
  * Unit tests for generic {@link EngineGraphResource.StorageClass#FRAME_RING} metadata and
@@ -34,8 +34,10 @@ class ViewportResourceSetTest {
         assertNull(empty.ringBuffer(EngineGraphResource.U_FRAME, 0, false));
         assertNull(empty.ringBuffer(EngineGraphResource.U_FRAME, 0, true));
 
-        VmaVulkanRuntime.GpuBuffer[][] worldRings = new VmaVulkanRuntime.GpuBuffer[EngineGraphResource.COUNT][];
-        VmaVulkanRuntime.GpuBuffer[][] handRings = new VmaVulkanRuntime.GpuBuffer[EngineGraphResource.COUNT][];
+        VmaVulkanRuntime.GpuBuffer[][] worldRings =
+                new VmaVulkanRuntime.GpuBuffer[EngineGraphResource.COUNT][];
+        VmaVulkanRuntime.GpuBuffer[][] handRings =
+                new VmaVulkanRuntime.GpuBuffer[EngineGraphResource.COUNT][];
 
         VmaVulkanRuntime.GpuBuffer uFrameW0 = new VmaVulkanRuntime.GpuBuffer(101L, 1L, 272L);
         VmaVulkanRuntime.GpuBuffer uFrameW1 = new VmaVulkanRuntime.GpuBuffer(102L, 2L, 272L);
@@ -46,12 +48,18 @@ class ViewportResourceSetTest {
         VmaVulkanRuntime.GpuBuffer uSkyW0 = new VmaVulkanRuntime.GpuBuffer(501L, 7L, 320L);
         VmaVulkanRuntime.GpuBuffer secOrderW0 = new VmaVulkanRuntime.GpuBuffer(601L, 8L, 1024L);
 
-        worldRings[EngineGraphResource.U_FRAME.ordinal()] = new VmaVulkanRuntime.GpuBuffer[]{uFrameW0, uFrameW1};
-        handRings[EngineGraphResource.U_FRAME.ordinal()] = new VmaVulkanRuntime.GpuBuffer[]{uFrameH0, uFrameH1};
-        worldRings[EngineGraphResource.U_SHADING.ordinal()] = new VmaVulkanRuntime.GpuBuffer[]{uShadingW0};
-        handRings[EngineGraphResource.U_SHADING.ordinal()] = new VmaVulkanRuntime.GpuBuffer[]{uShadingH0};
-        worldRings[EngineGraphResource.U_SKY_CLOUD.ordinal()] = new VmaVulkanRuntime.GpuBuffer[]{uSkyW0};
-        worldRings[EngineGraphResource.SECTION_ORDER.ordinal()] = new VmaVulkanRuntime.GpuBuffer[]{secOrderW0};
+        worldRings[EngineGraphResource.U_FRAME.ordinal()] =
+                new VmaVulkanRuntime.GpuBuffer[] {uFrameW0, uFrameW1};
+        handRings[EngineGraphResource.U_FRAME.ordinal()] =
+                new VmaVulkanRuntime.GpuBuffer[] {uFrameH0, uFrameH1};
+        worldRings[EngineGraphResource.U_SHADING.ordinal()] =
+                new VmaVulkanRuntime.GpuBuffer[] {uShadingW0};
+        handRings[EngineGraphResource.U_SHADING.ordinal()] =
+                new VmaVulkanRuntime.GpuBuffer[] {uShadingH0};
+        worldRings[EngineGraphResource.U_SKY_CLOUD.ordinal()] =
+                new VmaVulkanRuntime.GpuBuffer[] {uSkyW0};
+        worldRings[EngineGraphResource.SECTION_ORDER.ordinal()] =
+                new VmaVulkanRuntime.GpuBuffer[] {secOrderW0};
 
         ViewportResourceSet vr = empty.withFrameRingsForTest(worldRings, handRings);
 

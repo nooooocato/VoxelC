@@ -1,5 +1,9 @@
 package dev.voxelc.debug.core.capture;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.core.layout.GpuDiagnosticCountersLayout;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.VisBuffer64;
@@ -17,10 +21,6 @@ import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
  * Unit tests for {@link PassArtifactDecoder} covering VisBuffer64 pseudo-color + magenta depth/NaN
  * decoding, multi-mip Hi-Z contact sheets, HDR/LDR color stages, separated Phase 1/2 counter JSON,
@@ -30,8 +30,7 @@ final class VisBufferAndHiZImageDecoderTest {
 
     private static final int MAGENTA_ARGB = 0xFFFF00FF;
 
-    @TempDir
-    Path tempDir;
+    @TempDir Path tempDir;
 
     @Test
     void decodesStageStripVisBufferHiZContactSheetAndPhase12Counters() throws Exception {
@@ -40,23 +39,30 @@ final class VisBufferAndHiZImageDecoderTest {
         ViewportSizing sizing = ViewportSizing.compute(width, height, 64, 64);
         int hiZMips = sizing.hiZMipCount();
 
-        // Build tile-subblock-swizzled VisBuffer64 (matching backend_interfaces.slang::visPixelTileSubblockIndex):
+        // Build tile-subblock-swizzled VisBuffer64 (matching
+        // backend_interfaces.slang::visPixelTileSubblockIndex):
         // (0,0)=sky(0), (1,0)=Stream0(revZ=0.8), (2,0)=Stream1(revZ=0.3), (3,0)=NaN depth
         byte[] visBytes = new byte[Math.toIntExact(sizing.visBufferBytes())];
         ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
         vb.putLong(VisBuffer64.tileSubblockIndex(0, 0, width) * 8, VisBuffer64.EMPTY_VIS_ENTRY);
-        vb.putLong(VisBuffer64.tileSubblockIndex(1, 0, width) * 8, VisBuffer64.pack(0.8f, PrimId.packStaticVoxel40(2, 7)));
-        vb.putLong(VisBuffer64.tileSubblockIndex(2, 0, width) * 8, VisBuffer64.pack(0.3f, PrimId.packStaticGeneral40(5, 19)));
-        vb.putLong(VisBuffer64.tileSubblockIndex(3, 0, width) * 8,
+        vb.putLong(
+                VisBuffer64.tileSubblockIndex(1, 0, width) * 8,
+                VisBuffer64.pack(0.8f, PrimId.packStaticVoxel40(2, 7)));
+        vb.putLong(
+                VisBuffer64.tileSubblockIndex(2, 0, width) * 8,
+                VisBuffer64.pack(0.3f, PrimId.packStaticGeneral40(5, 19)));
+        vb.putLong(
+                VisBuffer64.tileSubblockIndex(3, 0, width) * 8,
                 VisBuffer64.packBits(0x00FF_FFFF, PrimId.packDynamic40(3)));
 
         // Build Hi-Z multi-mip bytes
-        long hiZTotalBytes = FrameCaptureCommandSink.computeMipChainBytes(width, height, hiZMips, Float.BYTES);
+        long hiZTotalBytes =
+                FrameCaptureCommandSink.computeMipChainBytes(width, height, hiZMips, Float.BYTES);
         byte[] hiZBytes = new byte[Math.toIntExact(hiZTotalBytes)];
         ByteBuffer hb = ByteBuffer.wrap(hiZBytes).order(ByteOrder.LITTLE_ENDIAN);
-        hb.putFloat(0, 0.0f);       // (0,0) -> magenta
-        hb.putFloat(4, 0.65f);      // (1,0) -> grayscale
-        hb.putFloat(8, Float.NaN);  // (2,0) -> magenta
+        hb.putFloat(0, 0.0f); // (0,0) -> magenta
+        hb.putFloat(4, 0.65f); // (1,0) -> grayscale
+        hb.putFloat(8, Float.NaN); // (2,0) -> magenta
 
         // Build 5 stage colors (RGBA8) and depths (R32F)
         Map<CaptureStage, byte[]> colors = new EnumMap<>(CaptureStage.class);
@@ -76,17 +82,43 @@ final class VisBufferAndHiZImageDecoderTest {
             depths.put(stage, depth);
         }
 
-        // Build separate Phase 1 & Phase 2 buffers (include bit-31 GENERAL & bit-29 CUTOUT flags on tile counts)
-        Map<EngineGraphResource, byte[]> p1 = buildPhaseBuffers(120, 0, 12, 3, 55,
-                new int[]{10 | 0x80000000, 40 | 0x20000000, 200 | 0x40000000, 5});
-        Map<EngineGraphResource, byte[]> p2 = buildPhaseBuffers(185, 120, 4, 1, 20, new int[]{2, 15, 30, 0});
+        // Build separate Phase 1 & Phase 2 buffers (include bit-31 GENERAL & bit-29 CUTOUT flags on
+        // tile counts)
+        Map<EngineGraphResource, byte[]> p1 =
+                buildPhaseBuffers(
+                        120,
+                        0,
+                        12,
+                        3,
+                        55,
+                        new int[] {10 | 0x80000000, 40 | 0x20000000, 200 | 0x40000000, 5});
+        Map<EngineGraphResource, byte[]> p2 =
+                buildPhaseBuffers(185, 120, 4, 1, 20, new int[] {2, 15, 30, 0});
 
-        CaptureSnapshot snapshot = new CaptureSnapshot(
-                "decode-test", CapturePreset.STAGE_STRIP, 42L, width, height,
-                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, hiZMips, true, true,
-                colors, depths, visBytes, hiZBytes, p1, p2, null, null, 0L, null);
+        CaptureSnapshot snapshot =
+                new CaptureSnapshot(
+                        "decode-test",
+                        CapturePreset.STAGE_STRIP,
+                        42L,
+                        width,
+                        height,
+                        ComputeOutputTarget.ColorPrecision.LDR_RGBA8,
+                        hiZMips,
+                        true,
+                        true,
+                        colors,
+                        depths,
+                        visBytes,
+                        hiZBytes,
+                        p1,
+                        p2,
+                        null,
+                        null,
+                        0L,
+                        null);
 
-        PassArtifactDecoder.ArtifactManifest manifest = PassArtifactDecoder.writeArtifacts(snapshot, tempDir);
+        PassArtifactDecoder.ArtifactManifest manifest =
+                PassArtifactDecoder.writeArtifacts(snapshot, tempDir);
 
         // Verify all 5 stage color + depth PNGs exist
         for (CaptureStage stage : CaptureStage.values()) {
@@ -96,34 +128,58 @@ final class VisBufferAndHiZImageDecoderTest {
             assertTrue(Files.isRegularFile(depthPng), "Missing " + depthPng);
         }
 
-        // Verify vis_prim.png and vis_depth.png pixel semantics (GPU bottom-up y=0 flips to PNG bottom row height-1)
+        // Verify vis_prim.png and vis_depth.png pixel semantics (GPU bottom-up y=0 flips to PNG
+        // bottom row height-1)
         int bottomRow = height - 1;
         BufferedImage visPrim = ImageIO.read(tempDir.resolve("vis_prim.png").toFile());
         assertEquals(width, visPrim.getWidth());
         assertEquals(height, visPrim.getHeight());
-        assertNotEquals(visPrim.getRGB(0, bottomRow), visPrim.getRGB(1, bottomRow), "Stream 0 prim must differ from sky");
-        assertNotEquals(visPrim.getRGB(1, bottomRow), visPrim.getRGB(2, bottomRow), "Different primIds must have distinct colors");
+        assertNotEquals(
+                visPrim.getRGB(0, bottomRow),
+                visPrim.getRGB(1, bottomRow),
+                "Stream 0 prim must differ from sky");
+        assertNotEquals(
+                visPrim.getRGB(1, bottomRow),
+                visPrim.getRGB(2, bottomRow),
+                "Different primIds must have distinct colors");
 
         BufferedImage visDepth = ImageIO.read(tempDir.resolve("vis_depth.png").toFile());
         assertEquals(MAGENTA_ARGB, visDepth.getRGB(0, bottomRow), "depth == 0 must render magenta");
         assertEquals(MAGENTA_ARGB, visDepth.getRGB(3, bottomRow), "NaN depth must render magenta");
-        assertNotEquals(MAGENTA_ARGB, visDepth.getRGB(1, bottomRow), "Valid depth > 0 must render grayscale");
+        assertNotEquals(
+                MAGENTA_ARGB,
+                visDepth.getRGB(1, bottomRow),
+                "Valid depth > 0 must render grayscale");
         int dNear = visDepth.getRGB(1, bottomRow) & 0xFF;
         int dFar = visDepth.getRGB(2, bottomRow) & 0xFF;
         assertTrue(dNear > dFar, "Closer Reversed-Z (0.8) should be brighter than farther (0.3)");
 
         BufferedImage visStream = ImageIO.read(tempDir.resolve("vis_stream.png").toFile());
-        assertNotEquals(visStream.getRGB(0, bottomRow), visStream.getRGB(1, bottomRow), "Stream 0 must differ from sky");
-        assertNotEquals(visStream.getRGB(1, bottomRow), visStream.getRGB(2, bottomRow), "Stream 1 must differ from Stream 0");
-        assertNotEquals(visStream.getRGB(2, bottomRow), visStream.getRGB(3, bottomRow), "Stream 2 must differ from Stream 1");
+        assertNotEquals(
+                visStream.getRGB(0, bottomRow),
+                visStream.getRGB(1, bottomRow),
+                "Stream 0 must differ from sky");
+        assertNotEquals(
+                visStream.getRGB(1, bottomRow),
+                visStream.getRGB(2, bottomRow),
+                "Stream 1 must differ from Stream 0");
+        assertNotEquals(
+                visStream.getRGB(2, bottomRow),
+                visStream.getRGB(3, bottomRow),
+                "Stream 2 must differ from Stream 1");
 
         // Verify Hi-Z contact sheet (mip0 GPU row 0 flips to PNG row height-1)
         BufferedImage hiZImg = ImageIO.read(tempDir.resolve("hiz_mips.png").toFile());
         assertTrue(hiZImg.getWidth() >= width);
         assertTrue(hiZImg.getHeight() >= height);
-        assertEquals(MAGENTA_ARGB, hiZImg.getRGB(0, bottomRow), "Hi-Z mip0 0.0 must render magenta");
-        assertEquals(MAGENTA_ARGB, hiZImg.getRGB(2, bottomRow), "Hi-Z mip0 NaN must render magenta");
-        assertNotEquals(MAGENTA_ARGB, hiZImg.getRGB(1, bottomRow), "Hi-Z mip0 valid depth must render grayscale");
+        assertEquals(
+                MAGENTA_ARGB, hiZImg.getRGB(0, bottomRow), "Hi-Z mip0 0.0 must render magenta");
+        assertEquals(
+                MAGENTA_ARGB, hiZImg.getRGB(2, bottomRow), "Hi-Z mip0 NaN must render magenta");
+        assertNotEquals(
+                MAGENTA_ARGB,
+                hiZImg.getRGB(1, bottomRow),
+                "Hi-Z mip0 valid depth must render grayscale");
 
         // Verify separated Phase 1 & Phase 2 JSON statistics
         Path countersJson = tempDir.resolve("counters.json");
@@ -155,11 +211,27 @@ final class VisBufferAndHiZImageDecoderTest {
         byte[] raw = new byte[16];
         ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).putInt(0, 1234).putFloat(4, 0.75f);
 
-        CaptureSnapshot snap = new CaptureSnapshot(
-                "raw-hdr", CapturePreset.RAW_SLICE, 7L, 2, 2,
-                ComputeOutputTarget.ColorPrecision.HDR_RGBA16F, 1, false, false,
-                Map.of(CaptureStage.AFTER_TRANSLUCENT, hdrRgba), Map.of(), null, null,
-                Map.of(), Map.of(), "phase1_tile_scatter", EngineGraphResource.TILE_TOTAL_COUNTS, 16L, raw);
+        CaptureSnapshot snap =
+                new CaptureSnapshot(
+                        "raw-hdr",
+                        CapturePreset.RAW_SLICE,
+                        7L,
+                        2,
+                        2,
+                        ComputeOutputTarget.ColorPrecision.HDR_RGBA16F,
+                        1,
+                        false,
+                        false,
+                        Map.of(CaptureStage.AFTER_TRANSLUCENT, hdrRgba),
+                        Map.of(),
+                        null,
+                        null,
+                        Map.of(),
+                        Map.of(),
+                        "phase1_tile_scatter",
+                        EngineGraphResource.TILE_TOTAL_COUNTS,
+                        16L,
+                        raw);
 
         PassArtifactDecoder.writeArtifacts(snap, tempDir);
         assertTrue(Files.isRegularFile(tempDir.resolve("raw_slice.bin")));
@@ -172,8 +244,13 @@ final class VisBufferAndHiZImageDecoderTest {
         int r = (rgb >>> 16) & 0xFF;
         int g = (rgb >>> 8) & 0xFF;
         int b = rgb & 0xFF;
-        assertTrue(r > g && g > b && b == 0, "HDR RGBA16F GPU row 0 must decode at PNG bottom row with R > G > B == 0");
-        assertEquals(0, hdrImg.getRGB(0, 0) & 0x00FFFFFF, "PNG top row must correspond to GPU top row (unpopulated=0)");
+        assertTrue(
+                r > g && g > b && b == 0,
+                "HDR RGBA16F GPU row 0 must decode at PNG bottom row with R > G > B == 0");
+        assertEquals(
+                0,
+                hdrImg.getRGB(0, 0) & 0x00FFFFFF,
+                "PNG top row must correspond to GPU top row (unpopulated=0)");
     }
 
     @Test
@@ -195,15 +272,26 @@ final class VisBufferAndHiZImageDecoderTest {
         assertEquals(255, (blended >>> 24) & 0xFF);
         assertEquals(100, (blended >>> 16) & 0xFF);
         assertEquals(0, (blended >>> 8) & 0xFF);
-        assertEquals(100, blended & 0xFF, "Premultiplied blend must attenuate dst blue by (1 - 128/255)");
+        assertEquals(
+                100,
+                blended & 0xFF,
+                "Premultiplied blend must attenuate dst blue by (1 - 128/255)");
     }
 
     private static Map<EngineGraphResource, byte[]> buildPhaseBuffers(
-            int setupTotal, int watermark, int gx0, int occludedCount, int visibleSections, int[] tileCounts) {
+            int setupTotal,
+            int watermark,
+            int gx0,
+            int occludedCount,
+            int visibleSections,
+            int[] tileCounts) {
         Map<EngineGraphResource, byte[]> map = new EnumMap<>(EngineGraphResource.class);
 
         byte[] setup = new byte[8];
-        ByteBuffer.wrap(setup).order(ByteOrder.LITTLE_ENDIAN).putInt(0, setupTotal).putInt(4, watermark);
+        ByteBuffer.wrap(setup)
+                .order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(0, setupTotal)
+                .putInt(4, watermark);
         map.put(EngineGraphResource.SETUP_COUNT_BUF, setup);
 
         byte[] indirect = new byte[16 * 6];

@@ -6,12 +6,12 @@ import dev.voxelc.api.SpriteRegistration;
 import dev.voxelc.api.TextureRegistryApi;
 import dev.voxelc.api.contract.PackedTextureHandle;
 import dev.voxelc.core.layout.DynamicAnimFrameLayout;
-import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.material.DynamicAnimRegistry;
 import dev.voxelc.core.material.GpuTextureFormatNegotiator;
 import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.core.material.TierATextureArrayPoolManager;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.texture.cache.AsyncTextureCompiler;
 import dev.voxelc.texture.cache.CompiledTextureArtifact;
 import dev.voxelc.texture.cache.PackTextureDiskCache;
@@ -87,9 +87,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             int macroMaskId,
             int animFrames,
             int width,
-            int height
-    ) {
-    }
+            int height) {}
 
     /** Summary of one resource-pack load batch pre-cache pass. */
     public record PrewarmSummary(
@@ -99,18 +97,17 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             int freshlyEncoded,
             int skippedSidecars,
             int skippedIneligible,
-            long elapsedMs
-    ) {
-    }
+            long elapsedMs) {}
 
     /**
      * Off-main-thread prepared reload snapshot produced by {@link #prepareResourceReload} on
-     * Minecraft's {@code backgroundExecutor} and swapped atomically in {@link #applyPreparedResourceReload}.
-     * Implements {@link AutoCloseable} so abandoned or cancelled reload futures cleanly close their
-     * worker thread pool without leaking threads.
+     * Minecraft's {@code backgroundExecutor} and swapped atomically in {@link
+     * #applyPreparedResourceReload}. Implements {@link AutoCloseable} so abandoned or cancelled
+     * reload futures cleanly close their worker thread pool without leaking threads.
      */
     public static final class PreparedReload implements AutoCloseable {
-        private static final PrewarmSummary EMPTY_SUMMARY = new PrewarmSummary(0, 0, 0, 0, 0, 0, 0L);
+        private static final PrewarmSummary EMPTY_SUMMARY =
+                new PrewarmSummary(0, 0, 0, 0, 0, 0, 0L);
 
         final long prepareGen;
         final PackTextureDiskCache diskCache;
@@ -126,8 +123,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
                 AsyncTextureCompiler compiler,
                 Map<String, CompiledTextureArtifact> artifacts,
                 Map<String, SpriteMcmetaAnimationSpec> animSpecs,
-                PrewarmSummary summary
-        ) {
+                PrewarmSummary summary) {
             this.prepareGen = prepareGen;
             this.diskCache = diskCache;
             this.compiler = compiler;
@@ -158,17 +154,15 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         }
     }
 
-    private record MaterialSpriteBinding(int materialId, int[] variantIndices) {
-    }
+    private record MaterialSpriteBinding(int materialId, int[] variantIndices) {}
 
-    private record AnimatedTierASprite(String spriteKey, int animSlot, SpriteMcmetaAnimationSpec spec) {
-    }
+    private record AnimatedTierASprite(
+            String spriteKey, int animSlot, SpriteMcmetaAnimationSpec spec) {}
 
     private record SpritePrepareOutcome(
             CompiledTextureArtifact artifact,
             SpriteMcmetaAnimationSpec animSpec,
-            boolean skippedIneligible
-    ) {
+            boolean skippedIneligible) {
         static SpritePrepareOutcome ineligible() {
             return new SpritePrepareOutcome(null, null, true);
         }
@@ -182,14 +176,18 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
     private final AtomicBoolean fatalLinkageDisabled = new AtomicBoolean(false);
     private final Map<String, SpriteRegistration> modRegistrations = new ConcurrentHashMap<>();
     private final Map<String, Long> submittedGenerationByKey = new ConcurrentHashMap<>();
-    private final Map<String, CompiledTextureArtifact> prewarmedArtifacts = new ConcurrentHashMap<>();
+    private final Map<String, CompiledTextureArtifact> prewarmedArtifacts =
+            new ConcurrentHashMap<>();
     private final Set<String> queuedPrewarmKeys = ConcurrentHashMap.newKeySet();
     private final Map<String, SpriteMcmetaAnimationSpec> animSpecsByKey = new ConcurrentHashMap<>();
-    private final ConcurrentLinkedQueue<CompiledTextureArtifact> readyPrewarmQueue = new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<CompiledTextureArtifact> readyPrewarmQueue =
+            new ConcurrentLinkedQueue<>();
     private final Map<String, PromotedSprite> promotedSprites = new ConcurrentHashMap<>();
-    private final Map<String, List<MaterialSpriteBinding>> materialBindingsByKey = new ConcurrentHashMap<>();
+    private final Map<String, List<MaterialSpriteBinding>> materialBindingsByKey =
+            new ConcurrentHashMap<>();
     private final Map<String, AnimatedTierASprite> animatedSprites = new ConcurrentHashMap<>();
-    private final Map<String, CompletableFuture<CompiledTextureArtifact>> pendingFutures = new ConcurrentHashMap<>();
+    private final Map<String, CompletableFuture<CompiledTextureArtifact>> pendingFutures =
+            new ConcurrentHashMap<>();
 
     private volatile boolean streamingCompilationEnabled = true;
     private volatile Runnable pngDecodeObserver;
@@ -200,20 +198,30 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
     private static final AnimatedTierASprite[] EMPTY_ANIMATED_SPRITES = new AnimatedTierASprite[0];
     private volatile AnimatedTierASprite[] animatedSpritesSnapshot = EMPTY_ANIMATED_SPRITES;
     private volatile GpuTextureFormatNegotiator formatNegotiator =
-            new GpuTextureFormatNegotiator(GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED);
+            new GpuTextureFormatNegotiator(
+                    GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED);
     private volatile boolean closed;
 
-    /** Creates a coordinator using conservative default concurrency (3 threads) and {@code cacheRootDir}. */
+    /**
+     * Creates a coordinator using conservative default concurrency (3 threads) and {@code
+     * cacheRootDir}.
+     */
     public TierATextureCoordinator(Path cacheRootDir) {
-        this(cacheRootDir,
-                Math.min(AsyncTextureCompiler.DEFAULT_WORKER_THREADS, Math.max(1, Runtime.getRuntime().availableProcessors())));
+        this(
+                cacheRootDir,
+                Math.min(
+                        AsyncTextureCompiler.DEFAULT_WORKER_THREADS,
+                        Math.max(1, Runtime.getRuntime().availableProcessors())));
     }
 
     /** Creates a coordinator with an explicit disk cache directory and worker thread count. */
     public TierATextureCoordinator(Path cacheRootDir, int workerThreads) {
-        this.cacheRootDir = cacheRootDir != null
-                ? cacheRootDir.toAbsolutePath().normalize()
-                : Path.of(System.getProperty("java.io.tmpdir"), "voxelc-texture-cache").toAbsolutePath().normalize();
+        this.cacheRootDir =
+                cacheRootDir != null
+                        ? cacheRootDir.toAbsolutePath().normalize()
+                        : Path.of(System.getProperty("java.io.tmpdir"), "voxelc-texture-cache")
+                                .toAbsolutePath()
+                                .normalize();
         this.workerThreads = Math.max(1, workerThreads);
     }
 
@@ -233,7 +241,10 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         }
     }
 
-    /** Returns whether Tier A was permanently disabled for this session due to a fatal {@link LinkageError}. */
+    /**
+     * Returns whether Tier A was permanently disabled for this session due to a fatal {@link
+     * LinkageError}.
+     */
     public boolean isFatalLinkageDisabled() {
         return fatalLinkageDisabled.get();
     }
@@ -243,7 +254,8 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         if (fatalLinkageDisabled.compareAndSet(false, true)) {
             LOGGER.error(
                     "VoxelC Tier A permanently disabled due to fatal linkage error during {}; falling back to Tier B block atlas.",
-                    context, root);
+                    context,
+                    root);
         }
     }
 
@@ -262,10 +274,13 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         }
         PackTextureDiskCache cache = createDiskCache(packScope);
         this.diskCache = cache;
-        this.compiler = new AsyncTextureCompiler(cache, new TextureRuleResolver(rules), workerThreads);
+        this.compiler =
+                new AsyncTextureCompiler(cache, new TextureRuleResolver(rules), workerThreads);
     }
 
-    /** Enables or disables post-load streaming compilation (prewarmed cache entries still promote). */
+    /**
+     * Enables or disables post-load streaming compilation (prewarmed cache entries still promote).
+     */
     public void setStreamingCompilationEnabled(boolean enabled) {
         this.streamingCompilationEnabled = enabled;
     }
@@ -275,7 +290,9 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         return streamingCompilationEnabled;
     }
 
-    /** Attaches live GPU Tier A pool management, mip upload sink, and hardware format negotiator. */
+    /**
+     * Attaches live GPU Tier A pool management, mip upload sink, and hardware format negotiator.
+     */
     public synchronized void attachGpuBackend(
             TierATextureArrayPoolManager poolManager,
             TierAMipUploadSink mipUploadSink,
@@ -285,7 +302,9 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         this.formatNegotiator = Objects.requireNonNull(formatNegotiator, "formatNegotiator");
     }
 
-    /** Detaches GPU pool management during shutdown so closed Vulkan handles are never referenced. */
+    /**
+     * Detaches GPU pool management during shutdown so closed Vulkan handles are never referenced.
+     */
     public synchronized void detachGpuBackend() {
         this.poolManager = null;
         this.mipUploadSink = null;
@@ -293,13 +312,17 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
 
     /** Returns whether {@code width x height} is power-of-two and within Tier A pooling bounds. */
     public static boolean isTierAEligibleDimensions(int width, int height) {
-        return width >= MIN_TIER_A_DIM && width <= MAX_TIER_A_DIM
-                && height >= MIN_TIER_A_DIM && height <= MAX_TIER_A_DIM
+        return width >= MIN_TIER_A_DIM
+                && width <= MAX_TIER_A_DIM
+                && height >= MIN_TIER_A_DIM
+                && height <= MAX_TIER_A_DIM
                 && (width & (width - 1)) == 0
                 && (height & (height - 1)) == 0;
     }
 
-    /** Returns {@code true} if {@code path} is a LabPBR/OptiFine sidecar map ({@code _n/_s/_e.png}). */
+    /**
+     * Returns {@code true} if {@code path} is a LabPBR/OptiFine sidecar map ({@code _n/_s/_e.png}).
+     */
     public static boolean isLabPbrSidecarPath(String path) {
         return ResourcePackSpriteDecoder.isLabPbrSidecarPath(path);
     }
@@ -309,8 +332,16 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
      * bounds {@code [sU0..sU1, sV0..sV1]}. Escaping UVs automatically fall back to Tier B.
      */
     public static boolean isUvInsideSingleSpriteBounds(
-            float u0, float v0, float duU, float dvU, float duV, float dvV,
-            float sU0, float sV0, float sU1, float sV1) {
+            float u0,
+            float v0,
+            float duU,
+            float dvU,
+            float duV,
+            float dvV,
+            float sU0,
+            float sV0,
+            float sU1,
+            float sV1) {
         float minU = Math.min(sU0, sU1) - UV_BOUNDS_EPSILON;
         float maxU = Math.max(sU0, sU1) + UV_BOUNDS_EPSILON;
         float minV = Math.min(sV0, sV1) - UV_BOUNDS_EPSILON;
@@ -333,23 +364,31 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
     @Override
     public boolean registerSprite(SpriteRegistration registration) {
         Objects.requireNonNull(registration, "registration");
-        if (closed || fatalLinkageDisabled.get() || !isTierAEligibleDimensions(registration.width(), registration.height())) {
+        if (closed
+                || fatalLinkageDisabled.get()
+                || !isTierAEligibleDimensions(registration.width(), registration.height())) {
             return false;
         }
         modRegistrations.put(registration.key(), registration);
-        boolean isCutout = ResourcePackSpriteDecoder.isCutoutAlphaProfile(registration.rgba8Pixels());
-        SpriteCompileInput input = SpriteCompileInput.fromRegistration(registration, isCutout, null);
+        boolean isCutout =
+                ResourcePackSpriteDecoder.isCutoutAlphaProfile(registration.rgba8Pixels());
+        SpriteCompileInput input =
+                SpriteCompileInput.fromRegistration(registration, isCutout, null);
         return submitSpriteForTierA(input) != null;
     }
 
     @Override
     public boolean isRegistered(String key) {
-        return key != null && (modRegistrations.containsKey(key)
-                || promotedSprites.containsKey(key)
-                || prewarmedArtifacts.containsKey(key));
+        return key != null
+                && (modRegistrations.containsKey(key)
+                        || promotedSprites.containsKey(key)
+                        || prewarmedArtifacts.containsKey(key));
     }
 
-    /** Returns the number of block sprites pre-cached in memory/disk for the active reload generation. */
+    /**
+     * Returns the number of block sprites pre-cached in memory/disk for the active reload
+     * generation.
+     */
     public int prewarmedCount() {
         return prewarmedArtifacts.size();
     }
@@ -371,8 +410,15 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         long gen = reloadGeneration.get();
         Map<String, CompiledTextureArtifact> localArtifacts = new ConcurrentHashMap<>();
         TierAPrewarmCircuitBreaker breaker = new TierAPrewarmCircuitBreaker();
-        PrewarmSummary summary = prewarmInto(
-                resourceManager, activeCache, activeCompiler, localArtifacts, animSpecsByKey, 0L, breaker);
+        PrewarmSummary summary =
+                prewarmInto(
+                        resourceManager,
+                        activeCache,
+                        activeCompiler,
+                        localArtifacts,
+                        animSpecsByKey,
+                        0L,
+                        breaker);
         if (breaker.isLinkageErrorTripped()) {
             fatalLinkageDisabled.set(true);
         }
@@ -387,33 +433,44 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
     }
 
     /**
-     * Off-main-thread resource reload preparation (intended for Minecraft's {@code backgroundExecutor}).
-     * Discovers block PNGs, performs compressed-PNG-hash {@code index.txt} lookups before any
-     * {@code ImageIO.read} decode, and compiles cache misses in bounded low-priority batches without
-     * mutating live render-thread state. Aborts promptly if superseded by a newer reload or closed.
+     * Off-main-thread resource reload preparation (intended for Minecraft's {@code
+     * backgroundExecutor}). Discovers block PNGs, performs compressed-PNG-hash {@code index.txt}
+     * lookups before any {@code ImageIO.read} decode, and compiles cache misses in bounded
+     * low-priority batches without mutating live render-thread state. Aborts promptly if superseded
+     * by a newer reload or closed.
      */
-    public PreparedReload prepareResourceReload(ResourceManager resourceManager, Path userRulesPath) {
+    public PreparedReload prepareResourceReload(
+            ResourceManager resourceManager, Path userRulesPath) {
         if (closed || fatalLinkageDisabled.get()) {
             return PreparedReload.emptyNoOp();
         }
         // Only real ResourceManager reloads advance prepareGeneration; Stage-0 atlas-diff fallbacks
-        // (resourceManager == null) must never invalidate an in-flight PreparableReloadListener prepare.
+        // (resourceManager == null) must never invalidate an in-flight PreparableReloadListener
+        // prepare.
         long myPrepareGen = resourceManager != null ? prepareGeneration.incrementAndGet() : 0L;
         TierAPrewarmCircuitBreaker breaker = new TierAPrewarmCircuitBreaker();
         AsyncTextureCompiler preparedCompiler = null;
         try {
-            TextureRuleConfig rules = ResourcePackSpriteDecoder.loadRulesConfig(resourceManager, userRulesPath);
+            TextureRuleConfig rules =
+                    ResourcePackSpriteDecoder.loadRulesConfig(resourceManager, userRulesPath);
             PackTextureDiskCache preparedCache = createDiskCache(DEFAULT_PACK_SCOPE);
-            preparedCompiler = new AsyncTextureCompiler(
-                    preparedCache, new TextureRuleResolver(rules), workerThreads);
+            preparedCompiler =
+                    new AsyncTextureCompiler(
+                            preparedCache, new TextureRuleResolver(rules), workerThreads);
             Map<String, CompiledTextureArtifact> preparedArtifacts = new ConcurrentHashMap<>();
             Map<String, SpriteMcmetaAnimationSpec> preparedAnimSpecs = new ConcurrentHashMap<>();
 
             PrewarmSummary summary;
             if (resourceManager != null) {
-                summary = prewarmInto(
-                        resourceManager, preparedCache, preparedCompiler,
-                        preparedArtifacts, preparedAnimSpecs, myPrepareGen, breaker);
+                summary =
+                        prewarmInto(
+                                resourceManager,
+                                preparedCache,
+                                preparedCompiler,
+                                preparedArtifacts,
+                                preparedAnimSpecs,
+                                myPrepareGen,
+                                breaker);
             } else {
                 summary = PreparedReload.EMPTY_SUMMARY;
             }
@@ -426,7 +483,12 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             }
             persistOrPruneCache(preparedCache, resourceManager != null);
             return new PreparedReload(
-                    myPrepareGen, preparedCache, preparedCompiler, preparedArtifacts, preparedAnimSpecs, summary);
+                    myPrepareGen,
+                    preparedCache,
+                    preparedCompiler,
+                    preparedArtifacts,
+                    preparedAnimSpecs,
+                    summary);
         } catch (Throwable t) {
             if (breaker.recordFailure(t)) {
                 Throwable root = TierAPrewarmCircuitBreaker.unwrap(t);
@@ -461,7 +523,8 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
      *
      * @return {@code true} if applied, {@code false} if skipped as closed/stale/duplicate
      */
-    public synchronized boolean applyPreparedResourceReload(long frameIndex, PreparedReload prepared) {
+    public synchronized boolean applyPreparedResourceReload(
+            long frameIndex, PreparedReload prepared) {
         if (prepared == null) {
             return false;
         }
@@ -509,9 +572,9 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
 
     /**
      * Clears GPU-bound promoted sprite handles, animation slot bindings, and Tier-A pools while
-     * preserving active prewarmed artifacts/compiler. Must be called whenever
-     * {@code VoxelCRegistrySync.clearOnResourceReload} wipes {@link DynamicAnimRegistry} without a
-     * full {@link #applyPreparedResourceReload} swap (e.g., stale prepared reload or fallback reset).
+     * preserving active prewarmed artifacts/compiler. Must be called whenever {@code
+     * VoxelCRegistrySync.clearOnResourceReload} wipes {@link DynamicAnimRegistry} without a full
+     * {@link #applyPreparedResourceReload} swap (e.g., stale prepared reload or fallback reset).
      */
     public synchronized void resetGpuStateForRegistryClear(long frameIndex) {
         if (closed) {
@@ -535,12 +598,12 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         }
     }
 
-    /** Returns whether a structured progress milestone log should be emitted for freshly encoded sprites. */
+    /**
+     * Returns whether a structured progress milestone log should be emitted for freshly encoded
+     * sprites.
+     */
     static boolean shouldEmitProgressMilestone(
-            int freshlyEncoded,
-            int totalCandidates,
-            int lastLoggedEncoded,
-            int lastLoggedDecile) {
+            int freshlyEncoded, int totalCandidates, int lastLoggedEncoded, int lastLoggedDecile) {
         if (freshlyEncoded <= 0 || totalCandidates <= 0) {
             return false;
         }
@@ -559,8 +622,9 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             long expectedPrepareGen,
             TierAPrewarmCircuitBreaker breaker) {
         long startNanos = System.nanoTime();
-        Map<Identifier, Resource> resources = resourceManager.listResources(
-                "textures/block", id -> id.getPath().endsWith(".png"));
+        Map<Identifier, Resource> resources =
+                resourceManager.listResources(
+                        "textures/block", id -> id.getPath().endsWith(".png"));
         List<Map.Entry<Identifier, Resource>> candidates = new ArrayList<>(resources.size());
         int skippedSidecars = 0;
         for (Map.Entry<Identifier, Resource> entry : resources.entrySet()) {
@@ -584,13 +648,20 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
                 break;
             }
             int end = Math.min(totalCandidates, start + batchSize);
-            List<CompletableFuture<SpritePrepareOutcome>> batchFutures = new ArrayList<>(end - start);
+            List<CompletableFuture<SpritePrepareOutcome>> batchFutures =
+                    new ArrayList<>(end - start);
             for (int i = start; i < end; i++) {
                 Map.Entry<Identifier, Resource> entry = candidates.get(i);
-                batchFutures.add(activeCompiler.submitWorkerTask(() ->
-                        runWorkerSpritePrepare(
-                                resourceManager, entry.getKey(), entry.getValue(),
-                                activeCache, activeCompiler, expectedPrepareGen, breaker)));
+                batchFutures.add(
+                        activeCompiler.submitWorkerTask(() ->
+                                runWorkerSpritePrepare(
+                                        resourceManager,
+                                        entry.getKey(),
+                                        entry.getValue(),
+                                        activeCache,
+                                        activeCompiler,
+                                        expectedPrepareGen,
+                                        breaker)));
             }
             // Drain every future submitted in this batch before exiting so no worker is mid-read
             // on ZipFileSystem when prepareResourceReload closes preparedCompiler.
@@ -613,8 +684,10 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
                             freshlyEncoded, totalCandidates, lastLoggedEncoded, lastLoggedDecile)) {
                         lastLoggedEncoded = freshlyEncoded;
                         lastLoggedDecile = (int) ((freshlyEncoded * 10L) / totalCandidates);
-                        int percent = Math.min(100, (int) ((freshlyEncoded * 100L) / totalCandidates));
-                        LOGGER.info("VoxelC Tier A pre-cache progress: [{}/{}] {}%, threads={}",
+                        int percent =
+                                Math.min(100, (int) ((freshlyEncoded * 100L) / totalCandidates));
+                        LOGGER.info(
+                                "VoxelC Tier A pre-cache progress: [{}/{}] {}%, threads={}",
                                 freshlyEncoded, totalCandidates, percent, workerThreads);
                     }
                 }
@@ -625,19 +698,31 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         }
 
         if (breaker.suppressedCount() > 0) {
-            LOGGER.warn("VoxelC Tier A pre-cache suppressed {} duplicate worker error(s) after circuit-breaker trip.",
+            LOGGER.warn(
+                    "VoxelC Tier A pre-cache suppressed {} duplicate worker error(s) after circuit-breaker trip.",
                     breaker.suppressedCount());
         }
 
         long elapsedMs = Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
-        PrewarmSummary summary = new PrewarmSummary(
-                resources.size(), cacheHits + freshlyEncoded, cacheHits, freshlyEncoded,
-                skippedSidecars, skippedIneligible, elapsedMs);
+        PrewarmSummary summary =
+                new PrewarmSummary(
+                        resources.size(),
+                        cacheHits + freshlyEncoded,
+                        cacheHits,
+                        freshlyEncoded,
+                        skippedSidecars,
+                        skippedIneligible,
+                        elapsedMs);
         LOGGER.info(
                 "VoxelC Tier A pre-cache complete: {}/{} block sprites cached (hits={}, encoded={}, skippedSidecars={}, skippedIneligible={}, threads={}) in {} ms.",
-                summary.prewarmedCount(), summary.totalDiscovered(),
-                summary.cacheHits(), summary.freshlyEncoded(),
-                summary.skippedSidecars(), summary.skippedIneligible(), workerThreads, summary.elapsedMs());
+                summary.prewarmedCount(),
+                summary.totalDiscovered(),
+                summary.cacheHits(),
+                summary.freshlyEncoded(),
+                summary.skippedSidecars(),
+                summary.skippedIneligible(),
+                workerThreads,
+                summary.elapsedMs());
         return summary;
     }
 
@@ -653,7 +738,8 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             return SpritePrepareOutcome.ineligible();
         }
         try {
-            return prepareSingleResourceSprite(resourceManager, pngId, pngResource, activeCache, activeCompiler);
+            return prepareSingleResourceSprite(
+                    resourceManager, pngId, pngResource, activeCache, activeCompiler);
         } catch (Throwable t) {
             if (breaker.recordFailure(t)) {
                 Throwable root = TierAPrewarmCircuitBreaker.unwrap(t);
@@ -662,15 +748,15 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
                 }
                 LOGGER.error(
                         "VoxelC Tier A pre-cache aborted on sprite '{}' due to fatal error; falling back to Tier B block atlas.",
-                        pngId, root);
+                        pngId,
+                        root);
             }
             return SpritePrepareOutcome.ineligible();
         }
     }
 
     private SpritePrepareOutcome joinBatchOutcome(
-            CompletableFuture<SpritePrepareOutcome> future,
-            TierAPrewarmCircuitBreaker breaker) {
+            CompletableFuture<SpritePrepareOutcome> future, TierAPrewarmCircuitBreaker breaker) {
         try {
             SpritePrepareOutcome outcome = future.join();
             return outcome != null ? outcome : SpritePrepareOutcome.ineligible();
@@ -695,55 +781,69 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             PackTextureDiskCache activeCache,
             AsyncTextureCompiler activeCompiler) {
         ResourcePackSpriteDecoder.PreparedSpriteCandidate candidate =
-                ResourcePackSpriteDecoder.inspectResourceHeader(resourceManager, pngId, pngResource);
+                ResourcePackSpriteDecoder.inspectResourceHeader(
+                        resourceManager, pngId, pngResource);
         if (candidate == null) {
             return SpritePrepareOutcome.ineligible();
         }
         TextureRuleResolver resolver = activeCompiler.ruleResolver();
-        ResolvedTextureRule opaqueRule = resolver.resolve(
-                candidate.spriteKey(), candidate.frameWidth(), candidate.frameHeight(), false);
-        ResolvedTextureRule cutoutRule = resolver.resolve(
-                candidate.spriteKey(), candidate.frameWidth(), candidate.frameHeight(), true);
-        String sourceKey = PackTextureDiskCache.computeCompressedSourceKey(
-                candidate.spriteKey(),
-                candidate.frameWidth(),
-                candidate.frameHeight(),
-                candidate.animFrames(),
-                candidate.pngBytes(),
-                candidate.mcmetaBytes(),
-                opaqueRule,
-                cutoutRule,
-                Ktx2TextureCodec.ENCODER_VERSION);
+        ResolvedTextureRule opaqueRule =
+                resolver.resolve(
+                        candidate.spriteKey(),
+                        candidate.frameWidth(),
+                        candidate.frameHeight(),
+                        false);
+        ResolvedTextureRule cutoutRule =
+                resolver.resolve(
+                        candidate.spriteKey(),
+                        candidate.frameWidth(),
+                        candidate.frameHeight(),
+                        true);
+        String sourceKey =
+                PackTextureDiskCache.computeCompressedSourceKey(
+                        candidate.spriteKey(),
+                        candidate.frameWidth(),
+                        candidate.frameHeight(),
+                        candidate.animFrames(),
+                        candidate.pngBytes(),
+                        candidate.mcmetaBytes(),
+                        opaqueRule,
+                        cutoutRule,
+                        Ktx2TextureCodec.ENCODER_VERSION);
 
         Optional<PackTextureDiskCache.SourceIndexHit> cachedOpt =
                 activeCache.lookupSourceIndex(sourceKey);
         if (cachedOpt.isPresent()) {
             PackTextureDiskCache.SourceIndexHit hit = cachedOpt.get();
             ResolvedTextureRule effectiveRule = hit.isCutout() ? cutoutRule : opaqueRule;
-            CompiledTextureArtifact artifact = new CompiledTextureArtifact(
-                    candidate.spriteKey(),
-                    hit.cacheKey(),
-                    hit.width(),
-                    hit.height(),
-                    hit.animFrames(),
-                    effectiveRule,
-                    EMPTY_BYTES,
-                    null,
-                    hit.macroMask(),
-                    true);
+            CompiledTextureArtifact artifact =
+                    new CompiledTextureArtifact(
+                            candidate.spriteKey(),
+                            hit.cacheKey(),
+                            hit.width(),
+                            hit.height(),
+                            hit.animFrames(),
+                            effectiveRule,
+                            EMPTY_BYTES,
+                            null,
+                            hit.macroMask(),
+                            true);
             return new SpritePrepareOutcome(artifact, candidate.animSpec(), false);
         }
 
         SpriteCompileInput input =
-                ResourcePackSpriteDecoder.decodeCandidateToCompileInput(candidate, pngDecodeObserver);
+                ResourcePackSpriteDecoder.decodeCandidateToCompileInput(
+                        candidate, pngDecodeObserver);
         if (input == null) {
             return SpritePrepareOutcome.ineligible();
         }
-        CompiledTextureArtifact compiled = activeCompiler.compileSingleWithSourceKey(input, sourceKey);
+        CompiledTextureArtifact compiled =
+                activeCompiler.compileSingleWithSourceKey(input, sourceKey);
         return new SpritePrepareOutcome(compiled, candidate.animSpec(), false);
     }
 
-    private static void persistOrPruneCache(PackTextureDiskCache activeCache, boolean hasResourceManager) {
+    private static void persistOrPruneCache(
+            PackTextureDiskCache activeCache, boolean hasResourceManager) {
         if (activeCache == null) {
             return;
         }
@@ -758,7 +858,10 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         }
     }
 
-    /** Pre-encodes an explicit batch of {@link SpriteCompileInput}s synchronously across worker threads. */
+    /**
+     * Pre-encodes an explicit batch of {@link SpriteCompileInput}s synchronously across worker
+     * threads.
+     */
     public PrewarmSummary prewarmBatch(List<SpriteCompileInput> inputs) {
         Objects.requireNonNull(inputs, "inputs");
         long startNanos = System.nanoTime();
@@ -767,7 +870,9 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         for (SpriteCompileInput in : inputs) {
             if (in != null && isTierAEligibleDimensions(in.width(), in.height())) {
                 if (in.mcmetaBytes().length > 0) {
-                    animSpecsByKey.put(in.spriteKey(), SpriteMcmetaAnimationSpec.parse(in.mcmetaBytes(), in.animFrames()));
+                    animSpecsByKey.put(
+                            in.spriteKey(),
+                            SpriteMcmetaAnimationSpec.parse(in.mcmetaBytes(), in.animFrames()));
                 }
                 eligible.add(in);
             } else {
@@ -785,12 +890,14 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             long startNanos) {
         if (closed || fatalLinkageDisabled.get() || inputs.isEmpty()) {
             long elapsedMs = Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
-            return new PrewarmSummary(totalDiscovered, 0, 0, 0, skippedSidecars, skippedIneligible, elapsedMs);
+            return new PrewarmSummary(
+                    totalDiscovered, 0, 0, 0, skippedSidecars, skippedIneligible, elapsedMs);
         }
         AsyncTextureCompiler activeCompiler = ensureCompilerInitialized();
         if (activeCompiler == null) {
             long elapsedMs = Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
-            return new PrewarmSummary(totalDiscovered, 0, 0, 0, skippedSidecars, skippedIneligible, elapsedMs);
+            return new PrewarmSummary(
+                    totalDiscovered, 0, 0, 0, skippedSidecars, skippedIneligible, elapsedMs);
         }
         long gen = reloadGeneration.get();
         List<CompiledTextureArtifact> compiled = activeCompiler.compileBatchAndWait(inputs);
@@ -807,16 +914,25 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         }
         long elapsedMs = Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
         return new PrewarmSummary(
-                totalDiscovered, compiled.size(), hits, encoded, skippedSidecars, skippedIneligible, elapsedMs);
+                totalDiscovered,
+                compiled.size(),
+                hits,
+                encoded,
+                skippedSidecars,
+                skippedIneligible,
+                elapsedMs);
     }
 
     /**
      * Submits a sprite for non-blocking progressive Tier A KTX2 encoding. Returns {@code null} if
      * the sprite is ineligible (e.g., non-PoT dimensions), signaling automatic Tier B fallback.
      */
-    public CompletableFuture<CompiledTextureArtifact> submitSpriteForTierA(SpriteCompileInput input) {
+    public CompletableFuture<CompiledTextureArtifact> submitSpriteForTierA(
+            SpriteCompileInput input) {
         Objects.requireNonNull(input, "input");
-        if (closed || fatalLinkageDisabled.get() || !isTierAEligibleDimensions(input.width(), input.height())) {
+        if (closed
+                || fatalLinkageDisabled.get()
+                || !isTierAEligibleDimensions(input.width(), input.height())) {
             return null;
         }
         long gen = reloadGeneration.get();
@@ -835,7 +951,8 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             return null;
         }
         if (input.mcmetaBytes().length > 0) {
-            animSpecsByKey.putIfAbsent(key, SpriteMcmetaAnimationSpec.parse(input.mcmetaBytes(), input.animFrames()));
+            animSpecsByKey.putIfAbsent(
+                    key, SpriteMcmetaAnimationSpec.parse(input.mcmetaBytes(), input.animFrames()));
         }
         Long prevGen = submittedGenerationByKey.putIfAbsent(key, gen);
         if (prevGen != null && prevGen == gen) {
@@ -871,7 +988,8 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
      * Resolves the current {@link PackedTextureHandle} for {@code spriteKey}: returns Tier A when
      * promoted and UV-contained, otherwise falls back cleanly to Tier B {@code uBlockAtlas}.
      */
-    public PackedTextureHandle resolveHandleForSprite(String spriteKey, boolean uvInsideSingleSpriteBounds) {
+    public PackedTextureHandle resolveHandleForSprite(
+            String spriteKey, boolean uvInsideSingleSpriteBounds) {
         if (!uvInsideSingleSpriteBounds || spriteKey == null) {
             return PackedTextureHandle.blockAtlas();
         }
@@ -879,28 +997,32 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         return promoted != null ? promoted.colorHandle() : PackedTextureHandle.blockAtlas();
     }
 
-    /** Returns the promoted Tier A metadata for {@code spriteKey}, or {@code null} if still Tier B. */
+    /**
+     * Returns the promoted Tier A metadata for {@code spriteKey}, or {@code null} if still Tier B.
+     */
     public PromotedSprite promotedSprite(String spriteKey) {
         return spriteKey != null ? promotedSprites.get(spriteKey) : null;
     }
 
     /**
-     * Associates a {@link BlockMaterialRegistry} entry and its variant indices with {@code spriteKey}
-     * so Stage-0 drain atomically promotes them from Tier B to Tier A once encoding completes.
+     * Associates a {@link BlockMaterialRegistry} entry and its variant indices with {@code
+     * spriteKey} so Stage-0 drain atomically promotes them from Tier B to Tier A once encoding
+     * completes.
      */
     public void bindMaterialToSprite(String spriteKey, int materialId, int[] variantIndices) {
         if (spriteKey == null || materialId <= 0 || variantIndices == null) {
             return;
         }
         int[] copy = variantIndices.clone();
-        materialBindingsByKey.computeIfAbsent(spriteKey, _ -> new CopyOnWriteArrayList<>())
+        materialBindingsByKey
+                .computeIfAbsent(spriteKey, _ -> new CopyOnWriteArrayList<>())
                 .add(new MaterialSpriteBinding(materialId, copy));
     }
 
     /**
      * Ingests a reload-baked synthetic cutout sprite (e.g., {@code K3a} {@code #fence_lod1} wooden
-     * fence panels from {@link dev.voxelc.adapter.lod.FenceLod1SpriteBaker}) for Tier-A pooling
-     * and atomic Stage-0 material promotion.
+     * fence panels from {@link dev.voxelc.adapter.lod.FenceLod1SpriteBaker}) for Tier-A pooling and
+     * atomic Stage-0 material promotion.
      */
     public void ingestSyntheticCutoutSprite(
             String key,
@@ -912,7 +1034,12 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             int materialId,
             int[] variantIndices,
             BlockMaterialRegistry blockMaterials) {
-        if (closed || fatalLinkageDisabled.get() || key == null || key.isEmpty() || fallbackRgba8Pixels == null || materialId <= 0
+        if (closed
+                || fatalLinkageDisabled.get()
+                || key == null
+                || key.isEmpty()
+                || fallbackRgba8Pixels == null
+                || materialId <= 0
                 || !isTierAEligibleDimensions(width, height)) {
             return;
         }
@@ -921,9 +1048,12 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         if (existing != null) {
             if (blockMaterials != null) {
                 blockMaterials.upgradeMaterialToTierA(
-                        materialId, variantIndices,
-                        existing.colorHandle(), existing.alphaHandle(),
-                        existing.animSlot(), existing.macroMaskId());
+                        materialId,
+                        variantIndices,
+                        existing.colorHandle(),
+                        existing.alphaHandle(),
+                        existing.animSlot(),
+                        existing.macroMaskId());
             }
             return;
         }
@@ -936,14 +1066,17 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         if (sourcePlankSprite != null && sourcePlankSprite.contents() != null) {
             int sw = sourcePlankSprite.contents().width();
             int sh = sourcePlankSprite.contents().height();
-            byte[] plankRgba = ResourcePackSpriteDecoder.extractSpriteRgba8(sourcePlankSprite.contents(), sw, sh);
+            byte[] plankRgba =
+                    ResourcePackSpriteDecoder.extractSpriteRgba8(
+                            sourcePlankSprite.contents(), sw, sh);
             if (plankRgba != null) {
-                finalRgba = FenceLod1SpriteBaker.bakePanel(
-                        key, plankRgba, sw, sh, fallbackArgb).rgbaBase();
+                finalRgba =
+                        FenceLod1SpriteBaker.bakePanel(key, plankRgba, sw, sh, fallbackArgb)
+                                .rgbaBase();
             }
         }
-        submitSpriteForTierA(new SpriteCompileInput(
-                key, width, height, 1, finalRgba, null, true, null));
+        submitSpriteForTierA(
+                new SpriteCompileInput(key, width, height, 1, finalRgba, null, true, null));
     }
 
     /**
@@ -957,7 +1090,11 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             int[] variantIndices,
             boolean isCutout,
             BlockMaterialRegistry blockMaterials) {
-        if (closed || fatalLinkageDisabled.get() || sprite == null || sprite.contents() == null || materialId <= 0) {
+        if (closed
+                || fatalLinkageDisabled.get()
+                || sprite == null
+                || sprite.contents() == null
+                || materialId <= 0) {
             return;
         }
         SpriteContents contents = sprite.contents();
@@ -972,9 +1109,12 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         if (existing != null) {
             if (blockMaterials != null) {
                 blockMaterials.upgradeMaterialToTierA(
-                        materialId, variantIndices,
-                        existing.colorHandle(), existing.alphaHandle(),
-                        existing.animSlot(), existing.macroMaskId());
+                        materialId,
+                        variantIndices,
+                        existing.colorHandle(),
+                        existing.alphaHandle(),
+                        existing.animSlot(),
+                        existing.macroMaskId());
             }
             return;
         }
@@ -1000,8 +1140,9 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         int frameBytes = width * height * 4;
         int animFrames = Math.max(1, rgba.length / frameBytes);
         boolean effectiveCutout = isCutout || ResourcePackSpriteDecoder.isCutoutAlphaProfile(rgba);
-        submitSpriteForTierA(new SpriteCompileInput(
-                key, width, height, animFrames, rgba, null, effectiveCutout, null));
+        submitSpriteForTierA(
+                new SpriteCompileInput(
+                        key, width, height, animFrames, rgba, null, effectiveCutout, null));
     }
 
     /**
@@ -1019,8 +1160,12 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         AsyncTextureCompiler activeCompiler = this.compiler;
         TierATextureArrayPoolManager activePools = this.poolManager;
         TierAMipUploadSink activeSink = this.mipUploadSink;
-        if (closed || fatalLinkageDisabled.get() || activeCompiler == null
-                || activePools == null || activeSink == null || maxPromotions <= 0) {
+        if (closed
+                || fatalLinkageDisabled.get()
+                || activeCompiler == null
+                || activePools == null
+                || activeSink == null
+                || maxPromotions <= 0) {
             return 0;
         }
         if (readyPrewarmQueue.isEmpty() && !activeCompiler.hasCompleted()) {
@@ -1031,8 +1176,11 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             activeCompiler = this.compiler;
             activePools = this.poolManager;
             activeSink = this.mipUploadSink;
-            if (closed || fatalLinkageDisabled.get() || activeCompiler == null
-                    || activePools == null || activeSink == null) {
+            if (closed
+                    || fatalLinkageDisabled.get()
+                    || activeCompiler == null
+                    || activePools == null
+                    || activeSink == null) {
                 return 0;
             }
             activePools.setCurrentFrame(frameIndex);
@@ -1057,7 +1205,12 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
                     continue;
                 }
                 if (promoteSingleArtifact(
-                        artifact, activePools, activeSink, blockMaterials, macroMaskRegistry, dynamicAnimRegistry)) {
+                        artifact,
+                        activePools,
+                        activeSink,
+                        blockMaterials,
+                        macroMaskRegistry,
+                        dynamicAnimRegistry)) {
                     promotedCount++;
                 }
             }
@@ -1080,9 +1233,10 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         byte[] alphaKtx2 = artifact.alphaKtx2();
         if (colorKtx2.length == 0) {
             PackTextureDiskCache activeCache = this.diskCache;
-            Optional<PackTextureDiskCache.CachedEntry> loaded = activeCache != null
-                    ? activeCache.read(key, artifact.cacheKey())
-                    : Optional.empty();
+            Optional<PackTextureDiskCache.CachedEntry> loaded =
+                    activeCache != null
+                            ? activeCache.read(key, artifact.cacheKey())
+                            : Optional.empty();
             if (loaded.isEmpty()) {
                 prewarmedArtifacts.remove(key);
                 queuedPrewarmKeys.remove(key);
@@ -1093,11 +1247,15 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             alphaKtx2 = loaded.get().alphaKtx2();
         }
         GpuTextureFormatNegotiator neg = this.formatNegotiator;
-        int semanticColorVkFormat = neg.negotiateColorFormat(artifact.effectiveRule().colorProfile());
-        // VoxelC's vanilla-parity LDR pipeline samples sRGB-encoded UNORM values (matching uBlockAtlas)
+        int semanticColorVkFormat =
+                neg.negotiateColorFormat(artifact.effectiveRule().colorProfile());
+        // VoxelC's vanilla-parity LDR pipeline samples sRGB-encoded UNORM values (matching
+        // uBlockAtlas)
         // and writes UNORM directly to uOutColor without linear->sRGB output encoding.
-        int poolColorVkFormat = GpuTextureFormatNegotiator.toUnormColorFormat(semanticColorVkFormat);
-        TextureTranscodeTarget colorTarget = TextureTranscodeTarget.fromVkFormat(semanticColorVkFormat);
+        int poolColorVkFormat =
+                GpuTextureFormatNegotiator.toUnormColorFormat(semanticColorVkFormat);
+        TextureTranscodeTarget colorTarget =
+                TextureTranscodeTarget.fromVkFormat(semanticColorVkFormat);
         TranscodedTexture colorTex;
         try {
             colorTex = Ktx2TextureCodec.transcode(colorKtx2, colorTarget);
@@ -1106,9 +1264,13 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             return false;
         }
 
-        Optional<TierATextureArrayPoolManager.LayerAllocation> colorAllocOpt = activePools.tryAllocateLayers(
-                TierATextureArrayPoolManager.PoolKind.COLOR,
-                colorTex.baseWidth(), colorTex.baseHeight(), poolColorVkFormat, colorTex.layerCount());
+        Optional<TierATextureArrayPoolManager.LayerAllocation> colorAllocOpt =
+                activePools.tryAllocateLayers(
+                        TierATextureArrayPoolManager.PoolKind.COLOR,
+                        colorTex.baseWidth(),
+                        colorTex.baseHeight(),
+                        poolColorVkFormat,
+                        colorTex.layerCount());
         if (colorAllocOpt.isEmpty()) {
             return false;
         }
@@ -1127,9 +1289,13 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
                 disableOnFatalLinkageError(err, "transcodeAlpha(" + key + ")");
                 return false;
             }
-            Optional<TierATextureArrayPoolManager.LayerAllocation> alphaAllocOpt = activePools.tryAllocateLayers(
-                    TierATextureArrayPoolManager.PoolKind.ALPHA,
-                    alphaTex.baseWidth(), alphaTex.baseHeight(), alphaVkFormat, alphaTex.layerCount());
+            Optional<TierATextureArrayPoolManager.LayerAllocation> alphaAllocOpt =
+                    activePools.tryAllocateLayers(
+                            TierATextureArrayPoolManager.PoolKind.ALPHA,
+                            alphaTex.baseWidth(),
+                            alphaTex.baseHeight(),
+                            alphaVkFormat,
+                            alphaTex.layerCount());
             if (alphaAllocOpt.isEmpty()) {
                 activePools.releaseLayers(TierATextureArrayPoolManager.PoolKind.COLOR, colorAlloc);
                 return false;
@@ -1138,16 +1304,32 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             alphaHandle = alphaAlloc.textureHandle();
         }
 
-        enqueueTranscodedTexture(activePools, activeSink, TierATextureArrayPoolManager.PoolKind.COLOR, colorAlloc, colorTex);
+        enqueueTranscodedTexture(
+                activePools,
+                activeSink,
+                TierATextureArrayPoolManager.PoolKind.COLOR,
+                colorAlloc,
+                colorTex);
         if (alphaAlloc != null && alphaTex != null) {
-            enqueueTranscodedTexture(activePools, activeSink, TierATextureArrayPoolManager.PoolKind.ALPHA, alphaAlloc, alphaTex);
+            enqueueTranscodedTexture(
+                    activePools,
+                    activeSink,
+                    TierATextureArrayPoolManager.PoolKind.ALPHA,
+                    alphaAlloc,
+                    alphaTex);
         }
 
         int macroMaskId = registerMacroMask(artifact, macroMaskRegistry);
         int animSlot = registerAnimationSlot(artifact, dynamicAnimRegistry);
-        PromotedSprite promoted = new PromotedSprite(
-                colorAlloc.textureHandle(), alphaHandle, animSlot, macroMaskId,
-                artifact.animFrames(), artifact.width(), artifact.height());
+        PromotedSprite promoted =
+                new PromotedSprite(
+                        colorAlloc.textureHandle(),
+                        alphaHandle,
+                        animSlot,
+                        macroMaskId,
+                        artifact.animFrames(),
+                        artifact.width(),
+                        artifact.height());
         promotedSprites.put(key, promoted);
         prewarmedArtifacts.remove(key);
         queuedPrewarmKeys.remove(key);
@@ -1180,41 +1362,56 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         }
     }
 
-    private static int registerMacroMask(CompiledTextureArtifact artifact, MacroMaskRegistry macroMaskRegistry) {
+    private static int registerMacroMask(
+            CompiledTextureArtifact artifact, MacroMaskRegistry macroMaskRegistry) {
         BakedMacroMask mask = artifact.macroMask();
         if (mask == null || macroMaskRegistry == null) {
             return 0;
         }
-        MacroMaskHeaderLayout.MacroMaskEntry temp = new MacroMaskHeaderLayout.MacroMaskEntry(
-                new MacroMaskHeaderLayout.MacroMaskHeader(0, mask.gridW(), mask.gridH(), mask.maxMipThreshold()),
-                mask.words());
-        int alphaCutoffMode = artifact.effectiveRule().alphaCutoff() <= 0.25f
-                ? GeneralQuadLayout.ALPHA_CUTOFF_0_1
-                : GeneralQuadLayout.ALPHA_CUTOFF_0_5;
+        MacroMaskHeaderLayout.MacroMaskEntry temp =
+                new MacroMaskHeaderLayout.MacroMaskEntry(
+                        new MacroMaskHeaderLayout.MacroMaskHeader(
+                                0, mask.gridW(), mask.gridH(), mask.maxMipThreshold()),
+                        mask.words());
+        int alphaCutoffMode =
+                artifact.effectiveRule().alphaCutoff() <= 0.25f
+                        ? GeneralQuadLayout.ALPHA_CUTOFF_0_1
+                        : GeneralQuadLayout.ALPHA_CUTOFF_0_5;
         synchronized (macroMaskRegistry) {
             return macroMaskRegistry.registerPrebaked(
-                    artifact.spriteKey(), alphaCutoffMode, mask.gridW(), mask.gridH(),
-                    mask.maxMipThreshold(), mask.cellSize(), mask.words(), temp.opaqueRatio());
+                    artifact.spriteKey(),
+                    alphaCutoffMode,
+                    mask.gridW(),
+                    mask.gridH(),
+                    mask.maxMipThreshold(),
+                    mask.cellSize(),
+                    mask.words(),
+                    temp.opaqueRatio());
         }
     }
 
-    private int registerAnimationSlot(CompiledTextureArtifact artifact, DynamicAnimRegistry dynamicAnimRegistry) {
+    private int registerAnimationSlot(
+            CompiledTextureArtifact artifact, DynamicAnimRegistry dynamicAnimRegistry) {
         if (artifact.animFrames() <= 1 || dynamicAnimRegistry == null) {
             return 0;
         }
-        SpriteMcmetaAnimationSpec spec = animSpecsByKey.computeIfAbsent(
-                artifact.spriteKey(), _ -> SpriteMcmetaAnimationSpec.defaultSequential(artifact.animFrames()));
+        SpriteMcmetaAnimationSpec spec =
+                animSpecsByKey.computeIfAbsent(
+                        artifact.spriteKey(),
+                        _ -> SpriteMcmetaAnimationSpec.defaultSequential(artifact.animFrames()));
         DynamicAnimFrameLayout.DynamicAnimFrame initial = spec.evaluateAt(0.0f);
         int slot;
         synchronized (dynamicAnimRegistry) {
             slot = dynamicAnimRegistry.register(artifact.spriteKey(), initial);
         }
-        animatedSprites.put(artifact.spriteKey(), new AnimatedTierASprite(artifact.spriteKey(), slot, spec));
+        animatedSprites.put(
+                artifact.spriteKey(), new AnimatedTierASprite(artifact.spriteKey(), slot, spec));
         animatedSpritesSnapshot = animatedSprites.values().toArray(EMPTY_ANIMATED_SPRITES);
         return slot;
     }
 
-    private void applyBindings(String key, PromotedSprite promoted, BlockMaterialRegistry blockMaterials) {
+    private void applyBindings(
+            String key, PromotedSprite promoted, BlockMaterialRegistry blockMaterials) {
         if (blockMaterials == null) {
             return;
         }
@@ -1223,7 +1420,8 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             return;
         }
         // Iterate CopyOnWriteArrayList lock-free to avoid AB-BA deadlock with BlockMaterialRegistry
-        // (mesher holds BlockMaterialRegistry -> calls bindMaterialToSprite; render thread promotes -> upgrades registry).
+        // (mesher holds BlockMaterialRegistry -> calls bindMaterialToSprite; render thread promotes
+        // -> upgrades registry).
         for (MaterialSpriteBinding b : bindings) {
             blockMaterials.upgradeMaterialToTierA(
                     b.materialId(), b.variantIndices(),
@@ -1232,7 +1430,10 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         }
     }
 
-    /** Advances all active Tier A animated sprites in {@link DynamicAnimRegistry} via Plan A layer mode. */
+    /**
+     * Advances all active Tier A animated sprites in {@link DynamicAnimRegistry} via Plan A layer
+     * mode.
+     */
     public void advanceAnimations(float elapsedSeconds, DynamicAnimRegistry dynamicAnimRegistry) {
         if (closed || fatalLinkageDisabled.get() || dynamicAnimRegistry == null) {
             return;
@@ -1244,7 +1445,8 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         synchronized (dynamicAnimRegistry) {
             for (int i = 0; i < snapshot.length; i++) {
                 AnimatedTierASprite anim = snapshot[i];
-                anim.spec().updateLayerFrameAt(elapsedSeconds, dynamicAnimRegistry, anim.animSlot());
+                anim.spec()
+                        .updateLayerFrameAt(elapsedSeconds, dynamicAnimRegistry, anim.animSlot());
             }
         }
     }
@@ -1258,10 +1460,11 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
     }
 
     /**
-     * Synchronous resource reload wrapper combining {@link #prepareResourceReload} and
-     * {@link #applyPreparedResourceReload} (used by Stage-0 fallback reloads and headless tests).
+     * Synchronous resource reload wrapper combining {@link #prepareResourceReload} and {@link
+     * #applyPreparedResourceReload} (used by Stage-0 fallback reloads and headless tests).
      */
-    public void onResourceReload(long frameIndex, ResourceManager resourceManager, Path userRulesPath) {
+    public void onResourceReload(
+            long frameIndex, ResourceManager resourceManager, Path userRulesPath) {
         if (closed) {
             return;
         }
@@ -1282,7 +1485,9 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         }
     }
 
-    /** Waits for currently in-flight background texture compilations (package-private test helper). */
+    /**
+     * Waits for currently in-flight background texture compilations (package-private test helper).
+     */
     void awaitPendingForTest(long timeout, TimeUnit unit) throws Exception {
         for (CompletableFuture<CompiledTextureArtifact> f : List.copyOf(pendingFutures.values())) {
             f.get(timeout, unit);

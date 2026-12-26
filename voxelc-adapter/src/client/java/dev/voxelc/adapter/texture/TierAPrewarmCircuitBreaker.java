@@ -10,11 +10,11 @@ import java.util.concurrent.atomic.AtomicReference;
  * Pure thread-safe circuit-breaker and error deduplicator for Tier-A parallel texture prewarming.
  *
  * <p>Unwraps {@link CompletionException} / {@link ExecutionException}, trips immediately on any
- * {@link LinkageError} ({@link NoClassDefFoundError}, {@link UnsatisfiedLinkError},
- * {@link NoSuchMethodError}, {@link ExceptionInInitializerError}) or after
- * {@value #MAX_UNEXPECTED_ERRORS} unexpected {@link Throwable}s, and returns {@code true} from
- * {@link #recordFailure(Throwable)} strictly once for the first tripping error so callers emit a
- * single stacktrace without flooding logs.
+ * {@link LinkageError} ({@link NoClassDefFoundError}, {@link UnsatisfiedLinkError}, {@link
+ * NoSuchMethodError}, {@link ExceptionInInitializerError}) or after {@value #MAX_UNEXPECTED_ERRORS}
+ * unexpected {@link Throwable}s, and returns {@code true} from {@link #recordFailure(Throwable)}
+ * strictly once for the first tripping error so callers emit a single stacktrace without flooding
+ * logs.
  */
 public final class TierAPrewarmCircuitBreaker {
 
@@ -39,7 +39,10 @@ public final class TierAPrewarmCircuitBreaker {
         return cur;
     }
 
-    /** Returns {@code true} if {@code throwable} or any cause in its chain is a {@link LinkageError}. */
+    /**
+     * Returns {@code true} if {@code throwable} or any cause in its chain is a {@link
+     * LinkageError}.
+     */
     public static boolean isFatalLinkageError(Throwable throwable) {
         Throwable cur = unwrap(throwable);
         while (cur != null) {
@@ -56,7 +59,7 @@ public final class TierAPrewarmCircuitBreaker {
      *
      * @param throwable failure thrown by a prewarm worker or reload step
      * @return {@code true} strictly once when this call trips the circuit-breaker (caller should
-     *         log one full stacktrace); {@code false} for sub-threshold errors or suppressed repeats
+     *     log one full stacktrace); {@code false} for sub-threshold errors or suppressed repeats
      */
     public boolean recordFailure(Throwable throwable) {
         if (throwable == null) {
@@ -87,7 +90,9 @@ public final class TierAPrewarmCircuitBreaker {
         return false;
     }
 
-    /** Returns whether the circuit-breaker has tripped and all remaining prewarm work should abort. */
+    /**
+     * Returns whether the circuit-breaker has tripped and all remaining prewarm work should abort.
+     */
     public boolean isTripped() {
         return tripped.get();
     }

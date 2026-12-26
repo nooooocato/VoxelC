@@ -1,20 +1,17 @@
 package dev.voxelc.testutil;
 
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
-
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Recording {@link DynamicQuadRingBuffer.DynamicQuadRingBackend} test double.
- */
-public final class FakeDynamicQuadRingBackend implements DynamicQuadRingBuffer.DynamicQuadRingBackend {
+/** Recording {@link DynamicQuadRingBuffer.DynamicQuadRingBackend} test double. */
+public final class FakeDynamicQuadRingBackend
+        implements DynamicQuadRingBuffer.DynamicQuadRingBackend {
 
     /** Recorded ring slot upload with a snapshot copy of the uploaded bytes. */
-    public record UploadRecord(int ringSlot, int byteLength, ByteBuffer payload) {
-    }
+    public record UploadRecord(int ringSlot, int byteLength, ByteBuffer payload) {}
 
     private final List<UploadRecord> uploads = new ArrayList<>();
 

@@ -1,5 +1,9 @@
 package dev.voxelc.debug.fabric;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.voxelc.adapter.VoxelCClientRuntime;
@@ -9,10 +13,6 @@ import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.automation.AutomationHostBridge;
 import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -26,10 +26,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class IdleFpsThrottleTest {
 
@@ -48,25 +47,29 @@ class IdleFpsThrottleTest {
         assertEquals(260, IdleFpsThrottle.ACTIVE_UNLIMITED_FPS);
 
         int[][] cases = {
-                {-5, 10},
-                {0, 10},
-                {1, 10},
-                {5, 10},
-                {10, 10},
-                {14, 10},
-                {15, 20},
-                {24, 20},
-                {25, 30},
-                {30, 30},
-                {55, 60},
-                {60, 60},
-                {120, 60},
-                {260, 60},
-                {999, 60}
+            {-5, 10},
+            {0, 10},
+            {1, 10},
+            {5, 10},
+            {10, 10},
+            {14, 10},
+            {15, 20},
+            {24, 20},
+            {25, 30},
+            {30, 30},
+            {55, 60},
+            {60, 60},
+            {120, 60},
+            {260, 60},
+            {999, 60}
         };
         for (int[] c : cases) {
-            assertEquals(c[1], IdleFpsThrottle.normalizeIdleFps(c[0]),
-                    "normalizeIdleFps(" + c[0] + ") must clamp to [10, 60] and round to nearest 10");
+            assertEquals(
+                    c[1],
+                    IdleFpsThrottle.normalizeIdleFps(c[0]),
+                    "normalizeIdleFps("
+                            + c[0]
+                            + ") must clamp to [10, 60] and round to nearest 10");
         }
     }
 
@@ -76,13 +79,14 @@ class IdleFpsThrottleTest {
 
         AtomicLong clockDisabled = new AtomicLong(1_000L);
         List<Integer> disabledCallbacks = new ArrayList<>();
-        IdleFpsThrottle disabled = new IdleFpsThrottle(
-                false,
-                10_000L,
-                IdleFpsThrottle.DEFAULT_IDLE_FPS,
-                IdleFpsThrottle.ACTIVE_UNLIMITED_FPS,
-                clockDisabled::get,
-                disabledCallbacks::add);
+        IdleFpsThrottle disabled =
+                new IdleFpsThrottle(
+                        false,
+                        10_000L,
+                        IdleFpsThrottle.DEFAULT_IDLE_FPS,
+                        IdleFpsThrottle.ACTIVE_UNLIMITED_FPS,
+                        clockDisabled::get,
+                        disabledCallbacks::add);
 
         assertFalse(disabled.isEnabled());
         assertFalse(disabled.isThrottled());
@@ -94,23 +98,26 @@ class IdleFpsThrottleTest {
         assertEquals(IdleFpsThrottle.ACTIVE_UNLIMITED_FPS, disabled.currentTargetFps());
         assertTrue(disabledCallbacks.isEmpty());
 
-        for (long nonPositiveDelay : new long[]{0L, -5_000L}) {
+        for (long nonPositiveDelay : new long[] {0L, -5_000L}) {
             AtomicLong clock = new AtomicLong(5_000L);
             List<Integer> callbacks = new ArrayList<>();
-            IdleFpsThrottle throttle = new IdleFpsThrottle(
-                    true,
-                    nonPositiveDelay,
-                    IdleFpsThrottle.DEFAULT_IDLE_FPS,
-                    IdleFpsThrottle.ACTIVE_UNLIMITED_FPS,
-                    clock::get,
-                    callbacks::add);
+            IdleFpsThrottle throttle =
+                    new IdleFpsThrottle(
+                            true,
+                            nonPositiveDelay,
+                            IdleFpsThrottle.DEFAULT_IDLE_FPS,
+                            IdleFpsThrottle.ACTIVE_UNLIMITED_FPS,
+                            clock::get,
+                            callbacks::add);
 
-            assertFalse(throttle.isEnabled(), "delayMs=" + nonPositiveDelay + " must disable throttle");
+            assertFalse(
+                    throttle.isEnabled(), "delayMs=" + nonPositiveDelay + " must disable throttle");
             clock.addAndGet(oneHourMs);
             assertFalse(throttle.evaluateTick(true));
             assertFalse(throttle.isThrottled());
             assertEquals(IdleFpsThrottle.ACTIVE_UNLIMITED_FPS, throttle.currentTargetFps());
-            assertTrue(callbacks.isEmpty(), "Non-positive delay must never fire FPS target callback");
+            assertTrue(
+                    callbacks.isEmpty(), "Non-positive delay must never fire FPS target callback");
         }
     }
 
@@ -120,13 +127,14 @@ class IdleFpsThrottleTest {
         List<Integer> callbacks = new ArrayList<>();
         long delayMs = 10_000L;
 
-        IdleFpsThrottle throttle = new IdleFpsThrottle(
-                true,
-                delayMs,
-                IdleFpsThrottle.DEFAULT_IDLE_FPS,
-                IdleFpsThrottle.ACTIVE_UNLIMITED_FPS,
-                clock::get,
-                callbacks::add);
+        IdleFpsThrottle throttle =
+                new IdleFpsThrottle(
+                        true,
+                        delayMs,
+                        IdleFpsThrottle.DEFAULT_IDLE_FPS,
+                        IdleFpsThrottle.ACTIVE_UNLIMITED_FPS,
+                        clock::get,
+                        callbacks::add);
 
         assertTrue(throttle.isEnabled());
         assertFalse(throttle.isThrottled());
@@ -192,13 +200,8 @@ class IdleFpsThrottleTest {
         List<Integer> callbacks = new ArrayList<>();
         long delayMs = 10_000L;
 
-        IdleFpsThrottle throttle = new IdleFpsThrottle(
-                true,
-                delayMs,
-                10,
-                260,
-                clock::get,
-                callbacks::add);
+        IdleFpsThrottle throttle =
+                new IdleFpsThrottle(true, delayMs, 10, 260, clock::get, callbacks::add);
 
         // Simulate a 30-second continuous e2a-live flight with canThrottle=false every 500ms
         for (int i = 0; i < 60; i++) {
@@ -220,7 +223,8 @@ class IdleFpsThrottleTest {
         assertTrue(throttle.isThrottled());
         assertEquals(List.of(10), callbacks);
 
-        // If already throttled, evaluateTick(false) (e.g. chunk load / motion / shader reload) wakes immediately
+        // If already throttled, evaluateTick(false) (e.g. chunk load / motion / shader reload)
+        // wakes immediately
         clock.addAndGet(2_000L);
         assertFalse(throttle.evaluateTick(false));
         assertFalse(throttle.isThrottled());
@@ -234,13 +238,8 @@ class IdleFpsThrottleTest {
         AtomicLong clock = new AtomicLong(50_000L);
         List<Integer> callbacks = new ArrayList<>();
 
-        IdleFpsThrottle throttle = new IdleFpsThrottle(
-                true,
-                10_000L,
-                10,
-                260,
-                clock::get,
-                callbacks::add);
+        IdleFpsThrottle throttle =
+                new IdleFpsThrottle(true, 10_000L, 10, 260, clock::get, callbacks::add);
 
         // Defensive check: backwards clock jump must not yield negative idleElapsedMs
         clock.set(45_000L);
@@ -264,41 +263,40 @@ class IdleFpsThrottleTest {
     }
 
     @Test
-    void concurrentTouchActivityAndEvaluateTickPreserveAlternatingTargetsWithoutLostWakeups() throws Exception {
+    void concurrentTouchActivityAndEvaluateTickPreserveAlternatingTargetsWithoutLostWakeups()
+            throws Exception {
         AtomicLong clock = new AtomicLong(1_000L);
         List<Integer> appliedTargets = Collections.synchronizedList(new ArrayList<>());
 
-        IdleFpsThrottle throttle = new IdleFpsThrottle(
-                true,
-                10_000L,
-                10,
-                260,
-                clock::get,
-                appliedTargets::add);
+        IdleFpsThrottle throttle =
+                new IdleFpsThrottle(true, 10_000L, 10, 260, clock::get, appliedTargets::add);
 
         int iterations = 1_500;
         CountDownLatch startGate = new CountDownLatch(1);
         ExecutorService pool = Executors.newFixedThreadPool(3);
         try {
-            Future<?> ticker = pool.submit(() -> {
-                awaitLatch(startGate);
-                for (int i = 0; i < iterations; i++) {
-                    clock.addAndGet(15_000L);
-                    throttle.evaluateTick(true);
-                }
-            });
-            Future<?> waker = pool.submit(() -> {
-                awaitLatch(startGate);
-                for (int i = 0; i < iterations; i++) {
-                    throttle.touchActivity();
-                }
-            });
-            Future<?> busyWorker = pool.submit(() -> {
-                awaitLatch(startGate);
-                for (int i = 0; i < iterations; i++) {
-                    throttle.evaluateTick((i & 1) == 0);
-                }
-            });
+            Future<?> ticker =
+                    pool.submit(() -> {
+                        awaitLatch(startGate);
+                        for (int i = 0; i < iterations; i++) {
+                            clock.addAndGet(15_000L);
+                            throttle.evaluateTick(true);
+                        }
+                    });
+            Future<?> waker =
+                    pool.submit(() -> {
+                        awaitLatch(startGate);
+                        for (int i = 0; i < iterations; i++) {
+                            throttle.touchActivity();
+                        }
+                    });
+            Future<?> busyWorker =
+                    pool.submit(() -> {
+                        awaitLatch(startGate);
+                        for (int i = 0; i < iterations; i++) {
+                            throttle.evaluateTick((i & 1) == 0);
+                        }
+                    });
 
             startGate.countDown();
             ticker.get(5, TimeUnit.SECONDS);
@@ -319,27 +317,40 @@ class IdleFpsThrottleTest {
         }
         for (int i = 0; i < snapshot.size(); i++) {
             int target = snapshot.get(i);
-            assertTrue(target == 10 || target == 260,
+            assertTrue(
+                    target == 10 || target == 260,
                     "Unexpected FPS target emitted under contention: " + target);
             if (i == 0) {
                 assertEquals(10, target, "First FPS transition must enter idleFps");
             } else {
-                assertTrue(target != snapshot.get(i - 1),
-                        "Consecutive duplicate FPS callbacks detected at index " + i + ": " + target);
+                assertTrue(
+                        target != snapshot.get(i - 1),
+                        "Consecutive duplicate FPS callbacks detected at index "
+                                + i
+                                + ": "
+                                + target);
             }
         }
         if (!snapshot.isEmpty()) {
-            assertEquals(260, snapshot.getLast(),
+            assertEquals(
+                    260,
+                    snapshot.getLast(),
                     "Final callback after quiescent touchActivity() must be activeFps (no lost wakeup)");
         }
     }
 
     @Test
     void automationBootConfigParsesIdleThrottlePropertiesNormalizesAndKeepsLegacyConstructors() {
-        assertEquals("voxelc.automation.idleThrottleSec", AutomationBootConfig.PROP_IDLE_THROTTLE_SECONDS);
-        assertEquals("voxelc.automation.idleThrottleFps", AutomationBootConfig.PROP_IDLE_THROTTLE_FPS);
-        assertEquals(IdleFpsThrottle.DEFAULT_IDLE_DELAY_SECONDS, AutomationBootConfig.DEFAULT_IDLE_THROTTLE_SECONDS);
-        assertEquals(IdleFpsThrottle.DEFAULT_IDLE_FPS, AutomationBootConfig.DEFAULT_IDLE_THROTTLE_FPS);
+        assertEquals(
+                "voxelc.automation.idleThrottleSec",
+                AutomationBootConfig.PROP_IDLE_THROTTLE_SECONDS);
+        assertEquals(
+                "voxelc.automation.idleThrottleFps", AutomationBootConfig.PROP_IDLE_THROTTLE_FPS);
+        assertEquals(
+                IdleFpsThrottle.DEFAULT_IDLE_DELAY_SECONDS,
+                AutomationBootConfig.DEFAULT_IDLE_THROTTLE_SECONDS);
+        assertEquals(
+                IdleFpsThrottle.DEFAULT_IDLE_FPS, AutomationBootConfig.DEFAULT_IDLE_THROTTLE_FPS);
 
         // 1. Default non-automation -> disabled
         AutomationBootConfig nonAuto = AutomationBootConfig.fromProperties(new Properties());
@@ -362,12 +373,15 @@ class IdleFpsThrottleTest {
         assertTrue(autoCfg.isIdleThrottleEnabled());
 
         // 3. Explicit 0 or negative -> disabled
-        for (String disabledVal : new String[]{"0", "-5"}) {
+        for (String disabledVal : new String[] {"0", "-5"}) {
             Properties props = new Properties();
             props.setProperty(AutomationBootConfig.PROP_AUTOMATION, "true");
             props.setProperty(AutomationBootConfig.PROP_IDLE_THROTTLE_SECONDS, disabledVal);
             AutomationBootConfig cfg = AutomationBootConfig.fromProperties(props);
-            assertEquals(0, cfg.idleThrottleSeconds(), "Value '" + disabledVal + "' must disable throttle");
+            assertEquals(
+                    0,
+                    cfg.idleThrottleSeconds(),
+                    "Value '" + disabledVal + "' must disable throttle");
             assertFalse(cfg.isIdleThrottleEnabled());
         }
 
@@ -403,8 +417,10 @@ class IdleFpsThrottleTest {
 
         Properties wrapToMidFpsProps = new Properties();
         wrapToMidFpsProps.setProperty(AutomationBootConfig.PROP_AUTOMATION, "true");
-        wrapToMidFpsProps.setProperty(AutomationBootConfig.PROP_IDLE_THROTTLE_SECONDS, "9999999999");
-        wrapToMidFpsProps.setProperty(AutomationBootConfig.PROP_IDLE_THROTTLE_FPS, "4294967326"); // 2^32 + 30
+        wrapToMidFpsProps.setProperty(
+                AutomationBootConfig.PROP_IDLE_THROTTLE_SECONDS, "9999999999");
+        wrapToMidFpsProps.setProperty(
+                AutomationBootConfig.PROP_IDLE_THROTTLE_FPS, "4294967326"); // 2^32 + 30
         AutomationBootConfig wrapCfg = AutomationBootConfig.fromProperties(wrapToMidFpsProps);
         assertEquals(AutomationBootConfig.MAX_IDLE_THROTTLE_SECONDS, wrapCfg.idleThrottleSeconds());
         assertEquals(IdleFpsThrottle.MAX_IDLE_FPS, wrapCfg.idleThrottleFps());
@@ -419,12 +435,27 @@ class IdleFpsThrottleTest {
         assertEquals(IdleFpsThrottle.MIN_IDLE_FPS, hugeNegCfg.idleThrottleFps());
 
         // Direct record construction also clamps Integer.MAX_VALUE seconds safely to 24h cap
-        AutomationBootConfig directMax = new AutomationBootConfig(
-                true, true, "", 1280, 720, 0L, "terrain", "", 300, 120, 0L, 8,
-                Integer.MAX_VALUE, Integer.MAX_VALUE);
-        assertEquals(AutomationBootConfig.MAX_IDLE_THROTTLE_SECONDS, directMax.idleThrottleSeconds());
+        AutomationBootConfig directMax =
+                new AutomationBootConfig(
+                        true,
+                        true,
+                        "",
+                        1280,
+                        720,
+                        0L,
+                        "terrain",
+                        "",
+                        300,
+                        120,
+                        0L,
+                        8,
+                        Integer.MAX_VALUE,
+                        Integer.MAX_VALUE);
+        assertEquals(
+                AutomationBootConfig.MAX_IDLE_THROTTLE_SECONDS, directMax.idleThrottleSeconds());
         assertEquals(IdleFpsThrottle.MAX_IDLE_FPS, directMax.idleThrottleFps());
-        assertEquals(AutomationBootConfig.MAX_IDLE_THROTTLE_SECONDS * 1_000L,
+        assertEquals(
+                AutomationBootConfig.MAX_IDLE_THROTTLE_SECONDS * 1_000L,
                 IdleFpsThrottle.fromBootConfig(directMax, _ -> {}).idleDelayMs());
 
         // 6. Legacy 6-arg and 12-arg constructors remain source-compatible with sensible defaults
@@ -433,24 +464,28 @@ class IdleFpsThrottleTest {
         assertEquals(10, legacy6Auto.idleThrottleFps());
         assertTrue(legacy6Auto.isIdleThrottleEnabled());
 
-        AutomationBootConfig legacy6NonAuto = new AutomationBootConfig(false, false, "", 1280, 720, 0L);
+        AutomationBootConfig legacy6NonAuto =
+                new AutomationBootConfig(false, false, "", 1280, 720, 0L);
         assertEquals(0, legacy6NonAuto.idleThrottleSeconds());
         assertEquals(10, legacy6NonAuto.idleThrottleFps());
         assertFalse(legacy6NonAuto.isIdleThrottleEnabled());
 
-        AutomationBootConfig legacy12Auto = new AutomationBootConfig(
-                true, true, "", 1280, 720, 0L, "terrain", "", 300, 120, 0L, 8);
+        AutomationBootConfig legacy12Auto =
+                new AutomationBootConfig(
+                        true, true, "", 1280, 720, 0L, "terrain", "", 300, 120, 0L, 8);
         assertEquals(10, legacy12Auto.idleThrottleSeconds());
         assertEquals(10, legacy12Auto.idleThrottleFps());
         assertTrue(legacy12Auto.isIdleThrottleEnabled());
 
-        AutomationBootConfig legacy12NonAuto = new AutomationBootConfig(
-                false, false, "", 1280, 720, 0L, "terrain", "", 300, 120, 0L, 0);
+        AutomationBootConfig legacy12NonAuto =
+                new AutomationBootConfig(
+                        false, false, "", 1280, 720, 0L, "terrain", "", 300, 120, 0L, 0);
         assertEquals(0, legacy12NonAuto.idleThrottleSeconds());
         assertEquals(10, legacy12NonAuto.idleThrottleFps());
         assertFalse(legacy12NonAuto.isIdleThrottleEnabled());
 
-        // 7. IdleFpsThrottle.fromBootConfig reflects AutomationBootConfig accurately (120 default, 260 when uncapFps=true)
+        // 7. IdleFpsThrottle.fromBootConfig reflects AutomationBootConfig accurately (120 default,
+        // 260 when uncapFps=true)
         IdleFpsThrottle fromCustom = IdleFpsThrottle.fromBootConfig(customCfg, _ -> {});
         assertTrue(fromCustom.isEnabled());
         assertEquals(25_000L, fromCustom.idleDelayMs());
@@ -461,8 +496,9 @@ class IdleFpsThrottleTest {
 
         Properties uncapProps = new Properties(customProps);
         uncapProps.setProperty(AutomationBootConfig.PROP_UNCAP_FPS, "true");
-        IdleFpsThrottle fromUncapped = IdleFpsThrottle.fromBootConfig(
-                AutomationBootConfig.fromProperties(uncapProps), _ -> {});
+        IdleFpsThrottle fromUncapped =
+                IdleFpsThrottle.fromBootConfig(
+                        AutomationBootConfig.fromProperties(uncapProps), _ -> {});
         assertEquals(IdleFpsThrottle.ACTIVE_UNLIMITED_FPS, fromUncapped.activeFps());
         assertEquals(IdleFpsThrottle.ACTIVE_UNLIMITED_FPS, fromUncapped.currentTargetFps());
 
@@ -481,10 +517,14 @@ class IdleFpsThrottleTest {
         AutomationBootConfig enabledCfg = AutomationBootConfig.fromProperties(enabledProps);
 
         JsonObject enabledStatus = queryStatusJson(gameDir.resolve("enabled"), enabledCfg);
-        assertTrue(enabledStatus.has("idleThrottleEnabled"), "statusJson must expose idleThrottleEnabled");
+        assertTrue(
+                enabledStatus.has("idleThrottleEnabled"),
+                "statusJson must expose idleThrottleEnabled");
         assertTrue(enabledStatus.has("idleThrottled"), "statusJson must expose idleThrottled");
         assertTrue(enabledStatus.has("idleThrottleFps"), "statusJson must expose idleThrottleFps");
-        assertTrue(enabledStatus.has("idleThrottleDelayMs"), "statusJson must expose idleThrottleDelayMs");
+        assertTrue(
+                enabledStatus.has("idleThrottleDelayMs"),
+                "statusJson must expose idleThrottleDelayMs");
         assertTrue(enabledStatus.get("idleThrottleEnabled").getAsBoolean());
         assertFalse(enabledStatus.get("idleThrottled").getAsBoolean());
         assertEquals(10, enabledStatus.get("idleThrottleFps").getAsInt());
@@ -506,8 +546,10 @@ class IdleFpsThrottleTest {
     @Test
     void statusJsonExecuteAsyncAndClientCommandsImmediatelyWakeThrottledControllerToActiveFps(
             @TempDir Path gameDir) throws Exception {
-        verifyThrottleWakeTarget(gameDir.resolve("capped120"), false, IdleFpsThrottle.DEFAULT_ACTIVE_FPS);
-        verifyThrottleWakeTarget(gameDir.resolve("uncap260"), true, IdleFpsThrottle.ACTIVE_UNLIMITED_FPS);
+        verifyThrottleWakeTarget(
+                gameDir.resolve("capped120"), false, IdleFpsThrottle.DEFAULT_ACTIVE_FPS);
+        verifyThrottleWakeTarget(
+                gameDir.resolve("uncap260"), true, IdleFpsThrottle.ACTIVE_UNLIMITED_FPS);
     }
 
     private static void verifyThrottleWakeTarget(
@@ -521,21 +563,23 @@ class IdleFpsThrottleTest {
         AtomicLong clock = new AtomicLong(1_000L);
 
         HostGraphicsPort fakeGraphics = fakeGraphicsPort();
-        try (VoxelCClientRuntime runtime = VoxelCClientRuntime.createForTesting(
-                ConfigTable.defaults(),
-                fakeGraphics,
-                StubShaderCompilerBackend::new,
-                System::nanoTime)) {
+        try (VoxelCClientRuntime runtime =
+                VoxelCClientRuntime.createForTesting(
+                        ConfigTable.defaults(),
+                        fakeGraphics,
+                        StubShaderCompilerBackend::new,
+                        System::nanoTime)) {
 
-            ClientAutomationController controller = new ClientAutomationController(
-                    bootCfg,
-                    gameDir,
-                    runtime.controller(),
-                    new TerrainCoordinator(runtime.config()),
-                    runtime.framePipeline().shaderPipelineManager(),
-                    runtime.framePipeline(),
-                    runtime.hostClientPort(),
-                    clock::get);
+            ClientAutomationController controller =
+                    new ClientAutomationController(
+                            bootCfg,
+                            gameDir,
+                            runtime.controller(),
+                            new TerrainCoordinator(runtime.config()),
+                            runtime.framePipeline().shaderPipelineManager(),
+                            runtime.framePipeline(),
+                            runtime.hostClientPort(),
+                            clock::get);
             try {
                 IdleFpsThrottle throttle = controller.idleThrottleForTesting();
                 assertTrue(throttle.isEnabled());
@@ -548,8 +592,10 @@ class IdleFpsThrottleTest {
                 assertTrue(throttle.isThrottled());
                 assertEquals(10, throttle.currentTargetFps());
 
-                // 2. statusJson() must immediately wake controller and report idleThrottled=false, maxFps=expectedActiveFps
-                JsonObject wokeByStatus = JsonParser.parseString(controller.statusJson()).getAsJsonObject();
+                // 2. statusJson() must immediately wake controller and report idleThrottled=false,
+                // maxFps=expectedActiveFps
+                JsonObject wokeByStatus =
+                        JsonParser.parseString(controller.statusJson()).getAsJsonObject();
                 assertFalse(throttle.isThrottled());
                 assertFalse(wokeByStatus.get("idleThrottled").getAsBoolean());
                 assertEquals(expectedActiveFps, wokeByStatus.get("maxFps").getAsInt());
@@ -559,15 +605,21 @@ class IdleFpsThrottleTest {
                 assertTrue(throttle.evaluateTick(true));
                 assertTrue(throttle.isThrottled());
 
-                String tbResp = controller.executeAsync(
-                        AutomationHostBridge.ACTION_TESTBENCH, "{\"action\":\"status\"}", 1_000L)
-                        .get(2, TimeUnit.SECONDS);
-                assertTrue(JsonParser.parseString(tbResp).getAsJsonObject().get("ok").getAsBoolean());
+                String tbResp =
+                        controller
+                                .executeAsync(
+                                        AutomationHostBridge.ACTION_TESTBENCH,
+                                        "{\"action\":\"status\"}",
+                                        1_000L)
+                                .get(2, TimeUnit.SECONDS);
+                assertTrue(
+                        JsonParser.parseString(tbResp).getAsJsonObject().get("ok").getAsBoolean());
                 assertFalse(throttle.isThrottled());
                 assertEquals(expectedActiveFps, throttle.currentTargetFps());
 
                 // Subsequent statusJson() reflects expectedActiveFps
-                JsonObject afterExec = JsonParser.parseString(controller.statusJson()).getAsJsonObject();
+                JsonObject afterExec =
+                        JsonParser.parseString(controller.statusJson()).getAsJsonObject();
                 assertFalse(afterExec.get("idleThrottled").getAsBoolean());
                 assertEquals(expectedActiveFps, afterExec.get("maxFps").getAsInt());
 
@@ -576,9 +628,11 @@ class IdleFpsThrottleTest {
                 assertTrue(throttle.evaluateTick(true));
                 assertTrue(throttle.isThrottled());
 
-                String cmdOut = controller.runCommandMutationAsync(
-                        "testWake", () -> CompletableFuture.completedFuture("ok"))
-                        .get(2, TimeUnit.SECONDS);
+                String cmdOut =
+                        controller
+                                .runCommandMutationAsync(
+                                        "testWake", () -> CompletableFuture.completedFuture("ok"))
+                                .get(2, TimeUnit.SECONDS);
                 assertEquals("ok", cmdOut);
                 assertFalse(throttle.isThrottled());
                 assertEquals(expectedActiveFps, throttle.currentTargetFps());
@@ -590,35 +644,72 @@ class IdleFpsThrottleTest {
 
     private static HostGraphicsPort fakeGraphicsPort() {
         return new HostGraphicsPort() {
-            @Override public boolean isVulkanBackendActive() { return true; }
-            @Override public long physicalDeviceHandle() { return 0x100L; }
-            @Override public long deviceHandle() { return 0x200L; }
-            @Override public long currentCommandBufferHandle() { return 0L; }
-            @Override public Set<String> enabledFeatures() { return Set.of("bufferInt64Atomics"); }
-            @Override public boolean isBufferInt64AtomicsEnabled() { return true; }
-            @Override public boolean isSharedInt64AtomicsEnabled() { return false; }
-            @Override public boolean isBindlessTexturesEnabled() { return false; }
-            @Override public boolean isSubgroupSizeControlEnabled() { return false; }
+            @Override
+            public boolean isVulkanBackendActive() {
+                return true;
+            }
+
+            @Override
+            public long physicalDeviceHandle() {
+                return 0x100L;
+            }
+
+            @Override
+            public long deviceHandle() {
+                return 0x200L;
+            }
+
+            @Override
+            public long currentCommandBufferHandle() {
+                return 0L;
+            }
+
+            @Override
+            public Set<String> enabledFeatures() {
+                return Set.of("bufferInt64Atomics");
+            }
+
+            @Override
+            public boolean isBufferInt64AtomicsEnabled() {
+                return true;
+            }
+
+            @Override
+            public boolean isSharedInt64AtomicsEnabled() {
+                return false;
+            }
+
+            @Override
+            public boolean isBindlessTexturesEnabled() {
+                return false;
+            }
+
+            @Override
+            public boolean isSubgroupSizeControlEnabled() {
+                return false;
+            }
         };
     }
 
     private static JsonObject queryStatusJson(Path gameDir, AutomationBootConfig bootCfg) {
         HostGraphicsPort fakeGraphics = fakeGraphicsPort();
 
-        try (VoxelCClientRuntime runtime = VoxelCClientRuntime.createForTesting(
-                ConfigTable.defaults(),
-                fakeGraphics,
-                StubShaderCompilerBackend::new,
-                System::nanoTime)) {
+        try (VoxelCClientRuntime runtime =
+                VoxelCClientRuntime.createForTesting(
+                        ConfigTable.defaults(),
+                        fakeGraphics,
+                        StubShaderCompilerBackend::new,
+                        System::nanoTime)) {
 
-            ClientAutomationController controller = new ClientAutomationController(
-                    bootCfg,
-                    gameDir,
-                    runtime.controller(),
-                    new TerrainCoordinator(runtime.config()),
-                    runtime.framePipeline().shaderPipelineManager(),
-                    runtime.framePipeline(),
-                    runtime.hostClientPort());
+            ClientAutomationController controller =
+                    new ClientAutomationController(
+                            bootCfg,
+                            gameDir,
+                            runtime.controller(),
+                            new TerrainCoordinator(runtime.config()),
+                            runtime.framePipeline().shaderPipelineManager(),
+                            runtime.framePipeline(),
+                            runtime.hostClientPort());
             try {
                 DiagnosticsSpi.registerAutomationHost(controller);
                 return JsonParser.parseString(controller.statusJson()).getAsJsonObject();

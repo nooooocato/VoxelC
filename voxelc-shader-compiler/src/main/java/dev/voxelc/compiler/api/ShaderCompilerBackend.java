@@ -5,8 +5,8 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Pure Service Provider Interface (SPI) for compiling VoxelC shaders without exposing
- * third-party compiler bindings (such as {@code io.github.refux.slang.*}) to callers.
+ * Pure Service Provider Interface (SPI) for compiling VoxelC shaders without exposing third-party
+ * compiler bindings (such as {@code io.github.refux.slang.*}) to callers.
  */
 public interface ShaderCompilerBackend extends AutoCloseable {
 
@@ -74,8 +74,7 @@ public interface ShaderCompilerBackend extends AutoCloseable {
      * Invalidates any in-memory shader source, digest, or pooled compiler session caches so
      * subsequent compilations re-read live workspace {@code .slang} files on disk.
      */
-    default void invalidateSourceCaches() {
-    }
+    default void invalidateSourceCaches() {}
 
     @Override
     void close();

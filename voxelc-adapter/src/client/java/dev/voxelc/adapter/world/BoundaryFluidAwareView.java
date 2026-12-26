@@ -14,21 +14,23 @@ import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.material.FluidState;
 
 /**
- * Zero-allocation reusable {@link BlockAndTintGetter} wrapper passed to Vanilla
- * {@link net.minecraft.client.renderer.block.FluidRenderer#tesselate} for outer {@code LOD 0}
- * sections that border unloaded horizontal chunks.
+ * Zero-allocation reusable {@link BlockAndTintGetter} wrapper passed to Vanilla {@link
+ * net.minecraft.client.renderer.block.FluidRenderer#tesselate} for outer {@code LOD 0} sections
+ * that border unloaded horizontal chunks.
  *
- * <p>When Vanilla {@code FluidRenderer} queries an out-of-bounds horizontal halo block
- * ({@code lx < 0 || lx > 15 || lz < 0 || lz > 15}) across an unloaded cardinal direction
- * ({@code (residentCardinalMask & (1 << dir)) == 0}), this view inspects the clamped border cell
- * along the unloaded axis while keeping {@code ly} untouched (preserving vertical air above the
- * water surface so top surfaces remain intact and flat). If the clamped border cell holds a
- * non-empty fluid, its {@link BlockState}/{@link FluidState} is returned so {@code FluidRenderer}:
+ * <p>When Vanilla {@code FluidRenderer} queries an out-of-bounds horizontal halo block ({@code lx <
+ * 0 || lx > 15 || lz < 0 || lz > 15}) across an unloaded cardinal direction ({@code
+ * (residentCardinalMask & (1 << dir)) == 0}), this view inspects the clamped border cell along the
+ * unloaded axis while keeping {@code ly} untouched (preserving vertical air above the water surface
+ * so top surfaces remain intact and flat). If the clamped border cell holds a non-empty fluid, its
+ * {@link BlockState}/{@link FluidState} is returned so {@code FluidRenderer}:
+ *
  * <ol>
- *   <li>culls exposed outer-ring vertical {@code water_flow} curtains (matching
- *       {@code MacroSectionMesher}'s {@code !isNeighborResident(dir)} cull), and</li>
- *   <li>avoids sloping down top water corners into unloaded void edges.</li>
+ *   <li>culls exposed outer-ring vertical {@code water_flow} curtains (matching {@code
+ *       MacroSectionMesher}'s {@code !isNeighborResident(dir)} cull), and
+ *   <li>avoids sloping down top water corners into unloaded void edges.
  * </ol>
+ *
  * Resident cardinal neighbors ({@code bit == 1}) always delegate directly to the underlying region
  * so real waterfalls and pools adjacent to loaded air keep 100% of their vertical faces.
  */
@@ -72,10 +74,12 @@ final class BoundaryFluidAwareView implements BlockAndTintGetter {
         }
         int lx = pos.getX() - minBlockX;
         int lz = pos.getZ() - minBlockZ;
-        boolean unloadedX = (lx > 15 && (residentCardinalMask & MASK_EAST) == 0)
-                || (lx < 0 && (residentCardinalMask & MASK_WEST) == 0);
-        boolean unloadedZ = (lz > 15 && (residentCardinalMask & MASK_SOUTH) == 0)
-                || (lz < 0 && (residentCardinalMask & MASK_NORTH) == 0);
+        boolean unloadedX =
+                (lx > 15 && (residentCardinalMask & MASK_EAST) == 0)
+                        || (lx < 0 && (residentCardinalMask & MASK_WEST) == 0);
+        boolean unloadedZ =
+                (lz > 15 && (residentCardinalMask & MASK_SOUTH) == 0)
+                        || (lz < 0 && (residentCardinalMask & MASK_NORTH) == 0);
         if (!unloadedX && !unloadedZ) {
             return null;
         }

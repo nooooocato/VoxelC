@@ -6,7 +6,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-
 import dev.voxelc.core.visibility.RenderDebugFilter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -28,58 +27,60 @@ public final class BookmarkStore {
 
     /** File name under {@code <gameDir>/voxelc-automation/}. */
     public static final String BOOKMARKS_FILE_NAME = "bookmarks.json";
+
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     /**
      * Detached FreeCam eye pose &amp; speed persisted inside {@link InspectionState}.
      *
-     * @param x     FreeCam eye X
-     * @param y     FreeCam eye Y
-     * @param z     FreeCam eye Z
-     * @param yaw   FreeCam yaw in degrees
+     * @param x FreeCam eye X
+     * @param y FreeCam eye Y
+     * @param z FreeCam eye Z
+     * @param yaw FreeCam yaw in degrees
      * @param pitch FreeCam pitch in degrees
      * @param speed FreeCam flight speed in blocks/s
      */
-    public record FreeCamPose(
-            double x,
-            double y,
-            double z,
-            float yaw,
-            float pitch,
-            double speed
-    ) {
+    public record FreeCamPose(double x, double y, double z, float yaw, float pitch, double speed) {
         /** Validates finite coordinates/angles and positive flight speed. */
         public FreeCamPose {
-            if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)
-                    || !Float.isFinite(yaw) || !Float.isFinite(pitch)
-                    || !Double.isFinite(speed) || speed <= 0.0) {
-                throw new IllegalArgumentException("FreeCamPose coordinates/angles must be finite and speed > 0");
+            if (!Double.isFinite(x)
+                    || !Double.isFinite(y)
+                    || !Double.isFinite(z)
+                    || !Float.isFinite(yaw)
+                    || !Float.isFinite(pitch)
+                    || !Double.isFinite(speed)
+                    || speed <= 0.0) {
+                throw new IllegalArgumentException(
+                        "FreeCamPose coordinates/angles must be finite and speed > 0");
             }
         }
     }
 
     /**
-     * Serializable snapshot of {@link RenderDebugFilter} fields for 1:1 inspection bookmark restore.
+     * Serializable snapshot of {@link RenderDebugFilter} fields for 1:1 inspection bookmark
+     * restore.
      *
-     * @param lodMask       5-bit LOD visibility mask ({@code LOD 0..4})
+     * @param lodMask 5-bit LOD visibility mask ({@code LOD 0..4})
      * @param includeFine1m whether {@code LOD 1} {@code fine1m} sections render
-     * @param include2m     whether {@code LOD 1} coarse {@code 2m} sections render
-     * @param stream0       whether Stream 0 voxel passes execute
-     * @param stream1       whether Stream 1 general passes execute
+     * @param include2m whether {@code LOD 1} coarse {@code 2m} sections render
+     * @param stream0 whether Stream 0 voxel passes execute
+     * @param stream1 whether Stream 1 general passes execute
      */
     public record RenderFilterSpec(
             int lodMask,
             boolean includeFine1m,
             boolean include2m,
             boolean stream0,
-            boolean stream1
-    ) {
+            boolean stream1) {
         /** Normalizes {@code lodMask} to 5 bits. */
         public RenderFilterSpec {
             lodMask = lodMask & RenderDebugFilter.ALL_LOD_MASK;
         }
 
-        /** Converts a runtime {@link RenderDebugFilter} into a serializable {@link RenderFilterSpec}. */
+        /**
+         * Converts a runtime {@link RenderDebugFilter} into a serializable {@link
+         * RenderFilterSpec}.
+         */
         public static RenderFilterSpec fromFilter(RenderDebugFilter filter) {
             RenderDebugFilter f = filter != null ? filter : RenderDebugFilter.ALL;
             return new RenderFilterSpec(
@@ -100,10 +101,11 @@ public final class BookmarkStore {
      * Optional inspection state capturing player anchor, Streaming Freeze, Detached FreeCam pose,
      * and {@link RenderDebugFilter} for 1:1 WYSIWYG {@code F6} / {@code goto} fidelity.
      *
-     * @param playerAnchorPose  safe player entity anchor pose (never the detached FreeCam void coord)
-     * @param streamingFrozen   whether Streaming Freeze ({@code F7}) was active when saved
-     * @param freecamEnabled    whether Detached Inspection FreeCam was active when saved
-     * @param freecamPose       detached FreeCam eye pose &amp; speed (nullable when FreeCam was inactive)
+     * @param playerAnchorPose safe player entity anchor pose (never the detached FreeCam void
+     *     coord)
+     * @param streamingFrozen whether Streaming Freeze ({@code F7}) was active when saved
+     * @param freecamEnabled whether Detached Inspection FreeCam was active when saved
+     * @param freecamPose detached FreeCam eye pose &amp; speed (nullable when FreeCam was inactive)
      * @param renderDebugFilter active {@link RenderDebugFilter} flags when saved
      */
     public record InspectionState(
@@ -111,39 +113,36 @@ public final class BookmarkStore {
             boolean streamingFrozen,
             boolean freecamEnabled,
             FreeCamPose freecamPose,
-            RenderFilterSpec renderDebugFilter
-    ) {
+            RenderFilterSpec renderDebugFilter) {
         /** Normalizes required anchor pose and default render filter. */
         public InspectionState {
             Objects.requireNonNull(playerAnchorPose, "playerAnchorPose");
-            renderDebugFilter = renderDebugFilter != null
-                    ? renderDebugFilter
-                    : RenderFilterSpec.fromFilter(RenderDebugFilter.ALL);
+            renderDebugFilter =
+                    renderDebugFilter != null
+                            ? renderDebugFilter
+                            : RenderFilterSpec.fromFilter(RenderDebugFilter.ALL);
         }
     }
 
     /**
      * Named deterministic scene bookmark.
      *
-     * @param id              unique bookmark identifier
-     * @param description     human-readable scene note
-     * @param pose            deterministic camera pose &amp; environment lock spec
-     * @param heldItemSpec    optional item ID to equip on goto (empty if unchanged)
-     * @param inspectionState optional Freeze / FreeCam / RenderFilter state (nullable for legacy bookmarks)
+     * @param id unique bookmark identifier
+     * @param description human-readable scene note
+     * @param pose deterministic camera pose &amp; environment lock spec
+     * @param heldItemSpec optional item ID to equip on goto (empty if unchanged)
+     * @param inspectionState optional Freeze / FreeCam / RenderFilter state (nullable for legacy
+     *     bookmarks)
      */
     public record SceneBookmark(
             String id,
             String description,
             PoseLockState.PoseSpec pose,
             String heldItemSpec,
-            InspectionState inspectionState
-    ) {
+            InspectionState inspectionState) {
         /** Backwards-compatible 4-arg constructor without {@code inspectionState}. */
         public SceneBookmark(
-                String id,
-                String description,
-                PoseLockState.PoseSpec pose,
-                String heldItemSpec) {
+                String id, String description, PoseLockState.PoseSpec pose, String heldItemSpec) {
             this(id, description, pose, heldItemSpec, null);
         }
 
@@ -197,8 +196,13 @@ public final class BookmarkStore {
             return;
         }
         for (RenderTestbenchBuilder.PresetBookmark preset : presets) {
-            bookmarks.put(preset.id(), new SceneBookmark(
-                    preset.id(), preset.description(), preset.pose(), preset.heldItemSpec()));
+            bookmarks.put(
+                    preset.id(),
+                    new SceneBookmark(
+                            preset.id(),
+                            preset.description(),
+                            preset.pose(),
+                            preset.heldItemSpec()));
         }
         saveToDisk();
     }
@@ -254,11 +258,13 @@ public final class BookmarkStore {
             return;
         }
         try {
-            JsonObject root = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8))
-                    .getAsJsonObject();
-            JsonArray arr = root.has("bookmarks") && root.get("bookmarks").isJsonArray()
-                    ? root.getAsJsonArray("bookmarks")
-                    : new JsonArray();
+            JsonObject root =
+                    JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8))
+                            .getAsJsonObject();
+            JsonArray arr =
+                    root.has("bookmarks") && root.get("bookmarks").isJsonArray()
+                            ? root.getAsJsonArray("bookmarks")
+                            : new JsonArray();
             for (JsonElement elem : arr) {
                 if (!elem.isJsonObject()) {
                     continue;
@@ -287,7 +293,11 @@ public final class BookmarkStore {
             Path tmp = file.resolveSibling(BOOKMARKS_FILE_NAME + ".tmp");
             Files.writeString(tmp, GSON.toJson(root), StandardCharsets.UTF_8);
             try {
-                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                Files.move(
+                        tmp,
+                        file,
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE);
             } catch (IOException _) {
                 Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
             }
@@ -387,10 +397,14 @@ public final class BookmarkStore {
 
     private static SceneBookmark fromJson(JsonObject obj) {
         String id = obj.get("id").getAsString();
-        String desc = obj.has("description") && !obj.get("description").isJsonNull()
-                ? obj.get("description").getAsString() : "";
-        String held = obj.has("heldItemSpec") && !obj.get("heldItemSpec").isJsonNull()
-                ? obj.get("heldItemSpec").getAsString() : "";
+        String desc =
+                obj.has("description") && !obj.get("description").isJsonNull()
+                        ? obj.get("description").getAsString()
+                        : "";
+        String held =
+                obj.has("heldItemSpec") && !obj.get("heldItemSpec").isJsonNull()
+                        ? obj.get("heldItemSpec").getAsString()
+                        : "";
         PoseLockState.PoseSpec pose = poseFromJson(obj.getAsJsonObject("pose"));
         InspectionState inspectionState = null;
         if (obj.has("inspectionState") && obj.get("inspectionState").isJsonObject()) {
@@ -415,56 +429,92 @@ public final class BookmarkStore {
                 p.get("yaw").getAsFloat(),
                 p.get("pitch").getAsFloat(),
                 p.has("fov") && !p.get("fov").isJsonNull() ? p.get("fov").getAsInt() : null,
-                p.has("cameraType") && !p.get("cameraType").isJsonNull() ? p.get("cameraType").getAsString() : null,
-                p.has("timeOfDay") && !p.get("timeOfDay").isJsonNull() ? p.get("timeOfDay").getAsLong() : null,
-                p.has("weather") && !p.get("weather").isJsonNull() ? p.get("weather").getAsString() : null,
-                p.has("tickFreeze") && !p.get("tickFreeze").isJsonNull() ? p.get("tickFreeze").getAsBoolean() : null,
+                p.has("cameraType") && !p.get("cameraType").isJsonNull()
+                        ? p.get("cameraType").getAsString()
+                        : null,
+                p.has("timeOfDay") && !p.get("timeOfDay").isJsonNull()
+                        ? p.get("timeOfDay").getAsLong()
+                        : null,
+                p.has("weather") && !p.get("weather").isJsonNull()
+                        ? p.get("weather").getAsString()
+                        : null,
+                p.has("tickFreeze") && !p.get("tickFreeze").isJsonNull()
+                        ? p.get("tickFreeze").getAsBoolean()
+                        : null,
                 p.has("frozenElapsedSeconds") && !p.get("frozenElapsedSeconds").isJsonNull()
-                        ? p.get("frozenElapsedSeconds").getAsFloat() : null,
-                p.has("dimension") && !p.get("dimension").isJsonNull() ? p.get("dimension").getAsString() : null,
-                p.has("biome") && !p.get("biome").isJsonNull() ? p.get("biome").getAsString() : null,
-                p.has("immersion") && !p.get("immersion").isJsonNull() ? p.get("immersion").getAsString() : null,
+                        ? p.get("frozenElapsedSeconds").getAsFloat()
+                        : null,
+                p.has("dimension") && !p.get("dimension").isJsonNull()
+                        ? p.get("dimension").getAsString()
+                        : null,
+                p.has("biome") && !p.get("biome").isJsonNull()
+                        ? p.get("biome").getAsString()
+                        : null,
+                p.has("immersion") && !p.get("immersion").isJsonNull()
+                        ? p.get("immersion").getAsString()
+                        : null,
                 effects,
-                p.has("zoomFactor") && !p.get("zoomFactor").isJsonNull() ? p.get("zoomFactor").getAsFloat() : null,
-                p.has("fovModifier") && !p.get("fovModifier").isJsonNull() ? p.get("fovModifier").getAsFloat() : null);
+                p.has("zoomFactor") && !p.get("zoomFactor").isJsonNull()
+                        ? p.get("zoomFactor").getAsFloat()
+                        : null,
+                p.has("fovModifier") && !p.get("fovModifier").isJsonNull()
+                        ? p.get("fovModifier").getAsFloat()
+                        : null);
     }
 
-    private static InspectionState inspectionStateFromJson(JsonObject ins, PoseLockState.PoseSpec fallbackPose) {
-        PoseLockState.PoseSpec anchorPose = ins.has("playerAnchorPose") && ins.get("playerAnchorPose").isJsonObject()
-                ? poseFromJson(ins.getAsJsonObject("playerAnchorPose"))
-                : fallbackPose;
-        boolean frozen = ins.has("streamingFrozen") && !ins.get("streamingFrozen").isJsonNull()
-                && ins.get("streamingFrozen").getAsBoolean();
-        boolean freecam = ins.has("freecamEnabled") && !ins.get("freecamEnabled").isJsonNull()
-                && ins.get("freecamEnabled").getAsBoolean();
+    private static InspectionState inspectionStateFromJson(
+            JsonObject ins, PoseLockState.PoseSpec fallbackPose) {
+        PoseLockState.PoseSpec anchorPose =
+                ins.has("playerAnchorPose") && ins.get("playerAnchorPose").isJsonObject()
+                        ? poseFromJson(ins.getAsJsonObject("playerAnchorPose"))
+                        : fallbackPose;
+        boolean frozen =
+                ins.has("streamingFrozen")
+                        && !ins.get("streamingFrozen").isJsonNull()
+                        && ins.get("streamingFrozen").getAsBoolean();
+        boolean freecam =
+                ins.has("freecamEnabled")
+                        && !ins.get("freecamEnabled").isJsonNull()
+                        && ins.get("freecamEnabled").getAsBoolean();
         FreeCamPose freecamPose = null;
         if (ins.has("freecamPose") && ins.get("freecamPose").isJsonObject()) {
             JsonObject fc = ins.getAsJsonObject("freecamPose");
-            double speed = fc.has("speed") && !fc.get("speed").isJsonNull()
-                    ? fc.get("speed").getAsDouble()
-                    : 24.0;
-            freecamPose = new FreeCamPose(
-                    fc.get("x").getAsDouble(),
-                    fc.get("y").getAsDouble(),
-                    fc.get("z").getAsDouble(),
-                    fc.get("yaw").getAsFloat(),
-                    fc.get("pitch").getAsFloat(),
-                    speed);
+            double speed =
+                    fc.has("speed") && !fc.get("speed").isJsonNull()
+                            ? fc.get("speed").getAsDouble()
+                            : 24.0;
+            freecamPose =
+                    new FreeCamPose(
+                            fc.get("x").getAsDouble(),
+                            fc.get("y").getAsDouble(),
+                            fc.get("z").getAsDouble(),
+                            fc.get("yaw").getAsFloat(),
+                            fc.get("pitch").getAsFloat(),
+                            speed);
         }
         RenderFilterSpec filterSpec = RenderFilterSpec.fromFilter(RenderDebugFilter.ALL);
         if (ins.has("renderDebugFilter") && ins.get("renderDebugFilter").isJsonObject()) {
             JsonObject rf = ins.getAsJsonObject("renderDebugFilter");
-            int mask = rf.has("lodMask") && !rf.get("lodMask").isJsonNull()
-                    ? rf.get("lodMask").getAsInt()
-                    : RenderDebugFilter.ALL_LOD_MASK;
-            boolean fine1m = !rf.has("includeFine1m") || rf.get("includeFine1m").isJsonNull()
-                    || rf.get("includeFine1m").getAsBoolean();
-            boolean coarse2m = !rf.has("include2m") || rf.get("include2m").isJsonNull()
-                    || rf.get("include2m").getAsBoolean();
-            boolean stream0 = !rf.has("stream0") || rf.get("stream0").isJsonNull()
-                    || rf.get("stream0").getAsBoolean();
-            boolean stream1 = !rf.has("stream1") || rf.get("stream1").isJsonNull()
-                    || rf.get("stream1").getAsBoolean();
+            int mask =
+                    rf.has("lodMask") && !rf.get("lodMask").isJsonNull()
+                            ? rf.get("lodMask").getAsInt()
+                            : RenderDebugFilter.ALL_LOD_MASK;
+            boolean fine1m =
+                    !rf.has("includeFine1m")
+                            || rf.get("includeFine1m").isJsonNull()
+                            || rf.get("includeFine1m").getAsBoolean();
+            boolean coarse2m =
+                    !rf.has("include2m")
+                            || rf.get("include2m").isJsonNull()
+                            || rf.get("include2m").getAsBoolean();
+            boolean stream0 =
+                    !rf.has("stream0")
+                            || rf.get("stream0").isJsonNull()
+                            || rf.get("stream0").getAsBoolean();
+            boolean stream1 =
+                    !rf.has("stream1")
+                            || rf.get("stream1").isJsonNull()
+                            || rf.get("stream1").getAsBoolean();
             filterSpec = new RenderFilterSpec(mask, fine1m, coarse2m, stream0, stream1);
         }
         return new InspectionState(anchorPose, frozen, freecam, freecamPose, filterSpec);

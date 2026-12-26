@@ -19,8 +19,7 @@ import net.minecraft.client.Minecraft;
  */
 public final class DebugFabricServiceSupport {
 
-    private DebugFabricServiceSupport() {
-    }
+    private DebugFabricServiceSupport() {}
 
     public static Minecraft safeMinecraft() {
         try {
@@ -58,7 +57,10 @@ public final class DebugFabricServiceSupport {
         return out.toString();
     }
 
-    /** Decodes raw bottom-up GPU {@code R32_SFLOAT} depth bytes into top-left row order matching PNGs. */
+    /**
+     * Decodes raw bottom-up GPU {@code R32_SFLOAT} depth bytes into top-left row order matching
+     * PNGs.
+     */
     public static float[] decodeFloatArrayTopLeft(byte[] bytes, int width, int height) {
         if (bytes == null || bytes.length < Float.BYTES || width <= 0 || height <= 0) {
             return null;
@@ -75,14 +77,24 @@ public final class DebugFabricServiceSupport {
         return out;
     }
 
-    /** Resolves agent-capture output root (lifting {@code voxelc-adapter/run} to repo-root {@code build/reports}). */
+    /**
+     * Resolves agent-capture output root (lifting {@code voxelc-adapter/run} to repo-root {@code
+     * build/reports}).
+     */
     public static Path resolveCapturesRoot(Path gameDir) {
         Path normalized = gameDir.toAbsolutePath().normalize();
-        if (normalized.getFileName() != null && "run".equalsIgnoreCase(normalized.getFileName().toString())
+        if (normalized.getFileName() != null
+                && "run".equalsIgnoreCase(normalized.getFileName().toString())
                 && normalized.getParent() != null
-                && "voxelc-adapter".equalsIgnoreCase(normalized.getParent().getFileName().toString())
+                && "voxelc-adapter"
+                        .equalsIgnoreCase(normalized.getParent().getFileName().toString())
                 && normalized.getParent().getParent() != null) {
-            return normalized.getParent().getParent().resolve("build").resolve("reports").resolve("agent-captures");
+            return normalized
+                    .getParent()
+                    .getParent()
+                    .resolve("build")
+                    .resolve("reports")
+                    .resolve("agent-captures");
         }
         return normalized.resolve("build").resolve("reports").resolve("agent-captures");
     }

@@ -17,28 +17,38 @@ import java.util.Objects;
 
 /**
  * Tier-separated off-heap-to-RAM decoder, background GPU payload pre-packer, and bounded cache
- * manager for canonical {@code nodeShift > 0} {@code LOD 2..4} super-node pages ({@code 64 m / 128 m / 256 m}).
+ * manager for canonical {@code nodeShift > 0} {@code LOD 2..4} super-node pages ({@code 64 m / 128
+ * m / 256 m}).
  *
  * <p>Decodes and pre-packs a single {@code (lod, pageX, pageZ)} page directly on the read-only
- * decoder thread so the Render Thread consumes ready-to-upload {@link PackedSectionPayload}
- * arrays and O(1) indexed lookup metadata without touching {@code LOD 1} or scanning quads on the frame thread.
+ * decoder thread so the Render Thread consumes ready-to-upload {@link PackedSectionPayload} arrays
+ * and O(1) indexed lookup metadata without touching {@code LOD 1} or scanning quads on the frame
+ * thread.
  */
 public final class VclodSuperNodePageCache {
 
-    /** Maximum cached {@code LOD 2..4} super-node pages per scope (covers full {@code 512c} {@code 3,217}-page horizon + inner {@code LOD 2..3}). */
+    /**
+     * Maximum cached {@code LOD 2..4} super-node pages per scope (covers full {@code 512c} {@code
+     * 3,217}-page horizon + inner {@code LOD 2..3}).
+     */
     public static final int MAX_CACHED_PAGES = 4_096;
 
-    /** Soft heap byte ceiling for cached {@code LOD 2..4} pre-packed super-node payloads ({@code 192 MiB}). */
+    /**
+     * Soft heap byte ceiling for cached {@code LOD 2..4} pre-packed super-node payloads ({@code 192
+     * MiB}).
+     */
     public static final long MAX_CACHED_PREPACKED_BYTES = 192L * 1024L * 1024L;
 
     /** Single canonical super-node entry paired with its background-packed GPU payload. */
     public record PrepackedSuperNode(
             VclodV5Codec.PageNodeEntry entry,
             PackedSectionPayload packed,
-            boolean usedTierBCardUv) {
-    }
+            boolean usedTierBCardUv) {}
 
-    /** Pre-indexed immutable entry slot inside {@link CachedSuperNodePage} for O(1) zero-alloc queries. */
+    /**
+     * Pre-indexed immutable entry slot inside {@link CachedSuperNodePage} for O(1) zero-alloc
+     * queries.
+     */
     public record IndexedSuperNode(
             VclodV5Codec.PageNodeEntry entry,
             PrepackedSuperNode prepacked,
@@ -52,7 +62,10 @@ public final class VclodSuperNodePageCache {
         }
     }
 
-    /** Cached {@code LOD 2..4} page holding raw entries, pre-packed payloads, sparse beacons, and O(1) indexes. */
+    /**
+     * Cached {@code LOD 2..4} page holding raw entries, pre-packed payloads, sparse beacons, and
+     * O(1) indexes.
+     */
     public static final class CachedSuperNodePage {
         public static final CachedSuperNodePage EMPTY =
                 new CachedSuperNodePage(List.of(), List.of(), 0L, List.of());
@@ -185,38 +198,45 @@ public final class VclodSuperNodePageCache {
             return beacons;
         }
 
-        /** 32-bit vertical {@code ny in [-16..+15]} non-empty node bitmask computed from {@link #entries()}. */
+        /**
+         * 32-bit vertical {@code ny in [-16..+15]} non-empty node bitmask computed from {@link
+         * #entries()}.
+         */
         public int nonEmptyNyMask() {
             return nonEmptyNyMask;
         }
 
-        /** Estimated Java heap footprint of raw entries, pre-packed payloads, and lookup masks in bytes. */
+        /**
+         * Estimated Java heap footprint of raw entries, pre-packed payloads, and lookup masks in
+         * bytes.
+         */
         public long estimatedBytes() {
             return estimatedBytes;
         }
 
         private static long estimatePageBytes(
-                List<VclodV5Codec.PageNodeEntry> entries,
-                List<PrepackedSuperNode> prepacked) {
+                List<VclodV5Codec.PageNodeEntry> entries, List<PrepackedSuperNode> prepacked) {
             if (entries.isEmpty() && prepacked.isEmpty()) {
                 return 0L;
             }
             long bytes = 256L;
             for (int i = 0; i < entries.size(); i++) {
                 VclodV5Codec.PageNodeEntry e = entries.get(i);
-                bytes += 128L
-                        + (long) e.packedVoxelQuads().length * Integer.BYTES
-                        + (long) e.macroCards16().length * Integer.BYTES
-                        + (long) e.localBiomePalette().length * Integer.BYTES
-                        + 512L; // exactCellMask4096 (long[64])
+                bytes +=
+                        128L
+                                + (long) e.packedVoxelQuads().length * Integer.BYTES
+                                + (long) e.macroCards16().length * Integer.BYTES
+                                + (long) e.localBiomePalette().length * Integer.BYTES
+                                + 512L; // exactCellMask4096 (long[64])
             }
             for (int i = 0; i < prepacked.size(); i++) {
                 PackedSectionPayload p = prepacked.get(i).packed();
                 if (p != null) {
-                    bytes += 128L
-                            + p.voxelQuads().length
-                            + p.generalQuads().length
-                            + p.biomePalette().length;
+                    bytes +=
+                            128L
+                                    + p.voxelQuads().length
+                                    + p.generalQuads().length
+                                    + p.biomePalette().length;
                 }
             }
             return bytes;
@@ -240,13 +260,19 @@ public final class VclodSuperNodePageCache {
             return idx != null ? idx.prepacked() : null;
         }
 
-        /** O(1) wait-free, zero-allocation max column delta lookup across all vertical {@code ny} slices. */
+        /**
+         * O(1) wait-free, zero-allocation max column delta lookup across all vertical {@code ny}
+         * slices.
+         */
         public int maxColumnDelta(int nx, int nz, boolean horizontal) {
             int v = maxColumnDeltaPacked(nx, nz);
             return horizontal ? (v & 0xFF) : ((v >>> 8) & 0xFF);
         }
 
-        /** O(1) wait-free, zero-allocation packed {@code (deltaXzU8 & 0xFF) | ((deltaYU8 & 0xFF) << 8)} lookup. */
+        /**
+         * O(1) wait-free, zero-allocation packed {@code (deltaXzU8 & 0xFF) | ((deltaYU8 & 0xFF) <<
+         * 8)} lookup.
+         */
         public int maxColumnDeltaPacked(int nx, int nz) {
             Integer packed = columnMaxDeltaPacked.get(packColKey(nx, nz));
             return packed != null ? packed : 0;
@@ -272,10 +298,12 @@ public final class VclodSuperNodePageCache {
         }
     }
 
-    private VclodSuperNodePageCache() {
-    }
+    private VclodSuperNodePageCache() {}
 
-    /** Atomically replaces an already-cached {@code LOD 2..4} page in-place after disk rollup (never leaves a null gap). */
+    /**
+     * Atomically replaces an already-cached {@code LOD 2..4} page in-place after disk rollup (never
+     * leaves a null gap).
+     */
     static void reloadPageInPlaceIfCached(
             VclodRegionScopeState scope,
             VclodPyramidDiskStore store,
@@ -297,15 +325,17 @@ public final class VclodSuperNodePageCache {
         boolean decodedTruth = false;
         if (!store.hasPage(lodLevel, pageX, pageZ)) {
             decodedTruth = true;
-        } else if (store.loadPageConcurrent(lodLevel, pageX, pageZ, scope.idResolver, null, false, scratch)
+        } else if (store.loadPageConcurrent(
+                        lodLevel, pageX, pageZ, scope.idResolver, null, false, scratch)
                 && scratch.outcome().hit()) {
             decoded = extractCanonicalSuperNodes(scratch.decoded(), lodLevel);
             beacons = scratch.decoded().copyDecodedBeacons();
             decodedTruth = true;
         }
-        CachedSuperNodePage published = decoded.isEmpty()
-                ? CachedSuperNodePage.EMPTY
-                : buildPrepackedPage(decoded, beacons, uvLookup, uvEpoch);
+        CachedSuperNodePage published =
+                decoded.isEmpty()
+                        ? CachedSuperNodePage.EMPTY
+                        : buildPrepackedPage(decoded, beacons, uvLookup, uvEpoch);
         if (decodedTruth) {
             PyramidPageRecord rec = scope.getPage(pageX, pageZ);
             if (rec != null) {
@@ -343,15 +373,17 @@ public final class VclodSuperNodePageCache {
         boolean decodedTruth = false;
         if (!store.hasPage(lodLevel, pageX, pageZ)) {
             decodedTruth = true;
-        } else if (store.loadPageConcurrent(lodLevel, pageX, pageZ, scope.idResolver, null, false, scratch)
+        } else if (store.loadPageConcurrent(
+                        lodLevel, pageX, pageZ, scope.idResolver, null, false, scratch)
                 && scratch.outcome().hit()) {
             decoded = extractCanonicalSuperNodes(scratch.decoded(), lodLevel);
             beacons = scratch.decoded().copyDecodedBeacons();
             decodedTruth = true;
         }
-        CachedSuperNodePage published = decoded.isEmpty()
-                ? CachedSuperNodePage.EMPTY
-                : buildPrepackedPage(decoded, beacons, uvLookup, uvEpoch);
+        CachedSuperNodePage published =
+                decoded.isEmpty()
+                        ? CachedSuperNodePage.EMPTY
+                        : buildPrepackedPage(decoded, beacons, uvLookup, uvEpoch);
         if (decodedTruth) {
             PyramidPageRecord rec = scope.getPage(pageX, pageZ);
             if (rec != null) {
@@ -359,11 +391,13 @@ public final class VclodSuperNodePageCache {
             }
         }
         putAndTrackBytes(scope, pageKey, published);
-        trimIfNeeded(scope, pageKey, camChunkX, camChunkZ, MAX_CACHED_PAGES, MAX_CACHED_PREPACKED_BYTES);
+        trimIfNeeded(
+                scope, pageKey, camChunkX, camChunkZ, MAX_CACHED_PAGES, MAX_CACHED_PREPACKED_BYTES);
         return published;
     }
 
-    static void putAndTrackBytes(VclodRegionScopeState scope, long pageKey, CachedSuperNodePage published) {
+    static void putAndTrackBytes(
+            VclodRegionScopeState scope, long pageKey, CachedSuperNodePage published) {
         CachedSuperNodePage prev = scope.superNodePages.put(pageKey, published);
         long delta = published.estimatedBytes() - (prev != null ? prev.estimatedBytes() : 0L);
         if (delta != 0L) {
@@ -382,14 +416,14 @@ public final class VclodSuperNodePageCache {
                 SectionPayloadPacker.trackingUvLookup(uvLookup, usedTierB);
         for (VclodV5Codec.PageNodeEntry entry : decoded) {
             usedTierB[0] = false;
-            PackedSectionPayload packed =
-                    SectionPayloadPacker.packSuperNodeEntry(entry, trackedUv);
+            PackedSectionPayload packed = SectionPayloadPacker.packSuperNodeEntry(entry, trackedUv);
             if (packed.voxelQuadCount() <= 0 && packed.generalQuadCount() <= 0) {
                 continue;
             }
             prepacked.add(new PrepackedSuperNode(entry, packed, usedTierB[0]));
         }
-        return new CachedSuperNodePage(List.copyOf(decoded), List.copyOf(prepacked), uvEpoch, beacons);
+        return new CachedSuperNodePage(
+                List.copyOf(decoded), List.copyOf(prepacked), uvEpoch, beacons);
     }
 
     private static List<VclodV5Codec.PageNodeEntry> extractCanonicalSuperNodes(
@@ -401,7 +435,7 @@ public final class VclodSuperNodePageCache {
         int bpCount = scratch.biomePaletteCount();
         int[] sharedPalette;
         if (bpCount <= 0) {
-            sharedPalette = new int[]{0xFFFFFFFF};
+            sharedPalette = new int[] {0xFFFFFFFF};
         } else {
             sharedPalette = new int[bpCount];
             ByteBuffer bpBuf = scratch.biomePaletteBuffer();
@@ -434,23 +468,29 @@ public final class VclodSuperNodePageCache {
                     mc4[c] = mcBuf.getInt(mcOff + c * Integer.BYTES);
                 }
             }
-            byte lod = (byte) Math.clamp(scratch.entryLod(i) > 0 ? scratch.entryLod(i) : targetLod, 2, 4);
-            out.add(new VclodV5Codec.PageNodeEntry(
-                    nk,
-                    lod,
-                    (byte) scratch.entryFullOpaque8(i),
-                    scratch.entryUniformLight(i),
-                    scratch.entryVisibilityMask(i),
-                    (short) scratch.entryMinY(i),
-                    (short) scratch.entryMaxY(i),
-                    vq,
-                    mc4,
-                    sharedPalette,
-                    new byte[0],
-                    false,
-                    scratch.entryDeltaXzU8(i),
-                    scratch.entryDeltaYU8(i),
-                    scratch.entryHasDeltaFields(i)));
+            byte lod =
+                    (byte)
+                            Math.clamp(
+                                    scratch.entryLod(i) > 0 ? scratch.entryLod(i) : targetLod,
+                                    2,
+                                    4);
+            out.add(
+                    new VclodV5Codec.PageNodeEntry(
+                            nk,
+                            lod,
+                            (byte) scratch.entryFullOpaque8(i),
+                            scratch.entryUniformLight(i),
+                            scratch.entryVisibilityMask(i),
+                            (short) scratch.entryMinY(i),
+                            (short) scratch.entryMaxY(i),
+                            vq,
+                            mc4,
+                            sharedPalette,
+                            new byte[0],
+                            false,
+                            scratch.entryDeltaXzU8(i),
+                            scratch.entryDeltaYU8(i),
+                            scratch.entryHasDeltaFields(i)));
         }
         return out;
     }
@@ -478,17 +518,20 @@ public final class VclodSuperNodePageCache {
         long[] packedDistIdx = new long[n];
         for (int i = 0; i < n; i++) {
             long pk = keysArr[i];
-            long dist = Math.max(
-                    Math.abs(VclodV5Codec.unpackPageX(pk) - camPx),
-                    Math.abs(VclodV5Codec.unpackPageZ(pk) - camPz));
+            long dist =
+                    Math.max(
+                            Math.abs(VclodV5Codec.unpackPageX(pk) - camPx),
+                            Math.abs(VclodV5Codec.unpackPageZ(pk) - camPz));
             packedDistIdx[i] = (dist << 32) | (i & 0xFFFF_FFFFL);
         }
         Arrays.sort(packedDistIdx);
 
         int pageHysteresis = Math.min(64, maxPages >>> 3);
-        int targetPages = currentSize > maxPages ? Math.max(1, maxPages - pageHysteresis) : maxPages;
+        int targetPages =
+                currentSize > maxPages ? Math.max(1, maxPages - pageHysteresis) : maxPages;
         long byteHysteresis = maxBytes >>> 4;
-        long targetBytes = currentBytes > maxBytes ? Math.max(0L, maxBytes - byteHysteresis) : maxBytes;
+        long targetBytes =
+                currentBytes > maxBytes ? Math.max(0L, maxBytes - byteHysteresis) : maxBytes;
 
         long[] victims = new long[n];
         int victimCount = 0;
@@ -496,9 +539,13 @@ public final class VclodSuperNodePageCache {
         long projectedBytes = currentBytes;
         long nowNanos = System.nanoTime();
         long recentGuardNanos = 2_000_000_000L;
-        for (int pass = 0; pass < 2 && (projectedSize > targetPages || projectedBytes > targetBytes); pass++) {
+        for (int pass = 0;
+                pass < 2 && (projectedSize > targetPages || projectedBytes > targetBytes);
+                pass++) {
             boolean skipProtected = pass == 0;
-            for (int i = n - 1; i >= 0 && (projectedSize > targetPages || projectedBytes > targetBytes); i--) {
+            for (int i = n - 1;
+                    i >= 0 && (projectedSize > targetPages || projectedBytes > targetBytes);
+                    i--) {
                 long packed = packedDistIdx[i];
                 if (packed < 0L) {
                     continue;
@@ -512,7 +559,9 @@ public final class VclodSuperNodePageCache {
                 if (victimPage == null) {
                     continue;
                 }
-                if (skipProtected && (dist <= 3L || (nowNanos - victimPage.lastAccessNanos()) < recentGuardNanos)) {
+                if (skipProtected
+                        && (dist <= 3L
+                                || (nowNanos - victimPage.lastAccessNanos()) < recentGuardNanos)) {
                     continue;
                 }
                 packedDistIdx[i] = -1L;

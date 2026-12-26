@@ -2,14 +2,11 @@ package dev.voxelc.lod;
 
 import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.schema.layout.SectionMetaLayout;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-/**
- * Immutable sidecar-free container of Stream 1 {@link GeneralQuadLayout.GeneralQuad}s.
- */
+/** Immutable sidecar-free container of Stream 1 {@link GeneralQuadLayout.GeneralQuad}s. */
 public final class Stream1QuadList {
 
     /** Shared empty Stream 1 quad list. */

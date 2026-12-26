@@ -1,13 +1,18 @@
 package dev.voxelc.adapter.backend;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.adapter.dynamic.DynamicCategory;
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.layout.FrameUniformsLayout;
-import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -21,33 +26,27 @@ import org.joml.Vector3f;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
- * Verifies CPU-side Skybox/Cloud uniform extraction, First-Person Hand HUD projection packing,
- * and 3-phase Stream 2 world/hand isolation.
+ * Verifies CPU-side Skybox/Cloud uniform extraction, First-Person Hand HUD projection packing, and
+ * 3-phase Stream 2 world/hand isolation.
  */
 @Tag("integration")
 final class SkyCloudsAndHandIntegrationTest {
 
     @Test
     void skyAndCloudExtractorPacksOverworldAndWrapsCloudTexels() {
-        Matrix4f proj = new Matrix4f().setPerspective((float) Math.toRadians(70.0), 16.0f / 9.0f, 0.05f, 512.0f, true);
+        Matrix4f proj =
+                new Matrix4f()
+                        .setPerspective(
+                                (float) Math.toRadians(70.0), 16.0f / 9.0f, 0.05f, 512.0f, true);
         Matrix4f revProj = RenderpearlCameraExtractor.ensureReversedZProjection(proj);
         Matrix4f viewRot = new Matrix4f().rotateY((float) Math.toRadians(35.0));
         Matrix4f combined = new Matrix4f(revProj).mul(viewRot);
 
         RenderpearlCameraExtractor.CapturedCameraFrame camFrame =
                 new RenderpearlCameraExtractor.CapturedCameraFrame(
-                        combined,
-                        3100.0, 72.0, -450.0,
-                        1920, 1080,
-                        0.7f, 0.8f, 0.9f, 1.0f,
-                        16.0f, 256.0f, 200.0f, 256.0f, 256.0f, 384.0f, 512.0f,
-                        0.0f, 0.0f, -1.0f, viewRot);
+                        combined, 3100.0, 72.0, -450.0, 1920, 1080, 0.7f, 0.8f, 0.9f, 1.0f, 16.0f,
+                        256.0f, 200.0f, 256.0f, 256.0f, 384.0f, 512.0f, 0.0f, 0.0f, -1.0f, viewRot);
 
         SkyAndCloudExtractor.CapturedSkyCloudState state =
                 new SkyAndCloudExtractor.CapturedSkyCloudState(
@@ -60,21 +59,29 @@ final class SkyCloudsAndHandIntegrationTest {
                         "waning_gibbous",
                         0.1f,
                         0.8f,
-                        0.45f, 0.65f, 0.98f,
-                        0.9f, 0.4f, 0.2f, 0.7f,
-                        0.0f, 0.0f, 0.0f,
+                        0.45f,
+                        0.65f,
+                        0.98f,
+                        0.9f,
+                        0.4f,
+                        0.2f,
+                        0.7f,
+                        0.0f,
+                        0.0f,
+                        0.0f,
                         2,
                         192.0f,
                         160.0f,
-                        0.95f, 0.96f, 1.0f,
+                        0.95f,
+                        0.96f,
+                        1.0f,
                         1234L,
                         0.5f);
 
-        SkyAndCloudExtractor.SkyTextureBindings tex = new SkyAndCloudExtractor.SkyTextureBindings(
-                7, 8, 9, 256, 256,
-                0.0f, 0.0f, 0.5f, 0.5f,
-                0.5f, 0.0f, 1.0f, 0.5f,
-                0.0f, 0.5f, 0.5f, 1.0f);
+        SkyAndCloudExtractor.SkyTextureBindings tex =
+                new SkyAndCloudExtractor.SkyTextureBindings(
+                        7, 8, 9, 256, 256, 0.0f, 0.0f, 0.5f, 0.5f, 0.5f, 0.0f, 1.0f, 0.5f, 0.0f,
+                        0.5f, 0.5f, 1.0f);
 
         SkyAndCloudUniformsLayout.SkyAndCloudUniforms uniforms =
                 SkyAndCloudExtractor.buildUniforms(camFrame, state, tex);
@@ -91,9 +98,12 @@ final class SkyCloudsAndHandIntegrationTest {
         assertTrue(uniforms.clouds().wrapX() >= 0.0f && uniforms.clouds().wrapX() < 256.0f);
         assertTrue(uniforms.clouds().wrapZ() >= 0.0f && uniforms.clouds().wrapZ() < 256.0f);
 
-        ByteBuffer buf = ByteBuffer.allocate(SkyAndCloudUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer buf =
+                ByteBuffer.allocate(SkyAndCloudUniformsLayout.BYTE_SIZE)
+                        .order(ByteOrder.LITTLE_ENDIAN);
         SkyAndCloudUniformsLayout.writeTo(uniforms, buf, 0);
-        SkyAndCloudUniformsLayout.SkyAndCloudUniforms decoded = SkyAndCloudUniformsLayout.readFrom(buf, 0);
+        SkyAndCloudUniformsLayout.SkyAndCloudUniforms decoded =
+                SkyAndCloudUniformsLayout.readFrom(buf, 0);
         assertEquals(uniforms.atmosphere().skyMode(), decoded.atmosphere().skyMode());
         assertEquals(uniforms.atmosphere().flags(), decoded.atmosphere().flags());
         assertEquals(uniforms.clouds().wrapX(), decoded.clouds().wrapX(), 1e-5f);
@@ -109,35 +119,69 @@ final class SkyCloudsAndHandIntegrationTest {
 
     @Test
     void skyAndCloudExtractorForcesNearestRepeatSamplerForCloudTexture() throws IOException {
-        String src = Files.readString(
-                Path.of("src/client/java/dev/voxelc/adapter/backend/SkyAndCloudExtractor.java"),
-                StandardCharsets.UTF_8);
-        assertFalse(src.contains("cloudsTex.getSampler()"),
+        String src =
+                Files.readString(
+                        Path.of(
+                                "src/client/java/dev/voxelc/adapter/backend/SkyAndCloudExtractor.java"),
+                        StandardCharsets.UTF_8);
+        assertFalse(
+                src.contains("cloudsTex.getSampler()"),
                 "SkyAndCloudExtractor must not inherit cloudsTex.getSampler(); it must force nearestRepeat for zero-modulo DDA");
-        assertTrue(src.contains("\"voxelc:sky/clouds\", cloudsTex.getTextureView(), nearestRepeat"),
+        assertTrue(
+                src.contains("\"voxelc:sky/clouds\", cloudsTex.getTextureView(), nearestRepeat"),
                 "SkyAndCloudExtractor must register voxelc:sky/clouds strictly with nearestRepeat");
     }
 
     @Test
     void handFrameUniformsApplyHudProjTimesViewRotationAndDisableFog() {
-        Matrix4f worldProj = new Matrix4f().setPerspective((float) Math.toRadians(90.0), 16.0f / 9.0f, 0.05f, 256.0f, true);
-        Matrix4f hudProj = new Matrix4f().setPerspective((float) Math.toRadians(70.0), 16.0f / 9.0f, 0.05f, 256.0f, true);
-        Matrix4f viewRot = new Matrix4f().rotateX((float) Math.toRadians(-15.0)).rotateY((float) Math.toRadians(40.0));
+        Matrix4f worldProj =
+                new Matrix4f()
+                        .setPerspective(
+                                (float) Math.toRadians(90.0), 16.0f / 9.0f, 0.05f, 256.0f, true);
+        Matrix4f hudProj =
+                new Matrix4f()
+                        .setPerspective(
+                                (float) Math.toRadians(70.0), 16.0f / 9.0f, 0.05f, 256.0f, true);
+        Matrix4f viewRot =
+                new Matrix4f()
+                        .rotateX((float) Math.toRadians(-15.0))
+                        .rotateY((float) Math.toRadians(40.0));
 
         RenderpearlCameraExtractor.CapturedCameraFrame camFrame =
                 new RenderpearlCameraExtractor.CapturedCameraFrame(
-                        new Matrix4f(RenderpearlCameraExtractor.ensureReversedZProjection(worldProj)).mul(viewRot),
-                        10.5, 64.25, -3.75,
-                        1280, 720,
-                        0.5f, 0.6f, 0.7f, 1.0f,
-                        4.0f, 64.0f, 50.0f, 64.0f, 64.0f, 128.0f, 256.0f,
-                        0.0f, 0.0f, -1.0f, viewRot);
+                        new Matrix4f(
+                                        RenderpearlCameraExtractor.ensureReversedZProjection(
+                                                worldProj))
+                                .mul(viewRot),
+                        10.5,
+                        64.25,
+                        -3.75,
+                        1280,
+                        720,
+                        0.5f,
+                        0.6f,
+                        0.7f,
+                        1.0f,
+                        4.0f,
+                        64.0f,
+                        50.0f,
+                        64.0f,
+                        64.0f,
+                        128.0f,
+                        256.0f,
+                        0.0f,
+                        0.0f,
+                        -1.0f,
+                        viewRot);
 
         ConfigTable config = ConfigTable.defaults();
-        FrameUniformsLayout.FrameUniforms handFrame = RenderpearlCameraExtractor.buildHandFrameUniforms(
-                camFrame, hudProj, config, 1, 0, 12.5f, 1024.0f, 16, 8);
+        FrameUniformsLayout.FrameUniforms handFrame =
+                RenderpearlCameraExtractor.buildHandFrameUniforms(
+                        camFrame, hudProj, config, 1, 0, 12.5f, 1024.0f, 16, 8);
 
-        Matrix4f expectedCombined = new Matrix4f(RenderpearlCameraExtractor.ensureReversedZProjection(hudProj)).mul(viewRot);
+        Matrix4f expectedCombined =
+                new Matrix4f(RenderpearlCameraExtractor.ensureReversedZProjection(hudProj))
+                        .mul(viewRot);
         float[] expectedMat = new float[16];
         expectedCombined.get(expectedMat);
 
@@ -157,21 +201,23 @@ final class SkyCloudsAndHandIntegrationTest {
 
     @Test
     void registrySyncIsolatesWorldQuadsAndHandSubRangeUploads() {
-        record UploadCall(int slot, int byteOffset, int byteLength) {
-        }
+        record UploadCall(int slot, int byteOffset, int byteLength) {}
         List<UploadCall> calls = new ArrayList<>();
-        VoxelCRegistrySync sync = new VoxelCRegistrySync(new DynamicQuadRingBuffer.DynamicQuadRingBackend() {
-            @Override
-            public void uploadSlot(int ringSlot, ByteBuffer src, int byteLength) {
-                calls.add(new UploadCall(ringSlot, 0, byteLength));
-            }
+        VoxelCRegistrySync sync =
+                new VoxelCRegistrySync(
+                        new DynamicQuadRingBuffer.DynamicQuadRingBackend() {
+                            @Override
+                            public void uploadSlot(int ringSlot, ByteBuffer src, int byteLength) {
+                                calls.add(new UploadCall(ringSlot, 0, byteLength));
+                            }
 
-            @Override
-            public void uploadSlotRange(int ringSlot, ByteBuffer src, int byteOffset, int byteLength) {
-                calls.add(new UploadCall(ringSlot, byteOffset, byteLength));
-            }
-        });
-        sync.attachBindlessBackend((slot, view, sampler) -> { });
+                            @Override
+                            public void uploadSlotRange(
+                                    int ringSlot, ByteBuffer src, int byteOffset, int byteLength) {
+                                calls.add(new UploadCall(ringSlot, byteOffset, byteLength));
+                            }
+                        });
+        sync.attachBindlessBackend((slot, view, sampler) -> {});
 
         sync.beginDynamicFrame(1L);
         assertTrue(sync.dynamicCollectionController().shouldIntercept(DynamicCategory.ENTITY));
@@ -183,13 +229,17 @@ final class SkyCloudsAndHandIntegrationTest {
 
         int startOffset = sync.beginFirstPersonHand();
         assertEquals(2, startOffset);
-        assertTrue(sync.dynamicCollectionController().shouldIntercept(DynamicCategory.FIRST_PERSON_HAND));
+        assertTrue(
+                sync.dynamicCollectionController()
+                        .shouldIntercept(DynamicCategory.FIRST_PERSON_HAND));
         assertFalse(sync.dynamicCollectionController().shouldIntercept(DynamicCategory.ENTITY));
         assertFalse(sync.dynamicCollectionController().shouldIntercept(DynamicCategory.PARTICLE));
         sync.recordDynamicQuad(dummyQuad(2));
         int handBytes = sync.endFirstPersonHandAndUpload(startOffset);
         assertEquals(GeneralQuadLayout.BYTE_SIZE, handBytes);
-        assertFalse(sync.dynamicCollectionController().shouldIntercept(DynamicCategory.FIRST_PERSON_HAND));
+        assertFalse(
+                sync.dynamicCollectionController()
+                        .shouldIntercept(DynamicCategory.FIRST_PERSON_HAND));
 
         assertEquals(2, calls.size());
         assertEquals(0, calls.getFirst().byteOffset());
@@ -200,12 +250,25 @@ final class SkyCloudsAndHandIntegrationTest {
 
     private static GeneralQuadLayout.GeneralQuad dummyQuad(int seed) {
         return new GeneralQuadLayout.GeneralQuad(
-                0.0f, 0.0f, -2.0f, seed,
-                1.0f, 0.0f, 0.0f, 0xFFFFFFFF,
-                0.0f, 1.0f, 0.0f, 0xF000F0,
-                0.0f, 0.0f,
-                1.0f, 0.0f,
-                0.0f, 1.0f,
-                0, 0);
+                0.0f,
+                0.0f,
+                -2.0f,
+                seed,
+                1.0f,
+                0.0f,
+                0.0f,
+                0xFFFFFFFF,
+                0.0f,
+                1.0f,
+                0.0f,
+                0xF000F0,
+                0.0f,
+                0.0f,
+                1.0f,
+                0.0f,
+                0.0f,
+                1.0f,
+                0,
+                0);
     }
 }

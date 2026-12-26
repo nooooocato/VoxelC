@@ -1,7 +1,6 @@
 package dev.voxelc.adapter.baker;
 
 import dev.voxelc.lod.baker.HeadlessMcaBakerMain;
-
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Objects;
@@ -48,7 +47,8 @@ public final class McaPreBakerScreen extends Screen {
         this.parent = parent;
         this.launcher = Objects.requireNonNull(launcher, "launcher");
         this.targetWorldLabel = targetWorldLabel != null ? targetWorldLabel : "";
-        this.targetWorkStateDir = targetWorkStateDir != null ? targetWorkStateDir.toAbsolutePath().normalize() : null;
+        this.targetWorkStateDir =
+                targetWorkStateDir != null ? targetWorkStateDir.toAbsolutePath().normalize() : null;
         this.startAction = Objects.requireNonNull(startAction, "startAction");
         this.returnToParentAction = returnToParentAction;
     }
@@ -58,43 +58,49 @@ public final class McaPreBakerScreen extends Screen {
         int centerX = this.width / 2;
         int baseY = this.height / 2 + 12;
 
-        this.threadsButton = addRenderableWidget(Button.builder(
-                        Component.literal("Threads: " + launcher.configuredThreads()),
-                        _ -> {
-                            int next = launcher.configuredThreads() + 1;
-                            if (next > HeadlessMcaBakerMain.MAX_THREADS) {
-                                next = 1;
-                            }
-                            launcher.setConfiguredThreads(next);
-                            refreshButtonStates();
-                        })
-                .bounds(centerX - 105, baseY, 210, 20)
-                .build());
+        this.threadsButton =
+                addRenderableWidget(
+                        Button.builder(
+                                        Component.literal(
+                                                "Threads: " + launcher.configuredThreads()),
+                                        _ -> {
+                                            int next = launcher.configuredThreads() + 1;
+                                            if (next > HeadlessMcaBakerMain.MAX_THREADS) {
+                                                next = 1;
+                                            }
+                                            launcher.setConfiguredThreads(next);
+                                            refreshButtonStates();
+                                        })
+                                .bounds(centerX - 105, baseY, 210, 20)
+                                .build());
 
-        this.startResumeButton = addRenderableWidget(Button.builder(
-                        Component.literal("Start / Resume Pre-Bake"),
-                        _ -> {
-                            this.statusMessage = startAction.get();
-                            refreshButtonStates();
-                        })
-                .bounds(centerX - 105, baseY + 26, 210, 20)
-                .build());
+        this.startResumeButton =
+                addRenderableWidget(
+                        Button.builder(
+                                        Component.literal("Start / Resume Pre-Bake"),
+                                        _ -> {
+                                            this.statusMessage = startAction.get();
+                                            refreshButtonStates();
+                                        })
+                                .bounds(centerX - 105, baseY + 26, 210, 20)
+                                .build());
 
-        this.cancelButton = addRenderableWidget(Button.builder(
-                        Component.literal("Cancel Pre-Bake"),
-                        _ -> {
-                            launcher.cancel();
-                            this.statusMessage = "Cancellation requested.";
-                            refreshButtonStates();
-                        })
-                .bounds(centerX - 105, baseY + 52, 210, 20)
-                .build());
+        this.cancelButton =
+                addRenderableWidget(
+                        Button.builder(
+                                        Component.literal("Cancel Pre-Bake"),
+                                        _ -> {
+                                            launcher.cancel();
+                                            this.statusMessage = "Cancellation requested.";
+                                            refreshButtonStates();
+                                        })
+                                .bounds(centerX - 105, baseY + 52, 210, 20)
+                                .build());
 
-        addRenderableWidget(Button.builder(
-                        Component.literal("Done"),
-                        _ -> onClose())
-                .bounds(centerX - 105, baseY + 82, 210, 20)
-                .build());
+        addRenderableWidget(
+                Button.builder(Component.literal("Done"), _ -> onClose())
+                        .bounds(centerX - 105, baseY + 82, 210, 20)
+                        .build());
         refreshButtonStates();
     }
 
@@ -105,28 +111,35 @@ public final class McaPreBakerScreen extends Screen {
     }
 
     private void refreshButtonStates() {
-        ChildJvmMcaBakerLauncher.LauncherStatus st = launcher.pollStatusForWorkDir(targetWorkStateDir);
+        ChildJvmMcaBakerLauncher.LauncherStatus st =
+                launcher.pollStatusForWorkDir(targetWorkStateDir);
         boolean anotherRunning = launcher.isAnotherWorldRunning(targetWorkStateDir);
         boolean anyRunning = st.running() || anotherRunning;
         if (this.threadsButton != null) {
-            this.threadsButton.setMessage(Component.literal(
-                    "Worker Threads: " + launcher.configuredThreads() + " (MIN_PRIORITY)"));
+            this.threadsButton.setMessage(
+                    Component.literal(
+                            "Worker Threads: " + launcher.configuredThreads() + " (MIN_PRIORITY)"));
             this.threadsButton.active = !anyRunning;
         }
         if (this.startResumeButton != null) {
             this.startResumeButton.active = !anyRunning;
-            this.startResumeButton.setMessage(Component.literal(
-                    st.completedRegions() > 0 && !anyRunning ? "Resume Pre-Bake" : "Start Pre-Bake"));
+            this.startResumeButton.setMessage(
+                    Component.literal(
+                            st.completedRegions() > 0 && !anyRunning
+                                    ? "Resume Pre-Bake"
+                                    : "Start Pre-Bake"));
         }
         if (this.cancelButton != null) {
             this.cancelButton.active = anyRunning;
-            this.cancelButton.setMessage(Component.literal(
-                    anotherRunning ? "Cancel Other World's Pre-Bake" : "Cancel Pre-Bake"));
+            this.cancelButton.setMessage(
+                    Component.literal(
+                            anotherRunning ? "Cancel Other World's Pre-Bake" : "Cancel Pre-Bake"));
         }
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+    public void extractRenderState(
+            GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
         int cx = this.width / 2;
         int top = this.height / 2 - 92;
@@ -135,7 +148,8 @@ public final class McaPreBakerScreen extends Screen {
             graphics.centeredText(this.font, targetWorldLabel, cx, top + 12, 0xFF90CAF9);
         }
 
-        ChildJvmMcaBakerLauncher.LauncherStatus st = launcher.pollStatusForWorkDir(targetWorkStateDir);
+        ChildJvmMcaBakerLauncher.LauncherStatus st =
+                launcher.pollStatusForWorkDir(targetWorkStateDir);
         boolean anotherRunning = launcher.isAnotherWorldRunning(targetWorkStateDir);
         String modeLine = String.format(Locale.ROOT, "Mode: %s | State: %s", st.mode(), st.state());
         graphics.centeredText(this.font, modeLine, cx, top + 24, 0xFFCCCCCC);
@@ -151,20 +165,32 @@ public final class McaPreBakerScreen extends Screen {
             graphics.fill(barX, barY, barX + fillW, barY + barH, 0xFF4CAF50);
         }
 
-        String statsLine = String.format(Locale.ROOT,
-                "Regions: %d / %d (resumed=%d, activeSkipped=%d) | Chunks: %d",
-                st.completedRegions(), st.totalRegions(), st.skippedResumedRegions(),
-                st.skippedActiveRegions(), st.decodedChunks());
+        String statsLine =
+                String.format(
+                        Locale.ROOT,
+                        "Regions: %d / %d (resumed=%d, activeSkipped=%d) | Chunks: %d",
+                        st.completedRegions(),
+                        st.totalRegions(),
+                        st.skippedResumedRegions(),
+                        st.skippedActiveRegions(),
+                        st.decodedChunks());
         graphics.centeredText(this.font, statsLine, cx, barY + 18, 0xFFE0E0E0);
 
-        String subLine = String.format(Locale.ROOT,
-                "Inbox batches: %d | Legacy skipped: %d | Corrupt survived: %d",
-                st.writtenInboxFiles(), st.skippedLegacyChunks(), st.skippedCorruptChunks());
+        String subLine =
+                String.format(
+                        Locale.ROOT,
+                        "Inbox batches: %d | Legacy skipped: %d | Corrupt survived: %d",
+                        st.writtenInboxFiles(),
+                        st.skippedLegacyChunks(),
+                        st.skippedCorruptChunks());
         graphics.centeredText(this.font, subLine, cx, barY + 32, 0xFFAAAAAA);
 
-        String note = !statusMessage.isEmpty()
-                ? statusMessage
-                : (anotherRunning ? "Another world's pre-bake is running in the background." : st.lastError());
+        String note =
+                !statusMessage.isEmpty()
+                        ? statusMessage
+                        : (anotherRunning
+                                ? "Another world's pre-bake is running in the background."
+                                : st.lastError());
         if (note != null && !note.isEmpty()) {
             graphics.centeredText(this.font, note, cx, barY + 48, 0xFFFFD54F);
         }

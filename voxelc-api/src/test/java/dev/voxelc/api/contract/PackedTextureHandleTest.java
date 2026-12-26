@@ -1,15 +1,14 @@
 package dev.voxelc.api.contract;
 
-import org.junit.jupiter.api.Test;
-
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Modifier;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Modifier;
+import org.junit.jupiter.api.Test;
 
 /**
  * Verifies {@link PackedTextureHandle} private-constructor encapsulation, bit-layout bounds,
@@ -21,7 +20,8 @@ final class PackedTextureHandleTest {
     void constructorIsPrivateToPreventRawIntAliasing() {
         Constructor<?>[] ctors = PackedTextureHandle.class.getDeclaredConstructors();
         assertEquals(1, ctors.length);
-        assertTrue(Modifier.isPrivate(ctors[0].getModifiers()),
+        assertTrue(
+                Modifier.isPrivate(ctors[0].getModifiers()),
                 "PackedTextureHandle constructor must be private");
     }
 
@@ -46,7 +46,8 @@ final class PackedTextureHandleTest {
         assertThrows(IllegalArgumentException.class, () -> PackedTextureHandle.tierA(-1, 0));
         assertThrows(IllegalArgumentException.class, () -> PackedTextureHandle.tierA(64, 0));
         assertThrows(IllegalArgumentException.class, () -> PackedTextureHandle.tierA(0, -1));
-        assertThrows(IllegalArgumentException.class, () -> PackedTextureHandle.tierA(0, 0x0100_0000));
+        assertThrows(
+                IllegalArgumentException.class, () -> PackedTextureHandle.tierA(0, 0x0100_0000));
     }
 
     @Test
@@ -82,11 +83,19 @@ final class PackedTextureHandleTest {
         assertThrows(IllegalStateException.class, none::tierBBindlessSlot);
 
         // Tier A with reserved bit 30 set must fail.
-        assertThrows(IllegalArgumentException.class, () -> PackedTextureHandle.fromWireBits(0x4000_0001));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> PackedTextureHandle.fromWireBits(0x4000_0001));
         // Tier B with bits [30:24] non-zero (and != 0xFFFFFFFF) must fail.
-        assertThrows(IllegalArgumentException.class, () -> PackedTextureHandle.fromWireBits(0x8100_0001));
-        assertThrows(IllegalArgumentException.class, () -> PackedTextureHandle.fromWireBits(0xC000_0001));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> PackedTextureHandle.fromWireBits(0x8100_0001));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> PackedTextureHandle.fromWireBits(0xC000_0001));
         // Tier B with out-of-range slot >= 4096 must fail.
-        assertThrows(IllegalArgumentException.class, () -> PackedTextureHandle.fromWireBits(0x8000_1000));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> PackedTextureHandle.fromWireBits(0x8000_1000));
     }
 }

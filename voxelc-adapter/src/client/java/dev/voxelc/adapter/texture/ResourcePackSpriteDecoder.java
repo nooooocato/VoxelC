@@ -28,9 +28,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Stateless Minecraft resource-pack sprite decoder and 3-tier rule loader supporting
- * {@link TierATextureCoordinator} (PNG + {@code .mcmeta} strip decoding, {@link NativeImage}
- * pixel extraction, LabPBR sidecar filtering, and cutout-vs-translucent alpha classification).
+ * Stateless Minecraft resource-pack sprite decoder and 3-tier rule loader supporting {@link
+ * TierATextureCoordinator} (PNG + {@code .mcmeta} strip decoding, {@link NativeImage} pixel
+ * extraction, LabPBR sidecar filtering, and cutout-vs-translucent alpha classification).
  */
 final class ResourcePackSpriteDecoder {
 
@@ -39,8 +39,7 @@ final class ResourcePackSpriteDecoder {
             Identifier.fromNamespaceAndPath("voxelc", "texture_rules.json");
     private static final Field ORIGINAL_IMAGE_FIELD = findOriginalImageField();
 
-    private ResourcePackSpriteDecoder() {
-    }
+    private ResourcePackSpriteDecoder() {}
 
     private static Field findOriginalImageField() {
         try {
@@ -52,7 +51,9 @@ final class ResourcePackSpriteDecoder {
         }
     }
 
-    /** Returns {@code true} if {@code path} is a LabPBR/OptiFine sidecar map ({@code _n/_s/_e.png}). */
+    /**
+     * Returns {@code true} if {@code path} is a LabPBR/OptiFine sidecar map ({@code _n/_s/_e.png}).
+     */
     static boolean isLabPbrSidecarPath(String path) {
         if (path == null) {
             return false;
@@ -87,7 +88,10 @@ final class ResourcePackSpriteDecoder {
         return holes > 0 && translucent <= holes;
     }
 
-    /** Lightweight metadata + compressed PNG stream parsed from PNG IHDR without {@code ImageIO.read}. */
+    /**
+     * Lightweight metadata + compressed PNG stream parsed from PNG IHDR without {@code
+     * ImageIO.read}.
+     */
     record PreparedSpriteCandidate(
             String spriteKey,
             int frameWidth,
@@ -95,18 +99,14 @@ final class ResourcePackSpriteDecoder {
             int animFrames,
             SpriteMcmetaAnimationSpec animSpec,
             byte[] pngBytes,
-            byte[] mcmetaBytes
-    ) {
-    }
+            byte[] mcmetaBytes) {}
 
     /**
      * Reads compressed PNG bytes, optional {@code .png.mcmeta}, and PNG IHDR dimensions without
      * invoking {@code ImageIO.read} so warm disk-cache hits avoid all pixel decoding.
      */
     static PreparedSpriteCandidate inspectResourceHeader(
-            ResourceManager resourceManager,
-            Identifier pngId,
-            Resource pngResource) {
+            ResourceManager resourceManager, Identifier pngId, Resource pngResource) {
         try (InputStream in = pngResource.open()) {
             byte[] pngBytes = in.readAllBytes();
             int[] dims = parsePngIhdrDimensions(pngBytes);
@@ -118,17 +118,22 @@ final class ResourcePackSpriteDecoder {
             if (imgW <= 0 || imgH <= 0) {
                 return null;
             }
-            boolean mayHaveMcmeta = pngResource.source() == null
-                    || imgH > imgW
-                    || hasNonEmptyMetadata(pngResource);
+            boolean mayHaveMcmeta =
+                    pngResource.source() == null || imgH > imgW || hasNonEmptyMetadata(pngResource);
             byte[] mcmetaBytes = mayHaveMcmeta ? readOptionalMcmeta(resourceManager, pngId) : null;
-            int rawAnimGuess = (mcmetaBytes != null && imgH >= imgW && (imgH % imgW) == 0) ? (imgH / imgW) : 1;
-            SpriteMcmetaAnimationSpec spec = SpriteMcmetaAnimationSpec.parse(mcmetaBytes, rawAnimGuess);
+            int rawAnimGuess =
+                    (mcmetaBytes != null && imgH >= imgW && (imgH % imgW) == 0) ? (imgH / imgW) : 1;
+            SpriteMcmetaAnimationSpec spec =
+                    SpriteMcmetaAnimationSpec.parse(mcmetaBytes, rawAnimGuess);
 
-            int frameW = spec.isAnimated() && spec.frameWidthOverride() > 0 ? spec.frameWidthOverride() : imgW;
-            int frameH = spec.isAnimated()
-                    ? (spec.frameHeightOverride() > 0 ? spec.frameHeightOverride() : frameW)
-                    : imgH;
+            int frameW =
+                    spec.isAnimated() && spec.frameWidthOverride() > 0
+                            ? spec.frameWidthOverride()
+                            : imgW;
+            int frameH =
+                    spec.isAnimated()
+                            ? (spec.frameHeightOverride() > 0 ? spec.frameHeightOverride() : frameW)
+                            : imgH;
             if (!TierATextureCoordinator.isTierAEligibleDimensions(frameW, frameH)
                     || imgW < frameW
                     || imgH < frameH) {
@@ -139,18 +144,19 @@ final class ResourcePackSpriteDecoder {
                 spec = SpriteMcmetaAnimationSpec.parse(mcmetaBytes, animFrames);
             }
             String spriteKey = toSpriteKey(pngId);
-            return new PreparedSpriteCandidate(spriteKey, frameW, frameH, animFrames, spec, pngBytes, mcmetaBytes);
+            return new PreparedSpriteCandidate(
+                    spriteKey, frameW, frameH, animFrames, spec, pngBytes, mcmetaBytes);
         } catch (IOException | RuntimeException _) {
             return null;
         }
     }
 
     /**
-     * Decodes raw RGBA8 pixels for a cache-miss {@link PreparedSpriteCandidate} via {@code ImageIO.read}.
+     * Decodes raw RGBA8 pixels for a cache-miss {@link PreparedSpriteCandidate} via {@code
+     * ImageIO.read}.
      */
     static SpriteCompileInput decodeCandidateToCompileInput(
-            PreparedSpriteCandidate candidate,
-            Runnable decodeObserver) {
+            PreparedSpriteCandidate candidate, Runnable decodeObserver) {
         if (candidate == null) {
             return null;
         }
@@ -184,10 +190,10 @@ final class ResourcePackSpriteDecoder {
     }
 
     /**
-     * Extracts verbatim 8-bit RGBA channel samples from {@code img} without Java AWT's
-     * {@code ColorSpace.CS_GRAY -> CS_sRGB} gamma conversion ({@code x^(1/2.2)}) that
-     * {@link BufferedImage#getRGB(int, int)} applies to PNG {@code colorType=0/4} grayscale
-     * sprites such as Minecraft's {@code grass_block_top.png} and {@code stone.png}.
+     * Extracts verbatim 8-bit RGBA channel samples from {@code img} without Java AWT's {@code
+     * ColorSpace.CS_GRAY -> CS_sRGB} gamma conversion ({@code x^(1/2.2)}) that {@link
+     * BufferedImage#getRGB(int, int)} applies to PNG {@code colorType=0/4} grayscale sprites such
+     * as Minecraft's {@code grass_block_top.png} and {@code stone.png}.
      */
     static byte[] extractRawRgba8(BufferedImage img, int width, int height) {
         ColorModel cm = img.getColorModel();
@@ -204,7 +210,11 @@ final class ResourcePackSpriteDecoder {
                 for (int y = 0; y < height; y++) {
                     for (int x = 0; x < width; x++) {
                         int g = normalizeSampleTo8Bit(raster.getSample(x, y, 0), grayBits);
-                        int a = hasAlpha ? normalizeSampleTo8Bit(raster.getSample(x, y, 1), alphaBits) : 255;
+                        int a =
+                                hasAlpha
+                                        ? normalizeSampleTo8Bit(
+                                                raster.getSample(x, y, 1), alphaBits)
+                                        : 255;
                         rgba[outIdx++] = (byte) g;
                         rgba[outIdx++] = (byte) g;
                         rgba[outIdx++] = (byte) g;
@@ -221,10 +231,18 @@ final class ResourcePackSpriteDecoder {
                 int aBits = hasAlpha ? cm.getComponentSize(3) : 8;
                 for (int y = 0; y < height; y++) {
                     for (int x = 0; x < width; x++) {
-                        rgba[outIdx++] = (byte) normalizeSampleTo8Bit(raster.getSample(x, y, 0), rBits);
-                        rgba[outIdx++] = (byte) normalizeSampleTo8Bit(raster.getSample(x, y, 1), gBits);
-                        rgba[outIdx++] = (byte) normalizeSampleTo8Bit(raster.getSample(x, y, 2), bBits);
-                        rgba[outIdx++] = (byte) (hasAlpha ? normalizeSampleTo8Bit(raster.getSample(x, y, 3), aBits) : 255);
+                        rgba[outIdx++] =
+                                (byte) normalizeSampleTo8Bit(raster.getSample(x, y, 0), rBits);
+                        rgba[outIdx++] =
+                                (byte) normalizeSampleTo8Bit(raster.getSample(x, y, 1), gBits);
+                        rgba[outIdx++] =
+                                (byte) normalizeSampleTo8Bit(raster.getSample(x, y, 2), bBits);
+                        rgba[outIdx++] =
+                                (byte)
+                                        (hasAlpha
+                                                ? normalizeSampleTo8Bit(
+                                                        raster.getSample(x, y, 3), aBits)
+                                                : 255);
                     }
                 }
                 return rgba;
@@ -255,15 +273,16 @@ final class ResourcePackSpriteDecoder {
     }
 
     /**
-     * Decodes a resource-pack PNG and optional {@code .png.mcmeta} into a {@link SpriteCompileInput},
-     * populating {@code animSpecsByKey} for animated sprite strips.
+     * Decodes a resource-pack PNG and optional {@code .png.mcmeta} into a {@link
+     * SpriteCompileInput}, populating {@code animSpecsByKey} for animated sprite strips.
      */
     static SpriteCompileInput decodeResourceSprite(
             ResourceManager resourceManager,
             Identifier pngId,
             Resource pngResource,
             Map<String, SpriteMcmetaAnimationSpec> animSpecsByKey) {
-        PreparedSpriteCandidate candidate = inspectResourceHeader(resourceManager, pngId, pngResource);
+        PreparedSpriteCandidate candidate =
+                inspectResourceHeader(resourceManager, pngId, pngResource);
         if (candidate == null) {
             return null;
         }
@@ -273,31 +292,47 @@ final class ResourcePackSpriteDecoder {
         return decodeCandidateToCompileInput(candidate, null);
     }
 
-    /** Parses width and height from the 24-byte PNG signature + IHDR chunk without full image decoding. */
+    /**
+     * Parses width and height from the 24-byte PNG signature + IHDR chunk without full image
+     * decoding.
+     */
     static int[] parsePngIhdrDimensions(byte[] pngBytes) {
         if (pngBytes == null || pngBytes.length < 24) {
             return null;
         }
-        if ((pngBytes[0] & 0xFF) != 0x89 || pngBytes[1] != 'P' || pngBytes[2] != 'N' || pngBytes[3] != 'G'
-                || (pngBytes[4] & 0xFF) != 0x0D || (pngBytes[5] & 0xFF) != 0x0A
-                || (pngBytes[6] & 0xFF) != 0x1A || (pngBytes[7] & 0xFF) != 0x0A) {
+        if ((pngBytes[0] & 0xFF) != 0x89
+                || pngBytes[1] != 'P'
+                || pngBytes[2] != 'N'
+                || pngBytes[3] != 'G'
+                || (pngBytes[4] & 0xFF) != 0x0D
+                || (pngBytes[5] & 0xFF) != 0x0A
+                || (pngBytes[6] & 0xFF) != 0x1A
+                || (pngBytes[7] & 0xFF) != 0x0A) {
             return null;
         }
-        if (pngBytes[12] != 'I' || pngBytes[13] != 'H' || pngBytes[14] != 'D' || pngBytes[15] != 'R') {
+        if (pngBytes[12] != 'I'
+                || pngBytes[13] != 'H'
+                || pngBytes[14] != 'D'
+                || pngBytes[15] != 'R') {
             return null;
         }
-        int width = ((pngBytes[16] & 0xFF) << 24)
-                | ((pngBytes[17] & 0xFF) << 16)
-                | ((pngBytes[18] & 0xFF) << 8)
-                | (pngBytes[19] & 0xFF);
-        int height = ((pngBytes[20] & 0xFF) << 24)
-                | ((pngBytes[21] & 0xFF) << 16)
-                | ((pngBytes[22] & 0xFF) << 8)
-                | (pngBytes[23] & 0xFF);
-        return new int[]{width, height};
+        int width =
+                ((pngBytes[16] & 0xFF) << 24)
+                        | ((pngBytes[17] & 0xFF) << 16)
+                        | ((pngBytes[18] & 0xFF) << 8)
+                        | (pngBytes[19] & 0xFF);
+        int height =
+                ((pngBytes[20] & 0xFF) << 24)
+                        | ((pngBytes[21] & 0xFF) << 16)
+                        | ((pngBytes[22] & 0xFF) << 8)
+                        | (pngBytes[23] & 0xFF);
+        return new int[] {width, height};
     }
 
-    /** Extracts tightly packed RGBA8 pixels across all animation frames from a live {@link SpriteContents}. */
+    /**
+     * Extracts tightly packed RGBA8 pixels across all animation frames from a live {@link
+     * SpriteContents}.
+     */
     static byte[] extractSpriteRgba8(SpriteContents contents, int frameW, int frameH) {
         if (ORIGINAL_IMAGE_FIELD == null || contents == null) {
             return null;
@@ -330,13 +365,17 @@ final class ResourcePackSpriteDecoder {
         }
     }
 
-    /** Loads 3-tier JSON texture rules from user config, active resource pack, or built-in defaults. */
+    /**
+     * Loads 3-tier JSON texture rules from user config, active resource pack, or built-in defaults.
+     */
     static TextureRuleConfig loadRulesConfig(ResourceManager resourceManager, Path userRulesPath) {
         if (userRulesPath != null && Files.isRegularFile(userRulesPath)) {
             try {
-                return TextureRuleConfig.parseJsonOrDefault(Files.readString(userRulesPath, StandardCharsets.UTF_8));
+                return TextureRuleConfig.parseJsonOrDefault(
+                        Files.readString(userRulesPath, StandardCharsets.UTF_8));
             } catch (IOException ex) {
-                LOGGER.warn("Failed reading user texture rules {}: {}", userRulesPath, ex.getMessage());
+                LOGGER.warn(
+                        "Failed reading user texture rules {}: {}", userRulesPath, ex.getMessage());
             }
         }
         if (resourceManager != null) {
@@ -349,7 +388,10 @@ final class ResourcePackSpriteDecoder {
                     }
                 }
             } catch (IOException ex) {
-                LOGGER.warn("Failed reading pack texture rules {}: {}", PACK_RULES_RESOURCE, ex.getMessage());
+                LOGGER.warn(
+                        "Failed reading pack texture rules {}: {}",
+                        PACK_RULES_RESOURCE,
+                        ex.getMessage());
             }
         }
         return TextureRuleConfig.defaults();
@@ -359,13 +401,15 @@ final class ResourcePackSpriteDecoder {
         try {
             return pngResource.metadata() != ResourceMetadata.EMPTY;
         } catch (IOException | RuntimeException _) {
-            // Malformed third-party .png.mcmeta JSON must not drop the sprite; fall back to lenient parser.
+            // Malformed third-party .png.mcmeta JSON must not drop the sprite; fall back to lenient
+            // parser.
             return true;
         }
     }
 
     private static byte[] readOptionalMcmeta(ResourceManager resourceManager, Identifier pngId) {
-        Identifier mcmetaId = Identifier.fromNamespaceAndPath(pngId.getNamespace(), pngId.getPath() + ".mcmeta");
+        Identifier mcmetaId =
+                Identifier.fromNamespaceAndPath(pngId.getNamespace(), pngId.getPath() + ".mcmeta");
         try {
             Optional<Resource> res = resourceManager.getResource(mcmetaId);
             if (res.isEmpty()) {

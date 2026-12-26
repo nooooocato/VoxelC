@@ -6,21 +6,24 @@ import java.util.Arrays;
  * O(1) {@code TLSF(16, SL=8)} Two-Level Segregated Fit allocator for GPU Arena V3 geometry pools
  * ({@code U2 FR-3.3}).
  *
- * <p>Uses 16-quad minimum block granularity, 8 linear second-level bins per power-of-two first-level
- * tier ({@code <= 12.5%} rounding overhead above the minimum block), intrusive doubly-linked free
- * block nodes, and immediate boundary-tag coalescing on free — achieving O(1) worst-case
- * {@code allocate}/{@code free}, {@code 0 B} steady-state Java heap allocation, bounded host
- * metadata ({@code <= 16 MiB} combined across {@code VOXEL_QUADS} and {@code GENERAL_QUADS}), and
- * {@code 100%} full-free coalescing back to {@code capacity}.
+ * <p>Uses 16-quad minimum block granularity, 8 linear second-level bins per power-of-two
+ * first-level tier ({@code <= 12.5%} rounding overhead above the minimum block), intrusive
+ * doubly-linked free block nodes, and immediate boundary-tag coalescing on free — achieving O(1)
+ * worst-case {@code allocate}/{@code free}, {@code 0 B} steady-state Java heap allocation, bounded
+ * host metadata ({@code <= 16 MiB} combined across {@code VOXEL_QUADS} and {@code GENERAL_QUADS}),
+ * and {@code 100%} full-free coalescing back to {@code capacity}.
  */
 public final class SizeClassSlabAllocator {
 
     /** Production minimum block granularity in quads ({@code 16 = 2^4}). */
     public static final int MIN_SLAB_QUADS = 16;
+
     /** Alias for Stream 1 minimum block granularity in quads ({@code 16}). */
     public static final int GENERAL_MIN_SLAB_QUADS = MIN_SLAB_QUADS;
+
     /** Logarithmic second-level subdivision ({@code 8 = 2^3} linear bins per FL tier). */
     public static final int TLSF_SL_LOG2 = 3;
+
     /** Number of linear second-level bins per first-level class ({@code 8}). */
     public static final int TLSF_SL_COUNT = 1 << TLSF_SL_LOG2;
 
@@ -52,18 +55,25 @@ public final class SizeClassSlabAllocator {
     private int usedSlots;
     private int activeBoundLeaves;
 
-    /** Creates a {@code TLSF(16, SL=8)} allocator using {@link #MIN_SLAB_QUADS} ({@code 16}) when {@code capacity >= 4096}, else {@code 1}. */
+    /**
+     * Creates a {@code TLSF(16, SL=8)} allocator using {@link #MIN_SLAB_QUADS} ({@code 16}) when
+     * {@code capacity >= 4096}, else {@code 1}.
+     */
     public SizeClassSlabAllocator(int capacity) {
         this(capacity, capacity >= 4_096 ? MIN_SLAB_QUADS : 1);
     }
 
-    /** Creates a {@code TLSF(minSlabQuads, SL=8)} allocator with an explicit power-of-two minimum block size. */
+    /**
+     * Creates a {@code TLSF(minSlabQuads, SL=8)} allocator with an explicit power-of-two minimum
+     * block size.
+     */
     public SizeClassSlabAllocator(int capacity, int minSlabQuads) {
         if (capacity <= 0) {
             throw new IllegalArgumentException("capacity must be > 0, got " + capacity);
         }
         if (minSlabQuads <= 0 || Integer.bitCount(minSlabQuads) != 1) {
-            throw new IllegalArgumentException("minSlabQuads must be a power of two, got " + minSlabQuads);
+            throw new IllegalArgumentException(
+                    "minSlabQuads must be a power of two, got " + minSlabQuads);
         }
         int effectiveMinSlab = Math.min(minSlabQuads, Integer.highestOneBit(capacity));
         this.minSlab = effectiveMinSlab;
@@ -71,7 +81,8 @@ public final class SizeClassSlabAllocator {
         this.leafCount = capacity >>> this.minSlabShift;
         this.capacity = this.leafCount << this.minSlabShift;
         if (this.leafCount > VALUE_MASK) {
-            throw new IllegalArgumentException("leafCount exceeds 29-bit tag limit: " + this.leafCount);
+            throw new IllegalArgumentException(
+                    "leafCount exceeds 29-bit tag limit: " + this.leafCount);
         }
         int maxMsb = 31 - Integer.numberOfLeadingZeros(this.leafCount);
         this.flCount = maxMsb < TLSF_SL_LOG2 ? 1 : (maxMsb - TLSF_SL_LOG2 + 2);
@@ -93,10 +104,14 @@ public final class SizeClassSlabAllocator {
         return Math.max(16, Math.min(maxNodes, target));
     }
 
-    /** Allocates a contiguous block covering {@code requestedCount} quads in O(1), or {@code -1} if unavailable. */
+    /**
+     * Allocates a contiguous block covering {@code requestedCount} quads in O(1), or {@code -1} if
+     * unavailable.
+     */
     public int allocate(int requestedCount) {
         if (requestedCount < 0) {
-            throw new IllegalArgumentException("requestedCount must be >= 0, got " + requestedCount);
+            throw new IllegalArgumentException(
+                    "requestedCount must be >= 0, got " + requestedCount);
         }
         if (requestedCount == 0) {
             return 0;
@@ -134,15 +149,22 @@ public final class SizeClassSlabAllocator {
         return blockStart << minSlabShift;
     }
 
-    /** Frees the block allocated for {@code (offset, requestedCount)} and coalesces neighbors in O(1). */
+    /**
+     * Frees the block allocated for {@code (offset, requestedCount)} and coalesces neighbors in
+     * O(1).
+     */
     public void free(int offset, int requestedCount) {
         freeAndMergedLength(offset, requestedCount);
     }
 
-    /** Frees {@code (offset, requestedCount)}, coalesces neighbors in O(1), and returns merged block length in quads. */
+    /**
+     * Frees {@code (offset, requestedCount)}, coalesces neighbors in O(1), and returns merged block
+     * length in quads.
+     */
     public int freeAndMergedLength(int offset, int requestedCount) {
         if (requestedCount < 0) {
-            throw new IllegalArgumentException("requestedCount must be >= 0, got " + requestedCount);
+            throw new IllegalArgumentException(
+                    "requestedCount must be >= 0, got " + requestedCount);
         }
         if (requestedCount == 0) {
             return 0;
@@ -150,13 +172,23 @@ public final class SizeClassSlabAllocator {
         long rawLeaves = ((long) requestedCount + minSlab - 1L) >>> minSlabShift;
         if (rawLeaves > leafCount) {
             throw new IndexOutOfBoundsException(
-                    "Invalid slab free [" + offset + ", + " + rawLeaves + ") for capacity " + capacity);
+                    "Invalid slab free ["
+                            + offset
+                            + ", + "
+                            + rawLeaves
+                            + ") for capacity "
+                            + capacity);
         }
         int leaves = (int) rawLeaves;
         int blockQuads = leaves << minSlabShift;
         if (offset < 0 || (offset & (minSlab - 1)) != 0 || offset > capacity - blockQuads) {
             throw new IndexOutOfBoundsException(
-                    "Invalid slab free [" + offset + ", " + (offset + blockQuads) + ") for capacity " + capacity);
+                    "Invalid slab free ["
+                            + offset
+                            + ", "
+                            + (offset + blockQuads)
+                            + ") for capacity "
+                            + capacity);
         }
         int leaf = offset >>> minSlabShift;
         if (leafTag[leaf] != (TAG_ALLOC_START | leaves)) {
@@ -198,7 +230,9 @@ public final class SizeClassSlabAllocator {
         return mergedLen << minSlabShift;
     }
 
-    /** Resets the allocator to completely free as a single contiguous {@code [0, leafCount)} block. */
+    /**
+     * Resets the allocator to completely free as a single contiguous {@code [0, leafCount)} block.
+     */
     public void reset() {
         Arrays.fill(leafTag, 0);
         Arrays.fill(binHead, NONE);
@@ -222,7 +256,10 @@ public final class SizeClassSlabAllocator {
         return aligned > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) aligned;
     }
 
-    /** Returns the largest contiguous free block in quads (equals {@code capacity} at 0% fragmentation). */
+    /**
+     * Returns the largest contiguous free block in quads (equals {@code capacity} at 0%
+     * fragmentation).
+     */
     public int largestContiguousFreeBlock() {
         if (flBitmap == 0) {
             return 0;
@@ -248,27 +285,38 @@ public final class SizeClassSlabAllocator {
                 + (long) nodeStart.length * Integer.BYTES * 4L;
     }
 
-    /** @return exclusive upper bound of allocated quads (shrinks in O(1) when tail blocks are freed). */
+    /**
+     * @return exclusive upper bound of allocated quads (shrinks in O(1) when tail blocks are
+     *     freed).
+     */
     public int activeBound() {
         return activeBoundLeaves << minSlabShift;
     }
 
-    /** @return minimum block granularity in quads. */
+    /**
+     * @return minimum block granularity in quads.
+     */
     public int minSlabQuads() {
         return minSlab;
     }
 
-    /** @return total usable quad capacity. */
+    /**
+     * @return total usable quad capacity.
+     */
     public int capacity() {
         return capacity;
     }
 
-    /** @return currently allocated quad slots (aligned to {@link #minSlabQuads()}). */
+    /**
+     * @return currently allocated quad slots (aligned to {@link #minSlabQuads()}).
+     */
     public int usedSlots() {
         return usedSlots;
     }
 
-    /** @return currently free quad slots. */
+    /**
+     * @return currently free quad slots.
+     */
     public int freeSlots() {
         return capacity - usedSlots;
     }
@@ -403,7 +451,8 @@ public final class SizeClassSlabAllocator {
         if (nodeBump == nodeStart.length) {
             int nextCap = Math.min(maxNodeCap, nodeStart.length * 2);
             if (nextCap <= nodeStart.length) {
-                throw new IllegalStateException("TLSF node pool exhausted at maxNodeCap=" + maxNodeCap);
+                throw new IllegalStateException(
+                        "TLSF node pool exhausted at maxNodeCap=" + maxNodeCap);
             }
             nodeStart = Arrays.copyOf(nodeStart, nextCap);
             nodeLen = Arrays.copyOf(nodeLen, nextCap);

@@ -3,6 +3,7 @@ package dev.voxelc.adapter;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import java.util.List;
 import java.util.function.ToIntFunction;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.Projection;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
@@ -12,7 +13,6 @@ import net.minecraft.client.renderer.feature.QuadParticleFeatureRenderer;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
-import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.ChunkPos;
@@ -29,8 +29,7 @@ public final class ClientFrameLifecycleBridge {
 
     private static volatile VoxelCClientRuntime activeRuntime;
 
-    private ClientFrameLifecycleBridge() {
-    }
+    private ClientFrameLifecycleBridge() {}
 
     /** Binds (or clears when {@code null}) the active client runtime instance. */
     public static void bind(VoxelCClientRuntime runtime) {
@@ -47,8 +46,7 @@ public final class ClientFrameLifecycleBridge {
             LevelRenderState levelRenderState,
             CameraRenderState cameraRenderState,
             Vector4f fogColor,
-            boolean renderSky
-    ) {
+            boolean renderSky) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
             rt.onBeforeLevelRender(levelRenderState, cameraRenderState, fogColor, renderSky);
@@ -61,32 +59,48 @@ public final class ClientFrameLifecycleBridge {
         return rt != null && rt.isGpuSkyCloudsSuppressed();
     }
 
-    /** Returns whether Vanilla cloud draws should be suppressed (shaded GPU sky or active Debug View). */
+    /**
+     * Returns whether Vanilla cloud draws should be suppressed (shaded GPU sky or active Debug
+     * View).
+     */
     public static boolean isVanillaCloudsSuppressed() {
         VoxelCClientRuntime rt = activeRuntime;
         return rt != null && rt.isVanillaCloudsSuppressed();
     }
 
-    /** Executes VoxelC terrain/compute dispatch right before Vanilla's main render pass when not in Diff mode. */
+    /**
+     * Executes VoxelC terrain/compute dispatch right before Vanilla's main render pass when not in
+     * Diff mode.
+     */
     public static void onBeforeMainPassExecute() {
         onBeforeMainPassExecute(null);
     }
 
-    /** Executes VoxelC terrain/compute dispatch with optional Vanilla solid prepass before Vanilla's main pass. */
-    public static void onBeforeMainPassExecute(FeatureRenderDispatcher.PreparedFrame preparedFrame) {
+    /**
+     * Executes VoxelC terrain/compute dispatch with optional Vanilla solid prepass before Vanilla's
+     * main pass.
+     */
+    public static void onBeforeMainPassExecute(
+            FeatureRenderDispatcher.PreparedFrame preparedFrame) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
             rt.onBeforeMainPassExecute(preparedFrame);
         }
     }
 
-    /** Returns and clears whether Vanilla {@code executeSolid} already ran in VoxelC's prepass this frame. */
+    /**
+     * Returns and clears whether Vanilla {@code executeSolid} already ran in VoxelC's prepass this
+     * frame.
+     */
     public static boolean consumeVanillaSolidPrepassed() {
         VoxelCClientRuntime rt = activeRuntime;
         return rt != null && rt.consumeVanillaSolidPrepassed();
     }
 
-    /** Executes VoxelC compute dispatch after Vanilla framegraph completion during {@code F10} Diff View. */
+    /**
+     * Executes VoxelC compute dispatch after Vanilla framegraph completion during {@code F10} Diff
+     * View.
+     */
     public static void onAfterFrameGraphExecute() {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
@@ -94,7 +108,9 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
-    /** Unbinds the active runtime and tears down GPU resources when {@code LevelRenderer} closes. */
+    /**
+     * Unbinds the active runtime and tears down GPU resources when {@code LevelRenderer} closes.
+     */
     public static void onRendererClose() {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
@@ -119,7 +135,9 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
-    /** Captures and returns the active level projection matrix without allocating inside the Mixin. */
+    /**
+     * Captures and returns the active level projection matrix without allocating inside the Mixin.
+     */
     public static Matrix4f captureLevelProjectionMatrix(Matrix4f projection) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
@@ -153,7 +171,9 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
-    /** Returns whether Vanilla world terrain rendering is currently suppressed by VoxelC takeover. */
+    /**
+     * Returns whether Vanilla world terrain rendering is currently suppressed by VoxelC takeover.
+     */
     public static boolean isVanillaTerrainRenderSuppressed() {
         VoxelCClientRuntime rt = activeRuntime;
         return rt != null && rt.isVanillaTerrainRenderSuppressed();
@@ -169,10 +189,14 @@ public final class ClientFrameLifecycleBridge {
 
     /** Evicts (or transitions to {@code .vclod} horizon) an unloading chunk column. */
     public static void onChunkUnload(LevelChunk chunk) {
-        onChunkUnload(chunk != null && chunk.getLevel() instanceof ClientLevel cl ? cl : null, chunk);
+        onChunkUnload(
+                chunk != null && chunk.getLevel() instanceof ClientLevel cl ? cl : null, chunk);
     }
 
-    /** Evicts or transitions an unloading {@link ClientLevel} chunk column to {@code .vclod} horizon LOD. */
+    /**
+     * Evicts or transitions an unloading {@link ClientLevel} chunk column to {@code .vclod} horizon
+     * LOD.
+     */
     public static void onChunkUnload(ClientLevel level, LevelChunk chunk) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null && chunk != null) {
@@ -191,7 +215,10 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
-    /** Marks the section (and boundary neighbors) containing an edited block dirty for COW streaming. */
+    /**
+     * Marks the section (and boundary neighbors) containing an edited block dirty for COW
+     * streaming.
+     */
     public static void onBlockDirty(BlockPos pos) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null && pos != null) {
@@ -208,7 +235,8 @@ public final class ClientFrameLifecycleBridge {
     }
 
     /** Marks an inclusive 3D section range dirty for COW streaming. */
-    public static void onSectionRangeDirty(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+    public static void onSectionRangeDirty(
+            int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
             rt.onSectionRangeDirty(minX, minY, minZ, maxX, maxY, maxZ);
@@ -239,7 +267,10 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
-    /** Proactively triggers background {@code L4} skeleton pre-warm when the initial view center packet arrives. */
+    /**
+     * Proactively triggers background {@code L4} skeleton pre-warm when the initial view center
+     * packet arrives.
+     */
     public static void onInitialViewCenter(int chunkX, int chunkZ) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
@@ -247,7 +278,9 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
-    /** Synchronously resets VoxelC GPU state upon {@code GameRenderer.resetData} or level change. */
+    /**
+     * Synchronously resets VoxelC GPU state upon {@code GameRenderer.resetData} or level change.
+     */
     public static void onClientLevelChanged(ClientLevel level) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
@@ -256,18 +289,20 @@ public final class ClientFrameLifecycleBridge {
     }
 
     /** Appends VoxelC telemetry lines to the right-hand F3 debug overlay column. */
-    public static void appendRightF3Lines(List<String> lines, boolean left, ToIntFunction<String> fontWidth) {
+    public static void appendRightF3Lines(
+            List<String> lines, boolean left, ToIntFunction<String> fontWidth) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null && !left && lines != null) {
             rt.appendRightF3Lines(lines, fontWidth);
         }
     }
 
-    /** Intercepts Vanilla particle submissions into Stream 2 and inserts a placeholder group when captured. */
+    /**
+     * Intercepts Vanilla particle submissions into Stream 2 and inserts a placeholder group when
+     * captured.
+     */
     public static boolean captureParticles(
-            List<QuadParticleFeatureRenderer.Submit> submits,
-            List<?> groups
-    ) {
+            List<QuadParticleFeatureRenderer.Submit> submits, List<?> groups) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null && rt.captureParticles(submits)) {
             if (submits != null && !submits.isEmpty()) {
@@ -278,18 +313,27 @@ public final class ClientFrameLifecycleBridge {
         return false;
     }
 
-    /** Returns {@code true} when a particle group slot was replaced by a Stream 2 capture sentinel. */
+    /**
+     * Returns {@code true} when a particle group slot was replaced by a Stream 2 capture sentinel.
+     */
     public static boolean shouldSkipParticleGroup(List<?> groups, int groupIndex) {
         return groupIndex < 0 || groupIndex >= groups.size() || groups.get(groupIndex) == null;
     }
 
-    /** Returns a Stream 2 capturing consumer when Vanilla feature rendering is suppressed, else {@code null}. */
-    public static VertexConsumer tryCaptureSuppressed(FeatureRenderer<?> renderer, RenderType renderType) {
+    /**
+     * Returns a Stream 2 capturing consumer when Vanilla feature rendering is suppressed, else
+     * {@code null}.
+     */
+    public static VertexConsumer tryCaptureSuppressed(
+            FeatureRenderer<?> renderer, RenderType renderType) {
         VoxelCClientRuntime rt = activeRuntime;
         return rt != null ? rt.tryCaptureSuppressed(renderer, renderType) : null;
     }
 
-    /** Wraps {@code original} in a Stream 2 tee consumer when active (used during {@code F10} Diff View). */
+    /**
+     * Wraps {@code original} in a Stream 2 tee consumer when active (used during {@code F10} Diff
+     * View).
+     */
     public static VertexConsumer wrapTeeIfActive(
             FeatureRenderer<?> renderer, RenderType renderType, VertexConsumer original) {
         VoxelCClientRuntime rt = activeRuntime;
@@ -311,8 +355,7 @@ public final class ClientFrameLifecycleBridge {
     public static void onSectionCompile(
             SectionPos sectionPos,
             RenderSectionRegion region,
-            CallbackInfoReturnable<SectionCompiler.Results> cir
-    ) {
+            CallbackInfoReturnable<SectionCompiler.Results> cir) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt == null) {
             return;
@@ -324,7 +367,10 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
-    /** Returns whether deterministic Pose Lock is currently active (always {@code false} in release builds). */
+    /**
+     * Returns whether deterministic Pose Lock is currently active (always {@code false} in release
+     * builds).
+     */
     public static boolean isPoseLockActive() {
         VoxelCClientRuntime rt = activeRuntime;
         return rt != null && rt.isPoseLockActive();

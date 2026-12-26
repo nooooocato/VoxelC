@@ -32,7 +32,10 @@ public final class Sync2BarrierEmitter {
         }
     }
 
-    /** Native command dispatch sink enabling GPU-free verification of populated Synchronization2 structs. */
+    /**
+     * Native command dispatch sink enabling GPU-free verification of populated Synchronization2
+     * structs.
+     */
     @FunctionalInterface
     public interface Sync2CommandSink {
         void cmdPipelineBarrier2(VkCommandBuffer commandBuffer, VkDependencyInfo dependencyInfo);
@@ -40,15 +43,19 @@ public final class Sync2BarrierEmitter {
 
     private final Sync2CommandSink sink;
 
-    /** Creates an emitter backed by {@code sink} (e.g. {@code VulkanSync2::cmdPipelineBarrier2}). */
+    /**
+     * Creates an emitter backed by {@code sink} (e.g. {@code VulkanSync2::cmdPipelineBarrier2}).
+     */
     public Sync2BarrierEmitter(Sync2CommandSink sink) {
         this.sink = Objects.requireNonNull(sink, "sink");
     }
 
     /**
-     * Emits all buffer and image barriers in {@code batch} as a single {@code vkCmdPipelineBarrier2} call.
+     * Emits all buffer and image barriers in {@code batch} as a single {@code
+     * vkCmdPipelineBarrier2} call.
      */
-    public boolean emit(VkCommandBuffer commandBuffer, BarrierBatch batch, HandleResolver resolver) {
+    public boolean emit(
+            VkCommandBuffer commandBuffer, BarrierBatch batch, HandleResolver resolver) {
         Objects.requireNonNull(batch, "batch");
         Objects.requireNonNull(resolver, "resolver");
         if (batch.isEmpty()) {
@@ -64,8 +71,13 @@ public final class Sync2BarrierEmitter {
                 vkBufBarriers = VkBufferMemoryBarrier2.calloc(bufBarriers.size(), stack);
                 for (int i = 0; i < bufBarriers.size(); i++) {
                     BarrierBatch.BufferBarrier b = bufBarriers.get(i);
-                    initBufferBarrier(vkBufBarriers.get(i), resolver.bufferHandle(b.resourceName()),
-                            b.srcStageMask(), b.srcAccessMask(), b.dstStageMask(), b.dstAccessMask());
+                    initBufferBarrier(
+                            vkBufBarriers.get(i),
+                            resolver.bufferHandle(b.resourceName()),
+                            b.srcStageMask(),
+                            b.srcAccessMask(),
+                            b.dstStageMask(),
+                            b.dstAccessMask());
                 }
             }
 
@@ -74,27 +86,37 @@ public final class Sync2BarrierEmitter {
                 vkImgBarriers = VkImageMemoryBarrier2.calloc(imgBarriers.size(), stack);
                 for (int i = 0; i < imgBarriers.size(); i++) {
                     BarrierBatch.ImageBarrier img = imgBarriers.get(i);
-                    int mipLevels = img.mipmapped()
-                            ? Math.max(1, resolver.imageMipLevels(img.resourceName()))
-                            : 1;
-                    initImageBarrier(vkImgBarriers.get(i), resolver.imageHandle(img.resourceName()),
-                            img.srcStageMask(), img.srcAccessMask(), img.dstStageMask(), img.dstAccessMask(),
-                            img.oldLayout(), img.newLayout(), mipLevels, resolver.imageAspectMask(img.resourceName()));
+                    int mipLevels =
+                            img.mipmapped()
+                                    ? Math.max(1, resolver.imageMipLevels(img.resourceName()))
+                                    : 1;
+                    initImageBarrier(
+                            vkImgBarriers.get(i),
+                            resolver.imageHandle(img.resourceName()),
+                            img.srcStageMask(),
+                            img.srcAccessMask(),
+                            img.dstStageMask(),
+                            img.dstAccessMask(),
+                            img.oldLayout(),
+                            img.newLayout(),
+                            mipLevels,
+                            resolver.imageAspectMask(img.resourceName()));
                 }
             }
 
-            VkDependencyInfo depInfo = VkDependencyInfo.calloc(stack)
-                    .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
-                    .pBufferMemoryBarriers(vkBufBarriers)
-                    .pImageMemoryBarriers(vkImgBarriers);
+            VkDependencyInfo depInfo =
+                    VkDependencyInfo.calloc(stack)
+                            .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
+                            .pBufferMemoryBarriers(vkBufBarriers)
+                            .pImageMemoryBarriers(vkImgBarriers);
             sink.cmdPipelineBarrier2(commandBuffer, depInfo);
         }
         return true;
     }
 
     /**
-     * Zero-allocation barrier emission from flat primitive scratch arrays populated by
-     * {@link RuntimeResourceStateTracker}.
+     * Zero-allocation barrier emission from flat primitive scratch arrays populated by {@link
+     * RuntimeResourceStateTracker}.
      */
     public boolean emitFromArrays(
             VkCommandBuffer commandBuffer,
@@ -113,8 +135,7 @@ public final class Sync2BarrierEmitter {
             int[] imgOldLayout,
             int[] imgNewLayout,
             int[] imgMipLevels,
-            int[] imgAspectMasks
-    ) {
+            int[] imgAspectMasks) {
         if (bufCount == 0 && imgCount == 0) {
             return false;
         }
@@ -123,23 +144,37 @@ public final class Sync2BarrierEmitter {
             if (bufCount > 0) {
                 vkBufBarriers = VkBufferMemoryBarrier2.calloc(bufCount, stack);
                 for (int i = 0; i < bufCount; i++) {
-                    initBufferBarrier(vkBufBarriers.get(i), bufHandles[i],
-                            bufSrcStage[i], bufSrcAccess[i], bufDstStage[i], bufDstAccess[i]);
+                    initBufferBarrier(
+                            vkBufBarriers.get(i),
+                            bufHandles[i],
+                            bufSrcStage[i],
+                            bufSrcAccess[i],
+                            bufDstStage[i],
+                            bufDstAccess[i]);
                 }
             }
             VkImageMemoryBarrier2.Buffer vkImgBarriers = null;
             if (imgCount > 0) {
                 vkImgBarriers = VkImageMemoryBarrier2.calloc(imgCount, stack);
                 for (int i = 0; i < imgCount; i++) {
-                    initImageBarrier(vkImgBarriers.get(i), imgHandles[i],
-                            imgSrcStage[i], imgSrcAccess[i], imgDstStage[i], imgDstAccess[i],
-                            imgOldLayout[i], imgNewLayout[i], imgMipLevels[i], imgAspectMasks[i]);
+                    initImageBarrier(
+                            vkImgBarriers.get(i),
+                            imgHandles[i],
+                            imgSrcStage[i],
+                            imgSrcAccess[i],
+                            imgDstStage[i],
+                            imgDstAccess[i],
+                            imgOldLayout[i],
+                            imgNewLayout[i],
+                            imgMipLevels[i],
+                            imgAspectMasks[i]);
                 }
             }
-            VkDependencyInfo depInfo = VkDependencyInfo.calloc(stack)
-                    .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
-                    .pBufferMemoryBarriers(vkBufBarriers)
-                    .pImageMemoryBarriers(vkImgBarriers);
+            VkDependencyInfo depInfo =
+                    VkDependencyInfo.calloc(stack)
+                            .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
+                            .pBufferMemoryBarriers(vkBufBarriers)
+                            .pImageMemoryBarriers(vkImgBarriers);
             sink.cmdPipelineBarrier2(commandBuffer, depInfo);
         }
         return true;
@@ -151,8 +186,7 @@ public final class Sync2BarrierEmitter {
             long srcStage,
             long srcAccess,
             long dstStage,
-            long dstAccess
-    ) {
+            long dstAccess) {
         dst.sType(VK13.VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2)
                 .srcStageMask(srcStage)
                 .srcAccessMask(srcAccess)
@@ -175,8 +209,7 @@ public final class Sync2BarrierEmitter {
             int oldLayout,
             int newLayout,
             int mipLevels,
-            int aspectMask
-    ) {
+            int aspectMask) {
         dst.sType(VK13.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2)
                 .srcStageMask(srcStage)
                 .srcAccessMask(srcAccess)

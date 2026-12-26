@@ -7,15 +7,13 @@ import java.util.concurrent.Callable;
  * Immutable per-frame correlation context propagated across render, mesher, and compiler threads
  * via JDK 25 {@link ScopedValue} with zero {@code ThreadLocal} leaks (Spec Section 3.1).
  *
- * @param frameIndex  monotonic frame number ({@code -1} when unbound)
+ * @param frameIndex monotonic frame number ({@code -1} when unbound)
  * @param renderStage logical render stage or subsystem name
- * @param threadRole  classified worker role
+ * @param threadRole classified worker role
  */
 public record SamplingContext(long frameIndex, String renderStage, ThreadRole threadRole) {
 
-    /**
-     * Thread role classification for cross-thread sampling correlation.
-     */
+    /** Thread role classification for cross-thread sampling correlation. */
     public enum ThreadRole {
         RENDER_THREAD,
         MESHER_WORKER,
@@ -24,14 +22,11 @@ public record SamplingContext(long frameIndex, String renderStage, ThreadRole th
         UNKNOWN
     }
 
-    /**
-     * Default sentinel context returned when {@link #CURRENT} is not bound.
-     */
-    public static final SamplingContext UNBOUND = new SamplingContext(-1L, "unbound", ThreadRole.UNKNOWN);
+    /** Default sentinel context returned when {@link #CURRENT} is not bound. */
+    public static final SamplingContext UNBOUND =
+            new SamplingContext(-1L, "unbound", ThreadRole.UNKNOWN);
 
-    /**
-     * Scoped value binding the active {@link SamplingContext} on the current execution scope.
-     */
+    /** Scoped value binding the active {@link SamplingContext} on the current execution scope. */
     public static final ScopedValue<SamplingContext> CURRENT = ScopedValue.newInstance();
 
     public SamplingContext {
@@ -52,7 +47,7 @@ public record SamplingContext(long frameIndex, String renderStage, ThreadRole th
      * Executes {@code task} with {@code context} bound to {@link #CURRENT}.
      *
      * @param context immutable context to bind
-     * @param task    runnable body
+     * @param task runnable body
      */
     public static void runWith(SamplingContext context, Runnable task) {
         Objects.requireNonNull(context, "context");
@@ -64,8 +59,8 @@ public record SamplingContext(long frameIndex, String renderStage, ThreadRole th
      * Executes {@code task} with {@code context} bound to {@link #CURRENT} and returns its result.
      *
      * @param context immutable context to bind
-     * @param task    callable body
-     * @param <T>     return type
+     * @param task callable body
+     * @param <T> return type
      * @return result of {@code task}
      * @throws Exception if {@code task} throws
      */

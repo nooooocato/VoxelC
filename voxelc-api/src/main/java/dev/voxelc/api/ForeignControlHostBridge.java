@@ -5,8 +5,8 @@ import java.lang.reflect.Method;
 
 /**
  * Cross-ClassLoader {@link ControlHostBridge} adapter translating {@link DebugViewMode} enums and
- * primitive {@code int[]}/{@code long} configuration payloads between the agent and child-first
- * mod {@link ClassLoader}s.
+ * primitive {@code int[]}/{@code long} configuration payloads between the agent and child-first mod
+ * {@link ClassLoader}s.
  */
 final class ForeignControlHostBridge implements ControlHostBridge {
 
@@ -29,14 +29,17 @@ final class ForeignControlHostBridge implements ControlHostBridge {
             Class<?> cls = delegate.getClass();
             this.viewModeMethod = DiagnosticsSpiBridge.findMethod(cls, "viewMode", 0);
             this.setViewModeMethod = DiagnosticsSpiBridge.findMethod(cls, "setViewMode", 1);
-            this.suppressionMethod = DiagnosticsSpiBridge.findMethod(cls, "isVanillaSuppressionEffective", 0);
+            this.suppressionMethod =
+                    DiagnosticsSpiBridge.findMethod(cls, "isVanillaSuppressionEffective", 0);
             this.rebuildMethod = DiagnosticsSpiBridge.findMethod(cls, "rebuildSections", 0);
             this.reloadMethod = DiagnosticsSpiBridge.findMethod(cls, "reloadShaders", 0);
             this.resetMethod = DiagnosticsSpiBridge.findMethod(cls, "resetDefaults", 0);
             this.configRawBitsMethod = DiagnosticsSpiBridge.findMethod(cls, "configRawBits", 0);
-            this.configDefaultBitsMethod = DiagnosticsSpiBridge.findMethod(cls, "configDefaultBits", 0);
+            this.configDefaultBitsMethod =
+                    DiagnosticsSpiBridge.findMethod(cls, "configDefaultBits", 0);
             this.configClampedMaskMethod = findOptional(cls, "configClampedMask", 0);
-            this.applyRawPatchMethod = DiagnosticsSpiBridge.findMethod(cls, "applyConfigRawPatch", 2);
+            this.applyRawPatchMethod =
+                    DiagnosticsSpiBridge.findMethod(cls, "applyConfigRawPatch", 2);
             this.inspectCrosshairMethod = findOptional(cls, "inspectCrosshair", 0);
         } catch (NoSuchMethodException e) {
             throw new IllegalStateException("Incompatible foreign ControlHostBridge", e);
@@ -64,8 +67,11 @@ final class ForeignControlHostBridge implements ControlHostBridge {
     @Override
     public void setViewMode(DebugViewMode mode) {
         try {
-            Object foreignMode = DiagnosticsSpiBridge.convertEnumByName(
-                    mode, delegate.getClass().getClassLoader(), DebugViewMode.class.getName());
+            Object foreignMode =
+                    DiagnosticsSpiBridge.convertEnumByName(
+                            mode,
+                            delegate.getClass().getClassLoader(),
+                            DebugViewMode.class.getName());
             setViewModeMethod.invoke(delegate, foreignMode);
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
@@ -73,16 +79,24 @@ final class ForeignControlHostBridge implements ControlHostBridge {
     }
 
     @Override
-    public boolean isVanillaSuppressionEffective() { return invokeBool(suppressionMethod); }
+    public boolean isVanillaSuppressionEffective() {
+        return invokeBool(suppressionMethod);
+    }
 
     @Override
-    public boolean rebuildSections() { return invokeBool(rebuildMethod); }
+    public boolean rebuildSections() {
+        return invokeBool(rebuildMethod);
+    }
 
     @Override
-    public boolean reloadShaders() { return invokeBool(reloadMethod); }
+    public boolean reloadShaders() {
+        return invokeBool(reloadMethod);
+    }
 
     @Override
-    public boolean resetDefaults() { return invokeBool(resetMethod); }
+    public boolean resetDefaults() {
+        return invokeBool(resetMethod);
+    }
 
     @Override
     public int[] configRawBits() {

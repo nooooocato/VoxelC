@@ -8,8 +8,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Thin Mixin suppressing pause-on-lost-focus strictly in memory (without mutating user
- * {@code options.txt}) when {@code -Dvoxelc.automation=true} is active.
+ * Thin Mixin suppressing pause-on-lost-focus strictly in memory (without mutating user {@code
+ * options.txt}) when {@code -Dvoxelc.automation=true} is active.
  */
 @Mixin(Minecraft.class)
 public abstract class MinecraftAutomationMixin {

@@ -1,5 +1,9 @@
 package dev.voxelc.lod.storage;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -7,11 +11,10 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
-/** Unit tests for {@link VclodEventQueue} deduplication, bounding, legacy cleanup, and sidecar writing. */
+/**
+ * Unit tests for {@link VclodEventQueue} deduplication, bounding, legacy cleanup, and sidecar
+ * writing.
+ */
 final class VclodEventQueueTest {
 
     @Test
@@ -39,7 +42,8 @@ final class VclodEventQueueTest {
     }
 
     @Test
-    void purgesLegacyV4FilesWithoutTouchingV5StoreOrOtherFiles(@TempDir Path tempDir) throws Exception {
+    void purgesLegacyV4FilesWithoutTouchingV5StoreOrOtherFiles(@TempDir Path tempDir)
+            throws Exception {
         Path legacy = Files.writeString(tempDir.resolve("r.0.0.vclod"), "old");
         Path legacyTmp = Files.writeString(tempDir.resolve("r.-1.2.vclod.tmp"), "tmp");
         Path keep = Files.writeString(tempDir.resolve("keep.txt"), "keep");
@@ -62,7 +66,9 @@ final class VclodEventQueueTest {
         for (int i = 0; i < VclodEventQueue.MAX_RECENT_LOADED_QUEUE + 5; i++) {
             q.recordRegionLoaded(i);
         }
-        assertTrue(q.consumeOverflowed(), "Exceeding queue cap must flag overflow for quadtree full-refresh sweep");
+        assertTrue(
+                q.consumeOverflowed(),
+                "Exceeding queue cap must flag overflow for quadtree full-refresh sweep");
         assertFalse(q.consumeOverflowed(), "consumeOverflowed() must reset the latch");
     }
 }

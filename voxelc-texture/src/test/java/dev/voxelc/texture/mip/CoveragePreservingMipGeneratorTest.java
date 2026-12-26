@@ -1,15 +1,15 @@
 package dev.voxelc.texture.mip;
 
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.junit.jupiter.api.Test;
+
 /**
  * Unit tests for {@link CoveragePreservingMipGenerator}: full mip-chain generation down to 1x1,
- * cutout alpha coverage preservation across mip levels, alpha-weighted RGB bleed suppression,
- * and R8 standalone alpha extraction.
+ * cutout alpha coverage preservation across mip levels, alpha-weighted RGB bleed suppression, and
+ * R8 standalone alpha extraction.
  */
 class CoveragePreservingMipGeneratorTest {
 
@@ -40,8 +40,10 @@ class CoveragePreservingMipGeneratorTest {
 
     @Test
     void preservesFoliageCutoutAlphaCoverageAcrossMips() {
-        // 64x64 foliage-like pattern: alternating horizontal/vertical 1-texel stems + sparse opaque patches (~37.5% coverage)
-        // Standard naive box filtering dilutes sparse foliage below 0.5 cutoff so foliage disappears at mip 2-3.
+        // 64x64 foliage-like pattern: alternating horizontal/vertical 1-texel stems + sparse opaque
+        // patches (~37.5% coverage)
+        // Standard naive box filtering dilutes sparse foliage below 0.5 cutoff so foliage
+        // disappears at mip 2-3.
         int size = 64;
         byte[] rgba = new byte[size * size * 4];
         int opaqueCount = 0;
@@ -67,17 +69,24 @@ class CoveragePreservingMipGeneratorTest {
         double baseCoverage = (double) opaqueCount / (size * size);
         float cutoff = 0.5f;
 
-        MipChain cutoutChain = CoveragePreservingMipGenerator.generateRgbaMips(size, size, rgba, true, cutoff);
+        MipChain cutoutChain =
+                CoveragePreservingMipGenerator.generateRgbaMips(size, size, rgba, true, cutoff);
         assertEquals(7, cutoutChain.levelCount());
 
-        // Verify coverage stays close to baseCoverage across Mip 1, 2, 3 (instead of collapsing to ~0%)
+        // Verify coverage stays close to baseCoverage across Mip 1, 2, 3 (instead of collapsing to
+        // ~0%)
         for (int mip = 1; mip <= 3; mip++) {
-            double mipCoverage = CoveragePreservingMipGenerator.measureCoverage(cutoutChain.level(mip), cutoff);
-            assertEquals(baseCoverage, mipCoverage, 0.08,
+            double mipCoverage =
+                    CoveragePreservingMipGenerator.measureCoverage(cutoutChain.level(mip), cutoff);
+            assertEquals(
+                    baseCoverage,
+                    mipCoverage,
+                    0.08,
                     "Mip " + mip + " coverage should preserve base foliage density");
         }
 
-        // Verify alpha-weighted RGB prevents transparent black texels from darkening green foliage at Mip 1
+        // Verify alpha-weighted RGB prevents transparent black texels from darkening green foliage
+        // at Mip 1
         MipLevel mip1 = cutoutChain.level(1);
         byte[] mip1Data = mip1.data();
         int nonZeroGreenPixels = 0;
@@ -85,7 +94,9 @@ class CoveragePreservingMipGeneratorTest {
             int a = mip1Data[i * 4 + 3] & 0xFF;
             if (a > 0) {
                 int g = mip1Data[i * 4 + 1] & 0xFF;
-                assertTrue(g >= 170, "Alpha-weighted mip should keep foliage green bright, got g=" + g);
+                assertTrue(
+                        g >= 170,
+                        "Alpha-weighted mip should keep foliage green bright, got g=" + g);
                 nonZeroGreenPixels++;
             }
         }
@@ -106,7 +117,8 @@ class CoveragePreservingMipGeneratorTest {
             }
         }
 
-        MipChain rgbaChain = CoveragePreservingMipGenerator.generateRgbaMips(size, size, rgba, true, 0.5f);
+        MipChain rgbaChain =
+                CoveragePreservingMipGenerator.generateRgbaMips(size, size, rgba, true, 0.5f);
         MipChain alphaChain = CoveragePreservingMipGenerator.extractAlphaMipChain(rgbaChain);
 
         assertEquals(1, alphaChain.channels());
@@ -127,9 +139,15 @@ class CoveragePreservingMipGeneratorTest {
 
     @Test
     void rejectsInvalidDimensionsOrBufferLength() {
-        assertThrows(IllegalArgumentException.class,
-                () -> CoveragePreservingMipGenerator.generateRgbaMips(0, 16, new byte[0], true, 0.5f));
-        assertThrows(IllegalArgumentException.class,
-                () -> CoveragePreservingMipGenerator.generateRgbaMips(16, 16, new byte[10], true, 0.5f));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        CoveragePreservingMipGenerator.generateRgbaMips(
+                                0, 16, new byte[0], true, 0.5f));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        CoveragePreservingMipGenerator.generateRgbaMips(
+                                16, 16, new byte[10], true, 0.5f));
     }
 }

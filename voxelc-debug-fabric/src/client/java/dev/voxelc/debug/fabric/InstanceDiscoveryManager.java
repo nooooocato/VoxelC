@@ -4,7 +4,6 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -17,13 +16,14 @@ import java.util.function.LongPredicate;
 import java.util.stream.Stream;
 
 /**
- * Manages {@code <gameDir>/voxelc-automation/instance.json} lifecycle and stale-Java source
- * mtime detection so external CLI tools discover the active Web Inspector port without crosstalk.
+ * Manages {@code <gameDir>/voxelc-automation/instance.json} lifecycle and stale-Java source mtime
+ * detection so external CLI tools discover the active Web Inspector port without crosstalk.
  */
 public final class InstanceDiscoveryManager implements AutoCloseable {
 
     /** Relative directory under {@code <gameDir>} storing automation state files. */
     public static final String AUTOMATION_DIR_NAME = "voxelc-automation";
+
     /** Instance discovery file name. */
     public static final String INSTANCE_FILE_NAME = "instance.json";
 
@@ -32,12 +32,12 @@ public final class InstanceDiscoveryManager implements AutoCloseable {
     /**
      * Deserialized contents of {@code instance.json}.
      *
-     * @param pid              JVM process ID
-     * @param port             bound Web Inspector TCP port
+     * @param pid JVM process ID
+     * @param port bound Web Inspector TCP port
      * @param startedAtEpochMs runtime startup timestamp in epoch milliseconds
-     * @param javaBuildStamp   build-time max Java source mtime in epoch milliseconds
-     * @param automationMode   whether {@code -Dvoxelc.automation=true} is active
-     * @param worldName        currently loaded world name (or empty string)
+     * @param javaBuildStamp build-time max Java source mtime in epoch milliseconds
+     * @param automationMode whether {@code -Dvoxelc.automation=true} is active
+     * @param worldName currently loaded world name (or empty string)
      */
     public record InstanceRecord(
             long pid,
@@ -45,8 +45,7 @@ public final class InstanceDiscoveryManager implements AutoCloseable {
             long startedAtEpochMs,
             long javaBuildStamp,
             boolean automationMode,
-            String worldName
-    ) {
+            String worldName) {
         /** Normalizes {@code worldName}. */
         public InstanceRecord {
             worldName = Objects.requireNonNullElse(worldName, "");
@@ -66,11 +65,11 @@ public final class InstanceDiscoveryManager implements AutoCloseable {
     /**
      * Creates an instance discovery manager for {@code gameDir}.
      *
-     * @param gameDir          Minecraft game directory (nullable in pure unit tests)
-     * @param pid              current JVM PID
+     * @param gameDir Minecraft game directory (nullable in pure unit tests)
+     * @param pid current JVM PID
      * @param startedAtEpochMs startup epoch millis
-     * @param javaBuildStamp   Java build stamp epoch millis
-     * @param automationMode   automation flag
+     * @param javaBuildStamp Java build stamp epoch millis
+     * @param automationMode automation flag
      */
     public InstanceDiscoveryManager(
             Path gameDir,
@@ -98,7 +97,8 @@ public final class InstanceDiscoveryManager implements AutoCloseable {
     }
 
     /**
-     * Updates the bound Web Inspector TCP port and writes (or deletes when {@code <= 0}) {@code instance.json}.
+     * Updates the bound Web Inspector TCP port and writes (or deletes when {@code <= 0}) {@code
+     * instance.json}.
      *
      * @param port bound TCP port, or {@code -1} when unbound
      */
@@ -113,7 +113,8 @@ public final class InstanceDiscoveryManager implements AutoCloseable {
     }
 
     /**
-     * Updates the active world name and refreshes {@code instance.json} if a port is currently bound.
+     * Updates the active world name and refreshes {@code instance.json} if a port is currently
+     * bound.
      *
      * @param newWorldName active world folder/level name (nullable)
      */
@@ -128,26 +129,32 @@ public final class InstanceDiscoveryManager implements AutoCloseable {
         }
     }
 
-    /** @return currently recorded bound port, or {@code -1}. */
+    /**
+     * @return currently recorded bound port, or {@code -1}.
+     */
     public synchronized int boundPort() {
         return boundPort;
     }
 
-    /** @return JVM startup epoch timestamp in milliseconds. */
+    /**
+     * @return JVM startup epoch timestamp in milliseconds.
+     */
     public long startedAtEpochMs() {
         return startedAtEpochMs;
     }
 
     /**
      * Marks that graceful shutdown was requested while deliberately keeping {@code instance.json}
-     * on disk until actual JVM exit ({@link #close()} or shutdown hook) so external CLI callers
-     * can verify PID + {@code startInstant} termination without race conditions.
+     * on disk until actual JVM exit ({@link #close()} or shutdown hook) so external CLI callers can
+     * verify PID + {@code startInstant} termination without race conditions.
      */
     public synchronized void markShuttingDown() {
         // Intentionally preserve instance.json until JVM shutdown hook / close() executes.
     }
 
-    /** @return currently recorded world name. */
+    /**
+     * @return currently recorded world name.
+     */
     public synchronized String worldName() {
         return worldName;
     }
@@ -156,11 +163,12 @@ public final class InstanceDiscoveryManager implements AutoCloseable {
      * Reads {@code instance.json} if present and verifies {@code isPidAlive}; automatically deletes
      * stale files left behind by crashed processes.
      *
-     * @param gameDir    Minecraft game directory
+     * @param gameDir Minecraft game directory
      * @param isPidAlive predicate testing whether a PID is currently running
      * @return live {@link InstanceRecord}, or {@link Optional#empty()}
      */
-    public static Optional<InstanceRecord> readLiveInstance(Path gameDir, LongPredicate isPidAlive) {
+    public static Optional<InstanceRecord> readLiveInstance(
+            Path gameDir, LongPredicate isPidAlive) {
         Objects.requireNonNull(gameDir, "gameDir");
         Objects.requireNonNull(isPidAlive, "isPidAlive");
         Path file = instanceFilePath(gameDir);
@@ -168,21 +176,27 @@ public final class InstanceDiscoveryManager implements AutoCloseable {
             return Optional.empty();
         }
         try {
-            JsonObject obj = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8))
-                    .getAsJsonObject();
+            JsonObject obj =
+                    JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8))
+                            .getAsJsonObject();
             long pid = obj.has("pid") ? obj.get("pid").getAsLong() : -1L;
             int port = obj.has("port") ? obj.get("port").getAsInt() : -1;
             if (pid <= 0L || port <= 0 || !isPidAlive.test(pid)) {
                 Files.deleteIfExists(file);
                 return Optional.empty();
             }
-            long startedAt = obj.has("startedAtEpochMs") ? obj.get("startedAtEpochMs").getAsLong() : 0L;
-            long buildStamp = obj.has("javaBuildStamp") ? obj.get("javaBuildStamp").getAsLong() : 0L;
-            boolean autoMode = obj.has("automationMode") && obj.get("automationMode").getAsBoolean();
-            String world = obj.has("worldName") && !obj.get("worldName").isJsonNull()
-                    ? obj.get("worldName").getAsString()
-                    : "";
-            return Optional.of(new InstanceRecord(pid, port, startedAt, buildStamp, autoMode, world));
+            long startedAt =
+                    obj.has("startedAtEpochMs") ? obj.get("startedAtEpochMs").getAsLong() : 0L;
+            long buildStamp =
+                    obj.has("javaBuildStamp") ? obj.get("javaBuildStamp").getAsLong() : 0L;
+            boolean autoMode =
+                    obj.has("automationMode") && obj.get("automationMode").getAsBoolean();
+            String world =
+                    obj.has("worldName") && !obj.get("worldName").isJsonNull()
+                            ? obj.get("worldName").getAsString()
+                            : "";
+            return Optional.of(
+                    new InstanceRecord(pid, port, startedAt, buildStamp, autoMode, world));
         } catch (IOException | RuntimeException _) {
             return Optional.empty();
         }
@@ -192,9 +206,10 @@ public final class InstanceDiscoveryManager implements AutoCloseable {
      * Checks whether any {@code .java} source file under {@code sourceRoots} was modified after
      * {@code javaBuildStamp}.
      *
-     * @param sourceRoots    source directories to scan
+     * @param sourceRoots source directories to scan
      * @param javaBuildStamp recorded build stamp in epoch millis ({@code <= 0} disables check)
-     * @return {@code true} if at least one {@code .java} source is newer than {@code javaBuildStamp}
+     * @return {@code true} if at least one {@code .java} source is newer than {@code
+     *     javaBuildStamp}
      */
     public static boolean isJavaRuntimeStale(List<Path> sourceRoots, long javaBuildStamp) {
         if (javaBuildStamp <= 0L || sourceRoots == null || sourceRoots.isEmpty()) {
@@ -205,16 +220,18 @@ public final class InstanceDiscoveryManager implements AutoCloseable {
                 continue;
             }
             try (Stream<Path> walk = Files.walk(root)) {
-                boolean newer = walk.filter(Files::isRegularFile)
-                        .filter(p -> p.getFileName().toString().endsWith(".java"))
-                        .filter(p -> !isTestSourcePath(root, p))
-                        .anyMatch(p -> {
-                            try {
-                                return Files.getLastModifiedTime(p).toMillis() > javaBuildStamp;
-                            } catch (IOException _) {
-                                return false;
-                            }
-                        });
+                boolean newer =
+                        walk.filter(Files::isRegularFile)
+                                .filter(p -> p.getFileName().toString().endsWith(".java"))
+                                .filter(p -> !isTestSourcePath(root, p))
+                                .anyMatch(p -> {
+                                    try {
+                                        return Files.getLastModifiedTime(p).toMillis()
+                                                > javaBuildStamp;
+                                    } catch (IOException _) {
+                                        return false;
+                                    }
+                                });
                 if (newer) {
                     return true;
                 }
@@ -247,10 +264,11 @@ public final class InstanceDiscoveryManager implements AutoCloseable {
         if (gameDir == null || shutdownHook != null) {
             return;
         }
-        Thread hook = Thread.ofPlatform()
-                .daemon(true)
-                .name("voxelc-instance-json-cleanup")
-                .unstarted(this::deleteInstanceFile);
+        Thread hook =
+                Thread.ofPlatform()
+                        .daemon(true)
+                        .name("voxelc-instance-json-cleanup")
+                        .unstarted(this::deleteInstanceFile);
         try {
             Runtime.getRuntime().addShutdownHook(hook);
             this.shutdownHook = hook;
@@ -288,7 +306,11 @@ public final class InstanceDiscoveryManager implements AutoCloseable {
             Path tmp = file.resolveSibling(INSTANCE_FILE_NAME + ".tmp");
             Files.writeString(tmp, GSON.toJson(json), StandardCharsets.UTF_8);
             try {
-                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                Files.move(
+                        tmp,
+                        file,
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE);
             } catch (IOException _) {
                 Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
             }

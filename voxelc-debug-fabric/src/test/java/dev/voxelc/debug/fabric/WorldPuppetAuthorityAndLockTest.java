@@ -1,16 +1,15 @@
 package dev.voxelc.debug.fabric;
 
-import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
 
 class WorldPuppetAuthorityAndLockTest {
 
@@ -19,21 +18,36 @@ class WorldPuppetAuthorityAndLockTest {
         FakeWorldAuthority authority = new FakeWorldAuthority(false);
         WorldPuppetController puppet = new WorldPuppetController(authority);
 
-        WorldPuppetController.ActionOutcome cmdRes = puppet.executeServerCommand("setblock 0 64 0 minecraft:stone");
+        WorldPuppetController.ActionOutcome cmdRes =
+                puppet.executeServerCommand("setblock 0 64 0 minecraft:stone");
         assertFalse(cmdRes.ok());
         assertEquals("MULTIPLAYER_MUTATION_FORBIDDEN", cmdRes.errorCode());
         assertTrue(authority.executedCommands.isEmpty());
 
-        WorldPuppetController.ActionOutcome placeRes = puppet.placeBlock(0, 64, 0, "minecraft:stone", false);
+        WorldPuppetController.ActionOutcome placeRes =
+                puppet.placeBlock(0, 64, 0, "minecraft:stone", false);
         assertFalse(placeRes.ok());
         assertEquals("MULTIPLAYER_MUTATION_FORBIDDEN", placeRes.errorCode());
 
-        WorldPuppetController.ActionOutcome spawnRes = puppet.spawnTestEntity("minecraft:cow", 0, 65, 0, true);
+        WorldPuppetController.ActionOutcome spawnRes =
+                puppet.spawnTestEntity("minecraft:cow", 0, 65, 0, true);
         assertFalse(spawnRes.ok());
         assertEquals("MULTIPLAYER_MUTATION_FORBIDDEN", spawnRes.errorCode());
 
-        WorldPuppetController.ActionOutcome poseRes = puppet.applyPoseLock(
-                new PoseLockState.PoseSpec(0.5, 65.0, 0.5, 180.0f, 0.0f, 70, "FIRST_PERSON", 6000L, "clear", true, 12.5f));
+        WorldPuppetController.ActionOutcome poseRes =
+                puppet.applyPoseLock(
+                        new PoseLockState.PoseSpec(
+                                0.5,
+                                65.0,
+                                0.5,
+                                180.0f,
+                                0.0f,
+                                70,
+                                "FIRST_PERSON",
+                                6000L,
+                                "clear",
+                                true,
+                                12.5f));
         assertFalse(poseRes.ok());
         assertEquals("MULTIPLAYER_MUTATION_FORBIDDEN", poseRes.errorCode());
         assertFalse(puppet.poseLockState().isLocked());
@@ -45,16 +59,30 @@ class WorldPuppetAuthorityAndLockTest {
         WorldPuppetController puppet = new WorldPuppetController(authority);
 
         // Apply deterministic Pose Lock
-        PoseLockState.PoseSpec pose = new PoseLockState.PoseSpec(
-                4.5, 66.0, -3.5, 45.0f, 12.0f, 70, "FIRST_PERSON", 6_000L, "clear", true, 25.0f);
+        PoseLockState.PoseSpec pose =
+                new PoseLockState.PoseSpec(
+                        4.5,
+                        66.0,
+                        -3.5,
+                        45.0f,
+                        12.0f,
+                        70,
+                        "FIRST_PERSON",
+                        6_000L,
+                        "clear",
+                        true,
+                        25.0f);
         WorldPuppetController.ActionOutcome lockRes = puppet.applyPoseLock(pose);
         assertTrue(lockRes.ok());
         assertTrue(puppet.poseLockState().isLocked());
         assertEquals(25.0f, puppet.poseLockState().resolveElapsedSeconds(999.0f), 1e-6f);
         assertFalse(authority.bobViewEnabled, "Pose Lock must disable bobView in memory");
-        assertEquals(0.0, authority.fovEffectScale, 1e-6, "Pose Lock must freeze fovEffectScale to 0");
+        assertEquals(
+                0.0, authority.fovEffectScale, 1e-6, "Pose Lock must freeze fovEffectScale to 0");
         assertTrue(authority.tickFrozen, "Pose Lock with tickFreeze=true must freeze server ticks");
-        assertTrue(authority.zeroedPartialTickMotionCount > 0, "Pose Lock must zero residual partialTick motion");
+        assertTrue(
+                authority.zeroedPartialTickMotionCount > 0,
+                "Pose Lock must zero residual partialTick motion");
 
         // Server command executes with level-4 owner authority even when allowCommands=false
         WorldPuppetController.ActionOutcome cmdRes = puppet.executeServerCommand("time set noon");
@@ -62,23 +90,31 @@ class WorldPuppetAuthorityAndLockTest {
         assertTrue(authority.usedLevel4Permission);
         assertTrue(authority.executedCommands.contains("time set noon"));
 
-        // Block placement, entity spawn, and item equip all record pre-mutation state into UndoSnapshotJournal
+        // Block placement, entity spawn, and item equip all record pre-mutation state into
+        // UndoSnapshotJournal
         assertTrue(puppet.placeBlock(1, 64, 1, "minecraft:glass", false).ok());
         assertTrue(puppet.equipItem("minecraft:torch").ok());
-        WorldPuppetController.ActionOutcome spawnRes = puppet.spawnTestEntity("minecraft:villager", 2.5, 64.0, 2.5, true);
+        WorldPuppetController.ActionOutcome spawnRes =
+                puppet.spawnTestEntity("minecraft:villager", 2.5, 64.0, 2.5, true);
         assertTrue(spawnRes.ok());
         assertEquals(1, authority.spawnedEntities.size());
         assertTrue(authority.spawnedNoAiFlags.getFirst());
 
-        // Full rollback releases Pose Lock and restores player, blocks, entities, inventory, and environment
+        // Full rollback releases Pose Lock and restores player, blocks, entities, inventory, and
+        // environment
         WorldPuppetController.RollbackOutcome rollback = puppet.rollbackAll();
         assertTrue(rollback.ok());
         assertFalse(puppet.poseLockState().isLocked());
         assertEquals(100.0f, puppet.poseLockState().resolveElapsedSeconds(100.0f), 1e-6f);
         assertTrue(authority.bobViewEnabled, "Rollback must restore original bobView");
-        assertEquals(1.0, authority.fovEffectScale, 1e-6, "Rollback must restore original fovEffectScale");
+        assertEquals(
+                1.0,
+                authority.fovEffectScale,
+                1e-6,
+                "Rollback must restore original fovEffectScale");
         assertFalse(authority.tickFrozen, "Rollback must restore original tick-freeze state");
-        assertTrue(authority.spawnedEntities.isEmpty(), "Rollback must remove spawned test entities");
+        assertTrue(
+                authority.spawnedEntities.isEmpty(), "Rollback must remove spawned test entities");
         assertEquals("minecraft:grass_block", authority.blocks.get("1,64,1"));
         assertEquals("minecraft:air", authority.hotbarSlots.get(0));
     }
@@ -88,20 +124,36 @@ class WorldPuppetAuthorityAndLockTest {
         FakeWorldAuthority authority = new FakeWorldAuthority(true);
         WorldPuppetController puppet = new WorldPuppetController(authority);
 
-        PoseLockState.PoseSpec pose = new PoseLockState.PoseSpec(
-                0.5, 65.0, 0.5, 90.0f, 0.0f, 70, "FIRST_PERSON", 6_000L, "clear", true, 5.0f);
+        PoseLockState.PoseSpec pose =
+                new PoseLockState.PoseSpec(
+                        0.5,
+                        65.0,
+                        0.5,
+                        90.0f,
+                        0.0f,
+                        70,
+                        "FIRST_PERSON",
+                        6_000L,
+                        "clear",
+                        true,
+                        5.0f);
         assertTrue(puppet.applyPoseLock(pose).ok());
         assertFalse(authority.bobViewEnabled);
         assertEquals(0.0, authority.fovEffectScale, 1e-6);
 
         assertTrue(puppet.unlockPose().ok());
         assertFalse(puppet.poseLockState().isLocked());
-        assertTrue(authority.bobViewEnabled, "unlockPose must immediately restore pre-lock bobView");
-        assertEquals(1.0, authority.fovEffectScale, 1e-6,
+        assertTrue(
+                authority.bobViewEnabled, "unlockPose must immediately restore pre-lock bobView");
+        assertEquals(
+                1.0,
+                authority.fovEffectScale,
+                1e-6,
                 "unlockPose must immediately restore pre-lock fovEffectScale");
     }
 
-    private static final class FakeWorldAuthority implements WorldPuppetController.WorldAuthorityAdapter {
+    private static final class FakeWorldAuthority
+            implements WorldPuppetController.WorldAuthorityAdapter {
         private final boolean singleplayer;
         final List<String> executedCommands = new ArrayList<>();
         final Map<String, String> blocks = new HashMap<>(Map.of("1,64,1", "minecraft:grass_block"));
@@ -126,8 +178,20 @@ class WorldPuppetAuthorityAndLockTest {
         @Override
         public UndoSnapshotJournal.PlayerSnapshot capturePlayerSnapshot() {
             return new UndoSnapshotJournal.PlayerSnapshot(
-                    0.0, 64.0, 0.0, 0.0f, 0.0f, "SURVIVAL", false, false, false,
-                    0, "FIRST_PERSON", 70, bobViewEnabled, fovEffectScale);
+                    0.0,
+                    64.0,
+                    0.0,
+                    0.0f,
+                    0.0f,
+                    "SURVIVAL",
+                    false,
+                    false,
+                    false,
+                    0,
+                    "FIRST_PERSON",
+                    70,
+                    bobViewEnabled,
+                    fovEffectScale);
         }
 
         @Override
@@ -137,9 +201,15 @@ class WorldPuppetAuthorityAndLockTest {
         }
 
         @Override
-        public UndoSnapshotJournal.BlockSnapshot captureBlockSnapshot(int x, int y, int z, boolean willBeFluid) {
+        public UndoSnapshotJournal.BlockSnapshot captureBlockSnapshot(
+                int x, int y, int z, boolean willBeFluid) {
             return new UndoSnapshotJournal.BlockSnapshot(
-                    x, y, z, blocks.getOrDefault(x + "," + y + "," + z, "minecraft:air"), null, willBeFluid);
+                    x,
+                    y,
+                    z,
+                    blocks.getOrDefault(x + "," + y + "," + z, "minecraft:air"),
+                    null,
+                    willBeFluid);
         }
 
         @Override
@@ -168,7 +238,8 @@ class WorldPuppetAuthorityAndLockTest {
         }
 
         @Override
-        public void teleportPlayerAuthoritative(double x, double y, double z, float yaw, float pitch) {
+        public void teleportPlayerAuthoritative(
+                double x, double y, double z, float yaw, float pitch) {
             this.zeroedPartialTickMotionCount++;
         }
 
@@ -186,7 +257,8 @@ class WorldPuppetAuthorityAndLockTest {
         }
 
         @Override
-        public void setBlockAuthoritative(int x, int y, int z, String blockStateSpec, boolean updateNeighbors) {
+        public void setBlockAuthoritative(
+                int x, int y, int z, String blockStateSpec, boolean updateNeighbors) {
             blocks.put(x + "," + y + "," + z, blockStateSpec);
         }
 
@@ -196,11 +268,11 @@ class WorldPuppetAuthorityAndLockTest {
         }
 
         @Override
-        public void setSelectedHotbarSlot(int slot) {
-        }
+        public void setSelectedHotbarSlot(int slot) {}
 
         @Override
-        public UUID spawnEntityAuthoritative(String entityId, double x, double y, double z, boolean noAi) {
+        public UUID spawnEntityAuthoritative(
+                String entityId, double x, double y, double z, boolean noAi) {
             UUID id = UUID.randomUUID();
             spawnedEntities.add(id);
             spawnedNoAiFlags.add(noAi);
@@ -213,8 +285,7 @@ class WorldPuppetAuthorityAndLockTest {
         }
 
         @Override
-        public void setChunkForced(int chunkX, int chunkZ, boolean forced) {
-        }
+        public void setChunkForced(int chunkX, int chunkZ, boolean forced) {}
 
         @Override
         public UndoSnapshotJournal.RollbackApplier rollbackApplier() {
@@ -226,7 +297,9 @@ class WorldPuppetAuthorityAndLockTest {
 
                 @Override
                 public void restoreBlock(UndoSnapshotJournal.BlockSnapshot snapshot) {
-                    blocks.put(snapshot.x() + "," + snapshot.y() + "," + snapshot.z(), snapshot.blockStateId());
+                    blocks.put(
+                            snapshot.x() + "," + snapshot.y() + "," + snapshot.z(),
+                            snapshot.blockStateId());
                 }
 
                 @Override
@@ -251,12 +324,10 @@ class WorldPuppetAuthorityAndLockTest {
                 }
 
                 @Override
-                public void restoreConfigOverrides(Map<String, Object> originals) {
-                }
+                public void restoreConfigOverrides(Map<String, Object> originals) {}
 
                 @Override
-                public void unforceChunk(int chunkX, int chunkZ) {
-                }
+                public void unforceChunk(int chunkX, int chunkZ) {}
             };
         }
     }

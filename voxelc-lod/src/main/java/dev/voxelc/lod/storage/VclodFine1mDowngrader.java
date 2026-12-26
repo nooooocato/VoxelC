@@ -12,26 +12,26 @@ import java.util.function.LongConsumer;
 
 /**
  * Cohesive {@code 1 m} ({@code fine1m}) write-gate, mount recovery, and in-place {@code 1 m -> 2 m}
- * LRU downgrade helper extracted from {@link VclodPyramidDiskStore} ({@code Track L-4 / Carbon §3.2}).
+ * LRU downgrade helper extracted from {@link VclodPyramidDiskStore} ({@code Track L-4 / Carbon
+ * §3.2}).
  *
  * <p>When {@link VclodStatic1mDiskLru} evicts an {@code 8×8}-chunk {@code LOD 1} quadrant over the
  * configured {@code 1 m} disk budget, this downgrader reads &amp; decodes the quadrant record while
- * losslessly capturing its original {@link VclodCodec.MaterialKey} palette, folds ONLY entries where
- * {@code node.fine1m() == true} via {@link VclodV5Codec#foldSingleFine1mPageNodeTo2m}, preserves all
- * remaining {@code 2 m} terrain nodes and beacons untouched, and atomically appends a pure-{@code 2 m}
- * ({@code containsFine1m = false}) replacement record. Only if CRC/decode fails does it remove the
- * corrupt directory entry and notify {@code onQuadrantEvicted} so upper-layer {@code PyramidPageRecord}
- * quadrant masks stay 100% consistent (zero split-brain, zero collateral 63-chunk wipes).
+ * losslessly capturing its original {@link VclodCodec.MaterialKey} palette, folds ONLY entries
+ * where {@code node.fine1m() == true} via {@link VclodV5Codec#foldSingleFine1mPageNodeTo2m},
+ * preserves all remaining {@code 2 m} terrain nodes and beacons untouched, and atomically appends a
+ * pure-{@code 2 m} ({@code containsFine1m = false}) replacement record. Only if CRC/decode fails
+ * does it remove the corrupt directory entry and notify {@code onQuadrantEvicted} so upper-layer
+ * {@code PyramidPageRecord} quadrant masks stay 100% consistent (zero split-brain, zero collateral
+ * 63-chunk wipes).
  */
 final class VclodFine1mDowngrader {
 
     private static final int RECORD_PREFIX_BYTES = VclodV5SegmentFormat.RECORD_PREFIX_BYTES;
 
-    record GateResult(List<VclodV5Codec.PageNodeEntry> nodes, boolean hasFine1m) {
-    }
+    record GateResult(List<VclodV5Codec.PageNodeEntry> nodes, boolean hasFine1m) {}
 
-    private VclodFine1mDowngrader() {
-    }
+    private VclodFine1mDowngrader() {}
 
     /** Enforces the {@code fine1m} write gate when budget is zero or disabled. */
     static GateResult applyFine1mWriteGate(
@@ -52,7 +52,8 @@ final class VclodFine1mDowngrader {
         if (!anyFine) {
             return new GateResult(nodes, false);
         }
-        if (fine1mBudgetBytes > 0L && (fine1mBudgetBytes >= 512L || fine1mBytesWritten < fine1mBudgetBytes)) {
+        if (fine1mBudgetBytes > 0L
+                && (fine1mBudgetBytes >= 512L || fine1mBytesWritten < fine1mBudgetBytes)) {
             return new GateResult(nodes, true);
         }
         List<VclodV5Codec.PageNodeEntry> downgraded = new ArrayList<>(nodes.size());
@@ -64,8 +65,9 @@ final class VclodFine1mDowngrader {
     }
 
     /**
-     * Drains overflow victims from {@code static1mLru} (excluding {@code keepPageKey}) and folds each
-     * victim quadrant in-place to pure {@code 2 m} {@code LOD 1} (preserving all non-{@code fine1m} chunks).
+     * Drains overflow victims from {@code static1mLru} (excluding {@code keepPageKey}) and folds
+     * each victim quadrant in-place to pure {@code 2 m} {@code LOD 1} (preserving all non-{@code
+     * fine1m} chunks).
      */
     static void evictOverflow1mVictimsLocked(
             VclodPyramidDiskStore store,
@@ -91,8 +93,9 @@ final class VclodFine1mDowngrader {
 
     /**
      * Restores {@link VclodStatic1mDiskLru} entries during segment mount, using the v2 clean-append
-     * watermark to skip redundant mmap/LZ4 probing across pure-{@code 2 m} quadrants ({@code 0} read-amp
-     * on clean reopen) while still probing crash-appended records and folding overflow victims cleanly.
+     * watermark to skip redundant mmap/LZ4 probing across pure-{@code 2 m} quadrants ({@code 0}
+     * read-amp on clean reopen) while still probing crash-appended records and folding overflow
+     * victims cleanly.
      */
     static void restoreMounted1mDiskLruLocked(
             VclodPyramidDiskStore store,
@@ -102,7 +105,8 @@ final class VclodFine1mDowngrader {
             boolean recoveredTornTail,
             LongConsumer onQuadrantEvicted) {
         boolean trustWatermark = hint.valid() && hint.hasWatermark() && !recoveredTornTail;
-        boolean stateUpgradedOrRepaired = !trustWatermark && store.currentWatermarkSegmentIdLocked() >= 0;
+        boolean stateUpgradedOrRepaired =
+                !trustWatermark && store.currentWatermarkSegmentIdLocked() >= 0;
         long[] allKeys = store.knownPageKeysSnapshot();
         for (long pageKey : allKeys) {
             if (VclodV5Codec.unpackLodLevel(pageKey) != 1) {
@@ -114,19 +118,27 @@ final class VclodFine1mDowngrader {
             }
             long[] saved = lruHint.get(pageKey);
             if (saved != null) {
-                static1mLru.restoreEntry(pageKey, VclodV5SegmentFormat.totalRecordBytes(loc.compressedLen()), saved[1]);
+                static1mLru.restoreEntry(
+                        pageKey,
+                        VclodV5SegmentFormat.totalRecordBytes(loc.compressedLen()),
+                        saved[1]);
                 continue;
             }
             if (trustWatermark && isBeforeWatermark(loc, hint)) {
-                // Record existed at clean v2 state save and was absent from 1m LRU -> guaranteed pure 2m.
+                // Record existed at clean v2 state save and was absent from 1m LRU -> guaranteed
+                // pure 2m.
                 continue;
             }
             if (probeLocationHasFine1mLocked(store, loc)) {
                 if (hint.valid() && !hint.hasWatermark() && !recoveredTornTail) {
-                    // Legacy v1 state: previously evicted from 1m LRU prior to clean save -> fold in-place to 2m.
+                    // Legacy v1 state: previously evicted from 1m LRU prior to clean save -> fold
+                    // in-place to 2m.
                     downgradeOrEvictVictimLocked(store, pageKey, onQuadrantEvicted);
                 } else {
-                    static1mLru.restoreEntry(pageKey, VclodV5SegmentFormat.totalRecordBytes(loc.compressedLen()), 0L);
+                    static1mLru.restoreEntry(
+                            pageKey,
+                            VclodV5SegmentFormat.totalRecordBytes(loc.compressedLen()),
+                            0L);
                     static1mLru.markDirty();
                 }
                 stateUpgradedOrRepaired = true;
@@ -145,8 +157,7 @@ final class VclodFine1mDowngrader {
     }
 
     private static boolean isBeforeWatermark(
-            VclodPyramidDiskStore.PageLocation loc,
-            VclodStatic1mDiskLru.LoadedHint hint) {
+            VclodPyramidDiskStore.PageLocation loc, VclodStatic1mDiskLru.LoadedHint hint) {
         VclodPyramidDiskStore.MappedSegment seg = loc.segment();
         if (seg == null) {
             return false;
@@ -159,13 +170,12 @@ final class VclodFine1mDowngrader {
 
     /**
      * Decodes {@code victimKey}, folds only {@code fine1m} nodes to {@code 2 m} while keeping all
-     * other {@code 2 m} terrain nodes &amp; beacons intact, and appends the pure-{@code 2 m} record.
-     * Falls back to directory removal + {@code onQuadrantEvicted} ONLY when CRC/decode fails.
+     * other {@code 2 m} terrain nodes &amp; beacons intact, and appends the pure-{@code 2 m}
+     * record. Falls back to directory removal + {@code onQuadrantEvicted} ONLY when CRC/decode
+     * fails.
      */
     static void downgradeOrEvictVictimLocked(
-            VclodPyramidDiskStore store,
-            long victimKey,
-            LongConsumer onQuadrantEvicted) {
+            VclodPyramidDiskStore store, long victimKey, LongConsumer onQuadrantEvicted) {
         VclodPyramidDiskStore.PageLocation victimLoc = store.getLocationLocked(victimKey);
         if (victimLoc == null) {
             return;
@@ -177,47 +187,66 @@ final class VclodFine1mDowngrader {
         }
         try {
             int hdrOff = (int) (victimLoc.recordOffset() + RECORD_PREFIX_BYTES);
-            VclodV5Codec.OffHeapPageDecodeScratch decodedScratch = store.ensureDecodedOffHeapScratchLocked();
+            VclodV5Codec.OffHeapPageDecodeScratch decodedScratch =
+                    store.ensureDecodedOffHeapScratchLocked();
             VclodV5Codec.MutablePageHeader header = decodedScratch.reusableHeader();
             VclodV5Codec.parseAndValidateHeaderInto(
-                    seg.wholeView, hdrOff, store.expectedGeometryEpoch(), store.expectedOpticalPolicyHash(), header);
+                    seg.wholeView,
+                    hdrOff,
+                    store.expectedGeometryEpoch(),
+                    store.expectedOpticalPolicyHash(),
+                    header);
             if (!header.isUsable() || header.rawLen() <= 0) {
                 evictCorruptVictimLocked(store, victimKey, victimLoc, onQuadrantEvicted);
                 return;
             }
-            ByteBuffer decomp = store.decompressRawLocked(
-                    seg.wholeView, hdrOff + VclodV5Codec.HEADER_BYTES, victimLoc.compressedLen(), header.rawLen());
+            ByteBuffer decomp =
+                    store.decompressRawLocked(
+                            seg.wholeView,
+                            hdrOff + VclodV5Codec.HEADER_BYTES,
+                            victimLoc.compressedLen(),
+                            header.rawLen());
             if (decomp == null) {
                 evictCorruptVictimLocked(store, victimKey, victimLoc, onQuadrantEvicted);
                 return;
             }
-            int actualCrc = VclodV5Codec.computeCrc32(decomp, 0, header.rawLen(), decodedScratch.reusableCrc32());
+            int actualCrc =
+                    VclodV5Codec.computeCrc32(
+                            decomp, 0, header.rawLen(), decodedScratch.reusableCrc32());
             if (actualCrc != header.crc32()) {
                 evictCorruptVictimLocked(store, victimKey, victimLoc, onQuadrantEvicted);
                 return;
             }
             List<VclodCodec.MaterialKey> capturedKeys = new ArrayList<>(64);
             capturedKeys.add(VclodCodec.MaterialKey.SENTINEL);
-            VclodCodec.MaterialIdResolver captureResolver = key -> {
-                int id = capturedKeys.size();
-                capturedKeys.add(key);
-                return id;
-            };
-            VclodV5Codec.DecodedPage decoded = VclodV5Codec.decodeRawPage(
-                    decomp, 0, header.rawLen(), header.entryCount(), captureResolver);
+            VclodCodec.MaterialIdResolver captureResolver =
+                    key -> {
+                        int id = capturedKeys.size();
+                        capturedKeys.add(key);
+                        return id;
+                    };
+            VclodV5Codec.DecodedPage decoded =
+                    VclodV5Codec.decodeRawPage(
+                            decomp, 0, header.rawLen(), header.entryCount(), captureResolver);
             List<VclodV5Codec.PageNodeEntry> srcNodes = decoded.nodes();
             List<VclodV5Codec.PageNodeEntry> downgraded = new ArrayList<>(srcNodes.size());
             for (int i = 0; i < srcNodes.size(); i++) {
                 VclodV5Codec.PageNodeEntry node = srcNodes.get(i);
-                downgraded.add(node.fine1m() ? VclodV5Codec.foldSingleFine1mPageNodeTo2m(node) : node);
+                downgraded.add(
+                        node.fine1m() ? VclodV5Codec.foldSingleFine1mPageNodeTo2m(node) : node);
             }
-            VclodCodec.MaterialKeyLookup replayLookup = matId ->
-                    (matId > 0 && matId < capturedKeys.size())
-                            ? capturedKeys.get(matId)
-                            : VclodCodec.MaterialKey.SENTINEL;
+            VclodCodec.MaterialKeyLookup replayLookup =
+                    matId ->
+                            (matId > 0 && matId < capturedKeys.size())
+                                    ? capturedKeys.get(matId)
+                                    : VclodCodec.MaterialKey.SENTINEL;
             store.appendDowngraded2mPageLocked(
-                    victimKey, downgraded, decoded.beacons(), replayLookup,
-                    header.geometryEpoch(), header.opticalPolicyHash());
+                    victimKey,
+                    downgraded,
+                    decoded.beacons(),
+                    replayLookup,
+                    header.geometryEpoch(),
+                    header.opticalPolicyHash());
         } catch (IllegalArgumentException | IOException _) {
             evictCorruptVictimLocked(store, victimKey, victimLoc, onQuadrantEvicted);
         }
@@ -234,8 +263,7 @@ final class VclodFine1mDowngrader {
     }
 
     private static boolean probeLocationHasFine1mLocked(
-            VclodPyramidDiskStore store,
-            VclodPyramidDiskStore.PageLocation loc) {
+            VclodPyramidDiskStore store, VclodPyramidDiskStore.PageLocation loc) {
         store.recordMountFine1mProbeLocked();
         VclodPyramidDiskStore.MappedSegment seg = loc.segment();
         if (seg == null || !seg.arena.scope().isAlive()) {
@@ -245,22 +273,37 @@ final class VclodFine1mDowngrader {
         VclodV5Codec.OffHeapPageDecodeScratch decoded = store.ensureDecodedOffHeapScratchLocked();
         VclodV5Codec.MutablePageHeader header = decoded.reusableHeader();
         VclodV5Codec.parseAndValidateHeaderInto(
-                seg.wholeView, hdrOff, store.expectedGeometryEpoch(), store.expectedOpticalPolicyHash(), header);
+                seg.wholeView,
+                hdrOff,
+                store.expectedGeometryEpoch(),
+                store.expectedOpticalPolicyHash(),
+                header);
         if (!header.isUsable() || header.rawLen() <= 0) {
             return false;
         }
-        ByteBuffer decomp = store.decompressRawLocked(
-                seg.wholeView, hdrOff + VclodV5Codec.HEADER_BYTES, loc.compressedLen(), header.rawLen());
+        ByteBuffer decomp =
+                store.decompressRawLocked(
+                        seg.wholeView,
+                        hdrOff + VclodV5Codec.HEADER_BYTES,
+                        loc.compressedLen(),
+                        header.rawLen());
         if (decomp == null) {
             return false;
         }
-        int actualCrc = VclodV5Codec.computeCrc32(decomp, 0, header.rawLen(), decoded.reusableCrc32());
+        int actualCrc =
+                VclodV5Codec.computeCrc32(decomp, 0, header.rawLen(), decoded.reusableCrc32());
         if (actualCrc != header.crc32()) {
             return false;
         }
         VclodV5Codec.decodeRawPageIntoOffHeap(
-                decomp, 0, header.rawLen(), header.entryCount(),
-                VclodCodec.IDENTITY_ID_RESOLVER, null, decoded, false);
+                decomp,
+                0,
+                header.rawLen(),
+                header.entryCount(),
+                VclodCodec.IDENTITY_ID_RESOLVER,
+                null,
+                decoded,
+                false);
         int count = decoded.decodedEntryCount();
         for (int i = 0; i < count; i++) {
             if (decoded.entryFine1m(i)) {

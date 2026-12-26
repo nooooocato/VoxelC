@@ -45,7 +45,8 @@ final class BitsetSlotAllocator {
 
     int freeOne(int slot) {
         if (slot < 0 || slot >= capacity) {
-            throw new IndexOutOfBoundsException("Invalid slot " + slot + " for capacity " + capacity);
+            throw new IndexOutOfBoundsException(
+                    "Invalid slot " + slot + " for capacity " + capacity);
         }
         int w = slot >>> 6;
         long mask = 1L << (slot & 63);
@@ -70,10 +71,21 @@ final class BitsetSlotAllocator {
         activeBound = 0;
     }
 
-    int capacity() { return capacity; }
-    int usedSlots() { return usedSlots; }
-    int freeSlots() { return capacity - usedSlots; }
-    int activeBound() { return activeBound; }
+    int capacity() {
+        return capacity;
+    }
+
+    int usedSlots() {
+        return usedSlots;
+    }
+
+    int freeSlots() {
+        return capacity - usedSlots;
+    }
+
+    int activeBound() {
+        return activeBound;
+    }
 
     private void shrinkActiveBound() {
         int slot = activeBound - 1;

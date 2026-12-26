@@ -6,38 +6,52 @@ import java.util.Objects;
 /**
  * Authoritative dual-watermark {@code P_admit} / {@code P_evict} {@code N+3} closed-loop pressure
  * controller ({@code Track L-1a FR-3}):
+ *
  * <ul>
- *   <li>Tracks {@code P_admit = (resident + netNewInflight) / capacity} and
- *       {@code P_evict = resident / capacity}.</li>
+ *   <li>Tracks {@code P_admit = (resident + netNewInflight) / capacity} and {@code P_evict =
+ *       resident / capacity}.
  *   <li>Strictly excludes {@code replacesExistingSlot == true} (COW halo re-bakes / in-place
- *       replacements) from {@code netNewInflight} accounting.</li>
+ *       replacements) from {@code netNewInflight} accounting.
  *   <li>Latches admission pause at {@code P_admit >= 0.85} (or on {@code FAILED_CAPACITY}) and
- *       strictly unlatches ONLY when {@code P_evict <= 0.75 && P_admit < 0.85}.</li>
+ *       strictly unlatches ONLY when {@code P_evict <= 0.75 && P_admit < 0.85}.
  *   <li>Accounts for pending {@code N+3} quarantine slots when sizing coarsen retirements so
  *       retirements land smoothly below {@code 0.75} with {@code 0} {@code P_evict} bang-bang
- *       oscillation cycles.</li>
- *   <li>Paces readmissions by {@code headroom / T_compile} using the observed compile/upload EMA
- *       to prevent post-pause burst stampedes.</li>
+ *       oscillation cycles.
+ *   <li>Paces readmissions by {@code headroom / T_compile} using the observed compile/upload EMA to
+ *       prevent post-pause burst stampedes.
  * </ul>
  */
 public final class DualWatermarkPressureController {
 
     /** Hard admission pause latch threshold ({@code P_admit >= 0.85}). */
     public static final double DEFAULT_PAUSE_ADMIT_THRESHOLD = 0.85;
+
     /** Hard resident utilization threshold required to unlatch pause ({@code P_evict <= 0.75}). */
     public static final double DEFAULT_UNLATCH_EVICT_THRESHOLD = 0.75;
-    /** Hard projected admission utilization ceiling required to unlatch pause ({@code P_admit < 0.85}). */
+
+    /**
+     * Hard projected admission utilization ceiling required to unlatch pause ({@code P_admit <
+     * 0.85}).
+     */
     public static final double DEFAULT_UNLATCH_ADMIT_THRESHOLD = 0.85;
+
     /** Proactive gentle coarsen watermark preventing steady-state pressure from hitting pause. */
     public static final double DEFAULT_PROACTIVE_COARSEN_EVICT = 0.78;
-    /** Target post-quarantine utilization when draining a pause ({@code 0.72 <= 0.75} with margin). */
+
+    /**
+     * Target post-quarantine utilization when draining a pause ({@code 0.72 <= 0.75} with margin).
+     */
     public static final double DEFAULT_PAUSED_TARGET_EVICT = 0.72;
+
     /** Standard GPU deferred-free quarantine depth ({@code N+3} frames). */
     public static final int DEFAULT_QUARANTINE_FRAMES = 3;
+
     /** Default ceiling on net-new slot admissions per frame. */
     public static final int DEFAULT_MAX_NEW_ADMISSIONS_PER_FRAME = 256;
+
     /** Default ceiling on coarsen operations per frame. */
     public static final int DEFAULT_MAX_COARSEN_OPS_PER_FRAME = 64;
+
     /** Minimum {@code T_compile} floor in milliseconds preventing division blowup on cache hits. */
     public static final double DEFAULT_MIN_COMPILE_TIME_MS = 1.0;
 
@@ -51,32 +65,37 @@ public final class DualWatermarkPressureController {
             int quarantineFrames,
             int maxNewAdmissionsPerFrame,
             int maxCoarsenOperationsPerFrame,
-            double minCompileTimeMs
-    ) {
+            double minCompileTimeMs) {
         /** Production default configuration matching Track {@code L-1a} SSOT watermarks. */
-        public static final ControlConfig DEFAULT = new ControlConfig(
-                DEFAULT_PAUSE_ADMIT_THRESHOLD,
-                DEFAULT_UNLATCH_EVICT_THRESHOLD,
-                DEFAULT_UNLATCH_ADMIT_THRESHOLD,
-                DEFAULT_PROACTIVE_COARSEN_EVICT,
-                DEFAULT_PAUSED_TARGET_EVICT,
-                DEFAULT_QUARANTINE_FRAMES,
-                DEFAULT_MAX_NEW_ADMISSIONS_PER_FRAME,
-                DEFAULT_MAX_COARSEN_OPS_PER_FRAME,
-                DEFAULT_MIN_COMPILE_TIME_MS);
+        public static final ControlConfig DEFAULT =
+                new ControlConfig(
+                        DEFAULT_PAUSE_ADMIT_THRESHOLD,
+                        DEFAULT_UNLATCH_EVICT_THRESHOLD,
+                        DEFAULT_UNLATCH_ADMIT_THRESHOLD,
+                        DEFAULT_PROACTIVE_COARSEN_EVICT,
+                        DEFAULT_PAUSED_TARGET_EVICT,
+                        DEFAULT_QUARANTINE_FRAMES,
+                        DEFAULT_MAX_NEW_ADMISSIONS_PER_FRAME,
+                        DEFAULT_MAX_COARSEN_OPS_PER_FRAME,
+                        DEFAULT_MIN_COMPILE_TIME_MS);
 
         public ControlConfig {
-            if (unlatchEvictThreshold <= 0.0 || unlatchEvictThreshold >= pauseAdmitThreshold
+            if (unlatchEvictThreshold <= 0.0
+                    || unlatchEvictThreshold >= pauseAdmitThreshold
                     || pauseAdmitThreshold > 1.0) {
                 throw new IllegalArgumentException(
-                        "Invalid watermarks: unlatchEvict=" + unlatchEvictThreshold
-                                + " pauseAdmit=" + pauseAdmitThreshold);
+                        "Invalid watermarks: unlatchEvict="
+                                + unlatchEvictThreshold
+                                + " pauseAdmit="
+                                + pauseAdmitThreshold);
             }
             if (unlatchAdmitThreshold <= 0.0 || unlatchAdmitThreshold > pauseAdmitThreshold) {
-                throw new IllegalArgumentException("Invalid unlatchAdmitThreshold: " + unlatchAdmitThreshold);
+                throw new IllegalArgumentException(
+                        "Invalid unlatchAdmitThreshold: " + unlatchAdmitThreshold);
             }
             if (quarantineFrames < 0) {
-                throw new IllegalArgumentException("quarantineFrames must be >= 0: " + quarantineFrames);
+                throw new IllegalArgumentException(
+                        "quarantineFrames must be >= 0: " + quarantineFrames);
             }
             if (maxNewAdmissionsPerFrame < 1 || maxCoarsenOperationsPerFrame < 1) {
                 throw new IllegalArgumentException("Per-frame budgets must be >= 1");
@@ -99,9 +118,7 @@ public final class DualWatermarkPressureController {
             boolean allowZoomBoost,
             double pAdmit,
             double pEvict,
-            double compileTimeEmaMs
-    ) {
-    }
+            double compileTimeEmaMs) {}
 
     private final ControlConfig config;
     private boolean admissionPaused;
@@ -141,7 +158,10 @@ public final class DualWatermarkPressureController {
         }
     }
 
-    /** Evaluates one frame's {@link ArenaPressureSnapshot} and emits the authoritative {@link ControlDirective}. */
+    /**
+     * Evaluates one frame's {@link ArenaPressureSnapshot} and emits the authoritative {@link
+     * ControlDirective}.
+     */
     public ControlDirective evaluate(ArenaPressureSnapshot snapshot, int lastFailedCapacityCount) {
         Objects.requireNonNull(snapshot, "snapshot");
         totalFrames++;
@@ -155,9 +175,11 @@ public final class DualWatermarkPressureController {
                 admissionPaused = true;
                 latched = true;
                 pauseLatchCount++;
-                // A bang-bang cycle occurs when pause re-latches within 2 * (N+3) frames of unlatching due to P_evict rebound.
+                // A bang-bang cycle occurs when pause re-latches within 2 * (N+3) frames of
+                // unlatching due to P_evict rebound.
                 if (sawUnlatchWithRecentRelatchWindow
-                        && (snapshot.frameIndex() - lastUnlatchFrame) <= Math.max(2L, config.quarantineFrames() * 2L)
+                        && (snapshot.frameIndex() - lastUnlatchFrame)
+                                <= Math.max(2L, config.quarantineFrames() * 2L)
                         && lastFailedCapacityCount == 0) {
                     bangBangCycleCount++;
                 }
@@ -178,42 +200,57 @@ public final class DualWatermarkPressureController {
             pausedFrames++;
         }
 
-        // N+3 quarantine-aware retirement sizing across ALL 5 GPU arena pools (section, light, biome, voxel, general):
-        // subtract already-retiring slots so we neither over-evict during N+3 lag nor stall on a tighter non-slot pool.
-        int projectedResident = Math.max(0, snapshot.sectionSlotsResident() - snapshot.quarantinePendingSlots());
+        // N+3 quarantine-aware retirement sizing across ALL 5 GPU arena pools (section, light,
+        // biome, voxel, general):
+        // subtract already-retiring slots so we neither over-evict during N+3 lag nor stall on a
+        // tighter non-slot pool.
+        int projectedResident =
+                Math.max(0, snapshot.sectionSlotsResident() - snapshot.quarantinePendingSlots());
         int targetRetireSlots = 0;
         if (admissionPaused) {
-            targetRetireSlots = computeRetireSlotsForTargetRatio(
-                    snapshot, projectedResident, pEvict, config.pausedTargetEvictRatio());
+            targetRetireSlots =
+                    computeRetireSlotsForTargetRatio(
+                            snapshot, projectedResident, pEvict, config.pausedTargetEvictRatio());
         } else if (pEvict > config.proactiveCoarsenEvictThreshold()) {
             proactiveRefinementDamped = true;
-            int needed = computeRetireSlotsForTargetRatio(
-                    snapshot, projectedResident, pEvict, config.unlatchEvictThreshold());
+            int needed =
+                    computeRetireSlotsForTargetRatio(
+                            snapshot, projectedResident, pEvict, config.unlatchEvictThreshold());
             targetRetireSlots = Math.min(config.maxCoarsenOperationsPerFrame(), needed);
         }
         if (proactiveRefinementDamped && pEvict <= config.pausedTargetEvictRatio()) {
             proactiveRefinementDamped = false;
         }
 
-        // Paced readmission: headroom / T_compile bounded across ALL 5 pools to stay strictly below P_admit = 0.85.
-        // Never speculatively admit net-new slots on a frame that is proactively coarsening (prevents self-fighting).
+        // Paced readmission: headroom / T_compile bounded across ALL 5 pools to stay strictly below
+        // P_admit = 0.85.
+        // Never speculatively admit net-new slots on a frame that is proactively coarsening
+        // (prevents self-fighting).
         int maxNewAdmissionSlots = 0;
-        long framesSinceUnlatch = sawUnlatchWithRecentRelatchWindow
-                ? (snapshot.frameIndex() - lastUnlatchFrame)
-                : Long.MAX_VALUE;
-        boolean inPostUnlatchRamp = framesSinceUnlatch >= 0L
-                && framesSinceUnlatch <= Math.max(2L, (config.quarantineFrames() + 1L) * 2L);
+        long framesSinceUnlatch =
+                sawUnlatchWithRecentRelatchWindow
+                        ? (snapshot.frameIndex() - lastUnlatchFrame)
+                        : Long.MAX_VALUE;
+        boolean inPostUnlatchRamp =
+                framesSinceUnlatch >= 0L
+                        && framesSinceUnlatch
+                                <= Math.max(2L, (config.quarantineFrames() + 1L) * 2L);
         if (!admissionPaused && targetRetireSlots == 0) {
-            double rampCeiling = Math.min(config.pauseAdmitThreshold(),
-                    (config.unlatchEvictThreshold() + config.pauseAdmitThreshold()) * 0.5);
+            double rampCeiling =
+                    Math.min(
+                            config.pauseAdmitThreshold(),
+                            (config.unlatchEvictThreshold() + config.pauseAdmitThreshold()) * 0.5);
             double ceilingRatio = inPostUnlatchRamp ? rampCeiling : config.pauseAdmitThreshold();
-            int headroomToWatermark = computeMultiPoolAdmissionHeadroom(snapshot, ceilingRatio, pAdmit);
+            int headroomToWatermark =
+                    computeMultiPoolAdmissionHeadroom(snapshot, ceilingRatio, pAdmit);
             if (headroomToWatermark > 0) {
                 double tCompile = Math.max(config.minCompileTimeMs(), snapshot.compileTimeEmaMs());
-                // Damp post-unlatch readmission across the N+3 settle window to prevent rebound above 0.85.
-                double divisor = inPostUnlatchRamp
-                        ? Math.max(tCompile, Math.max(2.0, config.quarantineFrames() + 1.0))
-                        : Math.max(tCompile, 1.0);
+                // Damp post-unlatch readmission across the N+3 settle window to prevent rebound
+                // above 0.85.
+                double divisor =
+                        inPostUnlatchRamp
+                                ? Math.max(tCompile, Math.max(2.0, config.quarantineFrames() + 1.0))
+                                : Math.max(tCompile, 1.0);
                 int paced = (int) Math.floor(headroomToWatermark / divisor);
                 if (paced == 0 && headroomToWatermark > 0) {
                     paced = 1;
@@ -226,14 +263,18 @@ public final class DualWatermarkPressureController {
             }
         }
 
-        double refineEvictCeiling = Math.min(
-                config.unlatchEvictThreshold(), config.proactiveCoarsenEvictThreshold());
-        boolean allowRefinement = !admissionPaused
-                && targetRetireSlots == 0
-                && maxNewAdmissionSlots > 0
-                && !proactiveRefinementDamped
-                && pEvict < refineEvictCeiling;
-        boolean allowZoomBoost = allowRefinement && !inPostUnlatchRamp && pAdmit < config.proactiveCoarsenEvictThreshold();
+        double refineEvictCeiling =
+                Math.min(config.unlatchEvictThreshold(), config.proactiveCoarsenEvictThreshold());
+        boolean allowRefinement =
+                !admissionPaused
+                        && targetRetireSlots == 0
+                        && maxNewAdmissionSlots > 0
+                        && !proactiveRefinementDamped
+                        && pEvict < refineEvictCeiling;
+        boolean allowZoomBoost =
+                allowRefinement
+                        && !inPostUnlatchRamp
+                        && pAdmit < config.proactiveCoarsenEvictThreshold();
 
         return new ControlDirective(
                 snapshot.frameIndex(),
@@ -262,13 +303,16 @@ public final class DualWatermarkPressureController {
         }
         int lightCap = snapshot.lightGridCapacity();
         if (lightCap > 0) {
-            int projectedLight = Math.max(0, snapshot.lightGridResident() - snapshot.quarantinePendingSlots());
+            int projectedLight =
+                    Math.max(0, snapshot.lightGridResident() - snapshot.quarantinePendingSlots());
             int lightTarget = (int) Math.floor(lightCap * targetRatio);
             needed = Math.max(needed, projectedLight - lightTarget);
         }
         int biomeCap = snapshot.biomePaletteCapacity();
         if (biomeCap > 0) {
-            int projectedBiome = Math.max(0, snapshot.biomePaletteResident() - snapshot.quarantinePendingSlots());
+            int projectedBiome =
+                    Math.max(
+                            0, snapshot.biomePaletteResident() - snapshot.quarantinePendingSlots());
             int biomeTarget = (int) Math.floor(biomeCap * targetRatio);
             needed = Math.max(needed, projectedBiome - biomeTarget);
         }
@@ -277,7 +321,11 @@ public final class DualWatermarkPressureController {
             double keepFraction = (double) projectedResidentSlots / (double) curResident;
             double projectedPEvict = pEvict * keepFraction;
             if (projectedPEvict > targetRatio) {
-                int proportional = (int) Math.ceil(projectedResidentSlots * (1.0 - (targetRatio / projectedPEvict)));
+                int proportional =
+                        (int)
+                                Math.ceil(
+                                        projectedResidentSlots
+                                                * (1.0 - (targetRatio / projectedPEvict)));
                 needed = Math.max(needed, proportional);
             }
         }
@@ -285,9 +333,7 @@ public final class DualWatermarkPressureController {
     }
 
     private static int computeMultiPoolAdmissionHeadroom(
-            ArenaPressureSnapshot snapshot,
-            double ceilingRatio,
-            double pAdmit) {
+            ArenaPressureSnapshot snapshot, double ceilingRatio, double pAdmit) {
         if (pAdmit >= ceilingRatio) {
             return 0;
         }
@@ -312,7 +358,10 @@ public final class DualWatermarkPressureController {
         return Math.max(0, headroom);
     }
 
-    /** Counts strictly net-new upload tickets (excluding {@code replacesExistingSlot == true} COW re-bakes). */
+    /**
+     * Counts strictly net-new upload tickets (excluding {@code replacesExistingSlot == true} COW
+     * re-bakes).
+     */
     public static int countNetNewInflightSlots(List<UploadTicket> tickets) {
         if (tickets == null || tickets.isEmpty()) {
             return 0;
@@ -326,7 +375,10 @@ public final class DualWatermarkPressureController {
         return count;
     }
 
-    /** Sums estimated Stream-0 voxel quads strictly across net-new tickets (excluding COW replacements). */
+    /**
+     * Sums estimated Stream-0 voxel quads strictly across net-new tickets (excluding COW
+     * replacements).
+     */
     public static long sumNetNewInflightVoxelQuads(List<UploadTicket> tickets) {
         if (tickets == null || tickets.isEmpty()) {
             return 0L;
@@ -340,7 +392,10 @@ public final class DualWatermarkPressureController {
         return sum;
     }
 
-    /** Sums estimated Stream-1 general quads strictly across net-new tickets (excluding COW replacements). */
+    /**
+     * Sums estimated Stream-1 general quads strictly across net-new tickets (excluding COW
+     * replacements).
+     */
     public static long sumNetNewInflightGeneralQuads(List<UploadTicket> tickets) {
         if (tickets == null || tickets.isEmpty()) {
             return 0L;

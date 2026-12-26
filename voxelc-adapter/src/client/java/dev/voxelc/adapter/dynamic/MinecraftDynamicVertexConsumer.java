@@ -2,16 +2,16 @@ package dev.voxelc.adapter.dynamic;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
-
 import java.util.Objects;
 
 /**
  * Minecraft 26.3 {@link VertexConsumer} adapter streaming camera-relative dynamic vertices into
  * {@link DynamicVertexConsumer} (80B {@code GeneralQuad}s in Stream 2's triple-buffered ring).
  *
- * <p>Because Minecraft's {@link VertexConsumer} begins each vertex with {@link #addVertex(float, float, float)}
- * and supplies color/UV/overlay/light attributes afterwards, this adapter buffers the active vertex
- * and commits it on the next {@link #addVertex(float, float, float)} or {@link #flushPendingVertex()}.
+ * <p>Because Minecraft's {@link VertexConsumer} begins each vertex with {@link #addVertex(float,
+ * float, float)} and supplies color/UV/overlay/light attributes afterwards, this adapter buffers
+ * the active vertex and commits it on the next {@link #addVertex(float, float, float)} or {@link
+ * #flushPendingVertex()}.
  *
  * <p>Optionally tees every call to a vanilla {@code delegate} (used when {@code F10} Diff Heatmap
  * or non-suppressed overlay mode is active).
@@ -47,7 +47,8 @@ public final class MinecraftDynamicVertexConsumer implements VertexConsumer {
     }
 
     /**
-     * Creates a Minecraft {@link VertexConsumer} wrapping an existing {@link DynamicVertexConsumer}.
+     * Creates a Minecraft {@link VertexConsumer} wrapping an existing {@link
+     * DynamicVertexConsumer}.
      *
      * @param target underlying pooled 4-vertex quad accumulator
      */
@@ -59,14 +60,15 @@ public final class MinecraftDynamicVertexConsumer implements VertexConsumer {
      * Flushes any pending vertex from the previous batch and reconfigures this consumer for a new
      * batch of dynamic quads.
      *
-     * @param renderLayer       {@code 0=OPAQUE, 1=CUTOUT, 2=TRANSLUCENT}
-     * @param alphaCutoffMode   {@code 0..3}
-     * @param doubleSided       double-sided flag
-     * @param disableDirShade   disable directional shading flag
-     * @param textureSlot       bindless texture slot ({@code 0 = uBlockAtlas})
-     * @param depthBiasTier     depth bias tier in {@code [0, 15]}
+     * @param renderLayer {@code 0=OPAQUE, 1=CUTOUT, 2=TRANSLUCENT}
+     * @param alphaCutoffMode {@code 0..3}
+     * @param doubleSided double-sided flag
+     * @param disableDirShade disable directional shading flag
+     * @param textureSlot bindless texture slot ({@code 0 = uBlockAtlas})
+     * @param depthBiasTier depth bias tier in {@code [0, 15]}
      * @param extraOverlayFlags additional overlay flag bits
-     * @param vanillaDelegate   optional vanilla consumer to tee vertices to ({@code null} when suppressed)
+     * @param vanillaDelegate optional vanilla consumer to tee vertices to ({@code null} when
+     *     suppressed)
      * @return {@code this}
      */
     public MinecraftDynamicVertexConsumer beginBatch(
@@ -79,8 +81,15 @@ public final class MinecraftDynamicVertexConsumer implements VertexConsumer {
             int extraOverlayFlags,
             VertexConsumer vanillaDelegate) {
         return beginBatch(
-                renderLayer, alphaCutoffMode, doubleSided, disableDirShade,
-                textureSlot, depthBiasTier, extraOverlayFlags, false, vanillaDelegate);
+                renderLayer,
+                alphaCutoffMode,
+                doubleSided,
+                disableDirShade,
+                textureSlot,
+                depthBiasTier,
+                extraOverlayFlags,
+                false,
+                vanillaDelegate);
     }
 
     /**
@@ -119,10 +128,17 @@ public final class MinecraftDynamicVertexConsumer implements VertexConsumer {
     public void flushPendingVertex() {
         if (hasPendingVertex) {
             target.addVertex(
-                    curX, curY, curZ,
-                    curR, curG, curB, curA,
-                    curU, curV,
-                    curOverlayU, curOverlayV,
+                    curX,
+                    curY,
+                    curZ,
+                    curR,
+                    curG,
+                    curB,
+                    curA,
+                    curU,
+                    curV,
+                    curOverlayU,
+                    curOverlayV,
                     forceFullBright ? 15 : curBlockLight,
                     forceFullBright ? 15 : curSkyLight);
             hasPendingVertex = false;

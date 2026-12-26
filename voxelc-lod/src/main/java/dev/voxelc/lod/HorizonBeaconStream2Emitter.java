@@ -14,14 +14,15 @@ import java.util.Objects;
 /**
  * Pure-Java {@code GOAL-5} sparse horizon beacon extractor &amp; camera-facing dynamic Stream-2
  * beam emitter ({@code Track U3.1 FR-5}):
+ *
  * <ul>
- *   <li>Detects sky-unobstructed {@link BlockStateFlagBit#BEACON_EMITTER} blocks inside
- *       {@code 16^3} chunk sections and inherits topmost stained glass tint above the emitter.</li>
- *   <li>Deduplicates by {@code (worldX, worldZ)} keeping highest Y and enforces the sparse
- *       {@link VclodV5Codec#MAX_PAGE_BEACONS} ({@code <= 8}) per-{@code 256 m} page ceiling.</li>
- *   <li>Emits translucent emissive camera-facing billboard quads directly into Stream 2
- *       {@link DynamicQuadSink} from {@code worldY + 1} to {@link #MAX_BEACON_TOP_Y} ({@code Y = 320})
- *       outside live {@code LOD 0} radius, retiring noisy static {@code MacroCard16} beacons.</li>
+ *   <li>Detects sky-unobstructed {@link BlockStateFlagBit#BEACON_EMITTER} blocks inside {@code
+ *       16^3} chunk sections and inherits topmost stained glass tint above the emitter.
+ *   <li>Deduplicates by {@code (worldX, worldZ)} keeping highest Y and enforces the sparse {@link
+ *       VclodV5Codec#MAX_PAGE_BEACONS} ({@code <= 8}) per-{@code 256 m} page ceiling.
+ *   <li>Emits translucent emissive camera-facing billboard quads directly into Stream 2 {@link
+ *       DynamicQuadSink} from {@code worldY + 1} to {@link #MAX_BEACON_TOP_Y} ({@code Y = 320})
+ *       outside live {@code LOD 0} radius, retiring noisy static {@code MacroCard16} beacons.
  * </ul>
  */
 public final class HorizonBeaconStream2Emitter {
@@ -29,14 +30,19 @@ public final class HorizonBeaconStream2Emitter {
     /** Maximum beam world Y ceiling ({@code Overworld Y = 320}). */
     public static final float MAX_BEACON_TOP_Y = 320.0f;
 
-    /** Minimum horizontal margin inside {@code liveRadiusBlocks} before skipping vanilla-handled beacons. */
+    /**
+     * Minimum horizontal margin inside {@code liveRadiusBlocks} before skipping vanilla-handled
+     * beacons.
+     */
     private static final double LIVE_OVERLAP_MARGIN_BLOCKS = 4.0;
 
-    /** Maximum horizon beacons emitted into Stream 2 per frame (bounding per-frame dynamic quad cost). */
+    /**
+     * Maximum horizon beacons emitted into Stream 2 per frame (bounding per-frame dynamic quad
+     * cost).
+     */
     public static final int MAX_FRAME_BEAM_QUADS = 64;
 
-    private HorizonBeaconStream2Emitter() {
-    }
+    private HorizonBeaconStream2Emitter() {}
 
     /**
      * Scans interior {@code [0..15]^3} of {@code snapshot} for sky-unobstructed beacon blocks,
@@ -59,11 +65,17 @@ public final class HorizonBeaconStream2Emitter {
             for (int z = 0; z < 16; z++) {
                 int rowBase = yBase + (z + 1) * VoxelSectionSnapshot.HALO_DIM + 1;
                 for (int x = 0; x < 16; x++) {
-                    int sid = haloStates != null ? haloStates[rowBase + x] : snapshot.blockStateId(x, y, z);
-                    if (sid <= 0 || !BlockStateFlagBit.BEACON_EMITTER.isSet(descriptors.flags(sid))) {
+                    int sid =
+                            haloStates != null
+                                    ? haloStates[rowBase + x]
+                                    : snapshot.blockStateId(x, y, z);
+                    if (sid <= 0
+                            || !BlockStateFlagBit.BEACON_EMITTER.isSet(descriptors.flags(sid))) {
                         continue;
                     }
-                    int beamRgb = resolveSkyUnobstructedBeamRgb(snapshot, haloStates, descriptors, x, y, z);
+                    int beamRgb =
+                            resolveSkyUnobstructedBeamRgb(
+                                    snapshot, haloStates, descriptors, x, y, z);
                     if (beamRgb == 0) {
                         continue;
                     }
@@ -80,7 +92,9 @@ public final class HorizonBeaconStream2Emitter {
         return found != null ? List.copyOf(found) : List.of();
     }
 
-    /** Returns opaque beam {@code ARGB} ({@code 0xFFRRGGBB}), or {@code 0} when blocked from sky. */
+    /**
+     * Returns opaque beam {@code ARGB} ({@code 0xFFRRGGBB}), or {@code 0} when blocked from sky.
+     */
     private static int resolveSkyUnobstructedBeamRgb(
             VoxelSectionView snapshot,
             int[] haloStates,
@@ -94,9 +108,13 @@ public final class HorizonBeaconStream2Emitter {
         }
         int tintArgb = 0xFFFFFFFF;
         for (int ay = y + 1; ay < 16; ay++) {
-            int aboveSid = haloStates != null
-                    ? haloStates[(ay + 1) * VoxelSectionSnapshot.HALO_SLICE + (z + 1) * VoxelSectionSnapshot.HALO_DIM + (x + 1)]
-                    : snapshot.blockStateId(x, ay, z);
+            int aboveSid =
+                    haloStates != null
+                            ? haloStates[
+                                    (ay + 1) * VoxelSectionSnapshot.HALO_SLICE
+                                            + (z + 1) * VoxelSectionSnapshot.HALO_DIM
+                                            + (x + 1)]
+                            : snapshot.blockStateId(x, ay, z);
             if (aboveSid <= 0) {
                 continue;
             }
@@ -112,22 +130,31 @@ public final class HorizonBeaconStream2Emitter {
                 return 0;
             }
         }
-        int haloTopSid = haloStates != null
-                ? haloStates[17 * VoxelSectionSnapshot.HALO_SLICE + (z + 1) * VoxelSectionSnapshot.HALO_DIM + (x + 1)]
-                : snapshot.blockStateId(x, 16, z);
-        if (haloTopSid > 0 && BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(descriptors.flags(haloTopSid))) {
+        int haloTopSid =
+                haloStates != null
+                        ? haloStates[
+                                17 * VoxelSectionSnapshot.HALO_SLICE
+                                        + (z + 1) * VoxelSectionSnapshot.HALO_DIM
+                                        + (x + 1)]
+                        : snapshot.blockStateId(x, 16, z);
+        if (haloTopSid > 0
+                && BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(descriptors.flags(haloTopSid))) {
             return 0;
         }
         return tintArgb;
     }
 
-    /** Deduplicates beacons by {@code (worldX, worldZ)} keeping highest Y, capped at {@code maxCount}. */
+    /**
+     * Deduplicates beacons by {@code (worldX, worldZ)} keeping highest Y, capped at {@code
+     * maxCount}.
+     */
     public static List<VclodV5Codec.PageBeacon> deduplicateAndCapBeacons(
             List<VclodV5Codec.PageBeacon> input, int maxCount) {
         if (input == null || input.isEmpty() || maxCount <= 0) {
             return List.of();
         }
-        Map<Long, VclodV5Codec.PageBeacon> byCol = new LinkedHashMap<>(Math.min(maxCount, input.size()));
+        Map<Long, VclodV5Codec.PageBeacon> byCol =
+                new LinkedHashMap<>(Math.min(maxCount, input.size()));
         for (VclodV5Codec.PageBeacon b : input) {
             if (b == null) {
                 continue;
@@ -163,17 +190,21 @@ public final class HorizonBeaconStream2Emitter {
         }
         double minDist = Math.max(0.0, liveRadiusBlocks - LIVE_OVERLAP_MARGIN_BLOCKS);
         double minDistSq = minDist * minDist;
-        double maxDistSq = maxHorizonMeters > 0.0 ? maxHorizonMeters * maxHorizonMeters : Double.POSITIVE_INFINITY;
-        int packedMeta = GeneralQuadLayout.packMeta(
-                GeneralQuadLayout.LAYER_TRANSLUCENT,
-                GeneralQuadLayout.ALPHA_CUTOFF_NONE,
-                true,
-                true,
-                false,
-                true,
-                GeneralQuadLayout.NORMAL_DIR_HINT_OCT16,
-                false,
-                0);
+        double maxDistSq =
+                maxHorizonMeters > 0.0
+                        ? maxHorizonMeters * maxHorizonMeters
+                        : Double.POSITIVE_INFINITY;
+        int packedMeta =
+                GeneralQuadLayout.packMeta(
+                        GeneralQuadLayout.LAYER_TRANSLUCENT,
+                        GeneralQuadLayout.ALPHA_CUTOFF_NONE,
+                        true,
+                        true,
+                        false,
+                        true,
+                        GeneralQuadLayout.NORMAL_DIR_HINT_OCT16,
+                        false,
+                        0);
         int packedLight = GeneralQuadLayout.packBlockSkyLightAndOct16(15, 15, 0, 0);
 
         int emitted = 0;
@@ -204,14 +235,31 @@ public final class HorizonBeaconStream2Emitter {
             float uz = pz * (halfW * 2.0f);
 
             int rgb = b.rgb();
-            int packedRgba = GeneralQuadLayout.packRgba8(
-                    (rgb >>> 16) & 0xFF, (rgb >>> 8) & 0xFF, rgb & 0xFF, 0xB0);
-            int slot = quadSink.appendQuadRaw(
-                    ox, oy, oz, packedMeta,
-                    ux, 0.0f, uz, packedRgba,
-                    0.0f, height, 0.0f, packedLight,
-                    whiteU, whiteV, 0.0f, 0.0f, 0.0f, 0.0f,
-                    0, 0);
+            int packedRgba =
+                    GeneralQuadLayout.packRgba8(
+                            (rgb >>> 16) & 0xFF, (rgb >>> 8) & 0xFF, rgb & 0xFF, 0xB0);
+            int slot =
+                    quadSink.appendQuadRaw(
+                            ox,
+                            oy,
+                            oz,
+                            packedMeta,
+                            ux,
+                            0.0f,
+                            uz,
+                            packedRgba,
+                            0.0f,
+                            height,
+                            0.0f,
+                            packedLight,
+                            whiteU,
+                            whiteV,
+                            0.0f,
+                            0.0f,
+                            0.0f,
+                            0.0f,
+                            0,
+                            0);
             if (slot < 0) {
                 break;
             }

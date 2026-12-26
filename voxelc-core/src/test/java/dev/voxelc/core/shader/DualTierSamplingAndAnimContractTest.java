@@ -1,5 +1,9 @@
 package dev.voxelc.core.shader;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
@@ -9,11 +13,6 @@ import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.compiler.inspect.SpirvInspector;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.testutil.SpirvTestAssertions;
-import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
-
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -21,15 +20,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 
 /**
- * Verifies Phase 2 Dual-Tier Slang sampling helpers ({@code sampleTieredColor*} /
- * {@code sampleTieredAlpha*}), {@code ANIM_FLAG_LAYER_MODE} interpolation, {@code Sampler2DArray}
- * SPIR-V 1.5 image emission, and single-call shading (zero double-inlining).
+ * Verifies Phase 2 Dual-Tier Slang sampling helpers ({@code sampleTieredColor*} / {@code
+ * sampleTieredAlpha*}), {@code ANIM_FLAG_LAYER_MODE} interpolation, {@code Sampler2DArray} SPIR-V
+ * 1.5 image emission, and single-call shading (zero double-inlining).
  */
 @Tag("contract")
 final class DualTierSamplingAndAnimContractTest {
@@ -54,26 +53,35 @@ final class DualTierSamplingAndAnimContractTest {
     @Test
     void blitVoxelBlitGeneralAndTranslucentEmitBoth2DAnd2DArrayImageTypes() {
         String[][] passes = {
-                {"passes/blit_voxel", "blitVoxelMain"},
-                {"passes/blit_general", "blitGeneralMain"},
-                {"passes/raster_translucent", "rasterTranslucentMain"}
+            {"passes/blit_voxel", "blitVoxelMain"},
+            {"passes/blit_general", "blitGeneralMain"},
+            {"passes/raster_translucent", "rasterTranslucentMain"}
         };
         for (String[] pass : passes) {
-            CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
-                    pass[0], pass[1], ShaderStage.COMPUTE, ShaderCompileOptions.spirv15(Map.of())));
+            CompiledArtifact compiled =
+                    compiler.compile(
+                            CompileRequest.classpath(
+                                    pass[0],
+                                    pass[1],
+                                    ShaderStage.COMPUTE,
+                                    ShaderCompileOptions.spirv15(Map.of())));
             byte[] spirv = compiled.bytecode();
             SpirvTestAssertions.assertValidSpirv(spirv);
             SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
-            assertTrue(hasOpTypeImage2D(spirv, true),
+            assertTrue(
+                    hasOpTypeImage2D(spirv, true),
                     pass[0] + " must emit OpTypeImage Dim=2D Arrayed=1 for Tier A g_ColorArrays");
-            assertTrue(hasOpTypeImage2D(spirv, false),
-                    pass[0] + " must emit OpTypeImage Dim=2D Arrayed=0 for Tier B g_Textures/uBlockAtlas");
+            assertTrue(
+                    hasOpTypeImage2D(spirv, false),
+                    pass[0]
+                            + " must emit OpTypeImage Dim=2D Arrayed=0 for Tier B g_Textures/uBlockAtlas");
         }
     }
 
     @Test
     void alphaTieredSamplingAndLayerModeAnimHelpersCompileCleanlyToSpirv15() {
-        String probe = """
+        String probe =
+                """
                 import common.v2_types;
                 import common.material_eval;
 
@@ -103,115 +111,175 @@ final class DualTierSamplingAndAnimContractTest {
                     uOut[0] = a0 + a1 + a2;
                 }
                 """;
-        CompiledArtifact compiled = compiler.compile(CompileRequest.inline(
-                "probe_alpha_tier", probe, "probeAlphaMain",
-                ShaderStage.COMPUTE, ShaderCompileOptions.spirv15(Map.of())));
+        CompiledArtifact compiled =
+                compiler.compile(
+                        CompileRequest.inline(
+                                "probe_alpha_tier",
+                                probe,
+                                "probeAlphaMain",
+                                ShaderStage.COMPUTE,
+                                ShaderCompileOptions.spirv15(Map.of())));
         SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
         assertTrue(hasOpTypeImage2D(compiled.bytecode(), true));
     }
 
     @Test
-    void generalAndTranslucentShadersInvokeShadeCoreExactlyOnceToPreventDoubleInlining() throws IOException {
-        String blitGeneral = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_general.slang"),
-                StandardCharsets.UTF_8);
-        String translucent = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_translucent.slang"),
-                StandardCharsets.UTF_8);
-        String bindlessBindings = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/bindless_bindings.slang"),
-                StandardCharsets.UTF_8);
-        assertEquals(1, countOccurrences(blitGeneral, "shadeGeneralQuadPixelCore("),
+    void generalAndTranslucentShadersInvokeShadeCoreExactlyOnceToPreventDoubleInlining()
+            throws IOException {
+        String blitGeneral =
+                Files.readString(
+                        Path.of(
+                                "src/main/resources/assets/voxelc/shaders/passes/blit_general.slang"),
+                        StandardCharsets.UTF_8);
+        String translucent =
+                Files.readString(
+                        Path.of(
+                                "src/main/resources/assets/voxelc/shaders/passes/raster_translucent.slang"),
+                        StandardCharsets.UTF_8);
+        String bindlessBindings =
+                Files.readString(
+                        Path.of(
+                                "src/main/resources/assets/voxelc/shaders/common/bindless_bindings.slang"),
+                        StandardCharsets.UTF_8);
+        assertEquals(
+                1,
+                countOccurrences(blitGeneral, "shadeGeneralQuadPixelCore("),
                 "blit_general.slang must invoke shadeGeneralQuadPixelCore exactly once");
-        assertEquals(1, countOccurrences(translucent, "shadeGeneralQuadPixelCore("),
+        assertEquals(
+                1,
+                countOccurrences(translucent, "shadeGeneralQuadPixelCore("),
                 "raster_translucent.slang must invoke shadeGeneralQuadPixelCore exactly once");
-        assertTrue(bindlessBindings.contains("isTierBHandle(texHandleOrSlot)"),
+        assertTrue(
+                bindlessBindings.contains("isTierBHandle(texHandleOrSlot)"),
                 "BindlessAlbedoSampler must separate Tier B quadLocalUv from Tier A cropped texUv");
-        assertTrue(blitGeneral.contains("BindlessAlbedoSampler<TieredBindlessMode>"),
+        assertTrue(
+                blitGeneral.contains("BindlessAlbedoSampler<TieredBindlessMode>"),
                 "blit_general.slang must use shared BindlessAlbedoSampler<TieredBindlessMode>");
-        assertTrue(translucent.contains("BindlessAlbedoSampler<TieredBindlessMode>"),
+        assertTrue(
+                translucent.contains("BindlessAlbedoSampler<TieredBindlessMode>"),
                 "raster_translucent.slang must use shared BindlessAlbedoSampler<TieredBindlessMode>");
     }
 
     @Test
     void skyAndCloudsAvoidsNanSpirvPowUbAndUnnecessaryTerrainWrites() throws IOException {
-        String sky = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/passes/sky_and_clouds.slang"),
-                StandardCharsets.UTF_8);
-        assertFalse(sky.contains("normalize(cross(orthoAxis, dir))"),
+        String sky =
+                Files.readString(
+                        Path.of(
+                                "src/main/resources/assets/voxelc/shaders/passes/sky_and_clouds.slang"),
+                        StandardCharsets.UTF_8);
+        assertFalse(
+                sky.contains("normalize(cross(orthoAxis, dir))"),
                 "sampleCelestialBillboard must check cross length before normalizing");
-        assertTrue(sky.contains("abs(dir.x) < 0.9"),
+        assertTrue(
+                sky.contains("abs(dir.x) < 0.9"),
                 "sampleCelestialBillboard must use two-axis orthogonal fallback");
-        assertFalse(sky.contains("float3(1e-5, 0.0, 0.0)"),
+        assertFalse(
+                sky.contains("float3(1e-5, 0.0, 0.0)"),
                 "evaluateOverworldSky must not add 1e-5 bias to rd.xz before normalize");
-        assertTrue(sky.contains("azim > 1e-5 && elev > 1e-5"),
+        assertTrue(
+                sky.contains("azim > 1e-5 && elev > 1e-5"),
                 "evaluateOverworldSky must guard Pow(0, y) UB");
-        assertFalse(sky.contains("isSky ? float4(0.0, 0.0, 0.0, 0.0) : uOutColor[tid.xy]"),
+        assertFalse(
+                sky.contains("isSky ? float4(0.0, 0.0, 0.0, 0.0) : uOutColor[tid.xy]"),
                 "Terrain pixels must defer uOutColor read/write until cloud.a > 0.001");
 
-        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
-                "passes/sky_and_clouds", "skyAndCloudsMain",
-                ShaderStage.COMPUTE, ShaderCompileOptions.spirv15(Map.of())));
+        CompiledArtifact compiled =
+                compiler.compile(
+                        CompileRequest.classpath(
+                                "passes/sky_and_clouds",
+                                "skyAndCloudsMain",
+                                ShaderStage.COMPUTE,
+                                ShaderCompileOptions.spirv15(Map.of())));
         SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
     }
 
     @Test
-    void cutoutPassesResolveStaticTierBBindlessSlotViaMaterialsWithStaticBindlessEnabled() throws IOException {
-        ShaderCompileOptions staticBindlessOn = ShaderCompileOptions.spirv15(Map.of(
-                "ENABLE_STATIC_BINDLESS", "1",
-                "ENABLE_CUTOUT_ALPHA_MASK", "0"));
-        ShaderCompileOptions staticBindlessDefault = ShaderCompileOptions.spirv15(Map.of(
-                "ENABLE_STATIC_BINDLESS", "1"));
+    void cutoutPassesResolveStaticTierBBindlessSlotViaMaterialsWithStaticBindlessEnabled()
+            throws IOException {
+        ShaderCompileOptions staticBindlessOn =
+                ShaderCompileOptions.spirv15(
+                        Map.of(
+                                "ENABLE_STATIC_BINDLESS", "1",
+                                "ENABLE_CUTOUT_ALPHA_MASK", "0"));
+        ShaderCompileOptions staticBindlessDefault =
+                ShaderCompileOptions.spirv15(Map.of("ENABLE_STATIC_BINDLESS", "1"));
 
         String[][] passes = {
-                {"passes/quad_setup_general", "rasterMicroCutoutMain"},
-                {"passes/raster_larrabee", "rasterLarrabeeCutoutMain"}
+            {"passes/quad_setup_general", "rasterMicroCutoutMain"},
+            {"passes/raster_larrabee", "rasterLarrabeeCutoutMain"}
         };
         for (String[] pass : passes) {
-            for (ShaderCompileOptions opts : new ShaderCompileOptions[]{staticBindlessDefault, staticBindlessOn}) {
-                CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
-                        pass[0], pass[1], ShaderStage.COMPUTE, opts));
+            for (ShaderCompileOptions opts :
+                    new ShaderCompileOptions[] {staticBindlessDefault, staticBindlessOn}) {
+                CompiledArtifact compiled =
+                        compiler.compile(
+                                CompileRequest.classpath(
+                                        pass[0], pass[1], ShaderStage.COMPUTE, opts));
                 byte[] spirv = compiled.bytecode();
                 SpirvTestAssertions.assertValidSpirv(spirv);
                 SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
                 ShaderReflection reflection = SpirvInspector.inspect(spirv);
-                boolean hasMaterials = reflection.bindings().stream()
-                        .anyMatch(b -> b.set() == 0 && b.binding() == 12 && "uMaterials".equals(b.name()));
-                boolean hasBindlessTextures = reflection.bindings().stream()
-                        .anyMatch(b -> b.set() == 2 && b.binding() == 0 && "g_Textures".equals(b.name()));
-                assertTrue(hasMaterials,
-                        pass[0] + " with ENABLE_STATIC_BINDLESS=1 must reference uMaterials (0:12) for Tier B cutout slot resolution");
-                assertTrue(hasBindlessTextures,
+                boolean hasMaterials =
+                        reflection.bindings().stream()
+                                .anyMatch(b ->
+                                        b.set() == 0
+                                                && b.binding() == 12
+                                                && "uMaterials".equals(b.name()));
+                boolean hasBindlessTextures =
+                        reflection.bindings().stream()
+                                .anyMatch(b ->
+                                        b.set() == 2
+                                                && b.binding() == 0
+                                                && "g_Textures".equals(b.name()));
+                assertTrue(
+                        hasMaterials,
+                        pass[0]
+                                + " with ENABLE_STATIC_BINDLESS=1 must reference uMaterials (0:12) for Tier B cutout slot resolution");
+                assertTrue(
+                        hasBindlessTextures,
                         pass[0] + " with ENABLE_STATIC_BINDLESS=1 must reference g_Textures (2:0)");
             }
         }
 
-        String quadSetupGeneral = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup_general.slang"),
-                StandardCharsets.UTF_8);
-        String bindlessBindings = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/bindless_bindings.slang"),
-                StandardCharsets.UTF_8);
-        String rasterLarrabee = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_larrabee.slang"),
-                StandardCharsets.UTF_8);
-        assertTrue(quadSetupGeneral.contains("StaticCutoutAlphaSampler(mat)")
-                        && bindlessBindings.contains("kEnableStaticBindless != 0u || !isTierBHandle(mat.colorTexHandle)")
+        String quadSetupGeneral =
+                Files.readString(
+                        Path.of(
+                                "src/main/resources/assets/voxelc/shaders/passes/quad_setup_general.slang"),
+                        StandardCharsets.UTF_8);
+        String bindlessBindings =
+                Files.readString(
+                        Path.of(
+                                "src/main/resources/assets/voxelc/shaders/common/bindless_bindings.slang"),
+                        StandardCharsets.UTF_8);
+        String rasterLarrabee =
+                Files.readString(
+                        Path.of(
+                                "src/main/resources/assets/voxelc/shaders/passes/raster_larrabee.slang"),
+                        StandardCharsets.UTF_8);
+        assertTrue(
+                quadSetupGeneral.contains("StaticCutoutAlphaSampler(mat)")
+                        && bindlessBindings.contains(
+                                "kEnableStaticBindless != 0u || !isTierBHandle(mat.colorTexHandle)")
                         && bindlessBindings.contains("sampleTieredAlphaGrad("),
                 "rasterMicroCutoutMain in quad_setup_general.slang must resolve static Tier A/B cutout handles via StaticCutoutAlphaSampler when kEnableStaticBindless != 0u");
-        assertTrue(rasterLarrabee.contains("kEnableStaticBindless != 0u || !isTierBHandle(mat.colorTexHandle)")
+        assertTrue(
+                rasterLarrabee.contains(
+                                "kEnableStaticBindless != 0u || !isTierBHandle(mat.colorTexHandle)")
                         && rasterLarrabee.contains("sampleTieredAlphaGrad("),
                 "raster_larrabee.slang must resolve static Tier A/B cutout handles via uMaterials and sampleTieredAlphaGrad");
     }
 
     @Test
     void dynamicAnimFrameUsesUint2OffsetsForSubnormalSafety() throws IOException {
-        String types = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/v2_types.slang"),
-                StandardCharsets.UTF_8);
-        assertTrue(types.contains("public uint2 uvOffsetA;"),
+        String types =
+                Files.readString(
+                        Path.of("src/main/resources/assets/voxelc/shaders/common/v2_types.slang"),
+                        StandardCharsets.UTF_8);
+        assertTrue(
+                types.contains("public uint2 uvOffsetA;"),
                 "DynamicAnimFrame.uvOffsetA must be uint2 to avoid IEEE-754 subnormal FTZ");
-        assertTrue(types.contains("public uint2 uvOffsetB;"),
+        assertTrue(
+                types.contains("public uint2 uvOffsetB;"),
                 "DynamicAnimFrame.uvOffsetB must be uint2 to avoid IEEE-754 subnormal FTZ");
     }
 

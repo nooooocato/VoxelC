@@ -4,18 +4,21 @@ import java.util.Arrays;
 import java.util.Objects;
 
 /**
- * Standalone thread-safe Finite State Machine governing Dev-Only World/LOD Streaming Freeze
- * ({@code FR-2}).
+ * Standalone thread-safe Finite State Machine governing Dev-Only World/LOD Streaming Freeze ({@code
+ * FR-2}).
  *
- * <p>Hot-path checks ({@link #isFrozen()}, {@link #isReconcilePending()}) read a single
- * {@code volatile} {@link Mode} field with zero locking and zero heap allocation. Cold control
- * transitions ({@link #freeze}, {@link #unfreeze}, {@link #consumeReconcilePending},
- * {@link #recordDeferredUnload}, {@link #drainDeferredUnloads}, {@link #reset}) synchronize
- * cleanly between HTTP/hotkey control threads and the Render Thread.
+ * <p>Hot-path checks ({@link #isFrozen()}, {@link #isReconcilePending()}) read a single {@code
+ * volatile} {@link Mode} field with zero locking and zero heap allocation. Cold control transitions
+ * ({@link #freeze}, {@link #unfreeze}, {@link #consumeReconcilePending}, {@link
+ * #recordDeferredUnload}, {@link #drainDeferredUnloads}, {@link #reset}) synchronize cleanly
+ * between HTTP/hotkey control threads and the Render Thread.
  */
 public final class StreamingFreezeState {
 
-    /** Maximum individual chunk columns queued before falling back to full retention sweep on unfreeze. */
+    /**
+     * Maximum individual chunk columns queued before falling back to full retention sweep on
+     * unfreeze.
+     */
     public static final int MAX_DEFERRED_UNLOADS = 4096;
 
     /** Authoritative lifecycle mode of the streaming freeze controller. */
@@ -25,7 +28,10 @@ public final class StreamingFreezeState {
         RECONCILING
     }
 
-    /** Callback receiving deferred unloaded chunk coordinates {@code (cx, cz)} during reconciliation. */
+    /**
+     * Callback receiving deferred unloaded chunk coordinates {@code (cx, cz)} during
+     * reconciliation.
+     */
     @FunctionalInterface
     public interface DeferredUnloadConsumer {
         void accept(int chunkX, int chunkZ);
@@ -51,7 +57,10 @@ public final class StreamingFreezeState {
         return mode == Mode.FROZEN;
     }
 
-    /** Returns {@code true} when unfreeze was requested and ring/residency reconciliation is pending. */
+    /**
+     * Returns {@code true} when unfreeze was requested and ring/residency reconciliation is
+     * pending.
+     */
     public boolean isReconcilePending() {
         return mode == Mode.RECONCILING;
     }
@@ -87,7 +96,8 @@ public final class StreamingFreezeState {
     /**
      * Transitions {@code LIVE/RECONCILING -> FROZEN} and locks the Clipmap/streaming origin.
      *
-     * @return {@code true} if state transitioned into {@link Mode#FROZEN}; {@code false} if already frozen
+     * @return {@code true} if state transitioned into {@link Mode#FROZEN}; {@code false} if already
+     *     frozen
      */
     public synchronized boolean freeze(double x, double y, double z, long frameIndex) {
         if (mode == Mode.FROZEN) {
@@ -119,7 +129,8 @@ public final class StreamingFreezeState {
     }
 
     /**
-     * Atomically consumes the {@link Mode#RECONCILING} flag and transitions back to {@link Mode#LIVE}.
+     * Atomically consumes the {@link Mode#RECONCILING} flag and transitions back to {@link
+     * Mode#LIVE}.
      *
      * @return {@code true} once after {@link #unfreeze(long)}, then {@code false}
      */

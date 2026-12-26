@@ -22,13 +22,14 @@ import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.PalettedContainerRO;
 
 /**
- * Zero-allocation, C2-inlined atomic snapshot helper for Minecraft {@link PalettedContainer} sections.
+ * Zero-allocation, C2-inlined atomic snapshot helper for Minecraft {@link PalettedContainer}
+ * sections.
  *
- * <p>Eliminates both {@code PalettedContainer.copy()}'s {@code CrudeIncrementalIntIdentityHashBiMap}
- * GC storm and per-voxel {@code PalettedContainer.get(x, y, z)} virtual call overhead on the Render
- * Thread by atomically snapshotting the raw {@code long[]} bit-storage via one {@code System.arraycopy}
- * plus the tiny local {@code Palette} ({@code <= 256} entries) into bounded pools and unpacking on
- * background worker threads.
+ * <p>Eliminates both {@code PalettedContainer.copy()}'s {@code
+ * CrudeIncrementalIntIdentityHashBiMap} GC storm and per-voxel {@code PalettedContainer.get(x, y,
+ * z)} virtual call overhead on the Render Thread by atomically snapshotting the raw {@code long[]}
+ * bit-storage via one {@code System.arraycopy} plus the tiny local {@code Palette} ({@code <= 256}
+ * entries) into bounded pools and unpacking on background worker threads.
  */
 final class PalettedSectionFastReader {
 
@@ -36,10 +37,13 @@ final class PalettedSectionFastReader {
     private static final int SECTION_VOLUME = 4096;
     private static final int MAX_POOLED_BUFFERS = 512;
     private static final int POOLED_LONGS_CAP = 512; // covers bits <= 8 (4096 * 8 / 64 = 512 longs)
-    private static final int POOLED_PALETTE_CAP = 256; // covers LinearPalette & HashMapPalette (bits <= 8)
+    private static final int POOLED_PALETTE_CAP =
+            256; // covers LinearPalette & HashMapPalette (bits <= 8)
 
-    private static final BoundedArrayPool<long[]> RAW_LONGS_512_POOL = new BoundedArrayPool<>(MAX_POOLED_BUFFERS);
-    private static final BoundedArrayPool<BlockState[]> PALETTE_256_POOL = new BoundedArrayPool<>(MAX_POOLED_BUFFERS);
+    private static final BoundedArrayPool<long[]> RAW_LONGS_512_POOL =
+            new BoundedArrayPool<>(MAX_POOLED_BUFFERS);
+    private static final BoundedArrayPool<BlockState[]> PALETTE_256_POOL =
+            new BoundedArrayPool<>(MAX_POOLED_BUFFERS);
 
     private static final ThreadLocal<BlockState[]> BORDER_PALETTE_SCRATCH =
             ThreadLocal.withInitial(() -> new BlockState[POOLED_PALETTE_CAP]);
@@ -57,8 +61,8 @@ final class PalettedSectionFastReader {
         MethodHandle paletteMh = null;
         boolean ok = false;
         try {
-            MethodHandles.Lookup pcLookup = MethodHandles.privateLookupIn(
-                    PalettedContainer.class, MethodHandles.lookup());
+            MethodHandles.Lookup pcLookup =
+                    MethodHandles.privateLookupIn(PalettedContainer.class, MethodHandles.lookup());
             Field dataField = null;
             for (Field f : PalettedContainer.class.getDeclaredFields()) {
                 if (!Modifier.isStatic(f.getModifiers())
@@ -69,8 +73,8 @@ final class PalettedSectionFastReader {
             }
             if (dataField != null) {
                 Class<?> dataClass = dataField.getType();
-                MethodHandles.Lookup dataLookup = MethodHandles.privateLookupIn(
-                        dataClass, MethodHandles.lookup());
+                MethodHandles.Lookup dataLookup =
+                        MethodHandles.privateLookupIn(dataClass, MethodHandles.lookup());
                 Method storageMethod = null;
                 Method paletteMethod = null;
                 for (Method m : dataClass.getDeclaredMethods()) {
@@ -84,12 +88,19 @@ final class PalettedSectionFastReader {
                     }
                 }
                 if (storageMethod != null && paletteMethod != null) {
-                    dataMh = pcLookup.unreflectGetter(dataField)
-                            .asType(MethodType.methodType(Object.class, PalettedContainer.class));
-                    storageMh = dataLookup.unreflect(storageMethod)
-                            .asType(MethodType.methodType(BitStorage.class, Object.class));
-                    paletteMh = dataLookup.unreflect(paletteMethod)
-                            .asType(MethodType.methodType(Palette.class, Object.class));
+                    dataMh =
+                            pcLookup.unreflectGetter(dataField)
+                                    .asType(
+                                            MethodType.methodType(
+                                                    Object.class, PalettedContainer.class));
+                    storageMh =
+                            dataLookup
+                                    .unreflect(storageMethod)
+                                    .asType(MethodType.methodType(BitStorage.class, Object.class));
+                    paletteMh =
+                            dataLookup
+                                    .unreflect(paletteMethod)
+                                    .asType(MethodType.methodType(Palette.class, Object.class));
                     ok = true;
                 }
             }
@@ -102,8 +113,7 @@ final class PalettedSectionFastReader {
         AVAILABLE = ok;
     }
 
-    private PalettedSectionFastReader() {
-    }
+    private PalettedSectionFastReader() {}
 
     static boolean isAvailable() {
         return AVAILABLE;
@@ -147,7 +157,10 @@ final class PalettedSectionFastReader {
         PALETTE_256_POOL.offer(buf);
     }
 
-    /** Immutable-after-publish raw bit-storage + palette snapshot released when {@link CowSectionSnapshot} drops. */
+    /**
+     * Immutable-after-publish raw bit-storage + palette snapshot released when {@link
+     * CowSectionSnapshot} drops.
+     */
     static final class RawCenterSnapshot {
         final int bits;
         final BlockState uniformState;
@@ -179,7 +192,8 @@ final class PalettedSectionFastReader {
         }
 
         static RawCenterSnapshot ofUniform(BlockState state) {
-            return new RawCenterSnapshot(0, state != null ? state : AIR_STATE, null, false, null, 0, false);
+            return new RawCenterSnapshot(
+                    0, state != null ? state : AIR_STATE, null, false, null, 0, false);
         }
 
         boolean isUniform() {
@@ -212,7 +226,10 @@ final class PalettedSectionFastReader {
             return global != null ? global : AIR_STATE;
         }
 
-        /** Sequentially unpacks all 4,096 center voxels in {@code (y<<8)|(z<<4)|x} order with zero division. */
+        /**
+         * Sequentially unpacks all 4,096 center voxels in {@code (y<<8)|(z<<4)|x} order with zero
+         * division.
+         */
         void unpackCenter4096(BlockState[] out4096) {
             if (bits == 0) {
                 Arrays.fill(out4096, uniformState);
@@ -323,7 +340,8 @@ final class PalettedSectionFastReader {
                         int y = idx >>> 8;
                         int z = (idx >>> 4) & 15;
                         int x = idx & 15;
-                        outHalo5832[(y + 1) * dY + (z + 1) * dZ + (x + 1)] = pid < paletteSize ? palIds[pid] : 0;
+                        outHalo5832[(y + 1) * dY + (z + 1) * dZ + (x + 1)] =
+                                pid < paletteSize ? palIds[pid] : 0;
                         idx++;
                     }
                 }
@@ -344,7 +362,8 @@ final class PalettedSectionFastReader {
                     int y = idx >>> 8;
                     int z = (idx >>> 4) & 15;
                     int x = idx & 15;
-                    outHalo5832[(y + 1) * dY + (z + 1) * dZ + (x + 1)] = stateIdResolver.applyAsInt(st);
+                    outHalo5832[(y + 1) * dY + (z + 1) * dZ + (x + 1)] =
+                            stateIdResolver.applyAsInt(st);
                     idx++;
                 }
             }
@@ -364,7 +383,10 @@ final class PalettedSectionFastReader {
         }
     }
 
-    /** Atomically captures raw bit-storage + palette for a {@code 16^3} section, or {@code null} on fallback. */
+    /**
+     * Atomically captures raw bit-storage + palette for a {@code 16^3} section, or {@code null} on
+     * fallback.
+     */
     @SuppressWarnings("unchecked")
     static RawCenterSnapshot tryCaptureCenter(PalettedContainer<BlockState> src) {
         if (!AVAILABLE || src == null) {
@@ -384,7 +406,9 @@ final class PalettedSectionFastReader {
             if (bits == 0) {
                 return RawCenterSnapshot.ofUniform(palette.valueFor(0));
             }
-            if (!(storage instanceof SimpleBitStorage) || storage.getSize() != SECTION_VOLUME || bits > 30) {
+            if (!(storage instanceof SimpleBitStorage)
+                    || storage.getSize() != SECTION_VOLUME
+                    || bits > 30) {
                 return null;
             }
             long[] raw = storage.getRaw();
@@ -413,23 +437,34 @@ final class PalettedSectionFastReader {
             for (int i = 0; i < palSize; i++) {
                 palCopy[i] = palette.valueFor(i);
             }
-            return new RawCenterSnapshot(bits, null, rawCopy, pooledRaw, palCopy, palSize, pooledPal);
+            return new RawCenterSnapshot(
+                    bits, null, rawCopy, pooledRaw, palCopy, palSize, pooledPal);
         } catch (Throwable _) {
             return null;
         }
     }
 
-    /** Fast border slice copy avoiding volatile {@code data} reloads, edge/corner palette copies, and per-voxel division. */
+    /**
+     * Fast border slice copy avoiding volatile {@code data} reloads, edge/corner palette copies,
+     * and per-voxel division.
+     */
     static boolean tryCopyNeighborBorderStates(
             PalettedContainer<BlockState> src, int dx, int dy, int dz, BlockState[] dst) {
         return tryCopyNeighborBorderStates(src, dx, dy, dz, dst, null);
     }
 
-    /** Fast border slice copy avoiding volatile {@code data} reloads, edge/corner palette copies, and ThreadLocal hits. */
+    /**
+     * Fast border slice copy avoiding volatile {@code data} reloads, edge/corner palette copies,
+     * and ThreadLocal hits.
+     */
     @SuppressWarnings("unchecked")
     static boolean tryCopyNeighborBorderStates(
-            PalettedContainer<BlockState> src, int dx, int dy, int dz,
-            BlockState[] dst, BlockState[] paletteScratch) {
+            PalettedContainer<BlockState> src,
+            int dx,
+            int dy,
+            int dz,
+            BlockState[] dst,
+            BlockState[] paletteScratch) {
         if (!AVAILABLE || src == null) {
             return false;
         }
@@ -458,7 +493,8 @@ final class PalettedSectionFastReader {
             long mask = (1L << bits) - 1L;
             if (sum >= 2) {
                 // Edges (16 voxels) and corners (1 voxel): never copy up to 256 palette entries!
-                copyEdgeOrCornerBorderRaw(raw, bits, valuesPerLong, mask, palette, dx, dy, dz, sum, dst);
+                copyEdgeOrCornerBorderRaw(
+                        raw, bits, valuesPerLong, mask, palette, dx, dy, dz, sum, dst);
                 return true;
             }
             BlockState[] palTable = null;
@@ -468,8 +504,10 @@ final class PalettedSectionFastReader {
                 if (palSize > POOLED_PALETTE_CAP) {
                     return false;
                 }
-                palTable = (paletteScratch != null && paletteScratch.length >= POOLED_PALETTE_CAP)
-                        ? paletteScratch : BORDER_PALETTE_SCRATCH.get();
+                palTable =
+                        (paletteScratch != null && paletteScratch.length >= POOLED_PALETTE_CAP)
+                                ? paletteScratch
+                                : BORDER_PALETTE_SCRATCH.get();
                 for (int i = 0; i < palSize; i++) {
                     palTable[i] = palette.valueFor(i);
                 }
@@ -502,8 +540,16 @@ final class PalettedSectionFastReader {
     }
 
     private static void copyFaceBorderRaw(
-            long[] raw, int bits, int valuesPerLong, long mask,
-            BlockState[] palTable, int palSize, int dx, int dy, int dz, BlockState[] dst) {
+            long[] raw,
+            int bits,
+            int valuesPerLong,
+            long mask,
+            BlockState[] palTable,
+            int palSize,
+            int dx,
+            int dy,
+            int dz,
+            BlockState[] dst) {
         if (bits == 4) {
             copyFaceBorderBits4(raw, palTable, palSize, dx, dy, dz, dst);
             return;
@@ -565,7 +611,13 @@ final class PalettedSectionFastReader {
     }
 
     private static void copyFaceBorderBits4(
-            long[] raw, BlockState[] palTable, int palSize, int dx, int dy, int dz, BlockState[] dst) {
+            long[] raw,
+            BlockState[] palTable,
+            int palSize,
+            int dx,
+            int dy,
+            int dz,
+            BlockState[] dst) {
         if (palTable != null && palSize < 16) {
             Arrays.fill(palTable, palSize, 16, AIR_STATE);
         }
@@ -587,11 +639,13 @@ final class PalettedSectionFastReader {
                     }
                 } else if (high) {
                     for (int lz = 0; lz < 16; lz++) {
-                        dst[row + lz] = Block.BLOCK_STATE_REGISTRY.byId((int) (raw[yWord | lz] >>> 60));
+                        dst[row + lz] =
+                                Block.BLOCK_STATE_REGISTRY.byId((int) (raw[yWord | lz] >>> 60));
                     }
                 } else {
                     for (int lz = 0; lz < 16; lz++) {
-                        dst[row + lz] = Block.BLOCK_STATE_REGISTRY.byId((int) (raw[yWord | lz] & 0xFL));
+                        dst[row + lz] =
+                                Block.BLOCK_STATE_REGISTRY.byId((int) (raw[yWord | lz] & 0xFL));
                     }
                 }
             }
@@ -641,8 +695,16 @@ final class PalettedSectionFastReader {
     }
 
     private static void copyEdgeOrCornerBorderRaw(
-            long[] raw, int bits, int valuesPerLong, long mask,
-            Palette<BlockState> palette, int dx, int dy, int dz, int sum, BlockState[] dst) {
+            long[] raw,
+            int bits,
+            int valuesPerLong,
+            long mask,
+            Palette<BlockState> palette,
+            int dx,
+            int dy,
+            int dz,
+            int sum,
+            BlockState[] dst) {
         boolean global = palette instanceof GlobalPalette<?>;
         if (sum == 3) {
             int srcIdx = ((dy < 0 ? 15 : 0) << 8) | ((dz < 0 ? 15 : 0) << 4) | (dx < 0 ? 15 : 0);
@@ -716,34 +778,47 @@ final class PalettedSectionFastReader {
         }
     }
 
-    private static BlockState resolvePaletteDirect(Palette<BlockState> palette, boolean global, int id) {
+    private static BlockState resolvePaletteDirect(
+            Palette<BlockState> palette, boolean global, int id) {
         return global ? Block.BLOCK_STATE_REGISTRY.byId(id) : palette.valueFor(id);
     }
 
-    private static void fillBorderUniform(BlockState u, int dx, int dy, int dz, int sum, BlockState[] dst) {
+    private static void fillBorderUniform(
+            BlockState u, int dx, int dy, int dz, int sum, BlockState[] dst) {
         if (sum == 1) {
-            int base = dx != 0 ? (dx < 0 ? 0 : 256)
-                    : (dy != 0 ? (dy < 0 ? 512 : 768) : (dz < 0 ? 1024 : 1280));
+            int base =
+                    dx != 0
+                            ? (dx < 0 ? 0 : 256)
+                            : (dy != 0 ? (dy < 0 ? 512 : 768) : (dz < 0 ? 1024 : 1280));
             Arrays.fill(dst, base, base + 256, u);
             return;
         }
         if (sum == 2) {
-            int base = dx == 0
-                    ? 1536 + (((dy < 0 ? 0 : 2) + (dz < 0 ? 0 : 1)) << 4)
-                    : (dy == 0
-                            ? 1536 + ((4 + (dx < 0 ? 0 : 2) + (dz < 0 ? 0 : 1)) << 4)
-                            : 1536 + ((8 + (dx < 0 ? 0 : 2) + (dy < 0 ? 0 : 1)) << 4));
+            int base =
+                    dx == 0
+                            ? 1536 + (((dy < 0 ? 0 : 2) + (dz < 0 ? 0 : 1)) << 4)
+                            : (dy == 0
+                                    ? 1536 + ((4 + (dx < 0 ? 0 : 2) + (dz < 0 ? 0 : 1)) << 4)
+                                    : 1536 + ((8 + (dx < 0 ? 0 : 2) + (dy < 0 ? 0 : 1)) << 4));
             Arrays.fill(dst, base, base + 16, u);
             return;
         }
         dst[1728 + ((dx > 0 ? 4 : 0) | (dy > 0 ? 2 : 0) | (dz > 0 ? 1 : 0))] = u;
     }
 
-    /** Fast-path biome copy handling both uniform sections and direct {@link SimpleBitStorage} unpacking. */
+    /**
+     * Fast-path biome copy handling both uniform sections and direct {@link SimpleBitStorage}
+     * unpacking.
+     */
     @SuppressWarnings("unchecked")
     static boolean tryCopyNeighborBiomesFast(
-            PalettedContainerRO<Holder<Biome>> src, int dx, int dy, int dz,
-            int dimXz, int offXz, Holder<Biome>[] dst) {
+            PalettedContainerRO<Holder<Biome>> src,
+            int dx,
+            int dy,
+            int dz,
+            int dimXz,
+            int offXz,
+            Holder<Biome>[] dst) {
         if (!AVAILABLE || !(src instanceof PalettedContainer<?> pc)) {
             return false;
         }
@@ -757,9 +832,11 @@ final class PalettedSectionFastReader {
             if (storage == null || palette == null) {
                 return false;
             }
-            int qx0 = dx < 0 ? -offXz : (dx > 0 ? 4 : 0), qx1 = dx < 0 ? -1 : (dx > 0 ? 3 + offXz : 3);
+            int qx0 = dx < 0 ? -offXz : (dx > 0 ? 4 : 0),
+                    qx1 = dx < 0 ? -1 : (dx > 0 ? 3 + offXz : 3);
             int qy0 = dy < 0 ? -1 : (dy > 0 ? 4 : 0), qy1 = dy < 0 ? -1 : (dy > 0 ? 4 : 3);
-            int qz0 = dz < 0 ? -offXz : (dz > 0 ? 4 : 0), qz1 = dz < 0 ? -1 : (dz > 0 ? 3 + offXz : 3);
+            int qz0 = dz < 0 ? -offXz : (dz > 0 ? 4 : 0),
+                    qz1 = dz < 0 ? -1 : (dz > 0 ? 3 + offXz : 3);
             int slice = dimXz * dimXz;
             int bits = storage.getBits();
             if (bits == 0 || (!(palette instanceof GlobalPalette<?>) && palette.getSize() == 1)) {

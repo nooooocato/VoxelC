@@ -1,26 +1,28 @@
 package dev.voxelc.core.vulkan.compute;
 
-import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
-import dev.voxelc.core.rendergraph.resource.ResourceAccessMode;
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ResourceAccessMode;
+import org.junit.jupiter.api.Test;
+
 class ComputeDispatchAndDescriptorPlanTest {
 
     @Test
     void enforcesStrictSet1OrderingAndRejectsSet0GlobalsInBuilder() {
-        DescriptorPlan plan = DescriptorPlan.builder()
-                .ssbo(EngineGraphResource.TILE_COUNTS)
-                .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.WRITE_STORAGE)
-                .sampler(EngineGraphResource.HIZ_PYRAMID)
-                .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.WRITE_STORAGE)
-                .pushConstants(16)
-                .bindless(true)
-                .build();
+        DescriptorPlan plan =
+                DescriptorPlan.builder()
+                        .ssbo(EngineGraphResource.TILE_COUNTS)
+                        .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.WRITE_STORAGE)
+                        .sampler(EngineGraphResource.HIZ_PYRAMID)
+                        .storageImage(
+                                EngineGraphResource.OUT_COLOR, ResourceAccessMode.WRITE_STORAGE)
+                        .pushConstants(16)
+                        .bindless(true)
+                        .build();
 
         assertEquals(2, plan.ssboCount());
         assertEquals(1, plan.samplerCount());
@@ -30,28 +32,36 @@ class ComputeDispatchAndDescriptorPlanTest {
         assertTrue(plan.usesBindless());
 
         // Builder rejects Set 0 global resources in Set 1 push plans
-        assertThrows(IllegalArgumentException.class, () ->
-                DescriptorPlan.builder().ssbo(EngineGraphResource.U_FRAME)
-        );
-        assertThrows(IllegalArgumentException.class, () ->
-                DescriptorPlan.builder().sampler(EngineGraphResource.BLOCK_ATLAS)
-        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> DescriptorPlan.builder().ssbo(EngineGraphResource.U_FRAME));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> DescriptorPlan.builder().sampler(EngineGraphResource.BLOCK_ATLAS));
 
         // Builder rejects out-of-order declarations
-        assertThrows(IllegalStateException.class, () ->
-                DescriptorPlan.builder().sampler(EngineGraphResource.HIZ_PYRAMID).ssbo(EngineGraphResource.VIS_BUFFER)
-        );
-        assertThrows(IllegalStateException.class, () ->
-                DescriptorPlan.builder()
-                        .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.WRITE_STORAGE)
-                        .sampler(EngineGraphResource.HIZ_PYRAMID)
-        );
-        assertThrows(IllegalArgumentException.class, () ->
-                DescriptorPlan.builder().ssbo(EngineGraphResource.VIS_BUFFER).ssbo(EngineGraphResource.VIS_BUFFER)
-        );
-        assertThrows(IllegalArgumentException.class, () ->
-                DescriptorPlan.builder().pushConstants(6)
-        );
+        assertThrows(
+                IllegalStateException.class,
+                () ->
+                        DescriptorPlan.builder()
+                                .sampler(EngineGraphResource.HIZ_PYRAMID)
+                                .ssbo(EngineGraphResource.VIS_BUFFER));
+        assertThrows(
+                IllegalStateException.class,
+                () ->
+                        DescriptorPlan.builder()
+                                .storageImage(
+                                        EngineGraphResource.OUT_COLOR,
+                                        ResourceAccessMode.WRITE_STORAGE)
+                                .sampler(EngineGraphResource.HIZ_PYRAMID));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        DescriptorPlan.builder()
+                                .ssbo(EngineGraphResource.VIS_BUFFER)
+                                .ssbo(EngineGraphResource.VIS_BUFFER));
+        assertThrows(
+                IllegalArgumentException.class, () -> DescriptorPlan.builder().pushConstants(6));
     }
 
     @Test
@@ -78,33 +88,28 @@ class ComputeDispatchAndDescriptorPlanTest {
 
         assertEquals(
                 ResourceAccessMode.DISJOINT_STORAGE_READ_WRITE,
-                accessModeOf(ComputePassId.BLIT_VOXEL, EngineGraphResource.OUT_DEPTH)
-        );
+                accessModeOf(ComputePassId.BLIT_VOXEL, EngineGraphResource.OUT_DEPTH));
         assertEquals(
                 ResourceAccessMode.DISJOINT_STORAGE_READ_WRITE,
-                accessModeOf(ComputePassId.BLIT_GENERAL, EngineGraphResource.OUT_DEPTH)
-        );
+                accessModeOf(ComputePassId.BLIT_GENERAL, EngineGraphResource.OUT_DEPTH));
         assertEquals(
                 ResourceAccessMode.READ_SAMPLED_GENERAL,
-                accessModeOf(ComputePassId.SEED_VANILLA_SOLID, EngineGraphResource.VANILLA_SOLID_COLOR)
-        );
+                accessModeOf(
+                        ComputePassId.SEED_VANILLA_SOLID, EngineGraphResource.VANILLA_SOLID_COLOR));
         assertEquals(
                 ResourceAccessMode.READ_SAMPLED_GENERAL,
-                accessModeOf(ComputePassId.SEED_VANILLA_SOLID, EngineGraphResource.VANILLA_SOLID_DEPTH)
-        );
+                accessModeOf(
+                        ComputePassId.SEED_VANILLA_SOLID, EngineGraphResource.VANILLA_SOLID_DEPTH));
 
         assertEquals(
                 ResourceAccessMode.READ_STORAGE,
-                accessModeOf(ComputePassId.TILE_PREFIX_SUM, EngineGraphResource.OCCLUDED_LIST)
-        );
+                accessModeOf(ComputePassId.TILE_PREFIX_SUM, EngineGraphResource.OCCLUDED_LIST));
         assertEquals(
                 ResourceAccessMode.READ_SAMPLED,
-                accessModeOf(ComputePassId.ENV_SKY_CLOUDS, EngineGraphResource.OUT_DEPTH)
-        );
+                accessModeOf(ComputePassId.ENV_SKY_CLOUDS, EngineGraphResource.OUT_DEPTH));
         assertEquals(
                 ResourceAccessMode.READ_SAMPLED,
-                accessModeOf(ComputePassId.RASTER_TRANSLUCENT, EngineGraphResource.CLOUD_LAYER)
-        );
+                accessModeOf(ComputePassId.RASTER_TRANSLUCENT, EngineGraphResource.CLOUD_LAYER));
 
         assertTrue(ComputePassId.RASTER_LARRABEE.requireSubgroupSize32());
         assertTrue(ComputePassId.RASTER_LARRABEE_CUTOUT.requireSubgroupSize32());
@@ -113,7 +118,8 @@ class ComputeDispatchAndDescriptorPlanTest {
         assertFalse(ComputePassId.SEED_VANILLA_SOLID.requireSubgroupSize32());
     }
 
-    private static ResourceAccessMode accessModeOf(ComputePassId passId, EngineGraphResource resource) {
+    private static ResourceAccessMode accessModeOf(
+            ComputePassId passId, EngineGraphResource resource) {
         return passId.descriptorPlan().bindings().stream()
                 .filter(b -> b.resource() == resource)
                 .findFirst()
@@ -127,8 +133,7 @@ class ComputeDispatchAndDescriptorPlanTest {
             int samplers,
             int images,
             int pushBytes,
-            boolean bindless
-    ) {
+            boolean bindless) {
         DescriptorPlan plan = passId.descriptorPlan();
         assertEquals(ssbos, plan.ssboCount(), passId + " ssboCount");
         assertEquals(samplers, plan.samplerCount(), passId + " samplerCount");

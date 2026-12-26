@@ -15,33 +15,45 @@ import java.util.zip.CRC32;
  * <p>Each immutable inbox file wraps one or more pre-encoded {@link VclodV5Codec} page payloads
  * ({@code 28 B v5 header + LZ4 compressed bytes}) inside a CRC32-checked envelope so the Game JVM
  * IO thread validates {@code geometryEpoch} and CRC32 and appends straight into its single-writer
- * FFM-mapped {@code VclodPyramidDiskStore} segments with zero Windows {@code ERROR_USER_MAPPED_FILE}.
+ * FFM-mapped {@code VclodPyramidDiskStore} segments with zero Windows {@code
+ * ERROR_USER_MAPPED_FILE}.
  */
 public final class VclodInboxBatchCodec {
 
     /** 4-byte ASCII magic header {@code "VCIB"}. */
     public static final int MAGIC = 0x56434942;
+
     /** Inbox envelope schema version. */
     public static final int FORMAT_VERSION = 1;
+
     /** Fixed envelope header size in bytes (32 B). */
     public static final int HEADER_BYTES = 32;
-    /** Per-page sub-record prefix size in bytes (16 B: lod1 | flags3 | pageX4 | pageZ4 | payloadLen4). */
+
+    /**
+     * Per-page sub-record prefix size in bytes (16 B: lod1 | flags3 | pageX4 | pageZ4 |
+     * payloadLen4).
+     */
     public static final int RECORD_PREFIX_BYTES = 16;
-    /** Sub-record flag bit indicating this page contains {@code fine1m} ({@code 1 m}) LOD 1 nodes. */
+
+    /**
+     * Sub-record flag bit indicating this page contains {@code fine1m} ({@code 1 m}) LOD 1 nodes.
+     */
     public static final int RECORD_FLAG_HAS_FINE_1M = 1 << 8;
 
-    private VclodInboxBatchCodec() {
-    }
+    private VclodInboxBatchCodec() {}
 
-    /** One pre-encoded {@code .vclod} v5 page ({@code 28 B v5 header + LZ4 compressed body}) inside an inbox batch. */
+    /**
+     * One pre-encoded {@code .vclod} v5 page ({@code 28 B v5 header + LZ4 compressed body}) inside
+     * an inbox batch.
+     */
     public record EncodedPageRecord(
             int lodLevel,
             int pageX,
             int pageZ,
             byte[] v5HeaderAndCompressedPayload,
-            boolean containsFine1m
-    ) {
-        public EncodedPageRecord(int lodLevel, int pageX, int pageZ, byte[] v5HeaderAndCompressedPayload) {
+            boolean containsFine1m) {
+        public EncodedPageRecord(
+                int lodLevel, int pageX, int pageZ, byte[] v5HeaderAndCompressedPayload) {
             this(lodLevel, pageX, pageZ, v5HeaderAndCompressedPayload, false);
         }
 
@@ -51,24 +63,22 @@ public final class VclodInboxBatchCodec {
                 throw new IllegalArgumentException("Invalid inbox page lodLevel: " + lodLevel);
             }
             if (v5HeaderAndCompressedPayload.length < VclodV5Codec.HEADER_BYTES) {
-                throw new IllegalArgumentException("v5 payload too short: " + v5HeaderAndCompressedPayload.length);
+                throw new IllegalArgumentException(
+                        "v5 payload too short: " + v5HeaderAndCompressedPayload.length);
             }
         }
     }
 
     /** Decoded and CRC32-verified {@code .vclod-inbox} batch. */
     public record DecodedBatch(
-            int geometryEpoch,
-            long opticalPolicyHash,
-            List<EncodedPageRecord> pages
-    ) {
-    }
+            int geometryEpoch, long opticalPolicyHash, List<EncodedPageRecord> pages) {}
 
-    /** Encodes a list of pre-compressed v5 page records into an immutable CRC32-verified inbox byte array. */
+    /**
+     * Encodes a list of pre-compressed v5 page records into an immutable CRC32-verified inbox byte
+     * array.
+     */
     public static byte[] encode(
-            int geometryEpoch,
-            long opticalPolicyHash,
-            List<EncodedPageRecord> pages) {
+            int geometryEpoch, long opticalPolicyHash, List<EncodedPageRecord> pages) {
         Objects.requireNonNull(pages, "pages");
         int bodyLen = 0;
         for (EncodedPageRecord rec : pages) {
@@ -79,7 +89,8 @@ public final class VclodInboxBatchCodec {
         int pos = HEADER_BYTES;
         for (EncodedPageRecord rec : pages) {
             byte[] payload = rec.v5HeaderAndCompressedPayload();
-            int lodAndFlags = (rec.lodLevel() & 0xFF) | (rec.containsFine1m() ? RECORD_FLAG_HAS_FINE_1M : 0);
+            int lodAndFlags =
+                    (rec.lodLevel() & 0xFF) | (rec.containsFine1m() ? RECORD_FLAG_HAS_FINE_1M : 0);
             buf.putInt(pos, lodAndFlags);
             buf.putInt(pos + 4, rec.pageX());
             buf.putInt(pos + 8, rec.pageZ());
@@ -102,7 +113,10 @@ public final class VclodInboxBatchCodec {
         return out;
     }
 
-    /** Decodes and validates a {@code .vclod-inbox} batch, hard-rejecting geometry-epoch or CRC32 mismatches. */
+    /**
+     * Decodes and validates a {@code .vclod-inbox} batch, hard-rejecting geometry-epoch or CRC32
+     * mismatches.
+     */
     public static DecodedBatch decode(byte[] bytes, int expectedGeometryEpoch) {
         Objects.requireNonNull(bytes, "bytes");
         if (bytes.length < HEADER_BYTES) {
@@ -111,7 +125,8 @@ public final class VclodInboxBatchCodec {
         ByteBuffer buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
         int magic = buf.getInt(0);
         if (magic != MAGIC) {
-            throw new IllegalArgumentException("Invalid inbox magic: 0x" + Integer.toHexString(magic));
+            throw new IllegalArgumentException(
+                    "Invalid inbox magic: 0x" + Integer.toHexString(magic));
         }
         int version = buf.getShort(4) & 0xFFFF;
         if (version != FORMAT_VERSION) {
@@ -119,17 +134,27 @@ public final class VclodInboxBatchCodec {
         }
         int geomEpoch = buf.getShort(6) & 0xFFFF;
         if (expectedGeometryEpoch >= 0 && geomEpoch != expectedGeometryEpoch) {
-            throw new IllegalArgumentException("Inbox geometryEpoch mismatch: expected="
-                    + expectedGeometryEpoch + ", actual=" + geomEpoch);
+            throw new IllegalArgumentException(
+                    "Inbox geometryEpoch mismatch: expected="
+                            + expectedGeometryEpoch
+                            + ", actual="
+                            + geomEpoch);
         }
         long opticalHash = buf.getLong(8);
         int pageCount = buf.getInt(16);
         int bodyLen = buf.getInt(20);
         int expectedCrc = buf.getInt(24);
-        if (pageCount < 0 || bodyLen < 0 || HEADER_BYTES + bodyLen != bytes.length
+        if (pageCount < 0
+                || bodyLen < 0
+                || HEADER_BYTES + bodyLen != bytes.length
                 || (long) pageCount * RECORD_PREFIX_BYTES > bodyLen) {
-            throw new IllegalArgumentException("Inbox length mismatch: pageCount=" + pageCount
-                    + ", declared=" + bodyLen + ", actual=" + (bytes.length - HEADER_BYTES));
+            throw new IllegalArgumentException(
+                    "Inbox length mismatch: pageCount="
+                            + pageCount
+                            + ", declared="
+                            + bodyLen
+                            + ", actual="
+                            + (bytes.length - HEADER_BYTES));
         }
         CRC32 crc = new CRC32();
         crc.update(bytes, HEADER_BYTES, bodyLen);

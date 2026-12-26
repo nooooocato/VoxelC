@@ -17,18 +17,15 @@ public final class ForeignAutomationHostBridge implements AutomationHostBridge {
     private final Method executeAsyncMethod;
     private final Method portChangedMethod;
 
-    /**
-     * Wraps an {@link AutomationHostBridge} instance loaded by an isolated {@link ClassLoader}.
-     *
-     * @param delegate non-null foreign bridge instance
-     */
+    /** Wraps an {@link AutomationHostBridge} instance loaded by an isolated {@link ClassLoader}. */
     public ForeignAutomationHostBridge(Object delegate) {
         this.delegate = Objects.requireNonNull(delegate, "delegate");
         try {
             Class<?> iface = resolveForeignInterface(delegate.getClass());
             this.isAvailableMethod = iface.getMethod("isAvailable");
             this.statusJsonMethod = iface.getMethod("statusJson");
-            this.executeAsyncMethod = iface.getMethod("executeAsync", String.class, String.class, long.class);
+            this.executeAsyncMethod =
+                    iface.getMethod("executeAsync", String.class, String.class, long.class);
             this.portChangedMethod = findOptionalMethod(iface, "onInspectorPortChanged", int.class);
         } catch (NoSuchMethodException e) {
             throw new IllegalStateException("Incompatible foreign AutomationHostBridge", e);
@@ -37,7 +34,11 @@ public final class ForeignAutomationHostBridge implements AutomationHostBridge {
 
     private static Class<?> resolveForeignInterface(Class<?> implClass) {
         try {
-            Class<?> fi = Class.forName(AutomationHostBridge.class.getName(), false, implClass.getClassLoader());
+            Class<?> fi =
+                    Class.forName(
+                            AutomationHostBridge.class.getName(),
+                            false,
+                            implClass.getClassLoader());
             return (fi.isInterface() && fi.isAssignableFrom(implClass)) ? fi : implClass;
         } catch (ClassNotFoundException _) {
             return implClass;
@@ -65,7 +66,8 @@ public final class ForeignAutomationHostBridge implements AutomationHostBridge {
 
     @Override
     @SuppressWarnings("unchecked")
-    public CompletableFuture<String> executeAsync(String action, String requestJson, long timeoutMs) {
+    public CompletableFuture<String> executeAsync(
+            String action, String requestJson, long timeoutMs) {
         Object result = invokeUnchecked(executeAsyncMethod, action, requestJson, timeoutMs);
         return result instanceof CompletableFuture<?> future
                 ? (CompletableFuture<String>) future
@@ -83,14 +85,12 @@ public final class ForeignAutomationHostBridge implements AutomationHostBridge {
         try {
             return method.invoke(delegate, args);
         } catch (InvocationTargetException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof RuntimeException re) {
-                throw re;
+            switch (e.getCause()) {
+                case RuntimeException re -> throw re;
+                case Error err -> throw err;
+                case Throwable cause -> throw new IllegalStateException(cause);
+                case null -> throw new IllegalStateException(e);
             }
-            if (cause instanceof Error err) {
-                throw err;
-            }
-            throw new IllegalStateException(cause != null ? cause : e);
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }

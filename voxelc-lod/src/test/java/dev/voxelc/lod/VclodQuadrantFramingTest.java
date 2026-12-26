@@ -1,12 +1,12 @@
 package dev.voxelc.lod;
 
-import dev.voxelc.schema.layout.PackedNodeKey;
-import java.util.List;
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.voxelc.schema.layout.PackedNodeKey;
+import java.util.List;
+import org.junit.jupiter.api.Test;
 
 /**
  * Contract tests for {@link VclodQuadrantFraming}: canonical {@code 128 m} {@code (1, rx, rz)}
@@ -46,8 +46,10 @@ final class VclodQuadrantFramingTest {
         int[] pal = {0xFFFFFFFF};
         VclodV5Codec.PageNodeEntry q0 = node(-30, 4, 2, vq, pal); // rx=-4, rz=0 -> px=-2, pz=0, q=0
         VclodV5Codec.PageNodeEntry q1 = node(-20, 4, 2, vq, pal); // rx=-3, rz=0 -> px=-2, pz=0, q=1
-        VclodV5Codec.PageNodeEntry q2 = node(-30, 4, 10, vq, pal); // rx=-4, rz=1 -> px=-2, pz=0, q=2
-        VclodV5Codec.PageNodeEntry q3 = node(-20, 4, 10, vq, pal); // rx=-3, rz=1 -> px=-2, pz=0, q=3
+        VclodV5Codec.PageNodeEntry q2 =
+                node(-30, 4, 10, vq, pal); // rx=-4, rz=1 -> px=-2, pz=0, q=2
+        VclodV5Codec.PageNodeEntry q3 =
+                node(-20, 4, 10, vq, pal); // rx=-3, rz=1 -> px=-2, pz=0, q=3
 
         List<VclodV5Codec.PageNodeEntry>[] split =
                 VclodQuadrantFraming.splitPageNodesByQuadrant(List.of(q0, q1, q2, q3));
@@ -61,7 +63,15 @@ final class VclodQuadrantFramingTest {
 
     private static VclodV5Codec.PageNodeEntry node(int sx, int sy, int sz, int[] vq, int[] pal) {
         return new VclodV5Codec.PageNodeEntry(
-                PackedNodeKey.fromSection(0, sx, sy, sz), (byte) 1, (byte) 0, (byte) 0xF0,
-                (short) 0x7FFF, (short) (sy << 4), (short) ((sy << 4) + 15), vq, new int[0], pal);
+                PackedNodeKey.fromSection(0, sx, sy, sz),
+                (byte) 1,
+                (byte) 0,
+                (byte) 0xF0,
+                (short) 0x7FFF,
+                (short) (sy << 4),
+                (short) ((sy << 4) + 15),
+                vq,
+                new int[0],
+                pal);
     }
 }

@@ -1,5 +1,9 @@
 package dev.voxelc.debug.fabric;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.adapter.render.GpuFrameLifecycleHook;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.resource.ViewportSizing;
@@ -13,13 +17,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.lwjgl.vulkan.VkCommandBuffer;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
- * Unit tests for {@link VvlErrorTracker} {@code VoxelC::*} fail-closed scoping,
- * {@code externalHostWarnings} bucketing, {@code SYNC-*} log detection, and pre-Frame-0 hook order.
+ * Unit tests for {@link VvlErrorTracker} {@code VoxelC::*} fail-closed scoping, {@code
+ * externalHostWarnings} bucketing, {@code SYNC-*} log detection, and pre-Frame-0 hook order.
  */
 class VvlErrorTrackerTest {
 
@@ -42,15 +42,18 @@ class VvlErrorTrackerTest {
                 List.of("Minecraft::Gui"),
                 List.of());
 
-        assertEquals(2, tracker.voxelCErrorCount(), "Must fail closed when debug-utils naming is unavailable");
+        assertEquals(
+                2,
+                tracker.voxelCErrorCount(),
+                "Must fail closed when debug-utils naming is unavailable");
         assertEquals(2, tracker.totalErrorCount());
         assertEquals(0, tracker.externalHostWarningCount());
         assertTrue(tracker.recentExternalHostWarnings().isEmpty());
     }
 
     @Test
-    void isolatesVoxelCErrorsFromExternalHostWarningsWhenDebugUtilsNamingIsActive(@TempDir Path tempDir)
-            throws Exception {
+    void isolatesVoxelCErrorsFromExternalHostWarningsWhenDebugUtilsNamingIsActive(
+            @TempDir Path tempDir) throws Exception {
         Path logFile = tempDir.resolve("latest.log");
         Files.writeString(
                 logFile,
@@ -66,7 +69,10 @@ class VvlErrorTrackerTest {
         assertEquals(1, tracker.voxelCErrorCount());
         assertEquals(1, tracker.externalHostWarningCount());
         assertTrue(tracker.recentErrors().getFirst().contains("VoxelC::vis_buffer[1]"));
-        assertTrue(tracker.recentExternalHostWarnings().getFirst().contains("Renderpearl::GuiQuadBuf"));
+        assertTrue(
+                tracker.recentExternalHostWarnings()
+                        .getFirst()
+                        .contains("Renderpearl::GuiQuadBuf"));
 
         int checkpoint = tracker.totalErrorCount();
 
@@ -112,22 +118,23 @@ class VvlErrorTrackerTest {
         AtomicInteger worldFrameCallOrder = new AtomicInteger(-1);
         AtomicInteger seq = new AtomicInteger(0);
 
-        GpuFrameLifecycleHook hook = new GpuFrameLifecycleHook() {
-            @Override
-            public void onGpuInitialized(VmaVulkanRuntime runtime) {
-                attachCallOrder.set(seq.incrementAndGet());
-            }
+        GpuFrameLifecycleHook hook =
+                new GpuFrameLifecycleHook() {
+                    @Override
+                    public void onGpuInitialized(VmaVulkanRuntime runtime) {
+                        attachCallOrder.set(seq.incrementAndGet());
+                    }
 
-            @Override
-            public void onBeforeWorldFrame(
-                    long frameIndex,
-                    VkCommandBuffer cmd,
-                    VmaVulkanRuntime runtime,
-                    ViewportSizing sizing,
-                    ComputeOutputTarget target) {
-                worldFrameCallOrder.set(seq.incrementAndGet());
-            }
-        };
+                    @Override
+                    public void onBeforeWorldFrame(
+                            long frameIndex,
+                            VkCommandBuffer cmd,
+                            VmaVulkanRuntime runtime,
+                            ViewportSizing sizing,
+                            ComputeOutputTarget target) {
+                        worldFrameCallOrder.set(seq.incrementAndGet());
+                    }
+                };
 
         hook.onGpuInitialized(null);
         hook.onBeforeWorldFrame(0L, null, null, null, null);

@@ -1,20 +1,19 @@
 package dev.voxelc.core.meshing;
 
-import dev.voxelc.schema.meshing.VoxelCoords;
-import dev.voxelc.schema.meshing.SectionExtractScratch;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.voxelc.schema.meshing.SectionExtractScratch;
+import dev.voxelc.schema.meshing.VoxelCoords;
 import dev.voxelc.testutil.AllocationAssertions;
 import java.util.Random;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
- * L0 &amp; L2 contract tests for {@link SectionExtractScratch} SWAR exposed-face bitplanes,
- * {@code long[64]} brick-major 64-tree packing, and {@code 0 B} steady-state worker allocation.
+ * L0 &amp; L2 contract tests for {@link SectionExtractScratch} SWAR exposed-face bitplanes, {@code
+ * long[64]} brick-major 64-tree packing, and {@code 0 B} steady-state worker allocation.
  */
 final class SectionExtractScratchTest {
 
@@ -26,7 +25,9 @@ final class SectionExtractScratchTest {
     void footprintFitsL2CacheBudgetAround27Kilobytes() {
         SectionExtractScratch scratch = new SectionExtractScratch();
         int bytes = scratch.residentByteFootprint();
-        assertTrue(bytes <= 28_672, "Scratch must stay <= 28 KB (~26.8 KB) for SMT L2 residency, got " + bytes);
+        assertTrue(
+                bytes <= 28_672,
+                "Scratch must stay <= 28 KB (~26.8 KB) for SMT L2 residency, got " + bytes);
     }
 
     @Test
@@ -60,11 +61,25 @@ final class SectionExtractScratchTest {
                         boolean self = solidOpaque[VoxelCoords.paddedIndex(x, y, z)];
                         boolean allNeighbors = true;
                         for (int dir = 0; dir < 6; dir++) {
-                            boolean nSolid = solidOpaque[VoxelCoords.paddedIndex(x + DX[dir], y + DY[dir], z + DZ[dir])];
+                            boolean nSolid =
+                                    solidOpaque[
+                                            VoxelCoords.paddedIndex(
+                                                    x + DX[dir], y + DY[dir], z + DZ[dir])];
                             boolean expectedExposed = self && !nSolid;
-                            assertEquals(expectedExposed, scratch.isFaceExposed(dir, x, y, z),
-                                    "SWAR exposed mismatch at trial=" + trial + " dir=" + dir
-                                            + " (" + x + "," + y + "," + z + ")");
+                            assertEquals(
+                                    expectedExposed,
+                                    scratch.isFaceExposed(dir, x, y, z),
+                                    "SWAR exposed mismatch at trial="
+                                            + trial
+                                            + " dir="
+                                            + dir
+                                            + " ("
+                                            + x
+                                            + ","
+                                            + y
+                                            + ","
+                                            + z
+                                            + ")");
                             if (!nSolid) {
                                 allNeighbors = false;
                             }
@@ -106,7 +121,9 @@ final class SectionExtractScratchTest {
         scratch.reset();
         scratch.packFromSolidBooleans(solidOpaque);
 
-        assertEquals(0b0000_0001, scratch.octantFullOpaque8 & 0xFF,
+        assertEquals(
+                0b0000_0001,
+                scratch.octantFullOpaque8 & 0xFF,
                 "Only complete 8x8x8 octant 0 must set its octantFullOpaque8 bit");
         // Brick (0,0,0) = 0 -> full solid & non-empty
         assertFalse(scratch.isBrickEmpty(0));

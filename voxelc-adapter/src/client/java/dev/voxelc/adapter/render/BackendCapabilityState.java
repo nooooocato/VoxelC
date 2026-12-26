@@ -34,14 +34,16 @@ final class BackendCapabilityState {
     private volatile int lastMinSubgroupSize = 32;
     private volatile int lastMaxSubgroupSize = 32;
     private volatile int lastMaxSamplerAnisotropy = 1;
-    private volatile GpuTextureFormatNegotiator.CompressionCapabilities lastCompressionCapabilities =
-            GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED;
+    private volatile GpuTextureFormatNegotiator.CompressionCapabilities
+            lastCompressionCapabilities =
+                    GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED;
 
     private int cachedSolvedViewportWidth = -1;
     private int cachedSolvedViewportHeight = -1;
     private HardwareSnapshot cachedSolvedHardware;
     private int cachedSolvedMicroMaxPixels = RenderpearlCameraExtractor.DEFAULT_MICRO_MAX_PIXELS;
-    private int cachedSolvedMicroCutoutMaxPixels = RenderpearlCameraExtractor.DEFAULT_MICRO_CUTOUT_MAX_PIXELS;
+    private int cachedSolvedMicroCutoutMaxPixels =
+            RenderpearlCameraExtractor.DEFAULT_MICRO_CUTOUT_MAX_PIXELS;
     private boolean capabilityProbed;
 
     BackendCapabilityState(VoxelCControlController controller, HostGraphicsPort backendPort) {
@@ -49,18 +51,49 @@ final class BackendCapabilityState {
         this.backendPort = backendPort;
     }
 
-    boolean isProbed() { return capabilityProbed; }
-    void markProbedForTest() { this.capabilityProbed = true; }
-    CapabilityEvaluator.CapabilityDecision lastDecision() { return lastCapabilityDecision; }
-    HardwareSnapshot hardwareSnapshot() { return lastHardwareSnapshot; }
-    int minSubgroupSize() { return lastMinSubgroupSize; }
-    int maxSubgroupSize() { return lastMaxSubgroupSize; }
-    int maxSamplerAnisotropy() { return lastMaxSamplerAnisotropy; }
-    GpuTextureFormatNegotiator.CompressionCapabilities compressionCapabilities() { return lastCompressionCapabilities; }
-    int cachedMicroMaxPixels() { return cachedSolvedMicroMaxPixels; }
-    int cachedMicroCutoutMaxPixels() { return cachedSolvedMicroCutoutMaxPixels; }
+    boolean isProbed() {
+        return capabilityProbed;
+    }
 
-    /** Probes Vulkan backend capabilities once and updates {@link VoxelCControlController} status. */
+    void markProbedForTest() {
+        this.capabilityProbed = true;
+    }
+
+    CapabilityEvaluator.CapabilityDecision lastDecision() {
+        return lastCapabilityDecision;
+    }
+
+    HardwareSnapshot hardwareSnapshot() {
+        return lastHardwareSnapshot;
+    }
+
+    int minSubgroupSize() {
+        return lastMinSubgroupSize;
+    }
+
+    int maxSubgroupSize() {
+        return lastMaxSubgroupSize;
+    }
+
+    int maxSamplerAnisotropy() {
+        return lastMaxSamplerAnisotropy;
+    }
+
+    GpuTextureFormatNegotiator.CompressionCapabilities compressionCapabilities() {
+        return lastCompressionCapabilities;
+    }
+
+    int cachedMicroMaxPixels() {
+        return cachedSolvedMicroMaxPixels;
+    }
+
+    int cachedMicroCutoutMaxPixels() {
+        return cachedSolvedMicroCutoutMaxPixels;
+    }
+
+    /**
+     * Probes Vulkan backend capabilities once and updates {@link VoxelCControlController} status.
+     */
     CapabilityEvaluator.CapabilityDecision probeBackendCapabilities() {
         capabilityProbed = true;
         CapabilityEvaluator.CapabilityDecision decision;
@@ -79,19 +112,22 @@ final class BackendCapabilityState {
             lastHardwareSnapshot = HardwareSnapshot.UNKNOWN;
             lastMinSubgroupSize = 32;
             lastMaxSubgroupSize = 32;
-            lastMaxSamplerAnisotropy = backendPort.enabledFeatures().contains("samplerAnisotropy") ? 16 : 1;
-            lastCompressionCapabilities = GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED;
+            lastMaxSamplerAnisotropy =
+                    backendPort.enabledFeatures().contains("samplerAnisotropy") ? 16 : 1;
+            lastCompressionCapabilities =
+                    GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED;
         }
         lastCapabilityDecision = decision;
         controller.setBackendStatus(decision.status(), decision.reason());
         if (decision.isActive()) {
             controller.setHardwareSnapshot(lastHardwareSnapshot);
-            controller.setHardwareLimits(new VulkanCapabilityClamp.HardwareLimits(
-                    lastMaxSamplerAnisotropy,
-                    ConfigKey.MAX_RESIDENT_SECTIONS.maxBits(),
-                    FrameUniformsLayout.MAX_RASTER_QUADS,
-                    ConfigKey.QUAD_ARENA_CAPACITY_SLOTS.maxBits(),
-                    Runtime.getRuntime().availableProcessors()));
+            controller.setHardwareLimits(
+                    new VulkanCapabilityClamp.HardwareLimits(
+                            lastMaxSamplerAnisotropy,
+                            ConfigKey.MAX_RESIDENT_SECTIONS.maxBits(),
+                            FrameUniformsLayout.MAX_RASTER_QUADS,
+                            ConfigKey.QUAD_ARENA_CAPACITY_SLOTS.maxBits(),
+                            Runtime.getRuntime().availableProcessors()));
             if (solvedBaseline != null) {
                 controller.applyAutoBaseline(solvedBaseline);
             }
@@ -119,7 +155,9 @@ final class BackendCapabilityState {
                 && hw == cachedSolvedHardware) {
             return;
         }
-        int[] solved = AdaptiveParameterSolver.solveActiveMicroThresholds(hw, viewportWidth, viewportHeight);
+        int[] solved =
+                AdaptiveParameterSolver.solveActiveMicroThresholds(
+                        hw, viewportWidth, viewportHeight);
         cachedSolvedViewportWidth = viewportWidth;
         cachedSolvedViewportHeight = viewportHeight;
         cachedSolvedHardware = hw;
@@ -128,19 +166,25 @@ final class BackendCapabilityState {
     }
 
     ShaderPipelineManager.CompileRequestContext buildCompileRequestContext(
-            int lastViewportWidth, int lastViewportHeight, LongSupplier bindlessLayoutHandleSupplier) {
-        HardwareSnapshot compileSnapshot = AdaptiveParameterSolver.resolveSnapshotForViewport(
-                lastHardwareSnapshot, lastViewportWidth, lastViewportHeight);
-        BackendProfile resolvedProfile = lastCapabilityDecision != null
-                ? lastCapabilityDecision.backendProfile()
-                : BackendProfile.BASELINE_SSBO;
+            int lastViewportWidth,
+            int lastViewportHeight,
+            LongSupplier bindlessLayoutHandleSupplier) {
+        HardwareSnapshot compileSnapshot =
+                AdaptiveParameterSolver.resolveSnapshotForViewport(
+                        lastHardwareSnapshot, lastViewportWidth, lastViewportHeight);
+        BackendProfile resolvedProfile =
+                lastCapabilityDecision != null
+                        ? lastCapabilityDecision.backendProfile()
+                        : BackendProfile.BASELINE_SSBO;
         if (lastCapabilityDecision != null
                 && resolvedProfile.usesSamplerFilterMinmax()
                 && !lastCapabilityDecision.samplerFilterMinmax()) {
             resolvedProfile = BackendProfile.BASELINE_SSBO;
         }
-        boolean subgroupControl = lastCapabilityDecision != null && lastCapabilityDecision.subgroupSizeControl();
-        boolean bindlessTextures = lastCapabilityDecision != null && lastCapabilityDecision.bindlessTextures();
+        boolean subgroupControl =
+                lastCapabilityDecision != null && lastCapabilityDecision.subgroupSizeControl();
+        boolean bindlessTextures =
+                lastCapabilityDecision != null && lastCapabilityDecision.bindlessTextures();
         return new ShaderPipelineManager.CompileRequestContext(
                 compileSnapshot,
                 resolvedProfile,

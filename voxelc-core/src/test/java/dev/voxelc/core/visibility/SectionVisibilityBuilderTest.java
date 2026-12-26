@@ -1,25 +1,23 @@
 package dev.voxelc.core.visibility;
 
-import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
 import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.schema.meshing.VoxelCoords;
+import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
-import org.junit.jupiter.api.Test;
-
 import java.nio.ByteBuffer;
 import java.util.Random;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
 
 /**
- * Unit tests for FR-4.1 {@link SectionVisibilityBuilder} 15-bit 6-face flood-fill
- * and per-slot visibility mask storage in {@link VmaRegionArena}.
+ * Unit tests for FR-4.1 {@link SectionVisibilityBuilder} 15-bit 6-face flood-fill and per-slot
+ * visibility mask storage in {@link VmaRegionArena}.
  */
 class SectionVisibilityBuilderTest {
 
@@ -44,8 +42,12 @@ class SectionVisibilityBuilderTest {
         }
         short fullMask = SectionVisibilityBuilder.build(full, 4096);
         assertEquals(SectionVisibilityBuilder.NONE_VISIBLE, fullMask);
-        assertFalse(SectionVisibilityBuilder.canSeeThrough(fullMask, QuadDirection.EAST.dir(), QuadDirection.WEST.dir()));
-        assertFalse(SectionVisibilityBuilder.canSeeThrough(fullMask, QuadDirection.UP.dir(), QuadDirection.DOWN.dir()));
+        assertFalse(
+                SectionVisibilityBuilder.canSeeThrough(
+                        fullMask, QuadDirection.EAST.dir(), QuadDirection.WEST.dir()));
+        assertFalse(
+                SectionVisibilityBuilder.canSeeThrough(
+                        fullMask, QuadDirection.UP.dir(), QuadDirection.DOWN.dir()));
     }
 
     @Test
@@ -61,12 +63,22 @@ class SectionVisibilityBuilderTest {
         }
         short mask = SectionVisibilityBuilder.build(solid, count);
 
-        assertFalse(SectionVisibilityBuilder.canSeeThrough(mask, QuadDirection.EAST.dir(), QuadDirection.WEST.dir()),
+        assertFalse(
+                SectionVisibilityBuilder.canSeeThrough(
+                        mask, QuadDirection.EAST.dir(), QuadDirection.WEST.dir()),
                 "Solid X=8 wall must disconnect EAST (+X) from WEST (-X)");
-        assertTrue(SectionVisibilityBuilder.canSeeThrough(mask, QuadDirection.EAST.dir(), QuadDirection.UP.dir()));
-        assertTrue(SectionVisibilityBuilder.canSeeThrough(mask, QuadDirection.WEST.dir(), QuadDirection.UP.dir()));
-        assertTrue(SectionVisibilityBuilder.canSeeThrough(mask, QuadDirection.UP.dir(), QuadDirection.DOWN.dir()));
-        assertTrue(SectionVisibilityBuilder.canSeeThrough(mask, QuadDirection.NORTH.dir(), QuadDirection.SOUTH.dir()));
+        assertTrue(
+                SectionVisibilityBuilder.canSeeThrough(
+                        mask, QuadDirection.EAST.dir(), QuadDirection.UP.dir()));
+        assertTrue(
+                SectionVisibilityBuilder.canSeeThrough(
+                        mask, QuadDirection.WEST.dir(), QuadDirection.UP.dir()));
+        assertTrue(
+                SectionVisibilityBuilder.canSeeThrough(
+                        mask, QuadDirection.UP.dir(), QuadDirection.DOWN.dir()));
+        assertTrue(
+                SectionVisibilityBuilder.canSeeThrough(
+                        mask, QuadDirection.NORTH.dir(), QuadDirection.SOUTH.dir()));
     }
 
     @Test
@@ -84,7 +96,9 @@ class SectionVisibilityBuilderTest {
         }
         short mask = SectionVisibilityBuilder.build(solid, count);
         assertEquals(SectionVisibilityBuilder.ALL_VISIBLE, mask);
-        assertTrue(SectionVisibilityBuilder.canSeeThrough(mask, QuadDirection.EAST.dir(), QuadDirection.WEST.dir()));
+        assertTrue(
+                SectionVisibilityBuilder.canSeeThrough(
+                        mask, QuadDirection.EAST.dir(), QuadDirection.WEST.dir()));
     }
 
     @Test
@@ -98,7 +112,9 @@ class SectionVisibilityBuilderTest {
             }
         }
         short first = SectionVisibilityBuilder.build(floor, count);
-        assertFalse(SectionVisibilityBuilder.canSeeThrough(first, QuadDirection.UP.dir(), QuadDirection.DOWN.dir()));
+        assertFalse(
+                SectionVisibilityBuilder.canSeeThrough(
+                        first, QuadDirection.UP.dir(), QuadDirection.DOWN.dir()));
         for (int i = 0; i < 64; i++) {
             assertEquals(first, SectionVisibilityBuilder.build(floor, count));
         }
@@ -110,15 +126,18 @@ class SectionVisibilityBuilderTest {
         try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 16)) {
             SectionKey key = new SectionKey(1, 2, 3);
             short customMask = 0x1234;
-            var sec = arena.uploadSection(SectionUploadPayload.builder(key, 1L, _ -> true, _ -> 1)
-                    .voxelQuads(ByteBuffer.allocate(0), 0)
-                    .generalQuads(ByteBuffer.allocate(0), 0)
-                    .visibilityMask(customMask)
-                    .build());
+            var sec =
+                    arena.uploadSection(
+                            SectionUploadPayload.builder(key, 1L, _ -> true, _ -> 1)
+                                    .voxelQuads(ByteBuffer.allocate(0), 0)
+                                    .generalQuads(ByteBuffer.allocate(0), 0)
+                                    .visibilityMask(customMask)
+                                    .build());
             assertEquals(customMask, arena.visibilityMask(sec.sectionSlot()));
 
             arena.evictSection(key);
-            assertEquals(SectionVisibilityBuilder.ALL_VISIBLE, arena.visibilityMask(sec.sectionSlot()));
+            assertEquals(
+                    SectionVisibilityBuilder.ALL_VISIBLE, arena.visibilityMask(sec.sectionSlot()));
         }
     }
 
@@ -148,7 +167,9 @@ class SectionVisibilityBuilderTest {
                 tunnel[VoxelCoords.paddedIndex(x, y, z)] = false;
             }
         }
-        assertEquals(referenceScalarBuild(tunnel), SectionVisibilityBuilder.build(tunnel),
+        assertEquals(
+                referenceScalarBuild(tunnel),
+                SectionVisibilityBuilder.build(tunnel),
                 "SWAR flood-fill must match scalar BFS on winding 1-voxel tunnel across Z-group boundaries");
 
         // 2. 25 random 3D cave grids spanning sparse-to-dense fill ratios (40%..95% solid).
@@ -169,7 +190,10 @@ class SectionVisibilityBuilderTest {
             assertEquals(
                     referenceScalarBuild(grid),
                     SectionVisibilityBuilder.build(grid, solidCount),
-                    "SWAR flood-fill mismatch on random 3D grid trial=" + trial + " solidCount=" + solidCount);
+                    "SWAR flood-fill mismatch on random 3D grid trial="
+                            + trial
+                            + " solidCount="
+                            + solidCount);
         }
     }
 
@@ -195,17 +219,41 @@ class SectionVisibilityBuilderTest {
                         int idx = queue[head++];
                         int cx = idx & 15, cz = (idx >>> 4) & 15, cy = (idx >>> 8) & 15;
                         if (cx == 15) faces |= 1 << 0;
-                        else if (!visited[idx + 1] && !solid[VoxelCoords.paddedIndex(cx + 1, cy, cz)]) { visited[idx + 1] = true; queue[tail++] = idx + 1; }
+                        else if (!visited[idx + 1]
+                                && !solid[VoxelCoords.paddedIndex(cx + 1, cy, cz)]) {
+                            visited[idx + 1] = true;
+                            queue[tail++] = idx + 1;
+                        }
                         if (cx == 0) faces |= 1 << 1;
-                        else if (!visited[idx - 1] && !solid[VoxelCoords.paddedIndex(cx - 1, cy, cz)]) { visited[idx - 1] = true; queue[tail++] = idx - 1; }
+                        else if (!visited[idx - 1]
+                                && !solid[VoxelCoords.paddedIndex(cx - 1, cy, cz)]) {
+                            visited[idx - 1] = true;
+                            queue[tail++] = idx - 1;
+                        }
                         if (cy == 15) faces |= 1 << 2;
-                        else if (!visited[idx + 256] && !solid[VoxelCoords.paddedIndex(cx, cy + 1, cz)]) { visited[idx + 256] = true; queue[tail++] = idx + 256; }
+                        else if (!visited[idx + 256]
+                                && !solid[VoxelCoords.paddedIndex(cx, cy + 1, cz)]) {
+                            visited[idx + 256] = true;
+                            queue[tail++] = idx + 256;
+                        }
                         if (cy == 0) faces |= 1 << 3;
-                        else if (!visited[idx - 256] && !solid[VoxelCoords.paddedIndex(cx, cy - 1, cz)]) { visited[idx - 256] = true; queue[tail++] = idx - 256; }
+                        else if (!visited[idx - 256]
+                                && !solid[VoxelCoords.paddedIndex(cx, cy - 1, cz)]) {
+                            visited[idx - 256] = true;
+                            queue[tail++] = idx - 256;
+                        }
                         if (cz == 15) faces |= 1 << 4;
-                        else if (!visited[idx + 16] && !solid[VoxelCoords.paddedIndex(cx, cy, cz + 1)]) { visited[idx + 16] = true; queue[tail++] = idx + 16; }
+                        else if (!visited[idx + 16]
+                                && !solid[VoxelCoords.paddedIndex(cx, cy, cz + 1)]) {
+                            visited[idx + 16] = true;
+                            queue[tail++] = idx + 16;
+                        }
                         if (cz == 0) faces |= 1 << 5;
-                        else if (!visited[idx - 16] && !solid[VoxelCoords.paddedIndex(cx, cy, cz - 1)]) { visited[idx - 16] = true; queue[tail++] = idx - 16; }
+                        else if (!visited[idx - 16]
+                                && !solid[VoxelCoords.paddedIndex(cx, cy, cz - 1)]) {
+                            visited[idx - 16] = true;
+                            queue[tail++] = idx - 16;
+                        }
                     }
                     int bit = 0;
                     for (int a = 0; a < 6; a++) {

@@ -1,5 +1,8 @@
 package dev.voxelc.lod.control;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.lod.VclodV5Codec;
 import dev.voxelc.lod.harness.ResidencyControllerDriver;
 import dev.voxelc.lod.harness.ResidencyFuzzOracle;
@@ -20,26 +23,26 @@ import java.util.Set;
 import java.util.SplittableRandom;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
- * Deterministic 10,000-frame self-fuzz verification suite ({@code Track L-1a} Phase 1 outside judge)
- * exercising {@link NestedMonotoneResidencyController} under simultaneous stress:
+ * Deterministic 10,000-frame self-fuzz verification suite ({@code Track L-1a} Phase 1 outside
+ * judge) exercising {@link NestedMonotoneResidencyController} under simultaneous stress:
+ *
  * <ul>
- *   <li>{@code 40 m/s} flight with periodic sharp {@code 180 deg} camera reversals,</li>
- *   <li>dynamic live {@code L0} RD {@code 2..32} sweeps and mined {@code l0CpuEmptyMask} sections,</li>
- *   <li>sprint FOV toggling ({@code 70 deg <-> 80.5 deg}),</li>
- *   <li>narrow view-cone Spyglass zoom bursts,</li>
- *   <li>missing native {@code L1} siblings triggering {@code DERIVED} Clip-Derived Child synthesis,</li>
- *   <li>COW halo re-bake replacement bursts ({@code replacesExistingSlot == true}),</li>
- *   <li>tight VRAM capacity with {@code N+3} quarantine delay and forced {@code FAILED_CAPACITY} injections.</li>
+ *   <li>{@code 40 m/s} flight with periodic sharp {@code 180 deg} camera reversals,
+ *   <li>dynamic live {@code L0} RD {@code 2..32} sweeps and mined {@code l0CpuEmptyMask} sections,
+ *   <li>sprint FOV toggling ({@code 70 deg <-> 80.5 deg}),
+ *   <li>narrow view-cone Spyglass zoom bursts,
+ *   <li>missing native {@code L1} siblings triggering {@code DERIVED} Clip-Derived Child synthesis,
+ *   <li>COW halo re-bake replacement bursts ({@code replacesExistingSlot == true}),
+ *   <li>tight VRAM capacity with {@code N+3} quarantine delay and forced {@code FAILED_CAPACITY}
+ *       injections.
  * </ul>
  *
- * <p>Asserts: {@code 0} holes, {@code 0} overlaps, {@code 0} ghosts over empty {@code L0},
- * {@code 0} coarsen-time allocations/OOM, {@code <= 10%} paused frames, {@code 0} {@code P_evict}
+ * <p>Asserts: {@code 0} holes, {@code 0} overlaps, {@code 0} ghosts over empty {@code L0}, {@code
+ * 0} coarsen-time allocations/OOM, {@code <= 10%} paused frames, {@code 0} {@code P_evict}
  * bang-bang cycles, {@code 0} sprint-FOV churn, {@code 0} unstripped disk keys, {@code 0} persisted
- * {@code DERIVED} children, {@code <= 4,096} zoom-extra slots, and {@code < 2.0 s} wall-clock runtime.
+ * {@code DERIVED} children, {@code <= 4,096} zoom-extra slots, and {@code < 2.0 s} wall-clock
+ * runtime.
  */
 final class PyramidResidencyFuzzTest {
 
@@ -78,7 +81,7 @@ final class PyramidResidencyFuzzTest {
             }
             for (long rk : delta.retireKeys()) {
                 if (residentActive.remove(rk) != null) {
-                    quarantine.addLast(new long[]{delta.frameIndex() + 3L, rk});
+                    quarantine.addLast(new long[] {delta.frameIndex() + 3L, rk});
                     retired++;
                 }
             }
@@ -97,7 +100,8 @@ final class PyramidResidencyFuzzTest {
 
             int uploadCount = delta.uploads().size();
             if (uploadOutcomeScratch.length < uploadCount) {
-                uploadOutcomeScratch = new byte[Math.max(uploadCount, uploadOutcomeScratch.length * 2)];
+                uploadOutcomeScratch =
+                        new byte[Math.max(uploadCount, uploadOutcomeScratch.length * 2)];
             }
             boolean forcedHit = false;
             for (int i = 0; i < uploadCount; i++) {
@@ -115,7 +119,7 @@ final class PyramidResidencyFuzzTest {
                 }
                 if (replaces) {
                     // N+3 COW double-occupancy: previous slot remains quarantined until frame + 3.
-                    quarantine.addLast(new long[]{delta.frameIndex() + 3L, tk});
+                    quarantine.addLast(new long[] {delta.frameIndex() + 3L, tk});
                 }
                 residentActive.put(tk, Boolean.TRUE);
                 uploaded++;
@@ -132,7 +136,8 @@ final class PyramidResidencyFuzzTest {
                     hidden++;
                 }
             }
-            return new ApplyResult(uploaded, hidden, unhidden, retired, failed, uploadOutcomeScratch, uploadCount);
+            return new ApplyResult(
+                    uploaded, hidden, unhidden, retired, failed, uploadOutcomeScratch, uploadCount);
         }
 
         @Override
@@ -140,12 +145,19 @@ final class PyramidResidencyFuzzTest {
             int res = residentActive.size() + quarantine.size();
             return new ArenaPressureSnapshot(
                     frameIndex,
-                    res * 48L, capacitySlots * 48L,
-                    res * 4L, capacitySlots * 4L,
-                    res, capacitySlots,
-                    res / 2, capacitySlots,
-                    res / 4, capacitySlots,
-                    0L, 0L, 0,
+                    res * 48L,
+                    capacitySlots * 48L,
+                    res * 4L,
+                    capacitySlots * 4L,
+                    res,
+                    capacitySlots,
+                    res / 2,
+                    capacitySlots,
+                    res / 4,
+                    capacitySlots,
+                    0L,
+                    0L,
+                    0,
                     quarantine.size(),
                     2.0);
         }
@@ -168,7 +180,10 @@ final class PyramidResidencyFuzzTest {
         }
     }
 
-    /** Deterministic terrain & delta data source with ~20% missing native L1 to exercise DERIVED children. */
+    /**
+     * Deterministic terrain & delta data source with ~20% missing native L1 to exercise DERIVED
+     * children.
+     */
     private static final class FuzzPyramidDataSource implements PyramidDataSource {
         static final int SURFACE_SEC_Y = 4;
         private final VclodV5Codec.PageNodeEntry cachedTemplate;
@@ -177,12 +192,22 @@ final class PyramidResidencyFuzzTest {
         FuzzPyramidDataSource() {
             int w0 = QuadData.packWord0Raw(0, 0, 0, 16, 16, QuadDirection.UP.dir(), 0xF0, true);
             int w1 = QuadData.packWord1Raw(15, false, false, 9, 0, 2);
-            this.cachedTemplate = new VclodV5Codec.PageNodeEntry(
-                    PackedNodeKey.pack(2, 0, 0, 1),
-                    (byte) 2, (byte) 0x0F, (byte) 0xF0, (short) 0x7FFF,
-                    (short) 64, (short) 80,
-                    new int[]{w0, w1}, new int[0], new int[]{0xFF66AA33},
-                    new byte[0], false, 12, 16);
+            this.cachedTemplate =
+                    new VclodV5Codec.PageNodeEntry(
+                            PackedNodeKey.pack(2, 0, 0, 1),
+                            (byte) 2,
+                            (byte) 0x0F,
+                            (byte) 0xF0,
+                            (short) 0x7FFF,
+                            (short) 64,
+                            (short) 80,
+                            new int[] {w0, w1},
+                            new int[0],
+                            new int[] {0xFF66AA33},
+                            new byte[0],
+                            false,
+                            12,
+                            16);
         }
 
         private void verifyStripped(long key) {
@@ -267,14 +292,18 @@ final class PyramidResidencyFuzzTest {
 
     @Test
     void tenThousandFrameDeterministicFuzzHoldsAllMonotoneAndPressureInvariantsUnderTwoSeconds() {
-        java.lang.management.ThreadMXBean threadMx = java.lang.management.ManagementFactory.getThreadMXBean();
+        java.lang.management.ThreadMXBean threadMx =
+                java.lang.management.ManagementFactory.getThreadMXBean();
         boolean cpuTimeSupported = threadMx.isCurrentThreadCpuTimeSupported();
-        long startCpuNanos = cpuTimeSupported ? threadMx.getCurrentThreadCpuTime() : System.nanoTime();
+        long startCpuNanos =
+                cpuTimeSupported ? threadMx.getCurrentThreadCpuTime() : System.nanoTime();
         long startNanos = System.nanoTime();
         SplittableRandom rng = new SplittableRandom(0x2026_1216_01L);
 
-        // Tight capacity (480 slots) forces genuine P_admit / P_evict pressure cycling & N+3 coarsening
-        // across a 3-ring pyramid (LOD 1..3) while keeping steady-state occupancy physically feasible.
+        // Tight capacity (480 slots) forces genuine P_admit / P_evict pressure cycling & N+3
+        // coarsening
+        // across a 3-ring pyramid (LOD 1..3) while keeping steady-state occupancy physically
+        // feasible.
         FuzzArenaOracle arena = new FuzzArenaOracle(480);
         FuzzPyramidDataSource dataSource = new FuzzPyramidDataSource();
         NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(arena);
@@ -322,10 +351,15 @@ final class PyramidResidencyFuzzTest {
                 currentRd = rdSweepPattern[(frame / 350) % rdSweepPattern.length];
             }
 
-            // Update live L0 disk + mined l0CpuEmptyMask sections whenever chunk center or RD shifts.
+            // Update live L0 disk + mined l0CpuEmptyMask sections whenever chunk center or RD
+            // shifts.
             int camCx = Math.floorDiv((int) Math.floor(camX), 16);
             int camCz = Math.floorDiv((int) Math.floor(camZ), 16);
-            int effectiveL0Rad = Math.min(currentRd, 6); // Keep per-frame L0 table compact while sweeping vanillaRdChunks 2..32
+            int effectiveL0Rad =
+                    Math.min(
+                            currentRd,
+                            6); // Keep per-frame L0 table compact while sweeping vanillaRdChunks
+            // 2..32
             if (camCx != lastMaskCamCx || camCz != lastMaskCamCz || effectiveL0Rad != lastMaskRd) {
                 l0Mask.clear();
                 int rSq = effectiveL0Rad * effectiveL0Rad;
@@ -334,9 +368,11 @@ final class PyramidResidencyFuzzTest {
                         if (dx * dx + dz * dz <= rSq) {
                             int cx = camCx + dx;
                             int cz = camCz + dz;
-                            // ~15% of live L0 columns have mined/demolished CPU-empty section at SURFACE_SEC_Y.
+                            // ~15% of live L0 columns have mined/demolished CPU-empty section at
+                            // SURFACE_SEC_Y.
                             boolean minedEmpty = Math.floorMod(cx * 31 + cz * 17, 7) == 0;
-                            l0Mask.setSectionState(cx, FuzzPyramidDataSource.SURFACE_SEC_Y, cz, true, minedEmpty);
+                            l0Mask.setSectionState(
+                                    cx, FuzzPyramidDataSource.SURFACE_SEC_Y, cz, true, minedEmpty);
                         }
                     }
                 }
@@ -345,30 +381,63 @@ final class PyramidResidencyFuzzTest {
                 lastMaskRd = effectiveL0Rad;
             }
 
-            // Toggle sprint FOV 70 <-> 80.5 deg every 10 frames; Spyglass zoom bursts every 600 frames.
+            // Toggle sprint FOV 70 <-> 80.5 deg every 10 frames; Spyglass zoom bursts every 600
+            // frames.
             float liveFov = ((frame / 10) & 1) == 0 ? 70.0f : 80.5f;
             boolean zoomActive = (frame % 600) >= 500 && (frame % 600) < 540;
             float zoomFactor = zoomActive ? 8.0f : 1.0f;
 
-            LodDesiredField.CameraFieldInput cam = new LodDesiredField.CameraFieldInput(
-                    camX, 76.0, camZ,
-                    Math.cos(headingRad), -0.05, Math.sin(headingRad),
-                    70.0f, liveFov, 720, 2.5f,
-                    currentRd, 28,
-                    zoomActive, zoomFactor, 12.0f,
-                    3, FuzzPyramidDataSource.SURFACE_SEC_Y, FuzzPyramidDataSource.SURFACE_SEC_Y, true);
+            LodDesiredField.CameraFieldInput cam =
+                    new LodDesiredField.CameraFieldInput(
+                            camX,
+                            76.0,
+                            camZ,
+                            Math.cos(headingRad),
+                            -0.05,
+                            Math.sin(headingRad),
+                            70.0f,
+                            liveFov,
+                            720,
+                            2.5f,
+                            currentRd,
+                            28,
+                            zoomActive,
+                            zoomFactor,
+                            12.0f,
+                            3,
+                            FuzzPyramidDataSource.SURFACE_SEC_Y,
+                            FuzzPyramidDataSource.SURFACE_SEC_Y,
+                            true);
 
             // Spot-check sprint-FOV invariance directly every 250 frames.
             if (frame % 250 == 0 && !zoomActive) {
-                LodDesiredField.CameraFieldInput altFovCam = new LodDesiredField.CameraFieldInput(
-                        camX, 76.0, camZ,
-                        Math.cos(headingRad), -0.05, Math.sin(headingRad),
-                        70.0f, liveFov == 70.0f ? 80.5f : 70.0f, 720, 2.5f,
-                        currentRd, 28, false, 1.0f, 12.0f,
-                        3, FuzzPyramidDataSource.SURFACE_SEC_Y, FuzzPyramidDataSource.SURFACE_SEC_Y, true);
-                long sampleKey = PackedNodeKey.fromSection(2, camCx + 8, FuzzPyramidDataSource.SURFACE_SEC_Y, camCz + 4);
+                LodDesiredField.CameraFieldInput altFovCam =
+                        new LodDesiredField.CameraFieldInput(
+                                camX,
+                                76.0,
+                                camZ,
+                                Math.cos(headingRad),
+                                -0.05,
+                                Math.sin(headingRad),
+                                70.0f,
+                                liveFov == 70.0f ? 80.5f : 70.0f,
+                                720,
+                                2.5f,
+                                currentRd,
+                                28,
+                                false,
+                                1.0f,
+                                12.0f,
+                                3,
+                                FuzzPyramidDataSource.SURFACE_SEC_Y,
+                                FuzzPyramidDataSource.SURFACE_SEC_Y,
+                                true);
+                long sampleKey =
+                        PackedNodeKey.fromSection(
+                                2, camCx + 8, FuzzPyramidDataSource.SURFACE_SEC_Y, camCz + 4);
                 if (LodDesiredField.evaluateNode(cam, sampleKey, 16, 16).desiredLod()
-                        != LodDesiredField.evaluateNode(altFovCam, sampleKey, 16, 16).desiredLod()) {
+                        != LodDesiredField.evaluateNode(altFovCam, sampleKey, 16, 16)
+                                .desiredLod()) {
                     sprintFovChurn++;
                 }
             }
@@ -377,12 +446,19 @@ final class PyramidResidencyFuzzTest {
             List<UploadTicket> cowTickets = List.of();
             if (frame % 60 == 0 && !arena.residentActive.isEmpty()) {
                 long anyResident = arena.residentActive.keySet().iterator().next();
-                cowTickets = List.of(new UploadTicket(
-                        anyResident, Math.max(1, PackedNodeKey.nodeShift(anyResident)),
-                        PackedNodeKey.nodeShift(anyResident),
-                        PackedNodeKey.residencyTier(anyResident) == ResidencyTier.L1_1M,
-                        controller.cache().isDerivedChild(anyResident),
-                        true, 48, 4, frame));
+                cowTickets =
+                        List.of(
+                                new UploadTicket(
+                                        anyResident,
+                                        Math.max(1, PackedNodeKey.nodeShift(anyResident)),
+                                        PackedNodeKey.nodeShift(anyResident),
+                                        PackedNodeKey.residencyTier(anyResident)
+                                                == ResidencyTier.L1_1M,
+                                        controller.cache().isDerivedChild(anyResident),
+                                        true,
+                                        48,
+                                        4,
+                                        frame));
             }
 
             // Inject forced FAILED_CAPACITY every 800 frames to exercise 0-B monotone rollback.
@@ -405,37 +481,61 @@ final class PyramidResidencyFuzzTest {
             if (step.capacityRollbackExecuted()) {
                 totalRollbacks++;
             }
-            maxZoomExtraSlots = Math.max(maxZoomExtraSlots, step.telemetry().activeZoomExtraSlots());
+            maxZoomExtraSlots =
+                    Math.max(maxZoomExtraSlots, step.telemetry().activeZoomExtraSlots());
             long curBb = controller.pressureController().bangBangCycleCount();
             if (curBb > prevBangBang && firstBangBangDiag == null) {
-                firstBangBangDiag = "f=" + frame
-                        + " pE=" + String.format(java.util.Locale.ROOT, "%.3f", step.directive().pEvict())
-                        + " pA=" + String.format(java.util.Locale.ROOT, "%.3f", step.directive().pAdmit())
-                        + " res=" + arena.residentActive.size()
-                        + " quar=" + arena.quarantine.size()
-                        + " up=" + step.emittedDelta().uploads().size();
+                firstBangBangDiag =
+                        "f="
+                                + frame
+                                + " pE="
+                                + String.format(
+                                        java.util.Locale.ROOT, "%.3f", step.directive().pEvict())
+                                + " pA="
+                                + String.format(
+                                        java.util.Locale.ROOT, "%.3f", step.directive().pAdmit())
+                                + " res="
+                                + arena.residentActive.size()
+                                + " quar="
+                                + arena.quarantine.size()
+                                + " up="
+                                + step.emittedDelta().uploads().size();
             }
             prevBangBang = curBb;
 
             // Audit every hard invariant on every frame!
-            PyramidResidencyCache.InvariantAudit audit = controller.cache().auditInvariants(l0Mask, dataSource);
+            PyramidResidencyCache.InvariantAudit audit =
+                    controller.cache().auditInvariants(l0Mask, dataSource);
             auditNanos += (System.nanoTime() - t1);
             if (audit.holeCount() > 0 && firstHoleDiag == null) {
-                firstHoleDiag = "frame=" + frame + " holes=" + audit.holeCount()
-                        + " rollback=" + step.capacityRollbackExecuted()
-                        + " failedCap=" + step.applyResult().failedCapacityCount()
-                        + " paused=" + step.directive().admissionPaused()
-                        + " rd=" + currentRd
-                        + " delta=" + step.emittedDelta()
-                        + " telemetry=" + step.telemetry();
+                firstHoleDiag =
+                        "frame="
+                                + frame
+                                + " holes="
+                                + audit.holeCount()
+                                + " rollback="
+                                + step.capacityRollbackExecuted()
+                                + " failedCap="
+                                + step.applyResult().failedCapacityCount()
+                                + " paused="
+                                + step.directive().admissionPaused()
+                                + " rd="
+                                + currentRd
+                                + " delta="
+                                + step.emittedDelta()
+                                + " telemetry="
+                                + step.telemetry();
             }
             if (frame % 500 == 0) {
-                // Periodically assert collectPersistableCanonicalKeys() excludes every DERIVED child and tier bit.
+                // Periodically assert collectPersistableCanonicalKeys() excludes every DERIVED
+                // child and tier bit.
                 for (long pk : controller.cache().collectPersistableCanonicalKeys()) {
                     if (PackedNodeKey.tier(pk) != 0) {
                         totalUnstrippedAudit++;
                     }
-                    if (controller.cache().isDerivedChild(PackedNodeKey.withTier(pk, ResidencyTier.L1_2M))) {
+                    if (controller
+                            .cache()
+                            .isDerivedChild(PackedNodeKey.withTier(pk, ResidencyTier.L1_2M))) {
                         totalPersistedDerived++;
                     }
                 }
@@ -449,43 +549,99 @@ final class PyramidResidencyFuzzTest {
         }
 
         long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
-        long cpuMs = ((cpuTimeSupported ? threadMx.getCurrentThreadCpuTime() : System.nanoTime()) - startCpuNanos) / 1_000_000L;
+        long cpuMs =
+                ((cpuTimeSupported ? threadMx.getCurrentThreadCpuTime() : System.nanoTime())
+                                - startCpuNanos)
+                        / 1_000_000L;
         DualWatermarkPressureController pc = controller.pressureController();
 
-        assertEquals(0L, totalHoles,
-                "10k-frame fuzz must have strictly 0 holes (first=" + firstHoleDiag
-                        + ", stepMs=" + (stepNanos / 1_000_000L) + ", auditMs=" + (auditNanos / 1_000_000L)
-                        + ", pausedPct=" + (pc.pausedFrameRatio() * 100.0)
-                        + ", bangBang=" + pc.bangBangCycleCount() + ")");
+        assertEquals(
+                0L,
+                totalHoles,
+                "10k-frame fuzz must have strictly 0 holes (first="
+                        + firstHoleDiag
+                        + ", stepMs="
+                        + (stepNanos / 1_000_000L)
+                        + ", auditMs="
+                        + (auditNanos / 1_000_000L)
+                        + ", pausedPct="
+                        + (pc.pausedFrameRatio() * 100.0)
+                        + ", bangBang="
+                        + pc.bangBangCycleCount()
+                        + ")");
         assertEquals(0L, totalOverlaps, "10k-frame fuzz must have strictly 0 tier overlaps");
-        assertEquals(0L, totalGhosts, "10k-frame fuzz must have strictly 0 ghost proxies over l0CpuEmptyMask");
+        assertEquals(
+                0L,
+                totalGhosts,
+                "10k-frame fuzz must have strictly 0 ghost proxies over l0CpuEmptyMask");
         assertEquals(0L, totalOrphans, "10k-frame fuzz must have strictly 0 orphaned children");
-        assertEquals(0, arena.coarsenAllocationViolations, "Coarsening must perform strictly 0 allocations");
-        assertEquals(0, dataSource.unstrippedKeyQueries, "Disk/data lookups must strip PackedNodeKey tier bits [56:55]");
-        assertEquals(0L, totalUnstrippedAudit, "Cache canonical keys must have strictly 0 non-zero tier bits");
-        assertEquals(0L, totalPersistedDerived, "DERIVED children must strictly never be persistable to disk");
-        assertEquals(0L, sprintFovChurn, "Sprint FOV toggling must cause strictly 0 ring-tile churn");
-        assertEquals(0L, pc.bangBangCycleCount(),
-                "Dual-watermark N+3 controller must have strictly 0 bang-bang cycles (first=" + firstBangBangDiag + ")");
-        assertTrue(pc.pausedFrameRatio() <= 0.10,
+        assertEquals(
+                0,
+                arena.coarsenAllocationViolations,
+                "Coarsening must perform strictly 0 allocations");
+        assertEquals(
+                0,
+                dataSource.unstrippedKeyQueries,
+                "Disk/data lookups must strip PackedNodeKey tier bits [56:55]");
+        assertEquals(
+                0L,
+                totalUnstrippedAudit,
+                "Cache canonical keys must have strictly 0 non-zero tier bits");
+        assertEquals(
+                0L,
+                totalPersistedDerived,
+                "DERIVED children must strictly never be persistable to disk");
+        assertEquals(
+                0L, sprintFovChurn, "Sprint FOV toggling must cause strictly 0 ring-tile churn");
+        assertEquals(
+                0L,
+                pc.bangBangCycleCount(),
+                "Dual-watermark N+3 controller must have strictly 0 bang-bang cycles (first="
+                        + firstBangBangDiag
+                        + ")");
+        assertTrue(
+                pc.pausedFrameRatio() <= 0.10,
                 "Paused frame ratio must be <= 10%, got " + (pc.pausedFrameRatio() * 100.0) + "%");
-        assertTrue(maxZoomExtraSlots <= LodDesiredField.MAX_EXTRA_ZOOM_SLOTS,
+        assertTrue(
+                maxZoomExtraSlots <= LodDesiredField.MAX_EXTRA_ZOOM_SLOTS,
                 "Zoom extra slots must stay <= 4,096, got " + maxZoomExtraSlots);
         assertTrue(totalDerivedSynthesized > 0, "Fuzz must exercise Clip-Derived Child synthesis");
         assertTrue(totalCoarsenEvents > 0, "Fuzz must exercise 0-B coarsening transitions");
-        assertTrue(totalRollbacks > 0 && arena.totalForcedCapacityInjections > 0,
+        assertTrue(
+                totalRollbacks > 0 && arena.totalForcedCapacityInjections > 0,
                 "Fuzz must inject real forced FAILED_CAPACITY failures and execute monotone rollbacks (rollbacks="
-                        + totalRollbacks + ", forcedInjections=" + arena.totalForcedCapacityInjections + ")");
-        boolean jacocoInstrumented = java.lang.management.ManagementFactory.getRuntimeMXBean()
-                .getInputArguments().stream().anyMatch(arg -> arg.contains("jacoco"));
+                        + totalRollbacks
+                        + ", forcedInjections="
+                        + arena.totalForcedCapacityInjections
+                        + ")");
+        boolean jacocoInstrumented =
+                java.lang.management.ManagementFactory.getRuntimeMXBean()
+                        .getInputArguments()
+                        .stream()
+                        .anyMatch(arg -> arg.contains("jacoco"));
         long stepMs = stepNanos / 1_000_000L;
         long maxCpuMs = jacocoInstrumented ? 10_000L : 4_000L;
         long maxElapsedMs = jacocoInstrumented ? 15_000L : 10_000L;
-        assertTrue(cpuMs < maxCpuMs,
-                "10,000-frame fuzz CPU time must stay < " + maxCpuMs + " ms, took " + cpuMs
-                        + " ms (wall=" + elapsedMs + " ms, stepMs=" + stepMs + ", auditMs=" + (auditNanos / 1_000_000L) + ")");
-        assertTrue(elapsedMs < maxElapsedMs,
-                "10,000-frame fuzz wall time must stay < " + maxElapsedMs + " ms, took " + elapsedMs + " ms");
+        assertTrue(
+                cpuMs < maxCpuMs,
+                "10,000-frame fuzz CPU time must stay < "
+                        + maxCpuMs
+                        + " ms, took "
+                        + cpuMs
+                        + " ms (wall="
+                        + elapsedMs
+                        + " ms, stepMs="
+                        + stepMs
+                        + ", auditMs="
+                        + (auditNanos / 1_000_000L)
+                        + ")");
+        assertTrue(
+                elapsedMs < maxElapsedMs,
+                "10,000-frame fuzz wall time must stay < "
+                        + maxElapsedMs
+                        + " ms, took "
+                        + elapsedMs
+                        + " ms");
     }
 
     /**
@@ -527,12 +683,15 @@ final class PyramidResidencyFuzzTest {
             List<Long> l0Retires = new ArrayList<>();
             List<UploadTicket> l0Uploads = new ArrayList<>();
 
-            // 1. Apply L0 unloads (retiring live L0 slots; non-demolished sections revert to unknown so L1 unhides).
+            // 1. Apply L0 unloads (retiring live L0 slots; non-demolished sections revert to
+            // unknown so L1 unhides).
             for (long rawKey : frame.unloadedL0Sections()) {
                 int cx = PackedNodeKey.originSectionX(rawKey);
                 int sy = PackedNodeKey.originSectionY(rawKey);
                 int cz = PackedNodeKey.originSectionZ(rawKey);
-                long tieredL0 = PackedNodeKey.withTier(PackedNodeKey.packLod0(cx, sy, cz), ResidencyTier.L0_LIVE);
+                long tieredL0 =
+                        PackedNodeKey.withTier(
+                                PackedNodeKey.packLod0(cx, sy, cz), ResidencyTier.L0_LIVE);
                 if (liveL0Keys.remove(tieredL0)) {
                     l0Retires.add(tieredL0);
                 }
@@ -551,21 +710,35 @@ final class PyramidResidencyFuzzTest {
                 if (demolishedCols.contains(colKey)) {
                     continue;
                 }
-                long tieredL0 = PackedNodeKey.withTier(PackedNodeKey.packLod0(cx, sy, cz), ResidencyTier.L0_LIVE);
+                long tieredL0 =
+                        PackedNodeKey.withTier(
+                                PackedNodeKey.packLod0(cx, sy, cz), ResidencyTier.L0_LIVE);
                 if (liveL0Keys.add(tieredL0)) {
-                    l0Uploads.add(new UploadTicket(
-                            tieredL0, 0, 0, false, false, false, L0_QUADS, 0, frame.frameIndex()));
+                    l0Uploads.add(
+                            new UploadTicket(
+                                    tieredL0,
+                                    0,
+                                    0,
+                                    false,
+                                    false,
+                                    false,
+                                    L0_QUADS,
+                                    0,
+                                    frame.frameIndex()));
                 }
                 l0Mask.setSectionState(cx, sy, cz, true, false);
             }
 
-            // 3. Apply EMPTY_RESIDENT demolitions (retiring any L0 slot and locking l0Known=true, empty=true).
+            // 3. Apply EMPTY_RESIDENT demolitions (retiring any L0 slot and locking l0Known=true,
+            // empty=true).
             for (long demCol : frame.demolishedEmptyColumns()) {
                 demolishedCols.add(demCol);
                 int cx = TimelineFrame.unpackColumnX(demCol);
                 int cz = TimelineFrame.unpackColumnZ(demCol);
-                long tieredL0 = PackedNodeKey.withTier(
-                        PackedNodeKey.packLod0(cx, SURFACE_SEC_Y, cz), ResidencyTier.L0_LIVE);
+                long tieredL0 =
+                        PackedNodeKey.withTier(
+                                PackedNodeKey.packLod0(cx, SURFACE_SEC_Y, cz),
+                                ResidencyTier.L0_LIVE);
                 if (liveL0Keys.remove(tieredL0)) {
                     l0Retires.add(tieredL0);
                 }
@@ -577,8 +750,14 @@ final class PyramidResidencyFuzzTest {
                 for (int i = 0; i < l0Retires.size(); i++) {
                     retireArr[i] = l0Retires.get(i);
                 }
-                arena.applyDelta(new CutSetDelta(
-                        frame.frameIndex(), worldEpoch, l0Uploads, new long[0], new long[0], retireArr));
+                arena.applyDelta(
+                        new CutSetDelta(
+                                frame.frameIndex(),
+                                worldEpoch,
+                                l0Uploads,
+                                new long[0],
+                                new long[0],
+                                retireArr));
             }
 
             double yawRad = Math.toRadians(frame.yawDeg());
@@ -587,13 +766,27 @@ final class PyramidResidencyFuzzTest {
             double lookY = -Math.sin(pitchRad);
             double lookZ = Math.cos(yawRad) * Math.cos(pitchRad);
 
-            LodDesiredField.CameraFieldInput camera = new LodDesiredField.CameraFieldInput(
-                    frame.camX(), frame.camY(), frame.camZ(),
-                    lookX, lookY, lookZ,
-                    70.0f, 70.0f, 720, 2.5f,
-                    frame.renderDistanceChunks(), 24,
-                    false, 1.0f, 12.0f,
-                    3, SURFACE_SEC_Y, SURFACE_SEC_Y, true);
+            LodDesiredField.CameraFieldInput camera =
+                    new LodDesiredField.CameraFieldInput(
+                            frame.camX(),
+                            frame.camY(),
+                            frame.camZ(),
+                            lookX,
+                            lookY,
+                            lookZ,
+                            70.0f,
+                            70.0f,
+                            720,
+                            2.5f,
+                            frame.renderDistanceChunks(),
+                            24,
+                            false,
+                            1.0f,
+                            12.0f,
+                            3,
+                            SURFACE_SEC_Y,
+                            SURFACE_SEC_Y,
+                            true);
 
             NestedMonotoneResidencyController.StepResult step =
                     controller.stepFrame(frame.frameIndex(), camera, l0Mask, dataSource);
@@ -618,13 +811,16 @@ final class PyramidResidencyFuzzTest {
         RealControllerOracleDriver driver = new RealControllerOracleDriver();
         ResidencyFuzzVerdict verdict = ResidencyFuzzOracle.runStandardSoak(0x2026_1216_A1L, driver);
 
-        assertTrue(verdict.passed(),
-                "Real 1A NestedMonotoneResidencyController must pass T-1 ResidencyFuzzOracle: " + verdict.toJson());
+        assertTrue(
+                verdict.passed(),
+                "Real 1A NestedMonotoneResidencyController must pass T-1 ResidencyFuzzOracle: "
+                        + verdict.toJson());
         assertEquals(10_000, verdict.totalFrames());
         assertEquals(0, verdict.holeCount(), "0 holes");
         assertEquals(0, verdict.overlapCount(), "0 overlaps");
         assertEquals(0, verdict.oomCount(), "0 OOM");
-        assertTrue(verdict.pausedFrameRatio() <= ResidencyFuzzVerdict.MAX_PAUSED_FRAME_RATIO,
+        assertTrue(
+                verdict.pausedFrameRatio() <= ResidencyFuzzVerdict.MAX_PAUSED_FRAME_RATIO,
                 "pausedFrameRatio <= 10%, got " + verdict.pausedFrameRatio());
         assertEquals(0, verdict.pEvictBangBangCycles(), "0 bang-bang cycles");
         assertEquals(0, verdict.unstrippedTierKeyViolations(), "0 unstripped disk keys");

@@ -12,10 +12,10 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Short-circuits Vanilla {@link SectionCompiler#compile} via {@code cir.setReturnValue(...)}
- * during active VoxelC takeover to prevent duplicate background CPU/VBO meshing, releasing cleanly
- * on {@code F8 -> OFF} and {@code F10} Diff View ({@code FR-4}). Parasitic {@code region}
- * extraction into VoxelC is removed; VoxelC streams sections directly via COW snapshots.
+ * Short-circuits Vanilla {@link SectionCompiler#compile} via {@code cir.setReturnValue(...)} during
+ * active VoxelC takeover to prevent duplicate background CPU/VBO meshing, releasing cleanly on
+ * {@code F8 -> OFF} and {@code F10} Diff View ({@code FR-4}). Parasitic {@code region} extraction
+ * into VoxelC is removed; VoxelC streams sections directly via COW snapshots.
  */
 @Mixin(SectionCompiler.class)
 public abstract class SectionCompilerMixin {
@@ -26,8 +26,7 @@ public abstract class SectionCompilerMixin {
             RenderSectionRegion region,
             VertexSorting vertexSorting,
             SectionBufferBuilderPack pack,
-            CallbackInfoReturnable<SectionCompiler.Results> cir
-    ) {
+            CallbackInfoReturnable<SectionCompiler.Results> cir) {
         ClientFrameLifecycleBridge.onSectionCompile(sectionPos, region, cir);
     }
 }

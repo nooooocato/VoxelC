@@ -24,29 +24,39 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.InflaterInputStream;
 
 /**
- * Pure-JDK Anvil {@code .mca} region &amp; binary NBT decoder synthesizing {@code LOD 1..4}
- * {@link VclodV5Codec.PageNodeEntry} batches (including {@code LOD 1..2} {@link MacroCard16}
- * proxies directly from {@link BakeDictionaryCodec.BakedDictionary}, zero {@code net.minecraft.*},
- * zero {@code java.nio.file} disk I/O in {@code voxelc-core} — Track {@code U3} {@code FR-5}).
+ * Pure-JDK Anvil {@code .mca} region &amp; binary NBT decoder synthesizing {@code LOD 1..4} {@link
+ * VclodV5Codec.PageNodeEntry} batches (including {@code LOD 1..2} {@link MacroCard16} proxies
+ * directly from {@link BakeDictionaryCodec.BakedDictionary}, zero {@code net.minecraft.*}, zero
+ * {@code java.nio.file} disk I/O in {@code voxelc-core} — Track {@code U3} {@code FR-5}).
  *
  * <p>Torn-read safety guarantees:
+ *
  * <ul>
- *   <li>Verifies chunk {@code xPos} / {@code zPos} against expected {@code (regionX * 32 + lx, regionZ * 32 + lz)};</li>
- *   <li>Survives truncated/overlapping sectors, invalid compression types, corrupt zlib/gzip streams,
- *       and malformed NBT payloads cleanly without throwing or aborting the region;</li>
- *   <li>Filters {@code DataVersion < minDataVersion} (default {@value #DEFAULT_MIN_DATA_VERSION}, MC 1.18+
- *       modern {@code sections[]} schema) so un-upgraded legacy chunks are skipped for live backfill.</li>
+ *   <li>Verifies chunk {@code xPos} / {@code zPos} against expected {@code (regionX * 32 + lx,
+ *       regionZ * 32 + lz)};
+ *   <li>Survives truncated/overlapping sectors, invalid compression types, corrupt zlib/gzip
+ *       streams, and malformed NBT payloads cleanly without throwing or aborting the region;
+ *   <li>Filters {@code DataVersion < minDataVersion} (default {@value #DEFAULT_MIN_DATA_VERSION},
+ *       MC 1.18+ modern {@code sections[]} schema) so un-upgraded legacy chunks are skipped for
+ *       live backfill.
  * </ul>
  */
 public final class McaPureJdkDecoder {
 
-    /** Number of chunks per {@code .mca} region axis ({@code 32×32 = 1024} chunks = {@code 512 m}). */
+    /**
+     * Number of chunks per {@code .mca} region axis ({@code 32×32 = 1024} chunks = {@code 512 m}).
+     */
     public static final int REGION_CHUNKS_PER_AXIS = 32;
+
     /** Sector size in bytes ({@code 4 KiB}). */
     public static final int SECTOR_BYTES = 4096;
+
     /** Minimum {@code .mca} header size ({@code 8 KiB}: 4 KiB locations + 4 KiB timestamps). */
     public static final int HEADER_BYTES = SECTOR_BYTES * 2;
-    /** Default minimum supported Minecraft {@code DataVersion} (1.18+ modern 3D {@code sections[]}). */
+
+    /**
+     * Default minimum supported Minecraft {@code DataVersion} (1.18+ modern 3D {@code sections[]}).
+     */
     public static final int DEFAULT_MIN_DATA_VERSION = 2860;
 
     private static final int TAG_END = 0;
@@ -66,8 +76,7 @@ public final class McaPureJdkDecoder {
     private static final int MAX_DECOMPRESSED_CHUNK_BYTES = 8 * 1024 * 1024;
     private static final int MAX_NBT_DEPTH = 32;
 
-    private McaPureJdkDecoder() {
-    }
+    private McaPureJdkDecoder() {}
 
     /** Per-region decode telemetry returned alongside baked {@code 256 m} page node lists. */
     public record RegionDecodeStats(
@@ -75,18 +84,18 @@ public final class McaPureJdkDecoder {
             int skippedEmptyChunks,
             int skippedLegacyChunks,
             int skippedCorruptChunks,
-            int emittedLod1Sections
-    ) {
-    }
+            int emittedLod1Sections) {}
 
-    /** Complete result of decoding one {@code 512 m} {@code .mca} region into {@code 256 m} {@code LOD 1} pages. */
+    /**
+     * Complete result of decoding one {@code 512 m} {@code .mca} region into {@code 256 m} {@code
+     * LOD 1} pages.
+     */
     public record RegionBakeResult(
             int regionX,
             int regionZ,
             Map<Long, List<VclodV5Codec.PageNodeEntry>> lod1PagesByPageKey,
             RegionDecodeStats stats,
-            Map<Long, List<VclodV5Codec.PageBeacon>> lod1BeaconsByPageKey
-    ) {
+            Map<Long, List<VclodV5Codec.PageBeacon>> lod1BeaconsByPageKey) {
         public RegionBakeResult {
             lod1BeaconsByPageKey = lod1BeaconsByPageKey != null ? lod1BeaconsByPageKey : Map.of();
         }
@@ -101,9 +110,9 @@ public final class McaPureJdkDecoder {
     }
 
     /**
-     * Decodes a raw {@code .mca} region byte array into {@code 256 m} {@code LOD 1}
-     * {@link VclodV5Codec.PageNodeEntry} lists (including {@link MacroCard16} proxies) using
-     * {@link #DEFAULT_MIN_DATA_VERSION}.
+     * Decodes a raw {@code .mca} region byte array into {@code 256 m} {@code LOD 1} {@link
+     * VclodV5Codec.PageNodeEntry} lists (including {@link MacroCard16} proxies) using {@link
+     * #DEFAULT_MIN_DATA_VERSION}.
      */
     public static RegionBakeResult decodeRegionToLod1Pages(
             int regionX,
@@ -127,13 +136,18 @@ public final class McaPureJdkDecoder {
                 regionX, regionZ, mcaBytes, dictionary, hasSkyLight, minDataVersion, null);
     }
 
-    /** Predicate gating bounded {@code fine1m} baking per chunk column during {@code .mca} decoding. */
+    /**
+     * Predicate gating bounded {@code fine1m} baking per chunk column during {@code .mca} decoding.
+     */
     @FunctionalInterface
     public interface Fine1mChunkPredicate {
         boolean allowFine1m(int chunkX, int chunkZ);
     }
 
-    /** Decodes a raw {@code .mca} byte array with optional bounded {@code fine1m} chunk eligibility predicate. */
+    /**
+     * Decodes a raw {@code .mca} byte array with optional bounded {@code fine1m} chunk eligibility
+     * predicate.
+     */
     public static RegionBakeResult decodeRegionToLod1Pages(
             int regionX,
             int regionZ,
@@ -144,8 +158,12 @@ public final class McaPureJdkDecoder {
             Fine1mChunkPredicate fine1mPredicate) {
         Objects.requireNonNull(dictionary, "dictionary");
         if (mcaBytes == null || mcaBytes.length < HEADER_BYTES) {
-            return new RegionBakeResult(regionX, regionZ, Map.of(),
-                    new RegionDecodeStats(0, 0, 0, mcaBytes == null || mcaBytes.length == 0 ? 0 : 1, 0));
+            return new RegionBakeResult(
+                    regionX,
+                    regionZ,
+                    Map.of(),
+                    new RegionDecodeStats(
+                            0, 0, 0, mcaBytes == null || mcaBytes.length == 0 ? 0 : 1, 0));
         }
 
         ByteBuffer hdr = ByteBuffer.wrap(mcaBytes, 0, HEADER_BYTES).order(ByteOrder.BIG_ENDIAN);
@@ -157,14 +175,33 @@ public final class McaPureJdkDecoder {
         BlockStateDescriptorTable descriptors = dictionary.toDescriptorTable();
         int[] biomeTint3 = new int[3];
 
-        int[] statsCounters = new int[4]; // [decodedChunks, skippedEmpty, skippedLegacy, skippedCorrupt]
+        int[] statsCounters =
+                new int[4]; // [decodedChunks, skippedEmpty, skippedLegacy, skippedCorrupt]
         int emittedLod1 = 0;
 
         DecodedChunk[] prevRow = null;
-        DecodedChunk[] currRow = decodeChunkRow(
-                regionX, regionZ, 0, mcaBytes, hdr, dictionary, hasSkyLight, minDataVersion, statsCounters);
-        DecodedChunk[] nextRow = decodeChunkRow(
-                regionX, regionZ, 1, mcaBytes, hdr, dictionary, hasSkyLight, minDataVersion, statsCounters);
+        DecodedChunk[] currRow =
+                decodeChunkRow(
+                        regionX,
+                        regionZ,
+                        0,
+                        mcaBytes,
+                        hdr,
+                        dictionary,
+                        hasSkyLight,
+                        minDataVersion,
+                        statsCounters);
+        DecodedChunk[] nextRow =
+                decodeChunkRow(
+                        regionX,
+                        regionZ,
+                        1,
+                        mcaBytes,
+                        hdr,
+                        dictionary,
+                        hasSkyLight,
+                        minDataVersion,
+                        statsCounters);
 
         for (int lz = 0; lz < REGION_CHUNKS_PER_AXIS; lz++) {
             for (int lx = 0; lx < REGION_CHUNKS_PER_AXIS; lx++) {
@@ -176,22 +213,51 @@ public final class McaPureJdkDecoder {
                 DecodedChunk west = (lx > 0) ? currRow[lx - 1] : null;
                 DecodedChunk south = (nextRow != null) ? nextRow[lx] : null;
                 DecodedChunk north = (prevRow != null) ? prevRow[lx] : null;
-                boolean allowFine1m = fine1mPredicate != null && fine1mPredicate.allowFine1m(cur.cx(), cur.cz());
-                emittedLod1 += bakeChunkSections(
-                        cur, east, west, south, north, dictionary, descriptors,
-                        opticalState, irScratch, biomeTint3, hasSkyLight, pages, beaconsByPage, allowFine1m);
+                boolean allowFine1m =
+                        fine1mPredicate != null && fine1mPredicate.allowFine1m(cur.cx(), cur.cz());
+                emittedLod1 +=
+                        bakeChunkSections(
+                                cur,
+                                east,
+                                west,
+                                south,
+                                north,
+                                dictionary,
+                                descriptors,
+                                opticalState,
+                                irScratch,
+                                biomeTint3,
+                                hasSkyLight,
+                                pages,
+                                beaconsByPage,
+                                allowFine1m);
             }
             prevRow = currRow;
             currRow = nextRow;
-            nextRow = (lz + 2 < REGION_CHUNKS_PER_AXIS)
-                    ? decodeChunkRow(
-                            regionX, regionZ, lz + 2, mcaBytes, hdr, dictionary,
-                            hasSkyLight, minDataVersion, statsCounters)
-                    : null;
+            nextRow =
+                    (lz + 2 < REGION_CHUNKS_PER_AXIS)
+                            ? decodeChunkRow(
+                                    regionX,
+                                    regionZ,
+                                    lz + 2,
+                                    mcaBytes,
+                                    hdr,
+                                    dictionary,
+                                    hasSkyLight,
+                                    minDataVersion,
+                                    statsCounters)
+                            : null;
         }
-        return new RegionBakeResult(regionX, regionZ, pages,
+        return new RegionBakeResult(
+                regionX,
+                regionZ,
+                pages,
                 new RegionDecodeStats(
-                        statsCounters[0], statsCounters[1], statsCounters[2], statsCounters[3], emittedLod1),
+                        statsCounters[0],
+                        statsCounters[1],
+                        statsCounters[2],
+                        statsCounters[3],
+                        emittedLod1),
                 beaconsByPage);
     }
 
@@ -248,7 +314,8 @@ public final class McaPureJdkDecoder {
                     statsCounters[1]++;
                     continue;
                 }
-                DecodedChunk decoded = decodeChunkSections(expectedCx, expectedCz, root, dictionary, hasSkyLight);
+                DecodedChunk decoded =
+                        decodeChunkSections(expectedCx, expectedCz, root, dictionary, hasSkyLight);
                 statsCounters[0]++;
                 row[lx] = decoded;
             } catch (IOException | IllegalArgumentException ex) {
@@ -260,8 +327,8 @@ public final class McaPureJdkDecoder {
 
     /**
      * Filters out incomplete / unlit Minecraft ProtoChunks ({@code minecraft:structure_starts},
-     * {@code biomes}, {@code terrain}, {@code initialize_light}, or {@code isLightOn == 0}) saved along
-     * the world-generation frontier so they never bake as pitch-black unlit borders.
+     * {@code biomes}, {@code terrain}, {@code initialize_light}, or {@code isLightOn == 0}) saved
+     * along the world-generation frontier so they never bake as pitch-black unlit borders.
      */
     private static boolean isFinishedLitChunk(Map<String, Object> root) {
         Object rawStatus = root.get("Status");
@@ -277,7 +344,10 @@ public final class McaPureJdkDecoder {
         return true;
     }
 
-    /** Returns {@code true} if {@code .mca} region {@code (regionX, regionZ)} overlaps the live server's active open radius. */
+    /**
+     * Returns {@code true} if {@code .mca} region {@code (regionX, regionZ)} overlaps the live
+     * server's active open radius.
+     */
     public static boolean intersectsActiveRegionRadius(
             int regionX, int regionZ, int camChunkX, int camChunkZ, int activeSkipRadiusChunks) {
         if (activeSkipRadiusChunks < 0) {
@@ -287,8 +357,14 @@ public final class McaPureJdkDecoder {
         int maxCx = minCx + REGION_CHUNKS_PER_AXIS - 1;
         int minCz = regionZ << 5;
         int maxCz = minCz + REGION_CHUNKS_PER_AXIS - 1;
-        int dx = camChunkX < minCx ? (minCx - camChunkX) : (camChunkX > maxCx ? (camChunkX - maxCx) : 0);
-        int dz = camChunkZ < minCz ? (minCz - camChunkZ) : (camChunkZ > maxCz ? (camChunkZ - maxCz) : 0);
+        int dx =
+                camChunkX < minCx
+                        ? (minCx - camChunkX)
+                        : (camChunkX > maxCx ? (camChunkX - maxCx) : 0);
+        int dz =
+                camChunkZ < minCz
+                        ? (minCz - camChunkZ)
+                        : (camChunkZ > maxCz ? (camChunkZ - maxCz) : 0);
         return Math.max(dx, dz) <= activeSkipRadiusChunks;
     }
 
@@ -320,9 +396,16 @@ public final class McaPureJdkDecoder {
                 continue;
             }
             DecodedBiomes biomes = decodeSectionBiomes(secMap.get("biomes"), dictionary, cx, cz);
-            decoded.add(new DecodedSection(
-                    sy, blockStates, skyLight, blockLight,
-                    biomes.primaryBiome(), biomes.primaryWaterTint(), biomes.quartWaterTints16(), 0));
+            decoded.add(
+                    new DecodedSection(
+                            sy,
+                            blockStates,
+                            skyLight,
+                            blockLight,
+                            biomes.primaryBiome(),
+                            biomes.primaryWaterTint(),
+                            biomes.quartWaterTints16(),
+                            0));
         }
         if (decoded.isEmpty()) {
             return null;
@@ -341,13 +424,22 @@ public final class McaPureJdkDecoder {
         if (hasSkyLight) {
             for (int i = 0; i < decoded.size(); i++) {
                 DecodedSection ds = decoded.get(i);
-                int nullSky = maxExplicitSkySy != Integer.MIN_VALUE
-                        ? (ds.sy() > maxExplicitSkySy ? 15 : 0)
-                        : (ds.sy() < maxNonAirSy ? 0 : 15);
+                int nullSky =
+                        maxExplicitSkySy != Integer.MIN_VALUE
+                                ? (ds.sy() > maxExplicitSkySy ? 15 : 0)
+                                : (ds.sy() < maxNonAirSy ? 0 : 15);
                 if (nullSky != ds.nullSkyDefault()) {
-                    decoded.set(i, new DecodedSection(
-                            ds.sy(), ds.states(), ds.skyLight(), ds.blockLight(),
-                            ds.primaryBiome(), ds.primaryWaterTint(), ds.quartWaterTints16(), nullSky));
+                    decoded.set(
+                            i,
+                            new DecodedSection(
+                                    ds.sy(),
+                                    ds.states(),
+                                    ds.skyLight(),
+                                    ds.blockLight(),
+                                    ds.primaryBiome(),
+                                    ds.primaryWaterTint(),
+                                    ds.quartWaterTints16(),
+                                    nullSky));
                 }
             }
         }
@@ -377,7 +469,8 @@ public final class McaPureJdkDecoder {
         int cz = chunk.cz();
         List<DecodedSection> decoded = chunk.sections();
 
-        // Carry bottom-up submerged seabed & kelp/seagrass/coral optics across stacked 16 m sections.
+        // Carry bottom-up submerged seabed & kelp/seagrass/coral optics across stacked 16 m
+        // sections.
         opticalState.reset();
         int pageX = VclodV5Codec.pageCoordFromChunk(cx);
         int pageZ = VclodV5Codec.pageCoordFromChunk(cz);
@@ -391,17 +484,34 @@ public final class McaPureJdkDecoder {
                 opticalState.reset();
                 continue;
             }
-            DecodedSection below = (i > 0 && decoded.get(i - 1).sy() == cur.sy() - 1) ? decoded.get(i - 1) : null;
-            DecodedSection above = (i + 1 < decoded.size() && decoded.get(i + 1).sy() == cur.sy() + 1)
-                    ? decoded.get(i + 1) : null;
-            dictionary.resolveBiomeColors(cur.primaryBiome(), (cx << 4) + 8, (cz << 4) + 8, biomeTint3);
+            DecodedSection below =
+                    (i > 0 && decoded.get(i - 1).sy() == cur.sy() - 1) ? decoded.get(i - 1) : null;
+            DecodedSection above =
+                    (i + 1 < decoded.size() && decoded.get(i + 1).sy() == cur.sy() + 1)
+                            ? decoded.get(i + 1)
+                            : null;
+            dictionary.resolveBiomeColors(
+                    cur.primaryBiome(), (cx << 4) + 8, (cz << 4) + 8, biomeTint3);
             long nodeKey = PackedNodeKey.fromSection(0, cx, cur.sy(), cz);
             populateSectionVisualIr(
-                    irScratch, nodeKey, chunk, cur, below, above,
-                    eastChunk, westChunk, southChunk, northChunk,
-                    hasSkyLight, biomeTint3[0], biomeTint3[1], biomeTint3[2]);
+                    irScratch,
+                    nodeKey,
+                    chunk,
+                    cur,
+                    below,
+                    above,
+                    eastChunk,
+                    westChunk,
+                    southChunk,
+                    northChunk,
+                    hasSkyLight,
+                    biomeTint3[0],
+                    biomeTint3[1],
+                    biomeTint3[2]);
             irScratch.setOctantFullOpaque8Hint(
-                    CanonicalColumnSectionCarrier.computeSectionOctantOpaque8(cur.states(), descriptors) & 0xFF);
+                    CanonicalColumnSectionCarrier.computeSectionOctantOpaque8(
+                                    cur.states(), descriptors)
+                            & 0xFF);
             CanonicalColumnSectionCarrier.ExtractedSection extracted =
                     CanonicalColumnSectionCarrier.extractLod1Section(
                             irScratch, descriptors, opticalState, false, allowFine1m);
@@ -413,7 +523,9 @@ public final class McaPureJdkDecoder {
             }
             pageEntries.add(extracted.pageNodeEntry());
             if (!extracted.beacons().isEmpty()) {
-                beaconsOut.computeIfAbsent(pageKey, _ -> new ArrayList<>(4)).addAll(extracted.beacons());
+                beaconsOut
+                        .computeIfAbsent(pageKey, _ -> new ArrayList<>(4))
+                        .addAll(extracted.beacons());
             }
             emitted++;
         }
@@ -421,7 +533,8 @@ public final class McaPureJdkDecoder {
     }
 
     @SuppressWarnings("unchecked")
-    private static int[] decodeBlockStates(Object rawBlockStates, BakeDictionaryCodec.BakedDictionary dict) {
+    private static int[] decodeBlockStates(
+            Object rawBlockStates, BakeDictionaryCodec.BakedDictionary dict) {
         if (!(rawBlockStates instanceof Map<?, ?> bsObj)) {
             return null;
         }
@@ -503,8 +616,8 @@ public final class McaPureJdkDecoder {
         return props;
     }
 
-    private record DecodedBiomes(String primaryBiome, int primaryWaterTint, int[] quartWaterTints16) {
-    }
+    private record DecodedBiomes(
+            String primaryBiome, int primaryWaterTint, int[] quartWaterTints16) {}
 
     @SuppressWarnings("unchecked")
     private static DecodedBiomes decodeSectionBiomes(
@@ -540,7 +653,9 @@ public final class McaPureJdkDecoder {
             palWaterTints[i] = tmpTint3[2];
         }
         int centerIdx = (2 << 4) | (2 << 2) | 2;
-        int centerPalIdx = readPackedBiomeIndex(packed, centerIdx, entriesPerLong, bitsPerEntry, entryMask, palSize);
+        int centerPalIdx =
+                readPackedBiomeIndex(
+                        packed, centerIdx, entriesPerLong, bitsPerEntry, entryMask, palSize);
         String primaryBiome = palNames[centerPalIdx];
         int primaryWaterTint = palWaterTints[centerPalIdx];
         int[] quartWater16 = new int[16];
@@ -548,7 +663,9 @@ public final class McaPureJdkDecoder {
         for (int qz = 0; qz < 4; qz++) {
             for (int qx = 0; qx < 4; qx++) {
                 int idx = (2 << 4) | (qz << 2) | qx;
-                int pIdx = readPackedBiomeIndex(packed, idx, entriesPerLong, bitsPerEntry, entryMask, palSize);
+                int pIdx =
+                        readPackedBiomeIndex(
+                                packed, idx, entriesPerLong, bitsPerEntry, entryMask, palSize);
                 int wTint = palWaterTints[pIdx];
                 quartWater16[(qz << 2) | qx] = wTint;
                 if (wTint != primaryWaterTint) {
@@ -563,14 +680,21 @@ public final class McaPureJdkDecoder {
         if (item instanceof String s && !s.isEmpty()) {
             return s;
         }
-        if (item instanceof Map<?, ?> m && m.get("") instanceof String wrapped && !wrapped.isEmpty()) {
+        if (item instanceof Map<?, ?> m
+                && m.get("") instanceof String wrapped
+                && !wrapped.isEmpty()) {
             return wrapped;
         }
         return "minecraft:plains";
     }
 
     private static int readPackedBiomeIndex(
-            long[] packed, int idx, int entriesPerLong, int bitsPerEntry, long entryMask, int palSize) {
+            long[] packed,
+            int idx,
+            int entriesPerLong,
+            int bitsPerEntry,
+            long entryMask,
+            int palSize) {
         int longIdx = idx / entriesPerLong;
         if (longIdx >= packed.length) {
             return 0;
@@ -580,9 +704,11 @@ public final class McaPureJdkDecoder {
         return (palIdx >= 0 && palIdx < palSize) ? palIdx : 0;
     }
 
-    private static byte[] decompressChunkRecord(byte[] mcaBytes, int byteOff, int maxRecordBytes) throws IOException {
-        ByteBuffer rec = ByteBuffer.wrap(mcaBytes, byteOff, Math.min(5, mcaBytes.length - byteOff))
-                .order(ByteOrder.BIG_ENDIAN);
+    private static byte[] decompressChunkRecord(byte[] mcaBytes, int byteOff, int maxRecordBytes)
+            throws IOException {
+        ByteBuffer rec =
+                ByteBuffer.wrap(mcaBytes, byteOff, Math.min(5, mcaBytes.length - byteOff))
+                        .order(ByteOrder.BIG_ENDIAN);
         int length = rec.getInt();
         int compressionType = rec.get() & 0xFF;
         if (length <= 1 || length > maxRecordBytes - 4 || byteOff + 4 + length > mcaBytes.length) {
@@ -591,12 +717,13 @@ public final class McaPureJdkDecoder {
         int compStart = byteOff + 5;
         int compLen = length - 1;
         ByteArrayInputStream bais = new ByteArrayInputStream(mcaBytes, compStart, compLen);
-        InputStream stream = switch (compressionType) {
-            case 1 -> new GZIPInputStream(bais);
-            case 2 -> new InflaterInputStream(bais);
-            case 3 -> bais;
-            default -> null;
-        };
+        InputStream stream =
+                switch (compressionType) {
+                    case 1 -> new GZIPInputStream(bais);
+                    case 2 -> new InflaterInputStream(bais);
+                    case 3 -> bais;
+                    default -> null;
+                };
         if (stream == null) {
             return null;
         }
@@ -628,7 +755,8 @@ public final class McaPureJdkDecoder {
         }
     }
 
-    private static Object readTagPayload(DataInputStream in, int tagType, int depth) throws IOException {
+    private static Object readTagPayload(DataInputStream in, int tagType, int depth)
+            throws IOException {
         if (depth > MAX_NBT_DEPTH) {
             throw new IOException("NBT nesting depth exceeded");
         }
@@ -728,8 +856,7 @@ public final class McaPureJdkDecoder {
             List<DecodedSection> sections,
             Map<Integer, DecodedSection> bySy,
             int maxExplicitSkySy,
-            int maxNonAirSy
-    ) {
+            int maxNonAirSy) {
         DecodedSection sectionAt(int sy) {
             return bySy.get(sy);
         }
@@ -753,8 +880,7 @@ public final class McaPureJdkDecoder {
             String primaryBiome,
             int primaryWaterTint,
             int[] quartWaterTints16,
-            int nullSkyDefault
-    ) {
+            int nullSkyDefault) {
         int waterTintAtLocalXz(int lx, int lz) {
             if (quartWaterTints16 == null) {
                 return primaryWaterTint;
@@ -765,7 +891,10 @@ public final class McaPureJdkDecoder {
         }
     }
 
-    /** Populates a reusable {@link SectionVisualIR} directly from decoded {@code 16×16×16} Anvil sections and 6-way halos. */
+    /**
+     * Populates a reusable {@link SectionVisualIR} directly from decoded {@code 16×16×16} Anvil
+     * sections and 6-way halos.
+     */
     private static void populateSectionVisualIr(
             SectionVisualIR ir,
             long nodeKey,
@@ -805,7 +934,8 @@ public final class McaPureJdkDecoder {
                 int dstY = (y + 1) * dY;
                 int srcY = y << 8;
                 for (int z = 0; z < 16; z++) {
-                    System.arraycopy(curStates, srcY | (z << 4), outStates, dstY + (z + 1) * dZ + 1, 16);
+                    System.arraycopy(
+                            curStates, srcY | (z << 4), outStates, dstY + (z + 1) * dZ + 1, 16);
                 }
             }
         }
@@ -863,26 +993,44 @@ public final class McaPureJdkDecoder {
             for (int z = 0; z < 16; z++) {
                 int row = dstY + (z + 1) * dZ;
                 if (westChunk != null) {
-                    outLight[row] = (byte) sampleNeighborLight(westChunk, westSec, 15, y, z, sy, hasSkyLight);
+                    outLight[row] =
+                            (byte)
+                                    sampleNeighborLight(
+                                            westChunk, westSec, 15, y, z, sy, hasSkyLight);
                 }
                 if (eastChunk != null) {
-                    outLight[row + 17] = (byte) sampleNeighborLight(eastChunk, eastSec, 0, y, z, sy, hasSkyLight);
+                    outLight[row + 17] =
+                            (byte)
+                                    sampleNeighborLight(
+                                            eastChunk, eastSec, 0, y, z, sy, hasSkyLight);
                 }
             }
             for (int x = 0; x < 16; x++) {
                 if (northChunk != null) {
-                    outLight[dstY + 1 + x] = (byte) sampleNeighborLight(northChunk, northSec, x, y, 15, sy, hasSkyLight);
+                    outLight[dstY + 1 + x] =
+                            (byte)
+                                    sampleNeighborLight(
+                                            northChunk, northSec, x, y, 15, sy, hasSkyLight);
                 }
                 if (southChunk != null) {
-                    outLight[dstY + 17 * dZ + 1 + x] = (byte) sampleNeighborLight(southChunk, southSec, x, y, 0, sy, hasSkyLight);
+                    outLight[dstY + 17 * dZ + 1 + x] =
+                            (byte)
+                                    sampleNeighborLight(
+                                            southChunk, southSec, x, y, 0, sy, hasSkyLight);
                 }
             }
         }
         for (int z = 0; z < 16; z++) {
             int dstRow = (z + 1) * dZ + 1;
             for (int x = 0; x < 16; x++) {
-                outLight[dstRow + x] = (byte) sampleNeighborLight(centerChunk, below, x, 15, z, sy - 1, hasSkyLight);
-                outLight[17 * dY + dstRow + x] = (byte) sampleNeighborLight(centerChunk, above, x, 0, z, sy + 1, hasSkyLight);
+                outLight[dstRow + x] =
+                        (byte)
+                                sampleNeighborLight(
+                                        centerChunk, below, x, 15, z, sy - 1, hasSkyLight);
+                outLight[17 * dY + dstRow + x] =
+                        (byte)
+                                sampleNeighborLight(
+                                        centerChunk, above, x, 0, z, sy + 1, hasSkyLight);
             }
         }
         ir.recomputeDerivedFlags();
@@ -898,11 +1046,12 @@ public final class McaPureJdkDecoder {
             DecodedSection northSec,
             int fallbackWaterTint) {
         int baseTint = cur.primaryWaterTint();
-        boolean needsBlend = cur.quartWaterTints16() != null
-                || hasDifferentWaterBiome(eastSec, baseTint)
-                || hasDifferentWaterBiome(westSec, baseTint)
-                || hasDifferentWaterBiome(southSec, baseTint)
-                || hasDifferentWaterBiome(northSec, baseTint);
+        boolean needsBlend =
+                cur.quartWaterTints16() != null
+                        || hasDifferentWaterBiome(eastSec, baseTint)
+                        || hasDifferentWaterBiome(westSec, baseTint)
+                        || hasDifferentWaterBiome(southSec, baseTint)
+                        || hasDifferentWaterBiome(northSec, baseTint);
         if (!needsBlend) {
             return;
         }
@@ -921,13 +1070,19 @@ public final class McaPureJdkDecoder {
                     int lz = cz + oz;
                     for (int ox = -r; ox <= r; ox++) {
                         int lx = cx + ox;
-                        int argb = sampleWaterTintWithNeighbors(cur, eastSec, westSec, southSec, northSec, lx, lz);
+                        int argb =
+                                sampleWaterTintWithNeighbors(
+                                        cur, eastSec, westSec, southSec, northSec, lx, lz);
                         sumR += (argb >>> 16) & 0xFF;
                         sumG += (argb >>> 8) & 0xFF;
                         sumB += argb & 0xFF;
                     }
                 }
-                int blended = 0xFF000000 | ((sumR / samples) << 16) | ((sumG / samples) << 8) | (sumB / samples);
+                int blended =
+                        0xFF000000
+                                | ((sumR / samples) << 16)
+                                | ((sumG / samples) << 8)
+                                | (sumB / samples);
                 grid[(mz << 3) | mx] = blended;
                 if (blended != fallbackWaterTint) {
                     varied = true;
@@ -938,7 +1093,9 @@ public final class McaPureJdkDecoder {
     }
 
     private static boolean hasDifferentWaterBiome(DecodedSection neighbor, int baseTint) {
-        return neighbor != null && (neighbor.quartWaterTints16() != null || neighbor.primaryWaterTint() != baseTint);
+        return neighbor != null
+                && (neighbor.quartWaterTints16() != null
+                        || neighbor.primaryWaterTint() != baseTint);
     }
 
     private static int sampleWaterTintWithNeighbors(
@@ -965,7 +1122,13 @@ public final class McaPureJdkDecoder {
     }
 
     private static int sampleNeighborLight(
-            DecodedChunk chunk, DecodedSection sec, int nx, int ny, int nz, int targetSy, boolean hasSkyLight) {
+            DecodedChunk chunk,
+            DecodedSection sec,
+            int nx,
+            int ny,
+            int nz,
+            int targetSy,
+            boolean hasSkyLight) {
         if (sec == null) {
             int sky = chunk.missingSectionSkyDefault(targetSy, hasSkyLight);
             return (sky & 0xF) << 4;

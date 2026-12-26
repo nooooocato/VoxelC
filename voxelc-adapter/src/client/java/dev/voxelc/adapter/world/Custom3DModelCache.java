@@ -25,7 +25,8 @@ public final class Custom3DModelCache {
     private static final Direction[] DIRECTIONS = Direction.values();
     private static final float PLANE_EPS = 1e-3f;
 
-    private final ConcurrentHashMap<BlockState, Boolean> custom3dByState = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<BlockState, Boolean> custom3dByState =
+            new ConcurrentHashMap<>();
     private final AtomicLong lookupCounter = new AtomicLong();
 
     /** Returns the number of runtime CHM lookups executed against this cache. */
@@ -40,8 +41,8 @@ public final class Custom3DModelCache {
 
     /**
      * Returns {@code true} if {@code state}'s active baked model contains non-cube 3D elements,
-     * multi-quad custom overlays (other than standard 2-quad grass-side tint overlay), or
-     * per-quad light emission exceeding {@code state.getLightEmission()}.
+     * multi-quad custom overlays (other than standard 2-quad grass-side tint overlay), or per-quad
+     * light emission exceeding {@code state.getLightEmission()}.
      */
     public boolean isCustom3DModel(
             BlockState state,
@@ -139,12 +140,17 @@ public final class Custom3DModelCache {
             maxZ = Math.max(maxZ, p.z());
         }
         return switch (dir) {
-            case DOWN -> near(minY, 0f) && near(maxY, 0f) && span01(minX, maxX) && span01(minZ, maxZ);
+            case DOWN ->
+                    near(minY, 0f) && near(maxY, 0f) && span01(minX, maxX) && span01(minZ, maxZ);
             case UP -> near(minY, 1f) && near(maxY, 1f) && span01(minX, maxX) && span01(minZ, maxZ);
-            case NORTH -> near(minZ, 0f) && near(maxZ, 0f) && span01(minX, maxX) && span01(minY, maxY);
-            case SOUTH -> near(minZ, 1f) && near(maxZ, 1f) && span01(minX, maxX) && span01(minY, maxY);
-            case WEST -> near(minX, 0f) && near(maxX, 0f) && span01(minY, maxY) && span01(minZ, maxZ);
-            case EAST -> near(minX, 1f) && near(maxX, 1f) && span01(minY, maxY) && span01(minZ, maxZ);
+            case NORTH ->
+                    near(minZ, 0f) && near(maxZ, 0f) && span01(minX, maxX) && span01(minY, maxY);
+            case SOUTH ->
+                    near(minZ, 1f) && near(maxZ, 1f) && span01(minX, maxX) && span01(minY, maxY);
+            case WEST ->
+                    near(minX, 0f) && near(maxX, 0f) && span01(minY, maxY) && span01(minZ, maxZ);
+            case EAST ->
+                    near(minX, 1f) && near(maxX, 1f) && span01(minY, maxY) && span01(minZ, maxZ);
         };
     }
 

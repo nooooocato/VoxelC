@@ -1,7 +1,6 @@
 package dev.voxelc.schema.meshing;
 
 import dev.voxelc.schema.layout.QuadDirection;
-
 import java.util.Objects;
 
 /**
@@ -10,11 +9,12 @@ import java.util.Objects;
  * <p>{@code solidOpaque}, {@code aoSolid}, and {@code lightBlocking} are strictly decoupled so
  * solid BlockEntities (e.g. furnaces) cast contact AO without causing border holes.
  *
- * @param solidOpaque     18^3 Stream 0 full solid opaque voxel flags
- * @param aoSolid         18^3 AO-casting solid flags (solid cubes + solid BlockEntities + low shadeBrightness)
- * @param lightBlocking   18^3 light-blocking flags
- * @param lightGrid       18^3 packed {@code [7:4] skyLight | [3:0] blockLight} bytes
- * @param biomePalette    256-entry packed ARGB biome palette
+ * @param solidOpaque 18^3 Stream 0 full solid opaque voxel flags
+ * @param aoSolid 18^3 AO-casting solid flags (solid cubes + solid BlockEntities + low
+ *     shadeBrightness)
+ * @param lightBlocking 18^3 light-blocking flags
+ * @param lightGrid 18^3 packed {@code [7:4] skyLight | [3:0] blockLight} bytes
+ * @param biomePalette 256-entry packed ARGB biome palette
  * @param solidVoxelCount count of {@code solidOpaque} voxels in the 16^3 core
  * @param materialResolver face material resolver invoked only for exposed solid faces
  */
@@ -25,12 +25,10 @@ public record SectionSnapshot(
         byte[] lightGrid,
         int[] biomePalette,
         int solidVoxelCount,
-        FaceMaterialResolver materialResolver
-) {
+        FaceMaterialResolver materialResolver) {
 
     /** Material and biome attributes for an exposed solid voxel face. */
-    public record FaceMaterial(int materialId, int biomeColorIdx, boolean biomeTint) {
-    }
+    public record FaceMaterial(int materialId, int biomeColorIdx, boolean biomeTint) {}
 
     /** Callback resolving face material attributes for an exposed Stream 0 voxel face. */
     @FunctionalInterface
@@ -38,9 +36,9 @@ public record SectionSnapshot(
         /**
          * Resolves material and biome attributes for an exposed face.
          *
-         * @param x         local X in {@code [0, 15]}
-         * @param y         local Y in {@code [0, 15]}
-         * @param z         local Z in {@code [0, 15]}
+         * @param x local X in {@code [0, 15]}
+         * @param y local Y in {@code [0, 15]}
+         * @param z local Z in {@code [0, 15]}
          * @param direction face direction
          * @return face material attributes
          */
@@ -59,7 +57,8 @@ public record SectionSnapshot(
                 || aoSolid.length != VoxelCoords.PADDED_VOLUME
                 || lightBlocking.length != VoxelCoords.PADDED_VOLUME
                 || lightGrid.length != VoxelCoords.PADDED_VOLUME) {
-            throw new IllegalArgumentException("Padded arrays must have length " + VoxelCoords.PADDED_VOLUME);
+            throw new IllegalArgumentException(
+                    "Padded arrays must have length " + VoxelCoords.PADDED_VOLUME);
         }
         if (biomePalette.length != 256) {
             throw new IllegalArgumentException("biomePalette must have length 256");

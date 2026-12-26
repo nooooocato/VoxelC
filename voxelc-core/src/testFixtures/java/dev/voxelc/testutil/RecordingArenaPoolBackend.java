@@ -2,7 +2,6 @@ package dev.voxelc.testutil;
 
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
-
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -16,8 +15,7 @@ import java.util.Map;
 public final class RecordingArenaPoolBackend implements ArenaPoolBackend {
 
     /** Recorded write operation against a pool. */
-    public record WriteRecord(ArenaPoolId pool, long dstByteOffset, int byteLength) {
-    }
+    public record WriteRecord(ArenaPoolId pool, long dstByteOffset, int byteLength) {}
 
     private final Map<ArenaPoolId, ByteBuffer> poolBuffers = new EnumMap<>(ArenaPoolId.class);
     private final Map<ArenaPoolId, Long> allocatedSizes = new EnumMap<>(ArenaPoolId.class);

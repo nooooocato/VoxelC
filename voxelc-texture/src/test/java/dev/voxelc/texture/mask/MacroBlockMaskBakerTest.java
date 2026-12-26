@@ -1,15 +1,15 @@
 package dev.voxelc.texture.mask;
 
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import org.junit.jupiter.api.Test;
+
 /**
- * Unit tests for {@link MacroBlockMaskBaker} and {@link MacroMaskAtlasBuffer}:
- * dynamic {@code cellSize} 2-bit grid baking ({@code EMPTY}/{@code SOLID}/{@code MIXED}),
- * multi-frame conservative union, non-multiple dimensions, and packed {@code g_MacroMaskWords}
- * + {@code MacroMaskHeader} offset table generation.
+ * Unit tests for {@link MacroBlockMaskBaker} and {@link MacroMaskAtlasBuffer}: dynamic {@code
+ * cellSize} 2-bit grid baking ({@code EMPTY}/{@code SOLID}/{@code MIXED}), multi-frame conservative
+ * union, non-multiple dimensions, and packed {@code g_MacroMaskWords} + {@code MacroMaskHeader}
+ * offset table generation.
  */
 class MacroBlockMaskBakerTest {
 
@@ -51,7 +51,8 @@ class MacroBlockMaskBakerTest {
         assertEquals(MacroBlockMaskBaker.STATE_MIXED, mask.stateAt(0, 1));
         assertEquals(MacroBlockMaskBaker.STATE_SOLID, mask.stateAt(1, 1));
 
-        // Verify exact bit packing: cell 0 -> bits[1:0]=00, cell 1 -> bits[3:2]=01, cell 2 -> bits[5:4]=10, cell 3 -> bits[7:6]=01
+        // Verify exact bit packing: cell 0 -> bits[1:0]=00, cell 1 -> bits[3:2]=01, cell 2 ->
+        // bits[5:4]=10, cell 3 -> bits[7:6]=01
         int expectedWord = (0) | (1 << 2) | (2 << 4) | (1 << 6);
         assertEquals(expectedWord, mask.words()[0]);
     }
@@ -107,12 +108,14 @@ class MacroBlockMaskBakerTest {
         for (int i = 0; i < 64; i++) {
             solid8[i * 4 + 3] = (byte) 255;
         }
-        BakedMacroMask first = MacroBlockMaskBaker.bakeRgba(8, 8, solid8, 1, 4, 1, 0.5f); // 2x2 -> 1 word
+        BakedMacroMask first =
+                MacroBlockMaskBaker.bakeRgba(8, 8, solid8, 1, 4, 1, 0.5f); // 2x2 -> 1 word
         byte[] solid64 = new byte[64 * 64 * 4];
         for (int i = 0; i < 64 * 64; i++) {
             solid64[i * 4 + 3] = (byte) 255;
         }
-        BakedMacroMask second = MacroBlockMaskBaker.bakeRgba(64, 64, solid64, 1, 8, 2, 0.5f); // 8x8 -> 4 words
+        BakedMacroMask second =
+                MacroBlockMaskBaker.bakeRgba(64, 64, solid64, 1, 8, 2, 0.5f); // 8x8 -> 4 words
 
         MacroMaskAtlasBuffer buffer = new MacroMaskAtlasBuffer();
         int id1 = buffer.append(first);
@@ -143,9 +146,11 @@ class MacroBlockMaskBakerTest {
 
     @Test
     void rejectsInvalidParameters() {
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(
+                IllegalArgumentException.class,
                 () -> MacroBlockMaskBaker.bakeRgba(16, 16, new byte[16 * 16 * 4], 1, 0, 1, 0.5f));
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(
+                IllegalArgumentException.class,
                 () -> MacroBlockMaskBaker.bakeRgba(16, 16, new byte[10], 1, 8, 1, 0.5f));
     }
 }

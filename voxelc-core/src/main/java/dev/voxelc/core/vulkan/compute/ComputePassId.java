@@ -5,12 +5,11 @@ import dev.voxelc.core.rendergraph.resource.ResourceAccessMode;
 import java.util.Map;
 
 /**
- * Declarative table of all VoxelC compute passes and their authoritative Set 1 push
- * {@link DescriptorPlan} contracts (read-only global resources live in fixed Set 0 via
- * {@link EngineGraphResource#bySet0Binding(int)}; selective bindless arrays live in Set 2).
+ * Declarative table of all VoxelC compute passes and their authoritative Set 1 push {@link
+ * DescriptorPlan} contracts (read-only global resources live in fixed Set 0 via {@link
+ * EngineGraphResource#bySet0Binding(int)}; selective bindless arrays live in Set 2).
  */
 public enum ComputePassId {
-
     CLEAR(
             "passes/clear.slang",
             "clearMain",
@@ -25,48 +24,81 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.OCCLUDED_QUADS, ResourceAccessMode.WRITE_STORAGE)
                     .pushConstants(0)
                     .bindless(false)
-                    .build()
-    ),
+                    .build()),
 
     QUAD_SETUP(
             "passes/quad_setup.slang",
             "quadSetupMain",
             false,
             DescriptorPlan.builder()
-                    .ssbo(EngineGraphResource.RASTER_QUADS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.QUAD_TILE_RECTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.SETUP_COUNT_BUF, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.TILE_COUNTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.OCCLUDED_LIST, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.OCCLUDED_QUADS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.RASTER_QUADS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.QUAD_TILE_RECTS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.SETUP_COUNT_BUF,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.TILE_COUNTS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.OCCLUDED_LIST,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.DIAG_COUNTERS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.VIS_BUFFER,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.TILE_TOTAL_COUNTS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.OCCLUDED_QUADS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .sampler(EngineGraphResource.HIZ_PYRAMID)
                     .pushConstants(0)
                     .bindless(false)
-                    .build()
-    ),
+                    .build()),
 
     QUAD_SETUP_GENERAL(
             "passes/quad_setup_general.slang",
             "quadSetupGeneralMain",
             false,
             DescriptorPlan.builder()
-                    .ssbo(EngineGraphResource.RASTER_QUADS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.QUAD_TILE_RECTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.SETUP_COUNT_BUF, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.TILE_COUNTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.OCCLUDED_LIST, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.OCCLUDED_QUADS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.RASTER_QUADS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.QUAD_TILE_RECTS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.SETUP_COUNT_BUF,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.DIAG_COUNTERS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.VIS_BUFFER,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.TILE_TOTAL_COUNTS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.TILE_COUNTS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.OCCLUDED_LIST,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.OCCLUDED_QUADS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .sampler(EngineGraphResource.HIZ_PYRAMID)
                     .pushConstants(0)
                     .bindless(false)
-                    .build()
-    ),
+                    .build()),
 
     RASTER_MICRO_CUTOUT(
             "passes/quad_setup_general.slang",
@@ -76,30 +108,48 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.RASTER_QUADS)
                     .ssbo(EngineGraphResource.QUAD_TILE_RECTS)
                     .ssbo(EngineGraphResource.SETUP_COUNT_BUF)
-                    .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.DIAG_COUNTERS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.VIS_BUFFER,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.TILE_TOTAL_COUNTS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .pushConstants(0)
                     .bindless(true)
-                    .build()
-    ),
+                    .build()),
 
     QUAD_SETUP_DYNAMIC(
             "passes/quad_setup_dynamic.slang",
             "quadSetupDynamicMain",
             false,
             DescriptorPlan.builder()
-                    .ssbo(EngineGraphResource.RASTER_QUADS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.QUAD_TILE_RECTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.SETUP_COUNT_BUF, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.TILE_COUNTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.RASTER_QUADS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.QUAD_TILE_RECTS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.SETUP_COUNT_BUF,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.TILE_COUNTS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.DIAG_COUNTERS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.VIS_BUFFER,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.TILE_TOTAL_COUNTS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .pushConstants(8)
                     .bindless(true)
-                    .build()
-    ),
+                    .build()),
 
     TILE_PREFIX_SUM(
             "passes/tile_prefix_sum.slang",
@@ -109,17 +159,20 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.TILE_COUNTS)
                     .ssbo(EngineGraphResource.TILE_OFFSETS, ResourceAccessMode.WRITE_STORAGE)
                     .ssbo(EngineGraphResource.TILE_CURSORS, ResourceAccessMode.WRITE_STORAGE)
-                    .ssbo(EngineGraphResource.ACTIVE_TILE_WORK_LIST, ResourceAccessMode.WRITE_STORAGE)
+                    .ssbo(
+                            EngineGraphResource.ACTIVE_TILE_WORK_LIST,
+                            ResourceAccessMode.WRITE_STORAGE)
                     .ssbo(EngineGraphResource.INDIRECT_ARGS, ResourceAccessMode.WRITE_STORAGE)
                     .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.WRITE_STORAGE)
                     .ssbo(EngineGraphResource.SETUP_COUNT_BUF)
                     .ssbo(EngineGraphResource.OCCLUDED_LIST)
-                    .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS, ResourceAccessMode.READ_WRITE_STORAGE)
+                    .ssbo(
+                            EngineGraphResource.TILE_TOTAL_COUNTS,
+                            ResourceAccessMode.READ_WRITE_STORAGE)
                     .ssbo(EngineGraphResource.OCCLUDED_QUADS)
                     .pushConstants(0)
                     .bindless(false)
-                    .build()
-    ),
+                    .build()),
 
     TILE_SCATTER(
             "passes/tile_scatter.slang",
@@ -132,8 +185,7 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.TILE_QUAD_INDICES, ResourceAccessMode.WRITE_STORAGE)
                     .pushConstants(0)
                     .bindless(false)
-                    .build()
-    ),
+                    .build()),
 
     RASTER_LARRABEE(
             "passes/raster_larrabee.slang",
@@ -146,11 +198,12 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.TILE_QUAD_INDICES)
                     .ssbo(EngineGraphResource.ACTIVE_TILE_WORK_LIST)
                     .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
-                    .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.DIAG_COUNTERS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .pushConstants(0)
                     .bindless(false)
-                    .build()
-    ),
+                    .build()),
 
     RASTER_LARRABEE_CUTOUT(
             "passes/raster_larrabee.slang",
@@ -163,11 +216,12 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.TILE_QUAD_INDICES)
                     .ssbo(EngineGraphResource.ACTIVE_TILE_WORK_LIST)
                     .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
-                    .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.DIAG_COUNTERS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .pushConstants(0)
                     .bindless(true)
-                    .build()
-    ),
+                    .build()),
 
     HIZ_BUILD_PASS_A(
             "passes/hiz_build_pass_a.slang",
@@ -175,47 +229,74 @@ public enum ComputePassId {
             true,
             DescriptorPlan.builder()
                     .ssbo(EngineGraphResource.VIS_BUFFER)
-                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_0, ResourceAccessMode.WRITE_STORAGE)
-                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_1, ResourceAccessMode.WRITE_STORAGE)
-                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_2, ResourceAccessMode.WRITE_STORAGE)
-                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_3, ResourceAccessMode.WRITE_STORAGE)
-                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_4, ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(
+                            DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_0,
+                            ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(
+                            DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_1,
+                            ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(
+                            DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_2,
+                            ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(
+                            DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_3,
+                            ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(
+                            DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_4,
+                            ResourceAccessMode.WRITE_STORAGE)
                     .pushConstants(24)
                     .bindless(false)
-                    .build()
-    ),
+                    .build()),
 
     HIZ_BUILD_PASS_B(
             "passes/hiz_build_pass_b.slang",
             "hiZBuildPassBMain",
             false,
             DescriptorPlan.builder()
-                    .hiZMipSampler(DescriptorPlan.SubresourceSlot.HIZ_SRC_MIP, ResourceAccessMode.READ_SAMPLED_GENERAL)
-                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_0, ResourceAccessMode.WRITE_STORAGE)
-                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_1, ResourceAccessMode.WRITE_STORAGE)
-                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_2, ResourceAccessMode.WRITE_STORAGE)
-                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_3, ResourceAccessMode.WRITE_STORAGE)
-                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_4, ResourceAccessMode.WRITE_STORAGE)
-                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_5, ResourceAccessMode.WRITE_STORAGE)
-                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_6, ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipSampler(
+                            DescriptorPlan.SubresourceSlot.HIZ_SRC_MIP,
+                            ResourceAccessMode.READ_SAMPLED_GENERAL)
+                    .hiZMipStorageImage(
+                            DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_0,
+                            ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(
+                            DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_1,
+                            ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(
+                            DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_2,
+                            ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(
+                            DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_3,
+                            ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(
+                            DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_4,
+                            ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(
+                            DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_5,
+                            ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(
+                            DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_6,
+                            ResourceAccessMode.WRITE_STORAGE)
                     .pushConstants(24)
                     .bindless(false)
-                    .build()
-    ),
+                    .build()),
 
     SEED_VANILLA_SOLID(
             "passes/seed_vanilla_solid.slang",
             "seedVanillaSolidMain",
             false,
             DescriptorPlan.builder()
-                    .sampler(EngineGraphResource.VANILLA_SOLID_COLOR, ResourceAccessMode.READ_SAMPLED_GENERAL)
-                    .sampler(EngineGraphResource.VANILLA_SOLID_DEPTH, ResourceAccessMode.READ_SAMPLED_GENERAL)
+                    .sampler(
+                            EngineGraphResource.VANILLA_SOLID_COLOR,
+                            ResourceAccessMode.READ_SAMPLED_GENERAL)
+                    .sampler(
+                            EngineGraphResource.VANILLA_SOLID_DEPTH,
+                            ResourceAccessMode.READ_SAMPLED_GENERAL)
                     .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.WRITE_STORAGE)
                     .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.WRITE_STORAGE)
                     .pushConstants(0)
                     .bindless(false)
-                    .build()
-    ),
+                    .build()),
 
     TILE_CLASSIFY(
             "passes/tile_classify.slang",
@@ -228,8 +309,7 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.INDIRECT_ARGS, ResourceAccessMode.READ_WRITE_STORAGE)
                     .pushConstants(0)
                     .bindless(false)
-                    .build()
-    ),
+                    .build()),
 
     BLIT_VOXEL(
             "passes/blit_voxel.slang",
@@ -238,12 +318,15 @@ public enum ComputePassId {
             DescriptorPlan.builder()
                     .ssbo(EngineGraphResource.VIS_BUFFER)
                     .ssbo(EngineGraphResource.TILE_META)
-                    .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
-                    .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.DISJOINT_STORAGE_READ_WRITE)
+                    .storageImage(
+                            EngineGraphResource.OUT_COLOR,
+                            ResourceAccessMode.DISJOINT_STORAGE_WRITE)
+                    .storageImage(
+                            EngineGraphResource.OUT_DEPTH,
+                            ResourceAccessMode.DISJOINT_STORAGE_READ_WRITE)
                     .pushConstants(0)
                     .bindless(true)
-                    .build()
-    ),
+                    .build()),
 
     BLIT_GENERAL(
             "passes/blit_general.slang",
@@ -253,12 +336,15 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.VIS_BUFFER)
                     .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS)
                     .ssbo(EngineGraphResource.TILE_META)
-                    .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
-                    .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.DISJOINT_STORAGE_READ_WRITE)
+                    .storageImage(
+                            EngineGraphResource.OUT_COLOR,
+                            ResourceAccessMode.DISJOINT_STORAGE_WRITE)
+                    .storageImage(
+                            EngineGraphResource.OUT_DEPTH,
+                            ResourceAccessMode.DISJOINT_STORAGE_READ_WRITE)
                     .pushConstants(0)
                     .bindless(true)
-                    .build()
-    ),
+                    .build()),
 
     ENV_SKY_CLOUDS(
             "passes/sky_and_clouds.slang",
@@ -267,12 +353,12 @@ public enum ComputePassId {
             DescriptorPlan.builder()
                     .ssbo(EngineGraphResource.TILE_COUNTS)
                     .sampler(EngineGraphResource.OUT_DEPTH)
-                    .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.READ_WRITE_STORAGE)
+                    .storageImage(
+                            EngineGraphResource.OUT_COLOR, ResourceAccessMode.READ_WRITE_STORAGE)
                     .storageImage(EngineGraphResource.CLOUD_LAYER, ResourceAccessMode.WRITE_STORAGE)
                     .pushConstants(0)
                     .bindless(true)
-                    .build()
-    ),
+                    .build()),
 
     DEBUG_BLIT(
             "passes/debug_blit.slang",
@@ -286,8 +372,7 @@ public enum ComputePassId {
                     .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.WRITE_STORAGE)
                     .pushConstants(0)
                     .bindless(true)
-                    .build()
-    ),
+                    .build()),
 
     RASTER_TRANSLUCENT(
             "passes/raster_translucent.slang",
@@ -299,14 +384,17 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.TILE_COUNTS)
                     .ssbo(EngineGraphResource.TILE_QUAD_INDICES)
                     .ssbo(EngineGraphResource.ACTIVE_TILE_WORK_LIST)
-                    .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(
+                            EngineGraphResource.DIAG_COUNTERS,
+                            ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .sampler(EngineGraphResource.CLOUD_LAYER)
-                    .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.READ_WRITE_STORAGE)
-                    .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.READ_WRITE_STORAGE)
+                    .storageImage(
+                            EngineGraphResource.OUT_DEPTH, ResourceAccessMode.READ_WRITE_STORAGE)
+                    .storageImage(
+                            EngineGraphResource.OUT_COLOR, ResourceAccessMode.READ_WRITE_STORAGE)
                     .pushConstants(0)
                     .bindless(true)
-                    .build()
-    );
+                    .build());
 
     /** Total number of compute passes (including Stream 0 / Stream 1 split setup). */
     public static final int PASS_COUNT = values().length;
@@ -321,8 +409,7 @@ public enum ComputePassId {
             String shaderPath,
             String entryPoint,
             boolean requireSubgroupSize32,
-            DescriptorPlan descriptorPlan
-    ) {
+            DescriptorPlan descriptorPlan) {
         this(shaderPath, entryPoint, requireSubgroupSize32, descriptorPlan, Map.of());
     }
 
@@ -331,8 +418,7 @@ public enum ComputePassId {
             String entryPoint,
             boolean requireSubgroupSize32,
             DescriptorPlan descriptorPlan,
-            Map<String, String> compileMacros
-    ) {
+            Map<String, String> compileMacros) {
         this.shaderPath = shaderPath;
         this.entryPoint = entryPoint;
         this.requireSubgroupSize32 = requireSubgroupSize32;
@@ -350,7 +436,10 @@ public enum ComputePassId {
         return entryPoint;
     }
 
-    /** Returns whether this pass requests Wave32 subgroup size control ({@code VK_EXT_subgroup_size_control}). */
+    /**
+     * Returns whether this pass requests Wave32 subgroup size control ({@code
+     * VK_EXT_subgroup_size_control}).
+     */
     public boolean requireSubgroupSize32() {
         return requireSubgroupSize32;
     }

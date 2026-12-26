@@ -6,10 +6,10 @@ import java.util.Objects;
 /**
  * Immutable full mipmap pyramid down to {@code 1x1} for a single sprite frame.
  *
- * @param baseWidth  mip 0 width in texels
+ * @param baseWidth mip 0 width in texels
  * @param baseHeight mip 0 height in texels
- * @param channels   channels per texel ({@code 1} for R8, {@code 4} for RGBA8)
- * @param levels     ordered list of mip levels starting at level 0 ({@code baseWidth x baseHeight})
+ * @param channels channels per texel ({@code 1} for R8, {@code 4} for RGBA8)
+ * @param levels ordered list of mip levels starting at level 0 ({@code baseWidth x baseHeight})
  */
 public record MipChain(int baseWidth, int baseHeight, int channels, List<MipLevel> levels) {
 
@@ -20,8 +20,11 @@ public record MipChain(int baseWidth, int baseHeight, int channels, List<MipLeve
         }
         levels = List.copyOf(levels);
         MipLevel base = levels.getFirst();
-        if (base.width() != baseWidth || base.height() != baseHeight || base.channels() != channels) {
-            throw new IllegalArgumentException("Mip 0 does not match MipChain header dimensions/channels");
+        if (base.width() != baseWidth
+                || base.height() != baseHeight
+                || base.channels() != channels) {
+            throw new IllegalArgumentException(
+                    "Mip 0 does not match MipChain header dimensions/channels");
         }
     }
 
@@ -38,7 +41,8 @@ public record MipChain(int baseWidth, int baseHeight, int channels, List<MipLeve
     /** Computes the full mip-chain count down to {@code 1x1} for {@code width x height}. */
     public static int mipCountFor(int width, int height) {
         if (width <= 0 || height <= 0) {
-            throw new IllegalArgumentException("Texture dimensions must be positive: " + width + "x" + height);
+            throw new IllegalArgumentException(
+                    "Texture dimensions must be positive: " + width + "x" + height);
         }
         return 32 - Integer.numberOfLeadingZeros(Math.max(width, height));
     }

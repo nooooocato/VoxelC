@@ -8,7 +8,7 @@ import java.util.Objects;
  * Declares how a single RenderGraph pass accesses a named resource.
  *
  * @param resourceName canonical or custom resource identifier
- * @param accessMode   access mode (read, write, read-write, sampled, transfer, attachment)
+ * @param accessMode access mode (read, write, read-write, sampled, transfer, attachment)
  */
 public record ResourceUsage(String resourceName, ResourceAccessMode accessMode) {
 
@@ -23,7 +23,7 @@ public record ResourceUsage(String resourceName, ResourceAccessMode accessMode) 
     /**
      * Creates a {@link ResourceUsage} referencing a cataloged {@link EngineGraphResource}.
      *
-     * @param resource   engine graph resource
+     * @param resource engine graph resource
      * @param accessMode access mode
      * @return resource usage
      */

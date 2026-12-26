@@ -1,38 +1,99 @@
 package dev.voxelc.schema.world;
 
-import dev.voxelc.schema.layout.QuadDirection;
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.voxelc.schema.layout.QuadDirection;
+import org.junit.jupiter.api.Test;
+
 /**
- * Verifies FR-2 {@link BlockStateDescriptorTable} flat primitive SoA storage, full 4-bit
- * {@code lightEmission}, {@code MacroMaskRegistry} {@code opaqueRatio}, optical flora/overlay/BE/glass/portal
- * proxies, {@code lodProxyMaterialId}, and O(1) {@code requiresFrapiEmit} routing for P3.5.
+ * Verifies FR-2 {@link BlockStateDescriptorTable} flat primitive SoA storage, full 4-bit {@code
+ * lightEmission}, {@code MacroMaskRegistry} {@code opaqueRatio}, optical
+ * flora/overlay/BE/glass/portal proxies, {@code lodProxyMaterialId}, and O(1) {@code
+ * requiresFrapiEmit} routing for P3.5.
  */
 final class BlockStateDescriptorTableTest {
 
     @Test
     void storesFull4BitLightEmissionOpaqueRatioOpticalProxiesAndFrapiGateInFlatPrimitiveSoA() {
-        BlockStateDescriptorTable table = new BlockStateDescriptorTable.Builder(16)
-                .set(0, BlockStateFlagBit.AIR.mask(), 0, 0, 0.0f, 0, 0, 0, 0.0f, 0.0f)
-                .set(1, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask()
-                                | BlockStateFlagBit.BIOME_TINTED.mask()
-                                | BlockStateFlagBit.GRASS_SIDE_OVERLAY.mask(),
-                        0, 0, 1.0f, 12, 13, 0xFF79C05A, 0.0f, 0.8f)
-                .set(2, BlockStateFlagBit.CUTOUT.mask() | BlockStateFlagBit.SURFACE_FLORA.mask(),
-                        0, 3, 0.42f, 25, 0, 0xCCDCBB65, 0.75f, 0.9f)
-                .set(3, BlockStateFlagBit.CUTOUT.mask() | BlockStateFlagBit.REQUIRES_FRAPI_EMIT.mask(),
-                        14, 2, 0.65f, 30, 0, 0xFFFFD870, 0.5f, 0.25f) // torch / lantern (emission 14)
-                .set(4, BlockStateFlagBit.TRANSLUCENT.mask() | BlockStateFlagBit.GLASS_SHELL.mask(),
-                        0, 0, 0.15f, 40, 0, 0x40A0D8FF, 0.0f, 0.1f)
-                .set(5, BlockStateFlagBit.TRANSLUCENT.mask() | BlockStateFlagBit.PORTAL_EMISSIVE.mask(),
-                        11, 0, 0.50f, 41, 0, 0xD08B2BE2, 0.0f, 0.2f)
-                .set(6, BlockStateFlagBit.STATIC_BE_PROXY.mask() | BlockStateFlagBit.REQUIRES_FRAPI_EMIT.mask(),
-                        4, 1, 0.90f, 42, 0, 0xFFA56E38, 0.875f, 0.6f) // chest / BE >64m proxy
-                .build();
+        BlockStateDescriptorTable table =
+                new BlockStateDescriptorTable.Builder(16)
+                        .set(0, BlockStateFlagBit.AIR.mask(), 0, 0, 0.0f, 0, 0, 0, 0.0f, 0.0f)
+                        .set(
+                                1,
+                                BlockStateFlagBit.FULL_OPAQUE_CUBE.mask()
+                                        | BlockStateFlagBit.BIOME_TINTED.mask()
+                                        | BlockStateFlagBit.GRASS_SIDE_OVERLAY.mask(),
+                                0,
+                                0,
+                                1.0f,
+                                12,
+                                13,
+                                0xFF79C05A,
+                                0.0f,
+                                0.8f)
+                        .set(
+                                2,
+                                BlockStateFlagBit.CUTOUT.mask()
+                                        | BlockStateFlagBit.SURFACE_FLORA.mask(),
+                                0,
+                                3,
+                                0.42f,
+                                25,
+                                0,
+                                0xCCDCBB65,
+                                0.75f,
+                                0.9f)
+                        .set(
+                                3,
+                                BlockStateFlagBit.CUTOUT.mask()
+                                        | BlockStateFlagBit.REQUIRES_FRAPI_EMIT.mask(),
+                                14,
+                                2,
+                                0.65f,
+                                30,
+                                0,
+                                0xFFFFD870,
+                                0.5f,
+                                0.25f) // torch / lantern (emission 14)
+                        .set(
+                                4,
+                                BlockStateFlagBit.TRANSLUCENT.mask()
+                                        | BlockStateFlagBit.GLASS_SHELL.mask(),
+                                0,
+                                0,
+                                0.15f,
+                                40,
+                                0,
+                                0x40A0D8FF,
+                                0.0f,
+                                0.1f)
+                        .set(
+                                5,
+                                BlockStateFlagBit.TRANSLUCENT.mask()
+                                        | BlockStateFlagBit.PORTAL_EMISSIVE.mask(),
+                                11,
+                                0,
+                                0.50f,
+                                41,
+                                0,
+                                0xD08B2BE2,
+                                0.0f,
+                                0.2f)
+                        .set(
+                                6,
+                                BlockStateFlagBit.STATIC_BE_PROXY.mask()
+                                        | BlockStateFlagBit.REQUIRES_FRAPI_EMIT.mask(),
+                                4,
+                                1,
+                                0.90f,
+                                42,
+                                0,
+                                0xFFA56E38,
+                                0.875f,
+                                0.6f) // chest / BE >64m proxy
+                        .build();
 
         assertEquals(7, table.size());
         assertTrue(table.hasFlag(0, BlockStateFlagBit.AIR));
@@ -71,24 +132,42 @@ final class BlockStateDescriptorTableTest {
         assertFalse(table.requiresFrapiEmit(-1));
 
         // Verify all BlockStateFlagBit ordinals fit in 64-bit long mask without 1 << 32 wraparound
-        assertTrue(BlockStateFlagBit.values().length <= 64, "BlockStateFlagBit must stay within 64-bit mask");
-        assertTrue(BlockStateFlagBit.EMISSIVE_FIXTURE.ordinal() >= 32,
+        assertTrue(
+                BlockStateFlagBit.values().length <= 64,
+                "BlockStateFlagBit must stay within 64-bit mask");
+        assertTrue(
+                BlockStateFlagBit.EMISSIVE_FIXTURE.ordinal() >= 32,
                 "New U3.1 flags must occupy bits >= 32");
-        assertTrue((BlockStateFlagBit.EMISSIVE_FIXTURE.mask() & BlockStateFlagBit.AIR.mask()) == 0L,
+        assertTrue(
+                (BlockStateFlagBit.EMISSIVE_FIXTURE.mask() & BlockStateFlagBit.AIR.mask()) == 0L,
                 "64-bit mask must never wrap 1 << 32 onto AIR");
-        long staticTraitsMask = BlockStateFlagBit.BLOCK_ENTITY.mask()
-                | BlockStateFlagBit.LIGHT_PERMEABLE.mask()
-                | BlockStateFlagBit.FLUID_SOLID_OCCLUDES.mask()
-                | BlockStateFlagBit.BLOCKS_MOTION.mask()
-                | BlockStateFlagBit.EMISSIVE_RENDERING.mask()
-                | BlockStateFlagBit.EMISSIVE_FIXTURE.mask()
-                | BlockStateFlagBit.THIN_SHELL_CANDIDATE.mask()
-                | BlockStateFlagBit.SOIL_SUPPORT.mask();
-        int[] faceMat6 = new int[]{10, 11, 12, 13, 14, 15};
+        long staticTraitsMask =
+                BlockStateFlagBit.BLOCK_ENTITY.mask()
+                        | BlockStateFlagBit.LIGHT_PERMEABLE.mask()
+                        | BlockStateFlagBit.FLUID_SOLID_OCCLUDES.mask()
+                        | BlockStateFlagBit.BLOCKS_MOTION.mask()
+                        | BlockStateFlagBit.EMISSIVE_RENDERING.mask()
+                        | BlockStateFlagBit.EMISSIVE_FIXTURE.mask()
+                        | BlockStateFlagBit.THIN_SHELL_CANDIDATE.mask()
+                        | BlockStateFlagBit.SOIL_SUPPORT.mask();
+        int[] faceMat6 = new int[] {10, 11, 12, 13, 14, 15};
         long slabMask = 0x0000_0000_FFFF_FFFFL; // bottom half (qy in {0, 1})
-        BlockStateDescriptorTable traitTable = new BlockStateDescriptorTable.Builder(2)
-                .set(1, staticTraitsMask, 14, 0, 0.5f, faceMat6, 0b000100, 0, 0xFFFFFFFF, 0.5f, 0.7f, slabMask)
-                .build();
+        BlockStateDescriptorTable traitTable =
+                new BlockStateDescriptorTable.Builder(2)
+                        .set(
+                                1,
+                                staticTraitsMask,
+                                14,
+                                0,
+                                0.5f,
+                                faceMat6,
+                                0b000100,
+                                0,
+                                0xFFFFFFFF,
+                                0.5f,
+                                0.7f,
+                                slabMask)
+                        .build();
         assertTrue(traitTable.hasFlag(1, BlockStateFlagBit.BLOCK_ENTITY));
         assertTrue(traitTable.hasFlag(1, BlockStateFlagBit.LIGHT_PERMEABLE));
         assertTrue(traitTable.hasFlag(1, BlockStateFlagBit.FLUID_SOLID_OCCLUDES));

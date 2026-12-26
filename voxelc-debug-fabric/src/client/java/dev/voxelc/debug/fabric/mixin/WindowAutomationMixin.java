@@ -10,8 +10,8 @@ import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Thin Mixin applying unobtrusive SDL3 non-focusable window hints and flags when
- * {@code -Dvoxelc.automation=true} is active.
+ * Thin Mixin applying unobtrusive SDL3 non-focusable window hints and flags when {@code
+ * -Dvoxelc.automation=true} is active.
  */
 @Mixin(Window.class)
 public abstract class WindowAutomationMixin {
@@ -28,9 +28,11 @@ public abstract class WindowAutomationMixin {
 
     @ModifyArg(
             method = "createWindow",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lcom/mojang/renderpearl/api/device/GpuBackend;createWindow(Ljava/lang/String;IIJ)J"),
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lcom/mojang/renderpearl/api/device/GpuBackend;createWindow(Ljava/lang/String;IIJ)J"),
             index = 0)
     private String voxelc$adjustAutomationWindowTitle(String baseTitle) {
         return DebugAutomationMixinBridge.formatWindowTitle(baseTitle);
@@ -38,9 +40,11 @@ public abstract class WindowAutomationMixin {
 
     @ModifyArg(
             method = "createWindow",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lcom/mojang/renderpearl/api/device/GpuBackend;createWindow(Ljava/lang/String;IIJ)J"),
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lcom/mojang/renderpearl/api/device/GpuBackend;createWindow(Ljava/lang/String;IIJ)J"),
             index = 3)
     private long voxelc$adjustAutomationWindowFlags(long baseFlags) {
         return DebugAutomationMixinBridge.adjustWindowCreateFlags(baseFlags);

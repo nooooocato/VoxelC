@@ -1,9 +1,9 @@
 package dev.voxelc.debug.core.lod;
 
+import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.schema.layout.QuadDirection;
-import dev.voxelc.lod.VclodCodec;
 
 /**
  * Pure read-only decoder extracting exact GPU-matching surface/water {@code +Y} elevations and
@@ -20,18 +20,18 @@ public final class MacroElevationExtractor {
             double topWaterY,
             int upQuadCount,
             int waterQuadCount,
-            boolean anyMacroFluidInset
-    ) {
-        public static final ElevationSummary NONE = new ElevationSummary(Double.NaN, Double.NaN, 0, 0, false);
+            boolean anyMacroFluidInset) {
+        public static final ElevationSummary NONE =
+                new ElevationSummary(Double.NaN, Double.NaN, 0, 0, false);
     }
 
-    private MacroElevationExtractor() {
-    }
+    private MacroElevationExtractor() {}
 
     /**
-     * Decodes {@code +Y} voxel quads in {@code entry} using exact GPU {@code PixelXRayAnalyzer} math.
-     * When both {@code targetChunkX} and {@code targetChunkZ} are {@code != Integer.MIN_VALUE},
-     * restricts super-node ({@code nodeShift > 0}) quads to macro cells overlapping that chunk column.
+     * Decodes {@code +Y} voxel quads in {@code entry} using exact GPU {@code PixelXRayAnalyzer}
+     * math. When both {@code targetChunkX} and {@code targetChunkZ} are {@code !=
+     * Integer.MIN_VALUE}, restricts super-node ({@code nodeShift > 0}) quads to macro cells
+     * overlapping that chunk column.
      */
     public static ElevationSummary extractFromRegionEntry(
             VclodCodec.RegionEntry entry, int targetChunkX, int targetChunkZ) {
@@ -52,9 +52,10 @@ public final class MacroElevationExtractor {
         double localMaxX = localMinX + 16.0;
         double localMinZ = (targetChunkZ - oz) * 16.0;
         double localMaxZ = localMinZ + 16.0;
-        boolean filterChunk = spanChunks > 1
-                && targetChunkX != Integer.MIN_VALUE
-                && targetChunkZ != Integer.MIN_VALUE;
+        boolean filterChunk =
+                spanChunks > 1
+                        && targetChunkX != Integer.MIN_VALUE
+                        && targetChunkZ != Integer.MIN_VALUE;
 
         int[] quads = entry.packedVoxelQuads();
         double maxSurf = Double.NaN;
@@ -78,7 +79,10 @@ public final class MacroElevationExtractor {
                 double qMaxX = (qx + width) * lodScale;
                 double qMinZ = qz * lodScale;
                 double qMaxZ = (qz + height) * lodScale;
-                if (qMaxX <= localMinX || qMinX >= localMaxX || qMaxZ <= localMinZ || qMinZ >= localMaxZ) {
+                if (qMaxX <= localMinX
+                        || qMinX >= localMaxX
+                        || qMaxZ <= localMinZ
+                        || qMinZ >= localMaxZ) {
                     continue;
                 }
             }

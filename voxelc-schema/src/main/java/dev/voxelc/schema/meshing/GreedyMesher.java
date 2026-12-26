@@ -2,7 +2,6 @@ package dev.voxelc.schema.meshing;
 
 import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.schema.layout.QuadDirection;
-
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -13,10 +12,14 @@ import java.util.Objects;
  * Stream 0 2D greedy mesher for full solid opaque voxel faces (Spec Sections 4.2, 5.2.6, and 5.3).
  *
  * <p>Key guarantees:
+ *
  * <ul>
- *   <li>Strictly gated on {@code snapshot.solidVoxelCount() > 0} (Stream-1-only sections skip scan completely).</li>
- *   <li>Buried 6-solid interior voxels skip material/AO queries while preserving {@code OccupancyBitmap} bits.</li>
- *   <li>Merges coplanar exposed faces up to {@code 16x16} using a 64-bit key that excludes per-voxel light.</li>
+ *   <li>Strictly gated on {@code snapshot.solidVoxelCount() > 0} (Stream-1-only sections skip scan
+ *       completely).
+ *   <li>Buried 6-solid interior voxels skip material/AO queries while preserving {@code
+ *       OccupancyBitmap} bits.
+ *   <li>Merges coplanar exposed faces up to {@code 16x16} using a 64-bit key that excludes
+ *       per-voxel light.
  * </ul>
  */
 public final class GreedyMesher {
@@ -27,10 +30,10 @@ public final class GreedyMesher {
     private static final long KEY_CENTER_OCCLUDED = 1L << 17;
 
     private static final int[][] CORNER_OFFSETS = {
-            {-1, -1},
-            {1, -1},
-            {1, 1},
-            {-1, 1}
+        {-1, -1},
+        {1, -1},
+        {1, 1},
+        {-1, 1}
     };
 
     private static final class MeshScratch implements PlanarGreedyMergeKernel.LongRectConsumer {
@@ -51,14 +54,36 @@ public final class GreedyMesher {
         public void accept(int u, int v, int width, int height, long key) {
             QuadDirection dir = activeDir;
             int slice = activeSlice;
-            int x = coordAlongAxis(dir.normalX(), slice) + u * dir.tangentUX() + v * dir.tangentVX();
-            int y = coordAlongAxis(dir.normalY(), slice) + u * dir.tangentUY() + v * dir.tangentVY();
-            int z = coordAlongAxis(dir.normalZ(), slice) + u * dir.tangentUZ() + v * dir.tangentVZ();
+            int x =
+                    coordAlongAxis(dir.normalX(), slice)
+                            + u * dir.tangentUX()
+                            + v * dir.tangentVX();
+            int y =
+                    coordAlongAxis(dir.normalY(), slice)
+                            + u * dir.tangentUY()
+                            + v * dir.tangentVY();
+            int z =
+                    coordAlongAxis(dir.normalZ(), slice)
+                            + u * dir.tangentUZ()
+                            + v * dir.tangentVZ();
             int packedAo = (int) ((key >>> 26) & 0xFF);
-            int w0 = QuadData.packWord0Raw(x, y, z, width, height, dir.dir(), packedAo, (key & KEY_BIOME_TINT) != 0L);
-            int w1 = QuadData.packWord1Raw(
-                    (int) (key & 0xFFFFL), (key & KEY_CENTER_OCCLUDED) != 0L, false, 0,
-                    (int) ((key >>> 18) & 0xFF));
+            int w0 =
+                    QuadData.packWord0Raw(
+                            x,
+                            y,
+                            z,
+                            width,
+                            height,
+                            dir.dir(),
+                            packedAo,
+                            (key & KEY_BIOME_TINT) != 0L);
+            int w1 =
+                    QuadData.packWord1Raw(
+                            (int) (key & 0xFFFFL),
+                            (key & KEY_CENTER_OCCLUDED) != 0L,
+                            false,
+                            0,
+                            (int) ((key >>> 18) & 0xFF));
             int writeIdx = packedQuadCount * 2;
             ensureWordCapacity(writeIdx + 2);
             packedWords[writeIdx] = w0;
@@ -70,45 +95,44 @@ public final class GreedyMesher {
     private static final byte[] EMPTY_BYTES = new byte[0];
 
     /**
-     * Zero-object-overhead Stream 0 greedy-mesh result writing packed 8-byte {@code QuadData}
-     * words straight into a single little-endian {@code byte[]}.
+     * Zero-object-overhead Stream 0 greedy-mesh result writing packed 8-byte {@code QuadData} words
+     * straight into a single little-endian {@code byte[]}.
      */
-    public record PackedBytesResult(
-            byte[] voxelQuadBytes,
-            int quadCount,
-            int[] dirEnds
-    ) {
-    }
+    public record PackedBytesResult(byte[] voxelQuadBytes, int quadCount, int[] dirEnds) {}
 
-    private static final ThreadLocal<MeshScratch> SCRATCH = ThreadLocal.withInitial(MeshScratch::new);
+    private static final ThreadLocal<MeshScratch> SCRATCH =
+            ThreadLocal.withInitial(MeshScratch::new);
 
-    private GreedyMesher() {
-    }
+    private GreedyMesher() {}
 
     /**
      * Output of Stream 0 greedy meshing for one section.
      *
-     * @param quads              merged 8B {@link QuadData} faces grouped contiguously by {@code QuadDirection} ({@code 0..5})
-     * @param occupancyBitmap    64x {@code uint64} reserved occupancy bitmap
+     * @param quads merged 8B {@link QuadData} faces grouped contiguously by {@code QuadDirection}
+     *     ({@code 0..5})
+     * @param occupancyBitmap 64x {@code uint64} reserved occupancy bitmap
      * @param buriedSolidSkipped count of buried solid voxels fast-skipped
-     * @param materialQueries    count of exposed face material queries executed
-     * @param dirEnds            6-element cumulative end indices per {@code QuadDirection} ({@code 0..5})
+     * @param materialQueries count of exposed face material queries executed
+     * @param dirEnds 6-element cumulative end indices per {@code QuadDirection} ({@code 0..5})
      */
     public record MeshResult(
             List<QuadData> quads,
             long[] occupancyBitmap,
             int buriedSolidSkipped,
             int materialQueries,
-            int[] dirEnds
-    ) {
+            int[] dirEnds) {
         /** Backward-compatible constructor deriving {@code dirEnds} from sorted {@code quads}. */
         public MeshResult(
                 List<QuadData> quads,
                 long[] occupancyBitmap,
                 int buriedSolidSkipped,
-                int materialQueries
-        ) {
-            this(quads, occupancyBitmap, buriedSolidSkipped, materialQueries, computeDirEnds(quads));
+                int materialQueries) {
+            this(
+                    quads,
+                    occupancyBitmap,
+                    buriedSolidSkipped,
+                    materialQueries,
+                    computeDirEnds(quads));
         }
 
         private static int[] computeDirEnds(List<QuadData> quads) {
@@ -171,7 +195,16 @@ public final class GreedyMesher {
 
         for (QuadDirection dir : QuadDirection.values()) {
             for (int slice = 0; slice < SIZE; slice++) {
-                int queries = fillSliceKeys(snapshot, solid, aoSolid, lightBlocking, exposed, dir, slice, sliceKeys);
+                int queries =
+                        fillSliceKeys(
+                                snapshot,
+                                solid,
+                                aoSolid,
+                                lightBlocking,
+                                exposed,
+                                dir,
+                                slice,
+                                sliceKeys);
                 if (queries > 0) {
                     materialQueries += queries;
                     greedyMergeSlice(sliceKeys, dir, slice, quads);
@@ -180,7 +213,12 @@ public final class GreedyMesher {
             dirEnds[dir.dir()] = quads.size();
         }
 
-        return new MeshResult(Collections.unmodifiableList(quads), occupancy, buriedSkipped, materialQueries, dirEnds);
+        return new MeshResult(
+                Collections.unmodifiableList(quads),
+                occupancy,
+                buriedSkipped,
+                materialQueries,
+                dirEnds);
     }
 
     /**
@@ -215,7 +253,16 @@ public final class GreedyMesher {
         scratch.packedQuadCount = 0;
         for (QuadDirection dir : QuadDirection.values()) {
             for (int slice = 0; slice < SIZE; slice++) {
-                if (fillSliceKeys(snapshot, solid, aoSolid, lightBlocking, exposed, dir, slice, sliceKeys) > 0) {
+                if (fillSliceKeys(
+                                snapshot,
+                                solid,
+                                aoSolid,
+                                lightBlocking,
+                                exposed,
+                                dir,
+                                slice,
+                                sliceKeys)
+                        > 0) {
                     scratch.activeDir = dir;
                     scratch.activeSlice = slice;
                     PlanarGreedyMergeKernel.mergeLongGrid(sliceKeys, SIZE, 0L, scratch);
@@ -248,8 +295,14 @@ public final class GreedyMesher {
     }
 
     private static int fillSliceKeys(
-            SectionSnapshot snapshot, boolean[] solid, boolean[] aoSolid, boolean[] lightBlocking,
-            boolean[] exposed, QuadDirection dir, int slice, long[] sliceKeys) {
+            SectionSnapshot snapshot,
+            boolean[] solid,
+            boolean[] aoSolid,
+            boolean[] lightBlocking,
+            boolean[] exposed,
+            QuadDirection dir,
+            int slice,
+            long[] sliceKeys) {
         int nx = dir.normalX(), ny = dir.normalY(), nz = dir.normalZ();
         int tux = dir.tangentUX(), tuy = dir.tangentUY(), tuz = dir.tangentUZ();
         int tvx = dir.tangentVX(), tvy = dir.tangentVY(), tvz = dir.tangentVZ();
@@ -265,7 +318,8 @@ public final class GreedyMesher {
                     sliceKeys[cell] = 0L;
                     continue;
                 }
-                SectionSnapshot.FaceMaterial mat = snapshot.materialResolver().resolve(x, y, z, dir);
+                SectionSnapshot.FaceMaterial mat =
+                        snapshot.materialResolver().resolve(x, y, z, dir);
                 queries++;
                 int ao0 = cornerAo(aoSolid, lightBlocking, x + nx, y + ny, z + nz, dir, 0);
                 int ao1 = cornerAo(aoSolid, lightBlocking, x + nx, y + ny, z + nz, dir, 1);
@@ -293,13 +347,25 @@ public final class GreedyMesher {
     }
 
     private static int cornerAo(
-            boolean[] aoSolid, boolean[] lightBlocking, int bx, int by, int bz, QuadDirection dir, int corner) {
+            boolean[] aoSolid,
+            boolean[] lightBlocking,
+            int bx,
+            int by,
+            int bz,
+            QuadDirection dir,
+            int corner) {
         int du = CORNER_OFFSETS[corner][0];
         int dv = CORNER_OFFSETS[corner][1];
-        int idx1 = VoxelCoords.paddedIndex(
-                bx + du * dir.tangentUX(), by + du * dir.tangentUY(), bz + du * dir.tangentUZ());
-        int idx2 = VoxelCoords.paddedIndex(
-                bx + dv * dir.tangentVX(), by + dv * dir.tangentVY(), bz + dv * dir.tangentVZ());
+        int idx1 =
+                VoxelCoords.paddedIndex(
+                        bx + du * dir.tangentUX(),
+                        by + du * dir.tangentUY(),
+                        bz + du * dir.tangentUZ());
+        int idx2 =
+                VoxelCoords.paddedIndex(
+                        bx + dv * dir.tangentVX(),
+                        by + dv * dir.tangentVY(),
+                        bz + dv * dir.tangentVZ());
         boolean s1 = aoSolid[idx1];
         boolean s2 = aoSolid[idx2];
         // Only occlude the diagonal when BOTH sides actually block light (!isLightPermeable),
@@ -307,14 +373,17 @@ public final class GreedyMesher {
         if (s1 && s2 && lightBlocking[idx1] && lightBlocking[idx2]) {
             return 0;
         }
-        boolean c = aoSolid[VoxelCoords.paddedIndex(
-                bx + du * dir.tangentUX() + dv * dir.tangentVX(),
-                by + du * dir.tangentUY() + dv * dir.tangentVY(),
-                bz + du * dir.tangentUZ() + dv * dir.tangentVZ())];
+        boolean c =
+                aoSolid[
+                        VoxelCoords.paddedIndex(
+                                bx + du * dir.tangentUX() + dv * dir.tangentVX(),
+                                by + du * dir.tangentUY() + dv * dir.tangentVY(),
+                                bz + du * dir.tangentUZ() + dv * dir.tangentVZ())];
         return 3 - ((s1 ? 1 : 0) + (s2 ? 1 : 0) + (c ? 1 : 0));
     }
 
-    private static long buildMergeKey(SectionSnapshot.FaceMaterial mat, int packedAo, boolean centerOccluded) {
+    private static long buildMergeKey(
+            SectionSnapshot.FaceMaterial mat, int packedAo, boolean centerOccluded) {
         return KEY_ACTIVE
                 | (mat.biomeTint() ? KEY_BIOME_TINT : 0L)
                 | ((long) (packedAo & 0xFF) << 26)
@@ -323,23 +392,42 @@ public final class GreedyMesher {
                 | (mat.materialId() & 0xFFFFL);
     }
 
-    private static void greedyMergeSlice(long[] sliceKeys, QuadDirection dir, int slice, List<QuadData> out) {
-        PlanarGreedyMergeKernel.mergeLongGrid(sliceKeys, SIZE, 0L, (u, v, width, height, key) -> {
-            int x = coordAlongAxis(dir.normalX(), slice) + u * dir.tangentUX() + v * dir.tangentVX();
-            int y = coordAlongAxis(dir.normalY(), slice) + u * dir.tangentUY() + v * dir.tangentVY();
-            int z = coordAlongAxis(dir.normalZ(), slice) + u * dir.tangentUZ() + v * dir.tangentVZ();
-            int packedAo = (int) ((key >>> 26) & 0xFF);
-            out.add(new QuadData(
-                    x, y, z, width, height, dir,
-                    packedAo & 0x3,
-                    (packedAo >>> 2) & 0x3,
-                    (packedAo >>> 4) & 0x3,
-                    (packedAo >>> 6) & 0x3,
-                    (key & KEY_BIOME_TINT) != 0L,
-                    (int) (key & 0xFFFFL),
-                    (key & KEY_CENTER_OCCLUDED) != 0L,
-                    (int) ((key >>> 18) & 0xFF)
-            ));
-        });
+    private static void greedyMergeSlice(
+            long[] sliceKeys, QuadDirection dir, int slice, List<QuadData> out) {
+        PlanarGreedyMergeKernel.mergeLongGrid(
+                sliceKeys,
+                SIZE,
+                0L,
+                (u, v, width, height, key) -> {
+                    int x =
+                            coordAlongAxis(dir.normalX(), slice)
+                                    + u * dir.tangentUX()
+                                    + v * dir.tangentVX();
+                    int y =
+                            coordAlongAxis(dir.normalY(), slice)
+                                    + u * dir.tangentUY()
+                                    + v * dir.tangentVY();
+                    int z =
+                            coordAlongAxis(dir.normalZ(), slice)
+                                    + u * dir.tangentUZ()
+                                    + v * dir.tangentVZ();
+                    int packedAo = (int) ((key >>> 26) & 0xFF);
+                    out.add(
+                            new QuadData(
+                                    x,
+                                    y,
+                                    z,
+                                    width,
+                                    height,
+                                    dir,
+                                    packedAo & 0x3,
+                                    (packedAo >>> 2) & 0x3,
+                                    (packedAo >>> 4) & 0x3,
+                                    (packedAo >>> 6) & 0x3,
+                                    (key & KEY_BIOME_TINT) != 0L,
+                                    (int) (key & 0xFFFFL),
+                                    (key & KEY_CENTER_OCCLUDED) != 0L,
+                                    (int) ((key >>> 18) & 0xFF)));
+                });
     }
 }

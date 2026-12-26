@@ -17,17 +17,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(Camera.class)
 public abstract class CameraAutomationMixin {
 
-    @Shadow
-    private float fovModifier;
+    @Shadow private float fovModifier;
 
-    @Shadow
-    private float oldFovModifier;
+    @Shadow private float oldFovModifier;
 
-    @Shadow
-    private boolean detached;
+    @Shadow private boolean detached;
 
-    @Shadow
-    private float depthFar;
+    @Shadow private float depthFar;
 
     @Shadow
     protected abstract void setRotation(float yRot, float xRot);
@@ -44,12 +40,11 @@ public abstract class CameraAutomationMixin {
 
     @Inject(
             method = "update",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lnet/minecraft/client/Camera;alignWithEntity(F)V",
-                    shift = At.Shift.AFTER
-            )
-    )
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target = "Lnet/minecraft/client/Camera;alignWithEntity(F)V",
+                            shift = At.Shift.AFTER))
     private void voxelc$applyDetachedInspectionFreeCam(CallbackInfo ci) {
         if (DebugAutomationMixinBridge.isInspectionFreeCamActive()) {
             this.setRotation(
@@ -75,7 +70,8 @@ public abstract class CameraAutomationMixin {
     }
 
     @Inject(method = "calculateFov", at = @At("HEAD"))
-    private void voxelc$snapFovModifierDuringPoseLock(float partialTick, CallbackInfoReturnable<Float> cir) {
+    private void voxelc$snapFovModifierDuringPoseLock(
+            float partialTick, CallbackInfoReturnable<Float> cir) {
         if (DebugAutomationMixinBridge.isPoseLockActive()) {
             float mod = DebugAutomationMixinBridge.activePoseFovModifier();
             this.fovModifier = mod;

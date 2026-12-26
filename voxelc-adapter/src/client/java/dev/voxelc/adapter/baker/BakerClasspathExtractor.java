@@ -28,20 +28,19 @@ import java.util.jar.JarFile;
 import net.jpountz.lz4.LZ4Factory;
 
 /**
- * Resolves and extracts a standalone pure-JDK classpath for {@link HeadlessMcaBakerMain} under
- * both dev Loom exploded builds and production Fabric Jar-in-Jar ({@code remapJar}) packaging
- * (Track {@code U3} {@code FR-5}).
+ * Resolves and extracts a standalone pure-JDK classpath for {@link HeadlessMcaBakerMain} under both
+ * dev Loom exploded builds and production Fabric Jar-in-Jar ({@code remapJar}) packaging (Track
+ * {@code U3} {@code FR-5}).
  *
- * <p>Extracts hash-named nested {@code META-INF/jars/*.jar} artifacts into
- * {@code <gameDir>/voxelc/baker/} and constructs an explicit {@code -cp} containing strictly
- * pure-JDK baker libraries ({@code voxelc-lod}, {@code voxelc-schema}, {@code voxelc-api},
- * {@code lz4-java}, {@code slf4j}) with zero {@code voxelc.jar}, {@code voxelc-core.jar},
- * {@code minecraft}, {@code fabric-loader}, or {@code renderpearl} JARs.
+ * <p>Extracts hash-named nested {@code META-INF/jars/*.jar} artifacts into {@code
+ * <gameDir>/voxelc/baker/} and constructs an explicit {@code -cp} containing strictly pure-JDK
+ * baker libraries ({@code voxelc-lod}, {@code voxelc-schema}, {@code voxelc-api}, {@code lz4-java},
+ * {@code slf4j}) with zero {@code voxelc.jar}, {@code voxelc-core.jar}, {@code minecraft}, {@code
+ * fabric-loader}, or {@code renderpearl} JARs.
  */
 public final class BakerClasspathExtractor {
 
-    private BakerClasspathExtractor() {
-    }
+    private BakerClasspathExtractor() {}
 
     /** Resolved standalone child-JVM classpath plus extracted JAR manifest. */
     public record ResolvedClasspath(List<Path> entries, String classpathString) {
@@ -75,7 +74,8 @@ public final class BakerClasspathExtractor {
         addIfPureEntry(apiLoc, bakerDir, cp);
         addIfPureEntry(lz4Loc, bakerDir, cp);
 
-        // Optional runtime logging companion if present on the current JVM (never MC / Fabric / core / adapter).
+        // Optional runtime logging companion if present on the current JVM (never MC / Fabric /
+        // core / adapter).
         addOptionalClassCodeSource("org.slf4j.Logger", bakerDir, cp);
 
         pruneStaleExtractedJars(bakerDir, cp);
@@ -84,8 +84,8 @@ public final class BakerClasspathExtractor {
 
     /**
      * Extracts hash-named copies of {@code modJar} and its nested {@code META-INF/jars/*.jar}
-     * Fabric Jar-in-Jar libraries into {@code bakerDir}, appending {@code extraRuntimeJars}
-     * (e.g., {@code lz4-java}) to produce a standalone {@code -cp} with zero MC/Fabric JARs.
+     * Fabric Jar-in-Jar libraries into {@code bakerDir}, appending {@code extraRuntimeJars} (e.g.,
+     * {@code lz4-java}) to produce a standalone {@code -cp} with zero MC/Fabric JARs.
      */
     public static ResolvedClasspath extractFromModJar(
             Path modJar, Path bakerDir, List<Path> extraRuntimeJars) throws IOException {
@@ -107,19 +107,20 @@ public final class BakerClasspathExtractor {
     }
 
     /**
-     * Returns {@code true} if {@code path} is a forbidden host/GPU/mod artifact
-     * ({@code minecraft-*}, {@code fabric-*}, {@code renderpearl*}, {@code lwjgl*},
-     * {@code slang-java*}, {@code joml*}, {@code voxelc-core*}, {@code voxelc-texture*},
-     * {@code voxelc-shader-compiler*}, {@code voxelc-agent*}, {@code voxelc-debug-*},
-     * or the outer {@code voxelc.jar} / {@code voxelc-<ver>.jar} mod JAR).
+     * Returns {@code true} if {@code path} is a forbidden host/GPU/mod artifact ({@code
+     * minecraft-*}, {@code fabric-*}, {@code renderpearl*}, {@code lwjgl*}, {@code slang-java*},
+     * {@code joml*}, {@code voxelc-core*}, {@code voxelc-texture*}, {@code
+     * voxelc-shader-compiler*}, {@code voxelc-agent*}, {@code voxelc-debug-*}, or the outer {@code
+     * voxelc.jar} / {@code voxelc-<ver>.jar} mod JAR).
      */
     public static boolean isForbiddenHostJar(Path path) {
         if (path == null) {
             return true;
         }
-        String name = path.getFileName() != null
-                ? path.getFileName().toString().toLowerCase(Locale.ROOT)
-                : "";
+        String name =
+                path.getFileName() != null
+                        ? path.getFileName().toString().toLowerCase(Locale.ROOT)
+                        : "";
         if (name.contains("minecraft-")
                 || name.contains("fabric-loader")
                 || name.contains("fabric-api")
@@ -148,13 +149,16 @@ public final class BakerClasspathExtractor {
         return false;
     }
 
-    private static void extractNestedJarsInto(Path modJar, Path bakerDir, Set<Path> cp) throws IOException {
+    private static void extractNestedJarsInto(Path modJar, Path bakerDir, Set<Path> cp)
+            throws IOException {
         try (JarFile jf = new JarFile(modJar.toFile())) {
             Enumeration<JarEntry> entries = jf.entries();
             while (entries.hasMoreElements()) {
                 JarEntry entry = entries.nextElement();
                 String name = entry.getName();
-                if (entry.isDirectory() || !name.startsWith("META-INF/jars/") || !name.endsWith(".jar")) {
+                if (entry.isDirectory()
+                        || !name.startsWith("META-INF/jars/")
+                        || !name.endsWith(".jar")) {
                     continue;
                 }
                 String fileName = name.substring(name.lastIndexOf('/') + 1);
@@ -174,9 +178,11 @@ public final class BakerClasspathExtractor {
         }
     }
 
-    private static void addOptionalClassCodeSource(String className, Path bakerDir, Set<Path> cp) throws IOException {
+    private static void addOptionalClassCodeSource(String className, Path bakerDir, Set<Path> cp)
+            throws IOException {
         try {
-            Class<?> cls = Class.forName(className, false, BakerClasspathExtractor.class.getClassLoader());
+            Class<?> cls =
+                    Class.forName(className, false, BakerClasspathExtractor.class.getClassLoader());
             addIfPureEntry(codeSourcePath(cls), bakerDir, cp);
         } catch (ClassNotFoundException _) {
             // Optional runtime dependency absent in isolated unit tests.
@@ -199,15 +205,20 @@ public final class BakerClasspathExtractor {
         return writeHashNamed(srcJar.getFileName().toString(), bytes, bakerDir);
     }
 
-    private static Path writeHashNamed(String origFileName, byte[] bytes, Path bakerDir) throws IOException {
-        if (origFileName == null || origFileName.isEmpty()
-                || origFileName.contains("/") || origFileName.contains("\\") || origFileName.contains("..")) {
+    private static Path writeHashNamed(String origFileName, byte[] bytes, Path bakerDir)
+            throws IOException {
+        if (origFileName == null
+                || origFileName.isEmpty()
+                || origFileName.contains("/")
+                || origFileName.contains("\\")
+                || origFileName.contains("..")) {
             throw new IOException("Unsafe nested JAR filename: " + origFileName);
         }
         String hash8 = sha256Hex8(bytes);
-        String stem = origFileName.endsWith(".jar")
-                ? origFileName.substring(0, origFileName.length() - 4)
-                : origFileName;
+        String stem =
+                origFileName.endsWith(".jar")
+                        ? origFileName.substring(0, origFileName.length() - 4)
+                        : origFileName;
         Path normBakerDir = bakerDir.toAbsolutePath().normalize();
         Path dest = normBakerDir.resolve(stem + "-" + hash8 + ".jar").normalize();
         if (!dest.startsWith(normBakerDir)) {
@@ -222,7 +233,8 @@ public final class BakerClasspathExtractor {
         }
         Files.write(tmp, bytes);
         try {
-            Files.move(tmp, dest, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            Files.move(
+                    tmp, dest, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } catch (AtomicMoveNotSupportedException _) {
             Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING);
         }
@@ -234,20 +246,22 @@ public final class BakerClasspathExtractor {
             return;
         }
         try (var stream = Files.list(bakerDir)) {
-            stream.filter(Files::isRegularFile).forEach(p -> {
-                String name = p.getFileName().toString();
-                if (!name.endsWith(".jar") && !name.endsWith(".jar.tmp")) {
-                    return;
-                }
-                Path norm = p.toAbsolutePath().normalize();
-                if (!activeEntries.contains(norm)) {
-                    try {
-                        Files.deleteIfExists(norm);
-                    } catch (IOException _) {
-                        // Best-effort cleanup; active Windows child JVM may still lock a prior jar.
-                    }
-                }
-            });
+            stream.filter(Files::isRegularFile)
+                    .forEach(p -> {
+                        String name = p.getFileName().toString();
+                        if (!name.endsWith(".jar") && !name.endsWith(".jar.tmp")) {
+                            return;
+                        }
+                        Path norm = p.toAbsolutePath().normalize();
+                        if (!activeEntries.contains(norm)) {
+                            try {
+                                Files.deleteIfExists(norm);
+                            } catch (IOException _) {
+                                // Best-effort cleanup; active Windows child JVM may still lock a
+                                // prior jar.
+                            }
+                        }
+                    });
         } catch (IOException _) {
             // Best-effort stale JAR cleanup.
         }
@@ -266,7 +280,10 @@ public final class BakerClasspathExtractor {
     }
 
     static Path codeSourcePath(Class<?> cls) {
-        CodeSource cs = cls.getProtectionDomain() != null ? cls.getProtectionDomain().getCodeSource() : null;
+        CodeSource cs =
+                cls.getProtectionDomain() != null
+                        ? cls.getProtectionDomain().getCodeSource()
+                        : null;
         URL loc = cs != null ? cs.getLocation() : null;
         if (loc == null) {
             return null;
@@ -289,15 +306,21 @@ public final class BakerClasspathExtractor {
     }
 
     private static boolean isJarPath(Path p) {
-        String name = p.getFileName() != null ? p.getFileName().toString().toLowerCase(Locale.ROOT) : "";
+        String name =
+                p.getFileName() != null ? p.getFileName().toString().toLowerCase(Locale.ROOT) : "";
         return name.endsWith(".jar") || name.endsWith(".zip");
     }
 
     private static String sha256Hex8(byte[] data) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(data);
-            return String.format(Locale.ROOT, "%02x%02x%02x%02x",
-                    digest[0] & 0xFF, digest[1] & 0xFF, digest[2] & 0xFF, digest[3] & 0xFF);
+            return String.format(
+                    Locale.ROOT,
+                    "%02x%02x%02x%02x",
+                    digest[0] & 0xFF,
+                    digest[1] & 0xFF,
+                    digest[2] & 0xFF,
+                    digest[3] & 0xFF);
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException("SHA-256 unavailable", ex);
         }

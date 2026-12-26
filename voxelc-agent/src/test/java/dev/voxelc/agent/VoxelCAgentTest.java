@@ -1,11 +1,11 @@
 package dev.voxelc.agent;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.VoxelCApi;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-
 import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
@@ -20,10 +20,9 @@ import java.util.List;
 import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
 import java.util.zip.ZipEntry;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 class VoxelCAgentTest {
 
@@ -60,9 +59,10 @@ class VoxelCAgentTest {
         assertTrue(port > 0, "Expected WebInspectorServer to bind an ephemeral port, got " + port);
 
         HttpClient client = HttpClient.newHttpClient();
-        HttpRequest req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/metrics"))
-                .GET()
-                .build();
+        HttpRequest req =
+                HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/metrics"))
+                        .GET()
+                        .build();
         HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());
         assertEquals(200, resp.statusCode());
         assertTrue(resp.body().contains("\"latest\":null"));
@@ -88,21 +88,25 @@ class VoxelCAgentTest {
         try {
             try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(tempJar))) {
                 jos.putNextEntry(new ZipEntry("dev/voxelc/agent/ProbeRuntime.class"));
-                jos.write(new byte[]{1, 2, 3, 4});
+                jos.write(new byte[] {1, 2, 3, 4});
                 jos.closeEntry();
             }
             List<String> appended = new ArrayList<>();
-            Instrumentation proxy = (Instrumentation) Proxy.newProxyInstance(
-                    getClass().getClassLoader(),
-                    new Class<?>[]{Instrumentation.class},
-                    (_, method, args) -> {
-                        if ("appendToBootstrapClassLoaderSearch".equals(method.getName()) && args != null) {
-                            JarFile jf = (JarFile) args[0];
-                            appended.add(jf.getName());
-                            jf.close();
-                        }
-                        return null;
-                    });
+            Instrumentation proxy =
+                    (Instrumentation)
+                            Proxy.newProxyInstance(
+                                    getClass().getClassLoader(),
+                                    new Class<?>[] {Instrumentation.class},
+                                    (_, method, args) -> {
+                                        if ("appendToBootstrapClassLoaderSearch"
+                                                        .equals(method.getName())
+                                                && args != null) {
+                                            JarFile jf = (JarFile) args[0];
+                                            appended.add(jf.getName());
+                                            jf.close();
+                                        }
+                                        return null;
+                                    });
             assertTrue(VoxelCAgent.appendJarToBootstrap(proxy, tempJar));
             assertEquals(1, appended.size());
             assertFalse(VoxelCAgent.appendJarToBootstrap(proxy, tempJar.getParent()));
@@ -113,7 +117,8 @@ class VoxelCAgentTest {
 
     @Test
     void agentRuntimeIsPublicForCrossLoaderBootstrapInvocation() {
-        assertTrue(Modifier.isPublic(AgentRuntime.class.getModifiers()),
+        assertTrue(
+                Modifier.isPublic(AgentRuntime.class.getModifiers()),
                 "AgentRuntime must be public so VoxelCAgent (AppClassLoader) can call it when agent JAR is on BootstrapClassLoader");
     }
 }

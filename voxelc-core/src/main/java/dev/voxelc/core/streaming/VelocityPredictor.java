@@ -6,13 +6,19 @@ package dev.voxelc.core.streaming;
  */
 public final class VelocityPredictor {
 
-    /** Maximum clamped flight speed in blocks/sec (covers rocket elytra, spectator scroll, and flight mods). */
+    /**
+     * Maximum clamped flight speed in blocks/sec (covers rocket elytra, spectator scroll, and
+     * flight mods).
+     */
     public static final double MAX_TRACKED_SPEED_BLOCKS_PER_SEC = 320.0;
 
     /** Default look-ahead horizon in seconds when predicting forward flight anchor. */
     public static final double DEFAULT_LOOK_AHEAD_SECONDS = 0.75;
 
-    /** Horizon RAM corridor look-ahead horizon in seconds (capped by user-configured look-ahead chunks). */
+    /**
+     * Horizon RAM corridor look-ahead horizon in seconds (capped by user-configured look-ahead
+     * chunks).
+     */
     public static final double HORIZON_PREFETCH_LOOK_AHEAD_SECONDS = 1.5;
 
     /** Minimum horizontal flight speed (blocks/sec) before directional look-ahead engages. */
@@ -21,7 +27,9 @@ public final class VelocityPredictor {
     /** Exponential smoothing factor for steady acceleration/cruise updates. */
     private static final double EMA_ALPHA = 0.25;
 
-    /** Faster damping factor on sharp turns or hard braking to prevent stale-direction overshoot. */
+    /**
+     * Faster damping factor on sharp turns or hard braking to prevent stale-direction overshoot.
+     */
     private static final double DAMPED_TURN_BRAKE_ALPHA = 0.60;
 
     /** Teleport displacement threshold (blocks) that resets velocity history cleanly. */
@@ -57,7 +65,9 @@ public final class VelocityPredictor {
         lastZ = camZ;
 
         double distSq = dx * dx + dy * dy + dz * dz;
-        if (distSq >= TELEPORT_RESET_BLOCKS * TELEPORT_RESET_BLOCKS || dtSeconds <= 1e-5 || dtSeconds > 1.0) {
+        if (distSq >= TELEPORT_RESET_BLOCKS * TELEPORT_RESET_BLOCKS
+                || dtSeconds <= 1e-5
+                || dtSeconds > 1.0) {
             zeroVelocity();
             return;
         }
@@ -82,7 +92,8 @@ public final class VelocityPredictor {
         } else if (prevHorizSpeed > MIN_LOOK_AHEAD_SPEED_BLOCKS_PER_SEC) {
             double instHorizSpeed = Math.hypot(instVx, instVz);
             if (instHorizSpeed > 1.0) {
-                double horizDot = (velX * instVx + velZ * instVz) / (prevHorizSpeed * instHorizSpeed);
+                double horizDot =
+                        (velX * instVx + velZ * instVz) / (prevHorizSpeed * instHorizSpeed);
                 if (horizDot < 0.7) {
                     alpha = DAMPED_TURN_BRAKE_ALPHA;
                 }
@@ -157,8 +168,8 @@ public final class VelocityPredictor {
     }
 
     /**
-     * Computes damped forward look-ahead distance in blocks, capped strictly at
-     * {@code maxLookAheadChunks * 16} (returns {@code 0.0} when disabled or stationary).
+     * Computes damped forward look-ahead distance in blocks, capped strictly at {@code
+     * maxLookAheadChunks * 16} (returns {@code 0.0} when disabled or stationary).
      */
     public double lookAheadBlocks(int maxLookAheadChunks) {
         if (maxLookAheadChunks <= 0) {

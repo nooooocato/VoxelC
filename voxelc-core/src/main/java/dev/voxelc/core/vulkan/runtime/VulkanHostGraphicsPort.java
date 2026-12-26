@@ -7,12 +7,13 @@ import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkPhysicalDevice;
 
 /**
- * LWJGL-typed Vulkan extension of {@link HostGraphicsPort} residing strictly in {@code voxelc-core}.
+ * LWJGL-typed Vulkan extension of {@link HostGraphicsPort} residing strictly in {@code
+ * voxelc-core}.
  *
  * <p>Preserves full LWJGL dispatchable handle wrappers ({@link VkDevice}, {@link VkPhysicalDevice},
- * {@link VkCommandBuffer}) along with their loaded extension {@code VKCapabilities}
- * ({@code vkCmdPipelineBarrier2KHR}, {@code vkGetPipelineExecutablePropertiesKHR}, etc.) so core
- * never reconstructs crippled wrappers from raw {@code long} handles.
+ * {@link VkCommandBuffer}) along with their loaded extension {@code VKCapabilities} ({@code
+ * vkCmdPipelineBarrier2KHR}, {@code vkGetPipelineExecutablePropertiesKHR}, etc.) so core never
+ * reconstructs crippled wrappers from raw {@code long} handles.
  */
 public interface VulkanHostGraphicsPort extends HostGraphicsPort {
 
@@ -22,8 +23,8 @@ public interface VulkanHostGraphicsPort extends HostGraphicsPort {
     VkPhysicalDevice vkPhysicalDevice();
 
     /**
-     * @return active LWJGL {@link VkDevice} wrapper preserving extension {@code VKCapabilities},
-     *         or {@code null} if unavailable
+     * @return active LWJGL {@link VkDevice} wrapper preserving extension {@code VKCapabilities}, or
+     *     {@code null} if unavailable
      */
     VkDevice vkDevice();
 
@@ -51,8 +52,8 @@ public interface VulkanHostGraphicsPort extends HostGraphicsPort {
     }
 
     /**
-     * Acquires the {@link ComputeOutputTarget} for the current frame, falling back to
-     * {@code fallbackResources} when direct-write is unavailable or HDR is requested on an LDR target.
+     * Acquires the {@link ComputeOutputTarget} for the current frame, falling back to {@code
+     * fallbackResources} when direct-write is unavailable or HDR is requested on an LDR target.
      */
     default ComputeOutputTarget acquireComputeOutputTarget(
             boolean requiresHdrSceneColor,
@@ -70,6 +71,5 @@ public interface VulkanHostGraphicsPort extends HostGraphicsPort {
             long internalDepthImage,
             int width,
             int height,
-            boolean copyDepth) {
-    }
+            boolean copyDepth) {}
 }

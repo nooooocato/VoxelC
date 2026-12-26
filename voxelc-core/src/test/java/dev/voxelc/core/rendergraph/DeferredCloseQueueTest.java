@@ -1,16 +1,13 @@
 package dev.voxelc.core.rendergraph;
 
-import org.junit.jupiter.api.Test;
-
-import java.util.ArrayList;
-import java.util.List;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-/**
- * Red-phase tests for {@link DeferredCloseQueue} (FR-1: 3-frame deferred PSO destruction).
- */
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+/** Red-phase tests for {@link DeferredCloseQueue} (FR-1: 3-frame deferred PSO destruction). */
 final class DeferredCloseQueueTest {
 
     @Test

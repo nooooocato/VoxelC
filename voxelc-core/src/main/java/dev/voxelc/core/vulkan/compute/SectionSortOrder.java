@@ -11,55 +11,62 @@ import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VkCommandBuffer;
 
 /**
- * Maintains front-to-back distance-sorted resident section slot indices for {@code quad_setup}
- * to maximize Read-Before-Atomic Early-Z rejection on the 64-bit {@code visBuffer} (Spec Sections 4.4 &amp; 5.3).
+ * Maintains front-to-back distance-sorted resident section slot indices for {@code quad_setup} to
+ * maximize Read-Before-Atomic Early-Z rejection on the 64-bit {@code visBuffer} (Spec Sections 4.4
+ * &amp; 5.3).
  *
  * <p>Key invariants:
+ *
  * <ul>
- *   <li>Hard resident section ceiling: {@link PrimId#MAX_RESIDENT_SECTIONS} (16,384).</li>
- *   <li>16-block camera movement hysteresis before re-sorting.</li>
- *   <li>256-slot active slot bound growth threshold before re-sorting.</li>
+ *   <li>Hard resident section ceiling: {@link PrimId#MAX_RESIDENT_SECTIONS} (16,384).
+ *   <li>16-block camera movement hysteresis before re-sorting.
+ *   <li>256-slot active slot bound growth threshold before re-sorting.
  *   <li>Uploads via 16 KiB ({@code 4096} uint32) {@code vkCmdUpdateBuffer} chunks, each inside an
- *       isolated pushed/popped {@link MemoryStack} frame to prevent 64 KiB thread stack overflow.</li>
+ *       isolated pushed/popped {@link MemoryStack} frame to prevent 64 KiB thread stack overflow.
  * </ul>
  */
 public final class SectionSortOrder {
 
     /** Hard ceiling enforced by Arena V3 Clipmap resident-section cap ({@code 262,144}). */
     public static final int MAX_RESIDENT_SECTIONS = PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS;
+
     /** Camera movement hysteresis in blocks before triggering a re-sort. */
     public static final double HYSTERESIS_BLOCKS = 16.0;
+
     private static final double HYSTERESIS_BLOCKS_SQ = HYSTERESIS_BLOCKS * HYSTERESIS_BLOCKS;
+
     /** Resident slot-bound change threshold before triggering a re-sort. */
     public static final int SLOT_GROWTH_THRESHOLD = 256;
+
     /** Maximum {@code uint32} entries uploaded per 16 KiB {@code vkCmdUpdateBuffer} chunk. */
     public static final int CHUNK_INTS = 4096;
+
     /** Chunk byte size (16 KiB). */
     public static final int CHUNK_BYTES = CHUNK_INTS * Integer.BYTES;
 
-    /**
-     * Read-only view of resident section metadata needed for distance sorting.
-     */
-    public interface ResidentSectionSource extends dev.voxelc.core.arena.ResidentSectionSource {
-    }
+    /** Read-only view of resident section metadata needed for distance sorting. */
+    public interface ResidentSectionSource extends dev.voxelc.core.arena.ResidentSectionSource {}
 
     /**
-     * Sink for chunked 16 KiB buffer uploads (real {@code vkCmdUpdateBuffer} or headless test recorder).
+     * Sink for chunked 16 KiB buffer uploads (real {@code vkCmdUpdateBuffer} or headless test
+     * recorder).
      */
     @FunctionalInterface
     public interface ChunkUploadSink {
         /**
-         * Uploads one chunk of little-endian sorted slot indices into {@code dstBuffer} at {@code dstOffsetBytes}.
+         * Uploads one chunk of little-endian sorted slot indices into {@code dstBuffer} at {@code
+         * dstOffsetBytes}.
          *
-         * @param dstBuffer      target {@code VkBuffer} handle
+         * @param dstBuffer target {@code VkBuffer} handle
          * @param dstOffsetBytes byte offset in {@code dstBuffer}
-         * @param chunkData      stack-allocated little-endian {@link ByteBuffer} (size &lt;= 16 KiB)
+         * @param chunkData stack-allocated little-endian {@link ByteBuffer} (size &lt;= 16 KiB)
          */
         void updateBuffer(long dstBuffer, long dstOffsetBytes, ByteBuffer chunkData);
 
         /**
          * Wraps this sink so every uploaded chunk is also reported to {@code ledger} as one PCIe
-         * transfer, keeping {@code vkCmdUpdateBuffer} bandwidth visible without touching call sites.
+         * transfer, keeping {@code vkCmdUpdateBuffer} bandwidth visible without touching call
+         * sites.
          *
          * @param ledger transfer statistics ledger owned by the Vulkan runtime
          * @return recording sink
@@ -84,13 +91,14 @@ public final class SectionSortOrder {
     private int lastSortedSlotBound;
 
     /**
-     * Evaluates whether a re-sort is required given the current camera block position and active slot bound.
+     * Evaluates whether a re-sort is required given the current camera block position and active
+     * slot bound.
      *
-     * @param camBlockX       camera world X in blocks
-     * @param camBlockY       camera world Y in blocks
-     * @param camBlockZ       camera world Z in blocks
+     * @param camBlockX camera world X in blocks
+     * @param camBlockY camera world Y in blocks
+     * @param camBlockZ camera world Z in blocks
      * @param activeSlotBound current upper bound of active section slots in {@code [0, 16_384]}
-     * @param forceResort     {@code true} to bypass hysteresis and growth thresholds
+     * @param forceResort {@code true} to bypass hysteresis and growth thresholds
      * @return {@code true} if {@link #updateAndUpload} should re-sort and upload
      */
     public boolean needsResort(
@@ -98,8 +106,7 @@ public final class SectionSortOrder {
             double camBlockY,
             double camBlockZ,
             int activeSlotBound,
-            boolean forceResort
-    ) {
+            boolean forceResort) {
         validateSlotBound(activeSlotBound);
         if (activeSlotBound == 0) {
             return false;
@@ -118,17 +125,18 @@ public final class SectionSortOrder {
     }
 
     /**
-     * Re-sorts resident slots front-to-back if needed and uploads them to {@code sectionOrderBuffer}
-     * via isolated 16 KiB {@link MemoryStack} frames calling {@link VK10#vkCmdUpdateBuffer}.
+     * Re-sorts resident slots front-to-back if needed and uploads them to {@code
+     * sectionOrderBuffer} via isolated 16 KiB {@link MemoryStack} frames calling {@link
+     * VK10#vkCmdUpdateBuffer}.
      *
-     * @param commandBuffer      active Vulkan command buffer
+     * @param commandBuffer active Vulkan command buffer
      * @param sectionOrderBuffer destination {@code sectionOrder} {@code VkBuffer} handle
-     * @param camBlockX          camera world X in blocks
-     * @param camBlockY          camera world Y in blocks
-     * @param camBlockZ          camera world Z in blocks
-     * @param activeSlotBound    active section slot upper bound in {@code [0, 16_384]}
-     * @param source             resident section metadata source
-     * @param forceResort        {@code true} to force immediate re-sort and upload
+     * @param camBlockX camera world X in blocks
+     * @param camBlockY camera world Y in blocks
+     * @param camBlockZ camera world Z in blocks
+     * @param activeSlotBound active section slot upper bound in {@code [0, 16_384]}
+     * @param source resident section metadata source
+     * @param forceResort {@code true} to force immediate re-sort and upload
      * @return {@code true} if a sort + upload was performed
      */
     public boolean updateAndUpload(
@@ -139,8 +147,7 @@ public final class SectionSortOrder {
             double camBlockZ,
             int activeSlotBound,
             dev.voxelc.core.arena.ResidentSectionSource source,
-            boolean forceResort
-    ) {
+            boolean forceResort) {
         return updateAndUpload(
                 sectionOrderBuffer,
                 camBlockX,
@@ -149,22 +156,22 @@ public final class SectionSortOrder {
                 activeSlotBound,
                 source,
                 forceResort,
-                (dstBuf, dstOff, data) -> VK10.vkCmdUpdateBuffer(commandBuffer, dstBuf, dstOff, data)
-        );
+                (dstBuf, dstOff, data) ->
+                        VK10.vkCmdUpdateBuffer(commandBuffer, dstBuf, dstOff, data));
     }
 
     /**
-     * Re-sorts resident slots front-to-back if needed and uploads via {@code uploadSink} in isolated
-     * 16 KiB {@link MemoryStack} frames (Spec Section 5.3).
+     * Re-sorts resident slots front-to-back if needed and uploads via {@code uploadSink} in
+     * isolated 16 KiB {@link MemoryStack} frames (Spec Section 5.3).
      *
      * @param sectionOrderBuffer destination {@code VkBuffer} handle
-     * @param camBlockX          camera world X in blocks
-     * @param camBlockY          camera world Y in blocks
-     * @param camBlockZ          camera world Z in blocks
-     * @param activeSlotBound    active section slot upper bound in {@code [0, 16_384]}
-     * @param source             resident section metadata source
-     * @param forceResort        {@code true} to force immediate re-sort and upload
-     * @param uploadSink         chunk upload sink
+     * @param camBlockX camera world X in blocks
+     * @param camBlockY camera world Y in blocks
+     * @param camBlockZ camera world Z in blocks
+     * @param activeSlotBound active section slot upper bound in {@code [0, 16_384]}
+     * @param source resident section metadata source
+     * @param forceResort {@code true} to force immediate re-sort and upload
+     * @param uploadSink chunk upload sink
      * @return {@code true} if a sort + upload was performed
      */
     public boolean updateAndUpload(
@@ -175,8 +182,7 @@ public final class SectionSortOrder {
             int activeSlotBound,
             dev.voxelc.core.arena.ResidentSectionSource source,
             boolean forceResort,
-            ChunkUploadSink uploadSink
-    ) {
+            ChunkUploadSink uploadSink) {
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(uploadSink, "uploadSink");
         if (!needsResort(camBlockX, camBlockY, camBlockZ, activeSlotBound, forceResort)) {
@@ -195,50 +201,43 @@ public final class SectionSortOrder {
     }
 
     /**
-     * Uploads a pre-filtered compact array of resident section slots via {@link VK10#vkCmdUpdateBuffer}
-     * in isolated 16 KiB {@link MemoryStack} frames.
+     * Uploads a pre-filtered compact array of resident section slots via {@link
+     * VK10#vkCmdUpdateBuffer} in isolated 16 KiB {@link MemoryStack} frames.
      *
-     * @param commandBuffer      active Vulkan command buffer
+     * @param commandBuffer active Vulkan command buffer
      * @param sectionOrderBuffer destination {@code sectionOrder} {@code VkBuffer} handle
-     * @param slots              pre-filtered slot array (front-to-back ordered)
-     * @param count              number of valid entries in {@code slots} ({@code [0, MAX_RESIDENT_SECTIONS]})
+     * @param slots pre-filtered slot array (front-to-back ordered)
+     * @param count number of valid entries in {@code slots} ({@code [0, MAX_RESIDENT_SECTIONS]})
      * @return {@code count}
      */
     public int uploadFilteredSlots(
-            VkCommandBuffer commandBuffer,
-            long sectionOrderBuffer,
-            int[] slots,
-            int count
-    ) {
+            VkCommandBuffer commandBuffer, long sectionOrderBuffer, int[] slots, int count) {
         return uploadFilteredSlots(
                 sectionOrderBuffer,
                 slots,
                 count,
-                (dstBuf, dstOff, data) -> VK10.vkCmdUpdateBuffer(commandBuffer, dstBuf, dstOff, data)
-        );
+                (dstBuf, dstOff, data) ->
+                        VK10.vkCmdUpdateBuffer(commandBuffer, dstBuf, dstOff, data));
     }
 
     /**
-     * Uploads a pre-filtered compact array of resident section slots via {@code uploadSink}
-     * in isolated 16 KiB {@link MemoryStack} frames.
+     * Uploads a pre-filtered compact array of resident section slots via {@code uploadSink} in
+     * isolated 16 KiB {@link MemoryStack} frames.
      *
      * @param sectionOrderBuffer destination {@code VkBuffer} handle
-     * @param slots              pre-filtered slot array (front-to-back ordered)
-     * @param count              number of valid entries in {@code slots} ({@code [0, MAX_RESIDENT_SECTIONS]})
-     * @param uploadSink         chunk upload sink
+     * @param slots pre-filtered slot array (front-to-back ordered)
+     * @param count number of valid entries in {@code slots} ({@code [0, MAX_RESIDENT_SECTIONS]})
+     * @param uploadSink chunk upload sink
      * @return {@code count}
      */
     public int uploadFilteredSlots(
-            long sectionOrderBuffer,
-            int[] slots,
-            int count,
-            ChunkUploadSink uploadSink
-    ) {
+            long sectionOrderBuffer, int[] slots, int count, ChunkUploadSink uploadSink) {
         Objects.requireNonNull(slots, "slots");
         Objects.requireNonNull(uploadSink, "uploadSink");
         validateSlotBound(count);
         if (count > slots.length) {
-            throw new IllegalArgumentException("count (" + count + ") exceeds slots.length (" + slots.length + ")");
+            throw new IllegalArgumentException(
+                    "count (" + count + ") exceeds slots.length (" + slots.length + ")");
         }
         if (sortedSlots.length < count) {
             sortedSlots = new int[count];
@@ -271,9 +270,7 @@ public final class SectionSortOrder {
         return sortedSlotCount;
     }
 
-    /**
-     * Resets cached hysteresis state (e.g. on world switch or arena reset).
-     */
+    /** Resets cached hysteresis state (e.g. on world switch or arena reset). */
     public void reset() {
         hasSorted = false;
         sortedSlotCount = 0;
@@ -285,14 +282,14 @@ public final class SectionSortOrder {
             double camBlockY,
             double camBlockZ,
             int activeSlotBound,
-            dev.voxelc.core.arena.ResidentSectionSource source
-    ) {
+            dev.voxelc.core.arena.ResidentSectionSource source) {
         if (sortedSlots.length < activeSlotBound) {
             sortedSlots = new int[activeSlotBound];
             sortKeys = new long[activeSlotBound];
         }
 
-        // Pack (inactiveFlag[62] | quantizedDistSq[61:22] | slot[21:0]) into an unsigned-monotonic signed long.
+        // Pack (inactiveFlag[62] | quantizedDistSq[61:22] | slot[21:0]) into an unsigned-monotonic
+        // signed long.
         // Active sections always precede inactive/empty slots; ties break by ascending slot index.
         final long maxDistKey = (1L << (62 - PrimId.OWNER_SLOT_BITS)) - 1L;
         for (int slot = 0; slot < activeSlotBound; slot++) {
@@ -320,10 +317,7 @@ public final class SectionSortOrder {
     }
 
     private void uploadInIsolatedChunks(
-            long sectionOrderBuffer,
-            int activeSlotBound,
-            ChunkUploadSink uploadSink
-    ) {
+            long sectionOrderBuffer, int activeSlotBound, ChunkUploadSink uploadSink) {
         MemoryStack stack = MemoryStack.stackGet();
         int offsetInts = 0;
         while (offsetInts < activeSlotBound) {
@@ -345,8 +339,10 @@ public final class SectionSortOrder {
     private static void validateSlotBound(int activeSlotBound) {
         if (activeSlotBound < 0 || activeSlotBound > MAX_RESIDENT_SECTIONS) {
             throw new IllegalArgumentException(
-                    "activeSlotBound must be in [0, " + MAX_RESIDENT_SECTIONS + "], got " + activeSlotBound
-            );
+                    "activeSlotBound must be in [0, "
+                            + MAX_RESIDENT_SECTIONS
+                            + "], got "
+                            + activeSlotBound);
         }
     }
 }

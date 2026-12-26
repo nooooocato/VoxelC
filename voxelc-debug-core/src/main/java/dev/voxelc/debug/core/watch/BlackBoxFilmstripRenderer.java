@@ -15,9 +15,9 @@ import java.util.Locale;
 import javax.imageio.ImageIO;
 
 /**
- * Renders a triggered {@link BlackBoxFlightRecorder} dump into a single scannable 4-column
- * {@code filmstrip.png} contact sheet with per-tile LOD/trigger HUD labels, full-resolution
- * {@code trigger_frame.png}, and structured {@code timeline.json}.
+ * Renders a triggered {@link BlackBoxFlightRecorder} dump into a single scannable 4-column {@code
+ * filmstrip.png} contact sheet with per-tile LOD/trigger HUD labels, full-resolution {@code
+ * trigger_frame.png}, and structured {@code timeline.json}.
  */
 public final class BlackBoxFilmstripRenderer {
 
@@ -27,8 +27,7 @@ public final class BlackBoxFilmstripRenderer {
     public static final int COLS = 4;
     public static final int PAD = 6;
 
-    private BlackBoxFilmstripRenderer() {
-    }
+    private BlackBoxFilmstripRenderer() {}
 
     /** Captured frame ready for off-thread filmstrip/JSON export. */
     public record ExportFrame(
@@ -38,9 +37,7 @@ public final class BlackBoxFilmstripRenderer {
             int height,
             int[] argbPixels,
             BlackBoxFrameMeta meta,
-            BlackBoxTriggerEvaluator.VisualStats visual
-    ) {
-    }
+            BlackBoxTriggerEvaluator.VisualStats visual) {}
 
     /** Written artifact paths returned in watch dump status. */
     public record ExportArtifacts(
@@ -49,16 +46,15 @@ public final class BlackBoxFilmstripRenderer {
             Path triggerFramePng,
             Path timelineJson,
             String triggerReason,
-            int frameCount
-    ) {
-    }
+            int frameCount) {}
 
-    /** Writes {@code filmstrip.png}, {@code trigger_frame.png}, and {@code timeline.json} into {@code outDir}. */
+    /**
+     * Writes {@code filmstrip.png}, {@code trigger_frame.png}, and {@code timeline.json} into
+     * {@code outDir}.
+     */
     public static ExportArtifacts writeDump(
-            Path outDir,
-            String label,
-            String triggerReason,
-            List<ExportFrame> frames) throws IOException {
+            Path outDir, String label, String triggerReason, List<ExportFrame> frames)
+            throws IOException {
         Files.createDirectories(outDir);
         Path filmstripPath = outDir.resolve("filmstrip.png");
         Path triggerPath = outDir.resolve("trigger_frame.png");
@@ -75,7 +71,8 @@ public final class BlackBoxFilmstripRenderer {
 
         String json = buildTimelineJson(label, triggerReason, filmstripPath, triggerPath, frames);
         Files.writeString(timelinePath, json, StandardCharsets.UTF_8);
-        return new ExportArtifacts(outDir, filmstripPath, triggerPath, timelinePath, triggerReason, frames.size());
+        return new ExportArtifacts(
+                outDir, filmstripPath, triggerPath, timelinePath, triggerReason, frames.size());
     }
 
     private static ExportFrame selectTriggerFrame(List<ExportFrame> frames) {
@@ -87,7 +84,8 @@ public final class BlackBoxFilmstripRenderer {
         return frames.isEmpty() ? null : frames.getLast();
     }
 
-    private static BufferedImage composeFilmstrip(String label, String triggerReason, List<ExportFrame> frames) {
+    private static BufferedImage composeFilmstrip(
+            String label, String triggerReason, List<ExportFrame> frames) {
         int n = Math.max(1, frames.size());
         int cols = Math.min(COLS, n);
         int rows = (n + cols - 1) / cols;
@@ -100,15 +98,22 @@ public final class BlackBoxFilmstripRenderer {
         BufferedImage sheet = new BufferedImage(imgW, imgH, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = sheet.createGraphics();
         try {
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g.setRenderingHint(
+                    RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.setRenderingHint(
+                    RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
             g.setColor(new Color(18, 20, 26));
             g.fillRect(0, 0, imgW, imgH);
 
             g.setColor(new Color(235, 240, 250));
             g.setFont(new Font(Font.MONOSPACED, Font.BOLD, 12));
-            String title = String.format(Locale.ROOT, "VoxelC BlackBox [%s] | trigger: %s | frames=%d",
-                    label, triggerReason, frames.size());
+            String title =
+                    String.format(
+                            Locale.ROOT,
+                            "VoxelC BlackBox [%s] | trigger: %s | frames=%d",
+                            label,
+                            triggerReason,
+                            frames.size());
             g.drawString(title, PAD + 2, 17);
 
             Font tileFont = new Font(Font.MONOSPACED, Font.PLAIN, 10);
@@ -125,12 +130,28 @@ public final class BlackBoxFilmstripRenderer {
 
                 BlackBoxFrameMeta m = ef.meta();
                 BlackBoxTriggerEvaluator.VisualStats v = ef.visual();
-                String line1 = String.format(Locale.ROOT, "#%02d f=%d +%dms%s | dw=%d rev=%d",
-                        i, m.frameIndex(), m.elapsedMs(), ef.isTriggerFrame() ? " [TRIG]" : "",
-                        m.vclodDiskWrites(), m.dataRevision());
-                String line2 = String.format(Locale.ROOT, "L0:%d L1:%d/%d L2:%d L3:%d L4:%d | sky:%.0f%% dk:%.1f%%",
-                        m.l0Approx(), m.l1_2m(), m.l1_1m(), m.l2(), m.l3(), m.l4(),
-                        v.skyFrac() * 100.0, v.darkTerrainFrac() * 100.0);
+                String line1 =
+                        String.format(
+                                Locale.ROOT,
+                                "#%02d f=%d +%dms%s | dw=%d rev=%d",
+                                i,
+                                m.frameIndex(),
+                                m.elapsedMs(),
+                                ef.isTriggerFrame() ? " [TRIG]" : "",
+                                m.vclodDiskWrites(),
+                                m.dataRevision());
+                String line2 =
+                        String.format(
+                                Locale.ROOT,
+                                "L0:%d L1:%d/%d L2:%d L3:%d L4:%d | sky:%.0f%% dk:%.1f%%",
+                                m.l0Approx(),
+                                m.l1_2m(),
+                                m.l1_1m(),
+                                m.l2(),
+                                m.l3(),
+                                m.l4(),
+                                v.skyFrac() * 100.0,
+                                v.darkTerrainFrac() * 100.0);
                 g.setColor(Color.WHITE);
                 g.drawString(line1, x + 4, y + 13);
                 g.setColor(new Color(195, 225, 255));
@@ -159,7 +180,11 @@ public final class BlackBoxFilmstripRenderer {
     }
 
     private static String buildTimelineJson(
-            String label, String triggerReason, Path filmstrip, Path triggerFrame, List<ExportFrame> frames) {
+            String label,
+            String triggerReason,
+            Path filmstrip,
+            Path triggerFrame,
+            List<ExportFrame> frames) {
         StringBuilder sb = new StringBuilder(4096);
         sb.append("{\n");
         sb.append("  \"ok\": true,\n");
@@ -179,9 +204,15 @@ public final class BlackBoxFilmstripRenderer {
             sb.append(",\"frameIndex\":").append(m.frameIndex());
             sb.append(",\"elapsedMs\":").append(m.elapsedMs());
             sb.append(",\"worldEpoch\":").append(m.worldEpoch());
-            sb.append(String.format(Locale.ROOT,
-                    ",\"cam\":[%.2f,%.2f,%.2f],\"yaw\":%.1f,\"pitch\":%.1f",
-                    m.camX(), m.camY(), m.camZ(), m.yawDeg(), m.pitchDeg()));
+            sb.append(
+                    String.format(
+                            Locale.ROOT,
+                            ",\"cam\":[%.2f,%.2f,%.2f],\"yaw\":%.1f,\"pitch\":%.1f",
+                            m.camX(),
+                            m.camY(),
+                            m.camZ(),
+                            m.yawDeg(),
+                            m.pitchDeg()));
             sb.append(",\"residentSections\":").append(m.residentSections());
             sb.append(",\"l0Approx\":").append(m.l0Approx());
             sb.append(",\"l1_2m\":").append(m.l1_2m());
@@ -191,10 +222,15 @@ public final class BlackBoxFilmstripRenderer {
             sb.append(",\"l4\":").append(m.l4());
             sb.append(",\"dormant\":").append(m.dormantNodes());
             sb.append(",\"quarantine\":").append(m.quarantineNodes());
-            sb.append(",\"cutSet\":{\"up\":").append(m.cutSetUploads())
-                    .append(",\"hide\":").append(m.cutSetHides())
-                    .append(",\"unhide\":").append(m.cutSetUnhides())
-                    .append(",\"retire\":").append(m.cutSetRetires()).append('}');
+            sb.append(",\"cutSet\":{\"up\":")
+                    .append(m.cutSetUploads())
+                    .append(",\"hide\":")
+                    .append(m.cutSetHides())
+                    .append(",\"unhide\":")
+                    .append(m.cutSetUnhides())
+                    .append(",\"retire\":")
+                    .append(m.cutSetRetires())
+                    .append('}');
             sb.append(",\"vclodDiskWrites\":").append(m.vclodDiskWrites());
             sb.append(",\"vclodDirtyRegions\":").append(m.vclodDirtyRegions());
             sb.append(",\"asyncLoadsPending\":").append(m.asyncLoadsPending());
@@ -202,9 +238,13 @@ public final class BlackBoxFilmstripRenderer {
             sb.append(",\"l0LiveCols\":").append(m.l0LiveCols());
             sb.append(",\"uploadFailedCount\":").append(m.uploadFailedCount());
             sb.append(",\"arenaPaused\":").append(m.arenaPaused());
-            sb.append(String.format(Locale.ROOT,
-                    ",\"skyFrac\":%.4f,\"darkTerrainFrac\":%.4f,\"meanLuma\":%.4f",
-                    v.skyFrac(), v.darkTerrainFrac(), v.meanLuma()));
+            sb.append(
+                    String.format(
+                            Locale.ROOT,
+                            ",\"skyFrac\":%.4f,\"darkTerrainFrac\":%.4f,\"meanLuma\":%.4f",
+                            v.skyFrac(),
+                            v.darkTerrainFrac(),
+                            v.meanLuma()));
             sb.append('}');
             if (i + 1 < frames.size()) {
                 sb.append(',');

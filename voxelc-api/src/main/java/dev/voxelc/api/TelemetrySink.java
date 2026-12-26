@@ -5,36 +5,31 @@ package dev.voxelc.api;
  */
 public interface TelemetrySink {
 
-    /**
-     * Zero-allocation no-op sink used when no {@code voxelc-agent} is attached.
-     */
-    TelemetrySink NO_OP = new TelemetrySink() {
-        @Override
-        public boolean isEnabled() {
-            return false;
-        }
+    /** Zero-allocation no-op sink used when no {@code voxelc-agent} is attached. */
+    TelemetrySink NO_OP =
+            new TelemetrySink() {
+                @Override
+                public boolean isEnabled() {
+                    return false;
+                }
 
-        @Override
-        public void recordFrame(FrameTelemetryRecord record) {
-        }
+                @Override
+                public void recordFrame(FrameTelemetryRecord record) {}
 
-        @Override
-        public void recordSpan(String spanName, long durationNanos) {
-        }
+                @Override
+                public void recordSpan(String spanName, long durationNanos) {}
 
-        @Override
-        public void recordCounter(String counterName, long delta) {
-        }
+                @Override
+                public void recordCounter(String counterName, long delta) {}
 
-        @Override
-        public void recordProbeExit(int slotId, String probeId, long durationNanos) {
-        }
-    };
+                @Override
+                public void recordProbeExit(int slotId, String probeId, long durationNanos) {}
+            };
 
     /**
-     * Returns whether telemetry recording is actively enabled.
-     * Callers should check this before constructing {@link FrameTelemetryRecord} instances
-     * to uphold the zero-allocation guarantee when detached.
+     * Returns whether telemetry recording is actively enabled. Callers should check this before
+     * constructing {@link FrameTelemetryRecord} instances to uphold the zero-allocation guarantee
+     * when detached.
      *
      * @return {@code true} if an active consumer is attached
      */
@@ -50,7 +45,7 @@ public interface TelemetrySink {
     /**
      * Records a named CPU timing span in nanoseconds.
      *
-     * @param spanName      logical span name
+     * @param spanName logical span name
      * @param durationNanos elapsed duration in nanoseconds
      */
     void recordSpan(String spanName, long durationNanos);
@@ -59,7 +54,7 @@ public interface TelemetrySink {
      * Records a signed counter delta.
      *
      * @param counterName logical counter name
-     * @param delta       increment or decrement amount
+     * @param delta increment or decrement amount
      */
     void recordCounter(String counterName, long delta);
 

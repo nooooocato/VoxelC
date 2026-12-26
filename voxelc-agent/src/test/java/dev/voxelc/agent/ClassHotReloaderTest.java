@@ -1,11 +1,15 @@
 package dev.voxelc.agent;
 
-import dev.voxelc.agent.inspector.ClassHotReloader;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.voxelc.agent.inspector.ClassHotReloader;
 import java.lang.classfile.Annotation;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.attribute.RuntimeInvisibleAnnotationsAttribute;
@@ -28,18 +32,14 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Red-first unit test suite for {@link ClassHotReloader} and {@link AgentRuntime} hot-reload wiring.
+ * Red-first unit test suite for {@link ClassHotReloader} and {@link AgentRuntime} hot-reload
+ * wiring.
  */
 final class ClassHotReloaderTest {
 
@@ -67,7 +67,8 @@ final class ClassHotReloaderTest {
 
     @Test
     void emptyBatchIsNoOpAndDoesNotTouchInstrumentation() {
-        StubInstrumentation stub = new StubInstrumentation(true, new Class<?>[]{LoadedAlpha.class});
+        StubInstrumentation stub =
+                new StubInstrumentation(true, new Class<?>[] {LoadedAlpha.class});
         ClassHotReloader reloader = new ClassHotReloader(stub.asProxy(), true);
 
         ClassHotReloader.ReloadResult result = reloader.redefine(List.of());
@@ -87,17 +88,27 @@ final class ClassHotReloaderTest {
     @Test
     void redefinesLoadedClassesAtomicallyInSingleBatchReportsNotLoadedAndIncrementsReloadCount(
             @TempDir Path tempDir) throws Exception {
-        byte[] alphaBytes = buildMinimalClassBytes(LoadedAlpha.class.getName(), AnnotationMode.NONE);
+        byte[] alphaBytes =
+                buildMinimalClassBytes(LoadedAlpha.class.getName(), AnnotationMode.NONE);
         byte[] betaBytes = buildMinimalClassBytes(LoadedBeta.class.getName(), AnnotationMode.NONE);
-        byte[] unloadedBytes = buildMinimalClassBytes("dev.voxelc.agent.NeverLoadedTarget", AnnotationMode.NONE);
+        byte[] unloadedBytes =
+                buildMinimalClassBytes("dev.voxelc.agent.NeverLoadedTarget", AnnotationMode.NONE);
 
         Path betaFile = tempDir.resolve("LoadedBeta.class");
         Files.write(betaFile, betaBytes);
 
-        // Include primitive & array classes to ensure getAllLoadedClasses() filtering ignores them safely.
-        StubInstrumentation stub = new StubInstrumentation(
-                true,
-                new Class<?>[]{int.class, String[].class, byte[][].class, LoadedAlpha.class, LoadedBeta.class});
+        // Include primitive & array classes to ensure getAllLoadedClasses() filtering ignores them
+        // safely.
+        StubInstrumentation stub =
+                new StubInstrumentation(
+                        true,
+                        new Class<?>[] {
+                            int.class,
+                            String[].class,
+                            byte[][].class,
+                            LoadedAlpha.class,
+                            LoadedBeta.class
+                        });
         ClassHotReloader reloader = new ClassHotReloader(stub.asProxy(), true);
 
         ClassHotReloader.CapabilityStatus before = reloader.capabilityStatus();
@@ -106,20 +117,30 @@ final class ClassHotReloaderTest {
         assertTrue(before.enhancedRedefinitionFlag());
         assertEquals(0L, before.reloadCount());
 
-        ClassHotReloader.ReloadResult result = reloader.redefine(List.of(
-                ClassHotReloader.RedefineEntry.fromBytes(LoadedAlpha.class.getName(), alphaBytes),
-                ClassHotReloader.RedefineEntry.fromFile(LoadedBeta.class.getName(), betaFile),
-                ClassHotReloader.RedefineEntry.fromBytes("dev.voxelc.agent.NeverLoadedTarget", unloadedBytes)));
+        ClassHotReloader.ReloadResult result =
+                reloader.redefine(
+                        List.of(
+                                ClassHotReloader.RedefineEntry.fromBytes(
+                                        LoadedAlpha.class.getName(), alphaBytes),
+                                ClassHotReloader.RedefineEntry.fromFile(
+                                        LoadedBeta.class.getName(), betaFile),
+                                ClassHotReloader.RedefineEntry.fromBytes(
+                                        "dev.voxelc.agent.NeverLoadedTarget", unloadedBytes)));
 
         assertTrue(result.ok(), "Expected ok=true, error=" + result.error());
         assertFalse(result.needsRestart());
         assertEquals(2, result.redefinedCount());
-        assertEquals(List.of(LoadedAlpha.class.getName(), LoadedBeta.class.getName()), result.redefined());
+        assertEquals(
+                List.of(LoadedAlpha.class.getName(), LoadedBeta.class.getName()),
+                result.redefined());
         assertEquals(List.of("dev.voxelc.agent.NeverLoadedTarget"), result.notLoaded());
         assertTrue(result.restartReasons().isEmpty());
         assertTrue(result.enhancedRedefinitionFlag());
 
-        assertEquals(1, stub.redefineCallCount.get(), "All loaded classes must be redefined in a single batch call");
+        assertEquals(
+                1,
+                stub.redefineCallCount.get(),
+                "All loaded classes must be redefined in a single batch call");
         ClassDefinition[] batch = stub.capturedBatches.getFirst();
         assertEquals(2, batch.length);
         assertEquals(LoadedAlpha.class, batch[0].getDefinitionClass());
@@ -132,12 +153,17 @@ final class ClassHotReloaderTest {
 
     @Test
     void allNotLoadedReturnsOkWithoutInvokingRedefineClassesOrIncrementingCount() {
-        byte[] unloadedBytes = buildMinimalClassBytes("dev.voxelc.agent.NeverLoadedOnly", AnnotationMode.NONE);
-        StubInstrumentation stub = new StubInstrumentation(true, new Class<?>[]{LoadedAlpha.class});
+        byte[] unloadedBytes =
+                buildMinimalClassBytes("dev.voxelc.agent.NeverLoadedOnly", AnnotationMode.NONE);
+        StubInstrumentation stub =
+                new StubInstrumentation(true, new Class<?>[] {LoadedAlpha.class});
         ClassHotReloader reloader = new ClassHotReloader(stub.asProxy(), false);
 
-        ClassHotReloader.ReloadResult result = reloader.redefine(List.of(
-                ClassHotReloader.RedefineEntry.fromBytes("dev.voxelc.agent.NeverLoadedOnly", unloadedBytes)));
+        ClassHotReloader.ReloadResult result =
+                reloader.redefine(
+                        List.of(
+                                ClassHotReloader.RedefineEntry.fromBytes(
+                                        "dev.voxelc.agent.NeverLoadedOnly", unloadedBytes)));
 
         assertTrue(result.ok());
         assertFalse(result.needsRestart());
@@ -151,7 +177,8 @@ final class ClassHotReloaderTest {
 
     @Test
     void returnsNeedsRestartWhenInstrumentationNullOrUnsupported() {
-        byte[] alphaBytes = buildMinimalClassBytes(LoadedAlpha.class.getName(), AnnotationMode.NONE);
+        byte[] alphaBytes =
+                buildMinimalClassBytes(LoadedAlpha.class.getName(), AnnotationMode.NONE);
         ClassHotReloader.RedefineEntry entry =
                 ClassHotReloader.RedefineEntry.fromBytes(LoadedAlpha.class.getName(), alphaBytes);
 
@@ -166,18 +193,22 @@ final class ClassHotReloaderTest {
         assertFalse(nullResult.ok());
         assertTrue(nullResult.needsRestart());
         assertEquals(0, nullResult.redefinedCount());
-        assertTrue(nullResult.restartReasons().contains("redefine_not_supported"),
+        assertTrue(
+                nullResult.restartReasons().contains("redefine_not_supported"),
                 "Expected redefine_not_supported in " + nullResult.restartReasons());
 
-        StubInstrumentation unsupported = new StubInstrumentation(false, new Class<?>[]{LoadedAlpha.class});
+        StubInstrumentation unsupported =
+                new StubInstrumentation(false, new Class<?>[] {LoadedAlpha.class});
         ClassHotReloader unsupportedReloader = new ClassHotReloader(unsupported.asProxy(), false);
         assertTrue(unsupportedReloader.capabilityStatus().agentAttached());
         assertFalse(unsupportedReloader.capabilityStatus().redefineSupported());
 
-        ClassHotReloader.ReloadResult unsupportedResult = unsupportedReloader.redefine(List.of(entry));
+        ClassHotReloader.ReloadResult unsupportedResult =
+                unsupportedReloader.redefine(List.of(entry));
         assertFalse(unsupportedResult.ok());
         assertTrue(unsupportedResult.needsRestart());
-        assertTrue(unsupportedResult.restartReasons().contains("redefine_not_supported"),
+        assertTrue(
+                unsupportedResult.restartReasons().contains("redefine_not_supported"),
                 "Expected redefine_not_supported in " + unsupportedResult.restartReasons());
         assertEquals(0, unsupported.redefineCallCount.get());
     }
@@ -185,45 +216,62 @@ final class ClassHotReloaderTest {
     @Test
     void abortsBatchAtomicallyOnRuntimeInvisibleMixinAnnotationOutsideMixinPackage() {
         String sneakyClass = "dev.voxelc.agent.SneakyAnnotatedTarget";
-        byte[] alphaBytes = buildMinimalClassBytes(LoadedAlpha.class.getName(), AnnotationMode.NONE);
+        byte[] alphaBytes =
+                buildMinimalClassBytes(LoadedAlpha.class.getName(), AnnotationMode.NONE);
         byte[] mixinBytes = buildMinimalClassBytes(sneakyClass, AnnotationMode.INVISIBLE_MIXIN);
 
         assertFalse(ClassHotReloader.isMixinClass(LoadedAlpha.class.getName(), alphaBytes));
-        assertTrue(ClassHotReloader.isMixinClass(sneakyClass, mixinBytes),
+        assertTrue(
+                ClassHotReloader.isMixinClass(sneakyClass, mixinBytes),
                 "Must detect @org.spongepowered.asm.mixin.Mixin in RuntimeInvisibleAnnotations even outside .mixin. package");
 
-        StubInstrumentation stub = new StubInstrumentation(true, new Class<?>[]{LoadedAlpha.class});
+        StubInstrumentation stub =
+                new StubInstrumentation(true, new Class<?>[] {LoadedAlpha.class});
         ClassHotReloader reloader = new ClassHotReloader(stub.asProxy(), true);
 
-        ClassHotReloader.ReloadResult result = reloader.redefine(List.of(
-                ClassHotReloader.RedefineEntry.fromBytes(LoadedAlpha.class.getName(), alphaBytes),
-                ClassHotReloader.RedefineEntry.fromBytes(sneakyClass, mixinBytes)));
+        ClassHotReloader.ReloadResult result =
+                reloader.redefine(
+                        List.of(
+                                ClassHotReloader.RedefineEntry.fromBytes(
+                                        LoadedAlpha.class.getName(), alphaBytes),
+                                ClassHotReloader.RedefineEntry.fromBytes(sneakyClass, mixinBytes)));
 
         assertFalse(result.ok());
         assertTrue(result.needsRestart());
         assertEquals(0, result.redefinedCount());
         assertTrue(result.redefined().isEmpty());
-        assertTrue(result.restartReasons().contains("mixin_class:" + sneakyClass),
+        assertTrue(
+                result.restartReasons().contains("mixin_class:" + sneakyClass),
                 "Expected mixin_class reason, got " + result.restartReasons());
-        assertEquals(0, stub.redefineCallCount.get(), "Mixin in batch must abort entire batch atomically");
+        assertEquals(
+                0,
+                stub.redefineCallCount.get(),
+                "Mixin in batch must abort entire batch atomically");
         assertEquals(0L, reloader.capabilityStatus().reloadCount());
     }
 
     @Test
     void abortsBatchAtomicallyOnRuntimeVisibleMixinAnnotationOutsideMixinPackage() {
         String visibleMixinClass = "dev.voxelc.agent.VisibleMixinTarget";
-        byte[] alphaBytes = buildMinimalClassBytes(LoadedAlpha.class.getName(), AnnotationMode.NONE);
+        byte[] alphaBytes =
+                buildMinimalClassBytes(LoadedAlpha.class.getName(), AnnotationMode.NONE);
         byte[] mixinBytes = buildMinimalClassBytes(visibleMixinClass, AnnotationMode.VISIBLE_MIXIN);
 
-        assertTrue(ClassHotReloader.isMixinClass(visibleMixinClass, mixinBytes),
+        assertTrue(
+                ClassHotReloader.isMixinClass(visibleMixinClass, mixinBytes),
                 "Must detect @org.spongepowered.asm.mixin.Mixin in RuntimeVisibleAnnotations");
 
-        StubInstrumentation stub = new StubInstrumentation(true, new Class<?>[]{LoadedAlpha.class});
+        StubInstrumentation stub =
+                new StubInstrumentation(true, new Class<?>[] {LoadedAlpha.class});
         ClassHotReloader reloader = new ClassHotReloader(stub.asProxy(), true);
 
-        ClassHotReloader.ReloadResult result = reloader.redefine(List.of(
-                ClassHotReloader.RedefineEntry.fromBytes(LoadedAlpha.class.getName(), alphaBytes),
-                ClassHotReloader.RedefineEntry.fromBytes(visibleMixinClass, mixinBytes)));
+        ClassHotReloader.ReloadResult result =
+                reloader.redefine(
+                        List.of(
+                                ClassHotReloader.RedefineEntry.fromBytes(
+                                        LoadedAlpha.class.getName(), alphaBytes),
+                                ClassHotReloader.RedefineEntry.fromBytes(
+                                        visibleMixinClass, mixinBytes)));
 
         assertFalse(result.ok());
         assertTrue(result.needsRestart());
@@ -235,18 +283,25 @@ final class ClassHotReloaderTest {
     @Test
     void abortsBatchAtomicallyOnMixinPackageConvention() {
         String mixinPkgClass = "dev.voxelc.adapter.mixin.FakeCameraHook";
-        byte[] alphaBytes = buildMinimalClassBytes(LoadedAlpha.class.getName(), AnnotationMode.NONE);
+        byte[] alphaBytes =
+                buildMinimalClassBytes(LoadedAlpha.class.getName(), AnnotationMode.NONE);
         byte[] pkgMixinBytes = buildMinimalClassBytes(mixinPkgClass, AnnotationMode.NONE);
 
-        assertTrue(ClassHotReloader.isMixinClass(mixinPkgClass, pkgMixinBytes),
+        assertTrue(
+                ClassHotReloader.isMixinClass(mixinPkgClass, pkgMixinBytes),
                 "Must detect .mixin. package segment even without annotation");
 
-        StubInstrumentation stub = new StubInstrumentation(true, new Class<?>[]{LoadedAlpha.class});
+        StubInstrumentation stub =
+                new StubInstrumentation(true, new Class<?>[] {LoadedAlpha.class});
         ClassHotReloader reloader = new ClassHotReloader(stub.asProxy(), true);
 
-        ClassHotReloader.ReloadResult result = reloader.redefine(List.of(
-                ClassHotReloader.RedefineEntry.fromBytes(LoadedAlpha.class.getName(), alphaBytes),
-                ClassHotReloader.RedefineEntry.fromBytes(mixinPkgClass, pkgMixinBytes)));
+        ClassHotReloader.ReloadResult result =
+                reloader.redefine(
+                        List.of(
+                                ClassHotReloader.RedefineEntry.fromBytes(
+                                        LoadedAlpha.class.getName(), alphaBytes),
+                                ClassHotReloader.RedefineEntry.fromBytes(
+                                        mixinPkgClass, pkgMixinBytes)));
 
         assertFalse(result.ok());
         assertTrue(result.needsRestart());
@@ -256,61 +311,130 @@ final class ClassHotReloaderTest {
     }
 
     @Test
-    void rejectsInvalidArgumentsAndMismatchedBytecodeWithIllegalArgumentException(@TempDir Path tempDir) throws Exception {
-        StubInstrumentation stub = new StubInstrumentation(true, new Class<?>[]{LoadedAlpha.class});
+    void rejectsInvalidArgumentsAndMismatchedBytecodeWithIllegalArgumentException(
+            @TempDir Path tempDir) throws Exception {
+        StubInstrumentation stub =
+                new StubInstrumentation(true, new Class<?>[] {LoadedAlpha.class});
         ClassHotReloader reloader = new ClassHotReloader(stub.asProxy(), true);
-        byte[] validAlpha = buildMinimalClassBytes(LoadedAlpha.class.getName(), AnnotationMode.NONE);
+        byte[] validAlpha =
+                buildMinimalClassBytes(LoadedAlpha.class.getName(), AnnotationMode.NONE);
 
         // Null / blank / path-traversal / slash class names
-        assertThrows(IllegalArgumentException.class, () -> reloader.redefine(List.of(
-                ClassHotReloader.RedefineEntry.fromBytes(null, validAlpha))));
-        assertThrows(IllegalArgumentException.class, () -> reloader.redefine(List.of(
-                ClassHotReloader.RedefineEntry.fromBytes("   ", validAlpha))));
-        assertThrows(IllegalArgumentException.class, () -> reloader.redefine(List.of(
-                ClassHotReloader.RedefineEntry.fromBytes("dev/voxelc/agent/LoadedAlpha", validAlpha))));
-        assertThrows(IllegalArgumentException.class, () -> reloader.redefine(List.of(
-                ClassHotReloader.RedefineEntry.fromBytes("dev.voxelc..Evil", validAlpha))));
-        assertThrows(IllegalArgumentException.class, () -> reloader.redefine(List.of(
-                ClassHotReloader.RedefineEntry.fromBytes("dev\\voxelc\\Evil", validAlpha))));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        reloader.redefine(
+                                List.of(
+                                        ClassHotReloader.RedefineEntry.fromBytes(
+                                                null, validAlpha))));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        reloader.redefine(
+                                List.of(
+                                        ClassHotReloader.RedefineEntry.fromBytes(
+                                                "   ", validAlpha))));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        reloader.redefine(
+                                List.of(
+                                        ClassHotReloader.RedefineEntry.fromBytes(
+                                                "dev/voxelc/agent/LoadedAlpha", validAlpha))));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        reloader.redefine(
+                                List.of(
+                                        ClassHotReloader.RedefineEntry.fromBytes(
+                                                "dev.voxelc..Evil", validAlpha))));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        reloader.redefine(
+                                List.of(
+                                        ClassHotReloader.RedefineEntry.fromBytes(
+                                                "dev\\voxelc\\Evil", validAlpha))));
 
         // Both bytecode and classFile null
-        assertThrows(IllegalArgumentException.class, () -> reloader.redefine(List.of(
-                new ClassHotReloader.RedefineEntry(LoadedAlpha.class.getName(), null, null))));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        reloader.redefine(
+                                List.of(
+                                        new ClassHotReloader.RedefineEntry(
+                                                LoadedAlpha.class.getName(), null, null))));
 
         // Non-.class file
         Path txtFile = tempDir.resolve("LoadedAlpha.txt");
         Files.write(txtFile, validAlpha);
-        assertThrows(IllegalArgumentException.class, () -> reloader.redefine(List.of(
-                ClassHotReloader.RedefineEntry.fromFile(LoadedAlpha.class.getName(), txtFile))));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        reloader.redefine(
+                                List.of(
+                                        ClassHotReloader.RedefineEntry.fromFile(
+                                                LoadedAlpha.class.getName(), txtFile))));
 
         // Missing .class file
         Path missingClass = tempDir.resolve("DoesNotExist.class");
-        assertThrows(IllegalArgumentException.class, () -> reloader.redefine(List.of(
-                ClassHotReloader.RedefineEntry.fromFile(LoadedAlpha.class.getName(), missingClass))));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        reloader.redefine(
+                                List.of(
+                                        ClassHotReloader.RedefineEntry.fromFile(
+                                                LoadedAlpha.class.getName(), missingClass))));
 
         // Invalid bytecode
-        assertThrows(IllegalArgumentException.class, () -> reloader.redefine(List.of(
-                ClassHotReloader.RedefineEntry.fromBytes(LoadedAlpha.class.getName(), new byte[]{1, 2, 3, 4}))));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        reloader.redefine(
+                                List.of(
+                                        ClassHotReloader.RedefineEntry.fromBytes(
+                                                LoadedAlpha.class.getName(),
+                                                new byte[] {1, 2, 3, 4}))));
 
         // Bytecode internal name != declared className
         byte[] betaBytes = buildMinimalClassBytes(LoadedBeta.class.getName(), AnnotationMode.NONE);
-        assertThrows(IllegalArgumentException.class, () -> reloader.redefine(List.of(
-                ClassHotReloader.RedefineEntry.fromBytes(LoadedAlpha.class.getName(), betaBytes))));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        reloader.redefine(
+                                List.of(
+                                        ClassHotReloader.RedefineEntry.fromBytes(
+                                                LoadedAlpha.class.getName(), betaBytes))));
 
         // Duplicate className in single batch
-        assertThrows(IllegalArgumentException.class, () -> reloader.redefine(List.of(
-                ClassHotReloader.RedefineEntry.fromBytes(LoadedAlpha.class.getName(), validAlpha),
-                ClassHotReloader.RedefineEntry.fromBytes(LoadedAlpha.class.getName(), validAlpha))));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        reloader.redefine(
+                                List.of(
+                                        ClassHotReloader.RedefineEntry.fromBytes(
+                                                LoadedAlpha.class.getName(), validAlpha),
+                                        ClassHotReloader.RedefineEntry.fromBytes(
+                                                LoadedAlpha.class.getName(), validAlpha))));
 
         // Null entries list vs null element inside entries list
         assertThrows(NullPointerException.class, () -> reloader.redefine(null));
-        assertThrows(IllegalArgumentException.class, () -> reloader.redefine(Arrays.asList((ClassHotReloader.RedefineEntry) null)));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> reloader.redefine(Arrays.asList((ClassHotReloader.RedefineEntry) null)));
 
         // Both bytecode and classFile provided
         Path alphaFile = tempDir.resolve("LoadedAlpha.class");
         Files.write(alphaFile, validAlpha);
-        assertThrows(IllegalArgumentException.class, () -> reloader.redefine(List.of(
-                new ClassHotReloader.RedefineEntry(LoadedAlpha.class.getName(), validAlpha, alphaFile))));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        reloader.redefine(
+                                List.of(
+                                        new ClassHotReloader.RedefineEntry(
+                                                LoadedAlpha.class.getName(),
+                                                validAlpha,
+                                                alphaFile))));
 
         assertEquals(0, stub.redefineCallCount.get());
     }
@@ -333,37 +457,45 @@ final class ClassHotReloaderTest {
     }
 
     @Test
-    void serializesConcurrentRedefineBatchesWithoutOverlappingInstrumentationCalls() throws Exception {
-        byte[] alphaBytes = buildMinimalClassBytes(LoadedAlpha.class.getName(), AnnotationMode.NONE);
-        StubInstrumentation stub = new StubInstrumentation(true, new Class<?>[]{LoadedAlpha.class});
+    void serializesConcurrentRedefineBatchesWithoutOverlappingInstrumentationCalls()
+            throws Exception {
+        byte[] alphaBytes =
+                buildMinimalClassBytes(LoadedAlpha.class.getName(), AnnotationMode.NONE);
+        StubInstrumentation stub =
+                new StubInstrumentation(true, new Class<?>[] {LoadedAlpha.class});
         CountDownLatch enteredFirst = new CountDownLatch(1);
         CountDownLatch releaseFirst = new CountDownLatch(1);
         AtomicInteger inFlight = new AtomicInteger();
         AtomicInteger maxConcurrent = new AtomicInteger();
 
-        stub.onRedefineHook = () -> {
-            int active = inFlight.incrementAndGet();
-            maxConcurrent.accumulateAndGet(active, Math::max);
-            try {
-                if (stub.redefineCallCount.get() == 1) {
-                    enteredFirst.countDown();
-                    releaseFirst.await(5, TimeUnit.SECONDS);
-                }
-            } catch (InterruptedException _) {
-                Thread.currentThread().interrupt();
-            } finally {
-                inFlight.decrementAndGet();
-            }
-        };
+        stub.onRedefineHook =
+                () -> {
+                    int active = inFlight.incrementAndGet();
+                    maxConcurrent.accumulateAndGet(active, Math::max);
+                    try {
+                        if (stub.redefineCallCount.get() == 1) {
+                            enteredFirst.countDown();
+                            releaseFirst.await(5, TimeUnit.SECONDS);
+                        }
+                    } catch (InterruptedException _) {
+                        Thread.currentThread().interrupt();
+                    } finally {
+                        inFlight.decrementAndGet();
+                    }
+                };
 
         ClassHotReloader reloader = new ClassHotReloader(stub.asProxy(), true);
         ClassHotReloader.RedefineEntry entry =
                 ClassHotReloader.RedefineEntry.fromBytes(LoadedAlpha.class.getName(), alphaBytes);
 
         try (ExecutorService exec = Executors.newFixedThreadPool(2)) {
-            Future<ClassHotReloader.ReloadResult> f1 = exec.submit(() -> reloader.redefine(List.of(entry)));
-            assertTrue(enteredFirst.await(5, TimeUnit.SECONDS), "First redefine call should enter instrumentation");
-            Future<ClassHotReloader.ReloadResult> f2 = exec.submit(() -> reloader.redefine(List.of(entry)));
+            Future<ClassHotReloader.ReloadResult> f1 =
+                    exec.submit(() -> reloader.redefine(List.of(entry)));
+            assertTrue(
+                    enteredFirst.await(5, TimeUnit.SECONDS),
+                    "First redefine call should enter instrumentation");
+            Future<ClassHotReloader.ReloadResult> f2 =
+                    exec.submit(() -> reloader.redefine(List.of(entry)));
             // Give second thread a brief window to contend on redefineLock while first is held
             Thread.sleep(60L);
             assertEquals(1, maxConcurrent.get(), "Second redefine must block until first finishes");
@@ -378,32 +510,43 @@ final class ClassHotReloaderTest {
 
     @Test
     void catchesAllJvmRedefineRejectionExceptionsAndReturnsNeedsRestart() {
-        byte[] alphaBytes = buildMinimalClassBytes(LoadedAlpha.class.getName(), AnnotationMode.NONE);
+        byte[] alphaBytes =
+                buildMinimalClassBytes(LoadedAlpha.class.getName(), AnnotationMode.NONE);
         ClassHotReloader.RedefineEntry entry =
                 ClassHotReloader.RedefineEntry.fromBytes(LoadedAlpha.class.getName(), alphaBytes);
 
-        List<Throwable> jvmFailures = List.of(
-                new UnsupportedOperationException("class redefinition failed: attempted to change schema"),
-                new VerifyError("bad stack map frame"),
-                new ClassFormatError("truncated constant pool"),
-                new NoClassDefFoundError("missing referenced type"),
-                new ClassNotFoundException("class unloaded during redefine"),
-                new UnmodifiableClassException("frozen class"));
+        List<Throwable> jvmFailures =
+                List.of(
+                        new UnsupportedOperationException(
+                                "class redefinition failed: attempted to change schema"),
+                        new VerifyError("bad stack map frame"),
+                        new ClassFormatError("truncated constant pool"),
+                        new NoClassDefFoundError("missing referenced type"),
+                        new ClassNotFoundException("class unloaded during redefine"),
+                        new UnmodifiableClassException("frozen class"));
 
         for (Throwable failure : jvmFailures) {
-            StubInstrumentation stub = new StubInstrumentation(true, new Class<?>[]{LoadedAlpha.class});
+            StubInstrumentation stub =
+                    new StubInstrumentation(true, new Class<?>[] {LoadedAlpha.class});
             stub.throwOnRedefine.set(failure);
             ClassHotReloader reloader = new ClassHotReloader(stub.asProxy(), false);
 
             ClassHotReloader.ReloadResult result = reloader.redefine(List.of(entry));
 
             assertFalse(result.ok(), "Expected ok=false for " + failure.getClass().getSimpleName());
-            assertTrue(result.needsRestart(), "Expected needsRestart=true for " + failure.getClass().getSimpleName());
+            assertTrue(
+                    result.needsRestart(),
+                    "Expected needsRestart=true for " + failure.getClass().getSimpleName());
             assertEquals(0, result.redefinedCount());
             assertTrue(result.redefined().isEmpty());
-            assertTrue(result.restartReasons().contains("jvm_redefine_rejected:" + failure.getClass().getSimpleName()),
-                    "Expected jvm_redefine_rejected reason for " + failure.getClass().getSimpleName()
-                            + ", got " + result.restartReasons());
+            assertTrue(
+                    result.restartReasons()
+                            .contains(
+                                    "jvm_redefine_rejected:" + failure.getClass().getSimpleName()),
+                    "Expected jvm_redefine_rejected reason for "
+                            + failure.getClass().getSimpleName()
+                            + ", got "
+                            + result.restartReasons());
             assertNotNull(result.error());
             assertFalse(result.error().isBlank());
             assertEquals(0L, reloader.capabilityStatus().reloadCount());
@@ -415,7 +558,8 @@ final class ClassHotReloaderTest {
         assertNull(AgentRuntime.activeInstrumentation());
         assertNull(AgentRuntime.activeHotReloader());
 
-        StubInstrumentation stub = new StubInstrumentation(true, new Class<?>[]{LoadedAlpha.class});
+        StubInstrumentation stub =
+                new StubInstrumentation(true, new Class<?>[] {LoadedAlpha.class});
         Instrumentation proxy = stub.asProxy();
 
         AgentRuntime.attach("noInspector", proxy);
@@ -431,9 +575,11 @@ final class ClassHotReloaderTest {
 
     @Test
     void singleArgConstructorUsesDetectedEnhancedFlag() {
-        StubInstrumentation stub = new StubInstrumentation(true, new Class<?>[]{LoadedAlpha.class});
+        StubInstrumentation stub =
+                new StubInstrumentation(true, new Class<?>[] {LoadedAlpha.class});
         ClassHotReloader reloader = new ClassHotReloader(stub.asProxy());
-        assertEquals(ClassHotReloader.detectEnhancedRedefinitionFlag(),
+        assertEquals(
+                ClassHotReloader.detectEnhancedRedefinitionFlag(),
                 reloader.capabilityStatus().enhancedRedefinitionFlag());
     }
 
@@ -445,16 +591,25 @@ final class ClassHotReloaderTest {
 
     private static byte[] buildMinimalClassBytes(String binaryName, AnnotationMode mode) {
         ClassDesc desc = ClassDesc.of(binaryName);
-        return ClassFile.of().build(desc, cb -> {
-            cb.withSuperclass(ConstantDescs.CD_Object);
-            if (mode == AnnotationMode.INVISIBLE_MIXIN) {
-                cb.with(RuntimeInvisibleAnnotationsAttribute.of(
-                        Annotation.of(ClassDesc.of("org.spongepowered.asm.mixin.Mixin"))));
-            } else if (mode == AnnotationMode.VISIBLE_MIXIN) {
-                cb.with(RuntimeVisibleAnnotationsAttribute.of(
-                        Annotation.of(ClassDesc.of("org.spongepowered.asm.mixin.Mixin"))));
-            }
-        });
+        return ClassFile.of()
+                .build(
+                        desc,
+                        cb -> {
+                            cb.withSuperclass(ConstantDescs.CD_Object);
+                            if (mode == AnnotationMode.INVISIBLE_MIXIN) {
+                                cb.with(
+                                        RuntimeInvisibleAnnotationsAttribute.of(
+                                                Annotation.of(
+                                                        ClassDesc.of(
+                                                                "org.spongepowered.asm.mixin.Mixin"))));
+                            } else if (mode == AnnotationMode.VISIBLE_MIXIN) {
+                                cb.with(
+                                        RuntimeVisibleAnnotationsAttribute.of(
+                                                Annotation.of(
+                                                        ClassDesc.of(
+                                                                "org.spongepowered.asm.mixin.Mixin"))));
+                            }
+                        });
     }
 
     private static final class StubInstrumentation {
@@ -471,32 +626,34 @@ final class ClassHotReloaderTest {
         }
 
         Instrumentation asProxy() {
-            return (Instrumentation) Proxy.newProxyInstance(
-                    ClassHotReloaderTest.class.getClassLoader(),
-                    new Class<?>[]{Instrumentation.class},
-                    (proxy, method, args) -> switch (method.getName()) {
-                        case "isRedefineClassesSupported" -> redefineSupported;
-                        case "getAllLoadedClasses" -> loadedClasses.clone();
-                        case "redefineClasses" -> {
-                            redefineCallCount.incrementAndGet();
-                            Runnable hook = onRedefineHook;
-                            if (hook != null) {
-                                hook.run();
-                            }
-                            ClassDefinition[] defs = (ClassDefinition[]) args[0];
-                            capturedBatches.add(Arrays.copyOf(defs, defs.length));
-                            Throwable t = throwOnRedefine.get();
-                            if (t != null) {
-                                throw t;
-                            }
-                            yield null;
-                        }
-                        case "addTransformer", "removeTransformer" -> false;
-                        case "equals" -> proxy == args[0];
-                        case "hashCode" -> System.identityHashCode(proxy);
-                        case "toString" -> "StubInstrumentation";
-                        default -> null;
-                    });
+            return (Instrumentation)
+                    Proxy.newProxyInstance(
+                            ClassHotReloaderTest.class.getClassLoader(),
+                            new Class<?>[] {Instrumentation.class},
+                            (proxy, method, args) ->
+                                    switch (method.getName()) {
+                                        case "isRedefineClassesSupported" -> redefineSupported;
+                                        case "getAllLoadedClasses" -> loadedClasses.clone();
+                                        case "redefineClasses" -> {
+                                            redefineCallCount.incrementAndGet();
+                                            Runnable hook = onRedefineHook;
+                                            if (hook != null) {
+                                                hook.run();
+                                            }
+                                            ClassDefinition[] defs = (ClassDefinition[]) args[0];
+                                            capturedBatches.add(Arrays.copyOf(defs, defs.length));
+                                            Throwable t = throwOnRedefine.get();
+                                            if (t != null) {
+                                                throw t;
+                                            }
+                                            yield null;
+                                        }
+                                        case "addTransformer", "removeTransformer" -> false;
+                                        case "equals" -> proxy == args[0];
+                                        case "hashCode" -> System.identityHashCode(proxy);
+                                        case "toString" -> "StubInstrumentation";
+                                        default -> null;
+                                    });
         }
     }
 }

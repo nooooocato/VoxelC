@@ -21,20 +21,20 @@ public final class OptionsSeeder {
     private static final String DEFAULT_ONBOARD_LINE = "onboardAccessibility:false";
     private static final String DEFAULT_BACKEND_LINE = "preferredGraphicsBackend:\"vulkan\"";
 
-    private static final List<String> FRESH_DEFAULTS = List.of(
-            DEFAULT_ONBOARD_LINE,
-            DEFAULT_BACKEND_LINE,
-            "pauseOnLostFocus:false",
-            "maxFps:120",
-            "enableVsync:false");
+    private static final List<String> FRESH_DEFAULTS =
+            List.of(
+                    DEFAULT_ONBOARD_LINE,
+                    DEFAULT_BACKEND_LINE,
+                    "pauseOnLostFocus:false",
+                    "maxFps:120",
+                    "enableVsync:false");
 
-    private OptionsSeeder() {
-    }
+    private OptionsSeeder() {}
 
     /**
      * Seeds or repairs {@code optionsPath} prior to Minecraft client launch.
      *
-     * @param optionsPath       path to {@code options.txt}
+     * @param optionsPath path to {@code options.txt}
      * @param automationEnabled {@code true} when {@code -Dvoxelc.automation=true} is active
      * @throws IOException if creating or updating {@code options.txt} fails
      */
@@ -68,7 +68,8 @@ public final class OptionsSeeder {
             } else if (startsWithKey(line, KEY_BACKEND)) {
                 seenBackend = true;
                 String val = line.substring(KEY_BACKEND.length() + 1).trim();
-                boolean isVulkan = "\"vulkan\"".equalsIgnoreCase(val) || "vulkan".equalsIgnoreCase(val);
+                boolean isVulkan =
+                        "\"vulkan\"".equalsIgnoreCase(val) || "vulkan".equalsIgnoreCase(val);
                 if (automationEnabled && !isVulkan) {
                     updated.add(DEFAULT_BACKEND_LINE);
                     changed = true;
@@ -95,6 +96,8 @@ public final class OptionsSeeder {
     }
 
     private static boolean startsWithKey(String line, String key) {
-        return line.startsWith(key) && line.length() > key.length() && line.charAt(key.length()) == ':';
+        return line.startsWith(key)
+                && line.length() > key.length()
+                && line.charAt(key.length()) == ':';
     }
 }

@@ -18,10 +18,6 @@ import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.runtime.ComputePipelineCompilePlan;
 import dev.voxelc.core.vulkan.runtime.SpecializationConstants;
 import dev.voxelc.core.vulkan.runtime.VulkanComputePipelineSet;
-import org.lwjgl.vulkan.VkDevice;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -35,6 +31,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import org.lwjgl.vulkan.VkDevice;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Owns VoxelC's shader compilation, disk artifact caching, asynchronous hot-reload state machine,
@@ -61,9 +60,7 @@ public final class ShaderPipelineManager implements AutoCloseable {
             boolean subgroupControl,
             boolean bindlessTextures,
             int minSubgroupSize,
-            int maxSubgroupSize
-    ) {
-    }
+            int maxSubgroupSize) {}
 
     private final Supplier<ShaderCompilerBackend> compilerFactory;
     private final LongSupplier nanoTimeSupplier;
@@ -88,8 +85,9 @@ public final class ShaderPipelineManager implements AutoCloseable {
         this.compilerFactory = Objects.requireNonNull(compilerFactory, "compilerFactory");
         this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier");
         this.artifactCache = artifactCache;
-        this.hotReloadBridge = new ShaderPackHotReloadBridge<>(
-                CompiledPipelineBundle.EMPTY, () -> CompiledPipelineBundle.EMPTY);
+        this.hotReloadBridge =
+                new ShaderPackHotReloadBridge<>(
+                        CompiledPipelineBundle.EMPTY, () -> CompiledPipelineBundle.EMPTY);
     }
 
     /**
@@ -103,32 +101,32 @@ public final class ShaderPipelineManager implements AutoCloseable {
         try {
             return ShaderArtifactCache.underGameDirectory(gameDirectory);
         } catch (IOException ex) {
-            LOGGER.warn("VoxelC cannot create the shader cache under {}; compiling without it.",
-                    gameDirectory, ex);
+            LOGGER.warn(
+                    "VoxelC cannot create the shader cache under {}; compiling without it.",
+                    gameDirectory,
+                    ex);
             return null;
         }
     }
 
-    public static Supplier<ShaderCompilerBackend> diskCachingCompilerFactory(ShaderArtifactCache cache) {
-        return () -> new RefuxSlangBackend(
-                ShaderPipelineManager.class.getClassLoader(),
-                "assets/voxelc/shaders/",
-                cache,
-                "");
+    public static Supplier<ShaderCompilerBackend> diskCachingCompilerFactory(
+            ShaderArtifactCache cache) {
+        return () ->
+                new RefuxSlangBackend(
+                        ShaderPipelineManager.class.getClassLoader(),
+                        "assets/voxelc/shaders/",
+                        cache,
+                        "");
     }
 
     static Map<String, String> buildComputeCompileMacros(
-            HardwareSnapshot hw,
-            boolean enableCutoutAlphaMask
-    ) {
+            HardwareSnapshot hw, boolean enableCutoutAlphaMask) {
         return ComputePipelineCompilePlan.buildComputeMacros(hw);
     }
 
     static CompiledPipelineBundle compileAllShaders(
-            Supplier<ShaderCompilerBackend> compilerFactory,
-            LongSupplier nanoTimeSupplier) {
-        return compileAllShaders(
-                compilerFactory, nanoTimeSupplier, HardwareSnapshot.UNKNOWN, true);
+            Supplier<ShaderCompilerBackend> compilerFactory, LongSupplier nanoTimeSupplier) {
+        return compileAllShaders(compilerFactory, nanoTimeSupplier, HardwareSnapshot.UNKNOWN, true);
     }
 
     static CompiledPipelineBundle compileAllShaders(
@@ -137,8 +135,12 @@ public final class ShaderPipelineManager implements AutoCloseable {
             HardwareSnapshot hardwareSnapshot,
             boolean enableCutoutAlphaMask) {
         return compileAllShaders(
-                compilerFactory, nanoTimeSupplier, hardwareSnapshot,
-                enableCutoutAlphaMask, false, false);
+                compilerFactory,
+                nanoTimeSupplier,
+                hardwareSnapshot,
+                enableCutoutAlphaMask,
+                false,
+                false);
     }
 
     static CompiledPipelineBundle compileAllShaders(
@@ -148,27 +150,43 @@ public final class ShaderPipelineManager implements AutoCloseable {
             boolean enableCutoutAlphaMask,
             boolean useSamplerFilterMinmax,
             boolean useFastHalf) {
-        BackendProfile fallbackProfile = (useSamplerFilterMinmax && useFastHalf)
-                ? BackendProfile.IMR_SSBO_MODERN_FP16
-                : (useSamplerFilterMinmax ? BackendProfile.IMR_SSBO_MINMAX : BackendProfile.BASELINE_SSBO);
-        HardwareSnapshot effectiveHw = (useSamplerFilterMinmax
-                && hardwareSnapshot != null
-                && !hardwareSnapshot.samplerFilterMinmax())
-                ? new HardwareSnapshot(
-                        hardwareSnapshot.gpuName(), hardwareSnapshot.vendorId(),
-                        hardwareSnapshot.architectureTier(), hardwareSnapshot.vulkanApiVersion(),
-                        hardwareSnapshot.computeUnits(), hardwareSnapshot.subgroupSize(),
-                        hardwareSnapshot.maxSharedMemoryBytes(), hardwareSnapshot.dedicatedVramBytes(),
-                        hardwareSnapshot.shaderBufferInt64Atomics(), hardwareSnapshot.shaderSharedInt64Atomics(),
-                        hardwareSnapshot.bindlessTextures(), hardwareSnapshot.subgroupSizeControl(),
-                        true, hardwareSnapshot.hasPackedDp4a(),
-                        hardwareSnapshot.microMaxPixels(), hardwareSnapshot.microCutoutMaxPixels(),
-                        hardwareSnapshot.heavyTileChunkQuads(), hardwareSnapshot.rasterBatchSize(),
-                        hardwareSnapshot.translucentBatchSize())
-                : hardwareSnapshot;
+        BackendProfile fallbackProfile =
+                (useSamplerFilterMinmax && useFastHalf)
+                        ? BackendProfile.IMR_SSBO_MODERN_FP16
+                        : (useSamplerFilterMinmax
+                                ? BackendProfile.IMR_SSBO_MINMAX
+                                : BackendProfile.BASELINE_SSBO);
+        HardwareSnapshot effectiveHw =
+                (useSamplerFilterMinmax
+                                && hardwareSnapshot != null
+                                && !hardwareSnapshot.samplerFilterMinmax())
+                        ? new HardwareSnapshot(
+                                hardwareSnapshot.gpuName(),
+                                hardwareSnapshot.vendorId(),
+                                hardwareSnapshot.architectureTier(),
+                                hardwareSnapshot.vulkanApiVersion(),
+                                hardwareSnapshot.computeUnits(),
+                                hardwareSnapshot.subgroupSize(),
+                                hardwareSnapshot.maxSharedMemoryBytes(),
+                                hardwareSnapshot.dedicatedVramBytes(),
+                                hardwareSnapshot.shaderBufferInt64Atomics(),
+                                hardwareSnapshot.shaderSharedInt64Atomics(),
+                                hardwareSnapshot.bindlessTextures(),
+                                hardwareSnapshot.subgroupSizeControl(),
+                                true,
+                                hardwareSnapshot.hasPackedDp4a(),
+                                hardwareSnapshot.microMaxPixels(),
+                                hardwareSnapshot.microCutoutMaxPixels(),
+                                hardwareSnapshot.heavyTileChunkQuads(),
+                                hardwareSnapshot.rasterBatchSize(),
+                                hardwareSnapshot.translucentBatchSize())
+                        : hardwareSnapshot;
         return compileAllShaders(
-                compilerFactory, nanoTimeSupplier, effectiveHw,
-                enableCutoutAlphaMask, fallbackProfile);
+                compilerFactory,
+                nanoTimeSupplier,
+                effectiveHw,
+                enableCutoutAlphaMask,
+                fallbackProfile);
     }
 
     static CompiledPipelineBundle compileAllShaders(
@@ -178,8 +196,12 @@ public final class ShaderPipelineManager implements AutoCloseable {
             boolean enableCutoutAlphaMask,
             BackendProfile requestedProfile) {
         return compileAllShaders(
-                compilerFactory, nanoTimeSupplier, hardwareSnapshot,
-                enableCutoutAlphaMask, requestedProfile, false);
+                compilerFactory,
+                nanoTimeSupplier,
+                hardwareSnapshot,
+                enableCutoutAlphaMask,
+                requestedProfile,
+                false);
     }
 
     static CompiledPipelineBundle compileAllShaders(
@@ -190,36 +212,44 @@ public final class ShaderPipelineManager implements AutoCloseable {
             BackendProfile requestedProfile,
             boolean enableTierATextures) {
         long startNanos = nanoTimeSupplier.getAsLong();
-        ComputePipelineCompilePlan plan = ComputePipelineCompilePlan.resolve(
-                hardwareSnapshot,
-                requestedProfile,
-                enableCutoutAlphaMask,
-                false,
-                DiagnosticsSpi.isAgentAttached())
-                .withTierATextures(enableTierATextures);
+        ComputePipelineCompilePlan plan =
+                ComputePipelineCompilePlan.resolve(
+                                hardwareSnapshot,
+                                requestedProfile,
+                                enableCutoutAlphaMask,
+                                false,
+                                DiagnosticsSpi.isAgentAttached())
+                        .withTierATextures(enableTierATextures);
         BackendProfile backendProfile = plan.backendProfile();
         Map<String, String> computeMacros = plan.computeMacros();
         VirtualShaderOverlay profileOverlay = plan.backendOverlay();
         SpecializationConstants specConstants = plan.specializationConstants();
 
-        LOGGER.info("VoxelC compiling {} compute passes (profile={}, macros={})",
-                ComputePassId.values().length, backendProfile, new TreeMap<>(computeMacros));
-        ShaderCompileOptions computeOptions = ShaderCompileOptions.spirv15(computeMacros, profileOverlay);
+        LOGGER.info(
+                "VoxelC compiling {} compute passes (profile={}, macros={})",
+                ComputePassId.values().length,
+                backendProfile,
+                new TreeMap<>(computeMacros));
+        ShaderCompileOptions computeOptions =
+                ShaderCompileOptions.spirv15(computeMacros, profileOverlay);
 
         EnumMap<ComputePassId, byte[]> spirvByPass = new EnumMap<>(ComputePassId.class);
-        try (ShaderCompilerBackend compiler = Objects.requireNonNull(
-                compilerFactory.get(), "compilerFactory returned null")) {
+        try (ShaderCompilerBackend compiler =
+                Objects.requireNonNull(compilerFactory.get(), "compilerFactory returned null")) {
             compiler.invalidateSourceCaches();
             List<CompileRequest> requests = new ArrayList<>();
             List<ComputePassId> order = new ArrayList<>();
             for (ComputePassId pass : ComputePassId.values()) {
                 String path = pass.shaderPath();
-                String moduleName = path.endsWith(".slang")
-                        ? path.substring(0, path.length() - ".slang".length())
-                        : path;
-                ShaderCompileOptions passOptions = pass.compileMacros().isEmpty()
-                        ? computeOptions
-                        : ShaderCompileOptions.spirv15(plan.macrosForPass(pass), profileOverlay);
+                String moduleName =
+                        path.endsWith(".slang")
+                                ? path.substring(0, path.length() - ".slang".length())
+                                : path;
+                ShaderCompileOptions passOptions =
+                        pass.compileMacros().isEmpty()
+                                ? computeOptions
+                                : ShaderCompileOptions.spirv15(
+                                        plan.macrosForPass(pass), profileOverlay);
                 requests.add(CompileRequest.classpath(moduleName, pass.entryPoint(), passOptions));
                 order.add(pass);
             }
@@ -228,24 +258,40 @@ public final class ShaderPipelineManager implements AutoCloseable {
                 spirvByPass.put(order.get(i), compiledBatch.get(i).bytecode());
             }
 
-            String resolveVert = GlslPostProcessor.stripResolveSamplerSuffixes(
-                    compiler.compile(CompileRequest.classpath(
-                            "resolve", "vertexMain", ShaderCompileOptions.glsl460(Map.of())))
-                            .asUtf8Text());
-            String resolveFragNoDepth = GlslPostProcessor.stripResolveSamplerSuffixes(
-                    compiler.compile(CompileRequest.classpath(
-                            "resolve", "fragmentMain", ShaderCompileOptions.glsl460(Map.of())))
-                            .asUtf8Text());
-            String resolveFragDepth = GlslPostProcessor.stripResolveSamplerSuffixes(
-                    compiler.compile(CompileRequest.classpath(
-                            "resolve", "fragmentMain",
-                            ShaderCompileOptions.glsl460(Map.of("VOXELC_WRITE_DEPTH", "1"))))
-                            .asUtf8Text());
-            String resolveFragDiff = GlslPostProcessor.stripResolveSamplerSuffixes(
-                    compiler.compile(CompileRequest.classpath(
-                            "resolve", "fragmentMain",
-                            ShaderCompileOptions.glsl460(Map.of("VOXELC_DIFF_COMPARE", "1"))))
-                            .asUtf8Text());
+            String resolveVert =
+                    GlslPostProcessor.stripResolveSamplerSuffixes(
+                            compiler.compile(
+                                            CompileRequest.classpath(
+                                                    "resolve",
+                                                    "vertexMain",
+                                                    ShaderCompileOptions.glsl460(Map.of())))
+                                    .asUtf8Text());
+            String resolveFragNoDepth =
+                    GlslPostProcessor.stripResolveSamplerSuffixes(
+                            compiler.compile(
+                                            CompileRequest.classpath(
+                                                    "resolve",
+                                                    "fragmentMain",
+                                                    ShaderCompileOptions.glsl460(Map.of())))
+                                    .asUtf8Text());
+            String resolveFragDepth =
+                    GlslPostProcessor.stripResolveSamplerSuffixes(
+                            compiler.compile(
+                                            CompileRequest.classpath(
+                                                    "resolve",
+                                                    "fragmentMain",
+                                                    ShaderCompileOptions.glsl460(
+                                                            Map.of("VOXELC_WRITE_DEPTH", "1"))))
+                                    .asUtf8Text());
+            String resolveFragDiff =
+                    GlslPostProcessor.stripResolveSamplerSuffixes(
+                            compiler.compile(
+                                            CompileRequest.classpath(
+                                                    "resolve",
+                                                    "fragmentMain",
+                                                    ShaderCompileOptions.glsl460(
+                                                            Map.of("VOXELC_DIFF_COMPARE", "1"))))
+                                    .asUtf8Text());
 
             long elapsedMs = Math.max(0L, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000L);
             return new CompiledPipelineBundle(
@@ -276,8 +322,8 @@ public final class ShaderPipelineManager implements AutoCloseable {
         if (closed) {
             return CompletableFuture.completedFuture(null);
         }
-        boolean keepReadyDuringReload = pipelineState == PipelineState.READY
-                && activeBundle().isCompiled();
+        boolean keepReadyDuringReload =
+                pipelineState == PipelineState.READY && activeBundle().isCompiled();
         if (keepReadyDuringReload) {
             reloadAttemptCount.incrementAndGet();
         } else {
@@ -289,12 +335,10 @@ public final class ShaderPipelineManager implements AutoCloseable {
         LOGGER.info(
                 "VoxelC starting async Slang shader compilation ({} compute passes + resolve.slang, seamless={}).",
                 ComputePassId.PASS_COUNT,
-                keepReadyDuringReload
-        );
+                keepReadyDuringReload);
 
         return hotReloadBridge.requestReload(
-                () -> compileAndPrebuild(contextSupplier.get()),
-                keepReadyDuringReload);
+                () -> compileAndPrebuild(contextSupplier.get()), keepReadyDuringReload);
     }
 
     public boolean queueShaderReload() {
@@ -308,23 +352,36 @@ public final class ShaderPipelineManager implements AutoCloseable {
 
     /**
      * Queues a live {@code .slang} hot-reload (after validating {@code precheck}) and returns a
-     * future completing strictly after {@link GpuRenderSession} swaps {@code VulkanComputePipelineSet}
-     * and publishes refreshed {@code /api/shader-isa} reports (or immediately on fast-fail / compile error).
+     * future completing strictly after {@link GpuRenderSession} swaps {@code
+     * VulkanComputePipelineSet} and publishes refreshed {@code /api/shader-isa} reports (or
+     * immediately on fast-fail / compile error).
      *
      * @param precheck current client world/screen/viewport readiness snapshot
      * @return future resolving to {@link ShaderReloadOutcome}
      */
-    public CompletableFuture<ShaderReloadOutcome> reloadShadersAndAwait(ShaderReloadPrecheck precheck) {
+    public CompletableFuture<ShaderReloadOutcome> reloadShadersAndAwait(
+            ShaderReloadPrecheck precheck) {
         Objects.requireNonNull(precheck, "precheck");
         if (closed) {
-            return CompletableFuture.completedFuture(new ShaderReloadOutcome(
-                    false, shaderRecompileCount.get(), reloadAttemptCount.get(), 0L,
-                    "ShaderPipelineManager is closed", 0));
+            return CompletableFuture.completedFuture(
+                    new ShaderReloadOutcome(
+                            false,
+                            shaderRecompileCount.get(),
+                            reloadAttemptCount.get(),
+                            0L,
+                            "ShaderPipelineManager is closed",
+                            0));
         }
         String blockingReason = precheck.blockingReason();
         if (blockingReason != null) {
-            return CompletableFuture.completedFuture(new ShaderReloadOutcome(
-                    false, shaderRecompileCount.get(), reloadAttemptCount.get(), 0L, blockingReason, 0));
+            return CompletableFuture.completedFuture(
+                    new ShaderReloadOutcome(
+                            false,
+                            shaderRecompileCount.get(),
+                            reloadAttemptCount.get(),
+                            0L,
+                            blockingReason,
+                            0));
         }
         CompletableFuture<ShaderReloadOutcome> future = reloadTracker.enqueueAwaiter();
         queueShaderReload();
@@ -333,9 +390,10 @@ public final class ShaderPipelineManager implements AutoCloseable {
 
     /**
      * Invoked by {@link GpuRenderSession#ensureReady} on the render thread once the newly compiled
-     * {@link CompiledPipelineBundle} has swapped its {@code VulkanComputePipelineSet} and published ISA reports.
+     * {@link CompiledPipelineBundle} has swapped its {@code VulkanComputePipelineSet} and published
+     * ISA reports.
      *
-     * @param bundle                newly active compiled bundle
+     * @param bundle newly active compiled bundle
      * @param refreshedIsaPassCount number of compute passes whose ISA reports were refreshed
      */
     public void notifyGpuPipelineSwapped(CompiledPipelineBundle bundle, int refreshedIsaPassCount) {
@@ -356,8 +414,9 @@ public final class ShaderPipelineManager implements AutoCloseable {
     }
 
     void pollCompletedShaderSwap(long frameIndex, Consumer<Throwable> fatalErrorSink) {
-        boolean swapped = hotReloadBridge.pollRenderThread(
-                frameIndex, CompiledPipelineBundle::closeUnusedPrebuilt);
+        boolean swapped =
+                hotReloadBridge.pollRenderThread(
+                        frameIndex, CompiledPipelineBundle::closeUnusedPrebuilt);
         if (!swapped) {
             if (reloadInFlight && !hotReloadBridge.reloadState().isReloading()) {
                 reloadInFlight = false;
@@ -368,11 +427,17 @@ public final class ShaderPipelineManager implements AutoCloseable {
                     if (active.isCompiled()) {
                         lastError = reason;
                         pipelineState = PipelineState.READY;
-                        LOGGER.warn("VoxelC shader hot-reload failed; keeping previous working pipelines: {}", reason);
+                        LOGGER.warn(
+                                "VoxelC shader hot-reload failed; keeping previous working pipelines: {}",
+                                reason);
                     } else {
-                        recordFailure(new IllegalStateException("Async Slang shader compilation failed: " + reason), fatalErrorSink);
+                        recordFailure(
+                                new IllegalStateException(
+                                        "Async Slang shader compilation failed: " + reason),
+                                fatalErrorSink);
                     }
-                    reloadTracker.onReloadFailed(reason, shaderRecompileCount.get(), reloadAttemptCount.get());
+                    reloadTracker.onReloadFailed(
+                            reason, shaderRecompileCount.get(), reloadAttemptCount.get());
                 }
             }
             return;
@@ -381,17 +446,24 @@ public final class ShaderPipelineManager implements AutoCloseable {
         reloadInFlight = false;
         reloadWasSeamless = false;
         if (hotReloadBridge.isUsingFallback()) {
-            String reason = hotReloadBridge.lastFallbackReason().orElse("Shader compilation failed");
+            String reason =
+                    hotReloadBridge.lastFallbackReason().orElse("Shader compilation failed");
             CompiledPipelineBundle previous = activeBundle();
             if (previous.isCompiled()) {
                 lastError = reason;
                 pipelineState = PipelineState.READY;
-                LOGGER.warn("VoxelC shader hot-reload failed; keeping previous working pipelines: {}", reason);
-                reloadTracker.onReloadFailed(reason, shaderRecompileCount.get(), reloadAttemptCount.get());
+                LOGGER.warn(
+                        "VoxelC shader hot-reload failed; keeping previous working pipelines: {}",
+                        reason);
+                reloadTracker.onReloadFailed(
+                        reason, shaderRecompileCount.get(), reloadAttemptCount.get());
                 return;
             }
-            recordFailure(new IllegalStateException("Async Slang shader compilation failed: " + reason), fatalErrorSink);
-            reloadTracker.onReloadFailed(reason, shaderRecompileCount.get(), reloadAttemptCount.get());
+            recordFailure(
+                    new IllegalStateException("Async Slang shader compilation failed: " + reason),
+                    fatalErrorSink);
+            reloadTracker.onReloadFailed(
+                    reason, shaderRecompileCount.get(), reloadAttemptCount.get());
             return;
         }
         CompiledPipelineBundle active = activeBundle();
@@ -402,25 +474,24 @@ public final class ShaderPipelineManager implements AutoCloseable {
             LOGGER.info(
                     "VoxelC shader pipeline READY ({} compute passes + 3 resolve GLSL variants compiled in {} ms).",
                     active.computeSpirv().size(),
-                    active.compileElapsedMs()
-            );
+                    active.compileElapsedMs());
         }
     }
 
     private CompiledPipelineBundle compileAndPrebuild(CompileRequestContext ctx) {
-        CompiledPipelineBundle bundle = compileAllShaders(
-                compilerFactory,
-                nanoTimeSupplier,
-                ctx.hardwareSnapshot(),
-                true,
-                ctx.backendProfile(),
-                ctx.bindlessTextures());
+        CompiledPipelineBundle bundle =
+                compileAllShaders(
+                        compilerFactory,
+                        nanoTimeSupplier,
+                        ctx.hardwareSnapshot(),
+                        true,
+                        ctx.backendProfile(),
+                        ctx.bindlessTextures());
         return prebuildComputePipelinesIfDeviceReady(bundle, ctx);
     }
 
     private CompiledPipelineBundle prebuildComputePipelinesIfDeviceReady(
-            CompiledPipelineBundle bundle,
-            CompileRequestContext ctx) {
+            CompiledPipelineBundle bundle, CompileRequestContext ctx) {
         if (ctx.deviceHandle() == 0L) {
             return bundle;
         }
@@ -433,19 +504,24 @@ public final class ShaderPipelineManager implements AutoCloseable {
             return bundle;
         }
         String cacheKey = resolvePipelineCacheKey(vkDevice);
-        VulkanComputePipelineSet computeSet = new VulkanComputePipelineSet(
-                vkDevice,
-                bundle.computeSpirv(),
-                bindlessLayout,
-                ctx.subgroupControl(),
-                ctx.minSubgroupSize(),
-                ctx.maxSubgroupSize(),
-                artifactCache,
-                cacheKey,
-                bundle.specializationConstants());
-        return bundle.withPrebuiltCompute(new CompiledPipelineBundle.PrebuiltComputeHolder(
-                computeSet, bindlessLayout, ctx.subgroupControl(),
-                ctx.minSubgroupSize(), ctx.maxSubgroupSize()));
+        VulkanComputePipelineSet computeSet =
+                new VulkanComputePipelineSet(
+                        vkDevice,
+                        bundle.computeSpirv(),
+                        bindlessLayout,
+                        ctx.subgroupControl(),
+                        ctx.minSubgroupSize(),
+                        ctx.maxSubgroupSize(),
+                        artifactCache,
+                        cacheKey,
+                        bundle.specializationConstants());
+        return bundle.withPrebuiltCompute(
+                new CompiledPipelineBundle.PrebuiltComputeHolder(
+                        computeSet,
+                        bindlessLayout,
+                        ctx.subgroupControl(),
+                        ctx.minSubgroupSize(),
+                        ctx.maxSubgroupSize()));
     }
 
     String resolvePipelineCacheKey(VkDevice vkDevice) {
@@ -456,7 +532,8 @@ public final class ShaderPipelineManager implements AutoCloseable {
         if (vkDevice == null || vkDevice.getPhysicalDevice() == null) {
             return null;
         }
-        String probed = VulkanPhysicalDeviceProber.probePipelineCacheIdentity(vkDevice.getPhysicalDevice());
+        String probed =
+                VulkanPhysicalDeviceProber.probePipelineCacheIdentity(vkDevice.getPhysicalDevice());
         pipelineCacheKey = probed;
         return probed;
     }
@@ -466,7 +543,8 @@ public final class ShaderPipelineManager implements AutoCloseable {
     }
 
     void recordFailure(Throwable error, Consumer<Throwable> fatalErrorSink) {
-        String msg = error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName();
+        String msg =
+                error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName();
         pipelineState = PipelineState.FALLBACK_ERROR;
         lastError = msg;
         reloadTracker.onGpuSwapFailed(msg, shaderRecompileCount.get(), reloadAttemptCount.get());

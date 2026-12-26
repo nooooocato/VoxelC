@@ -10,8 +10,8 @@ import org.lwjgl.vulkan.VkDescriptorImageInfo;
 import org.lwjgl.vulkan.VkWriteDescriptorSet;
 
 /**
- * Zero-allocation {@code VK_KHR_push_descriptor} Set 1 writer backed by a thread-local
- * scratch buffer with per-binding sampler {@code VkImageLayout} tracking.
+ * Zero-allocation {@code VK_KHR_push_descriptor} Set 1 writer backed by a thread-local scratch
+ * buffer with per-binding sampler {@code VkImageLayout} tracking.
  *
  * <p>Set 0 ({@link EngineGlobalDescriptorSet}) is bound once per frame and stays undisturbed across
  * all 15 compute pipelines; this writer binds each compute pipeline, pushes its minimal transient
@@ -28,10 +28,12 @@ public final class PushDescriptorWriter {
     private static final ThreadLocal<DescriptorScratch> DESCRIPTOR_SCRATCH =
             ThreadLocal.withInitial(DescriptorScratch::new);
 
-    private PushDescriptorWriter() {
-    }
+    private PushDescriptorWriter() {}
 
-    /** Returns the reset thread-local {@link DescriptorScratch} for zero-allocation descriptor building. */
+    /**
+     * Returns the reset thread-local {@link DescriptorScratch} for zero-allocation descriptor
+     * building.
+     */
     public static DescriptorScratch scratch() {
         return DESCRIPTOR_SCRATCH.get().reset();
     }
@@ -60,7 +62,9 @@ public final class PushDescriptorWriter {
             return this;
         }
 
-        /** Appends a combined image sampler using {@code VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}. */
+        /**
+         * Appends a combined image sampler using {@code VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}.
+         */
         public DescriptorScratch sampler(long view, long smp) {
             return sampler(view, smp, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
@@ -82,7 +86,8 @@ public final class PushDescriptorWriter {
         /** Returns the recorded {@code VkImageLayout} for sampler index {@code index}. */
         public int samplerLayout(int index) {
             if (index < 0 || index >= samplerCount) {
-                throw new IndexOutOfBoundsException("Sampler index " + index + " out of bounds " + samplerCount);
+                throw new IndexOutOfBoundsException(
+                        "Sampler index " + index + " out of bounds " + samplerCount);
             }
             return samplerLayouts[index];
         }
@@ -93,9 +98,7 @@ public final class PushDescriptorWriter {
      * binding's recorded {@code VkImageLayout}.
      */
     public static void pushDescriptors(
-            VkCommandBuffer cmd,
-            VulkanComputePipelineSet.PassPipeline p,
-            DescriptorScratch desc) {
+            VkCommandBuffer cmd, VulkanComputePipelineSet.PassPipeline p, DescriptorScratch desc) {
         pushDescriptors(cmd, p, desc, 0L);
     }
 
@@ -118,12 +121,24 @@ public final class PushDescriptorWriter {
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
             if (total > 0) {
-                long writesAddr = stack.ncalloc(VkWriteDescriptorSet.ALIGNOF, total, VkWriteDescriptorSet.SIZEOF);
-                long bufInfosAddr = ssboCount > 0
-                        ? stack.ncalloc(VkDescriptorBufferInfo.ALIGNOF, ssboCount, VkDescriptorBufferInfo.SIZEOF) : 0L;
+                long writesAddr =
+                        stack.ncalloc(
+                                VkWriteDescriptorSet.ALIGNOF, total, VkWriteDescriptorSet.SIZEOF);
+                long bufInfosAddr =
+                        ssboCount > 0
+                                ? stack.ncalloc(
+                                        VkDescriptorBufferInfo.ALIGNOF,
+                                        ssboCount,
+                                        VkDescriptorBufferInfo.SIZEOF)
+                                : 0L;
                 int totalImgInfos = samplerCount + storageImgCount;
-                long imgInfosAddr = totalImgInfos > 0
-                        ? stack.ncalloc(VkDescriptorImageInfo.ALIGNOF, totalImgInfos, VkDescriptorImageInfo.SIZEOF) : 0L;
+                long imgInfosAddr =
+                        totalImgInfos > 0
+                                ? stack.ncalloc(
+                                        VkDescriptorImageInfo.ALIGNOF,
+                                        totalImgInfos,
+                                        VkDescriptorImageInfo.SIZEOF)
+                                : 0L;
 
                 int idx = 0;
                 for (int i = 0; i < ssboCount; i++) {
@@ -135,7 +150,8 @@ public final class PushDescriptorWriter {
                     VkWriteDescriptorSet.nsType(wAddr, VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
                     VkWriteDescriptorSet.ndstBinding(wAddr, idx);
                     VkWriteDescriptorSet.ndescriptorCount(wAddr, 1);
-                    VkWriteDescriptorSet.ndescriptorType(wAddr, VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+                    VkWriteDescriptorSet.ndescriptorType(
+                            wAddr, VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
                     MemoryUtil.memPutAddress(wAddr + VkWriteDescriptorSet.PBUFFERINFO, bAddr);
                     idx++;
                 }
@@ -149,7 +165,8 @@ public final class PushDescriptorWriter {
                     VkWriteDescriptorSet.nsType(wAddr, VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
                     VkWriteDescriptorSet.ndstBinding(wAddr, idx);
                     VkWriteDescriptorSet.ndescriptorCount(wAddr, 1);
-                    VkWriteDescriptorSet.ndescriptorType(wAddr, VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+                    VkWriteDescriptorSet.ndescriptorType(
+                            wAddr, VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
                     MemoryUtil.memPutAddress(wAddr + VkWriteDescriptorSet.PIMAGEINFO, iAddr);
                     imgCursor++;
                     idx++;
@@ -163,21 +180,32 @@ public final class PushDescriptorWriter {
                     VkWriteDescriptorSet.nsType(wAddr, VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
                     VkWriteDescriptorSet.ndstBinding(wAddr, idx);
                     VkWriteDescriptorSet.ndescriptorCount(wAddr, 1);
-                    VkWriteDescriptorSet.ndescriptorType(wAddr, VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+                    VkWriteDescriptorSet.ndescriptorType(
+                            wAddr, VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
                     MemoryUtil.memPutAddress(wAddr + VkWriteDescriptorSet.PIMAGEINFO, iAddr);
                     imgCursor++;
                     idx++;
                 }
                 KHRPushDescriptor.nvkCmdPushDescriptorSetKHR(
-                        cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, p.pipelineLayout(),
-                        PUSH_DESCRIPTOR_SET_INDEX, total, writesAddr);
+                        cmd,
+                        VK10.VK_PIPELINE_BIND_POINT_COMPUTE,
+                        p.pipelineLayout(),
+                        PUSH_DESCRIPTOR_SET_INDEX,
+                        total,
+                        writesAddr);
             }
             if (bindlessSet != 0L) {
                 long setPtr = stack.nmalloc(Long.BYTES, Long.BYTES);
                 MemoryUtil.memPutLong(setPtr, bindlessSet);
                 VK10.nvkCmdBindDescriptorSets(
-                        cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, p.pipelineLayout(),
-                        BINDLESS_DESCRIPTOR_SET_INDEX, 1, setPtr, 0, 0L);
+                        cmd,
+                        VK10.VK_PIPELINE_BIND_POINT_COMPUTE,
+                        p.pipelineLayout(),
+                        BINDLESS_DESCRIPTOR_SET_INDEX,
+                        1,
+                        setPtr,
+                        0,
+                        0L);
             }
         }
     }

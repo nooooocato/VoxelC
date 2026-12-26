@@ -6,11 +6,11 @@ import java.util.Objects;
 /**
  * Static reflection metadata extracted from a compiled shader artifact.
  *
- * @param bindings          descriptor set bindings referenced by the entry point
- * @param specConstants     specialization constant IDs declared in the shader
- * @param workgroupSize     compute workgroup dimensions {@code [x, y, z]}, or empty if non-compute
+ * @param bindings descriptor set bindings referenced by the entry point
+ * @param specConstants specialization constant IDs declared in the shader
+ * @param workgroupSize compute workgroup dimensions {@code [x, y, z]}, or empty if non-compute
  * @param sharedMemoryBytes estimated static workgroup shared memory in bytes
- * @param structs           reflected buffer-backed GPU struct layouts with field offsets and strides
+ * @param structs reflected buffer-backed GPU struct layouts with field offsets and strides
  */
 public record ShaderReflection(
         List<DescriptorBinding> bindings,
@@ -53,10 +53,11 @@ public record ShaderReflection(
     /**
      * Descriptor binding metadata.
      *
-     * @param set     descriptor set index
+     * @param set descriptor set index
      * @param binding binding index within the set
-     * @param name    symbol name if available, or empty string
-     * @param kind    descriptor kind (e.g. {@code STORAGE_BUFFER}, {@code STORAGE_IMAGE}, {@code SAMPLED_IMAGE})
+     * @param name symbol name if available, or empty string
+     * @param kind descriptor kind (e.g. {@code STORAGE_BUFFER}, {@code STORAGE_IMAGE}, {@code
+     *     SAMPLED_IMAGE})
      */
     public record DescriptorBinding(int set, int binding, String name, String kind) {
         public DescriptorBinding {
@@ -69,8 +70,8 @@ public record ShaderReflection(
      * Specialization constant metadata.
      *
      * @param constantId Vulkan {@code SpecId} / {@code [[vk::constant_id(N)]]}
-     * @param name       symbol name if available, or empty string
-     * @param type       scalar type name (e.g. {@code u32}, {@code i32}, {@code f32}, {@code bool})
+     * @param name symbol name if available, or empty string
+     * @param type scalar type name (e.g. {@code u32}, {@code i32}, {@code f32}, {@code bool})
      */
     public record SpecConstant(int constantId, String name, String type) {
         public SpecConstant {
@@ -91,11 +92,11 @@ public record ShaderReflection(
     /**
      * Reflected member field inside a GPU struct.
      *
-     * @param index        0-based member index
-     * @param name         member symbol name from {@code OpMemberName} (or fallback {@code field_N})
-     * @param offset       byte offset from {@code OpMemberDecorate Offset}
-     * @param sizeBytes    member byte size
-     * @param matrixOrder  reflected matrix storage order ({@link MatrixOrder#NONE} for non-matrices)
+     * @param index 0-based member index
+     * @param name member symbol name from {@code OpMemberName} (or fallback {@code field_N})
+     * @param offset byte offset from {@code OpMemberDecorate Offset}
+     * @param sizeBytes member byte size
+     * @param matrixOrder reflected matrix storage order ({@link MatrixOrder#NONE} for non-matrices)
      * @param matrixStride reflected {@code MatrixStride} in bytes ({@code 0} when undecorated)
      */
     public record StructField(
@@ -104,8 +105,7 @@ public record ShaderReflection(
             int offset,
             int sizeBytes,
             MatrixOrder matrixOrder,
-            int matrixStride
-    ) {
+            int matrixStride) {
         public StructField {
             Objects.requireNonNull(name, "name");
             Objects.requireNonNull(matrixOrder, "matrixOrder");
@@ -118,15 +118,16 @@ public record ShaderReflection(
     }
 
     /**
-     * Reflected GPU struct layout extracted from SPIR-V {@code OpTypeStruct}, {@code OpMemberDecorate Offset},
-     * and {@code OpDecorate ArrayStride}.
+     * Reflected GPU struct layout extracted from SPIR-V {@code OpTypeStruct}, {@code
+     * OpMemberDecorate Offset}, and {@code OpDecorate ArrayStride}.
      *
-     * @param name           struct symbol name from {@code OpName}
-     * @param arrayStride    reflected {@code ArrayStride} in bytes ({@code 0} if not array-backed)
+     * @param name struct symbol name from {@code OpName}
+     * @param arrayStride reflected {@code ArrayStride} in bytes ({@code 0} if not array-backed)
      * @param memberBytesSum sum of reflected member payload byte sizes
-     * @param fields         ordered list of struct fields
+     * @param fields ordered list of struct fields
      */
-    public record StructLayout(String name, int arrayStride, int memberBytesSum, List<StructField> fields) {
+    public record StructLayout(
+            String name, int arrayStride, int memberBytesSum, List<StructField> fields) {
         public StructLayout {
             Objects.requireNonNull(name, "name");
             fields = List.copyOf(Objects.requireNonNull(fields, "fields"));
@@ -137,7 +138,10 @@ public record ShaderReflection(
             return arrayStride > 0 ? Math.max(0, arrayStride - memberBytesSum) : 0;
         }
 
-        /** Returns fraction of {@code arrayStride} consumed by alignment padding ({@code [0.0, 1.0]}). */
+        /**
+         * Returns fraction of {@code arrayStride} consumed by alignment padding ({@code [0.0,
+         * 1.0]}).
+         */
         public double paddingWasteRatio() {
             return arrayStride > 0 ? (double) paddingBytes() / arrayStride : 0.0;
         }

@@ -12,9 +12,9 @@ import java.util.Optional;
 
 /**
  * Unwired Shader Pack custom-target reservation slot managing live GPU handles for compiled
- * RenderGraph resources (e.g. {@code custom_colortex0..7}), keying validity strictly on
- * {@code (width, height, format, mipmapped, byteSize)} and retiring replaced handles via a
- * {@link DeferredCloseQueue}.
+ * RenderGraph resources (e.g. {@code custom_colortex0..7}), keying validity strictly on {@code
+ * (width, height, format, mipmapped, byteSize)} and retiring replaced handles via a {@link
+ * DeferredCloseQueue}.
  *
  * <p>Engine-default World/Hand resources are owned directly by {@code ViewportResourceSet}; this
  * registry is intentionally preserved without live engine wiring until Shader Pack custom targets
@@ -23,8 +23,8 @@ import java.util.Optional;
 public final class RenderResourceRegistry implements AutoCloseable {
 
     /** Validity key for a managed GPU resource handle (Spec Section 5.2.3). */
-    public record ResourceKey(int width, int height, int format, boolean mipmapped, long byteSize) {
-    }
+    public record ResourceKey(
+            int width, int height, int format, boolean mipmapped, long byteSize) {}
 
     /** Allocated GPU resource handle paired with its specification and mip level count. */
     public record AllocatedHandle(
@@ -33,8 +33,7 @@ public final class RenderResourceRegistry implements AutoCloseable {
             long handle,
             long view,
             int mipLevels,
-            ResourceKey key
-    ) {
+            ResourceKey key) {
         public AllocatedHandle {
             Objects.requireNonNull(name, "name");
             Objects.requireNonNull(kind, "kind");
@@ -58,7 +57,9 @@ public final class RenderResourceRegistry implements AutoCloseable {
         this(allocator, 0);
     }
 
-    /** Creates a registry retiring old handles after {@code framesInFlight} frames (typically 3). */
+    /**
+     * Creates a registry retiring old handles after {@code framesInFlight} frames (typically 3).
+     */
     public RenderResourceRegistry(ResourceAllocator allocator, int framesInFlight) {
         this.allocator = Objects.requireNonNull(allocator, "allocator");
         this.retiredQueue = new DeferredCloseQueue<>(framesInFlight);
@@ -73,10 +74,12 @@ public final class RenderResourceRegistry implements AutoCloseable {
      * Synchronizes allocated GPU resources with {@code graph} at viewport {@code width x height},
      * draining expired handles and deferring destroyed/reallocated handles at {@code frameIndex}.
      */
-    public boolean sync(RenderGraph.CompiledRenderGraph graph, int width, int height, long frameIndex) {
+    public boolean sync(
+            RenderGraph.CompiledRenderGraph graph, int width, int height, long frameIndex) {
         Objects.requireNonNull(graph, "graph");
         if (width <= 0 || height <= 0) {
-            throw new IllegalArgumentException("Viewport must be positive, got " + width + "x" + height);
+            throw new IllegalArgumentException(
+                    "Viewport must be positive, got " + width + "x" + height);
         }
         retiredQueue.drainExpired(frameIndex);
         boolean changed = false;
@@ -98,10 +101,12 @@ public final class RenderResourceRegistry implements AutoCloseable {
         for (String resName : graph.liveResources()) {
             ResourceSpec spec = graph.resourceSpecs().get(resName);
             if (spec == null) {
-                throw new IllegalStateException("Missing ResourceSpec for live resource: " + resName);
+                throw new IllegalStateException(
+                        "Missing ResourceSpec for live resource: " + resName);
             }
-            ResourceKey expectedKey = new ResourceKey(
-                    width, height, spec.format(), spec.mipmapped(), spec.byteSize());
+            ResourceKey expectedKey =
+                    new ResourceKey(
+                            width, height, spec.format(), spec.mipmapped(), spec.byteSize());
             AllocatedHandle existing = liveHandles.get(resName);
             if (existing != null && existing.key().equals(expectedKey)) {
                 continue;
@@ -139,7 +144,8 @@ public final class RenderResourceRegistry implements AutoCloseable {
             public long bufferHandle(String resourceName) {
                 AllocatedHandle handle = requireHandle(resourceName);
                 if (handle.kind() != ResourceKind.BUFFER) {
-                    throw new IllegalArgumentException("Resource " + resourceName + " is not a buffer");
+                    throw new IllegalArgumentException(
+                            "Resource " + resourceName + " is not a buffer");
                 }
                 return handle.handle();
             }
@@ -148,7 +154,8 @@ public final class RenderResourceRegistry implements AutoCloseable {
             public long imageHandle(String resourceName) {
                 AllocatedHandle handle = requireHandle(resourceName);
                 if (handle.kind() != ResourceKind.IMAGE) {
-                    throw new IllegalArgumentException("Resource " + resourceName + " is not an image");
+                    throw new IllegalArgumentException(
+                            "Resource " + resourceName + " is not an image");
                 }
                 return handle.handle();
             }
@@ -161,7 +168,8 @@ public final class RenderResourceRegistry implements AutoCloseable {
             private AllocatedHandle requireHandle(String resourceName) {
                 AllocatedHandle handle = liveHandles.get(resourceName);
                 if (handle == null) {
-                    throw new IllegalStateException("Resource not allocated in registry: " + resourceName);
+                    throw new IllegalStateException(
+                            "Resource not allocated in registry: " + resourceName);
                 }
                 return handle;
             }

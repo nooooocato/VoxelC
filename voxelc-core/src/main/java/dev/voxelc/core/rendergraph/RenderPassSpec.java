@@ -10,20 +10,28 @@ import java.util.Objects;
  * Immutable declarative specification of a RenderGraph pass, including its execution primitive,
  * runtime skip predicate, push-constant binding, and GPU timestamp brackets.
  *
- * @param id                  globally unique pass identifier
- * @param stage               target {@link RenderStageId}
- * @param hookPoint           ordering hook ({@link HookPoint#BEFORE}, {@link HookPoint#REPLACE}, {@link HookPoint#AFTER})
- * @param priority            deterministic ordering priority
- * @param defaultPass         {@code true} for engine-default passes; {@code false} for Shader Pack hook passes
- * @param hasSideEffect       whether this pass anchors backward liveness pruning
- * @param dispatchRule        dispatch geometry rule
- * @param usages              declared resource reads and writes (coalesced before barrier planning/execution)
- * @param executionKind       low-level executor primitive ({@link ExecutionKind#COMPUTE}, {@link ExecutionKind#PRE_TRANSFER}, {@link ExecutionKind#PHASE2_TRANSFER})
- * @param condition           zero-allocation runtime execution predicate (defaults to {@link PassCondition#ALWAYS})
- * @param pushConstantBinding declarative push-constant payload selector (defaults to {@link PushConstantBinding#NONE})
- * @param computePassId       optional backing {@link ComputePassId} ({@code null} for transfer or custom passes)
- * @param timestampPass       optional single-pass {@link GpuPassId} timestamp bracket ({@code null} if unmeasured)
- * @param groupTimestampPass  optional multi-pass span {@link GpuPassId} timestamp bracket ({@code null} if none)
+ * @param id globally unique pass identifier
+ * @param stage target {@link RenderStageId}
+ * @param hookPoint ordering hook ({@link HookPoint#BEFORE}, {@link HookPoint#REPLACE}, {@link
+ *     HookPoint#AFTER})
+ * @param priority deterministic ordering priority
+ * @param defaultPass {@code true} for engine-default passes; {@code false} for Shader Pack hook
+ *     passes
+ * @param hasSideEffect whether this pass anchors backward liveness pruning
+ * @param dispatchRule dispatch geometry rule
+ * @param usages declared resource reads and writes (coalesced before barrier planning/execution)
+ * @param executionKind low-level executor primitive ({@link ExecutionKind#COMPUTE}, {@link
+ *     ExecutionKind#PRE_TRANSFER}, {@link ExecutionKind#PHASE2_TRANSFER})
+ * @param condition zero-allocation runtime execution predicate (defaults to {@link
+ *     PassCondition#ALWAYS})
+ * @param pushConstantBinding declarative push-constant payload selector (defaults to {@link
+ *     PushConstantBinding#NONE})
+ * @param computePassId optional backing {@link ComputePassId} ({@code null} for transfer or custom
+ *     passes)
+ * @param timestampPass optional single-pass {@link GpuPassId} timestamp bracket ({@code null} if
+ *     unmeasured)
+ * @param groupTimestampPass optional multi-pass span {@link GpuPassId} timestamp bracket ({@code
+ *     null} if none)
  */
 public record RenderPassSpec(
         String id,
@@ -39,8 +47,7 @@ public record RenderPassSpec(
         PushConstantBinding pushConstantBinding,
         ComputePassId computePassId,
         GpuPassId timestampPass,
-        GpuPassId groupTimestampPass
-) {
+        GpuPassId groupTimestampPass) {
 
     /** Executor dispatch primitive for a RenderGraph pass. */
     public enum ExecutionKind {
@@ -62,7 +69,10 @@ public record RenderPassSpec(
             this.hiZStage = hiZStage;
         }
 
-        /** @return Hi-Z merged SPD stage index ({@code 0} or {@code 1}), or {@code -1} if not a Hi-Z pass. */
+        /**
+         * @return Hi-Z merged SPD stage index ({@code 0} or {@code 1}), or {@code -1} if not a Hi-Z
+         *     pass.
+         */
         public int hiZStage() {
             return hiZStage;
         }
@@ -89,10 +99,22 @@ public record RenderPassSpec(
             boolean defaultPass,
             boolean hasSideEffect,
             DispatchRule dispatchRule,
-            List<ResourceUsage> usages
-    ) {
-        this(id, stage, hookPoint, priority, defaultPass, hasSideEffect, dispatchRule, usages,
-                ExecutionKind.COMPUTE, PassCondition.ALWAYS, PushConstantBinding.NONE, null, null, null);
+            List<ResourceUsage> usages) {
+        this(
+                id,
+                stage,
+                hookPoint,
+                priority,
+                defaultPass,
+                hasSideEffect,
+                dispatchRule,
+                usages,
+                ExecutionKind.COMPUTE,
+                PassCondition.ALWAYS,
+                PushConstantBinding.NONE,
+                null,
+                null,
+                null);
     }
 
     public RenderPassSpec {
@@ -106,7 +128,8 @@ public record RenderPassSpec(
         usages = List.copyOf(Objects.requireNonNull(usages, "usages"));
         Objects.requireNonNull(executionKind, "executionKind");
         condition = condition != null ? condition : PassCondition.ALWAYS;
-        pushConstantBinding = pushConstantBinding != null ? pushConstantBinding : PushConstantBinding.NONE;
+        pushConstantBinding =
+                pushConstantBinding != null ? pushConstantBinding : PushConstantBinding.NONE;
     }
 
     /** Returns all resource usages that perform a read (including {@code READ_WRITE_STORAGE}). */

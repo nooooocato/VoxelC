@@ -17,11 +17,11 @@ import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 
 /**
- * Stateful VRAM pressure, Schmidt-trigger watermark, Stream-1/P0 strip-and-rehydrate, and
- * 9-tier progressive eviction governor extracted from {@link VmaRegionArena}.
+ * Stateful VRAM pressure, Schmidt-trigger watermark, Stream-1/P0 strip-and-rehydrate, and 9-tier
+ * progressive eviction governor extracted from {@link VmaRegionArena}.
  *
- * <p>Operates strictly with zero per-frame heap allocations on the Render Thread over
- * {@link ArenaResidentTracker}'s flat SoA arrays and {@link SizeClassSlabAllocator} pools.
+ * <p>Operates strictly with zero per-frame heap allocations on the Render Thread over {@link
+ * ArenaResidentTracker}'s flat SoA arrays and {@link SizeClassSlabAllocator} pools.
  */
 final class ArenaPressureEvictionGovernor {
 
@@ -40,7 +40,8 @@ final class ArenaPressureEvictionGovernor {
     private final BitsetSlotAllocator biomePaletteSlotAllocator;
     private final BiomePaletteDedupIndex biomePaletteDedup;
 
-    private final QuarantineMetaBatchSorter immediateEvictMetaBatch = new QuarantineMetaBatchSorter(64);
+    private final QuarantineMetaBatchSorter immediateEvictMetaBatch =
+            new QuarantineMetaBatchSorter(64);
     private final int[] clockVictimScratch = new int[MAX_EVICTIONS_PER_ALLOC];
 
     private int pausedPoolsMask;
@@ -92,10 +93,12 @@ final class ArenaPressureEvictionGovernor {
     }
 
     boolean isGpuOccluded(int primarySlot, long frameIndex) {
-        return gpuVisibilityFeedbackActive && tracker.isGpuOccluded(
-                primarySlot, frameIndex,
-                VmaRegionArena.GPU_VIS_WARMUP_GRACE_FRAMES,
-                VmaRegionArena.GPU_VIS_OCCLUSION_GRACE_FRAMES);
+        return gpuVisibilityFeedbackActive
+                && tracker.isGpuOccluded(
+                        primarySlot,
+                        frameIndex,
+                        VmaRegionArena.GPU_VIS_WARMUP_GRACE_FRAMES,
+                        VmaRegionArena.GPU_VIS_OCCLUSION_GRACE_FRAMES);
     }
 
     void recordPausedReject() {
@@ -142,7 +145,8 @@ final class ArenaPressureEvictionGovernor {
 
     boolean shouldUseLightGridValve(int chebyshevDist) {
         return chebyshevDist > VmaRegionArena.LIGHT_GRID_VALVE_DISTANCE_CHUNKS
-                || poolUtilization(EvictionPoolKind.LIGHT_GRID_SLOT) >= VmaRegionArena.LIGHT_GRID_VALVE_OCCUPANCY;
+                || poolUtilization(EvictionPoolKind.LIGHT_GRID_SLOT)
+                        >= VmaRegionArena.LIGHT_GRID_VALVE_OCCUPANCY;
     }
 
     double maxPoolUtilization() {
@@ -177,9 +181,10 @@ final class ArenaPressureEvictionGovernor {
 
     boolean isHorizonAdmissionPaused() {
         updateAdmissionPressureState();
-        int horizonMask = (1 << EvictionPoolKind.SECTION_SLOT.ordinal())
-                | (1 << EvictionPoolKind.VOXEL_QUADS.ordinal())
-                | (1 << EvictionPoolKind.BIOME_PALETTE_SLOT.ordinal());
+        int horizonMask =
+                (1 << EvictionPoolKind.SECTION_SLOT.ordinal())
+                        | (1 << EvictionPoolKind.VOXEL_QUADS.ordinal())
+                        | (1 << EvictionPoolKind.BIOME_PALETTE_SLOT.ordinal());
         return (pausedPoolsMask & horizonMask) != 0;
     }
 
@@ -220,13 +225,16 @@ final class ArenaPressureEvictionGovernor {
 
     boolean needsProactivePressureRelief() {
         return isAdmissionPaused()
-                || (poolUtilization(EvictionPoolKind.GENERAL_QUADS) >= VmaRegionArena.STREAM1_STRIP_TRIGGER_UTIL
+                || (poolUtilization(EvictionPoolKind.GENERAL_QUADS)
+                                >= VmaRegionArena.STREAM1_STRIP_TRIGGER_UTIL
                         && tracker.lod12GeneralQuads() > 0);
     }
 
     int globalLod12GeneralQuota() {
-        int freeAboveLod0 = Math.max(0, generalQuadAllocator.capacity() - tracker.lod0GeneralQuads());
-        int dynamicShare = (int) Math.floor(freeAboveLod0 * VmaRegionArena.LOD12_GENERAL_QUOTA_FREE_RATIO);
+        int freeAboveLod0 =
+                Math.max(0, generalQuadAllocator.capacity() - tracker.lod0GeneralQuads());
+        int dynamicShare =
+                (int) Math.floor(freeAboveLod0 * VmaRegionArena.LOD12_GENERAL_QUOTA_FREE_RATIO);
         return Math.min(VmaRegionArena.LOD12_GENERAL_QUAD_CAP, dynamicShare);
     }
 
@@ -238,24 +246,35 @@ final class ArenaPressureEvictionGovernor {
     }
 
     int collectRehydratableStrippedSlots(int[] outSlots, boolean spyglassActive) {
-        return isStream1RehydrateEligible(spyglassActive) ? tracker.collectRehydratableStrippedSlots(outSlots) : 0;
+        return isStream1RehydrateEligible(spyglassActive)
+                ? tracker.collectRehydratableStrippedSlots(outSlots)
+                : 0;
     }
 
     String poolUtilizationSummary() {
-        return String.format(Locale.ROOT,
+        return String.format(
+                Locale.ROOT,
                 "sec=%.3f(%d/%d) vox=%.3f gen=%.3f lgt=%.3f(%d/%d) bio=%.3f def=%d lv=%d lg=%d fail[p=%d,v=%d(%d),g=%d(%d,f%d,L%d),a=%d]",
                 poolUtilization(EvictionPoolKind.SECTION_SLOT),
-                sectionSlotAllocator.capacity() - sectionSlotAllocator.freeSlots(), sectionSlotAllocator.capacity(),
+                sectionSlotAllocator.capacity() - sectionSlotAllocator.freeSlots(),
+                sectionSlotAllocator.capacity(),
                 poolUtilization(EvictionPoolKind.VOXEL_QUADS),
                 poolUtilization(EvictionPoolKind.GENERAL_QUADS),
                 poolUtilization(EvictionPoolKind.LIGHT_GRID_SLOT),
-                lightGridSlotAllocator.capacity() - lightGridSlotAllocator.freeSlots(), lightGridSlotAllocator.capacity(),
+                lightGridSlotAllocator.capacity() - lightGridSlotAllocator.freeSlots(),
+                lightGridSlotAllocator.capacity(),
                 poolUtilization(EvictionPoolKind.BIOME_PALETTE_SLOT),
                 arena.deferredFreePendingCount(),
                 voxelQuadAllocator.largestContiguousFreeBlock(),
                 generalQuadAllocator.largestContiguousFreeBlock(),
-                diagPausedRejects, diagVoxFails, diagLastFailVoxSlab,
-                diagGenFails, diagLastFailGenSlab, diagLastFailInFrustum, diagLastFailLod, diagAuxFails);
+                diagPausedRejects,
+                diagVoxFails,
+                diagLastFailVoxSlab,
+                diagGenFails,
+                diagLastFailGenSlab,
+                diagLastFailInFrustum,
+                diagLastFailLod,
+                diagAuxFails);
     }
 
     int stripLodGeneralQuadsInPlace(
@@ -275,11 +294,20 @@ final class ArenaPressureEvictionGovernor {
         long currentFrame = arena.currentFrameIndex();
 
         // Tier-A: free slotP0Count == 0 slabs whole, protecting P0 see-through glass.
-        int pickedA = tracker.selectLodGeneralStripVictims(
-                protectedKey, protectedShift, pinnedNodeKeys, pinnedCount, currentFrame,
-                gpuVisibilityFeedbackActive, VmaRegionArena.GPU_VIS_WARMUP_GRACE_FRAMES,
-                VmaRegionArena.GPU_VIS_OCCLUSION_GRACE_FRAMES,
-                inFrustumNodeFn, chebyshevDistFn, false, clockVictimScratch);
+        int pickedA =
+                tracker.selectLodGeneralStripVictims(
+                        protectedKey,
+                        protectedShift,
+                        pinnedNodeKeys,
+                        pinnedCount,
+                        currentFrame,
+                        gpuVisibilityFeedbackActive,
+                        VmaRegionArena.GPU_VIS_WARMUP_GRACE_FRAMES,
+                        VmaRegionArena.GPU_VIS_OCCLUSION_GRACE_FRAMES,
+                        inFrustumNodeFn,
+                        chebyshevDistFn,
+                        false,
+                        clockVictimScratch);
         for (int i = 0; i < pickedA && reclaimedQuads < targetQuads; i++) {
             long gain = stripWholeSlab(clockVictimScratch[i], immediateReclaim, inFrustumNodeFn);
             if (gain > 0L) {
@@ -293,11 +321,20 @@ final class ArenaPressureEvictionGovernor {
         if (reclaimedQuads < targetQuads
                 && genUtil >= VmaRegionArena.STREAM0_ONLY_ADMISSION_UTIL
                 && tracker.lod12GeneralQuads() > 0) {
-            int pickedB = tracker.selectLodGeneralStripVictims(
-                    protectedKey, protectedShift, pinnedNodeKeys, pinnedCount, currentFrame,
-                    gpuVisibilityFeedbackActive, VmaRegionArena.GPU_VIS_WARMUP_GRACE_FRAMES,
-                    VmaRegionArena.GPU_VIS_OCCLUSION_GRACE_FRAMES,
-                    inFrustumNodeFn, chebyshevDistFn, true, clockVictimScratch);
+            int pickedB =
+                    tracker.selectLodGeneralStripVictims(
+                            protectedKey,
+                            protectedShift,
+                            pinnedNodeKeys,
+                            pinnedCount,
+                            currentFrame,
+                            gpuVisibilityFeedbackActive,
+                            VmaRegionArena.GPU_VIS_WARMUP_GRACE_FRAMES,
+                            VmaRegionArena.GPU_VIS_OCCLUSION_GRACE_FRAMES,
+                            inFrustumNodeFn,
+                            chebyshevDistFn,
+                            true,
+                            clockVictimScratch);
             for (int i = 0; i < pickedB && reclaimedQuads < targetQuads; i++) {
                 int slot = clockVictimScratch[i];
                 int oldGenCount = tracker.generalCountAt(slot);
@@ -305,7 +342,9 @@ final class ArenaPressureEvictionGovernor {
                 if (oldGenCount <= 0) {
                     continue;
                 }
-                if (genUtil < VmaRegionArena.PRESSURE_HIGH_WATER && p0Count > 0 && p0Count < oldGenCount) {
+                if (genUtil < VmaRegionArena.PRESSURE_HIGH_WATER
+                        && p0Count > 0
+                        && p0Count < oldGenCount) {
                     long gain = compactSlotToP0Only(slot, oldGenCount, p0Count);
                     if (gain > 0L) {
                         reclaimedQuads += gain;
@@ -344,16 +383,26 @@ final class ArenaPressureEvictionGovernor {
             return 0L;
         }
         SectionMetaLayout.SectionMeta oldMeta = tracker.metaAtSlot(slot);
-        SectionMetaLayout.SectionMeta strippedMeta = oldMeta == null ? null : new SectionMetaLayout.SectionMeta(
-                oldMeta.sectionX(), oldMeta.sectionY(), oldMeta.sectionZ(),
-                oldMeta.voxelQuadOffset(), oldMeta.voxelQuadCount(),
-                0, 0,
-                oldMeta.packedModifyStamps(),
-                oldMeta.lodAndFlags() & ~SectionMetaLayout.FLAG_HAS_STREAM1_BOUNDS,
-                oldMeta.lightGridSlot(),
-                0, 0,
-                oldMeta.voxelDirEnd01(), oldMeta.voxelDirEnd23(), oldMeta.voxelDirEnd45(),
-                oldMeta.uniformLightAndReserved());
+        SectionMetaLayout.SectionMeta strippedMeta =
+                oldMeta == null
+                        ? null
+                        : new SectionMetaLayout.SectionMeta(
+                                oldMeta.sectionX(),
+                                oldMeta.sectionY(),
+                                oldMeta.sectionZ(),
+                                oldMeta.voxelQuadOffset(),
+                                oldMeta.voxelQuadCount(),
+                                0,
+                                0,
+                                oldMeta.packedModifyStamps(),
+                                oldMeta.lodAndFlags() & ~SectionMetaLayout.FLAG_HAS_STREAM1_BOUNDS,
+                                oldMeta.lightGridSlot(),
+                                0,
+                                0,
+                                oldMeta.voxelDirEnd01(),
+                                oldMeta.voxelDirEnd23(),
+                                oldMeta.voxelDirEnd45(),
+                                oldMeta.uniformLightAndReserved());
         if (strippedMeta != null) {
             poolWriter.writeSectionMeta(slot, strippedMeta);
         }
@@ -362,14 +411,23 @@ final class ArenaPressureEvictionGovernor {
         long nk = tracker.nodeKeyAtSlot(slot);
         boolean inFrustum = inFrustumNodeFn != null && inFrustumNodeFn.test(nk);
         long currentFrame = arena.currentFrameIndex();
-        boolean coldOutOfFrustum = !inFrustum
-                && (currentFrame - tracker.slotLastUsedFrame(slot)) >= VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES;
+        boolean coldOutOfFrustum =
+                !inFrustum
+                        && (currentFrame - tracker.slotLastUsedFrame(slot))
+                                >= VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES;
         if (immediateReclaim && coldOutOfFrustum) {
             generalQuadAllocator.free(oldGenOffset, oldGenCount);
         } else {
             deferredFreeRing.enqueue(
-                    -1, null, 0, 0, oldGenOffset, oldGenCount,
-                    VmaRegionArena.NO_LIGHT_GRID_SLOT, SectionMetaLayout.BIOME_PALETTE_SLOT_NONE, currentFrame);
+                    -1,
+                    null,
+                    0,
+                    0,
+                    oldGenOffset,
+                    oldGenCount,
+                    VmaRegionArena.NO_LIGHT_GRID_SLOT,
+                    SectionMetaLayout.BIOME_PALETTE_SLOT_NONE,
+                    currentFrame);
         }
         int slabGain = generalQuadAllocator.slabSizeFor(oldGenCount);
         return Math.max(oldGenCount, slabGain);
@@ -385,26 +443,43 @@ final class ArenaPressureEvictionGovernor {
             return 0L;
         }
         int oldGenOffset = tracker.generalOffsetAt(slot);
-        poolWriter.writeGeneralQuads(newGenOffset, ByteBuffer.wrap(p0Bytes).order(ByteOrder.LITTLE_ENDIAN));
+        poolWriter.writeGeneralQuads(
+                newGenOffset, ByteBuffer.wrap(p0Bytes).order(ByteOrder.LITTLE_ENDIAN));
         SectionMetaLayout.SectionMeta oldMeta = tracker.metaAtSlot(slot);
-        SectionMetaLayout.SectionMeta compactMeta = oldMeta == null ? null : new SectionMetaLayout.SectionMeta(
-                oldMeta.sectionX(), oldMeta.sectionY(), oldMeta.sectionZ(),
-                oldMeta.voxelQuadOffset(), oldMeta.voxelQuadCount(),
-                newGenOffset, p0Count,
-                oldMeta.packedModifyStamps(),
-                oldMeta.lodAndFlags() & ~SectionMetaLayout.FLAG_HAS_STREAM1_BOUNDS,
-                oldMeta.lightGridSlot(),
-                0, 0,
-                oldMeta.voxelDirEnd01(), oldMeta.voxelDirEnd23(), oldMeta.voxelDirEnd45(),
-                oldMeta.uniformLightAndReserved());
+        SectionMetaLayout.SectionMeta compactMeta =
+                oldMeta == null
+                        ? null
+                        : new SectionMetaLayout.SectionMeta(
+                                oldMeta.sectionX(),
+                                oldMeta.sectionY(),
+                                oldMeta.sectionZ(),
+                                oldMeta.voxelQuadOffset(),
+                                oldMeta.voxelQuadCount(),
+                                newGenOffset,
+                                p0Count,
+                                oldMeta.packedModifyStamps(),
+                                oldMeta.lodAndFlags() & ~SectionMetaLayout.FLAG_HAS_STREAM1_BOUNDS,
+                                oldMeta.lightGridSlot(),
+                                0,
+                                0,
+                                oldMeta.voxelDirEnd01(),
+                                oldMeta.voxelDirEnd23(),
+                                oldMeta.voxelDirEnd45(),
+                                oldMeta.uniformLightAndReserved());
         if (compactMeta != null) {
             poolWriter.writeSectionMeta(slot, compactMeta);
         }
         tracker.updateGeneralQuadsCompacted(slot, newGenOffset, p0Count, compactMeta);
         arena.decrementLogicalGeneralQuads(oldGenCount - p0Count);
         deferredFreeRing.enqueue(
-                -1, null, 0, 0, oldGenOffset, oldGenCount,
-                VmaRegionArena.NO_LIGHT_GRID_SLOT, SectionMetaLayout.BIOME_PALETTE_SLOT_NONE,
+                -1,
+                null,
+                0,
+                0,
+                oldGenOffset,
+                oldGenCount,
+                VmaRegionArena.NO_LIGHT_GRID_SLOT,
+                SectionMetaLayout.BIOME_PALETTE_SLOT_NONE,
                 arena.currentFrameIndex());
         int oldSlab = generalQuadAllocator.slabSizeFor(oldGenCount);
         int newSlab = generalQuadAllocator.slabSizeFor(p0Count);
@@ -443,18 +518,29 @@ final class ArenaPressureEvictionGovernor {
         // FR-2b.3: Strip LOD >= 1 Stream-1 proxies in-place STRICTLY BEFORE any LOD 0 eviction!
         if (poolKind == EvictionPoolKind.GENERAL_QUADS && tracker.lod12GeneralQuads() > 0) {
             int neededSlabFirst = neededSlabForPool(poolKind, requestedCount);
-            LongPredicate nodeFrustum = inFrustumFn != null
-                    ? nk -> inFrustumFn.test(new SectionKey(
-                            PackedNodeKey.originSectionX(nk),
-                            PackedNodeKey.originSectionY(nk),
-                            PackedNodeKey.originSectionZ(nk)))
-                    : null;
-            SectionCoordToInt primDist = chebyshevDistFn != null
-                    ? (sx, sy, sz) -> chebyshevDistFn.applyAsInt(new SectionKey(sx, sy, sz))
-                    : null;
-            int stripped = stripLodGeneralQuadsInPlace(
-                    Math.max(neededSlabFirst * 2, requestedCount), true, protectedKey, -1,
-                    pinnedNodeKeys, pinnedCount, nodeFrustum, primDist);
+            LongPredicate nodeFrustum =
+                    inFrustumFn != null
+                            ? nk ->
+                                    inFrustumFn.test(
+                                            new SectionKey(
+                                                    PackedNodeKey.originSectionX(nk),
+                                                    PackedNodeKey.originSectionY(nk),
+                                                    PackedNodeKey.originSectionZ(nk)))
+                            : null;
+            SectionCoordToInt primDist =
+                    chebyshevDistFn != null
+                            ? (sx, sy, sz) -> chebyshevDistFn.applyAsInt(new SectionKey(sx, sy, sz))
+                            : null;
+            int stripped =
+                    stripLodGeneralQuadsInPlace(
+                            Math.max(neededSlabFirst * 2, requestedCount),
+                            true,
+                            protectedKey,
+                            -1,
+                            pinnedNodeKeys,
+                            pinnedCount,
+                            nodeFrustum,
+                            primDist);
             if (stripped > 0) {
                 offset = tryAllocateFromPoolOrEmpty(poolKind, requestedCount);
                 if (offset >= 0) {
@@ -469,24 +555,47 @@ final class ArenaPressureEvictionGovernor {
         int effectiveFree = Math.max(0, poolFreeSlots(poolKind));
         int targetGather = neededSlab > 1 ? Math.min(poolCap, neededSlab * 4) : neededSlab;
         int deficit = Math.max(targetGather, neededSlab - effectiveFree);
-        int picked = tracker.selectClockEvictionSlots(
-                contributionFn, protectedKey, pinnedNodeKeys, pinnedCount, incomingLod,
-                currentFrame, VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES,
-                deficit, inFrustumFn, chebyshevDistFn, clockVictimScratch);
+        int picked =
+                tracker.selectClockEvictionSlots(
+                        contributionFn,
+                        protectedKey,
+                        pinnedNodeKeys,
+                        pinnedCount,
+                        incomingLod,
+                        currentFrame,
+                        VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES,
+                        deficit,
+                        inFrustumFn,
+                        chebyshevDistFn,
+                        clockVictimScratch);
         if (picked <= 0 && targetGather > neededSlab) {
             deficit = Math.max(neededSlab, neededSlab - effectiveFree);
-            picked = tracker.selectClockEvictionSlots(
-                    contributionFn, protectedKey, pinnedNodeKeys, pinnedCount, incomingLod,
-                    currentFrame, VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES,
-                    deficit, inFrustumFn, chebyshevDistFn, clockVictimScratch);
+            picked =
+                    tracker.selectClockEvictionSlots(
+                            contributionFn,
+                            protectedKey,
+                            pinnedNodeKeys,
+                            pinnedCount,
+                            incomingLod,
+                            currentFrame,
+                            VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES,
+                            deficit,
+                            inFrustumFn,
+                            chebyshevDistFn,
+                            clockVictimScratch);
         }
         if (picked > 0) {
             immediateEvictMetaBatch.clear();
             for (int i = 0; i < picked; i++) {
                 int victimSlot = clockVictimScratch[i];
                 boolean wasLod0 = isSlotLodZero(victimSlot);
-                int mergedSpan = arena.evictSlotInternal(
-                        victimSlot, poolKind, true, EvictionReason.PRESSURE, immediateEvictMetaBatch);
+                int mergedSpan =
+                        arena.evictSlotInternal(
+                                victimSlot,
+                                poolKind,
+                                true,
+                                EvictionReason.PRESSURE,
+                                immediateEvictMetaBatch);
                 if (mergedSpan >= 0 && wasLod0) {
                     diagLod0PressureEvictions++;
                 }
@@ -505,31 +614,66 @@ final class ArenaPressureEvictionGovernor {
             }
         }
         SizeClassSlabAllocator quadAlloc = slabAllocatorForQuadPool(poolKind);
-        int blockPow2 = neededSlab <= 0 ? 0
-                : (Integer.bitCount(neededSlab) == 1 ? neededSlab : Integer.highestOneBit(neededSlab) << 1);
+        int blockPow2 =
+                neededSlab <= 0
+                        ? 0
+                        : (Integer.bitCount(neededSlab) == 1
+                                ? neededSlab
+                                : Integer.highestOneBit(neededSlab) << 1);
         if (quadAlloc != null && blockPow2 > quadAlloc.minSlabQuads() && blockPow2 <= poolCap) {
             SectionCoordPredicate safeInFrustum =
-                    (sx, sy, sz) -> inFrustumFn != null && inFrustumFn.test(new SectionKey(sx, sy, sz));
-            int buddyCount = tracker.selectBuddyBlockEvictionSlots(
-                    poolKind == EvictionPoolKind.GENERAL_QUADS,
-                    quadAlloc, blockPow2, deferredFreeRing,
-                    protectedKey, pinnedNodeKeys, pinnedCount, incomingLod,
-                    currentFrame, VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES, false, safeInFrustum);
-            if (buddyCount == 0 && incomingLod == 0
-                    && inFrustumFn != null && protectedKey != null && inFrustumFn.test(protectedKey)) {
-                buddyCount = tracker.selectBuddyBlockEvictionSlots(
-                        poolKind == EvictionPoolKind.GENERAL_QUADS,
-                        quadAlloc, blockPow2, deferredFreeRing,
-                        protectedKey, pinnedNodeKeys, pinnedCount, incomingLod,
-                        currentFrame, VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES,
-                        true, false, safeInFrustum);
-                if (buddyCount == 0 && blockPow2 >= quadAlloc.minSlabQuads() * 4) {
-                    buddyCount = tracker.selectBuddyBlockEvictionSlots(
+                    (sx, sy, sz) ->
+                            inFrustumFn != null && inFrustumFn.test(new SectionKey(sx, sy, sz));
+            int buddyCount =
+                    tracker.selectBuddyBlockEvictionSlots(
                             poolKind == EvictionPoolKind.GENERAL_QUADS,
-                            quadAlloc, blockPow2, deferredFreeRing,
-                            protectedKey, pinnedNodeKeys, pinnedCount, incomingLod,
-                            currentFrame, VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES,
-                            true, true, safeInFrustum);
+                            quadAlloc,
+                            blockPow2,
+                            deferredFreeRing,
+                            protectedKey,
+                            pinnedNodeKeys,
+                            pinnedCount,
+                            incomingLod,
+                            currentFrame,
+                            VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES,
+                            false,
+                            safeInFrustum);
+            if (buddyCount == 0
+                    && incomingLod == 0
+                    && inFrustumFn != null
+                    && protectedKey != null
+                    && inFrustumFn.test(protectedKey)) {
+                buddyCount =
+                        tracker.selectBuddyBlockEvictionSlots(
+                                poolKind == EvictionPoolKind.GENERAL_QUADS,
+                                quadAlloc,
+                                blockPow2,
+                                deferredFreeRing,
+                                protectedKey,
+                                pinnedNodeKeys,
+                                pinnedCount,
+                                incomingLod,
+                                currentFrame,
+                                VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES,
+                                true,
+                                false,
+                                safeInFrustum);
+                if (buddyCount == 0 && blockPow2 >= quadAlloc.minSlabQuads() * 4) {
+                    buddyCount =
+                            tracker.selectBuddyBlockEvictionSlots(
+                                    poolKind == EvictionPoolKind.GENERAL_QUADS,
+                                    quadAlloc,
+                                    blockPow2,
+                                    deferredFreeRing,
+                                    protectedKey,
+                                    pinnedNodeKeys,
+                                    pinnedCount,
+                                    incomingLod,
+                                    currentFrame,
+                                    VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES,
+                                    true,
+                                    true,
+                                    safeInFrustum);
                 }
             }
             if (buddyCount > 0) {
@@ -539,7 +683,12 @@ final class ArenaPressureEvictionGovernor {
                     int victimSlot = victims[i];
                     boolean wasLod0 = isSlotLodZero(victimSlot);
                     if (arena.evictSlotInternal(
-                            victimSlot, poolKind, true, EvictionReason.PRESSURE, immediateEvictMetaBatch) >= 0
+                                            victimSlot,
+                                            poolKind,
+                                            true,
+                                            EvictionReason.PRESSURE,
+                                            immediateEvictMetaBatch)
+                                    >= 0
                             && wasLod0) {
                         diagLod0PressureEvictions++;
                     }
@@ -564,14 +713,22 @@ final class ArenaPressureEvictionGovernor {
         SectionCoordToInt safeDist = chebyshevDistFn != null ? chebyshevDistFn : (_, _, _) -> 0;
         // FR-2b.3: At GENERAL_QUADS >= 72%, run in-place Stream-1-only strip across LOD >= 1
         // strictly BEFORE Tier 2-3 (out-of-frustum LOD 0) eviction and BEFORE admission pauses!
-        if (poolUtilization(EvictionPoolKind.GENERAL_QUADS) >= VmaRegionArena.STREAM1_STRIP_TRIGGER_UTIL
+        if (poolUtilization(EvictionPoolKind.GENERAL_QUADS)
+                        >= VmaRegionArena.STREAM1_STRIP_TRIGGER_UTIL
                 && tracker.lod12GeneralQuads() > 0) {
             int genCap = poolCapacity(EvictionPoolKind.GENERAL_QUADS);
-            int stripTarget = Math.max(1, (int) Math.ceil(
-                    (poolUtilization(EvictionPoolKind.GENERAL_QUADS) - VmaRegionArena.STREAM1_REHYDRATE_LOW_WATER)
-                            * genCap));
-            int stripped = stripLodGeneralQuadsInPlace(
-                    stripTarget, false, null, -1, null, 0, safeFrustum, safeDist);
+            int stripTarget =
+                    Math.max(
+                            1,
+                            (int)
+                                    Math.ceil(
+                                            (poolUtilization(EvictionPoolKind.GENERAL_QUADS)
+                                                            - VmaRegionArena
+                                                                    .STREAM1_REHYDRATE_LOW_WATER)
+                                                    * genCap));
+            int stripped =
+                    stripLodGeneralQuadsInPlace(
+                            stripTarget, false, null, -1, null, 0, safeFrustum, safeDist);
             if (stripped > 0 && !isAdmissionPaused()) {
                 return stripped;
             }
@@ -581,61 +738,97 @@ final class ArenaPressureEvictionGovernor {
         }
         EvictionPoolKind targetPool = mostPressuredPausedPool();
         int cap = poolCapacity(targetPool);
-        int rawDeficit = Math.max(1, (int) Math.ceil(
-                (poolUtilization(targetPool) - VmaRegionArena.PRESSURE_LOW_WATER) * cap));
-        long pendingUnits = deferredFreeRing.pendingPoolUnits(
-                targetPool, voxelQuadAllocator, generalQuadAllocator,
-                VmaRegionArena.NO_LIGHT_GRID_SLOT, SectionMetaLayout.BIOME_PALETTE_SLOT_NONE);
+        int rawDeficit =
+                Math.max(
+                        1,
+                        (int)
+                                Math.ceil(
+                                        (poolUtilization(targetPool)
+                                                        - VmaRegionArena.PRESSURE_LOW_WATER)
+                                                * cap));
+        long pendingUnits =
+                deferredFreeRing.pendingPoolUnits(
+                        targetPool,
+                        voxelQuadAllocator,
+                        generalQuadAllocator,
+                        VmaRegionArena.NO_LIGHT_GRID_SLOT,
+                        SectionMetaLayout.BIOME_PALETTE_SLOT_NONE);
         long deficit = rawDeficit - pendingUnits;
         if (deficit <= 0L) {
             return 0;
         }
         IntUnaryOperator contrib = contributionFnForPool(targetPool);
         LongPredicate allowInFrustum = nk -> false;
-        LongPredicate nearGuardOrInFrustum = nk -> safeFrustum.test(nk)
-                || safeDist.applyAsInt(
-                        PackedNodeKey.originSectionX(nk),
-                        PackedNodeKey.originSectionY(nk),
-                        PackedNodeKey.originSectionZ(nk)) <= 12;
-        LongPredicate nearChamberGuard = nk -> safeDist.applyAsInt(
-                PackedNodeKey.originSectionX(nk),
-                PackedNodeKey.originSectionY(nk),
-                PackedNodeKey.originSectionZ(nk)) <= 2;
+        LongPredicate nearGuardOrInFrustum =
+                nk ->
+                        safeFrustum.test(nk)
+                                || safeDist.applyAsInt(
+                                                PackedNodeKey.originSectionX(nk),
+                                                PackedNodeKey.originSectionY(nk),
+                                                PackedNodeKey.originSectionZ(nk))
+                                        <= 12;
+        LongPredicate nearChamberGuard =
+                nk ->
+                        safeDist.applyAsInt(
+                                        PackedNodeKey.originSectionX(nk),
+                                        PackedNodeKey.originSectionY(nk),
+                                        PackedNodeKey.originSectionZ(nk))
+                                <= 2;
 
         long currentFrame = arena.currentFrameIndex();
         int evicted = 0;
         long reclaimedUnits = 0L;
-        for (int tier = 0; tier < 9 && evicted < maxVictimSections && reclaimedUnits < deficit; tier++) {
+        for (int tier = 0;
+                tier < 9 && evicted < maxVictimSections && reclaimedUnits < deficit;
+                tier++) {
             boolean requireGpuOccluded = (tier == 4 || tier == 5);
             if (requireGpuOccluded && !gpuVisibilityFeedbackActive) {
                 continue;
             }
             int tierLod = (tier <= 1 || tier == 4 || tier == 6) ? 1 : 0;
-            long tierMinIdle = (tier == 0 || tier == 2 || tier == 7)
-                    ? VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES : 0L;
-            LongPredicate tierFrustum = switch (tier) {
-                case 2, 3 -> nearGuardOrInFrustum;
-                case 4, 6 -> allowInFrustum;
-                case 5 -> nearChamberGuard;
-                default -> safeFrustum;
-            };
+            long tierMinIdle =
+                    (tier == 0 || tier == 2 || tier == 7)
+                            ? VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES
+                            : 0L;
+            LongPredicate tierFrustum =
+                    switch (tier) {
+                        case 2, 3 -> nearGuardOrInFrustum;
+                        case 4, 6 -> allowInFrustum;
+                        case 5 -> nearChamberGuard;
+                        default -> safeFrustum;
+                    };
             while (evicted < maxVictimSections && reclaimedUnits < deficit) {
                 int remainingDeficit = (int) Math.min(Integer.MAX_VALUE, deficit - reclaimedUnits);
-                int picked = tracker.selectClockEvictionSlots(
-                        contrib, null, -1, null, 0, tierLod, currentFrame, tierMinIdle,
-                        remainingDeficit, false, requireGpuOccluded,
-                        VmaRegionArena.GPU_VIS_WARMUP_GRACE_FRAMES,
-                        VmaRegionArena.GPU_VIS_OCCLUSION_GRACE_FRAMES,
-                        tierFrustum, safeDist, clockVictimScratch);
+                int picked =
+                        tracker.selectClockEvictionSlots(
+                                contrib,
+                                null,
+                                -1,
+                                null,
+                                0,
+                                tierLod,
+                                currentFrame,
+                                tierMinIdle,
+                                remainingDeficit,
+                                false,
+                                requireGpuOccluded,
+                                VmaRegionArena.GPU_VIS_WARMUP_GRACE_FRAMES,
+                                VmaRegionArena.GPU_VIS_OCCLUSION_GRACE_FRAMES,
+                                tierFrustum,
+                                safeDist,
+                                clockVictimScratch);
                 if (picked <= 0) {
                     break;
                 }
                 int evictedThisPass = 0;
-                for (int i = 0; i < picked && evicted < maxVictimSections && reclaimedUnits < deficit; i++) {
+                for (int i = 0;
+                        i < picked && evicted < maxVictimSections && reclaimedUnits < deficit;
+                        i++) {
                     int slot = clockVictimScratch[i];
                     int slotContrib = contrib.applyAsInt(slot);
                     boolean wasLod0 = isSlotLodZero(slot);
-                    if (arena.evictSlotInternal(slot, null, false, EvictionReason.PRESSURE, null) >= 0) {
+                    if (arena.evictSlotInternal(slot, null, false, EvictionReason.PRESSURE, null)
+                            >= 0) {
                         if (wasLod0) {
                             diagLod0PressureEvictions++;
                         }
@@ -654,21 +847,40 @@ final class ArenaPressureEvictionGovernor {
             double curUtil = poolUtilization(targetPool);
             if (curUtil >= VmaRegionArena.PRESSURE_HIGH_WATER) {
                 int emergencyDeficit = Math.max(1, (int) Math.ceil((curUtil - 0.82) * cap));
-                SectionCoordPredicate protectNearOnly = (sx, sy, sz) -> safeDist.applyAsInt(sx, sy, sz) <= 16;
+                SectionCoordPredicate protectNearOnly =
+                        (sx, sy, sz) -> safeDist.applyAsInt(sx, sy, sz) <= 16;
                 while (evicted < maxVictimSections && reclaimedUnits < emergencyDeficit) {
-                    int remaining = (int) Math.min(Integer.MAX_VALUE, emergencyDeficit - reclaimedUnits);
-                    int picked = tracker.selectClockEvictionSlots(
-                            contrib, null, null, 0, 0, currentFrame, 0L,
-                            remaining, false, protectNearOnly, safeDist, clockVictimScratch);
+                    int remaining =
+                            (int) Math.min(Integer.MAX_VALUE, emergencyDeficit - reclaimedUnits);
+                    int picked =
+                            tracker.selectClockEvictionSlots(
+                                    contrib,
+                                    null,
+                                    null,
+                                    0,
+                                    0,
+                                    currentFrame,
+                                    0L,
+                                    remaining,
+                                    false,
+                                    protectNearOnly,
+                                    safeDist,
+                                    clockVictimScratch);
                     if (picked <= 0) {
                         break;
                     }
                     int evictedThisPass = 0;
-                    for (int i = 0; i < picked && evicted < maxVictimSections && reclaimedUnits < emergencyDeficit; i++) {
+                    for (int i = 0;
+                            i < picked
+                                    && evicted < maxVictimSections
+                                    && reclaimedUnits < emergencyDeficit;
+                            i++) {
                         int slot = clockVictimScratch[i];
                         int slotContrib = contrib.applyAsInt(slot);
                         boolean wasLod0 = isSlotLodZero(slot);
-                        if (arena.evictSlotInternal(slot, null, false, EvictionReason.PRESSURE, null) >= 0) {
+                        if (arena.evictSlotInternal(
+                                        slot, null, false, EvictionReason.PRESSURE, null)
+                                >= 0) {
                             if (wasLod0) {
                                 diagLod0PressureEvictions++;
                             }
@@ -691,8 +903,8 @@ final class ArenaPressureEvictionGovernor {
 
     /**
      * Evicts farthest/out-of-frustum retained {@code L0_LIVE} sections beyond {@code liveRdDist}
-     * once pool pressure reaches {@link VmaRegionArena#PRESSURE_LOW_WATER} ({@code 75%}),
-     * keeping in-RD {@code L0_LIVE} and all {@code HORIZON_STATIC}/{@code SUPER} tiers intact.
+     * once pool pressure reaches {@link VmaRegionArena#PRESSURE_LOW_WATER} ({@code 75%}), keeping
+     * in-RD {@code L0_LIVE} and all {@code HORIZON_STATIC}/{@code SUPER} tiers intact.
      */
     int evictRetainedLod0UnderPressure(
             long frameIndex,
@@ -710,10 +922,15 @@ final class ArenaPressureEvictionGovernor {
             return 0;
         }
         int cap = poolCapacity(targetPool);
-        int rawDeficit = Math.max(1, (int) Math.ceil((util - RETAINED_LOD0_RELIEF_TARGET_UTIL) * cap));
-        long pendingUnits = deferredFreeRing.pendingPoolUnits(
-                targetPool, voxelQuadAllocator, generalQuadAllocator,
-                VmaRegionArena.NO_LIGHT_GRID_SLOT, SectionMetaLayout.BIOME_PALETTE_SLOT_NONE);
+        int rawDeficit =
+                Math.max(1, (int) Math.ceil((util - RETAINED_LOD0_RELIEF_TARGET_UTIL) * cap));
+        long pendingUnits =
+                deferredFreeRing.pendingPoolUnits(
+                        targetPool,
+                        voxelQuadAllocator,
+                        generalQuadAllocator,
+                        VmaRegionArena.NO_LIGHT_GRID_SLOT,
+                        SectionMetaLayout.BIOME_PALETTE_SLOT_NONE);
         long deficit = rawDeficit - pendingUnits;
         if (deficit <= 0L) {
             return 0;
@@ -725,16 +942,25 @@ final class ArenaPressureEvictionGovernor {
         int evicted = 0;
         long reclaimedUnits = 0L;
         while (evicted < maxVictimSections && reclaimedUnits < deficit) {
-            int picked = tracker.selectRetainedLod0PressureVictims(
-                    contrib, liveRdDist, currentFrame, safeFrustum, safeDist, clockVictimScratch);
+            int picked =
+                    tracker.selectRetainedLod0PressureVictims(
+                            contrib,
+                            liveRdDist,
+                            currentFrame,
+                            safeFrustum,
+                            safeDist,
+                            clockVictimScratch);
             if (picked <= 0) {
                 break;
             }
             int evictedThisPass = 0;
-            for (int i = 0; i < picked && evicted < maxVictimSections && reclaimedUnits < deficit; i++) {
+            for (int i = 0;
+                    i < picked && evicted < maxVictimSections && reclaimedUnits < deficit;
+                    i++) {
                 int slot = clockVictimScratch[i];
                 int slotContrib = contrib.applyAsInt(slot);
-                if (arena.evictSlotInternal(slot, null, false, EvictionReason.RETENTION_SWEEP, null) >= 0) {
+                if (arena.evictSlotInternal(slot, null, false, EvictionReason.RETENTION_SWEEP, null)
+                        >= 0) {
                     evicted++;
                     evictedThisPass++;
                     reclaimedUnits += Math.max(0, slotContrib);
@@ -785,25 +1011,36 @@ final class ArenaPressureEvictionGovernor {
         return switch (poolKind) {
             case SECTION_SLOT -> slot -> 1 + tracker.continuationSlots(slot).length;
             case VOXEL_QUADS -> slot -> voxelQuadAllocator.slabSizeFor(tracker.voxelCountAt(slot));
-            case GENERAL_QUADS -> slot -> generalQuadAllocator.slabSizeFor(tracker.generalCountAt(slot));
-            case LIGHT_GRID_SLOT -> slot -> {
-                SectionMetaLayout.SectionMeta m = tracker.metaAtSlot(slot);
-                return (m != null && m.lightGridSlot() != VmaRegionArena.NO_LIGHT_GRID_SLOT) ? 1 : 0;
-            };
-            case BIOME_PALETTE_SLOT -> slot -> {
-                SectionMetaLayout.SectionMeta m = tracker.metaAtSlot(slot);
-                if (m == null) {
-                    return 0;
-                }
-                int bSlot = SectionMetaLayout.unpackBiomePaletteSlot(m.uniformLightAndReserved());
-                return (bSlot != SectionMetaLayout.BIOME_PALETTE_SLOT_NONE
-                        && biomePaletteDedup.willReclaimOnRelease(bSlot)) ? 1 : 0;
-            };
+            case GENERAL_QUADS ->
+                    slot -> generalQuadAllocator.slabSizeFor(tracker.generalCountAt(slot));
+            case LIGHT_GRID_SLOT ->
+                    slot -> {
+                        SectionMetaLayout.SectionMeta m = tracker.metaAtSlot(slot);
+                        return (m != null && m.lightGridSlot() != VmaRegionArena.NO_LIGHT_GRID_SLOT)
+                                ? 1
+                                : 0;
+                    };
+            case BIOME_PALETTE_SLOT ->
+                    slot -> {
+                        SectionMetaLayout.SectionMeta m = tracker.metaAtSlot(slot);
+                        if (m == null) {
+                            return 0;
+                        }
+                        int bSlot =
+                                SectionMetaLayout.unpackBiomePaletteSlot(
+                                        m.uniformLightAndReserved());
+                        return (bSlot != SectionMetaLayout.BIOME_PALETTE_SLOT_NONE
+                                        && biomePaletteDedup.willReclaimOnRelease(bSlot))
+                                ? 1
+                                : 0;
+                    };
         };
     }
 
     private int tryAllocateFromPoolOrEmpty(EvictionPoolKind kind, int req) {
-        if (req <= 0 && (kind == EvictionPoolKind.VOXEL_QUADS || kind == EvictionPoolKind.GENERAL_QUADS)) {
+        if (req <= 0
+                && (kind == EvictionPoolKind.VOXEL_QUADS
+                        || kind == EvictionPoolKind.GENERAL_QUADS)) {
             return 0;
         }
         return switch (kind) {

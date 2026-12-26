@@ -19,11 +19,17 @@ import java.util.concurrent.atomic.AtomicLongArray;
 public final class PyramidPageRecord {
 
     public static final int QUADRANT_COUNT = 4;
-    /** Initial unknown 32-bit vertical {@code ny in [-16..+15]} occupancy mask for {@code LOD 2..4} pages. */
+
+    /**
+     * Initial unknown 32-bit vertical {@code ny in [-16..+15]} occupancy mask for {@code LOD 2..4}
+     * pages.
+     */
     public static final int UNKNOWN_NON_EMPTY_NY_MASK = 0xFFFF_FFFF;
-    private static final int[] INITIAL_NON_EMPTY_NY_MASKS = new int[]{
-            UNKNOWN_NON_EMPTY_NY_MASK, UNKNOWN_NON_EMPTY_NY_MASK, UNKNOWN_NON_EMPTY_NY_MASK
-    };
+
+    private static final int[] INITIAL_NON_EMPTY_NY_MASKS =
+            new int[] {
+                UNKNOWN_NON_EMPTY_NY_MASK, UNKNOWN_NON_EMPTY_NY_MASK, UNKNOWN_NON_EMPTY_NY_MASK
+            };
 
     public record SectionLodKey(long sectionKey, byte lodLevel) {
         public SectionLodKey {
@@ -37,24 +43,40 @@ public final class PyramidPageRecord {
         public final int regionX;
         public final int regionZ;
         public final long regionKey;
-        public final ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> byKey = new ConcurrentHashMap<>();
-        public final ConcurrentHashMap<Long, ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry>> byColumn =
+        public final ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> byKey =
                 new ConcurrentHashMap<>();
+        public final ConcurrentHashMap<
+                        Long, ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry>>
+                byColumn = new ConcurrentHashMap<>();
         public final ConcurrentHashMap<Long, VclodCodec.RegionEntry> folded2mByKey =
                 new ConcurrentHashMap<>();
         public final PrimitiveLongObjectMap<VclodCodec.RegionEntry> fastByPackedKey =
                 new PrimitiveLongObjectMap<>();
         public final PrimitiveLongObjectMap<VclodCodec.RegionEntry> fastFolded2mByKey =
                 new PrimitiveLongObjectMap<>();
-        /** Exact per-column 64-bit occupancy mask of renderable {@code LOD 1} sections for {@code sy in [-4..59]}. */
+
+        /**
+         * Exact per-column 64-bit occupancy mask of renderable {@code LOD 1} sections for {@code sy
+         * in [-4..59]}.
+         */
         public final AtomicLongArray columnNonEmptyLod1SyMask = new AtomicLongArray(64);
+
         public volatile boolean hasOutOfRangeSyLod1;
         public volatile long populatedColMask64;
         public volatile long populatedLod1ColMask64;
-        /** Exact 64-bit mask of columns containing >= 1 renderable {@code fine1m} ({@code L1_1M}) section in RAM. */
+
+        /**
+         * Exact 64-bit mask of columns containing >= 1 renderable {@code fine1m} ({@code L1_1M})
+         * section in RAM.
+         */
         public volatile long populatedFine1mColMask64;
-        /** Exact 64-bit mask of non-tombstone {@code LOD 1} columns persisted on disk (survives clean-RAM eviction). */
+
+        /**
+         * Exact 64-bit mask of non-tombstone {@code LOD 1} columns persisted on disk (survives
+         * clean-RAM eviction).
+         */
         public volatile long persistedLod1ColMask64;
+
         public volatile boolean persistedLod1ColMaskKnown;
         public volatile boolean dirty;
         public int dirtyLodMask;
@@ -68,7 +90,11 @@ public final class PyramidPageRecord {
         public volatile boolean fullLod1InRam;
         public volatile boolean hasSyncEdit;
         public volatile long lastFlushedDiskBytes;
-        /** Highest {@code ramMutationSeq} at which a brand-new unpersisted quadrant or column was staged. */
+
+        /**
+         * Highest {@code ramMutationSeq} at which a brand-new unpersisted quadrant or column was
+         * staged.
+         */
         public volatile long newUnpersistedSeq;
 
         public QuadrantData(int quadrantIndex, int regionX, int regionZ) {
@@ -104,13 +130,19 @@ public final class PyramidPageRecord {
             newUnpersistedSeq = 0L;
         }
 
-        /** Packs canonical 55-bit section key and 3-bit LOD level into one collision-free primitive {@code long}. */
+        /**
+         * Packs canonical 55-bit section key and 3-bit LOD level into one collision-free primitive
+         * {@code long}.
+         */
         public static long packSectionLodKey(long canonicalSectionKey, byte lodLevel) {
             return (PackedNodeKey.stripTier(canonicalSectionKey) & 0x007F_FFFF_FFFF_FFFFL)
                     | (((long) (lodLevel & 0x7)) << 56);
         }
 
-        /** Returns the 1-bit mask inside {@link #populatedColMask64} for chunk {@code (chunkX, chunkZ)}. */
+        /**
+         * Returns the 1-bit mask inside {@link #populatedColMask64} for chunk {@code (chunkX,
+         * chunkZ)}.
+         */
         public static long colMaskBit(int chunkX, int chunkZ) {
             return 1L << (((chunkZ & 7) << 3) | (chunkX & 7));
         }
@@ -125,13 +157,21 @@ public final class PyramidPageRecord {
             return (populatedLod1ColMask64 & colMaskBit(chunkX, chunkZ)) != 0L;
         }
 
-        /** Wait-free O(1) check whether column {@code (chunkX, chunkZ)} is known persisted on disk (survives clean-RAM trim). */
+        /**
+         * Wait-free O(1) check whether column {@code (chunkX, chunkZ)} is known persisted on disk
+         * (survives clean-RAM trim).
+         */
         public boolean isKnownPersistedLod1Column(int chunkX, int chunkZ) {
-            return persistedLod1ColMaskKnown && (persistedLod1ColMask64 & colMaskBit(chunkX, chunkZ)) != 0L;
+            return persistedLod1ColMaskKnown
+                    && (persistedLod1ColMask64 & colMaskBit(chunkX, chunkZ)) != 0L;
         }
 
-        /** Wait-free, zero-allocation O(1) exact renderable {@code fine1m} ({@code L1_1M}) presence test in RAM. */
-        public boolean hasRenderableFine1mSection(int chunkX, int chunkZ, long canonicalSectionKey) {
+        /**
+         * Wait-free, zero-allocation O(1) exact renderable {@code fine1m} ({@code L1_1M}) presence
+         * test in RAM.
+         */
+        public boolean hasRenderableFine1mSection(
+                int chunkX, int chunkZ, long canonicalSectionKey) {
             return (populatedFine1mColMask64 & colMaskBit(chunkX, chunkZ)) != 0L
                     && findFolded2mFast(canonicalSectionKey) != null;
         }
@@ -149,9 +189,14 @@ public final class PyramidPageRecord {
             return (columnNonEmptyLod1SyMask.getAcquire(colIdx) & (1L << syIdx)) != 0L;
         }
 
-        /** Wait-free O(1) vertical-slice {@code [minSyInclusive, maxSyExclusive)} renderable {@code LOD 1} test. */
-        public boolean mayHaveRenderableLod1InYRange(int chunkX, int chunkZ, int minSyInclusive, int maxSyExclusive) {
-            if (minSyInclusive >= maxSyExclusive || (populatedLod1ColMask64 & colMaskBit(chunkX, chunkZ)) == 0L) {
+        /**
+         * Wait-free O(1) vertical-slice {@code [minSyInclusive, maxSyExclusive)} renderable {@code
+         * LOD 1} test.
+         */
+        public boolean mayHaveRenderableLod1InYRange(
+                int chunkX, int chunkZ, int minSyInclusive, int maxSyExclusive) {
+            if (minSyInclusive >= maxSyExclusive
+                    || (populatedLod1ColMask64 & colMaskBit(chunkX, chunkZ)) == 0L) {
                 return false;
             }
             int lo = minSyInclusive + 4;
@@ -174,13 +219,20 @@ public final class PyramidPageRecord {
 
         /** Returns {@code true} iff {@code entry} carries renderable Stream-0 or Stream-1 quads. */
         public static boolean hasRenderableGeometry(VclodCodec.RegionEntry entry) {
-            return entry != null && !entry.isTombstone()
+            return entry != null
+                    && !entry.isTombstone()
                     && (entry.packedVoxelQuads().length > 0 || entry.macroCards16().length > 0);
         }
 
-        /** Off-thread pre-fold helper: folds a renderable {@code fine1m} {@code LOD 1} entry to {@code 2m}. */
+        /**
+         * Off-thread pre-fold helper: folds a renderable {@code fine1m} {@code LOD 1} entry to
+         * {@code 2m}.
+         */
         public static VclodCodec.RegionEntry prefoldIfFine1m(VclodCodec.RegionEntry entry) {
-            if (entry != null && entry.fine1m() && (entry.lodLevel() & 0xFF) == 1 && hasRenderableGeometry(entry)) {
+            if (entry != null
+                    && entry.fine1m()
+                    && (entry.lodLevel() & 0xFF) == 1
+                    && hasRenderableGeometry(entry)) {
                 return VclodV5Codec.foldSingleFine1mTo2m(entry);
             }
             return null;
@@ -191,12 +243,18 @@ public final class PyramidPageRecord {
             return fastByPackedKey.get(packSectionLodKey(canonicalSectionKey, lodLevel));
         }
 
-        /** Wait-free, zero-allocation lookup of the background pre-folded {@code 2m} {@code LOD 1} entry. */
+        /**
+         * Wait-free, zero-allocation lookup of the background pre-folded {@code 2m} {@code LOD 1}
+         * entry.
+         */
         public VclodCodec.RegionEntry findFolded2mFast(long canonicalSectionKey) {
             return fastFolded2mByKey.get(PackedNodeKey.stripTier(canonicalSectionKey));
         }
 
-        /** Publishes a fresh lock-free primitive lookup snapshot and 64-bit column masks from {@link #byKey}. */
+        /**
+         * Publishes a fresh lock-free primitive lookup snapshot and 64-bit column masks from {@link
+         * #byKey}.
+         */
         public void rebuildFastIndexFromByKey() {
             int n = byKey.size();
             if (n == 0) {
@@ -314,14 +372,18 @@ public final class PyramidPageRecord {
 
     public volatile int persistedLodMask;
     public volatile int persistedQuadrantMask;
+
     /** Exact 4-bit quadrant mask of {@code (1, rx, rz)} {@code LOD 1} records present on disk. */
     public volatile int persistedLod1QuadrantMask;
+
     /**
-     * Per-{@code LOD 2..4} ({@code index = lod - 2}) 32-bit occupancy bitmask mapping signed
-     * {@code ny in [-16..+15]} to {@code 1 << (ny + 16)}, initialized to {@link #UNKNOWN_NON_EMPTY_NY_MASK}
-     * until the super-node page is decoded from disk or freshly flushed.
+     * Per-{@code LOD 2..4} ({@code index = lod - 2}) 32-bit occupancy bitmask mapping signed {@code
+     * ny in [-16..+15]} to {@code 1 << (ny + 16)}, initialized to {@link
+     * #UNKNOWN_NON_EMPTY_NY_MASK} until the super-node page is decoded from disk or freshly
+     * flushed.
      */
     public volatile int[] nonEmptyNyMaskByLod = INITIAL_NON_EMPTY_NY_MASKS;
+
     public volatile int ramQuadrantMask;
     public volatile int dirtyQuadrantMask;
     public volatile boolean lod1LoadedFromDisk;
@@ -419,8 +481,8 @@ public final class PyramidPageRecord {
     /**
      * Wait-free O(1) vertical slice presence test for {@code LOD 2..4} ({@code shift in [2..4]}).
      * Returns {@code false} only when a prior disk decode or flush proved {@code ny in [-16..+15]}
-     * contains zero renderable nodes in this page; returns {@code true} conservatively while unknown
-     * or outside {@code [-16..+15]}.
+     * contains zero renderable nodes in this page; returns {@code true} conservatively while
+     * unknown or outside {@code [-16..+15]}.
      */
     public boolean mightHaveNonEmptyNy(int shift, int ny) {
         if (shift < 2 || shift > 4 || ny < -16 || ny > 15) {
@@ -429,7 +491,9 @@ public final class PyramidPageRecord {
         return (nonEmptyNyMaskByLod[shift - 2] & (1 << (ny + 16))) != 0;
     }
 
-    /** Atomically records the exact 32-bit non-empty {@code ny} mask for {@code shift in [2..4]}. */
+    /**
+     * Atomically records the exact 32-bit non-empty {@code ny} mask for {@code shift in [2..4]}.
+     */
     public void setNonEmptyNyMask(int shift, int nyMask) {
         if (shift < 2 || shift > 4) {
             return;
@@ -449,13 +513,17 @@ public final class PyramidPageRecord {
         }
     }
 
-    /** Resets the {@code nonEmptyNyMaskByLod} entry for {@code shift in [2..4]} back to unknown ({@code 0xFFFF_FFFF}). */
+    /**
+     * Resets the {@code nonEmptyNyMaskByLod} entry for {@code shift in [2..4]} back to unknown
+     * ({@code 0xFFFF_FFFF}).
+     */
     public void resetNonEmptyNyMask(int shift) {
         setNonEmptyNyMask(shift, UNKNOWN_NON_EMPTY_NY_MASK);
     }
 
     /** Computes the 32-bit {@code ny in [-16..+15]} bitmask of renderable super-node entries. */
-    public static int computeNonEmptyNyMask(List<VclodV5Codec.PageNodeEntry> entries, int expectedShift) {
+    public static int computeNonEmptyNyMask(
+            List<VclodV5Codec.PageNodeEntry> entries, int expectedShift) {
         if (entries == null || entries.isEmpty()) {
             return 0;
         }
@@ -477,7 +545,10 @@ public final class PyramidPageRecord {
         return mask;
     }
 
-    /** Clears one persisted {@code LOD 1} quadrant bit when a corrupt record is removed from the disk directory. */
+    /**
+     * Clears one persisted {@code LOD 1} quadrant bit when a corrupt record is removed from the
+     * disk directory.
+     */
     public void clearPersistedLod1Quadrant(int quadrantIndex) {
         if (quadrantIndex < 0 || quadrantIndex >= QUADRANT_COUNT) {
             return;
@@ -508,7 +579,10 @@ public final class PyramidPageRecord {
     }
 
     public boolean isPageRollupPending() {
-        return rollupPendingOverride || rollupBackfillPending || flushInFlight.get() || backpressureQueued;
+        return rollupPendingOverride
+                || rollupBackfillPending
+                || flushInFlight.get()
+                || backpressureQueued;
     }
 
     public boolean isQuadrantLoadedInRam(int q) {
@@ -519,7 +593,10 @@ public final class PyramidPageRecord {
         return lod1LoadedFromDisk || fullLoadedFromDisk;
     }
 
-    /** Wait-free check whether quadrant {@code q}'s persisted {@code LOD 1} record (if any) is already in RAM. */
+    /**
+     * Wait-free check whether quadrant {@code q}'s persisted {@code LOD 1} record (if any) is
+     * already in RAM.
+     */
     public boolean isLod1QuadrantLoadedInRam(int q) {
         int bit = 1 << q;
         if ((persistedLodMask & (1 << 1)) == 0 || (persistedLod1QuadrantMask & bit) == 0) {
@@ -528,7 +605,10 @@ public final class PyramidPageRecord {
         return lod1LoadedFromDisk || fullLoadedFromDisk;
     }
 
-    /** Registers one exact persisted {@code 128 m} {@code (lodLevel, q)} quadrant discovered or committed on disk. */
+    /**
+     * Registers one exact persisted {@code 128 m} {@code (lodLevel, q)} quadrant discovered or
+     * committed on disk.
+     */
     public void recordPersistedQuadrant(int lodLevel, int quadrantIndex) {
         synchronized (stateLock) {
             persistedLodMask |= (1 << lodLevel);
@@ -541,7 +621,10 @@ public final class PyramidPageRecord {
         }
     }
 
-    /** Registers a newly persisted or discovered disk LOD page bit without erasing already-decoded quadrant truth. */
+    /**
+     * Registers a newly persisted or discovered disk LOD page bit without erasing already-decoded
+     * quadrant truth.
+     */
     public void recordPersistedLodBit(int lodLevel) {
         synchronized (stateLock) {
             persistedLodMask |= (1 << lodLevel);
@@ -566,23 +649,39 @@ public final class PyramidPageRecord {
     }
 
     /** Inserts one RAM entry in {@code q} atomically advancing {@link #ramMutationSeq}. */
-    public int putEntry(int q, long colKey, SectionLodKey subKey, VclodCodec.RegionEntry entry, long nowNanos) {
+    public int putEntry(
+            int q, long colKey, SectionLodKey subKey, VclodCodec.RegionEntry entry, long nowNanos) {
         return putEntry(q, colKey, subKey, entry, nowNanos, false);
     }
 
-    /** Inserts one RAM entry in {@code q}, recording {@code syncEdit} for exit flush prioritization. */
+    /**
+     * Inserts one RAM entry in {@code q}, recording {@code syncEdit} for exit flush prioritization.
+     */
     public int putEntry(
-            int q, long colKey, SectionLodKey subKey, VclodCodec.RegionEntry entry, long nowNanos, boolean syncEdit) {
+            int q,
+            long colKey,
+            SectionLodKey subKey,
+            VclodCodec.RegionEntry entry,
+            long nowNanos,
+            boolean syncEdit) {
         QuadrantData qd = quadrants[q];
         int bit = 1 << q;
         long canonicalColKey = PackedNodeKey.stripTier(colKey);
         long canonicalSecKey = PackedNodeKey.stripTier(entry.sectionKey());
-        VclodCodec.RegionEntry canonicalEntry = canonicalSecKey == entry.sectionKey()
-                ? entry
-                : new VclodCodec.RegionEntry(
-                        canonicalSecKey, entry.lodLevel(), entry.visibilityMask(), entry.uniformLight(),
-                        entry.packedVoxelQuads(), entry.biomePalette(), entry.macroCards16(),
-                        entry.octantFullOpaque8(), entry.volumetricSidecar(), entry.fine1m());
+        VclodCodec.RegionEntry canonicalEntry =
+                canonicalSecKey == entry.sectionKey()
+                        ? entry
+                        : new VclodCodec.RegionEntry(
+                                canonicalSecKey,
+                                entry.lodLevel(),
+                                entry.visibilityMask(),
+                                entry.uniformLight(),
+                                entry.packedVoxelQuads(),
+                                entry.biomePalette(),
+                                entry.macroCards16(),
+                                entry.octantFullOpaque8(),
+                                entry.volumetricSidecar(),
+                                entry.fine1m());
         SectionLodKey canonicalSubKey = new SectionLodKey(canonicalSecKey, subKey.lodLevel());
         VclodCodec.RegionEntry folded2m = QuadrantData.prefoldIfFine1m(canonicalEntry);
         synchronized (stateLock) {
@@ -621,7 +720,9 @@ public final class PyramidPageRecord {
                     qd.fastFolded2mByKey.remove(canonicalSecKey);
                     boolean anyFine1mLeft = false;
                     for (VclodCodec.RegionEntry ce : colMap.values()) {
-                        if (ce.fine1m() && (ce.lodLevel() & 0xFF) == 1 && QuadrantData.hasRenderableGeometry(ce)) {
+                        if (ce.fine1m()
+                                && (ce.lodLevel() & 0xFF) == 1
+                                && QuadrantData.hasRenderableGeometry(ce)) {
                             anyFine1mLeft = true;
                             break;
                         }
@@ -635,7 +736,8 @@ public final class PyramidPageRecord {
                 if (QuadrantData.hasRenderableGeometry(canonicalEntry)) {
                     if (syIdx >= 0 && syIdx < 64) {
                         qd.columnNonEmptyLod1SyMask.setRelease(
-                                colIdx, qd.columnNonEmptyLod1SyMask.getOpaque(colIdx) | (1L << syIdx));
+                                colIdx,
+                                qd.columnNonEmptyLod1SyMask.getOpaque(colIdx) | (1L << syIdx));
                     } else {
                         qd.hasOutOfRangeSyLod1 = true;
                     }
@@ -658,7 +760,8 @@ public final class PyramidPageRecord {
                     }
                 }
             }
-            int delta = canonicalEntry.rawByteEstimate() - (prev != null ? prev.rawByteEstimate() : 0);
+            int delta =
+                    canonicalEntry.rawByteEstimate() - (prev != null ? prev.rawByteEstimate() : 0);
             qd.estimatedDirtyBytes = Math.max(0, qd.estimatedDirtyBytes + delta);
             if (!qd.dirty) {
                 qd.firstDirtyNanos = nowNanos;
@@ -681,9 +784,11 @@ public final class PyramidPageRecord {
             if (syncEdit) {
                 qd.lastSyncEditSeq = ramMutationSeq;
             }
-            boolean knownMissingOnDisk = !persisted
-                    || (qd.persistedLod1ColMaskKnown && (qd.persistedLod1ColMask64 & colBit) == 0L)
-                    || (qd.fullLod1InRam && !hadLod1ColBefore);
+            boolean knownMissingOnDisk =
+                    !persisted
+                            || (qd.persistedLod1ColMaskKnown
+                                    && (qd.persistedLod1ColMask64 & colBit) == 0L)
+                            || (qd.fullLod1InRam && !hadLod1ColBefore);
             if ((canonicalEntry.lodLevel() & 0xFF) == 1
                     && !canonicalEntry.isTombstone()
                     && knownMissingOnDisk) {
@@ -694,9 +799,10 @@ public final class PyramidPageRecord {
     }
 
     /**
-     * Atomically stages an entire chunk column {@code (chunkX, chunkZ)} over {@code [minSecY..maxSecY]}
-     * under {@link #stateLock}, emitting explicit empty-section tombstones for absent/demolished strata
-     * inside the span and for any prior stale {@code LOD 1} strata in the column.
+     * Atomically stages an entire chunk column {@code (chunkX, chunkZ)} over {@code
+     * [minSecY..maxSecY]} under {@link #stateLock}, emitting explicit empty-section tombstones for
+     * absent/demolished strata inside the span and for any prior stale {@code LOD 1} strata in the
+     * column.
      */
     public int putColumnAtomic(
             int q,
@@ -708,7 +814,8 @@ public final class PyramidPageRecord {
             long nowNanos,
             boolean syncEdit) {
         if (minSecY > maxSecY) {
-            throw new IllegalArgumentException("minSecY (" + minSecY + ") > maxSecY (" + maxSecY + ")");
+            throw new IllegalArgumentException(
+                    "minSecY (" + minSecY + ") > maxSecY (" + maxSecY + ")");
         }
         QuadrantData qd = quadrants[q];
         int bit = 1 << q;
@@ -721,12 +828,20 @@ public final class PyramidPageRecord {
                     continue;
                 }
                 long secKey = PackedNodeKey.stripTier(e.sectionKey());
-                VclodCodec.RegionEntry canonical = secKey == e.sectionKey()
-                        ? e
-                        : new VclodCodec.RegionEntry(
-                                secKey, e.lodLevel(), e.visibilityMask(), e.uniformLight(),
-                                e.packedVoxelQuads(), e.biomePalette(), e.macroCards16(),
-                                e.octantFullOpaque8(), e.volumetricSidecar(), e.fine1m());
+                VclodCodec.RegionEntry canonical =
+                        secKey == e.sectionKey()
+                                ? e
+                                : new VclodCodec.RegionEntry(
+                                        secKey,
+                                        e.lodLevel(),
+                                        e.visibilityMask(),
+                                        e.uniformLight(),
+                                        e.packedVoxelQuads(),
+                                        e.biomePalette(),
+                                        e.macroCards16(),
+                                        e.octantFullOpaque8(),
+                                        e.volumetricSidecar(),
+                                        e.fine1m());
                 int sy = PackedNodeKey.ny(secKey);
                 bySy.put(sy, canonical);
                 VclodCodec.RegionEntry folded2m = QuadrantData.prefoldIfFine1m(canonical);
@@ -752,17 +867,21 @@ public final class PyramidPageRecord {
                     qd.byColumn.computeIfAbsent(canonicalColKey, _ -> new ConcurrentHashMap<>());
             long colBit = QuadrantData.colMaskBit(chunkX, chunkZ);
             boolean hadLod1ColBefore = (qd.populatedLod1ColMask64 & colBit) != 0L;
-            // Demolish any previously cached LOD 1 strata outside the newly committed span or missing from bySy.
+            // Demolish any previously cached LOD 1 strata outside the newly committed span or
+            // missing from bySy.
             for (SectionLodKey existingKey : List.copyOf(colMap.keySet())) {
                 if ((existingKey.lodLevel() & 0xFF) == 1) {
                     int sy = PackedNodeKey.ny(existingKey.sectionKey());
                     if (sy < minSecY || sy > maxSecY) {
-                        VclodCodec.RegionEntry tomb = CanonicalColumnSectionCarrier.tombstoneRegionEntry(
-                                existingKey.sectionKey());
+                        VclodCodec.RegionEntry tomb =
+                                CanonicalColumnSectionCarrier.tombstoneRegionEntry(
+                                        existingKey.sectionKey());
                         VclodCodec.RegionEntry prev = qd.byKey.put(existingKey, tomb);
                         colMap.put(existingKey, tomb);
                         qd.folded2mByKey.remove(existingKey.sectionKey());
-                        int delta = tomb.rawByteEstimate() - (prev != null ? prev.rawByteEstimate() : 0);
+                        int delta =
+                                tomb.rawByteEstimate()
+                                        - (prev != null ? prev.rawByteEstimate() : 0);
                         qd.estimatedDirtyBytes = Math.max(0, qd.estimatedDirtyBytes + delta);
                     }
                 }
@@ -807,9 +926,11 @@ public final class PyramidPageRecord {
             if (syncEdit) {
                 qd.lastSyncEditSeq = ramMutationSeq;
             }
-            boolean knownMissingOnDisk = !persisted
-                    || (qd.persistedLod1ColMaskKnown && (qd.persistedLod1ColMask64 & colBit) == 0L)
-                    || (qd.fullLod1InRam && !hadLod1ColBefore);
+            boolean knownMissingOnDisk =
+                    !persisted
+                            || (qd.persistedLod1ColMaskKnown
+                                    && (qd.persistedLod1ColMask64 & colBit) == 0L)
+                            || (qd.fullLod1InRam && !hadLod1ColBefore);
             if (!bySy.isEmpty() && knownMissingOnDisk) {
                 qd.newUnpersistedSeq = ramMutationSeq;
             }
@@ -822,8 +943,11 @@ public final class PyramidPageRecord {
         finishDiskLoad(fullMultiLod, decodedQuadrantMask, true);
     }
 
-    /** Finalizes page-level disk decode without wiping LOD 2..4 presence when no LOD 1 page existed. */
-    public void finishDiskLoad(boolean fullMultiLod, int decodedQuadrantMask, boolean canClearPhantomQuadrants) {
+    /**
+     * Finalizes page-level disk decode without wiping LOD 2..4 presence when no LOD 1 page existed.
+     */
+    public void finishDiskLoad(
+            boolean fullMultiLod, int decodedQuadrantMask, boolean canClearPhantomQuadrants) {
         synchronized (stateLock) {
             for (int q = 0; q < QUADRANT_COUNT; q++) {
                 int bit = 1 << q;
@@ -887,11 +1011,15 @@ public final class PyramidPageRecord {
                 return null;
             }
             snapshot.sort(entryOrder);
-            return new FlushSnapshot(ramMutationSeq, dQuadMask, combinedDirtyMask, snapshot, snapDirtyBytes);
+            return new FlushSnapshot(
+                    ramMutationSeq, dQuadMask, combinedDirtyMask, snapshot, snapDirtyBytes);
         }
     }
 
-    /** Commits a completed disk write onto this page record; newer mutations stay marked dirty automatically. */
+    /**
+     * Commits a completed disk write onto this page record; newer mutations stay marked dirty
+     * automatically.
+     */
     public int commitFlush(
             FlushSnapshot snap,
             int updatedDiskLodMask,
@@ -944,11 +1072,12 @@ public final class PyramidPageRecord {
                         qd.newUnpersistedSeq = 0L;
                         remainingDirtyMask &= ~(1 << q);
                     } else {
-                        qd.estimatedDirtyBytes = Math.max(
-                                0, qd.estimatedDirtyBytes - snap.quadrantDirtyBytesAt(q));
-                        qd.firstDirtyNanos = qd.postSnapFirstDirtyNanos != 0L
-                                ? qd.postSnapFirstDirtyNanos
-                                : qd.lastDirtyNanos;
+                        qd.estimatedDirtyBytes =
+                                Math.max(0, qd.estimatedDirtyBytes - snap.quadrantDirtyBytesAt(q));
+                        qd.firstDirtyNanos =
+                                qd.postSnapFirstDirtyNanos != 0L
+                                        ? qd.postSnapFirstDirtyNanos
+                                        : qd.lastDirtyNanos;
                         qd.postSnapFirstDirtyNanos = 0L;
                         qd.hasSyncEdit = qd.lastSyncEditSeq > snap.mutationSeq();
                         if (qd.newUnpersistedSeq <= snap.mutationSeq()) {
@@ -991,11 +1120,17 @@ public final class PyramidPageRecord {
 
     /** Clears clean RAM entries on LRU eviction while keeping persisted disk flags intact. */
     public boolean tryEvictCleanRam() {
-        if (dirtyQuadrantMask != 0 || lod1LoadQueued.get() || fullLoadQueued.get() || flushInFlight.get()) {
+        if (dirtyQuadrantMask != 0
+                || lod1LoadQueued.get()
+                || fullLoadQueued.get()
+                || flushInFlight.get()) {
             return false;
         }
         synchronized (stateLock) {
-            if (dirtyQuadrantMask != 0 || lod1LoadQueued.get() || fullLoadQueued.get() || flushInFlight.get()) {
+            if (dirtyQuadrantMask != 0
+                    || lod1LoadQueued.get()
+                    || fullLoadQueued.get()
+                    || flushInFlight.get()) {
                 return false;
             }
             for (int q = 0; q < QUADRANT_COUNT; q++) {
@@ -1041,12 +1176,17 @@ public final class PyramidPageRecord {
 
     /** Replaces disk-decoded beacons attached to this page (capped {@code <= 8}). */
     public void setDiskBeacons(List<VclodV5Codec.PageBeacon> beacons) {
-        this.diskBeacons = (beacons == null || beacons.isEmpty())
-                ? List.of()
-                : HorizonBeaconStream2Emitter.deduplicateAndCapBeacons(beacons, VclodV5Codec.MAX_PAGE_BEACONS);
+        this.diskBeacons =
+                (beacons == null || beacons.isEmpty())
+                        ? List.of()
+                        : HorizonBeaconStream2Emitter.deduplicateAndCapBeacons(
+                                beacons, VclodV5Codec.MAX_PAGE_BEACONS);
     }
 
-    /** Returns deduplicated beacons falling inside {@code 128 m} quadrant {@code (regionX, regionZ)}. */
+    /**
+     * Returns deduplicated beacons falling inside {@code 128 m} quadrant {@code (regionX,
+     * regionZ)}.
+     */
     public List<VclodV5Codec.PageBeacon> collectQuadrantBeacons(int regionX, int regionZ) {
         List<VclodV5Codec.PageBeacon> all = collectPageBeacons();
         if (all.isEmpty()) {
@@ -1066,7 +1206,10 @@ public final class PyramidPageRecord {
         return out.isEmpty() ? List.of() : List.copyOf(out);
     }
 
-    /** Returns up to {@link VclodV5Codec#MAX_PAGE_BEACONS} deduplicated page beacons across live &amp; disk entries. */
+    /**
+     * Returns up to {@link VclodV5Codec#MAX_PAGE_BEACONS} deduplicated page beacons across live
+     * &amp; disk entries.
+     */
     public List<VclodV5Codec.PageBeacon> collectPageBeacons() {
         List<VclodV5Codec.PageBeacon> disk = this.diskBeacons;
         if (sectionBeacons.isEmpty() && disk.isEmpty()) {
@@ -1081,7 +1224,8 @@ public final class PyramidPageRecord {
         if (!disk.isEmpty()) {
             merged.addAll(disk);
         }
-        return HorizonBeaconStream2Emitter.deduplicateAndCapBeacons(merged, VclodV5Codec.MAX_PAGE_BEACONS);
+        return HorizonBeaconStream2Emitter.deduplicateAndCapBeacons(
+                merged, VclodV5Codec.MAX_PAGE_BEACONS);
     }
 
     private int computeNonEmptyRamQuadrantMaskLocked() {

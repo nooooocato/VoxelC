@@ -13,15 +13,16 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * Instance-scoped Vanilla {@link SectionCompiler} short-circuit controller for
- * {@link dev.voxelc.adapter.mixin.SectionCompilerMixin}, owned by {@code VoxelCClientRuntime}
- * ({@code FR-4}).
+ * Instance-scoped Vanilla {@link SectionCompiler} short-circuit controller for {@link
+ * dev.voxelc.adapter.mixin.SectionCompilerMixin}, owned by {@code VoxelCClientRuntime} ({@code
+ * FR-4}).
  *
  * <p>Parasitic {@link RenderSectionRegion} extraction into VoxelC's mesher is removed; world
  * streaming is driven strictly by {@link dev.voxelc.core.streaming.WorldStreamingScheduler} +
  * main-thread COW {@link CowSectionSnapshot}. This controller solely suppresses duplicate Vanilla
  * CPU/VBO meshing via {@code cir.setReturnValue(...)} during active VoxelC takeover and tracks
- * short-circuited sections for paced Vanilla rebuild upon {@code F8 -> OFF} or {@code F10} Diff View.
+ * short-circuited sections for paced Vanilla rebuild upon {@code F8 -> OFF} or {@code F10} Diff
+ * View.
  */
 public final class SectionCompileHooks {
 
@@ -30,8 +31,7 @@ public final class SectionCompileHooks {
     private final AtomicInteger minTrackedSecY = new AtomicInteger(-4);
     private final AtomicInteger maxTrackedSecY = new AtomicInteger(20);
 
-    public SectionCompileHooks() {
-    }
+    public SectionCompileHooks() {}
 
     /**
      * Records that Vanilla ran a full {@link SectionCompiler#compile} while short-circuiting was
@@ -44,14 +44,11 @@ public final class SectionCompileHooks {
     }
 
     /**
-     * Pure predicate determining whether vanilla {@link SectionCompiler#compile} block/fluid meshing
-     * should be short-circuited for the current frame state.
+     * Pure predicate determining whether vanilla {@link SectionCompiler#compile} block/fluid
+     * meshing should be short-circuited for the current frame state.
      */
     public static boolean shouldShortCircuitVanillaCompile(
-            boolean viewModeEnabled,
-            boolean takeoverReady,
-            boolean diffCompareActive
-    ) {
+            boolean viewModeEnabled, boolean takeoverReady, boolean diffCompareActive) {
         return viewModeEnabled && takeoverReady && !diffCompareActive;
     }
 
@@ -99,7 +96,9 @@ public final class SectionCompileHooks {
         }
     }
 
-    /** Returns whether any sections remain queued for vanilla rebuild after short-circuiting ends. */
+    /**
+     * Returns whether any sections remain queued for vanilla rebuild after short-circuiting ends.
+     */
     public boolean hasShortCircuitedSections() {
         return !shortCircuitedSections.isEmpty();
     }
@@ -109,7 +108,10 @@ public final class SectionCompileHooks {
         return shortCircuitedSections.size();
     }
 
-    /** Drains all section nodes that were short-circuited while vanilla compile suppression was active. */
+    /**
+     * Drains all section nodes that were short-circuited while vanilla compile suppression was
+     * active.
+     */
     public long[] drainShortCircuitedSections() {
         return drainShortCircuitedSections(Integer.MAX_VALUE);
     }
@@ -146,9 +148,7 @@ public final class SectionCompileHooks {
      * shared {@code ALL_VISIBLE} {@link VisibilitySet} (zero {@code VisGraph} flood-fill churn).
      */
     public SectionCompiler.Results compileLightweightResults(
-            SectionPos sectionPos,
-            RenderSectionRegion region
-    ) {
+            SectionPos sectionPos, RenderSectionRegion region) {
         SectionCompiler.Results results = new SectionCompiler.Results();
         if (sectionPos != null && region != null) {
             shortCircuitedSections.add(sectionPos.asLong());

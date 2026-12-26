@@ -1,13 +1,13 @@
 package dev.voxelc.core.vulkan.runtime;
 
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import org.junit.jupiter.api.Test;
+
 /**
- * Red-phase tests for {@link ViewportResizePolicy} (FR-2: 64px-aligned high-water SSBO reuse
- * and debounced shrink).
+ * Red-phase tests for {@link ViewportResizePolicy} (FR-2: 64px-aligned high-water SSBO reuse and
+ * debounced shrink).
  */
 final class ViewportResizePolicyTest {
 
@@ -43,10 +43,14 @@ final class ViewportResizePolicyTest {
         assertEquals(1920, d2.ssboWidth());
         assertEquals(1024, d2.ssboHeight());
 
-        // Dragging smaller continuously (changing size every frame) must NOT shrink or reallocate SSBOs.
+        // Dragging smaller continuously (changing size every frame) must NOT shrink or reallocate
+        // SSBOs.
         for (int i = 0; i < 40; i++) {
-            ViewportResizePolicy.Decision drag = policy.evaluate(1280 - i * 4, 720 - i * 2, 1024, 1024);
-            assertEquals(ViewportResizePolicy.Action.REUSE_SSBOS, drag.action(),
+            ViewportResizePolicy.Decision drag =
+                    policy.evaluate(1280 - i * 4, 720 - i * 2, 1024, 1024);
+            assertEquals(
+                    ViewportResizePolicy.Action.REUSE_SSBOS,
+                    drag.action(),
                     "active drag shrinking must reuse SSBOs without thrashing");
         }
 

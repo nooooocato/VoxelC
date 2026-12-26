@@ -1,16 +1,15 @@
 package dev.voxelc.core.shader;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.schema.world.BlockStateFlagBit;
-import org.junit.jupiter.api.Test;
-
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
 
 /**
  * L0/L1 tests for Stream 1 category guardrails: static BE proxy threshold, optical protection
@@ -29,18 +28,26 @@ final class A2CategoryRulesTest {
 
     @Test
     void foliageMaterialClassAndShaderPorosityAoContractHoldAcrossBothPaths() throws IOException {
-        assertEquals(3, MaterialEntryLayout.MAT_CLASS_FOLIAGE,
+        assertEquals(
+                3,
+                MaterialEntryLayout.MAT_CLASS_FOLIAGE,
                 "MaterialEntryLayout must expose MAT_CLASS_FOLIAGE = 3");
-        String v2Types = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/v2_types.slang"),
-                StandardCharsets.UTF_8);
-        assertTrue(v2Types.contains("MAT_CLASS_FOLIAGE") && v2Types.contains("isGeneralShellPorosityAo("),
+        String v2Types =
+                Files.readString(
+                        Path.of("src/main/resources/assets/voxelc/shaders/common/v2_types.slang"),
+                        StandardCharsets.UTF_8);
+        assertTrue(
+                v2Types.contains("MAT_CLASS_FOLIAGE")
+                        && v2Types.contains("isGeneralShellPorosityAo("),
                 "v2_types.slang must define MAT_CLASS_FOLIAGE and packedMeta[15] isGeneralShellPorosityAo()");
 
-        String generalShading = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/general_shading.slang"),
-                StandardCharsets.UTF_8);
-        assertTrue(generalShading.contains("isGeneralShell1Backplate(")
+        String generalShading =
+                Files.readString(
+                        Path.of(
+                                "src/main/resources/assets/voxelc/shaders/common/general_shading.slang"),
+                        StandardCharsets.UTF_8);
+        assertTrue(
+                generalShading.contains("isGeneralShell1Backplate(")
                         && generalShading.contains("isGeneralShell0Canopy(")
                         && generalShading.contains("MAT_CLASS_FOLIAGE"),
                 "general_shading.slang must apply porosityAo on BOTH Shell-1 backplates and Shell-0/solidified foliage");

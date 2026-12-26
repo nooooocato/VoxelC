@@ -1,8 +1,6 @@
 package dev.voxelc.schema.layout;
 
-/**
- * Canonical 6-direction voxel face basis matching Spec Section 2.2.
- */
+/** Canonical 6-direction voxel face basis matching Spec Section 2.2. */
 public enum QuadDirection {
     /** {@code dir = 0}: +X normal, MC EAST, blit stSign (-1, -1). */
     EAST(0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, -1, -1),
@@ -37,12 +35,20 @@ public enum QuadDirection {
 
     QuadDirection(
             int dir,
-            int normalX, int normalY, int normalZ,
-            int planeOriginOffsetX, int planeOriginOffsetY, int planeOriginOffsetZ,
-            int tangentUX, int tangentUY, int tangentUZ,
-            int tangentVX, int tangentVY, int tangentVZ,
-            int blitStSignX, int blitStSignY
-    ) {
+            int normalX,
+            int normalY,
+            int normalZ,
+            int planeOriginOffsetX,
+            int planeOriginOffsetY,
+            int planeOriginOffsetZ,
+            int tangentUX,
+            int tangentUY,
+            int tangentUZ,
+            int tangentVX,
+            int tangentVY,
+            int tangentVZ,
+            int blitStSignX,
+            int blitStSignY) {
         this.dir = dir;
         this.normalX = normalX;
         this.normalY = normalY;
@@ -71,77 +77,107 @@ public enum QuadDirection {
         return BY_DIR[dir];
     }
 
-    /** @return canonical direction index {@code 0..5}. */
+    /**
+     * @return canonical direction index {@code 0..5}.
+     */
     public int dir() {
         return dir;
     }
 
-    /** @return face normal X component ({@code -1, 0, +1}). */
+    /**
+     * @return face normal X component ({@code -1, 0, +1}).
+     */
     public int normalX() {
         return normalX;
     }
 
-    /** @return face normal Y component ({@code -1, 0, +1}). */
+    /**
+     * @return face normal Y component ({@code -1, 0, +1}).
+     */
     public int normalY() {
         return normalY;
     }
 
-    /** @return face normal Z component ({@code -1, 0, +1}). */
+    /**
+     * @return face normal Z component ({@code -1, 0, +1}).
+     */
     public int normalZ() {
         return normalZ;
     }
 
-    /** @return plane origin offset X ({@code 0} or {@code 1}). */
+    /**
+     * @return plane origin offset X ({@code 0} or {@code 1}).
+     */
     public int planeOriginOffsetX() {
         return planeOriginOffsetX;
     }
 
-    /** @return plane origin offset Y ({@code 0} or {@code 1}). */
+    /**
+     * @return plane origin offset Y ({@code 0} or {@code 1}).
+     */
     public int planeOriginOffsetY() {
         return planeOriginOffsetY;
     }
 
-    /** @return plane origin offset Z ({@code 0} or {@code 1}). */
+    /**
+     * @return plane origin offset Z ({@code 0} or {@code 1}).
+     */
     public int planeOriginOffsetZ() {
         return planeOriginOffsetZ;
     }
 
-    /** @return tangent {@code tU} X component. */
+    /**
+     * @return tangent {@code tU} X component.
+     */
     public int tangentUX() {
         return tangentUX;
     }
 
-    /** @return tangent {@code tU} Y component. */
+    /**
+     * @return tangent {@code tU} Y component.
+     */
     public int tangentUY() {
         return tangentUY;
     }
 
-    /** @return tangent {@code tU} Z component. */
+    /**
+     * @return tangent {@code tU} Z component.
+     */
     public int tangentUZ() {
         return tangentUZ;
     }
 
-    /** @return tangent {@code tV} X component. */
+    /**
+     * @return tangent {@code tV} X component.
+     */
     public int tangentVX() {
         return tangentVX;
     }
 
-    /** @return tangent {@code tV} Y component. */
+    /**
+     * @return tangent {@code tV} Y component.
+     */
     public int tangentVY() {
         return tangentVY;
     }
 
-    /** @return tangent {@code tV} Z component. */
+    /**
+     * @return tangent {@code tV} Z component.
+     */
     public int tangentVZ() {
         return tangentVZ;
     }
 
-    /** @return blit {@code s} derivative sign ({@code -1} or {@code +1}). */
+    /**
+     * @return blit {@code s} derivative sign ({@code -1} or {@code +1}).
+     */
     public int blitStSignX() {
         return blitStSignX;
     }
 
-    /** @return blit {@code t} derivative sign ({@code -1} or {@code +1}). */
+    /**
+     * @return blit {@code t} derivative sign ({@code -1} or {@code +1}).
+     */
     public int blitStSignY() {
         return blitStSignY;
     }

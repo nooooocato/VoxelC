@@ -14,7 +14,8 @@ import java.util.Map;
 /**
  * Composes LLM-friendly diagnostic images: arbitrary ROI nearest-neighbor zoomed slices with pixel
  * grids, coordinate rulers ({@code top-left (0, 0)}) for unambiguous {@code (x, y)} localization,
- * aspect-preserving downscaling, premultiplied World+Hand compositing, and multi-view contact grids.
+ * aspect-preserving downscaling, premultiplied World+Hand compositing, and multi-view contact
+ * grids.
  */
 public final class ImageRoiAndGridComposer {
 
@@ -27,7 +28,8 @@ public final class ImageRoiAndGridComposer {
     public record RoiRect(int x, int y, int width, int height) {
         public RoiRect {
             if (width <= 0 || height <= 0) {
-                throw new IllegalArgumentException("ROI width and height must be > 0: " + width + "x" + height);
+                throw new IllegalArgumentException(
+                        "ROI width and height must be > 0: " + width + "x" + height);
             }
         }
 
@@ -38,7 +40,8 @@ public final class ImageRoiAndGridComposer {
             }
             String[] parts = spec.trim().split("[,xX\\s]+");
             if (parts.length != 4) {
-                throw new IllegalArgumentException("ROI spec must have 4 integers 'x,y,w,h': " + spec);
+                throw new IllegalArgumentException(
+                        "ROI spec must have 4 integers 'x,y,w,h': " + spec);
             }
             return new RoiRect(
                     Integer.parseInt(parts[0].trim()),
@@ -57,15 +60,16 @@ public final class ImageRoiAndGridComposer {
         }
     }
 
-    private ImageRoiAndGridComposer() {
-    }
+    private ImageRoiAndGridComposer() {}
 
     /**
-     * Alpha-composites a premultiplied-alpha overlay image (such as {@link CaptureStage#AFTER_HAND})
-     * over {@code base} (such as {@link CaptureStage#AFTER_TRANSLUCENT}), matching Renderpearl's
-     * {@code TRANSLUCENT_PREMULTIPLIED_ALPHA} resolve blend ({@code src + dst * (1 - srcA)}).
+     * Alpha-composites a premultiplied-alpha overlay image (such as {@link
+     * CaptureStage#AFTER_HAND}) over {@code base} (such as {@link CaptureStage#AFTER_TRANSLUCENT}),
+     * matching Renderpearl's {@code TRANSLUCENT_PREMULTIPLIED_ALPHA} resolve blend ({@code src +
+     * dst * (1 - srcA)}).
      */
-    public static BufferedImage compositePremultipliedOver(BufferedImage base, BufferedImage overlay) {
+    public static BufferedImage compositePremultipliedOver(
+            BufferedImage base, BufferedImage overlay) {
         if (base == null) {
             return overlay;
         }
@@ -93,8 +97,17 @@ public final class ImageRoiAndGridComposer {
                 } else {
                     float invA = 1.0f - (srcA / 255.0f);
                     int dstA = (dst >>> 24) & 0xFF;
-                    int r = Math.clamp(((src >>> 16) & 0xFF) + Math.round(((dst >>> 16) & 0xFF) * invA), 0, 255);
-                    int g = Math.clamp(((src >>> 8) & 0xFF) + Math.round(((dst >>> 8) & 0xFF) * invA), 0, 255);
+                    int r =
+                            Math.clamp(
+                                    ((src >>> 16) & 0xFF)
+                                            + Math.round(((dst >>> 16) & 0xFF) * invA),
+                                    0,
+                                    255);
+                    int g =
+                            Math.clamp(
+                                    ((src >>> 8) & 0xFF) + Math.round(((dst >>> 8) & 0xFF) * invA),
+                                    0,
+                                    255);
                     int b = Math.clamp((src & 0xFF) + Math.round((dst & 0xFF) * invA), 0, 255);
                     int a = Math.clamp(srcA + Math.round(dstA * invA), 0, 255);
                     out.setRGB(x, y, (a << 24) | (r << 16) | (g << 8) | b);
@@ -109,20 +122,26 @@ public final class ImageRoiAndGridComposer {
      * overlaying a 1-pixel grid (when {@code zoom >= 4}) and true screen-space coordinate rulers.
      */
     public static BufferedImage cropAndZoom(
-            BufferedImage src, RoiRect roi, int zoomFactor, boolean drawPixelGrid, boolean drawRuler) {
+            BufferedImage src,
+            RoiRect roi,
+            int zoomFactor,
+            boolean drawPixelGrid,
+            boolean drawRuler) {
         if (src == null) {
             return new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
         }
         RoiRect c = roi.clampTo(src.getWidth(), src.getHeight());
-        int zoom = zoomFactor > 0
-                ? Math.clamp(zoomFactor, 1, 16)
-                : Math.clamp(384 / Math.max(1, Math.max(c.width(), c.height())), 1, 8);
+        int zoom =
+                zoomFactor > 0
+                        ? Math.clamp(zoomFactor, 1, 16)
+                        : Math.clamp(384 / Math.max(1, Math.max(c.width(), c.height())), 1, 8);
         int zoomedW = c.width() * zoom;
         int zoomedH = c.height() * zoom;
         int ox = drawRuler ? RULER_LEFT_PX : 0;
         int oy = drawRuler ? RULER_TOP_PX : 0;
 
-        BufferedImage out = new BufferedImage(zoomedW + ox, zoomedH + oy, BufferedImage.TYPE_INT_ARGB);
+        BufferedImage out =
+                new BufferedImage(zoomedW + ox, zoomedH + oy, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = out.createGraphics();
         try {
             g.setColor(new Color(RULER_BG_ARGB, true));
@@ -147,7 +166,8 @@ public final class ImageRoiAndGridComposer {
             }
             if (drawRuler) {
                 int step = chooseTickStep(Math.max(c.width(), c.height()), zoomedW);
-                drawRulerStrips(g, ox, oy, zoomedW, zoomedH, c.x(), c.y(), c.width(), c.height(), step);
+                drawRulerStrips(
+                        g, ox, oy, zoomedW, zoomedH, c.x(), c.y(), c.width(), c.height(), step);
             }
         } finally {
             g.dispose();
@@ -155,7 +175,10 @@ public final class ImageRoiAndGridComposer {
         return out;
     }
 
-    /** Adds top/left screen-space pixel coordinate rulers and faint reference grid lines to {@code src}. */
+    /**
+     * Adds top/left screen-space pixel coordinate rulers and faint reference grid lines to {@code
+     * src}.
+     */
     public static BufferedImage addCoordinateRuler(BufferedImage src, int tickStepPx) {
         if (src == null) {
             return new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
@@ -163,7 +186,8 @@ public final class ImageRoiAndGridComposer {
         int w = src.getWidth();
         int h = src.getHeight();
         int step = tickStepPx > 0 ? tickStepPx : (Math.max(w, h) >= 600 ? 100 : 50);
-        BufferedImage out = new BufferedImage(w + RULER_LEFT_PX, h + RULER_TOP_PX, BufferedImage.TYPE_INT_ARGB);
+        BufferedImage out =
+                new BufferedImage(w + RULER_LEFT_PX, h + RULER_TOP_PX, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = out.createGraphics();
         try {
             g.setColor(new Color(RULER_BG_ARGB, true));
@@ -193,7 +217,8 @@ public final class ImageRoiAndGridComposer {
         BufferedImage out = new BufferedImage(dw, dh, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = out.createGraphics();
         try {
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.setRenderingHint(
+                    RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
             g.drawImage(src, 0, 0, dw, dh, null);
         } finally {
             g.dispose();
@@ -202,7 +227,8 @@ public final class ImageRoiAndGridComposer {
     }
 
     /** Composes labeled multi-view debug captures into an LLM-friendly contact-sheet grid PNG. */
-    public static BufferedImage composeViewGrid(Map<String, BufferedImage> labeledViews, boolean withRuler) {
+    public static BufferedImage composeViewGrid(
+            Map<String, BufferedImage> labeledViews, boolean withRuler) {
         if (labeledViews == null || labeledViews.isEmpty()) {
             return new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
         }
@@ -213,7 +239,12 @@ public final class ImageRoiAndGridComposer {
         int maxCellW = cols >= 3 ? 420 : 620;
         BufferedImage first = entries.getFirst().getValue();
         int cellW = Math.min(maxCellW, Math.max(1, first.getWidth()));
-        int cellH = Math.max(1, Math.round(first.getHeight() * (cellW / (float) Math.max(1, first.getWidth()))));
+        int cellH =
+                Math.max(
+                        1,
+                        Math.round(
+                                first.getHeight()
+                                        * (cellW / (float) Math.max(1, first.getWidth()))));
         int rulerLeft = withRuler ? RULER_LEFT_PX : 0;
         int rulerTop = withRuler ? RULER_TOP_PX : 0;
         int panelW = cellW + rulerLeft;
@@ -226,7 +257,8 @@ public final class ImageRoiAndGridComposer {
         BufferedImage grid = new BufferedImage(totalW, totalH, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = grid.createGraphics();
         try {
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.setRenderingHint(
+                    RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
             g.setColor(new Color(SHEET_BG_ARGB, true));
             g.fillRect(0, 0, totalW, totalH);
             g.setFont(new Font(Font.MONOSPACED, Font.BOLD, 12));
@@ -246,8 +278,17 @@ public final class ImageRoiAndGridComposer {
                     g.fillRect(x, y + labelH, panelW, panelH);
                     g.drawImage(src, x + rulerLeft, y + labelH + rulerTop, cellW, cellH, null);
                     int step = chooseTickStep(Math.max(src.getWidth(), src.getHeight()), cellW);
-                    drawRulerStrips(g, x + rulerLeft, y + labelH + rulerTop, cellW, cellH,
-                            0, 0, src.getWidth(), src.getHeight(), step);
+                    drawRulerStrips(
+                            g,
+                            x + rulerLeft,
+                            y + labelH + rulerTop,
+                            cellW,
+                            cellH,
+                            0,
+                            0,
+                            src.getWidth(),
+                            src.getHeight(),
+                            step);
                 } else {
                     g.drawImage(src, x, y + labelH, cellW, cellH, null);
                 }
@@ -258,7 +299,10 @@ public final class ImageRoiAndGridComposer {
         return grid;
     }
 
-    /** Composes two equal-size labeled patches side-by-side (e.g. {@code Shaded | VisPrim} for X-ray). */
+    /**
+     * Composes two equal-size labeled patches side-by-side (e.g. {@code Shaded | VisPrim} for
+     * X-ray).
+     */
     public static BufferedImage composeSideBySidePair(
             String leftLabel, BufferedImage left, String rightLabel, BufferedImage right) {
         int lw = left != null ? left.getWidth() : 1;
@@ -294,8 +338,16 @@ public final class ImageRoiAndGridComposer {
     }
 
     static void drawRulerStrips(
-            Graphics2D g, int ox, int oy, int drawW, int drawH,
-            int srcOriginX, int srcOriginY, int srcW, int srcH, int stepSrcPx) {
+            Graphics2D g,
+            int ox,
+            int oy,
+            int drawW,
+            int drawH,
+            int srcOriginX,
+            int srcOriginY,
+            int srcW,
+            int srcH,
+            int stepSrcPx) {
         g.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 10));
         g.setColor(new Color(140, 160, 190));
         g.drawString("x/y", 4, oy - 6);

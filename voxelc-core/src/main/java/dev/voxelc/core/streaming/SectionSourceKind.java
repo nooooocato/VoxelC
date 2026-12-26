@@ -3,8 +3,8 @@ package dev.voxelc.core.streaming;
 /**
  * Authoritative origin/provenance of a section's residency and geometry payload.
  *
- * <p>Replaces sentinel {@code compileStartNanos == 0L / -1L} overloading across
- * scheduling, worker packing, upload arbitration, and GPU arena eviction.
+ * <p>Replaces sentinel {@code compileStartNanos == 0L / -1L} overloading across scheduling, worker
+ * packing, upload arbitration, and GPU arena eviction.
  */
 public enum SectionSourceKind {
     /** No source assigned or unloaded slot. */

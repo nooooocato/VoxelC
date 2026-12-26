@@ -1,8 +1,6 @@
 package dev.voxelc.compiler.api;
 
-/**
- * Logical shader pipeline stage for entry-point compilation.
- */
+/** Logical shader pipeline stage for entry-point compilation. */
 public enum ShaderStage {
     COMPUTE,
     VERTEX,

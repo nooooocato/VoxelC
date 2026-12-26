@@ -82,12 +82,13 @@ public final class VoxelCPerfLogWriter implements AutoCloseable {
             Files.createDirectories(parent);
         }
         rotateExistingIfNonEmpty();
-        writer = Files.newBufferedWriter(
-                logFile,
-                StandardCharsets.UTF_8,
-                StandardOpenOption.CREATE,
-                StandardOpenOption.TRUNCATE_EXISTING,
-                StandardOpenOption.WRITE);
+        writer =
+                Files.newBufferedWriter(
+                        logFile,
+                        StandardCharsets.UTF_8,
+                        StandardOpenOption.CREATE,
+                        StandardOpenOption.TRUNCATE_EXISTING,
+                        StandardOpenOption.WRITE);
     }
 
     private void rotateExistingIfNonEmpty() throws IOException {
@@ -98,8 +99,12 @@ public final class VoxelCPerfLogWriter implements AutoCloseable {
         String stamp = ARCHIVE_FMT.format(Files.getLastModifiedTime(logFile).toInstant());
         Path gzTarget = uniqueArchivePath(parent != null ? parent : Path.of("."), stamp);
         try (InputStream in = Files.newInputStream(logFile);
-             OutputStream out = new GZIPOutputStream(Files.newOutputStream(
-                     gzTarget, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+                OutputStream out =
+                        new GZIPOutputStream(
+                                Files.newOutputStream(
+                                        gzTarget,
+                                        StandardOpenOption.CREATE_NEW,
+                                        StandardOpenOption.WRITE))) {
             in.transferTo(out);
         }
         Files.deleteIfExists(logFile);
@@ -115,7 +120,9 @@ public final class VoxelCPerfLogWriter implements AutoCloseable {
         return candidate;
     }
 
-    /** @return target perf log path. */
+    /**
+     * @return target perf log path.
+     */
     public Path logFile() {
         return logFile;
     }

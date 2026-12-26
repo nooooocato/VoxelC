@@ -14,16 +14,17 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Radial star-burst load monotonicity oracle verifying that live uploaded/resident {@code L0}
- * chunk columns expand monotonically outward from camera distance rather than scanning row-by-row
- * across the chunk grid.
+ * Radial star-burst load monotonicity oracle verifying that live uploaded/resident {@code L0} chunk
+ * columns expand monotonically outward from camera distance rather than scanning row-by-row across
+ * the chunk grid.
  *
  * <p>Combines two scale-free statistics:
+ *
  * <ul>
- *   <li><b>Temporal Spearman rank correlation ({@code spearmanRho})</b> between column arrival order
- *       and Euclidean distance from the camera, plus far-before-near ring inversion rate;</li>
+ *   <li><b>Temporal Spearman rank correlation ({@code spearmanRho})</b> between column arrival
+ *       order and Euclidean distance from the camera, plus far-before-near ring inversion rate;
  *   <li><b>Spatial radial separability ({@code radialAuc})</b> (Mann-Whitney U statistic) on
- *       intermediate partial-load snapshots measuring {@code P(dist(resident) < dist(unloaded))}.</li>
+ *       intermediate partial-load snapshots measuring {@code P(dist(resident) < dist(unloaded))}.
  * </ul>
  */
 public final class RadialLoadOrderOracle {
@@ -34,16 +35,15 @@ public final class RadialLoadOrderOracle {
     public static final double MAX_FAR_BEFORE_NEAR_INVERSION_RATE = 0.18;
     public static final int RING_INVERSION_MARGIN = 2;
 
-    private RadialLoadOrderOracle() {
-    }
+    private RadialLoadOrderOracle() {}
 
     /** Chunk column XZ coordinate. */
-    public record ChunkCoord(int cx, int cz) {
-    }
+    public record ChunkCoord(int cx, int cz) {}
 
-    /** Single column first-arrival event with monotonic arrival order (upload seq or snapshot step). */
-    public record ChunkArrival(int cx, int cz, int arrivalOrder) {
-    }
+    /**
+     * Single column first-arrival event with monotonic arrival order (upload seq or snapshot step).
+     */
+    public record ChunkArrival(int cx, int cz, int arrivalOrder) {}
 
     /** Radial load-order audit verdict. */
     public record Report(
@@ -55,8 +55,7 @@ public final class RadialLoadOrderOracle {
             int maxRingObserved,
             int invertedRingPairs,
             String verdict,
-            String summary
-    ) {
+            String summary) {
         public JsonObject toJsonObject() {
             JsonObject o = new JsonObject();
             o.addProperty("passed", passed);
@@ -72,12 +71,24 @@ public final class RadialLoadOrderOracle {
         }
     }
 
-    /** Evaluates temporal arrival order monotonicity for columns streamed around {@code (camCx, camCz)}. */
-    public static Report evaluateArrivalSequence(int camCx, int camCz, List<ChunkArrival> arrivals) {
+    /**
+     * Evaluates temporal arrival order monotonicity for columns streamed around {@code (camCx,
+     * camCz)}.
+     */
+    public static Report evaluateArrivalSequence(
+            int camCx, int camCz, List<ChunkArrival> arrivals) {
         Objects.requireNonNull(arrivals, "arrivals");
         int n = arrivals.size();
         if (n < MIN_SAMPLES) {
-            return new Report(false, n, 0.0, 0.0, 1.0, 0, 0, "INSUFFICIENT_SAMPLES",
+            return new Report(
+                    false,
+                    n,
+                    0.0,
+                    0.0,
+                    1.0,
+                    0,
+                    0,
+                    "INSUFFICIENT_SAMPLES",
                     "Only " + n + " arrivals observed (need >= " + MIN_SAMPLES + ")");
         }
         double[] orders = new double[n];
@@ -98,17 +109,29 @@ public final class RadialLoadOrderOracle {
         double rho = spearmanCorrelation(orders, dists);
         double inversionRate = computeFarBeforeNearInversionRate(orders, chebs);
         int invertedRingPairs = countInvertedRingPairs(orders, chebs, maxRing);
-        boolean passed = rho >= MIN_SPEARMAN_RHO && inversionRate <= MAX_FAR_BEFORE_NEAR_INVERSION_RATE;
-        String verdict = passed ? "RADIAL_CONCENTRIC" : (rho < 0.25 ? "ROW_SCAN_OR_NON_RADIAL" : "RADIAL_DEGRADED");
-        String summary = String.format(Locale.ROOT,
-                "%s samples=%d rho=%.3f invRate=%.3f maxRing=%d invRings=%d",
-                verdict, n, rho, inversionRate, maxRing, invertedRingPairs);
-        return new Report(passed, n, rho, 1.0, inversionRate, maxRing, invertedRingPairs, verdict, summary);
+        boolean passed =
+                rho >= MIN_SPEARMAN_RHO && inversionRate <= MAX_FAR_BEFORE_NEAR_INVERSION_RATE;
+        String verdict =
+                passed
+                        ? "RADIAL_CONCENTRIC"
+                        : (rho < 0.25 ? "ROW_SCAN_OR_NON_RADIAL" : "RADIAL_DEGRADED");
+        String summary =
+                String.format(
+                        Locale.ROOT,
+                        "%s samples=%d rho=%.3f invRate=%.3f maxRing=%d invRings=%d",
+                        verdict,
+                        n,
+                        rho,
+                        inversionRate,
+                        maxRing,
+                        invertedRingPairs);
+        return new Report(
+                passed, n, rho, 1.0, inversionRate, maxRing, invertedRingPairs, verdict, summary);
     }
 
     /**
-     * Evaluates spatial concentricity of a single partial-load snapshot within Chebyshev {@code radiusChunks}
-     * around {@code (camCx, camCz)} via Mann-Whitney radial AUC.
+     * Evaluates spatial concentricity of a single partial-load snapshot within Chebyshev {@code
+     * radiusChunks} around {@code (camCx, camCz)} via Mann-Whitney radial AUC.
      */
     public static Report evaluateSinglePartialSnapshot(
             int camCx, int camCz, int radiusChunks, List<ChunkCoord> residentL0) {
@@ -124,8 +147,15 @@ public final class RadialLoadOrderOracle {
         int resCount = resSet.size();
         int unloadedCount = totalGrid - resCount;
         if (resCount < MIN_SAMPLES || unloadedCount <= 0) {
-            return new Report(resCount >= totalGrid, resCount, 1.0, resCount >= totalGrid ? 1.0 : 0.0,
-                    0.0, r, 0, resCount >= totalGrid ? "FULLY_LOADED" : "INSUFFICIENT_PARTIAL_SNAPSHOT",
+            return new Report(
+                    resCount >= totalGrid,
+                    resCount,
+                    1.0,
+                    resCount >= totalGrid ? 1.0 : 0.0,
+                    0.0,
+                    r,
+                    0,
+                    resCount >= totalGrid ? "FULLY_LOADED" : "INSUFFICIENT_PARTIAL_SNAPSHOT",
                     "res=" + resCount + "/" + totalGrid);
         }
         double[] resDists = new double[resCount];
@@ -148,12 +178,22 @@ public final class RadialLoadOrderOracle {
         double auc = computeRadialAuc(resDists, unlDists);
         boolean passed = auc >= MIN_RADIAL_AUC;
         String verdict = passed ? "RADIAL_CONCENTRIC" : "ROW_SCAN_OR_NON_RADIAL";
-        String summary = String.format(Locale.ROOT,
-                "%s res=%d/%d radialAuc=%.3f maxRing=%d", verdict, resCount, totalGrid, auc, maxRing);
+        String summary =
+                String.format(
+                        Locale.ROOT,
+                        "%s res=%d/%d radialAuc=%.3f maxRing=%d",
+                        verdict,
+                        resCount,
+                        totalGrid,
+                        auc,
+                        maxRing);
         return new Report(passed, resCount, auc, auc, 1.0 - auc, maxRing, 0, verdict, summary);
     }
 
-    /** Evaluates a chronological sequence of resident {@code L0} column snapshots as a fresh area loads. */
+    /**
+     * Evaluates a chronological sequence of resident {@code L0} column snapshots as a fresh area
+     * loads.
+     */
     public static Report evaluateSnapshotSequence(
             int camCx, int camCz, int radiusChunks, List<List<ChunkCoord>> snapshots) {
         Objects.requireNonNull(snapshots, "snapshots");
@@ -190,22 +230,47 @@ public final class RadialLoadOrderOracle {
             if (partialCount > 0) {
                 boolean ok = effectiveAuc >= MIN_RADIAL_AUC;
                 String verdict = ok ? "RADIAL_CONCENTRIC" : "ROW_SCAN_OR_NON_RADIAL";
-                return new Report(ok, arrivals.size(), effectiveAuc, effectiveAuc, 1.0 - effectiveAuc,
-                        r, 0, verdict,
-                        String.format(Locale.ROOT, "%s partialAuc=%.3f samples=%d", verdict, effectiveAuc, arrivals.size()));
+                return new Report(
+                        ok,
+                        arrivals.size(),
+                        effectiveAuc,
+                        effectiveAuc,
+                        1.0 - effectiveAuc,
+                        r,
+                        0,
+                        verdict,
+                        String.format(
+                                Locale.ROOT,
+                                "%s partialAuc=%.3f samples=%d",
+                                verdict,
+                                effectiveAuc,
+                                arrivals.size()));
             }
             return evaluateArrivalSequence(camCx, camCz, arrivals);
         }
         Report temporal = evaluateArrivalSequence(camCx, camCz, arrivals);
         boolean passed = temporal.passed() && (partialCount == 0 || effectiveAuc >= MIN_RADIAL_AUC);
         String verdict = passed ? "RADIAL_CONCENTRIC" : "ROW_SCAN_OR_NON_RADIAL";
-        String summary = String.format(Locale.ROOT,
-                "%s samples=%d rho=%.3f radialAuc=%.3f invRate=%.3f maxRing=%d",
-                verdict, temporal.sampleCount(), temporal.spearmanRho(), effectiveAuc,
-                temporal.farBeforeNearInversionRate(), temporal.maxRingObserved());
-        return new Report(passed, temporal.sampleCount(), temporal.spearmanRho(), effectiveAuc,
-                temporal.farBeforeNearInversionRate(), temporal.maxRingObserved(),
-                temporal.invertedRingPairs(), verdict, summary);
+        String summary =
+                String.format(
+                        Locale.ROOT,
+                        "%s samples=%d rho=%.3f radialAuc=%.3f invRate=%.3f maxRing=%d",
+                        verdict,
+                        temporal.sampleCount(),
+                        temporal.spearmanRho(),
+                        effectiveAuc,
+                        temporal.farBeforeNearInversionRate(),
+                        temporal.maxRingObserved());
+        return new Report(
+                passed,
+                temporal.sampleCount(),
+                temporal.spearmanRho(),
+                effectiveAuc,
+                temporal.farBeforeNearInversionRate(),
+                temporal.maxRingObserved(),
+                temporal.invertedRingPairs(),
+                verdict,
+                summary);
     }
 
     /** Stateful live tracker attached to {@code /api/inspect/lod-map?trackRadial=true}. */
@@ -216,9 +281,17 @@ public final class RadialLoadOrderOracle {
         private final List<List<ChunkCoord>> snapshots = new ArrayList<>();
 
         public synchronized Report recordSnapshot(
-                int centerCx, int centerCz, int radiusChunks, List<ChunkCoord> residentL0, boolean reset) {
-            boolean movedFar = anchorCx == Integer.MIN_VALUE
-                    || Math.max(Math.abs(centerCx - anchorCx), Math.abs(centerCz - anchorCz)) > 4;
+                int centerCx,
+                int centerCz,
+                int radiusChunks,
+                List<ChunkCoord> residentL0,
+                boolean reset) {
+            boolean movedFar =
+                    anchorCx == Integer.MIN_VALUE
+                            || Math.max(
+                                            Math.abs(centerCx - anchorCx),
+                                            Math.abs(centerCz - anchorCz))
+                                    > 4;
             if (reset || movedFar) {
                 anchorCx = centerCx;
                 anchorCz = centerCz;

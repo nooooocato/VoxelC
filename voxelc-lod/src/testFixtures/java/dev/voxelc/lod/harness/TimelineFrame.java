@@ -3,23 +3,24 @@ package dev.voxelc.lod.harness;
 import java.util.Arrays;
 
 /**
- * Immutable single-frame stressor input emitted by {@link ResidencyTimelineGenerator} for
- * headless 10,000-frame {@link ResidencyFuzzOracle} verification.
+ * Immutable single-frame stressor input emitted by {@link ResidencyTimelineGenerator} for headless
+ * 10,000-frame {@link ResidencyFuzzOracle} verification.
  *
- * @param frameIndex             monotonic simulation frame index ({@code >= 0})
- * @param worldEpoch             active dimension/world epoch ({@code >= 0})
- * @param dimensionSwitch        {@code true} on the first frame of a new {@code worldEpoch}
- * @param camX                   camera world X coordinate in meters
- * @param camY                   camera world Y coordinate in meters
- * @param camZ                   camera world Z coordinate in meters
- * @param yawDeg                 camera horizontal yaw in degrees
- * @param pitchDeg               camera vertical pitch in degrees
- * @param renderDistanceChunks   live Vanilla render distance in chunks ({@code 2..32})
- * @param arrivedL0Sections      55-bit {@code PackedNodeKey} array of newly arrived {@code L0} sections
- * @param unloadedL0Sections     55-bit {@code PackedNodeKey} array of unloaded {@code L0} sections
+ * @param frameIndex monotonic simulation frame index ({@code >= 0})
+ * @param worldEpoch active dimension/world epoch ({@code >= 0})
+ * @param dimensionSwitch {@code true} on the first frame of a new {@code worldEpoch}
+ * @param camX camera world X coordinate in meters
+ * @param camY camera world Y coordinate in meters
+ * @param camZ camera world Z coordinate in meters
+ * @param yawDeg camera horizontal yaw in degrees
+ * @param pitchDeg camera vertical pitch in degrees
+ * @param renderDistanceChunks live Vanilla render distance in chunks ({@code 2..32})
+ * @param arrivedL0Sections 55-bit {@code PackedNodeKey} array of newly arrived {@code L0} sections
+ * @param unloadedL0Sections 55-bit {@code PackedNodeKey} array of unloaded {@code L0} sections
  * @param demolishedEmptyColumns packed {@code (cx, cz)} column keys mined to {@code EMPTY_RESIDENT}
  * @param requiredHorizonColumns packed {@code (cx, cz)} column keys that MUST be covered this frame
- * @param forcedCapacityBurst    {@code true} when arena admission must survive a transient capacity burst
+ * @param forcedCapacityBurst {@code true} when arena admission must survive a transient capacity
+ *     burst
  */
 public record TimelineFrame(
         long frameIndex,
@@ -35,8 +36,7 @@ public record TimelineFrame(
         long[] unloadedL0Sections,
         long[] demolishedEmptyColumns,
         long[] requiredHorizonColumns,
-        boolean forcedCapacityBurst
-) {
+        boolean forcedCapacityBurst) {
     private static final long[] EMPTY_LONGS = new long[0];
 
     public TimelineFrame {

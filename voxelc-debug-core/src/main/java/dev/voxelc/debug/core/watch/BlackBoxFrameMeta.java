@@ -1,8 +1,8 @@
 package dev.voxelc.debug.core.watch;
 
 /**
- * Immutable per-frame engine and LOD telemetry snapshot paired with each GPU slot in
- * {@link BlackBoxFlightRecorder}.
+ * Immutable per-frame engine and LOD telemetry snapshot paired with each GPU slot in {@link
+ * BlackBoxFlightRecorder}.
  */
 public record BlackBoxFrameMeta(
         long frameIndex,
@@ -32,8 +32,7 @@ public record BlackBoxFrameMeta(
         long dataRevision,
         int l0LiveCols,
         int uploadFailedCount,
-        boolean arenaPaused
-) {
+        boolean arenaPaused) {
     /** Camera chunk X coordinate {@code floor(camX / 16)}. */
     public int camChunkX() {
         return Math.floorDiv((int) Math.floor(camX), 16);

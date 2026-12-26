@@ -1,13 +1,14 @@
 package dev.voxelc.agent.inspector;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.api.ControlHostBridge;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.HardwareSnapshot;
-import dev.voxelc.api.ConfigKey;
-import dev.voxelc.api.ConfigTable;
-import org.junit.jupiter.api.Test;
-
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -20,9 +21,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
 
 class WebInspectorTest {
 
@@ -96,23 +95,38 @@ class WebInspectorTest {
         }
     }
 
-    private record RawResponse(int status, Map<String, String> headers, String body) {
-    }
+    private record RawResponse(int status, Map<String, String> headers, String body) {}
 
     @Test
     void servesStaticAssetsMetricsConfigActionsAndEnforcesSecurityAndErrors() throws Exception {
         FakeControlHost host = new FakeControlHost();
         double[] timings = new double[FrameTelemetryRecord.PASS_COUNT];
         int[] counters = new int[FrameTelemetryRecord.DIAGNOSTIC_COUNTER_COUNT];
-        FrameTelemetryRecord sample = new FrameTelemetryRecord(
-                1L, DebugViewMode.SHADED, 16.0, 1.0, 1, timings, counters,
-                0.5, 0.8, 1920, 1080, 12, 16, 0L, true, HardwareSnapshot.UNKNOWN
-        );
-        WebInspectorServer.MetricsSnapshot snapshot = new WebInspectorServer.MetricsSnapshot(
-                sample, List.of(sample), HardwareSnapshot.UNKNOWN);
+        FrameTelemetryRecord sample =
+                new FrameTelemetryRecord(
+                        1L,
+                        DebugViewMode.SHADED,
+                        16.0,
+                        1.0,
+                        1,
+                        timings,
+                        counters,
+                        0.5,
+                        0.8,
+                        1920,
+                        1080,
+                        12,
+                        16,
+                        0L,
+                        true,
+                        HardwareSnapshot.UNKNOWN);
+        WebInspectorServer.MetricsSnapshot snapshot =
+                new WebInspectorServer.MetricsSnapshot(
+                        sample, List.of(sample), HardwareSnapshot.UNKNOWN);
 
-        try (WebInspectorServer server = new WebInspectorServer(
-                0, host, () -> snapshot, Runnable::run, Duration.ofSeconds(10))) {
+        try (WebInspectorServer server =
+                new WebInspectorServer(
+                        0, host, () -> snapshot, Runnable::run, Duration.ofSeconds(10))) {
             server.start();
             int port = server.boundPort();
             String validHost = "127.0.0.1:" + port;
@@ -139,44 +153,106 @@ class WebInspectorTest {
             assertTrue(js.body().contains("HandSub:"));
 
             // Security checks: bad Host -> 403, bad Origin -> 403
-            assertEquals(403, sendRaw(port, "GET", "/api/metrics", "evil.example:" + port, null, null, "").status());
-            assertEquals(403, sendRaw(port, "GET", "/api/metrics", validHost, "http://evil.example", null, "").status());
+            assertEquals(
+                    403,
+                    sendRaw(port, "GET", "/api/metrics", "evil.example:" + port, null, null, "")
+                            .status());
+            assertEquals(
+                    403,
+                    sendRaw(port, "GET", "/api/metrics", validHost, "http://evil.example", null, "")
+                            .status());
 
             // Metrics & config GET
-            RawResponse metrics = sendRaw(port, "GET", "/api/metrics", validHost, "http://" + validHost, null, "");
+            RawResponse metrics =
+                    sendRaw(
+                            port,
+                            "GET",
+                            "/api/metrics",
+                            validHost,
+                            "http://" + validHost,
+                            null,
+                            "");
             assertEquals(200, metrics.status());
             assertTrue(metrics.body().contains("\"latest\":"));
             assertTrue(metrics.body().contains("\"hardware\":"));
             assertTrue(metrics.body().contains("\"passOrdinals\":{"));
 
             // Method not allowed -> 405
-            assertEquals(405, sendRaw(port, "POST", "/api/metrics", validHost, null, "application/json", "{}").status());
+            assertEquals(
+                    405,
+                    sendRaw(port, "POST", "/api/metrics", validHost, null, "application/json", "{}")
+                            .status());
 
             // Unsupported media type -> 415
-            assertEquals(415, sendRaw(port, "POST", "/api/config", validHost, null, "text/plain", "{}").status());
+            assertEquals(
+                    415,
+                    sendRaw(port, "POST", "/api/config", validHost, null, "text/plain", "{}")
+                            .status());
 
             // Payload too large (> 4096 B) -> 413
             String bigBody = "{\"viewMode\":\"" + "a".repeat(4100) + "\"}";
-            assertEquals(413, sendRaw(port, "POST", "/api/config", validHost, null, "application/json", bigBody).status());
+            assertEquals(
+                    413,
+                    sendRaw(
+                                    port,
+                                    "POST",
+                                    "/api/config",
+                                    validHost,
+                                    null,
+                                    "application/json",
+                                    bigBody)
+                            .status());
 
             // Invalid JSON -> 400
-            assertEquals(400, sendRaw(port, "POST", "/api/config", validHost, null, "application/json", "{\"bad\":1}").status());
+            assertEquals(
+                    400,
+                    sendRaw(
+                                    port,
+                                    "POST",
+                                    "/api/config",
+                                    validHost,
+                                    null,
+                                    "application/json",
+                                    "{\"bad\":1}")
+                            .status());
 
-            // Valid POST /api/config flipping effective vanilla suppression triggers rebuildSections()
-            RawResponse cfgPost = sendRaw(port, "POST", "/api/config", validHost, null,
-                    "application/json", "{\"viewMode\":\"SHADED\",\"maxFrustumDistance\":48}");
+            // Valid POST /api/config flipping effective vanilla suppression triggers
+            // rebuildSections()
+            RawResponse cfgPost =
+                    sendRaw(
+                            port,
+                            "POST",
+                            "/api/config",
+                            validHost,
+                            null,
+                            "application/json",
+                            "{\"viewMode\":\"SHADED\",\"maxFrustumDistance\":48}");
             assertEquals(200, cfgPost.status());
             assertEquals(1, host.rebuildCount.get());
 
             // POST /api/actions -> 200 when ok, 409 when ok == false
-            RawResponse actOk = sendRaw(port, "POST", "/api/actions", validHost, null,
-                    "application/json", "{\"action\":\"reloadShaders\"}");
+            RawResponse actOk =
+                    sendRaw(
+                            port,
+                            "POST",
+                            "/api/actions",
+                            validHost,
+                            null,
+                            "application/json",
+                            "{\"action\":\"reloadShaders\"}");
             assertEquals(200, actOk.status());
             assertTrue(actOk.body().contains("\"ok\":true"));
 
             host.actionOk = false;
-            RawResponse actFail = sendRaw(port, "POST", "/api/actions", validHost, null,
-                    "application/json", "{\"action\":\"rebuildSections\"}");
+            RawResponse actFail =
+                    sendRaw(
+                            port,
+                            "POST",
+                            "/api/actions",
+                            validHost,
+                            null,
+                            "application/json",
+                            "{\"action\":\"rebuildSections\"}");
             assertEquals(409, actFail.status());
             assertTrue(actFail.body().contains("\"ok\":false"));
         }
@@ -186,22 +262,33 @@ class WebInspectorTest {
     void returns503WhenClientThreadTimesOut() throws Exception {
         FakeControlHost host = new FakeControlHost();
         CountDownLatch release = new CountDownLatch(1);
-        Executor stalledExecutor = task -> Thread.ofVirtual().start(() -> {
-            try {
-                release.await();
-            } catch (InterruptedException _) {
-                Thread.currentThread().interrupt();
-            }
-        });
+        Executor stalledExecutor =
+                task ->
+                        Thread.ofVirtual()
+                                .start(() -> {
+                                    try {
+                                        release.await();
+                                    } catch (InterruptedException _) {
+                                        Thread.currentThread().interrupt();
+                                    }
+                                });
         WebInspectorServer.MetricsSnapshot empty =
                 new WebInspectorServer.MetricsSnapshot(null, List.of(), HardwareSnapshot.UNKNOWN);
 
-        try (WebInspectorServer server = new WebInspectorServer(
-                0, host, () -> empty, stalledExecutor, Duration.ofMillis(100))) {
+        try (WebInspectorServer server =
+                new WebInspectorServer(
+                        0, host, () -> empty, stalledExecutor, Duration.ofMillis(100))) {
             server.start();
             int port = server.boundPort();
-            RawResponse res = sendRaw(port, "POST", "/api/actions", "127.0.0.1:" + port, null,
-                    "application/json", "{\"action\":\"reloadShaders\"}");
+            RawResponse res =
+                    sendRaw(
+                            port,
+                            "POST",
+                            "/api/actions",
+                            "127.0.0.1:" + port,
+                            null,
+                            "application/json",
+                            "{\"action\":\"reloadShaders\"}");
             assertEquals(503, res.status());
         } finally {
             release.countDown();
@@ -209,9 +296,14 @@ class WebInspectorTest {
     }
 
     private static RawResponse sendRaw(
-            int port, String method, String path, String hostHeader,
-            String originHeader, String contentType, String body
-    ) throws Exception {
+            int port,
+            String method,
+            String path,
+            String hostHeader,
+            String originHeader,
+            String contentType,
+            String body)
+            throws Exception {
         byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
         StringBuilder req = new StringBuilder();
         req.append(method).append(' ').append(path).append(" HTTP/1.1\r\n");
@@ -235,8 +327,9 @@ class WebInspectorTest {
             }
             out.flush();
 
-            BufferedReader in = new BufferedReader(
-                    new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+            BufferedReader in =
+                    new BufferedReader(
+                            new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
             String statusLine = in.readLine();
             int status = Integer.parseInt(statusLine.split(" ")[1]);
             Map<String, String> headers = new HashMap<>();
@@ -244,7 +337,9 @@ class WebInspectorTest {
             while ((line = in.readLine()) != null && !line.isEmpty()) {
                 int idx = line.indexOf(':');
                 if (idx > 0) {
-                    headers.put(line.substring(0, idx).trim().toLowerCase(), line.substring(idx + 1).trim());
+                    headers.put(
+                            line.substring(0, idx).trim().toLowerCase(),
+                            line.substring(idx + 1).trim());
                 }
             }
             StringBuilder bodyOut = new StringBuilder();

@@ -9,9 +9,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.lwjgl.vulkan.VK10;
 
 /**
- * Unwired Shader Pack custom-target reservation slot implementing
- * {@link RenderResourceRegistry.ResourceAllocator} on top of {@link VmaVulkanRuntime}
- * with 3-frame deferred retirement (see {@code conductor/architecture-paradigms.md} Section 5).
+ * Unwired Shader Pack custom-target reservation slot implementing {@link
+ * RenderResourceRegistry.ResourceAllocator} on top of {@link VmaVulkanRuntime} with 3-frame
+ * deferred retirement (see {@code conductor/architecture-paradigms.md} Section 5).
  */
 final class VmaGraphResourceAllocator implements RenderResourceRegistry.ResourceAllocator {
 
@@ -29,13 +29,17 @@ final class VmaGraphResourceAllocator implements RenderResourceRegistry.Resource
     public RenderResourceRegistry.AllocatedHandle allocate(
             ResourceSpec spec, RenderResourceRegistry.ResourceKey key) {
         if (spec.kind() == ResourceKind.BUFFER) {
-            VmaVulkanRuntime.GpuBuffer buf = runtime.createDeviceBuffer(key.byteSize(), BUFFER_USAGE);
+            VmaVulkanRuntime.GpuBuffer buf =
+                    runtime.createDeviceBuffer(key.byteSize(), BUFFER_USAGE);
             return new RenderResourceRegistry.AllocatedHandle(
                     spec.name(), spec.kind(), buf.buffer(), buf.allocation(), 1, key);
         }
-        int mips = key.mipmapped() ? ViewportSizing.compute(key.width(), key.height(), 1, 1).hiZMipCount() : 1;
-        VmaVulkanRuntime.GpuImage img = runtime.createImageWithViews(
-                key.format(), key.width(), key.height(), mips, false);
+        int mips =
+                key.mipmapped()
+                        ? ViewportSizing.compute(key.width(), key.height(), 1, 1).hiZMipCount()
+                        : 1;
+        VmaVulkanRuntime.GpuImage img =
+                runtime.createImageWithViews(key.format(), key.width(), key.height(), mips, false);
         allocatedImages.put(img.image(), img);
         return new RenderResourceRegistry.AllocatedHandle(
                 spec.name(), spec.kind(), img.image(), img.fullView(), mips, key);
@@ -44,8 +48,9 @@ final class VmaGraphResourceAllocator implements RenderResourceRegistry.Resource
     @Override
     public void destroy(RenderResourceRegistry.AllocatedHandle handle) {
         if (handle.kind() == ResourceKind.BUFFER) {
-            runtime.destroyBuffer(new VmaVulkanRuntime.GpuBuffer(
-                    handle.handle(), handle.view(), handle.key().byteSize()));
+            runtime.destroyBuffer(
+                    new VmaVulkanRuntime.GpuBuffer(
+                            handle.handle(), handle.view(), handle.key().byteSize()));
             return;
         }
         VmaVulkanRuntime.GpuImage img = allocatedImages.remove(handle.handle());

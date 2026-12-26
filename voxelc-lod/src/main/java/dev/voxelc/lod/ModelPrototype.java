@@ -1,8 +1,8 @@
 package dev.voxelc.lod;
 
 /**
- * Canonical structural geometry prototypes derived from block model {@code parent} chains
- * (in {@code voxelc-adapter}) or explicit fluid/geometry metadata for data-driven Micro-LOD matching.
+ * Canonical structural geometry prototypes derived from block model {@code parent} chains (in
+ * {@code voxelc-adapter}) or explicit fluid/geometry metadata for data-driven Micro-LOD matching.
  */
 public enum ModelPrototype {
     /** Full-cube volumetric cutout blocks (e.g., leaves, mangrove roots). */
@@ -21,6 +21,8 @@ public enum ModelPrototype {
     PARTIAL_OVERLAY,
     /** Translucent fluid volumes/surfaces (e.g., water). */
     FLUID_TRANSLUCENT,
-    /** Unclassified or custom programmatic block model falling back to baked geometry heuristics. */
+    /**
+     * Unclassified or custom programmatic block model falling back to baked geometry heuristics.
+     */
     UNKNOWN
 }

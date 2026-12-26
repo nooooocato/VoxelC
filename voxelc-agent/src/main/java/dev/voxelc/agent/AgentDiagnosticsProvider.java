@@ -8,7 +8,6 @@ import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.GpuDiagnosticsReader;
 import dev.voxelc.api.ShaderInspectionSink;
 import dev.voxelc.api.TelemetrySink;
-
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -38,12 +37,14 @@ public final class AgentDiagnosticsProvider implements DiagnosticsProvider {
     }
 
     /**
-     * Creates a new agent diagnostics provider backed by the given telemetry ring and shader ISA store.
+     * Creates a new agent diagnostics provider backed by the given telemetry ring and shader ISA
+     * store.
      *
-     * @param telemetryRing  120-frame rolling ring buffer
+     * @param telemetryRing 120-frame rolling ring buffer
      * @param shaderIsaStore store receiving captured pipeline executable reports
      */
-    public AgentDiagnosticsProvider(FrameTelemetryRing telemetryRing, ShaderIsaStore shaderIsaStore) {
+    public AgentDiagnosticsProvider(
+            FrameTelemetryRing telemetryRing, ShaderIsaStore shaderIsaStore) {
         this.telemetryRing = Objects.requireNonNull(telemetryRing, "telemetryRing");
         this.shaderIsaStore = Objects.requireNonNull(shaderIsaStore, "shaderIsaStore");
         this.gpuDiagnosticsReader = new FfmGpuDiagnosticsReader();
@@ -120,12 +121,12 @@ public final class AgentDiagnosticsProvider implements DiagnosticsProvider {
     }
 
     private static final class AgentTelemetrySink implements TelemetrySink {
-        private record SlotAdders(LongAdder spanNanos, LongAdder invocations) {
-        }
+        private record SlotAdders(LongAdder spanNanos, LongAdder invocations) {}
 
         private final FrameTelemetryRing ring;
         private final ConcurrentHashMap<String, LongAdder> counters = new ConcurrentHashMap<>();
-        private final ConcurrentHashMap<String, LongAdder> spanTotalsNanos = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<String, LongAdder> spanTotalsNanos =
+                new ConcurrentHashMap<>();
         private final Object slotGrowLock = new Object();
         private volatile SlotAdders[] slotAdders = new SlotAdders[64];
 

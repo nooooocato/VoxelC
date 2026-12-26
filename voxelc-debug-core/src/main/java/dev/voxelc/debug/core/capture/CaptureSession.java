@@ -10,29 +10,32 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * Single-frame cold-path capture session spanning both {@code executeWorldFrame} and
- * {@code executeHandSubFrame}, owning dedicated host-cached staging slices until {@code N+3}
- * completion and retiring them through {@link CaptureStagingPool}.
+ * Single-frame cold-path capture session spanning both {@code executeWorldFrame} and {@code
+ * executeHandSubFrame}, owning dedicated host-cached staging slices until {@code N+3} completion
+ * and retiring them through {@link CaptureStagingPool}.
  */
 public final class CaptureSession {
 
-    private record RecordedSlice(CaptureStagingPool.StagingBuffer staging, int byteLength) {
-    }
+    private record RecordedSlice(CaptureStagingPool.StagingBuffer staging, int byteLength) {}
 
     private final CaptureRequest request;
     private final CompletableFuture<CaptureSnapshot> future;
     private final Runnable onFrameBound;
     private final Map<CaptureStage, RecordedSlice> stageColors = new EnumMap<>(CaptureStage.class);
     private final Map<CaptureStage, RecordedSlice> stageDepths = new EnumMap<>(CaptureStage.class);
-    private final Map<EngineGraphResource, RecordedSlice> phase1Buffers = new EnumMap<>(EngineGraphResource.class);
-    private final Map<EngineGraphResource, RecordedSlice> phase2Buffers = new EnumMap<>(EngineGraphResource.class);
-    private final Map<EngineGraphResource, RecordedSlice> handBuffers = new EnumMap<>(EngineGraphResource.class);
+    private final Map<EngineGraphResource, RecordedSlice> phase1Buffers =
+            new EnumMap<>(EngineGraphResource.class);
+    private final Map<EngineGraphResource, RecordedSlice> phase2Buffers =
+            new EnumMap<>(EngineGraphResource.class);
+    private final Map<EngineGraphResource, RecordedSlice> handBuffers =
+            new EnumMap<>(EngineGraphResource.class);
     private final Map<String, RecordedSlice> extraSlices = new LinkedHashMap<>();
 
     private long captureFrameIndex = -1L;
     private int width;
     private int height;
-    private ComputeOutputTarget.ColorPrecision colorPrecision = ComputeOutputTarget.ColorPrecision.LDR_RGBA8;
+    private ComputeOutputTarget.ColorPrecision colorPrecision =
+            ComputeOutputTarget.ColorPrecision.LDR_RGBA8;
     private int hiZMipCount;
     private boolean phase2Executed;
     private boolean handCaptured;
@@ -74,7 +77,12 @@ public final class CaptureSession {
         return captureFrameIndex == frameIndex;
     }
 
-    void bindFrame(long frameIndex, int width, int height, ComputeOutputTarget.ColorPrecision precision, int hiZMipCount) {
+    void bindFrame(
+            long frameIndex,
+            int width,
+            int height,
+            ComputeOutputTarget.ColorPrecision precision,
+            int hiZMipCount) {
         this.captureFrameIndex = frameIndex;
         this.width = width;
         this.height = height;
@@ -149,7 +157,8 @@ public final class CaptureSession {
         return acquireOrReuse(handBuffers, res, byteSize, pool);
     }
 
-    CaptureStagingPool.StagingBuffer acquireVisBufferStaging(long byteSize, CaptureStagingPool pool) {
+    CaptureStagingPool.StagingBuffer acquireVisBufferStaging(
+            long byteSize, CaptureStagingPool pool) {
         visBufferSlice = acquireOrReuseSingle(visBufferSlice, byteSize, pool);
         return visBufferSlice.staging();
     }
@@ -159,12 +168,14 @@ public final class CaptureSession {
         return hiZSlice.staging();
     }
 
-    CaptureStagingPool.StagingBuffer acquireRawSliceStaging(long byteSize, CaptureStagingPool pool) {
+    CaptureStagingPool.StagingBuffer acquireRawSliceStaging(
+            long byteSize, CaptureStagingPool pool) {
         rawSlice = acquireOrReuseSingle(rawSlice, byteSize, pool);
         return rawSlice.staging();
     }
 
-    CaptureStagingPool.StagingBuffer acquireExtraSliceStaging(String key, long byteSize, CaptureStagingPool pool) {
+    CaptureStagingPool.StagingBuffer acquireExtraSliceStaging(
+            String key, long byteSize, CaptureStagingPool pool) {
         int len = Math.toIntExact(byteSize);
         RecordedSlice existing = extraSlices.get(key);
         if (existing != null && existing.staging().byteSize() >= byteSize) {
@@ -194,7 +205,9 @@ public final class CaptureSession {
             long currentFrameIndex,
             Map<String, Double> worldSubPassTimingsMs,
             Map<String, Double> handSubPassTimingsMs) {
-        CaptureSnapshot snapshot = extractAndRetire(pool, currentFrameIndex, worldSubPassTimingsMs, handSubPassTimingsMs);
+        CaptureSnapshot snapshot =
+                extractAndRetire(
+                        pool, currentFrameIndex, worldSubPassTimingsMs, handSubPassTimingsMs);
         if (snapshot != null) {
             future.complete(snapshot);
         }
@@ -217,9 +230,12 @@ public final class CaptureSession {
         try {
             Map<CaptureStage, byte[]> colors = extractMap(stageColors, pool, currentFrameIndex);
             Map<CaptureStage, byte[]> depths = extractMap(stageDepths, pool, currentFrameIndex);
-            Map<EngineGraphResource, byte[]> p1 = extractMap(phase1Buffers, pool, currentFrameIndex);
-            Map<EngineGraphResource, byte[]> p2 = extractMap(phase2Buffers, pool, currentFrameIndex);
-            Map<EngineGraphResource, byte[]> hand = extractMap(handBuffers, pool, currentFrameIndex);
+            Map<EngineGraphResource, byte[]> p1 =
+                    extractMap(phase1Buffers, pool, currentFrameIndex);
+            Map<EngineGraphResource, byte[]> p2 =
+                    extractMap(phase2Buffers, pool, currentFrameIndex);
+            Map<EngineGraphResource, byte[]> hand =
+                    extractMap(handBuffers, pool, currentFrameIndex);
 
             RecordedSlice vis = visBufferSlice;
             visBufferSlice = null;
@@ -272,7 +288,9 @@ public final class CaptureSession {
         }
     }
 
-    /** Marks the session cancelled and retires staging buffers without completing the future yet. */
+    /**
+     * Marks the session cancelled and retires staging buffers without completing the future yet.
+     */
     boolean retireForCancellation(CaptureStagingPool pool, long currentFrameIndex) {
         if (completed) {
             return false;
@@ -315,10 +333,13 @@ public final class CaptureSession {
         return Math.max(0L, captureFrameIndex);
     }
 
-    private RecordedSlice acquireOrReuseSingle(RecordedSlice existing, long byteSize, CaptureStagingPool pool) {
+    private RecordedSlice acquireOrReuseSingle(
+            RecordedSlice existing, long byteSize, CaptureStagingPool pool) {
         int len = Math.toIntExact(byteSize);
         if (existing != null && existing.staging().byteSize() >= byteSize) {
-            return existing.byteLength() == len ? existing : new RecordedSlice(existing.staging(), len);
+            return existing.byteLength() == len
+                    ? existing
+                    : new RecordedSlice(existing.staging(), len);
         }
         if (existing != null) {
             pool.retire(existing.staging(), retireFrameIndex());

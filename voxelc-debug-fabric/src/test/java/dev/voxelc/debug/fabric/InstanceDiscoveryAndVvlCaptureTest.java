@@ -1,7 +1,9 @@
 package dev.voxelc.debug.fabric;
 
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -10,18 +12,16 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileTime;
 import java.util.List;
 import java.util.Optional;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class InstanceDiscoveryAndVvlCaptureTest {
 
     @Test
     void writesReadsUpdatesAndPurgesStalePidInstanceJson(@TempDir Path gameDir) throws Exception {
-        InstanceDiscoveryManager manager = new InstanceDiscoveryManager(
-                gameDir, 42424L, 1_700_000_000_000L, 1_700_000_000_500L, true);
+        InstanceDiscoveryManager manager =
+                new InstanceDiscoveryManager(
+                        gameDir, 42424L, 1_700_000_000_000L, 1_700_000_000_500L, true);
 
         manager.publishBoundPort(26_312);
         Path file = InstanceDiscoveryManager.instanceFilePath(gameDir);
@@ -46,7 +46,8 @@ class InstanceDiscoveryAndVvlCaptureTest {
         Optional<InstanceDiscoveryManager.InstanceRecord> dead =
                 InstanceDiscoveryManager.readLiveInstance(gameDir, _ -> false);
         assertTrue(dead.isEmpty());
-        assertFalse(Files.exists(file), "Stale dead-PID instance.json must be removed automatically");
+        assertFalse(
+                Files.exists(file), "Stale dead-PID instance.json must be removed automatically");
 
         // Re-publish and verify close() removes instance.json cleanly
         manager.publishBoundPort(26_300);
@@ -56,21 +57,30 @@ class InstanceDiscoveryAndVvlCaptureTest {
     }
 
     @Test
-    void detectsStaleJavaBuildStampAgainstModifiedSourceTree(@TempDir Path repoDir) throws Exception {
+    void detectsStaleJavaBuildStampAgainstModifiedSourceTree(@TempDir Path repoDir)
+            throws Exception {
         Path srcFile = repoDir.resolve("voxelc-core/src/main/java/dev/voxelc/core/Sample.java");
         Files.createDirectories(srcFile.getParent());
-        Files.writeString(srcFile, "package dev.voxelc.core; class Sample {}", StandardCharsets.UTF_8);
+        Files.writeString(
+                srcFile, "package dev.voxelc.core; class Sample {}", StandardCharsets.UTF_8);
         Files.setLastModifiedTime(srcFile, FileTime.fromMillis(10_000L));
 
-        assertFalse(InstanceDiscoveryManager.isJavaRuntimeStale(List.of(repoDir.resolve("voxelc-core/src")), 10_000L));
-        assertFalse(InstanceDiscoveryManager.isJavaRuntimeStale(List.of(repoDir.resolve("voxelc-core/src")), 15_000L));
+        assertFalse(
+                InstanceDiscoveryManager.isJavaRuntimeStale(
+                        List.of(repoDir.resolve("voxelc-core/src")), 10_000L));
+        assertFalse(
+                InstanceDiscoveryManager.isJavaRuntimeStale(
+                        List.of(repoDir.resolve("voxelc-core/src")), 15_000L));
 
         Files.setLastModifiedTime(srcFile, FileTime.fromMillis(20_000L));
-        assertTrue(InstanceDiscoveryManager.isJavaRuntimeStale(List.of(repoDir.resolve("voxelc-core/src")), 15_000L));
+        assertTrue(
+                InstanceDiscoveryManager.isJavaRuntimeStale(
+                        List.of(repoDir.resolve("voxelc-core/src")), 15_000L));
     }
 
     @Test
-    void capturesDirectAndIncrementalLogVvlErrorsWithCheckpointDelta(@TempDir Path gameDir) throws Exception {
+    void capturesDirectAndIncrementalLogVvlErrorsWithCheckpointDelta(@TempDir Path gameDir)
+            throws Exception {
         Path logsDir = gameDir.resolve("logs");
         Files.createDirectories(logsDir);
         Path latestLog = logsDir.resolve("latest.log");
@@ -97,7 +107,8 @@ class InstanceDiscoveryAndVvlCaptureTest {
                 StandardCharsets.UTF_8,
                 StandardOpenOption.APPEND);
         tracker.pollLogFile();
-        tracker.recordValidationMessage("Validation Error: [ VUID-vkCmdCopyBuffer-size-00112 ] out of bounds");
+        tracker.recordValidationMessage(
+                "Validation Error: [ VUID-vkCmdCopyBuffer-size-00112 ] out of bounds");
 
         assertEquals(3, tracker.totalErrorCount());
         List<String> delta = tracker.errorsSince(checkpoint);
@@ -105,7 +116,8 @@ class InstanceDiscoveryAndVvlCaptureTest {
         assertTrue(delta.get(0).contains("VUID-VkImageMemoryBarrier2-oldLayout-01197"));
         assertTrue(delta.get(1).contains("VUID-vkCmdCopyBuffer-size-00112"));
 
-        // Bounded retention caps memory while totalErrorCount remains monotonic and errorsSince slices accurately
+        // Bounded retention caps memory while totalErrorCount remains monotonic and errorsSince
+        // slices accurately
         int beforeBurst = tracker.totalErrorCount();
         for (int i = 0; i < 600; i++) {
             tracker.recordValidationMessage("VUID-Burst-Error-" + i);
@@ -119,18 +131,27 @@ class InstanceDiscoveryAndVvlCaptureTest {
 
     @Test
     void enforcesSingleLiveAutomationInstanceViaOsFileLock(@TempDir Path gameDir) throws Exception {
-        InstanceDiscoveryManager firstDiscovery = new InstanceDiscoveryManager(
-                gameDir, ProcessHandle.current().pid(), 1_700_000_000_000L, 1_700_000_000_100L, true);
+        InstanceDiscoveryManager firstDiscovery =
+                new InstanceDiscoveryManager(
+                        gameDir,
+                        ProcessHandle.current().pid(),
+                        1_700_000_000_000L,
+                        1_700_000_000_100L,
+                        true);
         firstDiscovery.publishBoundPort(26_300);
 
         try (AutomationInstanceLock lock1 = AutomationInstanceLock.acquireOrThrow(gameDir)) {
             assertTrue(Files.isRegularFile(AutomationInstanceLock.lockFilePath(gameDir)));
 
-            IllegalStateException dup = assertThrows(
-                    IllegalStateException.class,
-                    () -> AutomationInstanceLock.acquireOrThrow(gameDir));
-            assertTrue(dup.getMessage().contains("26300") || dup.getMessage().contains("already running"),
-                    "Duplicate launch failure must report existing instance details: " + dup.getMessage());
+            IllegalStateException dup =
+                    assertThrows(
+                            IllegalStateException.class,
+                            () -> AutomationInstanceLock.acquireOrThrow(gameDir));
+            assertTrue(
+                    dup.getMessage().contains("26300")
+                            || dup.getMessage().contains("already running"),
+                    "Duplicate launch failure must report existing instance details: "
+                            + dup.getMessage());
         } finally {
             firstDiscovery.close();
         }

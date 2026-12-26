@@ -39,8 +39,9 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Classifies Minecraft 26.3 {@link RenderType} pipelines and renderer overrides into immutable
- * {@link BatchConfig} descriptors with zero-allocation per-frame {@code (RenderType, RendererOverrideKind)}
- * caching so entity shadows and flames never re-allocate temporary texture lists or log keys.
+ * {@link BatchConfig} descriptors with zero-allocation per-frame {@code (RenderType,
+ * RendererOverrideKind)} caching so entity shadows and flames never re-allocate temporary texture
+ * lists or log keys.
  */
 public final class Stream2PipelineClassifier {
 
@@ -48,13 +49,13 @@ public final class Stream2PipelineClassifier {
      * Pure classification of a dynamic batch's shading &amp; rasterization parameters derived
      * directly from {@link RenderPipeline} and {@link PreparedRenderType} texture bindings.
      *
-     * @param renderLayer     target Stream 2 render layer ({@code LAYER_OPAQUE / CUTOUT / TRANSLUCENT})
+     * @param renderLayer target Stream 2 render layer ({@code LAYER_OPAQUE / CUTOUT / TRANSLUCENT})
      * @param alphaCutoffMode encoded alpha test cutoff mode
-     * @param doubleSided     whether back-face culling is disabled
+     * @param doubleSided whether back-face culling is disabled
      * @param disableDirShade whether cardinal directional lighting is bypassed
      * @param forceFullBright whether lightmap sampling is overridden to full brightness
-     * @param textureSlot     bound bindless {@code Sampler0} texture slot
-     * @param depthBiasTier   layering / polygon-offset depth bias tier
+     * @param textureSlot bound bindless {@code Sampler0} texture slot
+     * @param depthBiasTier layering / polygon-offset depth bias tier
      */
     public record BatchConfig(
             int renderLayer,
@@ -63,11 +64,12 @@ public final class Stream2PipelineClassifier {
             boolean disableDirShade,
             boolean forceFullBright,
             int textureSlot,
-            int depthBiasTier
-    ) {
-    }
+            int depthBiasTier) {}
 
-    /** Renderer-specific pipeline override kind keyed alongside {@link RenderType} for zero-alloc lookup. */
+    /**
+     * Renderer-specific pipeline override kind keyed alongside {@link RenderType} for zero-alloc
+     * lookup.
+     */
     public enum RendererOverrideKind {
         DEFAULT,
         FLAME,
@@ -86,10 +88,13 @@ public final class Stream2PipelineClassifier {
     }
 
     private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
-    private static final BatchConfig UNSUPPORTED_RENDER_TYPE = new BatchConfig(-1, 0, false, false, false, -1, 0);
+    private static final BatchConfig UNSUPPORTED_RENDER_TYPE =
+            new BatchConfig(-1, 0, false, false, false, -1, 0);
 
     @SuppressWarnings("unchecked")
-    private final IdentityHashMap<RenderType, BatchConfig>[] cachesByKind = new IdentityHashMap[RendererOverrideKind.values().length];
+    private final IdentityHashMap<RenderType, BatchConfig>[] cachesByKind =
+            new IdentityHashMap[RendererOverrideKind.values().length];
+
     private final Set<String> loggedPipelineDecisions = new HashSet<>();
     private long cachedBindlessGeneration = -1L;
 
@@ -100,7 +105,9 @@ public final class Stream2PipelineClassifier {
         }
     }
 
-    /** Classifies {@code renderType} for {@code renderer}, hitting zero-alloc cache across frames. */
+    /**
+     * Classifies {@code renderType} for {@code renderer}, hitting zero-alloc cache across frames.
+     */
     public BatchConfig classify(
             DynamicCaptureRegistry sync,
             DynamicCategory category,
@@ -147,7 +154,10 @@ public final class Stream2PipelineClassifier {
         return computed;
     }
 
-    /** Clears all cached classifications and decision logs (e.g. on world switch or resource reload). */
+    /**
+     * Clears all cached classifications and decision logs (e.g. on world switch or resource
+     * reload).
+     */
     public void invalidateCache() {
         clearCachesOnly();
         loggedPipelineDecisions.clear();
@@ -161,19 +171,29 @@ public final class Stream2PipelineClassifier {
     }
 
     private BatchConfig computeRenderTypeConfig(
-            DynamicCaptureRegistry sync, FeatureRenderer<?> renderer, RenderType renderType, String phaseName) {
+            DynamicCaptureRegistry sync,
+            FeatureRenderer<?> renderer,
+            RenderType renderType,
+            String phaseName) {
         if (renderType.isOutline()) {
             logPipelineDecisionOnce(phaseName, renderer, renderType, "REJECTED(outline)", null);
             return null;
         }
         RenderPipeline pipeline = renderType.pipeline();
         if (pipeline == null || pipeline.getPrimitiveTopology() != PrimitiveTopology.QUADS) {
-            logPipelineDecisionOnce(phaseName, renderer, renderType, "REJECTED(topology="
-                    + (pipeline != null ? pipeline.getPrimitiveTopology() : "null") + ")", null);
+            logPipelineDecisionOnce(
+                    phaseName,
+                    renderer,
+                    renderType,
+                    "REJECTED(topology="
+                            + (pipeline != null ? pipeline.getPrimitiveTopology() : "null")
+                            + ")",
+                    null);
             return null;
         }
         List<VertexFormat> vertexFormats = pipeline.getVertexFormatBindings();
-        if (vertexFormats == null || vertexFormats.isEmpty()
+        if (vertexFormats == null
+                || vertexFormats.isEmpty()
                 || vertexFormats.getFirst() == null
                 || !vertexFormats.getFirst().contains(DefaultVertexFormat.UV0_SEMANTIC_NAME)) {
             logPipelineDecisionOnce(phaseName, renderer, renderType, "REJECTED(noUV0)", null);
@@ -181,7 +201,8 @@ public final class Stream2PipelineClassifier {
         }
         List<ColorTargetState> targets = pipeline.getColorTargetStates();
         if (targets == null || targets.isEmpty()) {
-            logPipelineDecisionOnce(phaseName, renderer, renderType, "REJECTED(noColorTarget)", null);
+            logPipelineDecisionOnce(
+                    phaseName, renderer, renderType, "REJECTED(noColorTarget)", null);
             return null;
         }
         ColorTargetState primaryTarget = targets.getFirst();
@@ -192,7 +213,8 @@ public final class Stream2PipelineClassifier {
         BlendFunction blendFn = primaryTarget.blendFunction().orElse(null);
         boolean blended = renderType.hasBlending() || blendFn != null;
         if (blended && blendFn != null && !BlendFunction.TRANSLUCENT.equals(blendFn)) {
-            logPipelineDecisionOnce(phaseName, renderer, renderType, "REJECTED(blend=" + blendFn + ")", null);
+            logPipelineDecisionOnce(
+                    phaseName, renderer, renderType, "REJECTED(blend=" + blendFn + ")", null);
             return null;
         }
 
@@ -202,7 +224,8 @@ public final class Stream2PipelineClassifier {
         if (defineFlags.contains("DISSOLVE")
                 || defineFlags.contains("APPLY_TEXTURE_MATRIX")
                 || defineFlags.contains("GLINT")) {
-            logPipelineDecisionOnce(phaseName, renderer, renderType, "REJECTED(defines=" + defineFlags + ")", null);
+            logPipelineDecisionOnce(
+                    phaseName, renderer, renderType, "REJECTED(defines=" + defineFlags + ")", null);
             return null;
         }
 
@@ -220,7 +243,8 @@ public final class Stream2PipelineClassifier {
         int alphaCutoffMode;
         if (blended) {
             renderLayer = GeneralQuadLayout.LAYER_TRANSLUCENT;
-            alphaCutoffMode = hasAlphaCutout ? cutoutModeForDefines : GeneralQuadLayout.ALPHA_CUTOFF_NONE;
+            alphaCutoffMode =
+                    hasAlphaCutout ? cutoutModeForDefines : GeneralQuadLayout.ALPHA_CUTOFF_NONE;
         } else if (hasAlphaCutout) {
             renderLayer = GeneralQuadLayout.LAYER_CUTOUT;
             alphaCutoffMode = cutoutModeForDefines;
@@ -230,39 +254,58 @@ public final class Stream2PipelineClassifier {
         }
 
         boolean doubleSided = !pipeline.isCull();
-        boolean emissive = (renderer instanceof FlameFeatureRenderer)
-                || defineFlags.contains("EMISSIVE")
-                || defineValues.containsKey("EMISSIVE");
-        boolean hasNormalAttribute = vertexFormats.getFirst().contains(DefaultVertexFormat.NORMAL_SEMANTIC_NAME);
-        boolean hasLightingBindGroup = pipeline.getBindGroupLayouts()
-                .contains(BindGroupLayouts.LIGHTING);
-        boolean disableDirShade = shouldDisableDirectionalShading(
-                emissive, defineFlags, hasNormalAttribute, hasLightingBindGroup);
+        boolean emissive =
+                (renderer instanceof FlameFeatureRenderer)
+                        || defineFlags.contains("EMISSIVE")
+                        || defineValues.containsKey("EMISSIVE");
+        boolean hasNormalAttribute =
+                vertexFormats.getFirst().contains(DefaultVertexFormat.NORMAL_SEMANTIC_NAME);
+        boolean hasLightingBindGroup =
+                pipeline.getBindGroupLayouts().contains(BindGroupLayouts.LIGHTING);
+        boolean disableDirShade =
+                shouldDisableDirectionalShading(
+                        emissive, defineFlags, hasNormalAttribute, hasLightingBindGroup);
         DepthStencilState depthState = pipeline.getDepthStencilState();
         RenderSetup setup = ((RenderTypeAccessor) (Object) renderType).voxelc$getState();
-        LayeringTransform layering = setup != null
-                ? ((RenderSetupAccessor) (Object) setup).voxelc$getLayeringTransform()
-                : LayeringTransform.NO_LAYERING;
+        LayeringTransform layering =
+                setup != null
+                        ? ((RenderSetupAccessor) (Object) setup).voxelc$getLayeringTransform()
+                        : LayeringTransform.NO_LAYERING;
         boolean hasLayeringOffset = layering != null && layering != LayeringTransform.NO_LAYERING;
-        boolean hasPolygonOffset = depthState != null
-                && (depthState.depthBiasConstant() != 0.0f || depthState.depthBiasScaleFactor() != 0.0f);
-        int depthBiasTier = resolveDepthBiasTier(
-                renderer instanceof ShadowFeatureRenderer, hasLayeringOffset, hasPolygonOffset, blended);
+        boolean hasPolygonOffset =
+                depthState != null
+                        && (depthState.depthBiasConstant() != 0.0f
+                                || depthState.depthBiasScaleFactor() != 0.0f);
+        int depthBiasTier =
+                resolveDepthBiasTier(
+                        renderer instanceof ShadowFeatureRenderer,
+                        hasLayeringOffset,
+                        hasPolygonOffset,
+                        blended);
 
-        BatchConfig cfg = new BatchConfig(
-                renderLayer, alphaCutoffMode, doubleSided, disableDirShade, emissive, texSlot, depthBiasTier);
+        BatchConfig cfg =
+                new BatchConfig(
+                        renderLayer,
+                        alphaCutoffMode,
+                        doubleSided,
+                        disableDirShade,
+                        emissive,
+                        texSlot,
+                        depthBiasTier);
         logPipelineDecisionOnce(phaseName, renderer, renderType, "CAPTURED", cfg);
         return cfg;
     }
 
     /**
      * Resolves the Stream 2 depth-bias tier for a dynamic batch:
+     *
      * <ul>
-     *   <li>{@code 2}: ground shadows and explicit {@link LayeringTransform} overlays.</li>
-     *   <li>{@code 1}: polygon-offset decals and blended ({@code LAYER_TRANSLUCENT}) entity overlays
-     *       such as {@code HorseMarkingLayer} ({@code entity_translucent}, {@code writeDepth=true}),
-     *       preventing coplanar z-fighting against 24-bit quantized {@code VisBuffer64} depths.</li>
-     *   <li>{@code 0}: opaque/cutout base geometry.</li>
+     *   <li>{@code 2}: ground shadows and explicit {@link LayeringTransform} overlays.
+     *   <li>{@code 1}: polygon-offset decals and blended ({@code LAYER_TRANSLUCENT}) entity
+     *       overlays such as {@code HorseMarkingLayer} ({@code entity_translucent}, {@code
+     *       writeDepth=true}), preventing coplanar z-fighting against 24-bit quantized {@code
+     *       VisBuffer64} depths.
+     *   <li>{@code 0}: opaque/cutout base geometry.
      * </ul>
      */
     static int resolveDepthBiasTier(
@@ -280,31 +323,49 @@ public final class Stream2PipelineClassifier {
     }
 
     private void logPipelineDecisionOnce(
-            String phaseName, FeatureRenderer<?> renderer, RenderType renderType, String decision, BatchConfig cfg) {
+            String phaseName,
+            FeatureRenderer<?> renderer,
+            RenderType renderType,
+            String decision,
+            BatchConfig cfg) {
         String rendererName = renderer != null ? renderer.getClass().getSimpleName() : "null";
         RenderPipeline pipeline = renderType != null ? renderType.pipeline() : null;
-        String pipeLoc = pipeline != null && pipeline.getLocation() != null
-                ? pipeline.getLocation().toString() : "null";
+        String pipeLoc =
+                pipeline != null && pipeline.getLocation() != null
+                        ? pipeline.getLocation().toString()
+                        : "null";
         String key = phaseName + "|" + rendererName + "|" + pipeLoc + "|" + decision;
         if (loggedPipelineDecisions.add(key)) {
             if (cfg != null) {
                 LOGGER.info(
                         "VoxelC Stream 2 [{}] {} + {} -> CAPTURED (layer={}, cutoff={}, doubleSided={}, slot={}, bias={}).",
-                        phaseName, rendererName, pipeLoc,
-                        cfg.renderLayer(), cfg.alphaCutoffMode(), cfg.doubleSided(),
-                        cfg.textureSlot(), cfg.depthBiasTier());
+                        phaseName,
+                        rendererName,
+                        pipeLoc,
+                        cfg.renderLayer(),
+                        cfg.alphaCutoffMode(),
+                        cfg.doubleSided(),
+                        cfg.textureSlot(),
+                        cfg.depthBiasTier());
             } else {
-                LOGGER.info("VoxelC Stream 2 [{}] {} + {} -> {}.", phaseName, rendererName, pipeLoc, decision);
+                LOGGER.info(
+                        "VoxelC Stream 2 [{}] {} + {} -> {}.",
+                        phaseName,
+                        rendererName,
+                        pipeLoc,
+                        decision);
             }
         }
     }
 
     /**
      * Returns whether {@code renderType}'s primary color target writes any color channels
-     * (excluding depth-only masks such as boat {@code WATER_MASK} with {@link ColorTargetState#WRITE_NONE}).
+     * (excluding depth-only masks such as boat {@code WATER_MASK} with {@link
+     * ColorTargetState#WRITE_NONE}).
      *
      * @param renderType render type to inspect
-     * @return {@code true} if the pipeline defines a primary color target with a non-zero write mask
+     * @return {@code true} if the pipeline defines a primary color target with a non-zero write
+     *     mask
      */
     public static boolean writesColor(RenderType renderType) {
         if (renderType == null) {
@@ -322,7 +383,10 @@ public final class Stream2PipelineClassifier {
         return primaryTarget != null && primaryTarget.writeMask() != ColorTargetState.WRITE_NONE;
     }
 
-    /** Returns whether directional shading should be bypassed based on pipeline attributes and defines. */
+    /**
+     * Returns whether directional shading should be bypassed based on pipeline attributes and
+     * defines.
+     */
     public static boolean shouldDisableDirectionalShading(
             boolean emissive,
             Set<String> defineFlags,
@@ -348,7 +412,8 @@ public final class Stream2PipelineClassifier {
         return GeneralQuadLayout.ALPHA_CUTOFF_0_1;
     }
 
-    private static int resolveRenderTypeSampler0Slot(DynamicCaptureRegistry sync, RenderType renderType) {
+    private static int resolveRenderTypeSampler0Slot(
+            DynamicCaptureRegistry sync, RenderType renderType) {
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.getTextureManager() == null || mc.gameRenderer == null) {
             return -1;
@@ -361,8 +426,9 @@ public final class Stream2PipelineClassifier {
         if (setup == null || samplerCache == null || lightmapView == null || overlayView == null) {
             return -1;
         }
-        List<PreparedRenderType.Texture> prepared = setup.prepareTextures(
-                mc.getTextureManager(), samplerCache, overlayView, lightmapView);
+        List<PreparedRenderType.Texture> prepared =
+                setup.prepareTextures(
+                        mc.getTextureManager(), samplerCache, overlayView, lightmapView);
         if (prepared == null || prepared.isEmpty()) {
             return -1;
         }
@@ -380,8 +446,15 @@ public final class Stream2PipelineClassifier {
                 }
                 foundSampler0 = true;
             }
-            String key = tex.name() + "@" + Long.toHexString(viewHandle) + ":" + Long.toHexString(samplerHandle);
-            bindings.add(new DynamicTextureResolver.SamplerBinding(tex.name(), key, viewHandle, samplerHandle));
+            String key =
+                    tex.name()
+                            + "@"
+                            + Long.toHexString(viewHandle)
+                            + ":"
+                            + Long.toHexString(samplerHandle);
+            bindings.add(
+                    new DynamicTextureResolver.SamplerBinding(
+                            tex.name(), key, viewHandle, samplerHandle));
         }
         if (!foundSampler0) {
             return -1;

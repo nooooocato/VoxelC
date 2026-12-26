@@ -1,5 +1,10 @@
 package dev.voxelc.lod.control;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.lod.VclodV5Codec;
 import dev.voxelc.lod.harness.InMemoryHorizonArenaOracle;
 import dev.voxelc.lod.harness.TimelineFrame;
@@ -13,23 +18,20 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
  * Deterministic L0 regression suite reproducing the long backward-flight L1->L2 discontinuity bug:
+ *
  * <ol>
  *   <li>Fallback {@code L1_2M} eviction past {@code r1 + 24 m} based solely on partial {@code L4}
  *       existence (or when {@code L4/L3} is already {@code DORMANT_HIDDEN}) leaving permanent
- *       {@code 4x4} {@code L2} / {@code 8x8} {@code L3} holes;</li>
+ *       {@code 4x4} {@code L2} / {@code 8x8} {@code L3} holes;
  *   <li>{@code deferredL0UrgentKeys} losing {@code dataRevisionChanged}-triggered dormant parent
- *       backfills after a 1-frame async super-node load deferral;</li>
- *   <li>Multi-page progressive partial-page baking + backward flight over 5 sequential {@code 16x16}
- *       pages with delayed east-half rollups and 2-frame async super-node load latency;</li>
+ *       backfills after a 1-frame async super-node load deferral;
+ *   <li>Multi-page progressive partial-page baking + backward flight over 5 sequential {@code
+ *       16x16} pages with delayed east-half rollups and 2-frame async super-node load latency;
  *   <li>{@code PyramidResidencyCache.auditInvariants} blind spot skipping missing children when
- *       {@code !mayHitL0 && !hadL0SkippedChild}, plus {@code hiddenEmptyRefined} recovery at L2 distance.</li>
+ *       {@code !mayHitL0 && !hadL0SkippedChild}, plus {@code hiddenEmptyRefined} recovery at L2
+ *       distance.
  * </ol>
  */
 final class PartialPageRollupAndBackwardFlightContinuityTest {
@@ -51,12 +53,22 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
         ProgressivePyramidDataSource() {
             int w0 = QuadData.packWord0Raw(0, 0, 0, 16, 16, QuadDirection.UP.dir(), 0xF0, true);
             int w1 = QuadData.packWord1Raw(15, false, false, 9, 0, 2);
-            this.template = new VclodV5Codec.PageNodeEntry(
-                    PackedNodeKey.pack(2, 0, 0, 1),
-                    (byte) 2, (byte) 0x0F, (byte) 0xF0, (short) 0x7FFF,
-                    (short) 64, (short) 80,
-                    new int[]{w0, w1}, new int[0], new int[]{0xFF66AA33},
-                    new byte[0], false, 8, 8);
+            this.template =
+                    new VclodV5Codec.PageNodeEntry(
+                            PackedNodeKey.pack(2, 0, 0, 1),
+                            (byte) 2,
+                            (byte) 0x0F,
+                            (byte) 0xF0,
+                            (short) 0x7FFF,
+                            (short) 64,
+                            (short) 80,
+                            new int[] {w0, w1},
+                            new int[0],
+                            new int[] {0xFF66AA33},
+                            new byte[0],
+                            false,
+                            8,
+                            8);
         }
 
         void addL1(int sx, int sz) {
@@ -88,14 +100,17 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
                     superNodesOnDiskNotLoaded.remove(ck);
                     superNodesReady.add(ck);
                     it.remove();
-                    // Mirrors VclodPyramidPageDecoder.loadSuperNodePage: async load completion does NOT bump dataRevision!
+                    // Mirrors VclodPyramidPageDecoder.loadSuperNodePage: async load completion does
+                    // NOT bump dataRevision!
                 }
             }
         }
 
         private void triggerAsyncIfOnDisk(long canonical) {
-            if (superNodesOnDiskNotLoaded.contains(canonical) && !asyncLoadReadyAtStep.containsKey(canonical)) {
-                asyncLoadReadyAtStep.put(canonical, currentStep + Math.max(1, asyncLoadLatencySteps));
+            if (superNodesOnDiskNotLoaded.contains(canonical)
+                    && !asyncLoadReadyAtStep.containsKey(canonical)) {
+                asyncLoadReadyAtStep.put(
+                        canonical, currentStep + Math.max(1, asyncLoadLatencySteps));
             }
         }
 
@@ -158,7 +173,8 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
         }
 
         @Override
-        public boolean hasAnyLod1InColumnYRange(int sx, int sz, int minSyInclusive, int maxSyExclusive) {
+        public boolean hasAnyLod1InColumnYRange(
+                int sx, int sz, int minSyInclusive, int maxSyExclusive) {
             return SY >= minSyInclusive && SY < maxSyExclusive && hasAnyLod1InColumn(sx, sz);
         }
 
@@ -189,11 +205,20 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
                 return null;
             }
             return new VclodV5Codec.PageNodeEntry(
-                    ck, (byte) Math.max(2, PackedNodeKey.nodeShift(ck)),
-                    template.nodeFullOpaque8(), template.uniformLight(), template.visibilityMask(),
-                    template.minWorldY(), template.maxWorldY(),
-                    template.packedVoxelQuads(), template.macroCards16(), template.localBiomePalette(),
-                    template.volumetricSidecar(), false, 8, 8);
+                    ck,
+                    (byte) Math.max(2, PackedNodeKey.nodeShift(ck)),
+                    template.nodeFullOpaque8(),
+                    template.uniformLight(),
+                    template.visibilityMask(),
+                    template.minWorldY(),
+                    template.maxWorldY(),
+                    template.packedVoxelQuads(),
+                    template.macroCards16(),
+                    template.localBiomePalette(),
+                    template.volumetricSidecar(),
+                    false,
+                    8,
+                    8);
         }
 
         @Override
@@ -205,12 +230,25 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
     private static LodDesiredField.CameraFieldInput cameraAt(
             double camX, double camZ, int vanillaRdChunks, int horizonChunks) {
         return new LodDesiredField.CameraFieldInput(
-                camX, 76.0, camZ,
-                -1.0, 0.0, 0.0,
-                70.0f, 70.0f, 720, 2.5f,
-                vanillaRdChunks, horizonChunks,
-                false, 1.0f, 12.0f,
-                4, SY, SY, false);
+                camX,
+                76.0,
+                camZ,
+                -1.0,
+                0.0,
+                0.0,
+                70.0f,
+                70.0f,
+                720,
+                2.5f,
+                vanillaRdChunks,
+                horizonChunks,
+                false,
+                1.0f,
+                12.0f,
+                4,
+                SY,
+                SY,
+                false);
     }
 
     @Test
@@ -220,7 +258,8 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
         ColumnEmptyMaskTable mask = new ColumnEmptyMaskTable();
         ProgressivePyramidDataSource ds = new ProgressivePyramidDataSource();
 
-        // Seed page (0,0) [0..15, 0..15]: L4, L3(0,0), and 3 of 4 L2 tiles under L3(0,0) are rolled up.
+        // Seed page (0,0) [0..15, 0..15]: L4, L3(0,0), and 3 of 4 L2 tiles under L3(0,0) are rolled
+        // up.
         // The 4th L2 tile (4..7, 4..7) has ONLY native L1 in RAM (not rolled up to L2 yet).
         for (int sx = 0; sx < 8; sx++) {
             for (int sz = 0; sz < 8; sz++) {
@@ -234,13 +273,15 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
         ds.addSuperReady(2, 4, 0);
         // Deliberately omit L2(4, 4)!
 
-        // Step 1-5: Camera close enough to refine L4 -> L3 -> 3 L2s and admit fallback L1_2M in (4..7, 4..7).
+        // Step 1-5: Camera close enough to refine L4 -> L3 -> 3 L2s and admit fallback L1_2M in
+        // (4..7, 4..7).
         LodDesiredField.CameraFieldInput nearCam = cameraAt(160.0, 64.0, 4, 48);
         LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(nearCam);
         for (long f = 1; f <= 6; f++) {
             controller.stepFrame(f, nearCam, mask, ds);
         }
-        assertTrue(arena.hasActiveCoverageForColumn(5, 5),
+        assertTrue(
+                arena.hasActiveCoverageForColumn(5, 5),
                 "Unrolled L2 tile (4..7, 4..7) must be covered by fallback L1_2M near r1");
 
         // Step 7-12: Fly backward past r1 + 24m (fallbackMaxDist) while L2(4, 4) is STILL unrolled!
@@ -249,8 +290,11 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
         LodDesiredField.CameraFieldInput farCam = cameraAt(pastFallbackX, 64.0, 4, 64);
         for (long f = 7; f <= 12; f++) {
             controller.stepFrame(f, farCam, mask, ds);
-            assertTrue(arena.hasActiveCoverageForColumn(5, 5),
-                    "Fallback L1_2M past r1+24m must NEVER be evicted while covering L2(4,4) is absent (frame=" + f + ")");
+            assertTrue(
+                    arena.hasActiveCoverageForColumn(5, 5),
+                    "Fallback L1_2M past r1+24m must NEVER be evicted while covering L2(4,4) is absent (frame="
+                            + f
+                            + ")");
             assertEquals(0, arena.countActiveSpatialOverlaps(), "Zero overlaps at frame " + f);
         }
 
@@ -259,18 +303,31 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
         ds.revision++;
         for (long f = 13; f <= 18; f++) {
             controller.stepFrame(f, farCam, mask, ds);
-            assertTrue(arena.hasActiveCoverageForColumn(5, 5),
-                    "Column (5,5) must stay continuously covered during L1->L2 backfill handoff (frame=" + f + ")");
-            assertEquals(0, arena.countActiveSpatialOverlaps(), "Zero overlaps during handoff at frame " + f);
+            assertTrue(
+                    arena.hasActiveCoverageForColumn(5, 5),
+                    "Column (5,5) must stay continuously covered during L1->L2 backfill handoff (frame="
+                            + f
+                            + ")");
+            assertEquals(
+                    0,
+                    arena.countActiveSpatialOverlaps(),
+                    "Zero overlaps during handoff at frame " + f);
         }
-        long l2MissingTk = PackedNodeKey.withTier(PackedNodeKey.fromSection(2, 4, SY, 4), ResidencyTier.SUPER);
-        long l3Tk = PackedNodeKey.withTier(PackedNodeKey.fromSection(3, 0, SY, 0), ResidencyTier.SUPER);
-        boolean coveredByL2OrCoarsenedL3 = controller.cache().isResident(l2MissingTk)
-                || (controller.cache().entry(l3Tk) != null
-                        && controller.cache().entry(l3Tk).state == PyramidResidencyCache.NodeResidencyState.ACTIVE);
-        assertTrue(coveredByL2OrCoarsenedL3,
+        long l2MissingTk =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(2, 4, SY, 4), ResidencyTier.SUPER);
+        long l3Tk =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(3, 0, SY, 0), ResidencyTier.SUPER);
+        boolean coveredByL2OrCoarsenedL3 =
+                controller.cache().isResident(l2MissingTk)
+                        || (controller.cache().entry(l3Tk) != null
+                                && controller.cache().entry(l3Tk).state
+                                        == PyramidResidencyCache.NodeResidencyState.ACTIVE);
+        assertTrue(
+                coveredByL2OrCoarsenedL3,
                 "Once L2(4,4) rolls up, dormant L3(0,0) must either backfill L2(4,4) or coarsen cleanly");
-        assertEquals(0, controller.cache().auditInvariants(mask, ds).holeCount(),
+        assertEquals(
+                0,
+                controller.cache().auditInvariants(mask, ds).holeCount(),
                 "Audit must report strictly 0 holes after L2(4,4) rollup");
     }
 
@@ -282,7 +339,8 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
         ProgressivePyramidDataSource ds = new ProgressivePyramidDataSource();
         ds.asyncLoadLatencySteps = 2;
 
-        // L4(0,0) & L3(0,0) are split into 3 L2 children; L3(0,0) touches L0 at (0,0) so it stays PARTIAL
+        // L4(0,0) & L3(0,0) are split into 3 L2 children; L3(0,0) touches L0 at (0,0) so it stays
+        // PARTIAL
         // (cannot fall back to coarsening L3 when L2(4,4) is async-loading!).
         for (int sx = 0; sx < 8; sx++) {
             for (int sz = 0; sz < 8; sz++) {
@@ -301,33 +359,44 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
             ds.advanceAsyncLoads(f);
             controller.stepFrame(f, cam, mask, ds);
         }
-        long l3Tk = PackedNodeKey.withTier(PackedNodeKey.fromSection(3, 0, SY, 0), ResidencyTier.SUPER);
-        assertEquals(PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN, controller.cache().entry(l3Tk).state);
-        assertFalse(controller.cache().entry(l3Tk).hadL0SkippedChild,
+        long l3Tk =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(3, 0, SY, 0), ResidencyTier.SUPER);
+        assertEquals(
+                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                controller.cache().entry(l3Tk).state);
+        assertFalse(
+                controller.cache().entry(l3Tk).hadL0SkippedChild,
                 "Precondition: L3(0,0) was refined without L0 overlap so hadL0SkippedChild must be false");
 
-        // Now L0 enters (0,0), making L3(0,0) PARTIAL so fillMissingSubCells cannot fall back to coarsening L3!
+        // Now L0 enters (0,0), making L3(0,0) PARTIAL so fillMissingSubCells cannot fall back to
+        // coarsening L3!
         mask.setSectionState(0, SY, 0, true, false);
         ds.advanceAsyncLoads(6);
         controller.stepFrame(6, cam, mask, ds);
 
-        // Rollup publishes L2(4,4) on disk (not yet decoded into RAM -> 2-frame async load latency).
+        // Rollup publishes L2(4,4) on disk (not yet decoded into RAM -> 2-frame async load
+        // latency).
         ds.addSuperOnDiskUnloaded(2, 4, 4);
         ds.revision++;
 
-        // Step 7: dataRevisionChanged=true discovers L3(0,0) missing L2(4,4), triggers async load, defers!
+        // Step 7: dataRevisionChanged=true discovers L3(0,0) missing L2(4,4), triggers async load,
+        // defers!
         // Step 8: still loading, dataRevisionChanged=false!
-        // Step 9: async load completes WITHOUT bumping dataRevision (exact VclodPyramidPageDecoder behavior)!
+        // Step 9: async load completes WITHOUT bumping dataRevision (exact VclodPyramidPageDecoder
+        // behavior)!
         // Step 10-12: dormant L3(0,0) MUST still be retried and upload L2(4,4)!
         for (int f = 7; f <= 14; f++) {
             ds.advanceAsyncLoads(f);
             controller.stepFrame(f, cam, mask, ds);
         }
 
-        long l2Key = PackedNodeKey.withTier(PackedNodeKey.fromSection(2, 4, SY, 4), ResidencyTier.SUPER);
-        assertTrue(controller.cache().isResident(l2Key),
+        long l2Key =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(2, 4, SY, 4), ResidencyTier.SUPER);
+        assertTrue(
+                controller.cache().isResident(l2Key),
                 "Deferred dormant L3(0,0) must NOT drop L2(4,4) backfill after async load finishes with unchanged dataRevision");
-        assertTrue(arena.hasActiveCoverageForColumn(5, 5),
+        assertTrue(
+                arena.hasActiveCoverageForColumn(5, 5),
                 "Column (5,5) must be actively covered once L2(4,4) finishes async loading");
         assertEquals(0, controller.cache().auditInvariants(mask, ds).holeCount());
     }
@@ -349,7 +418,8 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
         Set<Integer> eastRolledPages = new HashSet<>();
 
         int frame = 0;
-        // Fly continuously in +X from cx=4 to cx=76 (80+ chunks = 1,200+ meters) so trailing pages cross r1 & r2!
+        // Fly continuously in +X from cx=4 to cx=76 (80+ chunks = 1,200+ meters) so trailing pages
+        // cross r1 & r2!
         for (int step = 0; step < 160; step++) {
             double camX = 64.0 + step * 7.5; // ~0.5 chunks/frame
             int camCx = Math.floorDiv((int) Math.floor(camX), 16);
@@ -402,7 +472,10 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
             ds.advanceAsyncLoads(frame);
             LodDesiredField.CameraFieldInput cam = cameraAt(camX, 128.0, rdChunks, 96);
             controller.stepFrame(frame, cam, mask, ds);
-            assertEquals(0, arena.countActiveSpatialOverlaps(), "Zero overlaps during backward flight frame " + frame);
+            assertEquals(
+                    0,
+                    arena.countActiveSpatialOverlaps(),
+                    "Zero overlaps during backward flight frame " + frame);
         }
 
         // Let final async loads / N+3 quarantine settle at end of flight
@@ -413,7 +486,8 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
             controller.stepFrame(frame, finalCam, mask, ds);
         }
 
-        // Verify EVERY SINGLE baked column outside L0 across all 5 pages (0..79 x 0..15) is actively covered!
+        // Verify EVERY SINGLE baked column outside L0 across all 5 pages (0..79 x 0..15) is
+        // actively covered!
         int missingCols = 0;
         StringBuilder sampleMissing = new StringBuilder();
         for (long colKey : bakedCols) {
@@ -429,11 +503,18 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
                 }
             }
         }
-        assertEquals(0, missingCols,
-                "Long backward flight over progressive partial pages left " + missingCols
-                        + " uncovered baked column(s): " + sampleMissing);
+        assertEquals(
+                0,
+                missingCols,
+                "Long backward flight over progressive partial pages left "
+                        + missingCols
+                        + " uncovered baked column(s): "
+                        + sampleMissing);
         PyramidResidencyCache.InvariantAudit audit = controller.cache().auditInvariants(mask, ds);
-        assertEquals(0, audit.holeCount(), "Cache invariant audit must report 0 holes after long backward flight");
+        assertEquals(
+                0,
+                audit.holeCount(),
+                "Cache invariant audit must report 0 holes after long backward flight");
         assertEquals(0, audit.overlapCount(), "Cache invariant audit must report 0 overlaps");
     }
 
@@ -443,66 +524,108 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
         ColumnEmptyMaskTable mask = new ColumnEmptyMaskTable();
         ProgressivePyramidDataSource ds = new ProgressivePyramidDataSource();
 
-        // 1. Construct a DORMANT_HIDDEN L3(0,0) with hadL0SkippedChild=false missing L2(4,4) that exists in ds!
+        // 1. Construct a DORMANT_HIDDEN L3(0,0) with hadL0SkippedChild=false missing L2(4,4) that
+        // exists in ds!
         ds.addSuperReady(3, 0, 0);
         ds.addSuperReady(2, 0, 0);
         ds.addSuperReady(2, 0, 4);
         ds.addSuperReady(2, 4, 0);
         ds.addSuperReady(2, 4, 4);
-        long l3Tk = PackedNodeKey.withTier(PackedNodeKey.fromSection(3, 0, SY, 0), ResidencyTier.SUPER);
-        cache.registerResident(new UploadTicket(l3Tk, 3, 3, false, false, false, 32, 0, 1L),
-                PyramidResidencyCache.NO_PARENT, PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN, false, false);
-        for (int[] xz : new int[][]{{0, 0}, {0, 4}, {4, 0}}) {
-            long l2Tk = PackedNodeKey.withTier(PackedNodeKey.fromSection(2, xz[0], SY, xz[1]), ResidencyTier.SUPER);
-            cache.registerResident(new UploadTicket(l2Tk, 2, 2, false, false, false, 32, 0, 1L),
-                    l3Tk, PyramidResidencyCache.NodeResidencyState.ACTIVE, false, false);
+        long l3Tk =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(3, 0, SY, 0), ResidencyTier.SUPER);
+        cache.registerResident(
+                new UploadTicket(l3Tk, 3, 3, false, false, false, 32, 0, 1L),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                false,
+                false);
+        for (int[] xz : new int[][] {{0, 0}, {0, 4}, {4, 0}}) {
+            long l2Tk =
+                    PackedNodeKey.withTier(
+                            PackedNodeKey.fromSection(2, xz[0], SY, xz[1]), ResidencyTier.SUPER);
+            cache.registerResident(
+                    new UploadTicket(l2Tk, 2, 2, false, false, false, 32, 0, 1L),
+                    l3Tk,
+                    PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                    false,
+                    false);
         }
         PyramidResidencyCache.InvariantAudit brokenAudit = cache.auditInvariants(mask, ds);
-        assertTrue(brokenAudit.holeCount() > 0,
+        assertTrue(
+                brokenAudit.holeCount() > 0,
                 "auditInvariants must detect missing non-empty child L2(4,4) even when !mayHitL0 && !hadL0SkippedChild");
 
-        // 2. A hiddenEmptyRefined L2 node (childCount==0) must unhide back to ACTIVE when camera moves past r1+24m.
+        // 2. A hiddenEmptyRefined L2 node (childCount==0) must unhide back to ACTIVE when camera
+        // moves past r1+24m.
         InMemoryHorizonArenaOracle arena = new InMemoryHorizonArenaOracle();
         NestedMonotoneResidencyController ctrl = new NestedMonotoneResidencyController(arena);
-        long l4Tk = PackedNodeKey.withTier(PackedNodeKey.fromSection(4, 0, SY, 0), ResidencyTier.SUPER);
-        long l2Tk = PackedNodeKey.withTier(PackedNodeKey.fromSection(2, 0, SY, 0), ResidencyTier.SUPER);
+        long l4Tk =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(4, 0, SY, 0), ResidencyTier.SUPER);
+        long l2Tk =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(2, 0, SY, 0), ResidencyTier.SUPER);
         ds.addSuperReady(4, 0, 0);
-        ctrl.cache().registerResident(new UploadTicket(l4Tk, 4, 4, false, false, false, 32, 0, 1L),
-                PyramidResidencyCache.NO_PARENT, PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN, false, false);
-        ctrl.cache().registerResident(new UploadTicket(l3Tk, 3, 3, false, false, false, 32, 0, 1L),
-                l4Tk, PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN, false, false);
-        ctrl.cache().registerResident(new UploadTicket(l2Tk, 2, 2, false, false, false, 32, 0, 1L),
-                l3Tk, PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN, false, false);
-        ctrl.cache().setHiddenEmptyRefined(l2Tk, true);
-        arena.applyDelta(new CutSetDelta(1L, 0L,
-                java.util.List.of(
+        ctrl.cache()
+                .registerResident(
                         new UploadTicket(l4Tk, 4, 4, false, false, false, 32, 0, 1L),
+                        PyramidResidencyCache.NO_PARENT,
+                        PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                        false,
+                        false);
+        ctrl.cache()
+                .registerResident(
                         new UploadTicket(l3Tk, 3, 3, false, false, false, 32, 0, 1L),
-                        new UploadTicket(l2Tk, 2, 2, false, false, false, 32, 0, 1L)),
-                new long[]{l4Tk, l3Tk, l2Tk}, new long[0], new long[0]));
+                        l4Tk,
+                        PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                        false,
+                        false);
+        ctrl.cache()
+                .registerResident(
+                        new UploadTicket(l2Tk, 2, 2, false, false, false, 32, 0, 1L),
+                        l3Tk,
+                        PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                        false,
+                        false);
+        ctrl.cache().setHiddenEmptyRefined(l2Tk, true);
+        arena.applyDelta(
+                new CutSetDelta(
+                        1L,
+                        0L,
+                        java.util.List.of(
+                                new UploadTicket(l4Tk, 4, 4, false, false, false, 32, 0, 1L),
+                                new UploadTicket(l3Tk, 3, 3, false, false, false, 32, 0, 1L),
+                                new UploadTicket(l2Tk, 2, 2, false, false, false, 32, 0, 1L)),
+                        new long[] {l4Tk, l3Tk, l2Tk},
+                        new long[0],
+                        new long[0]));
 
-        // Move camera well into L2 band (past r1 + 24m, inside r2) so L2(0,0) is distance-eligible to coarsen/unhide.
+        // Move camera well into L2 band (past r1 + 24m, inside r2) so L2(0,0) is distance-eligible
+        // to coarsen/unhide.
         LodDesiredField.CameraFieldInput probeCam = cameraAt(0.0, 0.0, 4, 64);
         LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(probeCam);
-        LodDesiredField.CameraFieldInput l2BandCam = cameraAt(64.0 + radii.r1Blocks() + 80.0, 32.0, 4, 64);
+        LodDesiredField.CameraFieldInput l2BandCam =
+                cameraAt(64.0 + radii.r1Blocks() + 80.0, 32.0, 4, 64);
         for (long f = 2; f <= 6; f++) {
             ctrl.stepFrame(f, l2BandCam, mask, ds);
         }
-        assertFalse(ctrl.cache().entry(l2Tk) != null
-                        && ctrl.cache().entry(l2Tk).state == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN
+        assertFalse(
+                ctrl.cache().entry(l2Tk) != null
+                        && ctrl.cache().entry(l2Tk).state
+                                == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN
                         && ctrl.cache().entry(l2Tk).hiddenEmptyRefined,
                 "hiddenEmptyRefined L2 must unhide back to ACTIVE (or coarsen into L3) once camera leaves r1 band");
-        assertTrue(arena.hasActiveCoverageForColumn(1, 1),
+        assertTrue(
+                arena.hasActiveCoverageForColumn(1, 1),
                 "Column (1,1) must be actively covered at L2 distance");
     }
 
     /**
-     * Live-GPU JFR regression: when {@code scanGrid} + root admission exhausts the warm {@code 220 us}
-     * {@code solveDeadlineNanos} while {@code DORMANT_HIDDEN} {@code L4} roots inside {@code r1} populate
-     * {@code missingFallbackRoots}, {@code admitDeferredFallbackLod1Roots} previously saw {@code remNs <= 0}
-     * and called {@code finishRootAdmissionPass(false)}, wiping {@code hasCleanScan=false}. On every
-     * subsequent frame {@code scanGrid} re-ran, burned the warm deadline again, deferred all refinements,
-     * and livelocked forever ({@code L4} stuck unrefined at {@code cheb=30}, {@code hasPendingWork()==true}).
+     * Live-GPU JFR regression: when {@code scanGrid} + root admission exhausts the warm {@code 220
+     * us} {@code solveDeadlineNanos} while {@code DORMANT_HIDDEN} {@code L4} roots inside {@code
+     * r1} populate {@code missingFallbackRoots}, {@code admitDeferredFallbackLod1Roots} previously
+     * saw {@code remNs <= 0} and called {@code finishRootAdmissionPass(false)}, wiping {@code
+     * hasCleanScan=false}. On every subsequent frame {@code scanGrid} re-ran, burned the warm
+     * deadline again, deferred all refinements, and livelocked forever ({@code L4} stuck unrefined
+     * at {@code cheb=30}, {@code hasPendingWork()==true}).
      */
     @Test
     void warmSolveBudgetExhaustionAfterRootScanNeverLivelocksRefinementOrQuiescence() {
@@ -512,7 +635,8 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
         ProgressivePyramidDataSource ds = new ProgressivePyramidDataSource();
 
         // Populate two adjacent 16x16 pages plus an unrolled frontier page (-1, 0) inside r1 so
-        // missingFallbackRoots is genuinely non-empty during the full scanGrid under exhausted budget.
+        // missingFallbackRoots is genuinely non-empty during the full scanGrid under exhausted
+        // budget.
         for (int sx = -16; sx < 32; sx++) {
             for (int sz = 0; sz < 16; sz++) {
                 ds.addL1(sx, sz);
@@ -539,8 +663,11 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
         for (long f = 1; f <= 4; f++) {
             controller.stepFrame(f, cam, mask, ds);
         }
-        long page0L4Tk = PackedNodeKey.withTier(PackedNodeKey.fromSection(4, 0, SY, 0), ResidencyTier.SUPER);
-        assertEquals(PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN, controller.cache().entry(page0L4Tk).state,
+        long page0L4Tk =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(4, 0, SY, 0), ResidencyTier.SUPER);
+        assertEquals(
+                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                controller.cache().entry(page0L4Tk).state,
                 "Precondition: page (0,0) L4 root must be DORMANT_HIDDEN inside r1");
 
         // Add neighbor page (2, 0) [cx=32..47] inside r2 whose L4->L3->L2 must refine.
@@ -557,7 +684,8 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
         }
         ds.revision++;
 
-        // Admit L4(32,0) under generous budget, then force a full root rescan with 1 ns warm deadline.
+        // Admit L4(32,0) under generous budget, then force a full root rescan with 1 ns warm
+        // deadline.
         controller.stepFrame(5, cam, mask, ds);
         controller.rootScanner().invalidate();
         long fullScansBefore = controller.rootScanner().fullScans();
@@ -565,26 +693,39 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
         controller.setFrameSolveBudgetNanos(1L, false);
         controller.stepFrame(6, cam, mask, ds);
         long fullScansAfterFrame6 = controller.rootScanner().fullScans();
-        assertEquals(fullScansBefore + 1L, fullScansAfterFrame6, "Frame 6 must run exactly one full scan");
+        assertEquals(
+                fullScansBefore + 1L,
+                fullScansAfterFrame6,
+                "Frame 6 must run exactly one full scan");
 
-        // Even while warm deadline remains tight (1 ns) on Frame 7, Frame 6 MUST have committed hasCleanScan=true
-        // because root admission finished cleanly (!rootPending); Frame 7 must NOT re-run full scanGrid!
+        // Even while warm deadline remains tight (1 ns) on Frame 7, Frame 6 MUST have committed
+        // hasCleanScan=true
+        // because root admission finished cleanly (!rootPending); Frame 7 must NOT re-run full
+        // scanGrid!
         controller.stepFrame(7, cam, mask, ds);
-        assertEquals(fullScansAfterFrame6, controller.rootScanner().fullScans(),
+        assertEquals(
+                fullScansAfterFrame6,
+                controller.rootScanner().fullScans(),
                 "Exhausting warm budget before deferred fallback must NOT wipe hasCleanScan and livelock scanGrid");
 
-        // Restore realistic warm budget (10 ms) and confirm L4(32,0) refines and settles to hasPendingWork()==false.
+        // Restore realistic warm budget (10 ms) and confirm L4(32,0) refines and settles to
+        // hasPendingWork()==false.
         controller.setFrameSolveBudgetNanos(10_000_000L, false);
         NestedMonotoneResidencyController.StepResult last = null;
         for (long f = 8; f <= 20; f++) {
             last = controller.stepFrame(f, cam, mask, ds);
         }
-        long page2L4Tk = PackedNodeKey.withTier(PackedNodeKey.fromSection(4, 32, SY, 0), ResidencyTier.SUPER);
+        long page2L4Tk =
+                PackedNodeKey.withTier(
+                        PackedNodeKey.fromSection(4, 32, SY, 0), ResidencyTier.SUPER);
         assertNotNull(controller.cache().entry(page2L4Tk));
-        assertEquals(PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN, controller.cache().entry(page2L4Tk).state,
+        assertEquals(
+                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                controller.cache().entry(page2L4Tk).state,
                 "Page (2,0) L4 inside r2 must refine to DORMANT_HIDDEN once scanGrid stops livelocking");
         assertNotNull(last);
-        assertFalse(last.hasPendingWork(),
+        assertFalse(
+                last.hasPendingWork(),
                 "Controller must settle cleanly to hasPendingWork()==false after deferred fallback completes");
     }
 }

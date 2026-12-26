@@ -4,22 +4,31 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Generic declarative assertion evaluator for {@link ScenarioRunnerCommand} supporting
- * {@code xray-batch} pixel {@code asserts} and {@code assert-status} {@code rules}.
- * Fails loudly on any unknown assertion key/operator ({@code unknownAssert(...)}), vacuous rule,
- * missing field ({@code missingField(...)}), or malformed/non-finite operand.
+ * Generic declarative assertion evaluator for {@link ScenarioRunnerCommand} supporting {@code
+ * xray-batch} pixel {@code asserts} and {@code assert-status} {@code rules}. Fails loudly on any
+ * unknown assertion key/operator ({@code unknownAssert(...)}), vacuous rule, missing field ({@code
+ * missingField(...)}), or malformed/non-finite operand.
  */
 final class ScenarioAssertions {
 
-    private static final Set<String> KNOWN_XRAY_ASSERT_KEYS = Set.of(
-            "index", "isSky", "clipmapLod", "streamType", "worldY", "skyLight", "luma", "blockContains");
+    private static final Set<String> KNOWN_XRAY_ASSERT_KEYS =
+            Set.of(
+                    "index",
+                    "isSky",
+                    "clipmapLod",
+                    "streamType",
+                    "worldY",
+                    "skyLight",
+                    "luma",
+                    "blockContains");
     private static final Set<String> KNOWN_RANGE_OPS = Set.of("eq", "min", "max");
-    private static final Set<String> KNOWN_STATUS_RULE_KEYS = Set.of("field", "eq", "min", "max", "maxDelta");
+    private static final Set<String> KNOWN_STATUS_RULE_KEYS =
+            Set.of("field", "eq", "min", "max", "maxDelta");
 
-    private ScenarioAssertions() {
-    }
+    private ScenarioAssertions() {}
 
-    static void evaluateXrayAsserts(List<String> xrs, List<Object> rawAsserts, List<String> failures) {
+    static void evaluateXrayAsserts(
+            List<String> xrs, List<Object> rawAsserts, List<String> failures) {
         if (rawAsserts == null || rawAsserts.isEmpty()) {
             failures.add("emptyXrayAsserts");
             return;
@@ -59,7 +68,8 @@ final class ScenarioAssertions {
                     continue;
                 }
                 if (parsedIdx < 0 || parsedIdx >= xrs.size()) {
-                    failures.add("xrayAssertIndexOutOfRange(" + parsedIdx + ",size=" + xrs.size() + ")");
+                    failures.add(
+                            "xrayAssertIndexOutOfRange(" + parsedIdx + ",size=" + xrs.size() + ")");
                     continue;
                 }
                 startIdx = parsedIdx;
@@ -97,23 +107,32 @@ final class ScenarioAssertions {
         }
         if (rule.containsKey("clipmapLod")) {
             Object rawLod = firstPresent(lodProbe, gpu, root, "clipmapLod");
-            checkNumericSpec(prefix + "clipmapLod", toFiniteDoubleOrNaN(rawLod),
-                    rule.get("clipmapLod"), failures);
+            checkNumericSpec(
+                    prefix + "clipmapLod",
+                    toFiniteDoubleOrNaN(rawLod),
+                    rule.get("clipmapLod"),
+                    failures);
         }
         if (rule.containsKey("streamType")) {
             Object rawStream = firstPresent(gpu, root, "streamType");
-            checkNumericSpec(prefix + "streamType", toFiniteDoubleOrNaN(rawStream),
-                    rule.get("streamType"), failures);
+            checkNumericSpec(
+                    prefix + "streamType",
+                    toFiniteDoubleOrNaN(rawStream),
+                    rule.get("streamType"),
+                    failures);
         }
         if (rule.containsKey("worldY")) {
             Object rawY = firstPresent(gpu, root, "worldY");
-            checkNumericSpec(prefix + "worldY", toFiniteDoubleOrNaN(rawY),
-                    rule.get("worldY"), failures);
+            checkNumericSpec(
+                    prefix + "worldY", toFiniteDoubleOrNaN(rawY), rule.get("worldY"), failures);
         }
         if (rule.containsKey("skyLight")) {
             Object rawSkyLight = firstPresent(gpu, root, "skyLight");
-            checkNumericSpec(prefix + "skyLight", toFiniteDoubleOrNaN(rawSkyLight),
-                    rule.get("skyLight"), failures);
+            checkNumericSpec(
+                    prefix + "skyLight",
+                    toFiniteDoubleOrNaN(rawSkyLight),
+                    rule.get("skyLight"),
+                    failures);
         }
         if (rule.containsKey("luma")) {
             double luma = computePixelLuma(gpu, root);
@@ -130,11 +149,15 @@ final class ScenarioAssertions {
                 if (blockState == null && blockId == null && block == null) {
                     failures.add("missingField(" + prefix + "block)");
                 } else {
-                    boolean matched = (blockState != null && blockState.contains(needle))
-                            || (blockId != null && blockId.contains(needle))
-                            || (block != null && block.contains(needle));
+                    boolean matched =
+                            (blockState != null && blockState.contains(needle))
+                                    || (blockId != null && blockId.contains(needle))
+                                    || (block != null && block.contains(needle));
                     if (!matched) {
-                        String got = blockState != null ? blockState : (blockId != null ? blockId : block);
+                        String got =
+                                blockState != null
+                                        ? blockState
+                                        : (blockId != null ? blockId : block);
                         failures.add(prefix + "blockContains(" + needle + ",got=" + got + ")");
                     }
                 }
@@ -143,7 +166,10 @@ final class ScenarioAssertions {
     }
 
     static void evaluateStatusRules(
-            String curStatusJson, String baselineStatusJson, List<Object> rawRules, List<String> failures) {
+            String curStatusJson,
+            String baselineStatusJson,
+            List<Object> rawRules,
+            List<String> failures) {
         if (rawRules == null || rawRules.isEmpty()) {
             failures.add("emptyStatusRules");
             return;
@@ -188,7 +214,8 @@ final class ScenarioAssertions {
             Object actual = curMap.get(field);
             if (rule.containsKey("eq")) {
                 Object expected = rule.get("eq");
-                if (expected == null || (expected instanceof Number n && !Double.isFinite(n.doubleValue()))) {
+                if (expected == null
+                        || (expected instanceof Number n && !Double.isFinite(n.doubleValue()))) {
                     failures.add("invalidAssert(status." + field + ".eq)");
                 } else if (!valuesEqual(actual, expected)) {
                     failures.add("status." + field + "=" + actual + "!=" + expected);
@@ -201,7 +228,13 @@ final class ScenarioAssertions {
                 } else {
                     double actualNum = toFiniteDoubleOrNaN(actual);
                     if (!Double.isFinite(actualNum) || actualNum < minVal) {
-                        failures.add(String.format(Locale.ROOT, "status.%s=%.4f<%.4f", field, actualNum, minVal));
+                        failures.add(
+                                String.format(
+                                        Locale.ROOT,
+                                        "status.%s=%.4f<%.4f",
+                                        field,
+                                        actualNum,
+                                        minVal));
                     }
                 }
             }
@@ -212,7 +245,13 @@ final class ScenarioAssertions {
                 } else {
                     double actualNum = toFiniteDoubleOrNaN(actual);
                     if (!Double.isFinite(actualNum) || actualNum > maxVal) {
-                        failures.add(String.format(Locale.ROOT, "status.%s=%.4f>%.4f", field, actualNum, maxVal));
+                        failures.add(
+                                String.format(
+                                        Locale.ROOT,
+                                        "status.%s=%.4f>%.4f",
+                                        field,
+                                        actualNum,
+                                        maxVal));
                     }
                 }
             }
@@ -222,14 +261,22 @@ final class ScenarioAssertions {
                     failures.add("invalidAssert(status." + field + ".maxDelta)");
                 } else {
                     double actualNum = toFiniteDoubleOrNaN(actual);
-                    double baseNum = baseMap.containsKey(field) ? toFiniteDoubleOrNaN(baseMap.get(field)) : Double.NaN;
+                    double baseNum =
+                            baseMap.containsKey(field)
+                                    ? toFiniteDoubleOrNaN(baseMap.get(field))
+                                    : Double.NaN;
                     if (!Double.isFinite(actualNum) || !Double.isFinite(baseNum)) {
                         failures.add("missingBaselineField(" + field + ")");
                     } else {
                         double delta = actualNum - baseNum;
                         if (delta > maxDelta + 1e-9) {
-                            failures.add(String.format(Locale.ROOT,
-                                    "status.%s.delta=%.4f>%.4f", field, delta, maxDelta));
+                            failures.add(
+                                    String.format(
+                                            Locale.ROOT,
+                                            "status.%s.delta=%.4f>%.4f",
+                                            field,
+                                            delta,
+                                            maxDelta));
                         }
                     }
                 }
@@ -257,7 +304,8 @@ final class ScenarioAssertions {
         return null;
     }
 
-    private static void checkNumericSpec(String label, double actual, Object spec, List<String> failures) {
+    private static void checkNumericSpec(
+            String label, double actual, Object spec, List<String> failures) {
         if (spec instanceof Number n) {
             double eq = n.doubleValue();
             if (!Double.isFinite(eq)) {
@@ -344,7 +392,7 @@ final class ScenarioAssertions {
         if (!Double.isFinite(r) || !Double.isFinite(g) || !Double.isFinite(b)) {
             return Double.NaN;
         }
-        return ProbeCommand.relativeLuma(new float[]{(float) r, (float) g, (float) b});
+        return ProbeCommand.relativeLuma(new float[] {(float) r, (float) g, (float) b});
     }
 
     @SuppressWarnings("unchecked")
@@ -356,7 +404,8 @@ final class ScenarioAssertions {
         return v instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
     }
 
-    private static Object firstPresent(Map<String, Object> primary, Map<String, Object> fallback, String key) {
+    private static Object firstPresent(
+            Map<String, Object> primary, Map<String, Object> fallback, String key) {
         if (primary != null && primary.containsKey(key) && primary.get(key) != null) {
             return primary.get(key);
         }
@@ -413,7 +462,10 @@ final class ScenarioAssertions {
             return null;
         }
         double d = n.doubleValue();
-        if (!Double.isFinite(d) || Math.rint(d) != d || d < Integer.MIN_VALUE || d > Integer.MAX_VALUE) {
+        if (!Double.isFinite(d)
+                || Math.rint(d) != d
+                || d < Integer.MIN_VALUE
+                || d > Integer.MAX_VALUE) {
             return null;
         }
         return (int) d;

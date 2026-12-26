@@ -33,10 +33,9 @@ import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
 
 /**
- * Single- and multi-view {@link DebugViewMode} exporter covering all enabled modes in
- * {@link DebugViewMode#values()}. Temporarily switches view mode on the client thread, captures
- * top-left PNGs plus a labeled {@code views_grid.png} contact sheet, and always restores the
- * original mode.
+ * Single- and multi-view {@link DebugViewMode} exporter covering all enabled modes in {@link
+ * DebugViewMode#values()}. Temporarily switches view mode on the client thread, captures top-left
+ * PNGs plus a labeled {@code views_grid.png} contact sheet, and always restores the original mode.
  */
 final class ClientDebugViewExporter {
 
@@ -56,12 +55,17 @@ final class ClientDebugViewExporter {
             Supplier<FrameCaptureCoordinator> coordinatorSupplier) {
         this.controlController = Objects.requireNonNull(controlController, "controlController");
         this.steadyCoordinator = Objects.requireNonNull(steadyCoordinator, "steadyCoordinator");
-        this.captureDirectoryManager = Objects.requireNonNull(captureDirectoryManager, "captureDirectoryManager");
+        this.captureDirectoryManager =
+                Objects.requireNonNull(captureDirectoryManager, "captureDirectoryManager");
         this.vvlTracker = Objects.requireNonNull(vvlTracker, "vvlTracker");
-        this.coordinatorSupplier = Objects.requireNonNull(coordinatorSupplier, "coordinatorSupplier");
+        this.coordinatorSupplier =
+                Objects.requireNonNull(coordinatorSupplier, "coordinatorSupplier");
     }
 
-    /** Parses a single mode, comma-separated list, or {@code "all"} into ordered enabled {@link DebugViewMode}s. */
+    /**
+     * Parses a single mode, comma-separated list, or {@code "all"} into ordered enabled {@link
+     * DebugViewMode}s.
+     */
     static List<DebugViewMode> parseRequestedViews(String rawSpec) {
         if (rawSpec == null || rawSpec.isBlank() || "all".equalsIgnoreCase(rawSpec.trim())) {
             List<DebugViewMode> all = new ArrayList<>();
@@ -78,11 +82,18 @@ final class ClientDebugViewExporter {
             if (trimmed.isEmpty()) {
                 continue;
             }
-            DebugViewMode mode = DebugViewMode.fromNameIgnoreCase(trimmed)
-                    .orElseThrow(() -> new IllegalArgumentException(
-                            "Unknown DebugViewMode '" + trimmed + "' (valid: " + VALID_VIEW_NAMES + ")"));
+            DebugViewMode mode =
+                    DebugViewMode.fromNameIgnoreCase(trimmed)
+                            .orElseThrow(() ->
+                                    new IllegalArgumentException(
+                                            "Unknown DebugViewMode '"
+                                                    + trimmed
+                                                    + "' (valid: "
+                                                    + VALID_VIEW_NAMES
+                                                    + ")"));
             if (!mode.isEnabled()) {
-                throw new IllegalArgumentException("DebugViewMode.OFF cannot be captured via debug view export");
+                throw new IllegalArgumentException(
+                        "DebugViewMode.OFF cannot be captured via debug view export");
             }
             ordered.add(mode);
         }
@@ -102,33 +113,45 @@ final class ClientDebugViewExporter {
         return sb.toString();
     }
 
-    /** Executes single- or multi-view capture, writes PNGs + grid, and restores the prior view mode. */
+    /**
+     * Executes single- or multi-view capture, writes PNGs + grid, and restores the prior view mode.
+     */
     CompletableFuture<String> exportViews(JsonObject req) {
         FrameCaptureCoordinator coordinator = coordinatorSupplier.get();
         if (coordinator == null) {
-            return CompletableFuture.completedFuture(errorJson("GPU_SESSION_NOT_READY",
-                    "GpuRenderSession is not initialized yet"));
+            return CompletableFuture.completedFuture(
+                    errorJson("GPU_SESSION_NOT_READY", "GpuRenderSession is not initialized yet"));
         }
-        String rawSpec = req.has("view") && !req.get("view").isJsonNull()
-                ? req.get("view").getAsString()
-                : (req.has("views") && !req.get("views").isJsonNull() ? req.get("views").getAsString() : "all");
+        String rawSpec =
+                req.has("view") && !req.get("view").isJsonNull()
+                        ? req.get("view").getAsString()
+                        : (req.has("views") && !req.get("views").isJsonNull()
+                                ? req.get("views").getAsString()
+                                : "all");
         List<DebugViewMode> modes;
         try {
             modes = parseRequestedViews(rawSpec);
         } catch (IllegalArgumentException ex) {
-            return CompletableFuture.completedFuture(errorJson("INVALID_VIEW_MODE", ex.getMessage()));
+            return CompletableFuture.completedFuture(
+                    errorJson("INVALID_VIEW_MODE", ex.getMessage()));
         }
-        String label = req.has("label") && !req.get("label").isJsonNull()
-                ? req.get("label").getAsString()
-                : (modes.size() == 1 ? "view_" + modes.getFirst().name().toLowerCase(Locale.ROOT) : "debug_views");
+        String label =
+                req.has("label") && !req.get("label").isJsonNull()
+                        ? req.get("label").getAsString()
+                        : (modes.size() == 1
+                                ? "view_" + modes.getFirst().name().toLowerCase(Locale.ROOT)
+                                : "debug_views");
         boolean includeHand = req.has("includeHand") && req.get("includeHand").getAsBoolean();
         boolean withRuler = req.has("ruler") && req.get("ruler").getAsBoolean();
         int zoom = req.has("zoom") ? req.get("zoom").getAsInt() : 0;
         ImageRoiAndGridComposer.RoiRect roi;
         try {
-            roi = (req.has("roi") && !req.get("roi").isJsonNull() && !req.get("roi").getAsString().isBlank())
-                    ? ImageRoiAndGridComposer.RoiRect.parse(req.get("roi").getAsString())
-                    : null;
+            roi =
+                    (req.has("roi")
+                                    && !req.get("roi").isJsonNull()
+                                    && !req.get("roi").getAsString().isBlank())
+                            ? ImageRoiAndGridComposer.RoiRect.parse(req.get("roi").getAsString())
+                            : null;
         } catch (IllegalArgumentException ex) {
             return CompletableFuture.completedFuture(errorJson("INVALID_ROI", ex.getMessage()));
         }
@@ -140,16 +163,29 @@ final class ClientDebugViewExporter {
 
         CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
         for (DebugViewMode mode : modes) {
-            chain = chain.thenComposeAsync(_ -> switchModeAndSettleAsync(mode))
-                    .thenCompose(_ -> coordinator.armCapture(
-                            CaptureRequest.summary("view_" + mode.name().toLowerCase(Locale.ROOT), includeHand)))
-                    .thenAccept(snap -> captured.put(mode, snap));
+            chain =
+                    chain.thenComposeAsync(_ -> switchModeAndSettleAsync(mode))
+                            .thenCompose(_ ->
+                                    coordinator.armCapture(
+                                            CaptureRequest.summary(
+                                                    "view_" + mode.name().toLowerCase(Locale.ROOT),
+                                                    includeHand)))
+                            .thenAccept(snap -> captured.put(mode, snap));
         }
 
-        return chain
-                .whenCompleteAsync((_, _) -> restoreMode(prevMode), ClientCaptureService.IO_EXECUTOR)
-                .thenApplyAsync(_ -> writeViewArtifacts(
-                        label, includeHand, roi, zoom, withRuler, modes, captured, vvlCheckpoint),
+        return chain.whenCompleteAsync(
+                        (_, _) -> restoreMode(prevMode), ClientCaptureService.IO_EXECUTOR)
+                .thenApplyAsync(
+                        _ ->
+                                writeViewArtifacts(
+                                        label,
+                                        includeHand,
+                                        roi,
+                                        zoom,
+                                        withRuler,
+                                        modes,
+                                        captured,
+                                        vvlCheckpoint),
                         ClientCaptureService.IO_EXECUTOR)
                 .exceptionally(ex -> errorJson("VIEW_EXPORT_FAILED", unwrapMessage(ex)));
     }
@@ -177,24 +213,27 @@ final class ClientDebugViewExporter {
                 switched.completeExceptionally(t);
             }
         });
-        return switched
-                .thenCompose(_ -> steadyCoordinator.awaitSteadyFrame(2, false, frozen))
+        return switched.thenCompose(_ -> steadyCoordinator.awaitSteadyFrame(2, false, frozen))
                 .thenAccept(outcome -> {
                     if (!outcome.ok()) {
                         throw new IllegalStateException(
-                                "Steady frame wait failed for view " + mode + ": " + outcome.error());
+                                "Steady frame wait failed for view "
+                                        + mode
+                                        + ": "
+                                        + outcome.error());
                     }
                 });
     }
 
     private void restoreMode(DebugViewMode prevMode) {
         Minecraft mc = safeMinecraft();
-        Runnable restore = () -> {
-            if (controlController.viewMode() != prevMode) {
-                controlController.setViewMode(prevMode);
-                steadyCoordinator.markWorldMutated();
-            }
-        };
+        Runnable restore =
+                () -> {
+                    if (controlController.viewMode() != prevMode) {
+                        controlController.setViewMode(prevMode);
+                        steadyCoordinator.markWorldMutated();
+                    }
+                };
         if (mc != null) {
             mc.execute(restore);
         } else {
@@ -224,19 +263,23 @@ final class ClientDebugViewExporter {
                 if (snap == null) {
                     continue;
                 }
-                BufferedImage img = PassArtifactDecoder.decodeCompositedColorImage(snap, includeHand);
+                BufferedImage img =
+                        PassArtifactDecoder.decodeCompositedColorImage(snap, includeHand);
                 if (img == null) {
                     continue;
                 }
                 String fileName = "view_" + mode.name().toLowerCase(Locale.ROOT) + ".png";
                 Path pngPath = outDir.resolve(fileName);
-                BufferedImage toSave = withRuler ? ImageRoiAndGridComposer.addCoordinateRuler(img, 0) : img;
+                BufferedImage toSave =
+                        withRuler ? ImageRoiAndGridComposer.addCoordinateRuler(img, 0) : img;
                 ImageIO.write(toSave, "png", pngPath.toFile());
                 written.add(pngPath);
                 gridInputs.put(mode.displayLabel() + " (" + mode.name() + ")", img);
                 if (roi != null) {
-                    BufferedImage cropped = ImageRoiAndGridComposer.cropAndZoom(img, roi, zoom, true, true);
-                    Path roiPath = outDir.resolve("roi_" + mode.name().toLowerCase(Locale.ROOT) + ".png");
+                    BufferedImage cropped =
+                            ImageRoiAndGridComposer.cropAndZoom(img, roi, zoom, true, true);
+                    Path roiPath =
+                            outDir.resolve("roi_" + mode.name().toLowerCase(Locale.ROOT) + ".png");
                     ImageIO.write(cropped, "png", roiPath.toFile());
                     written.add(roiPath);
                     roiGridInputs.put(mode.name() + " ROI", cropped);

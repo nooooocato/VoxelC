@@ -3,6 +3,10 @@ package dev.voxelc.texture.codec;
 import dev.voxelc.api.SpriteCompressionProfile;
 import dev.voxelc.texture.mip.MipChain;
 import dev.voxelc.texture.mip.MipLevel;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -12,11 +16,6 @@ import org.lwjgl.util.ktx.ktxBasisParams;
 import org.lwjgl.util.ktx.ktxTexture;
 import org.lwjgl.util.ktx.ktxTexture2;
 import org.lwjgl.util.ktx.ktxTextureCreateInfo;
-
-import java.nio.ByteBuffer;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Objects;
 
 /**
  * Khronos {@code libktx} ({@code org.lwjgl:lwjgl-ktx}) encoder and multi-target transcoder for
@@ -30,15 +29,14 @@ public final class Ktx2TextureCodec {
 
     /** Official 12-byte KTX2 file identifier magic sequence. */
     private static final byte[] KTX2_MAGIC = {
-            (byte) 0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, (byte) 0xBB, 0x0D, 0x0A, 0x1A, 0x0A
+        (byte) 0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, (byte) 0xBB, 0x0D, 0x0A, 0x1A, 0x0A
     };
 
     private static final int ZSTD_COMPRESSION_LEVEL = 5;
     private static final int ETC1S_QUALITY_LEVEL = 128;
     private static final int ETC1S_COMPRESSION_LEVEL = 2;
 
-    private Ktx2TextureCodec() {
-    }
+    private Ktx2TextureCodec() {}
 
     /**
      * Checks whether {@code bytes} begins with the 12-byte KTX2 file identifier magic.
@@ -64,17 +62,20 @@ public final class Ktx2TextureCodec {
     }
 
     /** Encodes one or more RGBA8 color animation frames into a KTX2 container. */
-    public static byte[] encodeColorFrames(List<MipChain> frames, SpriteCompressionProfile profile) {
+    public static byte[] encodeColorFrames(
+            List<MipChain> frames, SpriteCompressionProfile profile) {
         return encodeFrames(frames, 4, TextureTranscodeTarget.RGBA8_SRGB.vkFormat(), profile);
     }
 
     /** Encodes a single-frame R8 cutout alpha mip chain into a KTX2 container. */
     public static byte[] encodeAlpha(MipChain alphaMipChain, SpriteCompressionProfile profile) {
-        return encodeAlphaFrames(List.of(Objects.requireNonNull(alphaMipChain, "alphaMipChain")), profile);
+        return encodeAlphaFrames(
+                List.of(Objects.requireNonNull(alphaMipChain, "alphaMipChain")), profile);
     }
 
     /** Encodes one or more R8 cutout alpha animation frames into a KTX2 container. */
-    public static byte[] encodeAlphaFrames(List<MipChain> alphaFrames, SpriteCompressionProfile profile) {
+    public static byte[] encodeAlphaFrames(
+            List<MipChain> alphaFrames, SpriteCompressionProfile profile) {
         return encodeFrames(alphaFrames, 1, TextureTranscodeTarget.R8_UNORM.vkFormat(), profile);
     }
 
@@ -98,8 +99,7 @@ public final class Ktx2TextureCodec {
                     tex2.numLevels(),
                     tex2.vkFormat(),
                     tex2.supercompressionScheme(),
-                    KTX.ktxTexture2_NeedsTranscoding(tex2)
-            );
+                    KTX.ktxTexture2_NeedsTranscoding(tex2));
         } finally {
             KTX.ktxTexture2_Destroy(tex2);
         }
@@ -109,7 +109,7 @@ public final class Ktx2TextureCodec {
      * Transcodes a cached KTX2 container into GPU-ready mip buffers for {@code target}.
      *
      * @param ktx2Bytes raw KTX2 container bytes
-     * @param target    target GPU upload format negotiated for the active Vulkan device
+     * @param target target GPU upload format negotiated for the active Vulkan device
      * @return transcoded subresources across all layers and mip levels
      */
     public static TranscodedTexture transcode(byte[] ktx2Bytes, TextureTranscodeTarget target) {
@@ -133,8 +133,13 @@ public final class Ktx2TextureCodec {
                     extractAlphaFromRgba = true;
                 } else {
                     throw new IllegalArgumentException(
-                            "Lossless KTX2 vkFormat=" + tex2.vkFormat()
-                                    + " cannot be transcoded to " + target + " (vkFormat=" + target.vkFormat() + ")");
+                            "Lossless KTX2 vkFormat="
+                                    + tex2.vkFormat()
+                                    + " cannot be transcoded to "
+                                    + target
+                                    + " (vkFormat="
+                                    + target.vkFormat()
+                                    + ")");
                 }
             }
 
@@ -144,7 +149,8 @@ public final class Ktx2TextureCodec {
             int levels = tex2.numLevels();
             ByteBuffer fullData = tex2.pData();
             if (fullData == null) {
-                throw new IllegalStateException("KTX2 image data pointer is null after load/transcode");
+                throw new IllegalStateException(
+                        "KTX2 image data pointer is null after load/transcode");
             }
 
             List<TranscodedMip> mips = new ArrayList<>(layers * levels);
@@ -184,8 +190,7 @@ public final class Ktx2TextureCodec {
             List<MipChain> frames,
             int expectedChannels,
             int vkFormat,
-            SpriteCompressionProfile profile
-    ) {
+            SpriteCompressionProfile profile) {
         Objects.requireNonNull(frames, "frames");
         Objects.requireNonNull(profile, "profile");
         if (frames.isEmpty()) {
@@ -201,7 +206,9 @@ public final class Ktx2TextureCodec {
                 throw new IllegalArgumentException(
                         "Expected " + expectedChannels + " channels, got " + frame.channels());
             }
-            if (frame.baseWidth() != baseW || frame.baseHeight() != baseH || frame.levelCount() != mipLevels) {
+            if (frame.baseWidth() != baseW
+                    || frame.baseHeight() != baseH
+                    || frame.levelCount() != mipLevels) {
                 throw new IllegalArgumentException(
                         "All animation frames must share identical base dimensions and mip count");
             }
@@ -210,20 +217,23 @@ public final class Ktx2TextureCodec {
         int layerCount = frames.size();
         ktxTexture2 tex2;
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            ktxTextureCreateInfo createInfo = ktxTextureCreateInfo.calloc(stack)
-                    .vkFormat(vkFormat)
-                    .baseWidth(baseW)
-                    .baseHeight(baseH)
-                    .baseDepth(1)
-                    .numDimensions(2)
-                    .numLevels(mipLevels)
-                    .numLayers(layerCount)
-                    .numFaces(1)
-                    .isArray(layerCount > 1)
-                    .generateMipmaps(false);
+            ktxTextureCreateInfo createInfo =
+                    ktxTextureCreateInfo
+                            .calloc(stack)
+                            .vkFormat(vkFormat)
+                            .baseWidth(baseW)
+                            .baseHeight(baseH)
+                            .baseDepth(1)
+                            .numDimensions(2)
+                            .numLevels(mipLevels)
+                            .numLayers(layerCount)
+                            .numFaces(1)
+                            .isArray(layerCount > 1)
+                            .generateMipmaps(false);
 
             PointerBuffer pTex = stack.mallocPointer(1);
-            int err = KTX.ktxTexture2_Create(createInfo, KTX.KTX_TEXTURE_CREATE_ALLOC_STORAGE, pTex);
+            int err =
+                    KTX.ktxTexture2_Create(createInfo, KTX.KTX_TEXTURE_CREATE_ALLOC_STORAGE, pTex);
             checkKtxSuccess(err, "ktxTexture2_Create");
             tex2 = ktxTexture2.create(pTex.get(0));
         }
@@ -238,12 +248,7 @@ public final class Ktx2TextureCodec {
     }
 
     private static void populateSubresources(
-            ktxTexture2 tex2,
-            List<MipChain> frames,
-            int baseW,
-            int baseH,
-            int channels
-    ) {
+            ktxTexture2 tex2, List<MipChain> frames, int baseW, int baseH, int channels) {
         int maxMipBytes = Math.multiplyExact(Math.multiplyExact(baseW, baseH), channels);
         ByteBuffer staging = MemoryUtil.memAlloc(maxMipBytes);
         try {
@@ -257,7 +262,13 @@ public final class Ktx2TextureCodec {
                     staging.put(bytes);
                     staging.flip();
                     int err = KTX.ktxTexture_SetImageFromMemory(baseTex, level, layer, 0, staging);
-                    checkKtxSuccess(err, "ktxTexture_SetImageFromMemory(layer=" + layer + ", level=" + level + ")");
+                    checkKtxSuccess(
+                            err,
+                            "ktxTexture_SetImageFromMemory(layer="
+                                    + layer
+                                    + ", level="
+                                    + level
+                                    + ")");
                 }
             }
         } finally {
@@ -270,21 +281,26 @@ public final class Ktx2TextureCodec {
             return;
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            ktxBasisParams params = ktxBasisParams.calloc(stack)
-                    .structSize(ktxBasisParams.SIZEOF)
-                    .threadCount(1);
+            ktxBasisParams params =
+                    ktxBasisParams.calloc(stack).structSize(ktxBasisParams.SIZEOF).threadCount(1);
             if (profile == SpriteCompressionProfile.UASTC) {
                 params.codec(KTX.KTX_BASIS_CODEC_UASTC_LDR_4x4)
                         .uastcFlags(KTX.KTX_PACK_UASTC_LEVEL_DEFAULT)
                         .uastcRDO(true)
                         .uastcRDOQualityScalar(1.0f);
-                checkKtxSuccess(KTX.ktxTexture2_CompressBasisEx(tex2, params), "ktxTexture2_CompressBasisEx(UASTC)");
-                checkKtxSuccess(KTX.ktxTexture2_DeflateZstd(tex2, ZSTD_COMPRESSION_LEVEL), "ktxTexture2_DeflateZstd");
+                checkKtxSuccess(
+                        KTX.ktxTexture2_CompressBasisEx(tex2, params),
+                        "ktxTexture2_CompressBasisEx(UASTC)");
+                checkKtxSuccess(
+                        KTX.ktxTexture2_DeflateZstd(tex2, ZSTD_COMPRESSION_LEVEL),
+                        "ktxTexture2_DeflateZstd");
             } else {
                 params.codec(KTX.KTX_BASIS_CODEC_ETC1S)
                         .qualityLevel(ETC1S_QUALITY_LEVEL)
                         .etc1sCompressionLevel(ETC1S_COMPRESSION_LEVEL);
-                checkKtxSuccess(KTX.ktxTexture2_CompressBasisEx(tex2, params), "ktxTexture2_CompressBasisEx(ETC1S)");
+                checkKtxSuccess(
+                        KTX.ktxTexture2_CompressBasisEx(tex2, params),
+                        "ktxTexture2_CompressBasisEx(ETC1S)");
             }
         }
     }
@@ -319,7 +335,11 @@ public final class Ktx2TextureCodec {
                 int err = KTX.ktxTexture2_CreateFromMemory(nativeBuf, createFlags, pTex);
                 if (err != KTX.KTX_SUCCESS) {
                     throw new IllegalArgumentException(
-                            "Failed to decode KTX2 container: " + KTX.ktxErrorString(err) + " (" + err + ")");
+                            "Failed to decode KTX2 container: "
+                                    + KTX.ktxErrorString(err)
+                                    + " ("
+                                    + err
+                                    + ")");
                 }
                 return ktxTexture2.create(pTex.get(0));
             }
@@ -338,7 +358,8 @@ public final class Ktx2TextureCodec {
 
     private static void checkKtxSuccess(int err, String op) {
         if (err != KTX.KTX_SUCCESS) {
-            throw new IllegalStateException(op + " failed: " + KTX.ktxErrorString(err) + " (" + err + ")");
+            throw new IllegalStateException(
+                    op + " failed: " + KTX.ktxErrorString(err) + " (" + err + ")");
         }
     }
 }

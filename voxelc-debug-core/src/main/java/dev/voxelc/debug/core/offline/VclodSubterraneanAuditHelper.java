@@ -11,8 +11,8 @@ import java.util.Map;
 
 /**
  * Pure offline defect detectors for subterranean {@code sky=15} poisoning, unilateral buried
- * unload-rim wall asymmetry ({@code W/N} vs {@code E/S}), and {@code L2} {@code 16 m}
- * border-bright / interior-dark checkerboard grids inside {@code .vclod5} pages.
+ * unload-rim wall asymmetry ({@code W/N} vs {@code E/S}), and {@code L2} {@code 16 m} border-bright
+ * / interior-dark checkerboard grids inside {@code .vclod5} pages.
  */
 final class VclodSubterraneanAuditHelper {
 
@@ -23,12 +23,13 @@ final class VclodSubterraneanAuditHelper {
     private static final int MIN_ASYMMETRY_RATIO = 3;
     private static final int MIN_CHECKERBOARD_CELLS = 8;
 
-    private VclodSubterraneanAuditHelper() {
-    }
+    private VclodSubterraneanAuditHelper() {}
 
     interface DefectSink {
         void onSubterraneanFullSky(int cx, int sy, int cz, String detail);
+
         void onUnloadedRimWallAsymmetry(int pageX, int pageZ, String detail);
+
         void onL2CheckerboardSkyGrid(int ox, int oy, int oz, String detail);
     }
 
@@ -51,14 +52,30 @@ final class VclodSubterraneanAuditHelper {
         }
     }
 
-    /** Records per-L1-section quad stats needed to evaluate subterranean sky/wall defects once column caps are known. */
-    record BuriedCandidate(int pageX, int pageZ, int cx, int sy, int cz,
-                           boolean hasNonBottomSky15,
-                           int eastQuads, int westQuads, int southQuads, int northQuads,
-                           int eastAreaM2, int westAreaM2, int southAreaM2, int northAreaM2) {
-    }
+    /**
+     * Records per-L1-section quad stats needed to evaluate subterranean sky/wall defects once
+     * column caps are known.
+     */
+    record BuriedCandidate(
+            int pageX,
+            int pageZ,
+            int cx,
+            int sy,
+            int cz,
+            boolean hasNonBottomSky15,
+            int eastQuads,
+            int westQuads,
+            int southQuads,
+            int northQuads,
+            int eastAreaM2,
+            int westAreaM2,
+            int southAreaM2,
+            int northAreaM2) {}
 
-    /** Inspects one decoded L1 node and returns a {@link BuriedCandidate} when it has Stream-0 quads. */
+    /**
+     * Inspects one decoded L1 node and returns a {@link BuriedCandidate} when it has Stream-0
+     * quads.
+     */
     static BuriedCandidate inspectL1Node(int pageX, int pageZ, VclodV5Codec.PageNodeEntry node) {
         int[] vq = node.packedVoxelQuads();
         if (vq.length < 2) {
@@ -116,14 +133,30 @@ final class VclodSubterraneanAuditHelper {
                         northArea += areaM2;
                     }
                 }
-                default -> { }
+                default -> {}
             }
         }
-        return new BuriedCandidate(pageX, pageZ, cx, sy, cz, nonBottomSky15,
-                east, west, south, north, eastArea, westArea, southArea, northArea);
+        return new BuriedCandidate(
+                pageX,
+                pageZ,
+                cx,
+                sy,
+                cz,
+                nonBottomSky15,
+                east,
+                west,
+                south,
+                north,
+                eastArea,
+                westArea,
+                southArea,
+                northArea);
     }
 
-    /** Inspects one decoded L2 super-node ({@code shift == 2}) for 16 m border-bright / interior-dark checkerboard UP sky. */
+    /**
+     * Inspects one decoded L2 super-node ({@code shift == 2}) for 16 m border-bright /
+     * interior-dark checkerboard UP sky.
+     */
     static void inspectL2Checkerboard(VclodV5Codec.PageNodeEntry node, DefectSink sink) {
         long nk = node.nodeKey();
         if ((node.lodLevel() & 0x7F) != 2 || PackedNodeKey.nodeShift(nk) != 2) {
@@ -201,15 +234,27 @@ final class VclodSubterraneanAuditHelper {
                 int ox = PackedNodeKey.originSectionX(nk);
                 int oy = PackedNodeKey.originSectionY(nk);
                 int oz = PackedNodeKey.originSectionZ(nk);
-                sink.onL2CheckerboardSkyGrid(ox, oy, oz, String.format(Locale.ROOT,
-                        "cy=%d borderBright=%d/%d interiorDark=%d/%d",
-                        cy, borderBright, borderTotal, interiorDark, interiorTotal));
+                sink.onL2CheckerboardSkyGrid(
+                        ox,
+                        oy,
+                        oz,
+                        String.format(
+                                Locale.ROOT,
+                                "cy=%d borderBright=%d/%d interiorDark=%d/%d",
+                                cy,
+                                borderBright,
+                                borderTotal,
+                                interiorDark,
+                                interiorTotal));
                 return;
             }
         }
     }
 
-    /** Evaluates {@code SUBTERRANEAN_FULL_SKY} and {@code UNLOADED_RIM_WALL_ASYMMETRY} across buried sections. */
+    /**
+     * Evaluates {@code SUBTERRANEAN_FULL_SKY} and {@code UNLOADED_RIM_WALL_ASYMMETRY} across buried
+     * sections.
+     */
     static void evaluateBuriedCandidates(
             List<BuriedCandidate> candidates,
             Map<Long, Integer> fullOpaqueCapCountAboveByColSy,
@@ -228,12 +273,20 @@ final class VclodSubterraneanAuditHelper {
             }
             int minSy = minSyByCol.getOrDefault(colKey, Integer.MIN_VALUE);
             if (c.hasNonBottomSky15() && c.sy() == minSy) {
-                sink.onSubterraneanFullSky(c.cx(), c.sy(), c.cz(),
-                        "Non-bottom sky=15 quad at minSy=" + c.sy() + " under " + capsAbove + " airtight 0xFF strata");
+                sink.onSubterraneanFullSky(
+                        c.cx(),
+                        c.sy(),
+                        c.cz(),
+                        "Non-bottom sky=15 quad at minSy="
+                                + c.sy()
+                                + " under "
+                                + capsAbove
+                                + " airtight 0xFF strata");
             }
             long pageKey = (((long) c.pageX()) << 32) | (c.pageZ() & 0xFFFF_FFFFL);
-            PageDirWallCounts wc = buriedWallsByPage.computeIfAbsent(
-                    pageKey, _ -> new PageDirWallCounts(c.pageX(), c.pageZ()));
+            PageDirWallCounts wc =
+                    buriedWallsByPage.computeIfAbsent(
+                            pageKey, _ -> new PageDirWallCounts(c.pageX(), c.pageZ()));
             wc.buriedSections++;
             wc.east += c.eastQuads();
             wc.west += c.westQuads();
@@ -245,18 +298,46 @@ final class VclodSubterraneanAuditHelper {
             wc.northAreaM2 += c.northAreaM2();
         }
         for (PageDirWallCounts wc : buriedWallsByPage.values()) {
-            long minAreaFloor = Math.max(
-                    (long) MIN_ASYMMETRY_WALL_AREA_M2,
-                    (long) wc.buriedSections * MIN_ASYMMETRY_AREA_PER_SECTION_M2);
-            boolean ewAsym = isSolidRimWallAsymmetric(wc.west, wc.east, wc.westAreaM2, wc.eastAreaM2, minAreaFloor)
-                    || isSolidRimWallAsymmetric(wc.east, wc.west, wc.eastAreaM2, wc.westAreaM2, minAreaFloor);
-            boolean nsAsym = isSolidRimWallAsymmetric(wc.north, wc.south, wc.northAreaM2, wc.southAreaM2, minAreaFloor)
-                    || isSolidRimWallAsymmetric(wc.south, wc.north, wc.southAreaM2, wc.northAreaM2, minAreaFloor);
+            long minAreaFloor =
+                    Math.max(
+                            (long) MIN_ASYMMETRY_WALL_AREA_M2,
+                            (long) wc.buriedSections * MIN_ASYMMETRY_AREA_PER_SECTION_M2);
+            boolean ewAsym =
+                    isSolidRimWallAsymmetric(
+                                    wc.west, wc.east, wc.westAreaM2, wc.eastAreaM2, minAreaFloor)
+                            || isSolidRimWallAsymmetric(
+                                    wc.east, wc.west, wc.eastAreaM2, wc.westAreaM2, minAreaFloor);
+            boolean nsAsym =
+                    isSolidRimWallAsymmetric(
+                                    wc.north,
+                                    wc.south,
+                                    wc.northAreaM2,
+                                    wc.southAreaM2,
+                                    minAreaFloor)
+                            || isSolidRimWallAsymmetric(
+                                    wc.south,
+                                    wc.north,
+                                    wc.southAreaM2,
+                                    wc.northAreaM2,
+                                    minAreaFloor);
             if (ewAsym || nsAsym) {
-                sink.onUnloadedRimWallAsymmetry(wc.pageX, wc.pageZ, String.format(Locale.ROOT,
-                        "Buried L1 page (%d,%d) border walls E=%d(%dm2) W=%d(%dm2) S=%d(%dm2) N=%d(%dm2) secs=%d",
-                        wc.pageX, wc.pageZ, wc.east, wc.eastAreaM2, wc.west, wc.westAreaM2,
-                        wc.south, wc.southAreaM2, wc.north, wc.northAreaM2, wc.buriedSections));
+                sink.onUnloadedRimWallAsymmetry(
+                        wc.pageX,
+                        wc.pageZ,
+                        String.format(
+                                Locale.ROOT,
+                                "Buried L1 page (%d,%d) border walls E=%d(%dm2) W=%d(%dm2) S=%d(%dm2) N=%d(%dm2) secs=%d",
+                                wc.pageX,
+                                wc.pageZ,
+                                wc.east,
+                                wc.eastAreaM2,
+                                wc.west,
+                                wc.westAreaM2,
+                                wc.south,
+                                wc.southAreaM2,
+                                wc.north,
+                                wc.northAreaM2,
+                                wc.buriedSections));
             }
         }
     }

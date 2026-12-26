@@ -1,8 +1,6 @@
 package dev.voxelc.debug.core.capture;
 
-/**
- * Canonical pre-composite color/depth capture stages across World + Hand execution.
- */
+/** Canonical pre-composite color/depth capture stages across World + Hand execution. */
 public enum CaptureStage {
     AFTER_SEED("1_after_seed"),
     AFTER_BLIT_OPAQUE("2_after_blit_opaque"),
@@ -16,7 +14,9 @@ public enum CaptureStage {
         this.fileStem = fileStem;
     }
 
-    /** @return canonical file stem (e.g. {@code "1_after_seed"}). */
+    /**
+     * @return canonical file stem (e.g. {@code "1_after_seed"}).
+     */
     public String fileStem() {
         return fileStem;
     }

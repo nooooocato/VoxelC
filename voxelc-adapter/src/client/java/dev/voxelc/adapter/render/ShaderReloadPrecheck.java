@@ -4,17 +4,17 @@ package dev.voxelc.adapter.render;
  * Snapshot of client window/world state checked before queuing an awaitable shader hot-reload so
  * callers fail fast instead of hanging when world render frames cannot execute.
  *
- * @param worldLoaded        whether a client world is currently loaded
- * @param currentScreenClass active GUI screen class name, or {@code null} when in-world without screen
- * @param windowIconified    whether the GLFW window is minimized / {@code 0x0}
- * @param renderModeEnabled  whether VoxelC rendering is currently enabled ({@code viewMode != OFF})
+ * @param worldLoaded whether a client world is currently loaded
+ * @param currentScreenClass active GUI screen class name, or {@code null} when in-world without
+ *     screen
+ * @param windowIconified whether the GLFW window is minimized / {@code 0x0}
+ * @param renderModeEnabled whether VoxelC rendering is currently enabled ({@code viewMode != OFF})
  */
 public record ShaderReloadPrecheck(
         boolean worldLoaded,
         String currentScreenClass,
         boolean windowIconified,
-        boolean renderModeEnabled
-) {
+        boolean renderModeEnabled) {
 
     /** Ready precheck constant for active in-world rendering. */
     public static final ShaderReloadPrecheck READY =
@@ -28,9 +28,10 @@ public record ShaderReloadPrecheck(
      */
     public String blockingReason() {
         if (!worldLoaded) {
-            String screenSuffix = currentScreenClass != null && !currentScreenClass.isBlank()
-                    ? " (currentScreen=" + currentScreenClass + ")"
-                    : "";
+            String screenSuffix =
+                    currentScreenClass != null && !currentScreenClass.isBlank()
+                            ? " (currentScreen=" + currentScreenClass + ")"
+                            : "";
             return "Cannot reload shaders: no active world is loaded" + screenSuffix;
         }
         if (windowIconified) {

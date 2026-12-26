@@ -8,7 +8,8 @@ import java.util.function.LongSupplier;
 
 /**
  * In-client E2A anti-zombie watchdog armed strictly when {@code -Dvoxelc.e2a.nonce} is set.
- * Enforces hard TTL, HTTP idle timeout, and parent-launcher liveness with graceful stop + {@code Runtime.halt(2)}.
+ * Enforces hard TTL, HTTP idle timeout, and parent-launcher liveness with graceful stop + {@code
+ * Runtime.halt(2)}.
  */
 public final class E2aWatchdog implements AutoCloseable {
 
@@ -32,15 +33,33 @@ public final class E2aWatchdog implements AutoCloseable {
     public static E2aWatchdog fromBootConfig(AutomationBootConfig cfg, Runnable gracefulStop) {
         Objects.requireNonNull(cfg, "cfg");
         long parentPid = cfg.e2aParentPid();
-        BooleanSupplier parentCheck = parentPid > 0L
-                ? () -> ProcessHandle.of(parentPid).map(ProcessHandle::isAlive).orElse(false) : () -> true;
-        return new E2aWatchdog(cfg.e2aNonce(), Math.max(10, cfg.e2aTtlSeconds()) * 1_000L,
-                Math.max(10, cfg.e2aIdleSeconds()) * 1_000L, DEFAULT_HALT_GRACE_MS,
-                System::currentTimeMillis, parentCheck, gracefulStop, code -> Runtime.getRuntime().halt(code));
+        BooleanSupplier parentCheck =
+                parentPid > 0L
+                        ? () ->
+                                ProcessHandle.of(parentPid)
+                                        .map(ProcessHandle::isAlive)
+                                        .orElse(false)
+                        : () -> true;
+        return new E2aWatchdog(
+                cfg.e2aNonce(),
+                Math.max(10, cfg.e2aTtlSeconds()) * 1_000L,
+                Math.max(10, cfg.e2aIdleSeconds()) * 1_000L,
+                DEFAULT_HALT_GRACE_MS,
+                System::currentTimeMillis,
+                parentCheck,
+                gracefulStop,
+                code -> Runtime.getRuntime().halt(code));
     }
 
-    E2aWatchdog(String nonce, long ttlMs, long idleMs, long haltGraceMs,
-                LongSupplier clockMs, BooleanSupplier parentAlive, Runnable gracefulStop, IntConsumer forceHalt) {
+    E2aWatchdog(
+            String nonce,
+            long ttlMs,
+            long idleMs,
+            long haltGraceMs,
+            LongSupplier clockMs,
+            BooleanSupplier parentAlive,
+            Runnable gracefulStop,
+            IntConsumer forceHalt) {
         this.armed = nonce != null && !nonce.isBlank();
         this.ttlMs = Math.max(1_000L, ttlMs);
         this.idleMs = Math.max(1_000L, idleMs);
@@ -52,7 +71,9 @@ public final class E2aWatchdog implements AutoCloseable {
         this.startMs = this.lastActivityMs = clockMs.getAsLong();
     }
 
-    /** @return {@code true} when {@code -Dvoxelc.e2a.nonce} armed this watchdog. */
+    /**
+     * @return {@code true} when {@code -Dvoxelc.e2a.nonce} armed this watchdog.
+     */
     public boolean isArmed() {
         return armed;
     }
@@ -69,19 +90,23 @@ public final class E2aWatchdog implements AutoCloseable {
         if (!armed || closed.get() || monitorThread != null) {
             return;
         }
-        monitorThread = Thread.ofPlatform().daemon(true).name("voxelc-e2a-watchdog").start(() -> {
-            while (!closed.get()) {
-                try {
-                    pollOnce();
-                    Thread.sleep(1_000L);
-                } catch (InterruptedException _) {
-                    Thread.currentThread().interrupt();
-                    return;
-                } catch (RuntimeException _) {
-                    // Keep armed watchdog alive across transient exceptions
-                }
-            }
-        });
+        monitorThread =
+                Thread.ofPlatform()
+                        .daemon(true)
+                        .name("voxelc-e2a-watchdog")
+                        .start(() -> {
+                            while (!closed.get()) {
+                                try {
+                                    pollOnce();
+                                    Thread.sleep(1_000L);
+                                } catch (InterruptedException _) {
+                                    Thread.currentThread().interrupt();
+                                    return;
+                                } catch (RuntimeException _) {
+                                    // Keep armed watchdog alive across transient exceptions
+                                }
+                            }
+                        });
     }
 
     void pollOnce() {
@@ -95,15 +120,20 @@ public final class E2aWatchdog implements AutoCloseable {
             }
             return;
         }
-        if ((now - startMs) >= ttlMs || (now - lastActivityMs) >= idleMs || !parentAlive.getAsBoolean()) {
+        if ((now - startMs) >= ttlMs
+                || (now - lastActivityMs) >= idleMs
+                || !parentAlive.getAsBoolean()) {
             shutdownInitiatedMs = now;
             gracefulStop.run();
         }
     }
 
-    /** Verifies OS process start timestamp matches recorded {@code startedAtEpochMs} within ±5 s. */
+    /**
+     * Verifies OS process start timestamp matches recorded {@code startedAtEpochMs} within ±5 s.
+     */
     public static boolean matchesProcessStartInstant(long recordedEpochMs, long osStartEpochMs) {
-        return recordedEpochMs > 0L && osStartEpochMs > 0L
+        return recordedEpochMs > 0L
+                && osStartEpochMs > 0L
                 && Math.abs(osStartEpochMs - recordedEpochMs) <= MAX_PROCESS_START_SKEW_MS;
     }
 

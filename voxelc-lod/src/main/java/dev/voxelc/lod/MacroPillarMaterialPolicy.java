@@ -14,18 +14,18 @@ final class MacroPillarMaterialPolicy {
 
     private static final int MAX_CANDIDATE_BUCKETS = 8;
 
-    private MacroPillarMaterialPolicy() {
-    }
+    private MacroPillarMaterialPolicy() {}
 
     /**
-     * Returns {@code true} iff {@code dir} is one of the two horizontal cross-section end-cap faces of a
-     * horizontal rotated pillar ({@code axis=x} or {@code axis=z} logs/stems/basalt/pillars), whose
-     * {@code UP == DOWN == bark} and symmetric opposite sides isolate pillars with zero false positives
-     * on directional front-facing blocks (furnaces, dispensers, observers).
+     * Returns {@code true} iff {@code dir} is one of the two horizontal cross-section end-cap faces
+     * of a horizontal rotated pillar ({@code axis=x} or {@code axis=z} logs/stems/basalt/pillars),
+     * whose {@code UP == DOWN == bark} and symmetric opposite sides isolate pillars with zero false
+     * positives on directional front-facing blocks (furnaces, dispensers, observers).
      */
     static boolean isHorizontalPillarEndCapFace(
             BlockStateDescriptorTable descriptors, int sid, long flags, int dir) {
-        if (dir == 2 || dir == 3
+        if (dir == 2
+                || dir == 3
                 || !BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags)
                 || BlockStateFlagBit.VERTICAL_LOG.isSet(flags)
                 || BlockStateFlagBit.FLUID.isSet(flags)
@@ -51,12 +51,19 @@ final class MacroPillarMaterialPolicy {
 
     /**
      * Returns {@code true} iff {@code dir} is a vertical tree-trunk end-cap face ({@code DOWN} at
-     * {@code cellDim >= 2} or {@code UP} at {@code lodLevel >= 2}) that should map to bark ({@code dir=0})
-     * so {@code *_log_top} never poisons {@code DOWN} substrates or inflates into {@code 4..16 m} rings.
+     * {@code cellDim >= 2} or {@code UP} at {@code lodLevel >= 2}) that should map to bark ({@code
+     * dir=0}) so {@code *_log_top} never poisons {@code DOWN} substrates or inflates into {@code
+     * 4..16 m} rings.
      */
     static boolean isVerticalLogEndCapFace(
-            BlockStateDescriptorTable descriptors, int sid, long flags, int dir, int lodLevel, int cellDim) {
-        if (!BlockStateFlagBit.VERTICAL_LOG.isSet(flags) || !BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags)) {
+            BlockStateDescriptorTable descriptors,
+            int sid,
+            long flags,
+            int dir,
+            int lodLevel,
+            int cellDim) {
+        if (!BlockStateFlagBit.VERTICAL_LOG.isSet(flags)
+                || !BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags)) {
             return false;
         }
         boolean targetFace = (dir == 3 && cellDim >= 2) || (dir == 2 && lodLevel >= 2);
@@ -69,12 +76,16 @@ final class MacroPillarMaterialPolicy {
 
     /**
      * Resolves the effective material for face {@code dir} elected from child octant {@code bestCi}
-     * during {@code 2×2×2} rollup, normalizing horizontal pillar end-caps ({@code parentCellDim >= 2})
-     * and vertical log/pillar caps ({@code DOWN} at {@code >= 2}, {@code UP} at {@code >= 4}) to bark
-     * even when neighboring octants in {@code idx8} are leaves, dirt, or air.
+     * during {@code 2×2×2} rollup, normalizing horizontal pillar end-caps ({@code parentCellDim >=
+     * 2}) and vertical log/pillar caps ({@code DOWN} at {@code >= 2}, {@code UP} at {@code >= 4})
+     * to bark even when neighboring octants in {@code idx8} are leaves, dirt, or air.
      */
     static int resolveRolledFaceMat(
-            MacroCellAggregator.MacroCellGridSoa src, int[] idx8, int bestCi, int dir, int parentCellDim) {
+            MacroCellAggregator.MacroCellGridSoa src,
+            int[] idx8,
+            int bestCi,
+            int dir,
+            int parentCellDim) {
         int rawMat = src.faceMat(bestCi, dir);
         if (rawMat <= 0 || parentCellDim < 2) {
             return rawMat;
@@ -90,9 +101,16 @@ final class MacroPillarMaterialPolicy {
         return rawMat;
     }
 
-    /** Returns {@code true} iff {@link #resolveRolledFaceMat} replaced {@code dir} with an untinted bark face. */
+    /**
+     * Returns {@code true} iff {@link #resolveRolledFaceMat} replaced {@code dir} with an untinted
+     * bark face.
+     */
     static boolean resolveRolledFaceTinted(
-            MacroCellAggregator.MacroCellGridSoa src, int[] idx8, int bestCi, int dir, int parentCellDim) {
+            MacroCellAggregator.MacroCellGridSoa src,
+            int[] idx8,
+            int bestCi,
+            int dir,
+            int parentCellDim) {
         int rawMat = src.faceMat(bestCi, dir);
         int resolved = resolveRolledFaceMat(src, idx8, bestCi, dir, parentCellDim);
         if (resolved == rawMat) {
@@ -102,8 +120,8 @@ final class MacroPillarMaterialPolicy {
     }
 
     /**
-     * Post-election macro-scale pillar normalization on rolled cell {@code out[dstIdx]}: guards both
-     * horizontal rotated pillars ({@code parentCellDim >= 2}) and vertical logs/pillars
+     * Post-election macro-scale pillar normalization on rolled cell {@code out[dstIdx]}: guards
+     * both horizontal rotated pillars ({@code parentCellDim >= 2}) and vertical logs/pillars
      * ({@code DOWN} at {@code >= 2}, {@code UP} at {@code >= 4}).
      */
     static void normalizePillarFacesAtMacroScale(
@@ -117,9 +135,14 @@ final class MacroPillarMaterialPolicy {
         int west = out.faceMat(dstIdx, 1);
         int south = out.faceMat(dstIdx, 4);
         int north = out.faceMat(dstIdx, 5);
-        if (!out.isVerticalLog(dstIdx) && up > 0 && down == up
-                && !out.isFaceTinted(dstIdx, 2) && !out.isFaceTinted(dstIdx, 3)
-                && east == west && south == north && east != south) {
+        if (!out.isVerticalLog(dstIdx)
+                && up > 0
+                && down == up
+                && !out.isFaceTinted(dstIdx, 2)
+                && !out.isFaceTinted(dstIdx, 3)
+                && east == west
+                && south == north
+                && east != south) {
             if (south == up && east != up && !out.isFaceTinted(dstIdx, 0)) {
                 out.setFaceMat(dstIdx, 0, up);
                 out.setFaceMat(dstIdx, 1, up);
@@ -135,11 +158,19 @@ final class MacroPillarMaterialPolicy {
                 return;
             }
         }
-        boolean verticalPillar = out.isVerticalLog(dstIdx)
-                || (!out.isStructure(dstIdx)
-                        && up > 0 && down == up && !out.isFaceTinted(dstIdx, 2) && !out.isFaceTinted(dstIdx, 3)
-                        && east > 0 && east == west && south == north && east == south
-                        && east != up && !out.isFaceTinted(dstIdx, 0));
+        boolean verticalPillar =
+                out.isVerticalLog(dstIdx)
+                        || (!out.isStructure(dstIdx)
+                                && up > 0
+                                && down == up
+                                && !out.isFaceTinted(dstIdx, 2)
+                                && !out.isFaceTinted(dstIdx, 3)
+                                && east > 0
+                                && east == west
+                                && south == north
+                                && east == south
+                                && east != up
+                                && !out.isFaceTinted(dstIdx, 0));
         if (!verticalPillar) {
             return;
         }
@@ -158,11 +189,13 @@ final class MacroPillarMaterialPolicy {
     }
 
     /**
-     * Picks the best untinted solid fallback material for {@code child} by covered quad area, rejecting
-     * vertical tree-trunk end-cap ({@code *_log_top}) {@code DOWN} quads and horizontal pillar end-caps
-     * so upper forest canopy sections fall back to bark/substrate instead of cross-section rings.
+     * Picks the best untinted solid fallback material for {@code child} by covered quad area,
+     * rejecting vertical tree-trunk end-cap ({@code *_log_top}) {@code DOWN} quads and horizontal
+     * pillar end-caps so upper forest canopy sections fall back to bark/substrate instead of
+     * cross-section rings.
      */
-    static int findCleanSolidMatInNode(PageNodeEntry child, VclodOctantHydrator.RollupScratch scratch) {
+    static int findCleanSolidMatInNode(
+            PageNodeEntry child, VclodOctantHydrator.RollupScratch scratch) {
         if (child == null) {
             return 0;
         }
@@ -170,9 +203,15 @@ final class MacroPillarMaterialPolicy {
         if (vq.length < 2) {
             return 0;
         }
-        boolean hasSidecar = scratch != null && child.volumetricSidecar().length > 0
-                && VolumetricSidecar.decodeInto(
-                        child.volumetricSidecar(), scratch.scSolid, scratch.scFluid, scratch.scOptMask, scratch.scOptWords);
+        boolean hasSidecar =
+                scratch != null
+                        && child.volumetricSidecar().length > 0
+                        && VolumetricSidecar.decodeInto(
+                                child.volumetricSidecar(),
+                                scratch.scSolid,
+                                scratch.scFluid,
+                                scratch.scOptMask,
+                                scratch.scOptWords);
         boolean fine = child.fine1m();
         int[] downMats = new int[MAX_CANDIDATE_BUCKETS];
         int[] downAreas = new int[MAX_CANDIDATE_BUCKETS];
@@ -220,13 +259,18 @@ final class MacroPillarMaterialPolicy {
     }
 
     /**
-     * Normalizes exact {@code 1 m} {@code fine1m} log/pillar end-cap quads ({@code *_log_top -> bark})
-     * during direct {@code fine1m -> 8^3} downscaling for {@code LOD 2+} rollup before {@code 2×2×2}
-     * cell collapsing can mix a trunk with adjacent leaves or dirt.
+     * Normalizes exact {@code 1 m} {@code fine1m} log/pillar end-cap quads ({@code *_log_top ->
+     * bark}) during direct {@code fine1m -> 8^3} downscaling for {@code LOD 2+} rollup before
+     * {@code 2×2×2} cell collapsing can mix a trunk with adjacent leaves or dirt.
      */
     static int resolveFine1mDownscaleQuadMat(
-            int[] vq, int w0, int dir, int matId, boolean biomeTint,
-            boolean hasSidecar, VclodOctantHydrator.RollupScratch scratch) {
+            int[] vq,
+            int w0,
+            int dir,
+            int matId,
+            boolean biomeTint,
+            boolean hasSidecar,
+            VclodOctantHydrator.RollupScratch scratch) {
         if (biomeTint || matId <= 0 || dir >= 6) {
             return matId;
         }
@@ -245,32 +289,46 @@ final class MacroPillarMaterialPolicy {
 
     private static int resolveHorizontalPillarBarkOnCell(
             MacroCellAggregator.MacroCellGridSoa src, int ci, int dir, int rawMat) {
-        if (src.isFluid(ci) || src.isGlass(ci) || src.isVerticalLog(ci) || src.isFaceTinted(ci, dir)) {
+        if (src.isFluid(ci)
+                || src.isGlass(ci)
+                || src.isVerticalLog(ci)
+                || src.isFaceTinted(ci, dir)) {
             return 0;
         }
         boolean stampedAware = src.hasAnyFaceQuadStamped(ci);
-        int up = (!stampedAware || src.isFaceQuadStamped(ci, 2)) && !src.isFaceTinted(ci, 2)
-                ? src.faceMat(ci, 2) : 0;
-        int down = (!stampedAware || src.isFaceQuadStamped(ci, 3)) && !src.isFaceTinted(ci, 3)
-                ? src.faceMat(ci, 3) : 0;
-        int bark = (up > 0 && down == up) ? up
-                : (up > 0 && down == 0 ? up : (down > 0 && up == 0 ? down : 0));
+        int up =
+                (!stampedAware || src.isFaceQuadStamped(ci, 2)) && !src.isFaceTinted(ci, 2)
+                        ? src.faceMat(ci, 2)
+                        : 0;
+        int down =
+                (!stampedAware || src.isFaceQuadStamped(ci, 3)) && !src.isFaceTinted(ci, 3)
+                        ? src.faceMat(ci, 3)
+                        : 0;
+        int bark =
+                (up > 0 && down == up)
+                        ? up
+                        : (up > 0 && down == 0 ? up : (down > 0 && up == 0 ? down : 0));
         if (bark <= 0 || rawMat == bark) {
             return 0;
         }
         int oppDir = dir ^ 1;
-        int oppMat = (!stampedAware || src.isFaceQuadStamped(ci, oppDir)) ? src.faceMat(ci, oppDir) : 0;
+        int oppMat =
+                (!stampedAware || src.isFaceQuadStamped(ci, oppDir)) ? src.faceMat(ci, oppDir) : 0;
         if (oppMat != rawMat && oppMat != 0) {
             return 0;
         }
         int perpA = (dir < 2) ? 4 : 0;
         int perpB = perpA | 1;
-        int matA = (!stampedAware || src.isFaceQuadStamped(ci, perpA)) && !src.isFaceTinted(ci, perpA)
-                ? src.faceMat(ci, perpA) : 0;
-        int matB = (!stampedAware || src.isFaceQuadStamped(ci, perpB)) && !src.isFaceTinted(ci, perpB)
-                ? src.faceMat(ci, perpB) : 0;
-        boolean perpMatchesBark = (matA == bark && (matB == bark || matB == 0))
-                || (matB == bark && matA == 0);
+        int matA =
+                (!stampedAware || src.isFaceQuadStamped(ci, perpA)) && !src.isFaceTinted(ci, perpA)
+                        ? src.faceMat(ci, perpA)
+                        : 0;
+        int matB =
+                (!stampedAware || src.isFaceQuadStamped(ci, perpB)) && !src.isFaceTinted(ci, perpB)
+                        ? src.faceMat(ci, perpB)
+                        : 0;
+        boolean perpMatchesBark =
+                (matA == bark && (matB == bark || matB == 0)) || (matB == bark && matA == 0);
         return perpMatchesBark ? bark : 0;
     }
 
@@ -313,7 +371,7 @@ final class MacroPillarMaterialPolicy {
             MacroCellAggregator.MacroCellGridSoa grid, int idx, int capMat) {
         int bark = 0;
         int count = 0;
-        for (int sd : new int[]{0, 1, 4, 5}) {
+        for (int sd : new int[] {0, 1, 4, 5}) {
             int sm = grid.faceMat(idx, sd);
             if (sm <= 0) {
                 continue;
@@ -334,7 +392,7 @@ final class MacroPillarMaterialPolicy {
     private static int findUntintedSideMatOnCell(
             MacroCellAggregator.MacroCellGridSoa grid, int idx, int excludeMat) {
         int fallback = 0;
-        for (int sd : new int[]{0, 1, 4, 5}) {
+        for (int sd : new int[] {0, 1, 4, 5}) {
             int sm = grid.faceMat(idx, sd);
             if (sm <= 0 || sm == excludeMat || grid.isFaceTinted(idx, sd)) {
                 continue;
@@ -350,14 +408,22 @@ final class MacroPillarMaterialPolicy {
     }
 
     private static boolean isVerticalLogCapQuad(
-            int[] vq, int w0, int dir, int capMat, boolean fine,
-            boolean hasSidecar, VclodOctantHydrator.RollupScratch scratch) {
+            int[] vq,
+            int w0,
+            int dir,
+            int capMat,
+            boolean fine,
+            boolean hasSidecar,
+            VclodOctantHydrator.RollupScratch scratch) {
         if (hasSidecar && scratch != null) {
             int cx = (w0 & 0xF) >>> (fine ? 1 : 0);
             int cy = ((w0 >>> 4) & 0xF) >>> (fine ? 1 : 0);
             int cz = ((w0 >>> 8) & 0xF) >>> (fine ? 1 : 0);
-            if (cx < 8 && cy < 8 && cz < 8
-                    && VclodOctantHydrator.sidecarRoleAt(scratch, cx, cy, cz) == VolumetricSidecar.ROLE_VERTICAL_LOG) {
+            if (cx < 8
+                    && cy < 8
+                    && cz < 8
+                    && VclodOctantHydrator.sidecarRoleAt(scratch, cx, cy, cz)
+                            == VolumetricSidecar.ROLE_VERTICAL_LOG) {
                 return true;
             }
         }
@@ -397,8 +463,15 @@ final class MacroPillarMaterialPolicy {
     }
 
     private static boolean hasMatchingVerticalCapOnColumn(
-            int[] vq, int targetDir, int capMat,
-            int sx0, int sy0, int sy1, int sz0, int sx1, int sz1) {
+            int[] vq,
+            int targetDir,
+            int capMat,
+            int sx0,
+            int sy0,
+            int sy1,
+            int sz0,
+            int sx1,
+            int sz1) {
         for (int q = 0; q + 1 < vq.length; q += 2) {
             int uw0 = vq[q];
             if (((uw0 >>> 20) & 0x7) != targetDir || (uw0 & QuadData.FLAG_BIOME_TINT) != 0) {
@@ -465,7 +538,8 @@ final class MacroPillarMaterialPolicy {
      * rotated-pillar end-cap (shares cells with an untinted {@code UP}/{@code DOWN} face and an
      * untinted perpendicular horizontal face carrying the exact same {@code barkMat != sideMat}).
      */
-    private static int findHorizontalPillarBarkForEndCapQuad(int[] vq, int sideW0, int dir, int sideMat) {
+    private static int findHorizontalPillarBarkForEndCapQuad(
+            int[] vq, int sideW0, int dir, int sideMat) {
         int sx0 = sideW0 & 0xF;
         int sy0 = (sideW0 >>> 4) & 0xF;
         int sz0 = (sideW0 >>> 8) & 0xF;
@@ -503,7 +577,15 @@ final class MacroPillarMaterialPolicy {
     }
 
     private static boolean hasOverlappingPerpSideWithMat(
-            int[] vq, int dir, int targetMat, int sx0, int sy0, int sz0, int sx1, int sy1, int sz1) {
+            int[] vq,
+            int dir,
+            int targetMat,
+            int sx0,
+            int sy0,
+            int sz0,
+            int sx1,
+            int sy1,
+            int sz1) {
         int perpA = (dir < 2) ? 4 : 0;
         int perpB = perpA | 1;
         for (int q = 0; q + 1 < vq.length; q += 2) {
@@ -531,14 +613,22 @@ final class MacroPillarMaterialPolicy {
     }
 
     private static boolean isVerticalLogBarkSideQuad(
-            int[] vq, int sideW0, int dir, int sideMat, boolean fine,
-            boolean hasSidecar, VclodOctantHydrator.RollupScratch scratch) {
+            int[] vq,
+            int sideW0,
+            int dir,
+            int sideMat,
+            boolean fine,
+            boolean hasSidecar,
+            VclodOctantHydrator.RollupScratch scratch) {
         if (hasSidecar && scratch != null) {
             int cx = (sideW0 & 0xF) >>> (fine ? 1 : 0);
             int cy = ((sideW0 >>> 4) & 0xF) >>> (fine ? 1 : 0);
             int cz = ((sideW0 >>> 8) & 0xF) >>> (fine ? 1 : 0);
-            if (cx < 8 && cy < 8 && cz < 8
-                    && VclodOctantHydrator.sidecarRoleAt(scratch, cx, cy, cz) == VolumetricSidecar.ROLE_VERTICAL_LOG) {
+            if (cx < 8
+                    && cy < 8
+                    && cz < 8
+                    && VclodOctantHydrator.sidecarRoleAt(scratch, cx, cy, cz)
+                            == VolumetricSidecar.ROLE_VERTICAL_LOG) {
                 return true;
             }
         }
@@ -567,7 +657,10 @@ final class MacroPillarMaterialPolicy {
             int uz0 = (uw0 >>> 8) & 0xF;
             int ux1 = ux0 + ((uw0 >>> 12) & 0xF) + 1;
             int uz1 = uz0 + ((uw0 >>> 16) & 0xF) + 1;
-            if (sx0 < ux1 && ux0 < sx1 && sz0 < uz1 && uz0 < sz1
+            if (sx0 < ux1
+                    && ux0 < sx1
+                    && sz0 < uz1
+                    && uz0 < sz1
                     && hasMatchingVerticalCapOnColumn(vq, 3, uMat, sx0, sy0, sy1, sz0, sx1, sz1)) {
                 return true;
             }

@@ -2,8 +2,6 @@ package dev.voxelc.core.vulkan.runtime;
 
 import dev.voxelc.core.material.TierATextureArrayPoolManager;
 import dev.voxelc.core.rendergraph.DeferredCloseQueue;
-import org.lwjgl.vulkan.VkCommandBuffer;
-
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -16,27 +14,29 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import org.lwjgl.vulkan.VkCommandBuffer;
 
 /**
- * Native Vulkan 1.2+ / VMA {@link TierATextureArrayPoolManager.TierAArrayBackend} owning
- * {@code VK_IMAGE_TYPE_2D} mipmapped texture array pools, FIFO-ordered coalesced batched staging
- * uploads and deferred GPU-to-GPU array growth copies (never retaining submitted
- * {@link VkCommandBuffer} handles across frames), sampler ownership transfer, and 3-frame deferred
- * pool retirement.
+ * Native Vulkan 1.2+ / VMA {@link TierATextureArrayPoolManager.TierAArrayBackend} owning {@code
+ * VK_IMAGE_TYPE_2D} mipmapped texture array pools, FIFO-ordered coalesced batched staging uploads
+ * and deferred GPU-to-GPU array growth copies (never retaining submitted {@link VkCommandBuffer}
+ * handles across frames), sampler ownership transfer, and 3-frame deferred pool retirement.
  */
-public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManager.TierAArrayBackend, AutoCloseable {
+public final class VulkanTierAArrayBackend
+        implements TierATextureArrayPoolManager.TierAArrayBackend, AutoCloseable {
 
     private static final int STAGING_OFFSET_ALIGNMENT = 16;
 
     /**
-     * Immutable mip payload upload request for coalesced single-staging-buffer + merged-barrier uploads.
+     * Immutable mip payload upload request for coalesced single-staging-buffer + merged-barrier
+     * uploads.
      *
      * @param poolImageHandle target {@code VkImage} handle
-     * @param layerIndex      destination array layer
-     * @param mipLevel        destination mip level
-     * @param mipWidth        mip width in texels
-     * @param mipHeight       mip height in texels
-     * @param mipBytes        payload bytes (read from position to limit)
+     * @param layerIndex destination array layer
+     * @param mipLevel destination mip level
+     * @param mipWidth mip width in texels
+     * @param mipHeight mip height in texels
+     * @param mipBytes payload bytes (read from position to limit)
      */
     public record MipUploadRequest(
             long poolImageHandle,
@@ -44,14 +44,19 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
             int mipLevel,
             int mipWidth,
             int mipHeight,
-            ByteBuffer mipBytes
-    ) {
+            ByteBuffer mipBytes) {
         public MipUploadRequest {
             Objects.requireNonNull(mipBytes, "mipBytes");
             if (layerIndex < 0 || mipLevel < 0 || mipWidth <= 0 || mipHeight <= 0) {
                 throw new IllegalArgumentException(
-                        "Invalid mip upload target: layer=" + layerIndex + ", mip=" + mipLevel
-                                + ", extent=" + mipWidth + "x" + mipHeight);
+                        "Invalid mip upload target: layer="
+                                + layerIndex
+                                + ", mip="
+                                + mipLevel
+                                + ", extent="
+                                + mipWidth
+                                + "x"
+                                + mipHeight);
             }
         }
     }
@@ -63,19 +68,16 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
             int mipWidth,
             int mipHeight,
             long stagingByteOffset,
-            ByteBuffer payload
-    ) {
-    }
+            ByteBuffer payload) {}
 
-    record StagingAllocation(long bufferHandle, AutoCloseable releaser) {
-    }
+    record StagingAllocation(long bufferHandle, AutoCloseable releaser) {}
 
-    record ImageAndView(long image, long allocation, long imageView) {
-    }
+    record ImageAndView(long image, long allocation, long imageView) {}
 
     /** Internal Vulkan/VMA operations seam enabling deterministic headless unit testing. */
     interface VulkanOps {
-        ImageAndView createArrayImageAndView(TierATextureArrayPoolManager.PoolKey key, int mipLevels, int layerCapacity);
+        ImageAndView createArrayImageAndView(
+                TierATextureArrayPoolManager.PoolKey key, int mipLevels, int layerCapacity);
 
         default long createArraySampler(int mipLevels) {
             return createArraySampler(mipLevels, 0.0f, 1);
@@ -111,9 +113,7 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
                 long stagingByteOffset);
 
         void recordBatchedUploads(
-                Object cmdToken,
-                long stagingBufferHandle,
-                List<StagedUploadRegion> regions);
+                Object cmdToken, long stagingBufferHandle, List<StagedUploadRegion> regions);
     }
 
     private record AllocatedArray(
@@ -125,14 +125,31 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
             int height,
             int mipLevels,
             int layerCapacity,
-            boolean ownsSampler
-    ) {
+            boolean ownsSampler) {
         AllocatedArray withSampler(long newSampler) {
-            return new AllocatedArray(image, allocation, imageView, newSampler, width, height, mipLevels, layerCapacity, true);
+            return new AllocatedArray(
+                    image,
+                    allocation,
+                    imageView,
+                    newSampler,
+                    width,
+                    height,
+                    mipLevels,
+                    layerCapacity,
+                    true);
         }
 
         AllocatedArray withoutSamplerOwnership() {
-            return new AllocatedArray(image, allocation, imageView, 0L, width, height, mipLevels, layerCapacity, false);
+            return new AllocatedArray(
+                    image,
+                    allocation,
+                    imageView,
+                    0L,
+                    width,
+                    height,
+                    mipLevels,
+                    layerCapacity,
+                    false);
         }
 
         void destroy(VulkanOps ops) {
@@ -143,8 +160,7 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
         }
     }
 
-    private sealed interface PendingOp permits PendingArrayCopy, PendingUploadOp {
-    }
+    private sealed interface PendingOp permits PendingArrayCopy, PendingUploadOp {}
 
     private record PendingArrayCopy(
             long srcImage,
@@ -152,24 +168,21 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
             int baseWidth,
             int baseHeight,
             int mipLevels,
-            int layerCount
-    ) implements PendingOp {
-    }
+            int layerCount)
+            implements PendingOp {}
 
-    private record PendingUploadOp(MipUploadRequest request) implements PendingOp {
-    }
+    private record PendingUploadOp(MipUploadRequest request) implements PendingOp {}
 
-    private record PoolSlotKey(TierATextureArrayPoolManager.PoolKind kind, int poolId) {
-    }
+    private record PoolSlotKey(TierATextureArrayPoolManager.PoolKind kind, int poolId) {}
 
-    private record PendingDescriptorPublish(long imageHandle, Runnable publishAction) {
-    }
+    private record PendingDescriptorPublish(long imageHandle, Runnable publishAction) {}
 
     private final VulkanOps ops;
     private final Map<Long, AllocatedArray> liveByImage = new HashMap<>();
     private final Map<Long, AllocatedArray> pendingCopySources = new HashMap<>();
     private final Deque<PendingOp> pendingOps = new ArrayDeque<>();
-    private final Map<PoolSlotKey, PendingDescriptorPublish> pendingDescriptorPublishes = new LinkedHashMap<>();
+    private final Map<PoolSlotKey, PendingDescriptorPublish> pendingDescriptorPublishes =
+            new LinkedHashMap<>();
     private final DeferredCloseQueue<AutoCloseable> retiredResources = new DeferredCloseQueue<>(3);
     private Object activeCmd;
     private long activeFrameIndex;
@@ -182,16 +195,23 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
         this(runtime, false);
     }
 
-    /** Creates a Vulkan Tier A array backend with explicit device {@code samplerAnisotropy} capability. */
+    /**
+     * Creates a Vulkan Tier A array backend with explicit device {@code samplerAnisotropy}
+     * capability.
+     */
     public VulkanTierAArrayBackend(VmaVulkanRuntime runtime, boolean samplerAnisotropyEnabled) {
-        this(new LiveTierAVulkanOps(Objects.requireNonNull(runtime, "runtime"), samplerAnisotropyEnabled));
+        this(
+                new LiveTierAVulkanOps(
+                        Objects.requireNonNull(runtime, "runtime"), samplerAnisotropyEnabled));
     }
 
     VulkanTierAArrayBackend(VulkanOps ops) {
         this.ops = Objects.requireNonNull(ops, "ops");
     }
 
-    /** Updates active sampler LOD bias and anisotropy; returns {@code true} if parameters changed. */
+    /**
+     * Updates active sampler LOD bias and anisotropy; returns {@code true} if parameters changed.
+     */
     public synchronized boolean configureSampler(float mipLodBias, int maxAnisotropy) {
         float clampedBias = Float.isFinite(mipLodBias) ? Math.clamp(mipLodBias, -2.0f, 2.0f) : 0.0f;
         if (clampedBias == 0.0f) {
@@ -218,7 +238,8 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
         if (live == null) {
             return pool.samplerHandle();
         }
-        long newSampler = ops.createArraySampler(pool.mipLevels(), samplerMipLodBias, samplerMaxAnisotropy);
+        long newSampler =
+                ops.createArraySampler(pool.mipLevels(), samplerMipLodBias, samplerMaxAnisotropy);
         long oldSampler = live.sampler();
         liveByImage.put(pool.imageHandle(), live.withSampler(newSampler));
         if (live.ownsSampler() && oldSampler != 0L) {
@@ -243,17 +264,17 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
     }
 
     /**
-     * Leaves the active command recording window, clearing any {@link VkCommandBuffer} reference
-     * so submitted command buffers are never retained or reused across frames.
+     * Leaves the active command recording window, clearing any {@link VkCommandBuffer} reference so
+     * submitted command buffers are never retained or reused across frames.
      */
     public synchronized void endFrame() {
         this.activeCmd = null;
     }
 
     /**
-     * Explicitly drains expired retirements and flushes all queued deferred array copies and
-     * mip uploads onto {@code cmd} in exact FIFO submission order, coalescing contiguous upload
-     * runs into single staging/barrier batches and retiring copied old pools against {@code frameIndex}.
+     * Explicitly drains expired retirements and flushes all queued deferred array copies and mip
+     * uploads onto {@code cmd} in exact FIFO submission order, coalescing contiguous upload runs
+     * into single staging/barrier batches and retiring copied old pools against {@code frameIndex}.
      */
     public synchronized void flushPendingOperations(VkCommandBuffer cmd, long frameIndex) {
         flushPendingOperationsInternal(Objects.requireNonNull(cmd, "cmd"), frameIndex);
@@ -278,8 +299,13 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
                 case PendingArrayCopy copy -> {
                     pendingOps.pollFirst();
                     ops.recordCopyArrayLayers(
-                            cmdToken, copy.srcImage(), copy.dstImage(),
-                            copy.baseWidth(), copy.baseHeight(), copy.mipLevels(), copy.layerCount());
+                            cmdToken,
+                            copy.srcImage(),
+                            copy.dstImage(),
+                            copy.baseWidth(),
+                            copy.baseHeight(),
+                            copy.mipLevels(),
+                            copy.layerCount());
                     AllocatedArray src = pendingCopySources.remove(copy.srcImage());
                     if (src != null) {
                         retireAllocatedArray(src.withoutSamplerOwnership(), frameIndex);
@@ -289,7 +315,8 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
         }
 
         if (!pendingDescriptorPublishes.isEmpty()) {
-            List<PendingDescriptorPublish> toPublish = List.copyOf(pendingDescriptorPublishes.values());
+            List<PendingDescriptorPublish> toPublish =
+                    List.copyOf(pendingDescriptorPublishes.values());
             pendingDescriptorPublishes.clear();
             for (PendingDescriptorPublish pending : toPublish) {
                 pending.publishAction().run();
@@ -314,7 +341,9 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
                 new PendingDescriptorPublish(handle.imageHandle(), publishAction));
     }
 
-    /** @return number of deferred array growth copies awaiting {@link #flushPendingOperations}. */
+    /**
+     * @return number of deferred array growth copies awaiting {@link #flushPendingOperations}.
+     */
     public synchronized int pendingCopyCount() {
         int count = 0;
         for (PendingOp op : pendingOps) {
@@ -325,7 +354,9 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
         return count;
     }
 
-    /** @return number of deferred mip upload requests awaiting {@link #flushPendingOperations}. */
+    /**
+     * @return number of deferred mip upload requests awaiting {@link #flushPendingOperations}.
+     */
     public synchronized int pendingUploadCount() {
         int count = 0;
         for (PendingOp op : pendingOps) {
@@ -363,24 +394,36 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
 
         if (copyLayerCount > 0 && oldPool.imageHandle() != 0L) {
             if (activeCmd != null) {
-                // Flush any in-frame queued uploads before copying from oldPool so source layers are populated.
+                // Flush any in-frame queued uploads before copying from oldPool so source layers
+                // are populated.
                 if (!pendingOps.isEmpty()) {
                     flushPendingOperationsInternal(activeCmd, activeFrameIndex);
                 }
                 ops.recordCopyArrayLayers(
-                        activeCmd, oldPool.imageHandle(), grown.imageHandle(),
-                        key.width(), key.height(), oldPool.mipLevels(), copyLayerCount);
+                        activeCmd,
+                        oldPool.imageHandle(),
+                        grown.imageHandle(),
+                        key.width(),
+                        key.height(),
+                        oldPool.mipLevels(),
+                        copyLayerCount);
                 if (disownedOld != null) {
                     retireAllocatedArray(disownedOld, activeFrameIndex);
                 }
             } else {
-                // Keep oldPool alive until flushPendingOperations actually records the copy on a live cmd.
+                // Keep oldPool alive until flushPendingOperations actually records the copy on a
+                // live cmd.
                 if (disownedOld != null) {
                     pendingCopySources.put(disownedOld.image(), disownedOld);
                 }
-                pendingOps.addLast(new PendingArrayCopy(
-                        oldPool.imageHandle(), grown.imageHandle(),
-                        key.width(), key.height(), oldPool.mipLevels(), copyLayerCount));
+                pendingOps.addLast(
+                        new PendingArrayCopy(
+                                oldPool.imageHandle(),
+                                grown.imageHandle(),
+                                key.width(),
+                                key.height(),
+                                oldPool.mipLevels(),
+                                copyLayerCount));
             }
         } else if (disownedOld != null) {
             retireAllocatedArray(disownedOld, currentFrame);
@@ -389,7 +432,8 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
     }
 
     @Override
-    public synchronized void retirePool(TierATextureArrayPoolManager.PoolGpuHandle pool, long currentFrame) {
+    public synchronized void retirePool(
+            TierATextureArrayPoolManager.PoolGpuHandle pool, long currentFrame) {
         if (pool == null) {
             return;
         }
@@ -402,8 +446,8 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
     }
 
     /**
-     * Queues a mip upload defensively copying {@code mipBytes} for FIFO-ordered coalesced flush
-     * on the next {@link #beginFrame} / {@link #flushPendingOperations} call.
+     * Queues a mip upload defensively copying {@code mipBytes} for FIFO-ordered coalesced flush on
+     * the next {@link #beginFrame} / {@link #flushPendingOperations} call.
      */
     public synchronized void enqueueLayerMipUpload(
             long poolImageHandle,
@@ -420,8 +464,15 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
         }
         byte[] copy = new byte[len];
         mipBytes.slice().get(copy);
-        pendingOps.addLast(new PendingUploadOp(new MipUploadRequest(
-                poolImageHandle, layerIndex, mipLevel, mipWidth, mipHeight, ByteBuffer.wrap(copy))));
+        pendingOps.addLast(
+                new PendingUploadOp(
+                        new MipUploadRequest(
+                                poolImageHandle,
+                                layerIndex,
+                                mipLevel,
+                                mipWidth,
+                                mipHeight,
+                                ByteBuffer.wrap(copy))));
     }
 
     /**
@@ -440,25 +491,28 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
         ensureOpen();
         Objects.requireNonNull(cmd, "cmd");
         ops.recordSingleSubresourceUpload(
-                cmd, poolImageHandle, layerIndex, mipLevel, mipWidth, mipHeight,
-                stagingBufferHandle, stagingByteOffset);
+                cmd,
+                poolImageHandle,
+                layerIndex,
+                mipLevel,
+                mipWidth,
+                mipHeight,
+                stagingBufferHandle,
+                stagingByteOffset);
     }
 
     /**
      * Uploads multiple layer/mip payloads using ONE coalesced host staging buffer and TWO merged
-     * Synchronization2 barrier batches (one pre-copy, one post-copy) instead of per-mip staging/barriers.
+     * Synchronization2 barrier batches (one pre-copy, one post-copy) instead of per-mip
+     * staging/barriers.
      */
     public synchronized void uploadLayerMipBatch(
-            VkCommandBuffer cmd,
-            List<MipUploadRequest> requests,
-            long currentFrame) {
+            VkCommandBuffer cmd, List<MipUploadRequest> requests, long currentFrame) {
         uploadLayerMipBatchInternal(Objects.requireNonNull(cmd, "cmd"), requests, currentFrame);
     }
 
     synchronized void uploadLayerMipBatchInternal(
-            Object cmdToken,
-            List<MipUploadRequest> requests,
-            long currentFrame) {
+            Object cmdToken, List<MipUploadRequest> requests, long currentFrame) {
         ensureOpen();
         Objects.requireNonNull(cmdToken, "cmd");
         Objects.requireNonNull(requests, "requests");
@@ -478,9 +532,15 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
                 continue;
             }
             offset = alignUp(offset, STAGING_OFFSET_ALIGNMENT);
-            staged.add(new StagedUploadRegion(
-                    req.poolImageHandle(), req.layerIndex(), req.mipLevel(),
-                    req.mipWidth(), req.mipHeight(), offset, slice));
+            staged.add(
+                    new StagedUploadRegion(
+                            req.poolImageHandle(),
+                            req.layerIndex(),
+                            req.mipLevel(),
+                            req.mipWidth(),
+                            req.mipHeight(),
+                            offset,
+                            slice));
             offset += len;
         }
         if (staged.isEmpty()) {
@@ -493,7 +553,9 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
         retiredResources.retire(staging.releaser(), currentFrame);
     }
 
-    /** Convenience overload staging one {@code mipBytes} slice through {@link #uploadLayerMipBatch}. */
+    /**
+     * Convenience overload staging one {@code mipBytes} slice through {@link #uploadLayerMipBatch}.
+     */
     public synchronized void uploadLayerMipFromBytes(
             VkCommandBuffer cmd,
             long poolImageHandle,
@@ -510,7 +572,14 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
         }
         uploadLayerMipBatch(
                 cmd,
-                List.of(new MipUploadRequest(poolImageHandle, layerIndex, mipLevel, mipWidth, mipHeight, mipBytes)),
+                List.of(
+                        new MipUploadRequest(
+                                poolImageHandle,
+                                layerIndex,
+                                mipLevel,
+                                mipWidth,
+                                mipHeight,
+                                mipBytes)),
                 currentFrame);
     }
 
@@ -520,13 +589,23 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
             int layerCapacity,
             long reusedSampler) {
         ImageAndView allocated = ops.createArrayImageAndView(key, mipLevels, layerCapacity);
-        long sampler = reusedSampler != 0L
-                ? reusedSampler
-                : ops.createArraySampler(mipLevels, samplerMipLodBias, samplerMaxAnisotropy);
+        long sampler =
+                reusedSampler != 0L
+                        ? reusedSampler
+                        : ops.createArraySampler(
+                                mipLevels, samplerMipLodBias, samplerMaxAnisotropy);
         // Active pools ALWAYS own their sampler; growth transfers ownership from oldPool to grown.
-        AllocatedArray entry = new AllocatedArray(
-                allocated.image(), allocated.allocation(), allocated.imageView(), sampler,
-                key.width(), key.height(), mipLevels, layerCapacity, true);
+        AllocatedArray entry =
+                new AllocatedArray(
+                        allocated.image(),
+                        allocated.allocation(),
+                        allocated.imageView(),
+                        sampler,
+                        key.width(),
+                        key.height(),
+                        mipLevels,
+                        layerCapacity,
+                        true);
         liveByImage.put(allocated.image(), entry);
         return new TierATextureArrayPoolManager.PoolGpuHandle(
                 allocated.image(), allocated.imageView(), sampler, layerCapacity, mipLevels);
@@ -556,9 +635,12 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
         }
 
         // Prune queued mip uploads and deferred Set 2 descriptor updates targeting retired images.
-        pendingOps.removeIf(op -> op instanceof PendingUploadOp upload
-                && cancelledImages.contains(upload.request().poolImageHandle()));
-        pendingDescriptorPublishes.values().removeIf(pending -> cancelledImages.contains(pending.imageHandle()));
+        pendingOps.removeIf(op ->
+                op instanceof PendingUploadOp upload
+                        && cancelledImages.contains(upload.request().poolImageHandle()));
+        pendingDescriptorPublishes
+                .values()
+                .removeIf(pending -> cancelledImages.contains(pending.imageHandle()));
     }
 
     private void retireAllocatedArray(AllocatedArray entry, long retireFrame) {

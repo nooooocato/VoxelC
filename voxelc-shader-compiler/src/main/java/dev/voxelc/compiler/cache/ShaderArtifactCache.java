@@ -14,9 +14,7 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicLong;
 
-/**
- * On-disk double cache for compiled shader artifacts and Vulkan pipeline-cache blobs.
- */
+/** On-disk double cache for compiled shader artifacts and Vulkan pipeline-cache blobs. */
 public final class ShaderArtifactCache {
 
     /** Default cache directory name under the game directory. */
@@ -90,7 +88,8 @@ public final class ShaderArtifactCache {
             byte[] bytes = Files.readAllBytes(data);
             String expectedDigest = recorded.getProperty("payloadSha256");
             if (expectedDigest == null
-                    || !expectedDigest.equals(HexFormat.of().formatHex(ShaderCacheKey.sha256Bytes(bytes)))) {
+                    || !expectedDigest.equals(
+                            HexFormat.of().formatHex(ShaderCacheKey.sha256Bytes(bytes)))) {
                 missCount.incrementAndGet();
                 return Optional.empty();
             }
@@ -105,18 +104,20 @@ public final class ShaderArtifactCache {
     /**
      * Stores a compiled shader artifact.
      *
-     * @param key         cache key
-     * @param bytecode    compiled bytes
+     * @param key cache key
+     * @param bytecode compiled bytes
      * @param diagnostics non-fatal diagnostics kept for post-mortem inspection
      * @throws IOException if the write fails
      */
-    public void storeShader(ShaderCacheKey key, byte[] bytecode, Iterable<String> diagnostics) throws IOException {
+    public void storeShader(ShaderCacheKey key, byte[] bytecode, Iterable<String> diagnostics)
+            throws IOException {
         Objects.requireNonNull(key, "key");
         Objects.requireNonNull(bytecode, "bytecode");
         String id = key.artifactId();
         Properties meta = new Properties();
         meta.setProperty("canonical", key.canonicalForm());
-        meta.setProperty("payloadSha256", HexFormat.of().formatHex(ShaderCacheKey.sha256Bytes(bytecode)));
+        meta.setProperty(
+                "payloadSha256", HexFormat.of().formatHex(ShaderCacheKey.sha256Bytes(bytecode)));
         StringBuilder joined = new StringBuilder();
         if (diagnostics != null) {
             for (String line : diagnostics) {
@@ -162,7 +163,7 @@ public final class ShaderArtifactCache {
      * Stores a Vulkan {@code VkPipelineCache} binary.
      *
      * @param pipelineKey stable pipeline cache identity
-     * @param blob        pipeline cache bytes
+     * @param blob pipeline cache bytes
      * @throws IOException if the write fails
      */
     public void storePipelineCache(String pipelineKey, byte[] blob) throws IOException {
@@ -170,18 +171,24 @@ public final class ShaderArtifactCache {
         writeAtomically(pipelineDir.resolve(sanitize(pipelineKey) + ".bin"), blob);
     }
 
-    /** @return number of successful shader cache hits since construction. */
+    /**
+     * @return number of successful shader cache hits since construction.
+     */
     public long hitCount() {
         return hitCount.get();
     }
 
-    /** @return number of shader cache misses since construction. */
+    /**
+     * @return number of shader cache misses since construction.
+     */
     public long missCount() {
         return missCount.get();
     }
 
     private void writeAtomically(Path target, byte[] bytes) throws IOException {
-        Path tmp = Files.createTempFile(target.getParent(), target.getFileName().toString() + ".", ".tmp");
+        Path tmp =
+                Files.createTempFile(
+                        target.getParent(), target.getFileName().toString() + ".", ".tmp");
         try {
             Files.write(tmp, bytes);
             moveIntoPlace(tmp, target);
@@ -192,7 +199,11 @@ public final class ShaderArtifactCache {
 
     private static void moveIntoPlace(Path tmp, Path target) throws IOException {
         try {
-            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            Files.move(
+                    tmp,
+                    target,
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException _) {
             try {
                 Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);

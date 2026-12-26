@@ -1,53 +1,60 @@
 package dev.voxelc.adapter.config;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.lod.CompiledLodPolicyTable;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Unit tests for {@link GsonConfigStore}: deepMerge, pack lod.json restriction, sparse nested
- * persistence, malformed client.json .bak guard, one-time VoxelCoptions.txt migration, and JVM props.
+ * persistence, malformed client.json .bak guard, one-time VoxelCoptions.txt migration, and JVM
+ * props.
  */
 final class GsonConfigStoreTest {
 
     @Test
     void deepMergeAndPackLodLayerAcceptOnlyThreeOpticalMultipliers() {
-        JsonObject base = JsonParser.parseString("""
-                {
-                  "sampler": { "mipLodBias": -0.25, "maxAnisotropy": 16 },
-                  "microLod": { "scale": 1.2 },
-                  "threading": { "mesherThreads": 32 },
-                  "arena": { "quadCapacitySlots": 9999999 }
-                }
-                """).getAsJsonObject();
-        JsonObject overlay = JsonParser.parseString("""
-                {
-                  "sampler": { "mipLodBias": -0.75 },
-                  "clipmapLod": { "scale": 1.5 }
-                }
-                """).getAsJsonObject();
+        JsonObject base =
+                JsonParser.parseString(
+                                """
+                                {
+                                  "sampler": { "mipLodBias": -0.25, "maxAnisotropy": 16 },
+                                  "microLod": { "scale": 1.2 },
+                                  "threading": { "mesherThreads": 32 },
+                                  "arena": { "quadCapacitySlots": 9999999 }
+                                }
+                                """)
+                        .getAsJsonObject();
+        JsonObject overlay =
+                JsonParser.parseString(
+                                """
+                                {
+                                  "sampler": { "mipLodBias": -0.75 },
+                                  "clipmapLod": { "scale": 1.5 }
+                                }
+                                """)
+                        .getAsJsonObject();
 
         JsonObject merged = GsonConfigStore.deepMerge(base, overlay);
         assertEquals(-0.75f, merged.getAsJsonObject("sampler").get("mipLodBias").getAsFloat());
         assertEquals(1.2f, merged.getAsJsonObject("microLod").get("scale").getAsFloat());
         assertEquals(1.5f, merged.getAsJsonObject("clipmapLod").get("scale").getAsFloat());
 
-        ConfigTable packLayer = GsonConfigStore.loadPackLodLayer(List.of(base.toString(), overlay.toString()));
+        ConfigTable packLayer =
+                GsonConfigStore.loadPackLodLayer(List.of(base.toString(), overlay.toString()));
         assertTrue(packLayer.isPresent(ConfigKey.SAMPLER_MIP_LOD_BIAS));
         assertTrue(packLayer.isPresent(ConfigKey.MICRO_LOD_SCALE));
         assertTrue(packLayer.isPresent(ConfigKey.CLIPMAP_LOD_SCALE));
@@ -62,7 +69,8 @@ final class GsonConfigStoreTest {
     }
 
     @Test
-    void sparseClientJsonRoundTripNeverPersistsDebugKeysAndBacksUpCorruptFile(@TempDir Path tmp) throws Exception {
+    void sparseClientJsonRoundTripNeverPersistsDebugKeysAndBacksUpCorruptFile(@TempDir Path tmp)
+            throws Exception {
         Path clientJson = tmp.resolve("config/voxelc/client.json");
         ConfigTable user = ConfigTable.emptyLayer();
         user.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 72, ConfigKey.LAYER_USER);
@@ -73,7 +81,8 @@ final class GsonConfigStoreTest {
         GsonConfigStore.saveUserLayer(clientJson, user);
         String saved = Files.readString(clientJson, StandardCharsets.UTF_8);
         assertFalse(saved.contains("viewMode"), "Debug keys must never persist to client.json");
-        assertFalse(saved.contains("detailedF3Mode"), "Debug keys must never persist to client.json");
+        assertFalse(
+                saved.contains("detailedF3Mode"), "Debug keys must never persist to client.json");
 
         ConfigTable reloaded = GsonConfigStore.loadFileLayer(clientJson, ConfigKey.LAYER_USER);
         assertTrue(reloaded.isPresent(ConfigKey.MAX_FRUSTUM_DISTANCE));
@@ -93,15 +102,19 @@ final class GsonConfigStoreTest {
     }
 
     @Test
-    void migratesLegacyVoxelCOptionsTxtOnceAndLoadsJvmLayer(@TempDir Path gameDir) throws Exception {
+    void migratesLegacyVoxelCOptionsTxtOnceAndLoadsJvmLayer(@TempDir Path gameDir)
+            throws Exception {
         Path legacy = gameDir.resolve("VoxelCoptions.txt");
-        Files.writeString(legacy, """
+        Files.writeString(
+                legacy,
+                """
                 # Legacy VoxelCoptions.txt
                 mesherThreads:5
                 maxQueuedSections=2048
                 textureEncodeThreads:4
                 enableStreamingTextureCompile:false
-                """, StandardCharsets.UTF_8);
+                """,
+                StandardCharsets.UTF_8);
 
         Path clientJson = gameDir.resolve("config/voxelc/client.json");
         assertTrue(GsonConfigStore.migrateLegacyVoxelCOptionsIfPresent(gameDir, clientJson));
@@ -115,11 +128,11 @@ final class GsonConfigStoreTest {
         assertEquals(4, migrated.getInt(ConfigKey.TEXTURE_ENCODE_THREADS));
         assertFalse(migrated.getBool(ConfigKey.ENABLE_STREAMING_TEXTURE_COMPILE));
 
-        Map<String, String> props = Map.of(
-                "voxelc.mesher.threads", "6",
-                "voxelc.texture.encode.threads", "2",
-                "voxelc.texture.streaming", "true"
-        );
+        Map<String, String> props =
+                Map.of(
+                        "voxelc.mesher.threads", "6",
+                        "voxelc.texture.encode.threads", "2",
+                        "voxelc.texture.streaming", "true");
         ConfigTable jvmLayer = GsonConfigStore.loadJvmLayer(props::get);
         assertEquals(6, jvmLayer.getInt(ConfigKey.MESHER_THREADS));
         assertEquals(2, jvmLayer.getInt(ConfigKey.TEXTURE_ENCODE_THREADS));
@@ -127,10 +140,13 @@ final class GsonConfigStoreTest {
     }
 
     @Test
-    void coldReloadsLodPolicyJsonEnforcesK3bClampingAndBacksUpCorruptPolicyFile(@TempDir Path tmp) throws Exception {
+    void coldReloadsLodPolicyJsonEnforcesK3bClampingAndBacksUpCorruptPolicyFile(@TempDir Path tmp)
+            throws Exception {
         Path policyPath = tmp.resolve(GsonConfigStore.POLICY_RELATIVE_PATH);
         Files.createDirectories(policyPath.getParent());
-        Files.writeString(policyPath, """
+        Files.writeString(
+                policyPath,
+                """
                 {
                   "solidifyDistMeters": 60.0,
                   "innerCullDistMeters": 44.0,
@@ -142,12 +158,17 @@ final class GsonConfigStoreTest {
                     { "lod": 5, "activeInRuntime": true, "cellShift": 4, "nodeShift": 2, "maxRadiusBlocks": 2048.0, "representation": "FAR_HEIGHTFIELD" }
                   ]
                 }
-                """, StandardCharsets.UTF_8);
+                """,
+                StandardCharsets.UTF_8);
 
         var compiled = GsonConfigStore.loadLodPolicy(policyPath, 16, true);
         assertTrue(compiled.hadRejections());
-        assertEquals(44.0f, compiled.table().solidifyDistMeters(), "K3b clamps solidifyDist <= innerCullDist");
-        assertEquals(16, compiled.table().liveLod0MaxRadiusChunks(), "Clamps LIVE_HYBRID <= Vanilla RD");
+        assertEquals(
+                44.0f,
+                compiled.table().solidifyDistMeters(),
+                "K3b clamps solidifyDist <= innerCullDist");
+        assertEquals(
+                16, compiled.table().liveLod0MaxRadiusChunks(), "Clamps LIVE_HYBRID <= Vanilla RD");
         assertFalse(compiled.table().netherHeightfieldEnabled());
         assertTrue(compiled.table().watertightEnforced());
         assertFalse(compiled.table().isActive(5), "Nether heightfield tier must be deactivated");
@@ -155,7 +176,8 @@ final class GsonConfigStoreTest {
         String corrupt = "{ bad policy json";
         Files.writeString(policyPath, corrupt, StandardCharsets.UTF_8);
         var fallback = GsonConfigStore.loadLodPolicy(policyPath, 12, false);
-        assertEquals(CompiledLodPolicyTable.DEFAULT_SOLIDIFY_DIST_METERS,
+        assertEquals(
+                CompiledLodPolicyTable.DEFAULT_SOLIDIFY_DIST_METERS,
                 fallback.table().solidifyDistMeters());
         assertTrue(Files.isRegularFile(policyPath.resolveSibling("lod_policy.json.bak")));
     }

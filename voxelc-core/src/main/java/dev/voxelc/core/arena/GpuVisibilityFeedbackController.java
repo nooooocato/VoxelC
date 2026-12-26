@@ -7,20 +7,24 @@ import java.util.Objects;
 import java.util.function.IntFunction;
 
 /**
- * Zero-stall triple-buffered async GPU Hi-Z visibility-feedback coordinator ({@code Track U3 FR-3}).
+ * Zero-stall triple-buffered async GPU Hi-Z visibility-feedback coordinator ({@code Track U3
+ * FR-3}).
  *
  * <p>Reads completed {@code uSectionVisibleBits} ({@code Set 0 [7]}, {@code <= 32 KiB}) ring slots
- * strictly {@link #FRAMES_IN_FLIGHT} frames after GPU submission (aligned with signaled frame fences,
- * zero {@code vkWaitFences} stalls), folds continuation slice bits onto their primary {@code ownerSlot}
- * via {@link VmaRegionArena#markGpuSectionVisible(int, long)}, and suspends occlusion classification
- * during Hi-Z bypass ({@code hiZMode == 0}) or rapid camera rotation ({@code > 45 deg/s}).
+ * strictly {@link #FRAMES_IN_FLIGHT} frames after GPU submission (aligned with signaled frame
+ * fences, zero {@code vkWaitFences} stalls), folds continuation slice bits onto their primary
+ * {@code ownerSlot} via {@link VmaRegionArena#markGpuSectionVisible(int, long)}, and suspends
+ * occlusion classification during Hi-Z bypass ({@code hiZMode == 0}) or rapid camera rotation
+ * ({@code > 45 deg/s}).
  */
 public final class GpuVisibilityFeedbackController {
 
     /** Number of frames in flight matching {@code VmaVulkanRuntime.BAR_RING_SLOTS}. */
     public static final int FRAMES_IN_FLIGHT = 3;
 
-    /** Angular velocity (deg/s) above which GPU occlusion classification is temporarily suspended. */
+    /**
+     * Angular velocity (deg/s) above which GPU occlusion classification is temporarily suspended.
+     */
     public static final double FAST_ROTATION_GUARD_DEG_PER_SEC = 45.0;
 
     private final long[] submittedFrame = new long[FRAMES_IN_FLIGHT];
@@ -48,9 +52,9 @@ public final class GpuVisibilityFeedbackController {
     }
 
     /**
-     * Records submission metadata for {@code frameIndex} right after GPU recording.
-     * Frames with {@code hiZMode == 0}, rapid rotation ({@code > 45 deg/s}), or inactive mode
-     * are marked non-authoritative so occlusion eviction stays safely disabled while they drain.
+     * Records submission metadata for {@code frameIndex} right after GPU recording. Frames with
+     * {@code hiZMode == 0}, rapid rotation ({@code > 45 deg/s}), or inactive mode are marked
+     * non-authoritative so occlusion eviction stays safely disabled while they drain.
      */
     public void recordFrameSubmission(
             long frameIndex,
@@ -62,14 +66,16 @@ public final class GpuVisibilityFeedbackController {
         }
         int slot = ringSlot(frameIndex);
         submittedFrame[slot] = frameIndex;
-        boolean fastTurn = !Double.isFinite(angularVelocityDegPerSec)
-                || angularVelocityDegPerSec > FAST_ROTATION_GUARD_DEG_PER_SEC;
+        boolean fastTurn =
+                !Double.isFinite(angularVelocityDegPerSec)
+                        || angularVelocityDegPerSec > FAST_ROTATION_GUARD_DEG_PER_SEC;
         validForOcclusion[slot] = activeRenderFrame && hiZMode != 0 && !fastTurn;
     }
 
     /**
-     * Polls the completed ring slot for {@code currentFrameIndex - FRAMES_IN_FLIGHT} without blocking,
-     * applying visible bits to {@code arena} and updating {@link VmaRegionArena#setGpuVisibilityFeedbackActive(boolean)}.
+     * Polls the completed ring slot for {@code currentFrameIndex - FRAMES_IN_FLIGHT} without
+     * blocking, applying visible bits to {@code arena} and updating {@link
+     * VmaRegionArena#setGpuVisibilityFeedbackActive(boolean)}.
      *
      * @return number of visible section bits applied from the completed readback slot
      */
@@ -139,12 +145,17 @@ public final class GpuVisibilityFeedbackController {
         return applied;
     }
 
-    /** Returns {@code true} if the latest completed readback frame is authoritative for GPU-occluded eviction. */
+    /**
+     * Returns {@code true} if the latest completed readback frame is authoritative for GPU-occluded
+     * eviction.
+     */
     public boolean isFeedbackActive() {
         return feedbackActive;
     }
 
-    /** Returns the latest completed GPU frame index applied, or {@code -1L} before warmup finishes. */
+    /**
+     * Returns the latest completed GPU frame index applied, or {@code -1L} before warmup finishes.
+     */
     public long lastReadbackFrame() {
         return lastReadbackFrame;
     }

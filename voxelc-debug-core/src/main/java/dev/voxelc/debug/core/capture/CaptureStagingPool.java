@@ -14,16 +14,19 @@ import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VkBufferCreateInfo;
 
 /**
- * Cold-path host-cached staging buffer pool with deferred {@link DeferredCloseQueue} reclamation
- * so readback staging buffers are never destroyed while still referenced by in-flight GPU frames.
+ * Cold-path host-cached staging buffer pool with deferred {@link DeferredCloseQueue} reclamation so
+ * readback staging buffers are never destroyed while still referenced by in-flight GPU frames.
  */
 public final class CaptureStagingPool implements AutoCloseable {
 
     /** Allocated host-visible readback staging buffer descriptor. */
-    public record StagingBuffer(long bufferHandle, long allocationHandle, long byteSize, long mappedPtr) {
-    }
+    public record StagingBuffer(
+            long bufferHandle, long allocationHandle, long byteSize, long mappedPtr) {}
 
-    /** Pluggable VMA/test backend for allocating, invalidating, reading, and destroying staging buffers. */
+    /**
+     * Pluggable VMA/test backend for allocating, invalidating, reading, and destroying staging
+     * buffers.
+     */
     public interface StagingOps {
         StagingBuffer allocate(long byteSize);
 
@@ -49,15 +52,18 @@ public final class CaptureStagingPool implements AutoCloseable {
         public StagingBuffer allocate(long byteSize) {
             long actualSize = Math.max(4L, byteSize);
             try (MemoryStack stack = MemoryStack.stackPush()) {
-                VkBufferCreateInfo bufInfo = VkBufferCreateInfo.calloc(stack)
-                        .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
-                        .size(actualSize)
-                        .usage(VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT)
-                        .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
-                VmaAllocationCreateInfo allocInfo = VmaAllocationCreateInfo.calloc(stack)
-                        .usage(Vma.VMA_MEMORY_USAGE_AUTO_PREFER_HOST)
-                        .flags(Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT
-                                | Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
+                VkBufferCreateInfo bufInfo =
+                        VkBufferCreateInfo.calloc(stack)
+                                .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
+                                .size(actualSize)
+                                .usage(VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT)
+                                .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
+                VmaAllocationCreateInfo allocInfo =
+                        VmaAllocationCreateInfo.calloc(stack)
+                                .usage(Vma.VMA_MEMORY_USAGE_AUTO_PREFER_HOST)
+                                .flags(
+                                        Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT
+                                                | Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
                 LongBuffer pBuf = stack.mallocLong(1);
                 PointerBuffer pAlloc = stack.mallocPointer(1);
                 VmaAllocationInfo outInfo = VmaAllocationInfo.calloc(stack);
@@ -66,16 +72,19 @@ public final class CaptureStagingPool implements AutoCloseable {
                     if (err == VK10.VK_SUCCESS) {
                         Vma.vmaDestroyBuffer(allocator, pBuf.get(0), pAlloc.get(0));
                     }
-                    throw new IllegalStateException("vmaCreateBuffer (capture staging) failed with VkResult " + err);
+                    throw new IllegalStateException(
+                            "vmaCreateBuffer (capture staging) failed with VkResult " + err);
                 }
-                return new StagingBuffer(pBuf.get(0), pAlloc.get(0), actualSize, outInfo.pMappedData());
+                return new StagingBuffer(
+                        pBuf.get(0), pAlloc.get(0), actualSize, outInfo.pMappedData());
             }
         }
 
         @Override
         public void invalidate(StagingBuffer buffer) {
             if (buffer != null && buffer.allocationHandle() != 0L) {
-                Vma.vmaInvalidateAllocation(allocator, buffer.allocationHandle(), 0L, buffer.byteSize());
+                Vma.vmaInvalidateAllocation(
+                        allocator, buffer.allocationHandle(), 0L, buffer.byteSize());
             }
         }
 
@@ -134,7 +143,10 @@ public final class CaptureStagingPool implements AutoCloseable {
         retiredQueue.retire(() -> ops.destroy(buffer), currentFrameIndex);
     }
 
-    /** Retires an auxiliary GPU resource (e.g. cold-path {@code VkQueryPool}) via the same deferred frame queue. */
+    /**
+     * Retires an auxiliary GPU resource (e.g. cold-path {@code VkQueryPool}) via the same deferred
+     * frame queue.
+     */
     public void retireResource(AutoCloseable resource, long currentFrameIndex) {
         if (resource == null) {
             return;
@@ -160,7 +172,9 @@ public final class CaptureStagingPool implements AutoCloseable {
         return Math.max(0, before - retiredQueue.pendingCount());
     }
 
-    /** @return number of staging buffers awaiting deferred destruction. */
+    /**
+     * @return number of staging buffers awaiting deferred destruction.
+     */
     public int pendingRetiredCount() {
         return retiredQueue.pendingCount();
     }

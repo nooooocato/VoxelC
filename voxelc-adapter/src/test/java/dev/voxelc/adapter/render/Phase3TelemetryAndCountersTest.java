@@ -1,9 +1,15 @@
 package dev.voxelc.adapter.render;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.adapter.TestHostPorts;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
 import dev.voxelc.adapter.world.TerrainCoordinator;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.DetailedHudProvider;
 import dev.voxelc.api.DiagnosticsProvider;
@@ -11,8 +17,6 @@ import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.GpuDiagnosticsReader;
 import dev.voxelc.api.TelemetrySink;
-import dev.voxelc.api.ConfigKey;
-import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.layout.GpuDiagnosticCountersLayout;
 import dev.voxelc.core.telemetry.CounterReadbackLedger;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
@@ -26,14 +30,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
- * End-to-end tests verifying GPU counter readback ({@link CounterReadbackLedger}),
- * {@link VoxelCGpuTelemetry} integration into {@link FrameTelemetryRecord} and
- * {@link CompactF3HudFormatter}, and {@code F7} detached-agent handling.
+ * End-to-end tests verifying GPU counter readback ({@link CounterReadbackLedger}), {@link
+ * VoxelCGpuTelemetry} integration into {@link FrameTelemetryRecord} and {@link
+ * CompactF3HudFormatter}, and {@code F7} detached-agent handling.
  */
 final class Phase3TelemetryAndCountersTest {
 
@@ -62,15 +62,17 @@ final class Phase3TelemetryAndCountersTest {
         ledger.recordFrameSubmission(1L, DebugViewMode.SHADED, true);
         ledger.recordFrameSubmission(2L, DebugViewMode.SHADED, true);
 
-        ByteBuffer raw = ByteBuffer.allocate(GpuDiagnosticCountersLayout.BYTE_SIZE)
-                .order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer raw =
+                ByteBuffer.allocate(GpuDiagnosticCountersLayout.BYTE_SIZE)
+                        .order(ByteOrder.LITTLE_ENDIAN);
         raw.putInt(GpuDiagnosticCountersLayout.IDX_VISIBLE_SECTIONS * 4, 16);
         raw.putInt(GpuDiagnosticCountersLayout.IDX_RASTERIZED_QUADS * 4, 420);
         raw.putInt(GpuDiagnosticCountersLayout.IDX_MICRO_RASTERIZED_QUADS * 4, 88);
         raw.putInt(GpuDiagnosticCountersLayout.IDX_ACTIVE_TILES * 4, 64);
 
-        CounterReadbackLedger.ReadbackResult rb = ledger.readback(
-                3L, _ -> raw.duplicate().order(ByteOrder.LITTLE_ENDIAN).position(0));
+        CounterReadbackLedger.ReadbackResult rb =
+                ledger.readback(
+                        3L, _ -> raw.duplicate().order(ByteOrder.LITTLE_ENDIAN).position(0));
         assertTrue(rb.activeFrame());
         assertTrue(rb.rasterCountersAvailable());
 
@@ -85,65 +87,66 @@ final class Phase3TelemetryAndCountersTest {
     @Test
     void liveRendererPublishesTelemetryRecordAndFormatsCompactF3HudEndToEnd() {
         List<FrameTelemetryRecord> records = new ArrayList<>();
-        DiagnosticsSpi.registerProvider(new DiagnosticsProvider() {
-            @Override
-            public String providerId() {
-                return "e2e-test-agent";
-            }
-
-            @Override
-            public TelemetrySink telemetrySink() {
-                return new TelemetrySink() {
+        DiagnosticsSpi.registerProvider(
+                new DiagnosticsProvider() {
                     @Override
-                    public boolean isEnabled() {
-                        return true;
+                    public String providerId() {
+                        return "e2e-test-agent";
                     }
 
                     @Override
-                    public void recordFrame(FrameTelemetryRecord record) {
-                        records.add(record);
+                    public TelemetrySink telemetrySink() {
+                        return new TelemetrySink() {
+                            @Override
+                            public boolean isEnabled() {
+                                return true;
+                            }
+
+                            @Override
+                            public void recordFrame(FrameTelemetryRecord record) {
+                                records.add(record);
+                            }
+
+                            @Override
+                            public void recordSpan(String spanName, long durationNanos) {}
+
+                            @Override
+                            public void recordCounter(String counterName, long delta) {}
+                        };
                     }
 
                     @Override
-                    public void recordSpan(String spanName, long durationNanos) {
+                    public DetailedHudProvider detailedHudProvider() {
+                        return DetailedHudProvider.NO_OP;
                     }
 
                     @Override
-                    public void recordCounter(String counterName, long delta) {
+                    public GpuDiagnosticsReader gpuDiagnosticsReader() {
+                        return GpuDiagnosticsReader.NO_OP;
                     }
-                };
-            }
-
-            @Override
-            public DetailedHudProvider detailedHudProvider() {
-                return DetailedHudProvider.NO_OP;
-            }
-
-            @Override
-            public GpuDiagnosticsReader gpuDiagnosticsReader() {
-                return GpuDiagnosticsReader.NO_OP;
-            }
-        });
+                });
 
         ConfigTable config = ConfigTable.defaults();
         config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
-        try (ClientFramePipeline renderer = new ClientFramePipeline(
-                controller,
-                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
-                new TerrainCoordinator(),
-                StubShaderCompilerBackend::new,
-                System::nanoTime)) {
+        try (ClientFramePipeline renderer =
+                new ClientFramePipeline(
+                        controller,
+                        TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
+                        new TerrainCoordinator(),
+                        StubShaderCompilerBackend::new,
+                        System::nanoTime)) {
             renderer.onLevelRenderFrame(1280, 720);
             assertEquals(1, records.size());
             FrameTelemetryRecord rec = records.getFirst();
             assertEquals(1280, rec.viewportWidth());
             assertEquals(720, rec.viewportHeight());
             assertEquals(FrameTelemetryRecord.PASS_COUNT, rec.passTimingsMs().length);
-            assertEquals(FrameTelemetryRecord.DIAGNOSTIC_COUNTER_COUNT, rec.diagnosticCounters().length);
+            assertEquals(
+                    FrameTelemetryRecord.DIAGNOSTIC_COUNTER_COUNT, rec.diagnosticCounters().length);
 
-            List<String> hudLines = CompactF3HudFormatter.buildHudLines(
-                    renderer.buildCompactHudSnapshot(), false);
+            List<String> hudLines =
+                    CompactF3HudFormatter.buildHudLines(renderer.buildCompactHudSnapshot(), false);
             assertEquals(4, hudLines.size());
         }
     }
@@ -173,7 +176,8 @@ final class Phase3TelemetryAndCountersTest {
         }
         assertTrue(Files.readString(perfPath).contains("frame=2 gpuSpanMs=0.590"));
         try (var stream = Files.list(tempDir.resolve("logs"))) {
-            long gzCount = stream.filter(p -> p.getFileName().toString().endsWith(".log.gz")).count();
+            long gzCount =
+                    stream.filter(p -> p.getFileName().toString().endsWith(".log.gz")).count();
             assertEquals(1L, gzCount, "Previous session voxelc-perf.log must rotate to .log.gz");
         }
     }

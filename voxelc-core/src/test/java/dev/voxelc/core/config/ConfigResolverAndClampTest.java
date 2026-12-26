@@ -1,15 +1,15 @@
 package dev.voxelc.core.config;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.GpuArchitectureTier;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import org.junit.jupiter.api.Test;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Unit tests for pure in-memory {@link ConfigResolver} and 5-ordinal {@link VulkanCapabilityClamp}.
@@ -44,7 +44,8 @@ final class ConfigResolverAndClampTest {
         session.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 128, ConfigKey.LAYER_SESSION);
         layers[ConfigKey.LAYER_SESSION] = session;
 
-        ConfigTable resolved = ConfigResolver.resolve(layers, VulkanCapabilityClamp.HardwareLimits.UNCONSTRAINED);
+        ConfigTable resolved =
+                ConfigResolver.resolve(layers, VulkanCapabilityClamp.HardwareLimits.UNCONSTRAINED);
         assertEquals(128, resolved.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
         assertEquals(ConfigKey.LAYER_SESSION, resolved.sourceLayer(ConfigKey.MAX_FRUSTUM_DISTANCE));
         assertEquals(-0.5f, resolved.getFloat(ConfigKey.SAMPLER_MIP_LOD_BIAS));
@@ -68,8 +69,8 @@ final class ConfigResolverAndClampTest {
         user.setInt(ConfigKey.TEXTURE_ENCODE_THREADS, 12, ConfigKey.LAYER_USER);
         layers[ConfigKey.LAYER_USER] = user;
 
-        VulkanCapabilityClamp.HardwareLimits limits = new VulkanCapabilityClamp.HardwareLimits(
-                4, 8_192, 1_048_576, 4_194_304, 6);
+        VulkanCapabilityClamp.HardwareLimits limits =
+                new VulkanCapabilityClamp.HardwareLimits(4, 8_192, 1_048_576, 4_194_304, 6);
         ConfigTable resolved = ConfigResolver.resolve(layers, limits);
 
         assertEquals(4, resolved.getInt(ConfigKey.SAMPLER_MAX_ANISOTROPY));
@@ -91,9 +92,24 @@ final class ConfigResolverAndClampTest {
     @Test
     void solverHelperAppliesBaselineAndCutoutFlagsCorrectly() {
         ConfigTable solverLayer = ConfigTable.emptyLayer();
-        AdaptiveParameterSolver.SolvedParameters solved = new AdaptiveParameterSolver.SolvedParameters(
-                GpuArchitectureTier.IMR_DISCRETE, 32, 32, 4, 16, 8, 256, 16, 8, false,
-                6_000_000, 3_000_000, 12_288, 64, 32, 15);
+        AdaptiveParameterSolver.SolvedParameters solved =
+                new AdaptiveParameterSolver.SolvedParameters(
+                        GpuArchitectureTier.IMR_DISCRETE,
+                        32,
+                        32,
+                        4,
+                        16,
+                        8,
+                        256,
+                        16,
+                        8,
+                        false,
+                        6_000_000,
+                        3_000_000,
+                        12_288,
+                        64,
+                        32,
+                        15);
         ConfigResolver.applyAutoBaseline(solverLayer, solved);
         assertEquals(64, solverLayer.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
         assertEquals(64, solverLayer.getInt(ConfigKey.HORIZON_MAX_DISTANCE));
@@ -102,16 +118,33 @@ final class ConfigResolverAndClampTest {
         assertEquals(6_000_000, solverLayer.getInt(ConfigKey.QUAD_ARENA_CAPACITY_SLOTS));
         assertEquals(12_288, solverLayer.getInt(ConfigKey.MAX_RESIDENT_SECTIONS));
 
-        // 8 GB+ discrete baseline (maxFrustum=128) must preserve BALANCED_256 default horizon (256c),
+        // 8 GB+ discrete baseline (maxFrustum=128) must preserve BALANCED_256 default horizon
+        // (256c),
         // never silently cutting off persisted 129..256c LOD pages!
-        AdaptiveParameterSolver.SolvedParameters solved8Gb = new AdaptiveParameterSolver.SolvedParameters(
-                GpuArchitectureTier.IMR_DISCRETE, 32, 32, 4, 16, 8, 256, 16, 8, false,
-                16_000_000, 8_000_000, 65_536, 128, 128, 15);
+        AdaptiveParameterSolver.SolvedParameters solved8Gb =
+                new AdaptiveParameterSolver.SolvedParameters(
+                        GpuArchitectureTier.IMR_DISCRETE,
+                        32,
+                        32,
+                        4,
+                        16,
+                        8,
+                        256,
+                        16,
+                        8,
+                        false,
+                        16_000_000,
+                        8_000_000,
+                        65_536,
+                        128,
+                        128,
+                        15);
         ConfigResolver.applyAutoBaseline(solverLayer, solved8Gb);
         assertEquals(128, solverLayer.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
         assertEquals(256, solverLayer.getInt(ConfigKey.HORIZON_MAX_DISTANCE));
 
-        // Vanilla RD=16 sync must NEVER shrink a 128-chunk live frustum or 256-chunk horizon; RD=160/300 expand safely!
+        // Vanilla RD=16 sync must NEVER shrink a 128-chunk live frustum or 256-chunk horizon;
+        // RD=160/300 expand safely!
         ConfigResolver.applyAutoRenderDistance(solverLayer, 16);
         assertEquals(128, solverLayer.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
         assertEquals(128, solverLayer.getInt(ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE));

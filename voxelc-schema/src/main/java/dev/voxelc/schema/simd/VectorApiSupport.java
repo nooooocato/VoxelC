@@ -5,21 +5,24 @@ package dev.voxelc.schema.simd;
  *
  * <p>Kernels referencing {@code jdk.incubator.vector.*} are isolated in separate classes that are
  * loaded lazily only when {@link #isAvailable()} returns {@code true}, guaranteeing seamless
- * fallback to 64-bit SWAR / scalar paths if a launcher omits {@code --add-modules=jdk.incubator.vector}.
+ * fallback to 64-bit SWAR / scalar paths if a launcher omits {@code
+ * --add-modules=jdk.incubator.vector}.
  */
 public final class VectorApiSupport {
 
     private static final boolean AVAILABLE = detectVectorApi();
 
-    private VectorApiSupport() {
-    }
+    private VectorApiSupport() {}
 
     private static boolean detectVectorApi() {
         try {
             if (ModuleLayer.boot().findModule("jdk.incubator.vector").isEmpty()) {
                 return false;
             }
-            Class.forName("jdk.incubator.vector.LongVector", false, VectorApiSupport.class.getClassLoader());
+            Class.forName(
+                    "jdk.incubator.vector.LongVector",
+                    false,
+                    VectorApiSupport.class.getClassLoader());
             return true;
         } catch (Throwable _) {
             return false;

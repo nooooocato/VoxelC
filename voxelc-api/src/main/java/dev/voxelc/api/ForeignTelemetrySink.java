@@ -11,9 +11,12 @@ import java.lang.reflect.Method;
  */
 final class ForeignTelemetrySink implements TelemetrySink {
 
-    private static final MethodType IS_ENABLED_TYPE = MethodType.methodType(boolean.class, Object.class);
-    private static final MethodType RECORD_FRAME_TYPE = MethodType.methodType(void.class, Object.class, Object.class);
-    private static final MethodType RECORD_SPAN_TYPE = MethodType.methodType(void.class, Object.class, String.class, long.class);
+    private static final MethodType IS_ENABLED_TYPE =
+            MethodType.methodType(boolean.class, Object.class);
+    private static final MethodType RECORD_FRAME_TYPE =
+            MethodType.methodType(void.class, Object.class, Object.class);
+    private static final MethodType RECORD_SPAN_TYPE =
+            MethodType.methodType(void.class, Object.class, String.class, long.class);
 
     private final Object delegate;
     private final ClassLoader delegateLoader;
@@ -71,7 +74,8 @@ final class ForeignTelemetrySink implements TelemetrySink {
     @Override
     public void recordFrame(FrameTelemetryRecord record) {
         try {
-            Object foreignRecord = DiagnosticsSpiBridge.convertRecordToForeignLoader(record, delegateLoader);
+            Object foreignRecord =
+                    DiagnosticsSpiBridge.convertRecordToForeignLoader(record, delegateLoader);
             if (recordFrameHandle != null) {
                 recordFrameHandle.invokeExact(delegate, foreignRecord);
             } else {

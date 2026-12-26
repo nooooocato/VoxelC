@@ -1,28 +1,29 @@
 package dev.voxelc.adapter.render;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.adapter.TestHostPorts;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.world.TerrainCoordinator;
-import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
-import org.junit.jupiter.api.Test;
-
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
 
 /**
  * Red-phase tests verifying FR-1 seamless hot reload:
+ *
  * <ul>
  *   <li>Once {@link ShaderPipelineManager.PipelineState#READY} is reached, queued F9 reloads keep
- *       {@code READY} throughout background compilation (never flashing vanilla).</li>
- *   <li>If a hot-reload fails, {@code READY} is preserved and the previous working bundle stays active.</li>
+ *       {@code READY} throughout background compilation (never flashing vanilla).
+ *   <li>If a hot-reload fails, {@code READY} is preserved and the previous working bundle stays
+ *       active.
  * </ul>
  */
 final class VoxelCLiveRendererHotReloadTest {
@@ -51,23 +52,24 @@ final class VoxelCLiveRendererHotReloadTest {
         CountDownLatch reloadStarted = new CountDownLatch(1);
         CountDownLatch allowReloadFinish = new CountDownLatch(1);
 
-        try (ClientFramePipeline renderer = new ClientFramePipeline(
-                controller,
-                TestHostPorts.fakeGraphicsPort(true, true, 0L, 0L),
-                new TerrainCoordinator(),
-                () -> {
-                    if (factoryCalls.getAndIncrement() >= 1) {
-                        reloadStarted.countDown();
-                        try {
-                            allowReloadFinish.await(5, TimeUnit.SECONDS);
-                        } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
-                        }
-                        throw new IllegalStateException("Simulated F9 syntax error");
-                    }
-                    return new StubShaderCompilerBackend();
-                },
-                clock::get)) {
+        try (ClientFramePipeline renderer =
+                new ClientFramePipeline(
+                        controller,
+                        TestHostPorts.fakeGraphicsPort(true, true, 0L, 0L),
+                        new TerrainCoordinator(),
+                        () -> {
+                            if (factoryCalls.getAndIncrement() >= 1) {
+                                reloadStarted.countDown();
+                                try {
+                                    allowReloadFinish.await(5, TimeUnit.SECONDS);
+                                } catch (InterruptedException e) {
+                                    Thread.currentThread().interrupt();
+                                }
+                                throw new IllegalStateException("Simulated F9 syntax error");
+                            }
+                            return new StubShaderCompilerBackend();
+                        },
+                        clock::get)) {
 
             renderer.triggerAsyncShaderCompile().get(15, TimeUnit.SECONDS);
             clock.addAndGet(16_000_000L);
@@ -79,9 +81,13 @@ final class VoxelCLiveRendererHotReloadTest {
             clock.addAndGet(16_000_000L);
             renderer.onLevelRenderFrame(1920, 1080);
 
-            assertTrue(reloadStarted.await(5, TimeUnit.SECONDS), "reload should start on background thread");
+            assertTrue(
+                    reloadStarted.await(5, TimeUnit.SECONDS),
+                    "reload should start on background thread");
             // While background compile is in-flight, pipelineState MUST stay READY.
-            assertEquals(ShaderPipelineManager.PipelineState.READY, renderer.pipelineState(),
+            assertEquals(
+                    ShaderPipelineManager.PipelineState.READY,
+                    renderer.pipelineState(),
                     "pipelineState must remain READY during background hot-reload");
 
             allowReloadFinish.countDown();
@@ -93,9 +99,12 @@ final class VoxelCLiveRendererHotReloadTest {
                 Thread.sleep(2L);
             }
 
-            assertEquals(ShaderPipelineManager.PipelineState.READY, renderer.pipelineState(),
+            assertEquals(
+                    ShaderPipelineManager.PipelineState.READY,
+                    renderer.pipelineState(),
                     "pipelineState must stay READY when a hot-reload fails with a working pipeline");
-            assertTrue(renderer.lastError().contains("Simulated F9 syntax error"),
+            assertTrue(
+                    renderer.lastError().contains("Simulated F9 syntax error"),
                     "lastError should surface the hot-reload failure reason");
         }
     }

@@ -1,16 +1,16 @@
 package dev.voxelc.api;
 
-import java.lang.reflect.Constructor;
-import java.util.Arrays;
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Constructor;
+import java.util.Arrays;
+import org.junit.jupiter.api.Test;
+
 /**
- * Guards the reflection contract used by {@link DiagnosticsSpiBridge} to rebuild
- * {@link FrameTelemetryRecord} in a foreign class loader.
+ * Guards the reflection contract used by {@link DiagnosticsSpiBridge} to rebuild {@link
+ * FrameTelemetryRecord} in a foreign class loader.
  *
  * <p>{@code DiagnosticsSpiBridge} used {@code getConstructors()[0]}, which became unstable once a
  * backward-compatible overload was added: the JVM does not guarantee constructor order, so a
@@ -22,29 +22,29 @@ class FrameTelemetryRecordConstructorShapeTest {
     @Test
     void recordExposesExactlyOneCanonicalAndTwoLegacyPublicConstructors() {
         Constructor<?>[] constructors = FrameTelemetryRecord.class.getConstructors();
-        long canonical = Arrays.stream(constructors)
-                .filter(c -> c.getParameterCount() == 21)
-                .count();
-        long legacy19 = Arrays.stream(constructors)
-                .filter(c -> c.getParameterCount() == 19)
-                .count();
-        long legacy16 = Arrays.stream(constructors)
-                .filter(c -> c.getParameterCount() == 16)
-                .count();
+        long canonical =
+                Arrays.stream(constructors).filter(c -> c.getParameterCount() == 21).count();
+        long legacy19 =
+                Arrays.stream(constructors).filter(c -> c.getParameterCount() == 19).count();
+        long legacy16 =
+                Arrays.stream(constructors).filter(c -> c.getParameterCount() == 16).count();
 
         assertEquals(1L, canonical, "exactly one 21-arg canonical constructor");
         assertEquals(1L, legacy19, "exactly one 19-arg backward-compatible constructor");
         assertEquals(1L, legacy16, "exactly one 16-arg backward-compatible constructor");
-        assertEquals(3L, constructors.length,
+        assertEquals(
+                3L,
+                constructors.length,
                 "no extra public constructors may appear without updating DiagnosticsSpiBridge");
     }
 
     @Test
     void canonicalConstructorComponentOrderIsStableForReflection() {
-        Constructor<?> canonical = Arrays.stream(FrameTelemetryRecord.class.getConstructors())
-                .filter(c -> c.getParameterCount() == 21)
-                .findFirst()
-                .orElseThrow();
+        Constructor<?> canonical =
+                Arrays.stream(FrameTelemetryRecord.class.getConstructors())
+                        .filter(c -> c.getParameterCount() == 21)
+                        .findFirst()
+                        .orElseThrow();
         Class<?>[] types = canonical.getParameterTypes();
 
         assertEquals(long.class, types[0], "frameIndex");
@@ -67,15 +67,68 @@ class FrameTelemetryRecordConstructorShapeTest {
         double[] timings = new double[FrameTelemetryRecord.PASS_COUNT];
         int[] counters = new int[FrameTelemetryRecord.DIAGNOSTIC_COUNTER_COUNT];
 
-        FrameTelemetryRecord viaLegacy16 = new FrameTelemetryRecord(
-                1L, DebugViewMode.SHADED, 16.0, 1.0, 0, timings, counters,
-                1.0, 1.0, 800, 600, 10, 20, 4096L, true, HardwareSnapshot.UNKNOWN);
-        FrameTelemetryRecord viaLegacy19 = new FrameTelemetryRecord(
-                1L, DebugViewMode.SHADED, 16.0, 1.0, 0, timings, counters,
-                1.0, 1.0, 800, 600, 10, 20, 4096L, 0, 0, 0L, true, HardwareSnapshot.UNKNOWN);
-        FrameTelemetryRecord viaCanonical = new FrameTelemetryRecord(
-                1L, DebugViewMode.SHADED, 16.0, 1.0, 0, timings, counters,
-                1.0, 1.0, 800, 600, 10, 20, 4096L, 0, 0, 0L, true, HardwareSnapshot.UNKNOWN, 0, 0);
+        FrameTelemetryRecord viaLegacy16 =
+                new FrameTelemetryRecord(
+                        1L,
+                        DebugViewMode.SHADED,
+                        16.0,
+                        1.0,
+                        0,
+                        timings,
+                        counters,
+                        1.0,
+                        1.0,
+                        800,
+                        600,
+                        10,
+                        20,
+                        4096L,
+                        true,
+                        HardwareSnapshot.UNKNOWN);
+        FrameTelemetryRecord viaLegacy19 =
+                new FrameTelemetryRecord(
+                        1L,
+                        DebugViewMode.SHADED,
+                        16.0,
+                        1.0,
+                        0,
+                        timings,
+                        counters,
+                        1.0,
+                        1.0,
+                        800,
+                        600,
+                        10,
+                        20,
+                        4096L,
+                        0,
+                        0,
+                        0L,
+                        true,
+                        HardwareSnapshot.UNKNOWN);
+        FrameTelemetryRecord viaCanonical =
+                new FrameTelemetryRecord(
+                        1L,
+                        DebugViewMode.SHADED,
+                        16.0,
+                        1.0,
+                        0,
+                        timings,
+                        counters,
+                        1.0,
+                        1.0,
+                        800,
+                        600,
+                        10,
+                        20,
+                        4096L,
+                        0,
+                        0,
+                        0L,
+                        true,
+                        HardwareSnapshot.UNKNOWN,
+                        0,
+                        0);
 
         assertEquals(viaCanonical.stagingUploadBytes(), viaLegacy16.stagingUploadBytes());
         assertEquals(viaCanonical.pcieCopyCount(), viaLegacy16.pcieCopyCount());

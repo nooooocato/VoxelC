@@ -17,8 +17,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 
 /**
- * Multi-sample zero-copy ({@link dev.voxelc.debug.core.capture.CapturePreset#PROFILE_ONLY})
- * GPU sub-pass timing profiler producing robust {@code min / median / p90 / max} and relative
+ * Multi-sample zero-copy ({@link dev.voxelc.debug.core.capture.CapturePreset#PROFILE_ONLY}) GPU
+ * sub-pass timing profiler producing robust {@code min / median / p90 / max} and relative
  * percentage shares to filter out WDDM preemption spikes and GPU clock scaling.
  */
 final class ClientPassProfiler {
@@ -29,24 +29,26 @@ final class ClientPassProfiler {
     private final VvlErrorTracker vvlTracker;
     private final Supplier<FrameCaptureCoordinator> coordinatorSupplier;
 
-    ClientPassProfiler(VvlErrorTracker vvlTracker, Supplier<FrameCaptureCoordinator> coordinatorSupplier) {
+    ClientPassProfiler(
+            VvlErrorTracker vvlTracker, Supplier<FrameCaptureCoordinator> coordinatorSupplier) {
         this.vvlTracker = Objects.requireNonNull(vvlTracker, "vvlTracker");
-        this.coordinatorSupplier = Objects.requireNonNull(coordinatorSupplier, "coordinatorSupplier");
+        this.coordinatorSupplier =
+                Objects.requireNonNull(coordinatorSupplier, "coordinatorSupplier");
     }
 
     /** Captures {@code samples} zero-copy frames and returns an aggregated timing JSON response. */
     CompletableFuture<String> runPassProfile(JsonObject req) {
-        int samples = req.has("samples")
-                ? Math.clamp(req.get("samples").getAsInt(), 1, MAX_SAMPLES)
-                : DEFAULT_SAMPLES;
+        int samples =
+                req.has("samples")
+                        ? Math.clamp(req.get("samples").getAsInt(), 1, MAX_SAMPLES)
+                        : DEFAULT_SAMPLES;
         boolean includeHand = !req.has("includeHand") || req.get("includeHand").getAsBoolean();
         return collectProfileSamples(samples, includeHand)
                 .thenApply(res -> formatProfileJson(res.snapshots(), res.vvlCheckpoint()))
                 .exceptionally(ex -> errorJson("PROFILE_FAILED", unwrapMessage(ex)));
     }
 
-    record SampleBatch(List<CaptureSnapshot> snapshots, int vvlCheckpoint) {
-    }
+    record SampleBatch(List<CaptureSnapshot> snapshots, int vvlCheckpoint) {}
 
     CompletableFuture<SampleBatch> collectProfileSamples(int samples, boolean includeHand) {
         FrameCaptureCoordinator coordinator = coordinatorSupplier.get();
@@ -60,9 +62,12 @@ final class ClientPassProfiler {
         CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
         for (int i = 0; i < samples; i++) {
             int idx = i;
-            chain = chain.thenComposeAsync(_ -> coordinator.armCapture(
-                            CaptureRequest.profileOnly("profile_s" + idx, includeHand)))
-                    .thenAccept(collected::add);
+            chain =
+                    chain.thenComposeAsync(_ ->
+                                    coordinator.armCapture(
+                                            CaptureRequest.profileOnly(
+                                                    "profile_s" + idx, includeHand)))
+                            .thenAccept(collected::add);
         }
         return chain.thenApply(_ -> new SampleBatch(List.copyOf(collected), vvlCheckpoint));
     }

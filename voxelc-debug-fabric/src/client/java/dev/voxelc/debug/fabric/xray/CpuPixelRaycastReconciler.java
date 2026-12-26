@@ -3,8 +3,8 @@ package dev.voxelc.debug.fabric.xray;
 import dev.voxelc.adapter.debug.CrosshairRenderInspector;
 import dev.voxelc.adapter.registry.BlockRenderProfile;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
-import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.debug.core.xray.GpuScreenHomographyMath;
+import dev.voxelc.schema.layout.QuadDirection;
 import java.util.Objects;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -22,8 +22,8 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
 /**
- * Arbitrary top-left screen-pixel {@code (x, y)} long-range CPU raycast reconciler using
- * {@link GpuScreenHomographyMath#unprojectPixelRay} across {@link ClientLevel} blocks and entities,
+ * Arbitrary top-left screen-pixel {@code (x, y)} long-range CPU raycast reconciler using {@link
+ * GpuScreenHomographyMath#unprojectPixelRay} across {@link ClientLevel} blocks and entities,
  * reusing {@link CrosshairRenderInspector} for {@code ModelBlockRenderer} and material parity.
  */
 public final class CpuPixelRaycastReconciler {
@@ -61,25 +61,40 @@ public final class CpuPixelRaycastReconciler {
             int expectedMaterialId,
             String entityType,
             int entityId,
-            String inspectorDetails
-    ) {
+            String inspectorDetails) {
         public static CpuRaycastHit miss(double dx, double dy, double dz) {
             return new CpuRaycastHit(
-                    HitKind.MISS, dx, dy, dz,
-                    0.0, 0.0, 0.0, 0.0,
-                    0, 0, 0, 0, 0, 0,
-                    "", "", "", "", -1, "", -1, "CPU Raycast: MISS (sky / out of range)");
+                    HitKind.MISS,
+                    dx,
+                    dy,
+                    dz,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    "",
+                    "",
+                    "",
+                    "",
+                    -1,
+                    "",
+                    -1,
+                    "CPU Raycast: MISS (sky / out of range)");
         }
     }
 
-    private CpuPixelRaycastReconciler() {
-    }
+    private CpuPixelRaycastReconciler() {}
 
     /**
      * Unprojects bottom-up GPU pixel coordinate {@code (pixelX, pixelY)} ({@code pixelY = 0} at
-     * viewport bottom, matching {@link GpuScreenHomographyMath#unprojectPixelRay}) using
-     * {@code camRelViewProj} and performs a long-range block + entity raycast against
-     * {@code mc.level}.
+     * viewport bottom, matching {@link GpuScreenHomographyMath#unprojectPixelRay}) using {@code
+     * camRelViewProj} and performs a long-range block + entity raycast against {@code mc.level}.
      */
     public static CpuRaycastHit raycastPixel(
             Minecraft mc,
@@ -95,8 +110,9 @@ public final class CpuPixelRaycastReconciler {
             int pixelY,
             double maxDistance) {
         Objects.requireNonNull(camRelViewProj, "camRelViewProj");
-        GpuScreenHomographyMath.Ray3D ray = GpuScreenHomographyMath.unprojectPixelRay(
-                camRelViewProj, viewportW, viewportH, pixelX, pixelY);
+        GpuScreenHomographyMath.Ray3D ray =
+                GpuScreenHomographyMath.unprojectPixelRay(
+                        camRelViewProj, viewportW, viewportH, pixelX, pixelY);
         if (mc == null || mc.level == null) {
             return CpuRaycastHit.miss(ray.dirX(), ray.dirY(), ray.dirZ());
         }
@@ -105,33 +121,64 @@ public final class CpuPixelRaycastReconciler {
         Vec3 start = new Vec3(camWorldX, camWorldY, camWorldZ);
         Vec3 end = start.add(ray.dirX() * reach, ray.dirY() * reach, ray.dirZ() * reach);
 
-        BlockHitResult blockHit = level.clip(new ClipContext(
-                start, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.ANY, CollisionContext.empty()));
-        double blockDistSq = blockHit.getType() == HitResult.Type.BLOCK
-                ? start.distanceToSqr(blockHit.getLocation())
-                : reach * reach;
+        BlockHitResult blockHit =
+                level.clip(
+                        new ClipContext(
+                                start,
+                                end,
+                                ClipContext.Block.OUTLINE,
+                                ClipContext.Fluid.ANY,
+                                CollisionContext.empty()));
+        double blockDistSq =
+                blockHit.getType() == HitResult.Type.BLOCK
+                        ? start.distanceToSqr(blockHit.getLocation())
+                        : reach * reach;
 
         Entity cameraEntity = mc.getCameraEntity() != null ? mc.getCameraEntity() : mc.player;
         EntityHitResult entityHit = null;
         if (cameraEntity != null) {
             AABB searchBox = new AABB(start, end).inflate(1.0);
-            entityHit = ProjectileUtil.getEntityHitResult(
-                    cameraEntity, start, end, searchBox,
-                    e -> !e.isSpectator() && e.isPickable(), blockDistSq);
+            entityHit =
+                    ProjectileUtil.getEntityHitResult(
+                            cameraEntity,
+                            start,
+                            end,
+                            searchBox,
+                            e -> !e.isSpectator() && e.isPickable(),
+                            blockDistSq);
         }
 
         if (entityHit != null && start.distanceToSqr(entityHit.getLocation()) < blockDistSq) {
             Entity entity = entityHit.getEntity();
             Vec3 loc = entityHit.getLocation();
             BlockPos bp = entity.blockPosition();
-            String details = crosshairInspector != null ? crosshairInspector.inspectEntityAt(level, entity) : "";
+            String details =
+                    crosshairInspector != null
+                            ? crosshairInspector.inspectEntityAt(level, entity)
+                            : "";
             return new CpuRaycastHit(
-                    HitKind.ENTITY, ray.dirX(), ray.dirY(), ray.dirZ(),
-                    loc.x(), loc.y(), loc.z(), start.distanceTo(loc),
-                    bp.getX(), bp.getY(), bp.getZ(),
-                    bp.getX() >> 4, bp.getY() >> 4, bp.getZ() >> 4,
-                    "", "", "STREAM_2_DYNAMIC", "DYNAMIC", -1,
-                    entity.getType().toShortString(), entity.getId(), details);
+                    HitKind.ENTITY,
+                    ray.dirX(),
+                    ray.dirY(),
+                    ray.dirZ(),
+                    loc.x(),
+                    loc.y(),
+                    loc.z(),
+                    start.distanceTo(loc),
+                    bp.getX(),
+                    bp.getY(),
+                    bp.getZ(),
+                    bp.getX() >> 4,
+                    bp.getY() >> 4,
+                    bp.getZ() >> 4,
+                    "",
+                    "",
+                    "STREAM_2_DYNAMIC",
+                    "DYNAMIC",
+                    -1,
+                    entity.getType().toShortString(),
+                    entity.getId(),
+                    details);
         }
 
         if (blockHit.getType() == HitResult.Type.BLOCK) {
@@ -145,24 +192,45 @@ public final class CpuPixelRaycastReconciler {
             if (assetContext != null) {
                 BlockRenderProfile profile = assetContext.blockProfiles().resolve(state);
                 route = profile.streamRoute().name();
-                layer = switch (profile.renderLayer()) {
-                    case 0 -> "OPAQUE";
-                    case 1 -> "CUTOUT";
-                    case 2 -> "TRANSLUCENT";
-                    default -> String.valueOf(profile.renderLayer());
-                };
-                matId = assetContext.blockMaterials().resolveExistingMaterialId(state, toQuadDirection(face));
+                layer =
+                        switch (profile.renderLayer()) {
+                            case 0 -> "OPAQUE";
+                            case 1 -> "CUTOUT";
+                            case 2 -> "TRANSLUCENT";
+                            default -> String.valueOf(profile.renderLayer());
+                        };
+                matId =
+                        assetContext
+                                .blockMaterials()
+                                .resolveExistingMaterialId(state, toQuadDirection(face));
             }
-            String details = crosshairInspector != null
-                    ? crosshairInspector.inspectBlockAt(mc, level, pos, face, state)
-                    : "";
+            String details =
+                    crosshairInspector != null
+                            ? crosshairInspector.inspectBlockAt(mc, level, pos, face, state)
+                            : "";
             return new CpuRaycastHit(
-                    HitKind.BLOCK, ray.dirX(), ray.dirY(), ray.dirZ(),
-                    loc.x(), loc.y(), loc.z(), start.distanceTo(loc),
-                    pos.getX(), pos.getY(), pos.getZ(),
-                    pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4,
-                    face.name(), state.toString(), route, layer, matId,
-                    "", -1, details);
+                    HitKind.BLOCK,
+                    ray.dirX(),
+                    ray.dirY(),
+                    ray.dirZ(),
+                    loc.x(),
+                    loc.y(),
+                    loc.z(),
+                    start.distanceTo(loc),
+                    pos.getX(),
+                    pos.getY(),
+                    pos.getZ(),
+                    pos.getX() >> 4,
+                    pos.getY() >> 4,
+                    pos.getZ() >> 4,
+                    face.name(),
+                    state.toString(),
+                    route,
+                    layer,
+                    matId,
+                    "",
+                    -1,
+                    details);
         }
 
         return CpuRaycastHit.miss(ray.dirX(), ray.dirY(), ray.dirZ());

@@ -11,9 +11,9 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.PackType;
 
 /**
- * Fabric client entrypoint for VoxelC. Instantiates {@link VoxelCClientRuntime}, binds it to
- * {@link ClientFrameLifecycleBridge}, and registers Fabric {@code v1} tick, level-change, and
- * ordered resource reload listeners without storing mutable static runtime state.
+ * Fabric client entrypoint for VoxelC. Instantiates {@link VoxelCClientRuntime}, binds it to {@link
+ * ClientFrameLifecycleBridge}, and registers Fabric {@code v1} tick, level-change, and ordered
+ * resource reload listeners without storing mutable static runtime state.
  */
 public final class VoxelCClientMod implements ClientModInitializer {
 
@@ -29,8 +29,8 @@ public final class VoxelCClientMod implements ClientModInitializer {
         ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE.register(
                 (_, level) -> ClientFrameLifecycleBridge.onClientLevelChanged(level));
 
-        Identifier reloadListenerId = Identifier.fromNamespaceAndPath(
-                VoxelCCore.modId(), "client_resource_reload");
+        Identifier reloadListenerId =
+                Identifier.fromNamespaceAndPath(VoxelCCore.modId(), "client_resource_reload");
         ResourceLoader resourceLoader = ResourceLoader.get(PackType.CLIENT_RESOURCES);
         resourceLoader.registerReloadListener(reloadListenerId, runtime.lifecycleBus());
         resourceLoader.addListenerOrdering(ResourceReloaderKeys.Client.ATLAS, reloadListenerId);

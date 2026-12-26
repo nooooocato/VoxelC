@@ -18,16 +18,17 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Three-pool daemon I/O executor for {@link VclodRegionDiskCache}:
+ *
  * <ul>
  *   <li><b>1 single writer thread</b> ({@code FlushDeque}): owns strictly lightweight FFM append
- *       {@code memcpy}, inbox adoption, segment compaction, and quiesced segment unmapping.</li>
+ *       {@code memcpy}, inbox adoption, segment compaction, and quiesced segment unmapping.
  *   <li><b>1..2 parallel rollup/LZ4 encode threads</b> ({@code EncodeDeque}): runs CPU-bound RMW
  *       merging, {@code LOD 1 -> 2 -> 3 -> 4} rollup, and LZ4-fast compression concurrently off the
- *       single writer thread, handing pre-encoded bytes to the writer.</li>
+ *       single writer thread, handing pre-encoded bytes to the writer.
  *   <li><b>1..2 lock-free read-only decoder threads</b> (bounded dynamic-priority read queue):
- *       re-evaluates priority against the live camera/look-ahead anchor at dequeue time
- *       ({@code priorityTier} ascending, then Euclidean distance to anchor ascending) and drops
- *       stale/out-of-horizon requests immediately on sharp turns or high-speed flight.</li>
+ *       re-evaluates priority against the live camera/look-ahead anchor at dequeue time ({@code
+ *       priorityTier} ascending, then Euclidean distance to anchor ascending) and drops
+ *       stale/out-of-horizon requests immediately on sharp turns or high-speed flight.
  * </ul>
  */
 public final class VclodAsyncIoWorker implements AutoCloseable {
@@ -35,11 +36,17 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger("voxelc");
     private static final AtomicInteger WORKER_COUNTER = new AtomicInteger();
 
-    /** Hard cap on queued async read tasks (~512 pages/regions) to bound memory under flight bursts. */
+    /**
+     * Hard cap on queued async read tasks (~512 pages/regions) to bound memory under flight bursts.
+     */
     public static final int MAX_QUEUED_READS = 512;
 
-    /** Three-band reader priority tiers: Urgent near-camera (0) > Visible Horizon LOD4..1 (1..4) > Corridor Prefetch (5). */
+    /**
+     * Three-band reader priority tiers: Urgent near-camera (0) > Visible Horizon LOD4..1 (1..4) >
+     * Corridor Prefetch (5).
+     */
     public static final int BAND_URGENT = 0;
+
     public static final int BAND_HORIZON_LOD4 = 1;
     public static final int BAND_HORIZON_LOD3 = 2;
     public static final int BAND_HORIZON_LOD2 = 3;
@@ -151,15 +158,23 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
         return droppedStaleReads.get();
     }
 
-    /** Updates the live camera and velocity look-ahead anchor used to prioritize & expire queued reads. */
+    /**
+     * Updates the live camera and velocity look-ahead anchor used to prioritize & expire queued
+     * reads.
+     */
     public void updateReadAnchor(
-            int camChunkX, int camChunkZ, int anchorChunkX, int anchorChunkZ, int maxReadRadiusChunks) {
+            int camChunkX,
+            int camChunkZ,
+            int anchorChunkX,
+            int anchorChunkZ,
+            int maxReadRadiusChunks) {
         updateReadAnchor(camChunkX, camChunkZ, anchorChunkX, anchorChunkZ, maxReadRadiusChunks, 0);
     }
 
     /**
      * Updates the live camera, look-ahead anchor, expiration radius, and urgent near-camera radius
-     * within which visible {@code LOD 1..4} horizon reads dynamically promote to {@link #BAND_URGENT}.
+     * within which visible {@code LOD 1..4} horizon reads dynamically promote to {@link
+     * #BAND_URGENT}.
      */
     public void updateReadAnchor(
             int camChunkX,
@@ -192,7 +207,8 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
      * @param priorityTier lower executes first ({@code 1=LOD4, 2=LOD3, 3=LOD2, 4=LOD1})
      * @param targetChunkX target page/region center chunk X
      * @param targetChunkZ target page/region center chunk Z
-     * @param staleCheck optional fast predicate returning {@code true} if the task is no longer needed
+     * @param staleCheck optional fast predicate returning {@code true} if the task is no longer
+     *     needed
      * @param task read-only decode task
      * @param onDroppedOrExpired cleanup callback invoked if evicted/expired/closed before running
      */
@@ -205,7 +221,13 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
             Runnable onDroppedOrExpired) {
         Objects.requireNonNull(task, "task");
         return submitReadInternal(
-                priorityTier, true, targetChunkX, targetChunkZ, staleCheck, task, onDroppedOrExpired);
+                priorityTier,
+                true,
+                targetChunkX,
+                targetChunkZ,
+                staleCheck,
+                task,
+                onDroppedOrExpired);
     }
 
     private boolean submitReadInternal(
@@ -219,9 +241,16 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
         if (closed.get()) {
             return false;
         }
-        PrioritizedReadTask entry = new PrioritizedReadTask(
-                priorityTier, hasSpatialCoord, targetChunkX, targetChunkZ,
-                readSeqGen.incrementAndGet(), staleCheck, task, onDroppedOrExpired);
+        PrioritizedReadTask entry =
+                new PrioritizedReadTask(
+                        priorityTier,
+                        hasSpatialCoord,
+                        targetChunkX,
+                        targetChunkZ,
+                        readSeqGen.incrementAndGet(),
+                        staleCheck,
+                        task,
+                        onDroppedOrExpired);
         PrioritizedReadTask evicted = null;
         readSignalLock.lock();
         try {
@@ -229,9 +258,22 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
                 return false;
             }
             if (readQueue.size() >= MAX_QUEUED_READS) {
-                int worstIdx = findWorstQueuedIndex(camChunkX, camChunkZ, anchorChunkX, anchorChunkZ, urgentNearRadiusChunks);
-                if (worstIdx >= 0 && isHigherPriority(
-                        entry, readQueue.get(worstIdx), camChunkX, camChunkZ, anchorChunkX, anchorChunkZ, urgentNearRadiusChunks)) {
+                int worstIdx =
+                        findWorstQueuedIndex(
+                                camChunkX,
+                                camChunkZ,
+                                anchorChunkX,
+                                anchorChunkZ,
+                                urgentNearRadiusChunks);
+                if (worstIdx >= 0
+                        && isHigherPriority(
+                                entry,
+                                readQueue.get(worstIdx),
+                                camChunkX,
+                                camChunkZ,
+                                anchorChunkX,
+                                anchorChunkZ,
+                                urgentNearRadiusChunks)) {
                     evicted = readQueue.set(worstIdx, entry);
                     pendingReadTasks.incrementAndGet();
                     hasReadWork.signal();
@@ -254,7 +296,10 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
         return true;
     }
 
-    /** Submits a CPU-bound rollup/LZ4 pre-encode task onto the parallel encode pool (off the single writer). */
+    /**
+     * Submits a CPU-bound rollup/LZ4 pre-encode task onto the parallel encode pool (off the single
+     * writer).
+     */
     public boolean submitEncode(Runnable task) {
         Objects.requireNonNull(task, "task");
         if (closed.get()) {
@@ -340,7 +385,9 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
         return false;
     }
 
-    /** Waits until all tasks currently queued/in-flight across read, encode, and write pools finish. */
+    /**
+     * Waits until all tasks currently queued/in-flight across read, encode, and write pools finish.
+     */
     public boolean drainPendingSync(long timeoutNanos) {
         if (isWorkerThread(Thread.currentThread())) {
             return true;
@@ -416,8 +463,9 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
     }
 
     /**
-     * Cooperatively drops unencoded encode/read tasks, lets already-queued lightweight FFM writer tasks
-     * drain within {@code timeoutNanos}, and joins all worker threads without calling {@link Thread#interrupt()}.
+     * Cooperatively drops unencoded encode/read tasks, lets already-queued lightweight FFM writer
+     * tasks drain within {@code timeoutNanos}, and joins all worker threads without calling {@link
+     * Thread#interrupt()}.
      */
     void closeWithin(long timeoutNanos) {
         long deadline = System.nanoTime() + Math.max(1L, timeoutNanos);
@@ -529,7 +577,8 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
                         expired.add(swapRemove(readQueue, i));
                         continue;
                     }
-                    if (bestCand == null || isHigherPriority(cand, bestCand, cx, cz, ax, az, urgentR)) {
+                    if (bestCand == null
+                            || isHigherPriority(cand, bestCand, cx, cz, ax, az, urgentR)) {
                         bestCand = cand;
                         bestIdx = i;
                     }
@@ -566,28 +615,41 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
     }
 
     private static boolean isExpired(
-            PrioritizedReadTask cand, int camCx, int camCz, int anchorCx, int anchorCz, int maxRadiusChunks) {
+            PrioritizedReadTask cand,
+            int camCx,
+            int camCz,
+            int anchorCx,
+            int anchorCz,
+            int maxRadiusChunks) {
         if (cand.staleCheck != null && cand.staleCheck.getAsBoolean()) {
             return true;
         }
         if (!cand.hasSpatialCoord || maxRadiusChunks <= 0) {
             return false;
         }
-        int distCam = Math.max(Math.abs(cand.targetChunkX - camCx), Math.abs(cand.targetChunkZ - camCz));
-        int distAnchor = Math.max(Math.abs(cand.targetChunkX - anchorCx), Math.abs(cand.targetChunkZ - anchorCz));
+        int distCam =
+                Math.max(Math.abs(cand.targetChunkX - camCx), Math.abs(cand.targetChunkZ - camCz));
+        int distAnchor =
+                Math.max(
+                        Math.abs(cand.targetChunkX - anchorCx),
+                        Math.abs(cand.targetChunkZ - anchorCz));
         return Math.min(distCam, distAnchor) > maxRadiusChunks;
     }
 
-    private static int effectiveBand(PrioritizedReadTask task, int camCx, int camCz, int urgentNearRadiusChunks) {
+    private static int effectiveBand(
+            PrioritizedReadTask task, int camCx, int camCz, int urgentNearRadiusChunks) {
         int tier = task.priorityTier;
         if (tier <= BAND_URGENT) {
             return BAND_URGENT;
         }
         if (tier <= BAND_HORIZON_LOD1) {
-            boolean nearCam = task.hasSpatialCoord
-                    && urgentNearRadiusChunks > 0
-                    && Math.max(Math.abs(task.targetChunkX - camCx), Math.abs(task.targetChunkZ - camCz))
-                            <= urgentNearRadiusChunks;
+            boolean nearCam =
+                    task.hasSpatialCoord
+                            && urgentNearRadiusChunks > 0
+                            && Math.max(
+                                            Math.abs(task.targetChunkX - camCx),
+                                            Math.abs(task.targetChunkZ - camCz))
+                                    <= urgentNearRadiusChunks;
             // Near-camera tasks preempt outer horizon to protect the L0<->L1 seam, while preserving
             // strict top-down LOD4 > LOD3 > LOD2 > LOD1 skeleton-first ordering inside both zones.
             return nearCam ? tier : (BAND_HORIZON_LOD1 + tier);
@@ -596,8 +658,13 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
     }
 
     private static boolean isHigherPriority(
-            PrioritizedReadTask a, PrioritizedReadTask b,
-            int camCx, int camCz, int ax, int az, int urgentNearRadiusChunks) {
+            PrioritizedReadTask a,
+            PrioritizedReadTask b,
+            int camCx,
+            int camCz,
+            int ax,
+            int az,
+            int urgentNearRadiusChunks) {
         int bandA = effectiveBand(a, camCx, camCz, urgentNearRadiusChunks);
         int bandB = effectiveBand(b, camCx, camCz, urgentNearRadiusChunks);
         if (bandA != bandB) {

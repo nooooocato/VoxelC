@@ -4,9 +4,6 @@ import dev.voxelc.texture.codec.Ktx2HeaderInfo;
 import dev.voxelc.texture.codec.Ktx2TextureCodec;
 import dev.voxelc.texture.mask.BakedMacroMask;
 import dev.voxelc.texture.rule.ResolvedTextureRule;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -30,25 +27,28 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 import java.util.zip.CRC32;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
- * GPU-agnostic, pack-scoped persistent disk cache storing standard, directly inspectable
- * Khronos {@code .ktx2} files mirroring original resource-pack paths
- * ({@code <namespace>/<path>_<hash8>.ktx2} and optional {@code ..._<hash8>_alpha.ktx2}).
+ * GPU-agnostic, pack-scoped persistent disk cache storing standard, directly inspectable Khronos
+ * {@code .ktx2} files mirroring original resource-pack paths ({@code
+ * <namespace>/<path>_<hash8>.ktx2} and optional {@code ..._<hash8>_alpha.ktx2}).
  *
  * <p>Key properties:
+ *
  * <ul>
  *   <li>Zero proprietary wrapper containers: every cached color and alpha file is a raw, valid
  *       {@code .ktx2} file inspectable with standard KTX/BasisU/RenderDoc tools so resource-pack
- *       authors can compare compression profiles and quality levels directly against source PNGs.</li>
- *   <li>Content-addressed via {@code SHA-256(rawImageBytes + mcmetaBytes + effectiveRuleConfig + encoderVersion)}
- *       with zero GPU-specific state so caches transfer across desktop ({@code BC7/BC4}) and mobile
- *       ({@code ASTC/EAC}) devices without re-encoding.</li>
- *   <li>Integrity verified on every read via per-file CRC32 + KTX2 header inspection recorded in
- *       a single lightweight {@code index.txt}; corrupted {@code .ktx2} files are discarded
- *       automatically for transparent self-healing re-encode.</li>
- *   <li>Bounded via content-hash invalidation, launch-generation orphan GC
- *       ({@link #pruneOrphans(int)}), and explicit {@link #clearCache()}.</li>
+ *       authors can compare compression profiles and quality levels directly against source PNGs.
+ *   <li>Content-addressed via {@code SHA-256(rawImageBytes + mcmetaBytes + effectiveRuleConfig +
+ *       encoderVersion)} with zero GPU-specific state so caches transfer across desktop ({@code
+ *       BC7/BC4}) and mobile ({@code ASTC/EAC}) devices without re-encoding.
+ *   <li>Integrity verified on every read via per-file CRC32 + KTX2 header inspection recorded in a
+ *       single lightweight {@code index.txt}; corrupted {@code .ktx2} files are discarded
+ *       automatically for transparent self-healing re-encode.
+ *   <li>Bounded via content-hash invalidation, launch-generation orphan GC ({@link
+ *       #pruneOrphans(int)}), and explicit {@link #clearCache()}.
  * </ul>
  */
 public final class PackTextureDiskCache {
@@ -69,33 +69,28 @@ public final class PackTextureDiskCache {
             int animFrames,
             byte[] colorKtx2,
             byte[] alphaKtx2,
-            BakedMacroMask macroMask
-    ) {
-    }
+            BakedMacroMask macroMask) {}
 
     /**
-     * Cached entry resolved directly from a compressed-PNG {@code sourceKey} without decoding pixels.
+     * Cached entry resolved directly from a compressed-PNG {@code sourceKey} without decoding
+     * pixels.
      *
      * @param cacheKey content-addressed KTX2 cache key
      * @param isCutout whether the sprite uses cutout alpha profile
-     * @param entry    loaded and CRC32-verified cached KTX2 payload
+     * @param entry loaded and CRC32-verified cached KTX2 payload
      */
-    public record SourceCachedEntry(
-            String cacheKey,
-            boolean isCutout,
-            CachedEntry entry
-    ) {
-    }
+    public record SourceCachedEntry(String cacheKey, boolean isCutout, CachedEntry entry) {}
 
     /**
-     * Lightweight O(1) in-memory {@code index.txt} hit without eagerly reading {@code .ktx2} files from disk.
+     * Lightweight O(1) in-memory {@code index.txt} hit without eagerly reading {@code .ktx2} files
+     * from disk.
      *
-     * @param cacheKey   content-addressed KTX2 cache key
-     * @param width      single animation frame width in texels
-     * @param height     single animation frame height in texels
+     * @param cacheKey content-addressed KTX2 cache key
+     * @param width single animation frame width in texels
+     * @param height single animation frame height in texels
      * @param animFrames animation frame count
-     * @param isCutout   whether the sprite uses cutout alpha profile
-     * @param macroMask  pre-baked 16x16 cutout macro mask
+     * @param isCutout whether the sprite uses cutout alpha profile
+     * @param macroMask pre-baked 16x16 cutout macro mask
      */
     public record SourceIndexHit(
             String cacheKey,
@@ -103,9 +98,7 @@ public final class PackTextureDiskCache {
             int height,
             int animFrames,
             boolean isCutout,
-            BakedMacroMask macroMask
-    ) {
-    }
+            BakedMacroMask macroMask) {}
 
     private record IndexRecord(
             String cacheKey,
@@ -119,16 +112,26 @@ public final class PackTextureDiskCache {
             BakedMacroMask macroMask,
             int lastSeenLaunch,
             Set<String> sourceKeys,
-            boolean isCutout
-    ) {
+            boolean isCutout) {
         IndexRecord {
-            sourceKeys = sourceKeys == null || sourceKeys.isEmpty() ? Set.of() : Set.copyOf(sourceKeys);
+            sourceKeys =
+                    sourceKeys == null || sourceKeys.isEmpty() ? Set.of() : Set.copyOf(sourceKeys);
         }
 
         IndexRecord withLastSeen(int launchGen) {
             return new IndexRecord(
-                    cacheKey, colorRelPath, width, height, animFrames,
-                    colorCrc32, alphaRelPath, alphaCrc32, macroMask, launchGen, sourceKeys, isCutout);
+                    cacheKey,
+                    colorRelPath,
+                    width,
+                    height,
+                    animFrames,
+                    colorCrc32,
+                    alphaRelPath,
+                    alphaCrc32,
+                    macroMask,
+                    launchGen,
+                    sourceKeys,
+                    isCutout);
         }
 
         IndexRecord withAddedSourceKey(String newSourceKey, boolean cutoutFlag) {
@@ -141,8 +144,18 @@ public final class PackTextureDiskCache {
             Set<String> merged = new LinkedHashSet<>(sourceKeys);
             merged.add(newSourceKey);
             return new IndexRecord(
-                    cacheKey, colorRelPath, width, height, animFrames,
-                    colorCrc32, alphaRelPath, alphaCrc32, macroMask, lastSeenLaunch, merged, cutoutFlag);
+                    cacheKey,
+                    colorRelPath,
+                    width,
+                    height,
+                    animFrames,
+                    colorCrc32,
+                    alphaRelPath,
+                    alphaCrc32,
+                    macroMask,
+                    lastSeenLaunch,
+                    merged,
+                    cutoutFlag);
         }
 
         boolean hasAlpha() {
@@ -160,7 +173,8 @@ public final class PackTextureDiskCache {
     private volatile int currentLaunchGeneration;
 
     /**
-     * Opens or initializes a pack-scoped disk cache directory under {@code cacheRoot / sanitized(packScope)}.
+     * Opens or initializes a pack-scoped disk cache directory under {@code cacheRoot /
+     * sanitized(packScope)}.
      *
      * @param cacheRoot root cache directory on disk
      * @param packScope pack/mod-set scope identifier
@@ -185,9 +199,7 @@ public final class PackTextureDiskCache {
         return currentLaunchGeneration;
     }
 
-    /**
-     * Computes the 100% GPU-agnostic 64-character hex SHA-256 cache key for a sprite.
-     */
+    /** Computes the 100% GPU-agnostic 64-character hex SHA-256 cache key for a sprite. */
     public static String computeCacheKey(
             int width,
             int height,
@@ -196,8 +208,7 @@ public final class PackTextureDiskCache {
             byte[] rawImageBytes,
             byte[] mcmetaBytes,
             ResolvedTextureRule effectiveRule,
-            String encoderVersion
-    ) {
+            String encoderVersion) {
         Objects.requireNonNull(rawImageBytes, "rawImageBytes");
         Objects.requireNonNull(effectiveRule, "effectiveRule");
         Objects.requireNonNull(encoderVersion, "encoderVersion");
@@ -214,7 +225,8 @@ public final class PackTextureDiskCache {
 
             byte[] mcmeta = (mcmetaBytes == null) ? new byte[0] : mcmetaBytes;
             updateLengthPrefixed(md, mcmeta);
-            updateLengthPrefixed(md, effectiveRule.canonicalFingerprint().getBytes(StandardCharsets.UTF_8));
+            updateLengthPrefixed(
+                    md, effectiveRule.canonicalFingerprint().getBytes(StandardCharsets.UTF_8));
             updateLengthPrefixed(md, encoderVersion.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(md.digest());
         } catch (NoSuchAlgorithmException e) {
@@ -236,8 +248,7 @@ public final class PackTextureDiskCache {
             byte[] mcmetaBytes,
             ResolvedTextureRule opaqueRule,
             ResolvedTextureRule cutoutRule,
-            String encoderVersion
-    ) {
+            String encoderVersion) {
         Objects.requireNonNull(spriteKey, "spriteKey");
         Objects.requireNonNull(compressedPngBytes, "compressedPngBytes");
         Objects.requireNonNull(opaqueRule, "opaqueRule");
@@ -256,8 +267,10 @@ public final class PackTextureDiskCache {
 
             byte[] mcmeta = (mcmetaBytes == null) ? new byte[0] : mcmetaBytes;
             updateLengthPrefixed(md, mcmeta);
-            updateLengthPrefixed(md, opaqueRule.canonicalFingerprint().getBytes(StandardCharsets.UTF_8));
-            updateLengthPrefixed(md, cutoutRule.canonicalFingerprint().getBytes(StandardCharsets.UTF_8));
+            updateLengthPrefixed(
+                    md, opaqueRule.canonicalFingerprint().getBytes(StandardCharsets.UTF_8));
+            updateLengthPrefixed(
+                    md, cutoutRule.canonicalFingerprint().getBytes(StandardCharsets.UTF_8));
             updateLengthPrefixed(md, encoderVersion.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(md.digest());
         } catch (NoSuchAlgorithmException e) {
@@ -265,7 +278,9 @@ public final class PackTextureDiskCache {
         }
     }
 
-    /** Returns the on-disk color {@code .ktx2} path for a known or hash-addressed {@code cacheKey}. */
+    /**
+     * Returns the on-disk color {@code .ktx2} path for a known or hash-addressed {@code cacheKey}.
+     */
     public Path entryPath(String cacheKey) {
         validateCacheKey(cacheKey);
         IndexRecord rec = indexByKey.get(cacheKey);
@@ -275,21 +290,26 @@ public final class PackTextureDiskCache {
         return resolveSafeRelative(buildColorRelPath(null, cacheKey));
     }
 
-    /** Returns the on-disk color {@code .ktx2} path mirroring {@code spriteKey} with short hash suffix. */
+    /**
+     * Returns the on-disk color {@code .ktx2} path mirroring {@code spriteKey} with short hash
+     * suffix.
+     */
     public Path entryPath(String spriteKey, String cacheKey) {
         validateCacheKey(cacheKey);
         return resolveSafeRelative(buildColorRelPath(spriteKey, cacheKey));
     }
 
-    /** Returns the on-disk standalone alpha {@code _alpha.ktx2} path mirroring {@code spriteKey}. */
+    /**
+     * Returns the on-disk standalone alpha {@code _alpha.ktx2} path mirroring {@code spriteKey}.
+     */
     public Path alphaEntryPath(String spriteKey, String cacheKey) {
         validateCacheKey(cacheKey);
         return resolveSafeRelative(buildAlphaRelPath(spriteKey, cacheKey));
     }
 
     /**
-     * Advances the persistent launch counter for this pack scope so {@link #pruneOrphans(int)}
-     * can accurately identify entries unreferenced across {@code N} launches.
+     * Advances the persistent launch counter for this pack scope so {@link #pruneOrphans(int)} can
+     * accurately identify entries unreferenced across {@code N} launches.
      *
      * @return the new launch generation number
      */
@@ -302,7 +322,10 @@ public final class PackTextureDiskCache {
                     packScopeDir.resolve(GENERATION_FILE),
                     Integer.toString(currentLaunchGeneration).getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
-            LOGGER.warn("Failed to persist cache launch generation in {}: {}", packScopeDir, e.getMessage());
+            LOGGER.warn(
+                    "Failed to persist cache launch generation in {}: {}",
+                    packScopeDir,
+                    e.getMessage());
         }
         return currentLaunchGeneration;
     }
@@ -310,10 +333,14 @@ public final class PackTextureDiskCache {
     /** Marks {@code cacheKey} as referenced during the current launch. */
     public void markUsed(String cacheKey) {
         validateCacheKey(cacheKey);
-        indexByKey.computeIfPresent(cacheKey, (_, rec) -> rec.withLastSeen(currentLaunchGeneration));
+        indexByKey.computeIfPresent(
+                cacheKey, (_, rec) -> rec.withLastSeen(currentLaunchGeneration));
     }
 
-    /** Persists the current in-memory index and launch-usage metadata to disk without pruning entries. */
+    /**
+     * Persists the current in-memory index and launch-usage metadata to disk without pruning
+     * entries.
+     */
     public synchronized void flushManifest() {
         persistIndex();
     }
@@ -334,8 +361,14 @@ public final class PackTextureDiskCache {
             return Optional.empty();
         }
         markUsed(rec.cacheKey());
-        return Optional.of(new SourceIndexHit(
-                rec.cacheKey(), rec.width(), rec.height(), rec.animFrames(), rec.isCutout(), rec.macroMask()));
+        return Optional.of(
+                new SourceIndexHit(
+                        rec.cacheKey(),
+                        rec.width(),
+                        rec.height(),
+                        rec.animFrames(),
+                        rec.isCutout(),
+                        rec.macroMask()));
     }
 
     /**
@@ -368,15 +401,19 @@ public final class PackTextureDiskCache {
         return rec;
     }
 
-    /** Associates a compressed-PNG {@code sourceKey} with an existing cached {@code cacheKey} (unioning aliases). */
+    /**
+     * Associates a compressed-PNG {@code sourceKey} with an existing cached {@code cacheKey}
+     * (unioning aliases).
+     */
     public void bindSourceKey(String cacheKey, String sourceKey, boolean isCutout) {
         if (sourceKey == null || sourceKey.isEmpty()) {
             return;
         }
         validateCacheKey(cacheKey);
         validateCacheKey(sourceKey);
-        IndexRecord updated = indexByKey.computeIfPresent(
-                cacheKey, (_, rec) -> rec.withAddedSourceKey(sourceKey, isCutout));
+        IndexRecord updated =
+                indexByKey.computeIfPresent(
+                        cacheKey, (_, rec) -> rec.withAddedSourceKey(sourceKey, isCutout));
         if (updated != null) {
             cacheKeyBySourceKey.put(sourceKey, cacheKey);
         }
@@ -384,8 +421,8 @@ public final class PackTextureDiskCache {
 
     /**
      * Reads and validates a cached standard {@code .ktx2} entry by {@code (spriteKey, cacheKey)},
-     * verifying per-file CRC32 checksums and KTX2 headers. Corrupted files are deleted automatically
-     * and reported as a cache miss for transparent self-healing re-encode.
+     * verifying per-file CRC32 checksums and KTX2 headers. Corrupted files are deleted
+     * automatically and reported as a cache miss for transparent self-healing re-encode.
      */
     public Optional<CachedEntry> read(String spriteKey, String cacheKey) {
         validateCacheKey(cacheKey);
@@ -408,14 +445,24 @@ public final class PackTextureDiskCache {
                 if (crc32(alphaKtx2) != rec.alphaCrc32()) {
                     throw new IllegalArgumentException("CRC32 mismatch on cached alpha KTX2");
                 }
-                verifyKtx2Dimensions(alphaKtx2, rec.width(), rec.height(), rec.animFrames(), "alpha");
+                verifyKtx2Dimensions(
+                        alphaKtx2, rec.width(), rec.height(), rec.animFrames(), "alpha");
             }
 
             markUsed(cacheKey);
-            return Optional.of(new CachedEntry(
-                    rec.width(), rec.height(), rec.animFrames(), colorKtx2, alphaKtx2, rec.macroMask()));
+            return Optional.of(
+                    new CachedEntry(
+                            rec.width(),
+                            rec.height(),
+                            rec.animFrames(),
+                            colorKtx2,
+                            alphaKtx2,
+                            rec.macroMask()));
         } catch (IllegalArgumentException | IOException e) {
-            LOGGER.warn("Discarding corrupted KTX2 cache entry {}: {}", colorPath.getFileName(), e.getMessage());
+            LOGGER.warn(
+                    "Discarding corrupted KTX2 cache entry {}: {}",
+                    colorPath.getFileName(),
+                    e.getMessage());
             discardCorruptEntry(cacheKey, colorPath, alphaPath);
             return Optional.empty();
         }
@@ -427,8 +474,8 @@ public final class PackTextureDiskCache {
     }
 
     /**
-     * Persists a compiled entry atomically as pure standard {@code .ktx2} file(s) mirroring
-     * {@code spriteKey} (with short hash suffix) and records its CRC32 + metadata in memory.
+     * Persists a compiled entry atomically as pure standard {@code .ktx2} file(s) mirroring {@code
+     * spriteKey} (with short hash suffix) and records its CRC32 + metadata in memory.
      */
     public void write(String spriteKey, String cacheKey, CachedEntry entry) {
         write(spriteKey, cacheKey, "", entry.alphaKtx2() != null, entry);
@@ -443,8 +490,7 @@ public final class PackTextureDiskCache {
             String cacheKey,
             String sourceKey,
             boolean isCutout,
-            CachedEntry entry
-    ) {
+            CachedEntry entry) {
         validateCacheKey(cacheKey);
         String normalizedSourceKey = (sourceKey == null || sourceKey.isEmpty()) ? "" : sourceKey;
         if (!normalizedSourceKey.isEmpty()) {
@@ -456,9 +502,10 @@ public final class PackTextureDiskCache {
 
         String colorRel = buildColorRelPath(spriteKey, cacheKey);
         Path colorPath = resolveSafeRelative(colorRel);
-        String alphaRel = (alphaKtx2 != null && alphaKtx2.length > 0)
-                ? buildAlphaRelPath(spriteKey, cacheKey)
-                : "";
+        String alphaRel =
+                (alphaKtx2 != null && alphaKtx2.length > 0)
+                        ? buildAlphaRelPath(spriteKey, cacheKey)
+                        : "";
         Path alphaPath = alphaRel.isEmpty() ? null : resolveSafeRelative(alphaRel);
 
         try {
@@ -471,24 +518,39 @@ public final class PackTextureDiskCache {
             }
             long colorCrc = crc32(colorKtx2);
             long finalAlphaCrc = alphaCrc;
-            IndexRecord updated = indexByKey.compute(cacheKey, (_, existing) -> {
-                Set<String> mergedSources = new LinkedHashSet<>();
-                if (existing != null && existing.hasSourceKeys()) {
-                    mergedSources.addAll(existing.sourceKeys());
-                }
-                if (!normalizedSourceKey.isEmpty()) {
-                    mergedSources.add(normalizedSourceKey);
-                }
-                return new IndexRecord(
-                        cacheKey, colorRel, entry.width(), entry.height(), entry.animFrames(),
-                        colorCrc, alphaRel, finalAlphaCrc, entry.macroMask(), currentLaunchGeneration,
-                        mergedSources, isCutout);
-            });
+            IndexRecord updated =
+                    indexByKey.compute(
+                            cacheKey,
+                            (_, existing) -> {
+                                Set<String> mergedSources = new LinkedHashSet<>();
+                                if (existing != null && existing.hasSourceKeys()) {
+                                    mergedSources.addAll(existing.sourceKeys());
+                                }
+                                if (!normalizedSourceKey.isEmpty()) {
+                                    mergedSources.add(normalizedSourceKey);
+                                }
+                                return new IndexRecord(
+                                        cacheKey,
+                                        colorRel,
+                                        entry.width(),
+                                        entry.height(),
+                                        entry.animFrames(),
+                                        colorCrc,
+                                        alphaRel,
+                                        finalAlphaCrc,
+                                        entry.macroMask(),
+                                        currentLaunchGeneration,
+                                        mergedSources,
+                                        isCutout);
+                            });
             for (String sk : updated.sourceKeys()) {
                 cacheKeyBySourceKey.put(sk, cacheKey);
             }
         } catch (IOException e) {
-            LOGGER.warn("Failed to write KTX2 cache entry {}: {}", colorPath.getFileName(), e.getMessage());
+            LOGGER.warn(
+                    "Failed to write KTX2 cache entry {}: {}",
+                    colorPath.getFileName(),
+                    e.getMessage());
         }
     }
 
@@ -496,7 +558,8 @@ public final class PackTextureDiskCache {
      * Prunes cached {@code .ktx2} files unreferenced for at least {@code maxUnreferencedLaunches}
      * launches, cleans up stray/legacy {@code .vctex} files, and persists {@code index.txt}.
      *
-     * @param maxUnreferencedLaunches minimum launch age before an unreferenced entry is deleted ({@code >= 1})
+     * @param maxUnreferencedLaunches minimum launch age before an unreferenced entry is deleted
+     *     ({@code >= 1})
      * @return number of pruned sprite entries
      */
     public synchronized int pruneOrphans(int maxUnreferencedLaunches) {
@@ -567,7 +630,8 @@ public final class PackTextureDiskCache {
                 if (Files.isRegularFile(p)) {
                     String name = p.getFileName().toString();
                     boolean isLegacy = name.endsWith(LEGACY_VCTEX_SUFFIX);
-                    boolean isStrayKtx2 = name.endsWith(KTX2_SUFFIX) && !activeFiles.contains(p.normalize());
+                    boolean isStrayKtx2 =
+                            name.endsWith(KTX2_SUFFIX) && !activeFiles.contains(p.normalize());
                     if (isLegacy || isStrayKtx2) {
                         deleteQuietly(p);
                     }
@@ -576,7 +640,8 @@ public final class PackTextureDiskCache {
                 }
             }
         } catch (IOException e) {
-            LOGGER.warn("Failed scanning pack cache directory {}: {}", packScopeDir, e.getMessage());
+            LOGGER.warn(
+                    "Failed scanning pack cache directory {}: {}", packScopeDir, e.getMessage());
         }
     }
 
@@ -593,12 +658,27 @@ public final class PackTextureDiskCache {
         }
     }
 
-    private static void verifyKtx2Dimensions(byte[] ktx2, int width, int height, int animFrames, String kind) {
+    private static void verifyKtx2Dimensions(
+            byte[] ktx2, int width, int height, int animFrames, String kind) {
         Ktx2HeaderInfo info = Ktx2TextureCodec.inspectHeader(ktx2);
-        if (info.baseWidth() != width || info.baseHeight() != height || info.layerCount() != animFrames) {
+        if (info.baseWidth() != width
+                || info.baseHeight() != height
+                || info.layerCount() != animFrames) {
             throw new IllegalArgumentException(
-                    "KTX2 " + kind + " header mismatch: expected " + width + "x" + height + "x" + animFrames
-                            + ", got " + info.baseWidth() + "x" + info.baseHeight() + "x" + info.layerCount());
+                    "KTX2 "
+                            + kind
+                            + " header mismatch: expected "
+                            + width
+                            + "x"
+                            + height
+                            + "x"
+                            + animFrames
+                            + ", got "
+                            + info.baseWidth()
+                            + "x"
+                            + info.baseHeight()
+                            + "x"
+                            + info.layerCount());
         }
     }
 
@@ -606,7 +686,8 @@ public final class PackTextureDiskCache {
         Path genFile = packScopeDir.resolve(GENERATION_FILE);
         if (Files.isRegularFile(genFile)) {
             try {
-                currentLaunchGeneration = Math.max(0, Integer.parseInt(Files.readString(genFile).trim()));
+                currentLaunchGeneration =
+                        Math.max(0, Integer.parseInt(Files.readString(genFile).trim()));
             } catch (IOException | NumberFormatException _) {
                 currentLaunchGeneration = 0;
             }
@@ -629,11 +710,15 @@ public final class PackTextureDiskCache {
                             }
                         }
                     } catch (RuntimeException e) {
-                        LOGGER.warn("Skipping malformed KTX2 cache index line in {}: {}", indexFile, e.getMessage());
+                        LOGGER.warn(
+                                "Skipping malformed KTX2 cache index line in {}: {}",
+                                indexFile,
+                                e.getMessage());
                     }
                 }
             } catch (IOException e) {
-                LOGGER.warn("Ignoring unreadable KTX2 cache index {}: {}", indexFile, e.getMessage());
+                LOGGER.warn(
+                        "Ignoring unreadable KTX2 cache index {}: {}", indexFile, e.getMessage());
             }
         }
     }
@@ -646,25 +731,40 @@ public final class PackTextureDiskCache {
             for (IndexRecord rec : indexByKey.values()) {
                 appendIndexLine(sb, rec);
             }
-            atomicWriteBytes(packScopeDir.resolve(INDEX_FILE), sb.toString().getBytes(StandardCharsets.UTF_8));
+            atomicWriteBytes(
+                    packScopeDir.resolve(INDEX_FILE),
+                    sb.toString().getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
-            LOGGER.warn("Failed to persist KTX2 cache index in {}: {}", packScopeDir, e.getMessage());
+            LOGGER.warn(
+                    "Failed to persist KTX2 cache index in {}: {}", packScopeDir, e.getMessage());
         }
     }
 
     private static void appendIndexLine(StringBuilder sb, IndexRecord rec) {
-        sb.append(rec.cacheKey()).append('\t')
-                .append(rec.colorRelPath()).append('\t')
-                .append(rec.width()).append('\t')
-                .append(rec.height()).append('\t')
-                .append(rec.animFrames()).append('\t')
-                .append(Long.toHexString(rec.colorCrc32())).append('\t')
-                .append(rec.hasAlpha() ? rec.alphaRelPath() : "-").append('\t')
-                .append(rec.hasAlpha() ? Long.toHexString(rec.alphaCrc32()) : "0").append('\t')
-                .append(encodeMacroMask(rec.macroMask())).append('\t')
-                .append(rec.lastSeenLaunch()).append('\t')
-                .append(encodeSourceKeys(rec.sourceKeys())).append('\t')
-                .append(rec.isCutout() ? '1' : '0').append('\n');
+        sb.append(rec.cacheKey())
+                .append('\t')
+                .append(rec.colorRelPath())
+                .append('\t')
+                .append(rec.width())
+                .append('\t')
+                .append(rec.height())
+                .append('\t')
+                .append(rec.animFrames())
+                .append('\t')
+                .append(Long.toHexString(rec.colorCrc32()))
+                .append('\t')
+                .append(rec.hasAlpha() ? rec.alphaRelPath() : "-")
+                .append('\t')
+                .append(rec.hasAlpha() ? Long.toHexString(rec.alphaCrc32()) : "0")
+                .append('\t')
+                .append(encodeMacroMask(rec.macroMask()))
+                .append('\t')
+                .append(rec.lastSeenLaunch())
+                .append('\t')
+                .append(encodeSourceKeys(rec.sourceKeys()))
+                .append('\t')
+                .append(rec.isCutout() ? '1' : '0')
+                .append('\n');
     }
 
     private static String encodeSourceKeys(Set<String> sourceKeys) {
@@ -704,8 +804,18 @@ public final class PackTextureDiskCache {
             isCutout = "1".equals(parts[11]);
         }
         return new IndexRecord(
-                key, colorRel, width, height, animFrames, colorCrc, alphaRel, alphaCrc, mask,
-                lastSeen, sourceKeys, isCutout);
+                key,
+                colorRel,
+                width,
+                height,
+                animFrames,
+                colorCrc,
+                alphaRel,
+                alphaCrc,
+                mask,
+                lastSeen,
+                sourceKeys,
+                isCutout);
     }
 
     private static String encodeMacroMask(BakedMacroMask mask) {
@@ -714,9 +824,12 @@ public final class PackTextureDiskCache {
         }
         int[] words = mask.words();
         StringBuilder sb = new StringBuilder(24 + words.length * 9);
-        sb.append(mask.gridW()).append(',')
-                .append(mask.gridH()).append(',')
-                .append(mask.cellSize()).append(',')
+        sb.append(mask.gridW())
+                .append(',')
+                .append(mask.gridH())
+                .append(',')
+                .append(mask.cellSize())
+                .append(',')
                 .append(mask.maxMipThreshold());
         for (int word : words) {
             sb.append(',').append(Integer.toHexString(word));
@@ -766,7 +879,8 @@ public final class PackTextureDiskCache {
         if (pathPart.endsWith(".png")) {
             pathPart = pathPart.substring(0, pathPart.length() - 4);
         }
-        StringBuilder rel = new StringBuilder(namespace.length() + pathPart.length() + SHORT_HASH_LEN + 4);
+        StringBuilder rel =
+                new StringBuilder(namespace.length() + pathPart.length() + SHORT_HASH_LEN + 4);
         rel.append(sanitizeSegment(namespace));
         String[] segments = pathPart.split("/");
         int appended = 0;
@@ -787,7 +901,8 @@ public final class PackTextureDiskCache {
     private Path resolveSafeRelative(String relPath) {
         Path resolved = packScopeDir.resolve(relPath).normalize();
         if (!resolved.startsWith(packScopeDir)) {
-            throw new IllegalArgumentException("Cache path escapes pack scope directory: " + relPath);
+            throw new IllegalArgumentException(
+                    "Cache path escapes pack scope directory: " + relPath);
         }
         return resolved;
     }
@@ -802,7 +917,11 @@ public final class PackTextureDiskCache {
         Path tmp = target.resolveSibling(target.getFileName() + ".tmp." + UUID.randomUUID());
         Files.write(tmp, bytes);
         try {
-            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            Files.move(
+                    tmp,
+                    target,
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException _) {
             Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
         } finally {
@@ -837,7 +956,8 @@ public final class PackTextureDiskCache {
     private static void validateCacheKey(String cacheKey) {
         Objects.requireNonNull(cacheKey, "cacheKey");
         if (cacheKey.length() != 64) {
-            throw new IllegalArgumentException("Expected 64-char SHA-256 hex cacheKey, got length " + cacheKey.length());
+            throw new IllegalArgumentException(
+                    "Expected 64-char SHA-256 hex cacheKey, got length " + cacheKey.length());
         }
         for (int i = 0; i < 64; i++) {
             char c = cacheKey.charAt(i);
@@ -852,8 +972,12 @@ public final class PackTextureDiskCache {
         StringBuilder sb = new StringBuilder(segment.length());
         for (int i = 0; i < segment.length(); i++) {
             char c = segment.charAt(i);
-            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-                    || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') {
+            if ((c >= 'a' && c <= 'z')
+                    || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9')
+                    || c == '_'
+                    || c == '-'
+                    || c == '.') {
                 sb.append(c);
             } else {
                 sb.append('_');

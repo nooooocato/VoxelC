@@ -1,39 +1,40 @@
 package dev.voxelc.core.simd;
 
-import dev.voxelc.schema.simd.VectorApiSupport;
-
-import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
-import org.junit.jupiter.api.Test;
-
-import java.util.Arrays;
-import java.util.Random;
-
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
+import dev.voxelc.schema.simd.VectorApiSupport;
+import java.util.Arrays;
+import java.util.Random;
+import org.junit.jupiter.api.Test;
+
 /**
  * Verifies that JDK 25 explicit Vector API ({@code jdk.incubator.vector}) is active under test
- * execution and produces bit-exact results matching scalar references across vector-width & tail sizes.
+ * execution and produces bit-exact results matching scalar references across vector-width & tail
+ * sizes.
  */
 final class VectorSimdKernelsTest {
 
     @Test
     void vectorApiModuleIsDetectedAndActive() {
-        assertTrue(VectorApiSupport.isAvailable(),
+        assertTrue(
+                VectorApiSupport.isAvailable(),
                 "jdk.incubator.vector must be available when Gradle passes --add-modules=jdk.incubator.vector");
     }
 
     @Test
     void simdBatchFrustumCullerMatchesScalarReferenceAcrossAllBatchLengths() {
-        float[] planes = new float[]{
-                0.70710678f, 0f, -0.70710678f, 32f,
-                -0.70710678f, 0f, -0.70710678f, 32f,
-                0f, 0.70710678f, -0.70710678f, 32f,
-                0f, -0.70710678f, -0.70710678f, 32f,
-                0f, 0f, -1f, 0f,
-                0f, 0f, 1f, 512f
-        };
+        float[] planes =
+                new float[] {
+                    0.70710678f, 0f, -0.70710678f, 32f,
+                    -0.70710678f, 0f, -0.70710678f, 32f,
+                    0f, 0.70710678f, -0.70710678f, 32f,
+                    0f, -0.70710678f, -0.70710678f, 32f,
+                    0f, 0f, -1f, 0f,
+                    0f, 0f, 1f, 512f
+                };
         double camX = 1_000_008.5;
         double camY = 64.25;
         double camZ = -2_000_004.75;
@@ -65,8 +66,9 @@ final class VectorSimdKernelsTest {
             }
 
             int[] actual = new int[n];
-            int actualCount = SectionFrustumCuller.filterIntersectingBatch(
-                    planes, minX, minY, minZ, slots, n, actual, 0);
+            int actualCount =
+                    SectionFrustumCuller.filterIntersectingBatch(
+                            planes, minX, minY, minZ, slots, n, actual, 0);
 
             assertEquals(expectedCount, actualCount, "Count mismatch for batch size n=" + n);
             assertArrayEquals(

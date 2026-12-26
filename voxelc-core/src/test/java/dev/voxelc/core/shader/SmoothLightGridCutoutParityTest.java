@@ -1,5 +1,7 @@
 package dev.voxelc.core.shader;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
@@ -16,13 +18,12 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
- * Phase 4c ({@code [DEC-20261212-01]}) shader contract test verifying parity for CPU-merged
- * {@code L >= 2} 1D cutout chains using {@code !hasBakedVertexLight + useSmoothLightGrid + u8×u8 tileSpan},
- * preserved {@code oct16} normals on {@code dirHint == 6}, Tier-A {@code getMaterialMacroMaskId(mat)}
- * lookup, and zero {@code raster_translucent} water-detection collision.
+ * Phase 4c ({@code [DEC-20261212-01]}) shader contract test verifying parity for CPU-merged {@code
+ * L >= 2} 1D cutout chains using {@code !hasBakedVertexLight + useSmoothLightGrid + u8×u8
+ * tileSpan}, preserved {@code oct16} normals on {@code dirHint == 6}, Tier-A {@code
+ * getMaterialMacroMaskId(mat)} lookup, and zero {@code raster_translucent} water-detection
+ * collision.
  */
 @Tag("contract")
 final class SmoothLightGridCutoutParityTest {
@@ -42,32 +43,51 @@ final class SmoothLightGridCutoutParityTest {
     }
 
     @Test
-    void shaderContractsSupportMergedSmoothLightGridCutoutChainsWithoutWaterCollision() throws IOException {
+    void shaderContractsSupportMergedSmoothLightGridCutoutChainsWithoutWaterCollision()
+            throws IOException {
         Path shaders = Path.of("src/main/resources/assets/voxelc/shaders");
-        String v2Types = Files.readString(shaders.resolve("common/v2_types.slang"), StandardCharsets.UTF_8);
-        String matEval = Files.readString(shaders.resolve("common/material_eval.slang"), StandardCharsets.UTF_8);
-        String generalShading = Files.readString(shaders.resolve("common/general_shading.slang"), StandardCharsets.UTF_8);
-        String qsg = Files.readString(shaders.resolve("passes/quad_setup_general.slang"), StandardCharsets.UTF_8);
-        String rlc = Files.readString(shaders.resolve("passes/raster_larrabee.slang"), StandardCharsets.UTF_8);
-        String rt = Files.readString(shaders.resolve("passes/raster_translucent.slang"), StandardCharsets.UTF_8);
+        String v2Types =
+                Files.readString(shaders.resolve("common/v2_types.slang"), StandardCharsets.UTF_8);
+        String matEval =
+                Files.readString(
+                        shaders.resolve("common/material_eval.slang"), StandardCharsets.UTF_8);
+        String generalShading =
+                Files.readString(
+                        shaders.resolve("common/general_shading.slang"), StandardCharsets.UTF_8);
+        String qsg =
+                Files.readString(
+                        shaders.resolve("passes/quad_setup_general.slang"), StandardCharsets.UTF_8);
+        String rlc =
+                Files.readString(
+                        shaders.resolve("passes/raster_larrabee.slang"), StandardCharsets.UTF_8);
+        String rt =
+                Files.readString(
+                        shaders.resolve("passes/raster_translucent.slang"), StandardCharsets.UTF_8);
 
-        assertTrue(v2Types.contains("public bool hasGeneralTileRepeat(GeneralQuad q)")
+        assertTrue(
+                v2Types.contains("public bool hasGeneralTileRepeat(GeneralQuad q)")
                         && v2Types.contains("!hasBakedVertexLight(q)")
                         && v2Types.contains("public float2 unpackGeneralTileSpan(GeneralQuad q)"),
                 "v2_types.slang must decode u8 x u8 tileSpan from bakedShadeOrAux when !hasBakedVertexLight");
-        assertTrue(matEval.contains("getMaterialMacroMaskId(materials[getGeneralMaterialId(q)])"),
+        assertTrue(
+                matEval.contains("getMaterialMacroMaskId(materials[getGeneralMaterialId(q)])"),
                 "material_eval.slang must resolve sprite-keyed MacroMask via getMaterialMacroMaskId when !hasBakedVertexLight");
-        assertTrue(qsg.contains("getMaterialMacroMaskId(mat)") && rlc.contains("getMaterialMacroMaskId(mat)"),
+        assertTrue(
+                qsg.contains("getMaterialMacroMaskId(mat)")
+                        && rlc.contains("getMaterialMacroMaskId(mat)"),
                 "quad_setup_general and raster_larrabee must resolve Tier-A MacroMask via getMaterialMacroMaskId(mat)");
-        assertTrue(generalShading.contains("useGeneralSmoothLightGrid(gq)")
+        assertTrue(
+                generalShading.contains("useGeneralSmoothLightGrid(gq)")
                         && generalShading.contains("sampleLightGridGeneralSmooth(")
                         && generalShading.contains("frac(uv * tileSpan)"),
                 "general_shading.slang must sample 3x3 B-spline smooth LightGrid and tile frac(uv * tileSpan)");
-        assertTrue(rt.contains("useGeneralSmoothLightGrid(gq) && !hasBakedVertexLight(gq)")
+        assertTrue(
+                rt.contains("useGeneralSmoothLightGrid(gq) && !hasBakedVertexLight(gq)")
                         && qsg.contains("effectiveLayer == RENDER_LAYER_TRANSLUCENT"),
                 "Only RENDER_LAYER_TRANSLUCENT enters Bin 1 raster_translucent; CUTOUT chains have 0 water collision");
 
-        String probe = """
+        String probe =
+                """
                 module test_phase4c_smooth_cutout_chain;
                 import common.v2_types;
                 import common.material_eval;
@@ -88,9 +108,14 @@ final class SmoothLightGridCutoutParityTest {
                     uOut[tid.x] = float4(tileSpan.x, tileSpan.y, float(maskId), smooth ? float(dirHint) : -1.0);
                 }
                 """;
-        CompiledArtifact spirv = compiler.compile(CompileRequest.inline(
-                "test_phase4c_smooth_cutout_chain", probe, "probeMain",
-                ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        CompiledArtifact spirv =
+                compiler.compile(
+                        CompileRequest.inline(
+                                "test_phase4c_smooth_cutout_chain",
+                                probe,
+                                "probeMain",
+                                ShaderStage.COMPUTE,
+                                ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(spirv.bytecode());
         SpirvTestAssertions.assertStructArrayStride(spirv.bytecode(), "GeneralQuad", 80);
     }

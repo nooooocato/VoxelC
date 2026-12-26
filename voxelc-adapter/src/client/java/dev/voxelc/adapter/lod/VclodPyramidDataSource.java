@@ -114,8 +114,11 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         long gen = readableDataVersion();
         Path dir = diskCache.activeCacheDir();
         VclodSuperNodePageCache.CachedSuperNodePage page;
-        if (shift == lastDeltaShift && px == lastDeltaPx && pz == lastDeltaPz
-                && gen == lastDeltaGen && dir == lastDeltaCacheDir) {
+        if (shift == lastDeltaShift
+                && px == lastDeltaPx
+                && pz == lastDeltaPz
+                && gen == lastDeltaGen
+                && dir == lastDeltaCacheDir) {
             page = lastDeltaPage;
         } else {
             page = diskCache.getCachedSuperNodePage(shift, px, pz);
@@ -126,7 +129,10 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
             lastDeltaCacheDir = dir;
             lastDeltaPage = page;
         }
-        return page != null ? page.maxColumnDeltaPacked(PackedNodeKey.nx(canonical), PackedNodeKey.nz(canonical)) : 0;
+        return page != null
+                ? page.maxColumnDeltaPacked(
+                        PackedNodeKey.nx(canonical), PackedNodeKey.nz(canonical))
+                : 0;
     }
 
     @Override
@@ -180,7 +186,8 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         if (!diskCache.mightHaveNonEmptyNy(shift, px, pz, PackedNodeKey.ny(canonical))) {
             return false;
         }
-        if (!diskCache.isSuperNodePageLoaded(shift, px, pz) && diskCache.hasPyramidPage(shift, px, pz)) {
+        if (!diskCache.isSuperNodePageLoaded(shift, px, pz)
+                && diskCache.hasPyramidPage(shift, px, pz)) {
             diskCache.requestAsyncSuperNodePageLoad(shift, px, pz);
             return true;
         }
@@ -209,7 +216,8 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
     }
 
     @Override
-    public boolean hasAnyLod1InColumnYRange(int sx, int sz, int minSyInclusive, int maxSyExclusive) {
+    public boolean hasAnyLod1InColumnYRange(
+            int sx, int sz, int minSyInclusive, int maxSyExclusive) {
         int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
         int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
         if (!diskCache.isLod1RegionLoadedInRam(rx, rz)) {
@@ -272,7 +280,8 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         }
         int px = PackedNodeKey.originSectionX(superCanon) >> 4;
         int pz = PackedNodeKey.originSectionZ(superCanon) >> 4;
-        VclodSuperNodePageCache.CachedSuperNodePage page = diskCache.getCachedSuperNodePage(shift, px, pz);
+        VclodSuperNodePageCache.CachedSuperNodePage page =
+                diskCache.getCachedSuperNodePage(shift, px, pz);
         if (page == null) {
             return false;
         }
@@ -303,12 +312,17 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
             int sy = PackedNodeKey.originSectionY(canonical);
             if (!diskCache.isLod1RegionLoadedInRam(rx, rz)) {
                 requestAsyncLod1RegionLoadOnce(rx, rz);
-                VclodSuperNodePageCache.IndexedSuperNode ancestor = findNearestCachedAncestorIndexed(canonical);
+                VclodSuperNodePageCache.IndexedSuperNode ancestor =
+                        findNearestCachedAncestorIndexed(canonical);
                 if (ancestor != null) {
                     return ClipDerivedChildBuilder.hasClippedQuadsInChildBounds(
-                            ancestor.entry(), ancestor.subCellMask64(), ancestor.exactCellMask4096(), canonical);
+                            ancestor.entry(),
+                            ancestor.subCellMask64(),
+                            ancestor.exactCellMask4096(),
+                            canonical);
                 }
-                return diskCache.mightHaveNonEmptyNy(PackedNodeKey.MAX_NODE_SHIFT, sx >> 4, sz >> 4, sy >> 4);
+                return diskCache.mightHaveNonEmptyNy(
+                        PackedNodeKey.MAX_NODE_SHIFT, sx >> 4, sz >> 4, sy >> 4);
             }
             if (diskCache.mayHaveRenderableLod1SectionInRam(sx, sy, sz)) {
                 if (sy >= -4 && sy < 60) {
@@ -320,19 +334,28 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
                 }
             }
             if (diskCache.hasLoadedColumnData(sx, sz)) {
-                // Column (sx, sz) already has native L1 sections baked in RAM; this specific sy slice
+                // Column (sx, sz) already has native L1 sections baked in RAM; this specific sy
+                // slice
                 // has 0 native L1 quads (e.g., enclosed underground rock or sky air) and must NOT
-                // synthesize a redundant LOD 2 DERIVED child that creates same-column mixed LOD patchwork.
+                // synthesize a redundant LOD 2 DERIVED child that creates same-column mixed LOD
+                // patchwork.
                 return false;
             }
-            // Region is loaded in RAM, yet column (sx, sz) has zero native L1 data (e.g., unbaked RD-edge
-            // corner outside live Euclidean radius): fall back to cached/persisted ancestor super-node so
-            // CutSetMaskSolver can synthesize a DERIVED child via ClipDerivedChildBuilder (while skipping
+            // Region is loaded in RAM, yet column (sx, sz) has zero native L1 data (e.g., unbaked
+            // RD-edge
+            // corner outside live Euclidean radius): fall back to cached/persisted ancestor
+            // super-node so
+            // CutSetMaskSolver can synthesize a DERIVED child via ClipDerivedChildBuilder (while
+            // skipping
             // empty sky/bedrock sections whose bounds contain zero ancestor quads).
-            VclodSuperNodePageCache.IndexedSuperNode ancestor = findNearestCachedAncestorIndexed(canonical);
+            VclodSuperNodePageCache.IndexedSuperNode ancestor =
+                    findNearestCachedAncestorIndexed(canonical);
             if (ancestor != null) {
                 return ClipDerivedChildBuilder.hasClippedQuadsInChildBounds(
-                        ancestor.entry(), ancestor.subCellMask64(), ancestor.exactCellMask4096(), canonical);
+                        ancestor.entry(),
+                        ancestor.subCellMask64(),
+                        ancestor.exactCellMask4096(),
+                        canonical);
             }
             int px = sx >> 4;
             int pz = sz >> 4;
@@ -340,7 +363,8 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
                 if (!diskCache.mightHaveNonEmptyNy(pShift, px, pz, sy >> pShift)) {
                     continue;
                 }
-                if (!diskCache.isSuperNodePageLoaded(pShift, px, pz) && diskCache.hasPyramidPage(pShift, px, pz)) {
+                if (!diskCache.isSuperNodePageLoaded(pShift, px, pz)
+                        && diskCache.hasPyramidPage(pShift, px, pz)) {
                     diskCache.requestAsyncSuperNodePageLoad(pShift, px, pz);
                     return true;
                 }
@@ -357,9 +381,14 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
                 diskCache.requestAsyncSuperNodePageLoad(shift, px, pz);
                 return true;
             }
-            VclodSuperNodePageCache.IndexedSuperNode ancestor = findNearestCachedAncestorIndexed(canonical);
-            return ancestor != null && ClipDerivedChildBuilder.hasClippedQuadsInChildBounds(
-                    ancestor.entry(), ancestor.subCellMask64(), ancestor.exactCellMask4096(), canonical);
+            VclodSuperNodePageCache.IndexedSuperNode ancestor =
+                    findNearestCachedAncestorIndexed(canonical);
+            return ancestor != null
+                    && ClipDerivedChildBuilder.hasClippedQuadsInChildBounds(
+                            ancestor.entry(),
+                            ancestor.subCellMask64(),
+                            ancestor.exactCellMask4096(),
+                            canonical);
         }
         if (!diskCache.mightHaveNonEmptyNy(shift, px, pz, PackedNodeKey.ny(canonical))) {
             return false;
@@ -368,18 +397,22 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         return entry != null && hasRenderableQuads(entry);
     }
 
-    /** Looks up a RAM-resident {@code L1} section entry using strictly canonical (tier-stripped) keys. */
+    /**
+     * Looks up a RAM-resident {@code L1} section entry using strictly canonical (tier-stripped)
+     * keys.
+     */
     public VclodCodec.RegionEntry findLod1EntryInRam(long canonicalOrTieredKey) {
         long canonical = PackedNodeKey.stripTier(canonicalOrTieredKey);
         return diskCache.findSectionInRam(canonical, (byte) 1);
     }
 
     /**
-     * Looks up a RAM-resident {@code L1} entry ready for GPU upload: when {@code allowFine1m == false},
-     * prefers the background pre-folded {@code 2m} cache so the Render Thread never runs synchronous
-     * {@code foldSingleFine1mTo2m} Porter-Duff rollup + meshing.
+     * Looks up a RAM-resident {@code L1} entry ready for GPU upload: when {@code allowFine1m ==
+     * false}, prefers the background pre-folded {@code 2m} cache so the Render Thread never runs
+     * synchronous {@code foldSingleFine1mTo2m} Porter-Duff rollup + meshing.
      */
-    public VclodCodec.RegionEntry findLod1EntryForUpload(long canonicalOrTieredKey, boolean allowFine1m) {
+    public VclodCodec.RegionEntry findLod1EntryForUpload(
+            long canonicalOrTieredKey, boolean allowFine1m) {
         long canonical = PackedNodeKey.stripTier(canonicalOrTieredKey);
         if (!allowFine1m) {
             VclodCodec.RegionEntry prefolded = diskCache.findFolded2mSectionInRam(canonical);
@@ -390,8 +423,11 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         return diskCache.findSectionInRam(canonical, (byte) 1);
     }
 
-    /** Looks up a RAM-resident super-node page entry using strictly canonical (tier-stripped) keys. */
-    public VclodV5Codec.PageNodeEntry findSuperNodeEntry(long canonicalOrTieredKey, boolean triggerAsyncLoad) {
+    /**
+     * Looks up a RAM-resident super-node page entry using strictly canonical (tier-stripped) keys.
+     */
+    public VclodV5Codec.PageNodeEntry findSuperNodeEntry(
+            long canonicalOrTieredKey, boolean triggerAsyncLoad) {
         long canonical = PackedNodeKey.stripTier(canonicalOrTieredKey);
         int shift = PackedNodeKey.nodeShift(canonical);
         if (shift <= 0) {
@@ -402,7 +438,8 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         if (!diskCache.mightHaveNonEmptyNy(shift, px, pz, PackedNodeKey.ny(canonical))) {
             return null;
         }
-        VclodSuperNodePageCache.CachedSuperNodePage page = diskCache.getCachedSuperNodePage(shift, px, pz);
+        VclodSuperNodePageCache.CachedSuperNodePage page =
+                diskCache.getCachedSuperNodePage(shift, px, pz);
         if (page == null) {
             if (triggerAsyncLoad && diskCache.hasPyramidPage(shift, px, pz)) {
                 diskCache.requestAsyncSuperNodePageLoad(shift, px, pz);
@@ -412,7 +449,10 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         return page.findEntry(canonical);
     }
 
-    /** Walks coarser ancestors in RAM to locate a parent {@link VclodV5Codec.PageNodeEntry} for Clip-Derived synthesis. */
+    /**
+     * Walks coarser ancestors in RAM to locate a parent {@link VclodV5Codec.PageNodeEntry} for
+     * Clip-Derived synthesis.
+     */
     public VclodV5Codec.PageNodeEntry findNearestCachedAncestorEntry(long childKey) {
         VclodSuperNodePageCache.IndexedSuperNode idx = findNearestCachedAncestorIndexed(childKey);
         return idx != null ? idx.entry() : null;
@@ -421,7 +461,10 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
     private void requestAsyncLod1RegionLoadOnce(int rx, int rz) {
         long gen = readableDataVersion();
         Path dir = diskCache.activeCacheDir();
-        if (rx == lastLod1LoadRx && rz == lastLod1LoadRz && gen == lastLod1LoadGen && dir == lastLod1LoadDir) {
+        if (rx == lastLod1LoadRx
+                && rz == lastLod1LoadRz
+                && gen == lastLod1LoadGen
+                && dir == lastLod1LoadDir) {
             return;
         }
         lastLod1LoadRx = rx;
@@ -431,7 +474,8 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         diskCache.requestAsyncLod1RegionLoad(rx, rz);
     }
 
-    private VclodSuperNodePageCache.IndexedSuperNode findNearestCachedAncestorIndexed(long childKey) {
+    private VclodSuperNodePageCache.IndexedSuperNode findNearestCachedAncestorIndexed(
+            long childKey) {
         long canonical = PackedNodeKey.stripTier(childKey);
         int childShift = PackedNodeKey.nodeShift(canonical);
         int ox = PackedNodeKey.originSectionX(canonical);
@@ -450,7 +494,8 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         int px = ox >> 4;
         int pz = oz >> 4;
         for (int pShift = startShift; pShift <= PackedNodeKey.MAX_NODE_SHIFT; pShift++) {
-            VclodSuperNodePageCache.CachedSuperNodePage page = diskCache.getCachedSuperNodePage(pShift, px, pz);
+            VclodSuperNodePageCache.CachedSuperNodePage page =
+                    diskCache.getCachedSuperNodePage(pShift, px, pz);
             if (page == null) {
                 continue;
             }
@@ -469,8 +514,12 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         return null;
     }
 
-    /** Returns the pre-packed super-node entry when the UV epoch is still current, else {@code null}. */
-    public VclodSuperNodePageCache.PrepackedSuperNode findPrepackedSuperNode(long canonicalOrTieredKey) {
+    /**
+     * Returns the pre-packed super-node entry when the UV epoch is still current, else {@code
+     * null}.
+     */
+    public VclodSuperNodePageCache.PrepackedSuperNode findPrepackedSuperNode(
+            long canonicalOrTieredKey) {
         long canonical = PackedNodeKey.stripTier(canonicalOrTieredKey);
         int shift = PackedNodeKey.nodeShift(canonical);
         if (shift <= 0) {
@@ -481,7 +530,8 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         if (!diskCache.mightHaveNonEmptyNy(shift, px, pz, PackedNodeKey.ny(canonical))) {
             return null;
         }
-        VclodSuperNodePageCache.CachedSuperNodePage page = diskCache.getCachedSuperNodePage(shift, px, pz);
+        VclodSuperNodePageCache.CachedSuperNodePage page =
+                diskCache.getCachedSuperNodePage(shift, px, pz);
         if (page == null || page.uvEpoch() != diskCache.materialUvEpoch()) {
             return null;
         }

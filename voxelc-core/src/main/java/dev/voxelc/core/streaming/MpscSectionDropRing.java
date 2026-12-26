@@ -7,14 +7,18 @@ import java.util.concurrent.atomic.AtomicLongArray;
 
 /**
  * Wait-free/lock-free Vyukov bounded MPSC primitive ring with unbounded overflow fallback for
- * cross-thread worker drop and {@code octantFullOpaque8} publication events into
- * {@link WorldSectionResidencyTable}.
+ * cross-thread worker drop and {@code octantFullOpaque8} publication events into {@link
+ * WorldSectionResidencyTable}.
  */
 public final class MpscSectionDropRing {
 
     /** Event kind indicating an in-flight worker drop/prune returning the node to {@code DIRTY}. */
     public static final byte EVENT_DROP = 0;
-    /** Event kind publishing an extracted 8-bit {@code octantFullOpaque8} mask for face-neighbor dirtying. */
+
+    /**
+     * Event kind publishing an extracted 8-bit {@code octantFullOpaque8} mask for face-neighbor
+     * dirtying.
+     */
     public static final byte EVENT_OCTANT_OPAQUE = 1;
 
     private static final int CAPACITY = 8192;
@@ -32,7 +36,8 @@ public final class MpscSectionDropRing {
         void accept(byte kind, long nodeKey, long epoch, long generation, int payload);
     }
 
-    private record OverflowEvent(byte kind, long nodeKey, long epoch, long generation, int payload) {}
+    private record OverflowEvent(
+            byte kind, long nodeKey, long epoch, long generation, int payload) {}
 
     private final AtomicLong tail = new AtomicLong(0L);
     private final AtomicLongArray seq = new AtomicLongArray(CAPACITY);
@@ -56,14 +61,17 @@ public final class MpscSectionDropRing {
         enqueue(EVENT_DROP, nodeKey, epoch, 0L, restoredFlags);
     }
 
-    /** Publishes an extracted 8-bit {@code octantFullOpaque8} mask guarded by {@code (epoch, generation)}. */
+    /**
+     * Publishes an extracted 8-bit {@code octantFullOpaque8} mask guarded by {@code (epoch,
+     * generation)}.
+     */
     public boolean offerOctantOpaque(long nodeKey, long epoch, long generation, byte octantMask8) {
         enqueue(EVENT_OCTANT_OPAQUE, nodeKey, epoch, generation, octantMask8 & 0xFF);
         return true;
     }
 
     private void enqueue(byte kind, long nodeKey, long epoch, long generation, int payload) {
-        for (;;) {
+        for (; ; ) {
             long s = tail.get();
             int pos = (int) (s & MASK);
             long diff = seq.getAcquire(pos) - s;
@@ -85,7 +93,9 @@ public final class MpscSectionDropRing {
         }
     }
 
-    /** Lock-free single-consumer O(1) empty check so callers skip drain setup when no events exist. */
+    /**
+     * Lock-free single-consumer O(1) empty check so callers skip drain setup when no events exist.
+     */
     public boolean hasPending() {
         long h = head;
         int pos = (int) (h & MASK);
@@ -104,7 +114,7 @@ public final class MpscSectionDropRing {
     /** Drains all queued worker events sequentially on the Render Thread. */
     public int drainEvents(EventConsumer consumer) {
         int drained = 0;
-        for (;;) {
+        for (; ; ) {
             long h = head;
             int pos = (int) (h & MASK);
             if (seq.getAcquire(pos) != h + 1L) {

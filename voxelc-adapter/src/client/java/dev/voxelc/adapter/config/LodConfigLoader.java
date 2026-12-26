@@ -20,47 +20,54 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Two-tier data-driven LOD configuration loader ({@code [DEC-20261212-01]} FR-4):
+ *
  * <ul>
- *   <li>Tier 1: Resource-pack {@code assets/<ns>/voxelc/stream1_lod.json} + {@code #voxelc:*} tags.</li>
+ *   <li>Tier 1: Resource-pack {@code assets/<ns>/voxelc/stream1_lod.json} + {@code #voxelc:*} tags.
  *   <li>Tier 2: User/curator cold-reload {@code config/voxelc/lod_policy.json} validated through
- *       {@link LodPolicyCompiler} (enforcing {@code K3b} frontier ordering).</li>
+ *       {@link LodPolicyCompiler} (enforcing {@code K3b} frontier ordering).
  * </ul>
  */
 public final class LodConfigLoader {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("VoxelC-LodConfig");
+
     /** Resource-pack path suffix under {@code assets/<ns>/}. */
     public static final String STREAM1_LOD_RESOURCE_PATH = "voxelc/stream1_lod.json";
 
-    private LodConfigLoader() {
-    }
+    private LodConfigLoader() {}
 
     /**
-     * Loads and merges all Tier-1 {@code assets/<ns>/voxelc/stream1_lod.json} overlays from
-     * {@code resourceManager}, then applies Tier-2 {@link CompiledLodPolicyTable} invariants.
+     * Loads and merges all Tier-1 {@code assets/<ns>/voxelc/stream1_lod.json} overlays from {@code
+     * resourceManager}, then applies Tier-2 {@link CompiledLodPolicyTable} invariants.
      */
     public static Stream1LodConfig loadStream1Config(
-            ResourceManager resourceManager,
-            CompiledLodPolicyTable policyTable) {
+            ResourceManager resourceManager, CompiledLodPolicyTable policyTable) {
         Stream1LodConfig.Builder builder = Stream1LodConfig.builder();
         if (resourceManager != null) {
             try {
-                Map<Identifier, Resource> resources = resourceManager.listResources(
-                        "voxelc",
-                        id -> id != null && id.getPath().equals(STREAM1_LOD_RESOURCE_PATH));
+                Map<Identifier, Resource> resources =
+                        resourceManager.listResources(
+                                "voxelc",
+                                id -> id != null && id.getPath().equals(STREAM1_LOD_RESOURCE_PATH));
                 for (Map.Entry<Identifier, Resource> entry : resources.entrySet()) {
-                    try (var reader = new InputStreamReader(entry.getValue().open(), StandardCharsets.UTF_8)) {
+                    try (var reader =
+                            new InputStreamReader(
+                                    entry.getValue().open(), StandardCharsets.UTF_8)) {
                         JsonElement el = JsonParser.parseReader(reader);
                         if (el != null && el.isJsonObject()) {
                             applyStream1JsonObject(el.getAsJsonObject(), builder);
                         }
                     } catch (Exception ex) {
-                        LOGGER.warn("VoxelC ignored invalid Stream-1 LOD config {}: {}",
-                                entry.getKey(), ex.getMessage());
+                        LOGGER.warn(
+                                "VoxelC ignored invalid Stream-1 LOD config {}: {}",
+                                entry.getKey(),
+                                ex.getMessage());
                     }
                 }
             } catch (Exception ex) {
-                LOGGER.warn("VoxelC failed to enumerate resource-pack stream1_lod.json files: {}", ex.getMessage());
+                LOGGER.warn(
+                        "VoxelC failed to enumerate resource-pack stream1_lod.json files: {}",
+                        ex.getMessage());
             }
         }
         applyPolicyTableOverrides(policyTable, builder);
@@ -68,10 +75,11 @@ public final class LodConfigLoader {
     }
 
     /**
-     * Parses a Tier-1 {@code stream1_lod.json} document and fuses it with an optional Tier-2
-     * {@link CompiledLodPolicyTable} (pure headless entry point for tests and offline tools).
+     * Parses a Tier-1 {@code stream1_lod.json} document and fuses it with an optional Tier-2 {@link
+     * CompiledLodPolicyTable} (pure headless entry point for tests and offline tools).
      */
-    public static Stream1LodConfig parseStream1Json(String rawJson, CompiledLodPolicyTable policyTable) {
+    public static Stream1LodConfig parseStream1Json(
+            String rawJson, CompiledLodPolicyTable policyTable) {
         Stream1LodConfig.Builder builder = Stream1LodConfig.builder();
         if (rawJson != null && !rawJson.isBlank()) {
             try {
@@ -87,7 +95,10 @@ public final class LodConfigLoader {
         return builder.build();
     }
 
-    /** Loads Tier-2 {@code config/voxelc/lod_policy.json} via {@link GsonConfigStore} and {@link LodPolicyCompiler}. */
+    /**
+     * Loads Tier-2 {@code config/voxelc/lod_policy.json} via {@link GsonConfigStore} and {@link
+     * LodPolicyCompiler}.
+     */
     public static LodPolicyCompiler.CompileResult loadPolicyFile(
             Path policyPath, int vanillaRdChunks, boolean isCeilingDimension) {
         return GsonConfigStore.loadLodPolicy(policyPath, vanillaRdChunks, isCeilingDimension);
@@ -109,19 +120,34 @@ public final class LodConfigLoader {
     private static void applyStream1JsonObject(JsonObject root, Stream1LodConfig.Builder builder) {
         if (root.has("vineMode") && root.get("vineMode").isJsonPrimitive()) {
             String rawMode = root.get("vineMode").getAsString().trim().toUpperCase(Locale.ROOT);
-            if ("V2".equals(rawMode) || "V2_WHOLE_STRAND".equals(rawMode) || "WHOLE_STRAND".equals(rawMode)) {
+            if ("V2".equals(rawMode)
+                    || "V2_WHOLE_STRAND".equals(rawMode)
+                    || "WHOLE_STRAND".equals(rawMode)) {
                 builder.vineRetractionMode(Stream1LodConfig.VineRetractionMode.V2_WHOLE_STRAND);
-            } else if ("V1".equals(rawMode) || "V1_ANCHOR_RETRACT".equals(rawMode) || "ANCHOR_RETRACT".equals(rawMode)) {
+            } else if ("V1".equals(rawMode)
+                    || "V1_ANCHOR_RETRACT".equals(rawMode)
+                    || "ANCHOR_RETRACT".equals(rawMode)) {
                 builder.vineRetractionMode(Stream1LodConfig.VineRetractionMode.V1_ANCHOR_RETRACT);
-            } else if ("MERGE".equals(rawMode) || "MERGE_TILING".equals(rawMode) || "PHASE4C_MERGE_TILING".equals(rawMode)) {
-                builder.vineRetractionMode(Stream1LodConfig.VineRetractionMode.PHASE4C_MERGE_TILING);
+            } else if ("MERGE".equals(rawMode)
+                    || "MERGE_TILING".equals(rawMode)
+                    || "PHASE4C_MERGE_TILING".equals(rawMode)) {
+                builder.vineRetractionMode(
+                        Stream1LodConfig.VineRetractionMode.PHASE4C_MERGE_TILING);
             }
         }
         readOptionalFloat(root, "vineChainMeters", builder::vineChainMeters);
         readOptionalFloat(root, "crossSecondaryMeters", builder::crossSecondaryMeters);
         if (root.has("cropPrimaryMeters") || root.has("cropSecondaryMeters")) {
-            float p = readFloatOr(root, "cropPrimaryMeters", Stream1LodConfig.DEFAULTS.cropPrimaryMeters());
-            float s = readFloatOr(root, "cropSecondaryMeters", Stream1LodConfig.DEFAULTS.cropSecondaryMeters());
+            float p =
+                    readFloatOr(
+                            root,
+                            "cropPrimaryMeters",
+                            Stream1LodConfig.DEFAULTS.cropPrimaryMeters());
+            float s =
+                    readFloatOr(
+                            root,
+                            "cropSecondaryMeters",
+                            Stream1LodConfig.DEFAULTS.cropSecondaryMeters());
             builder.cropMeters(p, s);
         }
         readOptionalFloat(root, "fireOuterMeters", builder::fireOuterMeters);
@@ -154,16 +180,20 @@ public final class LodConfigLoader {
             }
         }
         if (root.has("blockSurvivalMeters") && root.get("blockSurvivalMeters").isJsonObject()) {
-            for (Map.Entry<String, JsonElement> e : root.getAsJsonObject("blockSurvivalMeters").entrySet()) {
-                if (e.getValue() != null && e.getValue().isJsonPrimitive()
+            for (Map.Entry<String, JsonElement> e :
+                    root.getAsJsonObject("blockSurvivalMeters").entrySet()) {
+                if (e.getValue() != null
+                        && e.getValue().isJsonPrimitive()
                         && e.getValue().getAsJsonPrimitive().isNumber()) {
                     builder.putBlockSurvivalOverride(e.getKey(), e.getValue().getAsFloat());
                 }
             }
         }
         if (root.has("tagSurvivalMeters") && root.get("tagSurvivalMeters").isJsonObject()) {
-            for (Map.Entry<String, JsonElement> e : root.getAsJsonObject("tagSurvivalMeters").entrySet()) {
-                if (e.getValue() != null && e.getValue().isJsonPrimitive()
+            for (Map.Entry<String, JsonElement> e :
+                    root.getAsJsonObject("tagSurvivalMeters").entrySet()) {
+                if (e.getValue() != null
+                        && e.getValue().isJsonPrimitive()
                         && e.getValue().getAsJsonPrimitive().isNumber()) {
                     builder.putTagSurvivalOverride(e.getKey(), e.getValue().getAsFloat());
                 }
@@ -177,13 +207,17 @@ public final class LodConfigLoader {
     }
 
     private static void readOptionalFloat(JsonObject root, String key, FloatConsumer sink) {
-        if (root.has(key) && root.get(key).isJsonPrimitive() && root.get(key).getAsJsonPrimitive().isNumber()) {
+        if (root.has(key)
+                && root.get(key).isJsonPrimitive()
+                && root.get(key).getAsJsonPrimitive().isNumber()) {
             sink.accept(root.get(key).getAsFloat());
         }
     }
 
     private static float readFloatOr(JsonObject root, String key, float fallback) {
-        if (root.has(key) && root.get(key).isJsonPrimitive() && root.get(key).getAsJsonPrimitive().isNumber()) {
+        if (root.has(key)
+                && root.get(key).isJsonPrimitive()
+                && root.get(key).getAsJsonPrimitive().isNumber()) {
             return root.get(key).getAsFloat();
         }
         return fallback;

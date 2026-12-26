@@ -1,26 +1,27 @@
 package dev.voxelc.debug.fabric;
 
-import dev.voxelc.debug.core.flight.FlightTrack;
-import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-
-import java.nio.file.Path;
-import java.util.List;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.voxelc.debug.core.flight.FlightTrack;
+import java.nio.file.Path;
+import java.util.List;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 @Tag("fast")
 final class FlightRecorderTest {
 
     @Test
-    void passiveTickSamplingRespects20HzIntervalBoundedRingAndSavesJson(@TempDir Path flightsDir) throws Exception {
+    void passiveTickSamplingRespects20HzIntervalBoundedRingAndSavesJson(@TempDir Path flightsDir)
+            throws Exception {
         FlightRecorder recorder = new FlightRecorder();
         assertFalse(recorder.isRecording());
 
-        String startMsg = recorder.start("cold_frontier", "voxelc_autotest_terrain", "terrain", 1_000L);
+        String startMsg =
+                recorder.start("cold_frontier", "voxelc_autotest_terrain", "terrain", 1_000L);
         assertTrue(startMsg.contains("cold_frontier"), startMsg);
         assertTrue(recorder.isRecording());
 

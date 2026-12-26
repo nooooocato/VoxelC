@@ -3,7 +3,6 @@ package dev.voxelc.agent.inspector.automation;
 import com.sun.net.httpserver.HttpExchange;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.automation.AutomationHostBridge;
-
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -26,14 +25,16 @@ public final class AutomationHttpRouter {
 
     /** Route-scoped body size cap for automation POST payloads (256 KiB). */
     public static final int MAX_AUTOMATION_BODY_BYTES = 262_144;
+
     /** Default async execution timeout for automation routes (45 seconds). */
     public static final long DEFAULT_AUTOMATION_TIMEOUT_MS = 45_000L;
+
     private static final long MIN_CONFIGURABLE_TIMEOUT_MS = 30_000L;
     private static final long MAX_CONFIGURABLE_TIMEOUT_MS = 60_000L;
-    private static final Pattern STRICT_JSON_NUMBER = Pattern.compile("-?(?:0|[1-9]\\d*)(?:\\.\\d+)?");
+    private static final Pattern STRICT_JSON_NUMBER =
+            Pattern.compile("-?(?:0|[1-9]\\d*)(?:\\.\\d+)?");
 
-    private AutomationHttpRouter() {
-    }
+    private AutomationHttpRouter() {}
 
     /** Attempts to handle an automation, capture, or pixel-inspect HTTP route. */
     public static boolean tryHandle(HttpExchange ex, String path, String method) throws Exception {
@@ -53,11 +54,13 @@ public final class AutomationHttpRouter {
                 yield true;
             }
             case "/api/automation/await-steady" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_AWAIT_STEADY_FRAME, defaultTimeout);
+                handleAsyncPost(
+                        ex, method, AutomationHostBridge.ACTION_AWAIT_STEADY_FRAME, defaultTimeout);
                 yield true;
             }
             case "/api/automation/reload" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_RELOAD_SHADERS, defaultTimeout);
+                handleAsyncPost(
+                        ex, method, AutomationHostBridge.ACTION_RELOAD_SHADERS, defaultTimeout);
                 yield true;
             }
             case "/api/automation/pose" -> {
@@ -73,7 +76,8 @@ public final class AutomationHttpRouter {
                 yield true;
             }
             case "/api/automation/world-action" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_WORLD_ACTION, defaultTimeout);
+                handleAsyncPost(
+                        ex, method, AutomationHostBridge.ACTION_WORLD_ACTION, defaultTimeout);
                 yield true;
             }
             case "/api/automation/bookmarks" -> {
@@ -81,7 +85,8 @@ public final class AutomationHttpRouter {
                 yield true;
             }
             case "/api/capture/probe" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_CAPTURE_PROBE, captureTimeout);
+                handleAsyncPost(
+                        ex, method, AutomationHostBridge.ACTION_CAPTURE_PROBE, captureTimeout);
                 yield true;
             }
             case "/api/automation/testbench" -> {
@@ -93,51 +98,70 @@ public final class AutomationHttpRouter {
                 yield true;
             }
             case "/api/capture/run" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_CAPTURE_RUN, captureTimeout);
+                handleAsyncPost(
+                        ex, method, AutomationHostBridge.ACTION_CAPTURE_RUN, captureTimeout);
                 yield true;
             }
             case "/api/capture/repro" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_CAPTURE_REPRO, captureTimeout);
+                handleAsyncPost(
+                        ex, method, AutomationHostBridge.ACTION_CAPTURE_REPRO, captureTimeout);
                 yield true;
             }
             case "/api/inspect/pixel" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_INSPECT_PIXEL, defaultTimeout);
+                handleAsyncPost(
+                        ex, method, AutomationHostBridge.ACTION_INSPECT_PIXEL, defaultTimeout);
                 yield true;
             }
             case "/api/inspect/frame-audit" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_INSPECT_FRAME_AUDIT, captureTimeout);
+                handleAsyncPost(
+                        ex,
+                        method,
+                        AutomationHostBridge.ACTION_INSPECT_FRAME_AUDIT,
+                        captureTimeout);
                 yield true;
             }
             case "/api/inspect/column" -> {
-                handleAsyncGetOrPost(ex, method, AutomationHostBridge.ACTION_INSPECT_COLUMN, defaultTimeout);
+                handleAsyncGetOrPost(
+                        ex, method, AutomationHostBridge.ACTION_INSPECT_COLUMN, defaultTimeout);
                 yield true;
             }
             case "/api/inspect/lod-map" -> {
-                handleAsyncGetOrPost(ex, method, AutomationHostBridge.ACTION_INSPECT_LOD_MAP, defaultTimeout);
+                handleAsyncGetOrPost(
+                        ex, method, AutomationHostBridge.ACTION_INSPECT_LOD_MAP, defaultTimeout);
                 yield true;
             }
             case "/api/inspect/xray-latest" -> {
-                handleAsyncGetOrPost(ex, method, AutomationHostBridge.ACTION_INSPECT_XRAY_LATEST, defaultTimeout);
+                handleAsyncGetOrPost(
+                        ex,
+                        method,
+                        AutomationHostBridge.ACTION_INSPECT_XRAY_LATEST,
+                        defaultTimeout);
                 yield true;
             }
             case "/api/control/freeze" -> {
-                handleAsyncGetOrPost(ex, method, AutomationHostBridge.ACTION_CONTROL_FREEZE, defaultTimeout);
+                handleAsyncGetOrPost(
+                        ex, method, AutomationHostBridge.ACTION_CONTROL_FREEZE, defaultTimeout);
                 yield true;
             }
             case "/api/control/freecam" -> {
-                handleAsyncGetOrPost(ex, method, AutomationHostBridge.ACTION_CONTROL_FREECAM, defaultTimeout);
+                handleAsyncGetOrPost(
+                        ex, method, AutomationHostBridge.ACTION_CONTROL_FREECAM, defaultTimeout);
                 yield true;
             }
             case "/api/control/render-filter" -> {
-                handleAsyncGetOrPost(ex, method, AutomationHostBridge.ACTION_CONTROL_RENDER_FILTER, defaultTimeout);
+                handleAsyncGetOrPost(
+                        ex,
+                        method,
+                        AutomationHostBridge.ACTION_CONTROL_RENDER_FILTER,
+                        defaultTimeout);
                 yield true;
             }
             case "/api/offline/caches",
-                 "/api/offline/summary",
-                 "/api/offline/audit",
-                 "/api/offline/column",
-                 "/api/offline/page",
-                 "/api/offline/map" -> {
+                    "/api/offline/summary",
+                    "/api/offline/audit",
+                    "/api/offline/column",
+                    "/api/offline/page",
+                    "/api/offline/map" -> {
                 String op = path.substring("/api/offline/".length());
                 handleOfflineRoute(ex, method, op, defaultTimeout);
                 yield true;
@@ -169,10 +193,7 @@ public final class AutomationHttpRouter {
     }
 
     private static void handleAsyncGetOrPost(
-            HttpExchange ex,
-            String method,
-            String action,
-            long timeoutMs) throws Exception {
+            HttpExchange ex, String method, String action, long timeoutMs) throws Exception {
         if ("GET".equals(method)) {
             String rawQuery = ex.getRequestURI() != null ? ex.getRequestURI().getRawQuery() : null;
             dispatchBridgeAction(ex, action, queryToJson(rawQuery), timeoutMs);
@@ -186,10 +207,7 @@ public final class AutomationHttpRouter {
     }
 
     private static void handleAsyncPost(
-            HttpExchange ex,
-            String method,
-            String action,
-            long timeoutMs) throws Exception {
+            HttpExchange ex, String method, String action, long timeoutMs) throws Exception {
         if (!"POST".equals(method)) {
             sendJson(ex, 405, "{\"error\":\"method_not_allowed\",\"message\":\"Use POST\"}");
             return;
@@ -202,10 +220,7 @@ public final class AutomationHttpRouter {
     }
 
     private static void dispatchBridgeAction(
-            HttpExchange ex,
-            String action,
-            String requestJson,
-            long timeoutMs) throws Exception {
+            HttpExchange ex, String action, String requestJson, long timeoutMs) throws Exception {
         AutomationHostBridge bridge = DiagnosticsSpi.automationHostBridge();
         if (!bridge.isAvailable()) {
             sendJson(ex, 503, "{\"ok\":false,\"error\":\"AUTOMATION_HOST_UNAVAILABLE\"}");
@@ -218,10 +233,16 @@ public final class AutomationHttpRouter {
         }
         try {
             String response = future.get(timeoutMs, TimeUnit.MILLISECONDS);
-            sendJson(ex, 200, response != null ? response : "{\"ok\":false,\"error\":\"EMPTY_RESPONSE\"}");
+            sendJson(
+                    ex,
+                    200,
+                    response != null ? response : "{\"ok\":false,\"error\":\"EMPTY_RESPONSE\"}");
         } catch (TimeoutException _) {
             future.cancel(true);
-            sendJson(ex, 504, "{\"ok\":false,\"error\":\"TIMEOUT\",\"message\":\"Automation action timed out\"}");
+            sendJson(
+                    ex,
+                    504,
+                    "{\"ok\":false,\"error\":\"TIMEOUT\",\"message\":\"Automation action timed out\"}");
         } catch (InterruptedException ie) {
             future.cancel(true);
             Thread.currentThread().interrupt();
@@ -230,10 +251,7 @@ public final class AutomationHttpRouter {
     }
 
     private static void handleOfflineRoute(
-            HttpExchange ex,
-            String method,
-            String op,
-            long timeoutMs) throws Exception {
+            HttpExchange ex, String method, String op, long timeoutMs) throws Exception {
         String rawPayload;
         if ("GET".equals(method)) {
             String rawQuery = ex.getRequestURI() != null ? ex.getRequestURI().getRawQuery() : null;
@@ -252,9 +270,10 @@ public final class AutomationHttpRouter {
         String injected;
         if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
             String inner = trimmed.substring(1, trimmed.length() - 1).trim();
-            injected = inner.isEmpty()
-                    ? ("{\"op\":\"" + op + "\"}")
-                    : ("{\"op\":\"" + op + "\"," + inner + "}");
+            injected =
+                    inner.isEmpty()
+                            ? ("{\"op\":\"" + op + "\"}")
+                            : ("{\"op\":\"" + op + "\"," + inner + "}");
         } else {
             injected = "{\"op\":\"" + op + "\"}";
         }
@@ -332,14 +351,22 @@ public final class AutomationHttpRouter {
         try (InputStream in = ex.getRequestBody()) {
             byte[] raw = in.readNBytes(MAX_AUTOMATION_BODY_BYTES + 1);
             if (raw.length > MAX_AUTOMATION_BODY_BYTES) {
-                sendJson(ex, 413, "{\"error\":\"payload_too_large\",\"message\":\"Request exceeds 256 KiB\"}");
+                sendJson(
+                        ex,
+                        413,
+                        "{\"error\":\"payload_too_large\",\"message\":\"Request exceeds 256 KiB\"}");
                 return null;
             }
             String body = new String(raw, StandardCharsets.UTF_8);
             if (!body.isBlank()) {
                 String ct = ex.getRequestHeaders().getFirst("Content-Type");
-                if (ct != null && !ct.isBlank() && !ct.toLowerCase(Locale.ROOT).startsWith("application/json")) {
-                    sendJson(ex, 415, "{\"error\":\"unsupported_media_type\",\"message\":\"Content-Type must be application/json\"}");
+                if (ct != null
+                        && !ct.isBlank()
+                        && !ct.toLowerCase(Locale.ROOT).startsWith("application/json")) {
+                    sendJson(
+                            ex,
+                            415,
+                            "{\"error\":\"unsupported_media_type\",\"message\":\"Content-Type must be application/json\"}");
                     return null;
                 }
             }

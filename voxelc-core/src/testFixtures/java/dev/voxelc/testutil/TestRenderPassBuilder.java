@@ -111,14 +111,6 @@ public final class TestRenderPassBuilder {
 
     public RenderPassSpec build() {
         return new RenderPassSpec(
-                id,
-                stage,
-                hookPoint,
-                priority,
-                defaultPass,
-                hasSideEffect,
-                dispatchRule,
-                usages
-        );
+                id, stage, hookPoint, priority, defaultPass, hasSideEffect, dispatchRule, usages);
     }
 }

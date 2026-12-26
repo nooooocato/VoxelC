@@ -1,11 +1,11 @@
 package dev.voxelc.adapter.backend;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 import org.junit.jupiter.api.Test;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Contract tests for Track {@code U1c} Infinite Reversed-Z ({@code m22 = 0, m32 = zNear})
@@ -34,12 +34,19 @@ final class InfiniteReversedZTest {
         Vector4f ultraFarClip = new Vector4f(0.0f, 0.0f, -46_300.0f, 1.0f).mul(proj);
         float farNdcZ = ultraFarClip.z / ultraFarClip.w;
         long q24 = Math.round(farNdcZ * 16_777_215.0);
-        assertTrue(farNdcZ > 0.0f && q24 > 0,
-                "46.3 km vertex must keep q24 > 0 under infinite Reversed-Z, got ndc=" + farNdcZ + " q24=" + q24);
+        assertTrue(
+                farNdcZ > 0.0f && q24 > 0,
+                "46.3 km vertex must keep q24 > 0 under infinite Reversed-Z, got ndc="
+                        + farNdcZ
+                        + " q24="
+                        + q24);
 
         float[] planes = new float[24];
         RenderpearlCameraExtractor.extractReversedZFrustumPlanes(proj, planes);
-        // Far plane at offset 20..23 must have d > 0 so far geometry at any distance >= zNear passes
-        assertTrue(planes[23] > 0.0f, "Infinite Reversed-Z far frustum plane must keep positive offset d");
+        // Far plane at offset 20..23 must have d > 0 so far geometry at any distance >= zNear
+        // passes
+        assertTrue(
+                planes[23] > 0.0f,
+                "Infinite Reversed-Z far frustum plane must keep positive offset d");
     }
 }

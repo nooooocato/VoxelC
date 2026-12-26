@@ -10,7 +10,6 @@ import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.api.VoxelCApi;
-
 import java.io.IOException;
 import java.lang.instrument.Instrumentation;
 import java.util.List;
@@ -31,8 +30,7 @@ public final class AgentRuntime {
     private static volatile VoxelCBytecodeProbeTransformer activeTransformer;
     private static volatile WebInspectorServer activeInspector;
 
-    private AgentRuntime() {
-    }
+    private AgentRuntime() {}
 
     public static void attach(String agentArgs, Instrumentation instrumentation) {
         synchronized (LOCK) {
@@ -43,14 +41,16 @@ public final class AgentRuntime {
             AgentDiagnosticsProvider provider = new AgentDiagnosticsProvider(ring, isaStore);
             DiagnosticsSpi.registerProvider(provider);
 
-            VoxelCBytecodeProbeTransformer transformer = VoxelCBytecodeProbeTransformer.defaultTransformer();
+            VoxelCBytecodeProbeTransformer transformer =
+                    VoxelCBytecodeProbeTransformer.defaultTransformer();
             if (instrumentation != null) {
                 instrumentation.addTransformer(transformer, false);
             }
             ClassHotReloader hotReloader = new ClassHotReloader(instrumentation);
 
             int requestedPort = parseRequestedPort(agentArgs);
-            WebInspectorServer inspector = startInspector(requestedPort, ring, isaStore, hotReloader);
+            WebInspectorServer inspector =
+                    startInspector(requestedPort, ring, isaStore, hotReloader);
             ensureShutdownHook();
 
             activeInstrumentation = instrumentation;
@@ -61,8 +61,12 @@ public final class AgentRuntime {
             attached = true;
 
             if (inspector != null) {
-                System.out.println("[VoxelC-Agent] Attached (Web Inspector: http://"
-                        + WebInspectorServer.BIND_HOST + ":" + inspector.boundPort() + ")");
+                System.out.println(
+                        "[VoxelC-Agent] Attached (Web Inspector: http://"
+                                + WebInspectorServer.BIND_HOST
+                                + ":"
+                                + inspector.boundPort()
+                                + ")");
             } else {
                 System.out.println("[VoxelC-Agent] Attached (Web Inspector disabled/unavailable)");
             }
@@ -99,12 +103,16 @@ public final class AgentRuntime {
         return activeTransformer;
     }
 
-    /** @return active JVM {@link Instrumentation} handle, or {@code null} when detached. */
+    /**
+     * @return active JVM {@link Instrumentation} handle, or {@code null} when detached.
+     */
     public static Instrumentation activeInstrumentation() {
         return activeInstrumentation;
     }
 
-    /** @return active {@link ClassHotReloader}, or {@code null} when detached. */
+    /**
+     * @return active {@link ClassHotReloader}, or {@code null} when detached.
+     */
     public static ClassHotReloader activeHotReloader() {
         return activeHotReloader;
     }
@@ -134,33 +142,37 @@ public final class AgentRuntime {
     }
 
     private static WebInspectorServer startInspector(
-            int requestedPort, FrameTelemetryRing ring, ShaderIsaStore isaStore, ClassHotReloader hotReloader) {
+            int requestedPort,
+            FrameTelemetryRing ring,
+            ShaderIsaStore isaStore,
+            ClassHotReloader hotReloader) {
         if (requestedPort < 0) {
             return null;
         }
         ControlHostBridge dynamicHost = new DelegatingControlHostBridge();
-        WebInspectorServer server = new WebInspectorServer(
-                requestedPort,
-                dynamicHost,
-                () -> buildMetricsSnapshot(ring),
-                Runnable::run,
-                WebInspectorServer.DEFAULT_CLIENT_TIMEOUT,
-                isaStore,
-                hotReloader
-        );
+        WebInspectorServer server =
+                new WebInspectorServer(
+                        requestedPort,
+                        dynamicHost,
+                        () -> buildMetricsSnapshot(ring),
+                        Runnable::run,
+                        WebInspectorServer.DEFAULT_CLIENT_TIMEOUT,
+                        isaStore,
+                        hotReloader);
         // Start from a daemon thread so HttpServer's internal HTTP-Dispatcher inherits daemon=true
         // and never blocks JVM exit (e.g. standalone -javaagent runs).
         IOException[] failure = new IOException[1];
-        Thread starter = Thread.ofPlatform()
-                .daemon(true)
-                .name("voxelc-agent-inspector-init")
-                .start(() -> {
-                    try {
-                        server.start();
-                    } catch (IOException e) {
-                        failure[0] = e;
-                    }
-                });
+        Thread starter =
+                Thread.ofPlatform()
+                        .daemon(true)
+                        .name("voxelc-agent-inspector-init")
+                        .start(() -> {
+                            try {
+                                server.start();
+                            } catch (IOException e) {
+                                failure[0] = e;
+                            }
+                        });
         try {
             starter.join();
         } catch (InterruptedException e) {
@@ -170,7 +182,8 @@ public final class AgentRuntime {
             return null;
         }
         if (failure[0] != null) {
-            System.err.println("[VoxelC-Agent] Failed to start Web Inspector: " + failure[0].getMessage());
+            System.err.println(
+                    "[VoxelC-Agent] Failed to start Web Inspector: " + failure[0].getMessage());
             return null;
         }
         return server;
@@ -179,16 +192,21 @@ public final class AgentRuntime {
     private static void ensureShutdownHook() {
         if (!shutdownHookRegistered) {
             shutdownHookRegistered = true;
-            Runtime.getRuntime().addShutdownHook(
-                    Thread.ofPlatform().daemon(true).name("voxelc-agent-shutdown").unstarted(AgentRuntime::closeActiveInspector)
-            );
+            Runtime.getRuntime()
+                    .addShutdownHook(
+                            Thread.ofPlatform()
+                                    .daemon(true)
+                                    .name("voxelc-agent-shutdown")
+                                    .unstarted(AgentRuntime::closeActiveInspector));
         }
     }
 
-    private static WebInspectorServer.MetricsSnapshot buildMetricsSnapshot(FrameTelemetryRing ring) {
+    private static WebInspectorServer.MetricsSnapshot buildMetricsSnapshot(
+            FrameTelemetryRing ring) {
         FrameTelemetryRecord latest = ring.latest().orElse(null);
         List<FrameTelemetryRecord> history = ring.snapshot(MetricsJsonSerializer.MAX_HISTORY);
-        HardwareSnapshot hardware = latest != null ? latest.hardwareSnapshot() : HardwareSnapshot.UNKNOWN;
+        HardwareSnapshot hardware =
+                latest != null ? latest.hardwareSnapshot() : HardwareSnapshot.UNKNOWN;
         return new WebInspectorServer.MetricsSnapshot(latest, history, hardware);
     }
 

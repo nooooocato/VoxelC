@@ -6,22 +6,22 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Packs multiple {@link BakedMacroMask} entries into a contiguous {@code uint32} word table
- * ({@code g_MacroMaskWords[]}) and 1-based {@link HeaderRecord} table ({@code MacroMaskHeader[]}),
+ * Packs multiple {@link BakedMacroMask} entries into a contiguous {@code uint32} word table ({@code
+ * g_MacroMaskWords[]}) and 1-based {@link HeaderRecord} table ({@code MacroMaskHeader[]}),
  * reserving {@code macroMaskId == 0} as "no macro mask".
  */
 public final class MacroMaskAtlasBuffer {
 
     /**
-     * Pure-Java mirror of GPU {@code MacroMaskHeader} (16 bytes: {@code wordOffset, gridW, gridH, maxMipThreshold}).
+     * Pure-Java mirror of GPU {@code MacroMaskHeader} (16 bytes: {@code wordOffset, gridW, gridH,
+     * maxMipThreshold}).
      *
-     * @param wordOffset      starting {@code uint32} index in {@code g_MacroMaskWords[]}
-     * @param gridW           number of macro-block columns
-     * @param gridH           number of macro-block rows
+     * @param wordOffset starting {@code uint32} index in {@code g_MacroMaskWords[]}
+     * @param gridW number of macro-block columns
+     * @param gridH number of macro-block rows
      * @param maxMipThreshold maximum analytic mip level for macro-block culling
      */
-    public record HeaderRecord(int wordOffset, int gridW, int gridH, int maxMipThreshold) {
-    }
+    public record HeaderRecord(int wordOffset, int gridW, int gridH, int maxMipThreshold) {}
 
     private final List<HeaderRecord> headers = new ArrayList<>();
     private int[] words = new int[64];
@@ -62,7 +62,8 @@ public final class MacroMaskAtlasBuffer {
     /** Returns the {@link HeaderRecord} for 1-based {@code macroMaskId}. */
     public HeaderRecord header(int macroMaskId) {
         if (macroMaskId < 1 || macroMaskId > headers.size()) {
-            throw new IndexOutOfBoundsException("macroMaskId must be in [1, " + headers.size() + "], got " + macroMaskId);
+            throw new IndexOutOfBoundsException(
+                    "macroMaskId must be in [1, " + headers.size() + "], got " + macroMaskId);
         }
         return headers.get(macroMaskId - 1);
     }

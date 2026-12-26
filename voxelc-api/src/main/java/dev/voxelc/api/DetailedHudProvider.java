@@ -2,25 +2,22 @@ package dev.voxelc.api;
 
 import java.util.List;
 
-/**
- * SPI provider for the detailed F7 {@code [VoxelC|*]} diagnostic HUD lines.
- */
+/** SPI provider for the detailed F7 {@code [VoxelC|*]} diagnostic HUD lines. */
 public interface DetailedHudProvider {
 
-    /**
-     * Zero-allocation no-op provider used when no {@code voxelc-agent} is attached.
-     */
-    DetailedHudProvider NO_OP = new DetailedHudProvider() {
-        @Override
-        public boolean isAvailable() {
-            return false;
-        }
+    /** Zero-allocation no-op provider used when no {@code voxelc-agent} is attached. */
+    DetailedHudProvider NO_OP =
+            new DetailedHudProvider() {
+                @Override
+                public boolean isAvailable() {
+                    return false;
+                }
 
-        @Override
-        public List<String> buildDetailedLines() {
-            return List.of();
-        }
-    };
+                @Override
+                public List<String> buildDetailedLines() {
+                    return List.of();
+                }
+            };
 
     /**
      * Returns whether detailed diagnostic HUD lines are available from an attached agent.

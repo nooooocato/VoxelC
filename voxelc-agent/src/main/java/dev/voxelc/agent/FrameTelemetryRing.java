@@ -1,7 +1,6 @@
 package dev.voxelc.agent;
 
 import dev.voxelc.api.FrameTelemetryRecord;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -10,15 +9,16 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
- * Lock-free 512-frame rolling telemetry history ring buffer (Spec Section 3.1; zero JFR dependency).
- * Sized so 5-10 Hz HTTP polling never drops frames even at high uncapped framerates.
+ * Lock-free 512-frame rolling telemetry history ring buffer (Spec Section 3.1; zero JFR
+ * dependency). Sized so 5-10 Hz HTTP polling never drops frames even at high uncapped framerates.
  */
 public final class FrameTelemetryRing {
 
     /** Rolling history capacity in frames. */
     public static final int CAPACITY = 512;
 
-    private final AtomicReferenceArray<FrameTelemetryRecord> slots = new AtomicReferenceArray<>(CAPACITY);
+    private final AtomicReferenceArray<FrameTelemetryRecord> slots =
+            new AtomicReferenceArray<>(CAPACITY);
     private final AtomicLong sequence = new AtomicLong(0L);
 
     /**
@@ -46,7 +46,8 @@ public final class FrameTelemetryRing {
     }
 
     /**
-     * Returns up to {@code maxEntries} most recent frames in chronological (oldest-to-newest) order.
+     * Returns up to {@code maxEntries} most recent frames in chronological (oldest-to-newest)
+     * order.
      *
      * @param maxEntries maximum number of entries to return
      * @return immutable chronological snapshot
@@ -90,9 +91,7 @@ public final class FrameTelemetryRing {
         return sequence.get();
     }
 
-    /**
-     * Resets the ring buffer and clears all retained references.
-     */
+    /** Resets the ring buffer and clears all retained references. */
     public void clear() {
         sequence.set(0L);
         for (int i = 0; i < CAPACITY; i++) {

@@ -1,24 +1,25 @@
 package dev.voxelc.core.arena;
 
 import dev.voxelc.schema.layout.GeneralQuadLayout;
-
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Objects;
 
 /**
- * Triple-buffered Stream 2 dynamic quad ring buffer ({@code 3 x capacityQuads x 80B},
- * Spec Sections 2.8, 4.3, and 5.3).
+ * Triple-buffered Stream 2 dynamic quad ring buffer ({@code 3 x capacityQuads x 80B}, Spec Sections
+ * 2.8, 4.3, and 5.3).
  *
- * <p>Skips GPU transfer completely when {@code quadCount == 0} and supports {@link #rollbackLastQuad()}
- * so degenerate quads never leave 3-frame-old stale slot data visible.
+ * <p>Skips GPU transfer completely when {@code quadCount == 0} and supports {@link
+ * #rollbackLastQuad()} so degenerate quads never leave 3-frame-old stale slot data visible.
  */
 public final class DynamicQuadRingBuffer {
 
     /** Triple-buffered frame ring depth. */
     public static final int FRAMES_IN_FLIGHT = 3;
+
     /** Default per-slot quad capacity ({@code 131,072} quads, ~10 MiB). */
     public static final int DEFAULT_CAPACITY_QUADS = 131_072;
+
     /** Maximum per-slot quad capacity ({@code 262,144} quads). */
     public static final int MAX_CAPACITY_QUADS = 262_144;
 
@@ -30,14 +31,13 @@ public final class DynamicQuadRingBuffer {
          *
          * @param frameIndex monotonic frame index
          */
-        default void beginFrame(long frameIndex) {
-        }
+        default void beginFrame(long frameIndex) {}
 
         /**
          * Optionally returns a persistent natively-mapped {@link ByteBuffer} for {@code ringSlot}
          * so quads are written directly without a Java heap staging copy (FR-3).
          *
-         * @param ringSlot      ring slot index {@code 0..2}
+         * @param ringSlot ring slot index {@code 0..2}
          * @param capacityBytes slot byte capacity ({@code capacityQuads * 80})
          * @return little-endian mapped buffer, or {@code null} to use lazy heap staging
          */
@@ -46,20 +46,22 @@ public final class DynamicQuadRingBuffer {
         }
 
         /**
-         * Copies {@code byteLength} bytes from {@code src} into the device-local SSBO for {@code ringSlot}.
+         * Copies {@code byteLength} bytes from {@code src} into the device-local SSBO for {@code
+         * ringSlot}.
          *
-         * @param ringSlot   ring slot index {@code 0..2}
-         * @param src        little-endian staging buffer
+         * @param ringSlot ring slot index {@code 0..2}
+         * @param src little-endian staging buffer
          * @param byteLength exact byte count ({@code quadCount * 80})
          */
         void uploadSlot(int ringSlot, ByteBuffer src, int byteLength);
 
         /**
-         * Copies a contiguous sub-range ({@code byteOffset .. byteOffset + byteLength}) of an already-started
-         * ring slot into the device-local SSBO (used to append first-person hand quads after world flush).
+         * Copies a contiguous sub-range ({@code byteOffset .. byteOffset + byteLength}) of an
+         * already-started ring slot into the device-local SSBO (used to append first-person hand
+         * quads after world flush).
          *
-         * @param ringSlot   ring slot index {@code 0..2}
-         * @param src        little-endian staging slice for the sub-range
+         * @param ringSlot ring slot index {@code 0..2}
+         * @param src little-endian staging slice for the sub-range
          * @param byteOffset byte offset within {@code ringSlot}
          * @param byteLength byte length of the sub-range
          */
@@ -68,7 +70,8 @@ public final class DynamicQuadRingBuffer {
                 uploadSlot(ringSlot, src, byteLength);
                 return;
             }
-            throw new UnsupportedOperationException("uploadSlotRange with non-zero byteOffset requires override");
+            throw new UnsupportedOperationException(
+                    "uploadSlotRange with non-zero byteOffset requires override");
         }
     }
 
@@ -90,14 +93,17 @@ public final class DynamicQuadRingBuffer {
     /**
      * Creates a triple-buffered dynamic quad ring.
      *
-     * @param backend       upload backend
+     * @param backend upload backend
      * @param capacityQuads quads per ring slot in {@code [1, 262_144]}
      */
     public DynamicQuadRingBuffer(DynamicQuadRingBackend backend, int capacityQuads) {
         this.backend = Objects.requireNonNull(backend, "backend");
         if (capacityQuads < 1 || capacityQuads > MAX_CAPACITY_QUADS) {
             throw new IllegalArgumentException(
-                    "capacityQuads must be in [1, " + MAX_CAPACITY_QUADS + "], got " + capacityQuads);
+                    "capacityQuads must be in [1, "
+                            + MAX_CAPACITY_QUADS
+                            + "], got "
+                            + capacityQuads);
         }
         this.capacityQuads = capacityQuads;
         this.slotBytes = capacityQuads * GeneralQuadLayout.BYTE_SIZE;
@@ -111,7 +117,8 @@ public final class DynamicQuadRingBuffer {
 
     /**
      * Re-queries {@link DynamicQuadRingBackend#mapSlot(int, int)} for all ring slots after a live
-     * backend is attached post-construction, upgrading heap fallback buffers to zero-copy mapped slots.
+     * backend is attached post-construction, upgrading heap fallback buffers to zero-copy mapped
+     * slots.
      */
     public void rebindBackend() {
         for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
@@ -149,13 +156,19 @@ public final class DynamicQuadRingBuffer {
         clearSubRangeBounds();
     }
 
-    /** Starts zero-allocation 3D AABB tracking for subsequent appended quads (e.g. First-Person Hand). */
+    /**
+     * Starts zero-allocation 3D AABB tracking for subsequent appended quads (e.g. First-Person
+     * Hand).
+     */
     public void beginSubRangeBounds() {
         clearSubRangeBounds();
         trackingSubBounds = true;
     }
 
-    /** Stops 3D AABB tracking while retaining the accumulated sub-range bounds for {@code HandTileRoi}. */
+    /**
+     * Stops 3D AABB tracking while retaining the accumulated sub-range bounds for {@code
+     * HandTileRoi}.
+     */
     public void endSubRangeBounds() {
         trackingSubBounds = false;
     }
@@ -172,9 +185,15 @@ public final class DynamicQuadRingBuffer {
     }
 
     private void accumSubRangeQuadBounds(
-            float ox, float oy, float oz,
-            float ux, float uy, float uz,
-            float vx, float vy, float vz) {
+            float ox,
+            float oy,
+            float oz,
+            float ux,
+            float uy,
+            float uz,
+            float vx,
+            float vy,
+            float vz) {
         float x0 = ox, x1 = ox + ux, x2 = ox + vx, x3 = ox + ux + vx;
         float y0 = oy, y1 = oy + uy, y2 = oy + vy, y3 = oy + uy + vy;
         float z0 = oz, z1 = oz + uz, z2 = oz + vz, z3 = oz + uz + vz;
@@ -184,23 +203,57 @@ public final class DynamicQuadRingBuffer {
         float qMaxY = Math.max(Math.max(y0, y1), Math.max(y2, y3));
         float qMinZ = Math.min(Math.min(z0, z1), Math.min(z2, z3));
         float qMaxZ = Math.max(Math.max(z0, z1), Math.max(z2, z3));
-        if (qMinX < subMinX) { subMinX = qMinX; }
-        if (qMinY < subMinY) { subMinY = qMinY; }
-        if (qMinZ < subMinZ) { subMinZ = qMinZ; }
-        if (qMaxX > subMaxX) { subMaxX = qMaxX; }
-        if (qMaxY > subMaxY) { subMaxY = qMaxY; }
-        if (qMaxZ > subMaxZ) { subMaxZ = qMaxZ; }
+        if (qMinX < subMinX) {
+            subMinX = qMinX;
+        }
+        if (qMinY < subMinY) {
+            subMinY = qMinY;
+        }
+        if (qMinZ < subMinZ) {
+            subMinZ = qMinZ;
+        }
+        if (qMaxX > subMaxX) {
+            subMaxX = qMaxX;
+        }
+        if (qMaxY > subMaxY) {
+            subMaxY = qMaxY;
+        }
+        if (qMaxZ > subMaxZ) {
+            subMaxZ = qMaxZ;
+        }
         hasSubBounds = true;
     }
 
-    /** @return {@code true} if at least one quad was recorded since {@link #beginSubRangeBounds()}. */
-    public boolean hasSubRangeBounds() { return hasSubBounds; }
-    public float subRangeMinX() { return subMinX; }
-    public float subRangeMinY() { return subMinY; }
-    public float subRangeMinZ() { return subMinZ; }
-    public float subRangeMaxX() { return subMaxX; }
-    public float subRangeMaxY() { return subMaxY; }
-    public float subRangeMaxZ() { return subMaxZ; }
+    /**
+     * @return {@code true} if at least one quad was recorded since {@link #beginSubRangeBounds()}.
+     */
+    public boolean hasSubRangeBounds() {
+        return hasSubBounds;
+    }
+
+    public float subRangeMinX() {
+        return subMinX;
+    }
+
+    public float subRangeMinY() {
+        return subMinY;
+    }
+
+    public float subRangeMinZ() {
+        return subMinZ;
+    }
+
+    public float subRangeMaxX() {
+        return subMaxX;
+    }
+
+    public float subRangeMaxY() {
+        return subMaxY;
+    }
+
+    public float subRangeMaxZ() {
+        return subMaxZ;
+    }
 
     /**
      * Appends one 80B {@link GeneralQuadLayout.GeneralQuad} to the active staging slot.
@@ -214,12 +267,19 @@ public final class DynamicQuadRingBuffer {
             return -1;
         }
         int idx = quadCount;
-        GeneralQuadLayout.writeTo(quad, ensureSlotBuffer(currentSlot), idx * GeneralQuadLayout.BYTE_SIZE);
+        GeneralQuadLayout.writeTo(
+                quad, ensureSlotBuffer(currentSlot), idx * GeneralQuadLayout.BYTE_SIZE);
         if (trackingSubBounds) {
             accumSubRangeQuadBounds(
-                    quad.originX(), quad.originY(), quad.originZ(),
-                    quad.edgeUX(), quad.edgeUY(), quad.edgeUZ(),
-                    quad.edgeVX(), quad.edgeVY(), quad.edgeVZ());
+                    quad.originX(),
+                    quad.originY(),
+                    quad.originZ(),
+                    quad.edgeUX(),
+                    quad.edgeUY(),
+                    quad.edgeUZ(),
+                    quad.edgeVX(),
+                    quad.edgeVY(),
+                    quad.edgeVZ());
         }
         quadCount++;
         return idx;
@@ -230,11 +290,26 @@ public final class DynamicQuadRingBuffer {
      * (FR-4), avoiding per-quad {@link GeneralQuadLayout.GeneralQuad} record allocations.
      */
     public int appendQuadRaw(
-            float ox, float oy, float oz, int packedMeta,
-            float ux, float uy, float uz, int packedColor,
-            float vx, float vy, float vz, int packedLight,
-            float u0, float v0, float duU, float dvU,
-            float duV, float dvV, int bakedShadeOrAux, int auxFlags) {
+            float ox,
+            float oy,
+            float oz,
+            int packedMeta,
+            float ux,
+            float uy,
+            float uz,
+            int packedColor,
+            float vx,
+            float vy,
+            float vz,
+            int packedLight,
+            float u0,
+            float v0,
+            float duU,
+            float dvU,
+            float duV,
+            float dvV,
+            int bakedShadeOrAux,
+            int auxFlags) {
         if (quadCount >= capacityQuads) {
             return -1;
         }
@@ -268,9 +343,7 @@ public final class DynamicQuadRingBuffer {
         return idx;
     }
 
-    /**
-     * Rolls back the most recently appended quad (called when geometric normal is degenerate).
-     */
+    /** Rolls back the most recently appended quad (called when geometric normal is degenerate). */
     public void rollbackLastQuad() {
         if (quadCount > 0) {
             quadCount--;
@@ -278,7 +351,8 @@ public final class DynamicQuadRingBuffer {
     }
 
     /**
-     * Uploads {@code quadCount * 80} bytes to the active ring slot, skipping the copy when {@code quadCount == 0}.
+     * Uploads {@code quadCount * 80} bytes to the active ring slot, skipping the copy when {@code
+     * quadCount == 0}.
      *
      * @return number of bytes uploaded ({@code 0} when skipped)
      */
@@ -287,7 +361,10 @@ public final class DynamicQuadRingBuffer {
             return 0;
         }
         int bytes = quadCount * GeneralQuadLayout.BYTE_SIZE;
-        backend.uploadSlot(currentSlot, ensureSlotBuffer(currentSlot).slice(0, bytes).order(ByteOrder.LITTLE_ENDIAN), bytes);
+        backend.uploadSlot(
+                currentSlot,
+                ensureSlotBuffer(currentSlot).slice(0, bytes).order(ByteOrder.LITTLE_ENDIAN),
+                bytes);
         return bytes;
     }
 
@@ -311,23 +388,31 @@ public final class DynamicQuadRingBuffer {
         int bytes = subCount * GeneralQuadLayout.BYTE_SIZE;
         backend.uploadSlotRange(
                 currentSlot,
-                ensureSlotBuffer(currentSlot).slice(byteOffset, bytes).order(ByteOrder.LITTLE_ENDIAN),
+                ensureSlotBuffer(currentSlot)
+                        .slice(byteOffset, bytes)
+                        .order(ByteOrder.LITTLE_ENDIAN),
                 byteOffset,
                 bytes);
         return bytes;
     }
 
-    /** @return number of quads recorded in the active frame. */
+    /**
+     * @return number of quads recorded in the active frame.
+     */
     public int quadCount() {
         return quadCount;
     }
 
-    /** @return active ring slot index {@code 0..2}. */
+    /**
+     * @return active ring slot index {@code 0..2}.
+     */
     public int currentSlot() {
         return currentSlot;
     }
 
-    /** @return per-slot quad capacity. */
+    /**
+     * @return per-slot quad capacity.
+     */
     public int capacityQuads() {
         return capacityQuads;
     }

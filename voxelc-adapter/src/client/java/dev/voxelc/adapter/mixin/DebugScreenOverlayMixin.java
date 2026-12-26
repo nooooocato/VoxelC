@@ -13,14 +13,13 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Appends pixel-width-padded VoxelC compact or detailed F7 HUD lines to Minecraft 26.3's right F3 column.
+ * Appends pixel-width-padded VoxelC compact or detailed F7 HUD lines to Minecraft 26.3's right F3
+ * column.
  */
 @Mixin(DebugScreenOverlay.class)
 public abstract class DebugScreenOverlayMixin {
 
-    @Shadow
-    @Final
-    private Font font;
+    @Shadow @Final private Font font;
 
     @Inject(method = "extractLines", at = @At("HEAD"))
     private void voxelc$appendF3Lines(
@@ -28,8 +27,7 @@ public abstract class DebugScreenOverlayMixin {
             List<String> lines,
             boolean left,
             int yOffset,
-            CallbackInfo ci
-    ) {
+            CallbackInfo ci) {
         ClientFrameLifecycleBridge.appendRightF3Lines(lines, left, this.font::width);
     }
 }

@@ -1,27 +1,25 @@
 package dev.voxelc.api;
 
 import dev.voxelc.api.automation.AutomationHostBridge;
-
 import java.util.Objects;
 import java.util.Optional;
 import java.util.ServiceLoader;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Lightweight, zero-allocation service registry connecting {@code voxelc-core}/{@code voxelc-adapter}
- * with an optional {@code voxelc-agent} implementation.
+ * Lightweight, zero-allocation service registry connecting {@code voxelc-core}/{@code
+ * voxelc-adapter} with an optional {@code voxelc-agent} implementation.
  *
  * <p>Backing state is stored in a JVM-wide {@link System#getProperties()} map so bootstrap/app
  * {@code voxelc-agent} and Fabric's child-first {@code KnotClassLoader} share identical state.
  */
 public final class DiagnosticsSpi {
 
-    private DiagnosticsSpi() {
-    }
+    private DiagnosticsSpi() {}
 
     /**
-     * Explicitly registers a {@link DiagnosticsProvider} (typically called from {@code voxelc-agent}'s
-     * {@code premain} before mod initialization).
+     * Explicitly registers a {@link DiagnosticsProvider} (typically called from {@code
+     * voxelc-agent}'s {@code premain} before mod initialization).
      *
      * @param provider non-null diagnostics provider
      */
@@ -42,13 +40,21 @@ public final class DiagnosticsSpi {
             Object sink = Objects.requireNonNullElse(provider.telemetrySink(), TelemetrySink.NO_OP);
             state.put(DiagnosticsSpiBridge.KEY_TELEMETRY_SINK, sink);
             DiagnosticsSpiBridge.telemetrySinkRef(state).set(sink);
-            state.put(DiagnosticsSpiBridge.KEY_DETAILED_HUD,
-                    Objects.requireNonNullElse(provider.detailedHudProvider(), DetailedHudProvider.NO_OP));
-            state.put(DiagnosticsSpiBridge.KEY_GPU_READER,
-                    Objects.requireNonNullElse(provider.gpuDiagnosticsReader(), GpuDiagnosticsReader.NO_OP));
-            state.put(DiagnosticsSpiBridge.KEY_SHADER_ISA_ENABLED, provider.shaderIsaInspectionEnabled());
-            state.put(DiagnosticsSpiBridge.KEY_SHADER_INSPECTION_SINK,
-                    Objects.requireNonNullElse(provider.shaderInspectionSink(), ShaderInspectionSink.NO_OP));
+            state.put(
+                    DiagnosticsSpiBridge.KEY_DETAILED_HUD,
+                    Objects.requireNonNullElse(
+                            provider.detailedHudProvider(), DetailedHudProvider.NO_OP));
+            state.put(
+                    DiagnosticsSpiBridge.KEY_GPU_READER,
+                    Objects.requireNonNullElse(
+                            provider.gpuDiagnosticsReader(), GpuDiagnosticsReader.NO_OP));
+            state.put(
+                    DiagnosticsSpiBridge.KEY_SHADER_ISA_ENABLED,
+                    provider.shaderIsaInspectionEnabled());
+            state.put(
+                    DiagnosticsSpiBridge.KEY_SHADER_INSPECTION_SINK,
+                    Objects.requireNonNullElse(
+                            provider.shaderInspectionSink(), ShaderInspectionSink.NO_OP));
             Object currentHost = state.get(DiagnosticsSpiBridge.KEY_CONTROL_HOST);
             if (currentHost != null && currentHost != ControlHostBridge.NO_OP) {
                 DiagnosticsSpiBridge.invokeLifecycleAttach(provider, currentHost);
@@ -57,8 +63,8 @@ public final class DiagnosticsSpi {
     }
 
     /**
-     * Discovers and registers the first {@link DiagnosticsProvider} available on the current thread's
-     * context class loader via {@link ServiceLoader} if no provider is currently attached.
+     * Discovers and registers the first {@link DiagnosticsProvider} available on the current
+     * thread's context class loader via {@link ServiceLoader} if no provider is currently attached.
      *
      * @return {@code true} if a provider was discovered and attached
      */
@@ -71,8 +77,8 @@ public final class DiagnosticsSpi {
     }
 
     /**
-     * Discovers and registers the first {@link DiagnosticsProvider} available on {@code classLoader}
-     * via {@link ServiceLoader} if no provider is currently attached.
+     * Discovers and registers the first {@link DiagnosticsProvider} available on {@code
+     * classLoader} via {@link ServiceLoader} if no provider is currently attached.
      *
      * @param classLoader class loader used to locate {@code META-INF/services} declarations
      * @return {@code true} if a provider was discovered and attached
@@ -113,8 +119,8 @@ public final class DiagnosticsSpi {
     }
 
     /**
-     * Registers the active client {@link AutomationHostBridge} and immediately notifies it if a
-     * Web Inspector port is already bound.
+     * Registers the active client {@link AutomationHostBridge} and immediately notifies it if a Web
+     * Inspector port is already bound.
      *
      * @param hostBridge non-null automation host bridge
      */
@@ -167,7 +173,8 @@ public final class DiagnosticsSpi {
      * @return bound TCP port or {@code -1}
      */
     public static int inspectorBoundPort() {
-        Object val = DiagnosticsSpiBridge.sharedState().get(DiagnosticsSpiBridge.KEY_INSPECTOR_PORT);
+        Object val =
+                DiagnosticsSpiBridge.sharedState().get(DiagnosticsSpiBridge.KEY_INSPECTOR_PORT);
         return val instanceof Integer p && p > 0 ? p : -1;
     }
 
@@ -200,7 +207,8 @@ public final class DiagnosticsSpi {
     }
 
     /**
-     * Returns the active {@link DetailedHudProvider}, defaulting to {@link DetailedHudProvider#NO_OP}.
+     * Returns the active {@link DetailedHudProvider}, defaulting to {@link
+     * DetailedHudProvider#NO_OP}.
      *
      * @return detailed HUD provider
      */
@@ -220,7 +228,8 @@ public final class DiagnosticsSpi {
     }
 
     /**
-     * Returns the active {@link AutomationHostBridge}, defaulting to {@link AutomationHostBridge#NO_OP}.
+     * Returns the active {@link AutomationHostBridge}, defaulting to {@link
+     * AutomationHostBridge#NO_OP}.
      *
      * @return automation host bridge
      */
@@ -230,7 +239,8 @@ public final class DiagnosticsSpi {
     }
 
     /**
-     * Returns the active {@link GpuDiagnosticsReader}, defaulting to {@link GpuDiagnosticsReader#NO_OP}.
+     * Returns the active {@link GpuDiagnosticsReader}, defaulting to {@link
+     * GpuDiagnosticsReader#NO_OP}.
      *
      * @return GPU diagnostics reader
      */
@@ -245,22 +255,26 @@ public final class DiagnosticsSpi {
      * @return {@code true} when an attached provider requested shader ISA inspection
      */
     public static boolean isShaderIsaInspectionEnabled() {
-        Object val = DiagnosticsSpiBridge.sharedState().get(DiagnosticsSpiBridge.KEY_SHADER_ISA_ENABLED);
+        Object val =
+                DiagnosticsSpiBridge.sharedState().get(DiagnosticsSpiBridge.KEY_SHADER_ISA_ENABLED);
         return Boolean.TRUE.equals(val);
     }
 
     /**
-     * Returns the active {@link ShaderInspectionSink}, defaulting to {@link ShaderInspectionSink#NO_OP}.
+     * Returns the active {@link ShaderInspectionSink}, defaulting to {@link
+     * ShaderInspectionSink#NO_OP}.
      *
      * @return shader inspection sink
      */
     public static ShaderInspectionSink shaderInspectionSink() {
         return DiagnosticsSpiBridge.adaptShaderInspectionSink(
-                DiagnosticsSpiBridge.sharedState().get(DiagnosticsSpiBridge.KEY_SHADER_INSPECTION_SINK));
+                DiagnosticsSpiBridge.sharedState()
+                        .get(DiagnosticsSpiBridge.KEY_SHADER_INSPECTION_SINK));
     }
 
     /**
-     * Detaches any active provider and resets all SPI endpoints to zero-allocation {@code NO_OP} defaults.
+     * Detaches any active provider and resets all SPI endpoints to zero-allocation {@code NO_OP}
+     * defaults.
      */
     public static void reset() {
         ConcurrentHashMap<String, Object> state = DiagnosticsSpiBridge.sharedState();

@@ -2,13 +2,13 @@ package dev.voxelc.debug.core.offline;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import dev.voxelc.schema.layout.PackedNodeKey;
-import dev.voxelc.lod.VclodCodec;
-import dev.voxelc.lod.VclodV5Codec;
 import dev.voxelc.debug.core.lod.MacroElevationExtractor;
 import dev.voxelc.debug.core.offline.VclodPackReader.DecodedPackPage;
 import dev.voxelc.debug.core.offline.VclodPackReader.PackIndex;
 import dev.voxelc.debug.core.offline.VclodPackReader.PageRecord;
+import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.lod.VclodV5Codec;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -29,25 +29,29 @@ import javax.imageio.ImageIO;
 
 /**
  * Shared pure-Java offline {@code .vclod5} / {@code pyramid_v5} analyzer backing CLI subcommands
- * ({@code summary}, {@code audit}, {@code column}, {@code page}, {@code map}), Web Inspector
- * {@code /api/offline/*}, and post-flush {@code e2a-live} integrity gates ({@code FR-4}, {@code FR-6}).
+ * ({@code summary}, {@code audit}, {@code column}, {@code page}, {@code map}), Web Inspector {@code
+ * /api/offline/*}, and post-flush {@code e2a-live} integrity gates ({@code FR-4}, {@code FR-6}).
  */
 public final class VclodOfflineAnalyzer {
 
     /** SSOT cross-LOD water elevation tolerance ({@code 0.15 m}) from Track D1 spec. */
     public static final double CROSS_LOD_WATER_STEP_THRESHOLD_METERS = 0.15;
-    /** Minimum {@code L3/L4} anisotropic eligibility ratio ({@code delta_y >= 2 * delta_xz}) for {@code L-3} Go. */
+
+    /**
+     * Minimum {@code L3/L4} anisotropic eligibility ratio ({@code delta_y >= 2 * delta_xz}) for
+     * {@code L-3} Go.
+     */
     public static final double L3_ANISO_ELIGIBLE_GO_THRESHOLD = 0.30;
+
     private static final double PROJECTED_ANISO_STREAM0_SAVINGS_FACTOR = 0.50;
     private static final int DELTA_BUCKET_COUNT = 8;
     private static final String[] DELTA_BUCKET_LABELS = {
-            "0m", "(0,0.25m]", "(0.25,0.5m]", "(0.5,1m]", "(1,2m]", "(2,4m]", "(4,8m]", ">8m"
+        "0m", "(0,0.25m]", "(0.25,0.5m]", "(0.5,1m]", "(1,2m]", "(2,4m]", "(4,8m]", ">8m"
     };
     private static final int MAX_SAMPLES_PER_KIND = 10;
     private static final int MAX_TOTAL_SAMPLE_DEFECTS = 64;
 
-    private VclodOfflineAnalyzer() {
-    }
+    private VclodOfflineAnalyzer() {}
 
     /** Pack fragmentation &amp; composition summary for {@code vclod-inspect summary}. */
     public record SummaryReport(
@@ -66,8 +70,7 @@ public final class VclodOfflineAnalyzer {
             long sidecarBytes,
             int staleEpochPageCount,
             Map<Integer, Integer> geometryEpochDistribution,
-            long durationMs
-    ) {
+            long durationMs) {
         public String toJson() {
             JsonObject o = new JsonObject();
             o.addProperty("ok", true);
@@ -96,10 +99,12 @@ public final class VclodOfflineAnalyzer {
     }
 
     /** Structured anomaly record emitted by {@link #audit}. */
-    public record AuditDefect(String kind, int lod, int cx, int sy, int cz, String detail) {
-    }
+    public record AuditDefect(String kind, int lod, int cx, int sy, int cz, String detail) {}
 
-    /** Full SSOT corruption &amp; geometric parity audit verdict for {@code vclod-inspect audit} and {@code e2a-live}. */
+    /**
+     * Full SSOT corruption &amp; geometric parity audit verdict for {@code vclod-inspect audit} and
+     * {@code e2a-live}.
+     */
     public record AuditReport(
             boolean passed,
             String resolvedPackDir,
@@ -116,8 +121,7 @@ public final class VclodOfflineAnalyzer {
             int unloadedRimWallAsymmetryCount,
             int l2CheckerboardSkyGridCount,
             List<AuditDefect> sampleDefects,
-            long durationMs
-    ) {
+            long durationMs) {
         public String toJson() {
             JsonObject o = new JsonObject();
             o.addProperty("ok", true);
@@ -153,8 +157,8 @@ public final class VclodOfflineAnalyzer {
     }
 
     /** Sparse 2D {@code (delta_xz, delta_y)} bucket count inside {@link LodDeltaStats}. */
-    public record DeltaBin2D(int xzBucket, int yBucket, String xzLabel, String yLabel, int nodeCount) {
-    }
+    public record DeltaBin2D(
+            int xzBucket, int yBucket, String xzLabel, String yLabel, int nodeCount) {}
 
     /** Per-LOD {@code (delta_xz, delta_y)} terrain roughness statistics. */
     public record LodDeltaStats(
@@ -170,19 +174,18 @@ public final class VclodOfflineAnalyzer {
             double avgDeltaYMeters,
             double maxDeltaXzMeters,
             double maxDeltaYMeters,
-            List<DeltaBin2D> histogram2d
-    ) {
-    }
+            List<DeltaBin2D> histogram2d) {}
 
-    /** Automated {@code L-3} anisotropic slab Go/No-Go decision emitted by {@link #analyzeDeltaHistogram}. */
+    /**
+     * Automated {@code L-3} anisotropic slab Go/No-Go decision emitted by {@link
+     * #analyzeDeltaHistogram}.
+     */
     public record L3GoNoGoDecision(
             boolean go,
             double thresholdRatio,
             double l3l4AnisoEligibleRatio,
             long projectedStream0QuadSavings,
-            String reason
-    ) {
-    }
+            String reason) {}
 
     /** Full D1 {@code (delta_xz, delta_y)} histogram &amp; {@code L-3} Go/No-Go verdict. */
     public record DeltaHistogramReport(
@@ -202,8 +205,7 @@ public final class VclodOfflineAnalyzer {
             long estimatedBiomePaletteBytes,
             Map<Integer, LodDeltaStats> byLod,
             L3GoNoGoDecision l3GoNoGo,
-            long durationMs
-    ) {
+            long durationMs) {
         public String toJson() {
             JsonObject o = new JsonObject();
             o.addProperty("ok", true);
@@ -218,7 +220,8 @@ public final class VclodOfflineAnalyzer {
             o.addProperty("l3l4AnisoEligibleRatio", round4(l3l4AnisoEligibleRatio));
             o.addProperty("totalStream0VoxelQuads", totalStream0VoxelQuads);
             o.addProperty("projectedStream0QuadSavings", projectedStream0QuadSavings);
-            o.addProperty("projectedStream0QuadSavingsRatio", round4(projectedStream0QuadSavingsRatio));
+            o.addProperty(
+                    "projectedStream0QuadSavingsRatio", round4(projectedStream0QuadSavingsRatio));
             o.addProperty("estimatedSectionMetaBytes", estimatedSectionMetaBytes);
             o.addProperty("estimatedBiomePaletteBytes", estimatedBiomePaletteBytes);
 
@@ -233,7 +236,8 @@ public final class VclodOfflineAnalyzer {
                 lo.addProperty("anisoEligibleNodes", st.anisoEligibleNodes());
                 lo.addProperty("anisoEligibleRatio", round4(st.anisoEligibleRatio()));
                 lo.addProperty("stream0VoxelQuads", st.stream0VoxelQuads());
-                lo.addProperty("anisoEligibleStream0VoxelQuads", st.anisoEligibleStream0VoxelQuads());
+                lo.addProperty(
+                        "anisoEligibleStream0VoxelQuads", st.anisoEligibleStream0VoxelQuads());
                 lo.addProperty("avgDeltaXzMeters", round3(st.avgDeltaXzMeters()));
                 lo.addProperty("avgDeltaYMeters", round3(st.avgDeltaYMeters()));
                 lo.addProperty("maxDeltaXzMeters", round3(st.maxDeltaXzMeters()));
@@ -257,7 +261,8 @@ public final class VclodOfflineAnalyzer {
             goObj.addProperty("go", l3GoNoGo.go());
             goObj.addProperty("thresholdRatio", round4(l3GoNoGo.thresholdRatio()));
             goObj.addProperty("l3l4AnisoEligibleRatio", round4(l3GoNoGo.l3l4AnisoEligibleRatio()));
-            goObj.addProperty("projectedStream0QuadSavings", l3GoNoGo.projectedStream0QuadSavings());
+            goObj.addProperty(
+                    "projectedStream0QuadSavings", l3GoNoGo.projectedStream0QuadSavings());
             goObj.addProperty("reason", l3GoNoGo.reason());
             o.add("l3GoNoGo", goObj);
             o.addProperty("durationMs", durationMs);
@@ -267,8 +272,8 @@ public final class VclodOfflineAnalyzer {
 
     /**
      * Analyzes per-LOD {@code (delta_xz, delta_y)} terrain roughness histograms and computes the
-     * automated {@code L-3} anisotropic slab Go/No-Go report ({@code T-1 FR-3}).
-     * Gracefully reads legacy pre-{@code L-1a} caches ({@code schemaHasDeltaFields = false}).
+     * automated {@code L-3} anisotropic slab Go/No-Go report ({@code T-1 FR-3}). Gracefully reads
+     * legacy pre-{@code L-1a} caches ({@code schemaHasDeltaFields = false}).
      */
     public static DeltaHistogramReport analyzeDeltaHistogram(PackIndex index) throws IOException {
         Objects.requireNonNull(index, "index");
@@ -343,31 +348,41 @@ public final class VclodOfflineAnalyzer {
         }
 
         double l3l4Ratio = l3l4NonEmpty > 0 ? ((double) l3l4Eligible / l3l4NonEmpty) : 0.0;
-        long projectedSavings = schemaHasDeltaFields
-                ? Math.round(eligibleL3L4Quads * PROJECTED_ANISO_STREAM0_SAVINGS_FACTOR)
-                : 0L;
-        double savingsRatio = totalStream0Quads > 0L
-                ? ((double) projectedSavings / totalStream0Quads)
-                : 0.0;
+        long projectedSavings =
+                schemaHasDeltaFields
+                        ? Math.round(eligibleL3L4Quads * PROJECTED_ANISO_STREAM0_SAVINGS_FACTOR)
+                        : 0L;
+        double savingsRatio =
+                totalStream0Quads > 0L ? ((double) projectedSavings / totalStream0Quads) : 0.0;
 
-        boolean go = schemaHasDeltaFields
-                && l3l4NonEmpty > 0
-                && l3l4Ratio >= L3_ANISO_ELIGIBLE_GO_THRESHOLD
-                && projectedSavings > 0L;
+        boolean go =
+                schemaHasDeltaFields
+                        && l3l4NonEmpty > 0
+                        && l3l4Ratio >= L3_ANISO_ELIGIBLE_GO_THRESHOLD
+                        && projectedSavings > 0L;
         String reason;
         if (!schemaHasDeltaFields) {
-            reason = "NO_GO: cache lacks Epoch-5 (delta_xz, delta_y) fields (schemaHasDeltaFields=false)";
+            reason =
+                    "NO_GO: cache lacks Epoch-5 (delta_xz, delta_y) fields (schemaHasDeltaFields=false)";
         } else if (l3l4NonEmpty == 0) {
             reason = "NO_GO: no non-empty L3/L4 super-nodes present in cache";
         } else if (l3l4Ratio < L3_ANISO_ELIGIBLE_GO_THRESHOLD) {
-            reason = String.format(Locale.ROOT,
-                    "NO_GO: l3l4AnisoEligibleRatio=%.4f < %.2f threshold", l3l4Ratio, L3_ANISO_ELIGIBLE_GO_THRESHOLD);
+            reason =
+                    String.format(
+                            Locale.ROOT,
+                            "NO_GO: l3l4AnisoEligibleRatio=%.4f < %.2f threshold",
+                            l3l4Ratio,
+                            L3_ANISO_ELIGIBLE_GO_THRESHOLD);
         } else if (projectedSavings <= 0L) {
             reason = "NO_GO: projected Stream-0 quad savings <= 0";
         } else {
-            reason = String.format(Locale.ROOT,
-                    "GO: l3l4AnisoEligibleRatio=%.4f >= %.2f with %d projected Stream-0 quad savings",
-                    l3l4Ratio, L3_ANISO_ELIGIBLE_GO_THRESHOLD, projectedSavings);
+            reason =
+                    String.format(
+                            Locale.ROOT,
+                            "GO: l3l4AnisoEligibleRatio=%.4f >= %.2f with %d projected Stream-0 quad savings",
+                            l3l4Ratio,
+                            L3_ANISO_ELIGIBLE_GO_THRESHOLD,
+                            projectedSavings);
         }
 
         long sectionMetaBytes = (long) nonEmptyTotalNodes * 64L;
@@ -389,7 +404,8 @@ public final class VclodOfflineAnalyzer {
                 sectionMetaBytes,
                 biomePaletteBytes,
                 Map.copyOf(byLod),
-                new L3GoNoGoDecision(go, L3_ANISO_ELIGIBLE_GO_THRESHOLD, l3l4Ratio, projectedSavings, reason),
+                new L3GoNoGoDecision(
+                        go, L3_ANISO_ELIGIBLE_GO_THRESHOLD, l3l4Ratio, projectedSavings, reason),
                 ms);
     }
 
@@ -474,7 +490,8 @@ public final class VclodOfflineAnalyzer {
     }
 
     /** Executes full SSOT offline audit across all live pages inside {@code index}. */
-    public static AuditReport audit(PackIndex index, long expectedOpticalPolicyHash) throws IOException {
+    public static AuditReport audit(PackIndex index, long expectedOpticalPolicyHash)
+            throws IOException {
         Objects.requireNonNull(index, "index");
         long t0 = System.nanoTime();
         AuditAcc acc = new AuditAcc();
@@ -483,48 +500,70 @@ public final class VclodOfflineAnalyzer {
         Set<Long> coveredByHigherLod256Pages = new HashSet<>(512);
         Set<Long> nonEmptyLod1256Pages = new HashSet<>(512);
         List<VclodSubterraneanAuditHelper.BuriedCandidate> buriedCandidates = new ArrayList<>(1024);
-        VclodSubterraneanAuditHelper.DefectSink subSink = new VclodSubterraneanAuditHelper.DefectSink() {
-            @Override
-            public void onSubterraneanFullSky(int cx, int sy, int cz, String detail) {
-                acc.subterraneanFullSky++;
-                acc.addSample("SUBTERRANEAN_FULL_SKY", 1, cx, sy, cz, detail);
-            }
+        VclodSubterraneanAuditHelper.DefectSink subSink =
+                new VclodSubterraneanAuditHelper.DefectSink() {
+                    @Override
+                    public void onSubterraneanFullSky(int cx, int sy, int cz, String detail) {
+                        acc.subterraneanFullSky++;
+                        acc.addSample("SUBTERRANEAN_FULL_SKY", 1, cx, sy, cz, detail);
+                    }
 
-            @Override
-            public void onUnloadedRimWallAsymmetry(int pageX, int pageZ, String detail) {
-                acc.unloadedRimWallAsymmetry++;
-                acc.addSample("UNLOADED_RIM_WALL_ASYMMETRY", 1, pageX << 3, 0, pageZ << 3, detail);
-            }
+                    @Override
+                    public void onUnloadedRimWallAsymmetry(int pageX, int pageZ, String detail) {
+                        acc.unloadedRimWallAsymmetry++;
+                        acc.addSample(
+                                "UNLOADED_RIM_WALL_ASYMMETRY",
+                                1,
+                                pageX << 3,
+                                0,
+                                pageZ << 3,
+                                detail);
+                    }
 
-            @Override
-            public void onL2CheckerboardSkyGrid(int ox, int oy, int oz, String detail) {
-                acc.l2CheckerboardSkyGrid++;
-                acc.addSample("L2_CHECKERBOARD_SKY_GRID", 2, ox, oy, oz, detail);
-            }
-        };
+                    @Override
+                    public void onL2CheckerboardSkyGrid(int ox, int oy, int oz, String detail) {
+                        acc.l2CheckerboardSkyGrid++;
+                        acc.addSample("L2_CHECKERBOARD_SKY_GRID", 2, ox, oy, oz, detail);
+                    }
+                };
 
         for (PageRecord rec : index.latestPages().values()) {
             if (!rec.isEpochCurrent()
-                    || (expectedOpticalPolicyHash != 0L && rec.opticalPolicyHash() != expectedOpticalPolicyHash)) {
+                    || (expectedOpticalPolicyHash != 0L
+                            && rec.opticalPolicyHash() != expectedOpticalPolicyHash)) {
                 acc.staleEpochs++;
-                acc.addSample("STALE_EPOCH", rec.lodLevel(), rec.pageX() << 4, 0, rec.pageZ() << 4,
+                acc.addSample(
+                        "STALE_EPOCH",
+                        rec.lodLevel(),
+                        rec.pageX() << 4,
+                        0,
+                        rec.pageZ() << 4,
                         "epoch=" + rec.geometryEpoch() + " policyHash=" + rec.opticalPolicyHash());
                 continue;
             }
             DecodedPackPage dec = VclodPackReader.decodePage(rec);
             if (!dec.crcValid()) {
                 acc.crcMismatches++;
-                acc.addSample("CRC_MISMATCH", rec.lodLevel(), rec.pageX() << 4, 0, rec.pageZ() << 4,
+                acc.addSample(
+                        "CRC_MISMATCH",
+                        rec.lodLevel(),
+                        rec.pageX() << 4,
+                        0,
+                        rec.pageZ() << 4,
                         "crc32 mismatch");
             }
             accumulatePageIntoColumns(
-                    dec.page(), columns, explicitTombstonesByCol,
-                    coveredByHigherLod256Pages, nonEmptyLod1256Pages);
+                    dec.page(),
+                    columns,
+                    explicitTombstonesByCol,
+                    coveredByHigherLod256Pages,
+                    nonEmptyLod1256Pages);
             for (VclodV5Codec.PageNodeEntry node : dec.page().nodes()) {
                 int lod = node.lodLevel() & 0x7F;
                 if (lod == 1 && PackedNodeKey.nodeShift(node.nodeKey()) == 0) {
                     VclodSubterraneanAuditHelper.BuriedCandidate cand =
-                            VclodSubterraneanAuditHelper.inspectL1Node(rec.pageX(), rec.pageZ(), node);
+                            VclodSubterraneanAuditHelper.inspectL1Node(
+                                    rec.pageX(), rec.pageZ(), node);
                     if (cand != null) {
                         buriedCandidates.add(cand);
                     }
@@ -540,30 +579,47 @@ public final class VclodOfflineAnalyzer {
                 acc.rollupOrphans++;
                 int px = (int) (pageKey256 >> 32);
                 int pz = (int) pageKey256;
-                acc.addSample("ROLLUP_ORPHAN", 1, px << 4, 0, pz << 4,
+                acc.addSample(
+                        "ROLLUP_ORPHAN",
+                        1,
+                        px << 4,
+                        0,
+                        pz << 4,
                         "LOD1 page (" + px + "," + pz + ") has no covering LOD2..4 parent rollup");
             }
         }
 
         evaluateColumnDefects(columns, acc);
         evaluateSubterraneanDefects(columns, buriedCandidates, subSink);
-        boolean passed = acc.staleEpochs == 0
-                && acc.verticalStrataBreaks == 0
-                && acc.waterSteps == 0
-                && acc.rollupOrphans == 0
-                && acc.zeroLightSurfaces == 0
-                && acc.isolatedEmptyCols == 0
-                && acc.crcMismatches == 0
-                && acc.subterraneanFullSky == 0
-                && acc.unloadedRimWallAsymmetry == 0
-                && acc.l2CheckerboardSkyGrid == 0;
+        boolean passed =
+                acc.staleEpochs == 0
+                        && acc.verticalStrataBreaks == 0
+                        && acc.waterSteps == 0
+                        && acc.rollupOrphans == 0
+                        && acc.zeroLightSurfaces == 0
+                        && acc.isolatedEmptyCols == 0
+                        && acc.crcMismatches == 0
+                        && acc.subterraneanFullSky == 0
+                        && acc.unloadedRimWallAsymmetry == 0
+                        && acc.l2CheckerboardSkyGrid == 0;
         long ms = (System.nanoTime() - t0) / 1_000_000L;
         return new AuditReport(
-                passed, index.resolvedPackDir().toString(), index.latestPages().size(), columns.size(),
-                acc.staleEpochs, acc.verticalStrataBreaks, acc.waterSteps, acc.rollupOrphans,
-                acc.zeroLightSurfaces, acc.isolatedEmptyCols, acc.crcMismatches,
-                acc.subterraneanFullSky, acc.unloadedRimWallAsymmetry, acc.l2CheckerboardSkyGrid,
-                List.copyOf(acc.samples), ms);
+                passed,
+                index.resolvedPackDir().toString(),
+                index.latestPages().size(),
+                columns.size(),
+                acc.staleEpochs,
+                acc.verticalStrataBreaks,
+                acc.waterSteps,
+                acc.rollupOrphans,
+                acc.zeroLightSurfaces,
+                acc.isolatedEmptyCols,
+                acc.crcMismatches,
+                acc.subterraneanFullSky,
+                acc.unloadedRimWallAsymmetry,
+                acc.l2CheckerboardSkyGrid,
+                List.copyOf(acc.samples),
+                ms);
     }
 
     /** Decodes and serializes all stored LOD sections/cells overlapping column {@code (cx, cz)}. */
@@ -592,7 +648,8 @@ public final class VclodOfflineAnalyzer {
     }
 
     /** Decodes and serializes one {@code .vclod5} page record {@code (lodLevel, pageX, pageZ)}. */
-    public static String inspectPageJson(PackIndex index, int lodLevel, int pageX, int pageZ) throws IOException {
+    public static String inspectPageJson(PackIndex index, int lodLevel, int pageX, int pageZ)
+            throws IOException {
         Objects.requireNonNull(index, "index");
         long key = VclodV5Codec.packPageKey(lodLevel, pageX, pageZ);
         PageRecord rec = index.latestPages().get(key);
@@ -600,7 +657,10 @@ public final class VclodOfflineAnalyzer {
             JsonObject err = new JsonObject();
             err.addProperty("ok", false);
             err.addProperty("errorCode", "PAGE_NOT_FOUND");
-            err.addProperty("error", String.format(Locale.ROOT, "Page (%d, %d, %d) not found", lodLevel, pageX, pageZ));
+            err.addProperty(
+                    "error",
+                    String.format(
+                            Locale.ROOT, "Page (%d, %d, %d) not found", lodLevel, pageX, pageZ));
             return err.toString();
         }
         JsonObject out = new JsonObject();
@@ -645,7 +705,9 @@ public final class VclodOfflineAnalyzer {
         return out.toString();
     }
 
-    /** Exports compact column map JSON and writes a color-coded PNG to {@code pngOut} when non-null. */
+    /**
+     * Exports compact column map JSON and writes a color-coded PNG to {@code pngOut} when non-null.
+     */
     public static String exportMapJsonAndPng(PackIndex index, Path pngOut) throws IOException {
         Objects.requireNonNull(index, "index");
         Map<Long, ColData> columns = new HashMap<>(4096);
@@ -704,8 +766,7 @@ public final class VclodOfflineAnalyzer {
     }
 
     private static void attachExplicitTombstones(
-            Map<Long, ColData> columns,
-            Map<Long, Set<Integer>> explicitTombstonesByCol) {
+            Map<Long, ColData> columns, Map<Long, Set<Integer>> explicitTombstonesByCol) {
         if (explicitTombstonesByCol.isEmpty()) {
             return;
         }
@@ -735,12 +796,16 @@ public final class VclodOfflineAnalyzer {
             if (emptyPayload) {
                 int fullOpaque8 = n.nodeFullOpaque8() & 0xFF;
                 if (lod == 1 && fullOpaque8 == 0xFF) {
-                    // Airtight buried solid stone section (0 exposed faces) is a continuous solid stratum.
-                    ColData col = columns.computeIfAbsent(packCoord2(ox, oz), _ -> new ColData(ox, oz));
+                    // Airtight buried solid stone section (0 exposed faces) is a continuous solid
+                    // stratum.
+                    ColData col =
+                            columns.computeIfAbsent(packCoord2(ox, oz), _ -> new ColData(ox, oz));
                     col.lod1SyList.add(new SyInfo(oy, (n.uniformLight() >> 4) & 0xF, 0, 0xFF));
                 } else if (lod == 1 && shift == 0 && fullOpaque8 == 0x00) {
-                    // Explicitly persisted empty-section tombstone (ColumnAtomicArchiver / L-1a FR-5)
-                    // marking a verified open-cavern/air stratum without creating phantom empty columns.
+                    // Explicitly persisted empty-section tombstone (ColumnAtomicArchiver / L-1a
+                    // FR-5)
+                    // marking a verified open-cavern/air stratum without creating phantom empty
+                    // columns.
                     explicitTombstonesByCol
                             .computeIfAbsent(packCoord2(ox, oz), _ -> new HashSet<>())
                             .add(oy);
@@ -766,14 +831,19 @@ public final class VclodOfflineAnalyzer {
                 for (int dx = 0; dx < span; dx++) {
                     int cx = ox + dx;
                     int cz = oz + dz;
-                    ColData col = columns.computeIfAbsent(packCoord2(cx, cz), _ -> new ColData(cx, cz));
+                    ColData col =
+                            columns.computeIfAbsent(packCoord2(cx, cz), _ -> new ColData(cx, cz));
                     col.lodMask |= (1 << lod);
                     if (n.fine1m()) {
                         col.anyFine1m = true;
                     }
                     if (lod == 1) {
-                        col.lod1SyList.add(new SyInfo(
-                                oy, topSky, n.voxelQuadCount(), n.nodeFullOpaque8() & 0xFF));
+                        col.lod1SyList.add(
+                                new SyInfo(
+                                        oy,
+                                        topSky,
+                                        n.voxelQuadCount(),
+                                        n.nodeFullOpaque8() & 0xFF));
                         if (oy > col.topLod1Sy || !col.hasTopLod1) {
                             col.hasTopLod1 = true;
                             col.topLod1Sy = oy;
@@ -781,7 +851,8 @@ public final class VclodOfflineAnalyzer {
                         }
                     }
                     MacroElevationExtractor.ElevationSummary elev =
-                            MacroElevationExtractor.extractFromRegionEntry(toRegionEntry(n), cx, cz);
+                            MacroElevationExtractor.extractFromRegionEntry(
+                                    toRegionEntry(n), cx, cz);
                     if (topSky > 0 && Double.isFinite(elev.topWaterY())) {
                         col.waterTopYByLod.merge(lod, elev.topWaterY(), Math::max);
                     }
@@ -801,19 +872,37 @@ public final class VclodOfflineAnalyzer {
         for (ColData col : columns.values()) {
             if (col.hasVerticalStrataBreak(columns)) {
                 acc.verticalStrataBreaks++;
-                acc.addSample("VERTICAL_STRATA_BREAK", 1, col.cx, col.topLod1Sy, col.cz,
+                acc.addSample(
+                        "VERTICAL_STRATA_BREAK",
+                        1,
+                        col.cx,
+                        col.topLod1Sy,
+                        col.cz,
                         "Missing lower adjacent section in column (" + col.cx + "," + col.cz + ")");
             }
             double deltaWater = col.waterStepDelta(columns);
             if (deltaWater > CROSS_LOD_WATER_STEP_THRESHOLD_METERS) {
                 acc.waterSteps++;
-                acc.addSample("CROSS_LOD_WATER_STEP", 1, col.cx, col.topLod1Sy, col.cz,
-                        String.format(Locale.ROOT, "waterDelta=%.3fm (>%.2fm)",
-                                deltaWater, CROSS_LOD_WATER_STEP_THRESHOLD_METERS));
+                acc.addSample(
+                        "CROSS_LOD_WATER_STEP",
+                        1,
+                        col.cx,
+                        col.topLod1Sy,
+                        col.cz,
+                        String.format(
+                                Locale.ROOT,
+                                "waterDelta=%.3fm (>%.2fm)",
+                                deltaWater,
+                                CROSS_LOD_WATER_STEP_THRESHOLD_METERS));
             }
             if (col.hasTopLod1 && col.topLod1SkyLight == 0) {
                 acc.zeroLightSurfaces++;
-                acc.addSample("ZERO_LIGHT_SURFACE", 1, col.cx, col.topLod1Sy, col.cz,
+                acc.addSample(
+                        "ZERO_LIGHT_SURFACE",
+                        1,
+                        col.cx,
+                        col.topLod1Sy,
+                        col.cz,
                         "Top surface section has uniformSkyLight=0");
             }
             checkNeighborIfEmpty(columns, checkedEmptyCandidates, col.cx + 1, col.cz, acc);
@@ -834,7 +923,12 @@ public final class VclodOfflineAnalyzer {
                 && columns.containsKey(packCoord2(cx, cz + 1))
                 && columns.containsKey(packCoord2(cx, cz - 1))) {
             acc.isolatedEmptyCols++;
-            acc.addSample("ISOLATED_EMPTY_COLUMN", 1, cx, 0, cz,
+            acc.addSample(
+                    "ISOLATED_EMPTY_COLUMN",
+                    1,
+                    cx,
+                    0,
+                    cz,
                     "Empty column surrounded by populated cardinal neighbors");
         }
     }
@@ -865,7 +959,8 @@ public final class VclodOfflineAnalyzer {
                 }
             }
         }
-        VclodSubterraneanAuditHelper.evaluateBuriedCandidates(buriedCandidates, capsAboveByColSy, minSyByCol, sink);
+        VclodSubterraneanAuditHelper.evaluateBuriedCandidates(
+                buriedCandidates, capsAboveByColSy, minSyByCol, sink);
     }
 
     private static JsonObject encodeDecodedNodeForColumn(
@@ -912,9 +1007,16 @@ public final class VclodOfflineAnalyzer {
 
     private static VclodCodec.RegionEntry toRegionEntry(VclodV5Codec.PageNodeEntry n) {
         return new VclodCodec.RegionEntry(
-                n.nodeKey(), n.lodLevel(), n.visibilityMask(), n.uniformLight(),
-                n.packedVoxelQuads(), n.localBiomePalette(), n.macroCards16(),
-                n.nodeFullOpaque8(), n.volumetricSidecar(), n.fine1m());
+                n.nodeKey(),
+                n.lodLevel(),
+                n.visibilityMask(),
+                n.uniformLight(),
+                n.packedVoxelQuads(),
+                n.localBiomePalette(),
+                n.macroCards16(),
+                n.nodeFullOpaque8(),
+                n.volumetricSidecar(),
+                n.fine1m());
     }
 
     private static boolean pageOverlapsColumn(PageRecord rec, int cx, int cz) {
@@ -925,7 +1027,8 @@ public final class VclodOfflineAnalyzer {
             int rz = cz >> 3;
             int px = Math.floorDiv(cx, 16);
             int pz = Math.floorDiv(cz, 16);
-            return (rec.pageX() == px && rec.pageZ() == pz) || (rec.pageX() == rx && rec.pageZ() == rz);
+            return (rec.pageX() == px && rec.pageZ() == pz)
+                    || (rec.pageX() == rx && rec.pageZ() == rz);
         }
         int minCx = rec.pageX() << 4;
         int minCz = rec.pageZ() << 4;
@@ -942,7 +1045,12 @@ public final class VclodOfflineAnalyzer {
     private static void writeMapPng(
             Map<Long, ColData> columns,
             Map<Long, Boolean> defectFlags,
-            int minCx, int maxCx, int minCz, int maxCz, Path pngOut) throws IOException {
+            int minCx,
+            int maxCx,
+            int minCz,
+            int maxCz,
+            Path pngOut)
+            throws IOException {
         int w = Math.min(2048, maxCx - minCx + 1);
         int h = Math.min(2048, maxCz - minCz + 1);
         BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
@@ -957,13 +1065,14 @@ public final class VclodOfflineAnalyzer {
                     } else if (col.anyFine1m) {
                         argb = 0xFF1FE6EE;
                     } else {
-                        argb = switch (col.bestLod()) {
-                            case 1 -> 0xFF4CAF50;
-                            case 2 -> 0xFF2196F3;
-                            case 3 -> 0xFFFFB300;
-                            case 4 -> 0xFF9C27B0;
-                            default -> 0xFF607D8B;
-                        };
+                        argb =
+                                switch (col.bestLod()) {
+                                    case 1 -> 0xFF4CAF50;
+                                    case 2 -> 0xFF2196F3;
+                                    case 3 -> 0xFFFFB300;
+                                    case 4 -> 0xFF9C27B0;
+                                    default -> 0xFF607D8B;
+                                };
                     }
                 }
                 img.setRGB(x, z, argb);
@@ -995,8 +1104,7 @@ public final class VclodOfflineAnalyzer {
         return Math.round(v * 1000.0) / 1000.0;
     }
 
-    private record SyInfo(int sy, int skyLight, int voxelQuads, int nodeFullOpaque8) {
-    }
+    private record SyInfo(int sy, int skyLight, int voxelQuads, int nodeFullOpaque8) {}
 
     private static final class ColData {
         final int cx;
@@ -1046,17 +1154,22 @@ public final class VclodOfflineAnalyzer {
                     if (allGapSectionsExplicitlyTombstoned(prev.sy() + 1, cur.sy() - 1)) {
                         continue;
                     }
-                    // Genuine Minecraft open-air canopy/vine overhang (e.g., jungle canopy at y=80+ over
-                    // an open-sky river/plains surface at y=63): sparse non-opaque foliage above full sky.
-                    boolean sparseOpenAirCanopyOverhang = i == lod1SyList.size() - 1
-                            && prev.skyLight() >= 14
-                            && cur.nodeFullOpaque8() == 0
-                            && cur.voxelQuads() <= 64;
+                    // Genuine Minecraft open-air canopy/vine overhang (e.g., jungle canopy at y=80+
+                    // over
+                    // an open-sky river/plains surface at y=63): sparse non-opaque foliage above
+                    // full sky.
+                    boolean sparseOpenAirCanopyOverhang =
+                            i == lod1SyList.size() - 1
+                                    && prev.skyLight() >= 14
+                                    && cur.nodeFullOpaque8() == 0
+                                    && cur.voxelQuads() <= 64;
                     if (sparseOpenAirCanopyOverhang) {
                         continue;
                     }
-                    // Subterranean airtight solid stone (0 skyLight above & below + no sunlit neighbor in gap) is valid.
-                    if (prev.skyLight() > 0 || anyNeighborSunlitInGap(columns, prev.sy() + 1, cur.sy() - 1)) {
+                    // Subterranean airtight solid stone (0 skyLight above & below + no sunlit
+                    // neighbor in gap) is valid.
+                    if (prev.skyLight() > 0
+                            || anyNeighborSunlitInGap(columns, prev.sy() + 1, cur.sy() - 1)) {
                         return true;
                     }
                 }
@@ -1076,7 +1189,8 @@ public final class VclodOfflineAnalyzer {
             return true;
         }
 
-        private boolean anyNeighborSunlitInGap(Map<Long, ColData> columns, int minGapSy, int maxGapSy) {
+        private boolean anyNeighborSunlitInGap(
+                Map<Long, ColData> columns, int minGapSy, int maxGapSy) {
             int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
             for (int[] d : dirs) {
                 ColData nb = columns.get(packCoord2(cx + d[0], cz + d[1]));
@@ -1101,7 +1215,8 @@ public final class VclodOfflineAnalyzer {
                 return 0.0;
             }
             Double l1Surf = surfaceTopYByLod.get(1);
-            // Only enforce strict flat-water elevation parity when open water isn't buried under higher steep terrain
+            // Only enforce strict flat-water elevation parity when open water isn't buried under
+            // higher steep terrain
             if (l1Surf != null && l1Surf > l1Water + 1.5) {
                 return 0.0;
             }
@@ -1110,7 +1225,9 @@ public final class VclodOfflineAnalyzer {
                 ColData nb = columns.get(packCoord2(cx + d[0], cz + d[1]));
                 if (nb != null) {
                     Double nbWater = nb.waterTopYByLod.get(1);
-                    if (nbWater != null && Math.abs(nbWater - l1Water) > CROSS_LOD_WATER_STEP_THRESHOLD_METERS) {
+                    if (nbWater != null
+                            && Math.abs(nbWater - l1Water)
+                                    > CROSS_LOD_WATER_STEP_THRESHOLD_METERS) {
                         return 0.0; // Natural waterfall / stepped river channel
                     }
                 }
@@ -1123,7 +1240,8 @@ public final class VclodOfflineAnalyzer {
                 double wy = entry.getValue();
                 if (lod >= 2) {
                     Double lodSurf = surfaceTopYByLod.get(lod);
-                    // Exclude subterranean cave water buried under solid opaque surface inside a 64..256m super-node.
+                    // Exclude subterranean cave water buried under solid opaque surface inside a
+                    // 64..256m super-node.
                     if (lodSurf != null && lodSurf > wy + 1.5) {
                         continue;
                     }
@@ -1163,14 +1281,29 @@ public final class VclodOfflineAnalyzer {
                 for (int by = 0; by < DELTA_BUCKET_COUNT; by++) {
                     int cnt = bins[bx][by];
                     if (cnt > 0) {
-                        sparse.add(new DeltaBin2D(
-                                bx, by, DELTA_BUCKET_LABELS[bx], DELTA_BUCKET_LABELS[by], cnt));
+                        sparse.add(
+                                new DeltaBin2D(
+                                        bx,
+                                        by,
+                                        DELTA_BUCKET_LABELS[bx],
+                                        DELTA_BUCKET_LABELS[by],
+                                        cnt));
                     }
                 }
             }
             return new LodDeltaStats(
-                    lodLevel, totalNodes, nonEmptyNodes, deltaFieldNodes, anisoEligibleNodes, ratio,
-                    stream0VoxelQuads, anisoEligibleQuads, avgXz, avgY, maxDeltaXz, maxDeltaY,
+                    lodLevel,
+                    totalNodes,
+                    nonEmptyNodes,
+                    deltaFieldNodes,
+                    anisoEligibleNodes,
+                    ratio,
+                    stream0VoxelQuads,
+                    anisoEligibleQuads,
+                    avgXz,
+                    avgY,
+                    maxDeltaXz,
+                    maxDeltaY,
                     List.copyOf(sparse));
         }
     }

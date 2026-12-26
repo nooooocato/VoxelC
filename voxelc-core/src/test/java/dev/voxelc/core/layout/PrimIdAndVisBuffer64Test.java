@@ -1,17 +1,15 @@
 package dev.voxelc.core.layout;
 
-import dev.voxelc.schema.layout.QuadData;
-import dev.voxelc.schema.layout.QuadDirection;
-
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.QuadDirection;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import org.junit.jupiter.api.Test;
 
 class PrimIdAndVisBuffer64Test {
 
@@ -53,7 +51,8 @@ class PrimIdAndVisBuffer64Test {
         assertThrows(IllegalArgumentException.class, () -> PrimId.packStaticVoxel(0, 65_536));
         assertThrows(IllegalArgumentException.class, () -> PrimId.packStaticVoxel(0, -1));
         assertThrows(IllegalArgumentException.class, () -> PrimId.packDynamic(-1));
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(
+                IllegalArgumentException.class,
                 () -> PrimId.packDynamic(PrimId.MAX_DYNAMIC_INDEX + 1));
     }
 
@@ -124,16 +123,9 @@ class PrimIdAndVisBuffer64Test {
         assertEquals(8, QuadData.BYTE_SIZE);
         assertEquals(8, QuadData.ALIGNMENT);
 
-        QuadData quad = new QuadData(
-                15, 7, 3,
-                16, 4,
-                QuadDirection.NORTH,
-                0, 1, 2, 3,
-                true,
-                0xBEEF,
-                true,
-                0xA5
-        );
+        QuadData quad =
+                new QuadData(
+                        15, 7, 3, 16, 4, QuadDirection.NORTH, 0, 1, 2, 3, true, 0xBEEF, true, 0xA5);
 
         int word0 = quad.packWord0();
         int word1 = quad.packWord1();
@@ -163,13 +155,22 @@ class PrimIdAndVisBuffer64Test {
     }
 
     private static void assertDirection(
-            QuadDirection d, int dir,
-            int nx, int ny, int nz,
-            int ox, int oy, int oz,
-            int tux, int tuy, int tuz,
-            int tvx, int tvy, int tvz,
-            int stSignX, int stSignY
-    ) {
+            QuadDirection d,
+            int dir,
+            int nx,
+            int ny,
+            int nz,
+            int ox,
+            int oy,
+            int oz,
+            int tux,
+            int tuy,
+            int tuz,
+            int tvx,
+            int tvy,
+            int tvz,
+            int stSignX,
+            int stSignY) {
         assertEquals(dir, d.dir());
         assertEquals(d, QuadDirection.fromDir(dir));
         assertEquals(nx, d.normalX());

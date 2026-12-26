@@ -4,19 +4,18 @@ import dev.voxelc.schema.layout.SectionMetaLayout;
 import java.nio.ByteBuffer;
 
 /**
- * Pure stateless uniform-light fallback calculator for sections downgraded by the
- * {@link VmaRegionArena#LIGHT_GRID_VALVE_DISTANCE_CHUNKS} ({@code 16c}) / {@code >= 85%}
- * LightGrid pressure valve.
+ * Pure stateless uniform-light fallback calculator for sections downgraded by the {@link
+ * VmaRegionArena#LIGHT_GRID_VALVE_DISTANCE_CHUNKS} ({@code 16c}) / {@code >= 85%} LightGrid
+ * pressure valve.
  *
  * <p>Computes per-{@code (lx, lz)} column max sky light across core {@code [1..16]^3} (folding top
- * halo {@code py=17} only when {@code py=16} is already sky-lit so solid cave roofs never leak)
- * so ocean and water sections on cardinal {@code RD + 1} edges preserve full surface {@code sky=15}
+ * halo {@code py=17} only when {@code py=16} is already sky-lit so solid cave roofs never leak) so
+ * ocean and water sections on cardinal {@code RD + 1} edges preserve full surface {@code sky=15}
  * rather than collapsing to {@code 8–9} across underwater attenuation layers.
  */
 final class ArenaLightGridFallback {
 
-    private ArenaLightGridFallback() {
-    }
+    private ArenaLightGridFallback() {}
 
     static int computeUniformLightByte(ByteBuffer lightGrid) {
         if (lightGrid == null || lightGrid.remaining() <= 0) {
@@ -60,8 +59,14 @@ final class ArenaLightGridFallback {
                     }
                 }
             }
-            int avgBlock = nonZeroBlock > 0 ? Math.clamp(Math.round((float) sumBlock / nonZeroBlock), 0, 15) : 0;
-            int avgSky = sunlitCols > 0 ? Math.clamp(Math.round((float) sumColMaxSky / sunlitCols), 0, 15) : 0;
+            int avgBlock =
+                    nonZeroBlock > 0
+                            ? Math.clamp(Math.round((float) sumBlock / nonZeroBlock), 0, 15)
+                            : 0;
+            int avgSky =
+                    sunlitCols > 0
+                            ? Math.clamp(Math.round((float) sumColMaxSky / sunlitCols), 0, 15)
+                            : 0;
             return avgBlock | (avgSky << 4);
         }
         int lim = lightGrid.limit();

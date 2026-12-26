@@ -5,7 +5,6 @@ import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.EvaluationResult;
 import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition;
-
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -14,19 +13,18 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Shared ArchUnit 1.4.1 intra-module package cycle scanner used by both the L1 hard CI gate
- * ({@link IntraModulePackageCycleGuardTest}) and the L4 Repo Atlas exporter
- * ({@link IntraModuleCycleRadarTest}).
+ * Shared ArchUnit 1.4.1 intra-module package cycle scanner used by both the L1 hard CI gate ({@link
+ * IntraModulePackageCycleGuardTest}) and the L4 Repo Atlas exporter ({@link
+ * IntraModuleCycleRadarTest}).
  */
 final class IntraModuleCycleScanner {
 
     static final Map<String, String> MODULE_SLICE_PATTERNS = createModulePatterns();
 
-    record ModuleCycleReport(String module, String pattern, int classCount, List<String> violations) {
-    }
+    record ModuleCycleReport(
+            String module, String pattern, int classCount, List<String> violations) {}
 
-    private IntraModuleCycleScanner() {
-    }
+    private IntraModuleCycleScanner() {}
 
     private static Map<String, String> createModulePatterns() {
         Map<String, String> patterns = new LinkedHashMap<>();
@@ -64,19 +62,21 @@ final class IntraModuleCycleScanner {
             return new ModuleCycleReport(module, pattern, 0, List.of());
         }
 
-        JavaClasses classes = new ClassFileImporter()
-                .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
-                .importPaths(classDirs);
+        JavaClasses classes =
+                new ClassFileImporter()
+                        .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                        .importPaths(classDirs);
 
-        EvaluationResult result = SlicesRuleDefinition.slices()
-                .matching(pattern)
-                .should().beFreeOfCycles()
-                .allowEmptyShould(true)
-                .evaluate(classes);
+        EvaluationResult result =
+                SlicesRuleDefinition.slices()
+                        .matching(pattern)
+                        .should()
+                        .beFreeOfCycles()
+                        .allowEmptyShould(true)
+                        .evaluate(classes);
 
-        List<String> violations = result.hasViolation()
-                ? result.getFailureReport().getDetails()
-                : List.of();
+        List<String> violations =
+                result.hasViolation() ? result.getFailureReport().getDetails() : List.of();
         return new ModuleCycleReport(module, pattern, classes.size(), violations);
     }
 

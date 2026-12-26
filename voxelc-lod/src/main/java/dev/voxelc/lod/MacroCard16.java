@@ -11,74 +11,101 @@ import java.util.function.IntFunction;
 import java.util.function.IntUnaryOperator;
 
 /**
- * Canonical {@code 16 B} ({@code 4 × uint32}) {@code LOD 1..2} Stream-1 macro proxy card (Track {@code U3} {@code FR-2b}):
+ * Canonical {@code 16 B} ({@code 4 × uint32}) {@code LOD 1..2} Stream-1 macro proxy card (Track
+ * {@code U3} {@code FR-2b}):
+ *
  * <ul>
- *   <li>{@code w0}: {@code ox9[8:0] | oy9[17:9] | oz9[26:18]} ({@code 0.25 m} grid, {@code 0..127.75 m})
- *       {@code | orient3[29:27]} ({@code 0..5} cardinal, {@code 6..7} diagonal axis-span) {@code | biasMode2[31:30]}.</li>
- *   <li>{@code w1}: {@code (spanU-1)[7:0] | (spanV-1)[15:8]} ({@code <= 64 m}) {@code | regionMatIdx12[27:16]}
- *       {@code | layer2[29:28] | dbl1[30] | noDirShade1[31]}.</li>
- *   <li>{@code w2}: {@code tintRgb24[23:0]} (direct to {@code GeneralQuad.packedColor.rgb}) {@code | dSurv8[31:24]}.</li>
- *   <li>{@code w3}: {@code light8[7:0]} ({@code sky4|blk4}) {@code | uvTemplate4[11:8] | tilePitchLog2U[13:12]}
- *       {@code | tilePitchLog2V[15:14] | prio2[17:16] | depthBias2[19:18] | emit1[20] | lattice1[21] | alphaMode2[23:22] | rsv8[31:24]}.</li>
+ *   <li>{@code w0}: {@code ox9[8:0] | oy9[17:9] | oz9[26:18]} ({@code 0.25 m} grid, {@code
+ *       0..127.75 m}) {@code | orient3[29:27]} ({@code 0..5} cardinal, {@code 6..7} diagonal
+ *       axis-span) {@code | biasMode2[31:30]}.
+ *   <li>{@code w1}: {@code (spanU-1)[7:0] | (spanV-1)[15:8]} ({@code <= 64 m}) {@code |
+ *       regionMatIdx12[27:16]} {@code | layer2[29:28] | dbl1[30] | noDirShade1[31]}.
+ *   <li>{@code w2}: {@code tintRgb24[23:0]} (direct to {@code GeneralQuad.packedColor.rgb}) {@code
+ *       | dSurv8[31:24]}.
+ *   <li>{@code w3}: {@code light8[7:0]} ({@code sky4|blk4}) {@code | uvTemplate4[11:8] |
+ *       tilePitchLog2U[13:12]} {@code | tilePitchLog2V[15:14] | prio2[17:16] | depthBias2[19:18] |
+ *       emit1[20] | lattice1[21] | alphaMode2[23:22] | rsv8[31:24]}.
  * </ul>
  *
- * <p>Stores zero atlas UVs on disk, supports exact integer {@code 2×2×2} coplanar span stitching, and
- * expands directly into {@code 80 B} {@link GeneralQuadLayout} structs with {@code 0 B} Java heap.
+ * <p>Stores zero atlas UVs on disk, supports exact integer {@code 2×2×2} coplanar span stitching,
+ * and expands directly into {@code 80 B} {@link GeneralQuadLayout} structs with {@code 0 B} Java
+ * heap.
  */
 public final class MacroCard16 {
 
     /** Byte size of one canonical {@code MacroCard16} record ({@code 4 × 4 B = 16 B}). */
     public static final int BYTE_SIZE = 16;
+
     /** Number of {@code int} words per {@code MacroCard16}. */
     public static final int INT_STRIDE = 4;
+
     /** Quantization scale: {@code 4} integer units per meter ({@code 0.25 m} step). */
     public static final int UNITS_PER_METER = 4;
+
     /** Quarter-meter scalar ({@code 0.25f}). */
     public static final float QUARTER_METER = 0.25f;
+
     /** Maximum origin coordinate in {@code 0.25 m} units ({@code 511 = 127.75 m}). */
     public static final int MAX_ORIGIN_Q = 511;
+
     /** Maximum span length in {@code 0.25 m} units ({@code 256 = 64.0 m}). */
     public static final int MAX_SPAN_Q = 256;
 
     /** Diagonal X+Z cutout orientation A ({@code +X,+Z}, stores axis-aligned span units). */
     public static final int ORIENT_DIAGONAL_A = 6;
+
     /** Diagonal X-Z cutout orientation B ({@code +X,-Z}, stores axis-aligned span units). */
     public static final int ORIENT_DIAGONAL_B = 7;
 
     /** {@code biasMode2}: no geometric offset. */
     public static final int BIAS_NONE = 0;
+
     /** {@code biasMode2}: {@code +1/16 m} hull outset along face normal (vines, glass shells). */
     public static final int BIAS_HULL_OUTSET = 1;
-    /** {@code biasMode2}: {@code +0.01 m} vertical lift above resolved Stream-0 hull (crops/flowers). */
+
+    /**
+     * {@code biasMode2}: {@code +0.01 m} vertical lift above resolved Stream-0 hull
+     * (crops/flowers).
+     */
     public static final int BIAS_CROP_LIFT = 2;
+
     /** {@code biasMode2}: {@code -1/16 m} inset along face normal. */
     public static final int BIAS_INSET = 3;
 
     /** Priority {@code P0}: clear/stained glass, panes, ice, portals. */
     public static final int PRIO_P0_GLASS_PORTAL = 0;
+
     /** Priority {@code P1}: fences, iron bars, chains, grates, mangrove roots, scaffolding. */
     public static final int PRIO_P1_FENCE_GRATE = 1;
+
     /** Priority {@code P2}: bamboo, sugarcane, hanging vines. */
     public static final int PRIO_P2_BAMBOO_VINE = 2;
+
     /** Priority {@code P3}: crops/wheat, flowers, tall grass staggered ribbons. */
     public static final int PRIO_P3_CROP_FLORA = 3;
 
-    /** Default {@code 1440p} {@code FOV=70} vertical focal length ({@code 0.5 * 1440 * 1.428148 ≈ 1028.27 px}). */
+    /**
+     * Default {@code 1440p} {@code FOV=70} vertical focal length ({@code 0.5 * 1440 * 1.428148 ≈
+     * 1028.27 px}).
+     */
     public static final float DEFAULT_FOCAL_LENGTH_Y_1440P = 1028.2666f;
 
     /** {@code +1/16 m} hull outset distance in meters. */
     public static final float HULL_OUTSET_METERS = 1.0f / 16.0f;
+
     /** {@code +0.01 m} crop ribbon lift above resolved {@code MacroCellGridSoa} surface. */
     public static final float CROP_LIFT_METERS = 0.01f;
 
     /** MaterialKey suffix for {@code K3a} reload-baked {@code 1.0 m} wooden fence cutout panels. */
     public static final String FENCE_LOD1_SUFFIX = "#fence_lod1";
-    private static final int DIAG_A_OCT16_SHIFTED = Oct16NormalCodec.encodeOct16(0.7071f, 0.0f, -0.7071f) << 16;
-    private static final int DIAG_B_OCT16_SHIFTED = Oct16NormalCodec.encodeOct16(0.7071f, 0.0f, 0.7071f) << 16;
+
+    private static final int DIAG_A_OCT16_SHIFTED =
+            Oct16NormalCodec.encodeOct16(0.7071f, 0.0f, -0.7071f) << 16;
+    private static final int DIAG_B_OCT16_SHIFTED =
+            Oct16NormalCodec.encodeOct16(0.7071f, 0.0f, 0.7071f) << 16;
     private static final float[] INV_POW2 = {1.0f, 0.5f, 0.25f, 0.125f};
 
-    private MacroCard16() {
-    }
+    private MacroCard16() {}
 
     /** Packs {@code w0}: {@code ox9 | oy9 | oz9 | orient3 | biasMode2}. */
     public static int packW0(int oxQ, int oyQ, int ozQ, int orient3, int biasMode2) {
@@ -89,9 +116,17 @@ public final class MacroCard16 {
                 | ((biasMode2 & 0x3) << 30);
     }
 
-    /** Packs {@code w1}: {@code (spanU-1)8 | (spanV-1)8 | regionMatIdx12 | layer2 | dbl1 | noDirShade1}. */
+    /**
+     * Packs {@code w1}: {@code (spanU-1)8 | (spanV-1)8 | regionMatIdx12 | layer2 | dbl1 |
+     * noDirShade1}.
+     */
     public static int packW1(
-            int spanUQ, int spanVQ, int regionMatIdx12, int layer2, boolean doubleSided, boolean noDirShade) {
+            int spanUQ,
+            int spanVQ,
+            int regionMatIdx12,
+            int layer2,
+            boolean doubleSided,
+            boolean noDirShade) {
         int su = Math.clamp(spanUQ, 1, MAX_SPAN_Q) - 1;
         int sv = Math.clamp(spanVQ, 1, MAX_SPAN_Q) - 1;
         return (su & 0xFF)
@@ -107,10 +142,21 @@ public final class MacroCard16 {
         return (tintRgb24 & 0x00FFFFFF) | ((dSurv8 & 0xFF) << 24);
     }
 
-    /** Packs {@code w3}: {@code light8 | uvTemplate4 | tilePitchLog2U2 | tilePitchLog2V2 | prio2 | depthBias2 | emit1 | lattice1 | alphaMode2}. */
+    /**
+     * Packs {@code w3}: {@code light8 | uvTemplate4 | tilePitchLog2U2 | tilePitchLog2V2 | prio2 |
+     * depthBias2 | emit1 | lattice1 | alphaMode2}.
+     */
     public static int packW3(
-            int sky4, int blk4, int uvTemplate4, int tilePitchLog2U, int tilePitchLog2V,
-            int prio2, int depthBias2, boolean emissive, boolean structuralLattice, int alphaMode2) {
+            int sky4,
+            int blk4,
+            int uvTemplate4,
+            int tilePitchLog2U,
+            int tilePitchLog2V,
+            int prio2,
+            int depthBias2,
+            boolean emissive,
+            boolean structuralLattice,
+            int alphaMode2) {
         int light8 = ((sky4 & 0xF) << 4) | (blk4 & 0xF);
         return light8
                 | ((uvTemplate4 & 0xF) << 8)
@@ -123,50 +169,130 @@ public final class MacroCard16 {
                 | ((alphaMode2 & 0x3) << 22);
     }
 
-    public static int unpackOxQ(int w0) { return w0 & 0x1FF; }
-    public static int unpackOyQ(int w0) { return (w0 >>> 9) & 0x1FF; }
-    public static int unpackOzQ(int w0) { return (w0 >>> 18) & 0x1FF; }
-    public static int unpackOrient3(int w0) { return (w0 >>> 27) & 0x7; }
-    public static int unpackBiasMode2(int w0) { return (w0 >>> 30) & 0x3; }
+    public static int unpackOxQ(int w0) {
+        return w0 & 0x1FF;
+    }
 
-    public static int unpackSpanUQ(int w1) { return (w1 & 0xFF) + 1; }
-    public static int unpackSpanVQ(int w1) { return ((w1 >>> 8) & 0xFF) + 1; }
-    public static int unpackRegionMatIdx12(int w1) { return (w1 >>> 16) & 0xFFF; }
-    public static int unpackLayer2(int w1) { return (w1 >>> 28) & 0x3; }
-    public static boolean unpackDoubleSided(int w1) { return (w1 & (1 << 30)) != 0; }
-    public static boolean unpackNoDirShade(int w1) { return (w1 & (1 << 31)) != 0; }
+    public static int unpackOyQ(int w0) {
+        return (w0 >>> 9) & 0x1FF;
+    }
 
-    public static int unpackTintRgb24(int w2) { return w2 & 0x00FFFFFF; }
-    public static int unpackDSurv8(int w2) { return (w2 >>> 24) & 0xFF; }
+    public static int unpackOzQ(int w0) {
+        return (w0 >>> 18) & 0x1FF;
+    }
 
-    public static int unpackLight8(int w3) { return w3 & 0xFF; }
-    public static int unpackSky4(int w3) { return (w3 >>> 4) & 0xF; }
-    public static int unpackBlk4(int w3) { return w3 & 0xF; }
-    public static int unpackUvTemplate4(int w3) { return (w3 >>> 8) & 0xF; }
-    public static int unpackTilePitchLog2U(int w3) { return (w3 >>> 12) & 0x3; }
-    public static int unpackTilePitchLog2V(int w3) { return (w3 >>> 14) & 0x3; }
-    public static int unpackPrio2(int w3) { return (w3 >>> 16) & 0x3; }
-    public static int unpackDepthBias2(int w3) { return (w3 >>> 18) & 0x3; }
-    public static boolean unpackEmissive(int w3) { return (w3 & (1 << 20)) != 0; }
-    public static boolean unpackLattice(int w3) { return (w3 & (1 << 21)) != 0; }
-    /** Unpacks the full 16-bit in-memory runtime {@code materialId} ({@code w1[27:16] | (w3[27:24] << 12)}). */
+    public static int unpackOrient3(int w0) {
+        return (w0 >>> 27) & 0x7;
+    }
+
+    public static int unpackBiasMode2(int w0) {
+        return (w0 >>> 30) & 0x3;
+    }
+
+    public static int unpackSpanUQ(int w1) {
+        return (w1 & 0xFF) + 1;
+    }
+
+    public static int unpackSpanVQ(int w1) {
+        return ((w1 >>> 8) & 0xFF) + 1;
+    }
+
+    public static int unpackRegionMatIdx12(int w1) {
+        return (w1 >>> 16) & 0xFFF;
+    }
+
+    public static int unpackLayer2(int w1) {
+        return (w1 >>> 28) & 0x3;
+    }
+
+    public static boolean unpackDoubleSided(int w1) {
+        return (w1 & (1 << 30)) != 0;
+    }
+
+    public static boolean unpackNoDirShade(int w1) {
+        return (w1 & (1 << 31)) != 0;
+    }
+
+    public static int unpackTintRgb24(int w2) {
+        return w2 & 0x00FFFFFF;
+    }
+
+    public static int unpackDSurv8(int w2) {
+        return (w2 >>> 24) & 0xFF;
+    }
+
+    public static int unpackLight8(int w3) {
+        return w3 & 0xFF;
+    }
+
+    public static int unpackSky4(int w3) {
+        return (w3 >>> 4) & 0xF;
+    }
+
+    public static int unpackBlk4(int w3) {
+        return w3 & 0xF;
+    }
+
+    public static int unpackUvTemplate4(int w3) {
+        return (w3 >>> 8) & 0xF;
+    }
+
+    public static int unpackTilePitchLog2U(int w3) {
+        return (w3 >>> 12) & 0x3;
+    }
+
+    public static int unpackTilePitchLog2V(int w3) {
+        return (w3 >>> 14) & 0x3;
+    }
+
+    public static int unpackPrio2(int w3) {
+        return (w3 >>> 16) & 0x3;
+    }
+
+    public static int unpackDepthBias2(int w3) {
+        return (w3 >>> 18) & 0x3;
+    }
+
+    public static boolean unpackEmissive(int w3) {
+        return (w3 & (1 << 20)) != 0;
+    }
+
+    public static boolean unpackLattice(int w3) {
+        return (w3 & (1 << 21)) != 0;
+    }
+
+    /**
+     * Unpacks the full 16-bit in-memory runtime {@code materialId} ({@code w1[27:16] | (w3[27:24]
+     * << 12)}).
+     */
     public static int unpackRuntimeMatId16(int w1, int w3) {
         return unpackRegionMatIdx12(w1) | (((w3 >>> 24) & 0xF) << 12);
     }
 
-    /** Packs upper 4 bits of an in-memory 16-bit runtime {@code materialId} into {@code w3[27:24]} ({@code rsv8}). */
+    /**
+     * Packs upper 4 bits of an in-memory 16-bit runtime {@code materialId} into {@code w3[27:24]}
+     * ({@code rsv8}).
+     */
     public static int packRuntimeMatHi4(int w3, int runtimeMatId) {
         return (w3 & 0xF0FF_FFFF) | (((runtimeMatId >>> 12) & 0xF) << 24);
     }
 
-    /** Clears in-memory runtime material high bits {@code w3[27:24]} before writing canonical {@code .vclod} v5 bytes. */
+    /**
+     * Clears in-memory runtime material high bits {@code w3[27:24]} before writing canonical {@code
+     * .vclod} v5 bytes.
+     */
     public static int clearRuntimeMatHi4(int w3) {
         return w3 & 0xF0FF_FFFF;
     }
 
-    public static int unpackAlphaMode2(int w3) { return (w3 >>> 22) & 0x3; }
+    public static int unpackAlphaMode2(int w3) {
+        return (w3 >>> 22) & 0x3;
+    }
 
-    /** Encodes survival distance {@code dMaxMeters} into {@code dSurv8} via {@code exp2(code * 0.0625)} ({@code 0 = always keep}). */
+    /**
+     * Encodes survival distance {@code dMaxMeters} into {@code dSurv8} via {@code exp2(code *
+     * 0.0625)} ({@code 0 = always keep}).
+     */
     public static int encodeSurvivalDistMeters(float dMaxMeters) {
         if (!Float.isFinite(dMaxMeters) || dMaxMeters <= 0.0f) {
             return 0;
@@ -185,21 +311,23 @@ public final class MacroCard16 {
     }
 
     /**
-     * Unified anti-shimmer physics law ({@code FR-2b}):
-     * {@code d_max = f_y * H_card * clamp(0.72 * opaqueRatio, 0.18, 0.38)}.
+     * Unified anti-shimmer physics law ({@code FR-2b}): {@code d_max = f_y * H_card * clamp(0.72 *
+     * opaqueRatio, 0.18, 0.38)}.
      *
-     * <p>At {@code 1440p FOV 70} ({@code f_y ≈ 1028.3}) and {@code H_card = 1.0 m}:
-     * wooden fences ({@code opaqueRatio ≈ 0.53}) yield {@code ~390 m} ({@code ~380–400 m}),
-     * while thin iron bars / chains ({@code opaqueRatio ≈ 0.25..0.34}) yield {@code ~185–252 m}.
+     * <p>At {@code 1440p FOV 70} ({@code f_y ≈ 1028.3}) and {@code H_card = 1.0 m}: wooden fences
+     * ({@code opaqueRatio ≈ 0.53}) yield {@code ~390 m} ({@code ~380–400 m}), while thin iron bars
+     * / chains ({@code opaqueRatio ≈ 0.25..0.34}) yield {@code ~185–252 m}.
      */
-    public static float computeFenceAntiShimmerDMax(float focalLengthY, float cardHeightMeters, float opaqueRatio) {
+    public static float computeFenceAntiShimmerDMax(
+            float focalLengthY, float cardHeightMeters, float opaqueRatio) {
         float clampedFill = Math.clamp(0.72f * opaqueRatio, 0.18f, 0.38f);
         return Math.max(16.0f, focalLengthY * Math.max(0.25f, cardHeightMeters) * clampedFill);
     }
 
     /**
-     * Performs exact integer coplanar span stitching on a flat {@code int[cardCount * 4]} card array
-     * (used for greedy {@code LOD 1} emission and {@code 2×2×2} parent rollup without float drift).
+     * Performs exact integer coplanar span stitching on a flat {@code int[cardCount * 4]} card
+     * array (used for greedy {@code LOD 1} emission and {@code 2×2×2} parent rollup without float
+     * drift).
      *
      * @return stitched card count {@code <= cardCount} (written in-place into {@code cards4})
      */
@@ -216,7 +344,10 @@ public final class MacroCard16 {
                     continue;
                 }
                 int bi = i * INT_STRIDE;
-                int w0a = cards4[bi], w1a = cards4[bi + 1], w2a = cards4[bi + 2], w3a = cards4[bi + 3];
+                int w0a = cards4[bi],
+                        w1a = cards4[bi + 1],
+                        w2a = cards4[bi + 2],
+                        w3a = cards4[bi + 3];
                 int orient = unpackOrient3(w0a);
                 if (orient >= ORIENT_DIAGONAL_A) {
                     continue;
@@ -277,7 +408,10 @@ public final class MacroCard16 {
         if (vA == vB && av == bv && (uA + au == uB || uB + bu == uA) && au + bu <= MAX_SPAN_Q) {
             newU = Math.min(uA, uB);
             newSpanU = au + bu;
-        } else if (uA == uB && au == bu && (vA + av == vB || vB + bv == vA) && av + bv <= MAX_SPAN_Q) {
+        } else if (uA == uB
+                && au == bu
+                && (vA + av == vB || vB + bv == vA)
+                && av + bv <= MAX_SPAN_Q) {
             newV = Math.min(vA, vB);
             newSpanV = av + bv;
         } else {
@@ -287,14 +421,20 @@ public final class MacroCard16 {
         int ny = coordYFromUv(orient, planeA, newU, newV);
         int nz = coordZFromUv(orient, planeA, newU, newV);
         cards4[bi] = packW0(nx, ny, nz, orient, unpackBiasMode2(w0a));
-        cards4[bi + 1] = packW1(newSpanU, newSpanV, unpackRegionMatIdx12(w1a),
-                unpackLayer2(w1a), unpackDoubleSided(w1a), unpackNoDirShade(w1a));
+        cards4[bi + 1] =
+                packW1(
+                        newSpanU,
+                        newSpanV,
+                        unpackRegionMatIdx12(w1a),
+                        unpackLayer2(w1a),
+                        unpackDoubleSided(w1a),
+                        unpackNoDirShade(w1a));
         return true;
     }
 
     /**
-     * Expands one {@code MacroCard16} ({@code 16 B}) directly into an {@code 80 B} {@code GeneralQuad}
-     * inside {@code dst} (little-endian) with {@code 0 B} Java heap allocation.
+     * Expands one {@code MacroCard16} ({@code 16 B}) directly into an {@code 80 B} {@code
+     * GeneralQuad} inside {@code dst} (little-endian) with {@code 0 B} Java heap allocation.
      */
     public static void expandCardToGeneralQuadBuffer(
             int w0, int w1, int w2, int w3, int runtimeMatId, ByteBuffer dst) {
@@ -302,14 +442,21 @@ public final class MacroCard16 {
     }
 
     /**
-     * Expands one {@code MacroCard16} ({@code 16 B}) directly into an {@code 80 B} {@code GeneralQuad}
-     * resolving optional Tier-B atlas UV bounds via {@code uvLookup}, populating {@code u8 × u8 tileSpan}
-     * in {@code bakedShadeOrAux}, {@code depthBias2} in {@code auxFlags[27:24]}, and full-range
-     * {@code dSurv8} ({@code exp2(code * 0.0625)}, {@code 0 -> 0xFF} always-keep) without {@code 512 m} truncation.
+     * Expands one {@code MacroCard16} ({@code 16 B}) directly into an {@code 80 B} {@code
+     * GeneralQuad} resolving optional Tier-B atlas UV bounds via {@code uvLookup}, populating
+     * {@code u8 × u8 tileSpan} in {@code bakedShadeOrAux}, {@code depthBias2} in {@code
+     * auxFlags[27:24]}, and full-range {@code dSurv8} ({@code exp2(code * 0.0625)}, {@code 0 ->
+     * 0xFF} always-keep) without {@code 512 m} truncation.
      */
     public static void expandCardToGeneralQuadBuffer(
-            int w0, int w1, int w2, int w3, int runtimeMatId,
-            MacroVoxelDownsampler.MaterialUvLookup uvLookup, float[] uvScratch4, ByteBuffer dst) {
+            int w0,
+            int w1,
+            int w2,
+            int w3,
+            int runtimeMatId,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            float[] uvScratch4,
+            ByteBuffer dst) {
         float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;
         if (uvLookup != null && runtimeMatId > 0) {
             float[] uv = uvScratch4 != null && uvScratch4.length >= 4 ? uvScratch4 : new float[4];
@@ -324,8 +471,16 @@ public final class MacroCard16 {
     }
 
     private static void expandCardWithResolvedUv(
-            int w0, int w1, int w2, int w3, int runtimeMatId,
-            float u0, float v0, float u1, float v1, ByteBuffer dst) {
+            int w0,
+            int w1,
+            int w2,
+            int w3,
+            int runtimeMatId,
+            float u0,
+            float v0,
+            float u1,
+            float v1,
+            ByteBuffer dst) {
         int orient = unpackOrient3(w0);
         int biasMode = unpackBiasMode2(w0);
         float ox = unpackOxQ(w0) * QUARTER_METER;
@@ -337,40 +492,106 @@ public final class MacroCard16 {
         float ux, uy, uz, vx, vy, vz, nx, ny, nz;
         int normalDirHint;
         switch (orient) {
-            case 0 -> { // EAST (+X): origin at +spanU along Z, edgeU=-Z, edgeV=+Y -> cross(u,v) = +X
+            case 0 -> { // EAST (+X): origin at +spanU along Z, edgeU=-Z, edgeV=+Y -> cross(u,v) =
+                // +X
                 oz += spanU;
-                ux = 0f; uy = 0f; uz = -spanU; vx = 0f; vy = spanV; vz = 0f;
-                nx = 1f; ny = 0f; nz = 0f; normalDirHint = QuadDirection.EAST.dir();
+                ux = 0f;
+                uy = 0f;
+                uz = -spanU;
+                vx = 0f;
+                vy = spanV;
+                vz = 0f;
+                nx = 1f;
+                ny = 0f;
+                nz = 0f;
+                normalDirHint = QuadDirection.EAST.dir();
             }
             case 1 -> { // WEST (-X): edgeU=+Z, edgeV=+Y -> cross(u,v) = -X
-                ux = 0f; uy = 0f; uz = spanU; vx = 0f; vy = spanV; vz = 0f;
-                nx = -1f; ny = 0f; nz = 0f; normalDirHint = QuadDirection.WEST.dir();
+                ux = 0f;
+                uy = 0f;
+                uz = spanU;
+                vx = 0f;
+                vy = spanV;
+                vz = 0f;
+                nx = -1f;
+                ny = 0f;
+                nz = 0f;
+                normalDirHint = QuadDirection.WEST.dir();
             }
             case 2 -> { // UP (+Y): origin at +spanV along Z, edgeU=+X, edgeV=-Z -> cross(u,v) = +Y
                 oz += spanV;
-                ux = spanU; uy = 0f; uz = 0f; vx = 0f; vy = 0f; vz = -spanV;
-                nx = 0f; ny = 1f; nz = 0f; normalDirHint = QuadDirection.UP.dir();
+                ux = spanU;
+                uy = 0f;
+                uz = 0f;
+                vx = 0f;
+                vy = 0f;
+                vz = -spanV;
+                nx = 0f;
+                ny = 1f;
+                nz = 0f;
+                normalDirHint = QuadDirection.UP.dir();
             }
             case 3 -> { // DOWN (-Y): edgeU=+X, edgeV=+Z -> cross(u,v) = -Y
-                ux = spanU; uy = 0f; uz = 0f; vx = 0f; vy = 0f; vz = spanV;
-                nx = 0f; ny = -1f; nz = 0f; normalDirHint = QuadDirection.DOWN.dir();
+                ux = spanU;
+                uy = 0f;
+                uz = 0f;
+                vx = 0f;
+                vy = 0f;
+                vz = spanV;
+                nx = 0f;
+                ny = -1f;
+                nz = 0f;
+                normalDirHint = QuadDirection.DOWN.dir();
             }
             case 4 -> { // SOUTH (+Z): edgeU=+X, edgeV=+Y -> cross(u,v) = +Z
-                ux = spanU; uy = 0f; uz = 0f; vx = 0f; vy = spanV; vz = 0f;
-                nx = 0f; ny = 0f; nz = 1f; normalDirHint = QuadDirection.SOUTH.dir();
+                ux = spanU;
+                uy = 0f;
+                uz = 0f;
+                vx = 0f;
+                vy = spanV;
+                vz = 0f;
+                nx = 0f;
+                ny = 0f;
+                nz = 1f;
+                normalDirHint = QuadDirection.SOUTH.dir();
             }
-            case 5 -> { // NORTH (-Z): origin at +spanU along X, edgeU=-X, edgeV=+Y -> cross(u,v) = -Z
+            case 5 -> { // NORTH (-Z): origin at +spanU along X, edgeU=-X, edgeV=+Y -> cross(u,v) =
+                // -Z
                 ox += spanU;
-                ux = -spanU; uy = 0f; uz = 0f; vx = 0f; vy = spanV; vz = 0f;
-                nx = 0f; ny = 0f; nz = -1f; normalDirHint = QuadDirection.NORTH.dir();
+                ux = -spanU;
+                uy = 0f;
+                uz = 0f;
+                vx = 0f;
+                vy = spanV;
+                vz = 0f;
+                nx = 0f;
+                ny = 0f;
+                nz = -1f;
+                normalDirHint = QuadDirection.NORTH.dir();
             }
             case ORIENT_DIAGONAL_A -> { // Diagonal (+X,+Z) storing axis-aligned spanU
-                ux = spanU; uy = 0f; uz = spanU; vx = 0f; vy = spanV; vz = 0f;
-                nx = 0f; ny = 0f; nz = 0f; normalDirHint = GeneralQuadLayout.NORMAL_DIR_HINT_OCT16;
+                ux = spanU;
+                uy = 0f;
+                uz = spanU;
+                vx = 0f;
+                vy = spanV;
+                vz = 0f;
+                nx = 0f;
+                ny = 0f;
+                nz = 0f;
+                normalDirHint = GeneralQuadLayout.NORMAL_DIR_HINT_OCT16;
             }
             default -> { // ORIENT_DIAGONAL_B (+X,-Z)
-                ux = spanU; uy = 0f; uz = -spanU; vx = 0f; vy = spanV; vz = 0f;
-                nx = 0f; ny = 0f; nz = 0f; normalDirHint = GeneralQuadLayout.NORMAL_DIR_HINT_OCT16;
+                ux = spanU;
+                uy = 0f;
+                uz = -spanU;
+                vx = 0f;
+                vy = spanV;
+                vz = 0f;
+                nx = 0f;
+                ny = 0f;
+                nz = 0f;
+                normalDirHint = GeneralQuadLayout.NORMAL_DIR_HINT_OCT16;
             }
         }
 
@@ -388,17 +609,19 @@ public final class MacroCard16 {
 
         int layer2 = unpackLayer2(w1);
         int alphaMode2 = unpackAlphaMode2(w3);
-        int packedMeta = (layer2 & 0x3)
-                | ((alphaMode2 & 0x3) << 2)
-                | (unpackDoubleSided(w1) ? GeneralQuadLayout.META_DOUBLE_SIDED : 0)
-                | (unpackNoDirShade(w1) ? GeneralQuadLayout.META_DISABLE_DIR_SHADE : 0)
-                | ((normalDirHint & 0x7) << 8)
-                | (unpackLattice(w3) ? GeneralQuadLayout.META_STRUCTURAL_LATTICE : 0)
-                | (unpackEmissive(w3) ? GeneralQuadLayout.META_EMISSIVE_PROTECT : 0)
-                | ((runtimeMatId & 0xFFFF) << GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT);
+        int packedMeta =
+                (layer2 & 0x3)
+                        | ((alphaMode2 & 0x3) << 2)
+                        | (unpackDoubleSided(w1) ? GeneralQuadLayout.META_DOUBLE_SIDED : 0)
+                        | (unpackNoDirShade(w1) ? GeneralQuadLayout.META_DISABLE_DIR_SHADE : 0)
+                        | ((normalDirHint & 0x7) << 8)
+                        | (unpackLattice(w3) ? GeneralQuadLayout.META_STRUCTURAL_LATTICE : 0)
+                        | (unpackEmissive(w3) ? GeneralQuadLayout.META_EMISSIVE_PROTECT : 0)
+                        | ((runtimeMatId & 0xFFFF) << GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT);
 
         int rawSurv8 = unpackDSurv8(w2);
-        int gpuSurvKey = rawSurv8 == 0 ? BskSurvivalCodec.KEY_ALWAYS_KEEP : Math.clamp(rawSurv8, 1, 254);
+        int gpuSurvKey =
+                rawSurv8 == 0 ? BskSurvivalCodec.KEY_ALWAYS_KEEP : Math.clamp(rawSurv8, 1, 254);
         int tint = unpackTintRgb24(w2);
         int r = (tint >>> 16) & 0xFF;
         int g = (tint >>> 8) & 0xFF;
@@ -412,9 +635,11 @@ public final class MacroCard16 {
         int blk4 = unpackBlk4(w3);
         int packedLight = (blk4 & 0xF) | ((sky4 & 0xF) << 8);
         if (orient >= ORIENT_DIAGONAL_A) {
-            packedLight |= (orient == ORIENT_DIAGONAL_A ? DIAG_A_OCT16_SHIFTED : DIAG_B_OCT16_SHIFTED);
+            packedLight |=
+                    (orient == ORIENT_DIAGONAL_A ? DIAG_A_OCT16_SHIFTED : DIAG_B_OCT16_SHIFTED);
         } else if (layer2 == GeneralQuadLayout.LAYER_TRANSLUCENT) {
-            packedLight = BskSurvivalCodec.packCardinalTranslucentLightWithKey(packedLight, gpuSurvKey);
+            packedLight =
+                    BskSurvivalCodec.packCardinalTranslucentLightWithKey(packedLight, gpuSurvKey);
         }
 
         float uvOriginV = v1;
@@ -431,42 +656,70 @@ public final class MacroCard16 {
         dst.putFloat(0.0f).putFloat(uvAxisVV).putInt(bakedShadeOrAux).putInt(auxFlags);
     }
 
-    /** Reads one 80-byte little-endian {@link GeneralQuadLayout.GeneralQuad} from {@code buf} at {@code offset}. */
+    /**
+     * Reads one 80-byte little-endian {@link GeneralQuadLayout.GeneralQuad} from {@code buf} at
+     * {@code offset}.
+     */
     public static GeneralQuadLayout.GeneralQuad readGeneralQuad(ByteBuffer buf, int offset) {
         return new GeneralQuadLayout.GeneralQuad(
-                buf.getFloat(offset), buf.getFloat(offset + 4), buf.getFloat(offset + 8),
+                buf.getFloat(offset),
+                buf.getFloat(offset + 4),
+                buf.getFloat(offset + 8),
                 buf.getInt(offset + 12),
-                buf.getFloat(offset + 16), buf.getFloat(offset + 20), buf.getFloat(offset + 24),
+                buf.getFloat(offset + 16),
+                buf.getFloat(offset + 20),
+                buf.getFloat(offset + 24),
                 buf.getInt(offset + 28),
-                buf.getFloat(offset + 32), buf.getFloat(offset + 36), buf.getFloat(offset + 40),
+                buf.getFloat(offset + 32),
+                buf.getFloat(offset + 36),
+                buf.getFloat(offset + 40),
                 buf.getInt(offset + 44),
-                buf.getFloat(offset + 48), buf.getFloat(offset + 52),
-                buf.getFloat(offset + 56), buf.getFloat(offset + 60),
-                buf.getFloat(offset + 64), buf.getFloat(offset + 68),
-                buf.getInt(offset + 72), buf.getInt(offset + 76));
+                buf.getFloat(offset + 48),
+                buf.getFloat(offset + 52),
+                buf.getFloat(offset + 56),
+                buf.getFloat(offset + 60),
+                buf.getFloat(offset + 64),
+                buf.getFloat(offset + 68),
+                buf.getInt(offset + 72),
+                buf.getInt(offset + 76));
     }
 
-    /** Expands a packed {@code MacroCard16} array into an immutable {@link Stream1QuadList} sorted in BSK order. */
+    /**
+     * Expands a packed {@code MacroCard16} array into an immutable {@link Stream1QuadList} sorted
+     * in BSK order.
+     */
     public static Stream1QuadList expandToStream1QuadList(
             int[] cards4, int cardCount, IntUnaryOperator regionMatToRuntimeMat) {
         return expandToStream1QuadList(cards4, cardCount, regionMatToRuntimeMat, null);
     }
 
-    /** Expands a packed {@code MacroCard16} array into an immutable {@link Stream1QuadList} with atlas UV resolution. */
+    /**
+     * Expands a packed {@code MacroCard16} array into an immutable {@link Stream1QuadList} with
+     * atlas UV resolution.
+     */
     public static Stream1QuadList expandToStream1QuadList(
-            int[] cards4, int cardCount, IntUnaryOperator regionMatToRuntimeMat,
+            int[] cards4,
+            int cardCount,
+            IntUnaryOperator regionMatToRuntimeMat,
             MacroVoxelDownsampler.MaterialUvLookup uvLookup) {
         if (cards4 == null || cardCount <= 0) {
             return Stream1QuadList.EMPTY;
         }
-        ByteBuffer tmp = ByteBuffer.allocate(GeneralQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer tmp =
+                ByteBuffer.allocate(GeneralQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         float[] uvScratch = new float[4];
         Stream1QuadList.Builder builder = Stream1QuadList.builder(cardCount);
         for (int i = 0; i < cardCount; i++) {
             int base = i * INT_STRIDE;
-            int w0 = cards4[base], w1 = cards4[base + 1], w2 = cards4[base + 2], w3 = cards4[base + 3];
+            int w0 = cards4[base],
+                    w1 = cards4[base + 1],
+                    w2 = cards4[base + 2],
+                    w3 = cards4[base + 3];
             int regionMat = unpackRegionMatIdx12(w1);
-            int runtimeMat = regionMatToRuntimeMat != null ? regionMatToRuntimeMat.applyAsInt(regionMat) : regionMat;
+            int runtimeMat =
+                    regionMatToRuntimeMat != null
+                            ? regionMatToRuntimeMat.applyAsInt(regionMat)
+                            : regionMat;
             if (runtimeMat <= 0) {
                 continue;
             }
@@ -478,7 +731,10 @@ public final class MacroCard16 {
         return builder.build();
     }
 
-    /** Returns the BSK survival key {@code [1..255]} encoded in {@code MacroCard16 word2} ({@code 0 -> 0xFF}). */
+    /**
+     * Returns the BSK survival key {@code [1..255]} encoded in {@code MacroCard16 word2} ({@code 0
+     * -> 0xFF}).
+     */
     public static int gpuSurvKey(int w2) {
         int rawSurv8 = unpackDSurv8(w2);
         return rawSurv8 == 0 ? BskSurvivalCodec.KEY_ALWAYS_KEEP : Math.clamp(rawSurv8, 1, 254);
@@ -555,8 +811,9 @@ public final class MacroCard16 {
     }
 
     /**
-     * Synthesizes Stream-0 {@code MAT_CLASS_GLASS} {@code QuadData} words from {@code P0} {@code MacroCard16}
-     * proxies appended to {@code existingVoxelQuads} for emergency {@code >= 85%} zero-sky-hole fallback.
+     * Synthesizes Stream-0 {@code MAT_CLASS_GLASS} {@code QuadData} words from {@code P0} {@code
+     * MacroCard16} proxies appended to {@code existingVoxelQuads} for emergency {@code >= 85%}
+     * zero-sky-hole fallback.
      */
     public static int[] synthesizeStream0GlassQuadsFromP0Cards(
             int[] cards4, int lodLevel, int[] existingVoxelQuads) {
@@ -595,9 +852,21 @@ public final class MacroCard16 {
             if (runtimeMat <= 0) {
                 runtimeMat = 1;
             }
-            int cx = Math.clamp(Math.round((unpackOxQ(w0) * 0.25f) / cellMeters) - (dir == 0 ? 1 : 0), 0, gridDim - 1);
-            int cy = Math.clamp(Math.round((unpackOyQ(w0) * 0.25f) / cellMeters) - (dir == 2 ? 1 : 0), 0, gridDim - 1);
-            int cz = Math.clamp(Math.round((unpackOzQ(w0) * 0.25f) / cellMeters) - (dir == 4 ? 1 : 0), 0, gridDim - 1);
+            int cx =
+                    Math.clamp(
+                            Math.round((unpackOxQ(w0) * 0.25f) / cellMeters) - (dir == 0 ? 1 : 0),
+                            0,
+                            gridDim - 1);
+            int cy =
+                    Math.clamp(
+                            Math.round((unpackOyQ(w0) * 0.25f) / cellMeters) - (dir == 2 ? 1 : 0),
+                            0,
+                            gridDim - 1);
+            int cz =
+                    Math.clamp(
+                            Math.round((unpackOzQ(w0) * 0.25f) / cellMeters) - (dir == 4 ? 1 : 0),
+                            0,
+                            gridDim - 1);
             int cw = Math.clamp(Math.round((unpackSpanUQ(w1) * 0.25f) / cellMeters), 1, gridDim);
             int ch = Math.clamp(Math.round((unpackSpanVQ(w1) * 0.25f) / cellMeters), 1, gridDim);
             int light = ((unpackSky4(w3) & 0xF) << 4) | (unpackBlk4(w3) & 0xF);
@@ -607,14 +876,19 @@ public final class MacroCard16 {
         return out;
     }
 
-    /** Pre-expanded BSK-sorted {@code 80 B} {@code GeneralQuad} bytes produced with zero {@code GeneralQuad} records. */
+    /**
+     * Pre-expanded BSK-sorted {@code 80 B} {@code GeneralQuad} bytes produced with zero {@code
+     * GeneralQuad} records.
+     */
     public record ExpandedGeneralBytes(
             byte[] generalQuads, int generalQuadCount, boolean hasTranslucent, int p0Count) {
-        public ExpandedGeneralBytes(byte[] generalQuads, int generalQuadCount, boolean hasTranslucent) {
+        public ExpandedGeneralBytes(
+                byte[] generalQuads, int generalQuadCount, boolean hasTranslucent) {
             this(generalQuads, generalQuadCount, hasTranslucent, 0);
         }
 
-        public static final ExpandedGeneralBytes EMPTY = new ExpandedGeneralBytes(new byte[0], 0, false, 0);
+        public static final ExpandedGeneralBytes EMPTY =
+                new ExpandedGeneralBytes(new byte[0], 0, false, 0);
     }
 
     private static final class DirectPackScratch {
@@ -648,19 +922,25 @@ public final class MacroCard16 {
             ThreadLocal.withInitial(DirectPackScratch::new);
 
     /**
-     * Expands packed {@code MacroCard16} records directly into BSK-sorted little-endian {@code 80 B}
-     * {@code GeneralQuad} bytes with zero intermediate {@link GeneralQuadLayout.GeneralQuad} record
-     * allocations or {@link Stream1QuadList} copies.
+     * Expands packed {@code MacroCard16} records directly into BSK-sorted little-endian {@code 80
+     * B} {@code GeneralQuad} bytes with zero intermediate {@link GeneralQuadLayout.GeneralQuad}
+     * record allocations or {@link Stream1QuadList} copies.
      */
     public static ExpandedGeneralBytes expandToPackedGeneralBytes(
             int[] cards4, int cardCount, MacroVoxelDownsampler.MaterialUvLookup uvLookup) {
         int[] meta = DIRECT_PACK_SCRATCH.get().meta3;
         byte[][] outHolder = new byte[1][];
-        ByteBuffer dst = expandToPackedGeneralBuffer(cards4, cardCount, uvLookup, byteLen -> {
-            byte[] arr = new byte[byteLen];
-            outHolder[0] = arr;
-            return ByteBuffer.wrap(arr).order(ByteOrder.LITTLE_ENDIAN);
-        }, meta);
+        ByteBuffer dst =
+                expandToPackedGeneralBuffer(
+                        cards4,
+                        cardCount,
+                        uvLookup,
+                        byteLen -> {
+                            byte[] arr = new byte[byteLen];
+                            outHolder[0] = arr;
+                            return ByteBuffer.wrap(arr).order(ByteOrder.LITTLE_ENDIAN);
+                        },
+                        meta);
         if (dst == null || meta[0] == 0) {
             return ExpandedGeneralBytes.EMPTY;
         }
@@ -668,10 +948,11 @@ public final class MacroCard16 {
     }
 
     /**
-     * Zero-allocation buffer variant expanding packed {@code MacroCard16} records into a caller-provided
-     * little-endian {@link ByteBuffer} supplied by {@code bufferProvider.apply(byteLen)}.
-     * Writes {@code outMeta3[0] = generalQuadCount}, {@code outMeta3[1] = p0Count}, and
-     * {@code outMeta3[2] = hasTranslucent ? 1 : 0}; returns the flipped buffer or {@code null} if empty.
+     * Zero-allocation buffer variant expanding packed {@code MacroCard16} records into a
+     * caller-provided little-endian {@link ByteBuffer} supplied by {@code
+     * bufferProvider.apply(byteLen)}. Writes {@code outMeta3[0] = generalQuadCount}, {@code
+     * outMeta3[1] = p0Count}, and {@code outMeta3[2] = hasTranslucent ? 1 : 0}; returns the flipped
+     * buffer or {@code null} if empty.
      */
     public static ByteBuffer expandToPackedGeneralBuffer(
             int[] cards4,
@@ -716,9 +997,10 @@ public final class MacroCard16 {
                 hasTranslucent = true;
             }
             int orient = unpackOrient3(w0);
-            int key = (layer2 == GeneralQuadLayout.LAYER_TRANSLUCENT && orient >= ORIENT_DIAGONAL_A)
-                    ? BskSurvivalCodec.KEY_ALWAYS_KEEP
-                    : gpuSurvKey(w2);
+            int key =
+                    (layer2 == GeneralQuadLayout.LAYER_TRANSLUCENT && orient >= ORIENT_DIAGONAL_A)
+                            ? BskSurvivalCodec.KEY_ALWAYS_KEEP
+                            : gpuSurvKey(w2);
             int prio2 = unpackPrio2(w3);
             if (prio2 == PRIO_P0_GLASS_PORTAL) {
                 p0Count++;
@@ -812,7 +1094,10 @@ public final class MacroCard16 {
         return cardCount <= 0 ? new int[0] : Arrays.copyOf(cards4, cardCount * INT_STRIDE);
     }
 
-    /** Interleaves 16-bit block X and Z coordinates into a 2D Morton Z-order index for stratified sampling. */
+    /**
+     * Interleaves 16-bit block X and Z coordinates into a 2D Morton Z-order index for stratified
+     * sampling.
+     */
     public static int encodeMortonXZ(int x, int z) {
         return part1By1(x & 0xFFFF) | (part1By1(z & 0xFFFF) << 1);
     }
@@ -827,12 +1112,17 @@ public final class MacroCard16 {
     }
 
     /**
-     * Selects up to {@code keepCount} {@link #PRIO_P3_CROP_FLORA} cards in stratified 2D Morton Z-order,
-     * preserving long-range {@code evenPitch} ({@code >= 600 m}) cards ahead of short-range
-     * {@code oddPitch} cards so heavy node trims never cause half-chunk baldness.
+     * Selects up to {@code keepCount} {@link #PRIO_P3_CROP_FLORA} cards in stratified 2D Morton
+     * Z-order, preserving long-range {@code evenPitch} ({@code >= 600 m}) cards ahead of
+     * short-range {@code oddPitch} cards so heavy node trims never cause half-chunk baldness.
      */
     public static int selectStratifiedP3Cards(
-            int[] srcCards4, int srcCardCount, int keepCount, int minDSurv8, int[] dstCards4, int dstCardOffset) {
+            int[] srcCards4,
+            int srcCardCount,
+            int keepCount,
+            int minDSurv8,
+            int[] dstCards4,
+            int dstCardOffset) {
         if (keepCount <= 0 || srcCards4 == null || srcCardCount <= 0) {
             return 0;
         }
@@ -859,19 +1149,29 @@ public final class MacroCard16 {
         sortIndicesByMortonXZ(srcCards4, evenIdx, evenCount);
         sortIndicesByMortonXZ(srcCards4, oddIdx, oddCount);
         int takeEven = Math.min(evenCount, keepCount);
-        int written = copyStratifiedSample(srcCards4, evenIdx, evenCount, takeEven, dstCards4, dstCardOffset);
+        int written =
+                copyStratifiedSample(
+                        srcCards4, evenIdx, evenCount, takeEven, dstCards4, dstCardOffset);
         int rem = keepCount - written;
         if (rem > 0 && oddCount > 0) {
             int takeOdd = Math.min(oddCount, rem);
-            written += copyStratifiedSample(srcCards4, oddIdx, oddCount, takeOdd, dstCards4, dstCardOffset + written);
+            written +=
+                    copyStratifiedSample(
+                            srcCards4,
+                            oddIdx,
+                            oddCount,
+                            takeOdd,
+                            dstCards4,
+                            dstCardOffset + written);
         }
         return written;
     }
 
     /**
-     * Filters {@code LOD 2} {@link #PRIO_P3_CROP_FLORA} cards at rollup/pack time: retains non-{@code P3}
-     * cards untouched and either strips all {@code P3} cards ({@code !allowLod2P3}) or keeps stratified
-     * {@code evenPitch} ({@code >= 520 m && <= maxDSurvMeters}) cards capped at {@code maxP3PerNode}.
+     * Filters {@code LOD 2} {@link #PRIO_P3_CROP_FLORA} cards at rollup/pack time: retains
+     * non-{@code P3} cards untouched and either strips all {@code P3} cards ({@code !allowLod2P3})
+     * or keeps stratified {@code evenPitch} ({@code >= 520 m && <= maxDSurvMeters}) cards capped at
+     * {@code maxP3PerNode}.
      */
     public static int[] filterLod2P3Cards(
             int[] cards4, int maxP3PerNode, boolean allowLod2P3, float maxDSurvMeters) {
@@ -903,8 +1203,14 @@ public final class MacroCard16 {
             }
         }
         if (allowLod2P3 && p3CandCount > 0 && maxP3PerNode > 0) {
-            outCount += selectStratifiedP3Cards(
-                    p3Candidates, p3CandCount, Math.min(maxP3PerNode, p3CandCount), p3MinCode, out, outCount);
+            outCount +=
+                    selectStratifiedP3Cards(
+                            p3Candidates,
+                            p3CandCount,
+                            Math.min(maxP3PerNode, p3CandCount),
+                            p3MinCode,
+                            out,
+                            outCount);
         }
         return trimCopy(out, outCount);
     }
@@ -912,15 +1218,17 @@ public final class MacroCard16 {
     private static void sortIndicesByMortonXZ(int[] cards4, int[] idx, int count) {
         for (int i = 1; i < count; i++) {
             int keyIdx = idx[i];
-            int keyMorton = encodeMortonXZ(
-                    unpackOxQ(cards4[keyIdx * INT_STRIDE]) >>> 3,
-                    unpackOzQ(cards4[keyIdx * INT_STRIDE]) >>> 3);
+            int keyMorton =
+                    encodeMortonXZ(
+                            unpackOxQ(cards4[keyIdx * INT_STRIDE]) >>> 3,
+                            unpackOzQ(cards4[keyIdx * INT_STRIDE]) >>> 3);
             int j = i - 1;
             while (j >= 0) {
                 int jIdx = idx[j];
-                int jMorton = encodeMortonXZ(
-                        unpackOxQ(cards4[jIdx * INT_STRIDE]) >>> 3,
-                        unpackOzQ(cards4[jIdx * INT_STRIDE]) >>> 3);
+                int jMorton =
+                        encodeMortonXZ(
+                                unpackOxQ(cards4[jIdx * INT_STRIDE]) >>> 3,
+                                unpackOzQ(cards4[jIdx * INT_STRIDE]) >>> 3);
                 if (jMorton <= keyMorton) {
                     break;
                 }
@@ -932,7 +1240,12 @@ public final class MacroCard16 {
     }
 
     private static int copyStratifiedSample(
-            int[] srcCards4, int[] sortedIdx, int avail, int take, int[] dstCards4, int dstCardOffset) {
+            int[] srcCards4,
+            int[] sortedIdx,
+            int avail,
+            int take,
+            int[] dstCards4,
+            int dstCardOffset) {
         if (take <= 0 || avail <= 0) {
             return 0;
         }
@@ -940,7 +1253,12 @@ public final class MacroCard16 {
         for (int k = 0; k < take; k++) {
             int pick = (take == avail) ? k : (int) (((long) k * avail) / take);
             int srcBase = sortedIdx[pick] * INT_STRIDE;
-            System.arraycopy(srcCards4, srcBase, dstCards4, (dstCardOffset + copied) * INT_STRIDE, INT_STRIDE);
+            System.arraycopy(
+                    srcCards4,
+                    srcBase,
+                    dstCards4,
+                    (dstCardOffset + copied) * INT_STRIDE,
+                    INT_STRIDE);
             copied++;
         }
         return copied;

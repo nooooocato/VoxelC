@@ -1,5 +1,10 @@
 package dev.voxelc.core.vulkan.runtime;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.GpuDiagnosticCountersLayout;
@@ -9,16 +14,10 @@ import dev.voxelc.core.layout.TileWorkItemLayout;
 import dev.voxelc.core.layout.VisBuffer64;
 import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
-import org.junit.jupiter.api.Test;
-
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
 
 class VulkanRuntimeTest {
 
@@ -38,7 +37,8 @@ class VulkanRuntimeTest {
         assertEquals(2L * 2040L * 4L, sizing.tileCursorsBytes());
         assertEquals(2040L * 4L, sizing.tileTotalCountsBytes());
         assertEquals(2L * 2_097_152L * 4L, sizing.tileQuadIndicesBytes());
-        assertEquals(2L * sizing.maxWorkItemsPerBin() * TileWorkItemLayout.BYTE_SIZE,
+        assertEquals(
+                2L * sizing.maxWorkItemsPerBin() * TileWorkItemLayout.BYTE_SIZE,
                 sizing.activeTileWorkListBytes());
         assertEquals(2_097_152L * 64L, sizing.rasterQuadsBytes());
         assertEquals(2_097_152L * 16L, sizing.quadTileRectsBytes());
@@ -50,13 +50,19 @@ class VulkanRuntimeTest {
         assertEquals(ShadingUniformsLayout.BYTE_SIZE, sizing.shadingUniformsBytes());
         assertEquals(GpuDiagnosticCountersLayout.BYTE_SIZE, sizing.diagCountersBytes());
 
-        assertThrows(IllegalArgumentException.class, () -> ViewportSizing.compute(0, 1080, 1024, 1024));
-        assertThrows(IllegalArgumentException.class,
-                () -> ViewportSizing.compute(1920, 1080, FrameUniformsLayout.MAX_RASTER_QUADS + 1, 1024));
+        assertThrows(
+                IllegalArgumentException.class, () -> ViewportSizing.compute(0, 1080, 1024, 1024));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        ViewportSizing.compute(
+                                1920, 1080, FrameUniformsLayout.MAX_RASTER_QUADS + 1, 1024));
 
-        // Low-budget viewport sizing must still satisfy the Hand fast-path dense tile bitmask floor (8 * totalTiles * 4 B)
+        // Low-budget viewport sizing must still satisfy the Hand fast-path dense tile bitmask floor
+        // (8 * totalTiles * 4 B)
         ViewportSizing lowBudget = ViewportSizing.compute(1920, 1080, 64, 64);
-        assertTrue(lowBudget.tileQuadIndicesBytes() >= 8L * lowBudget.totalTiles() * 4L,
+        assertTrue(
+                lowBudget.tileQuadIndicesBytes() >= 8L * lowBudget.totalTiles() * 4L,
                 "tileQuadIndicesBytes must cover 8 words/tile for Hand fast-path");
     }
 
@@ -86,38 +92,55 @@ class VulkanRuntimeTest {
     @Test
     void pipelineSetAndFrameExecutorRejectNullOrMissingPassesSafely() {
         assertThrows(NullPointerException.class, () -> new VmaVulkanRuntime(null));
-        assertThrows(NullPointerException.class,
-                () -> new VulkanComputePipelineSet(null, new EnumMap<>(ComputePassId.class), 0L, false));
+        assertThrows(
+                NullPointerException.class,
+                () ->
+                        new VulkanComputePipelineSet(
+                                null, new EnumMap<>(ComputePassId.class), 0L, false));
 
         assertFalse(VulkanFrameExecutor.shouldRecordMode(DebugViewMode.OFF));
         assertTrue(VulkanFrameExecutor.shouldRecordMode(DebugViewMode.SHADED));
         assertTrue(VulkanFrameExecutor.shouldRecordMode(DebugViewMode.TILE_HEATMAP));
         assertFalse(DebugViewMode.TILE_HEATMAP.dispatchesTranslucent());
         assertTrue(DebugViewMode.SHADED.dispatchesTranslucent());
-        assertEquals((2040 * 1024 + 63) / 64, VulkanFrameExecutor.clearDispatchGroups(1920, 1080, false));
-        assertEquals((1920 * 1080 + 63) / 64, VulkanFrameExecutor.clearDispatchGroups(1920, 1080, true));
-        assertEquals((60 * 32 * 1024 + 63) / 64, VulkanFrameExecutor.clearDispatchGroups(1920, 1009, false));
-        assertEquals((1920 * 1009 + 63) / 64, VulkanFrameExecutor.clearDispatchGroups(1920, 1009, true));
+        assertEquals(
+                (2040 * 1024 + 63) / 64,
+                VulkanFrameExecutor.clearDispatchGroups(1920, 1080, false));
+        assertEquals(
+                (1920 * 1080 + 63) / 64, VulkanFrameExecutor.clearDispatchGroups(1920, 1080, true));
+        assertEquals(
+                (60 * 32 * 1024 + 63) / 64,
+                VulkanFrameExecutor.clearDispatchGroups(1920, 1009, false));
+        assertEquals(
+                (1920 * 1009 + 63) / 64, VulkanFrameExecutor.clearDispatchGroups(1920, 1009, true));
     }
 
     @Test
     void requireSubgroupSize32RespectsDeviceSupportedRange() {
-        assertFalse(VulkanComputePipelineSet.shouldRequireSubgroupSize32(
-                ComputePassId.RASTER_LARRABEE, true, 16, 16));
-        assertFalse(VulkanComputePipelineSet.shouldRequireSubgroupSize32(
-                ComputePassId.RASTER_LARRABEE, true, 64, 64));
-        assertFalse(VulkanComputePipelineSet.shouldRequireSubgroupSize32(
-                ComputePassId.RASTER_LARRABEE, true, 0, 0));
-        assertFalse(VulkanComputePipelineSet.shouldRequireSubgroupSize32(
-                ComputePassId.RASTER_LARRABEE, false, 32, 32));
-        assertFalse(VulkanComputePipelineSet.shouldRequireSubgroupSize32(
-                ComputePassId.CLEAR, true, 32, 32));
-        assertTrue(VulkanComputePipelineSet.shouldRequireSubgroupSize32(
-                ComputePassId.RASTER_LARRABEE, true, 16, 32));
-        assertTrue(VulkanComputePipelineSet.shouldRequireSubgroupSize32(
-                ComputePassId.RASTER_LARRABEE, true, 32, 64));
-        assertTrue(VulkanComputePipelineSet.shouldRequireSubgroupSize32(
-                ComputePassId.RASTER_TRANSLUCENT, true, 32, 32));
+        assertFalse(
+                VulkanComputePipelineSet.shouldRequireSubgroupSize32(
+                        ComputePassId.RASTER_LARRABEE, true, 16, 16));
+        assertFalse(
+                VulkanComputePipelineSet.shouldRequireSubgroupSize32(
+                        ComputePassId.RASTER_LARRABEE, true, 64, 64));
+        assertFalse(
+                VulkanComputePipelineSet.shouldRequireSubgroupSize32(
+                        ComputePassId.RASTER_LARRABEE, true, 0, 0));
+        assertFalse(
+                VulkanComputePipelineSet.shouldRequireSubgroupSize32(
+                        ComputePassId.RASTER_LARRABEE, false, 32, 32));
+        assertFalse(
+                VulkanComputePipelineSet.shouldRequireSubgroupSize32(
+                        ComputePassId.CLEAR, true, 32, 32));
+        assertTrue(
+                VulkanComputePipelineSet.shouldRequireSubgroupSize32(
+                        ComputePassId.RASTER_LARRABEE, true, 16, 32));
+        assertTrue(
+                VulkanComputePipelineSet.shouldRequireSubgroupSize32(
+                        ComputePassId.RASTER_LARRABEE, true, 32, 64));
+        assertTrue(
+                VulkanComputePipelineSet.shouldRequireSubgroupSize32(
+                        ComputePassId.RASTER_TRANSLUCENT, true, 32, 32));
     }
 
     @Test
@@ -125,12 +148,17 @@ class VulkanRuntimeTest {
         for (int mip = 0; mip < 11; mip++) {
             assertEquals((4L + mip) * 16L, VulkanFrameExecutor.hiZBuildIndirectOffset(mip));
         }
-        assertThrows(IllegalArgumentException.class, () -> VulkanFrameExecutor.hiZBuildIndirectOffset(-1));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> VulkanFrameExecutor.hiZBuildIndirectOffset(-1));
         assertEquals((5L + 11L) * 16L, VulkanFrameExecutor.indirectPhase2PrefixSumOffset(11));
-        assertThrows(IllegalArgumentException.class, () -> VulkanFrameExecutor.indirectPhase2PrefixSumOffset(-1));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> VulkanFrameExecutor.indirectPhase2PrefixSumOffset(-1));
 
         List<String> recorded = new ArrayList<>();
-        VulkanFrameExecutor.PassTimestampSink sink = (pass, isStart) -> recorded.add(pass.name() + ":" + isStart);
+        VulkanFrameExecutor.PassTimestampSink sink =
+                (pass, isStart) -> recorded.add(pass.name() + ":" + isStart);
         VulkanFrameExecutor.markPhase2Timestamp(sink, true);
         VulkanFrameExecutor.markPhase2Timestamp(sink, false);
         assertEquals(List.of("PHASE2:true", "PHASE2:false"), recorded);

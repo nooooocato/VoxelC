@@ -8,8 +8,8 @@ import net.jpountz.lz4.LZ4Factory;
 import net.jpountz.lz4.LZ4SafeDecompressor;
 
 /**
- * {@code :voxelc-adapter} runtime {@link BlockCompressor} implementation backed by
- * {@code at.yawk.lz4:lz4-java}, keeping {@code :voxelc-lod} 100% free of {@code net.jpountz.lz4}.
+ * {@code :voxelc-adapter} runtime {@link BlockCompressor} implementation backed by {@code
+ * at.yawk.lz4:lz4-java}, keeping {@code :voxelc-lod} 100% free of {@code net.jpountz.lz4}.
  */
 public final class Lz4BlockCompressor implements BlockCompressor {
 
@@ -38,12 +38,14 @@ public final class Lz4BlockCompressor implements BlockCompressor {
     }
 
     @Override
-    public int compress(ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
+    public int compress(
+            ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
         return compressor.compress(src, srcOff, srcLen, dst, dstOff, maxDstLen);
     }
 
     @Override
-    public int decompress(ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
+    public int decompress(
+            ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
         return decompressor.decompress(src, srcOff, srcLen, dst, dstOff, maxDstLen);
     }
 
@@ -58,11 +60,15 @@ public final class Lz4BlockCompressor implements BlockCompressor {
     }
 
     @Override
-    public int decompress(byte[] src, int srcOff, int srcLen, byte[] dst, int dstOff, int maxDstLen) {
+    public int decompress(
+            byte[] src, int srcOff, int srcLen, byte[] dst, int dstOff, int maxDstLen) {
         return decompressor.decompress(src, srcOff, srcLen, dst, dstOff, maxDstLen);
     }
 
-    /** {@link java.util.ServiceLoader} provider exposing {@link Lz4BlockCompressor} to {@code :voxelc-lod}. */
+    /**
+     * {@link java.util.ServiceLoader} provider exposing {@link Lz4BlockCompressor} to {@code
+     * :voxelc-lod}.
+     */
     public static final class ServiceProvider implements BlockCompressor.Provider {
         @Override
         public BlockCompressor fastCompressor() {

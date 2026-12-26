@@ -16,18 +16,18 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Intercepts {@link RenderTypeFeatureRenderer#getVertexBuilder(RenderType)} during 3D world
- * preparation to capture entities, mobs, block entities, items, flames, shadows, and moving
- * blocks into VoxelC Stream 2.
+ * preparation to capture entities, mobs, block entities, items, flames, shadows, and moving blocks
+ * into VoxelC Stream 2.
  */
 @Mixin(RenderTypeFeatureRenderer.class)
 public abstract class RenderTypeFeatureRendererMixin<Submit extends SubmitNode> {
 
     @Inject(method = "getVertexBuilder", at = @At("HEAD"), cancellable = true)
     private void voxelc$onGetVertexBuilderHead(
-            RenderType renderType,
-            CallbackInfoReturnable<VertexConsumer> cir) {
-        VertexConsumer captured = ClientFrameLifecycleBridge.tryCaptureSuppressed(
-                (FeatureRenderer<?>) (Object) this, renderType);
+            RenderType renderType, CallbackInfoReturnable<VertexConsumer> cir) {
+        VertexConsumer captured =
+                ClientFrameLifecycleBridge.tryCaptureSuppressed(
+                        (FeatureRenderer<?>) (Object) this, renderType);
         if (captured != null) {
             cir.setReturnValue(captured);
         }
@@ -35,11 +35,11 @@ public abstract class RenderTypeFeatureRendererMixin<Submit extends SubmitNode> 
 
     @Inject(method = "getVertexBuilder", at = @At("RETURN"), cancellable = true)
     private void voxelc$onGetVertexBuilderReturn(
-            RenderType renderType,
-            CallbackInfoReturnable<VertexConsumer> cir) {
+            RenderType renderType, CallbackInfoReturnable<VertexConsumer> cir) {
         VertexConsumer original = cir.getReturnValue();
-        VertexConsumer wrapped = ClientFrameLifecycleBridge.wrapTeeIfActive(
-                (FeatureRenderer<?>) (Object) this, renderType, original);
+        VertexConsumer wrapped =
+                ClientFrameLifecycleBridge.wrapTeeIfActive(
+                        (FeatureRenderer<?>) (Object) this, renderType, original);
         if (wrapped != original) {
             cir.setReturnValue(wrapped);
         }

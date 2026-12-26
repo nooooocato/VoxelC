@@ -8,10 +8,10 @@ import java.util.Set;
 
 /**
  * Deterministic seeded exploratory fuzz-walk planner &amp; executor ({@code action: "fuzz-walk"})
- * for {@link ScenarioRunnerCommand}. Drives player-like adversarial flight trajectories
- * (reversals, altitude dives/climbs, speed variation, bounded teleports) with periodic
- * {@code frame-audit} checkpoints and continuous Arena/VVL telemetry monitoring — fully
- * reproducible from its logged {@code seed}.
+ * for {@link ScenarioRunnerCommand}. Drives player-like adversarial flight trajectories (reversals,
+ * altitude dives/climbs, speed variation, bounded teleports) with periodic {@code frame-audit}
+ * checkpoints and continuous Arena/VVL telemetry monitoring — fully reproducible from its logged
+ * {@code seed}.
  */
 public final class ScenarioFuzzWalker {
 
@@ -19,9 +19,17 @@ public final class ScenarioFuzzWalker {
     private static final double MAX_PITCH_DEG = 55.0;
     private static final double MIN_TELEPORT_JUMP_M = 48.0;
 
-    static final Set<String> DEFAULT_AUDIT_CHECKS = Set.of(
-            "zeroHoles", "zeroInsideRdMacro", "zeroBlackSections", "zeroMissingColumns",
-            "maxActiveLod", "zeroStaleLod0", "zeroMixedLod", "zeroInsideRdEvicted", "zeroVvl");
+    static final Set<String> DEFAULT_AUDIT_CHECKS =
+            Set.of(
+                    "zeroHoles",
+                    "zeroInsideRdMacro",
+                    "zeroBlackSections",
+                    "zeroMissingColumns",
+                    "maxActiveLod",
+                    "zeroStaleLod0",
+                    "zeroMixedLod",
+                    "zeroInsideRdEvicted",
+                    "zeroVvl");
 
     public record FuzzConfig(
             long seed,
@@ -35,17 +43,10 @@ public final class ScenarioFuzzWalker {
             double maxRadius,
             double reversalChance,
             double teleportChance,
-            int auditEverySegments) {
-    }
+            int auditEverySegments) {}
 
     public record PoseWaypoint(
-            double x,
-            double y,
-            double z,
-            double yaw,
-            double pitch,
-            boolean teleport) {
-    }
+            double x, double y, double z, double yaw, double pitch, boolean teleport) {}
 
     public record SegmentPlan(
             int index,
@@ -54,19 +55,16 @@ public final class ScenarioFuzzWalker {
             double speed,
             boolean reversal,
             boolean teleported,
-            List<PoseWaypoint> waypoints) {
-    }
+            List<PoseWaypoint> waypoints) {}
 
-    record FuzzOutcome(long seed, String summary) {
-    }
+    record FuzzOutcome(long seed, String summary) {}
 
-    private ScenarioFuzzWalker() {
-    }
+    private ScenarioFuzzWalker() {}
 
     /**
      * Generates a 100% deterministic exploratory flight trajectory from {@code cfg.seed()},
-     * clamping every waypoint strictly within {@code [minY, maxY]} and {@code maxRadius} of
-     * {@code (startX, startZ)}.
+     * clamping every waypoint strictly within {@code [minY, maxY]} and {@code maxRadius} of {@code
+     * (startX, startZ)}.
      */
     public static List<SegmentPlan> planTrajectory(
             double startX, double startY, double startZ, FuzzConfig cfg) {
@@ -99,7 +97,8 @@ public final class ScenarioFuzzWalker {
                 curZ = tp[1];
                 curY = minY + rng.nextDouble() * (maxY - minY);
                 segYaw = normalizeYaw(rng.nextDouble() * 360.0);
-                segPitch = Math.clamp(-10.0 + rng.nextDouble() * 48.0, MIN_PITCH_DEG, MAX_PITCH_DEG);
+                segPitch =
+                        Math.clamp(-10.0 + rng.nextDouble() * 48.0, MIN_PITCH_DEG, MAX_PITCH_DEG);
             } else {
                 if (reversal) {
                     segYaw = normalizeYaw(prevYaw + 180.0 + (rng.nextDouble() * 44.0 - 22.0));
@@ -108,7 +107,8 @@ public final class ScenarioFuzzWalker {
                 } else {
                     segYaw = normalizeYaw(prevYaw + (rng.nextDouble() * 140.0 - 70.0));
                 }
-                segPitch = Math.clamp(-10.0 + rng.nextDouble() * 48.0, MIN_PITCH_DEG, MAX_PITCH_DEG);
+                segPitch =
+                        Math.clamp(-10.0 + rng.nextDouble() * 48.0, MIN_PITCH_DEG, MAX_PITCH_DEG);
             }
 
             double speed = speedMin + rng.nextDouble() * (speedMax - speedMin);
@@ -127,7 +127,9 @@ public final class ScenarioFuzzWalker {
                 double nx = curX + vec[0];
                 double nz = curZ + vec[1];
                 if (Math.hypot(nx - startX, nz - startZ) > maxRadius) {
-                    activeYaw = normalizeYaw(Math.toDegrees(Math.atan2(-(startX - curX), startZ - curZ)));
+                    activeYaw =
+                            normalizeYaw(
+                                    Math.toDegrees(Math.atan2(-(startX - curX), startZ - curZ)));
                     double[] inward = ProbeCommand.computeFlightVector(activeYaw, stepDist);
                     nx = curX + inward[0];
                     nz = curZ + inward[1];
@@ -143,29 +145,51 @@ public final class ScenarioFuzzWalker {
                 curY = Math.clamp(curY + dyPerStep, minY, maxY);
                 waypoints.add(new PoseWaypoint(curX, curY, curZ, activeYaw, segPitch, false));
             }
-            plans.add(new SegmentPlan(seg, segYaw, segPitch, speed, reversal, teleport, List.copyOf(waypoints)));
+            plans.add(
+                    new SegmentPlan(
+                            seg,
+                            segYaw,
+                            segPitch,
+                            speed,
+                            reversal,
+                            teleport,
+                            List.copyOf(waypoints)));
             prevYaw = segYaw;
         }
         return List.copyOf(plans);
     }
 
     static FuzzOutcome executeFuzzWalkStep(
-            HttpClient http, int port, String stepId, Map<String, Object> step,
-            double[] camPos, Long cliSeedOverride, boolean failFast,
-            int vvlBefore, long lod0EvictBefore, long pausedRejectBefore, long uploadFailBefore,
-            List<String> failures) throws Exception {
+            HttpClient http,
+            int port,
+            String stepId,
+            Map<String, Object> step,
+            double[] camPos,
+            Long cliSeedOverride,
+            boolean failFast,
+            int vvlBefore,
+            long lod0EvictBefore,
+            long pausedRejectBefore,
+            long uploadFailBefore,
+            List<String> failures)
+            throws Exception {
         Set<String> checks = ScenarioRunnerCommand.stringSet(step.get("checks"));
-        ScenarioRunnerCommand.validateKnownChecks(checks, ScenarioRunnerCommand.KNOWN_FLIGHT_CHECKS, failures);
-        Set<String> auditChecks = step.containsKey("auditChecks")
-                ? ScenarioRunnerCommand.stringSet(step.get("auditChecks"))
-                : DEFAULT_AUDIT_CHECKS;
-        ScenarioRunnerCommand.validateKnownChecks(auditChecks, ScenarioRunnerCommand.KNOWN_AUDIT_CHECKS, failures);
+        ScenarioRunnerCommand.validateKnownChecks(
+                checks, ScenarioRunnerCommand.KNOWN_FLIGHT_CHECKS, failures);
+        Set<String> auditChecks =
+                step.containsKey("auditChecks")
+                        ? ScenarioRunnerCommand.stringSet(step.get("auditChecks"))
+                        : DEFAULT_AUDIT_CHECKS;
+        ScenarioRunnerCommand.validateKnownChecks(
+                auditChecks, ScenarioRunnerCommand.KNOWN_AUDIT_CHECKS, failures);
 
-        long seed = cliSeedOverride != null
-                ? cliSeedOverride
-                : ScenarioRunnerCommand.longVal(step, "seed", System.currentTimeMillis());
+        long seed =
+                cliSeedOverride != null
+                        ? cliSeedOverride
+                        : ScenarioRunnerCommand.longVal(step, "seed", System.currentTimeMillis());
         int segments = Math.max(1, ScenarioRunnerCommand.integer(step, "segments", 6));
-        double segmentSeconds = Math.max(0.01, ScenarioRunnerCommand.num(step, "segmentSeconds", 4.0));
+        double segmentSeconds =
+                Math.max(0.01, ScenarioRunnerCommand.num(step, "segmentSeconds", 4.0));
         long stepMs = Math.max(1L, ScenarioRunnerCommand.integer(step, "stepMs", 100));
         double speedMin = ScenarioRunnerCommand.num(step, "speedMin", 18.0);
         double speedMax = ScenarioRunnerCommand.num(step, "speedMax", 38.0);
@@ -184,9 +208,20 @@ public final class ScenarioFuzzWalker {
         double startY = ScenarioRunnerCommand.num(step, "y", camPos[1]);
         double startZ = ScenarioRunnerCommand.num(step, "z", camPos[2]);
 
-        FuzzConfig cfg = new FuzzConfig(
-                seed, segments, segmentSeconds, stepMs, speedMin, speedMax,
-                minY, maxY, maxRadius, reversalChance, teleportChance, auditEvery);
+        FuzzConfig cfg =
+                new FuzzConfig(
+                        seed,
+                        segments,
+                        segmentSeconds,
+                        stepMs,
+                        speedMin,
+                        speedMax,
+                        minY,
+                        maxY,
+                        maxRadius,
+                        reversalChance,
+                        teleportChance,
+                        auditEvery);
         List<SegmentPlan> plan = planTrajectory(startX, startY, startZ, cfg);
 
         boolean anyArenaPaused = false;
@@ -206,16 +241,25 @@ public final class ScenarioFuzzWalker {
                 lastX = wp.x();
                 lastY = wp.y();
                 lastZ = wp.z();
-                String pose = String.format(Locale.ROOT,
-                        "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":%.2f,\"pitch\":%.2f,\"tickFreeze\":false}",
-                        wp.x(), wp.y(), wp.z(), wp.yaw(), wp.pitch());
+                String pose =
+                        String.format(
+                                Locale.ROOT,
+                                "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":%.2f,\"pitch\":%.2f,\"tickFreeze\":false}",
+                                wp.x(),
+                                wp.y(),
+                                wp.z(),
+                                wp.yaw(),
+                                wp.pitch());
                 VoxelCDebugCli.post(http, port, "/api/automation/pose", pose, 15);
                 if ((i % 2) == 0 || i == wps.size() - 1) {
                     String st = ScenarioRunnerCommand.safeGetStatus(http, port);
                     if (st.contains("\"arenaPaused\":true")) {
                         anyArenaPaused = true;
                     }
-                    peakGenPct = Math.max(peakGenPct, VoxelCDebugCli.extractInt(st, "generalPoolUtilPct", 0));
+                    peakGenPct =
+                            Math.max(
+                                    peakGenPct,
+                                    VoxelCDebugCli.extractInt(st, "generalPoolUtilPct", 0));
                 }
                 long elapsed = (System.nanoTime() - t0) / 1_000_000L;
                 if (elapsed < stepMs) {
@@ -223,19 +267,35 @@ public final class ScenarioFuzzWalker {
                 }
             }
 
-            boolean isCheckpoint = ((seg.index() + 1) % auditEvery == 0) || (seg.index() == plan.size() - 1);
+            boolean isCheckpoint =
+                    ((seg.index() + 1) % auditEvery == 0) || (seg.index() == plan.size() - 1);
             if (isCheckpoint) {
                 ScenarioRunnerCommand.applySettle(http, port, settle, settleTimeoutMs);
                 auditsRun++;
                 List<String> checkpointFails = new ArrayList<>();
                 ScenarioRunnerCommand.evaluateFrameAudit(
-                        http, port, stepId + "_seg" + seg.index(), step, auditChecks,
-                        vvlBefore, lod0EvictBefore, pausedRejectBefore, uploadFailBefore, checkpointFails);
+                        http,
+                        port,
+                        stepId + "_seg" + seg.index(),
+                        step,
+                        auditChecks,
+                        vvlBefore,
+                        lod0EvictBefore,
+                        pausedRejectBefore,
+                        uploadFailBefore,
+                        checkpointFails);
                 if (!checkpointFails.isEmpty()) {
                     PoseWaypoint endWp = wps.getLast();
-                    failures.add(String.format(Locale.ROOT,
-                            "fuzzFail(seed=%d,seg=%d,pose=%.1f,%.1f,%.1f,yaw=%.0f)",
-                            seed, seg.index(), endWp.x(), endWp.y(), endWp.z(), endWp.yaw()));
+                    failures.add(
+                            String.format(
+                                    Locale.ROOT,
+                                    "fuzzFail(seed=%d,seg=%d,pose=%.1f,%.1f,%.1f,yaw=%.0f)",
+                                    seed,
+                                    seg.index(),
+                                    endWp.x(),
+                                    endWp.y(),
+                                    endWp.z(),
+                                    endWp.yaw()));
                     failures.addAll(checkpointFails);
                     if (failFast) {
                         break;
@@ -252,19 +312,40 @@ public final class ScenarioFuzzWalker {
         if (stEnd.contains("\"arenaPaused\":true")) {
             anyArenaPaused = true;
         }
-        peakGenPct = Math.max(peakGenPct, VoxelCDebugCli.extractInt(stEnd, "generalPoolUtilPct", 0));
-        long deltaLod0Evict = Math.max(0L,
-                VoxelCDebugCli.extractLong(stEnd, "lod0PressureEvictionCount", lod0EvictBefore) - lod0EvictBefore);
-        long deltaPausedRejects = Math.max(0L,
-                VoxelCDebugCli.extractLong(stEnd, "pausedAdmissionRejectCount", pausedRejectBefore) - pausedRejectBefore);
-        long deltaUploadFails = Math.max(0L,
-                VoxelCDebugCli.extractLong(stEnd, "uploadFailedCount", uploadFailBefore) - uploadFailBefore);
-        int deltaVvl = Math.max(0,
-                VoxelCDebugCli.extractInt(stEnd, "vvlVoxelCErrorCount", vvlBefore) - vvlBefore);
+        peakGenPct =
+                Math.max(peakGenPct, VoxelCDebugCli.extractInt(stEnd, "generalPoolUtilPct", 0));
+        long deltaLod0Evict =
+                Math.max(
+                        0L,
+                        VoxelCDebugCli.extractLong(
+                                        stEnd, "lod0PressureEvictionCount", lod0EvictBefore)
+                                - lod0EvictBefore);
+        long deltaPausedRejects =
+                Math.max(
+                        0L,
+                        VoxelCDebugCli.extractLong(
+                                        stEnd, "pausedAdmissionRejectCount", pausedRejectBefore)
+                                - pausedRejectBefore);
+        long deltaUploadFails =
+                Math.max(
+                        0L,
+                        VoxelCDebugCli.extractLong(stEnd, "uploadFailedCount", uploadFailBefore)
+                                - uploadFailBefore);
+        int deltaVvl =
+                Math.max(
+                        0,
+                        VoxelCDebugCli.extractInt(stEnd, "vvlVoxelCErrorCount", vvlBefore)
+                                - vvlBefore);
 
         if (checks.contains("zeroArenaPause") && (anyArenaPaused || deltaPausedRejects > 0L)) {
-            failures.add("arenaPaused(any=" + anyArenaPaused + ",rejects=" + deltaPausedRejects
-                    + ",peakGenPct=" + peakGenPct + ")");
+            failures.add(
+                    "arenaPaused(any="
+                            + anyArenaPaused
+                            + ",rejects="
+                            + deltaPausedRejects
+                            + ",peakGenPct="
+                            + peakGenPct
+                            + ")");
         }
         if (checks.contains("zeroLod0Evict") && deltaLod0Evict > 0L) {
             failures.add("lod0PressureEvictions=" + deltaLod0Evict);
@@ -279,9 +360,16 @@ public final class ScenarioFuzzWalker {
             failures.add("peakGenPoolPct=" + peakGenPct + ">" + maxGenPct);
         }
 
-        String summary = String.format(Locale.ROOT,
-                "fuzzWalk(seed=%d segments=%d/%d audits=%d peakGen=%d%% lod0Evict=%d)",
-                seed, segmentsRun, plan.size(), auditsRun, peakGenPct, deltaLod0Evict);
+        String summary =
+                String.format(
+                        Locale.ROOT,
+                        "fuzzWalk(seed=%d segments=%d/%d audits=%d peakGen=%d%% lod0Evict=%d)",
+                        seed,
+                        segmentsRun,
+                        plan.size(),
+                        auditsRun,
+                        peakGenPct,
+                        deltaLod0Evict);
         return new FuzzOutcome(seed, summary);
     }
 
@@ -295,7 +383,7 @@ public final class ScenarioFuzzWalker {
             double tx = startX + Math.cos(theta) * rad;
             double tz = startZ + Math.sin(theta) * rad;
             if (Math.hypot(tx - curX, tz - curZ) >= minJump) {
-                return new double[]{tx, tz};
+                return new double[] {tx, tz};
             }
         }
         // Deterministic opposite-side fallback guaranteeing jump >= minJump inside maxRadius.
@@ -305,7 +393,7 @@ public final class ScenarioFuzzWalker {
         double ux = d > 1e-6 ? (-dx / d) : 1.0;
         double uz = d > 1e-6 ? (-dz / d) : 0.0;
         double r = Math.min(safeR, Math.max(minJump, safeR * 0.85));
-        return new double[]{startX + ux * r, startZ + uz * r};
+        return new double[] {startX + ux * r, startZ + uz * r};
     }
 
     private static double normalizeYaw(double deg) {

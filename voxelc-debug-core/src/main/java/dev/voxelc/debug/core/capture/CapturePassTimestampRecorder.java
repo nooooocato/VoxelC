@@ -21,8 +21,8 @@ import org.lwjgl.vulkan.VkQueryPoolCreateInfo;
  * <p>Uses a pool of dedicated per-session {@code VkQueryPool} slots so concurrent in-flight
  * captures (e.g. {@code profile-passes --samples 5}) never overwrite each other's query pools.
  * Completed {@code (begin, end)} pairs are read with {@code VK_QUERY_RESULT_WITH_AVAILABILITY_BIT}
- * (never blocking on unwritten end queries), and retired pools are released via
- * {@link CaptureStagingPool#retireResource} when destroyed mid-run.
+ * (never blocking on unwritten end queries), and retired pools are released via {@link
+ * CaptureStagingPool#retireResource} when destroyed mid-run.
  */
 final class CapturePassTimestampRecorder implements AutoCloseable {
 
@@ -34,10 +34,11 @@ final class CapturePassTimestampRecorder implements AutoCloseable {
         static final PassTimings EMPTY = new PassTimings(Map.of(), Map.of());
     }
 
-    private record RecordedPass(String passId, boolean isHand, int slot) {
-    }
+    private record RecordedPass(String passId, boolean isHand, int slot) {}
 
-    /** Dedicated query-pool slot bound to at most one in-flight {@link CaptureSession} at a time. */
+    /**
+     * Dedicated query-pool slot bound to at most one in-flight {@link CaptureSession} at a time.
+     */
     static final class TimestampSlot {
         private final VkDevice device;
         private final long queryPool;
@@ -66,7 +67,10 @@ final class CapturePassTimestampRecorder implements AutoCloseable {
         }
 
         void recordBoundary(VkCommandBuffer cmd, String passId, boolean begin, boolean isHand) {
-            if (cmd == null || queryPool == VK10.VK_NULL_HANDLE || passId == null || "present_transition".equals(passId)) {
+            if (cmd == null
+                    || queryPool == VK10.VK_NULL_HANDLE
+                    || passId == null
+                    || "present_transition".equals(passId)) {
                 return;
             }
             if (begin) {
@@ -77,9 +81,14 @@ final class CapturePassTimestampRecorder implements AutoCloseable {
                 openPassId = passId;
                 openPairIndex = pairIdx;
                 openIsHand = isHand;
-                VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queryPool, pairIdx * 2);
+                VK10.vkCmdWriteTimestamp(
+                        cmd, VK10.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queryPool, pairIdx * 2);
             } else if (openPairIndex >= 0 && passId.equals(openPassId)) {
-                VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queryPool, openPairIndex * 2 + 1);
+                VK10.vkCmdWriteTimestamp(
+                        cmd,
+                        VK10.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                        queryPool,
+                        openPairIndex * 2 + 1);
                 completedPasses.add(new RecordedPass(passId, openIsHand, openPairIndex));
                 nextPairIndex++;
                 openPassId = null;
@@ -98,14 +107,16 @@ final class CapturePassTimestampRecorder implements AutoCloseable {
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 // Each query writes [uint64 timestamp, uint64 availability] -> 2 longs per query.
                 LongBuffer buf = stack.mallocLong(queryCount * 2);
-                int rc = VK10.vkGetQueryPoolResults(
-                        device,
-                        queryPool,
-                        0,
-                        queryCount,
-                        buf,
-                        2L * Long.BYTES,
-                        VK10.VK_QUERY_RESULT_64_BIT | VK10.VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+                int rc =
+                        VK10.vkGetQueryPoolResults(
+                                device,
+                                queryPool,
+                                0,
+                                queryCount,
+                                buf,
+                                2L * Long.BYTES,
+                                VK10.VK_QUERY_RESULT_64_BIT
+                                        | VK10.VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
                 if (rc != VK10.VK_SUCCESS && rc != VK10.VK_NOT_READY) {
                     return PassTimings.EMPTY;
                 }
@@ -206,7 +217,8 @@ final class CapturePassTimestampRecorder implements AutoCloseable {
     }
 
     /** Reads timings from {@code slot} at N+3 and returns {@code slot} to the free pool. */
-    synchronized PassTimings readAndRelease(TimestampSlot slot, CaptureStagingPool stagingPool, long currentFrameIndex) {
+    synchronized PassTimings readAndRelease(
+            TimestampSlot slot, CaptureStagingPool stagingPool, long currentFrameIndex) {
         if (slot == null) {
             return PassTimings.EMPTY;
         }
@@ -216,14 +228,16 @@ final class CapturePassTimestampRecorder implements AutoCloseable {
     }
 
     /** Releases {@code slot} without reading results (e.g., on capture cancellation). */
-    synchronized void releaseWithoutRead(TimestampSlot slot, CaptureStagingPool stagingPool, long currentFrameIndex) {
+    synchronized void releaseWithoutRead(
+            TimestampSlot slot, CaptureStagingPool stagingPool, long currentFrameIndex) {
         if (slot == null) {
             return;
         }
         releaseSlotLocked(slot, stagingPool, currentFrameIndex);
     }
 
-    private void releaseSlotLocked(TimestampSlot slot, CaptureStagingPool stagingPool, long currentFrameIndex) {
+    private void releaseSlotLocked(
+            TimestampSlot slot, CaptureStagingPool stagingPool, long currentFrameIndex) {
         if (currentRecordingSlot == slot) {
             currentRecordingSlot = null;
         }
@@ -272,10 +286,11 @@ final class CapturePassTimestampRecorder implements AutoCloseable {
 
     private static TimestampSlot createSlot(VkDevice dev, double periodNs) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkQueryPoolCreateInfo info = VkQueryPoolCreateInfo.calloc(stack)
-                    .sType(VK10.VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO)
-                    .queryType(VK10.VK_QUERY_TYPE_TIMESTAMP)
-                    .queryCount(MAX_QUERIES);
+            VkQueryPoolCreateInfo info =
+                    VkQueryPoolCreateInfo.calloc(stack)
+                            .sType(VK10.VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO)
+                            .queryType(VK10.VK_QUERY_TYPE_TIMESTAMP)
+                            .queryCount(MAX_QUERIES);
             LongBuffer pPool = stack.mallocLong(1);
             if (VK10.vkCreateQueryPool(dev, info, null, pPool) == VK10.VK_SUCCESS) {
                 return new TimestampSlot(dev, pPool.get(0), periodNs);

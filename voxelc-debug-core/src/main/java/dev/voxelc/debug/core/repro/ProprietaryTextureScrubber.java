@@ -5,34 +5,40 @@ import java.util.Objects;
 /**
  * Deterministic proprietary texture scrubber for {@link ReproBundle.TextureMode#SCRUBBED_CI}:
  * replaces 100% of RGB texel channels with a deterministic hash-colored procedural checkerboard
- * keyed only by texel coordinates (zero dependence on input RGB) while preserving every byte of
- * the alpha channel intact so cutout and translucent shading parity remain exact.
+ * keyed only by texel coordinates (zero dependence on input RGB) while preserving every byte of the
+ * alpha channel intact so cutout and translucent shading parity remain exact.
  */
 public final class ProprietaryTextureScrubber {
 
     private static final int CHECKER_CELL_SIZE = 4;
 
-    private ProprietaryTextureScrubber() {
-    }
+    private ProprietaryTextureScrubber() {}
 
     /**
      * Produces a scrubbed RGBA8 texture where RGB is purely procedural and alpha is bit-exact.
      *
      * @param sourceRgba source RGBA8 bytes ({@code width * height * 4})
-     * @param width      texture width in pixels
-     * @param height     texture height in pixels
-     * @param seed       deterministic hash seed (e.g. bundle label hash)
+     * @param width texture width in pixels
+     * @param height texture height in pixels
+     * @param seed deterministic hash seed (e.g. bundle label hash)
      * @return scrubbed RGBA8 byte array of identical length
      */
     public static byte[] scrubRgba8(byte[] sourceRgba, int width, int height, int seed) {
         Objects.requireNonNull(sourceRgba, "sourceRgba");
         if (width <= 0 || height <= 0) {
-            throw new IllegalArgumentException("Texture dimensions must be positive: " + width + "x" + height);
+            throw new IllegalArgumentException(
+                    "Texture dimensions must be positive: " + width + "x" + height);
         }
-        int expectedLen = Math.toIntExact(Math.multiplyExact(Math.multiplyExact((long) width, height), 4L));
+        int expectedLen =
+                Math.toIntExact(Math.multiplyExact(Math.multiplyExact((long) width, height), 4L));
         if (sourceRgba.length != expectedLen) {
             throw new IllegalArgumentException(
-                    "RGBA8 buffer length " + sourceRgba.length + " does not match " + width + "x" + height);
+                    "RGBA8 buffer length "
+                            + sourceRgba.length
+                            + " does not match "
+                            + width
+                            + "x"
+                            + height);
         }
         byte[] out = new byte[expectedLen];
         for (int y = 0; y < height; y++) {
@@ -75,7 +81,9 @@ public final class ProprietaryTextureScrubber {
      * Verifies that {@code scrubbedRgba} preserves every single alpha byte of {@code sourceRgba}.
      */
     public static boolean verifyExactAlphaPreserved(byte[] sourceRgba, byte[] scrubbedRgba) {
-        if (sourceRgba == null || scrubbedRgba == null || sourceRgba.length != scrubbedRgba.length) {
+        if (sourceRgba == null
+                || scrubbedRgba == null
+                || sourceRgba.length != scrubbedRgba.length) {
             return false;
         }
         if ((sourceRgba.length & 3) != 0) {

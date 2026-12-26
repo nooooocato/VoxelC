@@ -5,12 +5,12 @@ import dev.voxelc.api.host.HostGraphicsPort;
 import java.util.Set;
 
 /**
- * Shared headless test doubles for {@link HostGraphicsPort} and {@link VoxelCControlController.ClientRuntimeHooks}.
+ * Shared headless test doubles for {@link HostGraphicsPort} and {@link
+ * VoxelCControlController.ClientRuntimeHooks}.
  */
 public final class TestHostPorts {
 
-    private TestHostPorts() {
-    }
+    private TestHostPorts() {}
 
     public static VoxelCControlController.ClientRuntimeHooks noopHooks() {
         return new VoxelCControlController.ClientRuntimeHooks() {
@@ -30,8 +30,7 @@ public final class TestHostPorts {
             boolean vulkanActive,
             boolean int64Atomics,
             long deviceHandle,
-            long commandBufferHandle
-    ) {
+            long commandBufferHandle) {
         return new HostGraphicsPort() {
             @Override
             public boolean isVulkanBackendActive() {

@@ -23,30 +23,35 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Live Minecraft 26.3 environment &amp; scenario helper consumed by
- * {@link MinecraftWorldAuthorityAdapter} for cross-dimension resolution, safe open-air vantage
- * discovery, instant weather-level sync under {@code /tick freeze}, {@code /fillbiome} overrides,
- * and status effect restoration.
+ * Live Minecraft 26.3 environment &amp; scenario helper consumed by {@link
+ * MinecraftWorldAuthorityAdapter} for cross-dimension resolution, safe open-air vantage discovery,
+ * instant weather-level sync under {@code /tick freeze}, {@code /fillbiome} overrides, and status
+ * effect restoration.
  */
 final class MinecraftScenarioHelper {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("voxelc-debug");
-    /** Max per-tile X/Z span for {@link FillBiomeCommand#fill}; keeps quantized volume <= 15,680 (< 32,768 cap). */
+
+    /**
+     * Max per-tile X/Z span for {@link FillBiomeCommand#fill}; keeps quantized volume <= 15,680 (<
+     * 32,768 cap).
+     */
     static final int BIOME_TILE_XZ = 24;
+
     /** Max per-tile Y span for {@link FillBiomeCommand#fill}. */
     static final int BIOME_TILE_Y = 16;
 
     private static final int[][] CARDINAL_DIRS = {
-            {0, 1, 0},    // South (+Z): yaw 0
-            {-1, 0, 90},  // West (-X): yaw 90
-            {0, -1, 180}, // North (-Z): yaw 180
-            {1, 0, -90}   // East (+X): yaw -90
+        {0, 1, 0}, // South (+Z): yaw 0
+        {-1, 0, 90}, // West (-X): yaw 90
+        {0, -1, 180}, // North (-Z): yaw 180
+        {1, 0, -90} // East (+X): yaw -90
     };
 
-    private MinecraftScenarioHelper() {
-    }
+    private MinecraftScenarioHelper() {}
 
-    static ServerLevel resolveDimensionLevel(IntegratedServer server, String dimensionId, ServerLevel fallback) {
+    static ServerLevel resolveDimensionLevel(
+            IntegratedServer server, String dimensionId, ServerLevel fallback) {
         if (dimensionId == null || dimensionId.isBlank()) {
             return fallback;
         }
@@ -68,8 +73,10 @@ final class MinecraftScenarioHelper {
             ServerPlayer player,
             PoseLockState.PoseSpec preset,
             UndoSnapshotJournal.PlayerSnapshot originalPlayer) {
-        ServerLevel currentLevel = (player != null && player.level() instanceof ServerLevel sl)
-                ? sl : server.overworld();
+        ServerLevel currentLevel =
+                (player != null && player.level() instanceof ServerLevel sl)
+                        ? sl
+                        : server.overworld();
         ServerLevel targetLevel = resolveDimensionLevel(server, preset.dimension(), currentLevel);
         String targetDim = targetLevel.dimension().identifier().toString();
 
@@ -80,12 +87,24 @@ final class MinecraftScenarioHelper {
             int py = (int) Math.floor(player.getY());
             int pz = (int) Math.floor(player.getZ());
             if (isOpenHeadroom(targetLevel, px, py, pz)) {
-                return withCoords(preset, targetDim,
-                        player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot());
+                return withCoords(
+                        preset,
+                        targetDim,
+                        player.getX(),
+                        player.getY(),
+                        player.getZ(),
+                        player.getYRot(),
+                        player.getXRot());
             }
             double safeY = findOpenYAbove(targetLevel, px, pz, py);
-            return withCoords(preset, targetDim,
-                    px + 0.5, safeY, pz + 0.5, player.getYRot(), player.getXRot());
+            return withCoords(
+                    preset,
+                    targetDim,
+                    px + 0.5,
+                    safeY,
+                    pz + 0.5,
+                    player.getYRot(),
+                    player.getXRot());
         }
 
         if (Level.NETHER.equals(targetLevel.dimension())) {
@@ -95,16 +114,22 @@ final class MinecraftScenarioHelper {
             return findEndIslandVantage(targetLevel, preset, targetDim);
         }
 
-        // Returning to Overworld from another dimension: prefer original player position if open air.
+        // Returning to Overworld from another dimension: prefer original player position if open
+        // air.
         if (originalPlayer != null && targetDim.equals(originalPlayer.dimension())) {
             int ox = (int) Math.floor(originalPlayer.x());
             int oy = (int) Math.floor(originalPlayer.y());
             int oz = (int) Math.floor(originalPlayer.z());
             targetLevel.getChunk(ox >> 4, oz >> 4);
             if (isOpenHeadroom(targetLevel, ox, oy, oz)) {
-                return withCoords(preset, targetDim,
-                        originalPlayer.x(), originalPlayer.y(), originalPlayer.z(),
-                        originalPlayer.yaw(), originalPlayer.pitch());
+                return withCoords(
+                        preset,
+                        targetDim,
+                        originalPlayer.x(),
+                        originalPlayer.y(),
+                        originalPlayer.z(),
+                        originalPlayer.yaw(),
+                        originalPlayer.pitch());
             }
         }
         targetLevel.getChunk(0, 0);
@@ -133,7 +158,8 @@ final class MinecraftScenarioHelper {
                             continue;
                         }
                         for (int[] dir : CARDINAL_DIRS) {
-                            int sight = measureAirSightline(nether, dx, y + 1, dz, dir[0], dir[1], 24);
+                            int sight =
+                                    measureAirSightline(nether, dx, y + 1, dz, dir[0], dir[1], 24);
                             if (sight > bestSightline) {
                                 bestSightline = sight;
                                 bestX = dx + 0.5;
@@ -141,7 +167,8 @@ final class MinecraftScenarioHelper {
                                 bestZ = dz + 0.5;
                                 bestYaw = dir[2];
                                 if (bestSightline >= 18) {
-                                    return withCoords(preset, dimId, bestX, bestY, bestZ, bestYaw, 0.0f);
+                                    return withCoords(
+                                            preset, dimId, bestX, bestY, bestZ, bestYaw, 0.0f);
                                 }
                             }
                         }
@@ -161,10 +188,12 @@ final class MinecraftScenarioHelper {
             endLevel.getChunk(px >> 4, pz >> 4);
             int surfaceY = endLevel.getHeight(Heightmap.Types.MOTION_BLOCKING, px, pz);
             if (surfaceY > endLevel.getMinY() + 10) {
-                float yawToCenter = (px == 0 && pz == 0)
-                        ? preset.yaw()
-                        : (float) (Math.toDegrees(Math.atan2(-pz, -px)) - 90.0);
-                return withCoords(preset, dimId, px + 0.5, surfaceY + 4.0, pz + 0.5, yawToCenter, -8.0f);
+                float yawToCenter =
+                        (px == 0 && pz == 0)
+                                ? preset.yaw()
+                                : (float) (Math.toDegrees(Math.atan2(-pz, -px)) - 90.0);
+                return withCoords(
+                        preset, dimId, px + 0.5, surfaceY + 4.0, pz + 0.5, yawToCenter, -8.0f);
             }
         }
         return withCoords(preset, dimId, 0.5, 72.0, 0.5, preset.yaw(), -10.0f);
@@ -192,7 +221,13 @@ final class MinecraftScenarioHelper {
     }
 
     private static int measureAirSightline(
-            ServerLevel level, int startX, int eyeY, int startZ, int stepX, int stepZ, int maxSteps) {
+            ServerLevel level,
+            int startX,
+            int eyeY,
+            int startZ,
+            int stepX,
+            int stepZ,
+            int maxSteps) {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         int clear = 0;
         for (int i = 1; i <= maxSteps; i++) {
@@ -225,11 +260,29 @@ final class MinecraftScenarioHelper {
     }
 
     private static PoseLockState.PoseSpec withCoords(
-            PoseLockState.PoseSpec p, String dimId, double x, double y, double z, float yaw, float pitch) {
+            PoseLockState.PoseSpec p,
+            String dimId,
+            double x,
+            double y,
+            double z,
+            float yaw,
+            float pitch) {
         return new PoseLockState.PoseSpec(
-                x, y, z, yaw, pitch, p.fov(), p.cameraType(),
-                p.timeOfDay(), p.weather(), p.tickFreeze(), p.frozenElapsedSeconds(),
-                dimId, p.biome(), p.immersion(), p.statusEffects());
+                x,
+                y,
+                z,
+                yaw,
+                pitch,
+                p.fov(),
+                p.cameraType(),
+                p.timeOfDay(),
+                p.weather(),
+                p.tickFreeze(),
+                p.frozenElapsedSeconds(),
+                dimId,
+                p.biome(),
+                p.immersion(),
+                p.statusEffects());
     }
 
     static void syncWeatherLevelsImmediately(
@@ -239,12 +292,13 @@ final class MinecraftScenarioHelper {
         serverLevel.setRainLevel(rain);
         serverLevel.setThunderLevel(thunder);
         if (mc != null) {
-            Runnable applyClient = () -> {
-                if (mc.level != null) {
-                    mc.level.setRainLevel(rain);
-                    mc.level.setThunderLevel(thunder);
-                }
-            };
+            Runnable applyClient =
+                    () -> {
+                        if (mc.level != null) {
+                            mc.level.setRainLevel(rain);
+                            mc.level.setThunderLevel(thunder);
+                        }
+                    };
             if (mc.isSameThread()) {
                 applyClient.run();
             } else {
@@ -283,7 +337,8 @@ final class MinecraftScenarioHelper {
             return;
         }
         var biomeLookup = level.registryAccess().lookupOrThrow(Registries.BIOME);
-        Holder<Biome> holder = biomeLookup.get(ResourceKey.create(Registries.BIOME, id)).orElse(null);
+        Holder<Biome> holder =
+                biomeLookup.get(ResourceKey.create(Registries.BIOME, id)).orElse(null);
         if (holder == null) {
             LOGGER.warn("VoxelC debug: unknown biome '{}'", biomeId);
             return;
@@ -294,7 +349,8 @@ final class MinecraftScenarioHelper {
             }
         }
         // Tile into <= 24x16x24 slabs so quantized volume never exceeds Minecraft's 32,768
-        // GameRules.MAX_BLOCK_MODIFICATIONS cap (which previously caused /fillbiome to abort silently).
+        // GameRules.MAX_BLOCK_MODIFICATIONS cap (which previously caused /fillbiome to abort
+        // silently).
         for (int x0 = minX; x0 <= maxX; x0 += BIOME_TILE_XZ) {
             int x1 = Math.min(maxX, x0 + BIOME_TILE_XZ - 1);
             for (int z0 = minZ; z0 <= maxZ; z0 += BIOME_TILE_XZ) {
@@ -304,8 +360,12 @@ final class MinecraftScenarioHelper {
                     BlockPos from = new BlockPos(x0, y0, z0);
                     BlockPos to = new BlockPos(x1, y1, z1);
                     var res = FillBiomeCommand.fill(level, from, to, holder);
-                    res.ifRight(err -> LOGGER.warn("VoxelC debug: FillBiomeCommand failed for tile {}->{}: {}",
-                            from, to, err.getMessage()));
+                    res.ifRight(err ->
+                            LOGGER.warn(
+                                    "VoxelC debug: FillBiomeCommand failed for tile {}->{}: {}",
+                                    from,
+                                    to,
+                                    err.getMessage()));
                 }
             }
         }
@@ -375,7 +435,14 @@ final class MinecraftScenarioHelper {
             }
             Holder.Reference<MobEffect> holder = BuiltInRegistries.MOB_EFFECT.get(id).orElse(null);
             if (holder != null) {
-                player.addEffect(new MobEffectInstance(holder, MobEffectInstance.INFINITE_DURATION, 0, false, false, false));
+                player.addEffect(
+                        new MobEffectInstance(
+                                holder,
+                                MobEffectInstance.INFINITE_DURATION,
+                                0,
+                                false,
+                                false,
+                                false));
             }
         }
     }

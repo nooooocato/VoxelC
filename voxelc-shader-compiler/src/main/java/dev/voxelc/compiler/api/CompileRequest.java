@@ -5,11 +5,12 @@ import java.util.Objects;
 /**
  * Immutable request to compile a single shader entry point.
  *
- * @param moduleName   logical or classpath-relative module name (e.g. {@code "passes/clear"})
- * @param entryPoint   shader entry point function name
- * @param stage        explicit shader stage, or {@code null} when declared via {@code [shader(...)]}
- * @param inlineSource optional in-memory shader source, or {@code null} to load from classpath/filesystem
- * @param options      compilation options
+ * @param moduleName logical or classpath-relative module name (e.g. {@code "passes/clear"})
+ * @param entryPoint shader entry point function name
+ * @param stage explicit shader stage, or {@code null} when declared via {@code [shader(...)]}
+ * @param inlineSource optional in-memory shader source, or {@code null} to load from
+ *     classpath/filesystem
+ * @param options compilation options
  */
 public record CompileRequest(
         String moduleName,
@@ -29,10 +30,11 @@ public record CompileRequest(
      *
      * @param moduleName classpath-relative module name
      * @param entryPoint entry point function name
-     * @param options    compilation options
+     * @param options compilation options
      * @return compile request
      */
-    public static CompileRequest classpath(String moduleName, String entryPoint, ShaderCompileOptions options) {
+    public static CompileRequest classpath(
+            String moduleName, String entryPoint, ShaderCompileOptions options) {
         return new CompileRequest(moduleName, entryPoint, null, null, options);
     }
 
@@ -41,8 +43,8 @@ public record CompileRequest(
      *
      * @param moduleName classpath-relative module name
      * @param entryPoint entry point function name
-     * @param stage      explicit shader stage, or {@code null}
-     * @param options    compilation options
+     * @param stage explicit shader stage, or {@code null}
+     * @param options compilation options
      * @return compile request
      */
     public static CompileRequest classpath(
@@ -54,10 +56,10 @@ public record CompileRequest(
      * Creates an in-memory source compile request.
      *
      * @param moduleName logical module name
-     * @param source     UTF-8 shader source code
+     * @param source UTF-8 shader source code
      * @param entryPoint entry point function name
-     * @param stage      explicit shader stage, or {@code null}
-     * @param options    compilation options
+     * @param stage explicit shader stage, or {@code null}
+     * @param options compilation options
      * @return compile request
      */
     public static CompileRequest inline(

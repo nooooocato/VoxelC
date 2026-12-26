@@ -18,6 +18,7 @@ public final class DynamicModelTopologyCache {
 
     /** Default bounded LRU capacity. */
     public static final int DEFAULT_CAPACITY = 512;
+
     private static final int FAST_TABLE_SIZE = 1024;
     private static final int FAST_TABLE_MASK = FAST_TABLE_SIZE - 1;
 
@@ -26,10 +27,9 @@ public final class DynamicModelTopologyCache {
             ModelPrototype prototype,
             int baseSurvivalKey,
             boolean hasSolidAlphaTranslucent,
-            boolean hasDiagonalPlanes
-    ) {
-        public static final Entry DEFAULT_GENERAL = new Entry(
-                ModelPrototype.UNKNOWN, BskSurvivalCodec.KEY_ALWAYS_KEEP, false, false);
+            boolean hasDiagonalPlanes) {
+        public static final Entry DEFAULT_GENERAL =
+                new Entry(ModelPrototype.UNKNOWN, BskSurvivalCodec.KEY_ALWAYS_KEEP, false, false);
     }
 
     private final int maxEntries;
@@ -45,19 +45,22 @@ public final class DynamicModelTopologyCache {
 
     public DynamicModelTopologyCache(int maxEntries) {
         this.maxEntries = Math.max(16, maxEntries);
-        this.lru = new LinkedHashMap<>(Math.min(this.maxEntries, 256), 0.75f, true) {
-            @Override
-            protected boolean removeEldestEntry(Map.Entry<Long, DynamicModelTopologyCache.Entry> eldest) {
-                return size() > DynamicModelTopologyCache.this.maxEntries;
-            }
-        };
+        this.lru =
+                new LinkedHashMap<>(Math.min(this.maxEntries, 256), 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(
+                            Map.Entry<Long, DynamicModelTopologyCache.Entry> eldest) {
+                        return size() > DynamicModelTopologyCache.this.maxEntries;
+                    }
+                };
     }
 
     /**
      * Computes a deterministic 64-bit FNV-1a content hash over cell-local emitted quad geometry in
      * {@code buf} ({@code 0 B} allocation).
      */
-    public static long computeContentHash(Stream1InputQuadBuffer buf, int cellX, int cellY, int cellZ) {
+    public static long computeContentHash(
+            Stream1InputQuadBuffer buf, int cellX, int cellY, int cellZ) {
         int n = buf != null ? buf.size() : 0;
         if (n <= 0) {
             return 0L;
@@ -76,24 +79,25 @@ public final class DynamicModelTopologyCache {
             QuadDirection hint = buf.cardinalHint(i);
             int dirCode = hint != null ? hint.dir() : 6;
             int layer = buf.renderLayer(i);
-            long packed = ((long) (q0x & 0x3F))
-                    | ((long) (q0y & 0x3F) << 6)
-                    | ((long) (q0z & 0x3F) << 12)
-                    | ((long) (q1x & 0x3F) << 18)
-                    | ((long) (q1y & 0x3F) << 24)
-                    | ((long) (q1z & 0x3F) << 30)
-                    | ((long) (q3x & 0x3F) << 36)
-                    | ((long) (q3y & 0x3F) << 42)
-                    | ((long) (q3z & 0x3F) << 48)
-                    | ((long) ((dirCode & 7) | ((layer & 3) << 3)) << 54);
+            long packed =
+                    ((long) (q0x & 0x3F))
+                            | ((long) (q0y & 0x3F) << 6)
+                            | ((long) (q0z & 0x3F) << 12)
+                            | ((long) (q1x & 0x3F) << 18)
+                            | ((long) (q1y & 0x3F) << 24)
+                            | ((long) (q1z & 0x3F) << 30)
+                            | ((long) (q3x & 0x3F) << 36)
+                            | ((long) (q3y & 0x3F) << 42)
+                            | ((long) (q3z & 0x3F) << 48)
+                            | ((long) ((dirCode & 7) | ((layer & 3) << 3)) << 54);
             h = (h ^ packed) * 0x100000001b3L;
         }
         return h == 0L ? 1L : h;
     }
 
     /**
-     * Looks up or classifies the topology of dynamic/custom quads in {@code buf}.
-     * Cache hits allocate {@code 0 B} via the direct-mapped fast table.
+     * Looks up or classifies the topology of dynamic/custom quads in {@code buf}. Cache hits
+     * allocate {@code 0 B} via the direct-mapped fast table.
      */
     public Entry classifyOrGet(
             Stream1InputQuadBuffer buf,
@@ -139,8 +143,13 @@ public final class DynamicModelTopologyCache {
         }
     }
 
-    public long hits() { return hits; }
-    public long misses() { return misses; }
+    public long hits() {
+        return hits;
+    }
+
+    public long misses() {
+        return misses;
+    }
 
     public int size() {
         synchronized (lru) {
@@ -159,9 +168,7 @@ public final class DynamicModelTopologyCache {
     }
 
     private static Entry classifyUncached(
-            Stream1InputQuadBuffer buf,
-            boolean strictGlassCandidate,
-            Stream1LodConfig config) {
+            Stream1InputQuadBuffer buf, boolean strictGlassCandidate, Stream1LodConfig config) {
         int n = buf.size();
         int cardinalCount = 0;
         int diagonalCount = 0;
@@ -199,7 +206,8 @@ public final class DynamicModelTopologyCache {
 
         boolean hasSolidAlphaTranslucent = translucentCount > 0 && translucentCount == n;
         if (strictGlassCandidate && translucentCount == n && cardinalCount == n && n <= 6) {
-            return new Entry(ModelPrototype.CUBE_GLASS, BskSurvivalCodec.KEY_ALWAYS_KEEP, true, false);
+            return new Entry(
+                    ModelPrototype.CUBE_GLASS, BskSurvivalCodec.KEY_ALWAYS_KEEP, true, false);
         }
         if (cutoutCount == n && diagonalCount >= 2 && (n <= 4 || (diagonalCount == n && n <= 8))) {
             int key = Stream1BskRules.computeCrossPlaneSurvivalKey(0, maxSpan >= 0.75f, config);
@@ -210,11 +218,19 @@ public final class DynamicModelTopologyCache {
             return new Entry(ModelPrototype.CROP_GRID, key, false, false);
         }
         if (cutoutCount == n && n <= 2 && maxSpan >= 0.85f) {
-            return new Entry(ModelPrototype.FLAT_SHEET, BskSurvivalCodec.encodeMeters(
-                    config != null ? config.vineChainMeters() : Stream1LodConfig.DEFAULTS.vineChainMeters()),
-                    false, false);
+            return new Entry(
+                    ModelPrototype.FLAT_SHEET,
+                    BskSurvivalCodec.encodeMeters(
+                            config != null
+                                    ? config.vineChainMeters()
+                                    : Stream1LodConfig.DEFAULTS.vineChainMeters()),
+                    false,
+                    false);
         }
-        return new Entry(ModelPrototype.UNKNOWN, BskSurvivalCodec.KEY_ALWAYS_KEEP,
-                hasSolidAlphaTranslucent, diagonalCount > 0);
+        return new Entry(
+                ModelPrototype.UNKNOWN,
+                BskSurvivalCodec.KEY_ALWAYS_KEEP,
+                hasSolidAlphaTranslucent,
+                diagonalCount > 0);
     }
 }

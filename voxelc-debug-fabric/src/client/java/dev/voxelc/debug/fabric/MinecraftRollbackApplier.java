@@ -3,8 +3,13 @@ package dev.voxelc.debug.fabric;
 import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.safeMinecraft;
 
 import dev.voxelc.adapter.control.VoxelCControlController;
-import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.DebugViewMode;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.server.IntegratedServer;
@@ -23,16 +28,10 @@ import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.saveddata.WeatherData;
 import net.minecraft.world.level.storage.TagValueInput;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
-import java.util.UUID;
-
 /**
- * Singleplayer server/client {@link UndoSnapshotJournal.RollbackApplier} restoring blocks, entities,
- * inventory, player state, dimension, biome overrides, status effects, world environment, and config
- * overrides recorded by {@link MinecraftWorldAuthorityAdapter}.
+ * Singleplayer server/client {@link UndoSnapshotJournal.RollbackApplier} restoring blocks,
+ * entities, inventory, player state, dimension, biome overrides, status effects, world environment,
+ * and config overrides recorded by {@link MinecraftWorldAuthorityAdapter}.
  */
 final class MinecraftRollbackApplier implements UndoSnapshotJournal.RollbackApplier {
 
@@ -40,8 +39,7 @@ final class MinecraftRollbackApplier implements UndoSnapshotJournal.RollbackAppl
     private final VoxelCControlController controlController;
 
     MinecraftRollbackApplier(
-            MinecraftWorldAuthorityAdapter host,
-            VoxelCControlController controlController) {
+            MinecraftWorldAuthorityAdapter host, VoxelCControlController controlController) {
         this.host = Objects.requireNonNull(host, "host");
         this.controlController = Objects.requireNonNull(controlController, "controlController");
     }
@@ -54,49 +52,69 @@ final class MinecraftRollbackApplier implements UndoSnapshotJournal.RollbackAppl
     @Override
     public void clearFluidBlock(String dimension, int x, int y, int z) {
         IntegratedServer server = MinecraftWorldAuthorityAdapter.requireServer();
-        MinecraftWorldAuthorityAdapter.runOnServerSync(server, () -> {
-            ServerLevel level = MinecraftScenarioHelper.resolveDimensionLevel(
-                    server, dimension, MinecraftWorldAuthorityAdapter.activeServerLevel(server));
-            level.setBlock(new BlockPos(x, y, z), Blocks.AIR.defaultBlockState(),
-                    Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
-            return null;
-        });
+        MinecraftWorldAuthorityAdapter.runOnServerSync(
+                server,
+                () -> {
+                    ServerLevel level =
+                            MinecraftScenarioHelper.resolveDimensionLevel(
+                                    server,
+                                    dimension,
+                                    MinecraftWorldAuthorityAdapter.activeServerLevel(server));
+                    level.setBlock(
+                            new BlockPos(x, y, z),
+                            Blocks.AIR.defaultBlockState(),
+                            Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+                    return null;
+                });
     }
 
     @Override
     public void restoreBlock(UndoSnapshotJournal.BlockSnapshot snapshot) {
         IntegratedServer server = MinecraftWorldAuthorityAdapter.requireServer();
-        MinecraftWorldAuthorityAdapter.runOnServerSync(server, () -> {
-            ServerLevel level = MinecraftScenarioHelper.resolveDimensionLevel(
-                    server, snapshot.dimension(), MinecraftWorldAuthorityAdapter.activeServerLevel(server));
-            BlockPos pos = new BlockPos(snapshot.x(), snapshot.y(), snapshot.z());
-            BlockState state = snapshot.nativeState() instanceof BlockState bs
-                    ? bs
-                    : MinecraftWorldAuthorityAdapter.parseBlockState(level, snapshot.blockStateId());
-            level.setBlock(pos, state, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
-            if (snapshot.nativeNbt() instanceof CompoundTag tag) {
-                BlockEntity be = level.getBlockEntity(pos);
-                if (be != null) {
-                    be.loadWithComponents(TagValueInput.create(
-                            ProblemReporter.DISCARDING, level.registryAccess(), tag));
-                    be.setChanged();
-                }
-            }
-            return null;
-        });
+        MinecraftWorldAuthorityAdapter.runOnServerSync(
+                server,
+                () -> {
+                    ServerLevel level =
+                            MinecraftScenarioHelper.resolveDimensionLevel(
+                                    server,
+                                    snapshot.dimension(),
+                                    MinecraftWorldAuthorityAdapter.activeServerLevel(server));
+                    BlockPos pos = new BlockPos(snapshot.x(), snapshot.y(), snapshot.z());
+                    BlockState state =
+                            snapshot.nativeState() instanceof BlockState bs
+                                    ? bs
+                                    : MinecraftWorldAuthorityAdapter.parseBlockState(
+                                            level, snapshot.blockStateId());
+                    level.setBlock(pos, state, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+                    if (snapshot.nativeNbt() instanceof CompoundTag tag) {
+                        BlockEntity be = level.getBlockEntity(pos);
+                        if (be != null) {
+                            be.loadWithComponents(
+                                    TagValueInput.create(
+                                            ProblemReporter.DISCARDING,
+                                            level.registryAccess(),
+                                            tag));
+                            be.setChanged();
+                        }
+                    }
+                    return null;
+                });
     }
 
     @Override
     public void removeSpawnedEntity(UUID entityUuid) {
         IntegratedServer server = MinecraftWorldAuthorityAdapter.requireServer();
-        MinecraftWorldAuthorityAdapter.runOnServerSync(server, () -> {
-            Entity entity = MinecraftWorldAuthorityAdapter.activeServerLevel(server)
-                    .getEntityInAnyDimension(entityUuid);
-            if (entity != null) {
-                entity.discard();
-            }
-            return null;
-        });
+        MinecraftWorldAuthorityAdapter.runOnServerSync(
+                server,
+                () -> {
+                    Entity entity =
+                            MinecraftWorldAuthorityAdapter.activeServerLevel(server)
+                                    .getEntityInAnyDimension(entityUuid);
+                    if (entity != null) {
+                        entity.discard();
+                    }
+                    return null;
+                });
     }
 
     @Override
@@ -112,25 +130,39 @@ final class MinecraftRollbackApplier implements UndoSnapshotJournal.RollbackAppl
     @Override
     public void restorePlayer(UndoSnapshotJournal.PlayerSnapshot p) {
         IntegratedServer server = MinecraftWorldAuthorityAdapter.requireServer();
-        MinecraftWorldAuthorityAdapter.runOnServerSync(server, () -> {
-            ServerPlayer sp = MinecraftWorldAuthorityAdapter.primaryServerPlayer(server);
-            if (sp != null) {
-                try {
-                    sp.setGameMode(GameType.valueOf(p.gameMode()));
-                } catch (IllegalArgumentException _) {
-                    // Keep current mode
-                }
-                sp.getAbilities().mayfly = p.mayfly();
-                sp.getAbilities().flying = p.flying();
-                sp.getAbilities().invulnerable = p.invulnerable();
-                sp.onUpdateAbilities();
-                ServerLevel targetLevel = MinecraftScenarioHelper.resolveDimensionLevel(
-                        server, p.dimension(), MinecraftWorldAuthorityAdapter.activeServerLevel(server));
-                sp.teleportTo(targetLevel, p.x(), p.y(), p.z(), Set.of(), p.yaw(), p.pitch(), true);
-                sp.getInventory().setSelectedSlot(Math.max(0, Math.min(8, p.selectedHotbarSlot())));
-            }
-            return null;
-        });
+        MinecraftWorldAuthorityAdapter.runOnServerSync(
+                server,
+                () -> {
+                    ServerPlayer sp = MinecraftWorldAuthorityAdapter.primaryServerPlayer(server);
+                    if (sp != null) {
+                        try {
+                            sp.setGameMode(GameType.valueOf(p.gameMode()));
+                        } catch (IllegalArgumentException _) {
+                            // Keep current mode
+                        }
+                        sp.getAbilities().mayfly = p.mayfly();
+                        sp.getAbilities().flying = p.flying();
+                        sp.getAbilities().invulnerable = p.invulnerable();
+                        sp.onUpdateAbilities();
+                        ServerLevel targetLevel =
+                                MinecraftScenarioHelper.resolveDimensionLevel(
+                                        server,
+                                        p.dimension(),
+                                        MinecraftWorldAuthorityAdapter.activeServerLevel(server));
+                        sp.teleportTo(
+                                targetLevel,
+                                p.x(),
+                                p.y(),
+                                p.z(),
+                                Set.of(),
+                                p.yaw(),
+                                p.pitch(),
+                                true);
+                        sp.getInventory()
+                                .setSelectedSlot(Math.max(0, Math.min(8, p.selectedHotbarSlot())));
+                    }
+                    return null;
+                });
         Minecraft mc = safeMinecraft();
         if (mc != null) {
             mc.execute(() -> {
@@ -143,7 +175,9 @@ final class MinecraftRollbackApplier implements UndoSnapshotJournal.RollbackAppl
                     // Ignore
                 }
                 if (mc.player != null) {
-                    mc.player.getInventory().setSelectedSlot(Math.max(0, Math.min(8, p.selectedHotbarSlot())));
+                    mc.player
+                            .getInventory()
+                            .setSelectedSlot(Math.max(0, Math.min(8, p.selectedHotbarSlot())));
                 }
             });
         }
@@ -152,26 +186,29 @@ final class MinecraftRollbackApplier implements UndoSnapshotJournal.RollbackAppl
     @Override
     public void restoreWorldEnv(UndoSnapshotJournal.WorldEnvSnapshot env) {
         IntegratedServer server = MinecraftWorldAuthorityAdapter.requireServer();
-        MinecraftWorldAuthorityAdapter.runOnServerSync(server, () -> {
-            ServerLevel level = MinecraftWorldAuthorityAdapter.activeServerLevel(server);
-            server.getCommands().performPrefixedCommand(
-                    MinecraftWorldAuthorityAdapter.ownerCommandStack(server),
-                    "time set " + Math.max(0L, env.dayTime()));
-            WeatherData weather = level.getWeatherData();
-            weather.setClearWeatherTime(env.clearWeatherTime());
-            weather.setRainTime(env.rainTime());
-            weather.setThunderTime(env.thunderTime());
-            weather.setRaining(env.raining());
-            weather.setThundering(env.thundering());
-            MinecraftScenarioHelper.syncWeatherLevelsImmediately(
-                    level, safeMinecraft(), env.raining(), env.thundering());
-            GameRules rules = server.getGameRules();
-            rules.set(GameRules.ADVANCE_TIME, env.advanceTimeRule(), server);
-            rules.set(GameRules.ADVANCE_WEATHER, env.advanceWeatherRule(), server);
-            rules.set(GameRules.SPAWN_MOBS, env.spawnMobsRule(), server);
-            server.tickRateManager().setFrozen(env.tickFrozen());
-            return null;
-        });
+        MinecraftWorldAuthorityAdapter.runOnServerSync(
+                server,
+                () -> {
+                    ServerLevel level = MinecraftWorldAuthorityAdapter.activeServerLevel(server);
+                    server.getCommands()
+                            .performPrefixedCommand(
+                                    MinecraftWorldAuthorityAdapter.ownerCommandStack(server),
+                                    "time set " + Math.max(0L, env.dayTime()));
+                    WeatherData weather = level.getWeatherData();
+                    weather.setClearWeatherTime(env.clearWeatherTime());
+                    weather.setRainTime(env.rainTime());
+                    weather.setThunderTime(env.thunderTime());
+                    weather.setRaining(env.raining());
+                    weather.setThundering(env.thundering());
+                    MinecraftScenarioHelper.syncWeatherLevelsImmediately(
+                            level, safeMinecraft(), env.raining(), env.thundering());
+                    GameRules rules = server.getGameRules();
+                    rules.set(GameRules.ADVANCE_TIME, env.advanceTimeRule(), server);
+                    rules.set(GameRules.ADVANCE_WEATHER, env.advanceWeatherRule(), server);
+                    rules.set(GameRules.SPAWN_MOBS, env.spawnMobsRule(), server);
+                    server.tickRateManager().setFrozen(env.tickFrozen());
+                    return null;
+                });
     }
 
     @Override
@@ -187,15 +224,18 @@ final class MinecraftRollbackApplier implements UndoSnapshotJournal.RollbackAppl
             if (key == null || val == null || !key.isSessionMutable()) {
                 continue;
             }
-            int raw = switch (key.kind()) {
-                case INT -> ((Number) val).intValue();
-                case FLOAT -> Float.floatToRawIntBits(((Number) val).floatValue());
-                case BOOL -> Boolean.TRUE.equals(val) ? 1 : 0;
-                case ENUM -> val instanceof DebugViewMode m
-                        ? m.ordinal()
-                        : DebugViewMode.fromNameIgnoreCase(String.valueOf(val))
-                                .orElse(DebugViewMode.SHADED).ordinal();
-            };
+            int raw =
+                    switch (key.kind()) {
+                        case INT -> ((Number) val).intValue();
+                        case FLOAT -> Float.floatToRawIntBits(((Number) val).floatValue());
+                        case BOOL -> Boolean.TRUE.equals(val) ? 1 : 0;
+                        case ENUM ->
+                                val instanceof DebugViewMode m
+                                        ? m.ordinal()
+                                        : DebugViewMode.fromNameIgnoreCase(String.valueOf(val))
+                                                .orElse(DebugViewMode.SHADED)
+                                                .ordinal();
+                    };
             bits[key.ordinal()] = raw;
             mask |= key.bit();
         }
@@ -217,14 +257,22 @@ final class MinecraftRollbackApplier implements UndoSnapshotJournal.RollbackAppl
     @Override
     public void restoreBiome(UndoSnapshotJournal.BiomeSnapshot biome) {
         IntegratedServer server = MinecraftWorldAuthorityAdapter.requireServer();
-        MinecraftWorldAuthorityAdapter.runOnServerSync(server, () -> {
-            MinecraftScenarioHelper.applyBiomeFillAndRefresh(
-                    server, biome.dimension(),
-                    biome.minX(), biome.minY(), biome.minZ(),
-                    biome.maxX(), biome.maxY(), biome.maxZ(),
-                    biome.originalBiomeId(), safeMinecraft());
-            return null;
-        });
+        MinecraftWorldAuthorityAdapter.runOnServerSync(
+                server,
+                () -> {
+                    MinecraftScenarioHelper.applyBiomeFillAndRefresh(
+                            server,
+                            biome.dimension(),
+                            biome.minX(),
+                            biome.minY(),
+                            biome.minZ(),
+                            biome.maxX(),
+                            biome.maxY(),
+                            biome.maxZ(),
+                            biome.originalBiomeId(),
+                            safeMinecraft());
+                    return null;
+                });
     }
 
     @Override

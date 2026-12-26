@@ -24,17 +24,13 @@ import java.util.function.Supplier;
  */
 public final class ShaderReloadState<T> {
 
-    private record RetiredHandle<T>(T handle, long retiredFrame) {
-    }
+    private record RetiredHandle<T>(T handle, long retiredFrame) {}
 
-    private sealed interface PendingOutcome<T> permits PendingSuccess, PendingFailure {
-    }
+    private sealed interface PendingOutcome<T> permits PendingSuccess, PendingFailure {}
 
-    private record PendingSuccess<T>(T handle) implements PendingOutcome<T> {
-    }
+    private record PendingSuccess<T>(T handle) implements PendingOutcome<T> {}
 
-    private record PendingFailure<T>(String errorMessage) implements PendingOutcome<T> {
-    }
+    private record PendingFailure<T>(String errorMessage) implements PendingOutcome<T> {}
 
     private final AtomicReference<PendingOutcome<T>> pendingOutcome = new AtomicReference<>();
     private final Deque<RetiredHandle<T>> retiredHandles = new ArrayDeque<>();
@@ -45,11 +41,8 @@ public final class ShaderReloadState<T> {
     private volatile boolean reloading;
     private volatile long lastBindlessLayoutHandle;
 
-    /**
-     * Creates an empty reload state at generation {@code 0}.
-     */
-    public ShaderReloadState() {
-    }
+    /** Creates an empty reload state at generation {@code 0}. */
+    public ShaderReloadState() {}
 
     /**
      * Creates a reload state pre-seeded with an initial active handle at generation {@code 1}.
@@ -64,34 +57,39 @@ public final class ShaderReloadState<T> {
     /**
      * Submits an asynchronous compilation task on {@code executor}.
      *
-     * @param executor     background compiler executor
+     * @param executor background compiler executor
      * @param compilerTask supplier producing the newly compiled handle
      * @return future completing when the background compilation finishes
      */
-    public CompletableFuture<Void> submitAsyncReload(
-            Executor executor,
-            Supplier<T> compilerTask) {
+    public CompletableFuture<Void> submitAsyncReload(Executor executor, Supplier<T> compilerTask) {
         Objects.requireNonNull(executor, "executor");
         Objects.requireNonNull(compilerTask, "compilerTask");
         reloading = true;
-        return CompletableFuture.runAsync(() -> {
-            try {
-                T compiled = Objects.requireNonNull(compilerTask.get(), "compilerTask returned null");
-                pendingOutcome.set(new PendingSuccess<>(compiled));
-            } catch (Throwable t) {
-                String msg = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
-                pendingOutcome.set(new PendingFailure<>(msg));
-            }
-        }, executor);
+        return CompletableFuture.runAsync(
+                () -> {
+                    try {
+                        T compiled =
+                                Objects.requireNonNull(
+                                        compilerTask.get(), "compilerTask returned null");
+                        pendingOutcome.set(new PendingSuccess<>(compiled));
+                    } catch (Throwable t) {
+                        String msg =
+                                t.getMessage() != null
+                                        ? t.getMessage()
+                                        : t.getClass().getSimpleName();
+                        pendingOutcome.set(new PendingFailure<>(msg));
+                    }
+                },
+                executor);
     }
 
     /**
      * Polls for a completed background compilation, atomically swaps the active handle on success,
      * and destroys any retired handles older than {@code framesInFlight}.
      *
-     * @param currentFrame   current render frame index
+     * @param currentFrame current render frame index
      * @param framesInFlight minimum frames to wait before destroying superseded handles
-     * @param destroyer      callback that releases a retired handle
+     * @param destroyer callback that releases a retired handle
      * @return {@code true} if a new handle was swapped in during this call
      */
     public boolean pollAndSwap(long currentFrame, int framesInFlight, Consumer<T> destroyer) {
@@ -124,12 +122,13 @@ public final class ShaderReloadState<T> {
      * Synchronously installs {@code nextHandle} as the active handle on the render thread and
      * schedules any previous handle for deferred destruction.
      *
-     * @param nextHandle     newly compiled handle
-     * @param currentFrame   current render frame index
+     * @param nextHandle newly compiled handle
+     * @param currentFrame current render frame index
      * @param framesInFlight minimum frames to wait before destroying superseded handles
-     * @param destroyer      callback releasing retired handles
+     * @param destroyer callback releasing retired handles
      */
-    public void installSync(T nextHandle, long currentFrame, int framesInFlight, Consumer<T> destroyer) {
+    public void installSync(
+            T nextHandle, long currentFrame, int framesInFlight, Consumer<T> destroyer) {
         Objects.requireNonNull(nextHandle, "nextHandle");
         Objects.requireNonNull(destroyer, "destroyer");
         reloading = false;
@@ -140,9 +139,9 @@ public final class ShaderReloadState<T> {
     /**
      * Destroys all retired handles that have aged at least {@code framesInFlight} frames.
      *
-     * @param currentFrame   current render frame index
+     * @param currentFrame current render frame index
      * @param framesInFlight minimum frame age before destruction
-     * @param destroyer      callback that releases a retired handle
+     * @param destroyer callback that releases a retired handle
      */
     public void flushRetired(long currentFrame, int framesInFlight, Consumer<T> destroyer) {
         Objects.requireNonNull(destroyer, "destroyer");

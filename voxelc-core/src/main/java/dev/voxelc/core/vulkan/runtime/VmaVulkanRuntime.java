@@ -38,8 +38,8 @@ import org.lwjgl.vulkan.VkSamplerCreateInfo;
 import org.lwjgl.vulkan.VkSamplerReductionModeCreateInfo;
 
 /**
- * Real LWJGL Vulkan 1.2 + VMA GPU resource runtime implementing {@link ArenaPoolBackend}
- * and managing per-viewport resources, RenderGraph execution state, and custom target retirement.
+ * Real LWJGL Vulkan 1.2 + VMA GPU resource runtime implementing {@link ArenaPoolBackend} and
+ * managing per-viewport resources, RenderGraph execution state, and custom target retirement.
  */
 public final class VmaVulkanRuntime
         implements ArenaPoolBackend, FrameResourceTableFiller.SlotSource, AutoCloseable {
@@ -47,7 +47,10 @@ public final class VmaVulkanRuntime
     /** Triple-buffered slot count for persistently mapped ReBAR per-frame buffers. */
     public static final int BAR_RING_SLOTS = 3;
 
-    /** Fixed byte size of the {@code uSectionVisibleBits} GPU Hi-Z visibility bitset SSBO ({@code 262,144} bits = {@code 32 KiB}). */
+    /**
+     * Fixed byte size of the {@code uSectionVisibleBits} GPU Hi-Z visibility bitset SSBO ({@code
+     * 262,144} bits = {@code 32 KiB}).
+     */
     public static final int SECTION_VISIBLE_BITS_BYTES =
             (PrimId.ABI_MAX_OWNER_SLOTS >>> 5) * Integer.BYTES;
 
@@ -58,7 +61,9 @@ public final class VmaVulkanRuntime
             this(buffer, allocation, byteSize, 0L);
         }
 
-        /** @return {@code true} when backed by persistently mapped host-visible memory (e.g. ReBAR). */
+        /**
+         * @return {@code true} when backed by persistently mapped host-visible memory (e.g. ReBAR).
+         */
         public boolean isPersistentlyMapped() {
             return mappedPtr != 0L;
         }
@@ -74,11 +79,12 @@ public final class VmaVulkanRuntime
             int format,
             int width,
             int height,
-            int mipLevels
-    ) {
-    }
+            int mipLevels) {}
 
-    /** Allocated VMA 3D image + single shared {@code VK_IMAGE_VIEW_TYPE_3D} view + dual {@code LINEAR}/{@code MAX} samplers. */
+    /**
+     * Allocated VMA 3D image + single shared {@code VK_IMAGE_VIEW_TYPE_3D} view + dual {@code
+     * LINEAR}/{@code MAX} samplers.
+     */
     public record GpuImage3D(
             long image,
             long allocation,
@@ -87,9 +93,7 @@ public final class VmaVulkanRuntime
             long maxSampler,
             int width,
             int height,
-            int depth
-    ) {
-    }
+            int depth) {}
 
     private final VkDevice device;
     private final long allocator;
@@ -99,10 +103,12 @@ public final class VmaVulkanRuntime
     private final TransferStatsLedger transferStats = new TransferStatsLedger();
     private final ViewportResizePolicy resizePolicy = new ViewportResizePolicy();
     private final Phase2SkipPolicy phase2SkipPolicy = new Phase2SkipPolicy();
-    private final DeferredCloseQueue<AutoCloseable> retiredViewportResources = new DeferredCloseQueue<>(3);
+    private final DeferredCloseQueue<AutoCloseable> retiredViewportResources =
+            new DeferredCloseQueue<>(3);
     private final VulkanRenderGraphCommandSink commandSink = new VulkanRenderGraphCommandSink();
     private final VulkanFrameExecutor.FrameRecordContext reusableRecordContext =
-            new VulkanFrameExecutor.FrameRecordContext(new FrameResourceTable(EngineGraphResource.COUNT));
+            new VulkanFrameExecutor.FrameRecordContext(
+                    new FrameResourceTable(EngineGraphResource.COUNT));
     private final EngineGlobalDescriptorSet globalDescriptorSet;
 
     private RingStagingBelt stagingBelt;
@@ -133,14 +139,16 @@ public final class VmaVulkanRuntime
     public VmaVulkanRuntime(VkDevice device) {
         this.device = Objects.requireNonNull(device, "device");
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VmaVulkanFunctions funcs = VmaVulkanFunctions.calloc(stack)
-                    .set(device.getPhysicalDevice().getInstance(), device);
-            VmaAllocatorCreateInfo info = VmaAllocatorCreateInfo.calloc(stack)
-                    .physicalDevice(device.getPhysicalDevice())
-                    .device(device)
-                    .instance(device.getPhysicalDevice().getInstance())
-                    .pVulkanFunctions(funcs)
-                    .vulkanApiVersion(VK12.VK_API_VERSION_1_2);
+            VmaVulkanFunctions funcs =
+                    VmaVulkanFunctions.calloc(stack)
+                            .set(device.getPhysicalDevice().getInstance(), device);
+            VmaAllocatorCreateInfo info =
+                    VmaAllocatorCreateInfo.calloc(stack)
+                            .physicalDevice(device.getPhysicalDevice())
+                            .device(device)
+                            .instance(device.getPhysicalDevice().getInstance())
+                            .pVulkanFunctions(funcs)
+                            .vulkanApiVersion(VK12.VK_API_VERSION_1_2);
             PointerBuffer pAlloc = stack.mallocPointer(1);
             int err = Vma.vmaCreateAllocator(info, pAlloc);
             if (err != VK10.VK_SUCCESS) {
@@ -148,7 +156,8 @@ public final class VmaVulkanRuntime
             }
             this.allocator = pAlloc.get(0);
         }
-        this.samplerFilterMinmax = VulkanPhysicalDeviceProber.probeSamplerFilterMinmax(device.getPhysicalDevice());
+        this.samplerFilterMinmax =
+                VulkanPhysicalDeviceProber.probeSamplerFilterMinmax(device.getPhysicalDevice());
         this.activeHiZSamplerMinmax = this.samplerFilterMinmax;
         this.hostVisibleDeviceLocalBar =
                 VulkanPhysicalDeviceProber.hasHostVisibleDeviceLocalBar(device.getPhysicalDevice());
@@ -160,26 +169,33 @@ public final class VmaVulkanRuntime
         }
     }
 
-    /** @return whether a {@code DEVICE_LOCAL | HOST_VISIBLE} (BAR) memory type is available. */
+    /**
+     * @return whether a {@code DEVICE_LOCAL | HOST_VISIBLE} (BAR) memory type is available.
+     */
     public boolean hasHostVisibleDeviceLocalBar() {
         return hostVisibleDeviceLocalBar;
     }
 
-    /** Allocates a buffer preferring {@code DEVICE_LOCAL | HOST_VISIBLE} BAR memory when available. */
+    /**
+     * Allocates a buffer preferring {@code DEVICE_LOCAL | HOST_VISIBLE} BAR memory when available.
+     */
     public GpuBuffer createBarPreferredBuffer(long byteSize, int usageFlags) {
         if (!hostVisibleDeviceLocalBar) {
             return createDeviceBuffer(byteSize, usageFlags);
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkBufferCreateInfo bufInfo = VkBufferCreateInfo.calloc(stack)
-                    .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
-                    .size(Math.max(4L, byteSize))
-                    .usage(usageFlags)
-                    .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
-            VmaAllocationCreateInfo allocInfo = VmaAllocationCreateInfo.calloc(stack)
-                    .usage(Vma.VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE)
-                    .flags(Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT
-                            | Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
+            VkBufferCreateInfo bufInfo =
+                    VkBufferCreateInfo.calloc(stack)
+                            .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
+                            .size(Math.max(4L, byteSize))
+                            .usage(usageFlags)
+                            .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
+            VmaAllocationCreateInfo allocInfo =
+                    VmaAllocationCreateInfo.calloc(stack)
+                            .usage(Vma.VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE)
+                            .flags(
+                                    Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT
+                                            | Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
             LongBuffer pBuf = stack.mallocLong(1);
             PointerBuffer pAlloc = stack.mallocPointer(1);
             VmaAllocationInfo outInfo = VmaAllocationInfo.calloc(stack);
@@ -191,14 +207,20 @@ public final class VmaVulkanRuntime
         }
     }
 
-    /** Advances the per-frame uniform ring slot, monotonic {@code worldFrame16}, and {@code frameIndex}. */
+    /**
+     * Advances the per-frame uniform ring slot, monotonic {@code worldFrame16}, and {@code
+     * frameIndex}.
+     */
     public void beginFrameSlots(long frameIndex) {
         this.activeFrameIndex = frameIndex;
         this.worldFrame16 = (this.worldFrame16 + 1) & 0xFFFF;
         this.activeUniformSlot = Math.floorMod(frameIndex, BAR_RING_SLOTS);
     }
 
-    /** @return monotonic 16-bit world frame counter seeded into {@code SectionMeta.+28 packedModifyStamps}. */
+    /**
+     * @return monotonic 16-bit world frame counter seeded into {@code SectionMeta.+28
+     *     packedModifyStamps}.
+     */
     public int worldFrame16() {
         return worldFrame16;
     }
@@ -208,17 +230,23 @@ public final class VmaVulkanRuntime
         return worldFrame16;
     }
 
-    /** @return monotonic frame index set by the most recent {@link #beginFrameSlots(long)} call. */
+    /**
+     * @return monotonic frame index set by the most recent {@link #beginFrameSlots(long)} call.
+     */
     public long activeFrameIndex() {
         return activeFrameIndex;
     }
 
-    /** @return active triple-buffered uniform ring slot index in {@code [0, BAR_RING_SLOTS)}. */
+    /**
+     * @return active triple-buffered uniform ring slot index in {@code [0, BAR_RING_SLOTS)}.
+     */
     int activeUniformSlot() {
         return activeUniformSlot;
     }
 
-    /** @return persistent read-only global descriptor set ({@code set=0}) owned by this runtime. */
+    /**
+     * @return persistent read-only global descriptor set ({@code set=0}) owned by this runtime.
+     */
     public EngineGlobalDescriptorSet globalDescriptorSet() {
         ensureOpen();
         return globalDescriptorSet;
@@ -254,12 +282,15 @@ public final class VmaVulkanRuntime
 
     /**
      * Returns the active {@link EngineGraphResource.StorageClass#FRAME_RING} buffer for {@code res}
-     * in either the World frame ({@code isHand == false}) or First-Person Hand sub-frame
-     * ({@code isHand == true}), or {@code null} if {@code res} has no ring for that sub-frame.
+     * in either the World frame ({@code isHand == false}) or First-Person Hand sub-frame ({@code
+     * isHand == true}), or {@code null} if {@code res} has no ring for that sub-frame.
      */
     public GpuBuffer activeRingBuffer(EngineGraphResource res, boolean isHand) {
         Objects.requireNonNull(res, "res");
-        int slot = res == EngineGraphResource.SECTION_ORDER ? activeSectionOrderSlot : activeUniformSlot;
+        int slot =
+                res == EngineGraphResource.SECTION_ORDER
+                        ? activeSectionOrderSlot
+                        : activeUniformSlot;
         return viewportResources != null ? viewportResources.ringBuffer(res, slot, isHand) : null;
     }
 
@@ -279,34 +310,47 @@ public final class VmaVulkanRuntime
         return sectionVisibleBitsBuffer().buffer();
     }
 
-    /** Lazily allocates the device-local {@code 32 KiB} {@code uSectionVisibleBits} SSBO (Set 0 binding 7). */
+    /**
+     * Lazily allocates the device-local {@code 32 KiB} {@code uSectionVisibleBits} SSBO (Set 0
+     * binding 7).
+     */
     public GpuBuffer sectionVisibleBitsBuffer() {
         ensureOpen();
         if (sectionVisibleBitsBuffer == null) {
-            sectionVisibleBitsBuffer = createDeviceBuffer(
-                    SECTION_VISIBLE_BITS_BYTES,
-                    VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
-                            | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT
-                            | VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-            VulkanDebugUtils.nameBuffer(device, sectionVisibleBitsBuffer.buffer(), "uSectionVisibleBits");
+            sectionVisibleBitsBuffer =
+                    createDeviceBuffer(
+                            SECTION_VISIBLE_BITS_BYTES,
+                            VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                                    | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT
+                                    | VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+            VulkanDebugUtils.nameBuffer(
+                    device, sectionVisibleBitsBuffer.buffer(), "uSectionVisibleBits");
         }
         return sectionVisibleBitsBuffer;
     }
 
-    /** Lazily allocates the triple-buffered host-visible readback ring for {@code uSectionVisibleBits}. */
+    /**
+     * Lazily allocates the triple-buffered host-visible readback ring for {@code
+     * uSectionVisibleBits}.
+     */
     public GpuBuffer sectionVisibleReadbackBuffer(int ringSlot) {
         ensureOpen();
         if (sectionVisibleReadbackRing == null) {
             sectionVisibleReadbackRing = new GpuBuffer[BAR_RING_SLOTS];
             sectionVisibleReadbackViews = new ByteBuffer[BAR_RING_SLOTS];
             for (int i = 0; i < BAR_RING_SLOTS; i++) {
-                sectionVisibleReadbackRing[i] = createHostReadbackBuffer(SECTION_VISIBLE_BITS_BYTES);
+                sectionVisibleReadbackRing[i] =
+                        createHostReadbackBuffer(SECTION_VISIBLE_BITS_BYTES);
                 VulkanDebugUtils.nameBuffer(
-                        device, sectionVisibleReadbackRing[i].buffer(), "sectionVisibleReadback[" + i + "]");
+                        device,
+                        sectionVisibleReadbackRing[i].buffer(),
+                        "sectionVisibleReadback[" + i + "]");
                 if (sectionVisibleReadbackRing[i].mappedPtr() != 0L) {
-                    sectionVisibleReadbackViews[i] = MemoryUtil.memByteBuffer(
-                                    sectionVisibleReadbackRing[i].mappedPtr(), SECTION_VISIBLE_BITS_BYTES)
-                            .order(ByteOrder.LITTLE_ENDIAN);
+                    sectionVisibleReadbackViews[i] =
+                            MemoryUtil.memByteBuffer(
+                                            sectionVisibleReadbackRing[i].mappedPtr(),
+                                            SECTION_VISIBLE_BITS_BYTES)
+                                    .order(ByteOrder.LITTLE_ENDIAN);
                 }
             }
         }
@@ -314,8 +358,9 @@ public final class VmaVulkanRuntime
     }
 
     /**
-     * Invalidates host caches and returns a cached little-endian direct {@link ByteBuffer} view over the
-     * host-visible readback ring slot for {@code uSectionVisibleBits} (zero per-frame heap allocation).
+     * Invalidates host caches and returns a cached little-endian direct {@link ByteBuffer} view
+     * over the host-visible readback ring slot for {@code uSectionVisibleBits} (zero per-frame heap
+     * allocation).
      */
     public ByteBuffer mapSectionVisibleReadback(int ringSlot) {
         if (closed || sectionVisibleReadbackRing == null) {
@@ -323,7 +368,8 @@ public final class VmaVulkanRuntime
         }
         int idx = Math.floorMod(ringSlot, BAR_RING_SLOTS);
         GpuBuffer buf = sectionVisibleReadbackRing[idx];
-        ByteBuffer view = sectionVisibleReadbackViews != null ? sectionVisibleReadbackViews[idx] : null;
+        ByteBuffer view =
+                sectionVisibleReadbackViews != null ? sectionVisibleReadbackViews[idx] : null;
         if (buf == null || view == null) {
             return null;
         }
@@ -332,7 +378,9 @@ public final class VmaVulkanRuntime
         return view;
     }
 
-    /** @return active {@code sectionOrder} buffer. */
+    /**
+     * @return active {@code sectionOrder} buffer.
+     */
     public GpuBuffer activeSectionOrder() {
         return activeRingBuffer(EngineGraphResource.SECTION_ORDER, false);
     }
@@ -343,8 +391,12 @@ public final class VmaVulkanRuntime
         return activeRingBuffer(EngineGraphResource.SECTION_ORDER, false);
     }
 
-    /** Writes {@code src} into {@code dst} via ReBAR direct-write or {@code vkCmdUpdateBuffer} fallback. */
-    public void writeBufferOrUpdate(VkCommandBuffer cmd, GpuBuffer dst, long dstOffset, ByteBuffer src) {
+    /**
+     * Writes {@code src} into {@code dst} via ReBAR direct-write or {@code vkCmdUpdateBuffer}
+     * fallback.
+     */
+    public void writeBufferOrUpdate(
+            VkCommandBuffer cmd, GpuBuffer dst, long dstOffset, ByteBuffer src) {
         int len = src.remaining();
         if (len <= 0) {
             return;
@@ -365,7 +417,10 @@ public final class VmaVulkanRuntime
         transferStats.recordUpload(len, 1);
     }
 
-    /** Unconditionally allocates a triple-buffered ring ({@link #BAR_RING_SLOTS} = 3) for frames-in-flight isolation even on non-ReBAR GPUs. */
+    /**
+     * Unconditionally allocates a triple-buffered ring ({@link #BAR_RING_SLOTS} = 3) for
+     * frames-in-flight isolation even on non-ReBAR GPUs.
+     */
     GpuBuffer[] createBarPreferredRing(long byteSize, int usageFlags) {
         GpuBuffer[] ring = new GpuBuffer[BAR_RING_SLOTS];
         for (int i = 0; i < BAR_RING_SLOTS; i++) {
@@ -374,29 +429,41 @@ public final class VmaVulkanRuntime
         return ring;
     }
 
-    /** @return underlying LWJGL {@link VkDevice}. */
+    /**
+     * @return underlying LWJGL {@link VkDevice}.
+     */
     public VkDevice device() {
         return device;
     }
 
-    /** @return native {@code VmaAllocator} handle. */
+    /**
+     * @return native {@code VmaAllocator} handle.
+     */
     public long allocatorHandle() {
         return allocator;
     }
 
-    /** Returns the native {@code VkBuffer} handle for an allocated arena pool, or {@code 0L} if absent. */
+    /**
+     * Returns the native {@code VkBuffer} handle for an allocated arena pool, or {@code 0L} if
+     * absent.
+     */
     @Override
     public long poolBufferHandle(ArenaPoolId pool) {
         GpuBuffer buf = arenaPools.get(pool);
         return buf != null ? buf.buffer() : 0L;
     }
 
-    /** @return active {@link ViewportResourceSet}, or {@code null} if not yet allocated. */
+    /**
+     * @return active {@link ViewportResourceSet}, or {@code null} if not yet allocated.
+     */
     public ViewportResourceSet viewportResources() {
         return viewportResources;
     }
 
-    /** @return {@code true} once viewport image layouts have been transitioned from {@code UNDEFINED}. */
+    /**
+     * @return {@code true} once viewport image layouts have been transitioned from {@code
+     *     UNDEFINED}.
+     */
     public boolean viewportImagesInitialized() {
         return viewportImagesInitialized;
     }
@@ -406,34 +473,45 @@ public final class VmaVulkanRuntime
         this.viewportImagesInitialized = true;
     }
 
-    /** Lazily allocates a 64-byte zero-cost fallback SSBO for reserved Set 0 slot 9 until P4 Phase 4. */
+    /**
+     * Lazily allocates a 64-byte zero-cost fallback SSBO for reserved Set 0 slot 9 until P4 Phase
+     * 4.
+     */
     GpuBuffer fallbackStorageBuffer() {
         ensureOpen();
         if (fallbackStorageBuffer == null) {
-            fallbackStorageBuffer = createDeviceBuffer(
-                    64L,
-                    VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-            VulkanDebugUtils.nameBuffer(device, fallbackStorageBuffer.buffer(), "fallbackStorageBuffer");
+            fallbackStorageBuffer =
+                    createDeviceBuffer(
+                            64L,
+                            VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                                    | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+            VulkanDebugUtils.nameBuffer(
+                    device, fallbackStorageBuffer.buffer(), "fallbackStorageBuffer");
         }
         return fallbackStorageBuffer;
     }
 
-    /** Lazily allocates a 1x1 {@code VK_FORMAT_R8G8B8A8_UNORM} fallback sampled image for missing external textures. */
+    /**
+     * Lazily allocates a 1x1 {@code VK_FORMAT_R8G8B8A8_UNORM} fallback sampled image for missing
+     * external textures.
+     */
     @Override
     public GpuImage fallbackSampledImage() {
         ensureOpen();
         if (fallbackSampledImage == null) {
-            fallbackSampledImage = createImageWithViews(VK10.VK_FORMAT_R8G8B8A8_UNORM, 1, 1, 1, false);
-            VulkanDebugUtils.nameImage(device, fallbackSampledImage.image(), "fallbackSampledImage");
+            fallbackSampledImage =
+                    createImageWithViews(VK10.VK_FORMAT_R8G8B8A8_UNORM, 1, 1, 1, false);
+            VulkanDebugUtils.nameImage(
+                    device, fallbackSampledImage.image(), "fallbackSampledImage");
             fallbackSampledImageInitialized = false;
         }
         return fallbackSampledImage;
     }
 
     /**
-     * Returns the {@code 1x1x1} dummy {@link GpuImage3D} backing Set 0 bindings 18
-     * ({@code uClipmapVolume3D}, {@code LINEAR}) and 19 ({@code uClipmapVolume3DMax}, {@code MAX}
-     * sharing the same view) until Stage 2/3 shader packs declare {@code usesClipmapConeTrace}.
+     * Returns the {@code 1x1x1} dummy {@link GpuImage3D} backing Set 0 bindings 18 ({@code
+     * uClipmapVolume3D}, {@code LINEAR}) and 19 ({@code uClipmapVolume3DMax}, {@code MAX} sharing
+     * the same view) until Stage 2/3 shader packs declare {@code usesClipmapConeTrace}.
      */
     @Override
     public GpuImage3D clipmapVolume3D() {
@@ -445,7 +523,9 @@ public final class VmaVulkanRuntime
         return clipmapVolume3D;
     }
 
-    /** Returns the 3D volume image handle once if allocated and awaiting initial layout transition. */
+    /**
+     * Returns the 3D volume image handle once if allocated and awaiting initial layout transition.
+     */
     long consumeClipmapVolume3DNeedsInit() {
         if (clipmapVolume3D != null && !clipmapVolume3DInitialized) {
             clipmapVolume3DInitialized = true;
@@ -513,9 +593,10 @@ public final class VmaVulkanRuntime
 
     private RingStagingBelt ensureStagingBelt() {
         if (stagingBelt == null) {
-            stagingBelt = new RingStagingBelt(
-                    RingStagingBelt.DEFAULT_SLAB_BYTES,
-                    new VmaStagingSlabOps(device, allocator, () -> activeFlushCmd));
+            stagingBelt =
+                    new RingStagingBelt(
+                            RingStagingBelt.DEFAULT_SLAB_BYTES,
+                            new VmaStagingSlabOps(device, allocator, () -> activeFlushCmd));
         }
         return stagingBelt;
     }
@@ -525,32 +606,57 @@ public final class VmaVulkanRuntime
         return transferStats;
     }
 
-    /** Allocates (or reallocates on resize) all per-viewport SSBOs and images per Spec Section 2.8. */
+    /**
+     * Allocates (or reallocates on resize) all per-viewport SSBOs and images per Spec Section 2.8.
+     */
     public ViewportResourceSet allocateViewportResources(
             int width, int height, int maxSetupQuads, int maxIndicesPerBin) {
         return allocateViewportResources(width, height, maxSetupQuads, maxIndicesPerBin, 0L);
     }
 
-    /** Ensures per-viewport SSBOs and Hi-Z pyramid match {@code width x height} with deferred retirement. */
+    /**
+     * Ensures per-viewport SSBOs and Hi-Z pyramid match {@code width x height} with deferred
+     * retirement.
+     */
     public ViewportResourceSet allocateViewportResources(
             int width, int height, int maxSetupQuads, int maxIndicesPerBin, long frameIndex) {
         return allocateViewportResources(
                 width, height, maxSetupQuads, maxIndicesPerBin, frameIndex, samplerFilterMinmax);
     }
 
-    /** Ensures per-viewport SSBOs and Hi-Z pyramid match {@code width x height} and {@code useSamplerFilterMinmax}. */
+    /**
+     * Ensures per-viewport SSBOs and Hi-Z pyramid match {@code width x height} and {@code
+     * useSamplerFilterMinmax}.
+     */
     public ViewportResourceSet allocateViewportResources(
-            int width, int height, int maxSetupQuads, int maxIndicesPerBin,
-            long frameIndex, boolean useSamplerFilterMinmax) {
+            int width,
+            int height,
+            int maxSetupQuads,
+            int maxIndicesPerBin,
+            long frameIndex,
+            boolean useSamplerFilterMinmax) {
         return allocateViewportResources(
-                width, height, maxSetupQuads, maxIndicesPerBin, frameIndex, useSamplerFilterMinmax,
+                width,
+                height,
+                maxSetupQuads,
+                maxIndicesPerBin,
+                frameIndex,
+                useSamplerFilterMinmax,
                 PrimId.MAX_RESIDENT_SECTIONS);
     }
 
-    /** Ensures per-viewport SSBOs and Hi-Z pyramid match {@code width x height}, {@code useSamplerFilterMinmax}, and {@code maxResidentSections}. */
+    /**
+     * Ensures per-viewport SSBOs and Hi-Z pyramid match {@code width x height}, {@code
+     * useSamplerFilterMinmax}, and {@code maxResidentSections}.
+     */
     public ViewportResourceSet allocateViewportResources(
-            int width, int height, int maxSetupQuads, int maxIndicesPerBin,
-            long frameIndex, boolean useSamplerFilterMinmax, int maxResidentSections) {
+            int width,
+            int height,
+            int maxSetupQuads,
+            int maxIndicesPerBin,
+            long frameIndex,
+            boolean useSamplerFilterMinmax,
+            int maxResidentSections) {
         ensureOpen();
         retiredViewportResources.drainExpired(frameIndex);
 
@@ -561,13 +667,16 @@ public final class VmaVulkanRuntime
                 && current.sizing().width() == width
                 && current.sizing().height() == height
                 && activeHiZSamplerMinmax == effectiveMinmax
-                && resizePolicy.isStableReuse(width, height, maxSetupQuads, maxIndicesPerBin, effectiveMaxSections)) {
+                && resizePolicy.isStableReuse(
+                        width, height, maxSetupQuads, maxIndicesPerBin, effectiveMaxSections)) {
             return current;
         }
-        ViewportResizePolicy.Decision decision = resizePolicy.evaluate(
-                width, height, maxSetupQuads, maxIndicesPerBin, effectiveMaxSections);
-        ViewportSizing viewSizing = ViewportSizing.compute(
-                width, height, maxSetupQuads, maxIndicesPerBin, effectiveMaxSections);
+        ViewportResizePolicy.Decision decision =
+                resizePolicy.evaluate(
+                        width, height, maxSetupQuads, maxIndicesPerBin, effectiveMaxSections);
+        ViewportSizing viewSizing =
+                ViewportSizing.compute(
+                        width, height, maxSetupQuads, maxIndicesPerBin, effectiveMaxSections);
 
         if (current != null && decision.action() == ViewportResizePolicy.Action.REUSE_SSBOS) {
             if (current.sizing().width() == width
@@ -576,13 +685,17 @@ public final class VmaVulkanRuntime
                 return current;
             }
             List<GpuImage> oldImages = current.snapshotAllocatedImages();
-            retiredViewportResources.retire(() -> {
-                for (GpuImage img : oldImages) {
-                    destroyImage(img);
-                }
-            }, frameIndex);
+            retiredViewportResources.retire(
+                    () -> {
+                        for (GpuImage img : oldImages) {
+                            destroyImage(img);
+                        }
+                    },
+                    frameIndex);
             activeHiZSamplerMinmax = effectiveMinmax;
-            viewportResources = current.withResizedViewportImages(this, viewSizing, width, height, effectiveMinmax);
+            viewportResources =
+                    current.withResizedViewportImages(
+                            this, viewSizing, width, height, effectiveMinmax);
             viewportImagesInitialized = false;
             if (renderGraphExecutor != null) {
                 renderGraphExecutor.resetTracker();
@@ -591,13 +704,20 @@ public final class VmaVulkanRuntime
         }
 
         if (current != null) {
-            retiredViewportResources.retire(() -> ViewportResourceSet.destroy(this, current), frameIndex);
+            retiredViewportResources.retire(
+                    () -> ViewportResourceSet.destroy(this, current), frameIndex);
         }
 
-        ViewportSizing ssboSizing = ViewportSizing.compute(
-                decision.ssboWidth(), decision.ssboHeight(), maxSetupQuads, maxIndicesPerBin, effectiveMaxSections);
-        viewportResources = ViewportResourceSet.allocate(
-                this, viewSizing, ssboSizing, width, height, effectiveMinmax);
+        ViewportSizing ssboSizing =
+                ViewportSizing.compute(
+                        decision.ssboWidth(),
+                        decision.ssboHeight(),
+                        maxSetupQuads,
+                        maxIndicesPerBin,
+                        effectiveMaxSections);
+        viewportResources =
+                ViewportResourceSet.allocate(
+                        this, viewSizing, ssboSizing, width, height, effectiveMinmax);
         activeHiZSamplerMinmax = effectiveMinmax;
         this.activeSectionOrderSlot = 0;
         viewportImagesInitialized = false;
@@ -607,7 +727,9 @@ public final class VmaVulkanRuntime
         return viewportResources;
     }
 
-    /** Lazily allocates internal {@code overlayColor} and {@code overlayDepth} images when needed. */
+    /**
+     * Lazily allocates internal {@code overlayColor} and {@code overlayDepth} images when needed.
+     */
     public ViewportResourceSet ensureInternalOverlayTargets() {
         ensureOpen();
         ViewportResourceSet vr = viewportResources;
@@ -619,8 +741,10 @@ public final class VmaVulkanRuntime
         }
         int w = vr.sizing().width();
         int h = vr.sizing().height();
-        GpuImage color = createImageWithViews(EngineGraphResource.OUT_COLOR.defaultFormat(), w, h, 1, false);
-        GpuImage depth = createImageWithViews(EngineGraphResource.OUT_DEPTH.defaultFormat(), w, h, 1, false);
+        GpuImage color =
+                createImageWithViews(EngineGraphResource.OUT_COLOR.defaultFormat(), w, h, 1, false);
+        GpuImage depth =
+                createImageWithViews(EngineGraphResource.OUT_DEPTH.defaultFormat(), w, h, 1, false);
         VulkanDebugUtils.nameImage(device, color.image(), "uOutColor");
         VulkanDebugUtils.nameImage(device, depth.image(), "uOutDepth");
         viewportResources = vr.withOverlayImages(color, depth);
@@ -632,15 +756,16 @@ public final class VmaVulkanRuntime
      * Unwired Shader Pack custom-target reservation slot synchronizing custom RenderGraph targets
      * (e.g. {@code custom_colortex0..7}) with 3-frame deferred retirement.
      *
-     * <p>Engine-default World/Hand resources are owned directly by {@link ViewportResourceSet}; this
-     * entry point is intentionally preserved until Shader Pack custom targets are activated (see
-     * {@code conductor/architecture-paradigms.md} Section 5).
+     * <p>Engine-default World/Hand resources are owned directly by {@link ViewportResourceSet};
+     * this entry point is intentionally preserved until Shader Pack custom targets are activated
+     * (see {@code conductor/architecture-paradigms.md} Section 5).
      */
     public RenderResourceRegistry customTargetRegistry(
             RenderGraph.CompiledRenderGraph graph, int width, int height, long frameIndex) {
         ensureOpen();
         if (customTargetRegistry == null) {
-            customTargetRegistry = new RenderResourceRegistry(new VmaGraphResourceAllocator(this), BAR_RING_SLOTS);
+            customTargetRegistry =
+                    new RenderResourceRegistry(new VmaGraphResourceAllocator(this), BAR_RING_SLOTS);
         }
         customTargetRegistry.sync(graph, width, height, frameIndex);
         return customTargetRegistry;
@@ -666,13 +791,14 @@ public final class VmaVulkanRuntime
 
     GpuBuffer createDeviceBuffer(long byteSize, int usageFlags) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkBufferCreateInfo bufInfo = VkBufferCreateInfo.calloc(stack)
-                    .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
-                    .size(Math.max(4L, byteSize))
-                    .usage(usageFlags)
-                    .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
-            VmaAllocationCreateInfo allocInfo = VmaAllocationCreateInfo.calloc(stack)
-                    .usage(Vma.VMA_MEMORY_USAGE_GPU_ONLY);
+            VkBufferCreateInfo bufInfo =
+                    VkBufferCreateInfo.calloc(stack)
+                            .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
+                            .size(Math.max(4L, byteSize))
+                            .usage(usageFlags)
+                            .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
+            VmaAllocationCreateInfo allocInfo =
+                    VmaAllocationCreateInfo.calloc(stack).usage(Vma.VMA_MEMORY_USAGE_GPU_ONLY);
             LongBuffer pBuf = stack.mallocLong(1);
             PointerBuffer pAlloc = stack.mallocPointer(1);
             int err = Vma.vmaCreateBuffer(allocator, bufInfo, allocInfo, pBuf, pAlloc, null);
@@ -683,18 +809,28 @@ public final class VmaVulkanRuntime
         }
     }
 
-    GpuImage createImageWithViews(int format, int width, int height, int mipLevels, boolean minReduction) {
+    GpuImage createImageWithViews(
+            int format, int width, int height, int mipLevels, boolean minReduction) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkImageCreateInfo imgInfo = VkImageCreateInfo.calloc(stack)
-                    .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO)
-                    .imageType(VK10.VK_IMAGE_TYPE_2D).format(format)
-                    .extent(e -> e.width(width).height(height).depth(1))
-                    .mipLevels(mipLevels).arrayLayers(1).samples(VK10.VK_SAMPLE_COUNT_1_BIT)
-                    .tiling(VK10.VK_IMAGE_TILING_OPTIMAL)
-                    .usage(VK10.VK_IMAGE_USAGE_STORAGE_BIT | VK10.VK_IMAGE_USAGE_SAMPLED_BIT
-                            | VK10.VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT)
-                    .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE).initialLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED);
-            VmaAllocationCreateInfo allocInfo = VmaAllocationCreateInfo.calloc(stack).usage(Vma.VMA_MEMORY_USAGE_GPU_ONLY);
+            VkImageCreateInfo imgInfo =
+                    VkImageCreateInfo.calloc(stack)
+                            .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO)
+                            .imageType(VK10.VK_IMAGE_TYPE_2D)
+                            .format(format)
+                            .extent(e -> e.width(width).height(height).depth(1))
+                            .mipLevels(mipLevels)
+                            .arrayLayers(1)
+                            .samples(VK10.VK_SAMPLE_COUNT_1_BIT)
+                            .tiling(VK10.VK_IMAGE_TILING_OPTIMAL)
+                            .usage(
+                                    VK10.VK_IMAGE_USAGE_STORAGE_BIT
+                                            | VK10.VK_IMAGE_USAGE_SAMPLED_BIT
+                                            | VK10.VK_IMAGE_USAGE_TRANSFER_SRC_BIT
+                                            | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+                            .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE)
+                            .initialLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED);
+            VmaAllocationCreateInfo allocInfo =
+                    VmaAllocationCreateInfo.calloc(stack).usage(Vma.VMA_MEMORY_USAGE_GPU_ONLY);
             LongBuffer pImg = stack.mallocLong(1);
             PointerBuffer pAlloc = stack.mallocPointer(1);
             int err = Vma.vmaCreateImage(allocator, imgInfo, allocInfo, pImg, pAlloc, null);
@@ -708,10 +844,20 @@ public final class VmaVulkanRuntime
             try {
                 fullView = createImageView(stack, image, format, 0, mipLevels);
                 for (int m = 0; m < mipLevels; m++) {
-                    mipViews[m] = mipLevels == 1 ? fullView : createImageView(stack, image, format, m, 1);
+                    mipViews[m] =
+                            mipLevels == 1 ? fullView : createImageView(stack, image, format, m, 1);
                 }
                 long sampler = createHiZOrNearestClampSampler(stack, minReduction);
-                return new GpuImage(image, allocation, fullView, mipViews, sampler, format, width, height, mipLevels);
+                return new GpuImage(
+                        image,
+                        allocation,
+                        fullView,
+                        mipViews,
+                        sampler,
+                        format,
+                        width,
+                        height,
+                        mipLevels);
             } catch (RuntimeException ex) {
                 if (mipLevels > 1) {
                     for (long mv : mipViews) {
@@ -729,22 +875,32 @@ public final class VmaVulkanRuntime
         }
     }
 
-    /** @return {@code true} if any staged slab or overflow writes are queued for flush. */
+    /**
+     * @return {@code true} if any staged slab or overflow writes are queued for flush.
+     */
     public boolean hasPendingUploads() {
         return stagingBelt != null && stagingBelt.hasPendingWrites();
     }
 
-    /** @return bytes staged in the active frame's ring staging slab so far. */
+    /**
+     * @return bytes staged in the active frame's ring staging slab so far.
+     */
     public long stagingSlabUsedBytes() {
         return stagingBelt != null ? stagingBelt.usedSlabBytes() : 0L;
     }
 
-    /** @return per-frame ring staging slab capacity in bytes. */
+    /**
+     * @return per-frame ring staging slab capacity in bytes.
+     */
     public long stagingSlabCapacityBytes() {
-        return stagingBelt != null ? stagingBelt.slabCapacityBytes() : RingStagingBelt.DEFAULT_SLAB_BYTES;
+        return stagingBelt != null
+                ? stagingBelt.slabCapacityBytes()
+                : RingStagingBelt.DEFAULT_SLAB_BYTES;
     }
 
-    /** @return number of elastic overflow staging buffers flushed on the most recent upload flush. */
+    /**
+     * @return number of elastic overflow staging buffers flushed on the most recent upload flush.
+     */
     public int lastStagingOverflowCount() {
         return stagingBelt != null ? stagingBelt.lastFlushedOverflowCount() : 0;
     }
@@ -757,21 +913,25 @@ public final class VmaVulkanRuntime
 
     GpuBuffer createHostReadbackBuffer(long byteSize) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkBufferCreateInfo bufInfo = VkBufferCreateInfo.calloc(stack)
-                    .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
-                    .size(Math.max(4L, byteSize))
-                    .usage(VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT)
-                    .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
-            VmaAllocationCreateInfo allocInfo = VmaAllocationCreateInfo.calloc(stack)
-                    .usage(Vma.VMA_MEMORY_USAGE_AUTO_PREFER_HOST)
-                    .flags(Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT
-                            | Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
+            VkBufferCreateInfo bufInfo =
+                    VkBufferCreateInfo.calloc(stack)
+                            .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
+                            .size(Math.max(4L, byteSize))
+                            .usage(VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT)
+                            .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
+            VmaAllocationCreateInfo allocInfo =
+                    VmaAllocationCreateInfo.calloc(stack)
+                            .usage(Vma.VMA_MEMORY_USAGE_AUTO_PREFER_HOST)
+                            .flags(
+                                    Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT
+                                            | Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
             VmaAllocationInfo outInfo = VmaAllocationInfo.calloc(stack);
             LongBuffer pBuf = stack.mallocLong(1);
             PointerBuffer pAlloc = stack.mallocPointer(1);
             int err = Vma.vmaCreateBuffer(allocator, bufInfo, allocInfo, pBuf, pAlloc, outInfo);
             if (err != VK10.VK_SUCCESS) {
-                throw new IllegalStateException("vmaCreateBuffer (host readback) failed with VkResult " + err);
+                throw new IllegalStateException(
+                        "vmaCreateBuffer (host readback) failed with VkResult " + err);
             }
             return new GpuBuffer(pBuf.get(0), pAlloc.get(0), byteSize, outInfo.pMappedData());
         }
@@ -779,20 +939,23 @@ public final class VmaVulkanRuntime
 
     GpuBuffer createHostStagingBuffer(long byteSize) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkBufferCreateInfo bufInfo = VkBufferCreateInfo.calloc(stack)
-                    .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
-                    .size(Math.max(4L, byteSize))
-                    .usage(VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
-                    .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
-            VmaAllocationCreateInfo allocInfo = VmaAllocationCreateInfo.calloc(stack)
-                    .usage(Vma.VMA_MEMORY_USAGE_CPU_ONLY)
-                    .flags(Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
+            VkBufferCreateInfo bufInfo =
+                    VkBufferCreateInfo.calloc(stack)
+                            .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
+                            .size(Math.max(4L, byteSize))
+                            .usage(VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
+                            .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
+            VmaAllocationCreateInfo allocInfo =
+                    VmaAllocationCreateInfo.calloc(stack)
+                            .usage(Vma.VMA_MEMORY_USAGE_CPU_ONLY)
+                            .flags(Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
             VmaAllocationInfo outInfo = VmaAllocationInfo.calloc(stack);
             LongBuffer pBuf = stack.mallocLong(1);
             PointerBuffer pAlloc = stack.mallocPointer(1);
             int err = Vma.vmaCreateBuffer(allocator, bufInfo, allocInfo, pBuf, pAlloc, outInfo);
             if (err != VK10.VK_SUCCESS) {
-                throw new IllegalStateException("vmaCreateBuffer (host staging) failed with VkResult " + err);
+                throw new IllegalStateException(
+                        "vmaCreateBuffer (host staging) failed with VkResult " + err);
             }
             return new GpuBuffer(pBuf.get(0), pAlloc.get(0), byteSize, outInfo.pMappedData());
         }
@@ -822,12 +985,20 @@ public final class VmaVulkanRuntime
         Vma.vmaDestroyImage(allocator, img.image(), img.allocation());
     }
 
-    private long createImageView(MemoryStack stack, long image, int format, int baseMip, int levelCount) {
-        VkImageViewCreateInfo viewInfo = VkImageViewCreateInfo.calloc(stack)
-                .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO)
-                .image(image).viewType(VK10.VK_IMAGE_VIEW_TYPE_2D).format(format)
-                .subresourceRange(r -> r.aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
-                        .baseMipLevel(baseMip).levelCount(levelCount).baseArrayLayer(0).layerCount(1));
+    private long createImageView(
+            MemoryStack stack, long image, int format, int baseMip, int levelCount) {
+        VkImageViewCreateInfo viewInfo =
+                VkImageViewCreateInfo.calloc(stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO)
+                        .image(image)
+                        .viewType(VK10.VK_IMAGE_VIEW_TYPE_2D)
+                        .format(format)
+                        .subresourceRange(r ->
+                                r.aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                                        .baseMipLevel(baseMip)
+                                        .levelCount(levelCount)
+                                        .baseArrayLayer(0)
+                                        .layerCount(1));
         LongBuffer pView = stack.mallocLong(1);
         int err = VK10.vkCreateImageView(device, viewInfo, null, pView);
         if (err != VK10.VK_SUCCESS) {
@@ -838,17 +1009,22 @@ public final class VmaVulkanRuntime
 
     private long createHiZOrNearestClampSampler(MemoryStack stack, boolean minReduction) {
         int filter = minReduction ? VK10.VK_FILTER_LINEAR : VK10.VK_FILTER_NEAREST;
-        VkSamplerCreateInfo samplerInfo = VkSamplerCreateInfo.calloc(stack)
-                .sType(VK10.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO)
-                .magFilter(filter).minFilter(filter).mipmapMode(VK10.VK_SAMPLER_MIPMAP_MODE_NEAREST)
-                .addressModeU(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
-                .addressModeV(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
-                .addressModeW(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
-                .minLod(0.0f).maxLod(16.0f);
+        VkSamplerCreateInfo samplerInfo =
+                VkSamplerCreateInfo.calloc(stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO)
+                        .magFilter(filter)
+                        .minFilter(filter)
+                        .mipmapMode(VK10.VK_SAMPLER_MIPMAP_MODE_NEAREST)
+                        .addressModeU(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
+                        .addressModeV(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
+                        .addressModeW(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
+                        .minLod(0.0f)
+                        .maxLod(16.0f);
         if (minReduction) {
-            VkSamplerReductionModeCreateInfo reduction = VkSamplerReductionModeCreateInfo.calloc(stack)
-                    .sType(VK12.VK_STRUCTURE_TYPE_SAMPLER_REDUCTION_MODE_CREATE_INFO)
-                    .reductionMode(VK12.VK_SAMPLER_REDUCTION_MODE_MIN);
+            VkSamplerReductionModeCreateInfo reduction =
+                    VkSamplerReductionModeCreateInfo.calloc(stack)
+                            .sType(VK12.VK_STRUCTURE_TYPE_SAMPLER_REDUCTION_MODE_CREATE_INFO)
+                            .reductionMode(VK12.VK_SAMPLER_REDUCTION_MODE_MIN);
             samplerInfo.pNext(reduction.address());
         }
         LongBuffer pSampler = stack.mallocLong(1);
@@ -861,23 +1037,29 @@ public final class VmaVulkanRuntime
 
     private GpuImage3D createClipmapImage3D(int width, int height, int depth) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkImageCreateInfo imgInfo = VkImageCreateInfo.calloc(stack)
-                    .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO)
-                    .imageType(VK10.VK_IMAGE_TYPE_3D)
-                    .format(VK10.VK_FORMAT_R8G8B8A8_UNORM)
-                    .extent(e -> e.width(width).height(height).depth(depth))
-                    .mipLevels(1).arrayLayers(1).samples(VK10.VK_SAMPLE_COUNT_1_BIT)
-                    .tiling(VK10.VK_IMAGE_TILING_OPTIMAL)
-                    .usage(VK10.VK_IMAGE_USAGE_SAMPLED_BIT | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT)
-                    .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE)
-                    .initialLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED);
-            VmaAllocationCreateInfo allocInfo = VmaAllocationCreateInfo.calloc(stack)
-                    .usage(Vma.VMA_MEMORY_USAGE_GPU_ONLY);
+            VkImageCreateInfo imgInfo =
+                    VkImageCreateInfo.calloc(stack)
+                            .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO)
+                            .imageType(VK10.VK_IMAGE_TYPE_3D)
+                            .format(VK10.VK_FORMAT_R8G8B8A8_UNORM)
+                            .extent(e -> e.width(width).height(height).depth(depth))
+                            .mipLevels(1)
+                            .arrayLayers(1)
+                            .samples(VK10.VK_SAMPLE_COUNT_1_BIT)
+                            .tiling(VK10.VK_IMAGE_TILING_OPTIMAL)
+                            .usage(
+                                    VK10.VK_IMAGE_USAGE_SAMPLED_BIT
+                                            | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+                            .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE)
+                            .initialLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED);
+            VmaAllocationCreateInfo allocInfo =
+                    VmaAllocationCreateInfo.calloc(stack).usage(Vma.VMA_MEMORY_USAGE_GPU_ONLY);
             LongBuffer pImg = stack.mallocLong(1);
             PointerBuffer pAlloc = stack.mallocPointer(1);
             int err = Vma.vmaCreateImage(allocator, imgInfo, allocInfo, pImg, pAlloc, null);
             if (err != VK10.VK_SUCCESS) {
-                throw new IllegalStateException("vmaCreateImage (3D clipmap) failed with VkResult " + err);
+                throw new IllegalStateException(
+                        "vmaCreateImage (3D clipmap) failed with VkResult " + err);
             }
             long image = pImg.get(0);
             long allocation = pAlloc.get(0);
@@ -886,21 +1068,29 @@ public final class VmaVulkanRuntime
             long linearSampler = 0L;
             long maxSampler = 0L;
             try {
-                VkImageViewCreateInfo viewInfo = VkImageViewCreateInfo.calloc(stack)
-                        .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO)
-                        .image(image).viewType(VK10.VK_IMAGE_VIEW_TYPE_3D)
-                        .format(VK10.VK_FORMAT_R8G8B8A8_UNORM)
-                        .subresourceRange(r -> r.aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
-                                .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1));
+                VkImageViewCreateInfo viewInfo =
+                        VkImageViewCreateInfo.calloc(stack)
+                                .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO)
+                                .image(image)
+                                .viewType(VK10.VK_IMAGE_VIEW_TYPE_3D)
+                                .format(VK10.VK_FORMAT_R8G8B8A8_UNORM)
+                                .subresourceRange(r ->
+                                        r.aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                                                .baseMipLevel(0)
+                                                .levelCount(1)
+                                                .baseArrayLayer(0)
+                                                .layerCount(1));
                 LongBuffer pView = stack.mallocLong(1);
                 err = VK10.vkCreateImageView(device, viewInfo, null, pView);
                 if (err != VK10.VK_SUCCESS) {
-                    throw new IllegalStateException("vkCreateImageView (3D) failed with VkResult " + err);
+                    throw new IllegalStateException(
+                            "vkCreateImageView (3D) failed with VkResult " + err);
                 }
                 view = pView.get(0);
                 linearSampler = createVolume3DSampler(stack, false);
                 maxSampler = createVolume3DSampler(stack, samplerFilterMinmax);
-                return new GpuImage3D(image, allocation, view, linearSampler, maxSampler, width, height, depth);
+                return new GpuImage3D(
+                        image, allocation, view, linearSampler, maxSampler, width, height, depth);
             } catch (RuntimeException ex) {
                 if (maxSampler != 0L) VK10.vkDestroySampler(device, maxSampler, null);
                 if (linearSampler != 0L) VK10.vkDestroySampler(device, linearSampler, null);
@@ -913,23 +1103,29 @@ public final class VmaVulkanRuntime
 
     private long createVolume3DSampler(MemoryStack stack, boolean maxReduction) {
         int filter = VK10.VK_FILTER_LINEAR;
-        VkSamplerCreateInfo samplerInfo = VkSamplerCreateInfo.calloc(stack)
-                .sType(VK10.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO)
-                .magFilter(filter).minFilter(filter).mipmapMode(VK10.VK_SAMPLER_MIPMAP_MODE_NEAREST)
-                .addressModeU(VK10.VK_SAMPLER_ADDRESS_MODE_REPEAT)
-                .addressModeV(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
-                .addressModeW(VK10.VK_SAMPLER_ADDRESS_MODE_REPEAT)
-                .minLod(0.0f).maxLod(0.0f);
+        VkSamplerCreateInfo samplerInfo =
+                VkSamplerCreateInfo.calloc(stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO)
+                        .magFilter(filter)
+                        .minFilter(filter)
+                        .mipmapMode(VK10.VK_SAMPLER_MIPMAP_MODE_NEAREST)
+                        .addressModeU(VK10.VK_SAMPLER_ADDRESS_MODE_REPEAT)
+                        .addressModeV(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
+                        .addressModeW(VK10.VK_SAMPLER_ADDRESS_MODE_REPEAT)
+                        .minLod(0.0f)
+                        .maxLod(0.0f);
         if (maxReduction) {
-            VkSamplerReductionModeCreateInfo reduction = VkSamplerReductionModeCreateInfo.calloc(stack)
-                    .sType(VK12.VK_STRUCTURE_TYPE_SAMPLER_REDUCTION_MODE_CREATE_INFO)
-                    .reductionMode(VK12.VK_SAMPLER_REDUCTION_MODE_MAX);
+            VkSamplerReductionModeCreateInfo reduction =
+                    VkSamplerReductionModeCreateInfo.calloc(stack)
+                            .sType(VK12.VK_STRUCTURE_TYPE_SAMPLER_REDUCTION_MODE_CREATE_INFO)
+                            .reductionMode(VK12.VK_SAMPLER_REDUCTION_MODE_MAX);
             samplerInfo.pNext(reduction.address());
         }
         LongBuffer pSampler = stack.mallocLong(1);
         int err = VK10.vkCreateSampler(device, samplerInfo, null, pSampler);
         if (err != VK10.VK_SUCCESS) {
-            throw new IllegalStateException("vkCreateSampler (3D volume) failed with VkResult " + err);
+            throw new IllegalStateException(
+                    "vkCreateSampler (3D volume) failed with VkResult " + err);
         }
         return pSampler.get(0);
     }
@@ -993,7 +1189,9 @@ public final class VmaVulkanRuntime
         }
     }
 
-    /** Waits for all queues on the logical {@code VkDevice} to become idle before resource teardown. */
+    /**
+     * Waits for all queues on the logical {@code VkDevice} to become idle before resource teardown.
+     */
     public void waitDeviceIdle() {
         if (!closed && device != null) {
             VK10.vkDeviceWaitIdle(device);

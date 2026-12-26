@@ -1,9 +1,5 @@
 package dev.voxelc.adapter.render;
 
-import dev.voxelc.adapter.world.ResourcePackAssetContext;
-import dev.voxelc.adapter.world.SectionCompileHooks;
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -11,15 +7,20 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.voxelc.adapter.world.ResourcePackAssetContext;
+import dev.voxelc.adapter.world.SectionCompileHooks;
+import org.junit.jupiter.api.Test;
+
 /**
- * Unit tests verifying the Phase-0 extraction of {@link SectionResidencyCoordinator} and
- * {@link GpuBindlessMaterialState} from {@link GpuRenderSession}.
+ * Unit tests verifying the Phase-0 extraction of {@link SectionResidencyCoordinator} and {@link
+ * GpuBindlessMaterialState} from {@link GpuRenderSession}.
  */
 final class SectionResidencyAndBindlessStateTest {
 
     @Test
     void sectionResidencyCoordinatorStartsUnreadyAndHandlesLifecycleSafely() {
-        try (SectionResidencyCoordinator coordinator = new SectionResidencyCoordinator(new SectionCompileHooks())) {
+        try (SectionResidencyCoordinator coordinator =
+                new SectionResidencyCoordinator(new SectionCompileHooks())) {
             assertFalse(coordinator.isReady());
             assertEquals(0, coordinator.residentSections());
             assertEquals(0, coordinator.allocatedQuadSlots());
@@ -38,7 +39,7 @@ final class SectionResidencyAndBindlessStateTest {
     @Test
     void gpuBindlessMaterialStateStartsCleanlyWithoutVulkanDevice() {
         try (GpuBindlessMaterialState state =
-                     new GpuBindlessMaterialState(ResourcePackAssetContext.createDefault())) {
+                new GpuBindlessMaterialState(ResourcePackAssetContext.createDefault())) {
             assertNotNull(state.registrySync());
             assertEquals(0L, state.bindlessLayoutHandle());
             assertEquals(0L, state.dynamicBufferHandle());
@@ -52,10 +53,17 @@ final class SectionResidencyAndBindlessStateTest {
 
     @Test
     void gpuRenderSessionDelegatesResidencyAndBindlessWithoutDuplicateFields() {
-        assertThrows(NoSuchFieldException.class, () -> GpuRenderSession.class.getDeclaredField("arena"));
-        assertThrows(NoSuchFieldException.class, () -> GpuRenderSession.class.getDeclaredField("sectionSortOrder"));
-        assertThrows(NoSuchFieldException.class, () -> GpuRenderSession.class.getDeclaredField("bindlessDescriptorSet"));
-        assertThrows(NoSuchFieldException.class, () -> GpuRenderSession.class.getDeclaredField("tierAPoolManager"));
+        assertThrows(
+                NoSuchFieldException.class, () -> GpuRenderSession.class.getDeclaredField("arena"));
+        assertThrows(
+                NoSuchFieldException.class,
+                () -> GpuRenderSession.class.getDeclaredField("sectionSortOrder"));
+        assertThrows(
+                NoSuchFieldException.class,
+                () -> GpuRenderSession.class.getDeclaredField("bindlessDescriptorSet"));
+        assertThrows(
+                NoSuchFieldException.class,
+                () -> GpuRenderSession.class.getDeclaredField("tierAPoolManager"));
 
         try (GpuRenderSession session = new GpuRenderSession()) {
             assertFalse(session.isArenaReady());
@@ -68,7 +76,8 @@ final class SectionResidencyAndBindlessStateTest {
 
     @Test
     void sectionResidencyCoordinatorAndSessionExposeUnifiedHorizonControlSurface() {
-        try (SectionResidencyCoordinator coordinator = new SectionResidencyCoordinator(new SectionCompileHooks())) {
+        try (SectionResidencyCoordinator coordinator =
+                new SectionResidencyCoordinator(new SectionCompileHooks())) {
             assertEquals(0, coordinator.horizonActiveNodeCount());
             assertEquals(0L, coordinator.sprintFovChurnCount());
             assertNotNull(coordinator.horizonController());

@@ -30,7 +30,8 @@ public abstract class ClientLevelMixin {
     }
 
     @Inject(method = "setBlocksDirty", at = @At("HEAD"))
-    private void voxelc$onSetBlocksDirty(BlockPos pos, BlockState oldState, BlockState newState, CallbackInfo ci) {
+    private void voxelc$onSetBlocksDirty(
+            BlockPos pos, BlockState oldState, BlockState newState, CallbackInfo ci) {
         ClientFrameLifecycleBridge.onBlockDirty(pos);
     }
 

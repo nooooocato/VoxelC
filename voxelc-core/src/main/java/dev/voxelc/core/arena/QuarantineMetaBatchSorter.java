@@ -7,8 +7,8 @@ import java.util.Arrays;
  * for {@code N+3} quarantine / retirement {@code SectionMeta} {@code FLAG_ACTIVE = 0} writes.
  *
  * <p>Sorting slots strictly ascending before staging through {@link ArenaSectionPoolWriter} lets
- * {@code RingStagingBelt} coalesce contiguous runs in {@code O(1)} without triggering {@code O(K^2)}
- * {@code carveOutOverlap} scans during burst coarsening or batch retirements.
+ * {@code RingStagingBelt} coalesce contiguous runs in {@code O(1)} without triggering {@code
+ * O(K^2)} {@code carveOutOverlap} scans during burst coarsening or batch retirements.
  */
 final class QuarantineMetaBatchSorter {
 
@@ -50,7 +50,8 @@ final class QuarantineMetaBatchSorter {
 
     /**
      * Sorts all collected {@code ownerSlot}s in strictly ascending order, deduplicates, coalesces
-     * adjacent runs, and stages {@code SectionMeta} {@code FLAG_ACTIVE = 0} writes through {@code writer}.
+     * adjacent runs, and stages {@code SectionMeta} {@code FLAG_ACTIVE = 0} writes through {@code
+     * writer}.
      */
     void flushZeroedSectionMeta(ArenaSectionPoolWriter writer) {
         int n = count;
@@ -61,7 +62,10 @@ final class QuarantineMetaBatchSorter {
         flushZeroedSectionMeta(slots, n, writer);
     }
 
-    /** Pure stateless helper sorting {@code slots[0..length)} ascending and staging zeroed {@code SectionMeta}. */
+    /**
+     * Pure stateless helper sorting {@code slots[0..length)} ascending and staging zeroed {@code
+     * SectionMeta}.
+     */
     static void flushZeroedSectionMeta(int[] slots, int length, ArenaSectionPoolWriter writer) {
         if (length <= 0) {
             return;
@@ -99,9 +103,9 @@ final class QuarantineMetaBatchSorter {
     }
 
     /**
-     * Strictly zero-allocation in-place ascending sort of {@code a[0..length)}.
-     * Uses insertion sort for small batches ({@code <= 32}) and bottom-up in-place heapsort
-     * for larger batches so OpenJDK merge-run temporary buffers are never allocated.
+     * Strictly zero-allocation in-place ascending sort of {@code a[0..length)}. Uses insertion sort
+     * for small batches ({@code <= 32}) and bottom-up in-place heapsort for larger batches so
+     * OpenJDK merge-run temporary buffers are never allocated.
      */
     static void sortAscending(int[] a, int length) {
         if (length <= 1) {

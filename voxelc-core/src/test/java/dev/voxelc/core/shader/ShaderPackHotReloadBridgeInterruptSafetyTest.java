@@ -1,7 +1,11 @@
 package dev.voxelc.core.shader;
 
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -20,13 +24,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
-
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Red-first NIO {@code ZipFileSystem} interrupt-safety tests for {@link ShaderPackHotReloadBridge}.
@@ -34,7 +33,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class ShaderPackHotReloadBridgeInterruptSafetyTest {
 
     @Test
-    void closeDoesNotInterruptActiveZipFileSystemReadAndSkipsQueuedReloads(@TempDir Path tempDir) throws Exception {
+    void closeDoesNotInterruptActiveZipFileSystemReadAndSkipsQueuedReloads(@TempDir Path tempDir)
+            throws Exception {
         Path zipPath = tempDir.resolve("shaders.zip");
         byte[] shaderBytes = "module test_shader;\n".repeat(128).getBytes(StandardCharsets.UTF_8);
         try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(zipPath))) {
@@ -47,11 +47,13 @@ final class ShaderPackHotReloadBridgeInterruptSafetyTest {
         AtomicInteger fallbackCalls = new AtomicInteger();
 
         try (FileSystem zipFs = FileSystems.newFileSystem(zipUri, Map.of());
-             ShaderPackHotReloadBridge<String> bridge = new ShaderPackHotReloadBridge<>(
-                     "init-pack", () -> {
-                         fallbackCalls.incrementAndGet();
-                         return "fallback-pack";
-                     })) {
+                ShaderPackHotReloadBridge<String> bridge =
+                        new ShaderPackHotReloadBridge<>(
+                                "init-pack",
+                                () -> {
+                                    fallbackCalls.incrementAndGet();
+                                    return "fallback-pack";
+                                })) {
 
             CountDownLatch activeReadingLatch = new CountDownLatch(1);
             CountDownLatch allowFinishLatch = new CountDownLatch(1);
@@ -60,37 +62,40 @@ final class ShaderPackHotReloadBridgeInterruptSafetyTest {
             AtomicReference<byte[]> readBack = new AtomicReference<>();
             AtomicInteger queuedExecuted = new AtomicInteger(0);
 
-            CompletableFuture<Void> activeFuture = bridge.requestReload(() -> {
-                Path entry = zipFs.getPath("/assets/voxelc/shaders/test.slang");
-                try (InputStream stream = Files.newInputStream(entry)) {
-                    byte[] prefix = stream.readNBytes(12);
-                    activeReadingLatch.countDown();
-                    if (!allowFinishLatch.await(5, TimeUnit.SECONDS)) {
-                        throw new IllegalStateException("Timed out waiting to finish active reload ZIP read");
-                    }
-                    if (Thread.currentThread().isInterrupted()) {
-                        workerInterrupted.set(true);
-                    }
-                    byte[] rest = stream.readAllBytes();
-                    byte[] full = new byte[prefix.length + rest.length];
-                    System.arraycopy(prefix, 0, full, 0, prefix.length);
-                    System.arraycopy(rest, 0, full, prefix.length, rest.length);
-                    readBack.set(full);
-                    return "reloaded-v1";
-                } catch (Throwable t) {
-                    activeError.set(t);
-                    if (t instanceof InterruptedException) {
-                        workerInterrupted.set(true);
-                        Thread.currentThread().interrupt();
-                    }
-                    throw new RuntimeException(t);
-                }
-            });
+            CompletableFuture<Void> activeFuture =
+                    bridge.requestReload(() -> {
+                        Path entry = zipFs.getPath("/assets/voxelc/shaders/test.slang");
+                        try (InputStream stream = Files.newInputStream(entry)) {
+                            byte[] prefix = stream.readNBytes(12);
+                            activeReadingLatch.countDown();
+                            if (!allowFinishLatch.await(5, TimeUnit.SECONDS)) {
+                                throw new IllegalStateException(
+                                        "Timed out waiting to finish active reload ZIP read");
+                            }
+                            if (Thread.currentThread().isInterrupted()) {
+                                workerInterrupted.set(true);
+                            }
+                            byte[] rest = stream.readAllBytes();
+                            byte[] full = new byte[prefix.length + rest.length];
+                            System.arraycopy(prefix, 0, full, 0, prefix.length);
+                            System.arraycopy(rest, 0, full, prefix.length, rest.length);
+                            readBack.set(full);
+                            return "reloaded-v1";
+                        } catch (Throwable t) {
+                            activeError.set(t);
+                            if (t instanceof InterruptedException) {
+                                workerInterrupted.set(true);
+                                Thread.currentThread().interrupt();
+                            }
+                            throw new RuntimeException(t);
+                        }
+                    });
 
-            CompletableFuture<Void> queuedFuture = bridge.requestReload(() -> {
-                queuedExecuted.incrementAndGet();
-                return "queued-should-not-run";
-            });
+            CompletableFuture<Void> queuedFuture =
+                    bridge.requestReload(() -> {
+                        queuedExecuted.incrementAndGet();
+                        return "queued-should-not-run";
+                    });
 
             assertTrue(activeReadingLatch.await(5, TimeUnit.SECONDS));
 
@@ -101,22 +106,34 @@ final class ShaderPackHotReloadBridgeInterruptSafetyTest {
             activeFuture.get(5, TimeUnit.SECONDS);
             queuedFuture.get(5, TimeUnit.SECONDS);
 
-            assertNull(activeError.get(), "Active ZIP read must not fail with ClosedByInterruptException");
+            assertNull(
+                    activeError.get(),
+                    "Active ZIP read must not fail with ClosedByInterruptException");
             assertArrayEquals(shaderBytes, readBack.get());
-            assertFalse(workerInterrupted.get(),
+            assertFalse(
+                    workerInterrupted.get(),
                     "ShaderPackHotReloadBridge.close() must NEVER interrupt VoxelC-Slang-Compiler");
-            assertEquals(0, queuedExecuted.get(),
+            assertEquals(
+                    0,
+                    queuedExecuted.get(),
                     "Queued reload task must skip packCompiler.get() after bridge is closed");
-            assertEquals(0, fallbackCalls.get(),
+            assertEquals(
+                    0,
+                    fallbackCalls.get(),
                     "Skipped closed reload must not invoke vanillaDirectPackFallback");
 
-            byte[] independentRead = CompletableFuture.supplyAsync(() -> {
-                try {
-                    return Files.readAllBytes(zipFs.getPath("/assets/voxelc/shaders/test.slang"));
-                } catch (IOException e) {
-                    throw new RuntimeException(e);
-                }
-            }).get(5, TimeUnit.SECONDS);
+            byte[] independentRead =
+                    CompletableFuture.supplyAsync(
+                                    () -> {
+                                        try {
+                                            return Files.readAllBytes(
+                                                    zipFs.getPath(
+                                                            "/assets/voxelc/shaders/test.slang"));
+                                        } catch (IOException e) {
+                                            throw new RuntimeException(e);
+                                        }
+                                    })
+                            .get(5, TimeUnit.SECONDS);
             assertArrayEquals(shaderBytes, independentRead);
             assertTrue(zipFs.isOpen(), "Shared ZipFileSystem must stay open after bridge.close()");
 

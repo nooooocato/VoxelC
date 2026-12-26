@@ -8,23 +8,28 @@ import dev.voxelc.schema.meshing.VoxelCoords;
  */
 public final class PhysicalCutoutLodClassifier {
 
-    /** Minimum {@code CutoutAlphaMask} opaque cell ratio required for volumetric canopy classification. */
+    /**
+     * Minimum {@code CutoutAlphaMask} opaque cell ratio required for volumetric canopy
+     * classification.
+     */
     public static final float VOLUMETRIC_OPAQUE_RATIO_THRESHOLD = 0.55f;
 
-    private PhysicalCutoutLodClassifier() {
-    }
+    private PhysicalCutoutLodClassifier() {}
 
-    /** Returns {@code true} if {@code opaqueRatio} meets the volumetric high-fill canopy threshold ({@code >= 0.55}). */
+    /**
+     * Returns {@code true} if {@code opaqueRatio} meets the volumetric high-fill canopy threshold
+     * ({@code >= 0.55}).
+     */
     public static boolean isVolumetricHighFillRatio(float opaqueRatio) {
         return opaqueRatio >= VOLUMETRIC_OPAQUE_RATIO_THRESHOLD;
     }
 
-    /** Computes per-column top-down rank and remaining length below for vertical Y-axis chains inside {@code 16^3}. */
+    /**
+     * Computes per-column top-down rank and remaining length below for vertical Y-axis chains
+     * inside {@code 16^3}.
+     */
     public static void computeVineChainMetrics(
-            boolean[] vineCore,
-            byte[] rankFromTopOut,
-            byte[] belowCountOut
-    ) {
+            boolean[] vineCore, byte[] rankFromTopOut, byte[] belowCountOut) {
         for (int z = 0; z < 16; z++) {
             for (int x = 0; x < 16; x++) {
                 int rank = 0;

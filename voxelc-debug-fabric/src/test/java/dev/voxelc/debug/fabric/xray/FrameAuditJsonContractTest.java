@@ -1,5 +1,10 @@
 package dev.voxelc.debug.fabric.xray;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -8,7 +13,6 @@ import com.sun.net.httpserver.HttpServer;
 import dev.voxelc.adapter.render.RetainedLod0HandoffTracker;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.PrimId;
-import dev.voxelc.schema.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.VisBuffer64;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
@@ -16,6 +20,7 @@ import dev.voxelc.debug.core.capture.CapturePreset;
 import dev.voxelc.debug.core.capture.CaptureSnapshot;
 import dev.voxelc.debug.core.capture.CaptureStage;
 import dev.voxelc.debug.core.xray.FrameVramAuditAnalyzer;
+import dev.voxelc.schema.layout.SectionMetaLayout;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
@@ -38,11 +43,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
  * End-to-end wire contract tests proving 100% schema parity between the in-client audit serializer
  * ({@link FrameVramAuditAnalyzer} -&gt; {@link ClientFrameVramAuditService} {@code formatJson}) and
@@ -62,8 +62,7 @@ final class FrameAuditJsonContractTest {
     private static final float[] RING_RADII = {144.0f, 400.0f, 800.0f, 1600.0f};
     private static final int MIN_TERRAIN_PX = 100;
 
-    @TempDir
-    static Path compiledDir;
+    @TempDir static Path compiledDir;
 
     private static Path repoRoot;
     private static URLClassLoader toolLoader;
@@ -73,8 +72,9 @@ final class FrameAuditJsonContractTest {
 
     @BeforeAll
     static void compileCliAndReflectSeam() throws Exception {
-        formatJsonMethod = ClientFrameVramAuditService.class.getDeclaredMethod(
-                "formatJson", FrameVramAuditAnalyzer.AuditReport.class, List.class);
+        formatJsonMethod =
+                ClientFrameVramAuditService.class.getDeclaredMethod(
+                        "formatJson", FrameVramAuditAnalyzer.AuditReport.class, List.class);
         formatJsonMethod.setAccessible(true);
 
         repoRoot = Path.of("").toAbsolutePath();
@@ -87,29 +87,40 @@ final class FrameAuditJsonContractTest {
         assertNotNull(compiler, "JDK javac must be available");
         Path toolsDir = repoRoot.resolve("tools").toAbsolutePath();
         ByteArrayOutputStream compilerErr = new ByteArrayOutputStream();
-        int rc = compiler.run(null, null, compilerErr,
-                "-sourcepath", toolsDir.toString(),
-                "-d", compiledDir.toString(),
-                toolsDir.resolve("VoxelCDebugCli.java").toString(),
-                toolsDir.resolve("CliSupport.java").toString(),
-                toolsDir.resolve("HotEvalCommand.java").toString(),
-                toolsDir.resolve("ProbeCommand.java").toString(),
-                toolsDir.resolve("E2aLiveCommand.java").toString(),
-                toolsDir.resolve("E2aLiveEvaluator.java").toString(),
-                toolsDir.resolve("ScenarioRunnerCommand.java").toString());
-        assertEquals(0, rc,
+        int rc =
+                compiler.run(
+                        null,
+                        null,
+                        compilerErr,
+                        "-sourcepath",
+                        toolsDir.toString(),
+                        "-d",
+                        compiledDir.toString(),
+                        toolsDir.resolve("VoxelCDebugCli.java").toString(),
+                        toolsDir.resolve("CliSupport.java").toString(),
+                        toolsDir.resolve("HotEvalCommand.java").toString(),
+                        toolsDir.resolve("ProbeCommand.java").toString(),
+                        toolsDir.resolve("E2aLiveCommand.java").toString(),
+                        toolsDir.resolve("E2aLiveEvaluator.java").toString(),
+                        toolsDir.resolve("ScenarioRunnerCommand.java").toString());
+        assertEquals(
+                0,
+                rc,
                 "tools/*.java (including CliSupport.java) must compile cleanly:\n"
                         + compilerErr.toString(StandardCharsets.UTF_8));
 
-        toolLoader = new URLClassLoader(
-                new URL[]{compiledDir.toUri().toURL()},
-                FrameAuditJsonContractTest.class.getClassLoader());
+        toolLoader =
+                new URLClassLoader(
+                        new URL[] {compiledDir.toUri().toURL()},
+                        FrameAuditJsonContractTest.class.getClassLoader());
         Class<?> cliClass = Class.forName("VoxelCDebugCli", true, toolLoader);
-        cliRunMethod = cliClass.getMethod("run", String[].class, PrintStream.class, PrintStream.class);
+        cliRunMethod =
+                cliClass.getMethod("run", String[].class, PrintStream.class, PrintStream.class);
 
         Class<?> probeClass = Class.forName("ProbeCommand", true, toolLoader);
-        isWatertightAuditCleanMethod = probeClass.getDeclaredMethod(
-                "isWatertightAuditClean", String.class, int.class, boolean.class);
+        isWatertightAuditCleanMethod =
+                probeClass.getDeclaredMethod(
+                        "isWatertightAuditClean", String.class, int.class, boolean.class);
         isWatertightAuditCleanMethod.setAccessible(true);
     }
 
@@ -121,7 +132,8 @@ final class FrameAuditJsonContractTest {
     }
 
     @Test
-    void cleanSunlitFramePassesServerSerializerProbeAndScenarioRunner(@TempDir Path tempDir) throws Exception {
+    void cleanSunlitFramePassesServerSerializerProbeAndScenarioRunner(@TempDir Path tempDir)
+            throws Exception {
         FrameVramAuditAnalyzer.AuditReport report = new AuditFixture().analyze();
         assertTrue(report.passed(), "Baseline clean frame must pass FrameVramAuditAnalyzer");
 
@@ -160,44 +172,78 @@ final class FrameAuditJsonContractTest {
         assertEquals(0, li.get("lodRingMismatchSlotCount").getAsInt());
         assertEquals(0, li.get("insideRdEvictedSectionCount").getAsInt());
 
-        assertTrue(invokeIsWatertightAuditClean(json, MIN_TERRAIN_PX, true),
+        assertTrue(
+                invokeIsWatertightAuditClean(json, MIN_TERRAIN_PX, true),
                 "ProbeCommand.isWatertightAuditClean must accept clean serialized frame-audit JSON");
 
         ScenarioRunOutcome scenario = runScenarioWithAuditJson(tempDir, json);
-        assertEquals(0, scenario.exitCode(),
-                "run-scenario must exit 0 for clean audit; stdout=" + scenario.stdout() + " stderr=" + scenario.stderr());
+        assertEquals(
+                0,
+                scenario.exitCode(),
+                "run-scenario must exit 0 for clean audit; stdout="
+                        + scenario.stdout()
+                        + " stderr="
+                        + scenario.stderr());
         assertTrue(scenario.passed(), "Scenario report must record passed=true");
-        assertTrue(scenario.failures().isEmpty(), "Expected zero failures, got " + scenario.failures());
+        assertTrue(
+                scenario.failures().isEmpty(),
+                "Expected zero failures, got " + scenario.failures());
     }
 
     @Test
     void retainedHandoffParityMatchesMovingUnloadLagUpToRdPlusSixAndRejectsStrictViolations() {
         int rd = 8;
         int maxMargin = RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS;
-        // Active-flight C2ME liveLoaded server-unload-lag window covers RD+3..RD+maxMargin and strictly rejects beyond.
-        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, true, rd + 4, rd));
-        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, true, rd + 5, rd));
-        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, true, rd + maxMargin, rd));
-        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, true, rd + maxMargin + 1, rd),
+        // Active-flight C2ME liveLoaded server-unload-lag window covers RD+3..RD+maxMargin and
+        // strictly rejects beyond.
+        assertTrue(
+                ClientFrameVramAuditService.isRetainedForUnbakedHandoff(
+                        true, true, false, false, true, rd + 4, rd));
+        assertTrue(
+                ClientFrameVramAuditService.isRetainedForUnbakedHandoff(
+                        true, true, false, false, true, rd + 5, rd));
+        assertTrue(
+                ClientFrameVramAuditService.isRetainedForUnbakedHandoff(
+                        true, true, false, false, true, rd + maxMargin, rd));
+        assertFalse(
+                ClientFrameVramAuditService.isRetainedForUnbakedHandoff(
+                        true, true, false, false, true, rd + maxMargin + 1, rd),
                 "Active-flight liveLoaded beyond RD+MAX_RETAIN_MARGIN_CHUNKS must strictly fail");
         // Settled (activeFlightHandoff=false) and stationary liveLoaded strictly reject.
-        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(false, true, false, false, true, rd + 3, rd),
+        assertFalse(
+                ClientFrameVramAuditService.isRetainedForUnbakedHandoff(
+                        false, true, false, false, true, rd + 3, rd),
                 "Settled audit must never exempt stale L0");
-        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, true, false, false, false, rd + 3, rd),
+        assertFalse(
+                ClientFrameVramAuditService.isRetainedForUnbakedHandoff(
+                        true, true, false, false, false, rd + 3, rd),
                 "Stationary liveLoaded outside RD+2 must not be exempted");
-        // Untracked unloaded (!liveLoaded && !isRetainedColumn) strictly rejects even during active flight.
-        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, false, false, true, rd + 4, rd),
+        // Untracked unloaded (!liveLoaded && !isRetainedColumn) strictly rejects even during active
+        // flight.
+        assertFalse(
+                ClientFrameVramAuditService.isRetainedForUnbakedHandoff(
+                        true, false, false, false, true, rd + 4, rd),
                 "Untracked unloaded column must strictly fail");
-        // Tracked unloaded column: unbaked up to RD+maxMargin, baked warm moving up to RD+warmMargin only.
+        // Tracked unloaded column: unbaked up to RD+maxMargin, baked warm moving up to
+        // RD+warmMargin only.
         int warmMargin = RetainedLod0HandoffTracker.MOVING_WARM_RETAIN_MARGIN_CHUNKS;
-        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, false, true, rd + maxMargin, rd));
-        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, false, true, rd + maxMargin + 1, rd));
-        assertTrue(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, true, true, rd + warmMargin, rd));
-        assertFalse(ClientFrameVramAuditService.isRetainedForUnbakedHandoff(true, false, true, true, true, rd + warmMargin + 1, rd));
+        assertTrue(
+                ClientFrameVramAuditService.isRetainedForUnbakedHandoff(
+                        true, false, true, false, true, rd + maxMargin, rd));
+        assertFalse(
+                ClientFrameVramAuditService.isRetainedForUnbakedHandoff(
+                        true, false, true, false, true, rd + maxMargin + 1, rd));
+        assertTrue(
+                ClientFrameVramAuditService.isRetainedForUnbakedHandoff(
+                        true, false, true, true, true, rd + warmMargin, rd));
+        assertFalse(
+                ClientFrameVramAuditService.isRetainedForUnbakedHandoff(
+                        true, false, true, true, true, rd + warmMargin + 1, rd));
     }
 
     @Test
-    void fault1EnclosedInteriorSkyHoleFailsBothProbeAndScenario(@TempDir Path tempDir) throws Exception {
+    void fault1EnclosedInteriorSkyHoleFailsBothProbeAndScenario(@TempDir Path tempDir)
+            throws Exception {
         AuditFixture fx = new AuditFixture();
         fx.paintRect(24, 34, 31, 41, 0, 130, 180, 240);
 
@@ -225,9 +271,18 @@ final class FrameAuditJsonContractTest {
     }
 
     @Test
-    void fault3InsideRdMacroContaminationFailsBothProbeAndScenario(@TempDir Path tempDir) throws Exception {
+    void fault3InsideRdMacroContaminationFailsBothProbeAndScenario(@TempDir Path tempDir)
+            throws Exception {
         AuditFixture fx = new AuditFixture();
-        fx.addSlot(3, 3, 3, 0, 8, 1, SectionMetaLayout.FLAG_ACTIVE | SectionMetaLayout.FLAG_UNIFORM_LIGHT, 0xF0);
+        fx.addSlot(
+                3,
+                3,
+                3,
+                0,
+                8,
+                1,
+                SectionMetaLayout.FLAG_ACTIVE | SectionMetaLayout.FLAG_UNIFORM_LIGHT,
+                0xF0);
         fx.paintRect(8, 32, 15, 39, 3, 80, 140, 200);
 
         FrameVramAuditAnalyzer.AuditReport report = fx.analyze();
@@ -241,9 +296,18 @@ final class FrameAuditJsonContractTest {
     }
 
     @Test
-    void fault4PitchBlackSunlitSectionFailsBothProbeAndScenario(@TempDir Path tempDir) throws Exception {
+    void fault4PitchBlackSunlitSectionFailsBothProbeAndScenario(@TempDir Path tempDir)
+            throws Exception {
         AuditFixture fx = new AuditFixture();
-        fx.addSlot(3, 10, 3, 0, 8, 1, SectionMetaLayout.FLAG_ACTIVE | SectionMetaLayout.FLAG_UNIFORM_LIGHT, 0x00);
+        fx.addSlot(
+                3,
+                10,
+                3,
+                0,
+                8,
+                1,
+                SectionMetaLayout.FLAG_ACTIVE | SectionMetaLayout.FLAG_UNIFORM_LIGHT,
+                0x00);
         fx.paintRect(16, 12, 23, 19, 3, 1, 1, 1);
 
         FrameVramAuditAnalyzer.AuditReport report = fx.analyze();
@@ -256,8 +320,8 @@ final class FrameAuditJsonContractTest {
     }
 
     @Test
-    void fault5MissingTransitionBandColumnFailsScenarioAndAttachesResidencyDebug(@TempDir Path tempDir)
-            throws Exception {
+    void fault5MissingTransitionBandColumnFailsScenarioAndAttachesResidencyDebug(
+            @TempDir Path tempDir) throws Exception {
         AuditFixture fx = new AuditFixture();
         fx.columns.add(new FrameVramAuditAnalyzer.ColumnAuditInfo(6, 0, 3, true, true, false, 0));
 
@@ -267,26 +331,40 @@ final class FrameAuditJsonContractTest {
         assertEquals(1, report.transitionBand().defects().size());
         assertTrue(report.lodIntegrity().isClean());
 
-        String expectedDebug = "state=DIRTY flags=0x3 hasGpu=false gpuSlot=-1 lod=0 waitLight=false skyZero=false";
+        String expectedDebug =
+                "state=DIRTY flags=0x3 hasGpu=false gpuSlot=-1 lod=0 waitLight=false skyZero=false";
         String json = formatAuditJson(report, List.of(expectedDebug));
         JsonObject root = JsonParser.parseString(json).getAsJsonObject();
         JsonArray defects = root.getAsJsonObject("transitionBand").getAsJsonArray("defects");
         assertEquals(1, defects.size());
-        assertEquals(expectedDebug, defects.get(0).getAsJsonObject().get("residencyDebug").getAsString(),
+        assertEquals(
+                expectedDebug,
+                defects.get(0).getAsJsonObject().get("residencyDebug").getAsString(),
                 "formatJson must attach defectDetails into transitionBand.defects[0].residencyDebug");
 
         ScenarioRunOutcome scenario = runScenarioWithAuditJson(tempDir, json);
-        assertEquals(1, scenario.exitCode(), "ScenarioRunnerCommand must fail on missingColumns > 0");
+        assertEquals(
+                1, scenario.exitCode(), "ScenarioRunnerCommand must fail on missingColumns > 0");
         assertFalse(scenario.passed());
-        assertTrue(scenario.hasFailureContaining("missingColumns="),
+        assertTrue(
+                scenario.hasFailureContaining("missingColumns="),
                 "Expected missingColumns= failure, got " + scenario.failures());
     }
 
     @Test
-    void fault6DisallowedLod2UnderMaxAllowedLod1FailsBothProbeAndScenario(@TempDir Path tempDir) throws Exception {
+    void fault6DisallowedLod2UnderMaxAllowedLod1FailsBothProbeAndScenario(@TempDir Path tempDir)
+            throws Exception {
         AuditFixture fx = new AuditFixture();
         fx.maxAllowedLod = 1;
-        fx.addSlot(3, 12, 3, 0, 8, 2, SectionMetaLayout.FLAG_ACTIVE | SectionMetaLayout.FLAG_UNIFORM_LIGHT, 0xF0);
+        fx.addSlot(
+                3,
+                12,
+                3,
+                0,
+                8,
+                2,
+                SectionMetaLayout.FLAG_ACTIVE | SectionMetaLayout.FLAG_UNIFORM_LIGHT,
+                0xF0);
         fx.paintRect(16, 12, 23, 19, 3, 80, 140, 200);
 
         FrameVramAuditAnalyzer.AuditReport report = fx.analyze();
@@ -314,12 +392,30 @@ final class FrameAuditJsonContractTest {
     }
 
     @Test
-    void fault8SameColumnMixedMacroLodPatchworkFailsBothProbeAndScenario(@TempDir Path tempDir) throws Exception {
+    void fault8SameColumnMixedMacroLodPatchworkFailsBothProbeAndScenario(@TempDir Path tempDir)
+            throws Exception {
         AuditFixture fx = new AuditFixture();
         fx.maxAllowedLod = 2;
-        // sx=25 sits at dist=400m (inside hysteresis overlap [R1-48=352m, R1+48=448m]) -> pure mixed-column fault.
-        fx.addSlot(3, 25, 3, 0, 8, 1, SectionMetaLayout.FLAG_ACTIVE | SectionMetaLayout.FLAG_UNIFORM_LIGHT, 0xF0);
-        fx.addSlot(4, 25, 4, 0, 8, 2, SectionMetaLayout.FLAG_ACTIVE | SectionMetaLayout.FLAG_UNIFORM_LIGHT, 0xF0);
+        // sx=25 sits at dist=400m (inside hysteresis overlap [R1-48=352m, R1+48=448m]) -> pure
+        // mixed-column fault.
+        fx.addSlot(
+                3,
+                25,
+                3,
+                0,
+                8,
+                1,
+                SectionMetaLayout.FLAG_ACTIVE | SectionMetaLayout.FLAG_UNIFORM_LIGHT,
+                0xF0);
+        fx.addSlot(
+                4,
+                25,
+                4,
+                0,
+                8,
+                2,
+                SectionMetaLayout.FLAG_ACTIVE | SectionMetaLayout.FLAG_UNIFORM_LIGHT,
+                0xF0);
 
         FrameVramAuditAnalyzer.AuditReport report = fx.analyze();
         assertFalse(report.passed());
@@ -331,12 +427,21 @@ final class FrameAuditJsonContractTest {
     }
 
     @Test
-    void fault9StuckRingMismatchMacroLodPast48mHysteresisFailsBothProbeAndScenario(@TempDir Path tempDir)
-            throws Exception {
+    void fault9StuckRingMismatchMacroLodPast48mHysteresisFailsBothProbeAndScenario(
+            @TempDir Path tempDir) throws Exception {
         AuditFixture fx = new AuditFixture();
         fx.maxAllowedLod = 2;
-        // sx=12 sits at dist=192m < R1(400m) - 48m = 352m -> stuck non-upgraded LOD 2 ring mismatch.
-        fx.addSlot(3, 12, 3, 0, 8, 2, SectionMetaLayout.FLAG_ACTIVE | SectionMetaLayout.FLAG_UNIFORM_LIGHT, 0xF0);
+        // sx=12 sits at dist=192m < R1(400m) - 48m = 352m -> stuck non-upgraded LOD 2 ring
+        // mismatch.
+        fx.addSlot(
+                3,
+                12,
+                3,
+                0,
+                8,
+                2,
+                SectionMetaLayout.FLAG_ACTIVE | SectionMetaLayout.FLAG_UNIFORM_LIGHT,
+                0xF0);
 
         FrameVramAuditAnalyzer.AuditReport report = fx.analyze();
         assertFalse(report.passed());
@@ -348,8 +453,8 @@ final class FrameAuditJsonContractTest {
     }
 
     @Test
-    void fault10LiveInsideRdEvictedSectionsFailBothProbeAndScenarioEvenWithZeroSkyHoles(@TempDir Path tempDir)
-            throws Exception {
+    void fault10LiveInsideRdEvictedSectionsFailBothProbeAndScenarioEvenWithZeroSkyHoles(
+            @TempDir Path tempDir) throws Exception {
         AuditFixture fx = new AuditFixture();
         fx.columns.set(0, new FrameVramAuditAnalyzer.ColumnAuditInfo(2, 0, 3, true, true, true, 2));
 
@@ -367,44 +472,59 @@ final class FrameAuditJsonContractTest {
             Path tempDir,
             FrameVramAuditAnalyzer.AuditReport report,
             List<String> defectDetails,
-            String expectedFailureToken) throws Exception {
+            String expectedFailureToken)
+            throws Exception {
         String json = formatAuditJson(report, defectDetails);
-        assertFalse(invokeIsWatertightAuditClean(json, MIN_TERRAIN_PX, true),
-                "ProbeCommand.isWatertightAuditClean must reject JSON for token '" + expectedFailureToken + "': " + json);
+        assertFalse(
+                invokeIsWatertightAuditClean(json, MIN_TERRAIN_PX, true),
+                "ProbeCommand.isWatertightAuditClean must reject JSON for token '"
+                        + expectedFailureToken
+                        + "': "
+                        + json);
 
         ScenarioRunOutcome scenario = runScenarioWithAuditJson(tempDir, json);
-        assertEquals(1, scenario.exitCode(),
-                "run-scenario must return exit 1 for token '" + expectedFailureToken + "'; stdout=" + scenario.stdout());
+        assertEquals(
+                1,
+                scenario.exitCode(),
+                "run-scenario must return exit 1 for token '"
+                        + expectedFailureToken
+                        + "'; stdout="
+                        + scenario.stdout());
         assertFalse(scenario.passed(), "Scenario report must record passed=false");
-        assertTrue(scenario.hasFailureContaining(expectedFailureToken),
-                "Expected failure containing '" + expectedFailureToken + "' but got " + scenario.failures());
+        assertTrue(
+                scenario.hasFailureContaining(expectedFailureToken),
+                "Expected failure containing '"
+                        + expectedFailureToken
+                        + "' but got "
+                        + scenario.failures());
     }
 
     private static String formatAuditJson(
-            FrameVramAuditAnalyzer.AuditReport report, List<String> defectDetails) throws Exception {
+            FrameVramAuditAnalyzer.AuditReport report, List<String> defectDetails)
+            throws Exception {
         return (String) formatJsonMethod.invoke(null, report, defectDetails);
     }
 
     private static boolean invokeIsWatertightAuditClean(
             String auditJson, int minTerrainPx, boolean checkBlackSections) throws Exception {
-        return (boolean) isWatertightAuditCleanMethod.invoke(null, auditJson, minTerrainPx, checkBlackSections);
+        return (boolean)
+                isWatertightAuditCleanMethod.invoke(
+                        null, auditJson, minTerrainPx, checkBlackSections);
     }
 
     private record ScenarioRunOutcome(
-            int exitCode,
-            boolean passed,
-            List<String> failures,
-            String stdout,
-            String stderr
-    ) {
+            int exitCode, boolean passed, List<String> failures, String stdout, String stderr) {
         boolean hasFailureContaining(String token) {
             return failures.stream().anyMatch(f -> f.contains(token));
         }
     }
 
-    private static ScenarioRunOutcome runScenarioWithAuditJson(Path tempDir, String auditJson) throws Exception {
+    private static ScenarioRunOutcome runScenarioWithAuditJson(Path tempDir, String auditJson)
+            throws Exception {
         Path scenarioFile = tempDir.resolve("frame_audit_contract.json");
-        Files.writeString(scenarioFile, """
+        Files.writeString(
+                scenarioFile,
+                """
                 {
                   "name": "frame_audit_contract",
                   "defaults": { "failFast": true, "exportReproOnFail": false },
@@ -428,12 +548,15 @@ final class FrameAuditJsonContractTest {
                     }
                   ]
                 }
-                """, StandardCharsets.UTF_8);
+                """,
+                StandardCharsets.UTF_8);
 
-        String statusJson = """
+        String statusJson =
+                """
                 {"ok":true,"camX":8.0,"camY":56.0,"camZ":8.0,"viewportWidth":64,"viewportHeight":64,\
                 "renderDistance":8,"vvlVoxelCErrorCount":0,"lod0PressureEvictionCount":0,\
-                "pausedAdmissionRejectCount":0,"uploadFailedCount":0,"arenaPaused":false}""";
+                "pausedAdmissionRejectCount":0,"uploadFailedCount":0,"arenaPaused":false}\
+                """;
 
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/api/automation/status", ex -> replyJson(ex, statusJson));
@@ -444,16 +567,22 @@ final class FrameAuditJsonContractTest {
             Path missingInstance = tempDir.resolve("nonexistent-instance.json");
             ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
             ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
-            int rc = (int) cliRunMethod.invoke(null,
-                    new String[]{
-                            "--port", Integer.toString(port),
-                            "--instance-file", missingInstance.toString(),
-                            "--repo-root", repoRoot.toString(),
-                            "run-scenario",
-                            scenarioFile.toString()
-                    },
-                    new PrintStream(outBuf, true, StandardCharsets.UTF_8),
-                    new PrintStream(errBuf, true, StandardCharsets.UTF_8));
+            int rc =
+                    (int)
+                            cliRunMethod.invoke(
+                                    null,
+                                    new String[] {
+                                        "--port",
+                                        Integer.toString(port),
+                                        "--instance-file",
+                                        missingInstance.toString(),
+                                        "--repo-root",
+                                        repoRoot.toString(),
+                                        "run-scenario",
+                                        scenarioFile.toString()
+                                    },
+                                    new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+                                    new PrintStream(errBuf, true, StandardCharsets.UTF_8));
             String stdout = outBuf.toString(StandardCharsets.UTF_8).trim();
             String stderr = errBuf.toString(StandardCharsets.UTF_8).trim();
             JsonObject reportObj = JsonParser.parseString(stdout).getAsJsonObject();
@@ -501,9 +630,18 @@ final class FrameAuditJsonContractTest {
 
             // Clean slots: slot 1 = near LOD 0 at (2, 3, 0), slot 2 = far LOD 1 at (9, 3, 0)
             addSlot(1, 2, 3, 0, 12, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
-            addSlot(2, 9, 3, 0, 8, 1, SectionMetaLayout.FLAG_ACTIVE | SectionMetaLayout.FLAG_UNIFORM_LIGHT, 0xF0);
+            addSlot(
+                    2,
+                    9,
+                    3,
+                    0,
+                    8,
+                    1,
+                    SectionMetaLayout.FLAG_ACTIVE | SectionMetaLayout.FLAG_UNIFORM_LIGHT,
+                    0xF0);
 
-            // Screen layout (y=0 top sky, y=10..21 far macro LOD 1, y=22..63 near LOD 0): seamless handoff
+            // Screen layout (y=0 top sky, y=10..21 far macro LOD 1, y=22..63 near LOD 0): seamless
+            // handoff
             paintRect(0, 0, WIDTH - 1, 9, 0, 130, 180, 240);
             paintRect(0, 10, WIDTH - 1, 21, 2, 75, 135, 195);
             paintRect(0, 22, WIDTH - 1, HEIGHT - 1, 1, 65, 150, 210);
@@ -512,18 +650,43 @@ final class FrameAuditJsonContractTest {
             columns.add(new FrameVramAuditAnalyzer.ColumnAuditInfo(9, 0, 3, false, false, true, 0));
         }
 
-        void addSlot(int slot, int sx, int sy, int sz, int voxelQuads, int lod, int flags, int uniformLightByte) {
-            SectionMetaLayout.writeTo(new SectionMetaLayout.SectionMeta(
-                    sx, sy, sz, 0, voxelQuads, 0, 0, 0,
-                    (lod & SectionMetaLayout.LOD_MASK) | flags,
-                    -1, 0, 0, 0, 0, 0, uniformLightByte & 0xFF), metaBuf, slot * SectionMetaLayout.BYTE_SIZE);
+        void addSlot(
+                int slot,
+                int sx,
+                int sy,
+                int sz,
+                int voxelQuads,
+                int lod,
+                int flags,
+                int uniformLightByte) {
+            SectionMetaLayout.writeTo(
+                    new SectionMetaLayout.SectionMeta(
+                            sx,
+                            sy,
+                            sz,
+                            0,
+                            voxelQuads,
+                            0,
+                            0,
+                            0,
+                            (lod & SectionMetaLayout.LOD_MASK) | flags,
+                            -1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            uniformLightByte & 0xFF),
+                    metaBuf,
+                    slot * SectionMetaLayout.BYTE_SIZE);
             submittedSlots.add(slot);
         }
 
         void paintRect(int minX, int minY, int maxX, int maxY, int slot, int r, int g, int b) {
-            long vis = slot > 0
-                    ? VisBuffer64.pack(0.5f, PrimId.packStaticVoxel40(slot, 1))
-                    : VisBuffer64.EMPTY_VIS_ENTRY;
+            long vis =
+                    slot > 0
+                            ? VisBuffer64.pack(0.5f, PrimId.packStaticVoxel40(slot, 1))
+                            : VisBuffer64.EMPTY_VIS_ENTRY;
             for (int sy = minY; sy <= maxY; sy++) {
                 int gpuY = HEIGHT - 1 - sy;
                 for (int x = minX; x <= maxX; x++) {
@@ -544,8 +707,11 @@ final class FrameAuditJsonContractTest {
 
         FrameVramAuditAnalyzer.AuditReport analyze() {
             byte[] uFrame = new byte[FrameUniformsLayout.BYTE_SIZE];
-            ByteBuffer.wrap(uFrame).order(ByteOrder.LITTLE_ENDIAN)
-                    .putInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 12, submittedSlots.size());
+            ByteBuffer.wrap(uFrame)
+                    .order(ByteOrder.LITTLE_ENDIAN)
+                    .putInt(
+                            FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 12,
+                            submittedSlots.size());
 
             byte[] secOrder = new byte[SLOT_CAP * 4];
             ByteBuffer ob = ByteBuffer.wrap(secOrder).order(ByteOrder.LITTLE_ENDIAN);
@@ -555,22 +721,48 @@ final class FrameAuditJsonContractTest {
 
             byte[] occluded = new byte[(SLOT_CAP + 1) * 4];
 
-            CaptureSnapshot snap = new CaptureSnapshot(
-                    "contract_audit", CapturePreset.STAGE_STRIP, 1L, WIDTH, HEIGHT,
-                    ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
-                    Map.of(CaptureStage.AFTER_BLIT_OPAQUE, opaque, CaptureStage.AFTER_TRANSLUCENT, trans),
-                    Map.of(), visBytes, null,
-                    Map.of(EngineGraphResource.OCCLUDED_LIST, occluded), Map.of(),
-                    null, null, 0L, null,
-                    Map.of(
-                            FrameVramAuditAnalyzer.SLICE_U_FRAME, uFrame,
-                            FrameVramAuditAnalyzer.SLICE_SECTION_ORDER, secOrder,
-                            FrameVramAuditAnalyzer.SLICE_SECTION_METAS, metas));
+            CaptureSnapshot snap =
+                    new CaptureSnapshot(
+                            "contract_audit",
+                            CapturePreset.STAGE_STRIP,
+                            1L,
+                            WIDTH,
+                            HEIGHT,
+                            ComputeOutputTarget.ColorPrecision.LDR_RGBA8,
+                            1,
+                            false,
+                            false,
+                            Map.of(
+                                    CaptureStage.AFTER_BLIT_OPAQUE,
+                                    opaque,
+                                    CaptureStage.AFTER_TRANSLUCENT,
+                                    trans),
+                            Map.of(),
+                            visBytes,
+                            null,
+                            Map.of(EngineGraphResource.OCCLUDED_LIST, occluded),
+                            Map.of(),
+                            null,
+                            null,
+                            0L,
+                            null,
+                            Map.of(
+                                    FrameVramAuditAnalyzer.SLICE_U_FRAME, uFrame,
+                                    FrameVramAuditAnalyzer.SLICE_SECTION_ORDER, secOrder,
+                                    FrameVramAuditAnalyzer.SLICE_SECTION_METAS, metas));
 
-            return FrameVramAuditAnalyzer.analyze(new FrameVramAuditAnalyzer.AuditInput(
-                    snap, CAM_X, CAM_Y, CAM_Z,
-                    VANILLA_RD_CHUNKS, R0_XZ_BLOCKS, SLOT_CAP, columns,
-                    maxAllowedLod, RING_RADII));
+            return FrameVramAuditAnalyzer.analyze(
+                    new FrameVramAuditAnalyzer.AuditInput(
+                            snap,
+                            CAM_X,
+                            CAM_Y,
+                            CAM_Z,
+                            VANILLA_RD_CHUNKS,
+                            R0_XZ_BLOCKS,
+                            SLOT_CAP,
+                            columns,
+                            maxAllowedLod,
+                            RING_RADII));
         }
     }
 }

@@ -17,8 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 final class VclodColumnLodSelector {
 
-    private VclodColumnLodSelector() {
-    }
+    private VclodColumnLodSelector() {}
 
     static int collectFromQuadrantRam(
             QuadrantData qd,
@@ -47,7 +46,10 @@ final class VclodColumnLodSelector {
                     }
                 }
             }
-            int bestLod = (countsByLod[pref] > 0 && (pref >= 2 || countsByLod[pref] * 2 >= maxCount)) ? pref : -1;
+            int bestLod =
+                    (countsByLod[pref] > 0 && (pref >= 2 || countsByLod[pref] * 2 >= maxCount))
+                            ? pref
+                            : -1;
             if (bestLod < 1) {
                 int bestCount = 0;
                 int bestScore = Integer.MAX_VALUE;
@@ -81,16 +83,17 @@ final class VclodColumnLodSelector {
                 }
                 int sy = PackedNodeKey.ny(e.sectionKey());
                 VclodCodec.RegionEntry prev = bestBySy.get(sy);
-                if (prev == null || lodDistanceScore(lod, pref)
-                        < lodDistanceScore(prev.lodLevel() & 0xFF, pref)) {
+                if (prev == null
+                        || lodDistanceScore(lod, pref)
+                                < lodDistanceScore(prev.lodLevel() & 0xFF, pref)) {
                     bestBySy.put(sy, e);
                 }
             }
             outTopDown.addAll(bestBySy.values());
         }
-        outTopDown.sort((a, b) -> Integer.compare(
-                PackedNodeKey.ny(b.sectionKey()),
-                PackedNodeKey.ny(a.sectionKey())));
+        outTopDown.sort((a, b) ->
+                Integer.compare(
+                        PackedNodeKey.ny(b.sectionKey()), PackedNodeKey.ny(a.sectionKey())));
         return outTopDown.size();
     }
 

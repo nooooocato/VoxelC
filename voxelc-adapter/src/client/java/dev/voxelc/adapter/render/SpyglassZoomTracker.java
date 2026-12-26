@@ -5,10 +5,10 @@ import dev.voxelc.lod.LodParameterSolver;
 import dev.voxelc.lod.control.LodDesiredField;
 
 /**
- * Zero-allocation Spyglass &amp; FOV-zoom state tracker feeding directly into {@link LodDesiredField}:
- * immediately targets the final narrow Spyglass focal cone while {@code isScoping()} is active, and
- * immediately suppresses zoom on release so zoom-out FOV lerp animations never waste LOD swaps on
- * intermediate focal lengths.
+ * Zero-allocation Spyglass &amp; FOV-zoom state tracker feeding directly into {@link
+ * LodDesiredField}: immediately targets the final narrow Spyglass focal cone while {@code
+ * isScoping()} is active, and immediately suppresses zoom on release so zoom-out FOV lerp
+ * animations never waste LOD swaps on intermediate focal lengths.
  */
 final class SpyglassZoomTracker {
 
@@ -39,7 +39,10 @@ final class SpyglassZoomTracker {
     private double stage1ConeCosThreshold = STAGE1_DEFAULT_CONE_COS_THRESHOLD;
     private double stage2ConeCosThreshold = CROSSHAIR_COS_THRESHOLD;
 
-    /** Computes static baseline {@code |P_11| = 1 / tan(fov / 2)} from player's configured FOV (immune to Spyglass). */
+    /**
+     * Computes static baseline {@code |P_11| = 1 / tan(fov / 2)} from player's configured FOV
+     * (immune to Spyglass).
+     */
     static float baselineRingAbsProjM11(int configuredFovDeg) {
         double clamped = Math.clamp(configuredFovDeg, 30, 110);
         return (float) (1.0 / Math.tan(Math.toRadians(clamped * 0.5)));
@@ -84,7 +87,15 @@ final class SpyglassZoomTracker {
             float liveLodFocalGain,
             int viewportWidth,
             int viewportHeight) {
-        updateInternal(scoping, baseProjM11, liveLodFocalGain, viewportWidth, viewportHeight, 0.0f, 0L, false);
+        updateInternal(
+                scoping,
+                baseProjM11,
+                liveLodFocalGain,
+                viewportWidth,
+                viewportHeight,
+                0.0f,
+                0L,
+                false);
     }
 
     void update(
@@ -96,8 +107,14 @@ final class SpyglassZoomTracker {
             float omegaDegPerSec,
             long nowNanos) {
         updateInternal(
-                scoping, baseProjM11, liveLodFocalGain, viewportWidth, viewportHeight,
-                omegaDegPerSec, nowNanos, true);
+                scoping,
+                baseProjM11,
+                liveLodFocalGain,
+                viewportWidth,
+                viewportHeight,
+                omegaDegPerSec,
+                nowNanos,
+                true);
     }
 
     private void updateInternal(
@@ -109,14 +126,17 @@ final class SpyglassZoomTracker {
             float omegaDegPerSec,
             long nowNanos,
             boolean enforcePanGate) {
-        float safeBaseP11 = (Float.isFinite(baseProjM11) && baseProjM11 > 0.1f)
-                ? baseProjM11 : FrameUniformsLayout.REFERENCE_FOCAL_P11;
+        float safeBaseP11 =
+                (Float.isFinite(baseProjM11) && baseProjM11 > 0.1f)
+                        ? baseProjM11
+                        : FrameUniformsLayout.REFERENCE_FOCAL_P11;
         float baseGain = FrameUniformsLayout.computeLodFocalGain(safeBaseP11);
         float liveP11 = LodParameterSolver.absProjM11FromFocalGain(liveLodFocalGain);
         float relZoom = liveLodFocalGain / Math.max(0.1f, baseGain);
-        double aspect = viewportHeight > 0
-                ? Math.clamp((double) viewportWidth / viewportHeight, 1.0, 2.5)
-                : (16.0 / 9.0);
+        double aspect =
+                viewportHeight > 0
+                        ? Math.clamp((double) viewportWidth / viewportHeight, 1.0, 2.5)
+                        : (16.0 / 9.0);
         float safeOmega = Float.isFinite(omegaDegPerSec) ? Math.max(0.0f, omegaDegPerSec) : 0.0f;
 
         if (scoping) {
@@ -218,7 +238,9 @@ final class SpyglassZoomTracker {
             if (stage2DwellStartNanos < 0L) {
                 stage2DwellStartNanos = nowNanos;
             }
-            if (zoomAllowed && !stage2Allowed && nowNanos - stage2DwellStartNanos >= STAGE2_DWELL_NANOS) {
+            if (zoomAllowed
+                    && !stage2Allowed
+                    && nowNanos - stage2DwellStartNanos >= STAGE2_DWELL_NANOS) {
                 stage2Allowed = true;
             }
         } else {
@@ -250,15 +272,38 @@ final class SpyglassZoomTracker {
         stage2ConeCosThreshold = CROSSHAIR_COS_THRESHOLD;
     }
 
-    boolean zoomAllowed() { return zoomAllowed; }
-    boolean stage2Allowed() { return stage2Allowed; }
-    boolean panSuppressionActive() { return panSuppressionActive; }
-    float targetAbsProjM11() { return targetAbsProjM11; }
-    float effectiveZoomGain() { return effectiveZoomGain; }
-    double stage1ConeCosThreshold() { return stage1ConeCosThreshold; }
-    double stage2ConeCosThreshold() { return stage2ConeCosThreshold; }
+    boolean zoomAllowed() {
+        return zoomAllowed;
+    }
 
-    /** Returns effective narrow zoom cone half-angle in degrees for {@link LodDesiredField.CameraFieldInput}. */
+    boolean stage2Allowed() {
+        return stage2Allowed;
+    }
+
+    boolean panSuppressionActive() {
+        return panSuppressionActive;
+    }
+
+    float targetAbsProjM11() {
+        return targetAbsProjM11;
+    }
+
+    float effectiveZoomGain() {
+        return effectiveZoomGain;
+    }
+
+    double stage1ConeCosThreshold() {
+        return stage1ConeCosThreshold;
+    }
+
+    double stage2ConeCosThreshold() {
+        return stage2ConeCosThreshold;
+    }
+
+    /**
+     * Returns effective narrow zoom cone half-angle in degrees for {@link
+     * LodDesiredField.CameraFieldInput}.
+     */
     float zoomHalfAngleDeg() {
         double cos = Math.clamp(stage1ConeCosThreshold, -1.0, 1.0);
         return (float) Math.clamp(Math.toDegrees(Math.acos(cos)), 2.0, 20.0);

@@ -1,5 +1,9 @@
 package dev.voxelc.core.vulkan.runtime;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
@@ -10,10 +14,6 @@ import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import dev.voxelc.testutil.RecordingRenderGraphCommandSink;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * L0 determinism tests for {@link FrameResourceTableFiller} and {@link VulkanFrameExecutor}:
@@ -47,8 +47,15 @@ class VulkanFrameExecutorTest {
         @Override
         public VmaVulkanRuntime.GpuImage fallbackSampledImage() {
             return new VmaVulkanRuntime.GpuImage(
-                    0x5000L, 0L, 0x5001L, new long[]{0x5001L}, 0x5002L,
-                    VK10.VK_FORMAT_R8G8B8A8_UNORM, 1, 1, 1);
+                    0x5000L,
+                    0L,
+                    0x5001L,
+                    new long[] {0x5001L},
+                    0x5002L,
+                    VK10.VK_FORMAT_R8G8B8A8_UNORM,
+                    1,
+                    1,
+                    1);
         }
     }
 
@@ -56,8 +63,14 @@ class VulkanFrameExecutorTest {
     void fillerPopulatesAllEngineSlotsDeterministicallyAcrossWorldAndHandSubFrames() {
         ViewportSizing sizing = ViewportSizing.compute(1280, 720, 4096, 4096);
         ViewportResourceSet vr = createPopulatedTestViewportResources(sizing);
-        ComputeOutputTarget target = ComputeOutputTarget.internalFallback(
-                0x6000L, 0x6001L, 0x6002L, 0x6003L, true, ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+        ComputeOutputTarget target =
+                ComputeOutputTarget.internalFallback(
+                        0x6000L,
+                        0x6001L,
+                        0x6002L,
+                        0x6003L,
+                        true,
+                        ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
         StubSlotSource source = new StubSlotSource();
 
         FrameDispatchRequest.ExternalTextures emptyExt =
@@ -67,8 +80,10 @@ class VulkanFrameExecutorTest {
 
         FrameResourceTable worldTableA = new FrameResourceTable(EngineGraphResource.COUNT);
         FrameResourceTable worldTableB = new FrameResourceTable(EngineGraphResource.COUNT);
-        FrameResourceTableFiller.fill(worldTableA, source, vr, target, 0x9001L, 0x9100L, emptyExt, activeSeed, false);
-        FrameResourceTableFiller.fill(worldTableB, source, vr, target, 0x9001L, 0x9100L, emptyExt, activeSeed, false);
+        FrameResourceTableFiller.fill(
+                worldTableA, source, vr, target, 0x9001L, 0x9100L, emptyExt, activeSeed, false);
+        FrameResourceTableFiller.fill(
+                worldTableB, source, vr, target, 0x9001L, 0x9100L, emptyExt, activeSeed, false);
 
         long allMask = FrameResourceTable.ALL_ENGINE_SLOTS_MASK;
         assertEquals(allMask, worldTableA.populatedMask());
@@ -78,18 +93,28 @@ class VulkanFrameExecutorTest {
         assertEquals(0x1002L, worldTableA.bufferHandle(EngineGraphResource.U_SHADING.ordinal()));
         assertEquals(0x3005L, worldTableA.bufferHandle(EngineGraphResource.QUADS.ordinal()));
         assertEquals(0x3005L, worldTableA.handle(EngineGraphResource.QUADS.ordinal()));
-        // Unallocated arena pool uses fallbackStorageBuffer (not activeVisBuffer) for Set 0 binding, 0L for barriers.
+        // Unallocated arena pool uses fallbackStorageBuffer (not activeVisBuffer) for Set 0
+        // binding, 0L for barriers.
         assertEquals(0x4009L, worldTableA.bufferHandle(EngineGraphResource.MATERIALS.ordinal()));
         assertEquals(0L, worldTableA.handle(EngineGraphResource.MATERIALS.ordinal()));
         // Missing external atlas/lightmap use fallback sampled image.
         assertEquals(0x5001L, worldTableA.imageView(EngineGraphResource.BLOCK_ATLAS.ordinal()));
-        assertEquals(0x8001L, worldTableA.imageView(EngineGraphResource.VANILLA_SOLID_COLOR.ordinal()));
+        assertEquals(
+                0x8001L, worldTableA.imageView(EngineGraphResource.VANILLA_SOLID_COLOR.ordinal()));
 
-        // Hand sub-frame without VanillaSolidSeed binds isolated Hand rings and marks VANILLA_SOLID_* absent.
+        // Hand sub-frame without VanillaSolidSeed binds isolated Hand rings and marks
+        // VANILLA_SOLID_* absent.
         FrameResourceTable handTable = new FrameResourceTable(EngineGraphResource.COUNT);
         FrameResourceTableFiller.fill(
-                handTable, source, vr, target, 0x9002L, 0x9200L, emptyExt,
-                FrameDispatchRequest.VanillaSolidSeedInput.NONE, true);
+                handTable,
+                source,
+                vr,
+                target,
+                0x9002L,
+                0x9200L,
+                emptyExt,
+                FrameDispatchRequest.VanillaSolidSeedInput.NONE,
+                true);
         assertEquals(allMask, handTable.populatedMask());
         assertTrue(handTable.isAbsent(EngineGraphResource.VANILLA_SOLID_COLOR));
         assertTrue(handTable.isAbsent(EngineGraphResource.VANILLA_SOLID_DEPTH));
@@ -105,14 +130,18 @@ class VulkanFrameExecutorTest {
     void headlessWorldAndHandExecutionProducesDeterministicPassSequence() {
         RenderGraphExecutor execA = new RenderGraphExecutor(1280, 720, false);
         RenderGraphExecutor execB = new RenderGraphExecutor(1280, 720, false);
-        ComputeOutputTarget target = ComputeOutputTarget.internalFallback(
-                100L, 101L, 102L, 103L, true, ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
-        long worldMask = FramePassActivation.worldMask(DebugViewMode.SHADED, true, 2, false, false, false);
+        ComputeOutputTarget target =
+                ComputeOutputTarget.internalFallback(
+                        100L, 101L, 102L, 103L, true, ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+        long worldMask =
+                FramePassActivation.worldMask(DebugViewMode.SHADED, true, 2, false, false, false);
         long handMask = FramePassActivation.handMask(DebugViewMode.SHADED, 2);
-        RenderGraphExecutor.ExecutionParams worldParams = new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 4, 2, 0, worldMask, true, target);
-        RenderGraphExecutor.ExecutionParams handParams = new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 0, 2, 0, handMask, true, target);
+        RenderGraphExecutor.ExecutionParams worldParams =
+                new RenderGraphExecutor.ExecutionParams(
+                        DebugViewMode.SHADED, 4, 2, 0, worldMask, true, target);
+        RenderGraphExecutor.ExecutionParams handParams =
+                new RenderGraphExecutor.ExecutionParams(
+                        DebugViewMode.SHADED, 0, 2, 0, handMask, true, target);
 
         RecordingRenderGraphCommandSink sinkA = new RecordingRenderGraphCommandSink();
         RecordingRenderGraphCommandSink sinkB = new RecordingRenderGraphCommandSink();
@@ -123,24 +152,43 @@ class VulkanFrameExecutorTest {
 
         assertEquals(sinkA.executedPasses(), sinkB.executedPasses());
         assertEquals(sinkA.commands(), sinkB.commands());
-        assertTrue(VulkanFrameExecutor.FrameRecordContext.class.getDeclaredFields().length <= 10,
+        assertTrue(
+                VulkanFrameExecutor.FrameRecordContext.class.getDeclaredFields().length <= 10,
                 "FrameRecordContext must remain compact after collapsing handle fields into FrameResourceTable");
     }
 
     private static ViewportResourceSet createPopulatedTestViewportResources(ViewportSizing sizing) {
-        VmaVulkanRuntime.GpuBuffer[] bufs = new VmaVulkanRuntime.GpuBuffer[EngineGraphResource.COUNT];
+        VmaVulkanRuntime.GpuBuffer[] bufs =
+                new VmaVulkanRuntime.GpuBuffer[EngineGraphResource.COUNT];
         VmaVulkanRuntime.GpuImage[] imgs = new VmaVulkanRuntime.GpuImage[EngineGraphResource.COUNT];
         for (EngineGraphResource res : EngineGraphResource.values()) {
             if (res.isViewportBuffer()) {
-                bufs[res.ordinal()] = new VmaVulkanRuntime.GpuBuffer(0x7000L + res.ordinal(), 0L, 1024L);
+                bufs[res.ordinal()] =
+                        new VmaVulkanRuntime.GpuBuffer(0x7000L + res.ordinal(), 0L, 1024L);
             }
         }
-        imgs[EngineGraphResource.HIZ_PYRAMID.ordinal()] = new VmaVulkanRuntime.GpuImage(
-                0x8100L, 0L, 0x8101L, new long[]{0x8110L, 0x8111L}, 0x8120L,
-                VK10.VK_FORMAT_R32_SFLOAT, 1280, 720, 2);
-        imgs[EngineGraphResource.CLOUD_LAYER.ordinal()] = new VmaVulkanRuntime.GpuImage(
-                0x8200L, 0L, 0x8201L, new long[]{0x8201L}, 0x8220L,
-                VK10.VK_FORMAT_R32G32_UINT, 1280, 720, 1);
+        imgs[EngineGraphResource.HIZ_PYRAMID.ordinal()] =
+                new VmaVulkanRuntime.GpuImage(
+                        0x8100L,
+                        0L,
+                        0x8101L,
+                        new long[] {0x8110L, 0x8111L},
+                        0x8120L,
+                        VK10.VK_FORMAT_R32_SFLOAT,
+                        1280,
+                        720,
+                        2);
+        imgs[EngineGraphResource.CLOUD_LAYER.ordinal()] =
+                new VmaVulkanRuntime.GpuImage(
+                        0x8200L,
+                        0L,
+                        0x8201L,
+                        new long[] {0x8201L},
+                        0x8220L,
+                        VK10.VK_FORMAT_R32G32_UINT,
+                        1280,
+                        720,
+                        1);
         return ViewportResourceSet.empty(sizing).withViewportHandlesForTest(bufs, imgs);
     }
 }

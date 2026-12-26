@@ -17,16 +17,15 @@ import org.slf4j.LoggerFactory;
  * child-JVM {@code .mca} baker (Track {@code U3} {@code FR-5}).
  *
  * <p>Validates CRC32 and {@code geometryEpoch} before appending each pre-encoded v5 page directly
- * into {@link VclodPyramidDiskStore}'s single-writer FFM-mapped segment, eliminating Windows
- * {@code ERROR_USER_MAPPED_FILE} and cross-process mapped-file coherence races.
+ * into {@link VclodPyramidDiskStore}'s single-writer FFM-mapped segment, eliminating Windows {@code
+ * ERROR_USER_MAPPED_FILE} and cross-process mapped-file coherence races.
  */
 public final class VclodInboxAdopter {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("voxelc");
     private static final String INBOX_SUFFIX = ".vclod-inbox";
 
-    private VclodInboxAdopter() {
-    }
+    private VclodInboxAdopter() {}
 
     /** Adoption outcome counters for one IO-thread sweep. */
     public record AdoptResult(int adoptedFiles, int adoptedPages, int rejectedFiles) {
@@ -34,8 +33,8 @@ public final class VclodInboxAdopter {
     }
 
     /**
-     * Adopts up to {@code maxFiles} immutable {@code .vclod-inbox} batch files from {@code inboxDir}
-     * into {@code pyramidStore}, deleting each file after adoption or rejection.
+     * Adopts up to {@code maxFiles} immutable {@code .vclod-inbox} batch files from {@code
+     * inboxDir} into {@code pyramidStore}, deleting each file after adoption or rejection.
      */
     public static AdoptResult adoptPendingBatches(
             Path inboxDir, VclodPyramidDiskStore pyramidStore, int maxFiles) {
@@ -51,7 +50,10 @@ public final class VclodInboxAdopter {
                     .limit(maxFiles)
                     .forEach(batchFiles::add);
         } catch (IOException ex) {
-            LOGGER.warn("VoxelC failed to scan .vclod-inbox directory {}: {}", inboxDir, ex.getMessage());
+            LOGGER.warn(
+                    "VoxelC failed to scan .vclod-inbox directory {}: {}",
+                    inboxDir,
+                    ex.getMessage());
             return AdoptResult.EMPTY;
         }
         if (batchFiles.isEmpty()) {
@@ -69,9 +71,14 @@ public final class VclodInboxAdopter {
                         VclodInboxBatchCodec.decode(bytes, pyramidStore.expectedGeometryEpoch());
                 int filePages = 0;
                 for (VclodInboxBatchCodec.EncodedPageRecord rec : batch.pages()) {
-                    if (pyramidStore.appendPreEncodedPage(new VclodPyramidDiskStore.PreEncodedPage(
-                            rec.lodLevel(), rec.pageX(), rec.pageZ(),
-                            rec.v5HeaderAndCompressedPayload(), rec.containsFine1m())) > 0) {
+                    if (pyramidStore.appendPreEncodedPage(
+                                    new VclodPyramidDiskStore.PreEncodedPage(
+                                            rec.lodLevel(),
+                                            rec.pageX(),
+                                            rec.pageZ(),
+                                            rec.v5HeaderAndCompressedPayload(),
+                                            rec.containsFine1m()))
+                            > 0) {
                         filePages++;
                     }
                 }
@@ -83,12 +90,16 @@ public final class VclodInboxAdopter {
             } catch (IllegalArgumentException ex) {
                 rejectedFiles++;
                 shouldDelete = true;
-                LOGGER.warn("VoxelC rejecting invalid .vclod-inbox batch {}: {}",
-                        file.getFileName(), ex.getMessage());
+                LOGGER.warn(
+                        "VoxelC rejecting invalid .vclod-inbox batch {}: {}",
+                        file.getFileName(),
+                        ex.getMessage());
             } catch (IOException ex) {
                 rejectedFiles++;
-                LOGGER.warn("VoxelC deferring unreadable .vclod-inbox batch {}: {}",
-                        file.getFileName(), ex.getMessage());
+                LOGGER.warn(
+                        "VoxelC deferring unreadable .vclod-inbox batch {}: {}",
+                        file.getFileName(),
+                        ex.getMessage());
             } finally {
                 if (shouldDelete) {
                     try {

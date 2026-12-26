@@ -58,8 +58,8 @@ public final class CrosshairRenderInspector {
     }
 
     /**
-     * Inspects {@code Minecraft.getInstance().hitResult}, copies the formatted report to the
-     * system clipboard, logs it to {@code latest.log}, and posts a brief chat notice.
+     * Inspects {@code Minecraft.getInstance().hitResult}, copies the formatted report to the system
+     * clipboard, logs it to {@code latest.log}, and posts a brief chat notice.
      *
      * @return formatted diagnostic report
      */
@@ -90,7 +90,13 @@ public final class CrosshairRenderInspector {
             BlockPos pos = blockHit.getBlockPos();
             BlockState state = mc.level.getBlockState(pos);
             report = inspectBlock(mc, mc.level, pos, blockHit.getDirection(), state);
-            summary = state.toString() + " @ " + pos.toShortString() + " (face=" + blockHit.getDirection() + ")";
+            summary =
+                    state.toString()
+                            + " @ "
+                            + pos.toShortString()
+                            + " (face="
+                            + blockHit.getDirection()
+                            + ")";
         } else if (hit instanceof EntityHitResult entityHit) {
             Entity entity = entityHit.getEntity();
             report = inspectEntity(mc.level, entity);
@@ -110,8 +116,12 @@ public final class CrosshairRenderInspector {
         }
         try {
             if (mc.gui != null && mc.gui.chatListener() != null) {
-                mc.gui.chatListener().handleSystemMessage(
-                        Component.literal("[VoxelC] Shift+F10 copied render debug: " + summary), false);
+                mc.gui
+                        .chatListener()
+                        .handleSystemMessage(
+                                Component.literal(
+                                        "[VoxelC] Shift+F10 copied render debug: " + summary),
+                                false);
             }
         } catch (Throwable _) {
             // Chat HUD may be uninitialized during early client boot
@@ -121,7 +131,8 @@ public final class CrosshairRenderInspector {
 
     /**
      * Reusable block inspection helper consumed by both {@code Shift+F10} crosshair inspection and
-     * dev-only arbitrary-pixel X-ray reconciliation without duplicating {@code ModelBlockRenderer} logic.
+     * dev-only arbitrary-pixel X-ray reconciliation without duplicating {@code ModelBlockRenderer}
+     * logic.
      */
     public String inspectBlockAt(
             Minecraft mc, ClientLevel level, BlockPos pos, Direction hitFace, BlockState state) {
@@ -141,12 +152,7 @@ public final class CrosshairRenderInspector {
     }
 
     private String inspectBlock(
-            Minecraft mc,
-            ClientLevel level,
-            BlockPos pos,
-            Direction hitFace,
-            BlockState state
-    ) {
+            Minecraft mc, ClientLevel level, BlockPos pos, Direction hitFace, BlockState state) {
         StringBuilder sb = new StringBuilder(1024);
         BlockRenderProfile profile = assetContext.blockProfiles().resolve(state);
         FluidState fluid = state.getFluidState();
@@ -158,38 +164,62 @@ public final class CrosshairRenderInspector {
         int adjBlk = light.getLayerListener(LightLayer.BLOCK).getLightValue(adjPos);
 
         sb.append("=== VoxelC Crosshair Block Inspect ===\n");
-        sb.append("Pos: ").append(pos.toShortString()).append("  HitFace: ").append(hitFace).append('\n');
+        sb.append("Pos: ")
+                .append(pos.toShortString())
+                .append("  HitFace: ")
+                .append(hitFace)
+                .append('\n');
         sb.append("State: ").append(state).append('\n');
         sb.append("Fluid: ").append(fluid.isEmpty() ? "EMPTY" : fluid.toString()).append('\n');
-        sb.append("Profile: route=").append(profile.streamRoute())
-                .append(" layer=").append(profile.renderLayer())
-                .append(" emissive=").append(profile.emissive())
-                .append(" castsAo=").append(profile.castsAo())
-                .append(" lightPermeable=").append(profile.lightPermeable()).append('\n');
-        sb.append(String.format(Locale.ROOT,
-                "Vanilla: solidRender=%s canOcclude=%s isSolid=%s shadeBrightness=%.3f lightEmission=%d emissiveRendering=%s skyDarken=%d\n",
-                state.isSolidRender(),
-                state.canOcclude(),
-                state.isSolid(),
-                state.getShadeBrightness(level, pos),
-                state.getLightEmission(),
-                state.emissiveRendering(),
-                level.getSkyDarken()));
+        sb.append("Profile: route=")
+                .append(profile.streamRoute())
+                .append(" layer=")
+                .append(profile.renderLayer())
+                .append(" emissive=")
+                .append(profile.emissive())
+                .append(" castsAo=")
+                .append(profile.castsAo())
+                .append(" lightPermeable=")
+                .append(profile.lightPermeable())
+                .append('\n');
+        sb.append(
+                String.format(
+                        Locale.ROOT,
+                        "Vanilla: solidRender=%s canOcclude=%s isSolid=%s shadeBrightness=%.3f lightEmission=%d emissiveRendering=%s skyDarken=%d\n",
+                        state.isSolidRender(),
+                        state.canOcclude(),
+                        state.isSolid(),
+                        state.getShadeBrightness(level, pos),
+                        state.getLightEmission(),
+                        state.emissiveRendering(),
+                        level.getSkyDarken()));
         appendVoxelCMaterialInfo(sb, state, hitFace);
-        sb.append(String.format(Locale.ROOT,
-                "Light: self(sky=%d,blk=%d) adj[%s](sky=%d,blk=%d)\n",
-                selfSky, selfBlk, hitFace, adjSky, adjBlk));
+        sb.append(
+                String.format(
+                        Locale.ROOT,
+                        "Light: self(sky=%d,blk=%d) adj[%s](sky=%d,blk=%d)\n",
+                        selfSky,
+                        selfBlk,
+                        hitFace,
+                        adjSky,
+                        adjBlk));
 
         CardinalLighting cl = level.cardinalLighting();
         if (cl != null) {
-            sb.append(String.format(Locale.ROOT,
-                    "CardinalLighting: U=%.2f D=%.2f N=%.2f S=%.2f W=%.2f E=%.2f\n",
-                    cl.byFace(Direction.UP), cl.byFace(Direction.DOWN),
-                    cl.byFace(Direction.NORTH), cl.byFace(Direction.SOUTH),
-                    cl.byFace(Direction.WEST), cl.byFace(Direction.EAST)));
+            sb.append(
+                    String.format(
+                            Locale.ROOT,
+                            "CardinalLighting: U=%.2f D=%.2f N=%.2f S=%.2f W=%.2f E=%.2f\n",
+                            cl.byFace(Direction.UP),
+                            cl.byFace(Direction.DOWN),
+                            cl.byFace(Direction.NORTH),
+                            cl.byFace(Direction.SOUTH),
+                            cl.byFace(Direction.WEST),
+                            cl.byFace(Direction.EAST)));
         }
 
-        BlockStateModelSet modelSet = mc.getModelManager() != null ? mc.getModelManager().getBlockStateModelSet() : null;
+        BlockStateModelSet modelSet =
+                mc.getModelManager() != null ? mc.getModelManager().getBlockStateModelSet() : null;
         BlockStateModel model = modelSet != null ? modelSet.get(state) : null;
         if (model == null) {
             sb.append("Model: null\n");
@@ -201,20 +231,51 @@ public final class CrosshairRenderInspector {
         boolean aoEnabled = mc.options == null || mc.options.ambientOcclusion().get();
         boolean firstPartAo = !parts.isEmpty() && parts.getFirst().useAmbientOcclusion();
         boolean useAo = aoEnabled && state.getLightEmission() == 0 && firstPartAo;
-        sb.append(String.format(Locale.ROOT,
-                "Model: parts=%d aoEnabled=%s part0.useAo=%s -> useAo=%s\n",
-                parts.size(), aoEnabled, firstPartAo, useAo));
+        sb.append(
+                String.format(
+                        Locale.ROOT,
+                        "Model: parts=%d aoEnabled=%s part0.useAo=%s -> useAo=%s\n",
+                        parts.size(),
+                        aoEnabled,
+                        firstPartAo,
+                        useAo));
 
         BlockModelLighter lighter = new BlockModelLighter();
         QuadInstance qi = new QuadInstance();
         int quadIndex = 0;
         for (int pIdx = 0; pIdx < parts.size(); pIdx++) {
             BlockStateModelPart part = parts.get(pIdx);
-            quadIndex = appendQuads(sb, mc, level, pos, state, lighter, qi, useAo, pIdx, "null", part.getQuads(null), quadIndex);
+            quadIndex =
+                    appendQuads(
+                            sb,
+                            mc,
+                            level,
+                            pos,
+                            state,
+                            lighter,
+                            qi,
+                            useAo,
+                            pIdx,
+                            "null",
+                            part.getQuads(null),
+                            quadIndex);
             for (Direction dir : ALL_DIRS) {
                 List<BakedQuad> faceQuads = part.getQuads(dir);
                 if (!faceQuads.isEmpty()) {
-                    quadIndex = appendQuads(sb, mc, level, pos, state, lighter, qi, useAo, pIdx, dir.name(), faceQuads, quadIndex);
+                    quadIndex =
+                            appendQuads(
+                                    sb,
+                                    mc,
+                                    level,
+                                    pos,
+                                    state,
+                                    lighter,
+                                    qi,
+                                    useAo,
+                                    pIdx,
+                                    dir.name(),
+                                    faceQuads,
+                                    quadIndex);
                 }
             }
         }
@@ -223,24 +284,42 @@ public final class CrosshairRenderInspector {
         // Capture vanilla ModelBlockRenderer.tesselateBlock output directly for 1:1 comparison.
         if (mc.getBlockColors() != null) {
             sb.append("VanillaModelBlockRenderer (culled, exact ARGB & smooth light):\n");
-            ModelBlockRenderer vanillaRenderer = new ModelBlockRenderer(aoEnabled, true, mc.getBlockColors());
+            ModelBlockRenderer vanillaRenderer =
+                    new ModelBlockRenderer(aoEnabled, true, mc.getBlockColors());
             int[] vIdx = {0};
             vanillaRenderer.tesselateBlock(
                     (ox, oy, oz, bq, vqi) -> {
                         int qEmit = bq.materialInfo().lightEmission();
-                        sb.append(String.format(Locale.ROOT,
-                                "  V%d[dir=%s] argb=[#%08X,#%08X,#%08X,#%08X] light=[%s,%s,%s,%s] "
-                                        + "p0=(%.2f,%.2f,%.2f) p2=(%.2f,%.2f,%.2f)\n",
-                                vIdx[0]++, bq.direction(),
-                                vqi.getColor(0), vqi.getColor(1), vqi.getColor(2), vqi.getColor(3),
-                                fmtLight(vqi.getLightCoordsWithEmission(0, qEmit)),
-                                fmtLight(vqi.getLightCoordsWithEmission(1, qEmit)),
-                                fmtLight(vqi.getLightCoordsWithEmission(2, qEmit)),
-                                fmtLight(vqi.getLightCoordsWithEmission(3, qEmit)),
-                                bq.position(0).x(), bq.position(0).y(), bq.position(0).z(),
-                                bq.position(2).x(), bq.position(2).y(), bq.position(2).z()));
+                        sb.append(
+                                String.format(
+                                        Locale.ROOT,
+                                        "  V%d[dir=%s] argb=[#%08X,#%08X,#%08X,#%08X] light=[%s,%s,%s,%s] "
+                                                + "p0=(%.2f,%.2f,%.2f) p2=(%.2f,%.2f,%.2f)\n",
+                                        vIdx[0]++,
+                                        bq.direction(),
+                                        vqi.getColor(0),
+                                        vqi.getColor(1),
+                                        vqi.getColor(2),
+                                        vqi.getColor(3),
+                                        fmtLight(vqi.getLightCoordsWithEmission(0, qEmit)),
+                                        fmtLight(vqi.getLightCoordsWithEmission(1, qEmit)),
+                                        fmtLight(vqi.getLightCoordsWithEmission(2, qEmit)),
+                                        fmtLight(vqi.getLightCoordsWithEmission(3, qEmit)),
+                                        bq.position(0).x(),
+                                        bq.position(0).y(),
+                                        bq.position(0).z(),
+                                        bq.position(2).x(),
+                                        bq.position(2).y(),
+                                        bq.position(2).z()));
                     },
-                    0f, 0f, 0f, level, pos, state, model, state.getSeed(pos));
+                    0f,
+                    0f,
+                    0f,
+                    level,
+                    pos,
+                    state,
+                    model,
+                    state.getSeed(pos));
             if (vIdx[0] == 0) {
                 sb.append("  (0 emitted quads)\n");
             }
@@ -253,14 +332,17 @@ public final class CrosshairRenderInspector {
             BlockState ns = level.getBlockState(np);
             int nSky = light.getLayerListener(LightLayer.SKY).getLightValue(np);
             int nBlk = light.getLayerListener(LightLayer.BLOCK).getLightValue(np);
-            sb.append(String.format(Locale.ROOT, " %s=%s(sb=%.1f,lp=%s,em=%d,s%db%d)",
-                    d.getName().substring(0, 1).toUpperCase(Locale.ROOT),
-                    ns.getBlock().getDescriptionId().replace("block.minecraft.", ""),
-                    ns.getShadeBrightness(level, np),
-                    ns.isLightPermeable() ? "T" : "F",
-                    ns.getLightEmission(),
-                    nSky,
-                    nBlk));
+            sb.append(
+                    String.format(
+                            Locale.ROOT,
+                            " %s=%s(sb=%.1f,lp=%s,em=%d,s%db%d)",
+                            d.getName().substring(0, 1).toUpperCase(Locale.ROOT),
+                            ns.getBlock().getDescriptionId().replace("block.minecraft.", ""),
+                            ns.getShadeBrightness(level, np),
+                            ns.isLightPermeable() ? "T" : "F",
+                            ns.getLightEmission(),
+                            nSky,
+                            nBlk));
         }
         return sb.toString();
     }
@@ -272,25 +354,46 @@ public final class CrosshairRenderInspector {
         int matId = cachedId >= 0 ? cachedId : matReg.resolveMaterialId(state, hitQDir);
         MaterialEntryLayout.MaterialEntry entry = matReg.entry(matId);
         if (entry != null) {
-            sb.append(String.format(Locale.ROOT,
-                    "VoxelCMaterial[hit=%s]: cachedId=%d matId=%d entries=%d ver=%d flags=0x%X "
-                            + "matEmissive=%s doubleSided=%s tintType=%d overlay=%d vars=%d..+%d\n",
-                    hitFace, cachedId, matId, matReg.entryCount(), matReg.version(), entry.flags(),
-                    MaterialEntryLayout.isEmissive(entry.flags()),
-                    MaterialEntryLayout.isDoubleSided(entry.flags()),
-                    entry.tintType(), entry.overlayMatId(), entry.variantOffset(), entry.variantCount()));
+            sb.append(
+                    String.format(
+                            Locale.ROOT,
+                            "VoxelCMaterial[hit=%s]: cachedId=%d matId=%d entries=%d ver=%d flags=0x%X "
+                                    + "matEmissive=%s doubleSided=%s tintType=%d overlay=%d vars=%d..+%d\n",
+                            hitFace,
+                            cachedId,
+                            matId,
+                            matReg.entryCount(),
+                            matReg.version(),
+                            entry.flags(),
+                            MaterialEntryLayout.isEmissive(entry.flags()),
+                            MaterialEntryLayout.isDoubleSided(entry.flags()),
+                            entry.tintType(),
+                            entry.overlayMatId(),
+                            entry.variantOffset(),
+                            entry.variantCount()));
         } else {
-            sb.append(String.format(Locale.ROOT,
-                    "VoxelCMaterial[hit=%s]: cachedId=%d matId=%d entries=%d ver=%d entry=null\n",
-                    hitFace, cachedId, matId, matReg.entryCount(), matReg.version()));
+            sb.append(
+                    String.format(
+                            Locale.ROOT,
+                            "VoxelCMaterial[hit=%s]: cachedId=%d matId=%d entries=%d ver=%d entry=null\n",
+                            hitFace,
+                            cachedId,
+                            matId,
+                            matReg.entryCount(),
+                            matReg.version()));
         }
         sb.append("VoxelCFaceMaterials:");
         for (Direction d : ALL_DIRS) {
             int fId = matReg.resolveExistingMaterialId(state, toQuadDirection(d));
             MaterialEntryLayout.MaterialEntry fe = matReg.entry(fId);
             boolean em = fe != null && MaterialEntryLayout.isEmissive(fe.flags());
-            sb.append(String.format(Locale.ROOT, " %s=%d(em=%s)",
-                    d.getName().substring(0, 1).toUpperCase(Locale.ROOT), fId, em ? "T" : "F"));
+            sb.append(
+                    String.format(
+                            Locale.ROOT,
+                            " %s=%d(em=%s)",
+                            d.getName().substring(0, 1).toUpperCase(Locale.ROOT),
+                            fId,
+                            em ? "T" : "F"));
         }
         sb.append('\n');
     }
@@ -318,8 +421,7 @@ public final class CrosshairRenderInspector {
             int partIdx,
             String cullFace,
             List<BakedQuad> quads,
-            int startIdx
-    ) {
+            int startIdx) {
         int idx = startIdx;
         for (BakedQuad q : quads) {
             if (useAo) {
@@ -332,9 +434,13 @@ public final class CrosshairRenderInspector {
             String tintHex = "none";
             if (mi.isTinted() && mc.getBlockColors() != null) {
                 BlockTintSource src = mc.getBlockColors().getTintSource(state, tintIdx);
-                tintHex = src != null
-                        ? String.format(Locale.ROOT, "#%06X", src.colorInWorld(state, level, pos) & 0xFFFFFF)
-                        : "null(white)";
+                tintHex =
+                        src != null
+                                ? String.format(
+                                        Locale.ROOT,
+                                        "#%06X",
+                                        src.colorInWorld(state, level, pos) & 0xFFFFFF)
+                                : "null(white)";
             }
             int qEmit = mi.lightEmission();
             float minX = Float.POSITIVE_INFINITY;
@@ -352,17 +458,34 @@ public final class CrosshairRenderInspector {
                 maxY = Math.max(maxY, p.y());
                 maxZ = Math.max(maxZ, p.z());
             }
-            sb.append(String.format(Locale.ROOT,
-                    "  Q%d[p%d cull=%s dir=%s override=%s layer=%s tint=%d(%s) emit=%d] "
-                            + "shade=[%d,%d,%d,%d] light=[%s,%s,%s,%s] box=[%.2f..%.2f,%.2f..%.2f,%.2f..%.2f]\n",
-                    idx++, partIdx, cullFace, q.direction(), mi.shadeDirectionOverride(), mi.layer(),
-                    tintIdx, tintHex, qEmit,
-                    qi.getColor(0) & 0xFF, qi.getColor(1) & 0xFF, qi.getColor(2) & 0xFF, qi.getColor(3) & 0xFF,
-                    fmtLight(qi.getLightCoordsWithEmission(0, qEmit)),
-                    fmtLight(qi.getLightCoordsWithEmission(1, qEmit)),
-                    fmtLight(qi.getLightCoordsWithEmission(2, qEmit)),
-                    fmtLight(qi.getLightCoordsWithEmission(3, qEmit)),
-                    minX, maxX, minY, maxY, minZ, maxZ));
+            sb.append(
+                    String.format(
+                            Locale.ROOT,
+                            "  Q%d[p%d cull=%s dir=%s override=%s layer=%s tint=%d(%s) emit=%d] "
+                                    + "shade=[%d,%d,%d,%d] light=[%s,%s,%s,%s] box=[%.2f..%.2f,%.2f..%.2f,%.2f..%.2f]\n",
+                            idx++,
+                            partIdx,
+                            cullFace,
+                            q.direction(),
+                            mi.shadeDirectionOverride(),
+                            mi.layer(),
+                            tintIdx,
+                            tintHex,
+                            qEmit,
+                            qi.getColor(0) & 0xFF,
+                            qi.getColor(1) & 0xFF,
+                            qi.getColor(2) & 0xFF,
+                            qi.getColor(3) & 0xFF,
+                            fmtLight(qi.getLightCoordsWithEmission(0, qEmit)),
+                            fmtLight(qi.getLightCoordsWithEmission(1, qEmit)),
+                            fmtLight(qi.getLightCoordsWithEmission(2, qEmit)),
+                            fmtLight(qi.getLightCoordsWithEmission(3, qEmit)),
+                            minX,
+                            maxX,
+                            minY,
+                            maxY,
+                            minZ,
+                            maxZ));
         }
         return idx;
     }
@@ -379,15 +502,29 @@ public final class CrosshairRenderInspector {
         int sky = light.getLayerListener(LightLayer.SKY).getLightValue(pos);
         int blk = light.getLayerListener(LightLayer.BLOCK).getLightValue(pos);
         AABB box = entity.getBoundingBox();
-        return String.format(Locale.ROOT,
+        return String.format(
+                Locale.ROOT,
                 "=== VoxelC Crosshair Entity Inspect ===\n"
                         + "Type: %s  Id: %d  Class: %s\n"
                         + "Pos: (%.3f, %.3f, %.3f)  BlockPos: %s\n"
                         + "AABB: [%.2f..%.2f, %.2f..%.2f, %.2f..%.2f]\n"
                         + "Light: sky=%d blk=%d  Invisible: %s  Glowing: %s",
-                entity.getType().toShortString(), entity.getId(), entity.getClass().getSimpleName(),
-                entity.getX(), entity.getY(), entity.getZ(), pos.toShortString(),
-                box.minX, box.maxX, box.minY, box.maxY, box.minZ, box.maxZ,
-                sky, blk, entity.isInvisible(), entity.isCurrentlyGlowing());
+                entity.getType().toShortString(),
+                entity.getId(),
+                entity.getClass().getSimpleName(),
+                entity.getX(),
+                entity.getY(),
+                entity.getZ(),
+                pos.toShortString(),
+                box.minX,
+                box.maxX,
+                box.minY,
+                box.maxY,
+                box.minZ,
+                box.maxZ,
+                sky,
+                blk,
+                entity.isInvisible(),
+                entity.isCurrentlyGlowing());
     }
 }

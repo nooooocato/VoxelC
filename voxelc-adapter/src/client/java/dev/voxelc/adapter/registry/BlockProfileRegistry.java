@@ -26,8 +26,8 @@ import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
 
 /**
- * Thread-safe, flat O(1) lookup table mapping {@link BlockState} instances to immutable
- * {@link BlockRenderProfile} descriptors with extensible startup-registered {@link BlockProfileRule}s.
+ * Thread-safe, flat O(1) lookup table mapping {@link BlockState} instances to immutable {@link
+ * BlockRenderProfile} descriptors with extensible startup-registered {@link BlockProfileRule}s.
  *
  * <p>Safe for concurrent reads/lazy population from {@code voxelc-mesher-1/2} background threads
  * and supports instant {@link #clearCache()} invalidation on resource-pack reloads ({@code F3+T}).
@@ -35,8 +35,8 @@ import net.minecraft.world.level.material.Fluids;
 public final class BlockProfileRegistry {
 
     /**
-     * Custom classification rule evaluated in registration order before built-in defaults.
-     * Return {@code null} to fall through to the next rule.
+     * Custom classification rule evaluated in registration order before built-in defaults. Return
+     * {@code null} to fall through to the next rule.
      */
     @FunctionalInterface
     public interface BlockProfileRule {
@@ -54,7 +54,8 @@ public final class BlockProfileRegistry {
      * (resizing only on 2× capacity growth rather than copying on every miss).
      */
     static final class IdentityProfileTable {
-        private static final VarHandle KEYS_VH = MethodHandles.arrayElementVarHandle(Object[].class);
+        private static final VarHandle KEYS_VH =
+                MethodHandles.arrayElementVarHandle(Object[].class);
         static final IdentityProfileTable EMPTY =
                 new IdentityProfileTable(new Object[16], new BlockRenderProfile[16], 0);
 
@@ -124,7 +125,11 @@ public final class BlockProfileRegistry {
         }
 
         private static void insertInto(
-                Object[] keys, BlockRenderProfile[] values, int mask, Object key, BlockRenderProfile value) {
+                Object[] keys,
+                BlockRenderProfile[] values,
+                int mask,
+                Object key,
+                BlockRenderProfile value) {
             int idx = smear(System.identityHashCode(key)) & mask;
             while (keys[idx] != null) {
                 idx = (idx + 1) & mask;
@@ -138,7 +143,10 @@ public final class BlockProfileRegistry {
         }
     }
 
-    /** Creates a fresh registry discovering {@link VoxelCRenderModule} extensions via {@link ServiceLoader}. */
+    /**
+     * Creates a fresh registry discovering {@link VoxelCRenderModule} extensions via {@link
+     * ServiceLoader}.
+     */
     public static BlockProfileRegistry createWithServiceLoader() {
         List<VoxelCRenderModule> discovered = new ArrayList<>();
         ServiceLoader.load(VoxelCRenderModule.class, BlockProfileRegistry.class.getClassLoader())
@@ -210,7 +218,9 @@ public final class BlockProfileRegistry {
         }
     }
 
-    /** @return number of cached profiles currently in the flat table. */
+    /**
+     * @return number of cached profiles currently in the flat table.
+     */
     public int cachedCount() {
         return cache.size();
     }
@@ -232,9 +242,13 @@ public final class BlockProfileRegistry {
         if (!fluid.isEmpty()) {
             boolean isLava = isLavaFluid(fluid);
             return new BlockRenderProfile(
-                    isLava ? BlockRenderProfile.StreamRoute.FLUID_LAVA : BlockRenderProfile.StreamRoute.FLUID_WATER,
+                    isLava
+                            ? BlockRenderProfile.StreamRoute.FLUID_LAVA
+                            : BlockRenderProfile.StreamRoute.FLUID_WATER,
                     isLava ? GeneralQuadLayout.LAYER_OPAQUE : GeneralQuadLayout.LAYER_TRANSLUCENT,
-                    isLava ? BlockRenderProfile.TintChannel.NONE : BlockRenderProfile.TintChannel.WATER,
+                    isLava
+                            ? BlockRenderProfile.TintChannel.NONE
+                            : BlockRenderProfile.TintChannel.WATER,
                     isLava || emissive,
                     false,
                     lightPermeable,
@@ -255,11 +269,12 @@ public final class BlockProfileRegistry {
             route = BlockRenderProfile.StreamRoute.AIR;
         }
 
-        int layer = fullSolid || state.canOcclude()
-                ? GeneralQuadLayout.LAYER_OPAQUE
-                : (isTranslucentBlock(state)
-                        ? GeneralQuadLayout.LAYER_TRANSLUCENT
-                        : GeneralQuadLayout.LAYER_CUTOUT);
+        int layer =
+                fullSolid || state.canOcclude()
+                        ? GeneralQuadLayout.LAYER_OPAQUE
+                        : (isTranslucentBlock(state)
+                                ? GeneralQuadLayout.LAYER_TRANSLUCENT
+                                : GeneralQuadLayout.LAYER_CUTOUT);
         return new BlockRenderProfile(
                 route,
                 layer,

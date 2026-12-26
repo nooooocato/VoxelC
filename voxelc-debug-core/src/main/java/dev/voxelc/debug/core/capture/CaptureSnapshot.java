@@ -9,8 +9,8 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Immutable CPU-side snapshot materialized from host-cached VMA staging buffers once
- * {@code currentFrameIndex >= captureFrameIndex + completionDelayFrames} (default N+3).
+ * Immutable CPU-side snapshot materialized from host-cached VMA staging buffers once {@code
+ * currentFrameIndex >= captureFrameIndex + completionDelayFrames} (default N+3).
  */
 public final class CaptureSnapshot {
 
@@ -57,13 +57,31 @@ public final class CaptureSnapshot {
             String rawSlicePassId,
             EngineGraphResource rawSliceResource,
             long rawSliceByteOffset,
-            byte[] rawSliceBytes
-    ) {
-        this(label, preset, captureFrameIndex, width, height, colorPrecision, hiZMipCount,
-                phase2Executed, handCaptured, stageColors, stageDepths, visBufferBytes, hiZMipBytes,
-                phase1Buffers, phase2Buffers, Map.of(), Map.of(), Map.of(),
-                rawSlicePassId, rawSliceResource, rawSliceByteOffset,
-                rawSliceBytes, Map.of());
+            byte[] rawSliceBytes) {
+        this(
+                label,
+                preset,
+                captureFrameIndex,
+                width,
+                height,
+                colorPrecision,
+                hiZMipCount,
+                phase2Executed,
+                handCaptured,
+                stageColors,
+                stageDepths,
+                visBufferBytes,
+                hiZMipBytes,
+                phase1Buffers,
+                phase2Buffers,
+                Map.of(),
+                Map.of(),
+                Map.of(),
+                rawSlicePassId,
+                rawSliceResource,
+                rawSliceByteOffset,
+                rawSliceBytes,
+                Map.of());
     }
 
     public CaptureSnapshot(
@@ -86,13 +104,31 @@ public final class CaptureSnapshot {
             EngineGraphResource rawSliceResource,
             long rawSliceByteOffset,
             byte[] rawSliceBytes,
-            Map<String, byte[]> extraSlices
-    ) {
-        this(label, preset, captureFrameIndex, width, height, colorPrecision, hiZMipCount,
-                phase2Executed, handCaptured, stageColors, stageDepths, visBufferBytes, hiZMipBytes,
-                phase1Buffers, phase2Buffers, Map.of(), Map.of(), Map.of(),
-                rawSlicePassId, rawSliceResource, rawSliceByteOffset,
-                rawSliceBytes, extraSlices);
+            Map<String, byte[]> extraSlices) {
+        this(
+                label,
+                preset,
+                captureFrameIndex,
+                width,
+                height,
+                colorPrecision,
+                hiZMipCount,
+                phase2Executed,
+                handCaptured,
+                stageColors,
+                stageDepths,
+                visBufferBytes,
+                hiZMipBytes,
+                phase1Buffers,
+                phase2Buffers,
+                Map.of(),
+                Map.of(),
+                Map.of(),
+                rawSlicePassId,
+                rawSliceResource,
+                rawSliceByteOffset,
+                rawSliceBytes,
+                extraSlices);
     }
 
     public CaptureSnapshot(
@@ -118,8 +154,7 @@ public final class CaptureSnapshot {
             EngineGraphResource rawSliceResource,
             long rawSliceByteOffset,
             byte[] rawSliceBytes,
-            Map<String, byte[]> extraSlices
-    ) {
+            Map<String, byte[]> extraSlices) {
         this.label = Objects.requireNonNull(label, "label");
         this.preset = Objects.requireNonNull(preset, "preset");
         this.captureFrameIndex = captureFrameIndex;
@@ -136,19 +171,22 @@ public final class CaptureSnapshot {
         this.phase1Buffers = copyResourceMap(phase1Buffers);
         this.phase2Buffers = copyResourceMap(phase2Buffers);
         this.handBuffers = copyResourceMap(handBuffers);
-        this.worldSubPassTimingsMs = (worldSubPassTimingsMs == null || worldSubPassTimingsMs.isEmpty())
-                ? Collections.emptyMap()
-                : Collections.unmodifiableMap(new LinkedHashMap<>(worldSubPassTimingsMs));
-        this.handSubPassTimingsMs = (handSubPassTimingsMs == null || handSubPassTimingsMs.isEmpty())
-                ? Collections.emptyMap()
-                : Collections.unmodifiableMap(new LinkedHashMap<>(handSubPassTimingsMs));
+        this.worldSubPassTimingsMs =
+                (worldSubPassTimingsMs == null || worldSubPassTimingsMs.isEmpty())
+                        ? Collections.emptyMap()
+                        : Collections.unmodifiableMap(new LinkedHashMap<>(worldSubPassTimingsMs));
+        this.handSubPassTimingsMs =
+                (handSubPassTimingsMs == null || handSubPassTimingsMs.isEmpty())
+                        ? Collections.emptyMap()
+                        : Collections.unmodifiableMap(new LinkedHashMap<>(handSubPassTimingsMs));
         this.rawSlicePassId = rawSlicePassId;
         this.rawSliceResource = rawSliceResource;
         this.rawSliceByteOffset = rawSliceByteOffset;
         this.rawSliceBytes = rawSliceBytes;
-        this.extraSlices = (extraSlices == null || extraSlices.isEmpty())
-                ? Collections.emptyMap()
-                : Collections.unmodifiableMap(new LinkedHashMap<>(extraSlices));
+        this.extraSlices =
+                (extraSlices == null || extraSlices.isEmpty())
+                        ? Collections.emptyMap()
+                        : Collections.unmodifiableMap(new LinkedHashMap<>(extraSlices));
     }
 
     public String label() {
@@ -262,7 +300,8 @@ public final class CaptureSnapshot {
         return Collections.unmodifiableMap(new EnumMap<>(src));
     }
 
-    private static Map<EngineGraphResource, byte[]> copyResourceMap(Map<EngineGraphResource, byte[]> src) {
+    private static Map<EngineGraphResource, byte[]> copyResourceMap(
+            Map<EngineGraphResource, byte[]> src) {
         if (src == null || src.isEmpty()) {
             return Collections.emptyMap();
         }

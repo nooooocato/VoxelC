@@ -5,22 +5,31 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Immutable representation of a deterministic streaming and arena workload trace ({@code .vctrace} v1).
+ * Immutable representation of a deterministic streaming and arena workload trace ({@code .vctrace}
+ * v1).
  *
- * <p>Decouples real {@code VmaRegionArena} / {@code WorldSectionResidencyTable} /
- * {@code WorldStreamingScheduler} stress testing and hillclimbing from Minecraft client cold boots,
+ * <p>Decouples real {@code VmaRegionArena} / {@code WorldSectionResidencyTable} / {@code
+ * WorldStreamingScheduler} stress testing and hillclimbing from Minecraft client cold boots,
  * enabling {@code <= 1.5s} headless replay of high-RD flights, rapid yaw sweeps, and pool pressure.
  */
 public record StreamingTrace(TraceHeader header, List<TraceTick> ticks) {
 
-    /** Bit 0 of {@link TraceEvent#flags()}: section lighting is uniform (skips 5,832 B LightGrid slot). */
+    /**
+     * Bit 0 of {@link TraceEvent#flags()}: section lighting is uniform (skips 5,832 B LightGrid
+     * slot).
+     */
     public static final int FLAG_UNIFORM_LIGHT = 1;
 
     /** Event kind: load chunk column {@code (x=cx, y=minSy, z=cz, argA=maxSy, argB=topSy)}. */
     public static final byte EVENT_CHUNK_LOAD = 1;
+
     /** Event kind: unload chunk column {@code (x=cx, y=minSy, z=cz, argA=maxSy)}. */
     public static final byte EVENT_CHUNK_UNLOAD = 2;
-    /** Event kind: mark section dirty {@code (x=sx, y=sy, z=sz, argA=voxelQuads, argB=generalQuads, flags)}. */
+
+    /**
+     * Event kind: mark section dirty {@code (x=sx, y=sy, z=sz, argA=voxelQuads, argB=generalQuads,
+     * flags)}.
+     */
     public static final byte EVENT_SECTION_DIRTY = 3;
 
     public StreamingTrace {
@@ -28,7 +37,10 @@ public record StreamingTrace(TraceHeader header, List<TraceTick> ticks) {
         ticks = List.copyOf(Objects.requireNonNull(ticks, "ticks"));
     }
 
-    /** Packs uniform-light bit, LOD level {@code [0..7]}, and nodeShift {@code [0..4]} into event flags. */
+    /**
+     * Packs uniform-light bit, LOD level {@code [0..7]}, and nodeShift {@code [0..4]} into event
+     * flags.
+     */
     public static int packFlags(boolean uniformLight, int lodLevel, int nodeShift) {
         return (uniformLight ? FLAG_UNIFORM_LIGHT : 0)
                 | ((lodLevel & 0x7) << 1)
@@ -60,15 +72,16 @@ public record StreamingTrace(TraceHeader header, List<TraceTick> ticks) {
             int generalQuadCapacity,
             int maxSectionSlots,
             int maxLightGridSlots,
-            int maxBiomePaletteSlots
-    ) {
+            int maxBiomePaletteSlots) {
         public TraceHeader {
             Objects.requireNonNull(scenarioName, "scenarioName");
             if (renderDistance < 2) {
-                throw new IllegalArgumentException("renderDistance must be >= 2: " + renderDistance);
+                throw new IllegalArgumentException(
+                        "renderDistance must be >= 2: " + renderDistance);
             }
             if (maxUploadsPerTick < 1) {
-                throw new IllegalArgumentException("maxUploadsPerTick must be >= 1: " + maxUploadsPerTick);
+                throw new IllegalArgumentException(
+                        "maxUploadsPerTick must be >= 1: " + maxUploadsPerTick);
             }
         }
 
@@ -94,10 +107,21 @@ public record StreamingTrace(TraceHeader header, List<TraceTick> ticks) {
         }
 
         public static TraceEvent sectionDirty(
-                int sx, int sy, int sz, int voxelQuads, int generalQuads,
-                boolean uniformLight, int lodLevel, int nodeShift) {
+                int sx,
+                int sy,
+                int sz,
+                int voxelQuads,
+                int generalQuads,
+                boolean uniformLight,
+                int lodLevel,
+                int nodeShift) {
             return new TraceEvent(
-                    EVENT_SECTION_DIRTY, sx, sy, sz, voxelQuads, generalQuads,
+                    EVENT_SECTION_DIRTY,
+                    sx,
+                    sy,
+                    sz,
+                    voxelQuads,
+                    generalQuads,
                     packFlags(uniformLight, lodLevel, nodeShift));
         }
     }
@@ -113,8 +137,7 @@ public record StreamingTrace(TraceHeader header, List<TraceTick> ticks) {
             float fwdZ,
             double angularVelDegPerSec,
             double dtSeconds,
-            List<TraceEvent> events
-    ) {
+            List<TraceEvent> events) {
         public TraceTick {
             events = List.copyOf(Objects.requireNonNull(events, "events"));
         }

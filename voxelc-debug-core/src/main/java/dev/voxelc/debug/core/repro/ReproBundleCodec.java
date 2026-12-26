@@ -1,16 +1,16 @@
 package dev.voxelc.debug.core.repro;
 
 import dev.voxelc.api.contract.PackedTextureHandle;
-import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.FrameUniformsLayout;
-import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
-import dev.voxelc.schema.layout.QuadData;
-import dev.voxelc.schema.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.SectionMetaLayout;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -37,9 +37,9 @@ import java.util.zip.ZipOutputStream;
 
 /**
  * Compact remapping builder and ZIP archive codec for {@code .voxelc-repro} headless reproduction
- * bundles. Compacts sparse {@code ownerSlot}, {@code materialId}, {@code variantOffset}, and 1-based
- * {@code macroMaskId} indices into dense 0-based arrays so archives stay lightweight (typically
- * {@code < 128 KiB}) and deterministic.
+ * bundles. Compacts sparse {@code ownerSlot}, {@code materialId}, {@code variantOffset}, and
+ * 1-based {@code macroMaskId} indices into dense 0-based arrays so archives stay lightweight
+ * (typically {@code < 128 KiB}) and deterministic.
  */
 public final class ReproBundleCodec {
 
@@ -60,15 +60,14 @@ public final class ReproBundleCodec {
     private static final int MAX_ELEMENT_COUNT = 2_000_000;
     private static final int MAX_SECTION_COUNT = 65_536;
 
-    private ReproBundleCodec() {
-    }
+    private ReproBundleCodec() {}
 
     /**
-     * Exhaustive {@code default}-free mapping from every {@link EngineGraphResource} to its
-     * {@code .voxelc-repro} archive entry name, or {@code null} for Set 1 transient resources and
-     * replay-synthesized Set 0 resources ({@link EngineGraphResource#LIGHTMAP},
-     * {@link EngineGraphResource#DYNAMIC_ANIM_FRAMES}). Adding a new {@link EngineGraphResource}
-     * causes a compile-time error here until its archive disposition is explicitly specified.
+     * Exhaustive {@code default}-free mapping from every {@link EngineGraphResource} to its {@code
+     * .voxelc-repro} archive entry name, or {@code null} for Set 1 transient resources and
+     * replay-synthesized Set 0 resources ({@link EngineGraphResource#LIGHTMAP}, {@link
+     * EngineGraphResource#DYNAMIC_ANIM_FRAMES}). Adding a new {@link EngineGraphResource} causes a
+     * compile-time error here until its archive disposition is explicitly specified.
      */
     public static String archiveEntryFor(EngineGraphResource resource) {
         Objects.requireNonNull(resource, "resource");
@@ -77,21 +76,48 @@ public final class ReproBundleCodec {
             case U_FRAME -> ENTRY_U_FRAME;
             case U_SHADING -> ENTRY_U_SHADING;
             case U_SKY_CLOUD -> ENTRY_U_SKY;
-            case SECTION_ORDER, QUADS, STATIC_GENERAL_QUADS,
-                 SECTION_METAS, LIGHT_GRID_WORDS, BIOME_PALETTES -> ENTRY_SECTIONS;
+            case SECTION_ORDER,
+                    QUADS,
+                    STATIC_GENERAL_QUADS,
+                    SECTION_METAS,
+                    LIGHT_GRID_WORDS,
+                    BIOME_PALETTES ->
+                    ENTRY_SECTIONS;
             case DYNAMIC_GENERAL_QUADS -> ENTRY_DYNAMIC_QUADS;
             case MACRO_MASK_WORDS, MACRO_MASK_HEADERS -> ENTRY_CUTOUT_MASKS;
             case MATERIALS -> ENTRY_MATERIALS;
             case MATERIAL_VARIANTS -> ENTRY_VARIANTS;
             case BLOCK_ATLAS -> ENTRY_ATLAS_RGBA;
             // Set 0 resources synthesized deterministically on headless replay
-            case LIGHTMAP, DYNAMIC_ANIM_FRAMES, CLIPMAP_VOLUME_3D, CLIPMAP_VOLUME_3D_MAX, SECTION_VISIBLE_BITS -> null;
+            case LIGHTMAP,
+                    DYNAMIC_ANIM_FRAMES,
+                    CLIPMAP_VOLUME_3D,
+                    CLIPMAP_VOLUME_3D_MAX,
+                    SECTION_VISIBLE_BITS ->
+                    null;
             // Set 1 transient viewport buffers, images, and output/external targets
-            case VIS_BUFFER, TILE_COUNTS, TILE_OFFSETS, TILE_CURSORS, TILE_TOTAL_COUNTS,
-                 TILE_QUAD_INDICES, ACTIVE_TILE_WORK_LIST, TILE_META, RASTER_QUADS,
-                 QUAD_TILE_RECTS, SETUP_COUNT_BUF, INDIRECT_ARGS, OCCLUDED_LIST,
-                 OCCLUDED_QUADS, DIAG_COUNTERS, HIZ_PYRAMID, CLOUD_LAYER,
-                 OUT_COLOR, OUT_DEPTH, VANILLA_SOLID_COLOR, VANILLA_SOLID_DEPTH -> null;
+            case VIS_BUFFER,
+                    TILE_COUNTS,
+                    TILE_OFFSETS,
+                    TILE_CURSORS,
+                    TILE_TOTAL_COUNTS,
+                    TILE_QUAD_INDICES,
+                    ACTIVE_TILE_WORK_LIST,
+                    TILE_META,
+                    RASTER_QUADS,
+                    QUAD_TILE_RECTS,
+                    SETUP_COUNT_BUF,
+                    INDIRECT_ARGS,
+                    OCCLUDED_LIST,
+                    OCCLUDED_QUADS,
+                    DIAG_COUNTERS,
+                    HIZ_PYRAMID,
+                    CLOUD_LAYER,
+                    OUT_COLOR,
+                    OUT_DEPTH,
+                    VANILLA_SOLID_COLOR,
+                    VANILLA_SOLID_DEPTH ->
+                    null;
         };
     }
 
@@ -119,8 +145,7 @@ public final class ReproBundleCodec {
             List<QuadData> voxelQuads,
             List<GeneralQuadLayout.GeneralQuad> generalQuads,
             byte[] lightGrid,
-            int[] biomePalette
-    ) {
+            int[] biomePalette) {
         public RawSectionInput(
                 int originalOwnerSlot,
                 int sectionX,
@@ -132,8 +157,18 @@ public final class ReproBundleCodec {
                 List<GeneralQuadLayout.GeneralQuad> generalQuads,
                 byte[] lightGrid,
                 int[] biomePalette) {
-            this(originalOwnerSlot, sectionX, sectionY, sectionZ, lodAndFlags, stream1BoundsLow, 0,
-                    voxelQuads, generalQuads, lightGrid, biomePalette);
+            this(
+                    originalOwnerSlot,
+                    sectionX,
+                    sectionY,
+                    sectionZ,
+                    lodAndFlags,
+                    stream1BoundsLow,
+                    0,
+                    voxelQuads,
+                    generalQuads,
+                    lightGrid,
+                    biomePalette);
         }
     }
 
@@ -154,14 +189,12 @@ public final class ReproBundleCodec {
             List<GeneralQuadLayout.GeneralQuad> dynamicQuads,
             byte[] atlasRgbaBytes,
             int atlasWidth,
-            int atlasHeight
-    ) {
-    }
+            int atlasHeight) {}
 
     /**
      * Compacts sparse section slots, material IDs, variant offsets, and 1-based cutout macro-mask
-     * IDs, patches {@code FrameUniforms.activeSectionSlots}, and applies
-     * {@link ProprietaryTextureScrubber} when {@code textureMode == SCRUBBED_CI}.
+     * IDs, patches {@code FrameUniforms.activeSectionSlots}, and applies {@link
+     * ProprietaryTextureScrubber} when {@code textureMode == SCRUBBED_CI}.
      */
     public static ReproBundle.ReproBundleData compactAndBuild(RawCaptureInput raw) {
         Objects.requireNonNull(raw, "raw");
@@ -179,92 +212,181 @@ public final class ReproBundleCodec {
             RawSectionInput sec = raw.sections().get(slot);
             List<QuadData> remappedVoxel = new ArrayList<>(sec.voxelQuads().size());
             for (QuadData q : sec.voxelQuads()) {
-                int newMat = remapMaterial(q.materialId(), raw, matRemap, maskRemap,
-                        denseMaterials, denseVariants, denseMasks);
-                remappedVoxel.add(new QuadData(
-                        q.x(), q.y(), q.z(), q.width(), q.height(), q.direction(),
-                        q.ao0(), q.ao1(), q.ao2(), q.ao3(),
-                        q.biomeTint(), newMat, q.centerOccluded(), q.biomeColorIdx(),
-                        q.floraSplat(), q.topDrop4(), q.porosityAo2()));
+                int newMat =
+                        remapMaterial(
+                                q.materialId(),
+                                raw,
+                                matRemap,
+                                maskRemap,
+                                denseMaterials,
+                                denseVariants,
+                                denseMasks);
+                remappedVoxel.add(
+                        new QuadData(
+                                q.x(),
+                                q.y(),
+                                q.z(),
+                                q.width(),
+                                q.height(),
+                                q.direction(),
+                                q.ao0(),
+                                q.ao1(),
+                                q.ao2(),
+                                q.ao3(),
+                                q.biomeTint(),
+                                newMat,
+                                q.centerOccluded(),
+                                q.biomeColorIdx(),
+                                q.floraSplat(),
+                                q.topDrop4(),
+                                q.porosityAo2()));
             }
-            List<GeneralQuadLayout.GeneralQuad> remappedGeneral = new ArrayList<>(sec.generalQuads().size());
+            List<GeneralQuadLayout.GeneralQuad> remappedGeneral =
+                    new ArrayList<>(sec.generalQuads().size());
             for (GeneralQuadLayout.GeneralQuad gq : sec.generalQuads()) {
-                remappedGeneral.add(remapGeneralQuad(gq, raw, matRemap, maskRemap,
-                        denseMaterials, denseVariants, denseMasks));
+                remappedGeneral.add(
+                        remapGeneralQuad(
+                                gq,
+                                raw,
+                                matRemap,
+                                maskRemap,
+                                denseMaterials,
+                                denseVariants,
+                                denseMasks));
             }
-            byte[] light = (sec.lightGrid() != null && sec.lightGrid().length == SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION)
-                    ? sec.lightGrid() : new byte[SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION];
-            int[] biome = (sec.biomePalette() != null && sec.biomePalette().length == 256)
-                    ? sec.biomePalette() : new int[256];
-            compactedSections.add(new ReproBundle.SectionSlice(
-                    slot, sec.originalOwnerSlot(),
-                    sec.sectionX(), sec.sectionY(), sec.sectionZ(),
-                    sec.lodAndFlags() | SectionMetaLayout.FLAG_ACTIVE,
-                    sec.stream1BoundsLow(), sec.stream1BoundsHigh(),
-                    remappedVoxel, remappedGeneral, light, biome));
+            byte[] light =
+                    (sec.lightGrid() != null
+                                    && sec.lightGrid().length
+                                            == SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION)
+                            ? sec.lightGrid()
+                            : new byte[SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION];
+            int[] biome =
+                    (sec.biomePalette() != null && sec.biomePalette().length == 256)
+                            ? sec.biomePalette()
+                            : new int[256];
+            compactedSections.add(
+                    new ReproBundle.SectionSlice(
+                            slot,
+                            sec.originalOwnerSlot(),
+                            sec.sectionX(),
+                            sec.sectionY(),
+                            sec.sectionZ(),
+                            sec.lodAndFlags() | SectionMetaLayout.FLAG_ACTIVE,
+                            sec.stream1BoundsLow(),
+                            sec.stream1BoundsHigh(),
+                            remappedVoxel,
+                            remappedGeneral,
+                            light,
+                            biome));
         }
 
-        List<GeneralQuadLayout.GeneralQuad> remappedDyn = new ArrayList<>(raw.dynamicQuads().size());
+        List<GeneralQuadLayout.GeneralQuad> remappedDyn =
+                new ArrayList<>(raw.dynamicQuads().size());
         for (GeneralQuadLayout.GeneralQuad dq : raw.dynamicQuads()) {
-            remappedDyn.add(remapGeneralQuad(dq, raw, matRemap, maskRemap,
-                    denseMaterials, denseVariants, denseMasks));
+            remappedDyn.add(
+                    remapGeneralQuad(
+                            dq,
+                            raw,
+                            matRemap,
+                            maskRemap,
+                            denseMaterials,
+                            denseVariants,
+                            denseMasks));
         }
 
         int atlasW = Math.max(1, raw.atlasWidth());
         int atlasH = Math.max(1, raw.atlasHeight());
         String label = Objects.requireNonNullElse(raw.label(), "repro");
         long expectedAtlasBytes = Math.multiplyExact(Math.multiplyExact((long) atlasW, atlasH), 4L);
-        byte[] rawAtlas = (raw.atlasRgbaBytes() != null && raw.atlasRgbaBytes().length == expectedAtlasBytes)
-                ? raw.atlasRgbaBytes()
-                : ProprietaryTextureScrubber.proceduralOpaqueAtlas(atlasW, atlasH, label.hashCode());
-        byte[] finalAtlas = raw.textureMode() == ReproBundle.TextureMode.SCRUBBED_CI
-                ? ProprietaryTextureScrubber.scrubRgba8(rawAtlas, atlasW, atlasH, label.hashCode())
-                : rawAtlas;
+        byte[] rawAtlas =
+                (raw.atlasRgbaBytes() != null && raw.atlasRgbaBytes().length == expectedAtlasBytes)
+                        ? raw.atlasRgbaBytes()
+                        : ProprietaryTextureScrubber.proceduralOpaqueAtlas(
+                                atlasW, atlasH, label.hashCode());
+        byte[] finalAtlas =
+                raw.textureMode() == ReproBundle.TextureMode.SCRUBBED_CI
+                        ? ProprietaryTextureScrubber.scrubRgba8(
+                                rawAtlas, atlasW, atlasH, label.hashCode())
+                        : rawAtlas;
 
         byte[] uFrame = new byte[FrameUniformsLayout.BYTE_SIZE];
         if (raw.frameUniforms() != null) {
-            System.arraycopy(raw.frameUniforms(), 0, uFrame, 0, Math.min(raw.frameUniforms().length, uFrame.length));
+            System.arraycopy(
+                    raw.frameUniforms(),
+                    0,
+                    uFrame,
+                    0,
+                    Math.min(raw.frameUniforms().length, uFrame.length));
         }
-        ByteBuffer.wrap(uFrame).order(ByteOrder.LITTLE_ENDIAN)
-                .putInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 12, compactedSections.size());
+        ByteBuffer.wrap(uFrame)
+                .order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(
+                        FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 12,
+                        compactedSections.size());
 
         byte[] uShading = new byte[ShadingUniformsLayout.BYTE_SIZE];
         if (raw.shadingUniforms() != null) {
-            System.arraycopy(raw.shadingUniforms(), 0, uShading, 0, Math.min(raw.shadingUniforms().length, uShading.length));
+            System.arraycopy(
+                    raw.shadingUniforms(),
+                    0,
+                    uShading,
+                    0,
+                    Math.min(raw.shadingUniforms().length, uShading.length));
         }
         byte[] uSky = new byte[SkyAndCloudUniformsLayout.BYTE_SIZE];
         if (raw.skyCloudUniforms() != null) {
-            System.arraycopy(raw.skyCloudUniforms(), 0, uSky, 0, Math.min(raw.skyCloudUniforms().length, uSky.length));
+            System.arraycopy(
+                    raw.skyCloudUniforms(),
+                    0,
+                    uSky,
+                    0,
+                    Math.min(raw.skyCloudUniforms().length, uSky.length));
         }
 
-        ReproBundle.Manifest manifest = new ReproBundle.Manifest(
-                ReproBundle.FORMAT_VERSION,
-                label,
-                raw.textureMode(),
-                raw.hiZInitMode(),
-                raw.viewportWidth(),
-                raw.viewportHeight(),
-                compactedSections.size(),
-                denseMaterials.size(),
-                denseVariants.size(),
-                denseMasks.size(),
-                remappedDyn.size(),
-                atlasW,
-                atlasH);
+        ReproBundle.Manifest manifest =
+                new ReproBundle.Manifest(
+                        ReproBundle.FORMAT_VERSION,
+                        label,
+                        raw.textureMode(),
+                        raw.hiZInitMode(),
+                        raw.viewportWidth(),
+                        raw.viewportHeight(),
+                        compactedSections.size(),
+                        denseMaterials.size(),
+                        denseVariants.size(),
+                        denseMasks.size(),
+                        remappedDyn.size(),
+                        atlasW,
+                        atlasH);
         return new ReproBundle.ReproBundleData(
-                manifest, uFrame, uShading, uSky, compactedSections,
-                denseMaterials, denseVariants, denseMasks, remappedDyn, finalAtlas);
+                manifest,
+                uFrame,
+                uShading,
+                uSky,
+                compactedSections,
+                denseMaterials,
+                denseVariants,
+                denseMasks,
+                remappedDyn,
+                finalAtlas);
     }
 
-    /** Writes a compacted {@link ReproBundle.ReproBundleData} to a {@code .voxelc-repro} ZIP archive. */
-    public static void writeArchive(ReproBundle.ReproBundleData bundle, Path archivePath) throws IOException {
+    /**
+     * Writes a compacted {@link ReproBundle.ReproBundleData} to a {@code .voxelc-repro} ZIP
+     * archive.
+     */
+    public static void writeArchive(ReproBundle.ReproBundleData bundle, Path archivePath)
+            throws IOException {
         Objects.requireNonNull(bundle, "bundle");
         Objects.requireNonNull(archivePath, "archivePath");
         if (archivePath.getParent() != null) {
             Files.createDirectories(archivePath.getParent());
         }
         try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(archivePath))) {
-            writeEntry(zos, ENTRY_MANIFEST, serializeManifestJson(bundle.manifest()).getBytes(StandardCharsets.UTF_8));
+            writeEntry(
+                    zos,
+                    ENTRY_MANIFEST,
+                    serializeManifestJson(bundle.manifest()).getBytes(StandardCharsets.UTF_8));
             writeEntry(zos, ENTRY_U_FRAME, bundle.frameUniforms());
             writeEntry(zos, ENTRY_U_SHADING, bundle.shadingUniforms());
             writeEntry(zos, ENTRY_U_SKY, bundle.skyCloudUniforms());
@@ -277,7 +399,10 @@ public final class ReproBundleCodec {
         }
     }
 
-    /** Reads and decodes a {@code .voxelc-repro} ZIP archive back into {@link ReproBundle.ReproBundleData}. */
+    /**
+     * Reads and decodes a {@code .voxelc-repro} ZIP archive back into {@link
+     * ReproBundle.ReproBundleData}.
+     */
     public static ReproBundle.ReproBundleData readArchive(Path archivePath) throws IOException {
         Objects.requireNonNull(archivePath, "archivePath");
         Map<String, byte[]> entries = new LinkedHashMap<>();
@@ -291,7 +416,8 @@ public final class ReproBundleCodec {
                         || name.contains("/")
                         || name.contains("\\")
                         || !ALLOWED_ENTRIES.contains(name)) {
-                    throw new IOException("Disallowed or unknown entry in .voxelc-repro archive: " + name);
+                    throw new IOException(
+                            "Disallowed or unknown entry in .voxelc-repro archive: " + name);
                 }
                 if (entries.containsKey(name)) {
                     throw new IOException("Duplicate entry in .voxelc-repro archive: " + name);
@@ -304,21 +430,30 @@ public final class ReproBundleCodec {
             }
         }
         byte[] manifestBytes = requireEntry(entries, ENTRY_MANIFEST);
-        ReproBundle.Manifest manifest = parseManifestJson(new String(manifestBytes, StandardCharsets.UTF_8));
+        ReproBundle.Manifest manifest =
+                parseManifestJson(new String(manifestBytes, StandardCharsets.UTF_8));
         byte[] uFrame = requireEntry(entries, ENTRY_U_FRAME);
         byte[] uShading = requireEntry(entries, ENTRY_U_SHADING);
-        byte[] uSky = entries.getOrDefault(ENTRY_U_SKY, new byte[SkyAndCloudUniformsLayout.BYTE_SIZE]);
-        List<ReproBundle.SectionSlice> sections = readSections(requireEntry(entries, ENTRY_SECTIONS));
-        List<MaterialEntryLayout.MaterialEntry> materials = readMaterials(requireEntry(entries, ENTRY_MATERIALS));
-        List<MaterialVariantLayout.MaterialVariant> variants = readVariants(requireEntry(entries, ENTRY_VARIANTS));
-        List<MacroMaskHeaderLayout.MacroMaskEntry> masks = readCutoutMasks(requireEntry(entries, ENTRY_CUTOUT_MASKS));
-        List<GeneralQuadLayout.GeneralQuad> dynQuads = readGeneralQuads(requireEntry(entries, ENTRY_DYNAMIC_QUADS));
+        byte[] uSky =
+                entries.getOrDefault(ENTRY_U_SKY, new byte[SkyAndCloudUniformsLayout.BYTE_SIZE]);
+        List<ReproBundle.SectionSlice> sections =
+                readSections(requireEntry(entries, ENTRY_SECTIONS));
+        List<MaterialEntryLayout.MaterialEntry> materials =
+                readMaterials(requireEntry(entries, ENTRY_MATERIALS));
+        List<MaterialVariantLayout.MaterialVariant> variants =
+                readVariants(requireEntry(entries, ENTRY_VARIANTS));
+        List<MacroMaskHeaderLayout.MacroMaskEntry> masks =
+                readCutoutMasks(requireEntry(entries, ENTRY_CUTOUT_MASKS));
+        List<GeneralQuadLayout.GeneralQuad> dynQuads =
+                readGeneralQuads(requireEntry(entries, ENTRY_DYNAMIC_QUADS));
         byte[] atlas = entries.getOrDefault(ENTRY_ATLAS_RGBA, new byte[0]);
         return new ReproBundle.ReproBundleData(
-                manifest, uFrame, uShading, uSky, sections, materials, variants, masks, dynQuads, atlas);
+                manifest, uFrame, uShading, uSky, sections, materials, variants, masks, dynQuads,
+                atlas);
     }
 
-    private static byte[] readBoundedEntry(ZipInputStream zis, int maxBytes, String entryName) throws IOException {
+    private static byte[] readBoundedEntry(ZipInputStream zis, int maxBytes, String entryName)
+            throws IOException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         byte[] buf = new byte[8192];
         int total = 0;
@@ -328,7 +463,12 @@ public final class ReproBundleCodec {
                 continue;
             }
             if (total + n > maxBytes) {
-                throw new IOException("Entry '" + entryName + "' exceeds uncompressed safety budget (" + maxBytes + " B)");
+                throw new IOException(
+                        "Entry '"
+                                + entryName
+                                + "' exceeds uncompressed safety budget ("
+                                + maxBytes
+                                + " B)");
             }
             baos.write(buf, 0, n);
             total += n;
@@ -348,8 +488,8 @@ public final class ReproBundleCodec {
         if (existing != null) {
             return existing;
         }
-        MaterialEntryLayout.MaterialEntry orig = raw.materialsById() != null
-                ? raw.materialsById().get(origMatId) : null;
+        MaterialEntryLayout.MaterialEntry orig =
+                raw.materialsById() != null ? raw.materialsById().get(origMatId) : null;
         if (orig == null) {
             matRemap.put(origMatId, 0);
             return 0;
@@ -357,32 +497,58 @@ public final class ReproBundleCodec {
         int newVarOffset = denseVariants.size();
         int count = Math.max(0, orig.variantCount());
         for (int i = 0; i < count; i++) {
-            MaterialVariantLayout.MaterialVariant v = raw.variantsByIndex() != null
-                    ? raw.variantsByIndex().get(orig.variantOffset() + i) : null;
+            MaterialVariantLayout.MaterialVariant v =
+                    raw.variantsByIndex() != null
+                            ? raw.variantsByIndex().get(orig.variantOffset() + i)
+                            : null;
             if (v != null) {
-                denseVariants.add(new MaterialVariantLayout.MaterialVariant(
-                        v.uvMinU(), v.uvMinV(), v.uvMaxU(), v.uvMaxV(),
-                        v.uvTransform(), PackedTextureHandle.blockAtlas()));
+                denseVariants.add(
+                        new MaterialVariantLayout.MaterialVariant(
+                                v.uvMinU(),
+                                v.uvMinV(),
+                                v.uvMaxU(),
+                                v.uvMaxV(),
+                                v.uvTransform(),
+                                PackedTextureHandle.blockAtlas()));
             } else {
-                // Preserve variant slot indexing within [variantOffset, variantOffset + variantCount).
-                denseVariants.add(new MaterialVariantLayout.MaterialVariant(
-                        0.0f, 0.0f, 1.0f, 1.0f, 0, PackedTextureHandle.blockAtlas()));
+                // Preserve variant slot indexing within [variantOffset, variantOffset +
+                // variantCount).
+                denseVariants.add(
+                        new MaterialVariantLayout.MaterialVariant(
+                                0.0f, 0.0f, 1.0f, 1.0f, 0, PackedTextureHandle.blockAtlas()));
             }
         }
         int origMaskId = (orig.animAndMacroId() >>> 16) & 0xFFFF;
         int newMaskId = remapMaskId(origMaskId, raw, maskRemap, denseMasks);
-        // Clear low 16-bit animSlot (DYNAMIC_ANIM_FRAME is not serialized in repro bundles) to avoid GPU OOB reads.
+        // Clear low 16-bit animSlot (DYNAMIC_ANIM_FRAME is not serialized in repro bundles) to
+        // avoid GPU OOB reads.
         int newAnimAndMacro = (newMaskId & 0xFFFF) << 16;
         int newMatId = denseMaterials.size();
         // Reserve slot before recursive overlayMatId remap to avoid cycles
         matRemap.put(origMatId, newMatId);
         denseMaterials.add(defaultSentinelMaterial());
-        int remappedOverlay = orig.overlayMatId() > 0
-                ? remapMaterial(orig.overlayMatId(), raw, matRemap, maskRemap, denseMaterials, denseVariants, denseMasks)
-                : 0;
-        denseMaterials.set(newMatId, new MaterialEntryLayout.MaterialEntry(
-                newVarOffset, count, orig.tintType(), orig.flags(), remappedOverlay,
-                PackedTextureHandle.blockAtlas(), PackedTextureHandle.alphaNone(), newAnimAndMacro));
+        int remappedOverlay =
+                orig.overlayMatId() > 0
+                        ? remapMaterial(
+                                orig.overlayMatId(),
+                                raw,
+                                matRemap,
+                                maskRemap,
+                                denseMaterials,
+                                denseVariants,
+                                denseMasks)
+                        : 0;
+        denseMaterials.set(
+                newMatId,
+                new MaterialEntryLayout.MaterialEntry(
+                        newVarOffset,
+                        count,
+                        orig.tintType(),
+                        orig.flags(),
+                        remappedOverlay,
+                        PackedTextureHandle.blockAtlas(),
+                        PackedTextureHandle.alphaNone(),
+                        newAnimAndMacro));
         return newMatId;
     }
 
@@ -399,9 +565,18 @@ public final class ReproBundleCodec {
             return gq;
         }
         int origMatId = (meta >>> GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT) & 0xFFFF;
-        int newMatId = remapMaterial(origMatId, raw, matRemap, maskRemap,
-                denseMaterials, denseVariants, denseMasks);
-        int newMeta = (meta & 0xFFFF) | ((newMatId & 0xFFFF) << GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT);
+        int newMatId =
+                remapMaterial(
+                        origMatId,
+                        raw,
+                        matRemap,
+                        maskRemap,
+                        denseMaterials,
+                        denseVariants,
+                        denseMasks);
+        int newMeta =
+                (meta & 0xFFFF)
+                        | ((newMatId & 0xFFFF) << GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT);
         int newPackedLight = gq.packedLight();
         if ((meta & 0x3) == GeneralQuadLayout.LAYER_CUTOUT
                 && (meta & GeneralQuadLayout.META_HAS_BAKED_VERTEX_LIGHT) != 0) {
@@ -410,11 +585,26 @@ public final class ReproBundleCodec {
             newPackedLight = (newPackedLight & 0xFFFF0000) | (remappedQuadMaskId & 0xFFFF);
         }
         return new GeneralQuadLayout.GeneralQuad(
-                gq.originX(), gq.originY(), gq.originZ(), newMeta,
-                gq.edgeUX(), gq.edgeUY(), gq.edgeUZ(), gq.packedColor(),
-                gq.edgeVX(), gq.edgeVY(), gq.edgeVZ(), newPackedLight,
-                gq.uvOriginU(), gq.uvOriginV(), gq.uvAxisUU(), gq.uvAxisUV(),
-                gq.uvAxisVU(), gq.uvAxisVV(), gq.bakedShadeOrAux(), gq.auxFlags());
+                gq.originX(),
+                gq.originY(),
+                gq.originZ(),
+                newMeta,
+                gq.edgeUX(),
+                gq.edgeUY(),
+                gq.edgeUZ(),
+                gq.packedColor(),
+                gq.edgeVX(),
+                gq.edgeVY(),
+                gq.edgeVZ(),
+                newPackedLight,
+                gq.uvOriginU(),
+                gq.uvOriginV(),
+                gq.uvAxisUU(),
+                gq.uvAxisUV(),
+                gq.uvAxisVU(),
+                gq.uvAxisVV(),
+                gq.bakedShadeOrAux(),
+                gq.auxFlags());
     }
 
     private static int remapMaskId(
@@ -422,7 +612,9 @@ public final class ReproBundleCodec {
             RawCaptureInput raw,
             Map<Integer, Integer> maskRemap,
             List<MacroMaskHeaderLayout.MacroMaskEntry> denseMasks) {
-        if (origMaskId <= 0 || raw.cutoutMasksById() == null || !raw.cutoutMasksById().containsKey(origMaskId)) {
+        if (origMaskId <= 0
+                || raw.cutoutMasksById() == null
+                || !raw.cutoutMasksById().containsKey(origMaskId)) {
             return 0;
         }
         Integer existingMask = maskRemap.get(origMaskId);
@@ -434,8 +626,12 @@ public final class ReproBundleCodec {
         for (MacroMaskHeaderLayout.MacroMaskEntry e : denseMasks) {
             nextWordOffset += e.wordCount();
         }
-        MacroMaskHeaderLayout.MacroMaskHeader rebasedHeader = new MacroMaskHeaderLayout.MacroMaskHeader(
-                nextWordOffset, src.header().gridW(), src.header().gridH(), src.header().maxMipThreshold());
+        MacroMaskHeaderLayout.MacroMaskHeader rebasedHeader =
+                new MacroMaskHeaderLayout.MacroMaskHeader(
+                        nextWordOffset,
+                        src.header().gridW(),
+                        src.header().gridH(),
+                        src.header().maxMipThreshold());
         denseMasks.add(new MacroMaskHeaderLayout.MacroMaskEntry(rebasedHeader, src.words()));
         int newMaskId = denseMasks.size(); // 1-based macroMaskId
         maskRemap.put(origMaskId, newMaskId);
@@ -444,21 +640,30 @@ public final class ReproBundleCodec {
 
     private static MaterialEntryLayout.MaterialEntry defaultSentinelMaterial() {
         return new MaterialEntryLayout.MaterialEntry(
-                0, 0, MaterialEntryLayout.TINT_NONE, 0, 0,
-                PackedTextureHandle.blockAtlas(), PackedTextureHandle.alphaNone(), 0);
+                0,
+                0,
+                MaterialEntryLayout.TINT_NONE,
+                0,
+                0,
+                PackedTextureHandle.blockAtlas(),
+                PackedTextureHandle.alphaNone(),
+                0);
     }
 
-    private static void writeEntry(ZipOutputStream zos, String name, byte[] data) throws IOException {
+    private static void writeEntry(ZipOutputStream zos, String name, byte[] data)
+            throws IOException {
         zos.putNextEntry(new ZipEntry(name));
         zos.write(data);
         zos.closeEntry();
     }
 
-    private static void writeSectionsEntry(ZipOutputStream zos, List<ReproBundle.SectionSlice> sections) throws IOException {
+    private static void writeSectionsEntry(
+            ZipOutputStream zos, List<ReproBundle.SectionSlice> sections) throws IOException {
         zos.putNextEntry(new ZipEntry(ENTRY_SECTIONS));
         DataOutputStream dos = new DataOutputStream(zos);
         dos.writeInt(sections.size());
-        ByteBuffer gqBuf = ByteBuffer.allocate(GeneralQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer gqBuf =
+                ByteBuffer.allocate(GeneralQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         for (ReproBundle.SectionSlice s : sections) {
             dos.writeInt(s.compactedSlot());
             dos.writeInt(s.originalOwnerSlot());
@@ -494,7 +699,8 @@ public final class ReproBundleCodec {
     private static List<ReproBundle.SectionSlice> readSections(byte[] bytes) throws IOException {
         ByteArrayInputStream bais = new ByteArrayInputStream(bytes);
         DataInputStream dis = new DataInputStream(bais);
-        int count = validateCount(dis.readInt(), MAX_SECTION_COUNT, bais.available(), 48L, "sections");
+        int count =
+                validateCount(dis.readInt(), MAX_SECTION_COUNT, bais.available(), 48L, "sections");
         List<ReproBundle.SectionSlice> out = new ArrayList<>(count);
         byte[] gqRaw = new byte[GeneralQuadLayout.BYTE_SIZE];
         ByteBuffer gqBuf = ByteBuffer.wrap(gqRaw).order(ByteOrder.LITTLE_ENDIAN);
@@ -507,20 +713,32 @@ public final class ReproBundleCodec {
             int lodAndFlags = dis.readInt();
             int bLow = dis.readInt();
             int bHigh = dis.readInt();
-            int vqCount = validateCount(dis.readInt(), MAX_ELEMENT_COUNT, bais.available(), 8L, "voxelQuads");
+            int vqCount =
+                    validateCount(
+                            dis.readInt(), MAX_ELEMENT_COUNT, bais.available(), 8L, "voxelQuads");
             List<QuadData> vqs = new ArrayList<>(vqCount);
             for (int j = 0; j < vqCount; j++) {
                 vqs.add(QuadData.unpack(dis.readInt(), dis.readInt()));
             }
-            int gqCount = validateCount(
-                    dis.readInt(), MAX_ELEMENT_COUNT, bais.available(), GeneralQuadLayout.BYTE_SIZE, "generalQuads");
+            int gqCount =
+                    validateCount(
+                            dis.readInt(),
+                            MAX_ELEMENT_COUNT,
+                            bais.available(),
+                            GeneralQuadLayout.BYTE_SIZE,
+                            "generalQuads");
             List<GeneralQuadLayout.GeneralQuad> gqs = new ArrayList<>(gqCount);
             for (int j = 0; j < gqCount; j++) {
                 dis.readFully(gqRaw);
                 gqs.add(GeneralQuadLayout.readFrom(gqBuf, 0));
             }
-            int lgLen = validateCount(
-                    dis.readInt(), SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION, bais.available(), 1L, "lightGrid");
+            int lgLen =
+                    validateCount(
+                            dis.readInt(),
+                            SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION,
+                            bais.available(),
+                            1L,
+                            "lightGrid");
             byte[] lg = new byte[lgLen];
             dis.readFully(lg);
             int bpLen = validateCount(dis.readInt(), 1024, bais.available(), 4L, "biomePalette");
@@ -528,13 +746,26 @@ public final class ReproBundleCodec {
             for (int j = 0; j < bpLen; j++) {
                 bp[j] = dis.readInt();
             }
-            out.add(new ReproBundle.SectionSlice(
-                    compactedSlot, origSlot, sx, sy, sz, lodAndFlags, bLow, bHigh, vqs, gqs, lg, bp));
+            out.add(
+                    new ReproBundle.SectionSlice(
+                            compactedSlot,
+                            origSlot,
+                            sx,
+                            sy,
+                            sz,
+                            lodAndFlags,
+                            bLow,
+                            bHigh,
+                            vqs,
+                            gqs,
+                            lg,
+                            bp));
         }
         return out;
     }
 
-    private static int validateCount(int count, int maxCap, int remainingBytes, long minElemBytes, String field)
+    private static int validateCount(
+            int count, int maxCap, int remainingBytes, long minElemBytes, String field)
             throws IOException {
         if (count < 0 || count > maxCap || (long) count * minElemBytes > remainingBytes) {
             throw new IOException("Invalid or truncated count for '" + field + "': " + count);
@@ -542,19 +773,25 @@ public final class ReproBundleCodec {
         return count;
     }
 
-    private static int readValidatedBufferCount(byte[] bytes, int elemBytes, String entry) throws IOException {
+    private static int readValidatedBufferCount(byte[] bytes, int elemBytes, String entry)
+            throws IOException {
         if (bytes.length < 4) {
             throw new IOException("Truncated .voxelc-repro entry " + entry + " (< 4 bytes)");
         }
         int count = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(0);
-        if (count < 0 || count > MAX_ELEMENT_COUNT || 4L + (long) count * elemBytes > bytes.length) {
+        if (count < 0
+                || count > MAX_ELEMENT_COUNT
+                || 4L + (long) count * elemBytes > bytes.length) {
             throw new IOException("Invalid or truncated element count in " + entry + ": " + count);
         }
         return count;
     }
 
-    private static void writeMaterialsEntry(ZipOutputStream zos, List<MaterialEntryLayout.MaterialEntry> mats) throws IOException {
-        ByteBuffer buf = ByteBuffer.allocate(4 + mats.size() * MaterialEntryLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    private static void writeMaterialsEntry(
+            ZipOutputStream zos, List<MaterialEntryLayout.MaterialEntry> mats) throws IOException {
+        ByteBuffer buf =
+                ByteBuffer.allocate(4 + mats.size() * MaterialEntryLayout.BYTE_SIZE)
+                        .order(ByteOrder.LITTLE_ENDIAN);
         buf.putInt(0, mats.size());
         for (int i = 0; i < mats.size(); i++) {
             MaterialEntryLayout.writeTo(mats.get(i), buf, 4 + i * MaterialEntryLayout.BYTE_SIZE);
@@ -562,7 +799,8 @@ public final class ReproBundleCodec {
         writeEntry(zos, ENTRY_MATERIALS, buf.array());
     }
 
-    private static List<MaterialEntryLayout.MaterialEntry> readMaterials(byte[] bytes) throws IOException {
+    private static List<MaterialEntryLayout.MaterialEntry> readMaterials(byte[] bytes)
+            throws IOException {
         int count = readValidatedBufferCount(bytes, MaterialEntryLayout.BYTE_SIZE, ENTRY_MATERIALS);
         ByteBuffer buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
         List<MaterialEntryLayout.MaterialEntry> out = new ArrayList<>(count);
@@ -572,17 +810,24 @@ public final class ReproBundleCodec {
         return out;
     }
 
-    private static void writeVariantsEntry(ZipOutputStream zos, List<MaterialVariantLayout.MaterialVariant> vars) throws IOException {
-        ByteBuffer buf = ByteBuffer.allocate(4 + vars.size() * MaterialVariantLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    private static void writeVariantsEntry(
+            ZipOutputStream zos, List<MaterialVariantLayout.MaterialVariant> vars)
+            throws IOException {
+        ByteBuffer buf =
+                ByteBuffer.allocate(4 + vars.size() * MaterialVariantLayout.BYTE_SIZE)
+                        .order(ByteOrder.LITTLE_ENDIAN);
         buf.putInt(0, vars.size());
         for (int i = 0; i < vars.size(); i++) {
-            MaterialVariantLayout.writeTo(vars.get(i), buf, 4 + i * MaterialVariantLayout.BYTE_SIZE);
+            MaterialVariantLayout.writeTo(
+                    vars.get(i), buf, 4 + i * MaterialVariantLayout.BYTE_SIZE);
         }
         writeEntry(zos, ENTRY_VARIANTS, buf.array());
     }
 
-    private static List<MaterialVariantLayout.MaterialVariant> readVariants(byte[] bytes) throws IOException {
-        int count = readValidatedBufferCount(bytes, MaterialVariantLayout.BYTE_SIZE, ENTRY_VARIANTS);
+    private static List<MaterialVariantLayout.MaterialVariant> readVariants(byte[] bytes)
+            throws IOException {
+        int count =
+                readValidatedBufferCount(bytes, MaterialVariantLayout.BYTE_SIZE, ENTRY_VARIANTS);
         ByteBuffer buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
         List<MaterialVariantLayout.MaterialVariant> out = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
@@ -592,7 +837,8 @@ public final class ReproBundleCodec {
     }
 
     private static void writeCutoutMasksEntry(
-            ZipOutputStream zos, List<MacroMaskHeaderLayout.MacroMaskEntry> masks) throws IOException {
+            ZipOutputStream zos, List<MacroMaskHeaderLayout.MacroMaskEntry> masks)
+            throws IOException {
         int totalBytes = 4;
         for (MacroMaskHeaderLayout.MacroMaskEntry m : masks) {
             totalBytes += MacroMaskHeaderLayout.BYTE_SIZE + 4 + m.wordCount() * 4;
@@ -614,8 +860,11 @@ public final class ReproBundleCodec {
         writeEntry(zos, ENTRY_CUTOUT_MASKS, buf.array());
     }
 
-    private static List<MacroMaskHeaderLayout.MacroMaskEntry> readCutoutMasks(byte[] bytes) throws IOException {
-        int count = readValidatedBufferCount(bytes, MacroMaskHeaderLayout.BYTE_SIZE + 4, ENTRY_CUTOUT_MASKS);
+    private static List<MacroMaskHeaderLayout.MacroMaskEntry> readCutoutMasks(byte[] bytes)
+            throws IOException {
+        int count =
+                readValidatedBufferCount(
+                        bytes, MacroMaskHeaderLayout.BYTE_SIZE + 4, ENTRY_CUTOUT_MASKS);
         ByteBuffer buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
         List<MacroMaskHeaderLayout.MacroMaskEntry> out = new ArrayList<>(count);
         int cursor = 4;
@@ -623,12 +872,16 @@ public final class ReproBundleCodec {
             if (cursor + MacroMaskHeaderLayout.BYTE_SIZE + 4 > bytes.length) {
                 throw new IOException("Truncated macro mask header in " + ENTRY_CUTOUT_MASKS);
             }
-            MacroMaskHeaderLayout.MacroMaskHeader header = MacroMaskHeaderLayout.readFrom(buf, cursor);
+            MacroMaskHeaderLayout.MacroMaskHeader header =
+                    MacroMaskHeaderLayout.readFrom(buf, cursor);
             cursor += MacroMaskHeaderLayout.BYTE_SIZE;
             int wordCount = buf.getInt(cursor);
             cursor += 4;
-            if (wordCount != header.wordCount() || wordCount < 0 || cursor + (long) wordCount * 4L > bytes.length) {
-                throw new IOException("Invalid macro mask wordCount in " + ENTRY_CUTOUT_MASKS + ": " + wordCount);
+            if (wordCount != header.wordCount()
+                    || wordCount < 0
+                    || cursor + (long) wordCount * 4L > bytes.length) {
+                throw new IOException(
+                        "Invalid macro mask wordCount in " + ENTRY_CUTOUT_MASKS + ": " + wordCount);
             }
             int[] words = new int[wordCount];
             for (int w = 0; w < wordCount; w++) {
@@ -641,8 +894,11 @@ public final class ReproBundleCodec {
     }
 
     private static void writeGeneralQuadsEntry(
-            ZipOutputStream zos, String name, List<GeneralQuadLayout.GeneralQuad> quads) throws IOException {
-        ByteBuffer buf = ByteBuffer.allocate(4 + quads.size() * GeneralQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+            ZipOutputStream zos, String name, List<GeneralQuadLayout.GeneralQuad> quads)
+            throws IOException {
+        ByteBuffer buf =
+                ByteBuffer.allocate(4 + quads.size() * GeneralQuadLayout.BYTE_SIZE)
+                        .order(ByteOrder.LITTLE_ENDIAN);
         buf.putInt(0, quads.size());
         for (int i = 0; i < quads.size(); i++) {
             GeneralQuadLayout.writeTo(quads.get(i), buf, 4 + i * GeneralQuadLayout.BYTE_SIZE);
@@ -650,8 +906,10 @@ public final class ReproBundleCodec {
         writeEntry(zos, name, buf.array());
     }
 
-    private static List<GeneralQuadLayout.GeneralQuad> readGeneralQuads(byte[] bytes) throws IOException {
-        int count = readValidatedBufferCount(bytes, GeneralQuadLayout.BYTE_SIZE, ENTRY_DYNAMIC_QUADS);
+    private static List<GeneralQuadLayout.GeneralQuad> readGeneralQuads(byte[] bytes)
+            throws IOException {
+        int count =
+                readValidatedBufferCount(bytes, GeneralQuadLayout.BYTE_SIZE, ENTRY_DYNAMIC_QUADS);
         ByteBuffer buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
         List<GeneralQuadLayout.GeneralQuad> out = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
@@ -670,35 +928,36 @@ public final class ReproBundleCodec {
 
     private static String serializeManifestJson(ReproBundle.Manifest m) {
         return """
-                {
-                  "formatVersion": %d,
-                  "label": "%s",
-                  "textureMode": "%s",
-                  "hiZInitMode": "%s",
-                  "viewportWidth": %d,
-                  "viewportHeight": %d,
-                  "sectionCount": %d,
-                  "materialCount": %d,
-                  "variantCount": %d,
-                  "cutoutMaskCount": %d,
-                  "dynamicQuadCount": %d,
-                  "atlasWidth": %d,
-                  "atlasHeight": %d
-                }
-                """.formatted(
-                m.formatVersion(),
-                escapeJsonString(m.label()),
-                m.textureMode().name(),
-                m.hiZInitMode().name(),
-                m.viewportWidth(),
-                m.viewportHeight(),
-                m.sectionCount(),
-                m.materialCount(),
-                m.variantCount(),
-                m.cutoutMaskCount(),
-                m.dynamicQuadCount(),
-                m.atlasWidth(),
-                m.atlasHeight());
+        {
+          "formatVersion": %d,
+          "label": "%s",
+          "textureMode": "%s",
+          "hiZInitMode": "%s",
+          "viewportWidth": %d,
+          "viewportHeight": %d,
+          "sectionCount": %d,
+          "materialCount": %d,
+          "variantCount": %d,
+          "cutoutMaskCount": %d,
+          "dynamicQuadCount": %d,
+          "atlasWidth": %d,
+          "atlasHeight": %d
+        }
+        """
+                .formatted(
+                        m.formatVersion(),
+                        escapeJsonString(m.label()),
+                        m.textureMode().name(),
+                        m.hiZInitMode().name(),
+                        m.viewportWidth(),
+                        m.viewportHeight(),
+                        m.sectionCount(),
+                        m.materialCount(),
+                        m.variantCount(),
+                        m.cutoutMaskCount(),
+                        m.dynamicQuadCount(),
+                        m.atlasWidth(),
+                        m.atlasHeight());
     }
 
     private static ReproBundle.Manifest parseManifestJson(String json) throws IOException {
@@ -710,16 +969,32 @@ public final class ReproBundleCodec {
         int vpH = jsonInt(json, "viewportHeight", 0);
         int atlasW = jsonInt(json, "atlasWidth", 0);
         int atlasH = jsonInt(json, "atlasHeight", 0);
-        if (vpW <= 0 || vpH <= 0 || vpW > MAX_DIMENSION || vpH > MAX_DIMENSION
-                || atlasW <= 0 || atlasH <= 0 || atlasW > MAX_DIMENSION || atlasH > MAX_DIMENSION) {
-            throw new IOException("Invalid manifest dimensions: viewport=" + vpW + "x" + vpH
-                    + ", atlas=" + atlasW + "x" + atlasH);
+        if (vpW <= 0
+                || vpH <= 0
+                || vpW > MAX_DIMENSION
+                || vpH > MAX_DIMENSION
+                || atlasW <= 0
+                || atlasH <= 0
+                || atlasW > MAX_DIMENSION
+                || atlasH > MAX_DIMENSION) {
+            throw new IOException(
+                    "Invalid manifest dimensions: viewport="
+                            + vpW
+                            + "x"
+                            + vpH
+                            + ", atlas="
+                            + atlasW
+                            + "x"
+                            + atlasH);
         }
         ReproBundle.TextureMode textureMode;
         ReproBundle.HiZInitMode hiZMode;
         try {
-            textureMode = ReproBundle.TextureMode.valueOf(jsonString(json, "textureMode", "SCRUBBED_CI"));
-            hiZMode = ReproBundle.HiZInitMode.valueOf(jsonString(json, "hiZInitMode", "SINGLE_FRAME_HIZ0"));
+            textureMode =
+                    ReproBundle.TextureMode.valueOf(jsonString(json, "textureMode", "SCRUBBED_CI"));
+            hiZMode =
+                    ReproBundle.HiZInitMode.valueOf(
+                            jsonString(json, "hiZInitMode", "SINGLE_FRAME_HIZ0"));
         } catch (IllegalArgumentException ex) {
             throw new IOException("Invalid manifest enum value: " + ex.getMessage(), ex);
         }
@@ -752,7 +1027,8 @@ public final class ReproBundleCodec {
     }
 
     private static String jsonString(String json, String key, String def) {
-        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(json);
+        Matcher m =
+                Pattern.compile("\"" + key + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(json);
         return m.find() ? unescapeJsonString(m.group(1)) : def;
     }
 

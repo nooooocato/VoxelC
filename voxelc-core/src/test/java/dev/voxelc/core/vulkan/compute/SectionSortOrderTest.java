@@ -1,15 +1,15 @@
 package dev.voxelc.core.vulkan.compute;
 
-import dev.voxelc.core.layout.PrimId;
-import java.util.ArrayList;
-import java.util.List;
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.voxelc.core.layout.PrimId;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
 
 class SectionSortOrderTest {
 
@@ -29,20 +29,26 @@ class SectionSortOrderTest {
         SectionSortOrder.ResidentSectionSource source = arraySource(active, sx, sy, sz);
         List<Integer> uploadedSlots = new ArrayList<>();
 
-        boolean ran = sortOrder.updateAndUpload(
-                77L, 8.0, 8.0, 8.0, 5, source, false,
-                (dstBuf, dstOff, chunk) -> {
-                    assertEquals(77L, dstBuf);
-                    assertEquals(0L, dstOff);
-                    assertEquals(20, chunk.remaining());
-                    for (int i = 0; i < 5; i++) {
-                        uploadedSlots.add(chunk.getInt(i * 4));
-                    }
-                }
-        );
+        boolean ran =
+                sortOrder.updateAndUpload(
+                        77L,
+                        8.0,
+                        8.0,
+                        8.0,
+                        5,
+                        source,
+                        false,
+                        (dstBuf, dstOff, chunk) -> {
+                            assertEquals(77L, dstBuf);
+                            assertEquals(0L, dstOff);
+                            assertEquals(20, chunk.remaining());
+                            for (int i = 0; i < 5; i++) {
+                                uploadedSlots.add(chunk.getInt(i * 4));
+                            }
+                        });
 
         assertTrue(ran);
-        assertArrayEquals(new int[]{4, 2, 3, 1, 0}, sortOrder.sortedSlotsSnapshot());
+        assertArrayEquals(new int[] {4, 2, 3, 1, 0}, sortOrder.sortedSlotsSnapshot());
         assertEquals(List.of(4, 2, 3, 1, 0), uploadedSlots);
     }
 
@@ -61,59 +67,72 @@ class SectionSortOrderTest {
         SectionSortOrder.ResidentSectionSource source = arraySource(active, sx, sy, sz);
 
         // Initial sort at (0, 0, 0) with 300 slots
-        assertTrue(sortOrder.updateAndUpload(1L, 0.0, 0.0, 0.0, 300, source, false, (_, _, _) -> { }));
+        assertTrue(
+                sortOrder.updateAndUpload(1L, 0.0, 0.0, 0.0, 300, source, false, (_, _, _) -> {}));
 
         // Move 15.9 blocks -> within 16-block hysteresis -> no re-sort
-        assertFalse(sortOrder.updateAndUpload(1L, 15.9, 0.0, 0.0, 300, source, false, (_, _, _) -> { }));
+        assertFalse(
+                sortOrder.updateAndUpload(1L, 15.9, 0.0, 0.0, 300, source, false, (_, _, _) -> {}));
 
         // Move 16.0 blocks -> triggers re-sort
-        assertTrue(sortOrder.updateAndUpload(1L, 16.0, 0.0, 0.0, 300, source, false, (_, _, _) -> { }));
+        assertTrue(
+                sortOrder.updateAndUpload(1L, 16.0, 0.0, 0.0, 300, source, false, (_, _, _) -> {}));
 
         // Shrink by 255 slots -> below 256 threshold -> no re-sort
-        assertFalse(sortOrder.updateAndUpload(1L, 16.0, 0.0, 0.0, 45, source, false, (_, _, _) -> { }));
+        assertFalse(
+                sortOrder.updateAndUpload(1L, 16.0, 0.0, 0.0, 45, source, false, (_, _, _) -> {}));
 
         // Shrink by 256 slots (from 300 to 44) -> triggers re-sort
-        assertTrue(sortOrder.updateAndUpload(1L, 16.0, 0.0, 0.0, 44, source, false, (_, _, _) -> { }));
+        assertTrue(
+                sortOrder.updateAndUpload(1L, 16.0, 0.0, 0.0, 44, source, false, (_, _, _) -> {}));
     }
 
     @Test
     void uploadsFull16384SlotsInFourIsolated16KiBMemoryStackChunksWithoutOverflow() {
         SectionSortOrder sortOrder = new SectionSortOrder();
         int fullCap = PrimId.MAX_RESIDENT_SECTIONS; // 16,384 slots = 64 KiB total
-        SectionSortOrder.ResidentSectionSource source = new SectionSortOrder.ResidentSectionSource() {
-            @Override
-            public boolean isActive(int slot) {
-                return true;
-            }
+        SectionSortOrder.ResidentSectionSource source =
+                new SectionSortOrder.ResidentSectionSource() {
+                    @Override
+                    public boolean isActive(int slot) {
+                        return true;
+                    }
 
-            @Override
-            public int sectionX(int slot) {
-                return fullCap - slot;
-            }
+                    @Override
+                    public int sectionX(int slot) {
+                        return fullCap - slot;
+                    }
 
-            @Override
-            public int sectionY(int slot) {
-                return 0;
-            }
+                    @Override
+                    public int sectionY(int slot) {
+                        return 0;
+                    }
 
-            @Override
-            public int sectionZ(int slot) {
-                return 0;
-            }
-        };
+                    @Override
+                    public int sectionZ(int slot) {
+                        return 0;
+                    }
+                };
 
         List<Long> offsets = new ArrayList<>();
         List<Integer> sizes = new ArrayList<>();
 
-        // Spec 5.3 regression: uploading 16,384 uint32s (64 KiB) in isolated 16 KiB MemoryStack frames
+        // Spec 5.3 regression: uploading 16,384 uint32s (64 KiB) in isolated 16 KiB MemoryStack
+        // frames
         // must never overflow the 64 KiB LWJGL MemoryStack!
-        boolean uploaded = sortOrder.updateAndUpload(
-                99L, 0.0, 0.0, 0.0, fullCap, source, true,
-                (_, dstOff, chunk) -> {
-                    offsets.add(dstOff);
-                    sizes.add(chunk.remaining());
-                }
-        );
+        boolean uploaded =
+                sortOrder.updateAndUpload(
+                        99L,
+                        0.0,
+                        0.0,
+                        0.0,
+                        fullCap,
+                        source,
+                        true,
+                        (_, dstOff, chunk) -> {
+                            offsets.add(dstOff);
+                            sizes.add(chunk.remaining());
+                        });
 
         assertTrue(uploaded);
         assertEquals(4, offsets.size());
@@ -128,9 +147,11 @@ class SectionSortOrderTest {
     @Test
     void rejectsActiveSlotBoundAboveClipmapSectionCeiling() {
         SectionSortOrder sortOrder = new SectionSortOrder();
-        assertThrows(IllegalArgumentException.class, () ->
-                sortOrder.needsResort(0.0, 0.0, 0.0, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS + 1, false)
-        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        sortOrder.needsResort(
+                                0.0, 0.0, 0.0, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS + 1, false));
     }
 
     @Test
@@ -146,14 +167,19 @@ class SectionSortOrderTest {
         List<Integer> sizes = new ArrayList<>();
         List<Integer> uploaded = new ArrayList<>();
 
-        int uploadedCount = sortOrder.uploadFilteredSlots(99L, filtered, count, (dstBuf, dstOff, chunk) -> {
-            assertEquals(99L, dstBuf);
-            offsets.add(dstOff);
-            sizes.add(chunk.remaining());
-            for (int i = 0; i < chunk.remaining() / Integer.BYTES; i++) {
-                uploaded.add(chunk.getInt(i * Integer.BYTES));
-            }
-        });
+        int uploadedCount =
+                sortOrder.uploadFilteredSlots(
+                        99L,
+                        filtered,
+                        count,
+                        (dstBuf, dstOff, chunk) -> {
+                            assertEquals(99L, dstBuf);
+                            offsets.add(dstOff);
+                            sizes.add(chunk.remaining());
+                            for (int i = 0; i < chunk.remaining() / Integer.BYTES; i++) {
+                                uploaded.add(chunk.getInt(i * Integer.BYTES));
+                            }
+                        });
 
         assertEquals(count, uploadedCount);
         assertEquals(count, sortOrder.sortedSlotCount());
@@ -165,15 +191,16 @@ class SectionSortOrderTest {
 
         // Zero count should emit zero chunks and reset sortedSlotCount to 0.
         List<Long> zeroOffsets = new ArrayList<>();
-        int zeroCount = sortOrder.uploadFilteredSlots(99L, filtered, 0, (dstBuf, dstOff, chunk) -> zeroOffsets.add(dstOff));
+        int zeroCount =
+                sortOrder.uploadFilteredSlots(
+                        99L, filtered, 0, (dstBuf, dstOff, chunk) -> zeroOffsets.add(dstOff));
         assertEquals(0, zeroCount);
         assertEquals(0, sortOrder.sortedSlotCount());
         assertTrue(zeroOffsets.isEmpty());
     }
 
     private static SectionSortOrder.ResidentSectionSource arraySource(
-            boolean[] active, int[] sx, int[] sy, int[] sz
-    ) {
+            boolean[] active, int[] sx, int[] sy, int[] sz) {
         return new SectionSortOrder.ResidentSectionSource() {
             @Override
             public boolean isActive(int slot) {

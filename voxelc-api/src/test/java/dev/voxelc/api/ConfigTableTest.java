@@ -1,16 +1,16 @@
 package dev.voxelc.api;
 
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.junit.jupiter.api.Test;
+
 /**
- * L0 unit tests for {@link ConfigKey} horizon/policy keys, {@link ReloadImpact#POLICY},
- * {@link ConfigTable#diffImpact(ConfigTable)}, and the {@code COUNT = 64} bitmask wrap fix.
+ * L0 unit tests for {@link ConfigKey} horizon/policy keys, {@link ReloadImpact#POLICY}, {@link
+ * ConfigTable#diffImpact(ConfigTable)}, and the {@code COUNT = 64} bitmask wrap fix.
  */
 final class ConfigTableTest {
 
@@ -23,16 +23,19 @@ final class ConfigTableTest {
         assertEquals(ReloadImpact.POLICY, ConfigKey.LOD_PRESET.impact());
         assertEquals(ReloadImpact.POLICY, ConfigKey.HORIZON_BACKEND_MODE.impact());
 
-        assertNull(ConfigKey.byApiKey("horizonPrefetchLookAheadChunks"),
+        assertNull(
+                ConfigKey.byApiKey("horizonPrefetchLookAheadChunks"),
                 "Zero-caller HORIZON_PREFETCH_LOOKAHEAD_CHUNKS bonsai key must remain removed");
-        assertNull(ConfigKey.byJsonPath("lod.horizonPrefetchLookAheadChunks"),
+        assertNull(
+                ConfigKey.byJsonPath("lod.horizonPrefetchLookAheadChunks"),
                 "Removed horizonPrefetchLookAheadChunks jsonPath must remain absent");
 
         assertEquals(ConfigKey.Kind.INT, ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.kind());
         assertEquals("lodFine1mDiskCapMib", ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.apiKey());
         assertEquals("lod.fine1mDiskCapMib", ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.jsonPath());
         assertEquals(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, ConfigKey.byApiKey("lodFine1mDiskCapMib"));
-        assertEquals(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, ConfigKey.byJsonPath("lod.fine1mDiskCapMib"));
+        assertEquals(
+                ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, ConfigKey.byJsonPath("lod.fine1mDiskCapMib"));
         assertEquals(256, ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.defaultInt());
         assertEquals(128, ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.minBits());
         assertEquals(4096, ConfigKey.LOD_FINE_1M_DISK_CAP_MIB.maxBits());
@@ -48,7 +51,9 @@ final class ConfigTableTest {
 
         edited.setInt(ConfigKey.HORIZON_MAX_DISTANCE, 512, ConfigKey.LAYER_SESSION);
         assertEquals(ReloadImpact.POLICY, base.diffImpact(edited));
-        assertEquals(128, edited.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE),
+        assertEquals(
+                128,
+                edited.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE),
                 "Changing HORIZON_MAX_DISTANCE must leave MAX_FRUSTUM_DISTANCE independent");
 
         edited.setInt(ConfigKey.LOD_PRESET, 3, ConfigKey.LAYER_SESSION);
@@ -59,9 +64,11 @@ final class ConfigTableTest {
         edited.setFloat(ConfigKey.SAMPLER_MIP_LOD_BIAS, -0.5f, ConfigKey.LAYER_SESSION);
         assertEquals(ReloadImpact.SAMPLER, base.diffImpact(edited));
 
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(
+                IllegalArgumentException.class,
                 () -> edited.setInt(ConfigKey.HORIZON_MAX_DISTANCE, 1, ConfigKey.LAYER_SESSION));
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(
+                IllegalArgumentException.class,
                 () -> edited.setInt(ConfigKey.HORIZON_MAX_DISTANCE, 2049, ConfigKey.LAYER_SESSION));
 
         ConfigTable capEdited = base.copy();
@@ -70,10 +77,16 @@ final class ConfigTableTest {
         assertEquals(ReloadImpact.POLICY, base.diffImpact(capEdited));
         capEdited.setInt(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, 4096, ConfigKey.LAYER_SESSION);
         assertEquals(4096, capEdited.getInt(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB));
-        assertThrows(IllegalArgumentException.class,
-                () -> capEdited.setInt(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, 127, ConfigKey.LAYER_SESSION));
-        assertThrows(IllegalArgumentException.class,
-                () -> capEdited.setInt(ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, 4097, ConfigKey.LAYER_SESSION));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        capEdited.setInt(
+                                ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, 127, ConfigKey.LAYER_SESSION));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        capEdited.setInt(
+                                ConfigKey.LOD_FINE_1M_DISK_CAP_MIB, 4097, ConfigKey.LAYER_SESSION));
     }
 
     @Test

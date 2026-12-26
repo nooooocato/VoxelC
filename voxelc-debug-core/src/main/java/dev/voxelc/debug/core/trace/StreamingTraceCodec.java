@@ -13,16 +13,13 @@ import java.util.Objects;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
-/**
- * Compact GZIP-compressed binary codec for {@code .vctrace} v1 files (magic {@code "VCTR"}).
- */
+/** Compact GZIP-compressed binary codec for {@code .vctrace} v1 files (magic {@code "VCTR"}). */
 public final class StreamingTraceCodec {
 
     private static final int MAGIC = 0x5643_5452; // "VCTR"
     private static final int FORMAT_VERSION = 1;
 
-    private StreamingTraceCodec() {
-    }
+    private StreamingTraceCodec() {}
 
     /** Serializes {@code trace} to {@code path} using GZIP-compressed binary encoding. */
     public static void write(Path path, StreamingTrace trace) throws IOException {
@@ -32,8 +29,10 @@ public final class StreamingTraceCodec {
         if (normalized.getParent() != null) {
             Files.createDirectories(normalized.getParent());
         }
-        try (DataOutputStream out = new DataOutputStream(
-                new BufferedOutputStream(new GZIPOutputStream(Files.newOutputStream(normalized))))) {
+        try (DataOutputStream out =
+                new DataOutputStream(
+                        new BufferedOutputStream(
+                                new GZIPOutputStream(Files.newOutputStream(normalized))))) {
             out.writeInt(MAGIC);
             out.writeInt(FORMAT_VERSION);
             writeHeader(out, trace.header());
@@ -48,8 +47,9 @@ public final class StreamingTraceCodec {
     /** Deserializes a {@code .vctrace} v1 file from {@code path}. */
     public static StreamingTrace read(Path path) throws IOException {
         Objects.requireNonNull(path, "path");
-        try (DataInputStream in = new DataInputStream(
-                new BufferedInputStream(new GZIPInputStream(Files.newInputStream(path))))) {
+        try (DataInputStream in =
+                new DataInputStream(
+                        new BufferedInputStream(new GZIPInputStream(Files.newInputStream(path))))) {
             int magic = in.readInt();
             if (magic != MAGIC) {
                 throw new IOException("Invalid .vctrace magic: 0x" + Integer.toHexString(magic));
@@ -71,7 +71,8 @@ public final class StreamingTraceCodec {
         }
     }
 
-    private static void writeHeader(DataOutputStream out, StreamingTrace.TraceHeader h) throws IOException {
+    private static void writeHeader(DataOutputStream out, StreamingTrace.TraceHeader h)
+            throws IOException {
         out.writeUTF(h.scenarioName());
         out.writeLong(h.seed());
         out.writeInt(h.renderDistance());
@@ -96,7 +97,8 @@ public final class StreamingTraceCodec {
                 in.readInt());
     }
 
-    private static void writeTick(DataOutputStream out, StreamingTrace.TraceTick t) throws IOException {
+    private static void writeTick(DataOutputStream out, StreamingTrace.TraceTick t)
+            throws IOException {
         out.writeInt(t.tickIndex());
         out.writeDouble(t.camX());
         out.writeDouble(t.camY());
@@ -131,14 +133,22 @@ public final class StreamingTraceCodec {
         double dt = in.readDouble();
         int evCount = in.readInt();
         if (evCount < 0 || evCount > 250_000) {
-            throw new IOException("Invalid event count in .vctrace tick " + tickIdx + ": " + evCount);
+            throw new IOException(
+                    "Invalid event count in .vctrace tick " + tickIdx + ": " + evCount);
         }
         List<StreamingTrace.TraceEvent> events = new ArrayList<>(evCount);
         for (int i = 0; i < evCount; i++) {
-            events.add(new StreamingTrace.TraceEvent(
-                    in.readByte(), in.readInt(), in.readInt(), in.readInt(),
-                    in.readInt(), in.readInt(), in.readInt()));
+            events.add(
+                    new StreamingTrace.TraceEvent(
+                            in.readByte(),
+                            in.readInt(),
+                            in.readInt(),
+                            in.readInt(),
+                            in.readInt(),
+                            in.readInt(),
+                            in.readInt()));
         }
-        return new StreamingTrace.TraceTick(tickIdx, camX, camY, camZ, fwdX, fwdY, fwdZ, angVel, dt, events);
+        return new StreamingTrace.TraceTick(
+                tickIdx, camX, camY, camZ, fwdX, fwdY, fwdZ, angVel, dt, events);
     }
 }

@@ -10,9 +10,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Unified per-world-scope state container holding the lock-free primitive {@link PrimitiveLongObjectMap}
- * of {@link PyramidPageRecord} control blocks (one per {@code 256 m} page) plus the pre-packed
- * {@code LOD 2..4} super-node payload cache (zero {@link Long} autoboxing on Render-Thread reads).
+ * Unified per-world-scope state container holding the lock-free primitive {@link
+ * PrimitiveLongObjectMap} of {@link PyramidPageRecord} control blocks (one per {@code 256 m} page)
+ * plus the pre-packed {@code LOD 2..4} super-node payload cache (zero {@link Long} autoboxing on
+ * Render-Thread reads).
  */
 final class VclodRegionScopeState {
 
@@ -38,8 +39,7 @@ final class VclodRegionScopeState {
             Path cacheDir,
             long resourcePackHash,
             VclodCodec.MaterialKeyLookup keyLookup,
-            VclodCodec.MaterialIdResolver idResolver
-    ) {
+            VclodCodec.MaterialIdResolver idResolver) {
         this.scopeId = scopeId;
         this.cacheDir = cacheDir;
         this.resourcePackHash = resourcePackHash;

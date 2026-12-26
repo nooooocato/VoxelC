@@ -8,13 +8,14 @@ import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.lighting.LayerLightEventListener;
 
 /**
- * Per-frame Render-Thread open-addressed cache deduplicating {@link LayerLightEventListener#getDataLayerData}
- * and column light-readiness checks across all 27-neighbor snapshot captures in one frame.
+ * Per-frame Render-Thread open-addressed cache deduplicating {@link
+ * LayerLightEventListener#getDataLayerData} and column light-readiness checks across all
+ * 27-neighbor snapshot captures in one frame.
  *
  * <p>Eliminates 10×–25× redundant {@code SectionPos.of(...)} allocations and ScalableLux/Starlight
- * {@code SWMRNibbleArray.toVanillaNibble()} {@code byte[2048]} copies when capturing multiple vertical
- * sections or adjacent chunks within the same frame. Cleared unconditionally at frame exit so zero
- * {@link DataLayer} references outlive a frame.
+ * {@code SWMRNibbleArray.toVanillaNibble()} {@code byte[2048]} copies when capturing multiple
+ * vertical sections or adjacent chunks within the same frame. Cleared unconditionally at frame exit
+ * so zero {@link DataLayer} references outlive a frame.
  */
 final class FrameLightLayerCache {
 
@@ -34,8 +35,7 @@ final class FrameLightLayerCache {
     final BlockState[] borderPaletteScratch = new BlockState[256];
     final BlockPos.MutableBlockPos scratchPos = new BlockPos.MutableBlockPos();
 
-    private FrameLightLayerCache() {
-    }
+    private FrameLightLayerCache() {}
 
     static void beginFrame() {
         FrameLightLayerCache cache = CURRENT.get();
@@ -55,7 +55,10 @@ final class FrameLightLayerCache {
         }
     }
 
-    /** Returns the active per-frame cache for the current thread, or {@code null} outside a frame scope. */
+    /**
+     * Returns the active per-frame cache for the current thread, or {@code null} outside a frame
+     * scope.
+     */
     static FrameLightLayerCache currentActive() {
         FrameLightLayerCache cache = CURRENT.get();
         return cache.depth > 0 ? cache : null;
@@ -83,7 +86,10 @@ final class FrameLightLayerCache {
         return blockTable.getOrLoad(listener, cx, sy, cz);
     }
 
-    /** Peeks cached sky layer without triggering a listener load ({@link #CACHE_MISS} on miss, {@code null} on cached null). */
+    /**
+     * Peeks cached sky layer without triggering a listener load ({@link #CACHE_MISS} on miss,
+     * {@code null} on cached null).
+     */
     Object peekSkyLayerFast(LayerLightEventListener listener, int cx, int sy, int cz) {
         if (listener == null || boundSkyListener != listener) {
             return CACHE_MISS;
@@ -91,7 +97,10 @@ final class FrameLightLayerCache {
         return skyTable.peek(cx, sy, cz);
     }
 
-    /** Peeks cached block layer without triggering a listener load ({@link #CACHE_MISS} on miss, {@code null} on cached null). */
+    /**
+     * Peeks cached block layer without triggering a listener load ({@link #CACHE_MISS} on miss,
+     * {@code null} on cached null).
+     */
     Object peekBlockLayerFast(LayerLightEventListener listener, int cx, int sy, int cz) {
         if (listener == null || boundBlockListener != listener) {
             return CACHE_MISS;
@@ -133,7 +142,10 @@ final class FrameLightLayerCache {
         return (cx & 0xFFFFFFFFL) | (((long) cz) << 32);
     }
 
-    /** Returns {@code 1} if cached ready, {@code 0} if cached unready, or {@code -1} on miss/inactive cache. */
+    /**
+     * Returns {@code 1} if cached ready, {@code 0} if cached unready, or {@code -1} on
+     * miss/inactive cache.
+     */
     static int getCachedColumnLightReady(int cx, int cz) {
         FrameLightLayerCache cache = CURRENT.get();
         if (cache.depth <= 0) {

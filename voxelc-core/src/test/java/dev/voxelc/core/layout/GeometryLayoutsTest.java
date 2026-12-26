@@ -1,18 +1,16 @@
 package dev.voxelc.core.layout;
 
-import dev.voxelc.schema.layout.QuadData;
-import dev.voxelc.schema.layout.GeneralQuadLayout;
-import dev.voxelc.schema.layout.SectionMetaLayout;
-
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.util.List;
-
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.SectionMetaLayout;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.List;
+import org.junit.jupiter.api.Test;
 
 class GeometryLayoutsTest {
 
@@ -45,8 +43,10 @@ class GeometryLayoutsTest {
         assertEquals(4, QuadData.packScaledTopDrop4(1, 4));
         assertEquals(2, QuadData.packScaledTopDrop4(1, 8));
         assertEquals(1, QuadData.packScaledTopDrop4(1, 16));
-        assertTrue(SectionMetaLayout.isFine1mCells(
-                SectionMetaLayout.packLodAndFlags(1, true, false, false, false, false, 0, true)));
+        assertTrue(
+                SectionMetaLayout.isFine1mCells(
+                        SectionMetaLayout.packLodAndFlags(
+                                1, true, false, false, false, false, 0, true)));
 
         int lodAndFlags = SectionMetaLayout.packLodAndFlags(5, true, true, false, true);
         assertEquals(5, SectionMetaLayout.unpackLod(lodAndFlags));
@@ -64,18 +64,27 @@ class GeometryLayoutsTest {
         assertEquals(9, SectionMetaLayout.unpackUniformBlockLight(uniformLight));
         assertEquals(15, SectionMetaLayout.unpackUniformSkyLight(uniformLight));
 
-        SectionMetaLayout.SectionMeta meta = new SectionMetaLayout.SectionMeta(
-                -12, 4, 33,
-                1_000, 250,
-                5_000, 80,
-                0,
-                lodAndFlags,
-                7,
-                0, 0,
-                dir01, dir23, dir45, uniformLight
-        );
+        SectionMetaLayout.SectionMeta meta =
+                new SectionMetaLayout.SectionMeta(
+                        -12,
+                        4,
+                        33,
+                        1_000,
+                        250,
+                        5_000,
+                        80,
+                        0,
+                        lodAndFlags,
+                        7,
+                        0,
+                        0,
+                        dir01,
+                        dir23,
+                        dir45,
+                        uniformLight);
 
-        ByteBuffer buf = ByteBuffer.allocate(SectionMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer buf =
+                ByteBuffer.allocate(SectionMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         SectionMetaLayout.writeTo(meta, buf, 0);
 
         assertEquals(-12, buf.getInt(0));
@@ -104,42 +113,75 @@ class GeometryLayoutsTest {
         // Stream 1 BSK-on-80B descending u8 dSurv prefix bounds packed into SectionMeta.reserved.x
         int boundsFlags = SectionMetaLayout.packLodAndFlags(1, true, false, true);
         assertTrue(SectionMetaLayout.hasStream1Bounds(boundsFlags));
-        List<GeneralQuadLayout.GeneralQuad> sorted = List.of(
-                dummyQuadWithSurvivalKey(0xFF),
-                dummyQuadWithSurvivalKey(0xFF),
-                dummyQuadWithSurvivalKey(180),
-                dummyQuadWithSurvivalKey(96),
-                dummyQuadWithSurvivalKey(40)
-        );
+        List<GeneralQuadLayout.GeneralQuad> sorted =
+                List.of(
+                        dummyQuadWithSurvivalKey(0xFF),
+                        dummyQuadWithSurvivalKey(0xFF),
+                        dummyQuadWithSurvivalKey(180),
+                        dummyQuadWithSurvivalKey(96),
+                        dummyQuadWithSurvivalKey(40));
         SectionMetaLayout.Stream1Bounds bounds = SectionMetaLayout.computeSortedBounds(sorted);
         assertTrue(bounds.valid());
         assertEquals(2 | (180 << 16), bounds.boundsLow());
         assertEquals(0, bounds.boundsHigh());
 
-        List<GeneralQuadLayout.GeneralQuad> unsorted = List.of(
-                dummyQuadWithSurvivalKey(40),
-                dummyQuadWithSurvivalKey(0xFF)
-        );
+        List<GeneralQuadLayout.GeneralQuad> unsorted =
+                List.of(dummyQuadWithSurvivalKey(40), dummyQuadWithSurvivalKey(0xFF));
         assertFalse(SectionMetaLayout.computeSortedBounds(unsorted).valid());
 
-        SectionMetaLayout.SectionMeta withBounds = new SectionMetaLayout.SectionMeta(
-                1, 2, 3, 10, 5, 20, 5, 0, boundsFlags, 0,
-                bounds.boundsLow(), bounds.boundsHigh());
+        SectionMetaLayout.SectionMeta withBounds =
+                new SectionMetaLayout.SectionMeta(
+                        1,
+                        2,
+                        3,
+                        10,
+                        5,
+                        20,
+                        5,
+                        0,
+                        boundsFlags,
+                        0,
+                        bounds.boundsLow(),
+                        bounds.boundsHigh());
         SectionMetaLayout.writeTo(withBounds, buf, 0);
         assertEquals(withBounds, SectionMetaLayout.readFrom(buf, 0));
     }
 
     private static GeneralQuadLayout.GeneralQuad dummyQuadWithSurvivalKey(int survivalKey) {
-        int meta = GeneralQuadLayout.packMeta(
-                GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.ALPHA_CUTOFF_0_5,
-                false, false, false, false, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, true, false, 0);
+        int meta =
+                GeneralQuadLayout.packMeta(
+                        GeneralQuadLayout.LAYER_CUTOUT,
+                        GeneralQuadLayout.ALPHA_CUTOFF_0_5,
+                        false,
+                        false,
+                        false,
+                        false,
+                        GeneralQuadLayout.NORMAL_DIR_HINT_OCT16,
+                        true,
+                        false,
+                        0);
         int packedColor = ((survivalKey & 0xFF) << 24) | 0x00FFFFFF;
         return new GeneralQuadLayout.GeneralQuad(
-                0f, 0f, 0f, meta,
-                1f, 0f, 0f, packedColor,
-                0f, 1f, 0f, 0,
-                0f, 0f, 1f, 0f, 0f, 1f,
-                0xFFFFFFFF, 0xF0F0F0F0);
+                0f,
+                0f,
+                0f,
+                meta,
+                1f,
+                0f,
+                0f,
+                packedColor,
+                0f,
+                1f,
+                0f,
+                0,
+                0f,
+                0f,
+                1f,
+                0f,
+                0f,
+                1f,
+                0xFFFFFFFF,
+                0xF0F0F0F0);
     }
 
     @Test
@@ -158,22 +200,28 @@ class GeometryLayoutsTest {
         assertEquals(72, GeneralQuadLayout.OFFSET_BAKED_SHADE_OR_AUX);
         assertEquals(76, GeneralQuadLayout.OFFSET_AUX_FLAGS);
 
-        int bakedMeta = GeneralQuadLayout.packMeta(
-                GeneralQuadLayout.LAYER_CUTOUT,
-                GeneralQuadLayout.ALPHA_CUTOFF_0_5,
-                false, false, false, true,
-                GeneralQuadLayout.NORMAL_DIR_HINT_OCT16,
-                true,
-                true,
-                19
-        );
+        int bakedMeta =
+                GeneralQuadLayout.packMeta(
+                        GeneralQuadLayout.LAYER_CUTOUT,
+                        GeneralQuadLayout.ALPHA_CUTOFF_0_5,
+                        false,
+                        false,
+                        false,
+                        true,
+                        GeneralQuadLayout.NORMAL_DIR_HINT_OCT16,
+                        true,
+                        true,
+                        19);
         assertEquals(GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.renderLayer(bakedMeta));
-        assertEquals(GeneralQuadLayout.ALPHA_CUTOFF_0_5, GeneralQuadLayout.alphaCutoffMode(bakedMeta));
+        assertEquals(
+                GeneralQuadLayout.ALPHA_CUTOFF_0_5, GeneralQuadLayout.alphaCutoffMode(bakedMeta));
         assertFalse(GeneralQuadLayout.isDoubleSided(bakedMeta));
         assertFalse(GeneralQuadLayout.isCameraRelative(bakedMeta));
         assertFalse(GeneralQuadLayout.useSmoothLightGrid(bakedMeta));
         assertTrue(GeneralQuadLayout.disableDirShade(bakedMeta));
-        assertEquals(GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, GeneralQuadLayout.normalDirHint(bakedMeta));
+        assertEquals(
+                GeneralQuadLayout.NORMAL_DIR_HINT_OCT16,
+                GeneralQuadLayout.normalDirHint(bakedMeta));
         assertTrue(GeneralQuadLayout.hasBakedVertexLight(bakedMeta));
         assertTrue(GeneralQuadLayout.isTriangle(bakedMeta));
         assertFalse(GeneralQuadLayout.isStructuralLattice(bakedMeta));
@@ -192,70 +240,134 @@ class GeometryLayoutsTest {
         int bakedShade = GeneralQuadLayout.packBakedVertexShade(200, 210, 220, 255);
         int bakedLight = GeneralQuadLayout.packBakedVertexLight(12, 15, 10, 14, 8, 13, 6, 12);
 
-        GeneralQuadLayout.GeneralQuad bakedQuad = new GeneralQuadLayout.GeneralQuad(
-                1.0f, 2.0f, 3.0f,
-                bakedMeta,
-                0.5f, 0.0f, 0.0f,
-                packedColor,
-                0.0f, 0.5f, 0.0f,
-                packedLightBaked,
-                0.1f, 0.2f,
-                0.05f, 0.0f,
-                0.0f, 0.05f,
-                bakedShade,
-                bakedLight
-        );
+        GeneralQuadLayout.GeneralQuad bakedQuad =
+                new GeneralQuadLayout.GeneralQuad(
+                        1.0f,
+                        2.0f,
+                        3.0f,
+                        bakedMeta,
+                        0.5f,
+                        0.0f,
+                        0.0f,
+                        packedColor,
+                        0.0f,
+                        0.5f,
+                        0.0f,
+                        packedLightBaked,
+                        0.1f,
+                        0.2f,
+                        0.05f,
+                        0.0f,
+                        0.0f,
+                        0.05f,
+                        bakedShade,
+                        bakedLight);
 
         assertTrue(GeneralQuadLayout.hasBakedVertexLight(bakedQuad.packedMeta()));
         assertEquals(77, GeneralQuadLayout.resolveCutoutMaskId(bakedQuad, _ -> 999));
 
-        // Non-baked quad resolves cutoutMaskId via MaterialEntry lookup using packedMeta[31:16] materialId
-        int smoothMeta = GeneralQuadLayout.packMeta(
-                GeneralQuadLayout.LAYER_CUTOUT,
-                GeneralQuadLayout.ALPHA_CUTOFF_0_1,
-                true, false, true, false,
-                2, false, false, 42
-        );
-        GeneralQuadLayout.GeneralQuad smoothQuad = new GeneralQuadLayout.GeneralQuad(
-                0f, 0f, 0f, smoothMeta,
-                1f, 0f, 0f, packedColor,
-                0f, 1f, 0f, GeneralQuadLayout.packBlockSkyLightAndOct16(14, 15, 0, 0),
-                0f, 0f, 1f, 0f, 0f, 1f,
-                0, 0
-        );
+        // Non-baked quad resolves cutoutMaskId via MaterialEntry lookup using packedMeta[31:16]
+        // materialId
+        int smoothMeta =
+                GeneralQuadLayout.packMeta(
+                        GeneralQuadLayout.LAYER_CUTOUT,
+                        GeneralQuadLayout.ALPHA_CUTOFF_0_1,
+                        true,
+                        false,
+                        true,
+                        false,
+                        2,
+                        false,
+                        false,
+                        42);
+        GeneralQuadLayout.GeneralQuad smoothQuad =
+                new GeneralQuadLayout.GeneralQuad(
+                        0f,
+                        0f,
+                        0f,
+                        smoothMeta,
+                        1f,
+                        0f,
+                        0f,
+                        packedColor,
+                        0f,
+                        1f,
+                        0f,
+                        GeneralQuadLayout.packBlockSkyLightAndOct16(14, 15, 0, 0),
+                        0f,
+                        0f,
+                        1f,
+                        0f,
+                        0f,
+                        1f,
+                        0,
+                        0);
         assertFalse(GeneralQuadLayout.hasBakedVertexLight(smoothQuad.packedMeta()));
-        assertEquals(321, GeneralQuadLayout.resolveCutoutMaskId(smoothQuad, matId -> matId == 42 ? 321 : 0));
+        assertEquals(
+                321,
+                GeneralQuadLayout.resolveCutoutMaskId(smoothQuad, matId -> matId == 42 ? 321 : 0));
 
-        // Stream 2 quad resolves Tier B bindlessSlot from packedMeta[31:16] and overlay/depthBias from auxFlags
-        int stream2Meta = GeneralQuadLayout.packMeta(
-                GeneralQuadLayout.LAYER_OPAQUE,
-                GeneralQuadLayout.ALPHA_CUTOFF_NONE,
-                true, true, false, false,
-                GeneralQuadLayout.NORMAL_DIR_HINT_OCT16,
-                false, false, 0xBEEF
-        );
-        int auxFlags = GeneralQuadLayout.packAuxFlags(
-                GeneralQuadLayout.OVERLAY_HURT_FLASH | GeneralQuadLayout.OVERLAY_ENCHANT_GLINT, 9, 5);
+        // Stream 2 quad resolves Tier B bindlessSlot from packedMeta[31:16] and overlay/depthBias
+        // from auxFlags
+        int stream2Meta =
+                GeneralQuadLayout.packMeta(
+                        GeneralQuadLayout.LAYER_OPAQUE,
+                        GeneralQuadLayout.ALPHA_CUTOFF_NONE,
+                        true,
+                        true,
+                        false,
+                        false,
+                        GeneralQuadLayout.NORMAL_DIR_HINT_OCT16,
+                        false,
+                        false,
+                        0xBEEF);
+        int auxFlags =
+                GeneralQuadLayout.packAuxFlags(
+                        GeneralQuadLayout.OVERLAY_HURT_FLASH
+                                | GeneralQuadLayout.OVERLAY_ENCHANT_GLINT,
+                        9,
+                        5);
         assertEquals(0xBEEF, GeneralQuadLayout.textureSlot(stream2Meta));
         assertEquals(0, GeneralQuadLayout.materialId(stream2Meta));
-        GeneralQuadLayout.GeneralQuad stream2Quad = new GeneralQuadLayout.GeneralQuad(
-                0f, 0f, 0f, stream2Meta,
-                1f, 0f, 0f, packedColor,
-                0f, 1f, 0f, GeneralQuadLayout.packBlockSkyLightAndOct16(15, 15, 128, 128),
-                0f, 0f, 1f, 0f, 0f, 1f,
-                0, 0
-        );
-        assertEquals(0, GeneralQuadLayout.resolveCutoutMaskId(stream2Quad, _ -> 999),
+        GeneralQuadLayout.GeneralQuad stream2Quad =
+                new GeneralQuadLayout.GeneralQuad(
+                        0f,
+                        0f,
+                        0f,
+                        stream2Meta,
+                        1f,
+                        0f,
+                        0f,
+                        packedColor,
+                        0f,
+                        1f,
+                        0f,
+                        GeneralQuadLayout.packBlockSkyLightAndOct16(15, 15, 128, 128),
+                        0f,
+                        0f,
+                        1f,
+                        0f,
+                        0f,
+                        1f,
+                        0,
+                        0);
+        assertEquals(
+                0,
+                GeneralQuadLayout.resolveCutoutMaskId(stream2Quad, _ -> 999),
                 "Stream 2 camera-relative quads must resolve cutoutMaskId to 0 matching Slang getCutoutMaskId");
-        assertEquals(GeneralQuadLayout.OVERLAY_HURT_FLASH | GeneralQuadLayout.OVERLAY_ENCHANT_GLINT,
+        assertEquals(
+                GeneralQuadLayout.OVERLAY_HURT_FLASH | GeneralQuadLayout.OVERLAY_ENCHANT_GLINT,
                 GeneralQuadLayout.overlayFlags(auxFlags));
         assertEquals(9, GeneralQuadLayout.whiteFlashIntensity(auxFlags));
         assertEquals(5, GeneralQuadLayout.depthBiasTier(auxFlags));
         assertEquals(5, GeneralQuadLayout.depthBiasTier(stream2Meta, auxFlags));
-        assertEquals(0, GeneralQuadLayout.depthBiasTier(bakedMeta, auxFlags),
+        assertEquals(
+                0,
+                GeneralQuadLayout.depthBiasTier(bakedMeta, auxFlags),
                 "hasBakedVertexLight quads store 4-corner light in auxFlags and must report depthBiasTier=0");
 
-        ByteBuffer buf = ByteBuffer.allocate(GeneralQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer buf =
+                ByteBuffer.allocate(GeneralQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         GeneralQuadLayout.writeTo(bakedQuad, buf, 0);
         assertEquals(1.0f, buf.getFloat(0));
         assertEquals(bakedMeta, buf.getInt(12));
@@ -292,20 +404,35 @@ class GeometryLayoutsTest {
         assertEquals(0b00, RasterQuadLayout.unpackEdgeCornerBits(edgeCornerBits, 3));
         assertEquals(0b10, RasterQuadLayout.unpackEdgeCornerBits(edgeCornerBits, 4));
 
-        int rasterFlags = RasterQuadLayout.packRasterFlags(GeneralQuadLayout.LAYER_CUTOUT, true, 55_555);
-        assertEquals(GeneralQuadLayout.LAYER_CUTOUT, RasterQuadLayout.unpackRenderLayer(rasterFlags));
+        int rasterFlags =
+                RasterQuadLayout.packRasterFlags(GeneralQuadLayout.LAYER_CUTOUT, true, 55_555);
+        assertEquals(
+                GeneralQuadLayout.LAYER_CUTOUT, RasterQuadLayout.unpackRenderLayer(rasterFlags));
         assertTrue(RasterQuadLayout.isTriangle(rasterFlags));
         assertEquals(55_555, RasterQuadLayout.unpackMaterialId(rasterFlags));
 
         int primId = PrimId.packStaticVoxel(12, 345);
-        RasterQuadLayout.RasterQuad rq = new RasterQuadLayout.RasterQuad(
-                1f, 2f, 3f, primId,
-                4f, 5f, 6f, rasterFlags,
-                7f, 8f, 9f, 0.875f,
-                0.001f, -0.002f, 0.75f, edgeCornerBits
-        );
+        RasterQuadLayout.RasterQuad rq =
+                new RasterQuadLayout.RasterQuad(
+                        1f,
+                        2f,
+                        3f,
+                        primId,
+                        4f,
+                        5f,
+                        6f,
+                        rasterFlags,
+                        7f,
+                        8f,
+                        9f,
+                        0.875f,
+                        0.001f,
+                        -0.002f,
+                        0.75f,
+                        edgeCornerBits);
 
-        ByteBuffer buf = ByteBuffer.allocate(RasterQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer buf =
+                ByteBuffer.allocate(RasterQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         RasterQuadLayout.writeTo(rq, buf, 0);
         assertEquals(primId, buf.getInt(12));
         assertEquals(rasterFlags, buf.getInt(28));
@@ -317,13 +444,16 @@ class GeometryLayoutsTest {
         // TileWorkItem 16B
         assertEquals(16, TileWorkItemLayout.BYTE_SIZE);
         assertEquals(16, TileWorkItemLayout.ALIGNMENT);
-        TileWorkItemLayout.TileWorkItem normal = TileWorkItemLayout.TileWorkItem.ofNormal(5, 100, 64);
-        TileWorkItemLayout.TileWorkItem split = TileWorkItemLayout.TileWorkItem.ofSplit(5, 356, 256);
+        TileWorkItemLayout.TileWorkItem normal =
+                TileWorkItemLayout.TileWorkItem.ofNormal(5, 100, 64);
+        TileWorkItemLayout.TileWorkItem split =
+                TileWorkItemLayout.TileWorkItem.ofSplit(5, 356, 256);
         assertFalse(normal.isSplit());
         assertTrue(split.isSplit());
 
-        ByteBuffer tileBuf = ByteBuffer.allocate(TileWorkItemLayout.BYTE_SIZE * 2)
-                .order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer tileBuf =
+                ByteBuffer.allocate(TileWorkItemLayout.BYTE_SIZE * 2)
+                        .order(ByteOrder.LITTLE_ENDIAN);
         TileWorkItemLayout.writeTo(normal, tileBuf, 0);
         TileWorkItemLayout.writeTo(split, tileBuf, TileWorkItemLayout.BYTE_SIZE);
         assertEquals(normal, TileWorkItemLayout.readFrom(tileBuf, 0));
@@ -331,19 +461,22 @@ class GeometryLayoutsTest {
         assertEquals(0, tileBuf.getInt(12));
         assertEquals(1, tileBuf.getInt(28));
 
-        // TileWorkItem.flags[31:4] packs 14-bit (tx, ty) while preserving flags[3:0] and linear +0 tileId.
+        // TileWorkItem.flags[31:4] packs 14-bit (tx, ty) while preserving flags[3:0] and linear +0
+        // tileId.
         int packedNormalFlags = TileWorkItemLayout.packFlags(0, 1234, 16383);
         assertEquals(0, packedNormalFlags & TileWorkItemLayout.FLAG_IS_SPLIT);
         assertEquals(1234, TileWorkItemLayout.unpackTileX(packedNormalFlags));
         assertEquals(16383, TileWorkItemLayout.unpackTileY(packedNormalFlags));
 
-        int packedSplitQuarterFlags = TileWorkItemLayout.packFlags(
-                TileWorkItemLayout.FLAG_IS_SPLIT | (3 << 1), 16383, 42);
+        int packedSplitQuarterFlags =
+                TileWorkItemLayout.packFlags(
+                        TileWorkItemLayout.FLAG_IS_SPLIT | (3 << 1), 16383, 42);
         assertEquals(TileWorkItemLayout.FLAG_IS_SPLIT | (3 << 1), packedSplitQuarterFlags & 0xF);
         assertEquals(16383, TileWorkItemLayout.unpackTileX(packedSplitQuarterFlags));
         assertEquals(42, TileWorkItemLayout.unpackTileY(packedSplitQuarterFlags));
 
-        TileWorkItemLayout.TileWorkItem withCoords = TileWorkItemLayout.TileWorkItem.ofSplit(801, 41, 19, 128, 64);
+        TileWorkItemLayout.TileWorkItem withCoords =
+                TileWorkItemLayout.TileWorkItem.ofSplit(801, 41, 19, 128, 64);
         assertEquals(801, withCoords.tileId());
         assertTrue(withCoords.isSplit());
         assertEquals(41, withCoords.tileX());
@@ -352,52 +485,155 @@ class GeometryLayoutsTest {
 
     @Test
     void translucentOpaqueAlphaTagMatchesShaderContract() {
-        int taggedMeta = GeneralQuadLayout.packMeta(
-                GeneralQuadLayout.LAYER_TRANSLUCENT, GeneralQuadLayout.ALPHA_CUTOFF_NONE,
-                true, false, true, false, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, false, 0);
-        int opaqueLightOct = GeneralQuadLayout.packCutoutMaskAndOct16(
-                GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG, 128, 255);
-        GeneralQuadLayout.GeneralQuad opaqueWater = new GeneralQuadLayout.GeneralQuad(
-                0f, 0f, 0f, taggedMeta,
-                1f, 0f, 0f, 0xFF3F76E4,
-                0f, 0f, 1f, opaqueLightOct,
-                0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+        int taggedMeta =
+                GeneralQuadLayout.packMeta(
+                        GeneralQuadLayout.LAYER_TRANSLUCENT,
+                        GeneralQuadLayout.ALPHA_CUTOFF_NONE,
+                        true,
+                        false,
+                        true,
+                        false,
+                        GeneralQuadLayout.NORMAL_DIR_HINT_OCT16,
+                        false,
+                        0);
+        int opaqueLightOct =
+                GeneralQuadLayout.packCutoutMaskAndOct16(
+                        GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG, 128, 255);
+        GeneralQuadLayout.GeneralQuad opaqueWater =
+                new GeneralQuadLayout.GeneralQuad(
+                        0f,
+                        0f,
+                        0f,
+                        taggedMeta,
+                        1f,
+                        0f,
+                        0f,
+                        0xFF3F76E4,
+                        0f,
+                        0f,
+                        1f,
+                        opaqueLightOct,
+                        0f,
+                        0f,
+                        1f,
+                        0f,
+                        0f,
+                        1f,
+                        0,
+                        0);
         assertTrue(GeneralQuadLayout.isTranslucentOpaqueAlpha(opaqueWater));
 
         // Way-A layer-scoped packedMeta[15] marks solid-alpha translucent quads
         int solidAlphaMeta = GeneralQuadLayout.withTranslucentSolidAlpha(taggedMeta, true);
-        GeneralQuadLayout.GeneralQuad wayAWater = new GeneralQuadLayout.GeneralQuad(
-                0f, 0f, 0f, solidAlphaMeta,
-                1f, 0f, 0f, 0xFF3F76E4,
-                0f, 0f, 1f, GeneralQuadLayout.packCutoutMaskAndOct16(0, 128, 255),
-                0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+        GeneralQuadLayout.GeneralQuad wayAWater =
+                new GeneralQuadLayout.GeneralQuad(
+                        0f,
+                        0f,
+                        0f,
+                        solidAlphaMeta,
+                        1f,
+                        0f,
+                        0f,
+                        0xFF3F76E4,
+                        0f,
+                        0f,
+                        1f,
+                        GeneralQuadLayout.packCutoutMaskAndOct16(0, 128, 255),
+                        0f,
+                        0f,
+                        1f,
+                        0f,
+                        0f,
+                        1f,
+                        0,
+                        0);
         assertTrue(GeneralQuadLayout.isTranslucentOpaqueAlpha(wayAWater));
         assertTrue(GeneralQuadLayout.isTranslucentSolidAlpha(solidAlphaMeta));
 
-        // Zero packedLight[15:0] and no bit 15 disables opaque-alpha fast skip (sprite may have alpha==0 texels)
-        GeneralQuadLayout.GeneralQuad zeroTagQuad = new GeneralQuadLayout.GeneralQuad(
-                0f, 0f, 0f, taggedMeta,
-                1f, 0f, 0f, 0xFF3F76E4,
-                0f, 0f, 1f, GeneralQuadLayout.packCutoutMaskAndOct16(0, 128, 255),
-                0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+        // Zero packedLight[15:0] and no bit 15 disables opaque-alpha fast skip (sprite may have
+        // alpha==0 texels)
+        GeneralQuadLayout.GeneralQuad zeroTagQuad =
+                new GeneralQuadLayout.GeneralQuad(
+                        0f,
+                        0f,
+                        0f,
+                        taggedMeta,
+                        1f,
+                        0f,
+                        0f,
+                        0xFF3F76E4,
+                        0f,
+                        0f,
+                        1f,
+                        GeneralQuadLayout.packCutoutMaskAndOct16(0, 128, 255),
+                        0f,
+                        0f,
+                        1f,
+                        0f,
+                        0f,
+                        1f,
+                        0,
+                        0);
         assertFalse(GeneralQuadLayout.isTranslucentOpaqueAlpha(zeroTagQuad));
 
         // Zero packedColor alpha or non-NONE alpha cutoff must still run Stage 2 alpha prune
-        GeneralQuadLayout.GeneralQuad zeroAlphaQuad = new GeneralQuadLayout.GeneralQuad(
-                0f, 0f, 0f, taggedMeta,
-                1f, 0f, 0f, 0x00FFFFFF,
-                0f, 0f, 1f, opaqueLightOct,
-                0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+        GeneralQuadLayout.GeneralQuad zeroAlphaQuad =
+                new GeneralQuadLayout.GeneralQuad(
+                        0f,
+                        0f,
+                        0f,
+                        taggedMeta,
+                        1f,
+                        0f,
+                        0f,
+                        0x00FFFFFF,
+                        0f,
+                        0f,
+                        1f,
+                        opaqueLightOct,
+                        0f,
+                        0f,
+                        1f,
+                        0f,
+                        0f,
+                        1f,
+                        0,
+                        0);
         assertFalse(GeneralQuadLayout.isTranslucentOpaqueAlpha(zeroAlphaQuad));
 
-        int ditherMeta = GeneralQuadLayout.packMeta(
-                GeneralQuadLayout.LAYER_TRANSLUCENT, GeneralQuadLayout.ALPHA_CUTOFF_DITHER,
-                true, false, true, false, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, false, 0);
-        GeneralQuadLayout.GeneralQuad ditherQuad = new GeneralQuadLayout.GeneralQuad(
-                0f, 0f, 0f, ditherMeta,
-                1f, 0f, 0f, 0xFFFFFFFF,
-                0f, 0f, 1f, opaqueLightOct,
-                0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+        int ditherMeta =
+                GeneralQuadLayout.packMeta(
+                        GeneralQuadLayout.LAYER_TRANSLUCENT,
+                        GeneralQuadLayout.ALPHA_CUTOFF_DITHER,
+                        true,
+                        false,
+                        true,
+                        false,
+                        GeneralQuadLayout.NORMAL_DIR_HINT_OCT16,
+                        false,
+                        0);
+        GeneralQuadLayout.GeneralQuad ditherQuad =
+                new GeneralQuadLayout.GeneralQuad(
+                        0f,
+                        0f,
+                        0f,
+                        ditherMeta,
+                        1f,
+                        0f,
+                        0f,
+                        0xFFFFFFFF,
+                        0f,
+                        0f,
+                        1f,
+                        opaqueLightOct,
+                        0f,
+                        0f,
+                        1f,
+                        0f,
+                        0f,
+                        1f,
+                        0,
+                        0);
         assertFalse(GeneralQuadLayout.isTranslucentOpaqueAlpha(ditherQuad));
     }
 }

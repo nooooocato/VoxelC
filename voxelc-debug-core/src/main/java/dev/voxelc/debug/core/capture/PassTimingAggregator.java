@@ -21,9 +21,7 @@ public final class PassTimingAggregator {
             double medianMs,
             double p90Ms,
             double maxMs,
-            double sharePct
-    ) {
-    }
+            double sharePct) {}
 
     /** Aggregated World + Hand multi-sample GPU pass timing profile. */
     public record AggregatedProfile(
@@ -35,12 +33,9 @@ public final class PassTimingAggregator {
             double handTotalMedianMs,
             double handTotalP90Ms,
             Map<String, PassStats> worldPasses,
-            Map<String, PassStats> handPasses
-    ) {
-    }
+            Map<String, PassStats> handPasses) {}
 
-    private PassTimingAggregator() {
-    }
+    private PassTimingAggregator() {}
 
     /** Aggregates one or more {@link CaptureSnapshot}s into robust multi-sample statistics. */
     public static AggregatedProfile aggregate(List<CaptureSnapshot> snapshots) {
@@ -96,14 +91,16 @@ public final class PassTimingAggregator {
             Arrays.sort(arr);
             double med = percentile(arr, 0.50);
             double share = totalMedianMs > 1e-9 ? (med / totalMedianMs) * 100.0 : 0.0;
-            out.put(e.getKey(), new PassStats(
+            out.put(
                     e.getKey(),
-                    arr.length,
-                    round4(arr[0]),
-                    round4(med),
-                    round4(percentile(arr, 0.90)),
-                    round4(arr[arr.length - 1]),
-                    Math.round(share * 100.0) / 100.0));
+                    new PassStats(
+                            e.getKey(),
+                            arr.length,
+                            round4(arr[0]),
+                            round4(med),
+                            round4(percentile(arr, 0.90)),
+                            round4(arr[arr.length - 1]),
+                            Math.round(share * 100.0) / 100.0));
         }
         return Map.copyOf(out);
     }

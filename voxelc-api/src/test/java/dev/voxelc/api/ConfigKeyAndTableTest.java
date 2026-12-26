@@ -1,10 +1,5 @@
 package dev.voxelc.api;
 
-import org.junit.jupiter.api.Test;
-
-import java.util.HashSet;
-import java.util.Set;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -12,9 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Unit tests for pure-JDK {@link ReloadImpact}, {@link ConfigKey}, and {@link ConfigTable}.
- */
+import java.util.HashSet;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+
+/** Unit tests for pure-JDK {@link ReloadImpact}, {@link ConfigKey}, and {@link ConfigTable}. */
 final class ConfigKeyAndTableTest {
 
     @Test
@@ -38,7 +35,10 @@ final class ConfigKeyAndTableTest {
         }
 
         assertEquals(
-                Set.of(ConfigKey.SAMPLER_MIP_LOD_BIAS, ConfigKey.MICRO_LOD_SCALE, ConfigKey.CLIPMAP_LOD_SCALE),
+                Set.of(
+                        ConfigKey.SAMPLER_MIP_LOD_BIAS,
+                        ConfigKey.MICRO_LOD_SCALE,
+                        ConfigKey.CLIPMAP_LOD_SCALE),
                 packWritable,
                 "PACK layer must strictly permit only the 3 optical art multipliers");
         assertEquals(
@@ -82,14 +82,22 @@ final class ConfigKeyAndTableTest {
         assertEquals(ReloadImpact.ARENA, base.diffImpact(edited));
 
         // Bounds and minExclusive checks
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(
+                IllegalArgumentException.class,
                 () -> edited.setFloat(ConfigKey.NEAR_EPSILON, 0.001f, ConfigKey.LAYER_SESSION));
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(
+                IllegalArgumentException.class,
                 () -> edited.setFloat(ConfigKey.NEAR_EPSILON, Float.NaN, ConfigKey.LAYER_SESSION));
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(
+                IllegalArgumentException.class,
                 () -> edited.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 512, ConfigKey.LAYER_SESSION));
-        assertThrows(IllegalArgumentException.class,
-                () -> edited.setInt(ConfigKey.QUAD_ARENA_CAPACITY_SLOTS, 1024, ConfigKey.LAYER_SESSION));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        edited.setInt(
+                                ConfigKey.QUAD_ARENA_CAPACITY_SLOTS,
+                                1024,
+                                ConfigKey.LAYER_SESSION));
 
         // Atomic raw patch rejects invalid entries without mutating existing state
         ConfigTable target = ConfigTable.defaults();
@@ -97,9 +105,12 @@ final class ConfigKeyAndTableTest {
         badPatch[ConfigKey.MAX_FRUSTUM_DISTANCE.ordinal()] = 64;
         badPatch[ConfigKey.NEAR_EPSILON.ordinal()] = Float.floatToRawIntBits(0.001f);
         long patchMask = ConfigKey.MAX_FRUSTUM_DISTANCE.bit() | ConfigKey.NEAR_EPSILON.bit();
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(
+                IllegalArgumentException.class,
                 () -> target.applyRawPatch(badPatch, patchMask, ConfigKey.LAYER_SESSION));
-        assertEquals(ConfigKey.MAX_FRUSTUM_DISTANCE.defaultInt(), target.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
+        assertEquals(
+                ConfigKey.MAX_FRUSTUM_DISTANCE.defaultInt(),
+                target.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
 
         // Vanilla suppression semantics
         target.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);

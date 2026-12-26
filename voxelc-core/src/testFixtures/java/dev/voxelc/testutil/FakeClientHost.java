@@ -1,14 +1,14 @@
 package dev.voxelc.testutil;
 
-import dev.voxelc.api.ControlHostBridge;
-import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.api.ControlHostBridge;
+import dev.voxelc.api.DebugViewMode;
 import java.util.Objects;
 
 /**
- * Shared headless {@link ControlHostBridge} test double recording rebuild, shader-reload,
- * reset, and config-patch invocations across {@code voxelc-adapter} and {@code voxelc-agent} tests.
+ * Shared headless {@link ControlHostBridge} test double recording rebuild, shader-reload, reset,
+ * and config-patch invocations across {@code voxelc-adapter} and {@code voxelc-agent} tests.
  */
 public final class FakeClientHost implements ControlHostBridge {
 
@@ -41,12 +41,22 @@ public final class FakeClientHost implements ControlHostBridge {
         return this;
     }
 
-    public int rebuildCount() { return rebuildCount; }
-    public int reloadCount() { return reloadCount; }
-    public int resetCount() { return resetCount; }
+    public int rebuildCount() {
+        return rebuildCount;
+    }
+
+    public int reloadCount() {
+        return reloadCount;
+    }
+
+    public int resetCount() {
+        return resetCount;
+    }
 
     @Override
-    public DebugViewMode viewMode() { return config.getViewMode(); }
+    public DebugViewMode viewMode() {
+        return config.getViewMode();
+    }
 
     @Override
     public void setViewMode(DebugViewMode mode) {
@@ -86,10 +96,14 @@ public final class FakeClientHost implements ControlHostBridge {
     }
 
     @Override
-    public int[] configRawBits() { return config.snapshotRawBits(); }
+    public int[] configRawBits() {
+        return config.snapshotRawBits();
+    }
 
     @Override
-    public int[] configDefaultBits() { return defaults.snapshotRawBits(); }
+    public int[] configDefaultBits() {
+        return defaults.snapshotRawBits();
+    }
 
     @Override
     public boolean applyConfigRawPatch(int[] rawBits, long presentMask) {

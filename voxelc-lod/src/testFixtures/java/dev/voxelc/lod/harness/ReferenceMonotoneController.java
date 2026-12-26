@@ -14,12 +14,12 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Clean nested-monotone reference {@link ResidencyControllerDriver} used by
- * {@code ResidencyFuzzOracleSelfTest} to prove a valid implementation passes 10,000 frames in
- * {@code < 5.0 s} with zero holes, zero overlaps, zero OOMs, and zero bang-bang cycles.
+ * Clean nested-monotone reference {@link ResidencyControllerDriver} used by {@code
+ * ResidencyFuzzOracleSelfTest} to prove a valid implementation passes 10,000 frames in {@code < 5.0
+ * s} with zero holes, zero overlaps, zero OOMs, and zero bang-bang cycles.
  *
- * <p>Supports configurable fault-injection flags for self-testing every failure detector in
- * {@link ResidencyFuzzOracle}.
+ * <p>Supports configurable fault-injection flags for self-testing every failure detector in {@link
+ * ResidencyFuzzOracle}.
  */
 public final class ReferenceMonotoneController implements ResidencyControllerDriver {
 
@@ -71,15 +71,17 @@ public final class ReferenceMonotoneController implements ResidencyControllerDri
             liveL0Cols.remove(dem);
         }
         for (long arr : frame.arrivedL0Sections()) {
-            long col = TimelineFrame.packColumnKey(
-                    PackedNodeKey.originSectionX(arr), PackedNodeKey.originSectionZ(arr));
+            long col =
+                    TimelineFrame.packColumnKey(
+                            PackedNodeKey.originSectionX(arr), PackedNodeKey.originSectionZ(arr));
             if (!demolishedCols.contains(col)) {
                 liveL0Cols.add(col);
             }
         }
         for (long unl : frame.unloadedL0Sections()) {
-            long col = TimelineFrame.packColumnKey(
-                    PackedNodeKey.originSectionX(unl), PackedNodeKey.originSectionZ(unl));
+            long col =
+                    TimelineFrame.packColumnKey(
+                            PackedNodeKey.originSectionX(unl), PackedNodeKey.originSectionZ(unl));
             liveL0Cols.remove(col);
         }
 
@@ -135,24 +137,54 @@ public final class ReferenceMonotoneController implements ResidencyControllerDri
             if (currentKey == null) {
                 if (!paused || faultMode == FaultMode.POOL_OOM_UNBOUNDED) {
                     int quads = hasL0 ? QUADS_PER_L0 : QUADS_PER_L1;
-                    uploads.add(new UploadTicket(
-                            targetKey, hasL0 ? 0 : 1, 0, !hasL0, false, false, quads, 0, frame.frameIndex()));
+                    uploads.add(
+                            new UploadTicket(
+                                    targetKey,
+                                    hasL0 ? 0 : 1,
+                                    0,
+                                    !hasL0,
+                                    false,
+                                    false,
+                                    quads,
+                                    0,
+                                    frame.frameIndex()));
                     activeKeyByCol.put(colKey, targetKey);
                     if (!hasL0) {
-                        diskKeys.add(faultMode == FaultMode.UNSTRIPPED_TIER_DISK_KEY
-                                ? targetKey : PackedNodeKey.stripTier(targetKey));
+                        diskKeys.add(
+                                faultMode == FaultMode.UNSTRIPPED_TIER_DISK_KEY
+                                        ? targetKey
+                                        : PackedNodeKey.stripTier(targetKey));
                     }
                 } else {
-                    // Even under pause, fallback L1 must still cover if completely uncovered during non-storm
-                    uploads.add(new UploadTicket(
-                            targetKey, hasL0 ? 0 : 1, 0, !hasL0, false, false, QUADS_PER_L1, 0, frame.frameIndex()));
+                    // Even under pause, fallback L1 must still cover if completely uncovered during
+                    // non-storm
+                    uploads.add(
+                            new UploadTicket(
+                                    targetKey,
+                                    hasL0 ? 0 : 1,
+                                    0,
+                                    !hasL0,
+                                    false,
+                                    false,
+                                    QUADS_PER_L1,
+                                    0,
+                                    frame.frameIndex()));
                     activeKeyByCol.put(colKey, targetKey);
                 }
             } else if (currentKey.longValue() != targetKey && !paused) {
                 retireKeys.add(currentKey);
                 int quads = hasL0 ? QUADS_PER_L0 : QUADS_PER_L1;
-                uploads.add(new UploadTicket(
-                        targetKey, hasL0 ? 0 : 1, 0, !hasL0, false, false, quads, 0, frame.frameIndex()));
+                uploads.add(
+                        new UploadTicket(
+                                targetKey,
+                                hasL0 ? 0 : 1,
+                                0,
+                                !hasL0,
+                                false,
+                                false,
+                                quads,
+                                0,
+                                frame.frameIndex()));
                 activeKeyByCol.put(colKey, targetKey);
             }
         }
@@ -163,28 +195,47 @@ public final class ReferenceMonotoneController implements ResidencyControllerDri
             long c0 = frame.requiredHorizonColumns()[0];
             int cx = TimelineFrame.unpackColumnX(c0);
             int cz = TimelineFrame.unpackColumnZ(c0);
-            long parentKey = PackedNodeKey.withTier(
-                    PackedNodeKey.fromSection(1, cx, SURFACE_SECTION_Y, cz), ResidencyTier.SUPER);
-            uploads.add(new UploadTicket(parentKey, 2, 1, false, false, false, 120, 0, frame.frameIndex()));
+            long parentKey =
+                    PackedNodeKey.withTier(
+                            PackedNodeKey.fromSection(1, cx, SURFACE_SECTION_Y, cz),
+                            ResidencyTier.SUPER);
+            uploads.add(
+                    new UploadTicket(
+                            parentKey, 2, 1, false, false, false, 120, 0, frame.frameIndex()));
         }
 
         if (faultMode == FaultMode.POOL_OOM_UNBOUNDED && frame.frameIndex() == 10) {
             for (int k = 0; k < 4_500; k++) {
-                long bogusKey = PackedNodeKey.withTier(
-                        PackedNodeKey.packLod0(10_000 + k, SURFACE_SECTION_Y, 10_000), ResidencyTier.L1_1M);
-                uploads.add(new UploadTicket(bogusKey, 1, 0, true, false, false, 400, 0, frame.frameIndex()));
+                long bogusKey =
+                        PackedNodeKey.withTier(
+                                PackedNodeKey.packLod0(10_000 + k, SURFACE_SECTION_Y, 10_000),
+                                ResidencyTier.L1_1M);
+                uploads.add(
+                        new UploadTicket(
+                                bogusKey, 1, 0, true, false, false, 400, 0, frame.frameIndex()));
             }
         }
 
-        if (!uploads.isEmpty() || !hideKeys.isEmpty() || !unhideListEmpty() || !retireKeys.isEmpty()) {
-            CutSetDelta delta = new CutSetDelta(
-                    frame.frameIndex(), currentEpoch, uploads,
-                    toLongArray(hideKeys), new long[0], toLongArray(retireKeys));
+        if (!uploads.isEmpty()
+                || !hideKeys.isEmpty()
+                || !unhideListEmpty()
+                || !retireKeys.isEmpty()) {
+            CutSetDelta delta =
+                    new CutSetDelta(
+                            frame.frameIndex(),
+                            currentEpoch,
+                            uploads,
+                            toLongArray(hideKeys),
+                            new long[0],
+                            toLongArray(retireKeys));
             arena.applyDelta(delta);
         }
 
-        if (faultMode == FaultMode.UNSTRIPPED_TIER_DISK_KEY && diskKeys.isEmpty() && frame.frameIndex() == 8) {
-            diskKeys.add(PackedNodeKey.withTier(PackedNodeKey.packLod0(0, 4, 0), ResidencyTier.L1_1M));
+        if (faultMode == FaultMode.UNSTRIPPED_TIER_DISK_KEY
+                && diskKeys.isEmpty()
+                && frame.frameIndex() == 8) {
+            diskKeys.add(
+                    PackedNodeKey.withTier(PackedNodeKey.packLod0(0, 4, 0), ResidencyTier.L1_1M));
         }
         return new StepOutcome(paused, toLongArray(diskKeys));
     }
@@ -200,7 +251,8 @@ public final class ReferenceMonotoneController implements ResidencyControllerDri
             }
         }
         if (!paused) {
-            return pressure.pAdmit() >= ResidencyFuzzVerdict.UNLOCK_P_ADMIT_MAX || pressure.pEvict() > 0.85;
+            return pressure.pAdmit() >= ResidencyFuzzVerdict.UNLOCK_P_ADMIT_MAX
+                    || pressure.pEvict() > 0.85;
         }
         // Strict hysteresis unlock: (P_evict <= 0.75 && P_admit < 0.85)
         return !(pressure.pEvict() <= ResidencyFuzzVerdict.UNLOCK_P_EVICT_MAX

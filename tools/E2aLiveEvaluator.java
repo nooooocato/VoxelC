@@ -25,13 +25,13 @@ import java.util.regex.Pattern;
  */
 public final class E2aLiveEvaluator {
 
-    private static final Pattern PASS_VGPR_PATTERN = Pattern.compile(
-            "\"passName\"\\s*:\\s*\"([^\"]+)\".*?\"vgprs\"\\s*:\\s*(\\d+)", Pattern.DOTALL);
+    private static final Pattern PASS_VGPR_PATTERN =
+            Pattern.compile(
+                    "\"passName\"\\s*:\\s*\"([^\"]+)\".*?\"vgprs\"\\s*:\\s*(\\d+)", Pattern.DOTALL);
     private static final String FRAMES_CSV_HEADER =
             "segment,frameIndex,frameIntervalMs,rtVoxelCMs,stwGcPauseMs";
 
-    private E2aLiveEvaluator() {
-    }
+    private E2aLiveEvaluator() {}
 
     /** Honest 3-state Lane-4 verdict outcome; only {@link #PASS} sets {@code passed=true}. */
     public enum VerdictState {
@@ -69,31 +69,35 @@ public final class E2aLiveEvaluator {
             int maxHorizonHoleCount,
             int maxVvlErrors,
             int maxHotVgpr,
-            long maxLocalMemBytes
-    ) {
+            long maxLocalMemBytes) {
         /** Canonical Lane-4 thresholds sourced strictly from {@link E2aGateThresholds}. */
-        public static final Thresholds DEFAULT = new Thresholds(
-                E2aGateThresholds.MIN_RAW_ONE_PERCENT_LOW_FPS,
-                E2aGateThresholds.INCONCLUSIVE_HOST_NOISE_FLOOR_FPS,
-                E2aGateThresholds.MAX_RT_VOXELC_P99_MS,
-                E2aGateThresholds.SPIKE_THRESHOLD_MS,
-                E2aGateThresholds.MAX_RAW_SPIKES_OVER_50_MS,
-                E2aGateThresholds.VOXELC_SPIKE_ATTRIBUTION_RT_MS,
-                E2aGateThresholds.MAX_VOXELC_ATTRIBUTED_SPIKES_OVER_50_MS,
-                E2aGateThresholds.MAX_DROPPED_FRAME_COUNT,
-                E2aGateThresholds.MAX_GC_ALLOC_MB_PER_SEC,
-                E2aGateThresholds.MAX_VCLOD_WRITE_AMP,
-                E2aGateThresholds.MAX_EXIT_FLUSH_MS,
-                E2aGateThresholds.MAX_VRAM_8GB_MIB,
-                E2aGateThresholds.MIN_SAMPLE_COUNT,
-                E2aGateThresholds.MIN_SIGNOFF_FLIGHT_SECONDS,
-                E2aGateThresholds.MAX_HORIZON_HOLE_COUNT,
-                E2aGateThresholds.MAX_VVL_ERRORS,
-                E2aGateThresholds.MAX_HOT_VGPR,
-                E2aGateThresholds.MAX_LOCAL_MEM_BYTES);
+        public static final Thresholds DEFAULT =
+                new Thresholds(
+                        E2aGateThresholds.MIN_RAW_ONE_PERCENT_LOW_FPS,
+                        E2aGateThresholds.INCONCLUSIVE_HOST_NOISE_FLOOR_FPS,
+                        E2aGateThresholds.MAX_RT_VOXELC_P99_MS,
+                        E2aGateThresholds.SPIKE_THRESHOLD_MS,
+                        E2aGateThresholds.MAX_RAW_SPIKES_OVER_50_MS,
+                        E2aGateThresholds.VOXELC_SPIKE_ATTRIBUTION_RT_MS,
+                        E2aGateThresholds.MAX_VOXELC_ATTRIBUTED_SPIKES_OVER_50_MS,
+                        E2aGateThresholds.MAX_DROPPED_FRAME_COUNT,
+                        E2aGateThresholds.MAX_GC_ALLOC_MB_PER_SEC,
+                        E2aGateThresholds.MAX_VCLOD_WRITE_AMP,
+                        E2aGateThresholds.MAX_EXIT_FLUSH_MS,
+                        E2aGateThresholds.MAX_VRAM_8GB_MIB,
+                        E2aGateThresholds.MIN_SAMPLE_COUNT,
+                        E2aGateThresholds.MIN_SIGNOFF_FLIGHT_SECONDS,
+                        E2aGateThresholds.MAX_HORIZON_HOLE_COUNT,
+                        E2aGateThresholds.MAX_VVL_ERRORS,
+                        E2aGateThresholds.MAX_HOT_VGPR,
+                        E2aGateThresholds.MAX_LOCAL_MEM_BYTES);
 
-        /** Maximum transient {@code LOD} ring mismatch slots tolerated while actively flying at {@code >= 90 m/s}. */
-        public static final int MAX_FAST_FLIGHT_FWD_RING_MIS = E2aGateThresholds.MAX_FAST_FLIGHT_FWD_RING_MIS;
+        /**
+         * Maximum transient {@code LOD} ring mismatch slots tolerated while actively flying at
+         * {@code >= 90 m/s}.
+         */
+        public static final int MAX_FAST_FLIGHT_FWD_RING_MIS =
+                E2aGateThresholds.MAX_FAST_FLIGHT_FWD_RING_MIS;
     }
 
     /** Single persisted raw frame sample row from {@code frames.csv}. */
@@ -102,8 +106,7 @@ public final class E2aLiveEvaluator {
             long frameIndex,
             double frameIntervalMs,
             double rtVoxelCMs,
-            double stwGcPauseMs
-    ) {
+            double stwGcPauseMs) {
         public FrameRow {
             segment = (segment == null || segment.isBlank()) ? "seg1" : segment.trim();
         }
@@ -119,14 +122,12 @@ public final class E2aLiveEvaluator {
             int voxelcAttributedSpikesOver50Ms,
             int stwGcCoincidentSpikesOver50Ms,
             double rtVoxelCP99Ms,
-            double rtVoxelCMaxMs
-    ) {
-    }
+            double rtVoxelCMaxMs) {}
 
     /**
-     * Post-FPS high-speed flight ({@code 90 m/s}) + immediate {@code 180°} turnaround visual &amp; ring
-     * audit metrics (Leg D), executed after Seg 1/2 FPS sampling so GPU readbacks never perturb
-     * {@code onePercentLowFps} or {@code rtVoxelCP99Ms}.
+     * Post-FPS high-speed flight ({@code 90 m/s}) + immediate {@code 180°} turnaround visual &amp;
+     * ring audit metrics (Leg D), executed after Seg 1/2 FPS sampling so GPU readbacks never
+     * perturb {@code onePercentLowFps} or {@code rtVoxelCP99Ms}.
      */
     public record FastFlightAudit(
             boolean executed,
@@ -147,31 +148,49 @@ public final class E2aLiveEvaluator {
             int settledSeamMoatPx,
             int settledRingMis,
             int settledMissingCols,
-            int settledStaleLod0
-    ) {
-        public static final FastFlightAudit SKIPPED = new FastFlightAudit(
-                false, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            int settledStaleLod0) {
+        public static final FastFlightAudit SKIPPED =
+                new FastFlightAudit(false, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 
         public String toJson() {
-            return "{\"executed\":" + executed
-                    + ",\"speedMps\":" + fmt(speedMps)
-                    + ",\"durationSeconds\":" + durationSeconds
-                    + ",\"peakMidFlightPendingNear\":" + peakMidFlightPendingNear
-                    + ",\"peakMidFlightOverdueLod1\":" + peakMidFlightOverdueLod1
-                    + ",\"fwdHolePx\":" + fwdHolePx
-                    + ",\"fwdSeamMoatPx\":" + fwdSeamMoatPx
-                    + ",\"fwdRingMis\":" + fwdRingMis
-                    + ",\"fwdMissingCols\":" + fwdMissingCols
-                    + ",\"turnaroundHolePx\":" + turnaroundHolePx
-                    + ",\"turnaroundSeamMoatPx\":" + turnaroundSeamMoatPx
-                    + ",\"turnaroundRingMis\":" + turnaroundRingMis
-                    + ",\"turnaroundMissingCols\":" + turnaroundMissingCols
-                    + ",\"turnaroundStaleLod0\":" + turnaroundStaleLod0
-                    + ",\"settledHolePx\":" + settledHolePx
-                    + ",\"settledSeamMoatPx\":" + settledSeamMoatPx
-                    + ",\"settledRingMis\":" + settledRingMis
-                    + ",\"settledMissingCols\":" + settledMissingCols
-                    + ",\"settledStaleLod0\":" + settledStaleLod0
+            return "{\"executed\":"
+                    + executed
+                    + ",\"speedMps\":"
+                    + fmt(speedMps)
+                    + ",\"durationSeconds\":"
+                    + durationSeconds
+                    + ",\"peakMidFlightPendingNear\":"
+                    + peakMidFlightPendingNear
+                    + ",\"peakMidFlightOverdueLod1\":"
+                    + peakMidFlightOverdueLod1
+                    + ",\"fwdHolePx\":"
+                    + fwdHolePx
+                    + ",\"fwdSeamMoatPx\":"
+                    + fwdSeamMoatPx
+                    + ",\"fwdRingMis\":"
+                    + fwdRingMis
+                    + ",\"fwdMissingCols\":"
+                    + fwdMissingCols
+                    + ",\"turnaroundHolePx\":"
+                    + turnaroundHolePx
+                    + ",\"turnaroundSeamMoatPx\":"
+                    + turnaroundSeamMoatPx
+                    + ",\"turnaroundRingMis\":"
+                    + turnaroundRingMis
+                    + ",\"turnaroundMissingCols\":"
+                    + turnaroundMissingCols
+                    + ",\"turnaroundStaleLod0\":"
+                    + turnaroundStaleLod0
+                    + ",\"settledHolePx\":"
+                    + settledHolePx
+                    + ",\"settledSeamMoatPx\":"
+                    + settledSeamMoatPx
+                    + ",\"settledRingMis\":"
+                    + settledRingMis
+                    + ",\"settledMissingCols\":"
+                    + settledMissingCols
+                    + ",\"settledStaleLod0\":"
+                    + settledStaleLod0
                     + "}";
         }
 
@@ -213,10 +232,9 @@ public final class E2aLiveEvaluator {
             int zeroLightSurfaceCount,
             long durationMs,
             List<String> sampleDefects,
-            String auditError
-    ) {
-        public static final OfflineCacheAudit SKIPPED = new OfflineCacheAudit(
-                false, "", 0, 0, 0, 0, 0, 0L, List.of(), "");
+            String auditError) {
+        public static final OfflineCacheAudit SKIPPED =
+                new OfflineCacheAudit(false, "", 0, 0, 0, 0, 0, 0L, List.of(), "");
 
         public OfflineCacheAudit(
                 boolean executed,
@@ -228,9 +246,17 @@ public final class E2aLiveEvaluator {
                 int zeroLightSurfaceCount,
                 long durationMs,
                 List<String> sampleDefects) {
-            this(executed, cacheDir, staleEpochCount, verticalStrataBreakCount,
-                    crossLodWaterElevationStepCount, rollupOrphanCount, zeroLightSurfaceCount,
-                    durationMs, sampleDefects, "");
+            this(
+                    executed,
+                    cacheDir,
+                    staleEpochCount,
+                    verticalStrataBreakCount,
+                    crossLodWaterElevationStepCount,
+                    rollupOrphanCount,
+                    zeroLightSurfaceCount,
+                    durationMs,
+                    sampleDefects,
+                    "");
         }
 
         public static OfflineCacheAudit failed(String cacheDir, String error) {
@@ -253,16 +279,26 @@ public final class E2aLiveEvaluator {
                 samples.append(quote(sampleDefects.get(i)));
             }
             samples.append(']');
-            return "{\"executed\":" + executed
-                    + ",\"cacheDir\":" + quote(cacheDir)
-                    + ",\"staleEpochCount\":" + staleEpochCount
-                    + ",\"verticalStrataBreakCount\":" + verticalStrataBreakCount
-                    + ",\"crossLodWaterElevationStepCount\":" + crossLodWaterElevationStepCount
-                    + ",\"rollupOrphanCount\":" + rollupOrphanCount
-                    + ",\"zeroLightSurfaceCount\":" + zeroLightSurfaceCount
-                    + ",\"durationMs\":" + durationMs
-                    + ",\"sampleDefects\":" + samples
-                    + ",\"auditError\":" + quote(auditError)
+            return "{\"executed\":"
+                    + executed
+                    + ",\"cacheDir\":"
+                    + quote(cacheDir)
+                    + ",\"staleEpochCount\":"
+                    + staleEpochCount
+                    + ",\"verticalStrataBreakCount\":"
+                    + verticalStrataBreakCount
+                    + ",\"crossLodWaterElevationStepCount\":"
+                    + crossLodWaterElevationStepCount
+                    + ",\"rollupOrphanCount\":"
+                    + rollupOrphanCount
+                    + ",\"zeroLightSurfaceCount\":"
+                    + zeroLightSurfaceCount
+                    + ",\"durationMs\":"
+                    + durationMs
+                    + ",\"sampleDefects\":"
+                    + samples
+                    + ",\"auditError\":"
+                    + quote(auditError)
                     + "}";
         }
 
@@ -290,7 +326,10 @@ public final class E2aLiveEvaluator {
         }
     }
 
-    /** Collected moving-world {@code e2a-live} telemetry, environment fingerprint &amp; raw gate inputs. */
+    /**
+     * Collected moving-world {@code e2a-live} telemetry, environment fingerprint &amp; raw gate
+     * inputs.
+     */
     public record LiveMetrics(
             String nonce,
             long pid,
@@ -341,33 +380,74 @@ public final class E2aLiveEvaluator {
             OfflineCacheAudit offlineCacheAudit,
             int sprintFovRingChurn,
             int underRoofLod1LeakCount,
-            boolean strictArenaBreached
-    ) {
+            boolean strictArenaBreached) {
         public LiveMetrics {
             flightMode = "cold".equalsIgnoreCase(flightMode) ? "cold" : "warm";
             gcName = gcName == null ? "" : gcName;
             fastFlightAudit = fastFlightAudit == null ? FastFlightAudit.SKIPPED : fastFlightAudit;
-            offlineCacheAudit = offlineCacheAudit == null ? OfflineCacheAudit.SKIPPED : offlineCacheAudit;
+            offlineCacheAudit =
+                    offlineCacheAudit == null ? OfflineCacheAudit.SKIPPED : offlineCacheAudit;
         }
 
         public LiveMetrics withRawStats(RawFrameStats stats) {
             return new LiveMetrics(
-                    nonce, pid, gitHead, dirtyDiffSha, perfCompatEnabled, flightMode, flightSeconds,
-                    keepRunning, signoffEligible, vvlEnabled, debugAllocatorEnabled, perturbedByVvl,
-                    enableVsync, maxFps, gcName, viewportWidth, viewportHeight, renderDistance,
-                    horizonChunks, stats.sampleCount(), stats.droppedFrameCount(), liveThreadCount,
-                    stats.onePercentLowFps(), stats.pointOnePercentLowFps(), stats.frameSpikesOver50Ms(),
-                    stats.voxelcAttributedSpikesOver50Ms(), stats.stwGcCoincidentSpikesOver50Ms(),
-                    stats.rtVoxelCP99Ms(), stats.rtVoxelCMaxMs(), gcAllocMBps, jvmTotalAllocMBps,
-                    gcCollectionCount, gcCollectionTimeMs, vclodBytesWritten, vclodBytesGenerated,
-                    vclodWriteAmp, exitFlushMs, vramUsedMiB, horizonHoleCount, vvlVoxelCErrorCount,
-                    maxHotVgpr, localMemBytes, semanticOraclesRun, semanticOraclesPassed, teardownVerified,
-                    fastFlightAudit, offlineCacheAudit, sprintFovRingChurn, underRoofLod1LeakCount,
+                    nonce,
+                    pid,
+                    gitHead,
+                    dirtyDiffSha,
+                    perfCompatEnabled,
+                    flightMode,
+                    flightSeconds,
+                    keepRunning,
+                    signoffEligible,
+                    vvlEnabled,
+                    debugAllocatorEnabled,
+                    perturbedByVvl,
+                    enableVsync,
+                    maxFps,
+                    gcName,
+                    viewportWidth,
+                    viewportHeight,
+                    renderDistance,
+                    horizonChunks,
+                    stats.sampleCount(),
+                    stats.droppedFrameCount(),
+                    liveThreadCount,
+                    stats.onePercentLowFps(),
+                    stats.pointOnePercentLowFps(),
+                    stats.frameSpikesOver50Ms(),
+                    stats.voxelcAttributedSpikesOver50Ms(),
+                    stats.stwGcCoincidentSpikesOver50Ms(),
+                    stats.rtVoxelCP99Ms(),
+                    stats.rtVoxelCMaxMs(),
+                    gcAllocMBps,
+                    jvmTotalAllocMBps,
+                    gcCollectionCount,
+                    gcCollectionTimeMs,
+                    vclodBytesWritten,
+                    vclodBytesGenerated,
+                    vclodWriteAmp,
+                    exitFlushMs,
+                    vramUsedMiB,
+                    horizonHoleCount,
+                    vvlVoxelCErrorCount,
+                    maxHotVgpr,
+                    localMemBytes,
+                    semanticOraclesRun,
+                    semanticOraclesPassed,
+                    teardownVerified,
+                    fastFlightAudit,
+                    offlineCacheAudit,
+                    sprintFovRingChurn,
+                    underRoofLod1LeakCount,
                     strictArenaBreached);
         }
     }
 
-    /** Evaluated 3-state {@code e2a-live} verdict with canonical machine-readable JSON serialization. */
+    /**
+     * Evaluated 3-state {@code e2a-live} verdict with canonical machine-readable JSON
+     * serialization.
+     */
     public record Verdict(
             boolean passed,
             VerdictState verdictState,
@@ -377,8 +457,7 @@ public final class E2aLiveEvaluator {
             String framesCsvFile,
             String envJsonFile,
             String framesCsvSha256,
-            String envJsonSha256
-    ) {
+            String envJsonSha256) {
         public Verdict(
                 boolean passed,
                 VerdictState verdictState,
@@ -389,9 +468,16 @@ public final class E2aLiveEvaluator {
         }
 
         public Verdict withArtifacts(
-                String framesCsvFile, String envJsonFile, String framesCsvSha256, String envJsonSha256) {
+                String framesCsvFile,
+                String envJsonFile,
+                String framesCsvSha256,
+                String envJsonSha256) {
             return new Verdict(
-                    passed, verdictState, metrics, failedGates, diagnosticWarnings,
+                    passed,
+                    verdictState,
+                    metrics,
+                    failedGates,
+                    diagnosticWarnings,
                     framesCsvFile == null ? "" : framesCsvFile,
                     envJsonFile == null ? "" : envJsonFile,
                     framesCsvSha256 == null ? "" : framesCsvSha256,
@@ -401,66 +487,125 @@ public final class E2aLiveEvaluator {
         public String toJson() {
             LiveMetrics m = metrics;
             StringBuilder sb = new StringBuilder(1408);
-            sb.append("{\"ok\":").append(passed)
-                    .append(",\"passed\":").append(passed)
-                    .append(",\"verdictState\":").append(quote(verdictState.name()))
-                    .append(",\"signoffEligible\":").append(m.signoffEligible())
+            sb.append("{\"ok\":")
+                    .append(passed)
+                    .append(",\"passed\":")
+                    .append(passed)
+                    .append(",\"verdictState\":")
+                    .append(quote(verdictState.name()))
+                    .append(",\"signoffEligible\":")
+                    .append(m.signoffEligible())
                     .append(",\"mode\":\"e2a-live\"")
-                    .append(",\"flightMode\":").append(quote(m.flightMode()))
-                    .append(",\"flightSeconds\":").append(m.flightSeconds())
-                    .append(",\"keepRunning\":").append(m.keepRunning())
-                    .append(",\"nonce\":").append(quote(m.nonce()))
-                    .append(",\"pid\":").append(m.pid())
-                    .append(",\"gitHead\":").append(quote(m.gitHead()))
-                    .append(",\"dirtyDiffSha\":").append(quote(m.dirtyDiffSha()))
-                    .append(",\"perfCompatEnabled\":").append(m.perfCompatEnabled())
-                    .append(",\"vvlEnabled\":").append(m.vvlEnabled())
-                    .append(",\"debugAllocatorEnabled\":").append(m.debugAllocatorEnabled())
-                    .append(",\"perturbedByVvl\":").append(m.perturbedByVvl())
-                    .append(",\"enableVsync\":").append(m.enableVsync())
-                    .append(",\"maxFps\":").append(m.maxFps())
-                    .append(",\"gcName\":").append(quote(m.gcName()))
-                    .append(",\"viewportWidth\":").append(m.viewportWidth())
-                    .append(",\"viewportHeight\":").append(m.viewportHeight())
-                    .append(",\"renderDistance\":").append(m.renderDistance())
-                    .append(",\"horizonChunks\":").append(m.horizonChunks())
-                    .append(",\"sampleCount\":").append(m.sampleCount())
-                    .append(",\"droppedFrameCount\":").append(m.droppedFrameCount())
-                    .append(",\"liveThreadCount\":").append(m.liveThreadCount())
-                    .append(",\"onePercentLowFps\":").append(fmt(m.onePercentLowFps()))
-                    .append(",\"pointOnePercentLowFps\":").append(fmt(m.pointOnePercentLowFps()))
-                    .append(",\"frameSpikesOver50Ms\":").append(m.frameSpikesOver50Ms())
-                    .append(",\"voxelcAttributedSpikesOver50Ms\":").append(m.voxelcAttributedSpikesOver50Ms())
-                    .append(",\"stwGcCoincidentSpikesOver50Ms\":").append(m.stwGcCoincidentSpikesOver50Ms())
-                    .append(",\"rtVoxelCP99Ms\":").append(fmt(m.rtVoxelCP99Ms()))
-                    .append(",\"rtVoxelCMaxMs\":").append(fmt(m.rtVoxelCMaxMs()))
-                    .append(",\"gcAllocMBps\":").append(fmt(m.gcAllocMBps()))
-                    .append(",\"jvmTotalAllocMBps\":").append(fmt(m.jvmTotalAllocMBps()))
-                    .append(",\"gcCollectionCount\":").append(m.gcCollectionCount())
-                    .append(",\"gcCollectionTimeMs\":").append(m.gcCollectionTimeMs())
-                    .append(",\"vclodBytesWritten\":").append(m.vclodBytesWritten())
-                    .append(",\"vclodBytesGenerated\":").append(m.vclodBytesGenerated())
-                    .append(",\"vclodWriteAmp\":").append(fmt(m.vclodWriteAmp()))
-                    .append(",\"exitFlushMs\":").append(fmt(m.exitFlushMs()))
-                    .append(",\"vramUsedMiB\":").append(fmt(m.vramUsedMiB()))
-                    .append(",\"horizonHoleCount\":").append(m.horizonHoleCount())
-                    .append(",\"vvlVoxelCErrorCount\":").append(m.vvlVoxelCErrorCount())
-                    .append(",\"maxHotVgpr\":").append(m.maxHotVgpr())
-                    .append(",\"localMemBytes\":").append(m.localMemBytes())
-                    .append(",\"semanticOraclesRun\":").append(m.semanticOraclesRun())
-                    .append(",\"semanticOraclesPassed\":").append(m.semanticOraclesPassed())
-                    .append(",\"teardownVerified\":").append(m.teardownVerified())
-                    .append(",\"strictArenaBreached\":").append(m.strictArenaBreached())
-                    .append(",\"fastFlightAudit\":").append(m.fastFlightAudit().toJson())
-                    .append(",\"offlineCacheAudit\":").append(m.offlineCacheAudit().toJson())
-                    .append(",\"sprintFovRingChurn\":").append(m.sprintFovRingChurn())
-                    .append(",\"underRoofLod1LeakCount\":").append(m.underRoofLod1LeakCount())
-                    .append(",\"framesCsv\":").append(quote(framesCsvFile))
-                    .append(",\"envJson\":").append(quote(envJsonFile))
-                    .append(",\"framesCsvSha256\":").append(quote(framesCsvSha256))
-                    .append(",\"envJsonSha256\":").append(quote(envJsonSha256))
-                    .append(",\"failedGates\":").append(CliSupport.quoteStringList(failedGates))
-                    .append(",\"diagnosticWarnings\":").append(CliSupport.quoteStringList(diagnosticWarnings))
+                    .append(",\"flightMode\":")
+                    .append(quote(m.flightMode()))
+                    .append(",\"flightSeconds\":")
+                    .append(m.flightSeconds())
+                    .append(",\"keepRunning\":")
+                    .append(m.keepRunning())
+                    .append(",\"nonce\":")
+                    .append(quote(m.nonce()))
+                    .append(",\"pid\":")
+                    .append(m.pid())
+                    .append(",\"gitHead\":")
+                    .append(quote(m.gitHead()))
+                    .append(",\"dirtyDiffSha\":")
+                    .append(quote(m.dirtyDiffSha()))
+                    .append(",\"perfCompatEnabled\":")
+                    .append(m.perfCompatEnabled())
+                    .append(",\"vvlEnabled\":")
+                    .append(m.vvlEnabled())
+                    .append(",\"debugAllocatorEnabled\":")
+                    .append(m.debugAllocatorEnabled())
+                    .append(",\"perturbedByVvl\":")
+                    .append(m.perturbedByVvl())
+                    .append(",\"enableVsync\":")
+                    .append(m.enableVsync())
+                    .append(",\"maxFps\":")
+                    .append(m.maxFps())
+                    .append(",\"gcName\":")
+                    .append(quote(m.gcName()))
+                    .append(",\"viewportWidth\":")
+                    .append(m.viewportWidth())
+                    .append(",\"viewportHeight\":")
+                    .append(m.viewportHeight())
+                    .append(",\"renderDistance\":")
+                    .append(m.renderDistance())
+                    .append(",\"horizonChunks\":")
+                    .append(m.horizonChunks())
+                    .append(",\"sampleCount\":")
+                    .append(m.sampleCount())
+                    .append(",\"droppedFrameCount\":")
+                    .append(m.droppedFrameCount())
+                    .append(",\"liveThreadCount\":")
+                    .append(m.liveThreadCount())
+                    .append(",\"onePercentLowFps\":")
+                    .append(fmt(m.onePercentLowFps()))
+                    .append(",\"pointOnePercentLowFps\":")
+                    .append(fmt(m.pointOnePercentLowFps()))
+                    .append(",\"frameSpikesOver50Ms\":")
+                    .append(m.frameSpikesOver50Ms())
+                    .append(",\"voxelcAttributedSpikesOver50Ms\":")
+                    .append(m.voxelcAttributedSpikesOver50Ms())
+                    .append(",\"stwGcCoincidentSpikesOver50Ms\":")
+                    .append(m.stwGcCoincidentSpikesOver50Ms())
+                    .append(",\"rtVoxelCP99Ms\":")
+                    .append(fmt(m.rtVoxelCP99Ms()))
+                    .append(",\"rtVoxelCMaxMs\":")
+                    .append(fmt(m.rtVoxelCMaxMs()))
+                    .append(",\"gcAllocMBps\":")
+                    .append(fmt(m.gcAllocMBps()))
+                    .append(",\"jvmTotalAllocMBps\":")
+                    .append(fmt(m.jvmTotalAllocMBps()))
+                    .append(",\"gcCollectionCount\":")
+                    .append(m.gcCollectionCount())
+                    .append(",\"gcCollectionTimeMs\":")
+                    .append(m.gcCollectionTimeMs())
+                    .append(",\"vclodBytesWritten\":")
+                    .append(m.vclodBytesWritten())
+                    .append(",\"vclodBytesGenerated\":")
+                    .append(m.vclodBytesGenerated())
+                    .append(",\"vclodWriteAmp\":")
+                    .append(fmt(m.vclodWriteAmp()))
+                    .append(",\"exitFlushMs\":")
+                    .append(fmt(m.exitFlushMs()))
+                    .append(",\"vramUsedMiB\":")
+                    .append(fmt(m.vramUsedMiB()))
+                    .append(",\"horizonHoleCount\":")
+                    .append(m.horizonHoleCount())
+                    .append(",\"vvlVoxelCErrorCount\":")
+                    .append(m.vvlVoxelCErrorCount())
+                    .append(",\"maxHotVgpr\":")
+                    .append(m.maxHotVgpr())
+                    .append(",\"localMemBytes\":")
+                    .append(m.localMemBytes())
+                    .append(",\"semanticOraclesRun\":")
+                    .append(m.semanticOraclesRun())
+                    .append(",\"semanticOraclesPassed\":")
+                    .append(m.semanticOraclesPassed())
+                    .append(",\"teardownVerified\":")
+                    .append(m.teardownVerified())
+                    .append(",\"strictArenaBreached\":")
+                    .append(m.strictArenaBreached())
+                    .append(",\"fastFlightAudit\":")
+                    .append(m.fastFlightAudit().toJson())
+                    .append(",\"offlineCacheAudit\":")
+                    .append(m.offlineCacheAudit().toJson())
+                    .append(",\"sprintFovRingChurn\":")
+                    .append(m.sprintFovRingChurn())
+                    .append(",\"underRoofLod1LeakCount\":")
+                    .append(m.underRoofLod1LeakCount())
+                    .append(",\"framesCsv\":")
+                    .append(quote(framesCsvFile))
+                    .append(",\"envJson\":")
+                    .append(quote(envJsonFile))
+                    .append(",\"framesCsvSha256\":")
+                    .append(quote(framesCsvSha256))
+                    .append(",\"envJsonSha256\":")
+                    .append(quote(envJsonSha256))
+                    .append(",\"failedGates\":")
+                    .append(CliSupport.quoteStringList(failedGates))
+                    .append(",\"diagnosticWarnings\":")
+                    .append(CliSupport.quoteStringList(diagnosticWarnings))
                     .append('}');
             return sb.toString();
         }
@@ -472,11 +617,16 @@ public final class E2aLiveEvaluator {
         sb.append(FRAMES_CSV_HEADER).append('\n');
         if (rows != null) {
             for (FrameRow r : rows) {
-                sb.append(r.segment()).append(',')
-                        .append(r.frameIndex()).append(',')
-                        .append(fmt4(r.frameIntervalMs())).append(',')
-                        .append(fmt4(r.rtVoxelCMs())).append(',')
-                        .append(fmt4(r.stwGcPauseMs())).append('\n');
+                sb.append(r.segment())
+                        .append(',')
+                        .append(r.frameIndex())
+                        .append(',')
+                        .append(fmt4(r.frameIntervalMs()))
+                        .append(',')
+                        .append(fmt4(r.rtVoxelCMs()))
+                        .append(',')
+                        .append(fmt4(r.stwGcPauseMs()))
+                        .append('\n');
             }
         }
         return sb.toString();
@@ -499,7 +649,8 @@ public final class E2aLiveEvaluator {
             }
             String[] cols = line.split(",");
             if (cols.length < 4) {
-                throw new IllegalArgumentException("Malformed frames.csv row " + (i + 1) + ": " + line);
+                throw new IllegalArgumentException(
+                        "Malformed frames.csv row " + (i + 1) + ": " + line);
             }
             String seg = cols[0].trim();
             long fi = Long.parseLong(cols[1].trim());
@@ -514,7 +665,10 @@ public final class E2aLiveEvaluator {
         return List.copyOf(out);
     }
 
-    /** Recomputes all raw frame pacing, spike, drop, and RT metrics directly from {@code frames.csv} rows. */
+    /**
+     * Recomputes all raw frame pacing, spike, drop, and RT metrics directly from {@code frames.csv}
+     * rows.
+     */
     public static RawFrameStats computeRawFrameStats(List<FrameRow> rows, Thresholds t) {
         Objects.requireNonNull(t, "thresholds");
         if (rows == null || rows.isEmpty()) {
@@ -547,12 +701,14 @@ public final class E2aLiveEvaluator {
         double low1Pct = computePercentileLowFps(frameMs, 0.99);
         double low01Pct = computePercentileLowFps(frameMs, 0.999);
         int rawSpikes = countSpikesOverMs(frameMs, t.spikeThresholdMs());
-        int vcSpikes = countVoxelCAttributedSpikes(
-                frameMs, rtMs, t.spikeThresholdMs(), t.voxelcSpikeAttributionRtMs());
+        int vcSpikes =
+                countVoxelCAttributedSpikes(
+                        frameMs, rtMs, t.spikeThresholdMs(), t.voxelcSpikeAttributionRtMs());
         double rtP99 = computePercentileMs(rtMs, 0.99);
         double rtMax = computeMaxMs(rtMs);
         int coincidentOut = anyPositiveStw ? stwCoincident : -1;
-        return new RawFrameStats(n, dropped, low1Pct, low01Pct, rawSpikes, vcSpikes, coincidentOut, rtP99, rtMax);
+        return new RawFrameStats(
+                n, dropped, low1Pct, low01Pct, rawSpikes, vcSpikes, coincidentOut, rtP99, rtMax);
     }
 
     /** Counts missing frame indices inside one contiguous segment key set. */
@@ -575,58 +731,105 @@ public final class E2aLiveEvaluator {
     }
 
     /** Serializes the full environment &amp; non-frame gate inputs into {@code env.json}. */
-    public static String serializeEnvJson(LiveMetrics m, String framesCsvFile, String framesCsvSha256) {
+    public static String serializeEnvJson(
+            LiveMetrics m, String framesCsvFile, String framesCsvSha256) {
         Objects.requireNonNull(m, "metrics");
         StringBuilder sb = new StringBuilder(1024);
         sb.append("{\"schema\":1")
-                .append(",\"nonce\":").append(quote(m.nonce()))
-                .append(",\"pid\":").append(m.pid())
-                .append(",\"gitHead\":").append(quote(m.gitHead()))
-                .append(",\"dirtyDiffSha\":").append(quote(m.dirtyDiffSha()))
-                .append(",\"perfCompatEnabled\":").append(m.perfCompatEnabled())
-                .append(",\"flightMode\":").append(quote(m.flightMode()))
-                .append(",\"flightSeconds\":").append(m.flightSeconds())
-                .append(",\"keepRunning\":").append(m.keepRunning())
-                .append(",\"signoffEligible\":").append(m.signoffEligible())
-                .append(",\"vvlEnabled\":").append(m.vvlEnabled())
-                .append(",\"debugAllocatorEnabled\":").append(m.debugAllocatorEnabled())
-                .append(",\"perturbedByVvl\":").append(m.perturbedByVvl())
-                .append(",\"enableVsync\":").append(m.enableVsync())
-                .append(",\"maxFps\":").append(m.maxFps())
-                .append(",\"gcName\":").append(quote(m.gcName()))
-                .append(",\"viewportWidth\":").append(m.viewportWidth())
-                .append(",\"viewportHeight\":").append(m.viewportHeight())
-                .append(",\"renderDistance\":").append(m.renderDistance())
-                .append(",\"horizonChunks\":").append(m.horizonChunks())
-                .append(",\"liveThreadCount\":").append(m.liveThreadCount())
-                .append(",\"gcAllocMBps\":").append(fmt(m.gcAllocMBps()))
-                .append(",\"jvmTotalAllocMBps\":").append(fmt(m.jvmTotalAllocMBps()))
-                .append(",\"gcCollectionCount\":").append(m.gcCollectionCount())
-                .append(",\"gcCollectionTimeMs\":").append(m.gcCollectionTimeMs())
-                .append(",\"vclodBytesWritten\":").append(m.vclodBytesWritten())
-                .append(",\"vclodBytesGenerated\":").append(m.vclodBytesGenerated())
-                .append(",\"vclodWriteAmp\":").append(fmt(m.vclodWriteAmp()))
-                .append(",\"exitFlushMs\":").append(fmt(m.exitFlushMs()))
-                .append(",\"vramUsedMiB\":").append(fmt(m.vramUsedMiB()))
-                .append(",\"horizonHoleCount\":").append(m.horizonHoleCount())
-                .append(",\"vvlVoxelCErrorCount\":").append(m.vvlVoxelCErrorCount())
-                .append(",\"maxHotVgpr\":").append(m.maxHotVgpr())
-                .append(",\"localMemBytes\":").append(m.localMemBytes())
-                .append(",\"semanticOraclesRun\":").append(m.semanticOraclesRun())
-                .append(",\"semanticOraclesPassed\":").append(m.semanticOraclesPassed())
-                .append(",\"teardownVerified\":").append(m.teardownVerified())
-                .append(",\"strictArenaBreached\":").append(m.strictArenaBreached())
-                .append(",\"fastFlightAudit\":").append(m.fastFlightAudit().toJson())
-                .append(",\"offlineCacheAudit\":").append(m.offlineCacheAudit().toJson())
-                .append(",\"sprintFovRingChurn\":").append(m.sprintFovRingChurn())
-                .append(",\"underRoofLod1LeakCount\":").append(m.underRoofLod1LeakCount())
-                .append(",\"framesCsv\":").append(quote(framesCsvFile))
-                .append(",\"framesCsvSha256\":").append(quote(framesCsvSha256))
+                .append(",\"nonce\":")
+                .append(quote(m.nonce()))
+                .append(",\"pid\":")
+                .append(m.pid())
+                .append(",\"gitHead\":")
+                .append(quote(m.gitHead()))
+                .append(",\"dirtyDiffSha\":")
+                .append(quote(m.dirtyDiffSha()))
+                .append(",\"perfCompatEnabled\":")
+                .append(m.perfCompatEnabled())
+                .append(",\"flightMode\":")
+                .append(quote(m.flightMode()))
+                .append(",\"flightSeconds\":")
+                .append(m.flightSeconds())
+                .append(",\"keepRunning\":")
+                .append(m.keepRunning())
+                .append(",\"signoffEligible\":")
+                .append(m.signoffEligible())
+                .append(",\"vvlEnabled\":")
+                .append(m.vvlEnabled())
+                .append(",\"debugAllocatorEnabled\":")
+                .append(m.debugAllocatorEnabled())
+                .append(",\"perturbedByVvl\":")
+                .append(m.perturbedByVvl())
+                .append(",\"enableVsync\":")
+                .append(m.enableVsync())
+                .append(",\"maxFps\":")
+                .append(m.maxFps())
+                .append(",\"gcName\":")
+                .append(quote(m.gcName()))
+                .append(",\"viewportWidth\":")
+                .append(m.viewportWidth())
+                .append(",\"viewportHeight\":")
+                .append(m.viewportHeight())
+                .append(",\"renderDistance\":")
+                .append(m.renderDistance())
+                .append(",\"horizonChunks\":")
+                .append(m.horizonChunks())
+                .append(",\"liveThreadCount\":")
+                .append(m.liveThreadCount())
+                .append(",\"gcAllocMBps\":")
+                .append(fmt(m.gcAllocMBps()))
+                .append(",\"jvmTotalAllocMBps\":")
+                .append(fmt(m.jvmTotalAllocMBps()))
+                .append(",\"gcCollectionCount\":")
+                .append(m.gcCollectionCount())
+                .append(",\"gcCollectionTimeMs\":")
+                .append(m.gcCollectionTimeMs())
+                .append(",\"vclodBytesWritten\":")
+                .append(m.vclodBytesWritten())
+                .append(",\"vclodBytesGenerated\":")
+                .append(m.vclodBytesGenerated())
+                .append(",\"vclodWriteAmp\":")
+                .append(fmt(m.vclodWriteAmp()))
+                .append(",\"exitFlushMs\":")
+                .append(fmt(m.exitFlushMs()))
+                .append(",\"vramUsedMiB\":")
+                .append(fmt(m.vramUsedMiB()))
+                .append(",\"horizonHoleCount\":")
+                .append(m.horizonHoleCount())
+                .append(",\"vvlVoxelCErrorCount\":")
+                .append(m.vvlVoxelCErrorCount())
+                .append(",\"maxHotVgpr\":")
+                .append(m.maxHotVgpr())
+                .append(",\"localMemBytes\":")
+                .append(m.localMemBytes())
+                .append(",\"semanticOraclesRun\":")
+                .append(m.semanticOraclesRun())
+                .append(",\"semanticOraclesPassed\":")
+                .append(m.semanticOraclesPassed())
+                .append(",\"teardownVerified\":")
+                .append(m.teardownVerified())
+                .append(",\"strictArenaBreached\":")
+                .append(m.strictArenaBreached())
+                .append(",\"fastFlightAudit\":")
+                .append(m.fastFlightAudit().toJson())
+                .append(",\"offlineCacheAudit\":")
+                .append(m.offlineCacheAudit().toJson())
+                .append(",\"sprintFovRingChurn\":")
+                .append(m.sprintFovRingChurn())
+                .append(",\"underRoofLod1LeakCount\":")
+                .append(m.underRoofLod1LeakCount())
+                .append(",\"framesCsv\":")
+                .append(quote(framesCsvFile))
+                .append(",\"framesCsvSha256\":")
+                .append(quote(framesCsvSha256))
                 .append('}');
         return sb.toString();
     }
 
-    /** Reconstructs {@link LiveMetrics} from persisted {@code env.json} + recomputed {@link RawFrameStats}. */
+    /**
+     * Reconstructs {@link LiveMetrics} from persisted {@code env.json} + recomputed {@link
+     * RawFrameStats}.
+     */
     public static LiveMetrics metricsFromEnvAndFrames(String envJson, RawFrameStats stats) {
         Objects.requireNonNull(stats, "stats");
         Map<String, Object> m = CliSupport.parseJsonObject(envJson);
@@ -686,7 +889,10 @@ public final class E2aLiveEvaluator {
                 jsonBool(m, "strictArenaBreached", false));
     }
 
-    /** Computes percentile frame time in milliseconds (e.g. {@code 0.99} for p99) over positive finite samples. */
+    /**
+     * Computes percentile frame time in milliseconds (e.g. {@code 0.99} for p99) over positive
+     * finite samples.
+     */
     public static double computePercentileMs(double[] rawSamplesMs, double quantile) {
         if (rawSamplesMs == null || rawSamplesMs.length == 0) {
             return 0.0;
@@ -721,13 +927,18 @@ public final class E2aLiveEvaluator {
         return max;
     }
 
-    /** Computes {@code 1% Low} ({@code quantile=0.99}) or {@code 0.1% Low} ({@code 0.999}) FPS from raw frame intervals. */
+    /**
+     * Computes {@code 1% Low} ({@code quantile=0.99}) or {@code 0.1% Low} ({@code 0.999}) FPS from
+     * raw frame intervals.
+     */
     public static double computePercentileLowFps(double[] frameIntervalMs, double tailQuantile) {
         double tailMs = computePercentileMs(frameIntervalMs, tailQuantile);
         return tailMs > 1e-6 ? (1000.0 / tailMs) : 0.0;
     }
 
-    /** Counts frames strictly exceeding {@code thresholdMs} (e.g. {@code 50.0} ms stutter spikes). */
+    /**
+     * Counts frames strictly exceeding {@code thresholdMs} (e.g. {@code 50.0} ms stutter spikes).
+     */
     public static int countSpikesOverMs(double[] frameIntervalMs, double thresholdMs) {
         if (frameIntervalMs == null) {
             return 0;
@@ -743,11 +954,14 @@ public final class E2aLiveEvaluator {
 
     /**
      * Diagnostic attribution counter: counts {@code > frameThresholdMs} wall-frame spikes where
-     * VoxelC's own render-thread time simultaneously exceeded {@code voxelcRtThresholdMs}.
-     * Purely diagnostic — never excuses raw {@code frameSpikesOver50Ms > 0}.
+     * VoxelC's own render-thread time simultaneously exceeded {@code voxelcRtThresholdMs}. Purely
+     * diagnostic — never excuses raw {@code frameSpikesOver50Ms > 0}.
      */
     public static int countVoxelCAttributedSpikes(
-            double[] frameIntervalMs, double[] rtVoxelCMs, double frameThresholdMs, double voxelcRtThresholdMs) {
+            double[] frameIntervalMs,
+            double[] rtVoxelCMs,
+            double frameThresholdMs,
+            double voxelcRtThresholdMs) {
         if (frameIntervalMs == null || rtVoxelCMs == null) {
             return 0;
         }
@@ -756,14 +970,20 @@ public final class E2aLiveEvaluator {
         for (int i = 0; i < len; i++) {
             double f = frameIntervalMs[i];
             double rt = rtVoxelCMs[i];
-            if (Double.isFinite(f) && f > frameThresholdMs && Double.isFinite(rt) && rt > voxelcRtThresholdMs) {
+            if (Double.isFinite(f)
+                    && f > frameThresholdMs
+                    && Double.isFinite(rt)
+                    && rt > voxelcRtThresholdMs) {
                 attributed++;
             }
         }
         return attributed;
     }
 
-    /** Returns {@code true} if {@code passName} is a cold debug overlay pass excluded from hot-pass VGPR gating. */
+    /**
+     * Returns {@code true} if {@code passName} is a cold debug overlay pass excluded from hot-pass
+     * VGPR gating.
+     */
     public static boolean isColdDebugPass(String passName) {
         if (passName == null || passName.isBlank()) {
             return false;
@@ -771,7 +991,10 @@ public final class E2aLiveEvaluator {
         return passName.toUpperCase(Locale.ROOT).contains("DEBUG_BLIT");
     }
 
-    /** Extracts the maximum VGPR count across production hot passes from {@code /api/shader-isa} JSON. */
+    /**
+     * Extracts the maximum VGPR count across production hot passes from {@code /api/shader-isa}
+     * JSON.
+     */
     public static int extractMaxHotVgpr(String isaJson) {
         if (isaJson == null || isaJson.isBlank()) {
             return 0;
@@ -788,33 +1011,36 @@ public final class E2aLiveEvaluator {
     }
 
     /**
-     * Evaluates raw live metrics against {@link Thresholds} using strict 3-state semantics:
-     * {@link VerdictState#PASS}, {@link VerdictState#INCONCLUSIVE_HOST_NOISE} ({@code passed=false},
-     * exit 2), or {@link VerdictState#FAIL} ({@code passed=false}, exit 1).
+     * Evaluates raw live metrics against {@link Thresholds} using strict 3-state semantics: {@link
+     * VerdictState#PASS}, {@link VerdictState#INCONCLUSIVE_HOST_NOISE} ({@code passed=false}, exit
+     * 2), or {@link VerdictState#FAIL} ({@code passed=false}, exit 1).
      */
     public static Verdict evaluate(
             LiveMetrics m,
             Thresholds t,
             String expectedNonce,
             String expectedGitHead,
-            String expectedDirtyDiffSha
-    ) {
+            String expectedDirtyDiffSha) {
         Objects.requireNonNull(m, "metrics");
         Objects.requireNonNull(t, "thresholds");
         List<String> hardFailed = new ArrayList<>();
         List<String> hostNoise = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
 
-        collectFreshnessAndEnvFailures(m, t, expectedNonce, expectedGitHead, expectedDirtyDiffSha, hardFailed);
+        collectFreshnessAndEnvFailures(
+                m, t, expectedNonce, expectedGitHead, expectedDirtyDiffSha, hardFailed);
         collectResourceAndAuditFailures(m, t, hardFailed);
 
-        boolean voxelcHealthyForHostNoise = m.rtVoxelCP99Ms() <= t.maxRtVoxelCP99Ms()
-                && m.gcAllocMBps() <= t.maxGcAllocMBps()
-                && m.voxelcAttributedSpikesOver50Ms() <= t.maxVoxelCAttributedSpikesOver50Ms()
-                && m.droppedFrameCount() <= t.maxDroppedFrameCount();
+        boolean voxelcHealthyForHostNoise =
+                m.rtVoxelCP99Ms() <= t.maxRtVoxelCP99Ms()
+                        && m.gcAllocMBps() <= t.maxGcAllocMBps()
+                        && m.voxelcAttributedSpikesOver50Ms()
+                                <= t.maxVoxelCAttributedSpikesOver50Ms()
+                        && m.droppedFrameCount() <= t.maxDroppedFrameCount();
 
         if (m.onePercentLowFps() < t.minOnePercentLowFps()) {
-            if (voxelcHealthyForHostNoise && m.onePercentLowFps() >= t.minHostNoiseOnePercentLowFps()) {
+            if (voxelcHealthyForHostNoise
+                    && m.onePercentLowFps() >= t.minHostNoiseOnePercentLowFps()) {
                 hostNoise.add("onePercentLowFpsHostNoise");
             } else {
                 hardFailed.add("onePercentLowFps");
@@ -833,12 +1059,17 @@ public final class E2aLiveEvaluator {
         if (!hardFailed.isEmpty()) {
             List<String> combined = new ArrayList<>(hardFailed);
             combined.addAll(hostNoise);
-            return new Verdict(false, VerdictState.FAIL, m, List.copyOf(combined), List.copyOf(warnings));
+            return new Verdict(
+                    false, VerdictState.FAIL, m, List.copyOf(combined), List.copyOf(warnings));
         }
         if (!hostNoise.isEmpty()) {
             warnings.addAll(hostNoise);
             return new Verdict(
-                    false, VerdictState.INCONCLUSIVE_HOST_NOISE, m, List.copyOf(hostNoise), List.copyOf(warnings));
+                    false,
+                    VerdictState.INCONCLUSIVE_HOST_NOISE,
+                    m,
+                    List.copyOf(hostNoise),
+                    List.copyOf(warnings));
         }
         return new Verdict(true, VerdictState.PASS, m, List.of(), List.copyOf(warnings));
     }
@@ -856,10 +1087,13 @@ public final class E2aLiveEvaluator {
         if (m.pid() <= 0L) {
             failed.add("pid");
         }
-        if (expectedGitHead == null || expectedGitHead.isBlank() || !expectedGitHead.equals(m.gitHead())) {
+        if (expectedGitHead == null
+                || expectedGitHead.isBlank()
+                || !expectedGitHead.equals(m.gitHead())) {
             failed.add("gitHead");
         }
-        if (expectedDirtyDiffSha == null || expectedDirtyDiffSha.isBlank()
+        if (expectedDirtyDiffSha == null
+                || expectedDirtyDiffSha.isBlank()
                 || !expectedDirtyDiffSha.equals(m.dirtyDiffSha())) {
             failed.add("dirtyDiffSha");
         }
@@ -895,7 +1129,8 @@ public final class E2aLiveEvaluator {
         }
     }
 
-    private static void collectResourceAndAuditFailures(LiveMetrics m, Thresholds t, List<String> failed) {
+    private static void collectResourceAndAuditFailures(
+            LiveMetrics m, Thresholds t, List<String> failed) {
         if (m.vclodWriteAmp() > t.maxVclodWriteAmp()) {
             failed.add("vclodWriteAmp");
         }
@@ -989,23 +1224,28 @@ public final class E2aLiveEvaluator {
             return m.stwGcCoincidentSpikesOver50Ms() >= m.frameSpikesOver50Ms();
         }
         return m.gcCollectionCount() >= m.frameSpikesOver50Ms()
-                && m.gcCollectionTimeMs() >= (long) m.frameSpikesOver50Ms()
-                        * E2aGateThresholds.MIN_STW_GC_MS_PER_COINCIDENT_SPIKE;
+                && m.gcCollectionTimeMs()
+                        >= (long) m.frameSpikesOver50Ms()
+                                * E2aGateThresholds.MIN_STW_GC_MS_PER_COINCIDENT_SPIKE;
     }
 
     /**
-     * Mechanically validates a persisted verdict JSON with strict sign-off defaults
-     * ({@code allowDirty=false}, non-blank {@code expectedNonce} mandatory).
+     * Mechanically validates a persisted verdict JSON with strict sign-off defaults ({@code
+     * allowDirty=false}, non-blank {@code expectedNonce} mandatory).
      */
     public static List<String> verifyVerdictJson(
-            String expectedNonce, String expectedGitHead, String expectedDirtyDiffSha, String json) {
+            String expectedNonce,
+            String expectedGitHead,
+            String expectedDirtyDiffSha,
+            String json) {
         return verifyVerdictJson(expectedNonce, expectedGitHead, expectedDirtyDiffSha, json, false);
     }
 
     /**
-     * Mechanically validates a persisted verdict JSON (auto-detecting Lane-4 {@code e2a_live_verdict.json}
-     * vs Lane-2 {@code e2a_verdict.json}), rejecting blank nonces, dirty worktrees (unless {@code allowDirty}),
-     * non-signoff runs, dropped frames, non-{@code PASS} states, and forged metric summaries.
+     * Mechanically validates a persisted verdict JSON (auto-detecting Lane-4 {@code
+     * e2a_live_verdict.json} vs Lane-2 {@code e2a_verdict.json}), rejecting blank nonces, dirty
+     * worktrees (unless {@code allowDirty}), non-signoff runs, dropped frames, non-{@code PASS}
+     * states, and forged metric summaries.
      */
     public static List<String> verifyVerdictJson(
             String expectedNonce,
@@ -1045,7 +1285,8 @@ public final class E2aLiveEvaluator {
         if (VoxelCDebugCli.extractInt(json, "underRoofLod1LeakCount", 0) > 0) {
             failures.add("underRoofLod1LeakCount");
         }
-        verifyProvenanceFields(expectedNonce, expectedGitHead, expectedDirtyDiffSha, allowDirty, json, failures);
+        verifyProvenanceFields(
+                expectedNonce, expectedGitHead, expectedDirtyDiffSha, allowDirty, json, failures);
         return List.copyOf(failures);
     }
 
@@ -1125,7 +1366,9 @@ public final class E2aLiveEvaluator {
             String json,
             List<String> failures) {
         String fileHead = CliSupport.extractStr(json, "gitHead", "");
-        if (expectedGitHead == null || expectedGitHead.isBlank() || !expectedGitHead.equals(fileHead)) {
+        if (expectedGitHead == null
+                || expectedGitHead.isBlank()
+                || !expectedGitHead.equals(fileHead)) {
             failures.add("gitHead");
         }
         String fileDirty = CliSupport.extractStr(json, "dirtyDiffSha", "");
@@ -1133,7 +1376,8 @@ public final class E2aLiveEvaluator {
             if (!"clean".equals(expectedDirtyDiffSha) || !"clean".equals(fileDirty)) {
                 failures.add("dirtyDiffSha");
             }
-        } else if (expectedDirtyDiffSha == null || expectedDirtyDiffSha.isBlank()
+        } else if (expectedDirtyDiffSha == null
+                || expectedDirtyDiffSha.isBlank()
                 || !expectedDirtyDiffSha.equals(fileDirty)) {
             failures.add("dirtyDiffSha");
         }
@@ -1145,23 +1389,26 @@ public final class E2aLiveEvaluator {
     }
 
     /**
-     * Full tamper-resistant verification of a persisted verdict file plus sibling {@code frames.csv}
-     * and {@code env.json}: never trusts {@code "passed":true} — recomputes raw frame stats and runs
-     * {@link #evaluate} from scratch.
+     * Full tamper-resistant verification of a persisted verdict file plus sibling {@code
+     * frames.csv} and {@code env.json}: never trusts {@code "passed":true} — recomputes raw frame
+     * stats and runs {@link #evaluate} from scratch.
      */
     public static List<String> verifyVerdictBundle(
             Path verdictPath,
             String expectedNonce,
             String expectedGitHead,
             String expectedDirtyDiffSha,
-            boolean allowDirty) throws IOException {
+            boolean allowDirty)
+            throws IOException {
         List<String> failures = new ArrayList<>();
         if (verdictPath == null || !Files.isRegularFile(verdictPath)) {
             failures.add("verdictFileMissing");
             return List.copyOf(failures);
         }
         String json = Files.readString(verdictPath, StandardCharsets.UTF_8);
-        failures.addAll(verifyVerdictJson(expectedNonce, expectedGitHead, expectedDirtyDiffSha, json, allowDirty));
+        failures.addAll(
+                verifyVerdictJson(
+                        expectedNonce, expectedGitHead, expectedDirtyDiffSha, json, allowDirty));
         if (!isLane4VerdictJson(json)) {
             return List.copyOf(failures);
         }
@@ -1177,7 +1424,10 @@ public final class E2aLiveEvaluator {
         if (envPath == null || !Files.isRegularFile(envPath)) {
             failures.add("missingEnvJson");
         }
-        if (csvPath == null || !Files.isRegularFile(csvPath) || envPath == null || !Files.isRegularFile(envPath)) {
+        if (csvPath == null
+                || !Files.isRegularFile(csvPath)
+                || envPath == null
+                || !Files.isRegularFile(envPath)) {
             return List.copyOf(failures);
         }
 
@@ -1196,11 +1446,17 @@ public final class E2aLiveEvaluator {
             List<FrameRow> rows = parseFramesCsv(csvText);
             RawFrameStats stats = computeRawFrameStats(rows, Thresholds.DEFAULT);
             LiveMetrics recomputedMetrics = metricsFromEnvAndFrames(envText, stats);
-            Verdict recomputed = evaluate(
-                    recomputedMetrics, Thresholds.DEFAULT, expectedNonce, expectedGitHead, expectedDirtyDiffSha);
+            Verdict recomputed =
+                    evaluate(
+                            recomputedMetrics,
+                            Thresholds.DEFAULT,
+                            expectedNonce,
+                            expectedGitHead,
+                            expectedDirtyDiffSha);
             if (!recomputedMetrics.signoffEligible()
                     || recomputedMetrics.keepRunning()
-                    || recomputedMetrics.flightSeconds() < Thresholds.DEFAULT.minSignoffFlightSeconds()) {
+                    || recomputedMetrics.flightSeconds()
+                            < Thresholds.DEFAULT.minSignoffFlightSeconds()) {
                 addUnique(failures, "recomputed:signoffEligible");
             }
             if (!recomputed.passed() || recomputed.verdictState() != VerdictState.PASS) {
@@ -1216,7 +1472,8 @@ public final class E2aLiveEvaluator {
         return List.copyOf(failures);
     }
 
-    private static void crossCheckClaimedVsRecomputed(String json, RawFrameStats stats, List<String> failures) {
+    private static void crossCheckClaimedVsRecomputed(
+            String json, RawFrameStats stats, List<String> failures) {
         int claimedSamples = VoxelCDebugCli.extractInt(json, "sampleCount", -1);
         int claimedDrops = VoxelCDebugCli.extractInt(json, "droppedFrameCount", -1);
         int claimedSpikes = VoxelCDebugCli.extractInt(json, "frameSpikesOver50Ms", -1);
@@ -1253,8 +1510,12 @@ public final class E2aLiveEvaluator {
 
     /** Convenience boolean wrapper around {@link #verifyVerdictJson}. */
     public static boolean validateVerdictJson(
-            String expectedNonce, String expectedGitHead, String expectedDirtyDiffSha, String json) {
-        return verifyVerdictJson(expectedNonce, expectedGitHead, expectedDirtyDiffSha, json, false).isEmpty();
+            String expectedNonce,
+            String expectedGitHead,
+            String expectedDirtyDiffSha,
+            String json) {
+        return verifyVerdictJson(expectedNonce, expectedGitHead, expectedDirtyDiffSha, json, false)
+                .isEmpty();
     }
 
     private static boolean jsonBool(Map<String, Object> m, String key, boolean def) {

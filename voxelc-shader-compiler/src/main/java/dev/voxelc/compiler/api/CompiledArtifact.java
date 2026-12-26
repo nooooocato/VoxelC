@@ -7,12 +7,12 @@ import java.util.Objects;
 /**
  * Result of compiling a single shader entry point.
  *
- * @param moduleName  logical module name
- * @param entryPoint  compiled entry point name
- * @param target      compilation target format
- * @param bytecode    compiled output bytes (SPIR-V words or UTF-8 source text)
+ * @param moduleName logical module name
+ * @param entryPoint compiled entry point name
+ * @param target compilation target format
+ * @param bytecode compiled output bytes (SPIR-V words or UTF-8 source text)
  * @param diagnostics non-fatal compiler diagnostics emitted during compilation
- * @param reflection  static reflection metadata (empty if not inspected)
+ * @param reflection static reflection metadata (empty if not inspected)
  */
 public record CompiledArtifact(
         String moduleName,
@@ -35,10 +35,10 @@ public record CompiledArtifact(
     /**
      * Convenience constructor without reflection metadata.
      *
-     * @param moduleName  logical module name
-     * @param entryPoint  compiled entry point name
-     * @param target      compilation target format
-     * @param bytecode    compiled output bytes
+     * @param moduleName logical module name
+     * @param entryPoint compiled entry point name
+     * @param target compilation target format
+     * @param bytecode compiled output bytes
      * @param diagnostics non-fatal compiler diagnostics
      */
     public CompiledArtifact(

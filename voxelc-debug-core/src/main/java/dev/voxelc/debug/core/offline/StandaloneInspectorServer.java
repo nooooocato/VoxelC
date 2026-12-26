@@ -28,19 +28,21 @@ public final class StandaloneInspectorServer implements AutoCloseable {
 
     /** Default loopback host. */
     public static final String BIND_HOST = "127.0.0.1";
+
     /** Default standalone inspector HTTP port. */
     public static final int DEFAULT_PORT = 26_310;
+
     private static final int MAX_BODY_BYTES = 262_144;
-    private static final Map<String, String> STATIC_ASSETS = Map.of(
-            "/", "index.html;text/html; charset=utf-8",
-            "/index.html", "index.html;text/html; charset=utf-8",
-            "/styles.css", "styles.css;text/css; charset=utf-8",
-            "/app.js", "app.js;text/javascript; charset=utf-8",
-            "/charts.js", "charts.js;text/javascript; charset=utf-8",
-            "/gpu_profiler.js", "gpu_profiler.js;text/javascript; charset=utf-8",
-            "/debug_harness.js", "debug_harness.js;text/javascript; charset=utf-8",
-            "/lod_workbench.js", "lod_workbench.js;text/javascript; charset=utf-8"
-    );
+    private static final Map<String, String> STATIC_ASSETS =
+            Map.of(
+                    "/", "index.html;text/html; charset=utf-8",
+                    "/index.html", "index.html;text/html; charset=utf-8",
+                    "/styles.css", "styles.css;text/css; charset=utf-8",
+                    "/app.js", "app.js;text/javascript; charset=utf-8",
+                    "/charts.js", "charts.js;text/javascript; charset=utf-8",
+                    "/gpu_profiler.js", "gpu_profiler.js;text/javascript; charset=utf-8",
+                    "/debug_harness.js", "debug_harness.js;text/javascript; charset=utf-8",
+                    "/lod_workbench.js", "lod_workbench.js;text/javascript; charset=utf-8");
 
     private final int requestedPort;
     private final Path defaultCacheDir;
@@ -51,8 +53,10 @@ public final class StandaloneInspectorServer implements AutoCloseable {
 
     public StandaloneInspectorServer(int requestedPort, Path defaultCacheDir, Path assetsDir) {
         this.requestedPort = requestedPort;
-        this.defaultCacheDir = defaultCacheDir != null ? defaultCacheDir.toAbsolutePath().normalize() : null;
-        this.assetsDir = Objects.requireNonNull(assetsDir, "assetsDir").toAbsolutePath().normalize();
+        this.defaultCacheDir =
+                defaultCacheDir != null ? defaultCacheDir.toAbsolutePath().normalize() : null;
+        this.assetsDir =
+                Objects.requireNonNull(assetsDir, "assetsDir").toAbsolutePath().normalize();
     }
 
     /** Resolves the Web Inspector frontend directory relative to the repo workspace root. */
@@ -64,7 +68,9 @@ public final class StandaloneInspectorServer implements AutoCloseable {
                 return candidate;
             }
         }
-        return Path.of("voxelc-agent/src/main/resources/assets/voxelc/inspector").toAbsolutePath().normalize();
+        return Path.of("voxelc-agent/src/main/resources/assets/voxelc/inspector")
+                .toAbsolutePath()
+                .normalize();
     }
 
     /** Starts the standalone loopback HTTP server. */
@@ -80,7 +86,9 @@ public final class StandaloneInspectorServer implements AutoCloseable {
         server.start();
     }
 
-    /** @return actual bound loopback TCP port, or {@code -1} if stopped. */
+    /**
+     * @return actual bound loopback TCP port, or {@code -1} if stopped.
+     */
     public int boundPort() {
         return boundPort;
     }
@@ -98,7 +106,10 @@ public final class StandaloneInspectorServer implements AutoCloseable {
         boundPort = -1;
     }
 
-    /** CLI entry point for {@code java tools/VoxelCDebugCli.java inspector-server [--port P] [--cache-dir DIR]}. */
+    /**
+     * CLI entry point for {@code java tools/VoxelCDebugCli.java inspector-server [--port P]
+     * [--cache-dir DIR]}.
+     */
     public static void main(String[] args) throws Exception {
         int port = DEFAULT_PORT;
         Path cacheDir = null;
@@ -109,7 +120,8 @@ public final class StandaloneInspectorServer implements AutoCloseable {
                 case "--cache-dir" -> cacheDir = Path.of(requireArg(args, ++i, "--cache-dir"));
                 case "--assets-dir" -> assetsDir = Path.of(requireArg(args, ++i, "--assets-dir"));
                 case "--help", "-h" -> {
-                    System.out.println("Usage: inspector-server [--port 26310] [--cache-dir PATH] [--assets-dir PATH]");
+                    System.out.println(
+                            "Usage: inspector-server [--port 26310] [--cache-dir PATH] [--assets-dir PATH]");
                     return;
                 }
                 default -> {
@@ -120,14 +132,22 @@ public final class StandaloneInspectorServer implements AutoCloseable {
             }
         }
         if (cacheDir == null) {
-            Path fallback = Path.of("voxelc-adapter/run/cache/voxelc/lod").toAbsolutePath().normalize();
-            cacheDir = Files.isDirectory(fallback) ? fallback : Path.of("").toAbsolutePath().normalize();
+            Path fallback =
+                    Path.of("voxelc-adapter/run/cache/voxelc/lod").toAbsolutePath().normalize();
+            cacheDir =
+                    Files.isDirectory(fallback)
+                            ? fallback
+                            : Path.of("").toAbsolutePath().normalize();
         }
-        try (StandaloneInspectorServer srv = new StandaloneInspectorServer(port, cacheDir, assetsDir)) {
+        try (StandaloneInspectorServer srv =
+                new StandaloneInspectorServer(port, cacheDir, assetsDir)) {
             srv.start();
-            System.out.printf(Locale.ROOT,
+            System.out.printf(
+                    Locale.ROOT,
                     "VoxelC Standalone Offline LOD Workbench listening on http://%s:%d/ (cacheDir=%s)%n",
-                    BIND_HOST, srv.boundPort(), cacheDir);
+                    BIND_HOST,
+                    srv.boundPort(),
+                    cacheDir);
             System.out.flush();
             Thread.currentThread().join();
         }
@@ -136,7 +156,10 @@ public final class StandaloneInspectorServer implements AutoCloseable {
     private void handleRequest(HttpExchange ex) throws IOException {
         try {
             if (!isAllowedHostAndOrigin(ex)) {
-                sendJson(ex, 403, "{\"error\":\"forbidden\",\"message\":\"Invalid Host or Origin header\"}");
+                sendJson(
+                        ex,
+                        403,
+                        "{\"error\":\"forbidden\",\"message\":\"Invalid Host or Origin header\"}");
                 return;
             }
             String path = ex.getRequestURI().getPath();
@@ -168,16 +191,23 @@ public final class StandaloneInspectorServer implements AutoCloseable {
                 if (req == null) {
                     return;
                 }
-                sendJson(ex, 200, VclodOfflineHttpRouter.handleOfflineRequest(op, req, defaultCacheDir));
+                sendJson(
+                        ex,
+                        200,
+                        VclodOfflineHttpRouter.handleOfflineRequest(op, req, defaultCacheDir));
                 return;
             }
-            sendJson(ex, 404, errorJson("not_found", "Unavailable in standalone offline mode: " + path));
+            sendJson(
+                    ex,
+                    404,
+                    errorJson("not_found", "Unavailable in standalone offline mode: " + path));
         } finally {
             ex.close();
         }
     }
 
-    private void serveAsset(HttpExchange ex, String method, String fileName, String contentType) throws IOException {
+    private void serveAsset(HttpExchange ex, String method, String fileName, String contentType)
+            throws IOException {
         if (!"GET".equals(method)) {
             sendJson(ex, 405, errorJson("method_not_allowed", "Use GET"));
             return;
@@ -203,8 +233,12 @@ public final class StandaloneInspectorServer implements AutoCloseable {
             if (rawQuery != null && !rawQuery.isBlank()) {
                 for (String pair : rawQuery.split("&")) {
                     int eq = pair.indexOf('=');
-                    String k = URLDecoder.decode(eq >= 0 ? pair.substring(0, eq) : pair, StandardCharsets.UTF_8);
-                    String v = URLDecoder.decode(eq >= 0 ? pair.substring(eq + 1) : "", StandardCharsets.UTF_8);
+                    String k =
+                            URLDecoder.decode(
+                                    eq >= 0 ? pair.substring(0, eq) : pair, StandardCharsets.UTF_8);
+                    String v =
+                            URLDecoder.decode(
+                                    eq >= 0 ? pair.substring(eq + 1) : "", StandardCharsets.UTF_8);
                     if (!k.isEmpty()) {
                         obj.addProperty(k, v);
                     }
@@ -226,12 +260,20 @@ public final class StandaloneInspectorServer implements AutoCloseable {
                 try {
                     JsonElement el = JsonParser.parseString(body);
                     if (!el.isJsonObject()) {
-                        sendJson(ex, 400, errorJson("invalid_json", "Request body must be a JSON object"));
+                        sendJson(
+                                ex,
+                                400,
+                                errorJson("invalid_json", "Request body must be a JSON object"));
                         return null;
                     }
                     return el.getAsJsonObject();
                 } catch (JsonParseException | IllegalStateException parseEx) {
-                    sendJson(ex, 400, errorJson("invalid_json", "Malformed JSON body: " + parseEx.getMessage()));
+                    sendJson(
+                            ex,
+                            400,
+                            errorJson(
+                                    "invalid_json",
+                                    "Malformed JSON body: " + parseEx.getMessage()));
                     return null;
                 }
             }
@@ -262,7 +304,8 @@ public final class StandaloneInspectorServer implements AutoCloseable {
         String origin = ex.getRequestHeaders().getFirst("Origin");
         if (origin != null) {
             String lowerOrigin = origin.trim().toLowerCase(Locale.ROOT);
-            return lowerOrigin.equals("http://" + expectedIp) || lowerOrigin.equals("http://" + expectedLocal);
+            return lowerOrigin.equals("http://" + expectedIp)
+                    || lowerOrigin.equals("http://" + expectedLocal);
         }
         return true;
     }

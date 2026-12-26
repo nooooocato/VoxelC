@@ -1,24 +1,38 @@
 package dev.voxelc.schema.layout;
 
-import java.util.Arrays;
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Arrays;
+import org.junit.jupiter.api.Test;
+
 /**
  * L0 unit tests for the unified 55-bit {@link PackedNodeKey} packing across {@code +-30,000,000 m}
- * world coordinates, {@code nodeShift in [0..4]}, and hierarchy navigation ({@code parent/child/neighbor}).
+ * world coordinates, {@code nodeShift in [0..4]}, and hierarchy navigation ({@code
+ * parent/child/neighbor}).
  */
 final class PackedNodeKeyTest {
 
     @Test
     void roundTripsExtremeWorldCoordinatesAcrossAllNodeShifts() {
         int[] blockCoords = {
-                -30_000_000, -29_999_999, -16_777_216, -1_024, -17, -16, -1,
-                0, 1, 15, 16, 1_024, 16_777_216, 29_999_999, 30_000_000
+            -30_000_000,
+            -29_999_999,
+            -16_777_216,
+            -1_024,
+            -17,
+            -16,
+            -1,
+            0,
+            1,
+            15,
+            16,
+            1_024,
+            16_777_216,
+            29_999_999,
+            30_000_000
         };
         int[] blockYs = {-2048, -64, -1, 0, 63, 319, 2032};
 
@@ -35,11 +49,12 @@ final class PackedNodeKeyTest {
                         assertEquals(by >> (4 + shift), PackedNodeKey.ny(key));
                         assertEquals(extentMeters, PackedNodeKey.extentMeters(key));
 
-                        long repacked = PackedNodeKey.pack(
-                                PackedNodeKey.nodeShift(key),
-                                PackedNodeKey.nx(key),
-                                PackedNodeKey.nz(key),
-                                PackedNodeKey.ny(key));
+                        long repacked =
+                                PackedNodeKey.pack(
+                                        PackedNodeKey.nodeShift(key),
+                                        PackedNodeKey.nx(key),
+                                        PackedNodeKey.nz(key),
+                                        PackedNodeKey.ny(key));
                         assertEquals(key, repacked);
                     }
                 }
@@ -76,10 +91,18 @@ final class PackedNodeKeyTest {
         }
         assertTrue(Arrays.stream(children).anyMatch(c -> c == key));
 
-        assertEquals(PackedNodeKey.pack(2, -123_455, 654_321, -42), PackedNodeKey.neighbor(key, 1, 0, 0));
-        assertEquals(PackedNodeKey.pack(2, -123_457, 654_321, -42), PackedNodeKey.neighbor(key, -1, 0, 0));
-        assertEquals(PackedNodeKey.pack(2, -123_456, 654_322, -42), PackedNodeKey.neighbor(key, 0, 0, 1));
-        assertEquals(PackedNodeKey.pack(2, -123_456, 654_321, -41), PackedNodeKey.neighbor(key, 0, 1, 0));
+        assertEquals(
+                PackedNodeKey.pack(2, -123_455, 654_321, -42),
+                PackedNodeKey.neighbor(key, 1, 0, 0));
+        assertEquals(
+                PackedNodeKey.pack(2, -123_457, 654_321, -42),
+                PackedNodeKey.neighbor(key, -1, 0, 0));
+        assertEquals(
+                PackedNodeKey.pack(2, -123_456, 654_322, -42),
+                PackedNodeKey.neighbor(key, 0, 0, 1));
+        assertEquals(
+                PackedNodeKey.pack(2, -123_456, 654_321, -41),
+                PackedNodeKey.neighbor(key, 0, 1, 0));
 
         assertThrows(IllegalArgumentException.class, () -> PackedNodeKey.pack(-1, 0, 0, 0));
         assertThrows(IllegalArgumentException.class, () -> PackedNodeKey.pack(5, 0, 0, 0));

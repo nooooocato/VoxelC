@@ -9,25 +9,24 @@ package dev.voxelc.api;
  */
 public interface TextureRegistryApi {
 
-    /**
-     * Zero-allocation no-op implementation used when the VoxelC texture pipeline is inactive.
-     */
-    TextureRegistryApi NO_OP = new TextureRegistryApi() {
-        @Override
-        public boolean isEnabled() {
-            return false;
-        }
+    /** Zero-allocation no-op implementation used when the VoxelC texture pipeline is inactive. */
+    TextureRegistryApi NO_OP =
+            new TextureRegistryApi() {
+                @Override
+                public boolean isEnabled() {
+                    return false;
+                }
 
-        @Override
-        public boolean registerSprite(SpriteRegistration registration) {
-            return false;
-        }
+                @Override
+                public boolean registerSprite(SpriteRegistration registration) {
+                    return false;
+                }
 
-        @Override
-        public boolean isRegistered(String key) {
-            return false;
-        }
-    };
+                @Override
+                public boolean isRegistered(String key) {
+                    return false;
+                }
+            };
 
     /**
      * Returns whether an active Tier A texture registry is attached and accepting registrations.
@@ -45,15 +44,15 @@ public interface TextureRegistryApi {
     boolean registerSprite(SpriteRegistration registration);
 
     /**
-     * Convenience helper that avoids constructing a {@link SpriteRegistration} when
-     * {@link #isEnabled()} is {@code false}.
+     * Convenience helper that avoids constructing a {@link SpriteRegistration} when {@link
+     * #isEnabled()} is {@code false}.
      *
-     * @param key         unique non-blank sprite identifier
-     * @param width       sprite width in pixels ({@code > 0})
-     * @param height      sprite height in pixels ({@code > 0})
+     * @param key unique non-blank sprite identifier
+     * @param width sprite width in pixels ({@code > 0})
+     * @param height sprite height in pixels ({@code > 0})
      * @param rgba8Pixels tightly packed RGBA8 pixel data for all animation frames
      * @param profileHint optional semantic compression profile hint ({@code null} uses rules)
-     * @param animFrames  number of animation frames ({@code >= 1})
+     * @param animFrames number of animation frames ({@code >= 1})
      * @return {@code true} if the sprite was accepted for registration
      */
     default boolean registerSprite(
@@ -62,12 +61,12 @@ public interface TextureRegistryApi {
             int height,
             byte[] rgba8Pixels,
             SpriteCompressionProfile profileHint,
-            int animFrames
-    ) {
+            int animFrames) {
         if (!isEnabled()) {
             return false;
         }
-        return registerSprite(new SpriteRegistration(key, width, height, rgba8Pixels, profileHint, animFrames));
+        return registerSprite(
+                new SpriteRegistration(key, width, height, rgba8Pixels, profileHint, animFrames));
     }
 
     /**

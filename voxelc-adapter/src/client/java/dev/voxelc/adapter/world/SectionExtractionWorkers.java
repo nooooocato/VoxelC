@@ -1,8 +1,8 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.core.streaming.SectionSourceKind;
 import dev.voxelc.lod.PackedSectionPayload;
 import dev.voxelc.lod.SectionPayloadPacker;
-import dev.voxelc.core.streaming.SectionSourceKind;
 import java.util.AbstractQueue;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -25,9 +25,9 @@ import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 /**
- * Unified bounded priority daemon executor ({@code voxelc-mesher-1..N}, capped at
- * {@code clamp(P_phys - 3, 1, 4)}) serving {@code edit > visible > horizon > codec} lanes with
- * shared monotonic-sequence extraction/packing for {@link TerrainCoordinator}.
+ * Unified bounded priority daemon executor ({@code voxelc-mesher-1..N}, capped at {@code
+ * clamp(P_phys - 3, 1, 4)}) serving {@code edit > visible > horizon > codec} lanes with shared
+ * monotonic-sequence extraction/packing for {@link TerrainCoordinator}.
  */
 final class SectionExtractionWorkers {
 
@@ -63,10 +63,14 @@ final class SectionExtractionWorkers {
      * Lock-free 4-lane priority {@link BlockingQueue} eliminating {@code PriorityBlockingQueue}'s
      * single {@code ReentrantLock} so the Render Thread can never block on an OS-preempted worker.
      */
-    static final class LockFreeLaneQueue extends AbstractQueue<Runnable> implements BlockingQueue<Runnable> {
+    static final class LockFreeLaneQueue extends AbstractQueue<Runnable>
+            implements BlockingQueue<Runnable> {
         private static final int LANE_COUNT = 4;
+
         @SuppressWarnings("unchecked")
-        private final ConcurrentLinkedQueue<Runnable>[] lanes = new ConcurrentLinkedQueue[LANE_COUNT];
+        private final ConcurrentLinkedQueue<Runnable>[] lanes =
+                new ConcurrentLinkedQueue[LANE_COUNT];
+
         private final Semaphore permits = new Semaphore(0);
         private final AtomicInteger size = new AtomicInteger(0);
 
@@ -206,38 +210,51 @@ final class SectionExtractionWorkers {
         this.totalWorkerThreads = Math.max(1, totalWorkerThreads);
         this.maxInFlight = Math.max(1, maxBackgroundInFlight);
         AtomicInteger threadIndex = new AtomicInteger(1);
-        this.unifiedPool = new ThreadPoolExecutor(
-                this.totalWorkerThreads,
-                this.totalWorkerThreads,
-                5L,
-                TimeUnit.SECONDS,
-                new LockFreeLaneQueue(),
-                runnable -> {
-                    Thread thread = new Thread(runnable, "voxelc-mesher-" + threadIndex.getAndIncrement());
-                    thread.setDaemon(true);
-                    thread.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 1));
-                    return thread;
-                });
+        this.unifiedPool =
+                new ThreadPoolExecutor(
+                        this.totalWorkerThreads,
+                        this.totalWorkerThreads,
+                        5L,
+                        TimeUnit.SECONDS,
+                        new LockFreeLaneQueue(),
+                        runnable -> {
+                            Thread thread =
+                                    new Thread(
+                                            runnable,
+                                            "voxelc-mesher-" + threadIndex.getAndIncrement());
+                            thread.setDaemon(true);
+                            thread.setPriority(
+                                    Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 1));
+                            return thread;
+                        });
         this.unifiedPool.allowCoreThreadTimeOut(true);
-        // When running with >= 2 mesher workers, dedicate clamp(workers / 2, 2, 3) low-priority daemon
-        // threads to LANE_CODEC live LOD 1 archiving so unbaked RD=16 + C2ME flight never falls behind!
-        // Single-worker test coordinators keep LANE_CODEC on unifiedPool for deterministic priority ordering.
+        // When running with >= 2 mesher workers, dedicate clamp(workers / 2, 2, 3) low-priority
+        // daemon
+        // threads to LANE_CODEC live LOD 1 archiving so unbaked RD=16 + C2ME flight never falls
+        // behind!
+        // Single-worker test coordinators keep LANE_CODEC on unifiedPool for deterministic priority
+        // ordering.
         if (this.totalWorkerThreads > 1) {
             int codecThreads = computeDedicatedArchiverThreadCount(this.totalWorkerThreads);
             AtomicInteger codecThreadIndex = new AtomicInteger(1);
-            this.dedicatedCodecPool = new ThreadPoolExecutor(
-                    codecThreads,
-                    codecThreads,
-                    5L,
-                    TimeUnit.SECONDS,
-                    new LinkedBlockingQueue<>(),
-                    runnable -> {
-                        Thread thread = new Thread(
-                                runnable, "voxelc-lod1-archiver-" + codecThreadIndex.getAndIncrement());
-                        thread.setDaemon(true);
-                        thread.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 1));
-                        return thread;
-                    });
+            this.dedicatedCodecPool =
+                    new ThreadPoolExecutor(
+                            codecThreads,
+                            codecThreads,
+                            5L,
+                            TimeUnit.SECONDS,
+                            new LinkedBlockingQueue<>(),
+                            runnable -> {
+                                Thread thread =
+                                        new Thread(
+                                                runnable,
+                                                "voxelc-lod1-archiver-"
+                                                        + codecThreadIndex.getAndIncrement());
+                                thread.setDaemon(true);
+                                thread.setPriority(
+                                        Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 1));
+                                return thread;
+                            });
             this.dedicatedCodecPool.allowCoreThreadTimeOut(true);
         } else {
             this.dedicatedCodecPool = null;
@@ -293,12 +310,15 @@ final class SectionExtractionWorkers {
                 break;
             }
         }
-        Runnable guarded = new CodecGuardTask(capturedEpoch, worldEpoch, closed, body, onDrop, queuedCodecCount);
+        Runnable guarded =
+                new CodecGuardTask(
+                        capturedEpoch, worldEpoch, closed, body, onDrop, queuedCodecCount);
         try {
             if (dedicatedCodecPool != null) {
                 dedicatedCodecPool.execute(guarded);
             } else {
-                unifiedPool.execute(new PrioritizedTask(LANE_CODEC, submitOrder.incrementAndGet(), guarded));
+                unifiedPool.execute(
+                        new PrioritizedTask(LANE_CODEC, submitOrder.incrementAndGet(), guarded));
             }
             return true;
         } catch (RejectedExecutionException _) {
@@ -315,8 +335,7 @@ final class SectionExtractionWorkers {
         private final Runnable body;
         private final Runnable onDrop;
         private final AtomicInteger queuedCounter;
-        private final AtomicBoolean settled =
-                new AtomicBoolean(false);
+        private final AtomicBoolean settled = new AtomicBoolean(false);
 
         CodecGuardTask(
                 long capturedEpoch,
@@ -385,61 +404,123 @@ final class SectionExtractionWorkers {
     }
 
     void runSyncExtractAndPackTracked(
-            int sectionX, int sectionY, int sectionZ,
-            long capturedEpoch, long capturedSeq, long compileStartNanos,
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            long capturedEpoch,
+            long capturedSeq,
+            long compileStartNanos,
             Supplier<SubchunkExtractor.ExtractedSection> task,
-            LongSupplier worldEpoch, BooleanSupplier closed, SectionUploadQueues uploadQueues
-    ) {
+            LongSupplier worldEpoch,
+            BooleanSupplier closed,
+            SectionUploadQueues uploadQueues) {
         executeIfCurrent(
-                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos,
-                SectionSourceKind.LIVE_WORLD, false,
+                sectionX,
+                sectionY,
+                sectionZ,
+                capturedEpoch,
+                capturedSeq,
+                compileStartNanos,
+                SectionSourceKind.LIVE_WORLD,
+                false,
                 () -> {
                     SubchunkExtractor.ExtractedSection extracted = task.get();
-                    return extracted != null ? SectionPayloadPacker.packDirect(extracted.snapshot(), extracted.stream1().quads(), true) : null;
+                    return extracted != null
+                            ? SectionPayloadPacker.packDirect(
+                                    extracted.snapshot(), extracted.stream1().quads(), true)
+                            : null;
                 },
-                worldEpoch, closed, uploadQueues, null, uploadQueues::addSyncUpload);
+                worldEpoch,
+                closed,
+                uploadQueues,
+                null,
+                uploadQueues::addSyncUpload);
     }
 
     void runSyncPackedTracked(
-            int sectionX, int sectionY, int sectionZ,
-            long capturedEpoch, long capturedSeq, long compileStartNanos,
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            long capturedEpoch,
+            long capturedSeq,
+            long compileStartNanos,
             Supplier<PackedSectionPayload> packedTask,
-            LongSupplier worldEpoch, BooleanSupplier closed, SectionUploadQueues uploadQueues
-    ) {
+            LongSupplier worldEpoch,
+            BooleanSupplier closed,
+            SectionUploadQueues uploadQueues) {
         executeIfCurrent(
-                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos,
-                SectionSourceKind.LIVE_WORLD, false,
+                sectionX,
+                sectionY,
+                sectionZ,
+                capturedEpoch,
+                capturedSeq,
+                compileStartNanos,
+                SectionSourceKind.LIVE_WORLD,
+                false,
                 packedTask,
-                worldEpoch, closed, uploadQueues, null, uploadQueues::addSyncUpload);
+                worldEpoch,
+                closed,
+                uploadQueues,
+                null,
+                uploadQueues::addSyncUpload);
     }
 
     void submitPrioritySection(
-            int sectionX, int sectionY, int sectionZ,
-            long capturedEpoch, long capturedSeq, long compileStartNanos,
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            long capturedEpoch,
+            long capturedSeq,
+            long compileStartNanos,
             SectionSourceKind sourceKind,
             Supplier<SubchunkExtractor.ExtractedSection> task,
-            LongSupplier worldEpoch, BooleanSupplier closed,
-            SectionUploadQueues uploadQueues, CameraSectionPriorityQueue priorityQueue
-    ) {
+            LongSupplier worldEpoch,
+            BooleanSupplier closed,
+            SectionUploadQueues uploadQueues,
+            CameraSectionPriorityQueue priorityQueue) {
         submitPriorityPackedSection(
-                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, sourceKind,
+                sectionX,
+                sectionY,
+                sectionZ,
+                capturedEpoch,
+                capturedSeq,
+                compileStartNanos,
+                sourceKind,
                 wrapExtractAndPack(task),
-                worldEpoch, closed, uploadQueues, priorityQueue);
+                worldEpoch,
+                closed,
+                uploadQueues,
+                priorityQueue);
     }
 
     void submitBackgroundSection(
-            int sectionX, int sectionY, int sectionZ,
-            long capturedEpoch, long capturedSeq, long compileStartNanos,
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            long capturedEpoch,
+            long capturedSeq,
+            long compileStartNanos,
             SectionSourceKind sourceKind,
             Supplier<SubchunkExtractor.ExtractedSection> task,
-            LongSupplier worldEpoch, BooleanSupplier closed,
-            SectionUploadQueues uploadQueues, CameraSectionPriorityQueue priorityQueue,
-            Runnable onCompletePump
-    ) {
+            LongSupplier worldEpoch,
+            BooleanSupplier closed,
+            SectionUploadQueues uploadQueues,
+            CameraSectionPriorityQueue priorityQueue,
+            Runnable onCompletePump) {
         submitBackgroundPackedSection(
-                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, sourceKind,
+                sectionX,
+                sectionY,
+                sectionZ,
+                capturedEpoch,
+                capturedSeq,
+                compileStartNanos,
+                sourceKind,
                 wrapExtractAndPack(task),
-                worldEpoch, closed, uploadQueues, priorityQueue, onCompletePump);
+                worldEpoch,
+                closed,
+                uploadQueues,
+                priorityQueue,
+                onCompletePump);
     }
 
     private static Supplier<PackedSectionPayload> wrapExtractAndPack(
@@ -459,7 +540,10 @@ final class SectionExtractionWorkers {
         public PackedSectionPayload get() {
             try {
                 SubchunkExtractor.ExtractedSection extracted = task.get();
-                return extracted != null ? SectionPayloadPacker.packDirect(extracted.snapshot(), extracted.stream1().quads(), true) : null;
+                return extracted != null
+                        ? SectionPayloadPacker.packDirect(
+                                extracted.snapshot(), extracted.stream1().quads(), true)
+                        : null;
             } finally {
                 close();
             }
@@ -482,69 +566,128 @@ final class SectionExtractionWorkers {
     }
 
     void submitPriorityPackedSection(
-            int sectionX, int sectionY, int sectionZ,
-            long capturedEpoch, long capturedSeq, long compileStartNanos,
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            long capturedEpoch,
+            long capturedSeq,
+            long compileStartNanos,
             SectionSourceKind sourceKind,
             Supplier<PackedSectionPayload> packedTask,
-            LongSupplier worldEpoch, BooleanSupplier closed,
-            SectionUploadQueues uploadQueues, CameraSectionPriorityQueue priorityQueue
-    ) {
+            LongSupplier worldEpoch,
+            BooleanSupplier closed,
+            SectionUploadQueues uploadQueues,
+            CameraSectionPriorityQueue priorityQueue) {
         uploadQueues.incrementTracked(
-                capturedEpoch, new TerrainCoordinator.SectionCoordKey(sectionX, sectionY, sectionZ));
+                capturedEpoch,
+                new TerrainCoordinator.SectionCoordKey(sectionX, sectionY, sectionZ));
         uploadQueues.incrementEpochInFlight(capturedEpoch);
         priorityInFlightCount.incrementAndGet();
-        unifiedPool.execute(new PrioritizedTask(LANE_EDIT, submitOrder.incrementAndGet(), () -> {
-            try {
-                executeIfCurrent(
-                        sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos,
-                        sourceKind, true, packedTask,
-                        worldEpoch, closed, uploadQueues, priorityQueue, uploadQueues::addPriorityUpload);
-            } finally {
-                uploadQueues.decrementEpochInFlight(capturedEpoch);
-                priorityInFlightCount.decrementAndGet();
-            }
-        }));
+        unifiedPool.execute(
+                new PrioritizedTask(
+                        LANE_EDIT,
+                        submitOrder.incrementAndGet(),
+                        () -> {
+                            try {
+                                executeIfCurrent(
+                                        sectionX,
+                                        sectionY,
+                                        sectionZ,
+                                        capturedEpoch,
+                                        capturedSeq,
+                                        compileStartNanos,
+                                        sourceKind,
+                                        true,
+                                        packedTask,
+                                        worldEpoch,
+                                        closed,
+                                        uploadQueues,
+                                        priorityQueue,
+                                        uploadQueues::addPriorityUpload);
+                            } finally {
+                                uploadQueues.decrementEpochInFlight(capturedEpoch);
+                                priorityInFlightCount.decrementAndGet();
+                            }
+                        }));
     }
 
     void submitBackgroundPackedSection(
-            int sectionX, int sectionY, int sectionZ,
-            long capturedEpoch, long capturedSeq, long compileStartNanos,
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            long capturedEpoch,
+            long capturedSeq,
+            long compileStartNanos,
             SectionSourceKind sourceKind,
             Supplier<PackedSectionPayload> packedTask,
-            LongSupplier worldEpoch, BooleanSupplier closed,
-            SectionUploadQueues uploadQueues, CameraSectionPriorityQueue priorityQueue,
-            Runnable onCompletePump
-    ) {
+            LongSupplier worldEpoch,
+            BooleanSupplier closed,
+            SectionUploadQueues uploadQueues,
+            CameraSectionPriorityQueue priorityQueue,
+            Runnable onCompletePump) {
         submitBackgroundPackedSection(
-                LANE_VISIBLE, sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos,
-                sourceKind, packedTask, worldEpoch, closed, uploadQueues, priorityQueue, onCompletePump);
+                LANE_VISIBLE,
+                sectionX,
+                sectionY,
+                sectionZ,
+                capturedEpoch,
+                capturedSeq,
+                compileStartNanos,
+                sourceKind,
+                packedTask,
+                worldEpoch,
+                closed,
+                uploadQueues,
+                priorityQueue,
+                onCompletePump);
     }
 
     void submitBackgroundPackedSection(
             int lane,
-            int sectionX, int sectionY, int sectionZ,
-            long capturedEpoch, long capturedSeq, long compileStartNanos,
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            long capturedEpoch,
+            long capturedSeq,
+            long compileStartNanos,
             SectionSourceKind sourceKind,
             Supplier<PackedSectionPayload> packedTask,
-            LongSupplier worldEpoch, BooleanSupplier closed,
-            SectionUploadQueues uploadQueues, CameraSectionPriorityQueue priorityQueue,
-            Runnable onCompletePump
-    ) {
+            LongSupplier worldEpoch,
+            BooleanSupplier closed,
+            SectionUploadQueues uploadQueues,
+            CameraSectionPriorityQueue priorityQueue,
+            Runnable onCompletePump) {
         uploadQueues.incrementTracked(
-                capturedEpoch, new TerrainCoordinator.SectionCoordKey(sectionX, sectionY, sectionZ));
+                capturedEpoch,
+                new TerrainCoordinator.SectionCoordKey(sectionX, sectionY, sectionZ));
         uploadQueues.incrementEpochInFlight(capturedEpoch);
-        unifiedPool.execute(new PrioritizedTask(lane, submitOrder.incrementAndGet(), () -> {
-            try {
-                executeIfCurrent(
-                        sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos,
-                        sourceKind, true, packedTask,
-                        worldEpoch, closed, uploadQueues, priorityQueue, uploadQueues::addBackgroundUpload);
-            } finally {
-                uploadQueues.decrementEpochInFlight(capturedEpoch);
-                inFlightCount.decrementAndGet();
-                onCompletePump.run();
-            }
-        }));
+        unifiedPool.execute(
+                new PrioritizedTask(
+                        lane,
+                        submitOrder.incrementAndGet(),
+                        () -> {
+                            try {
+                                executeIfCurrent(
+                                        sectionX,
+                                        sectionY,
+                                        sectionZ,
+                                        capturedEpoch,
+                                        capturedSeq,
+                                        compileStartNanos,
+                                        sourceKind,
+                                        true,
+                                        packedTask,
+                                        worldEpoch,
+                                        closed,
+                                        uploadQueues,
+                                        priorityQueue,
+                                        uploadQueues::addBackgroundUpload);
+                            } finally {
+                                uploadQueues.decrementEpochInFlight(capturedEpoch);
+                                inFlightCount.decrementAndGet();
+                                onCompletePump.run();
+                            }
+                        }));
     }
 
     void shutdownNow() {
@@ -563,15 +706,20 @@ final class SectionExtractionWorkers {
     }
 
     private static void executeIfCurrent(
-            int sectionX, int sectionY, int sectionZ,
-            long capturedEpoch, long capturedSeq, long compileStartNanos,
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            long capturedEpoch,
+            long capturedSeq,
+            long compileStartNanos,
             SectionSourceKind sourceKind,
             boolean checkStaleDistance,
             Supplier<PackedSectionPayload> packedTask,
-            LongSupplier worldEpoch, BooleanSupplier closed,
-            SectionUploadQueues uploadQueues, CameraSectionPriorityQueue priorityQueue,
-            Consumer<TerrainCoordinator.CompletedSection> uploadSink
-    ) {
+            LongSupplier worldEpoch,
+            BooleanSupplier closed,
+            SectionUploadQueues uploadQueues,
+            CameraSectionPriorityQueue priorityQueue,
+            Consumer<TerrainCoordinator.CompletedSection> uploadSink) {
         TerrainCoordinator.SectionCoordKey key =
                 new TerrainCoordinator.SectionCoordKey(sectionX, sectionY, sectionZ);
         boolean queuedForUpload = false;
@@ -591,9 +739,17 @@ final class SectionExtractionWorkers {
                     || !uploadQueues.isCurrentSectionSeq(capturedEpoch, key, capturedSeq)) {
                 return;
             }
-            uploadSink.accept(new TerrainCoordinator.CompletedSection(
-                    sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos,
-                    sourceKind, null, packed));
+            uploadSink.accept(
+                    new TerrainCoordinator.CompletedSection(
+                            sectionX,
+                            sectionY,
+                            sectionZ,
+                            capturedEpoch,
+                            capturedSeq,
+                            compileStartNanos,
+                            sourceKind,
+                            null,
+                            packed));
             queuedForUpload = true;
         } finally {
             closeQuietly(packedTask);

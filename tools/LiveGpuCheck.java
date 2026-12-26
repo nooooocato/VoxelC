@@ -17,13 +17,14 @@ import java.util.Set;
 import java.util.TreeMap;
 
 /**
- * L3 live GPU telemetry &amp; pipeline ISA verification script against {@code voxelc-agent}'s Web Inspector.
+ * L3 live GPU telemetry &amp; pipeline ISA verification script against {@code voxelc-agent}'s Web
+ * Inspector.
  *
- * <p>Uses {@link CliSupport.MiniJson} (dependency-free strict RFC 8259 parser), dynamically consumes
- * the server-served {@code passCatalog} from {@code /api/metrics} &amp; {@code /api/shader-isa},
- * trusts server-side {@code analysis} when present (NVIDIA/AMD/Intel/UNMODELED) and applies
- * cross-vendor fallbacks otherwise, and fails non-zero if a live server reports 0 pipelines unless
- * {@code --allow-empty-isa} is specified.
+ * <p>Uses {@link CliSupport.MiniJson} (dependency-free strict RFC 8259 parser), dynamically
+ * consumes the server-served {@code passCatalog} from {@code /api/metrics} &amp; {@code
+ * /api/shader-isa}, trusts server-side {@code analysis} when present (NVIDIA/AMD/Intel/UNMODELED)
+ * and applies cross-vendor fallbacks otherwise, and fails non-zero if a live server reports 0
+ * pipelines unless {@code --allow-empty-isa} is specified.
  */
 public final class LiveGpuCheck {
 
@@ -41,8 +42,8 @@ public final class LiveGpuCheck {
 
     /**
      * Executes the live GPU check against {@code voxelc-agent} Web Inspector and returns a process
-     * exit code ({@code 0} = pass, {@code 2} = ISA/SGPR violation,
-     * {@code 3} = live server reported 0 pipelines, {@code 4} = Web Inspector unreachable).
+     * exit code ({@code 0} = pass, {@code 2} = ISA/SGPR violation, {@code 3} = live server reported
+     * 0 pipelines, {@code 4} = Web Inspector unreachable).
      */
     public static int run(String[] args) throws Exception {
         int port = 26_300;
@@ -74,16 +75,20 @@ public final class LiveGpuCheck {
             metricsJson = getRequired(client, "http://127.0.0.1:" + port + "/api/metrics");
             isaJson = getRequired(client, "http://127.0.0.1:" + port + "/api/shader-isa");
         } catch (ConnectException ex) {
-            String msg = "# Live GPU Check\n\nERROR: No running VoxelC Web Inspector found at `http://127.0.0.1:"
-                    + port + "`.\nStart `./gradlew :voxelc-adapter:runClientWithAgent` or `runClientVvl` first.\n";
+            String msg =
+                    "# Live GPU Check\n\nERROR: No running VoxelC Web Inspector found at `http://127.0.0.1:"
+                            + port
+                            + "`.\nStart `./gradlew :voxelc-adapter:runClientWithAgent` or `runClientVvl` first.\n";
             Files.writeString(outFile, msg, StandardCharsets.UTF_8);
             System.err.println(msg);
             return 4;
         }
         String profileJson = getOptional(client, "http://127.0.0.1:" + port + "/api/gpu-profile");
 
-        Map<String, Object> metricsRoot = asObject(CliSupport.MiniJson.parse(metricsJson), "/api/metrics");
-        Map<String, Object> isaRoot = asObject(CliSupport.MiniJson.parse(isaJson), "/api/shader-isa");
+        Map<String, Object> metricsRoot =
+                asObject(CliSupport.MiniJson.parse(metricsJson), "/api/metrics");
+        Map<String, Object> isaRoot =
+                asObject(CliSupport.MiniJson.parse(isaJson), "/api/shader-isa");
         Map<String, Object> latest = optObject(metricsRoot.get("latest"));
         Map<String, Object> hardware = optObject(metricsRoot.get("hardware"));
         Map<String, Object> compileConfig = optObject(isaRoot.get("compileConfig"));
@@ -101,47 +106,77 @@ public final class LiveGpuCheck {
         String backendProfile = strVal(compileConfig, "backendProfile", "UNKNOWN");
         String samplerMinmax = numOrStr(hardware, "samplerFilterMinmax", "false");
         String hasPackedDp4a = numOrStr(hardware, "hasPackedDp4a", "false");
-        Map<String, Object> compileMacros = optObject(compileConfig != null ? compileConfig.get("compileMacros") : null);
-        Map<String, Object> specConstants = optObject(compileConfig != null ? compileConfig.get("specConstants") : null);
-        md.append("- **gpuName**: `").append(strVal(hardware, "gpuName", "unknown")).append("` (`")
+        Map<String, Object> compileMacros =
+                optObject(compileConfig != null ? compileConfig.get("compileMacros") : null);
+        Map<String, Object> specConstants =
+                optObject(compileConfig != null ? compileConfig.get("specConstants") : null);
+        md.append("- **gpuName**: `")
+                .append(strVal(hardware, "gpuName", "unknown"))
+                .append("` (`")
                 .append(strVal(isaRoot, "archProfile", "auto"))
-                .append("`, BackendProfile: `").append(backendProfile).append("`)\n");
-        md.append("- **Effective Compile Config**: `BackendProfile=").append(backendProfile)
-                .append("`, `samplerFilterMinmax=").append(samplerMinmax)
-                .append("`, `hasPackedDp4a=").append(hasPackedDp4a)
-                .append("`, `compileMacros=").append(formatSortedMap(compileMacros))
-                .append("`, `specConstants=").append(formatSortedMap(specConstants)).append("`\n");
+                .append("`, BackendProfile: `")
+                .append(backendProfile)
+                .append("`)\n");
+        md.append("- **Effective Compile Config**: `BackendProfile=")
+                .append(backendProfile)
+                .append("`, `samplerFilterMinmax=")
+                .append(samplerMinmax)
+                .append("`, `hasPackedDp4a=")
+                .append(hasPackedDp4a)
+                .append("`, `compileMacros=")
+                .append(formatSortedMap(compileMacros))
+                .append("`, `specConstants=")
+                .append(formatSortedMap(specConstants))
+                .append("`\n");
         md.append("- **viewMode**: `").append(strVal(latest, "viewMode", "null")).append("`\n");
         md.append("- **FPS**: `").append(formatFps(latest)).append("`\n");
-        md.append("- **viewport**: `").append(numOrStr(latest, "viewportWidth", "?"))
-                .append('x').append(numOrStr(latest, "viewportHeight", "?")).append("`\n");
-        md.append("- **cpuTotalMs**: `").append(numOrStr(latest, "cpuTotalMs", "null")).append("`\n");
-        md.append("- **gpuTotalMs**: `").append(numOrStr(latest, "gpuTotalMs", "null")).append("`\n");
+        md.append("- **viewport**: `")
+                .append(numOrStr(latest, "viewportWidth", "?"))
+                .append('x')
+                .append(numOrStr(latest, "viewportHeight", "?"))
+                .append("`\n");
+        md.append("- **cpuTotalMs**: `")
+                .append(numOrStr(latest, "cpuTotalMs", "null"))
+                .append("`\n");
+        md.append("- **gpuTotalMs**: `")
+                .append(numOrStr(latest, "gpuTotalMs", "null"))
+                .append("`\n");
         md.append("- **gpuSpanMs**: `").append(numOrStr(latest, "gpuSpanMs", "null")).append("`\n");
-        md.append("- **unattributedGpuMs**: `").append(numOrStr(latest, "unattributedGpuMs", "null")).append("`\n");
-        md.append("- **dynamicQuadCount**: `").append(numOrStr(latest, "dynamicQuadCount", "0"))
-                .append("` | **handQuadCount**: `").append(numOrStr(latest, "handQuadCount", "0")).append("`\n");
-        md.append("- **bottleneck**: `").append(strVal(latest, "bottleneck", "null")).append("`\n\n");
+        md.append("- **unattributedGpuMs**: `")
+                .append(numOrStr(latest, "unattributedGpuMs", "null"))
+                .append("`\n");
+        md.append("- **dynamicQuadCount**: `")
+                .append(numOrStr(latest, "dynamicQuadCount", "0"))
+                .append("` | **handQuadCount**: `")
+                .append(numOrStr(latest, "handQuadCount", "0"))
+                .append("`\n");
+        md.append("- **bottleneck**: `")
+                .append(strVal(latest, "bottleneck", "null"))
+                .append("`\n\n");
 
         appendPerPassTimings(md, latest, ordinalPassNames);
 
         md.append("## Pipeline ISA & Register Audit (`/api/shader-isa`)\n\n");
         if (reports == null || reports.isEmpty()) {
-            md.append("> **WARNING**: Web Inspector is reachable on port `").append(port)
+            md.append("> **WARNING**: Web Inspector is reachable on port `")
+                    .append(port)
                     .append("`, but `/api/shader-isa` returned **0 pipeline reports**.\n\n");
-            md.append("| Pass | WG | Subg | VGPR/Regs | SGPR | LDS (B) | LocalMem/Spill (B) | Occ % (Blk/SM, Limiter) | Status |\n");
+            md.append(
+                    "| Pass | WG | Subg | VGPR/Regs | SGPR | LDS (B) | LocalMem/Spill (B) | Occ % (Blk/SM, Limiter) | Status |\n");
             md.append("| :--- | ---: | :---: | ---: | ---: | ---: | ---: | :--- | :--- |\n");
             md.append("| *(none)* | - | - | - | - | - | - | - | EMPTY_REPORTS |\n\n");
             Files.writeString(outFile, md.toString(), StandardCharsets.UTF_8);
             System.out.println(md);
             if (!allowEmptyIsa) {
-                System.err.println("ERROR: /api/shader-isa returned 0 pipeline reports on live server (pass --allow-empty-isa to override).");
+                System.err.println(
+                        "ERROR: /api/shader-isa returned 0 pipeline reports on live server (pass --allow-empty-isa to override).");
                 return 3;
             }
             return 0;
         }
 
-        md.append("| Pass | WG | Subg | VGPR/Regs | SGPR | LDS (B) | LocalMem/Spill (B) | Occ % (Blk/SM, Limiter) | Status |\n");
+        md.append(
+                "| Pass | WG | Subg | VGPR/Regs | SGPR | LDS (B) | LocalMem/Spill (B) | Occ % (Blk/SM, Limiter) | Status |\n");
         md.append("| :--- | ---: | :---: | ---: | ---: | ---: | ---: | :--- | :--- |\n");
 
         List<String> violations = new ArrayList<>();
@@ -170,17 +205,24 @@ public final class LiveGpuCheck {
                     if (analysis == null) {
                         if (sName.contains("workgroup thread")) {
                             wg = rawVal;
-                        } else if ((sName.contains("dispatch width") || sName.contains("simd width")) && subgroup <= 0) {
+                        } else if ((sName.contains("dispatch width")
+                                        || sName.contains("simd width"))
+                                && subgroup <= 0) {
                             subgroup = rawVal;
                         } else if (sName.contains("sgpr")) {
                             sgpr = rawVal;
-                        } else if (sName.contains("vgpr") || sName.contains("register count") || sName.contains("grf")) {
+                        } else if (sName.contains("vgpr")
+                                || sName.contains("register count")
+                                || sName.contains("grf")) {
                             vgpr = rawVal;
-                        } else if (sName.contains("shared memory") || sName.contains("lds") || sName.contains("slm")) {
+                        } else if (sName.contains("shared memory")
+                                || sName.contains("lds")
+                                || sName.contains("slm")) {
                             lds = Math.max(lds, rawVal);
                         }
                     }
-                    if ((sName.contains("spill") || sName.contains("fill")) && sName.contains("count")) {
+                    if ((sName.contains("spill") || sName.contains("fill"))
+                            && sName.contains("count")) {
                         spillCount += Math.max(0L, rawVal);
                     } else if (sName.contains("spill") || sName.contains("scratch")) {
                         spill += rawVal;
@@ -198,7 +240,8 @@ public final class LiveGpuCheck {
             boolean sgprWarn;
             if (analysis != null) {
                 spill = Math.max(spill, asLong(analysis.get("explicitSpillBytes"), 0L));
-                spillCount = Math.max(spillCount, asLong(analysis.get("spillInstructionCount"), 0L));
+                spillCount =
+                        Math.max(spillCount, asLong(analysis.get("spillInstructionCount"), 0L));
                 localMem = Math.max(localMem, asLong(analysis.get("localMemoryBytes"), 0L));
                 hi32 |= Boolean.TRUE.equals(analysis.get("localMemoryFlaggedHigh32"));
                 allowedScratch = asLong(analysis.get("localMemoryBaselineBytes"), 0L);
@@ -210,17 +253,25 @@ public final class LiveGpuCheck {
                 allowedScratch = baselineFor(passName, archProfile);
                 long cap = sgprCapFor(archProfile);
                 long soft = sgprSoftFor(archProfile);
-                spillFail = spillCount > 0L
-                        || ("sm_61".equalsIgnoreCase(archProfile) && spill > 0L)
-                        || ((spill + localMem) > allowedScratch);
+                spillFail =
+                        spillCount > 0L
+                                || ("sm_61".equalsIgnoreCase(archProfile) && spill > 0L)
+                                || ((spill + localMem) > allowedScratch);
                 lmemFail = localMem > allowedScratch;
                 sgprFail = cap > 0L && sgpr > cap;
                 sgprWarn = soft > 0L && sgpr > soft;
             }
 
             if (spillFail || lmemFail) {
-                violations.add(passName + " spill/scratch=" + (localMem + spill)
-                        + " B (instr=" + spillCount + ") > baseline " + allowedScratch + " B");
+                violations.add(
+                        passName
+                                + " spill/scratch="
+                                + (localMem + spill)
+                                + " B (instr="
+                                + spillCount
+                                + ") > baseline "
+                                + allowedScratch
+                                + " B");
             }
             if (sgprFail) {
                 violations.add(passName + " SGPR=" + sgpr + " > arch cap for " + archProfile);
@@ -230,30 +281,58 @@ public final class LiveGpuCheck {
             }
 
             String occStr = "N/A (unmodeled)";
-            if (analysis != null && Boolean.TRUE.equals(analysis.get("modeled"))
+            if (analysis != null
+                    && Boolean.TRUE.equals(analysis.get("modeled"))
                     && analysis.get("occupancyPct") instanceof Number pctNum) {
                 long blk = asLong(analysis.get("activeBlocksPerCu"), 0L);
                 String lim = strVal(analysis, "limiter", "-");
-                occStr = String.format(Locale.ROOT, "%.1f%% (%db, %s)", pctNum.doubleValue(), blk, lim);
+                occStr =
+                        String.format(
+                                Locale.ROOT, "%.1f%% (%db, %s)", pctNum.doubleValue(), blk, lim);
             } else if (analysis == null) {
                 occStr = "-";
             }
-            String status = spillCount > 0L ? "SPILL(" + spillCount + "i)"
-                    : (spillFail ? "SPILL_FAIL"
-                    : (lmemFail ? "LMEM_REGRESSION"
-                    : (sgprFail ? "SGPR_CAP_FAIL"
-                    : (sgprWarn ? "SGPR_WARN(" + sgpr + ")"
-                    : ((localMem + spill) > 0L ? "scratch<=" + allowedScratch + "B" + (hi32 ? " (NV hi32)" : "") : "OK")))));
+            String status =
+                    spillCount > 0L
+                            ? "SPILL(" + spillCount + "i)"
+                            : (spillFail
+                                    ? "SPILL_FAIL"
+                                    : (lmemFail
+                                            ? "LMEM_REGRESSION"
+                                            : (sgprFail
+                                                    ? "SGPR_CAP_FAIL"
+                                                    : (sgprWarn
+                                                            ? "SGPR_WARN(" + sgpr + ")"
+                                                            : ((localMem + spill) > 0L
+                                                                    ? "scratch<="
+                                                                            + allowedScratch
+                                                                            + "B"
+                                                                            + (hi32
+                                                                                    ? " (NV hi32)"
+                                                                                    : "")
+                                                                    : "OK")))));
 
-            md.append("| `").append(passName).append("` | ")
-                    .append(wg > 0L ? wg : "-").append(" | ")
-                    .append(subgroup).append(" | ")
-                    .append(vgpr).append(" | ")
-                    .append(sgpr > 0L ? sgpr : "-").append(" | ")
-                    .append(lds).append(" | ")
-                    .append(localMem).append(" / ").append(spill).append(" | ")
-                    .append(occStr).append(" | ")
-                    .append(status).append(" |\n");
+            md.append("| `")
+                    .append(passName)
+                    .append("` | ")
+                    .append(wg > 0L ? wg : "-")
+                    .append(" | ")
+                    .append(subgroup)
+                    .append(" | ")
+                    .append(vgpr)
+                    .append(" | ")
+                    .append(sgpr > 0L ? sgpr : "-")
+                    .append(" | ")
+                    .append(lds)
+                    .append(" | ")
+                    .append(localMem)
+                    .append(" / ")
+                    .append(spill)
+                    .append(" | ")
+                    .append(occStr)
+                    .append(" | ")
+                    .append(status)
+                    .append(" |\n");
         }
         md.append('\n');
 
@@ -308,16 +387,23 @@ public final class LiveGpuCheck {
             return;
         }
         md.append("## Dynamic PMU Triage Summary (`/api/gpu-profile`)\n\n");
-        md.append("- **Recommended Capture Tool**: ").append(strVal(prof, "recommendedTool", "-")).append('\n');
+        md.append("- **Recommended Capture Tool**: ")
+                .append(strVal(prof, "recommendedTool", "-"))
+                .append('\n');
         List<Object> signals = optArray(prof.get("signals"));
         if (signals != null) {
             for (Object sObj : signals) {
                 Map<String, Object> s = optObject(sObj);
                 if (s != null) {
-                    md.append("- [`").append(strVal(s, "severity", "OK")).append("`] **")
-                            .append(strVal(s, "category", "")).append("**: ")
-                            .append(strVal(s, "measuredValue", "")).append(" (`")
-                            .append(strVal(s, "targetPass", "")).append("`)\n");
+                    md.append("- [`")
+                            .append(strVal(s, "severity", "OK"))
+                            .append("`] **")
+                            .append(strVal(s, "category", ""))
+                            .append("**: ")
+                            .append(strVal(s, "measuredValue", ""))
+                            .append(" (`")
+                            .append(strVal(s, "targetPass", ""))
+                            .append("`)\n");
                 }
             }
         }
@@ -368,9 +454,7 @@ public final class LiveGpuCheck {
     }
 
     private static void appendPerPassTimings(
-            StringBuilder md,
-            Map<String, Object> latest,
-            Map<Integer, String> ordinalPassNames) {
+            StringBuilder md, Map<String, Object> latest, Map<Integer, String> ordinalPassNames) {
         md.append("## Per-Pass GPU Timings\n\n");
         List<Object> passTimings = latest != null ? optArray(latest.get("passTimingsMs")) : null;
         if (passTimings == null || passTimings.isEmpty()) {
@@ -382,8 +466,13 @@ public final class LiveGpuCheck {
             Object val = passTimings.get(i);
             if (val instanceof Number n) {
                 String label = ordinalPassNames.getOrDefault(i, "PASS_" + i);
-                rows.append("| ").append(i).append(" | `").append(label).append("` | ")
-                        .append(String.format(Locale.ROOT, "%.4f", n.doubleValue())).append(" |\n");
+                rows.append("| ")
+                        .append(i)
+                        .append(" | `")
+                        .append(label)
+                        .append("` | ")
+                        .append(String.format(Locale.ROOT, "%.4f", n.doubleValue()))
+                        .append(" |\n");
             }
         }
         if (rows.isEmpty()) {
@@ -416,9 +505,15 @@ public final class LiveGpuCheck {
         return new TreeMap<>(map).toString();
     }
 
-    private static String getRequired(HttpClient client, String url) throws IOException, InterruptedException {
-        HttpRequest req = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(5)).GET().build();
-        HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    private static String getRequired(HttpClient client, String url)
+            throws IOException, InterruptedException {
+        HttpRequest req =
+                HttpRequest.newBuilder(URI.create(url))
+                        .timeout(Duration.ofSeconds(5))
+                        .GET()
+                        .build();
+        HttpResponse<String> resp =
+                client.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         if (resp.statusCode() != 200) {
             throw new IllegalStateException("HTTP " + resp.statusCode() + " from " + url);
         }
@@ -427,8 +522,13 @@ public final class LiveGpuCheck {
 
     private static String getOptional(HttpClient client, String url) {
         try {
-            HttpRequest req = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(3)).GET().build();
-            HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpRequest req =
+                    HttpRequest.newBuilder(URI.create(url))
+                            .timeout(Duration.ofSeconds(3))
+                            .GET()
+                            .build();
+            HttpResponse<String> resp =
+                    client.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             return resp.statusCode() == 200 ? resp.body() : null;
         } catch (Exception _) {
             return null;

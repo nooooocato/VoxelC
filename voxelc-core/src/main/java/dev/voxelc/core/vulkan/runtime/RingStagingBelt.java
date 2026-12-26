@@ -11,8 +11,8 @@ import java.util.function.ToLongFunction;
 import org.lwjgl.system.MemoryUtil;
 
 /**
- * Triple-buffered persistent mapped staging belt (FR-3) replacing per-write
- * {@code vmaCreateBuffer}/{@code vmaDestroyBuffer} staging allocations.
+ * Triple-buffered persistent mapped staging belt (FR-3) replacing per-write {@code
+ * vmaCreateBuffer}/{@code vmaDestroyBuffer} staging allocations.
  *
  * <p>Each frame slot owns a persistent host-mapped slab. Writes append linearly with 16-byte
  * alignment and are grouped per destination {@code VkBuffer} (coalescing contiguous regions) into
@@ -30,12 +30,10 @@ public final class RingStagingBelt implements AutoCloseable {
     private static final long ALIGNMENT = 16L;
 
     /** Native slab / overflow buffer handle + mapped view. */
-    public record SlabBuffer(long buffer, long allocation, ByteBuffer mapped, long byteSize) {
-    }
+    public record SlabBuffer(long buffer, long allocation, ByteBuffer mapped, long byteSize) {}
 
     /** Single {@code VkBufferCopy} region. */
-    public record CopyRegion(long srcOffset, long dstOffset, long size) {
-    }
+    public record CopyRegion(long srcOffset, long dstOffset, long size) {}
 
     /** Native Vulkan/VMA operations abstracted for headless unit testing. */
     public interface SlabOps {
@@ -65,8 +63,7 @@ public final class RingStagingBelt implements AutoCloseable {
         }
     }
 
-    private record OverflowCopy(long srcBuffer, long dstBuffer, CopyRegion region) {
-    }
+    private record OverflowCopy(long srcBuffer, long dstBuffer, CopyRegion region) {}
 
     @FunctionalInterface
     private interface SliceReplacer<T> {
@@ -136,7 +133,8 @@ public final class RingStagingBelt implements AutoCloseable {
     private int dstCount;
     private final List<OverflowCopy> overflowCopies = new ArrayList<>();
     private final List<SlabBuffer> activeOverflowBuffers = new ArrayList<>();
-    private final DeferredCloseQueue<AutoCloseable> retiredOverflow = new DeferredCloseQueue<>(FRAMES_IN_FLIGHT);
+    private final DeferredCloseQueue<AutoCloseable> retiredOverflow =
+            new DeferredCloseQueue<>(FRAMES_IN_FLIGHT);
 
     private int activeSlot;
     private long headOffset;
@@ -152,7 +150,7 @@ public final class RingStagingBelt implements AutoCloseable {
      * Creates a 3-frame ring staging belt with {@code slabBytes} per frame slot.
      *
      * @param slabBytes per-frame slab capacity in bytes ({@code > 0})
-     * @param ops       Vulkan/VMA slab backend
+     * @param ops Vulkan/VMA slab backend
      */
     public RingStagingBelt(long slabBytes, SlabOps ops) {
         if (slabBytes <= 0L) {
@@ -165,9 +163,7 @@ public final class RingStagingBelt implements AutoCloseable {
         }
     }
 
-    /**
-     * Stages {@code src.remaining()} bytes for copy to {@code (dstBuffer, dstOffset)}.
-     */
+    /** Stages {@code src.remaining()} bytes for copy to {@code (dstBuffer, dstOffset)}. */
     public void stage(long dstBuffer, long dstOffset, ByteBuffer src) {
         ensureOpen();
         Objects.requireNonNull(src, "src");
@@ -181,7 +177,10 @@ public final class RingStagingBelt implements AutoCloseable {
             SlabBuffer slab = slabs[activeSlot];
             ByteBuffer mapped = slab.mapped();
             if (mapped.isDirect() && src.isDirect()) {
-                MemoryUtil.memCopy(MemoryUtil.memAddress(src), MemoryUtil.memAddress(mapped) + alignedHead, len);
+                MemoryUtil.memCopy(
+                        MemoryUtil.memAddress(src),
+                        MemoryUtil.memAddress(mapped) + alignedHead,
+                        len);
             } else {
                 mapped.put((int) alignedHead, src, src.position(), len);
             }
@@ -206,14 +205,16 @@ public final class RingStagingBelt implements AutoCloseable {
             }
             SlabBuffer overflow = ops.createOverflowBuffer(src);
             activeOverflowBuffers.add(overflow);
-            overflowCopies.add(new OverflowCopy(overflow.buffer(), dstBuffer, new CopyRegion(0L, dstOffset, len)));
+            overflowCopies.add(
+                    new OverflowCopy(
+                            overflow.buffer(), dstBuffer, new CopyRegion(0L, dstOffset, len)));
         }
         pendingBytes += len;
     }
 
     /**
-     * Flushes all staged writes for the active frame slot and returns the number of
-     * {@code vkCmdCopyBuffer} submissions emitted.
+     * Flushes all staged writes for the active frame slot and returns the number of {@code
+     * vkCmdCopyBuffer} submissions emitted.
      *
      * @param frameIndex monotonic render frame index
      * @return number of copy commands emitted
@@ -240,8 +241,12 @@ public final class RingStagingBelt implements AutoCloseable {
                 DstRegionList list = dstRegionLists[i];
                 if (list.count > 0) {
                     ops.cmdCopyRegions(
-                            slab.buffer(), dstBufferHandles[i],
-                            list.srcOffsets, list.dstOffsets, list.sizes, list.count);
+                            slab.buffer(),
+                            dstBufferHandles[i],
+                            list.srcOffsets,
+                            list.dstOffsets,
+                            list.sizes,
+                            list.count);
                     copyCommands++;
                 }
             }
@@ -270,17 +275,26 @@ public final class RingStagingBelt implements AutoCloseable {
         return lastFlushedBytes;
     }
 
-    /** Returns the number of elastic overflow buffers flushed in the most recent {@link #flush(long)} call. */
+    /**
+     * Returns the number of elastic overflow buffers flushed in the most recent {@link
+     * #flush(long)} call.
+     */
     public int lastFlushedOverflowCount() {
         return lastFlushedOverflowCount;
     }
 
-    /** Returns the cumulative number of {@code carveOutOverlap} scans invoked across this belt's lifetime. */
+    /**
+     * Returns the cumulative number of {@code carveOutOverlap} scans invoked across this belt's
+     * lifetime.
+     */
     public long overlapScanCount() {
         return overlapScanCount;
     }
 
-    /** Returns the number of {@code carveOutOverlap} scans invoked during the most recent {@link #flush(long)} cycle. */
+    /**
+     * Returns the number of {@code carveOutOverlap} scans invoked during the most recent {@link
+     * #flush(long)} cycle.
+     */
     public long lastFlushedOverlapScanCount() {
         return lastFlushedOverlapScanCount;
     }
@@ -393,7 +407,8 @@ public final class RingStagingBelt implements AutoCloseable {
                 OverflowCopy::dstBuffer,
                 OverflowCopy::region,
                 (oc, srcOff, dstOff, size) ->
-                        new OverflowCopy(oc.srcBuffer(), dstBuffer, new CopyRegion(srcOff, dstOff, size)));
+                        new OverflowCopy(
+                                oc.srcBuffer(), dstBuffer, new CopyRegion(srcOff, dstOff, size)));
     }
 
     private static <T> void carveOutIntervals(
@@ -421,15 +436,19 @@ public final class RingStagingBelt implements AutoCloseable {
             boolean hasRight = rEnd > cutEnd;
             if (hasLeft && hasRight) {
                 items.set(i, replacer.replace(item, r.srcOffset(), rStart, cutStart - rStart));
-                items.add(i + 1, replacer.replace(
-                        item, r.srcOffset() + (cutEnd - rStart), cutEnd, rEnd - cutEnd));
+                items.add(
+                        i + 1,
+                        replacer.replace(
+                                item, r.srcOffset() + (cutEnd - rStart), cutEnd, rEnd - cutEnd));
                 i += 2;
             } else if (hasLeft) {
                 items.set(i, replacer.replace(item, r.srcOffset(), rStart, cutStart - rStart));
                 i++;
             } else if (hasRight) {
-                items.set(i, replacer.replace(
-                        item, r.srcOffset() + (cutEnd - rStart), cutEnd, rEnd - cutEnd));
+                items.set(
+                        i,
+                        replacer.replace(
+                                item, r.srcOffset() + (cutEnd - rStart), cutEnd, rEnd - cutEnd));
                 i++;
             } else {
                 items.remove(i);
@@ -437,22 +456,31 @@ public final class RingStagingBelt implements AutoCloseable {
         }
     }
 
-    /** @return per-frame slab capacity in bytes. */
+    /**
+     * @return per-frame slab capacity in bytes.
+     */
     public long slabCapacityBytes() {
         return slabBytes;
     }
 
-    /** @return bytes written into the active frame's ring slab so far. */
+    /**
+     * @return bytes written into the active frame's ring slab so far.
+     */
     public long usedSlabBytes() {
         return headOffset;
     }
 
-    /** @return {@code true} if any slab or elastic overflow writes are staged and awaiting {@link #flush(long)}. */
+    /**
+     * @return {@code true} if any slab or elastic overflow writes are staged and awaiting {@link
+     *     #flush(long)}.
+     */
     public boolean hasPendingWrites() {
         return pendingBytes > 0L;
     }
 
-    /** @return remaining byte capacity in the active frame's ring slab before overflow. */
+    /**
+     * @return remaining byte capacity in the active frame's ring slab before overflow.
+     */
     public long remainingSlabBytes() {
         return Math.max(0L, slabBytes - headOffset);
     }

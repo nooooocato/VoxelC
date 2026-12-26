@@ -1,7 +1,6 @@
 package dev.voxelc.texture.rule;
 
 import dev.voxelc.api.SpriteCompressionProfile;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -9,14 +8,13 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
- * Thread-safe 3-tier layered rule resolver merging {@link TextureRuleConfig.Defaults},
- * optional mod {@link SpriteCompressionProfile} hints, wildcard glob overrides, and exact
- * single-sprite overrides into an immutable {@link ResolvedTextureRule}.
+ * Thread-safe 3-tier layered rule resolver merging {@link TextureRuleConfig.Defaults}, optional mod
+ * {@link SpriteCompressionProfile} hints, wildcard glob overrides, and exact single-sprite
+ * overrides into an immutable {@link ResolvedTextureRule}.
  */
 public final class TextureRuleResolver {
 
-    private record CompiledWildcard(Pattern pattern, TextureRuleConfig.RuleOverride override) {
-    }
+    private record CompiledWildcard(Pattern pattern, TextureRuleConfig.RuleOverride override) {}
 
     private final TextureRuleConfig config;
     private final List<CompiledWildcard> compiledWildcards;
@@ -46,9 +44,9 @@ public final class TextureRuleResolver {
      * Resolves the effective rule for a sprite with no mod profile hint.
      *
      * @param spriteKey canonical sprite key (e.g., {@code "minecraft:block/oak_leaves"})
-     * @param width     sprite width in texels ({@code > 0})
-     * @param height    sprite height in texels ({@code > 0})
-     * @param isCutout  whether the sprite is used in cutout alpha-tested rendering
+     * @param width sprite width in texels ({@code > 0})
+     * @param height sprite height in texels ({@code > 0})
+     * @param isCutout whether the sprite is used in cutout alpha-tested rendering
      * @return resolved immutable {@link ResolvedTextureRule}
      */
     public ResolvedTextureRule resolve(String spriteKey, int width, int height, boolean isCutout) {
@@ -56,13 +54,13 @@ public final class TextureRuleResolver {
     }
 
     /**
-     * Resolves the effective rule for a sprite across all 3 tiers:
-     * {@code defaults (+ optional mod profileHint) -> wildcard overrides -> exact override}.
+     * Resolves the effective rule for a sprite across all 3 tiers: {@code defaults (+ optional mod
+     * profileHint) -> wildcard overrides -> exact override}.
      *
-     * @param spriteKey   canonical sprite key
-     * @param width       sprite width in texels ({@code > 0})
-     * @param height      sprite height in texels ({@code > 0})
-     * @param isCutout    whether the sprite is used in cutout alpha-tested rendering
+     * @param spriteKey canonical sprite key
+     * @param width sprite width in texels ({@code > 0})
+     * @param height sprite height in texels ({@code > 0})
+     * @param isCutout whether the sprite is used in cutout alpha-tested rendering
      * @param profileHint optional mod compression profile hint (nullable)
      * @return resolved immutable {@link ResolvedTextureRule}
      */
@@ -71,26 +69,30 @@ public final class TextureRuleResolver {
             int width,
             int height,
             boolean isCutout,
-            SpriteCompressionProfile profileHint
-    ) {
+            SpriteCompressionProfile profileHint) {
         Objects.requireNonNull(spriteKey, "spriteKey");
         if (width <= 0 || height <= 0) {
-            throw new IllegalArgumentException("Sprite dimensions must be positive: " + width + "x" + height);
+            throw new IllegalArgumentException(
+                    "Sprite dimensions must be positive: " + width + "x" + height);
         }
 
         TextureRuleConfig.Defaults d = config.defaultSettings();
         int maxDim = Math.max(width, height);
         boolean isLowRes = maxDim <= d.losslessMaxRes();
 
-        MutableRule state = new MutableRule(
-                profileHint != null ? profileHint : (isLowRes ? SpriteCompressionProfile.LOSSLESS : d.highResColorProfile()),
-                isLowRes ? SpriteCompressionProfile.LOSSLESS : d.cutoutAlphaProfile(),
-                isCutout && d.macroBlockEnabled() && maxDim >= d.macroBlockEnabledMinRes(),
-                d.macroBlockCellSize(),
-                d.macroBlockMaxMipThreshold(),
-                d.alphaCutoff(),
-                null
-        );
+        MutableRule state =
+                new MutableRule(
+                        profileHint != null
+                                ? profileHint
+                                : (isLowRes
+                                        ? SpriteCompressionProfile.LOSSLESS
+                                        : d.highResColorProfile()),
+                        isLowRes ? SpriteCompressionProfile.LOSSLESS : d.cutoutAlphaProfile(),
+                        isCutout && d.macroBlockEnabled() && maxDim >= d.macroBlockEnabledMinRes(),
+                        d.macroBlockCellSize(),
+                        d.macroBlockMaxMipThreshold(),
+                        d.alphaCutoff(),
+                        null);
 
         for (CompiledWildcard wildcard : compiledWildcards) {
             if (wildcard.pattern().matcher(spriteKey).matches()) {
@@ -140,8 +142,7 @@ public final class TextureRuleResolver {
                 int macroBlockCellSize,
                 int macroBlockMaxMipThreshold,
                 float alphaCutoff,
-                String debugTargetOverride
-        ) {
+                String debugTargetOverride) {
             this.colorProfile = colorProfile;
             this.alphaProfile = alphaProfile;
             this.macroBlockEnabled = macroBlockEnabled;
@@ -183,8 +184,7 @@ public final class TextureRuleResolver {
                     macroBlockCellSize,
                     macroBlockMaxMipThreshold,
                     alphaCutoff,
-                    debugTargetOverride
-            );
+                    debugTargetOverride);
         }
     }
 }

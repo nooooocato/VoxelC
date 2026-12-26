@@ -1,5 +1,9 @@
 package dev.voxelc.debug.core.capture;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -7,18 +11,13 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
  * Unit tests for {@link CaptureDirectoryManager} verifying bounded ring retention and strict
  * preservation of golden baseline directories.
  */
 final class CaptureRingRetentionTest {
 
-    @TempDir
-    Path tempDir;
+    @TempDir Path tempDir;
 
     @Test
     void prunesOldestScratchCapturesBeyondLimitWhilePreservingGoldens() throws Exception {
@@ -41,10 +40,14 @@ final class CaptureRingRetentionTest {
 
         // Oldest 7 scratch directories must be pruned; newest 5 must remain
         for (int i = 0; i < 7; i++) {
-            assertFalse(Files.exists(created.get(i)), "Old scratch dir should be pruned: " + created.get(i));
+            assertFalse(
+                    Files.exists(created.get(i)),
+                    "Old scratch dir should be pruned: " + created.get(i));
         }
         for (int i = 7; i < 12; i++) {
-            assertTrue(Files.isDirectory(created.get(i)), "Recent scratch dir must remain: " + created.get(i));
+            assertTrue(
+                    Files.isDirectory(created.get(i)),
+                    "Recent scratch dir must remain: " + created.get(i));
         }
 
         // Golden directories must NEVER be pruned

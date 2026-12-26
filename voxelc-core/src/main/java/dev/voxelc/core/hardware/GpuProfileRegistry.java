@@ -13,36 +13,39 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Composable classpath JSON GPU Profile loader implementing the 5-level cascade
- * ({@code [DEC-20261207-06]}): {@code default -> tier (imr/tbdr) -> vendor -> arch -> chip}.
+ * Composable classpath JSON GPU Profile loader implementing the 5-level cascade ({@code
+ * [DEC-20261207-06]}): {@code default -> tier (imr/tbdr) -> vendor -> arch -> chip}.
  */
 public final class GpuProfileRegistry {
 
     private static final String RESOURCE_PREFIX = "/gpu_profiles/";
     private static final Pattern ENTRY_PATTERN =
             Pattern.compile("\"([a-zA-Z0-9_]+)\"\\s*:\\s*(true|false|-?[0-9]+)");
-    private static final List<String> CHIP_PROFILE_FILES = List.of(
-            "chip_nvidia_gp104.json",
-            "chip_nvidia_gp100.json",
-            "chip_nvidia_tu116.json",
-            "chip_nvidia_tu106.json"
-    );
+    private static final List<String> CHIP_PROFILE_FILES =
+            List.of(
+                    "chip_nvidia_gp104.json",
+                    "chip_nvidia_gp100.json",
+                    "chip_nvidia_tu116.json",
+                    "chip_nvidia_tu106.json");
     private static final GpuProfileRegistry DEFAULT_REGISTRY = loadFromClasspath();
 
     /**
      * Resolved hardware-specific micro-scatter, heavy-tile, and silicon tuning profile.
      *
-     * @param resolutionScaleEnabled   whether micro-quad thresholds scale with viewport area
-     * @param microMaxPixelsBase       base opaque micro-quad threshold (at 1080p for scaled IMR)
+     * @param resolutionScaleEnabled whether micro-quad thresholds scale with viewport area
+     * @param microMaxPixelsBase base opaque micro-quad threshold (at 1080p for scaled IMR)
      * @param microCutoutMaxPixelsBase base cutout micro-quad threshold (at 1080p for scaled IMR)
-     * @param microMaxPixelsCap        hard cap on opaque micro-quad threshold
-     * @param microCutoutMaxPixelsCap  hard cap on cutout micro-quad threshold
-     * @param heavyTileChunkQuads      baseline heavy-tile split chunk threshold
-     * @param fastHalfEnabled          whether {@code fast_half} may map to {@code half} when {@code shaderFloat16} is supported
-     * @param maxFusedShadingVgprs     live driver VGPR cap for {@code DIRECT_FUSED} shading ({@code 64} on Pascal, {@code 96} on Turing+/RDNA2+)
-     * @param defaultComputeUnits      fallback SM/CU count when native Vulkan probing is unavailable
-     * @param hasHardwareRtOrTensor    whether the chip cluster carries hardware RT/Tensor units (e.g. TU106 vs TU116)
-     * @param chipCluster              matched chip cluster identifier (or {@code "generic"})
+     * @param microMaxPixelsCap hard cap on opaque micro-quad threshold
+     * @param microCutoutMaxPixelsCap hard cap on cutout micro-quad threshold
+     * @param heavyTileChunkQuads baseline heavy-tile split chunk threshold
+     * @param fastHalfEnabled whether {@code fast_half} may map to {@code half} when {@code
+     *     shaderFloat16} is supported
+     * @param maxFusedShadingVgprs live driver VGPR cap for {@code DIRECT_FUSED} shading ({@code 64}
+     *     on Pascal, {@code 96} on Turing+/RDNA2+)
+     * @param defaultComputeUnits fallback SM/CU count when native Vulkan probing is unavailable
+     * @param hasHardwareRtOrTensor whether the chip cluster carries hardware RT/Tensor units (e.g.
+     *     TU106 vs TU116)
+     * @param chipCluster matched chip cluster identifier (or {@code "generic"})
      */
     public record GpuProfile(
             boolean resolutionScaleEnabled,
@@ -55,14 +58,14 @@ public final class GpuProfileRegistry {
             int maxFusedShadingVgprs,
             int defaultComputeUnits,
             boolean hasHardwareRtOrTensor,
-            String chipCluster
-    ) {
+            String chipCluster) {
         public GpuProfile {
             chipCluster = (chipCluster == null || chipCluster.isBlank()) ? "generic" : chipCluster;
         }
 
         /** Computes the resolution-aware opaque micro-quad threshold. */
-        public int solveMicroMaxPixels(int viewportWidth, int viewportHeight, int computeUnits, GpuArchitectureTier tier) {
+        public int solveMicroMaxPixels(
+                int viewportWidth, int viewportHeight, int computeUnits, GpuArchitectureTier tier) {
             if (!resolutionScaleEnabled) {
                 if (tier == GpuArchitectureTier.TBDR && computeUnits >= 12) {
                     return Math.min(8, microMaxPixelsCap);
@@ -88,15 +91,19 @@ public final class GpuProfileRegistry {
         }
     }
 
-    private record ResolveKey(GpuArchitectureTier tier, int vendorId, int deviceId, String deviceName) {
-    }
+    private record ResolveKey(
+            GpuArchitectureTier tier, int vendorId, int deviceId, String deviceName) {}
 
     private record LastResolved(
-            GpuArchitectureTier tier, int vendorId, int deviceId, String deviceName, GpuProfile profile) {
-    }
+            GpuArchitectureTier tier,
+            int vendorId,
+            int deviceId,
+            String deviceName,
+            GpuProfile profile) {}
 
     private final Map<String, Map<String, Object>> layers;
-    private final ConcurrentHashMap<ResolveKey, GpuProfile> resolvedCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<ResolveKey, GpuProfile> resolvedCache =
+            new ConcurrentHashMap<>();
     private volatile LastResolved lastResolved;
 
     private GpuProfileRegistry(Map<String, Map<String, Object>> layers) {
@@ -121,14 +128,14 @@ public final class GpuProfileRegistry {
 
     private static GpuProfileRegistry loadFromClasspath() {
         String[] baseNames = {
-                "default.json",
-                "tier_imr.json",
-                "tier_tbdr.json",
-                "vendor_nvidia.json",
-                "vendor_amd.json",
-                "vendor_intel.json",
-                "arch_pascal.json",
-                "arch_turing.json"
+            "default.json",
+            "tier_imr.json",
+            "tier_tbdr.json",
+            "vendor_nvidia.json",
+            "vendor_amd.json",
+            "vendor_intel.json",
+            "arch_pascal.json",
+            "arch_turing.json"
         };
         Map<String, Map<String, Object>> loaded = new HashMap<>();
         for (String name : baseNames) {
@@ -154,16 +161,18 @@ public final class GpuProfileRegistry {
     }
 
     /**
-     * Resolves the 5-level cascaded {@link GpuProfile} ({@code default -> tier -> vendor -> arch -> chip})
-     * distinguishing intra-generation silicon dies (e.g. {@code GP104} vs {@code GP100}, {@code TU116} vs {@code TU106}).
+     * Resolves the 5-level cascaded {@link GpuProfile} ({@code default -> tier -> vendor -> arch ->
+     * chip}) distinguishing intra-generation silicon dies (e.g. {@code GP104} vs {@code GP100},
+     * {@code TU116} vs {@code TU106}).
      *
-     * @param tier       classified GPU architecture tier
-     * @param vendorId   PCI vendor ID
-     * @param deviceId   PCI device ID ({@code 0} if unknown)
+     * @param tier classified GPU architecture tier
+     * @param vendorId PCI vendor ID
+     * @param deviceId PCI device ID ({@code 0} if unknown)
      * @param deviceName probed Vulkan device name
      * @return merged {@link GpuProfile}
      */
-    public GpuProfile resolve(GpuArchitectureTier tier, int vendorId, int deviceId, String deviceName) {
+    public GpuProfile resolve(
+            GpuArchitectureTier tier, int vendorId, int deviceId, String deviceName) {
         Objects.requireNonNull(tier, "tier");
         String normName = deviceName != null ? deviceName : "";
         LastResolved fast = this.lastResolved;
@@ -175,23 +184,26 @@ public final class GpuProfileRegistry {
             return fast.profile;
         }
         ResolveKey key = new ResolveKey(tier, vendorId, deviceId, normName);
-        GpuProfile profile = resolvedCache.computeIfAbsent(
-                key, k -> resolveUncached(k.tier, k.vendorId, k.deviceId, k.deviceName));
+        GpuProfile profile =
+                resolvedCache.computeIfAbsent(
+                        key, k -> resolveUncached(k.tier, k.vendorId, k.deviceId, k.deviceName));
         this.lastResolved = new LastResolved(tier, vendorId, deviceId, normName, profile);
         return profile;
     }
 
-    private GpuProfile resolveUncached(GpuArchitectureTier tier, int vendorId, int deviceId, String deviceName) {
+    private GpuProfile resolveUncached(
+            GpuArchitectureTier tier, int vendorId, int deviceId, String deviceName) {
         Map<String, Object> merged = new HashMap<>(layers.getOrDefault("default.json", Map.of()));
         String tierFile = tier == GpuArchitectureTier.TBDR ? "tier_tbdr.json" : "tier_imr.json";
         merged.putAll(layers.getOrDefault(tierFile, Map.of()));
 
-        String vendorFile = switch (vendorId) {
-            case 0x10DE -> "vendor_nvidia.json";
-            case 0x1002 -> "vendor_amd.json";
-            case 0x8086 -> "vendor_intel.json";
-            default -> null;
-        };
+        String vendorFile =
+                switch (vendorId) {
+                    case 0x10DE -> "vendor_nvidia.json";
+                    case 0x1002 -> "vendor_amd.json";
+                    case 0x8086 -> "vendor_intel.json";
+                    default -> null;
+                };
         if (vendorFile != null) {
             merged.putAll(layers.getOrDefault(vendorFile, Map.of()));
         }
@@ -215,8 +227,7 @@ public final class GpuProfileRegistry {
                 ((Number) merged.getOrDefault("maxFusedShadingVgprs", 96)).intValue(),
                 ((Number) merged.getOrDefault("defaultComputeUnits", 0)).intValue(),
                 Boolean.TRUE.equals(merged.get("hasHardwareRtOrTensor")),
-                archAndChip.chipCluster
-        );
+                archAndChip.chipCluster);
     }
 
     private record ArchAndChip(String archFile, String chipFile, String chipCluster) {
@@ -234,7 +245,8 @@ public final class GpuProfileRegistry {
         if ((dev >= 0x15F0 && dev <= 0x15FF) || lower.contains("p100") || lower.contains("gp100")) {
             return new ArchAndChip("arch_pascal.json", "chip_nvidia_gp100.json", "nvidia_gp100");
         }
-        // Consumer Pascal sm_61 family (GP102/GP104/GP106/GP107/GP108: 0x1B00..0x1D7F; excludes Volta GV100 0x1D80..0x1DFF)
+        // Consumer Pascal sm_61 family (GP102/GP104/GP106/GP107/GP108: 0x1B00..0x1D7F; excludes
+        // Volta GV100 0x1D80..0x1DFF)
         if ((dev >= 0x1B00 && dev <= 0x1D7F)
                 || lower.contains("gtx 10")
                 || lower.contains("gp104")
@@ -245,7 +257,8 @@ public final class GpuProfileRegistry {
                 || lower.contains("pascal")) {
             return new ArchAndChip("arch_pascal.json", "chip_nvidia_gp104.json", "nvidia_gp104");
         }
-        // Turing TU117 (0x1F80..0x1FFF) & TU116 (0x2180..0x21FF); excludes Ampere GA100 (0x2000..0x20FF)
+        // Turing TU117 (0x1F80..0x1FFF) & TU116 (0x2180..0x21FF); excludes Ampere GA100
+        // (0x2000..0x20FF)
         if ((dev >= 0x1F80 && dev <= 0x1FFF)
                 || (dev >= 0x2180 && dev <= 0x21FF)
                 || lower.contains("gtx 16")
@@ -266,10 +279,12 @@ public final class GpuProfileRegistry {
     }
 
     private static Map<String, Object> loadJsonLayer(String fileName, boolean required) {
-        try (InputStream in = GpuProfileRegistry.class.getResourceAsStream(RESOURCE_PREFIX + fileName)) {
+        try (InputStream in =
+                GpuProfileRegistry.class.getResourceAsStream(RESOURCE_PREFIX + fileName)) {
             if (in == null) {
                 if (required) {
-                    throw new IllegalStateException("Missing required GPU profile resource: " + RESOURCE_PREFIX + fileName);
+                    throw new IllegalStateException(
+                            "Missing required GPU profile resource: " + RESOURCE_PREFIX + fileName);
                 }
                 return null;
             }

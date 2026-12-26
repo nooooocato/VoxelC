@@ -1,14 +1,14 @@
 package dev.voxelc.core.telemetry;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.GpuPassId;
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VulkanTimestampProfilerTest {
 
@@ -20,9 +20,8 @@ class VulkanTimestampProfilerTest {
         assertEquals(22, FrameTelemetryRecord.PASS_COUNT);
         assertEquals(FrameTelemetryRecord.PASS_COUNT, GpuPassId.values().length);
 
-        long disjointCount = Arrays.stream(GpuPassId.values())
-                .filter(GpuPassId::includedInGpuTotal)
-                .count();
+        long disjointCount =
+                Arrays.stream(GpuPassId.values()).filter(GpuPassId::includedInGpuTotal).count();
         assertEquals(19L, disjointCount);
         assertFalse(GpuPassId.HIZ_BUILD.includedInGpuTotal());
         assertFalse(GpuPassId.FRAME_SPAN.includedInGpuTotal());
@@ -41,7 +40,8 @@ class VulkanTimestampProfilerTest {
         assertEquals(117, VulkanTimestampProfiler.endQueryIndex(2, GpuPassId.ENV_SKY_CLOUDS));
         assertEquals(119, VulkanTimestampProfiler.endQueryIndex(2, GpuPassId.HAND_SUBFRAME));
         assertEquals(121, VulkanTimestampProfiler.endQueryIndex(2, GpuPassId.SEED_VANILLA_SOLID));
-        assertEquals(123, VulkanTimestampProfiler.endQueryIndex(2, GpuPassId.valueOf("TILE_CLASSIFY")));
+        assertEquals(
+                123, VulkanTimestampProfiler.endQueryIndex(2, GpuPassId.valueOf("TILE_CLASSIFY")));
         assertEquals(125, VulkanTimestampProfiler.endQueryIndex(2, GpuPassId.RASTER_MICRO_CUTOUT));
     }
 
@@ -57,26 +57,33 @@ class VulkanTimestampProfilerTest {
         profiler.markPassWritten(0L, GpuPassId.FRAME_SPAN);
 
         // Before frame 3, readback returns EMPTY
-        assertEquals(VulkanTimestampProfiler.Snapshot.EMPTY, profiler.readback(2L, (_, _, _, _) -> true));
+        assertEquals(
+                VulkanTimestampProfiler.Snapshot.EMPTY,
+                profiler.readback(2L, (_, _, _, _) -> true));
 
         // On frame 3, reads back frame 0 (firstQuery = 0)
-        VulkanTimestampProfiler.Snapshot snap = profiler.readback(3L, (firstQuery, count, flags, out) -> {
-            assertEquals(0, firstQuery);
-            assertEquals(VulkanTimestampProfiler.QUERIES_PER_FRAME, count);
-            assertEquals(
-                    VK10.VK_QUERY_RESULT_64_BIT | VK10.VK_QUERY_RESULT_WITH_AVAILABILITY_BIT,
-                    flags
-            );
-            // CLEAR: 1.0 ms (1000 ticks)
-            writePair(out, GpuPassId.CLEAR, 1000L, 2000L, 1L);
-            // RASTER_LARRABEE: 2.5 ms (2500 ticks)
-            writePair(out, GpuPassId.RASTER_LARRABEE, 2000L, 4500L, 1L);
-            // HIZ_BUILD (nested): 0.8 ms (800 ticks) -> MUST NOT be added to gpuTotalMs
-            writePair(out, GpuPassId.HIZ_BUILD, 4500L, 5300L, 1L);
-            // FRAME_SPAN (enclosing): 4.0 ms (4000 ticks) -> MUST NOT be added to gpuTotalMs
-            writePair(out, GpuPassId.FRAME_SPAN, 1000L, 5000L, 1L);
-            return true;
-        });
+        VulkanTimestampProfiler.Snapshot snap =
+                profiler.readback(
+                        3L,
+                        (firstQuery, count, flags, out) -> {
+                            assertEquals(0, firstQuery);
+                            assertEquals(VulkanTimestampProfiler.QUERIES_PER_FRAME, count);
+                            assertEquals(
+                                    VK10.VK_QUERY_RESULT_64_BIT
+                                            | VK10.VK_QUERY_RESULT_WITH_AVAILABILITY_BIT,
+                                    flags);
+                            // CLEAR: 1.0 ms (1000 ticks)
+                            writePair(out, GpuPassId.CLEAR, 1000L, 2000L, 1L);
+                            // RASTER_LARRABEE: 2.5 ms (2500 ticks)
+                            writePair(out, GpuPassId.RASTER_LARRABEE, 2000L, 4500L, 1L);
+                            // HIZ_BUILD (nested): 0.8 ms (800 ticks) -> MUST NOT be added to
+                            // gpuTotalMs
+                            writePair(out, GpuPassId.HIZ_BUILD, 4500L, 5300L, 1L);
+                            // FRAME_SPAN (enclosing): 4.0 ms (4000 ticks) -> MUST NOT be added to
+                            // gpuTotalMs
+                            writePair(out, GpuPassId.FRAME_SPAN, 1000L, 5000L, 1L);
+                            return true;
+                        });
 
         assertEquals(0L, snap.readbackFrameIndex());
         assertTrue(snap.isMeasured(GpuPassId.CLEAR));
@@ -89,7 +96,8 @@ class VulkanTimestampProfilerTest {
         assertEquals(2.5, snap.timingMs(GpuPassId.RASTER_LARRABEE), 1e-6);
         assertEquals(0.8, snap.hiZBuildMs(), 1e-6);
         assertEquals(4.0, snap.gpuSpanMs(), 1e-6);
-        // gpuTotalMs = CLEAR (1.0) + RASTER_LARRABEE (2.5) = 3.5 (excludes HIZ_BUILD and FRAME_SPAN!)
+        // gpuTotalMs = CLEAR (1.0) + RASTER_LARRABEE (2.5) = 3.5 (excludes HIZ_BUILD and
+        // FRAME_SPAN!)
         assertEquals(3.5, snap.gpuTotalMs(), 1e-6);
         // unattributedGpuMs = max(0, 4.0 - 3.5) = 0.5
         assertEquals(0.5, snap.unattributedGpuMs(), 1e-6);
@@ -104,31 +112,33 @@ class VulkanTimestampProfilerTest {
         profiler.beginFrame(0L, true);
         profiler.markPassWritten(0L, GpuPassId.CLEAR);
 
-        VulkanTimestampProfiler.Snapshot partial = profiler.readback(3L, (_, _, _, out) -> {
-            out[0] = 100L;
-            out[1] = 1L; // start available
-            out[2] = 500L;
-            out[3] = 0L; // end NOT available
-            return true;
-        });
+        VulkanTimestampProfiler.Snapshot partial =
+                profiler.readback(
+                        3L,
+                        (_, _, _, out) -> {
+                            out[0] = 100L;
+                            out[1] = 1L; // start available
+                            out[2] = 500L;
+                            out[3] = 0L; // end NOT available
+                            return true;
+                        });
         assertEquals(0, partial.measuredPassesMask());
         assertTrue(Double.isNaN(partial.gpuTotalMs()));
 
         // Frame 1: OFF mode -> readback on frame 4 returns EMPTY without invoking backend
         profiler.beginFrame(1L, false);
-        VulkanTimestampProfiler.Snapshot offSnap = profiler.readback(4L, (_, _, _, _) -> {
-            throw new AssertionError("Backend should not be queried for inactive OFF frame");
-        });
+        VulkanTimestampProfiler.Snapshot offSnap =
+                profiler.readback(
+                        4L,
+                        (_, _, _, _) -> {
+                            throw new AssertionError(
+                                    "Backend should not be queried for inactive OFF frame");
+                        });
         assertEquals(VulkanTimestampProfiler.Snapshot.EMPTY, offSnap);
     }
 
     private static void writePair(
-            long[] out,
-            GpuPassId pass,
-            long startTicks,
-            long endTicks,
-            long avail
-    ) {
+            long[] out, GpuPassId pass, long startTicks, long endTicks, long avail) {
         int s = VulkanTimestampProfiler.startQueryOffset(pass) * 2;
         int e = VulkanTimestampProfiler.endQueryOffset(pass) * 2;
         out[s] = startTicks;

@@ -4,8 +4,8 @@ import dev.voxelc.schema.layout.PackedNodeKey;
 import java.util.Arrays;
 
 /**
- * Zero-allocation primitive open-addressing hash map from 55-bit {@link PackedNodeKey} (or {@code LOD 0}
- * section coordinates) to resident {@code sectionSlot} ({@code -1} when absent).
+ * Zero-allocation primitive open-addressing hash map from 55-bit {@link PackedNodeKey} (or {@code
+ * LOD 0} section coordinates) to resident {@code sectionSlot} ({@code -1} when absent).
  */
 final class SectionSlotIndex {
 
@@ -108,7 +108,10 @@ final class SectionSlotIndex {
         size = 0;
     }
 
-    /** Removes entries farther than {@code maxDist} and shrinks backing arrays to prevent long-flight leaks. */
+    /**
+     * Removes entries farther than {@code maxDist} and shrinks backing arrays to prevent
+     * long-flight leaks.
+     */
     int pruneOutsideChebyshev(VmaRegionArena.SectionCoordToInt distFn, int maxDist) {
         if (size == 0) {
             return 0;
@@ -117,8 +120,11 @@ final class SectionSlotIndex {
         int i = 0;
         while (i < keys.length) {
             long k = keys[i];
-            if (k != EMPTY && PackedNodeKey.nodeShift(k) == 0
-                    && distFn.applyAsInt(PackedNodeKey.nx(k), PackedNodeKey.ny(k), PackedNodeKey.nz(k)) > maxDist) {
+            if (k != EMPTY
+                    && PackedNodeKey.nodeShift(k) == 0
+                    && distFn.applyAsInt(
+                                    PackedNodeKey.nx(k), PackedNodeKey.ny(k), PackedNodeKey.nz(k))
+                            > maxDist) {
                 shiftDelete(i);
                 size--;
                 removed++;
@@ -137,8 +143,14 @@ final class SectionSlotIndex {
     }
 
     void stampValuesIntoWindow(
-            int winMinX, int winMinY, int winMinZ, int dimXz, int dimY,
-            int targetValueMatch, int[] outWindow, int stampValue) {
+            int winMinX,
+            int winMinY,
+            int winMinZ,
+            int dimXz,
+            int dimY,
+            int targetValueMatch,
+            int[] outWindow,
+            int stampValue) {
         if (size == 0) {
             return;
         }

@@ -10,8 +10,7 @@ import java.util.List;
  */
 public final class StreamingTraceCli {
 
-    private StreamingTraceCli() {
-    }
+    private StreamingTraceCli() {}
 
     public static void main(String[] args) throws Exception {
         int rc = run(args, System.out, System.err);
@@ -60,9 +59,10 @@ public final class StreamingTraceCli {
             return m.passed() ? 0 : 1;
         }
 
-        List<String> targets = "all".equalsIgnoreCase(scenario)
-                ? StreamingTraceScenarios.scenarioNames()
-                : List.of(scenario);
+        List<String> targets =
+                "all".equalsIgnoreCase(scenario)
+                        ? StreamingTraceScenarios.scenarioNames()
+                        : List.of(scenario);
         if (!exportPath.isEmpty() && targets.size() != 1) {
             err.println("--export requires a single --scenario (not 'all')");
             return 2;
@@ -79,7 +79,8 @@ public final class StreamingTraceCli {
             allPassed &= m.passed();
         }
         if ("all".equalsIgnoreCase(scenario)) {
-            Epoch4SidecarReplayJudge.SidecarBenchmarkResult sidecarRes = Epoch4SidecarReplayJudge.evaluate();
+            Epoch4SidecarReplayJudge.SidecarBenchmarkResult sidecarRes =
+                    Epoch4SidecarReplayJudge.evaluate();
             out.println(sidecarRes.toJson());
             allPassed &= sidecarRes.passed();
         }
@@ -103,7 +104,8 @@ public final class StreamingTraceCli {
     }
 
     private static void printHelp(PrintStream out) {
-        out.println("""
+        out.println(
+                """
                 VoxelC L1.5 Headless .vctrace Streaming & Arena Replayer
                 Usage: .\\gradlew replayTrace [-PtraceArgs="<options>"]
 
@@ -116,6 +118,7 @@ public final class StreamingTraceCli {
                   --seed <L>             Override deterministic PRNG seed
                   --append-tsv <file>    Append metrics row to TSV experiment ledger
                   --label <name>         Label recorded in --append-tsv
-                  --help                 Show this help message""");
+                  --help                 Show this help message\
+                """);
     }
 }

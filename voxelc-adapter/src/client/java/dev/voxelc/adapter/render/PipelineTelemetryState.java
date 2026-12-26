@@ -25,6 +25,7 @@ final class PipelineTelemetryState {
 
     /** Pause clamp threshold in milliseconds per Spec Section 4.4 &amp; 5.3. */
     static final double MAX_FRAME_INTERVAL_MS = 2_000.0;
+
     private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
     private static final int STAGE_SPLIT_RING_SIZE = 256;
     private static final ThreadMXBean THREAD_MX_BEAN = ManagementFactory.getThreadMXBean();
@@ -67,7 +68,9 @@ final class PipelineTelemetryState {
     private boolean loggedUncompiledBundleWarning;
 
     PipelineTelemetryState(long startNanos) {
-        this(startNanos, THREAD_CPU_SUPPORTED ? PipelineTelemetryState::currentThreadCpuTimeNanos : null);
+        this(
+                startNanos,
+                THREAD_CPU_SUPPORTED ? PipelineTelemetryState::currentThreadCpuTimeNanos : null);
     }
 
     PipelineTelemetryState(long startNanos, LongSupplier threadCpuNanosSupplier) {
@@ -245,13 +248,21 @@ final class PipelineTelemetryState {
         String s1Stats = formatRingStats(stage1RingMs, n, stage1PeakMs);
         String s2Stats = formatRingStats(stage2RingMs, n, stage2PeakMs);
         String wallStats = formatRingStats(wallTotalRingMs, n, wallTotalPeakMs);
-        String threadCpuStats = threadCpuCount >= 16
-                ? formatRingStats(threadCpuRingMs, threadCpuCount, threadCpuPeakMs)
-                : "unsupported";
-        return "VoxelC RT CPU split summary (window=" + n + "): stage1[" + s1Stats
-                + "], stage2[" + s2Stats
-                + "], threadCpu[" + threadCpuStats
-                + "] vs wall[" + wallStats + "]";
+        String threadCpuStats =
+                threadCpuCount >= 16
+                        ? formatRingStats(threadCpuRingMs, threadCpuCount, threadCpuPeakMs)
+                        : "unsupported";
+        return "VoxelC RT CPU split summary (window="
+                + n
+                + "): stage1["
+                + s1Stats
+                + "], stage2["
+                + s2Stats
+                + "], threadCpu["
+                + threadCpuStats
+                + "] vs wall["
+                + wallStats
+                + "]";
     }
 
     private static String formatRingStats(float[] ring, int count, float peakMs) {
@@ -259,8 +270,12 @@ final class PipelineTelemetryState {
         Arrays.sort(copy);
         int p50Idx = Math.min(count - 1, Math.max(0, (int) Math.ceil(0.50 * count) - 1));
         int p99Idx = Math.min(count - 1, Math.max(0, (int) Math.ceil(0.99 * count) - 1));
-        return String.format(Locale.ROOT, "p50=%.3fms, p99=%.3fms, max=%.3fms",
-                copy[p50Idx], copy[p99Idx], peakMs);
+        return String.format(
+                Locale.ROOT,
+                "p50=%.3fms, p99=%.3fms, max=%.3fms",
+                copy[p50Idx],
+                copy[p99Idx],
+                peakMs);
     }
 
     private void logStageSplitSummaryAndReset() {
@@ -342,12 +357,14 @@ final class PipelineTelemetryState {
             VoxelCControlController controller,
             ShaderPipelineManager shaderManager,
             GpuRenderSession gpuSession) {
-        String effectiveError = !shaderManager.lastError().isBlank()
-                ? shaderManager.lastError()
-                : controller.failureReason();
-        int realMaxResidentSections = gpuSession.isArenaReady()
-                ? gpuSession.maxResidentSections()
-                : controller.config().getInt(ConfigKey.MAX_RESIDENT_SECTIONS);
+        String effectiveError =
+                !shaderManager.lastError().isBlank()
+                        ? shaderManager.lastError()
+                        : controller.failureReason();
+        int realMaxResidentSections =
+                gpuSession.isArenaReady()
+                        ? gpuSession.maxResidentSections()
+                        : controller.config().getInt(ConfigKey.MAX_RESIDENT_SECTIONS);
         return new CompactF3HudFormatter.CompactHudSnapshot(
                 controller.backendStatus(),
                 controller.viewMode(),
@@ -380,15 +397,29 @@ final class PipelineTelemetryState {
             int pcieCopyCount,
             int pcieReadbackCopyCount,
             long pcieReadbackBytes) {
-        HardwareSnapshot liveHw = AdaptiveParameterSolver.resolveSnapshotForViewport(
-                capabilityState.hardwareSnapshot(), viewportWidth, viewportHeight);
-        int dispatchedSlotBound = mode.isEnabled()
-                ? gpuSession.lastDispatchedSectionSlots() : residentSectionsValue;
-        return gpuSession.telemetry().buildTelemetryRecord(
-                frameIndex, mode, frameIntervalMs, cpuMs, viewportWidth, viewportHeight,
-                residentSectionsValue, dispatchedSlotBound, stagingUploadBytes,
-                pcieCopyCount, pcieReadbackCopyCount, pcieReadbackBytes, liveHw,
-                frameContext.dynamicQuadCount(), frameContext.handQuadCount());
+        HardwareSnapshot liveHw =
+                AdaptiveParameterSolver.resolveSnapshotForViewport(
+                        capabilityState.hardwareSnapshot(), viewportWidth, viewportHeight);
+        int dispatchedSlotBound =
+                mode.isEnabled() ? gpuSession.lastDispatchedSectionSlots() : residentSectionsValue;
+        return gpuSession
+                .telemetry()
+                .buildTelemetryRecord(
+                        frameIndex,
+                        mode,
+                        frameIntervalMs,
+                        cpuMs,
+                        viewportWidth,
+                        viewportHeight,
+                        residentSectionsValue,
+                        dispatchedSlotBound,
+                        stagingUploadBytes,
+                        pcieCopyCount,
+                        pcieReadbackCopyCount,
+                        pcieReadbackBytes,
+                        liveHw,
+                        frameContext.dynamicQuadCount(),
+                        frameContext.handQuadCount());
     }
 
     void publishStage4Telemetry(
@@ -401,16 +432,24 @@ final class PipelineTelemetryState {
         }
         int viewportWidth = frameContext.viewportWidth();
         int viewportHeight = frameContext.viewportHeight();
-        int dispatchedSlotBound = activeMode.isEnabled()
-                ? gpuSession.lastDispatchedSectionSlots() : residentSections;
+        int dispatchedSlotBound =
+                activeMode.isEnabled() ? gpuSession.lastDispatchedSectionSlots() : residentSections;
         int dynamicQuadCount = activeMode.isEnabled() ? frameContext.dynamicQuadCount() : 0;
         int handQuadCount = activeMode.isEnabled() ? frameContext.handQuadCount() : 0;
-        gpuSession.telemetry().publishIfAttached(
-                frameContext.frameIndex(), activeMode,
-                frameContext.frameIntervalMs(), frameContext.cpuTotalMs(),
-                viewportWidth, viewportHeight, residentSections, dispatchedSlotBound,
-                AdaptiveParameterSolver.resolveSnapshotForViewport(
-                        capabilityState.hardwareSnapshot(), viewportWidth, viewportHeight),
-                dynamicQuadCount, handQuadCount);
+        gpuSession
+                .telemetry()
+                .publishIfAttached(
+                        frameContext.frameIndex(),
+                        activeMode,
+                        frameContext.frameIntervalMs(),
+                        frameContext.cpuTotalMs(),
+                        viewportWidth,
+                        viewportHeight,
+                        residentSections,
+                        dispatchedSlotBound,
+                        AdaptiveParameterSolver.resolveSnapshotForViewport(
+                                capabilityState.hardwareSnapshot(), viewportWidth, viewportHeight),
+                        dynamicQuadCount,
+                        handQuadCount);
     }
 }

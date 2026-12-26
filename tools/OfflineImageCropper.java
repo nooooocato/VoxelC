@@ -16,14 +16,15 @@ final class OfflineImageCropper {
 
     private static final int MAX_CROP_OUTPUT_EDGE = 4_096;
 
-    private OfflineImageCropper() {
-    }
+    private OfflineImageCropper() {}
 
-    static int handleOfflineCrop(List<String> args, PrintStream out, PrintStream err) throws Exception {
+    static int handleOfflineCrop(List<String> args, PrintStream out, PrintStream err)
+            throws Exception {
         List<String> pos = VoxelCDebugCli.positionalArgs(args);
         String roiSpec = VoxelCDebugCli.parseStrOpt(args, "--roi", "");
         if (pos.isEmpty() || roiSpec.isEmpty()) {
-            err.println("Usage: crop <inputPng> --roi x,y,w,h [--zoom 8] [--out path.png] [--no-grid] [--no-ruler]");
+            err.println(
+                    "Usage: crop <inputPng> --roi x,y,w,h [--zoom 8] [--out path.png] [--no-grid] [--no-ruler]");
             return 2;
         }
         Path inPath = Path.of(pos.getFirst()).toAbsolutePath().normalize();
@@ -46,7 +47,10 @@ final class OfflineImageCropper {
         int rw = Math.clamp(Integer.parseInt(parts[2]), 1, Math.max(1, src.getWidth() - rx));
         int rh = Math.clamp(Integer.parseInt(parts[3]), 1, Math.max(1, src.getHeight() - ry));
         int zoomOpt = VoxelCDebugCli.parseIntOpt(args, "--zoom", 0);
-        int zoom = zoomOpt > 0 ? Math.clamp(zoomOpt, 1, 16) : Math.clamp(384 / Math.max(1, Math.max(rw, rh)), 1, 8);
+        int zoom =
+                zoomOpt > 0
+                        ? Math.clamp(zoomOpt, 1, 16)
+                        : Math.clamp(384 / Math.max(1, Math.max(rw, rh)), 1, 8);
         boolean grid = !args.contains("--no-grid");
         boolean ruler = !args.contains("--no-ruler");
         int ox = ruler ? 38 : 0;
@@ -54,9 +58,16 @@ final class OfflineImageCropper {
         long outW = (long) rw * zoom + ox;
         long outH = (long) rh * zoom + oy;
         if (outW > MAX_CROP_OUTPUT_EDGE || outH > MAX_CROP_OUTPUT_EDGE) {
-            err.println("Crop output " + outW + "x" + outH + " exceeds maximum "
-                    + MAX_CROP_OUTPUT_EDGE + "x" + MAX_CROP_OUTPUT_EDGE
-                    + "; reduce --roi size or --zoom factor.");
+            err.println(
+                    "Crop output "
+                            + outW
+                            + "x"
+                            + outH
+                            + " exceeds maximum "
+                            + MAX_CROP_OUTPUT_EDGE
+                            + "x"
+                            + MAX_CROP_OUTPUT_EDGE
+                            + "; reduce --roi size or --zoom factor.");
             return 2;
         }
         int zw = rw * zoom;
@@ -104,17 +115,42 @@ final class OfflineImageCropper {
             g.dispose();
         }
         String outOpt = VoxelCDebugCli.parseStrOpt(args, "--out", "");
-        Path outPath = !outOpt.isEmpty()
-                ? Path.of(outOpt).toAbsolutePath().normalize()
-                : inPath.resolveSibling(inPath.getFileName().toString().replaceFirst("\\.png$", "")
-                        + "_crop_" + rx + "_" + ry + "_" + rw + "x" + rh + ".png");
+        Path outPath =
+                !outOpt.isEmpty()
+                        ? Path.of(outOpt).toAbsolutePath().normalize()
+                        : inPath.resolveSibling(
+                                inPath.getFileName().toString().replaceFirst("\\.png$", "")
+                                        + "_crop_"
+                                        + rx
+                                        + "_"
+                                        + ry
+                                        + "_"
+                                        + rw
+                                        + "x"
+                                        + rh
+                                        + ".png");
         if (outPath.getParent() != null) {
             Files.createDirectories(outPath.getParent());
         }
         ImageIO.write(dst, "png", outPath.toFile());
-        out.println("{\"ok\":true,\"outputPath\":" + VoxelCDebugCli.quote(outPath.toString())
-                + ",\"roi\":{\"x\":" + rx + ",\"y\":" + ry + ",\"width\":" + rw + ",\"height\":" + rh
-                + "},\"zoom\":" + zoom + ",\"width\":" + dst.getWidth() + ",\"height\":" + dst.getHeight() + "}");
+        out.println(
+                "{\"ok\":true,\"outputPath\":"
+                        + VoxelCDebugCli.quote(outPath.toString())
+                        + ",\"roi\":{\"x\":"
+                        + rx
+                        + ",\"y\":"
+                        + ry
+                        + ",\"width\":"
+                        + rw
+                        + ",\"height\":"
+                        + rh
+                        + "},\"zoom\":"
+                        + zoom
+                        + ",\"width\":"
+                        + dst.getWidth()
+                        + ",\"height\":"
+                        + dst.getHeight()
+                        + "}");
         return 0;
     }
 }

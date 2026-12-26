@@ -17,54 +17,60 @@ import java.util.Set;
 
 /**
  * Declarative RenderGraph compiler implementing Spec Section 3.5:
+ *
  * <ul>
- *   <li>10 ordered {@link RenderStageId} stages (including {@link RenderStageId#HIZ_PHASE2})</li>
- *   <li>Deterministic {@link HookPoint} resolution ({@code BEFORE}, {@code REPLACE}, {@code AFTER})</li>
- *   <li>Duplicate pass ID rejection ({@link IllegalArgumentException})</li>
- *   <li>Backward liveness pruning from {@code hasSideEffect()} passes while retaining all reads &amp; writes
- *       of live passes in {@code liveResources}</li>
- *   <li>On-demand static {@link BarrierPlanner} analysis via {@link CompiledRenderGraph#planStaticBarriers()}
- *       (runtime execution computes exact barriers dynamically via {@link RuntimeResourceStateTracker})</li>
+ *   <li>10 ordered {@link RenderStageId} stages (including {@link RenderStageId#HIZ_PHASE2})
+ *   <li>Deterministic {@link HookPoint} resolution ({@code BEFORE}, {@code REPLACE}, {@code AFTER})
+ *   <li>Duplicate pass ID rejection ({@link IllegalArgumentException})
+ *   <li>Backward liveness pruning from {@code hasSideEffect()} passes while retaining all reads
+ *       &amp; writes of live passes in {@code liveResources}
+ *   <li>On-demand static {@link BarrierPlanner} analysis via {@link
+ *       CompiledRenderGraph#planStaticBarriers()} (runtime execution computes exact barriers
+ *       dynamically via {@link RuntimeResourceStateTracker})
  * </ul>
  */
 public final class RenderGraph {
 
     private static final Comparator<RenderPassSpec> ASCENDING_PRIORITY_THEN_ID =
-            Comparator.comparingInt(RenderPassSpec::priority)
-                    .thenComparing(RenderPassSpec::id);
+            Comparator.comparingInt(RenderPassSpec::priority).thenComparing(RenderPassSpec::id);
 
     private static final Comparator<RenderPassSpec> HIGHEST_PRIORITY_THEN_LEX_ID =
-            Comparator.comparingInt(RenderPassSpec::priority).reversed()
+            Comparator.comparingInt(RenderPassSpec::priority)
+                    .reversed()
                     .thenComparing(RenderPassSpec::id);
 
     /**
-     * Compiled and pruned RenderGraph ready for execution or optional on-demand static barrier analysis.
+     * Compiled and pruned RenderGraph ready for execution or optional on-demand static barrier
+     * analysis.
      *
-     * @param livePasses    ordered live passes after stage resolution and backward pruning
-     * @param prunedPassIds IDs of resolved passes pruned because they do not feed any side-effect pass
-     * @param liveResources all resources read OR written by any live pass (prevents {@code VK_NULL_HANDLE})
+     * @param livePasses ordered live passes after stage resolution and backward pruning
+     * @param prunedPassIds IDs of resolved passes pruned because they do not feed any side-effect
+     *     pass
+     * @param liveResources all resources read OR written by any live pass (prevents {@code
+     *     VK_NULL_HANDLE})
      * @param resourceSpecs resolved {@link ResourceSpec} definitions for all {@code liveResources}
      */
     public record CompiledRenderGraph(
             List<RenderPassSpec> livePasses,
             Set<String> prunedPassIds,
             Set<String> liveResources,
-            Map<String, ResourceSpec> resourceSpecs
-    ) {
+            Map<String, ResourceSpec> resourceSpecs) {
         public CompiledRenderGraph {
             livePasses = List.copyOf(Objects.requireNonNull(livePasses, "livePasses"));
             prunedPassIds = Set.copyOf(Objects.requireNonNull(prunedPassIds, "prunedPassIds"));
-            liveResources = Collections.unmodifiableSet(
-                    new LinkedHashSet<>(Objects.requireNonNull(liveResources, "liveResources"))
-            );
-            resourceSpecs = Collections.unmodifiableMap(
-                    new LinkedHashMap<>(Objects.requireNonNull(resourceSpecs, "resourceSpecs"))
-            );
+            liveResources =
+                    Collections.unmodifiableSet(
+                            new LinkedHashSet<>(
+                                    Objects.requireNonNull(liveResources, "liveResources")));
+            resourceSpecs =
+                    Collections.unmodifiableMap(
+                            new LinkedHashMap<>(
+                                    Objects.requireNonNull(resourceSpecs, "resourceSpecs")));
         }
 
         /**
-         * Plans static initial and steady-state Synchronization2 barrier schedules on demand
-         * (for Atlas reporting and offline topology verification).
+         * Plans static initial and steady-state Synchronization2 barrier schedules on demand (for
+         * Atlas reporting and offline topology verification).
          */
         public BarrierPlanner.DualBarrierPlans planStaticBarriers() {
             return BarrierPlanner.plan(livePasses, resourceSpecs);
@@ -85,7 +91,10 @@ public final class RenderGraph {
         return this;
     }
 
-    /** Registers or overrides a {@link ResourceSpec} (e.g. a Shader Pack format override for {@code custom_colortex0..7}). */
+    /**
+     * Registers or overrides a {@link ResourceSpec} (e.g. a Shader Pack format override for {@code
+     * custom_colortex0..7}).
+     */
     public RenderGraph registerResourceSpec(ResourceSpec spec) {
         Objects.requireNonNull(spec, "spec");
         customResourceSpecs.put(spec.name(), spec);
@@ -98,14 +107,13 @@ public final class RenderGraph {
     }
 
     /**
-     * Compiles the graph for the specified viewport dimensions: resolves stage hooks, prunes dead passes,
-     * and collects all reads and writes of live passes.
+     * Compiles the graph for the specified viewport dimensions: resolves stage hooks, prunes dead
+     * passes, and collects all reads and writes of live passes.
      */
     public CompiledRenderGraph compile(int viewportWidth, int viewportHeight) {
         if (viewportWidth <= 0 || viewportHeight <= 0) {
             throw new IllegalArgumentException(
-                    "Viewport must be positive, got " + viewportWidth + "x" + viewportHeight
-            );
+                    "Viewport must be positive, got " + viewportWidth + "x" + viewportHeight);
         }
 
         List<RenderPassSpec> resolvedOrder = resolveStageOrder();
@@ -120,8 +128,7 @@ public final class RenderGraph {
                 liveness.livePasses(),
                 liveness.prunedPassIds(),
                 liveness.liveResources(),
-                resolvedSpecs
-        );
+                resolvedSpecs);
     }
 
     private List<RenderPassSpec> resolveStageOrder() {
@@ -179,9 +186,7 @@ public final class RenderGraph {
     private record LivenessResult(
             List<RenderPassSpec> livePasses,
             Set<String> prunedPassIds,
-            Set<String> liveResources
-    ) {
-    }
+            Set<String> liveResources) {}
 
     private static LivenessResult pruneBackward(List<RenderPassSpec> resolvedOrder) {
         int n = resolvedOrder.size();
@@ -193,7 +198,8 @@ public final class RenderGraph {
             boolean isLive = pass.hasSideEffect();
             if (!isLive) {
                 for (ResourceUsage usage : pass.usages()) {
-                    if (usage.accessMode().isWrite() && neededResources.contains(usage.resourceName())) {
+                    if (usage.accessMode().isWrite()
+                            && neededResources.contains(usage.resourceName())) {
                         isLive = true;
                         break;
                     }

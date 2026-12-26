@@ -1,8 +1,7 @@
 package dev.voxelc.core.material;
 
-import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MacroMaskHeaderLayout;
-
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -12,17 +11,16 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Registry owning dynamic 2-bit macro-block cutout masks ({@code MacroMaskHeader[]} at Set 0 slot 14
- * and packed {@code uMacroMaskWords[]} at Set 0 slot 9), replacing the legacy fixed 16x16
- * {@code CutoutAlphaMask} table.
+ * Registry owning dynamic 2-bit macro-block cutout masks ({@code MacroMaskHeader[]} at Set 0 slot
+ * 14 and packed {@code uMacroMaskWords[]} at Set 0 slot 9), replacing the legacy fixed 16x16 {@code
+ * CutoutAlphaMask} table.
  *
  * <p>Supports both direct CPU baking from raw sprite alpha bytes and zero-rework registration of
  * pre-baked macro masks produced offline/asynchronously by {@code voxelc-texture}.
  */
 public final class MacroMaskRegistry {
 
-    private record SpriteMaskKey(String spriteKey, int alphaCutoffMode, boolean transposed) {
-    }
+    private record SpriteMaskKey(String spriteKey, int alphaCutoffMode, boolean transposed) {}
 
     private final ConcurrentHashMap<SpriteMaskKey, Integer> keyToId = new ConcurrentHashMap<>();
     private final List<MacroMaskHeaderLayout.MacroMaskEntry> entries = new ArrayList<>();
@@ -38,7 +36,10 @@ public final class MacroMaskRegistry {
     /** Suffix appended to transposed ({@code U <-> V}) macro-mask registry keys. */
     public static final String TRANSPOSED_KEY_SUFFIX = "#T";
 
-    /** Returns an already-registered 1-based {@code macroMaskId} for {@code (spriteKey, alphaCutoffMode)}, or {@code 0}. */
+    /**
+     * Returns an already-registered 1-based {@code macroMaskId} for {@code (spriteKey,
+     * alphaCutoffMode)}, or {@code 0}.
+     */
     public int findMaskId(String spriteKey, int alphaCutoffMode) {
         if (spriteKey == null || spriteKey.isEmpty()) {
             return 0;
@@ -48,10 +49,10 @@ public final class MacroMaskRegistry {
     }
 
     /**
-     * Returns a 1-based transposed ({@code (cx, cy) -> (cy, cx)}) {@code macroMaskId} for a
-     * {@code TRANSPOSED}-UV quad whose {@code quadUv.x} advances along sprite {@code V} and
-     * {@code quadUv.y} advances along sprite {@code U}, lazily deriving it from the registered
-     * standard mask if present (or returning {@code 0} if absent).
+     * Returns a 1-based transposed ({@code (cx, cy) -> (cy, cx)}) {@code macroMaskId} for a {@code
+     * TRANSPOSED}-UV quad whose {@code quadUv.x} advances along sprite {@code V} and {@code
+     * quadUv.y} advances along sprite {@code U}, lazily deriving it from the registered standard
+     * mask if present (or returning {@code 0} if absent).
      */
     public int findOrCreateTransposedMaskId(String spriteKey, int alphaCutoffMode) {
         if (spriteKey == null || spriteKey.isEmpty()) {
@@ -77,7 +78,8 @@ public final class MacroMaskRegistry {
             }
             MacroMaskHeaderLayout.MacroMaskEntry baseEntry = entries.get(baseId - 1);
             MacroMaskHeaderLayout.MacroMaskHeader hdr = baseEntry.header();
-            int[] transposedWords = transposeTwoBitGrid(hdr.gridW(), hdr.gridH(), baseEntry.words());
+            int[] transposedWords =
+                    transposeTwoBitGrid(hdr.gridW(), hdr.gridH(), baseEntry.words());
             return appendLocked(
                     transposedKey,
                     hdr.gridH(),
@@ -112,8 +114,7 @@ public final class MacroMaskRegistry {
             int width,
             int height,
             byte[] alphaBytes,
-            boolean animated
-    ) {
+            boolean animated) {
         return registerOrGet(
                 spriteKey,
                 alphaCutoffMode,
@@ -122,8 +123,7 @@ public final class MacroMaskRegistry {
                 alphaBytes,
                 animated,
                 MacroMaskHeaderLayout.DEFAULT_CELL_SIZE,
-                MacroMaskHeaderLayout.DEFAULT_MAX_MIP_THRESHOLD
-        );
+                MacroMaskHeaderLayout.DEFAULT_MAX_MIP_THRESHOLD);
     }
 
     /**
@@ -140,12 +140,14 @@ public final class MacroMaskRegistry {
             byte[] alphaBytes,
             boolean animated,
             int cellSize,
-            int maxMipThreshold
-    ) {
+            int maxMipThreshold) {
         Objects.requireNonNull(spriteKey, "spriteKey");
-        if (animated || alphaBytes == null
-                || width <= 0 || height <= 0
-                || cellSize <= 0 || maxMipThreshold < 0
+        if (animated
+                || alphaBytes == null
+                || width <= 0
+                || height <= 0
+                || cellSize <= 0
+                || maxMipThreshold < 0
                 || alphaBytes.length < width * height) {
             return 0;
         }
@@ -162,9 +164,11 @@ public final class MacroMaskRegistry {
             int gridW = (width + cellSize - 1) / cellSize;
             int gridH = (height + cellSize - 1) / cellSize;
             float threshold = thresholdForMode(alphaCutoffMode);
-            int[] packed = bakeTwoBitGrid(width, height, alphaBytes, threshold, cellSize, gridW, gridH);
+            int[] packed =
+                    bakeTwoBitGrid(width, height, alphaBytes, threshold, cellSize, gridW, gridH);
             float pixelOpaqueRatio = computePixelOpaqueRatio(width, height, alphaBytes, threshold);
-            int packedMipAndCell = MacroMaskHeaderLayout.packMipAndCellSize(maxMipThreshold, cellSize);
+            int packedMipAndCell =
+                    MacroMaskHeaderLayout.packMipAndCellSize(maxMipThreshold, cellSize);
             return appendLocked(key, gridW, gridH, packedMipAndCell, packed, pixelOpaqueRatio);
         }
     }
@@ -179,14 +183,15 @@ public final class MacroMaskRegistry {
             int gridW,
             int gridH,
             int maxMipThreshold,
-            int[] packedWords
-    ) {
-        return registerPrebaked(spriteKey, alphaCutoffMode, gridW, gridH, maxMipThreshold, packedWords, -1.0f);
+            int[] packedWords) {
+        return registerPrebaked(
+                spriteKey, alphaCutoffMode, gridW, gridH, maxMipThreshold, packedWords, -1.0f);
     }
 
     /**
      * Registers or returns a 1-based {@code macroMaskId} from a pre-baked 2-bit macro-block grid
-     * with an explicit pixel-level {@code opaqueRatio} ({@code < 0} falls back to macro-cell ratio).
+     * with an explicit pixel-level {@code opaqueRatio} ({@code < 0} falls back to macro-cell
+     * ratio).
      */
     public int registerPrebaked(
             String spriteKey,
@@ -195,8 +200,7 @@ public final class MacroMaskRegistry {
             int gridH,
             int maxMipThreshold,
             int[] packedWords,
-            float opaqueRatio
-    ) {
+            float opaqueRatio) {
         return registerPrebaked(
                 spriteKey,
                 alphaCutoffMode,
@@ -205,8 +209,7 @@ public final class MacroMaskRegistry {
                 maxMipThreshold,
                 MacroMaskHeaderLayout.DEFAULT_CELL_SIZE,
                 packedWords,
-                opaqueRatio
-        );
+                opaqueRatio);
     }
 
     /**
@@ -221,8 +224,7 @@ public final class MacroMaskRegistry {
             int maxMipThreshold,
             int cellSize,
             int[] packedWords,
-            float opaqueRatio
-    ) {
+            float opaqueRatio) {
         Objects.requireNonNull(spriteKey, "spriteKey");
         Objects.requireNonNull(packedWords, "packedWords");
         if (gridW <= 0 || gridH <= 0 || maxMipThreshold < 0 || cellSize <= 0) {
@@ -238,18 +240,30 @@ public final class MacroMaskRegistry {
             if (existing != null) {
                 return existing;
             }
-            int packedMipAndCell = MacroMaskHeaderLayout.packMipAndCellSize(maxMipThreshold, cellSize);
+            int packedMipAndCell =
+                    MacroMaskHeaderLayout.packMipAndCellSize(maxMipThreshold, cellSize);
             return appendLocked(key, gridW, gridH, packedMipAndCell, packedWords, opaqueRatio);
         }
     }
 
     private int appendLocked(
-            SpriteMaskKey key, int gridW, int gridH, int maxMipThreshold, int[] packedWords, float explicitOpaqueRatio
-    ) {
+            SpriteMaskKey key,
+            int gridW,
+            int gridH,
+            int maxMipThreshold,
+            int[] packedWords,
+            float explicitOpaqueRatio) {
         int neededWords = MacroMaskHeaderLayout.wordCountForGrid(gridW, gridH);
         if (packedWords.length != neededWords) {
             throw new IllegalArgumentException(
-                    "Expected " + neededWords + " words for " + gridW + "x" + gridH + ", got " + packedWords.length);
+                    "Expected "
+                            + neededWords
+                            + " words for "
+                            + gridW
+                            + "x"
+                            + gridH
+                            + ", got "
+                            + packedWords.length);
         }
         if (entries.size() >= MacroMaskHeaderLayout.MAX_MASKS
                 || wordCount + neededWords > MacroMaskHeaderLayout.MAX_WORDS) {
@@ -262,16 +276,21 @@ public final class MacroMaskRegistry {
 
         MacroMaskHeaderLayout.MacroMaskHeader header =
                 new MacroMaskHeaderLayout.MacroMaskHeader(offset, gridW, gridH, maxMipThreshold);
-        MacroMaskHeaderLayout.MacroMaskEntry entry = new MacroMaskHeaderLayout.MacroMaskEntry(header, packedWords);
+        MacroMaskHeaderLayout.MacroMaskEntry entry =
+                new MacroMaskHeaderLayout.MacroMaskEntry(header, packedWords);
         entries.add(entry);
         int id = entries.size();
-        opaqueRatios[id - 1] = explicitOpaqueRatio >= 0.0f ? Math.clamp(explicitOpaqueRatio, 0.0f, 1.0f) : entry.opaqueRatio();
+        opaqueRatios[id - 1] =
+                explicitOpaqueRatio >= 0.0f
+                        ? Math.clamp(explicitOpaqueRatio, 0.0f, 1.0f)
+                        : entry.opaqueRatio();
         maskCount.set(id);
         keyToId.put(key, id);
         return id;
     }
 
-    private static float computePixelOpaqueRatio(int width, int height, byte[] alphaBytes, float threshold) {
+    private static float computePixelOpaqueRatio(
+            int width, int height, byte[] alphaBytes, float threshold) {
         int total = width * height;
         int cutoffByte = (int) Math.ceil(threshold * 255.0f);
         int opaque = 0;
@@ -292,8 +311,13 @@ public final class MacroMaskRegistry {
     }
 
     private static int[] bakeTwoBitGrid(
-            int width, int height, byte[] alphaBytes, float threshold, int cellSize, int gridW, int gridH
-    ) {
+            int width,
+            int height,
+            byte[] alphaBytes,
+            float threshold,
+            int cellSize,
+            int gridW,
+            int gridH) {
         int[] packed = new int[MacroMaskHeaderLayout.wordCountForGrid(gridW, gridH)];
         int cutoffByte = (int) Math.ceil(threshold * 255.0f);
         for (int cy = 0; cy < gridH; cy++) {
@@ -311,8 +335,7 @@ public final class MacroMaskRegistry {
     }
 
     private static int classifyCell(
-            int width, byte[] alphaBytes, int x0, int y0, int x1, int y1, int cutoffByte
-    ) {
+            int width, byte[] alphaBytes, int x0, int y0, int x1, int y1, int cutoffByte) {
         boolean sawOpaque = false;
         boolean sawEmpty = false;
         for (int py = y0; py < y1; py++) {
@@ -332,7 +355,9 @@ public final class MacroMaskRegistry {
         return sawOpaque ? MacroMaskHeaderLayout.STATE_SOLID : MacroMaskHeaderLayout.STATE_EMPTY;
     }
 
-    /** Retrieves the {@link MacroMaskHeaderLayout.MacroMaskEntry} for 1-based {@code macroMaskId}. */
+    /**
+     * Retrieves the {@link MacroMaskHeaderLayout.MacroMaskEntry} for 1-based {@code macroMaskId}.
+     */
     public synchronized MacroMaskHeaderLayout.MacroMaskEntry getEntry(int macroMaskId) {
         if (macroMaskId < 1 || macroMaskId > entries.size()) {
             throw new IllegalArgumentException("Invalid macroMaskId: " + macroMaskId);
@@ -340,22 +365,31 @@ public final class MacroMaskRegistry {
         return entries.get(macroMaskId - 1);
     }
 
-    /** Retrieves the {@link MacroMaskHeaderLayout.MacroMaskHeader} for 1-based {@code macroMaskId}. */
+    /**
+     * Retrieves the {@link MacroMaskHeaderLayout.MacroMaskHeader} for 1-based {@code macroMaskId}.
+     */
     public synchronized MacroMaskHeaderLayout.MacroMaskHeader getHeader(int macroMaskId) {
         return getEntry(macroMaskId).header();
     }
 
-    /** @return number of headers added since the last {@link #markClean()}. */
+    /**
+     * @return number of headers added since the last {@link #markClean()}.
+     */
     public synchronized int dirtyHeaderCount() {
         return entries.size() - dirtyHeaderStart;
     }
 
-    /** @return number of {@code uint32} words added since the last {@link #markClean()}. */
+    /**
+     * @return number of {@code uint32} words added since the last {@link #markClean()}.
+     */
     public synchronized int dirtyWordCount() {
         return wordCount - dirtyWordStart;
     }
 
-    /** Writes dirty {@link MacroMaskHeaderLayout.MacroMaskHeader} records into {@code buf} and returns count. */
+    /**
+     * Writes dirty {@link MacroMaskHeaderLayout.MacroMaskHeader} records into {@code buf} and
+     * returns count.
+     */
     public synchronized int writeDirtyHeadersTo(ByteBuffer buf, int byteOffset) {
         int count = entries.size() - dirtyHeaderStart;
         for (int i = 0; i < count; i++) {
@@ -368,7 +402,9 @@ public final class MacroMaskRegistry {
         return count;
     }
 
-    /** Writes dirty {@code uint32} macro-mask words into {@code buf} and returns word count written. */
+    /**
+     * Writes dirty {@code uint32} macro-mask words into {@code buf} and returns word count written.
+     */
     public synchronized int writeDirtyWordsTo(ByteBuffer buf, int byteOffset) {
         int count = wordCount - dirtyWordStart;
         for (int i = 0; i < count; i++) {
@@ -378,13 +414,19 @@ public final class MacroMaskRegistry {
         return count;
     }
 
-    /** Marks all uploaded headers and words as clean without dropping concurrently registered masks. */
+    /**
+     * Marks all uploaded headers and words as clean without dropping concurrently registered masks.
+     */
     public synchronized void markClean() {
-        dirtyHeaderStart = lastWrittenHeaderEnd > dirtyHeaderStart ? lastWrittenHeaderEnd : entries.size();
+        dirtyHeaderStart =
+                lastWrittenHeaderEnd > dirtyHeaderStart ? lastWrittenHeaderEnd : entries.size();
         dirtyWordStart = lastWrittenWordEnd > dirtyWordStart ? lastWrittenWordEnd : wordCount;
     }
 
-    /** Returns the precomputed O(1) opaque cell fill ratio in {@code [0, 1]} for 1-based {@code macroMaskId}. */
+    /**
+     * Returns the precomputed O(1) opaque cell fill ratio in {@code [0, 1]} for 1-based {@code
+     * macroMaskId}.
+     */
     public float opaqueRatio(int macroMaskId) {
         int count = maskCount.get();
         if (macroMaskId < 1 || macroMaskId > count) {
@@ -393,12 +435,16 @@ public final class MacroMaskRegistry {
         return opaqueRatios[macroMaskId - 1];
     }
 
-    /** @return number of registered macro-block masks (lock-free read). */
+    /**
+     * @return number of registered macro-block masks (lock-free read).
+     */
     public int size() {
         return maskCount.get();
     }
 
-    /** @return total packed {@code uint32} words across all registered macro-block masks. */
+    /**
+     * @return total packed {@code uint32} words across all registered macro-block masks.
+     */
     public synchronized int totalWordCount() {
         return wordCount;
     }
@@ -419,7 +465,8 @@ public final class MacroMaskRegistry {
         if (required <= words.length) {
             return;
         }
-        int newCap = Math.min(MacroMaskHeaderLayout.MAX_WORDS, Math.max(required, words.length * 2));
+        int newCap =
+                Math.min(MacroMaskHeaderLayout.MAX_WORDS, Math.max(required, words.length * 2));
         words = Arrays.copyOf(words, newCap);
     }
 }

@@ -5,8 +5,8 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 
 /**
- * Zero-allocation Stream-1 {@code lodClass x {<109m, >=109m}} residency audit counter for
- * {@link VmaRegionArena} ({@code U2 FR-3.3}).
+ * Zero-allocation Stream-1 {@code lodClass x {<109m, >=109m}} residency audit counter for {@link
+ * VmaRegionArena} ({@code U2 FR-3.3}).
  *
  * <p>Tracks exact per-class quad counts for every active primary section holding Stream-1 geometry
  * so live telemetry and tests can split {@code leaves_shell_0} (and all 16 profile classes) across
@@ -16,30 +16,34 @@ public final class Stream1LodClassAudit {
 
     /** Distance threshold separating near vs far Stream-1 residency telemetry ({@code 109 m}). */
     public static final double FAR_DISTANCE_METERS = 109.0;
+
     private static final double FAR_DISTANCE_SQ = FAR_DISTANCE_METERS * FAR_DISTANCE_METERS;
+
     /** Number of tracked Stream-1 {@code lodClass} buckets ({@code 0..15}). */
     public static final int CLASS_COUNT = 16;
 
     private static final int NO_AUDIT_SLOT = -1;
 
-    /** Immutable snapshot of Stream-1 quad counts partitioned by {@code lodClass} and {@code 109 m}. */
+    /**
+     * Immutable snapshot of Stream-1 quad counts partitioned by {@code lodClass} and {@code 109 m}.
+     */
     public record Snapshot(
-            int[] nearQuadsByClass,
-            int[] farQuadsByClass,
-            int nearTotalQuads,
-            int farTotalQuads
-    ) {
+            int[] nearQuadsByClass, int[] farQuadsByClass, int nearTotalQuads, int farTotalQuads) {
         public Snapshot {
             nearQuadsByClass = nearQuadsByClass.clone();
             farQuadsByClass = farQuadsByClass.clone();
         }
 
-        /** @return {@code leaves_shell_0} quads within {@code < 109 m} of the camera. */
+        /**
+         * @return {@code leaves_shell_0} quads within {@code < 109 m} of the camera.
+         */
         public int leavesShell0Near() {
             return nearQuadsByClass[GeneralQuadLayout.CUTOUT_LOD_SHELL_0];
         }
 
-        /** @return {@code leaves_shell_0} quads at {@code >= 109 m} from the camera. */
+        /**
+         * @return {@code leaves_shell_0} quads at {@code >= 109 m} from the camera.
+         */
         public int leavesShell0Far() {
             return farQuadsByClass[GeneralQuadLayout.CUTOUT_LOD_SHELL_0];
         }
@@ -106,7 +110,7 @@ public final class Stream1LodClassAudit {
                         : GeneralQuadLayout.CUTOUT_LOD_SHELL_0;
             }
             return (GeneralQuadLayout.isStructuralLattice(packedMeta)
-                    || GeneralQuadLayout.isEmissiveProtect(packedMeta))
+                            || GeneralQuadLayout.isEmissiveProtect(packedMeta))
                     ? GeneralQuadLayout.CUTOUT_LOD_PROTECTED
                     : GeneralQuadLayout.CUTOUT_LOD_CLUTTER;
         }
@@ -133,7 +137,10 @@ public final class Stream1LodClassAudit {
         bump = 0;
     }
 
-    /** Populates {@code outNear16} and {@code outFar16} across all active resident sections with 0 allocations. */
+    /**
+     * Populates {@code outNear16} and {@code outFar16} across all active resident sections with 0
+     * allocations.
+     */
     void collect(
             ArenaResidentTracker tracker,
             double camX,

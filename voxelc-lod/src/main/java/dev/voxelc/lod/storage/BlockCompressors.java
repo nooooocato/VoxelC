@@ -7,10 +7,10 @@ import java.nio.ByteBuffer;
 import java.util.ServiceLoader;
 
 /**
- * Pure-JDK runtime discovery for {@link BlockCompressor} implementations (preferring
- * {@link ServiceLoader} {@link BlockCompressor.Provider}, then falling back to reflective
- * {@link MethodHandle} binding of {@code lz4-java} when present on a standalone child-JVM baker
- * classpath without {@code voxelc-adapter}).
+ * Pure-JDK runtime discovery for {@link BlockCompressor} implementations (preferring {@link
+ * ServiceLoader} {@link BlockCompressor.Provider}, then falling back to reflective {@link
+ * MethodHandle} binding of {@code lz4-java} when present on a standalone child-JVM baker classpath
+ * without {@code voxelc-adapter}).
  *
  * <p>Strictly zero compile-time dependency on {@code lz4-java} inside {@code :voxelc-lod}.
  */
@@ -23,8 +23,7 @@ public final class BlockCompressors {
     private static volatile BlockCompressor cachedFast;
     private static volatile BlockCompressor cachedHigh;
 
-    private BlockCompressors() {
-    }
+    private BlockCompressors() {}
 
     /**
      * Resolves a runtime fast-mode {@link BlockCompressor} (live interactive flushes &amp; reads)
@@ -69,9 +68,11 @@ public final class BlockCompressors {
     }
 
     private static BlockCompressor resolveFromServiceLoader(boolean highCompression) {
-        for (BlockCompressor.Provider provider : ServiceLoader.load(
-                BlockCompressor.Provider.class, BlockCompressors.class.getClassLoader())) {
-            BlockCompressor c = highCompression ? provider.highCompressor() : provider.fastCompressor();
+        for (BlockCompressor.Provider provider :
+                ServiceLoader.load(
+                        BlockCompressor.Provider.class, BlockCompressors.class.getClassLoader())) {
+            BlockCompressor c =
+                    highCompression ? provider.highCompressor() : provider.fastCompressor();
             if (c != null) {
                 return c;
             }
@@ -87,27 +88,64 @@ public final class BlockCompressors {
             Class<?> decompClass = Class.forName(LZ4_SAFE_DECOMPRESSOR_CLASS, false, cl);
             MethodHandles.Lookup lookup = MethodHandles.publicLookup();
 
-            Object factory = lookup.findStatic(factoryClass, "fastestInstance", MethodType.methodType(factoryClass))
-                    .invoke();
-            Object compressor = highCompression
-                    ? lookup.findVirtual(factoryClass, "highCompressor", MethodType.methodType(compClass, int.class))
-                            .invoke(factory, 6)
-                    : lookup.findVirtual(factoryClass, "fastCompressor", MethodType.methodType(compClass))
+            Object factory =
+                    lookup.findStatic(
+                                    factoryClass,
+                                    "fastestInstance",
+                                    MethodType.methodType(factoryClass))
+                            .invoke();
+            Object compressor =
+                    highCompression
+                            ? lookup.findVirtual(
+                                            factoryClass,
+                                            "highCompressor",
+                                            MethodType.methodType(compClass, int.class))
+                                    .invoke(factory, 6)
+                            : lookup.findVirtual(
+                                            factoryClass,
+                                            "fastCompressor",
+                                            MethodType.methodType(compClass))
+                                    .invoke(factory);
+            Object decompressor =
+                    lookup.findVirtual(
+                                    factoryClass,
+                                    "safeDecompressor",
+                                    MethodType.methodType(decompClass))
                             .invoke(factory);
-            Object decompressor = lookup.findVirtual(factoryClass, "safeDecompressor", MethodType.methodType(decompClass))
-                    .invoke(factory);
 
-            MethodType bufOp = MethodType.methodType(
-                    int.class, ByteBuffer.class, int.class, int.class, ByteBuffer.class, int.class, int.class);
-            MethodType arrOp = MethodType.methodType(
-                    int.class, byte[].class, int.class, int.class, byte[].class, int.class, int.class);
+            MethodType bufOp =
+                    MethodType.methodType(
+                            int.class,
+                            ByteBuffer.class,
+                            int.class,
+                            int.class,
+                            ByteBuffer.class,
+                            int.class,
+                            int.class);
+            MethodType arrOp =
+                    MethodType.methodType(
+                            int.class,
+                            byte[].class,
+                            int.class,
+                            int.class,
+                            byte[].class,
+                            int.class,
+                            int.class);
 
-            MethodHandle compBuf = lookup.findVirtual(compClass, "compress", bufOp).bindTo(compressor);
-            MethodHandle compArr = lookup.findVirtual(compClass, "compress", arrOp).bindTo(compressor);
-            MethodHandle maxComp = lookup.findVirtual(
-                    compClass, "maxCompressedLength", MethodType.methodType(int.class, int.class)).bindTo(compressor);
-            MethodHandle decompBuf = lookup.findVirtual(decompClass, "decompress", bufOp).bindTo(decompressor);
-            MethodHandle decompArr = lookup.findVirtual(decompClass, "decompress", arrOp).bindTo(decompressor);
+            MethodHandle compBuf =
+                    lookup.findVirtual(compClass, "compress", bufOp).bindTo(compressor);
+            MethodHandle compArr =
+                    lookup.findVirtual(compClass, "compress", arrOp).bindTo(compressor);
+            MethodHandle maxComp =
+                    lookup.findVirtual(
+                                    compClass,
+                                    "maxCompressedLength",
+                                    MethodType.methodType(int.class, int.class))
+                            .bindTo(compressor);
+            MethodHandle decompBuf =
+                    lookup.findVirtual(decompClass, "decompress", bufOp).bindTo(decompressor);
+            MethodHandle decompArr =
+                    lookup.findVirtual(decompClass, "decompress", arrOp).bindTo(decompressor);
             return new ReflectiveLz4Compressor(compBuf, compArr, maxComp, decompBuf, decompArr);
         } catch (ClassNotFoundException _) {
             return null;
@@ -121,10 +159,12 @@ public final class BlockCompressors {
             MethodHandle compArr,
             MethodHandle maxComp,
             MethodHandle decompBuf,
-            MethodHandle decompArr) implements BlockCompressor {
+            MethodHandle decompArr)
+            implements BlockCompressor {
 
         @Override
-        public int compress(ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
+        public int compress(
+                ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
             try {
                 return (int) compBuf.invokeExact(src, srcOff, srcLen, dst, dstOff, maxDstLen);
             } catch (RuntimeException | Error ex) {
@@ -135,7 +175,8 @@ public final class BlockCompressors {
         }
 
         @Override
-        public int decompress(ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
+        public int decompress(
+                ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
             try {
                 return (int) decompBuf.invokeExact(src, srcOff, srcLen, dst, dstOff, maxDstLen);
             } catch (RuntimeException | Error ex) {
@@ -157,7 +198,8 @@ public final class BlockCompressors {
         }
 
         @Override
-        public int compress(byte[] src, int srcOff, int srcLen, byte[] dst, int dstOff, int maxDstLen) {
+        public int compress(
+                byte[] src, int srcOff, int srcLen, byte[] dst, int dstOff, int maxDstLen) {
             try {
                 return (int) compArr.invokeExact(src, srcOff, srcLen, dst, dstOff, maxDstLen);
             } catch (RuntimeException | Error ex) {
@@ -168,7 +210,8 @@ public final class BlockCompressors {
         }
 
         @Override
-        public int decompress(byte[] src, int srcOff, int srcLen, byte[] dst, int dstOff, int maxDstLen) {
+        public int decompress(
+                byte[] src, int srcOff, int srcLen, byte[] dst, int dstOff, int maxDstLen) {
             try {
                 return (int) decompArr.invokeExact(src, srcOff, srcLen, dst, dstOff, maxDstLen);
             } catch (RuntimeException | Error ex) {

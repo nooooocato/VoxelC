@@ -1,9 +1,9 @@
 package dev.voxelc.adapter.render;
 
 /**
- * Debounces continuous window-drag viewport-height jitter ({@code 300 ms}) strictly for
- * 360-degree Clipmap ring radii so dragging a window border does not trigger destructive
- * mid-drag LOD churn while rendering still resizes immediately on frame 0.
+ * Debounces continuous window-drag viewport-height jitter ({@code 300 ms}) strictly for 360-degree
+ * Clipmap ring radii so dragging a window border does not trigger destructive mid-drag LOD churn
+ * while rendering still resizes immediately on frame 0.
  */
 final class ClipmapViewportDebouncer {
 

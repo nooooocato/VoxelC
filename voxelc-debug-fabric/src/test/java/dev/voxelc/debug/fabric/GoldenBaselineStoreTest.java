@@ -1,24 +1,23 @@
 package dev.voxelc.debug.fabric;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
- * Unit tests for {@link GoldenBaselineStore} verifying save/load round-trip of color PNG,
- * optional {@code R32_SFLOAT} depth binary, metadata, and {@code .golden-keep} marker.
+ * Unit tests for {@link GoldenBaselineStore} verifying save/load round-trip of color PNG, optional
+ * {@code R32_SFLOAT} depth binary, metadata, and {@code .golden-keep} marker.
  */
 final class GoldenBaselineStoreTest {
 
-    @TempDir
-    Path tempDir;
+    @TempDir Path tempDir;
 
     @Test
     void savesAndLoadsNamedGoldenBaselineWithColorDepthAndKeepMarker() throws Exception {

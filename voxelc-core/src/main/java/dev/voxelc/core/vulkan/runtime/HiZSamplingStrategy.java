@@ -1,12 +1,12 @@
 package dev.voxelc.core.vulkan.runtime;
 
 import dev.voxelc.core.hardware.BackendProfile;
+import java.util.Objects;
 import org.lwjgl.vulkan.EXTSamplerFilterMinmax;
 
-import java.util.Objects;
-
 /**
- * Initialization-time strategy encapsulating Hi-Z sampler reduction mode for a {@link BackendProfile}.
+ * Initialization-time strategy encapsulating Hi-Z sampler reduction mode for a {@link
+ * BackendProfile}.
  */
 public sealed interface HiZSamplingStrategy
         permits HiZSamplingStrategy.Manual4Tap, HiZSamplingStrategy.SamplerMinmax {

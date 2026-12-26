@@ -1,8 +1,6 @@
 package dev.voxelc.core.arena;
 
-/**
- * Read-only view of resident section metadata needed for distance sorting and culling.
- */
+/** Read-only view of resident section metadata needed for distance sorting and culling. */
 public interface ResidentSectionSource {
 
     /** Returns whether {@code slot} currently holds a live resident section. */

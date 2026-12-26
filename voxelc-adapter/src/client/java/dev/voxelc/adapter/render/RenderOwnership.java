@@ -14,17 +14,24 @@ public enum RenderOwnership {
     BOOTSTRAP,
     /** VoxelC owns world terrain rendering and short-circuits Vanilla section compilation. */
     TAKEOVER,
-    /** Both Vanilla and VoxelC render concurrently ({@code F10} Diff View or non-suppressing overlay). */
+    /**
+     * Both Vanilla and VoxelC render concurrently ({@code F10} Diff View or non-suppressing
+     * overlay).
+     */
     DIFF,
     /** Window iconified or pipeline closed; world rendering paused. */
     PAUSED;
 
-    /** Returns {@code true} iff Vanilla section compilation should be short-circuited in this state. */
+    /**
+     * Returns {@code true} iff Vanilla section compilation should be short-circuited in this state.
+     */
     public boolean shortCircuitsVanillaCompile() {
         return this == TAKEOVER;
     }
 
-    /** Returns {@code true} iff VoxelC is actively rendering (bootstrap, takeover, or diff/overlay). */
+    /**
+     * Returns {@code true} iff VoxelC is actively rendering (bootstrap, takeover, or diff/overlay).
+     */
     public boolean isVoxelCActive() {
         return this == BOOTSTRAP || this == TAKEOVER || this == DIFF;
     }

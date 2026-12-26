@@ -33,10 +33,10 @@ import java.util.function.Supplier;
 import javax.imageio.ImageIO;
 
 /**
- * One-shot Agent scene health diagnostic ({@code mode: "diagnose"}): combines live status,
- * 3-sample zero-copy top-5 slowest World/Hand GPU sub-passes, Phase 1/2/Hand overflow/VVL alerts,
- * center-pixel X-ray summary, and a coordinate-ruled {@code <= 1280px} preview PNG into one
- * compact {@code agent_summary.json} (~2–3 KB).
+ * One-shot Agent scene health diagnostic ({@code mode: "diagnose"}): combines live status, 3-sample
+ * zero-copy top-5 slowest World/Hand GPU sub-passes, Phase 1/2/Hand overflow/VVL alerts,
+ * center-pixel X-ray summary, and a coordinate-ruled {@code <= 1280px} preview PNG into one compact
+ * {@code agent_summary.json} (~2–3 KB).
  */
 final class ClientDiagnosticBundleService {
 
@@ -58,32 +58,49 @@ final class ClientDiagnosticBundleService {
         this.passProfiler = Objects.requireNonNull(passProfiler, "passProfiler");
         this.dirManager = Objects.requireNonNull(dirManager, "dirManager");
         this.vvlTracker = Objects.requireNonNull(vvlTracker, "vvlTracker");
-        this.coordinatorSupplier = Objects.requireNonNull(coordinatorSupplier, "coordinatorSupplier");
+        this.coordinatorSupplier =
+                Objects.requireNonNull(coordinatorSupplier, "coordinatorSupplier");
         this.xraySupplier = Objects.requireNonNull(xraySupplier, "xraySupplier");
     }
 
     CompletableFuture<String> runDiagnose(JsonObject req) {
         FrameCaptureCoordinator coordinator = coordinatorSupplier.get();
         if (coordinator == null) {
-            return CompletableFuture.completedFuture(errorJson("GPU_SESSION_NOT_READY",
-                    "GpuRenderSession is not initialized yet"));
+            return CompletableFuture.completedFuture(
+                    errorJson("GPU_SESSION_NOT_READY", "GpuRenderSession is not initialized yet"));
         }
-        String label = req.has("label") && !req.get("label").isJsonNull()
-                ? req.get("label").getAsString() : "diagnose";
+        String label =
+                req.has("label") && !req.get("label").isJsonNull()
+                        ? req.get("label").getAsString()
+                        : "diagnose";
         int samples = req.has("samples") ? Math.clamp(req.get("samples").getAsInt(), 1, 8) : 3;
 
         vvlTracker.pollLogFile();
         int vvlCheckpoint = vvlTracker.totalErrorCount();
         String statusJson = statusJsonSupplier.get();
 
-        return passProfiler.collectProfileSamples(samples, true)
-                .thenComposeAsync(profileBatch -> coordinator.armCapture(CaptureRequest.summary(label, true))
-                        .thenComposeAsync(summarySnap -> runCenterXRayAsync()
-                                .thenApplyAsync(xrayJson -> writeBundle(
-                                        label, statusJson, profileBatch.snapshots(),
-                                        summarySnap, xrayJson, vvlCheckpoint),
-                                        ClientCaptureService.IO_EXECUTOR),
-                                ClientCaptureService.IO_EXECUTOR),
+        return passProfiler
+                .collectProfileSamples(samples, true)
+                .thenComposeAsync(
+                        profileBatch ->
+                                coordinator
+                                        .armCapture(CaptureRequest.summary(label, true))
+                                        .thenComposeAsync(
+                                                summarySnap ->
+                                                        runCenterXRayAsync()
+                                                                .thenApplyAsync(
+                                                                        xrayJson ->
+                                                                                writeBundle(
+                                                                                        label,
+                                                                                        statusJson,
+                                                                                        profileBatch
+                                                                                                .snapshots(),
+                                                                                        summarySnap,
+                                                                                        xrayJson,
+                                                                                        vvlCheckpoint),
+                                                                        ClientCaptureService
+                                                                                .IO_EXECUTOR),
+                                                ClientCaptureService.IO_EXECUTOR),
                         ClientCaptureService.IO_EXECUTOR)
                 .exceptionally(ex -> errorJson("DIAGNOSE_FAILED", unwrapMessage(ex)));
     }
@@ -110,7 +127,8 @@ final class ClientDiagnosticBundleService {
             Files.createDirectories(outDir);
 
             Path previewPath = null;
-            BufferedImage composited = PassArtifactDecoder.decodeCompositedColorImage(summarySnap, true);
+            BufferedImage composited =
+                    PassArtifactDecoder.decodeCompositedColorImage(summarySnap, true);
             if (composited != null) {
                 BufferedImage ruled = ImageRoiAndGridComposer.addCoordinateRuler(composited, 0);
                 BufferedImage compact = ImageRoiAndGridComposer.downscaleMaxEdge(ruled, 1280);
@@ -118,7 +136,8 @@ final class ClientDiagnosticBundleService {
                 ImageIO.write(compact, "png", previewPath.toFile());
             }
 
-            PassTimingAggregator.AggregatedProfile agg = PassTimingAggregator.aggregate(profileSamples);
+            PassTimingAggregator.AggregatedProfile agg =
+                    PassTimingAggregator.aggregate(profileSamples);
             vvlTracker.pollLogFile();
             List<String> newVvl = vvlTracker.errorsSince(vvlCheckpoint);
 
@@ -174,10 +193,13 @@ final class ClientDiagnosticBundleService {
         }
     }
 
-    private static JsonArray topSlowestArray(Map<String, PassTimingAggregator.PassStats> passes, int limit) {
+    private static JsonArray topSlowestArray(
+            Map<String, PassTimingAggregator.PassStats> passes, int limit) {
         JsonArray arr = new JsonArray();
         passes.values().stream()
-                .sorted(Comparator.comparingDouble(PassTimingAggregator.PassStats::medianMs).reversed())
+                .sorted(
+                        Comparator.comparingDouble(PassTimingAggregator.PassStats::medianMs)
+                                .reversed())
                 .limit(limit)
                 .forEach(s -> {
                     JsonObject item = new JsonObject();
@@ -199,7 +221,9 @@ final class ClientDiagnosticBundleService {
         if (diagBytes == null || diagBytes.length < GpuDiagnosticCountersLayout.BYTE_SIZE) {
             return;
         }
-        var c = GpuDiagnosticCountersLayout.readFrom(ByteBuffer.wrap(diagBytes).order(ByteOrder.LITTLE_ENDIAN), 0);
+        var c =
+                GpuDiagnosticCountersLayout.readFrom(
+                        ByteBuffer.wrap(diagBytes).order(ByteOrder.LITTLE_ENDIAN), 0);
         if (c.setupOverflows() > 0) {
             alerts.add(phase + ": setupOverflows=" + c.setupOverflows());
         }

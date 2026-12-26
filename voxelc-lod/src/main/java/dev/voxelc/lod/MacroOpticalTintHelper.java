@@ -18,8 +18,7 @@ final class MacroOpticalTintHelper {
     private static final int DEEP_SEABED_FALLBACK_ARGB = 0xFF4A5044;
     private static final int UNCHANGED_TINT_THRESHOLD = 252;
 
-    private MacroOpticalTintHelper() {
-    }
+    private MacroOpticalTintHelper() {}
 
     /** Returns {@code true} for Stream-0 translucent solids ({@code ICE}, {@code FROSTED_ICE}). */
     static boolean isStream0TranslucentSolid(long flags) {
@@ -29,8 +28,12 @@ final class MacroOpticalTintHelper {
                 && !BlockStateFlagBit.PORTAL_EMISSIVE.isSet(flags);
     }
 
-    /** Fast scan returning {@code true} iff any voxel in {@code stateIds[0..len)} is a Stream-0 translucent solid. */
-    static boolean containsStream0TranslucentSolid(int[] stateIds, int len, BlockStateDescriptorTable descriptors) {
+    /**
+     * Fast scan returning {@code true} iff any voxel in {@code stateIds[0..len)} is a Stream-0
+     * translucent solid.
+     */
+    static boolean containsStream0TranslucentSolid(
+            int[] stateIds, int len, BlockStateDescriptorTable descriptors) {
         for (int i = 0; i < len; i++) {
             int sid = stateIds[i];
             if (sid > 0 && isStream0TranslucentSolid(descriptors.flags(sid))) {
@@ -41,9 +44,10 @@ final class MacroOpticalTintHelper {
     }
 
     /**
-     * Probes the optical substrate directly beneath Stream-0 translucent solid columns in a macro cell,
-     * scanning past consecutive translucent-solid layers to mirror {@code L0} {@code CUBE_GLASS}
-     * inner-wall culling. Returns {@code 0} when floating over open air (stay untinted white).
+     * Probes the optical substrate directly beneath Stream-0 translucent solid columns in a macro
+     * cell, scanning past consecutive translucent-solid layers to mirror {@code L0} {@code
+     * CUBE_GLASS} inner-wall culling. Returns {@code 0} when floating over open air (stay untinted
+     * white).
      */
     static int resolveTranslucentSolidSubstrateRgb(
             int[] haloStates,
@@ -65,15 +69,33 @@ final class MacroOpticalTintHelper {
         int underCount = 0;
         for (int dz = 0; dz < n; dz++) {
             for (int dx = 0; dx < n; dx++) {
-                int lowestLy = findLowestTranslucentSolidY(cellStates, dx, dz, n, slice, descriptors);
+                int lowestLy =
+                        findLowestTranslucentSolidY(cellStates, dx, dz, n, slice, descriptors);
                 if (lowestLy < 0) {
                     continue;
                 }
-                int subRgb = haloStates != null
-                        ? probeColumnInHalo(haloStates, baseX + dx, baseY + lowestLy, baseZ + dz,
-                                sectionY, descriptors, submergedCarrier, grassTintArgb, waterTintArgb)
-                        : probeColumnInCell(cellStates, dx, lowestLy, dz, n, slice,
-                                descriptors, grassTintArgb, waterTintArgb);
+                int subRgb =
+                        haloStates != null
+                                ? probeColumnInHalo(
+                                        haloStates,
+                                        baseX + dx,
+                                        baseY + lowestLy,
+                                        baseZ + dz,
+                                        sectionY,
+                                        descriptors,
+                                        submergedCarrier,
+                                        grassTintArgb,
+                                        waterTintArgb)
+                                : probeColumnInCell(
+                                        cellStates,
+                                        dx,
+                                        lowestLy,
+                                        dz,
+                                        n,
+                                        slice,
+                                        descriptors,
+                                        grassTintArgb,
+                                        waterTintArgb);
                 if (subRgb != 0) {
                     underR += (subRgb >>> 16) & 0xFF;
                     underG += (subRgb >>> 8) & 0xFF;
@@ -112,18 +134,19 @@ final class MacroOpticalTintHelper {
     }
 
     /**
-     * Computes the multiplicative opaque palette tint {@code 0xFFRRGGBB} such that
-     * {@code texRgb * tintRgb ≈ alpha * surfaceRgb + (1 - alpha) * substrateRgb}.
-     * Collapses imperceptible deltas ({@code >= 252} on all channels) back to {@code 0xFFFFFFFF}.
+     * Computes the multiplicative opaque palette tint {@code 0xFFRRGGBB} such that {@code texRgb *
+     * tintRgb ≈ alpha * surfaceRgb + (1 - alpha) * substrateRgb}. Collapses imperceptible deltas
+     * ({@code >= 252} on all channels) back to {@code 0xFFFFFFFF}.
      */
     static int computeTranslucentSolidTintArgb(int surfaceProxyArgb, int substrateRgb) {
         if (substrateRgb == 0) {
             return 0xFFFFFFFF;
         }
         int alphaByte = (surfaceProxyArgb >>> 24) & 0xFF;
-        float a = (alphaByte > 12 && alphaByte < 250)
-                ? (alphaByte / 255.0f)
-                : DEFAULT_TRANSLUCENT_SOLID_ALPHA;
+        float a =
+                (alphaByte > 12 && alphaByte < 250)
+                        ? (alphaByte / 255.0f)
+                        : DEFAULT_TRANSLUCENT_SOLID_ALPHA;
         int sr = (surfaceProxyArgb >>> 16) & 0xFF;
         int sg = (surfaceProxyArgb >>> 8) & 0xFF;
         int sb = surfaceProxyArgb & 0xFF;
@@ -151,7 +174,12 @@ final class MacroOpticalTintHelper {
     }
 
     private static int findLowestTranslucentSolidY(
-            int[] cellStates, int dx, int dz, int n, int slice, BlockStateDescriptorTable descriptors) {
+            int[] cellStates,
+            int dx,
+            int dz,
+            int n,
+            int slice,
+            BlockStateDescriptorTable descriptors) {
         int col = dz * n + dx;
         for (int ly = 0; ly < n; ly++) {
             int sid = cellStates[ly * slice + col];
@@ -191,8 +219,16 @@ final class MacroOpticalTintHelper {
             if ((BlockStateFlagBit.FLUID.isSet(flags) && BlockStateFlagBit.TRANSLUCENT.isSet(flags))
                     || BlockStateFlagBit.SUBMERGED_FLORA.isSet(flags)) {
                 return probeWaterBelowInHalo(
-                        haloStates, colOff, dY, y, clampedX, clampedZ, sectionY,
-                        descriptors, submergedCarrier, waterTintArgb);
+                        haloStates,
+                        colOff,
+                        dY,
+                        y,
+                        clampedX,
+                        clampedZ,
+                        sectionY,
+                        descriptors,
+                        submergedCarrier,
+                        waterTintArgb);
             }
             if (isOpaqueSubstrate(flags, descriptors.opaqueRatio(sid))) {
                 int raw = descriptors.proxyArgb(sid);
@@ -224,9 +260,11 @@ final class MacroOpticalTintHelper {
                 continue;
             }
             long flags = descriptors.flags(sid);
-            if (BlockStateFlagBit.FLUID.isSet(flags) || BlockStateFlagBit.SUBMERGED_FLORA.isSet(flags)) {
+            if (BlockStateFlagBit.FLUID.isSet(flags)
+                    || BlockStateFlagBit.SUBMERGED_FLORA.isSet(flags)) {
                 localDepth++;
-            } else if (!isStream0TranslucentSolid(flags) && isOpaqueSubstrate(flags, descriptors.opaqueRatio(sid))) {
+            } else if (!isStream0TranslucentSolid(flags)
+                    && isOpaqueSubstrate(flags, descriptors.opaqueRatio(sid))) {
                 seabedRgb = descriptors.proxyArgb(sid);
                 hitFloor = true;
                 break;
@@ -273,7 +311,8 @@ final class MacroOpticalTintHelper {
             if (isStream0TranslucentSolid(flags)) {
                 continue;
             }
-            if (BlockStateFlagBit.FLUID.isSet(flags) && BlockStateFlagBit.TRANSLUCENT.isSet(flags)) {
+            if (BlockStateFlagBit.FLUID.isSet(flags)
+                    && BlockStateFlagBit.TRANSLUCENT.isSet(flags)) {
                 return computeWaterSubstrateRgb(waterTintArgb, DEEP_SEABED_FALLBACK_ARGB, 8);
             }
             if (isOpaqueSubstrate(flags, descriptors.opaqueRatio(sid))) {

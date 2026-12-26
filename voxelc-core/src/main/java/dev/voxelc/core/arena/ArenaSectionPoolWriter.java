@@ -3,14 +3,13 @@ package dev.voxelc.core.arena;
 import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.schema.layout.SectionMetaLayout;
-
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
  * Serializes section geometry, auxiliary pools, and 64-byte {@code SectionMeta} V4 payloads
- * (including multi-slice continuation {@code ownerSlot}s and lighting-only updates) into
- * {@link ArenaPoolBackend}.
+ * (including multi-slice continuation {@code ownerSlot}s and lighting-only updates) into {@link
+ * ArenaPoolBackend}.
  */
 final class ArenaSectionPoolWriter {
 
@@ -28,7 +27,10 @@ final class ArenaSectionPoolWriter {
         this.backend = backend;
     }
 
-    /** Writes Stream 0/1 geometry and shared auxiliary pools once for a section (primary + any continuation slices). */
+    /**
+     * Writes Stream 0/1 geometry and shared auxiliary pools once for a section (primary + any
+     * continuation slices).
+     */
     void writeSectionDataPools(
             int lightGridSlot,
             int biomePaletteSlot,
@@ -41,16 +43,20 @@ final class ArenaSectionPoolWriter {
             ByteBuffer lightGrid,
             ByteBuffer biomePalette) {
         if (voxelQuadCount > 0 && voxelQuads != null && voxelQuads.remaining() > 0) {
-            backend.writePool(ArenaPoolId.QUAD_DATA, (long) voxelOffset * QuadData.BYTE_SIZE, voxelQuads);
+            backend.writePool(
+                    ArenaPoolId.QUAD_DATA, (long) voxelOffset * QuadData.BYTE_SIZE, voxelQuads);
         }
         if (generalQuadCount > 0 && generalQuads != null && generalQuads.remaining() > 0) {
-            backend.writePool(ArenaPoolId.STATIC_GENERAL_QUAD,
-                    (long) generalOffset * GeneralQuadLayout.BYTE_SIZE, generalQuads);
+            backend.writePool(
+                    ArenaPoolId.STATIC_GENERAL_QUAD,
+                    (long) generalOffset * GeneralQuadLayout.BYTE_SIZE,
+                    generalQuads);
         }
         if (lightGridSlot >= 0) {
             writeSectionAux(ArenaPoolId.LIGHT_GRID, lightGridSlot, lightGrid);
         }
-        if (biomePaletteSlot >= 0 && biomePaletteSlot != SectionMetaLayout.BIOME_PALETTE_SLOT_NONE) {
+        if (biomePaletteSlot >= 0
+                && biomePaletteSlot != SectionMetaLayout.BIOME_PALETTE_SLOT_NONE) {
             writeSectionAux(ArenaPoolId.BIOME_PALETTE, biomePaletteSlot, biomePalette);
         }
     }
@@ -75,21 +81,26 @@ final class ArenaSectionPoolWriter {
         metaScratch.clear();
         SectionMetaLayout.writeTo(meta, metaScratch, 0);
         metaScratch.position(0).limit(SectionMetaLayout.BYTE_SIZE);
-        backend.writePool(ArenaPoolId.SECTION_META, (long) ownerSlot * SectionMetaLayout.BYTE_SIZE, metaScratch);
+        backend.writePool(
+                ArenaPoolId.SECTION_META,
+                (long) ownerSlot * SectionMetaLayout.BYTE_SIZE,
+                metaScratch);
     }
 
     void zeroSectionMetaSlot(int sectionSlot) {
         metaScratch.clear();
         SectionMetaLayout.writeZeroed(metaScratch, 0);
         metaScratch.position(0).limit(SectionMetaLayout.BYTE_SIZE);
-        backend.writePool(ArenaPoolId.SECTION_META,
-                (long) sectionSlot * SectionMetaLayout.BYTE_SIZE, metaScratch);
+        backend.writePool(
+                ArenaPoolId.SECTION_META,
+                (long) sectionSlot * SectionMetaLayout.BYTE_SIZE,
+                metaScratch);
     }
 
     /**
      * Zeroes a contiguous range {@code [startSlot .. startSlot + slotCount)} of {@code SectionMeta}
-     * slots in ascending {@code BULK_ZERO_SLOTS}-slot chunks, avoiding O(N^2) per-slot overlap scans
-     * in {@code RingStagingBelt} during world unload / shutdown.
+     * slots in ascending {@code BULK_ZERO_SLOTS}-slot chunks, avoiding O(N^2) per-slot overlap
+     * scans in {@code RingStagingBelt} during world unload / shutdown.
      */
     void zeroSectionMetaRange(int startSlot, int slotCount) {
         int remaining = slotCount;
@@ -97,7 +108,8 @@ final class ArenaSectionPoolWriter {
         while (remaining > 0) {
             int chunk = Math.min(BULK_ZERO_SLOTS, remaining);
             ByteBuffer slice = ZERO_META_CHUNK.slice(0, chunk * SectionMetaLayout.BYTE_SIZE);
-            backend.writePool(ArenaPoolId.SECTION_META, (long) cur * SectionMetaLayout.BYTE_SIZE, slice);
+            backend.writePool(
+                    ArenaPoolId.SECTION_META, (long) cur * SectionMetaLayout.BYTE_SIZE, slice);
             cur += chunk;
             remaining -= chunk;
         }

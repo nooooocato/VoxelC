@@ -7,11 +7,13 @@ import net.minecraft.client.KeyMapping;
 
 /**
  * Registers and polls dev-only hotkeys inside {@code voxelc-debug-fabric}:
+ *
  * <ul>
- *   <li>{@code F6}: Quick-save scene bookmark</li>
- *   <li>{@code \}: Toggle Streaming Freeze + Detached Inspection FreeCam</li>
- *   <li>{@code ]}: Cycle LOD Mask presets ({@code ALL, L0, L1, L0|L1, L1|L2, L2|L3}; {@code Shift+]} reverses)</li>
- *   <li>{@code [}: Crosshair 4-layer LOD X-Ray</li>
+ *   <li>{@code F6}: Quick-save scene bookmark
+ *   <li>{@code \}: Toggle Streaming Freeze + Detached Inspection FreeCam
+ *   <li>{@code ]}: Cycle LOD Mask presets ({@code ALL, L0, L1, L0|L1, L1|L2, L2|L3}; {@code
+ *       Shift+]} reverses)
+ *   <li>{@code [}: Crosshair 4-layer LOD X-Ray
  * </ul>
  */
 public final class VoxelCDebugKeybinds {
@@ -34,18 +36,34 @@ public final class VoxelCDebugKeybinds {
 
     /** Registers dev-only debug keybinds with Fabric's {@link KeyMappingHelper}. */
     public static VoxelCDebugKeybinds register() {
-        KeyMapping bookmark = KeyMappingHelper.registerKeyMapping(new KeyMapping(
-                "key.voxelc.quick_bookmark", InputConstants.Type.KEYBOARD, InputConstants.KEY_F6,
-                KeyMapping.Category.DEBUG));
-        KeyMapping freezeCam = KeyMappingHelper.registerKeyMapping(new KeyMapping(
-                "key.voxelc.toggle_freeze_freecam", InputConstants.Type.KEYBOARD, InputConstants.KEY_BACKSLASH,
-                KeyMapping.Category.DEBUG));
-        KeyMapping cycleMask = KeyMappingHelper.registerKeyMapping(new KeyMapping(
-                "key.voxelc.cycle_lod_mask", InputConstants.Type.KEYBOARD, InputConstants.KEY_RBRACKET,
-                KeyMapping.Category.DEBUG));
-        KeyMapping xray = KeyMappingHelper.registerKeyMapping(new KeyMapping(
-                "key.voxelc.crosshair_lod_xray", InputConstants.Type.KEYBOARD, InputConstants.KEY_LBRACKET,
-                KeyMapping.Category.DEBUG));
+        KeyMapping bookmark =
+                KeyMappingHelper.registerKeyMapping(
+                        new KeyMapping(
+                                "key.voxelc.quick_bookmark",
+                                InputConstants.Type.KEYBOARD,
+                                InputConstants.KEY_F6,
+                                KeyMapping.Category.DEBUG));
+        KeyMapping freezeCam =
+                KeyMappingHelper.registerKeyMapping(
+                        new KeyMapping(
+                                "key.voxelc.toggle_freeze_freecam",
+                                InputConstants.Type.KEYBOARD,
+                                InputConstants.KEY_BACKSLASH,
+                                KeyMapping.Category.DEBUG));
+        KeyMapping cycleMask =
+                KeyMappingHelper.registerKeyMapping(
+                        new KeyMapping(
+                                "key.voxelc.cycle_lod_mask",
+                                InputConstants.Type.KEYBOARD,
+                                InputConstants.KEY_RBRACKET,
+                                KeyMapping.Category.DEBUG));
+        KeyMapping xray =
+                KeyMappingHelper.registerKeyMapping(
+                        new KeyMapping(
+                                "key.voxelc.crosshair_lod_xray",
+                                InputConstants.Type.KEYBOARD,
+                                InputConstants.KEY_LBRACKET,
+                                KeyMapping.Category.DEBUG));
         return new VoxelCDebugKeybinds(bookmark, freezeCam, cycleMask, xray);
     }
 

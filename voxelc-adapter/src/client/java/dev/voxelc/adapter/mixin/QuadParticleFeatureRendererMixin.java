@@ -14,16 +14,14 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Intercepts {@link QuadParticleFeatureRenderer#prepareGroup} and
- * {@link QuadParticleFeatureRenderer#executeGroup} during 3D world rendering to capture all quad
- * particles into VoxelC Stream 2 and cleanly skip suppressed vanilla draws.
+ * Intercepts {@link QuadParticleFeatureRenderer#prepareGroup} and {@link
+ * QuadParticleFeatureRenderer#executeGroup} during 3D world rendering to capture all quad particles
+ * into VoxelC Stream 2 and cleanly skip suppressed vanilla draws.
  */
 @Mixin(QuadParticleFeatureRenderer.class)
 public abstract class QuadParticleFeatureRendererMixin {
 
-    @Shadow
-    @Final
-    private List<?> groups;
+    @Shadow @Final private List<?> groups;
 
     @Inject(method = "prepareGroup", at = @At("HEAD"), cancellable = true)
     private void voxelc$onPrepareParticles(

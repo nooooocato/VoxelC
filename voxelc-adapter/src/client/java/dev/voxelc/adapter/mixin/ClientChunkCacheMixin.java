@@ -20,41 +20,39 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Forwards client lighting, biome replacement, and pre-teleport chunk-cache center shifts into
- * VoxelC's authoritative streaming and column-atomic {@code .vclod5} archive pipeline ({@code FR-4}).
+ * VoxelC's authoritative streaming and column-atomic {@code .vclod5} archive pipeline ({@code
+ * FR-4}).
  */
 @Mixin(ClientChunkCache.class)
 public abstract class ClientChunkCacheMixin {
 
-    @Shadow
-    @Final
-    private ClientLevel level;
+    @Shadow @Final private ClientLevel level;
 
-    @Unique
-    private boolean voxelc$hasViewCenter;
+    @Unique private boolean voxelc$hasViewCenter;
 
-    @Unique
-    private int voxelc$lastViewCenterX;
+    @Unique private int voxelc$lastViewCenterX;
 
-    @Unique
-    private int voxelc$lastViewCenterZ;
+    @Unique private int voxelc$lastViewCenterZ;
 
     @Unique
     private int voxelc$storageRadius = LiveColumnArchivePolicy.calculateClientStorageRadius(12);
 
     @Inject(method = "<init>", at = @At("TAIL"))
     private void voxelc$onInit(ClientLevel level, int chunkDistance, CallbackInfo ci) {
-        this.voxelc$storageRadius = LiveColumnArchivePolicy.calculateClientStorageRadius(chunkDistance);
+        this.voxelc$storageRadius =
+                LiveColumnArchivePolicy.calculateClientStorageRadius(chunkDistance);
     }
 
     @Inject(method = "updateViewRadius", at = @At("TAIL"))
     private void voxelc$onUpdateViewRadius(int chunkDistance, CallbackInfo ci) {
-        this.voxelc$storageRadius = LiveColumnArchivePolicy.calculateClientStorageRadius(chunkDistance);
+        this.voxelc$storageRadius =
+                LiveColumnArchivePolicy.calculateClientStorageRadius(chunkDistance);
     }
 
     /**
      * Archives an unloading chunk column BEFORE {@code ClientChunkCache$Storage.drop} clears its
-     * slot via {@code chunks.compareAndSet(idx, chunk, null)} (after which ScalableLux
-     * {@code StarLightInterface.getAnyChunkNow} returns {@code null} and poisons underground sky light).
+     * slot via {@code chunks.compareAndSet(idx, chunk, null)} (after which ScalableLux {@code
+     * StarLightInterface.getAnyChunkNow} returns {@code null} and poisons underground sky light).
      */
     @Inject(method = "drop", at = @At("HEAD"))
     private void voxelc$beforeDrop(ChunkPos chunkPos, CallbackInfo ci) {
@@ -95,7 +93,12 @@ public abstract class ClientChunkCacheMixin {
         boolean teleportShift = shiftCheb >= 4;
         long startNanos = teleportShift ? 0L : System.nanoTime();
         LiveColumnArchivePolicy.forEachOutOfRangeColumnOnViewCenterShift(
-                prevX, prevZ, newX, newZ, this.voxelc$storageRadius, (cx, cz) -> {
+                prevX,
+                prevZ,
+                newX,
+                newZ,
+                this.voxelc$storageRadius,
+                (cx, cz) -> {
                     if (!teleportShift && (System.nanoTime() - startNanos) >= 2_000_000L) {
                         return;
                     }
@@ -112,7 +115,8 @@ public abstract class ClientChunkCacheMixin {
     }
 
     @Inject(method = "replaceBiomes", at = @At("TAIL"))
-    private void voxelc$onReplaceBiomes(int chunkX, int chunkZ, FriendlyByteBuf buffer, CallbackInfo ci) {
+    private void voxelc$onReplaceBiomes(
+            int chunkX, int chunkZ, FriendlyByteBuf buffer, CallbackInfo ci) {
         ClientFrameLifecycleBridge.onBiomesReplaced(chunkX, chunkZ);
     }
 }

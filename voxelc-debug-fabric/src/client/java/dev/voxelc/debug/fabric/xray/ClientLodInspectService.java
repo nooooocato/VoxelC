@@ -13,18 +13,11 @@ import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.FrameContext;
 import dev.voxelc.adapter.render.GpuRenderSession;
-import dev.voxelc.lod.LodParameterSolver;
-import dev.voxelc.lod.control.PyramidResidencyCache;
-import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.core.arena.VmaRegionArena;
-import dev.voxelc.schema.layout.PackedNodeKey;
-import dev.voxelc.schema.layout.SectionMetaLayout;
-import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.core.streaming.StreamingFreezeState;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.debug.core.lod.MacroElevationExtractor;
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter;
-import dev.voxelc.debug.core.probe.RadialLoadOrderOracle;
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter.ColumnProfile;
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter.RamDiskLayerState;
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter.RamDiskSectionEntry;
@@ -33,7 +26,14 @@ import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter.TelemetryWorldView
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter.VanillaLayerState;
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter.VanillaSectionEntry;
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter.VramSectionEntry;
+import dev.voxelc.debug.core.probe.RadialLoadOrderOracle;
 import dev.voxelc.debug.core.xray.GpuScreenHomographyMath;
+import dev.voxelc.lod.LodParameterSolver;
+import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.lod.control.PyramidResidencyCache;
+import dev.voxelc.lod.storage.VclodRegionDiskCache;
+import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.SectionMetaLayout;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -60,9 +60,9 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Live 4-layer LOD/Quadtree inspection &amp; crosshair X-ray broadcast service handling
- * {@code /api/inspect/column}, {@code /api/inspect/lod-map}, {@code /api/inspect/xray-latest},
- * and {@code lodContext} enrichment inside {@link ClientPixelXRayService}.
+ * Live 4-layer LOD/Quadtree inspection &amp; crosshair X-ray broadcast service handling {@code
+ * /api/inspect/column}, {@code /api/inspect/lod-map}, {@code /api/inspect/xray-latest}, and {@code
+ * lodContext} enrichment inside {@link ClientPixelXRayService}.
  */
 public final class ClientLodInspectService {
 
@@ -72,7 +72,8 @@ public final class ClientLodInspectService {
     private final VoxelCControlController controlController;
     private final BooleanSupplier freeCamActiveSupplier;
     private final AtomicReference<String> latestCrosshairBroadcastJson = new AtomicReference<>();
-    private final RadialLoadOrderOracle.SessionTracker radialLoadTracker = new RadialLoadOrderOracle.SessionTracker();
+    private final RadialLoadOrderOracle.SessionTracker radialLoadTracker =
+            new RadialLoadOrderOracle.SessionTracker();
     private volatile Supplier<CompletableFuture<String>> centerPixelXRayRunner;
 
     public ClientLodInspectService(
@@ -81,10 +82,14 @@ public final class ClientLodInspectService {
             BooleanSupplier freeCamActiveSupplier) {
         this.framePipeline = Objects.requireNonNull(framePipeline, "framePipeline");
         this.controlController = Objects.requireNonNull(controlController, "controlController");
-        this.freeCamActiveSupplier = freeCamActiveSupplier != null ? freeCamActiveSupplier : () -> false;
+        this.freeCamActiveSupplier =
+                freeCamActiveSupplier != null ? freeCamActiveSupplier : () -> false;
     }
 
-    /** Wires optional GPU center-pixel X-Ray supplier so {@code [} hotkey resolves distant {@code LOD 1..4}. */
+    /**
+     * Wires optional GPU center-pixel X-Ray supplier so {@code [} hotkey resolves distant {@code
+     * LOD 1..4}.
+     */
     public void setCenterPixelXRayRunner(Supplier<CompletableFuture<String>> runner) {
         this.centerPixelXRayRunner = runner;
     }
@@ -101,7 +106,10 @@ public final class ClientLodInspectService {
                 .exceptionally(ex -> errorJson("LOD_MAP_FAILED", unwrapMessage(ex)));
     }
 
-    /** Handles {@code GET /api/inspect/xray-latest} returning last hotkey/crosshair 4-layer broadcast. */
+    /**
+     * Handles {@code GET /api/inspect/xray-latest} returning last hotkey/crosshair 4-layer
+     * broadcast.
+     */
     public CompletableFuture<String> handleInspectXrayLatest() {
         String latest = latestCrosshairBroadcastJson.get();
         if (latest == null) {
@@ -125,24 +133,37 @@ public final class ClientLodInspectService {
         int cz = Math.floorDiv(targetBlockZ, 16);
         SkyRayColumnDiagnostic skyDiag = null;
         if (isSky && rayOrNull != null) {
-            skyDiag = QuadtreeTelemetrySnapshotter.diagnoseSkyRay(
-                    camWorldX, camWorldY, camWorldZ,
-                    rayOrNull.dirX(), rayOrNull.dirY(), rayOrNull.dirZ(),
-                    maxDistance > 0.0 ? maxDistance : DEFAULT_CROSSHAIR_DISTANCE,
-                    snap.ringRadii(), snap.worldView());
+            skyDiag =
+                    QuadtreeTelemetrySnapshotter.diagnoseSkyRay(
+                            camWorldX,
+                            camWorldY,
+                            camWorldZ,
+                            rayOrNull.dirX(),
+                            rayOrNull.dirY(),
+                            rayOrNull.dirZ(),
+                            maxDistance > 0.0 ? maxDistance : DEFAULT_CROSSHAIR_DISTANCE,
+                            snap.ringRadii(),
+                            snap.worldView());
             if (skyDiag != null && !skyDiag.traversedColumns().isEmpty()) {
                 cx = skyDiag.firstFailingCx();
                 cz = skyDiag.firstFailingCz();
             }
         }
         return QuadtreeTelemetrySnapshotter.buildLodContextJson(
-                cx, cz, snap.ringCenterX(), snap.ringCenterZ(), snap.ringRadii(), snap.worldView(), skyDiag);
+                cx,
+                cz,
+                snap.ringCenterX(),
+                snap.ringCenterZ(),
+                snap.ringRadii(),
+                snap.worldView(),
+                skyDiag);
     }
 
     /**
      * Triggers an interactive crosshair 4-layer LOD X-Ray inspection ({@code [} dev hotkey):
      * prefers GPU {@code VisBuffer64} center-pixel X-Ray (resolves distant {@code LOD 0..4} +
-     * {@code diagnoseSkyRay}) and falls back cleanly to a 64 m Vanilla clip when GPU capture is absent.
+     * {@code diagnoseSkyRay}) and falls back cleanly to a 64 m Vanilla clip when GPU capture is
+     * absent.
      */
     public void triggerCrosshairXRay(Minecraft mc) {
         if (mc == null || mc.player == null || mc.level == null) {
@@ -157,11 +178,12 @@ public final class ClientLodInspectService {
                 fut = null;
             }
             if (fut != null) {
-                fut.whenComplete((rawJson, ex) -> mc.execute(() -> {
-                    if (ex != null || !publishGpuCrosshairXRay(mc, rawJson)) {
-                        triggerCrosshairXRayFallback(mc);
-                    }
-                }));
+                fut.whenComplete((rawJson, ex) ->
+                        mc.execute(() -> {
+                            if (ex != null || !publishGpuCrosshairXRay(mc, rawJson)) {
+                                triggerCrosshairXRayFallback(mc);
+                            }
+                        }));
                 return;
             }
         }
@@ -177,10 +199,14 @@ public final class ClientLodInspectService {
             if (!root.has("ok") || !root.get("ok").getAsBoolean()) {
                 return false;
             }
-            JsonObject gpu = root.has("gpu") && root.get("gpu").isJsonObject()
-                    ? root.getAsJsonObject("gpu") : null;
-            JsonObject lodCtx = root.has("lodContext") && root.get("lodContext").isJsonObject()
-                    ? root.getAsJsonObject("lodContext") : null;
+            JsonObject gpu =
+                    root.has("gpu") && root.get("gpu").isJsonObject()
+                            ? root.getAsJsonObject("gpu")
+                            : null;
+            JsonObject lodCtx =
+                    root.has("lodContext") && root.get("lodContext").isJsonObject()
+                            ? root.getAsJsonObject("lodContext")
+                            : null;
             if (lodCtx == null) {
                 return false;
             }
@@ -192,9 +218,16 @@ public final class ClientLodInspectService {
                 targetSy = Math.floorDiv((int) Math.floor(gpu.get("worldY").getAsDouble()), 16);
             }
             SnapshotState snap = captureSnapshotState(false);
-            ColumnProfile col = QuadtreeTelemetrySnapshotter.assembleColumnProfile(
-                    cx, cz, snap.ringCenterX(), snap.ringCenterZ(), snap.ringRadii(), snap.worldView());
-            String baseSummary = QuadtreeTelemetrySnapshotter.formatCrosshairXRaySummary(col, targetSy);
+            ColumnProfile col =
+                    QuadtreeTelemetrySnapshotter.assembleColumnProfile(
+                            cx,
+                            cz,
+                            snap.ringCenterX(),
+                            snap.ringCenterZ(),
+                            snap.ringRadii(),
+                            snap.worldView());
+            String baseSummary =
+                    QuadtreeTelemetrySnapshotter.formatCrosshairXRaySummary(col, targetSy);
             StringBuilder chat = new StringBuilder(baseSummary);
             if (gpu != null && !isSky) {
                 int hitLod = parseIntOr(gpu, "clipmapLod", -1);
@@ -202,9 +235,12 @@ public final class ClientLodInspectService {
                     chat.append(" hit=L").append(hitLod);
                 }
                 if (gpu.has("worldY") && gpu.get("worldY").isJsonPrimitive()) {
-                    chat.append(String.format(Locale.ROOT, " y=%.2f", gpu.get("worldY").getAsDouble()));
+                    chat.append(
+                            String.format(Locale.ROOT, " y=%.2f", gpu.get("worldY").getAsDouble()));
                 }
-            } else if (isSky && lodCtx.has("skyRayDiagnosis") && lodCtx.get("skyRayDiagnosis").isJsonObject()) {
+            } else if (isSky
+                    && lodCtx.has("skyRayDiagnosis")
+                    && lodCtx.get("skyRayDiagnosis").isJsonObject()) {
                 JsonObject sky = lodCtx.getAsJsonObject("skyRayDiagnosis");
                 String diag = sky.has("diagnosis") ? sky.get("diagnosis").getAsString() : "SKY";
                 chat.append(" skyDiag=").append(diag);
@@ -243,10 +279,16 @@ public final class ClientLodInspectService {
         } else {
             Vec3 eye = mc.player.getEyePosition(1.0f);
             Vec3 look = mc.player.getViewVector(1.0f);
-            HitResult extended = mc.level.clip(new ClipContext(
-                    eye, eye.add(look.scale(64.0)),
-                    ClipContext.Block.OUTLINE, ClipContext.Fluid.ANY, mc.player));
-            if (extended instanceof BlockHitResult extBlock && extended.getType() == HitResult.Type.BLOCK) {
+            HitResult extended =
+                    mc.level.clip(
+                            new ClipContext(
+                                    eye,
+                                    eye.add(look.scale(64.0)),
+                                    ClipContext.Block.OUTLINE,
+                                    ClipContext.Fluid.ANY,
+                                    mc.player));
+            if (extended instanceof BlockHitResult extBlock
+                    && extended.getType() == HitResult.Type.BLOCK) {
                 BlockPos pos = extBlock.getBlockPos();
                 targetCx = pos.getX() >> 4;
                 targetCz = pos.getZ() >> 4;
@@ -262,8 +304,14 @@ public final class ClientLodInspectService {
             }
         }
         SnapshotState snap = captureSnapshotState(false);
-        ColumnProfile col = QuadtreeTelemetrySnapshotter.assembleColumnProfile(
-                targetCx, targetCz, snap.ringCenterX(), snap.ringCenterZ(), snap.ringRadii(), snap.worldView());
+        ColumnProfile col =
+                QuadtreeTelemetrySnapshotter.assembleColumnProfile(
+                        targetCx,
+                        targetCz,
+                        snap.ringCenterX(),
+                        snap.ringCenterZ(),
+                        snap.ringRadii(),
+                        snap.worldView());
         String chatSummary = QuadtreeTelemetrySnapshotter.formatCrosshairXRaySummary(col, targetSy);
         String vanillaDetail = controlController.inspectCrosshair();
 
@@ -287,8 +335,14 @@ public final class ClientLodInspectService {
         int defaultCz = Math.floorDiv((int) Math.floor(snap.camZ()), 16);
         int cx = parseIntOr(req, "cx", defaultCx);
         int cz = parseIntOr(req, "cz", defaultCz);
-        ColumnProfile col = QuadtreeTelemetrySnapshotter.assembleColumnProfile(
-                cx, cz, snap.ringCenterX(), snap.ringCenterZ(), snap.ringRadii(), snap.worldView());
+        ColumnProfile col =
+                QuadtreeTelemetrySnapshotter.assembleColumnProfile(
+                        cx,
+                        cz,
+                        snap.ringCenterX(),
+                        snap.ringCenterZ(),
+                        snap.ringRadii(),
+                        snap.worldView());
         return QuadtreeTelemetrySnapshotter.toColumnProfileJson(col);
     }
 
@@ -300,17 +354,28 @@ public final class ClientLodInspectService {
         int centerCz = parseIntOr(req, "centerCz", defaultCenterCz);
         int radius = parseIntOr(req, "radius", 24);
         boolean freeCam = freeCamActiveSupplier.getAsBoolean();
-        String baseJson = QuadtreeTelemetrySnapshotter.buildLodMapJson(
-                centerCx, centerCz, radius,
-                snap.ringCenterX(), snap.ringCenterZ(), snap.frozen(), freeCam,
-                snap.camX(), snap.camY(), snap.camZ(),
-                snap.ringRadii(), snap.r0XzBlocks(), snap.worldView());
+        String baseJson =
+                QuadtreeTelemetrySnapshotter.buildLodMapJson(
+                        centerCx,
+                        centerCz,
+                        radius,
+                        snap.ringCenterX(),
+                        snap.ringCenterZ(),
+                        snap.frozen(),
+                        freeCam,
+                        snap.camX(),
+                        snap.camY(),
+                        snap.camZ(),
+                        snap.ringRadii(),
+                        snap.r0XzBlocks(),
+                        snap.worldView());
         boolean trackRadial = parseBoolOr(req, "trackRadial", false);
         boolean resetRadial = parseBoolOr(req, "resetRadial", false);
         if (!trackRadial && !resetRadial) {
             return baseJson;
         }
-        int clampedRadius = Math.clamp(radius, 1, QuadtreeTelemetrySnapshotter.MAX_MAP_RADIUS_CHUNKS);
+        int clampedRadius =
+                Math.clamp(radius, 1, QuadtreeTelemetrySnapshotter.MAX_MAP_RADIUS_CHUNKS);
         List<RadialLoadOrderOracle.ChunkCoord> residentL0 = new ArrayList<>();
         for (int cz = centerCz - clampedRadius; cz <= centerCz + clampedRadius; cz++) {
             for (int cx = centerCx - clampedRadius; cx <= centerCx + clampedRadius; cx++) {
@@ -322,8 +387,9 @@ public final class ClientLodInspectService {
                 }
             }
         }
-        RadialLoadOrderOracle.Report radial = radialLoadTracker.recordSnapshot(
-                centerCx, centerCz, clampedRadius, residentL0, resetRadial);
+        RadialLoadOrderOracle.Report radial =
+                radialLoadTracker.recordSnapshot(
+                        centerCx, centerCz, clampedRadius, residentL0, resetRadial);
         JsonObject root = JsonParser.parseString(baseJson).getAsJsonObject();
         root.add("radialLoadOrder", radial.toJsonObject());
         return root.toString();
@@ -338,17 +404,24 @@ public final class ClientLodInspectService {
             boolean frozen,
             float[] ringRadii,
             double r0XzBlocks,
-            TelemetryWorldView worldView
-    ) {
-    }
+            TelemetryWorldView worldView) {}
 
     private SnapshotState captureSnapshotState(boolean indexAllVramSlots) {
         FrameContext ctx = framePipeline.frameContext();
         RenderpearlCameraExtractor.CapturedCameraFrame cam = ctx.cameraFrame();
         Minecraft mc = safeMinecraft();
-        double camX = cam != null ? cam.camPosX() : (mc != null && mc.player != null ? mc.player.getX() : 0.0);
-        double camY = cam != null ? cam.camPosY() : (mc != null && mc.player != null ? mc.player.getY() : 64.0);
-        double camZ = cam != null ? cam.camPosZ() : (mc != null && mc.player != null ? mc.player.getZ() : 0.0);
+        double camX =
+                cam != null
+                        ? cam.camPosX()
+                        : (mc != null && mc.player != null ? mc.player.getX() : 0.0);
+        double camY =
+                cam != null
+                        ? cam.camPosY()
+                        : (mc != null && mc.player != null ? mc.player.getY() : 64.0);
+        double camZ =
+                cam != null
+                        ? cam.camPosZ()
+                        : (mc != null && mc.player != null ? mc.player.getZ() : 0.0);
 
         StreamingFreezeState freezeState = controlController.streamingFreezeState();
         boolean frozen = freezeState != null && freezeState.isFrozen();
@@ -358,17 +431,22 @@ public final class ClientLodInspectService {
         GpuRenderSession gpuSession = framePipeline.gpuSession();
         float[] ringRadii = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
         gpuSession.copyBaselineRingRadiiBlocks(ringRadii);
-        int rdChunks = (mc != null && mc.options != null) ? Math.max(2, mc.options.getEffectiveRenderDistance()) : 12;
+        int rdChunks =
+                (mc != null && mc.options != null)
+                        ? Math.max(2, mc.options.getEffectiveRenderDistance())
+                        : 12;
         double r0Xz = rdChunks * 16.0 + 16.0;
 
-        TelemetryWorldView worldView = new LiveTelemetryWorldView(
-                mc != null ? mc.level : null,
-                gpuSession,
-                framePipeline.vclodDiskCache(),
-                framePipeline.streamDriver().scheduler().residency(),
-                gpuSession.activeMaxLod(),
-                indexAllVramSlots);
-        return new SnapshotState(camX, camY, camZ, ringCenterX, ringCenterZ, frozen, ringRadii, r0Xz, worldView);
+        TelemetryWorldView worldView =
+                new LiveTelemetryWorldView(
+                        mc != null ? mc.level : null,
+                        gpuSession,
+                        framePipeline.vclodDiskCache(),
+                        framePipeline.streamDriver().scheduler().residency(),
+                        gpuSession.activeMaxLod(),
+                        indexAllVramSlots);
+        return new SnapshotState(
+                camX, camY, camZ, ringCenterX, ringCenterZ, frozen, ringRadii, r0Xz, worldView);
     }
 
     private static final class LiveTelemetryWorldView implements TelemetryWorldView {
@@ -397,7 +475,8 @@ public final class ClientLodInspectService {
             this.vramByColumn = indexAllVramSlots ? buildVramColumnIndex(gpuSession) : null;
         }
 
-        private static Map<Long, List<VramSectionEntry>> buildVramColumnIndex(GpuRenderSession session) {
+        private static Map<Long, List<VramSectionEntry>> buildVramColumnIndex(
+                GpuRenderSession session) {
             Map<Long, List<VramSectionEntry>> index = new LinkedHashMap<>();
             session.forEachActivePrimarySlot(slot -> {
                 if (session.isSlotHidden(slot)) {
@@ -432,7 +511,9 @@ public final class ClientLodInspectService {
                     slot,
                     SectionMetaLayout.unpackLod(lodAndFlags),
                     SectionMetaLayout.unpackNodeShift(lodAndFlags),
-                    rs.key().sx(), rs.key().sy(), rs.key().sz(),
+                    rs.key().sx(),
+                    rs.key().sy(),
+                    rs.key().sz(),
                     SectionMetaLayout.isActive(lodAndFlags),
                     SectionMetaLayout.isFine1mCells(lodAndFlags),
                     rs.voxelQuadCount(),
@@ -458,7 +539,8 @@ public final class ClientLodInspectService {
         @Override
         public List<VramSectionEntry> collectColumnVramSections(int cx, int cz) {
             if (vramByColumn != null) {
-                return vramByColumn.getOrDefault(VclodRegionDiskCache.packRegionKey(cx, cz), List.of());
+                return vramByColumn.getOrDefault(
+                        VclodRegionDiskCache.packRegionKey(cx, cz), List.of());
             }
             List<VramSectionEntry> found = new ArrayList<>();
             gpuSession.forEachActivePrimarySlot(slot -> {
@@ -498,7 +580,9 @@ public final class ClientLodInspectService {
 
             List<RamDiskSectionEntry> secEntries = new ArrayList<>();
             if (ramRes) {
-                int count = diskCache.collectLoadedColumnBestLodEntries(cx, cz, (byte) 1, 4, diskScratch);
+                int count =
+                        diskCache.collectLoadedColumnBestLodEntries(
+                                cx, cz, (byte) 1, 4, diskScratch);
                 for (int i = 0; i < count; i++) {
                     VclodCodec.RegionEntry e = diskScratch.get(i);
                     int sy = PackedNodeKey.originSectionY(e.sectionKey());
@@ -506,12 +590,19 @@ public final class ClientLodInspectService {
                     MacroElevationExtractor.ElevationSummary elev =
                             MacroElevationExtractor.extractFromRegionEntry(e, cx, cz);
                     int sky = (e.uniformLight() >> 4) & 0xF;
-                    secEntries.add(new RamDiskSectionEntry(
-                            sy, lod, 1 << lod, e.fine1m(),
-                            elev.topSurfaceY(), elev.topWaterY(), sky));
+                    secEntries.add(
+                            new RamDiskSectionEntry(
+                                    sy,
+                                    lod,
+                                    1 << lod,
+                                    e.fine1m(),
+                                    elev.topSurfaceY(),
+                                    elev.topWaterY(),
+                                    sky));
                 }
             }
-            return new RamDiskLayerState(ramRes, ramLod1, diskPersisted, dirty, rollupPending, secEntries);
+            return new RamDiskLayerState(
+                    ramRes, ramLod1, diskPersisted, dirty, rollupPending, secEntries);
         }
 
         @Override
@@ -526,20 +617,25 @@ public final class ClientLodInspectService {
                 return new VanillaLayerState(false, false, minSy, maxSy, List.of());
             }
             LevelLightEngine light = level.getLightEngine();
-            boolean lightReady = light == null || light.lightOnInColumn(SectionPos.getZeroNode(cx, cz));
+            boolean lightReady =
+                    light == null || light.lightOnInColumn(SectionPos.getZeroNode(cx, cz));
             LevelChunkSection[] sections = chunk.getSections();
             List<VanillaSectionEntry> secList = new ArrayList<>(sections.length);
             for (int i = sections.length - 1; i >= 0; i--) {
                 int sy = minSy + i;
                 LevelChunkSection sec = sections[i];
                 boolean onlyAir = sec == null || sec.hasOnlyAir();
-                String resName = residency != null
-                        ? residency.state(PackedNodeKey.packLod0(cx, sy, cz)).name()
-                        : "UNKNOWN";
-                int sky = light != null
-                        ? light.getLayerListener(LightLayer.SKY).getLightValue(SectionPos.of(cx, sy, cz).center())
-                        : 15;
-                secList.add(new VanillaSectionEntry(sy, onlyAir, resName, sky, Double.NaN, Double.NaN));
+                String resName =
+                        residency != null
+                                ? residency.state(PackedNodeKey.packLod0(cx, sy, cz)).name()
+                                : "UNKNOWN";
+                int sky =
+                        light != null
+                                ? light.getLayerListener(LightLayer.SKY)
+                                        .getLightValue(SectionPos.of(cx, sy, cz).center())
+                                : 15;
+                secList.add(
+                        new VanillaSectionEntry(sy, onlyAir, resName, sky, Double.NaN, Double.NaN));
             }
             return new VanillaLayerState(true, lightReady, minSy, maxSy, secList);
         }
@@ -591,7 +687,8 @@ public final class ClientLodInspectService {
             String s = el.getAsString().trim();
             return s.isEmpty() ? fallback : Integer.parseInt(s);
         } catch (NumberFormatException _) {
-            throw new IllegalArgumentException(String.format(Locale.ROOT, "Invalid integer field '%s': %s", key, el));
+            throw new IllegalArgumentException(
+                    String.format(Locale.ROOT, "Invalid integer field '%s': %s", key, el));
         }
     }
 }

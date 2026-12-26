@@ -9,10 +9,13 @@ import dev.voxelc.lod.control.HorizonArenaPort;
 public interface ResidencyControllerDriver {
 
     /**
-     * Per-frame control-plane outcome returned by {@link #stepFrame(TimelineFrame, HorizonArenaPort)}.
+     * Per-frame control-plane outcome returned by {@link #stepFrame(TimelineFrame,
+     * HorizonArenaPort)}.
      *
-     * @param admissionPaused {@code true} when dual-watermark {@code P_admit}/{@code P_evict} paused new admissions
-     * @param diskBoundKeys   keys emitted toward disk/cache persistence (must have {@code PackedNodeKey[56:55] == 0})
+     * @param admissionPaused {@code true} when dual-watermark {@code P_admit}/{@code P_evict}
+     *     paused new admissions
+     * @param diskBoundKeys keys emitted toward disk/cache persistence (must have {@code
+     *     PackedNodeKey[56:55] == 0})
      */
     record StepOutcome(boolean admissionPaused, long[] diskBoundKeys) {
         private static final long[] EMPTY = new long[0];

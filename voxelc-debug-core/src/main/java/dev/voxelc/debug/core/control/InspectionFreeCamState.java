@@ -1,19 +1,23 @@
 package dev.voxelc.debug.core.control;
 
 /**
- * Pure-Java thread-safe kinematics and bounds state machine for the Dev-Only Detached
- * Inspection FreeCam ({@code FR-2}, {@code 0 B} in release {@code voxelc.jar}).
+ * Pure-Java thread-safe kinematics and bounds state machine for the Dev-Only Detached Inspection
+ * FreeCam ({@code FR-2}, {@code 0 B} in release {@code voxelc.jar}).
  */
 public final class InspectionFreeCamState {
 
     /** Minimum FreeCam flight speed ({@code blocks/s}). */
     public static final double MIN_SPEED_BLOCKS_PER_SEC = 1.0;
+
     /** Maximum FreeCam flight speed ({@code blocks/s}). */
     public static final double MAX_SPEED_BLOCKS_PER_SEC = 512.0;
+
     /** Default FreeCam flight speed ({@code blocks/s}). */
     public static final double DEFAULT_SPEED_BLOCKS_PER_SEC = 24.0;
+
     /** Multiplicative speed step per scroll-wheel notch. */
     public static final double SCROLL_SPEED_FACTOR = 1.25;
+
     /** Maximum absolute pitch angle preventing gimbal flip. */
     public static final float MAX_PITCH_DEG = 89.9f;
 
@@ -36,15 +40,41 @@ public final class InspectionFreeCamState {
         return active;
     }
 
-    public synchronized double anchorX() { return anchorX; }
-    public synchronized double anchorY() { return anchorY; }
-    public synchronized double anchorZ() { return anchorZ; }
-    public synchronized double x() { return x; }
-    public synchronized double y() { return y; }
-    public synchronized double z() { return z; }
-    public synchronized float yaw() { return yaw; }
-    public synchronized float pitch() { return pitch; }
-    public synchronized double speed() { return speed; }
+    public synchronized double anchorX() {
+        return anchorX;
+    }
+
+    public synchronized double anchorY() {
+        return anchorY;
+    }
+
+    public synchronized double anchorZ() {
+        return anchorZ;
+    }
+
+    public synchronized double x() {
+        return x;
+    }
+
+    public synchronized double y() {
+        return y;
+    }
+
+    public synchronized double z() {
+        return z;
+    }
+
+    public synchronized float yaw() {
+        return yaw;
+    }
+
+    public synchronized float pitch() {
+        return pitch;
+    }
+
+    public synchronized double speed() {
+        return speed;
+    }
 
     /**
      * Enables FreeCam, anchoring the player entity at {@code (anchorX, anchorY, anchorZ)} and
@@ -109,7 +139,8 @@ public final class InspectionFreeCamState {
     /** Updates FreeCam flight speed in {@code blocks/s}, clamped to {@code [1.0, 512.0]}. */
     public synchronized void setSpeed(double speedBlocksPerSec) {
         requireFinite("speed", speedBlocksPerSec);
-        this.speed = Math.clamp(speedBlocksPerSec, MIN_SPEED_BLOCKS_PER_SEC, MAX_SPEED_BLOCKS_PER_SEC);
+        this.speed =
+                Math.clamp(speedBlocksPerSec, MIN_SPEED_BLOCKS_PER_SEC, MAX_SPEED_BLOCKS_PER_SEC);
     }
 
     /** Adjusts FreeCam flight speed multiplicatively from mouse wheel scroll delta. */
@@ -118,7 +149,8 @@ public final class InspectionFreeCamState {
             return speed;
         }
         double factor = Math.pow(SCROLL_SPEED_FACTOR, Math.clamp(scrollDeltaY, -10.0, 10.0));
-        this.speed = Math.clamp(this.speed * factor, MIN_SPEED_BLOCKS_PER_SEC, MAX_SPEED_BLOCKS_PER_SEC);
+        this.speed =
+                Math.clamp(this.speed * factor, MIN_SPEED_BLOCKS_PER_SEC, MAX_SPEED_BLOCKS_PER_SEC);
         return this.speed;
     }
 
@@ -132,11 +164,12 @@ public final class InspectionFreeCamState {
     }
 
     /**
-     * Steps FreeCam translation for {@code dtSeconds} using unitless inputs:
-     * {@code forward > 0} = W (along view direction), {@code strafe > 0} = D (camera right),
-     * {@code vertical > 0} = Space (world +Y).
+     * Steps FreeCam translation for {@code dtSeconds} using unitless inputs: {@code forward > 0} =
+     * W (along view direction), {@code strafe > 0} = D (camera right), {@code vertical > 0} = Space
+     * (world +Y).
      */
-    public synchronized void stepMovement(float forward, float strafe, float vertical, double dtSeconds) {
+    public synchronized void stepMovement(
+            float forward, float strafe, float vertical, double dtSeconds) {
         if (!active || !Double.isFinite(dtSeconds) || dtSeconds <= 0.0) {
             return;
         }

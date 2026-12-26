@@ -47,10 +47,12 @@ final class ColumnTintCache {
         int col = (lz << 4) | lx;
         int tag = ((tintIndex + 1) << 1) | (foliageTint ? 1 : 0) | 0x10000;
         return (blockStateKey[col] == stateIdentity && blockTag[col] == tag)
-                ? blockRgb[col] : Integer.MIN_VALUE;
+                ? blockRgb[col]
+                : Integer.MIN_VALUE;
     }
 
-    void putBlockTint(int lx, int lz, Object stateIdentity, int tintIndex, boolean foliageTint, int rgb) {
+    void putBlockTint(
+            int lx, int lz, Object stateIdentity, int tintIndex, boolean foliageTint, int rgb) {
         if ((lx | lz) >= 0 && lx < 16 && lz < 16) {
             int col = (lz << 4) | lx;
             blockStateKey[col] = stateIdentity;

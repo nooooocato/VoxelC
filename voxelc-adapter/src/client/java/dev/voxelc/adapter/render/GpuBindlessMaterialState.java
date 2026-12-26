@@ -7,13 +7,13 @@ import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
-import dev.voxelc.lod.LodParameterSolver;
 import dev.voxelc.core.material.GpuTextureFormatNegotiator;
 import dev.voxelc.core.material.TierATextureArrayPoolManager;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.core.vulkan.runtime.VulkanBindlessDescriptorSet;
 import dev.voxelc.core.vulkan.runtime.VulkanDynamicQuadRing;
 import dev.voxelc.core.vulkan.runtime.VulkanTierAArrayBackend;
+import dev.voxelc.lod.LodParameterSolver;
 import java.util.Map;
 import java.util.Objects;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -23,8 +23,8 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Owns GPU-side Stream 2 dynamic quad ring, Set 2 bindless descriptor ring, Tier A texture array
- * pool backend, and material/macro-mask/animation pool synchronization extracted from
- * {@link GpuRenderSession}.
+ * pool backend, and material/macro-mask/animation pool synchronization extracted from {@link
+ * GpuRenderSession}.
  */
 public final class GpuBindlessMaterialState implements AutoCloseable {
 
@@ -65,7 +65,9 @@ public final class GpuBindlessMaterialState implements AutoCloseable {
         return bindlessDescriptorSet != null;
     }
 
-    /** Initializes Stream 2 ring, Set 2 bindless ring, Tier A pool backend, and baseline materials. */
+    /**
+     * Initializes Stream 2 ring, Set 2 bindless ring, Tier A pool backend, and baseline materials.
+     */
     void initialize(
             VkDevice device,
             VmaVulkanRuntime runtime,
@@ -78,8 +80,9 @@ public final class GpuBindlessMaterialState implements AutoCloseable {
         if (closed || dynamicQuadRing != null) {
             return;
         }
-        dynamicQuadRing = new VulkanDynamicQuadRing(
-                runtime, VoxelCRegistrySync.DEFAULT_DYNAMIC_CAPACITY_QUADS);
+        dynamicQuadRing =
+                new VulkanDynamicQuadRing(
+                        runtime, VoxelCRegistrySync.DEFAULT_DYNAMIC_CAPACITY_QUADS);
         registrySync.attachDynamicBackend(dynamicQuadRing);
         if (bindlessTexturesEnabled) {
             try {
@@ -91,20 +94,24 @@ public final class GpuBindlessMaterialState implements AutoCloseable {
                             LodParameterSolver.solveSamplerMipLodBias(config),
                             LodParameterSolver.solveSamplerMaxAnisotropy(config));
                 }
-                tierAPoolManager = new TierATextureArrayPoolManager(
-                        registrySync.bindlessTextureRegistry(), tierABackend);
+                tierAPoolManager =
+                        new TierATextureArrayPoolManager(
+                                registrySync.bindlessTextureRegistry(), tierABackend);
                 if (tierATextureCoordinator != null) {
                     GpuTextureFormatNegotiator.CompressionCapabilities effectiveCaps =
                             compressionCapabilities != null
                                     ? compressionCapabilities
-                                    : GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED;
+                                    : GpuTextureFormatNegotiator.CompressionCapabilities
+                                            .UNCOMPRESSED;
                     tierATextureCoordinator.attachGpuBackend(
                             tierAPoolManager,
                             tierABackend::enqueueLayerMipUpload,
                             new GpuTextureFormatNegotiator(effectiveCaps));
                 }
             } catch (RuntimeException ex) {
-                LOGGER.warn("VoxelC bindless set=2 / Tier A pool init failed; falling back to slot 0 atlas.", ex);
+                LOGGER.warn(
+                        "VoxelC bindless set=2 / Tier A pool init failed; falling back to slot 0 atlas.",
+                        ex);
                 if (tierABackend != null) {
                     tierABackend.close();
                     tierABackend = null;
@@ -118,18 +125,22 @@ public final class GpuBindlessMaterialState implements AutoCloseable {
         uploadedMaterialVersion = assetContext.blockMaterials().version();
     }
 
-    /** Refreshes live Tier A {@code VkSampler} handles when sampler LOD/anisotropy config changes. */
+    /**
+     * Refreshes live Tier A {@code VkSampler} handles when sampler LOD/anisotropy config changes.
+     */
     void onConfigChanged(ConfigTable config, long frameIndex) {
         if (closed || config == null || tierABackend == null) {
             return;
         }
-        boolean changed = tierABackend.configureSampler(
-                LodParameterSolver.solveSamplerMipLodBias(config),
-                LodParameterSolver.solveSamplerMaxAnisotropy(config));
+        boolean changed =
+                tierABackend.configureSampler(
+                        LodParameterSolver.solveSamplerMipLodBias(config),
+                        LodParameterSolver.solveSamplerMaxAnisotropy(config));
         if (changed && tierAPoolManager != null) {
             int refreshed = tierAPoolManager.refreshAllPoolSamplers(frameIndex);
             if (refreshed > 0) {
-                LOGGER.info("VoxelC refreshed {} Tier A pool samplers (mipLodBias={}, maxAnisotropy={}).",
+                LOGGER.info(
+                        "VoxelC refreshed {} Tier A pool samplers (mipLodBias={}, maxAnisotropy={}).",
                         refreshed,
                         LodParameterSolver.solveSamplerMipLodBias(config),
                         LodParameterSolver.solveSamplerMaxAnisotropy(config));
@@ -171,9 +182,7 @@ public final class GpuBindlessMaterialState implements AutoCloseable {
     }
 
     long syncBindlessForFrame(long frameIndex) {
-        return bindlessDescriptorSet != null
-                ? bindlessDescriptorSet.syncForFrame(frameIndex)
-                : 0L;
+        return bindlessDescriptorSet != null ? bindlessDescriptorSet.syncForFrame(frameIndex) : 0L;
     }
 
     void flushPendingTransfers(VkCommandBuffer cmd, long frameIndex, int dynamicQuadCount) {
@@ -198,7 +207,10 @@ public final class GpuBindlessMaterialState implements AutoCloseable {
         uploadedMaterialVersion = -1;
     }
 
-    /** Returns a point-in-time {@code poolId -> [width, height, mipLevels]} snapshot for active Tier A color pools. */
+    /**
+     * Returns a point-in-time {@code poolId -> [width, height, mipLevels]} snapshot for active Tier
+     * A color pools.
+     */
     public Map<Integer, int[]> snapshotTierAColorPoolDimensions() {
         TierATextureArrayPoolManager mgr = this.tierAPoolManager;
         return mgr != null
@@ -220,7 +232,8 @@ public final class GpuBindlessMaterialState implements AutoCloseable {
         return 0;
     }
 
-    static void uploadBaselineMaterialTable(ArenaPoolBackend backend, BlockMaterialRegistry materials) {
+    static void uploadBaselineMaterialTable(
+            ArenaPoolBackend backend, BlockMaterialRegistry materials) {
         Objects.requireNonNull(backend, "backend");
         Objects.requireNonNull(materials, "materials");
         materials.uploadTo(backend);

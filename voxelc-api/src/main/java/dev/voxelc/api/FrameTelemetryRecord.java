@@ -3,29 +3,35 @@ package dev.voxelc.api;
 import java.util.Objects;
 
 /**
- * Immutable per-frame telemetry record emitted from {@code voxelc-core} to an attached {@link TelemetrySink}.
+ * Immutable per-frame telemetry record emitted from {@code voxelc-core} to an attached {@link
+ * TelemetrySink}.
  *
- * @param frameIndex              monotonic rendered frame index
- * @param viewMode                active {@link DebugViewMode} for this frame
- * @param frameIntervalMs         wall-clock interval between frames in milliseconds ({@code 0.0} if unavailable)
- * @param cpuTotalMs              CPU frame preparation and command recording time in milliseconds
- * @param measuredPassesMask      bitmask of GPU passes with available timestamp measurements
- * @param passTimingsMs           {@link #PASS_COUNT}-element array of per-pass GPU timings in milliseconds
- * @param diagnosticCounters      20-element array of {@code GpuDiagnosticCounters} readback values
- * @param gpuTotalMs              sum of disjoint measured GPU passes in milliseconds ({@code NaN} if unavailable)
- * @param gpuSpanMs               enclosing GPU frame span in milliseconds ({@code NaN} if unavailable)
- * @param viewportWidth           active viewport width in pixels
- * @param viewportHeight          active viewport height in pixels
- * @param residentSections        number of currently resident terrain sections in the arena
- * @param activeSectionSlotBound  upper bound of section slots actually dispatched to {@code quad_setup} on this frame
- * @param stagingUploadBytes      bytes staged to GPU buffers on this frame
- * @param pcieCopyCount           host-to-device {@code vkCmdCopyBuffer}/{@code vkCmdUpdateBuffer} submissions this frame
- * @param pcieReadbackCopyCount   device-to-host readback copy submissions this frame
- * @param pcieReadbackBytes       bytes read back from GPU to host this frame
+ * @param frameIndex monotonic rendered frame index
+ * @param viewMode active {@link DebugViewMode} for this frame
+ * @param frameIntervalMs wall-clock interval between frames in milliseconds ({@code 0.0} if
+ *     unavailable)
+ * @param cpuTotalMs CPU frame preparation and command recording time in milliseconds
+ * @param measuredPassesMask bitmask of GPU passes with available timestamp measurements
+ * @param passTimingsMs {@link #PASS_COUNT}-element array of per-pass GPU timings in milliseconds
+ * @param diagnosticCounters 20-element array of {@code GpuDiagnosticCounters} readback values
+ * @param gpuTotalMs sum of disjoint measured GPU passes in milliseconds ({@code NaN} if
+ *     unavailable)
+ * @param gpuSpanMs enclosing GPU frame span in milliseconds ({@code NaN} if unavailable)
+ * @param viewportWidth active viewport width in pixels
+ * @param viewportHeight active viewport height in pixels
+ * @param residentSections number of currently resident terrain sections in the arena
+ * @param activeSectionSlotBound upper bound of section slots actually dispatched to {@code
+ *     quad_setup} on this frame
+ * @param stagingUploadBytes bytes staged to GPU buffers on this frame
+ * @param pcieCopyCount host-to-device {@code vkCmdCopyBuffer}/{@code vkCmdUpdateBuffer} submissions
+ *     this frame
+ * @param pcieReadbackCopyCount device-to-host readback copy submissions this frame
+ * @param pcieReadbackBytes bytes read back from GPU to host this frame
  * @param rasterCountersAvailable whether occupancy diagnostic counters {@code [15..19]} are valid
- * @param hardwareSnapshot        probed hardware and adaptive solver snapshot (defaults to {@link HardwareSnapshot#UNKNOWN})
- * @param dynamicQuadCount        number of Stream 2 world dynamic quads uploaded this frame
- * @param handQuadCount           number of Stream 2 first-person hand quads rasterized in the hand sub-frame
+ * @param hardwareSnapshot probed hardware and adaptive solver snapshot (defaults to {@link
+ *     HardwareSnapshot#UNKNOWN})
+ * @param dynamicQuadCount number of Stream 2 world dynamic quads uploaded this frame
+ * @param handQuadCount number of Stream 2 first-person hand quads rasterized in the hand sub-frame
  */
 public record FrameTelemetryRecord(
         long frameIndex,
@@ -48,25 +54,23 @@ public record FrameTelemetryRecord(
         boolean rasterCountersAvailable,
         HardwareSnapshot hardwareSnapshot,
         int dynamicQuadCount,
-        int handQuadCount
-) {
+        int handQuadCount) {
 
     /**
      * Number of tracked GPU profiler pass slots.
      *
      * <p>21-pass schema: ordinals {@code 0..16} (existing world/transfer/post-process passes),
-     * ordinal {@code 17} ({@code ENV_SKY_CLOUDS}, included in {@code gpuTotalMs}), ordinal {@code 18}
-     * ({@code HAND_SUBFRAME}, excluded from {@code gpuTotalMs} since {@code FRAME_SPAN} ends before
-     * {@code render3dHud}), ordinal {@code 19} ({@code SEED_VANILLA_SOLID}, included in
-     * {@code gpuTotalMs}), and ordinal {@code 20} ({@code TILE_CLASSIFY}, included in
-     * {@code gpuTotalMs}).
+     * ordinal {@code 17} ({@code ENV_SKY_CLOUDS}, included in {@code gpuTotalMs}), ordinal {@code
+     * 18} ({@code HAND_SUBFRAME}, excluded from {@code gpuTotalMs} since {@code FRAME_SPAN} ends
+     * before {@code render3dHud}), ordinal {@code 19} ({@code SEED_VANILLA_SOLID}, included in
+     * {@code gpuTotalMs}), and ordinal {@code 20} ({@code TILE_CLASSIFY}, included in {@code
+     * gpuTotalMs}).
      */
     public static final int PASS_COUNT = GpuPassId.COUNT;
 
-    /**
-     * Number of 32-bit GPU diagnostic counters (80 bytes total).
-     */
-    public static final int DIAGNOSTIC_COUNTER_COUNT = GpuDiagnosticsReader.DIAGNOSTIC_COUNTER_COUNT;
+    /** Number of 32-bit GPU diagnostic counters (80 bytes total). */
+    public static final int DIAGNOSTIC_COUNTER_COUNT =
+            GpuDiagnosticsReader.DIAGNOSTIC_COUNTER_COUNT;
 
     public FrameTelemetryRecord {
         Objects.requireNonNull(viewMode, "viewMode");
@@ -74,14 +78,17 @@ public record FrameTelemetryRecord(
         Objects.requireNonNull(diagnosticCounters, "diagnosticCounters");
         if (passTimingsMs.length != PASS_COUNT) {
             throw new IllegalArgumentException(
-                    "passTimingsMs must have length " + PASS_COUNT + ", got " + passTimingsMs.length
-            );
+                    "passTimingsMs must have length "
+                            + PASS_COUNT
+                            + ", got "
+                            + passTimingsMs.length);
         }
         if (diagnosticCounters.length != DIAGNOSTIC_COUNTER_COUNT) {
             throw new IllegalArgumentException(
-                    "diagnosticCounters must have length " + DIAGNOSTIC_COUNTER_COUNT
-                            + ", got " + diagnosticCounters.length
-            );
+                    "diagnosticCounters must have length "
+                            + DIAGNOSTIC_COUNTER_COUNT
+                            + ", got "
+                            + diagnosticCounters.length);
         }
         passTimingsMs = passTimingsMs.clone();
         diagnosticCounters = diagnosticCounters.clone();
@@ -92,16 +99,20 @@ public record FrameTelemetryRecord(
             throw new IllegalArgumentException("pcieCopyCount must be >= 0, got " + pcieCopyCount);
         }
         if (pcieReadbackCopyCount < 0) {
-            throw new IllegalArgumentException("pcieReadbackCopyCount must be >= 0, got " + pcieReadbackCopyCount);
+            throw new IllegalArgumentException(
+                    "pcieReadbackCopyCount must be >= 0, got " + pcieReadbackCopyCount);
         }
         if (pcieReadbackBytes < 0L) {
-            throw new IllegalArgumentException("pcieReadbackBytes must be >= 0, got " + pcieReadbackBytes);
+            throw new IllegalArgumentException(
+                    "pcieReadbackBytes must be >= 0, got " + pcieReadbackBytes);
         }
         if (stagingUploadBytes < 0L) {
-            throw new IllegalArgumentException("stagingUploadBytes must be >= 0, got " + stagingUploadBytes);
+            throw new IllegalArgumentException(
+                    "stagingUploadBytes must be >= 0, got " + stagingUploadBytes);
         }
         if (dynamicQuadCount < 0) {
-            throw new IllegalArgumentException("dynamicQuadCount must be >= 0, got " + dynamicQuadCount);
+            throw new IllegalArgumentException(
+                    "dynamicQuadCount must be >= 0, got " + dynamicQuadCount);
         }
         if (handQuadCount < 0) {
             throw new IllegalArgumentException("handQuadCount must be >= 0, got " + handQuadCount);
@@ -109,8 +120,8 @@ public record FrameTelemetryRecord(
     }
 
     /**
-     * Backward-compatible 19-argument constructor defaulting {@code dynamicQuadCount} and
-     * {@code handQuadCount} to {@code 0}.
+     * Backward-compatible 19-argument constructor defaulting {@code dynamicQuadCount} and {@code
+     * handQuadCount} to {@code 0}.
      */
     public FrameTelemetryRecord(
             long frameIndex,
@@ -131,13 +142,29 @@ public record FrameTelemetryRecord(
             int pcieReadbackCopyCount,
             long pcieReadbackBytes,
             boolean rasterCountersAvailable,
-            HardwareSnapshot hardwareSnapshot
-    ) {
-        this(frameIndex, viewMode, frameIntervalMs, cpuTotalMs, measuredPassesMask, passTimingsMs,
-                diagnosticCounters, gpuTotalMs, gpuSpanMs, viewportWidth, viewportHeight,
-                residentSections, activeSectionSlotBound, stagingUploadBytes, pcieCopyCount,
-                pcieReadbackCopyCount, pcieReadbackBytes, rasterCountersAvailable, hardwareSnapshot,
-                0, 0);
+            HardwareSnapshot hardwareSnapshot) {
+        this(
+                frameIndex,
+                viewMode,
+                frameIntervalMs,
+                cpuTotalMs,
+                measuredPassesMask,
+                passTimingsMs,
+                diagnosticCounters,
+                gpuTotalMs,
+                gpuSpanMs,
+                viewportWidth,
+                viewportHeight,
+                residentSections,
+                activeSectionSlotBound,
+                stagingUploadBytes,
+                pcieCopyCount,
+                pcieReadbackCopyCount,
+                pcieReadbackBytes,
+                rasterCountersAvailable,
+                hardwareSnapshot,
+                0,
+                0);
     }
 
     /**
@@ -146,22 +173,23 @@ public record FrameTelemetryRecord(
      * <p>Equivalent to passing {@code pcieCopyCount = 0}, {@code pcieReadbackCopyCount = 0} and
      * {@code pcieReadbackBytes = 0}.
      *
-     * @param frameIndex              monotonic rendered frame index
-     * @param viewMode                active {@link DebugViewMode} for this frame
-     * @param frameIntervalMs         wall-clock interval between frames in milliseconds
-     * @param cpuTotalMs              CPU frame preparation and command recording time in milliseconds
-     * @param measuredPassesMask      bitmask of GPU passes with available timestamp measurements
-     * @param passTimingsMs           per-pass GPU timings in milliseconds
-     * @param diagnosticCounters      {@code GpuDiagnosticCounters} readback values
-     * @param gpuTotalMs              sum of disjoint measured GPU passes in milliseconds
-     * @param gpuSpanMs               enclosing GPU frame span in milliseconds
-     * @param viewportWidth           active viewport width in pixels
-     * @param viewportHeight          active viewport height in pixels
-     * @param residentSections        number of currently resident terrain sections in the arena
-     * @param activeSectionSlotBound  upper bound of section slots actually dispatched on this frame
-     * @param stagingUploadBytes      bytes staged to GPU buffers on this frame
-     * @param rasterCountersAvailable whether occupancy diagnostic counters {@code [15..19]} are valid
-     * @param hardwareSnapshot        probed hardware and adaptive solver snapshot
+     * @param frameIndex monotonic rendered frame index
+     * @param viewMode active {@link DebugViewMode} for this frame
+     * @param frameIntervalMs wall-clock interval between frames in milliseconds
+     * @param cpuTotalMs CPU frame preparation and command recording time in milliseconds
+     * @param measuredPassesMask bitmask of GPU passes with available timestamp measurements
+     * @param passTimingsMs per-pass GPU timings in milliseconds
+     * @param diagnosticCounters {@code GpuDiagnosticCounters} readback values
+     * @param gpuTotalMs sum of disjoint measured GPU passes in milliseconds
+     * @param gpuSpanMs enclosing GPU frame span in milliseconds
+     * @param viewportWidth active viewport width in pixels
+     * @param viewportHeight active viewport height in pixels
+     * @param residentSections number of currently resident terrain sections in the arena
+     * @param activeSectionSlotBound upper bound of section slots actually dispatched on this frame
+     * @param stagingUploadBytes bytes staged to GPU buffers on this frame
+     * @param rasterCountersAvailable whether occupancy diagnostic counters {@code [15..19]} are
+     *     valid
+     * @param hardwareSnapshot probed hardware and adaptive solver snapshot
      */
     public FrameTelemetryRecord(
             long frameIndex,
@@ -179,12 +207,27 @@ public record FrameTelemetryRecord(
             int activeSectionSlotBound,
             long stagingUploadBytes,
             boolean rasterCountersAvailable,
-            HardwareSnapshot hardwareSnapshot
-    ) {
-        this(frameIndex, viewMode, frameIntervalMs, cpuTotalMs, measuredPassesMask, passTimingsMs,
-                diagnosticCounters, gpuTotalMs, gpuSpanMs, viewportWidth, viewportHeight,
-                residentSections, activeSectionSlotBound, stagingUploadBytes, 0, 0, 0L,
-                rasterCountersAvailable, hardwareSnapshot);
+            HardwareSnapshot hardwareSnapshot) {
+        this(
+                frameIndex,
+                viewMode,
+                frameIntervalMs,
+                cpuTotalMs,
+                measuredPassesMask,
+                passTimingsMs,
+                diagnosticCounters,
+                gpuTotalMs,
+                gpuSpanMs,
+                viewportWidth,
+                viewportHeight,
+                residentSections,
+                activeSectionSlotBound,
+                stagingUploadBytes,
+                0,
+                0,
+                0L,
+                rasterCountersAvailable,
+                hardwareSnapshot);
     }
 
     /**
@@ -197,7 +240,8 @@ public record FrameTelemetryRecord(
     }
 
     /**
-     * Returns all copy/update submissions this frame, host-to-device uploads plus device-to-host readbacks.
+     * Returns all copy/update submissions this frame, host-to-device uploads plus device-to-host
+     * readbacks.
      *
      * @return total copy submissions
      */

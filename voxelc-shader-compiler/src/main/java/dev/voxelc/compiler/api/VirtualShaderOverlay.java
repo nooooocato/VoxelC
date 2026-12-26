@@ -60,20 +60,21 @@ public record VirtualShaderOverlay(Map<String, String> files) {
     /**
      * Returns a new overlay containing all existing files plus {@code path -> content}.
      *
-     * @param path    relative shader path
+     * @param path relative shader path
      * @param content UTF-8 shader source
      * @return merged overlay
      */
     public VirtualShaderOverlay withFile(String path, String content) {
         TreeMap<String, String> merged = new TreeMap<>(files);
-        merged.put(normalizePath(Objects.requireNonNull(path, "path")),
+        merged.put(
+                normalizePath(Objects.requireNonNull(path, "path")),
                 Objects.requireNonNull(content, "content"));
         return new VirtualShaderOverlay(merged);
     }
 
     /**
-     * Returns a new overlay containing all files from this overlay and {@code other}.
-     * Entries in {@code other} override entries with the same normalized path.
+     * Returns a new overlay containing all files from this overlay and {@code other}. Entries in
+     * {@code other} override entries with the same normalized path.
      *
      * @param other overlay to merge on top
      * @return merged overlay

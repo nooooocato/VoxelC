@@ -2,7 +2,10 @@ package dev.voxelc.lod.control;
 
 import java.util.Arrays;
 
-/** Growable primitive {@code long} scratch list avoiding {@link Long} boxing in {@link CutSetMaskSolver}. */
+/**
+ * Growable primitive {@code long} scratch list avoiding {@link Long} boxing in {@link
+ * CutSetMaskSolver}.
+ */
 final class PrimitiveLongList {
 
     private long[] data = new long[16];

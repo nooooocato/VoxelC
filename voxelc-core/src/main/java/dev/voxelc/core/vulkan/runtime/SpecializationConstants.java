@@ -12,11 +12,12 @@ import org.lwjgl.vulkan.VkSpecializationInfo;
 import org.lwjgl.vulkan.VkSpecializationMapEntry;
 
 /**
- * Tier B Vulkan Specialization Constants for scalar compute-pipeline tuning knobs
- * ({@code [[vk::constant_id(N)]]} in {@code common/config.slang}).
+ * Tier B Vulkan Specialization Constants for scalar compute-pipeline tuning knobs ({@code
+ * [[vk::constant_id(N)]]} in {@code common/config.slang}).
  *
- * <p>Allows driver-level constant folding and dead-branch elimination at {@code vkCreateComputePipelines}
- * time without triggering Slang recompilation or invalidating shader cache keys.
+ * <p>Allows driver-level constant folding and dead-branch elimination at {@code
+ * vkCreateComputePipelines} time without triggering Slang recompilation or invalidating shader
+ * cache keys.
  *
  * <p>Note: constant ID {@code 1} (legacy 16x16 {@code kEnableCutoutAlphaMask}) was retired in
  * {@code dual_tier_texture_contract_p0_20261204} Phase 4; remaining IDs {@code {0, 2, 3, 4, 5, 6}}
@@ -28,40 +29,51 @@ public record SpecializationConstants(
         boolean enableDiagCounters,
         boolean enableTierATextures,
         boolean enableStaticBindless,
-        int debugViewMode
-) {
+        int debugViewMode) {
 
     /** {@code [[vk::constant_id(0)]]} for {@code kHeavyTileChunkQuads}. */
     public static final int ID_HEAVY_TILE_CHUNK_QUADS = 0;
+
     /** {@code [[vk::constant_id(2)]]} for {@code kEnableTileLights}. */
     public static final int ID_ENABLE_TILE_LIGHTS = 2;
+
     /** {@code [[vk::constant_id(3)]]} for {@code kEnableDiagCounters}. */
     public static final int ID_ENABLE_DIAG_COUNTERS = 3;
+
     /** {@code [[vk::constant_id(4)]]} for {@code kEnableTierATextures}. */
     public static final int ID_ENABLE_TIER_A_TEXTURES = 4;
+
     /** {@code [[vk::constant_id(5)]]} for {@code kEnableStaticBindless}. */
     public static final int ID_ENABLE_STATIC_BINDLESS = 5;
-    /** {@code [[vk::constant_id(6)]]} for {@code kDebugViewMode} (default strictly {@code 5 = DEBUG_MODE_SHADED}). */
+
+    /**
+     * {@code [[vk::constant_id(6)]]} for {@code kDebugViewMode} (default strictly {@code 5 =
+     * DEBUG_MODE_SHADED}).
+     */
     public static final int ID_DEBUG_VIEW_MODE = 6;
-    /** Production default for {@link #ID_DEBUG_VIEW_MODE} ({@code 5 = DEBUG_MODE_SHADED}, never {@code 0 = OFF}). */
+
+    /**
+     * Production default for {@link #ID_DEBUG_VIEW_MODE} ({@code 5 = DEBUG_MODE_SHADED}, never
+     * {@code 0 = OFF}).
+     */
     public static final int DEFAULT_DEBUG_VIEW_MODE = DebugViewMode.SHADED.shaderModeId();
 
     private static final int[] CONSTANT_IDS = {
-            ID_HEAVY_TILE_CHUNK_QUADS,
-            ID_ENABLE_TILE_LIGHTS,
-            ID_ENABLE_DIAG_COUNTERS,
-            ID_ENABLE_TIER_A_TEXTURES,
-            ID_ENABLE_STATIC_BINDLESS,
-            ID_DEBUG_VIEW_MODE
+        ID_HEAVY_TILE_CHUNK_QUADS,
+        ID_ENABLE_TILE_LIGHTS,
+        ID_ENABLE_DIAG_COUNTERS,
+        ID_ENABLE_TIER_A_TEXTURES,
+        ID_ENABLE_STATIC_BINDLESS,
+        ID_DEBUG_VIEW_MODE
     };
 
     private static final String[] METADATA_NAMES = {
-            "kHeavyTileChunkQuads",
-            "kEnableTileLights",
-            "kEnableDiagCounters",
-            "kEnableTierATextures",
-            "kEnableStaticBindless",
-            "kDebugViewMode"
+        "kHeavyTileChunkQuads",
+        "kEnableTileLights",
+        "kEnableDiagCounters",
+        "kEnableTierATextures",
+        "kEnableStaticBindless",
+        "kDebugViewMode"
     };
 
     /** Returns a defensive copy of the explicit {@code [[vk::constant_id(N)]]} ID table. */
@@ -82,16 +94,22 @@ public record SpecializationConstants(
         }
     }
 
-    /** Convenience 5-argument constructor defaulting {@code debugViewMode} to {@code 5 = SHADED}. */
+    /**
+     * Convenience 5-argument constructor defaulting {@code debugViewMode} to {@code 5 = SHADED}.
+     */
     public SpecializationConstants(
             int heavyTileChunkQuads,
             boolean enableTileLights,
             boolean enableDiagCounters,
             boolean enableTierATextures,
-            boolean enableStaticBindless
-    ) {
-        this(heavyTileChunkQuads, enableTileLights, enableDiagCounters,
-                enableTierATextures, enableStaticBindless, DEFAULT_DEBUG_VIEW_MODE);
+            boolean enableStaticBindless) {
+        this(
+                heavyTileChunkQuads,
+                enableTileLights,
+                enableDiagCounters,
+                enableTierATextures,
+                enableStaticBindless,
+                DEFAULT_DEBUG_VIEW_MODE);
     }
 
     /** Returns a copy with {@code debugViewMode} updated for on-demand F8 debug specialization. */
@@ -106,9 +124,10 @@ public record SpecializationConstants(
 
     /** Creates a fluent builder seeded with {@code snapshot}'s {@code heavyTileChunkQuads}. */
     public static Builder fromHardware(HardwareSnapshot snapshot) {
-        int chunkQuads = snapshot != null && snapshot.heavyTileChunkQuads() > 0
-                ? snapshot.heavyTileChunkQuads()
-                : DEFAULT.heavyTileChunkQuads;
+        int chunkQuads =
+                snapshot != null && snapshot.heavyTileChunkQuads() > 0
+                        ? snapshot.heavyTileChunkQuads()
+                        : DEFAULT.heavyTileChunkQuads;
         return builder().heavyTileChunkQuads(chunkQuads);
     }
 
@@ -178,34 +197,36 @@ public record SpecializationConstants(
 
     private int[] toIntValues() {
         return new int[] {
-                heavyTileChunkQuads,
-                enableTileLights ? 1 : 0,
-                enableDiagCounters ? 1 : 0,
-                enableTierATextures ? 1 : 0,
-                enableStaticBindless ? 1 : 0,
-                debugViewMode
+            heavyTileChunkQuads,
+            enableTileLights ? 1 : 0,
+            enableDiagCounters ? 1 : 0,
+            enableTierATextures ? 1 : 0,
+            enableStaticBindless ? 1 : 0,
+            debugViewMode
         };
     }
 
     /**
-     * Allocates and populates a {@link VkSpecializationInfo} on {@code stack} for
-     * {@code VkPipelineShaderStageCreateInfo.pSpecializationInfo(...)}.
+     * Allocates and populates a {@link VkSpecializationInfo} on {@code stack} for {@code
+     * VkPipelineShaderStageCreateInfo.pSpecializationInfo(...)}.
      */
     public VkSpecializationInfo toVkSpecializationInfo(MemoryStack stack) {
         int[] values = toIntValues();
-        VkSpecializationMapEntry.Buffer entries = VkSpecializationMapEntry.calloc(values.length, stack);
-        ByteBuffer data = stack.malloc(Integer.BYTES * values.length).order(ByteOrder.LITTLE_ENDIAN);
+        VkSpecializationMapEntry.Buffer entries =
+                VkSpecializationMapEntry.calloc(values.length, stack);
+        ByteBuffer data =
+                stack.malloc(Integer.BYTES * values.length).order(ByteOrder.LITTLE_ENDIAN);
         for (int i = 0; i < values.length; i++) {
             int offset = i * Integer.BYTES;
             entries.get(i).constantID(CONSTANT_IDS[i]).offset(offset).size(Integer.BYTES);
             data.putInt(offset, values[i]);
         }
-        return VkSpecializationInfo.calloc(stack)
-                .pMapEntries(entries)
-                .pData(data);
+        return VkSpecializationInfo.calloc(stack).pMapEntries(entries).pData(data);
     }
 
-    /** Returns an immutable key-value metadata map reflecting all Tier B specialization constants. */
+    /**
+     * Returns an immutable key-value metadata map reflecting all Tier B specialization constants.
+     */
     public Map<String, String> toMetadataMap() {
         int[] values = toIntValues();
         Map<String, String> meta = new LinkedHashMap<>(values.length);

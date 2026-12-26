@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.lod.PackedSectionPayload;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -72,8 +72,7 @@ final class SectionUploadQueues {
         final AtomicInteger inFlightCount = new AtomicInteger(0);
         final ConcurrentHashMap<TerrainCoordinator.SectionCoordKey, AtomicInteger> trackedCounts =
                 new ConcurrentHashMap<>();
-        final ConcurrentHashMap<Long, ColumnSeqs> latestSeqByColumn =
-                new ConcurrentHashMap<>();
+        final ConcurrentHashMap<Long, ColumnSeqs> latestSeqByColumn = new ConcurrentHashMap<>();
 
         EpochTracker(long epoch) {
             this.epoch = epoch;
@@ -87,8 +86,8 @@ final class SectionUploadQueues {
     private final AtomicInteger syncPendingUploadCount = new AtomicInteger(0);
     private final ConcurrentLinkedQueue<TerrainCoordinator.CompletedSection> pendingUploads =
             new ConcurrentLinkedQueue<>();
-    private final ConcurrentLinkedQueue<TerrainCoordinator.CompletedSection> priorityPendingUploads =
-            new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<TerrainCoordinator.CompletedSection>
+            priorityPendingUploads = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<TerrainCoordinator.CompletedSection> syncPendingUploads =
             new ConcurrentLinkedQueue<>();
     private volatile EpochTracker currentTracker = new EpochTracker(0L);
@@ -106,8 +105,9 @@ final class SectionUploadQueues {
     }
 
     boolean isSectionTracked(int sectionX, int sectionY, int sectionZ) {
-        AtomicInteger count = currentTracker.trackedCounts.get(
-                new TerrainCoordinator.SectionCoordKey(sectionX, sectionY, sectionZ));
+        AtomicInteger count =
+                currentTracker.trackedCounts.get(
+                        new TerrainCoordinator.SectionCoordKey(sectionX, sectionY, sectionZ));
         return count != null && count.get() > 0;
     }
 
@@ -133,7 +133,8 @@ final class SectionUploadQueues {
     }
 
     private static long mixedColumnKey(int cx, int cz) {
-        // Bijective SplitMix64 on packed column key eliminates diagonal cx == cz XOR-hash treeification in CHM.
+        // Bijective SplitMix64 on packed column key eliminates diagonal cx == cz XOR-hash
+        // treeification in CHM.
         long z = PackedNodeKey.columnKey(0, cx, cz);
         z = (z ^ (z >>> 30)) * 0xbf58476d1ce4e5b9L;
         z = (z ^ (z >>> 27)) * 0x94d049bb133111ebL;
@@ -216,7 +217,11 @@ final class SectionUploadQueues {
                 return null;
             }
             syncPendingUploadCount.decrementAndGet();
-            decrementTracked(syncItem.epoch(), syncItem.sectionX(), syncItem.sectionY(), syncItem.sectionZ());
+            decrementTracked(
+                    syncItem.epoch(),
+                    syncItem.sectionX(),
+                    syncItem.sectionY(),
+                    syncItem.sectionZ());
             if (syncItem.epoch() == currentEpoch
                     && isCurrentSectionSeq(
                             currentEpoch,
@@ -248,9 +253,7 @@ final class SectionUploadQueues {
     }
 
     TerrainCoordinator.CompletedSection pollBackgroundUpload(
-            long currentEpoch,
-            CameraSectionPriorityQueue priorityQueue
-    ) {
+            long currentEpoch, CameraSectionPriorityQueue priorityQueue) {
         while (true) {
             TerrainCoordinator.CompletedSection item = pendingUploads.poll();
             if (item == null) {
@@ -295,10 +298,14 @@ final class SectionUploadQueues {
         EpochTracker tracker = currentTracker;
         tracker.latestSeqByColumn.remove(mixedColumnKey(chunkX, chunkZ));
         priorityQueue.removeChunkColumn(
-                chunkX, chunkZ, q -> decrementTracked(q.epoch(), q.sectionX(), q.sectionY(), q.sectionZ()));
+                chunkX,
+                chunkZ,
+                q -> decrementTracked(q.epoch(), q.sectionX(), q.sectionY(), q.sectionZ()));
         purgeColumnFromQueue(syncPendingUploads, syncPendingUploadCount, null, chunkX, chunkZ);
-        purgeColumnFromQueue(priorityPendingUploads, priorityPendingUploadCount, null, chunkX, chunkZ);
-        purgeColumnFromQueue(pendingUploads, pendingUploadCount, pendingUploadBytes, chunkX, chunkZ);
+        purgeColumnFromQueue(
+                priorityPendingUploads, priorityPendingUploadCount, null, chunkX, chunkZ);
+        purgeColumnFromQueue(
+                pendingUploads, pendingUploadCount, pendingUploadBytes, chunkX, chunkZ);
     }
 
     void clearAllOnClose(long closedEpoch, CameraSectionPriorityQueue priorityQueue) {
@@ -318,7 +325,9 @@ final class SectionUploadQueues {
     }
 
     int totalPendingUploadCount() {
-        return pendingUploadCount.get() + priorityPendingUploadCount.get() + syncPendingUploadCount.get();
+        return pendingUploadCount.get()
+                + priorityPendingUploadCount.get()
+                + syncPendingUploadCount.get();
     }
 
     long pendingUploadBytes() {
@@ -330,8 +339,7 @@ final class SectionUploadQueues {
             AtomicInteger countCounter,
             AtomicLong bytesCounter,
             int chunkX,
-            int chunkZ
-    ) {
+            int chunkZ) {
         var it = queue.iterator();
         while (it.hasNext()) {
             TerrainCoordinator.CompletedSection item = it.next();

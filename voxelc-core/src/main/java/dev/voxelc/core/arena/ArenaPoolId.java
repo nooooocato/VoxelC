@@ -1,13 +1,12 @@
 package dev.voxelc.core.arena;
 
 import dev.voxelc.core.layout.DynamicAnimFrameLayout;
-import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.schema.layout.SectionMetaLayout;
-
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -16,8 +15,8 @@ import java.util.Map;
  * Persistent device-local VMA Arena GPU buffer pools (Spec Section 2.8, U2b sidecar-free).
  *
  * <p>Each pool declares both its {@code std430} element byte stride and its canonical shader
- * descriptor binding name so {@code VulkanFrameDescriptorBinder} resolves pool SSBOs from a
- * single source of truth.
+ * descriptor binding name so {@code VulkanFrameDescriptorBinder} resolves pool SSBOs from a single
+ * source of truth.
  */
 public enum ArenaPoolId {
     /** Stream 0 greedy-meshed voxel quads (8B each). */
@@ -51,19 +50,23 @@ public enum ArenaPoolId {
         this.shaderBindingName = shaderBindingName;
     }
 
-    /** @return byte stride of one element in this pool. */
+    /**
+     * @return byte stride of one element in this pool.
+     */
     public int elementByteSize() {
         return elementByteSize;
     }
 
-    /** @return canonical {@code DescriptorPlan} SSBO binding name for this pool. */
+    /**
+     * @return canonical {@code DescriptorPlan} SSBO binding name for this pool.
+     */
     public String shaderBindingName() {
         return shaderBindingName;
     }
 
     /**
-     * Resolves an {@link ArenaPoolId} from its canonical {@code DescriptorPlan} binding name,
-     * or returns {@code null} if {@code name} does not correspond to a VMA arena pool.
+     * Resolves an {@link ArenaPoolId} from its canonical {@code DescriptorPlan} binding name, or
+     * returns {@code null} if {@code name} does not correspond to a VMA arena pool.
      */
     public static ArenaPoolId fromShaderBindingName(String name) {
         return name != null ? BY_BINDING_NAME.get(name) : null;

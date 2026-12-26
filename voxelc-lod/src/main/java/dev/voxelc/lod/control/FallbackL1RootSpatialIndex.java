@@ -6,8 +6,8 @@ import java.util.Arrays;
 
 /**
  * Zero-boxing hierarchical spatial index over rootless fallback {@code L1_2M} ({@code shift=0})
- * roots, replacing {@code O(rootCount)} linear root scans in {@link CutSetTreeQueries} with
- * {@code O(1)} {@code L2}/{@code L3}/{@code L4} cell lookups.
+ * roots, replacing {@code O(rootCount)} linear root scans in {@link CutSetTreeQueries} with {@code
+ * O(1)} {@code L2}/{@code L3}/{@code L4} cell lookups.
  */
 final class FallbackL1RootSpatialIndex {
 
@@ -86,8 +86,10 @@ final class FallbackL1RootSpatialIndex {
                 return false;
             }
             PyramidResidencyCache.NodeEntry e = cache.entry(exactTiered);
-            return e != null && e.parentTieredKey == PyramidResidencyCache.NO_PARENT
-                    && e.nodeShift == 0 && e.tier == ResidencyTier.L1_2M;
+            return e != null
+                    && e.parentTieredKey == PyramidResidencyCache.NO_PARENT
+                    && e.nodeShift == 0
+                    && e.tier == ResidencyTier.L1_2M;
         }
         if (shift == 1) {
             long l2Key = PackedNodeKey.fromSection(L2_SHIFT, x0, y0, z0);
@@ -152,8 +154,10 @@ final class FallbackL1RootSpatialIndex {
                 return;
             }
             PyramidResidencyCache.NodeEntry e = cache.entry(exactTiered);
-            if (e != null && e.parentTieredKey == PyramidResidencyCache.NO_PARENT
-                    && e.nodeShift == 0 && e.tier == ResidencyTier.L1_2M) {
+            if (e != null
+                    && e.parentTieredKey == PyramidResidencyCache.NO_PARENT
+                    && e.nodeShift == 0
+                    && e.tier == ResidencyTier.L1_2M) {
                 CutSetTreeQueries.collectNonRetiredDescendants(exactTiered, cache, retireSet, out);
                 out.add(exactTiered);
             }
@@ -161,7 +165,8 @@ final class FallbackL1RootSpatialIndex {
         }
         if (shift == 1) {
             long l2Key = PackedNodeKey.fromSection(L2_SHIFT, x0, y0, z0);
-            l2Buckets.collectNonRetiredInSubBox(l2Key, x0, y0, z0, 2, cache, retireSet, retireEmpty, out);
+            l2Buckets.collectNonRetiredInSubBox(
+                    l2Key, x0, y0, z0, 2, cache, retireSet, retireEmpty, out);
             return;
         }
         if (shift == L2_SHIFT) {
@@ -214,7 +219,8 @@ final class FallbackL1RootSpatialIndex {
             for (int dy = 0; dy < 16; dy += 8) {
                 for (int dz = 0; dz < 16; dz += 8) {
                     long l3Key = PackedNodeKey.fromSection(L3_SHIFT, x0 + dx, y0 + dy, z0 + dz);
-                    if (l3Counts.get(l3Key) > 0 && hasNonRetiredInL3(x0 + dx, y0 + dy, z0 + dz, retireSet)) {
+                    if (l3Counts.get(l3Key) > 0
+                            && hasNonRetiredInL3(x0 + dx, y0 + dy, z0 + dz, retireSet)) {
                         return true;
                     }
                 }
@@ -224,8 +230,13 @@ final class FallbackL1RootSpatialIndex {
     }
 
     private void collectNonRetiredInL3(
-            int x0, int y0, int z0, PyramidResidencyCache cache,
-            PrimitiveLongHashSet retireSet, boolean retireEmpty, PrimitiveLongList out) {
+            int x0,
+            int y0,
+            int z0,
+            PyramidResidencyCache cache,
+            PrimitiveLongHashSet retireSet,
+            boolean retireEmpty,
+            PrimitiveLongList out) {
         for (int dx = 0; dx < 8; dx += 4) {
             for (int dy = 0; dy < 8; dy += 4) {
                 for (int dz = 0; dz < 8; dz += 4) {
@@ -237,21 +248,30 @@ final class FallbackL1RootSpatialIndex {
     }
 
     private void collectNonRetiredInL4(
-            int x0, int y0, int z0, PyramidResidencyCache cache,
-            PrimitiveLongHashSet retireSet, boolean retireEmpty, PrimitiveLongList out) {
+            int x0,
+            int y0,
+            int z0,
+            PyramidResidencyCache cache,
+            PrimitiveLongHashSet retireSet,
+            boolean retireEmpty,
+            PrimitiveLongList out) {
         for (int dx = 0; dx < 16; dx += 8) {
             for (int dy = 0; dy < 16; dy += 8) {
                 for (int dz = 0; dz < 16; dz += 8) {
                     long l3Key = PackedNodeKey.fromSection(L3_SHIFT, x0 + dx, y0 + dy, z0 + dz);
                     if (l3Counts.get(l3Key) > 0) {
-                        collectNonRetiredInL3(x0 + dx, y0 + dy, z0 + dz, cache, retireSet, retireEmpty, out);
+                        collectNonRetiredInL3(
+                                x0 + dx, y0 + dy, z0 + dz, cache, retireSet, retireEmpty, out);
                     }
                 }
             }
         }
     }
 
-    /** Zero-boxing open-addressed {@code long -> positive int} counter map with backward-shift delete. */
+    /**
+     * Zero-boxing open-addressed {@code long -> positive int} counter map with backward-shift
+     * delete.
+     */
     static final class PrimitiveLongCountMap {
         private long[] keys = new long[64];
         private int[] counts = new int[64];
@@ -362,7 +382,10 @@ final class FallbackL1RootSpatialIndex {
         }
     }
 
-    /** Zero-boxing open-addressed {@code l2Key -> compact long[]} bucket map (<= 64 keys per L2 cell). */
+    /**
+     * Zero-boxing open-addressed {@code l2Key -> compact long[]} bucket map (<= 64 keys per L2
+     * cell).
+     */
     private static final class L2BucketMap {
         private long[] keys = new long[64];
         private long[][] buckets = new long[64][];
@@ -466,8 +489,13 @@ final class FallbackL1RootSpatialIndex {
         }
 
         boolean hasNonRetiredInSubBox(
-                long l2Key, int x0, int y0, int z0, int ext,
-                PrimitiveLongHashSet retireSet, boolean retireEmpty) {
+                long l2Key,
+                int x0,
+                int y0,
+                int z0,
+                int ext,
+                PrimitiveLongHashSet retireSet,
+                boolean retireEmpty) {
             int slot = findSlot(l2Key);
             if (slot < 0) {
                 return false;
@@ -481,7 +509,12 @@ final class FallbackL1RootSpatialIndex {
                 int rx = PackedNodeKey.originSectionX(k);
                 int ry = PackedNodeKey.originSectionY(k);
                 int rz = PackedNodeKey.originSectionZ(k);
-                if (rx >= x0 && rx < x0 + ext && ry >= y0 && ry < y0 + ext && rz >= z0 && rz < z0 + ext) {
+                if (rx >= x0
+                        && rx < x0 + ext
+                        && ry >= y0
+                        && ry < y0 + ext
+                        && rz >= z0
+                        && rz < z0 + ext) {
                     return true;
                 }
             }
@@ -489,8 +522,11 @@ final class FallbackL1RootSpatialIndex {
         }
 
         void collectNonRetired(
-                long l2Key, PyramidResidencyCache cache,
-                PrimitiveLongHashSet retireSet, boolean retireEmpty, PrimitiveLongList out) {
+                long l2Key,
+                PyramidResidencyCache cache,
+                PrimitiveLongHashSet retireSet,
+                boolean retireEmpty,
+                PrimitiveLongList out) {
             int slot = findSlot(l2Key);
             if (slot < 0) {
                 return;
@@ -506,8 +542,15 @@ final class FallbackL1RootSpatialIndex {
         }
 
         void collectNonRetiredInSubBox(
-                long l2Key, int x0, int y0, int z0, int ext, PyramidResidencyCache cache,
-                PrimitiveLongHashSet retireSet, boolean retireEmpty, PrimitiveLongList out) {
+                long l2Key,
+                int x0,
+                int y0,
+                int z0,
+                int ext,
+                PyramidResidencyCache cache,
+                PrimitiveLongHashSet retireSet,
+                boolean retireEmpty,
+                PrimitiveLongList out) {
             int slot = findSlot(l2Key);
             if (slot < 0) {
                 return;
@@ -521,7 +564,12 @@ final class FallbackL1RootSpatialIndex {
                 int rx = PackedNodeKey.originSectionX(k);
                 int ry = PackedNodeKey.originSectionY(k);
                 int rz = PackedNodeKey.originSectionZ(k);
-                if (rx >= x0 && rx < x0 + ext && ry >= y0 && ry < y0 + ext && rz >= z0 && rz < z0 + ext) {
+                if (rx >= x0
+                        && rx < x0 + ext
+                        && ry >= y0
+                        && ry < y0 + ext
+                        && rz >= z0
+                        && rz < z0 + ext) {
                     CutSetTreeQueries.collectNonRetiredDescendants(k, cache, retireSet, out);
                     out.add(k);
                 }

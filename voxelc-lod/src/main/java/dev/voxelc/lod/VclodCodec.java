@@ -15,33 +15,39 @@ import java.util.zip.CRC32;
  * Pure-Java binary v3 codec for {@code .vclod} Clipmap LOD region payloads ({@code FR-5}).
  *
  * <p>Emits and parses raw uncompressed v3 palette + section payloads and 28-byte CRC32-checked
- * headers with zero pure-Java LZ4 loops and zero {@code java.nio.file.Files} I/O in
- * {@code voxelc-core}. Block compression ({@code lz4-java}) and physical persistence live strictly
- * at the {@code voxelc-adapter} I/O edge in {@code VclodRegionDiskCache}.
+ * headers with zero pure-Java LZ4 loops and zero {@code java.nio.file.Files} I/O in {@code
+ * voxelc-core}. Block compression ({@code lz4-java}) and physical persistence live strictly at the
+ * {@code voxelc-adapter} I/O edge in {@code VclodRegionDiskCache}.
  */
 public final class VclodCodec {
 
     /** 4-byte ASCII magic header {@code "VCLD"}. */
     public static final int MAGIC = 0x56434C44;
 
-    /** Current binary schema version (v4: stable palette, pack hash, and zero-ABI per-face macro lighting). */
+    /**
+     * Current binary schema version (v4: stable palette, pack hash, and zero-ABI per-face macro
+     * lighting).
+     */
     public static final int FORMAT_VERSION = 4;
 
     /**
      * Geometry/optical ABI salt folded into the runtime cache hash so pre-L-2 {@code .vclod5}
-     * archives soft-serve {@code STALE_OPTICAL_POLICY} and rebake cleanly onto {@code BakeDictionary} v3.
+     * archives soft-serve {@code STALE_OPTICAL_POLICY} and rebake cleanly onto {@code
+     * BakeDictionary} v3.
      */
     public static final long MACRO_GEOMETRY_ABI_SALT = 0x56434C44_3434_000BL;
 
-    /** Header byte size: magic(4) + version(4) + packHash(8) + entryCount(4) + rawLen(4) + crc32(4) = 28 bytes. */
+    /**
+     * Header byte size: magic(4) + version(4) + packHash(8) + entryCount(4) + rawLen(4) + crc32(4)
+     * = 28 bytes.
+     */
     public static final int HEADER_BYTES = 28;
 
     private static final int ENTRY_HEADER_BYTES = 20;
     private static final int MAX_DECODED_BYTES = 64 * 1024 * 1024;
     private static final int MAX_PALETTE_ENTRIES = 65_535;
 
-    private VclodCodec() {
-    }
+    private VclodCodec() {}
 
     /** Grow-only reusable byte buffer for single-I/O-thread zero-churn v3 encoding. */
     public static final class ReusableByteBuffer {
@@ -68,8 +74,7 @@ public final class VclodCodec {
     }
 
     /** Parsed and validated 28-byte {@code .vclod} v3 archive header. */
-    public record ArchiveHeader(long resourcePackHash, int entryCount, int rawLen, int crc32) {
-    }
+    public record ArchiveHeader(long resourcePackHash, int entryCount, int rawLen, int crc32) {}
 
     /** Stable cross-session material identity replacing ephemeral runtime {@code materialId}s. */
     public record MaterialKey(String spriteKey, byte faceRole) {
@@ -84,13 +89,19 @@ public final class VclodCodec {
         }
     }
 
-    /** Translates a live runtime {@code materialId} to a stable {@link MaterialKey} during v3 encoding. */
+    /**
+     * Translates a live runtime {@code materialId} to a stable {@link MaterialKey} during v3
+     * encoding.
+     */
     @FunctionalInterface
     public interface MaterialKeyLookup {
         MaterialKey keyForMaterialId(int materialId);
     }
 
-    /** Resolves a stable {@link MaterialKey} back into the current session's runtime {@code materialId} ({@code -1} if missing). */
+    /**
+     * Resolves a stable {@link MaterialKey} back into the current session's runtime {@code
+     * materialId} ({@code -1} if missing).
+     */
     @FunctionalInterface
     public interface MaterialIdResolver {
         int resolveMaterialId(MaterialKey key);
@@ -98,22 +109,26 @@ public final class VclodCodec {
 
     /** Default identity lookup for pure codec tests using synthetic {@code "mat:<id>"} keys. */
     public static final MaterialKeyLookup IDENTITY_KEY_LOOKUP =
-            id -> id == 0 ? MaterialKey.SENTINEL : new MaterialKey("mat:" + id, MaterialKey.ROLE_TOP);
+            id ->
+                    id == 0
+                            ? MaterialKey.SENTINEL
+                            : new MaterialKey("mat:" + id, MaterialKey.ROLE_TOP);
 
     /** Default identity resolver pairing with {@link #IDENTITY_KEY_LOOKUP}. */
-    public static final MaterialIdResolver IDENTITY_ID_RESOLVER = key -> {
-        if (key == null || key.spriteKey().isEmpty()) {
-            return 0;
-        }
-        if (key.spriteKey().startsWith("mat:")) {
-            try {
-                return Integer.parseInt(key.spriteKey().substring(4)) & 0xFFFF;
-            } catch (NumberFormatException _) {
+    public static final MaterialIdResolver IDENTITY_ID_RESOLVER =
+            key -> {
+                if (key == null || key.spriteKey().isEmpty()) {
+                    return 0;
+                }
+                if (key.spriteKey().startsWith("mat:")) {
+                    try {
+                        return Integer.parseInt(key.spriteKey().substring(4)) & 0xFFFF;
+                    } catch (NumberFormatException _) {
+                        return -1;
+                    }
+                }
                 return -1;
-            }
-        }
-        return -1;
-    };
+            };
 
     /** Single cached Clipmap LOD section payload inside a {@code .vclod} region archive. */
     public record RegionEntry(
@@ -126,8 +141,7 @@ public final class VclodCodec {
             int[] macroCards16,
             byte octantFullOpaque8,
             byte[] volumetricSidecar,
-            boolean fine1m
-    ) {
+            boolean fine1m) {
         private static final byte[] EMPTY_BYTES = new byte[0];
 
         public RegionEntry {
@@ -147,8 +161,17 @@ public final class VclodCodec {
                 int[] macroCards16,
                 byte octantFullOpaque8,
                 byte[] volumetricSidecar) {
-            this(sectionKey, lodLevel, visibilityMask, uniformLight, packedVoxelQuads,
-                    biomePalette, macroCards16, octantFullOpaque8, volumetricSidecar, false);
+            this(
+                    sectionKey,
+                    lodLevel,
+                    visibilityMask,
+                    uniformLight,
+                    packedVoxelQuads,
+                    biomePalette,
+                    macroCards16,
+                    octantFullOpaque8,
+                    volumetricSidecar,
+                    false);
         }
 
         public RegionEntry(
@@ -160,8 +183,16 @@ public final class VclodCodec {
                 int[] biomePalette,
                 int[] macroCards16,
                 byte octantFullOpaque8) {
-            this(sectionKey, lodLevel, visibilityMask, uniformLight, packedVoxelQuads,
-                    biomePalette, macroCards16, octantFullOpaque8, EMPTY_BYTES);
+            this(
+                    sectionKey,
+                    lodLevel,
+                    visibilityMask,
+                    uniformLight,
+                    packedVoxelQuads,
+                    biomePalette,
+                    macroCards16,
+                    octantFullOpaque8,
+                    EMPTY_BYTES);
         }
 
         public RegionEntry(
@@ -172,8 +203,16 @@ public final class VclodCodec {
                 int[] packedVoxelQuads,
                 int[] biomePalette,
                 int[] macroCards16) {
-            this(sectionKey, lodLevel, visibilityMask, uniformLight, packedVoxelQuads,
-                    biomePalette, macroCards16, (byte) 0, EMPTY_BYTES);
+            this(
+                    sectionKey,
+                    lodLevel,
+                    visibilityMask,
+                    uniformLight,
+                    packedVoxelQuads,
+                    biomePalette,
+                    macroCards16,
+                    (byte) 0,
+                    EMPTY_BYTES);
         }
 
         public RegionEntry(
@@ -183,16 +222,31 @@ public final class VclodCodec {
                 byte uniformLight,
                 int[] packedVoxelQuads,
                 int[] biomePalette) {
-            this(sectionKey, lodLevel, visibilityMask, uniformLight, packedVoxelQuads,
-                    biomePalette, new int[0], (byte) 0, EMPTY_BYTES);
+            this(
+                    sectionKey,
+                    lodLevel,
+                    visibilityMask,
+                    uniformLight,
+                    packedVoxelQuads,
+                    biomePalette,
+                    new int[0],
+                    (byte) 0,
+                    EMPTY_BYTES);
         }
 
-        /** Returns {@code true} iff this entry is air/empty with zero opaque octants (demolished tombstone). */
+        /**
+         * Returns {@code true} iff this entry is air/empty with zero opaque octants (demolished
+         * tombstone).
+         */
         public boolean isTombstone() {
-            return packedVoxelQuads.length == 0 && macroCards16.length == 0 && octantFullOpaque8 == 0;
+            return packedVoxelQuads.length == 0
+                    && macroCards16.length == 0
+                    && octantFullOpaque8 == 0;
         }
 
-        /** Returns {@code true} iff all persisted payload fields match {@code other} bit-for-bit. */
+        /**
+         * Returns {@code true} iff all persisted payload fields match {@code other} bit-for-bit.
+         */
         public boolean contentEquals(RegionEntry other) {
             if (other == this) {
                 return true;
@@ -211,17 +265,20 @@ public final class VclodCodec {
         }
 
         public int rawByteEstimate() {
-            return ENTRY_HEADER_BYTES + packedVoxelQuads.length * 4
-                    + biomePalette.length * 4 + macroCards16.length * 4 + volumetricSidecar.length;
+            return ENTRY_HEADER_BYTES
+                    + packedVoxelQuads.length * 4
+                    + biomePalette.length * 4
+                    + macroCards16.length * 4
+                    + volumetricSidecar.length;
         }
     }
 
-    /** Encodes raw uncompressed v3 palette + entries directly into {@code outBuf}, returning {@code rawLen}. */
+    /**
+     * Encodes raw uncompressed v3 palette + entries directly into {@code outBuf}, returning {@code
+     * rawLen}.
+     */
     public static int encodeRawPayload(
-            List<RegionEntry> entries,
-            MaterialKeyLookup keyLookup,
-            ReusableByteBuffer outBuf
-    ) {
+            List<RegionEntry> entries, MaterialKeyLookup keyLookup, ReusableByteBuffer outBuf) {
         Objects.requireNonNull(entries, "entries");
         Objects.requireNonNull(outBuf, "outBuf");
         MaterialKeyLookup lookup = keyLookup != null ? keyLookup : IDENTITY_KEY_LOOKUP;
@@ -251,7 +308,8 @@ public final class VclodCodec {
                         palIdx = existing;
                     } else {
                         if (palette.size() >= MAX_PALETTE_ENTRIES) {
-                            throw new IllegalArgumentException(".vclod v3 material palette overflow");
+                            throw new IllegalArgumentException(
+                                    ".vclod v3 material palette overflow");
                         }
                         palIdx = palette.size();
                         palette.add(mk);
@@ -264,9 +322,10 @@ public final class VclodCodec {
                 remapped[srcQuads.length - 1] = srcQuads[srcQuads.length - 1];
             }
             remappedQuadsList.add(remapped);
-            entriesRawBytes += ENTRY_HEADER_BYTES
-                    + (long) remapped.length * 4L
-                    + (long) e.biomePalette().length * 4L;
+            entriesRawBytes +=
+                    ENTRY_HEADER_BYTES
+                            + (long) remapped.length * 4L
+                            + (long) e.biomePalette().length * 4L;
         }
 
         byte[][] encodedKeys = new byte[palette.size()][];
@@ -274,7 +333,8 @@ public final class VclodCodec {
         for (int p = 0; p < palette.size(); p++) {
             byte[] utf8 = palette.get(p).spriteKey().getBytes(StandardCharsets.UTF_8);
             if (utf8.length > 0xFFFF) {
-                throw new IllegalArgumentException("Sprite key too long for .vclod v3: " + utf8.length);
+                throw new IllegalArgumentException(
+                        "Sprite key too long for .vclod v3: " + utf8.length);
             }
             encodedKeys[p] = utf8;
             paletteBytes += 2L + utf8.length + 1L;
@@ -282,7 +342,8 @@ public final class VclodCodec {
 
         long rawSizeLong = paletteBytes + entriesRawBytes;
         if (rawSizeLong > MAX_DECODED_BYTES) {
-            throw new IllegalArgumentException(".vclod region exceeds 64 MiB limit: " + rawSizeLong);
+            throw new IllegalArgumentException(
+                    ".vclod region exceeds 64 MiB limit: " + rawSizeLong);
         }
         int rawLen = (int) rawSizeLong;
         byte[] dst = outBuf.ensureCapacity(rawLen);
@@ -326,11 +387,13 @@ public final class VclodCodec {
     }
 
     /** Parses and validates the 28-byte {@code .vclod} v3 archive header. */
-    public static ArchiveHeader parseAndValidateHeader(byte[] archiveBytes, long expectedResourcePackHash) {
+    public static ArchiveHeader parseAndValidateHeader(
+            byte[] archiveBytes, long expectedResourcePackHash) {
         if (archiveBytes == null || archiveBytes.length < HEADER_BYTES) {
             throw new IllegalArgumentException("Truncated .vclod archive");
         }
-        ByteBuffer in = ByteBuffer.wrap(archiveBytes, 0, HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer in =
+                ByteBuffer.wrap(archiveBytes, 0, HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
         int magic = in.getInt();
         int version = in.getInt();
         long storedPackHash = in.getLong();
@@ -338,27 +401,41 @@ public final class VclodCodec {
         int rawLen = in.getInt();
         int expectedCrc = in.getInt();
         if (magic != MAGIC) {
-            throw new IllegalArgumentException("Invalid .vclod magic: 0x" + Integer.toHexString(magic));
+            throw new IllegalArgumentException(
+                    "Invalid .vclod magic: 0x" + Integer.toHexString(magic));
         }
         if (version != FORMAT_VERSION) {
             throw new IllegalArgumentException("Unsupported .vclod version: " + version);
         }
         if (expectedResourcePackHash != 0L && storedPackHash != expectedResourcePackHash) {
-            throw new IllegalArgumentException("Stale .vclod resourcePackHash mismatch: stored=0x"
-                    + Long.toHexString(storedPackHash) + " expected=0x" + Long.toHexString(expectedResourcePackHash));
+            throw new IllegalArgumentException(
+                    "Stale .vclod resourcePackHash mismatch: stored=0x"
+                            + Long.toHexString(storedPackHash)
+                            + " expected=0x"
+                            + Long.toHexString(expectedResourcePackHash));
         }
-        if (entryCount < 0 || rawLen < 4 || rawLen > MAX_DECODED_BYTES
+        if (entryCount < 0
+                || rawLen < 4
+                || rawLen > MAX_DECODED_BYTES
                 || (long) entryCount * ENTRY_HEADER_BYTES > rawLen) {
             throw new IllegalArgumentException("Invalid .vclod header counts");
         }
         return new ArchiveHeader(storedPackHash, entryCount, rawLen, expectedCrc);
     }
 
-    /** Decodes raw uncompressed v3 palette + entries from {@code rawBytes[rawOffset..rawOffset+rawLen)}. */
+    /**
+     * Decodes raw uncompressed v3 palette + entries from {@code
+     * rawBytes[rawOffset..rawOffset+rawLen)}.
+     */
     public static List<RegionEntry> decodeRawPayload(
-            byte[] rawBytes, int rawOffset, int rawLen, int entryCount, MaterialIdResolver idResolver) {
+            byte[] rawBytes,
+            int rawOffset,
+            int rawLen,
+            int entryCount,
+            MaterialIdResolver idResolver) {
         MaterialIdResolver resolver = idResolver != null ? idResolver : IDENTITY_ID_RESOLVER;
-        ByteBuffer buf = ByteBuffer.wrap(rawBytes, rawOffset, rawLen).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer buf =
+                ByteBuffer.wrap(rawBytes, rawOffset, rawLen).order(ByteOrder.LITTLE_ENDIAN);
         int paletteCount = buf.getInt();
         if (paletteCount <= 0 || paletteCount > MAX_PALETTE_ENTRIES) {
             throw new IllegalArgumentException("Invalid .vclod v3 palette count: " + paletteCount);
@@ -410,7 +487,8 @@ public final class VclodCodec {
                 int w1 = quads[q + 1];
                 int palIdx = w1 & 0xFFFF;
                 if (palIdx >= paletteCount) {
-                    throw new IllegalArgumentException("Out-of-range .vclod v3 palette index: " + palIdx);
+                    throw new IllegalArgumentException(
+                            "Out-of-range .vclod v3 palette index: " + palIdx);
                 }
                 quads[q + 1] = (w1 & 0xFFFF0000) | (liveMatIds[palIdx] & 0xFFFF);
             }
@@ -423,7 +501,10 @@ public final class VclodCodec {
         return result;
     }
 
-    /** Convenience pure-memory v3 raw encoder using {@code resourcePackHash = 0L} and synthetic identity keys. */
+    /**
+     * Convenience pure-memory v3 raw encoder using {@code resourcePackHash = 0L} and synthetic
+     * identity keys.
+     */
     public static byte[] encodeRegion(List<RegionEntry> entries) {
         return encodeRegion(entries, 0L, IDENTITY_KEY_LOOKUP);
     }
@@ -440,12 +521,17 @@ public final class VclodCodec {
         return out;
     }
 
-    /** Convenience raw v3 decoder skipping pack-hash enforcement and using synthetic identity keys. */
+    /**
+     * Convenience raw v3 decoder skipping pack-hash enforcement and using synthetic identity keys.
+     */
     public static List<RegionEntry> decodeRegion(byte[] archiveBytes) {
         return decodeRegion(archiveBytes, 0L, IDENTITY_ID_RESOLVER);
     }
 
-    /** Decodes a raw (uncompressed) v3 archive, verifying header, packHash, length, and intrinsic CRC32. */
+    /**
+     * Decodes a raw (uncompressed) v3 archive, verifying header, packHash, length, and intrinsic
+     * CRC32.
+     */
     public static List<RegionEntry> decodeRegion(
             byte[] archiveBytes, long expectedResourcePackHash, MaterialIdResolver idResolver) {
         ArchiveHeader hdr = parseAndValidateHeader(archiveBytes, expectedResourcePackHash);
@@ -455,10 +541,13 @@ public final class VclodCodec {
         if (contentCrc32(archiveBytes, HEADER_BYTES, hdr.rawLen()) != hdr.crc32()) {
             throw new IllegalArgumentException(".vclod CRC32 mismatch");
         }
-        return decodeRawPayload(archiveBytes, HEADER_BYTES, hdr.rawLen(), hdr.entryCount(), idResolver);
+        return decodeRawPayload(
+                archiveBytes, HEADER_BYTES, hdr.rawLen(), hdr.entryCount(), idResolver);
     }
 
-    /** Computes an intrinsic hardware-accelerated CRC32 over {@code data[offset..offset+length)}. */
+    /**
+     * Computes an intrinsic hardware-accelerated CRC32 over {@code data[offset..offset+length)}.
+     */
     public static int contentCrc32(byte[] data, int offset, int length) {
         CRC32 crc = new CRC32();
         crc.update(data, offset, length);

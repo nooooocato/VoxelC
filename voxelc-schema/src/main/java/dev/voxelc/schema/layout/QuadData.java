@@ -7,24 +7,25 @@ import java.util.Objects;
  * Stream 0 greedy-meshed voxel quad ({@code QuadData}, 8 bytes, {@code uvec2}, 8-byte aligned)
  * matching Spec Section 2.2.
  *
- * @param x              section-local X in {@code [0, 15]}
- * @param y              section-local Y in {@code [0, 15]}
- * @param z              section-local Z in {@code [0, 15]}
- * @param width          quad U-extent in {@code [1, 16]} (stored as {@code width - 1})
- * @param height         quad V-extent in {@code [1, 16]} (stored as {@code height - 1})
- * @param direction      canonical face direction ({@code 0..5})
- * @param ao0            CCW corner 0 {@code (0, 0)} AO in {@code [0, 3]}
- * @param ao1            CCW corner 1 {@code (1, 0)} AO in {@code [0, 3]}
- * @param ao2            CCW corner 2 {@code (1, 1)} AO in {@code [0, 3]}
- * @param ao3            CCW corner 3 {@code (0, 1)} AO in {@code [0, 3]}
- * @param biomeTint      whether biome tint lookup is enabled ({@code word0[31]})
- * @param materialId     unsigned 16-bit index into {@code MaterialEntry[]} ({@code 0..65,535})
+ * @param x section-local X in {@code [0, 15]}
+ * @param y section-local Y in {@code [0, 15]}
+ * @param z section-local Z in {@code [0, 15]}
+ * @param width quad U-extent in {@code [1, 16]} (stored as {@code width - 1})
+ * @param height quad V-extent in {@code [1, 16]} (stored as {@code height - 1})
+ * @param direction canonical face direction ({@code 0..5})
+ * @param ao0 CCW corner 0 {@code (0, 0)} AO in {@code [0, 3]}
+ * @param ao1 CCW corner 1 {@code (1, 0)} AO in {@code [0, 3]}
+ * @param ao2 CCW corner 2 {@code (1, 1)} AO in {@code [0, 3]}
+ * @param ao3 CCW corner 3 {@code (0, 1)} AO in {@code [0, 3]}
+ * @param biomeTint whether biome tint lookup is enabled ({@code word0[31]})
+ * @param materialId unsigned 16-bit index into {@code MaterialEntry[]} ({@code 0..65,535})
  * @param centerOccluded contact shadow flag ({@code word1[16]})
- * @param biomeColorIdx  unsigned 8-bit index into section {@code BiomePalette} ({@code 0..255})
- * @param floraSplat     whether {@code +Y} far/top-down surface flora-splat blending is enabled ({@code word1[17]})
- * @param topDrop4       4-bit sub-cell top-face drop for {@code LOD >= 1} ({@code word1[21:18]}:
- *                       {@code [20:18] topDrop3 ∈ [0..7]}, {@code [21] fluidInset -0.125m})
- * @param porosityAo2    2-bit macro canopy porosity AO for {@code LOD >= 1} ({@code word1[23:22]})
+ * @param biomeColorIdx unsigned 8-bit index into section {@code BiomePalette} ({@code 0..255})
+ * @param floraSplat whether {@code +Y} far/top-down surface flora-splat blending is enabled ({@code
+ *     word1[17]})
+ * @param topDrop4 4-bit sub-cell top-face drop for {@code LOD >= 1} ({@code word1[21:18]}: {@code
+ *     [20:18] topDrop3 ∈ [0..7]}, {@code [21] fluidInset -0.125m})
+ * @param porosityAo2 2-bit macro canopy porosity AO for {@code LOD >= 1} ({@code word1[23:22]})
  */
 public record QuadData(
         int x,
@@ -43,38 +44,65 @@ public record QuadData(
         int biomeColorIdx,
         boolean floraSplat,
         int topDrop4,
-        int porosityAo2
-) {
+        int porosityAo2) {
 
     /** Size in bytes of one {@code QuadData} struct ({@code uvec2}). */
     public static final int BYTE_SIZE = 8;
+
     /** Alignment in bytes of {@code QuadData}. */
     public static final int ALIGNMENT = 8;
+
     /** Byte offset of {@code word0}. */
     public static final int OFFSET_WORD0 = 0;
+
     /** Byte offset of {@code word1}. */
     public static final int OFFSET_WORD1 = 4;
 
     /** {@code word0} bit 31: enables biome tint lookup. */
     public static final int FLAG_BIOME_TINT = 1 << 31;
+
     /** {@code word1} bit 16: center-occluded contact shadow flag ({@code LOD 0}). */
     public static final int FLAG_CENTER_OCCLUDED = 1 << 16;
-    /** {@code word1} bit 16 dual-use on macro quads ({@code LOD >= 1}): applies still-water {@code 0.1121 m} inset. */
+
+    /**
+     * {@code word1} bit 16 dual-use on macro quads ({@code LOD >= 1}): applies still-water {@code
+     * 0.1121 m} inset.
+     */
     public static final int FLAG_MACRO_FLUID_INSET = FLAG_CENTER_OCCLUDED;
+
     /** {@code word1} bit 17: enables far-field / top-down {@code +Y} flora-splat blending. */
     public static final int FLAG_FLORA_SPLAT = 1 << 17;
-    /** {@code word1} bit 17 dual-use on horizontal macro side faces ({@code LOD >= 1}): extends {@code v = 0} section floor downward skirt by 1 macro cell. */
+
+    /**
+     * {@code word1} bit 17 dual-use on horizontal macro side faces ({@code LOD >= 1}): extends
+     * {@code v = 0} section floor downward skirt by 1 macro cell.
+     */
     public static final int FLAG_FLOOR_SKIRT_DOWN = FLAG_FLORA_SPLAT;
-    /** {@code word1[21:18]} shift for 4-bit {@code 16}-step {@code topDrop4} ({@code dropBlocks * (16 / cellDim)} on {@code LOD >= 1}). */
+
+    /**
+     * {@code word1[21:18]} shift for 4-bit {@code 16}-step {@code topDrop4} ({@code dropBlocks *
+     * (16 / cellDim)} on {@code LOD >= 1}).
+     */
     public static final int TOP_DROP4_SHIFT = 18;
+
     /** 4-bit mask for {@code topDrop4}. */
     public static final int TOP_DROP4_MASK = 0xF;
-    /** {@code word1} bit 21: legacy {@code fluidInset} bit inside packed {@code topDrop4}; macro fluid inset now uses {@link #FLAG_MACRO_FLUID_INSET}. */
+
+    /**
+     * {@code word1} bit 21: legacy {@code fluidInset} bit inside packed {@code topDrop4}; macro
+     * fluid inset now uses {@link #FLAG_MACRO_FLUID_INSET}.
+     */
     public static final int FLAG_FLUID_INSET = 1 << 21;
-    /** Exact vertical inset from block top for still water surfaces ({@code 1/9 + 0.001 = 0.1121111 m}). */
+
+    /**
+     * Exact vertical inset from block top for still water surfaces ({@code 1/9 + 0.001 = 0.1121111
+     * m}).
+     */
     public static final float FLUID_SURFACE_INSET_METERS = (1.0f / 9.0f) + 0.001f;
+
     /** {@code word1[23:22]} shift for 2-bit macro canopy porosity AO ({@code LOD >= 1}). */
     public static final int POROSITY_AO2_SHIFT = 22;
+
     /** 2-bit mask for macro canopy {@code porosityAo2}. */
     public static final int POROSITY_AO2_MASK = 0x3;
 
@@ -93,10 +121,24 @@ public record QuadData(
             boolean biomeTint,
             int materialId,
             boolean centerOccluded,
-            int biomeColorIdx
-    ) {
-        this(x, y, z, width, height, direction, ao0, ao1, ao2, ao3,
-                biomeTint, materialId, centerOccluded, biomeColorIdx, false, 0);
+            int biomeColorIdx) {
+        this(
+                x,
+                y,
+                z,
+                width,
+                height,
+                direction,
+                ao0,
+                ao1,
+                ao2,
+                ao3,
+                biomeTint,
+                materialId,
+                centerOccluded,
+                biomeColorIdx,
+                false,
+                0);
     }
 
     /** Convenience constructor defaulting {@code topDrop4 = 0}. */
@@ -115,10 +157,24 @@ public record QuadData(
             int materialId,
             boolean centerOccluded,
             int biomeColorIdx,
-            boolean floraSplat
-    ) {
-        this(x, y, z, width, height, direction, ao0, ao1, ao2, ao3,
-                biomeTint, materialId, centerOccluded, biomeColorIdx, floraSplat, 0);
+            boolean floraSplat) {
+        this(
+                x,
+                y,
+                z,
+                width,
+                height,
+                direction,
+                ao0,
+                ao1,
+                ao2,
+                ao3,
+                biomeTint,
+                materialId,
+                centerOccluded,
+                biomeColorIdx,
+                floraSplat,
+                0);
     }
 
     /** Convenience constructor defaulting {@code porosityAo2 = 0}. */
@@ -138,19 +194,40 @@ public record QuadData(
             boolean centerOccluded,
             int biomeColorIdx,
             boolean floraSplat,
-            int topDrop4
-    ) {
-        this(x, y, z, width, height, direction, ao0, ao1, ao2, ao3,
-                biomeTint, materialId, centerOccluded, biomeColorIdx, floraSplat, topDrop4, 0);
+            int topDrop4) {
+        this(
+                x,
+                y,
+                z,
+                width,
+                height,
+                direction,
+                ao0,
+                ao1,
+                ao2,
+                ao3,
+                biomeTint,
+                materialId,
+                centerOccluded,
+                biomeColorIdx,
+                floraSplat,
+                topDrop4,
+                0);
     }
 
-    /** Packs {@code topDrop3 ∈ [0..7]} and {@code fluidInset} ({@code -0.125m}) into 4-bit {@code topDrop4}. */
+    /**
+     * Packs {@code topDrop3 ∈ [0..7]} and {@code fluidInset} ({@code -0.125m}) into 4-bit {@code
+     * topDrop4}.
+     */
     public static int packTopDrop4(int topDrop3, boolean fluidInset) {
         LayoutBuffers.requireRange("topDrop3", topDrop3, 0, 7);
         return (topDrop3 & 0x7) | (fluidInset ? 0x8 : 0);
     }
 
-    /** Packs integer block drop {@code dropBlocks ∈ [0..cellDim-1]} into uniform 16-step {@code topDrop4} ({@code 0..15}). */
+    /**
+     * Packs integer block drop {@code dropBlocks ∈ [0..cellDim-1]} into uniform 16-step {@code
+     * topDrop4} ({@code 0..15}).
+     */
     public static int packScaledTopDrop4(int dropBlocks, int cellDim) {
         int clampedDim = Math.max(1, cellDim);
         int scale = Math.max(1, 16 / clampedDim);
@@ -158,9 +235,10 @@ public record QuadData(
     }
 
     /**
-     * Computes exact GPU-matching macro quad top-surface drop in meters (shared SSOT across
-     * {@code PixelXRayAnalyzer} and {@code MacroElevationExtractor}, matching
-     * {@code v2_types.slang#evalQuadTopDropMeters} used by {@code quad_setup}/{@code blit_voxel}/{@code debug_blit}).
+     * Computes exact GPU-matching macro quad top-surface drop in meters (shared SSOT across {@code
+     * PixelXRayAnalyzer} and {@code MacroElevationExtractor}, matching {@code
+     * v2_types.slang#evalQuadTopDropMeters} used by {@code quad_setup}/{@code blit_voxel}/{@code
+     * debug_blit}).
      */
     public static double macroTopDropMeters(
             int sectionLod, boolean fine1mCells, int topDrop4, boolean macroFluidInset) {
@@ -173,9 +251,7 @@ public record QuadData(
                 + (macroFluidInset ? FLUID_SURFACE_INSET_METERS : 0.0);
     }
 
-    /**
-     * Validates all field ranges on construction.
-     */
+    /** Validates all field ranges on construction. */
     public QuadData {
         LayoutBuffers.requireRange("x", x, 0, 15);
         LayoutBuffers.requireRange("y", y, 0, 15);
@@ -194,7 +270,8 @@ public record QuadData(
     }
 
     /**
-     * Packs 4 CCW corner AO values into bits {@code [7:0]} ({@code ao0(0,0), ao1(1,0), ao2(1,1), ao3(0,1)}).
+     * Packs 4 CCW corner AO values into bits {@code [7:0]} ({@code ao0(0,0), ao1(1,0), ao2(1,1),
+     * ao3(0,1)}).
      *
      * @param ao0 corner {@code (0, 0)} AO in {@code [0, 3]}
      * @param ao1 corner {@code (1, 0)} AO in {@code [0, 3]}
@@ -213,7 +290,7 @@ public record QuadData(
     /**
      * Unpacks a single CCW corner AO value ({@code 0..3}) from {@code word0}.
      *
-     * @param word0       packed {@code QuadData.word0}
+     * @param word0 packed {@code QuadData.word0}
      * @param cornerIndex corner index {@code 0..3} in CCW order
      * @return 2-bit AO value in {@code [0, 3]}
      */
@@ -222,14 +299,27 @@ public record QuadData(
         return (word0 >>> (23 + cornerIndex * 2)) & 0x3;
     }
 
-    /** Extracts the 3-bit canonical {@link QuadDirection#dir()} directly from {@code word0} without allocating. */
+    /**
+     * Extracts the 3-bit canonical {@link QuadDirection#dir()} directly from {@code word0} without
+     * allocating.
+     */
     public static int unpackDirectionDir(int word0) {
         return (word0 >>> 20) & 0x7;
     }
 
-    /** Packs {@code word0} directly from primitive fields without allocating a {@link QuadData} instance. */
+    /**
+     * Packs {@code word0} directly from primitive fields without allocating a {@link QuadData}
+     * instance.
+     */
     public static int packWord0Raw(
-            int x, int y, int z, int width, int height, int dir, int packedCornerAo, boolean biomeTint) {
+            int x,
+            int y,
+            int z,
+            int width,
+            int height,
+            int dir,
+            int packedCornerAo,
+            boolean biomeTint) {
         return (x & 0xF)
                 | ((y & 0xF) << 4)
                 | ((z & 0xF) << 8)
@@ -240,9 +330,16 @@ public record QuadData(
                 | (biomeTint ? FLAG_BIOME_TINT : 0);
     }
 
-    /** Packs {@code word1} directly from primitive fields without allocating a {@link QuadData} instance. */
+    /**
+     * Packs {@code word1} directly from primitive fields without allocating a {@link QuadData}
+     * instance.
+     */
     public static int packWord1Raw(
-            int materialId, boolean centerOccluded, boolean floraSplat, int topDrop4, int biomeColorIdx) {
+            int materialId,
+            boolean centerOccluded,
+            boolean floraSplat,
+            int topDrop4,
+            int biomeColorIdx) {
         return packWord1Raw(materialId, centerOccluded, floraSplat, topDrop4, 0, biomeColorIdx);
     }
 
@@ -251,8 +348,12 @@ public record QuadData(
      * in {@code word1[23:22]} for {@code LOD >= 1}.
      */
     public static int packWord1Raw(
-            int materialId, boolean centerOccluded, boolean floraSplat, int topDrop4,
-            int porosityAo2, int biomeColorIdx) {
+            int materialId,
+            boolean centerOccluded,
+            boolean floraSplat,
+            int topDrop4,
+            int porosityAo2,
+            int biomeColorIdx) {
         return (materialId & 0xFFFF)
                 | (centerOccluded ? FLAG_CENTER_OCCLUDED : 0)
                 | (floraSplat ? FLAG_FLORA_SPLAT : 0)
@@ -337,14 +438,13 @@ public record QuadData(
                 (word1 >>> 24) & 0xFF,
                 (word1 & FLAG_FLORA_SPLAT) != 0,
                 (word1 >>> TOP_DROP4_SHIFT) & TOP_DROP4_MASK,
-                (word1 >>> POROSITY_AO2_SHIFT) & POROSITY_AO2_MASK
-        );
+                (word1 >>> POROSITY_AO2_SHIFT) & POROSITY_AO2_MASK);
     }
 
     /**
      * Writes this {@link QuadData} in little-endian {@code std430} layout at {@code byteOffset}.
      *
-     * @param buf        target little-endian buffer
+     * @param buf target little-endian buffer
      * @param byteOffset starting byte offset
      */
     public void writeTo(ByteBuffer buf, int byteOffset) {
@@ -356,7 +456,7 @@ public record QuadData(
     /**
      * Reads a {@link QuadData} from little-endian {@code std430} layout at {@code byteOffset}.
      *
-     * @param buf        source little-endian buffer
+     * @param buf source little-endian buffer
      * @param byteOffset starting byte offset
      * @return decoded {@link QuadData}
      */

@@ -1,5 +1,10 @@
 package dev.voxelc.testutil;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
 import dev.voxelc.compiler.api.ShaderReflection;
 import dev.voxelc.compiler.inspect.SpirvInspector;
 import java.nio.ByteBuffer;
@@ -10,11 +15,6 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * Binary SPIR-V parser and JUnit 5 assertion helpers for verifying shader layout contracts.
@@ -109,7 +109,10 @@ public final class SpirvTestAssertions {
     /** SPIR-V decoration {@code SpecId}. */
     private static final int DECORATION_SPEC_ID = 1;
 
-    /** SPIR-V decoration {@code BufferBlock} (legacy SPIR-V 1.0 SSBO marker on Uniform storage class). */
+    /**
+     * SPIR-V decoration {@code BufferBlock} (legacy SPIR-V 1.0 SSBO marker on Uniform storage
+     * class).
+     */
     private static final int DECORATION_BUFFER_BLOCK = 3;
 
     /** SPIR-V decoration {@code ArrayStride}. */
@@ -130,7 +133,10 @@ public final class SpirvTestAssertions {
     /** SPIR-V decoration {@code DescriptorSet}. */
     private static final int DECORATION_DESCRIPTOR_SET = 34;
 
-    /** SPIR-V storage class {@code Uniform} (UBO with {@code Block}, or legacy SSBO with {@code BufferBlock}). */
+    /**
+     * SPIR-V storage class {@code Uniform} (UBO with {@code Block}, or legacy SSBO with {@code
+     * BufferBlock}).
+     */
     private static final int STORAGE_CLASS_UNIFORM = 2;
 
     /** SPIR-V storage class {@code Workgroup}. */
@@ -147,8 +153,7 @@ public final class SpirvTestAssertions {
         STORAGE_IMAGE
     }
 
-    private SpirvTestAssertions() {
-    }
+    private SpirvTestAssertions() {}
 
     /**
      * Asserts that {@code spirv} is a structurally valid little-endian SPIR-V binary.
@@ -157,21 +162,29 @@ public final class SpirvTestAssertions {
      */
     public static void assertValidSpirv(byte[] spirv) {
         assertNotNull(spirv, "SPIR-V bytecode must not be null");
-        assertTrue(spirv.length >= HEADER_WORDS * Integer.BYTES,
+        assertTrue(
+                spirv.length >= HEADER_WORDS * Integer.BYTES,
                 "SPIR-V bytecode shorter than 20-byte header: " + spirv.length);
-        assertEquals(0, spirv.length % Integer.BYTES,
+        assertEquals(
+                0,
+                spirv.length % Integer.BYTES,
                 "SPIR-V bytecode length must be a multiple of 4 bytes: " + spirv.length);
 
         int[] words = toWords(spirv);
-        assertEquals(SPIRV_MAGIC, words[0],
-                "Invalid SPIR-V magic: 0x" + Integer.toHexString(words[0]));
+        assertEquals(
+                SPIRV_MAGIC, words[0], "Invalid SPIR-V magic: 0x" + Integer.toHexString(words[0]));
 
         int index = HEADER_WORDS;
         while (index < words.length) {
             int wordCount = words[index] >>> 16;
             assertTrue(wordCount >= 1, "Invalid SPIR-V instruction wordCount=0 at word " + index);
-            assertTrue(index + wordCount <= words.length,
-                    "Truncated SPIR-V instruction at word " + index + " (wordCount=" + wordCount + ")");
+            assertTrue(
+                    index + wordCount <= words.length,
+                    "Truncated SPIR-V instruction at word "
+                            + index
+                            + " (wordCount="
+                            + wordCount
+                            + ")");
             index += wordCount;
         }
     }
@@ -213,9 +226,16 @@ public final class SpirvTestAssertions {
         int actualMajor = (actualVersion >>> 16) & 0xFF;
         int actualMinor = (actualVersion >>> 8) & 0xFF;
         int minVersion = (major << 16) | (minor << 8);
-        assertTrue(actualVersion >= minVersion,
-                "Expected SPIR-V >= " + major + "." + minor
-                        + " but got " + actualMajor + "." + actualMinor);
+        assertTrue(
+                actualVersion >= minVersion,
+                "Expected SPIR-V >= "
+                        + major
+                        + "."
+                        + minor
+                        + " but got "
+                        + actualMajor
+                        + "."
+                        + actualMinor);
     }
 
     /**
@@ -246,8 +266,8 @@ public final class SpirvTestAssertions {
     }
 
     /**
-     * Extracts a mapping of element struct name (from {@code OpName}) to {@code ArrayStride}
-     * for every {@code OpTypeRuntimeArray} / {@code OpTypeArray} whose element type has a name.
+     * Extracts a mapping of element struct name (from {@code OpName}) to {@code ArrayStride} for
+     * every {@code OpTypeRuntimeArray} / {@code OpTypeArray} whose element type has a name.
      *
      * @param spirv compiled SPIR-V bytes
      * @return immutable map of struct name to byte stride
@@ -330,30 +350,32 @@ public final class SpirvTestAssertions {
     /**
      * Asserts that every expected {@code ArrayStride} value is present in the SPIR-V binary.
      *
-     * @param spirv           compiled SPIR-V bytes
+     * @param spirv compiled SPIR-V bytes
      * @param expectedStrides expected byte strides
      */
     public static void assertContainsArrayStrides(byte[] spirv, int... expectedStrides) {
         Objects.requireNonNull(expectedStrides, "expectedStrides");
         Set<Integer> actual = extractArrayStrides(spirv);
         for (int expected : expectedStrides) {
-            assertTrue(actual.contains(expected),
-                    "Missing expected SPIR-V ArrayStride=" + expected
-                            + " (actual strides=" + actual + ")");
+            assertTrue(
+                    actual.contains(expected),
+                    "Missing expected SPIR-V ArrayStride="
+                            + expected
+                            + " (actual strides="
+                            + actual
+                            + ")");
         }
     }
 
     /**
      * Asserts that the named struct's array decoration has the exact expected {@code ArrayStride}.
      *
-     * @param spirv          compiled SPIR-V bytes
-     * @param structName     struct name emitted in {@code OpName}
+     * @param spirv compiled SPIR-V bytes
+     * @param structName struct name emitted in {@code OpName}
      * @param expectedStride expected {@code std430} byte stride
      */
     public static void assertStructArrayStride(
-            byte[] spirv,
-            String structName,
-            int expectedStride) {
+            byte[] spirv, String structName, int expectedStride) {
         Map<String, Integer> named = extractNamedStructArrayStrides(spirv);
         Integer actual = named.get(structName);
         if (actual == null) {
@@ -365,24 +387,25 @@ public final class SpirvTestAssertions {
                 }
             }
         }
-        assertNotNull(actual,
+        assertNotNull(
+                actual,
                 "Struct '" + structName + "' not found in SPIR-V ArrayStride table: " + named);
-        assertEquals(expectedStride, actual.intValue(),
+        assertEquals(
+                expectedStride,
+                actual.intValue(),
                 "ArrayStride mismatch for struct '" + structName + "'");
     }
 
     /**
      * Asserts that a standalone uniform-block struct ({@code ConstantBuffer<T>}) exists in SPIR-V
-     * reflection and spans exactly {@code expectedBytes} bytes based on its member offsets and sizes.
+     * reflection and spans exactly {@code expectedBytes} bytes based on its member offsets and
+     * sizes.
      *
-     * @param spirv         compiled SPIR-V bytes
-     * @param structName    struct name emitted in {@code OpName}
+     * @param spirv compiled SPIR-V bytes
+     * @param structName struct name emitted in {@code OpName}
      * @param expectedBytes expected uniform block byte size
      */
-    public static void assertUniformBlockSize(
-            byte[] spirv,
-            String structName,
-            int expectedBytes) {
+    public static void assertUniformBlockSize(byte[] spirv, String structName, int expectedBytes) {
         ShaderReflection reflection = SpirvInspector.inspect(spirv);
         ShaderReflection.StructLayout matched = null;
         for (ShaderReflection.StructLayout layout : reflection.structs()) {
@@ -391,9 +414,15 @@ public final class SpirvTestAssertions {
                 break;
             }
         }
-        assertNotNull(matched,
-                "Uniform block struct '" + structName + "' not found in SPIR-V structs: " + reflection.structs());
-        assertEquals(expectedBytes, matched.arrayStride(),
+        assertNotNull(
+                matched,
+                "Uniform block struct '"
+                        + structName
+                        + "' not found in SPIR-V structs: "
+                        + reflection.structs());
+        assertEquals(
+                expectedBytes,
+                matched.arrayStride(),
                 "Uniform block byte size mismatch for struct '" + structName + "'");
     }
 
@@ -438,7 +467,8 @@ public final class SpirvTestAssertions {
 
     /**
      * Extracts all {@code "set:binding"} pairs whose descriptor variable (or its buffer block
-     * member 0) carries the SPIR-V {@code NonWritable} decoration ({@code LDG.E.CI} read-only cache).
+     * member 0) carries the SPIR-V {@code NonWritable} decoration ({@code LDG.E.CI} read-only
+     * cache).
      *
      * @param spirv compiled SPIR-V bytes
      * @return immutable set of {@code "set:binding"} strings marked {@code NonWritable}
@@ -517,8 +547,9 @@ public final class SpirvTestAssertions {
     }
 
     /**
-     * Extracts a mapping from {@code "set:binding"} to its inferred {@link SpirvDescriptorKind}
-     * by inspecting every {@code OpVariable} with {@code DescriptorSet} and {@code Binding} decorations.
+     * Extracts a mapping from {@code "set:binding"} to its inferred {@link SpirvDescriptorKind} by
+     * inspecting every {@code OpVariable} with {@code DescriptorSet} and {@code Binding}
+     * decorations.
      *
      * @param spirv compiled SPIR-V bytes
      * @return immutable map of {@code "set:binding"} to descriptor kind
@@ -616,14 +647,20 @@ public final class SpirvTestAssertions {
                 if (sampled == 2) {
                     kind = SpirvDescriptorKind.STORAGE_IMAGE;
                 } else {
-                    fail("Bare OpTypeImage (VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, Sampled=" + sampled
-                            + ") is forbidden at set=" + set + " binding=" + entry.getValue()
-                            + "; declare Sampler2D/Sampler3D (COMBINED_IMAGE_SAMPLER) instead");
+                    fail(
+                            "Bare OpTypeImage (VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, Sampled="
+                                    + sampled
+                                    + ") is forbidden at set="
+                                    + set
+                                    + " binding="
+                                    + entry.getValue()
+                                    + "; declare Sampler2D/Sampler3D (COMBINED_IMAGE_SAMPLER) instead");
                     return Map.of();
                 }
             } else if (structTypeIds.contains(leafTypeId) && storageClass != null) {
                 if (storageClass == STORAGE_CLASS_STORAGE_BUFFER
-                        || (storageClass == STORAGE_CLASS_UNIFORM && bufferBlockStructIds.contains(leafTypeId))) {
+                        || (storageClass == STORAGE_CLASS_UNIFORM
+                                && bufferBlockStructIds.contains(leafTypeId))) {
                     kind = SpirvDescriptorKind.STORAGE_BUFFER;
                 } else if (storageClass == STORAGE_CLASS_UNIFORM) {
                     kind = SpirvDescriptorKind.UNIFORM_BUFFER;
@@ -639,8 +676,8 @@ public final class SpirvTestAssertions {
     }
 
     /**
-     * Asserts that {@code spirv} contains zero {@code OpAtomicUMax} instructions targeting
-     * {@code Workgroup} (shared-memory) pointers.
+     * Asserts that {@code spirv} contains zero {@code OpAtomicUMax} instructions targeting {@code
+     * Workgroup} (shared-memory) pointers.
      *
      * @param spirv compiled SPIR-V bytes
      */
@@ -662,7 +699,10 @@ public final class SpirvTestAssertions {
                         pointerStorageClassByTypeId.put(words[index + 1], words[index + 2]);
                     }
                 }
-                case OP_VARIABLE, OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN, OP_PTR_ACCESS_CHAIN -> {
+                case OP_VARIABLE,
+                        OP_ACCESS_CHAIN,
+                        OP_IN_BOUNDS_ACCESS_CHAIN,
+                        OP_PTR_ACCESS_CHAIN -> {
                     if (wordCount >= 3) {
                         typeIdByValueId.put(words[index + 2], words[index + 1]);
                     }
@@ -671,7 +711,8 @@ public final class SpirvTestAssertions {
                     if (wordCount >= 4) {
                         int pointerId = words[index + 3];
                         Integer typeId = typeIdByValueId.get(pointerId);
-                        Integer storageClass = typeId != null ? pointerStorageClassByTypeId.get(typeId) : null;
+                        Integer storageClass =
+                                typeId != null ? pointerStorageClassByTypeId.get(typeId) : null;
                         if (storageClass != null && storageClass == STORAGE_CLASS_WORKGROUP) {
                             workgroupAtomicUMaxCount++;
                         }
@@ -683,12 +724,16 @@ public final class SpirvTestAssertions {
             }
             index += wordCount;
         }
-        assertEquals(0, workgroupAtomicUMaxCount,
-                "Expected zero Workgroup OpAtomicUMax instructions, found " + workgroupAtomicUMaxCount);
+        assertEquals(
+                0,
+                workgroupAtomicUMaxCount,
+                "Expected zero Workgroup OpAtomicUMax instructions, found "
+                        + workgroupAtomicUMaxCount);
     }
 
     /**
-     * Extracts all {@code OpDecorate ... SpecId <id>} specialization constant IDs from {@code spirv}.
+     * Extracts all {@code OpDecorate ... SpecId <id>} specialization constant IDs from {@code
+     * spirv}.
      *
      * @param spirv compiled SPIR-V bytes
      * @return immutable set of specialization constant IDs
@@ -713,7 +758,7 @@ public final class SpirvTestAssertions {
     /**
      * Returns whether {@code spirv} declares {@code OpDecorate ... BuiltIn <builtInId>}.
      *
-     * @param spirv     compiled SPIR-V bytes
+     * @param spirv compiled SPIR-V bytes
      * @param builtInId SPIR-V BuiltIn enum value
      * @return {@code true} if the BuiltIn decoration is present
      */
@@ -737,9 +782,10 @@ public final class SpirvTestAssertions {
     }
 
     /**
-     * Counts occurrences of a specific SPIR-V instruction {@code targetOpcode} following the 5-word header.
+     * Counts occurrences of a specific SPIR-V instruction {@code targetOpcode} following the 5-word
+     * header.
      *
-     * @param spirv        compiled SPIR-V bytes
+     * @param spirv compiled SPIR-V bytes
      * @param targetOpcode SPIR-V opcode number (low 16 bits of instruction word 0)
      * @return occurrence count
      */

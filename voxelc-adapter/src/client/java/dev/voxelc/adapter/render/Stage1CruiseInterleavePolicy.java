@@ -8,37 +8,75 @@ import dev.voxelc.lod.control.CutSetSolverPacingState;
  * {@link WorldStreamingStage1Coordinator}.
  *
  * <p>On calm warm cruise frames ({@code < 38 m/s} horizontal speed, {@code VRAM < 75%}, no
- * high-priority block edits, not bootstrapping/frozen/teleporting), separates
- * {@code pumpMainThreadSnapshots} and {@code CutSetMaskSolver}/{@code RetainedLod0Handoff} across
+ * high-priority block edits, not bootstrapping/frozen/teleporting), separates {@code
+ * pumpMainThreadSnapshots} and {@code CutSetMaskSolver}/{@code RetainedLod0Handoff} across
  * alternating even/odd frames (~58 Hz each at 115 FPS) so both keep their full unstarved budgets
- * without stacking on the same Render-Thread frame. High-speed flight ({@code 45 m/s} cold frontier,
- * {@code 90 m/s} Leg D sprint), teleports, bootstrap, arena pressure, and high-priority edits bypass
- * immediately to {@link PhasePlan#RUN_BOTH}.
+ * without stacking on the same Render-Thread frame. High-speed flight ({@code 45 m/s} cold
+ * frontier, {@code 90 m/s} Leg D sprint), teleports, bootstrap, arena pressure, and high-priority
+ * edits bypass immediately to {@link PhasePlan#RUN_BOTH}.
  */
 final class Stage1CruiseInterleavePolicy {
 
-    /** Horizontal flight speed threshold ({@code 38 m/s}) separating calm cruise from fast/sprint flight. */
+    /**
+     * Horizontal flight speed threshold ({@code 38 m/s}) separating calm cruise from fast/sprint
+     * flight.
+     */
     static final double FAST_BYPASS_SPEED_MPS = 38.0;
-    /** Cold terrain streaming backlog ({@code > 512} pending sections) bypassing calm cruise interleaving to {@code RUN_BOTH + FULL}. */
+
+    /**
+     * Cold terrain streaming backlog ({@code > 512} pending sections) bypassing calm cruise
+     * interleaving to {@code RUN_BOTH + FULL}.
+     */
     static final int COLD_TERRAIN_PENDING_BYPASS_THRESHOLD = 512;
-    /** Horizontal speed ceiling ({@code 4 m/s}) for stationary world-join/teleport {@code L0} catch-up bursts. */
+
+    /**
+     * Horizontal speed ceiling ({@code 4 m/s}) for stationary world-join/teleport {@code L0}
+     * catch-up bursts.
+     */
     static final double STATIONARY_L0_CATCHUP_MAX_SPEED_MPS = 4.0;
-    /** Minimum in-range dirty {@code L0} sections required alongside {@code dirtyCount > 512} to engage catch-up. */
+
+    /**
+     * Minimum in-range dirty {@code L0} sections required alongside {@code dirtyCount > 512} to
+     * engage catch-up.
+     */
     static final int STATIONARY_L0_CATCHUP_DIRTY_THRESHOLD = 256;
-    /** Baseline unrendered visible surface floor unlocking {@link Stage1Regime#CATCHUP_BURST} without cave false-triggers. */
+
+    /**
+     * Baseline unrendered visible surface floor unlocking {@link Stage1Regime#CATCHUP_BURST}
+     * without cave false-triggers.
+     */
     static final int COLD_UNRENDERED_SURFACE_BURST_THRESHOLD = 512;
 
-    /** Scales the cold unrendered-surface burst threshold linearly with live RD so normal RD=16/24 cruise crescents stay interleaved. */
+    /**
+     * Scales the cold unrendered-surface burst threshold linearly with live RD so normal RD=16/24
+     * cruise crescents stay interleaved.
+     */
     static int resolveColdSurfaceBurstThreshold(int liveRdChunks) {
         return Math.max(COLD_UNRENDERED_SURFACE_BURST_THRESHOLD, Math.max(0, liveRdChunks) * 40);
     }
-    /** Cold horizon archive/near-ring backlog ({@code > 32} pending jobs) bypassing calm cruise interleaving to {@code RUN_BOTH + FULL}. */
+
+    /**
+     * Cold horizon archive/near-ring backlog ({@code > 32} pending jobs) bypassing calm cruise
+     * interleaving to {@code RUN_BOTH + FULL}.
+     */
     static final int COLD_HORIZON_BACKLOG_BYPASS_THRESHOLD = 32;
-    /** Retained column count above which the solver/handoff phase takes immediate priority during cruise. */
+
+    /**
+     * Retained column count above which the solver/handoff phase takes immediate priority during
+     * cruise.
+     */
     static final int RETAINED_SOLVER_PRIORITY_THRESHOLD = 64;
-    /** Maximum consecutive skipped snapshot frames before yielding one snapshot frame (prevents border-jiggle starvation). */
+
+    /**
+     * Maximum consecutive skipped snapshot frames before yielding one snapshot frame (prevents
+     * border-jiggle starvation).
+     */
     static final int MAX_CONSECUTIVE_SNAPSHOT_SKIPS = 3;
-    /** Maximum consecutive Phase-A coarsen-only ticks before yielding a Phase-B refine tick (prevents border-jiggle starvation). */
+
+    /**
+     * Maximum consecutive Phase-A coarsen-only ticks before yielding a Phase-B refine tick
+     * (prevents border-jiggle starvation).
+     */
     static final int MAX_CONSECUTIVE_COARSEN_ONLY_TICKS = 2;
 
     private static final int SPEED_RING_SLOTS = 6;
@@ -48,8 +86,13 @@ final class Stage1CruiseInterleavePolicy {
     private static final double INSTANT_SPRINT_STEP_SQ = 4.0 * 4.0;
     private static final long INSTANT_SPRINT_HOLD_NANOS = 500_000_000L;
     private static final double INSTANT_SPRINT_FLOOR_MPS = 50.0;
-    /** Holds {@code RUN_BOTH + FULL} for {@code 12.0 s} after {@code >= 38 m/s} flight (or {@code >= 4.0 m} step) so cold-flight yaw-sweep/settle pauses stay unstarved at O(1) cost. */
+
+    /**
+     * Holds {@code RUN_BOTH + FULL} for {@code 12.0 s} after {@code >= 38 m/s} flight (or {@code >=
+     * 4.0 m} step) so cold-flight yaw-sweep/settle pauses stay unstarved at O(1) cost.
+     */
     static final long FAST_FLIGHT_HOLD_NANOS = 12_000_000_000L;
+
     private static final double VERTICAL_MOVE_MIN_DELTA = 0.05;
     private static final long VERTICAL_MOVE_HOLD_NANOS = 500_000_000L;
     private static final double STATIONARY_HORIZ_SPEED_EPS = 0.5;
@@ -145,7 +188,10 @@ final class Stage1CruiseInterleavePolicy {
         bootstrapAnchorFramesRemaining = 0;
     }
 
-    /** Records Vanilla's initial chunk view center so pre-spawn {@code (0,0)} frames anchor LOD at spawn. */
+    /**
+     * Records Vanilla's initial chunk view center so pre-spawn {@code (0,0)} frames anchor LOD at
+     * spawn.
+     */
     void recordInitialViewCenter(int chunkX, int chunkZ) {
         this.hasPendingInitialViewCenter = true;
         this.pendingInitialViewCenterCx = chunkX;
@@ -155,9 +201,9 @@ final class Stage1CruiseInterleavePolicy {
 
     /**
      * Returns {@code true} during initial world-join frames when {@code LocalPlayer} has not yet
-     * received {@code ClientboundPlayerPositionPacket} (so {@code camFrame} still sits near
-     * {@code (0, 0)} while {@code ClientChunkCache.updateViewCenter} already delivered the true
-     * spawn chunk far away).
+     * received {@code ClientboundPlayerPositionPacket} (so {@code camFrame} still sits near {@code
+     * (0, 0)} while {@code ClientChunkCache.updateViewCenter} already delivered the true spawn
+     * chunk far away).
      */
     boolean shouldAnchorBootstrapAtInitialViewCenter(
             double rawCamX, double rawCamZ, boolean streamingFrozen) {
@@ -165,9 +211,9 @@ final class Stage1CruiseInterleavePolicy {
             return false;
         }
         boolean camAtOrigin = Math.abs(rawCamX) < 16.0 && Math.abs(rawCamZ) < 16.0;
-        boolean spawnFarFromOrigin = Math.max(
-                Math.abs(pendingInitialViewCenterCx), Math.abs(pendingInitialViewCenterCz))
-                >= BOOTSTRAP_ANCHOR_MIN_CHEB_CHUNKS;
+        boolean spawnFarFromOrigin =
+                Math.max(Math.abs(pendingInitialViewCenterCx), Math.abs(pendingInitialViewCenterCz))
+                        >= BOOTSTRAP_ANCHOR_MIN_CHEB_CHUNKS;
         if (!camAtOrigin || !spawnFarFromOrigin || bootstrapAnchorFramesRemaining <= 0) {
             hasPendingInitialViewCenter = false;
             bootstrapAnchorFramesRemaining = 0;
@@ -191,12 +237,17 @@ final class Stage1CruiseInterleavePolicy {
         this.catchupArmedAtNanos = nowNanos;
     }
 
-    /** Records whether the latest solver step still has pending horizon work (used for stationary settle convergence). */
+    /**
+     * Records whether the latest solver step still has pending horizon work (used for stationary
+     * settle convergence).
+     */
     void recordHorizonPendingWork(boolean hasPendingWork) {
         this.lastHorizonStepPendingWork = hasPendingWork;
     }
 
-    /** Returns {@code true} while vertical motion hold is active (keeps Leg C dives interleaved). */
+    /**
+     * Returns {@code true} while vertical motion hold is active (keeps Leg C dives interleaved).
+     */
     boolean isVerticalMoveActive() {
         return verticalMoveUntilNanos != Long.MIN_VALUE
                 && lastSpeedSampleNanos != Long.MIN_VALUE
@@ -242,12 +293,12 @@ final class Stage1CruiseInterleavePolicy {
     }
 
     /**
-     * Returns {@code true} when an unfamiliar-area cold {@code L0} dirty storm
-     * ({@code >= stormThreshold} in-range dirty sections) should lift Stage-1 from calm 0.48 ms
-     * interleaving into {@code RUN_BOTH + FULL} catch-up even after prior flight has latched
-     * {@code updateWorldJoinL0Catchup} to {@code IDLE}, while leaving warm 30 m/s cruise,
-     * Leg B stationary yaw sweeps ({@code <= 800} dirty), Leg C vertical dives, and high-VRAM
-     * pressure frames untouched.
+     * Returns {@code true} when an unfamiliar-area cold {@code L0} dirty storm ({@code >=
+     * stormThreshold} in-range dirty sections) should lift Stage-1 from calm 0.48 ms interleaving
+     * into {@code RUN_BOTH + FULL} catch-up even after prior flight has latched {@code
+     * updateWorldJoinL0Catchup} to {@code IDLE}, while leaving warm 30 m/s cruise, Leg B stationary
+     * yaw sweeps ({@code <= 800} dirty), Leg C vertical dives, and high-VRAM pressure frames
+     * untouched.
      */
     static boolean isHeavyColdDirtyStorm(
             boolean streamingFrozen,
@@ -268,7 +319,8 @@ final class Stage1CruiseInterleavePolicy {
      * {@code L0} catch-up ONLY during initial world join or post-teleport bootstrap: survives the
      * brief {@code dirty == 0} gap right after teleport while the server sends destination chunks,
      * activates once backlog arrives, and permanently latches {@code IDLE} once converged or
-     * horizontal movement begins (never firing on warm Leg A cruise, Leg B yaw sweep, or Leg C dive).
+     * horizontal movement begins (never firing on warm Leg A cruise, Leg B yaw sweep, or Leg C
+     * dive).
      */
     boolean updateWorldJoinL0Catchup(
             long nowNanos,
@@ -304,13 +356,18 @@ final class Stage1CruiseInterleavePolicy {
             catchupLatchState = CatchupLatchState.IDLE;
             return false;
         }
-        if (streamingFrozen || isVerticalMoveActive() || maxArenaUtil >= VmaRegionArena.PRESSURE_LOW_WATER) {
+        if (streamingFrozen
+                || isVerticalMoveActive()
+                || maxArenaUtil >= VmaRegionArena.PRESSURE_LOW_WATER) {
             return false;
         }
         return l0DirtyCount > COLD_TERRAIN_PENDING_BYPASS_THRESHOLD && hasInRangeDirtyBacklog;
     }
 
-    /** Tracks vertical Y motion so vertical dives (e.g. Leg C Y=400->110) stay interleaved rather than triggering stationary settle bypass. */
+    /**
+     * Tracks vertical Y motion so vertical dives (e.g. Leg C Y=400->110) stay interleaved rather
+     * than triggering stationary settle bypass.
+     */
     void updateVerticalMotion(double camY, long nowNanos) {
         if (!Double.isNaN(lastY) && Math.abs(camY - lastY) >= VERTICAL_MOVE_MIN_DELTA) {
             verticalMoveUntilNanos = nowNanos + VERTICAL_MOVE_HOLD_NANOS;
@@ -341,7 +398,8 @@ final class Stage1CruiseInterleavePolicy {
         }
         if (stepDistSq >= INSTANT_SPRINT_STEP_SQ) {
             instantSprintUntilNanos = nowNanos + INSTANT_SPRINT_HOLD_NANOS;
-        } else if (instantSprintUntilNanos != Long.MIN_VALUE && nowNanos >= instantSprintUntilNanos) {
+        } else if (instantSprintUntilNanos != Long.MIN_VALUE
+                && nowNanos >= instantSprintUntilNanos) {
             instantSprintUntilNanos = Long.MIN_VALUE;
         }
 
@@ -362,16 +420,19 @@ final class Stage1CruiseInterleavePolicy {
 
         int oldestIdx = sampleCount < SPEED_RING_SLOTS ? 0 : ((ringHead + 1) % SPEED_RING_SLOTS);
         long spanNanos = nowNanos - ringNanos[oldestIdx];
-        double speed = spanNanos >= MIN_WINDOW_NANOS
-                ? Math.hypot(camX - ringX[oldestIdx], camZ - ringZ[oldestIdx]) / (spanNanos * 1e-9)
-                : 0.0;
+        double speed =
+                spanNanos >= MIN_WINDOW_NANOS
+                        ? Math.hypot(camX - ringX[oldestIdx], camZ - ringZ[oldestIdx])
+                                / (spanNanos * 1e-9)
+                        : 0.0;
         lastSpeedSampleNanos = nowNanos;
         if (instantSprintUntilNanos != Long.MIN_VALUE && nowNanos < instantSprintUntilNanos) {
             speed = Math.max(speed, INSTANT_SPRINT_FLOOR_MPS);
         }
         if (speed >= FAST_BYPASS_SPEED_MPS) {
             fastFlightBypassUntilNanos = nowNanos + FAST_FLIGHT_HOLD_NANOS;
-        } else if (fastFlightBypassUntilNanos != Long.MIN_VALUE && nowNanos >= fastFlightBypassUntilNanos) {
+        } else if (fastFlightBypassUntilNanos != Long.MIN_VALUE
+                && nowNanos >= fastFlightBypassUntilNanos) {
             fastFlightBypassUntilNanos = Long.MIN_VALUE;
         }
         cachedHorizSpeedMps = speed;
@@ -382,7 +443,10 @@ final class Stage1CruiseInterleavePolicy {
         return cachedHorizSpeedMps;
     }
 
-    /** Stateless decision helper for Stage-1 cruise interleaving (zero cold-backlog convenience overload). */
+    /**
+     * Stateless decision helper for Stage-1 cruise interleaving (zero cold-backlog convenience
+     * overload).
+     */
     static PhasePlan decidePhase(
             long frameIndex,
             boolean streamingFrozen,
@@ -394,11 +458,22 @@ final class Stage1CruiseInterleavePolicy {
             boolean movedChunk,
             int retainedCount) {
         return decidePhase(
-                frameIndex, streamingFrozen, initialBootstrap, inTeleportGrace,
-                maxArenaUtil, speedBlocksPerSec, hasHighPrioDirty, movedChunk, retainedCount, 0, 0);
+                frameIndex,
+                streamingFrozen,
+                initialBootstrap,
+                inTeleportGrace,
+                maxArenaUtil,
+                speedBlocksPerSec,
+                hasHighPrioDirty,
+                movedChunk,
+                retainedCount,
+                0,
+                0);
     }
 
-    /** Stateless decision helper for Stage-1 cruise interleaving with cold streaming backlog bypass. */
+    /**
+     * Stateless decision helper for Stage-1 cruise interleaving with cold streaming backlog bypass.
+     */
     static PhasePlan decidePhase(
             long frameIndex,
             boolean streamingFrozen,
@@ -427,7 +502,9 @@ final class Stage1CruiseInterleavePolicy {
         return (frameIndex & 1L) == 0L ? PhasePlan.SNAPSHOT_ONLY : PhasePlan.SOLVER_ONLY;
     }
 
-    /** Stateful wrapper enforcing {@link #MAX_CONSECUTIVE_SNAPSHOT_SKIPS} anti-starvation ceiling. */
+    /**
+     * Stateful wrapper enforcing {@link #MAX_CONSECUTIVE_SNAPSHOT_SKIPS} anti-starvation ceiling.
+     */
     PhasePlan selectPhase(
             long frameIndex,
             boolean streamingFrozen,
@@ -439,11 +516,23 @@ final class Stage1CruiseInterleavePolicy {
             boolean movedChunk,
             int retainedCount) {
         return selectPhase(
-                frameIndex, streamingFrozen, initialBootstrap, inTeleportGrace,
-                maxArenaUtil, speedBlocksPerSec, hasHighPrioDirty, movedChunk, retainedCount, 0, 0);
+                frameIndex,
+                streamingFrozen,
+                initialBootstrap,
+                inTeleportGrace,
+                maxArenaUtil,
+                speedBlocksPerSec,
+                hasHighPrioDirty,
+                movedChunk,
+                retainedCount,
+                0,
+                0);
     }
 
-    /** Stateful wrapper enforcing {@link #MAX_CONSECUTIVE_SNAPSHOT_SKIPS} with cold streaming backlog bypass. */
+    /**
+     * Stateful wrapper enforcing {@link #MAX_CONSECUTIVE_SNAPSHOT_SKIPS} with cold streaming
+     * backlog bypass.
+     */
     PhasePlan selectPhase(
             long frameIndex,
             boolean streamingFrozen,
@@ -456,23 +545,37 @@ final class Stage1CruiseInterleavePolicy {
             int retainedCount,
             int terrainPendingCount,
             int horizonBacklogCount) {
-        boolean cooldownActive = fastFlightBypassUntilNanos != Long.MIN_VALUE
-                && lastSpeedSampleNanos != Long.MIN_VALUE
-                && lastSpeedSampleNanos < fastFlightBypassUntilNanos;
-        boolean verticalMoveActive = verticalMoveUntilNanos != Long.MIN_VALUE
-                && lastSpeedSampleNanos != Long.MIN_VALUE
-                && lastSpeedSampleNanos < verticalMoveUntilNanos;
-        boolean stationaryPendingHorizon = lastHorizonStepPendingWork
-                && !verticalMoveActive
-                && speedBlocksPerSec < STATIONARY_HORIZ_SPEED_EPS;
-        double effectiveSpeed = (cooldownActive || stationaryPendingHorizon)
-                ? Math.max(speedBlocksPerSec, FAST_BYPASS_SPEED_MPS)
-                : speedBlocksPerSec;
-        PhasePlan plan = decidePhase(
-                frameIndex, streamingFrozen, initialBootstrap, inTeleportGrace,
-                maxArenaUtil, effectiveSpeed, hasHighPrioDirty, movedChunk, retainedCount,
-                terrainPendingCount, horizonBacklogCount);
-        if (plan == PhasePlan.SOLVER_ONLY && consecutiveSnapshotSkips >= MAX_CONSECUTIVE_SNAPSHOT_SKIPS) {
+        boolean cooldownActive =
+                fastFlightBypassUntilNanos != Long.MIN_VALUE
+                        && lastSpeedSampleNanos != Long.MIN_VALUE
+                        && lastSpeedSampleNanos < fastFlightBypassUntilNanos;
+        boolean verticalMoveActive =
+                verticalMoveUntilNanos != Long.MIN_VALUE
+                        && lastSpeedSampleNanos != Long.MIN_VALUE
+                        && lastSpeedSampleNanos < verticalMoveUntilNanos;
+        boolean stationaryPendingHorizon =
+                lastHorizonStepPendingWork
+                        && !verticalMoveActive
+                        && speedBlocksPerSec < STATIONARY_HORIZ_SPEED_EPS;
+        double effectiveSpeed =
+                (cooldownActive || stationaryPendingHorizon)
+                        ? Math.max(speedBlocksPerSec, FAST_BYPASS_SPEED_MPS)
+                        : speedBlocksPerSec;
+        PhasePlan plan =
+                decidePhase(
+                        frameIndex,
+                        streamingFrozen,
+                        initialBootstrap,
+                        inTeleportGrace,
+                        maxArenaUtil,
+                        effectiveSpeed,
+                        hasHighPrioDirty,
+                        movedChunk,
+                        retainedCount,
+                        terrainPendingCount,
+                        horizonBacklogCount);
+        if (plan == PhasePlan.SOLVER_ONLY
+                && consecutiveSnapshotSkips >= MAX_CONSECUTIVE_SNAPSHOT_SKIPS) {
             consecutiveSnapshotSkips = 0;
             return PhasePlan.SNAPSHOT_ONLY;
         }
@@ -488,11 +591,11 @@ final class Stage1CruiseInterleavePolicy {
     }
 
     /**
-     * Selects the 2-phase calm-cruise solver split for a frame whose Stage-1 {@link PhasePlan} runs the solver:
-     * non-interleaved {@link PhasePlan#RUN_BOTH} frames and high retained backlogs ({@code > 64}) always
-     * run {@link CutSetSolverPacingState.CruiseSolverPhase#FULL}; calm {@link PhasePlan#SOLVER_ONLY} ticks
-     * alternate {@code COARSEN_AND_HANDOFF} (chunk crossing / even solver tick) with
-     * {@code REFINE_AND_RETENTION} on the very next solver tick.
+     * Selects the 2-phase calm-cruise solver split for a frame whose Stage-1 {@link PhasePlan} runs
+     * the solver: non-interleaved {@link PhasePlan#RUN_BOTH} frames and high retained backlogs
+     * ({@code > 64}) always run {@link CutSetSolverPacingState.CruiseSolverPhase#FULL}; calm {@link
+     * PhasePlan#SOLVER_ONLY} ticks alternate {@code COARSEN_AND_HANDOFF} (chunk crossing / even
+     * solver tick) with {@code REFINE_AND_RETENTION} on the very next solver tick.
      */
     CutSetSolverPacingState.CruiseSolverPhase selectSolverPhase(
             PhasePlan plan, boolean movedChunk, int retainedCount) {
@@ -518,9 +621,10 @@ final class Stage1CruiseInterleavePolicy {
     }
 
     /**
-     * Returns {@code true} when {@code pruneL0EmptyMaskOutsideRadius} should run on the solver frame
-     * ({@code FULL} or {@code retainedAfter > 64}); calm interleaved {@code COARSEN_AND_HANDOFF} and
-     * {@code REFINE_AND_RETENTION} ticks offload pruning to the alternating even {@code SNAPSHOT_ONLY} frame.
+     * Returns {@code true} when {@code pruneL0EmptyMaskOutsideRadius} should run on the solver
+     * frame ({@code FULL} or {@code retainedAfter > 64}); calm interleaved {@code
+     * COARSEN_AND_HANDOFF} and {@code REFINE_AND_RETENTION} ticks offload pruning to the
+     * alternating even {@code SNAPSHOT_ONLY} frame.
      */
     static boolean shouldPruneL0MaskOnSolverFrame(
             CutSetSolverPacingState.CruiseSolverPhase solverPhase, int retainedAfter) {

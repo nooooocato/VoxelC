@@ -17,21 +17,24 @@ public final class CounterReadbackLedger {
 
     /** Number of host-visible readback ring slots ({@code FRAMES_IN_FLIGHT = 3}). */
     public static final int FRAMES_IN_FLIGHT = 3;
-    /** Maximum wall-clock frame interval in ms before clamping pauses to {@code 0.0} (Spec Section 5.3). */
-    public static final double MAX_VALID_FRAME_INTERVAL_MS = 2_000.0;
-    private static final double NANOS_PER_MS = 1_000_000.0;
 
     /**
-     * Readback source reading the 80-byte host-visible diagnostic buffer for a ring slot.
+     * Maximum wall-clock frame interval in ms before clamping pauses to {@code 0.0} (Spec Section
+     * 5.3).
      */
+    public static final double MAX_VALID_FRAME_INTERVAL_MS = 2_000.0;
+
+    private static final double NANOS_PER_MS = 1_000_000.0;
+
+    /** Readback source reading the 80-byte host-visible diagnostic buffer for a ring slot. */
     @FunctionalInterface
     public interface CounterSlotReader {
         /**
          * Reads the raw 80-byte little-endian diagnostic counter buffer for {@code slotIndex}.
          *
          * @param slotIndex ring slot in {@code [0, 2]}
-         * @return little-endian {@link ByteBuffer} positioned at offset 0 with at least 80 bytes remaining,
-         *         or {@code null} if unavailable
+         * @return little-endian {@link ByteBuffer} positioned at offset 0 with at least 80 bytes
+         *     remaining, or {@code null} if unavailable
          */
         ByteBuffer readSlot(int slotIndex);
     }
@@ -39,19 +42,24 @@ public final class CounterReadbackLedger {
     /**
      * Immutable decoded readback outcome for a completed ring slot.
      *
-     * @param readbackFrameIndex      frame index read back ({@code -1} if unavailable)
-     * @param activeFrame             {@code true} if the readback frame was rendered with an active {@link DebugViewMode}
-     * @param rasterCountersAvailable {@code true} if occupancy counters {@code [15..19]} were measured
-     * @param counters                decoded 20-counter snapshot ({@code null} when {@code !activeFrame})
+     * @param readbackFrameIndex frame index read back ({@code -1} if unavailable)
+     * @param activeFrame {@code true} if the readback frame was rendered with an active {@link
+     *     DebugViewMode}
+     * @param rasterCountersAvailable {@code true} if occupancy counters {@code [15..19]} were
+     *     measured
+     * @param counters decoded 20-counter snapshot ({@code null} when {@code !activeFrame})
      */
     public record ReadbackResult(
             long readbackFrameIndex,
             boolean activeFrame,
             boolean rasterCountersAvailable,
-            GpuDiagnosticCountersLayout.GpuDiagnosticCounters counters
-    ) {
-        /** Empty result returned before {@code frameIndex >= 3} or for {@link DebugViewMode#OFF} frames. */
-        public static final ReadbackResult UNAVAILABLE = new ReadbackResult(-1L, false, false, null);
+            GpuDiagnosticCountersLayout.GpuDiagnosticCounters counters) {
+        /**
+         * Empty result returned before {@code frameIndex >= 3} or for {@link DebugViewMode#OFF}
+         * frames.
+         */
+        public static final ReadbackResult UNAVAILABLE =
+                new ReadbackResult(-1L, false, false, null);
     }
 
     private final long[] slotFrameIndex = new long[FRAMES_IN_FLIGHT];
@@ -59,17 +67,15 @@ public final class CounterReadbackLedger {
     private final boolean[] slotRasterDispatched = new boolean[FRAMES_IN_FLIGHT];
     private long lastFrameTimestampNanos = -1L;
 
-    /**
-     * Creates a new counter readback ledger with all ring slots initialized to empty.
-     */
+    /** Creates a new counter readback ledger with all ring slots initialized to empty. */
     public CounterReadbackLedger() {
         Arrays.fill(slotFrameIndex, -1L);
     }
 
     /**
      * Samples the wall-clock frame interval in milliseconds before any {@link DebugViewMode#OFF}
-     * early return, clamping pauses {@code > 2000 ms} (and first-frame / non-monotonic deltas) to {@code 0.0}
-     * (Spec Section 5.3).
+     * early return, clamping pauses {@code > 2000 ms} (and first-frame / non-monotonic deltas) to
+     * {@code 0.0} (Spec Section 5.3).
      *
      * @param nowNanos monotonic {@link System#nanoTime()} timestamp
      * @return wall-clock interval in milliseconds, or {@code 0.0} if clamped/unavailable
@@ -91,14 +97,16 @@ public final class CounterReadbackLedger {
     /**
      * Records submission metadata for {@code frameIndex}'s ring slot.
      *
-     * <p>When {@code viewMode == DebugViewMode.OFF}, marks the slot inactive so readback 3 frames later
-     * returns {@link ReadbackResult#UNAVAILABLE} instead of stale GPU data.
+     * <p>When {@code viewMode == DebugViewMode.OFF}, marks the slot inactive so readback 3 frames
+     * later returns {@link ReadbackResult#UNAVAILABLE} instead of stale GPU data.
      *
-     * @param frameIndex       monotonic frame index ({@code >= 0})
-     * @param viewMode         active {@link DebugViewMode}
-     * @param rasterDispatched whether Larrabee rasterization dispatched on this frame (must be {@code false} if OFF)
+     * @param frameIndex monotonic frame index ({@code >= 0})
+     * @param viewMode active {@link DebugViewMode}
+     * @param rasterDispatched whether Larrabee rasterization dispatched on this frame (must be
+     *     {@code false} if OFF)
      */
-    public void recordFrameSubmission(long frameIndex, DebugViewMode viewMode, boolean rasterDispatched) {
+    public void recordFrameSubmission(
+            long frameIndex, DebugViewMode viewMode, boolean rasterDispatched) {
         Objects.requireNonNull(viewMode, "viewMode");
         int slot = slotIndex(frameIndex);
         boolean active = viewMode.isEnabled();
@@ -111,8 +119,9 @@ public final class CounterReadbackLedger {
      * Reads back the diagnostic counters for {@code currentFrameIndex - 3} if available and active.
      *
      * @param currentFrameIndex current monotonic frame index ({@code >= 0})
-     * @param reader            host-visible readback buffer reader
-     * @return readback result isolating {@code OFF} frames and unmeasured occupancy counters {@code [15..19]}
+     * @param reader host-visible readback buffer reader
+     * @return readback result isolating {@code OFF} frames and unmeasured occupancy counters {@code
+     *     [15..19]}
      */
     public ReadbackResult readback(long currentFrameIndex, CounterSlotReader reader) {
         Objects.requireNonNull(reader, "reader");
@@ -147,9 +156,7 @@ public final class CounterReadbackLedger {
         return (int) (frameIndex % FRAMES_IN_FLIGHT);
     }
 
-    /**
-     * Resets all ring slots and frame interval timing state.
-     */
+    /** Resets all ring slots and frame interval timing state. */
     public void reset() {
         Arrays.fill(slotFrameIndex, -1L);
         Arrays.fill(slotActive, false);

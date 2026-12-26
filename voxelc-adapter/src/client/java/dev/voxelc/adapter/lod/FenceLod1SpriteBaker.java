@@ -5,16 +5,20 @@ import dev.voxelc.lod.VclodCodec;
 
 /**
  * {@code K3a} reload-time {@code 1.0 m} wooden fence panel sprite baker ({@code FR-2b}):
- * synthesizes an alpha-preserving {@code 16×16} RGBA8 cutout fence panel (two vertical posts +
- * two horizontal rails) keyed under {@code MaterialKey("<plankSprite>#fence_lod1", ROLE_SIDE)}
- * with exact {@code opaqueRatio = 136 / 256 = 0.53125} (yielding unified physics
- * {@code d_max ≈ 390 m} at {@code 1440p 1×} / {@code ~3.9 km} at {@code 10×} Spyglass).
+ * synthesizes an alpha-preserving {@code 16×16} RGBA8 cutout fence panel (two vertical posts + two
+ * horizontal rails) keyed under {@code MaterialKey("<plankSprite>#fence_lod1", ROLE_SIDE)} with
+ * exact {@code opaqueRatio = 136 / 256 = 0.53125} (yielding unified physics {@code d_max ≈ 390 m}
+ * at {@code 1440p 1×} / {@code ~3.9 km} at {@code 10×} Spyglass).
  */
 public final class FenceLod1SpriteBaker {
 
     /** Base synthesized panel width/height in texels. */
     public static final int BASE_DIM = 16;
-    /** Exact opaque texel coverage of the 2-post + 2-rail 16x16 cutout panel ({@code 136 / 256 = 0.53125}). */
+
+    /**
+     * Exact opaque texel coverage of the 2-post + 2-rail 16x16 cutout panel ({@code 136 / 256 =
+     * 0.53125}).
+     */
     public static final float FENCE_PANEL_OPAQUE_RATIO = 136.0f / 256.0f;
 
     /** Baked RGBA8 base sprite plus alpha-preserving mip chain and measured opaque ratio. */
@@ -24,18 +28,19 @@ public final class FenceLod1SpriteBaker {
             int height,
             byte[] rgbaBase,
             byte[][] rgbaMips,
-            float opaqueRatio
-    ) {
-    }
+            float opaqueRatio) {}
 
-    private FenceLod1SpriteBaker() {
-    }
+    private FenceLod1SpriteBaker() {}
 
-    /** Returns the canonical {@link VclodCodec.MaterialKey} for a wooden fence {@code #fence_lod1} panel. */
+    /**
+     * Returns the canonical {@link VclodCodec.MaterialKey} for a wooden fence {@code #fence_lod1}
+     * panel.
+     */
     public static VclodCodec.MaterialKey materialKeyForPlankSprite(String baseSpriteKey) {
-        String prefix = (baseSpriteKey == null || baseSpriteKey.isEmpty())
-                ? "minecraft:block/oak_planks"
-                : baseSpriteKey;
+        String prefix =
+                (baseSpriteKey == null || baseSpriteKey.isEmpty())
+                        ? "minecraft:block/oak_planks"
+                        : baseSpriteKey;
         if (!prefix.endsWith(MacroCard16.FENCE_LOD1_SUFFIX)) {
             prefix = prefix + MacroCard16.FENCE_LOD1_SUFFIX;
         }
@@ -44,7 +49,8 @@ public final class FenceLod1SpriteBaker {
 
     /**
      * Synthesizes a {@code 16×16} RGBA8 wooden fence panel cutout texture and its {@code K3a}
-     * alpha-preserving mip chain from an optional source plank RGBA8 buffer (or fallback ARGB8 tint).
+     * alpha-preserving mip chain from an optional source plank RGBA8 buffer (or fallback ARGB8
+     * tint).
      */
     public static BakedFencePanel bakePanel(
             String baseSpriteKey, byte[] sourcePlankRgba, int srcW, int srcH, int fallbackArgb) {
@@ -57,8 +63,11 @@ public final class FenceLod1SpriteBaker {
             fg = 0x82;
             fb = 0x4E;
         }
-        boolean hasSrc = sourcePlankRgba != null && srcW > 0 && srcH > 0
-                && sourcePlankRgba.length >= srcW * srcH * 4;
+        boolean hasSrc =
+                sourcePlankRgba != null
+                        && srcW > 0
+                        && srcH > 0
+                        && sourcePlankRgba.length >= srcW * srcH * 4;
         int opaqueTexels = 0;
         for (int y = 0; y < BASE_DIM; y++) {
             boolean onRail = (y >= 2 && y <= 4) || (y >= 9 && y <= 11);
@@ -66,7 +75,8 @@ public final class FenceLod1SpriteBaker {
                 boolean onPost = (x <= 1) || (x >= 14);
                 int dstOff = (y * BASE_DIM + x) * 4;
                 if (!onPost && !onRail) {
-                    // Transparent cutout gap (alpha=0), keep RGB seeded for linear filtering bleed prevention.
+                    // Transparent cutout gap (alpha=0), keep RGB seeded for linear filtering bleed
+                    // prevention.
                     rgba[dstOff] = (byte) fr;
                     rgba[dstOff + 1] = (byte) fg;
                     rgba[dstOff + 2] = (byte) fb;
@@ -98,14 +108,21 @@ public final class FenceLod1SpriteBaker {
         float measuredRatio = (float) opaqueTexels / (float) (BASE_DIM * BASE_DIM);
         byte[][] mips = buildAlphaPreservingMips(rgba, BASE_DIM, BASE_DIM, measuredRatio);
         return new BakedFencePanel(
-                materialKeyForPlankSprite(baseSpriteKey), BASE_DIM, BASE_DIM, rgba, mips, measuredRatio);
+                materialKeyForPlankSprite(baseSpriteKey),
+                BASE_DIM,
+                BASE_DIM,
+                rgba,
+                mips,
+                measuredRatio);
     }
 
     /**
      * Generates {@code K3a} coverage-preserving mip levels ({@code 8×8, 4×4, 2×2, 1×1}) scaling mip
-     * alpha so alpha-tested ({@code 0.5}) fence silhouettes do not thin out and vanish at mid-range.
+     * alpha so alpha-tested ({@code 0.5}) fence silhouettes do not thin out and vanish at
+     * mid-range.
      */
-    static byte[][] buildAlphaPreservingMips(byte[] baseRgba, int baseW, int baseH, float targetCoverage) {
+    static byte[][] buildAlphaPreservingMips(
+            byte[] baseRgba, int baseW, int baseH, float targetCoverage) {
         int levels = Integer.numberOfTrailingZeros(Math.min(baseW, baseH));
         byte[][] mips = new byte[levels][];
         byte[] prev = baseRgba;
@@ -150,9 +167,10 @@ public final class FenceLod1SpriteBaker {
                 }
             }
             float curCov = (float) passedAtHalf / (float) (nw * nh);
-            float alphaGain = (curCov < targetCoverage * 0.90f && nw > 1)
-                    ? Math.clamp(targetCoverage / Math.max(0.15f, curCov), 1.0f, 1.85f)
-                    : 1.0f;
+            float alphaGain =
+                    (curCov < targetCoverage * 0.90f && nw > 1)
+                            ? Math.clamp(targetCoverage / Math.max(0.15f, curCov), 1.0f, 1.85f)
+                            : 1.0f;
             for (int i = 0; i < nw * nh; i++) {
                 int scaledA = Math.clamp(Math.round(rawAlpha[i] * alphaGain * 255.0f), 0, 255);
                 next[i * 4 + 3] = (byte) scaledA;

@@ -6,62 +6,87 @@ import java.util.Arrays;
 
 /**
  * Worker-local {@code ~26.8 KB} L2-resident intermediate representation ({@code FR-2}):
+ *
  * <ul>
- *   <li>{@code short[5832]} {@link #cellTokens} ({@code 11.7 KB}): packed cell classification / palette tokens;</li>
- *   <li>{@code byte[5832]} {@link #lightGrid} ({@code 5.8 KB}): packed {@code (sky << 4) | block} light halo;</li>
- *   <li>{@code 6 × int[324]} {@link #exposedFaceRows} ({@code 7.8 KB}): {@code 18^3} row-major SWAR exposed-face bitplanes;</li>
- *   <li>{@code long[64]} {@link #brickSolid64} ({@code 512 B}): brick-major {@code 4×4×4} 64-tree solid occupancy;</li>
- *   <li>{@code int[324]} {@link #sliceScratch} ({@code ~1.3 KB}): temporary SWAR row mask + {@code 16×16} greedy slice scratch.</li>
+ *   <li>{@code short[5832]} {@link #cellTokens} ({@code 11.7 KB}): packed cell classification /
+ *       palette tokens;
+ *   <li>{@code byte[5832]} {@link #lightGrid} ({@code 5.8 KB}): packed {@code (sky << 4) | block}
+ *       light halo;
+ *   <li>{@code 6 × int[324]} {@link #exposedFaceRows} ({@code 7.8 KB}): {@code 18^3} row-major SWAR
+ *       exposed-face bitplanes;
+ *   <li>{@code long[64]} {@link #brickSolid64} ({@code 512 B}): brick-major {@code 4×4×4} 64-tree
+ *       solid occupancy;
+ *   <li>{@code int[324]} {@link #sliceScratch} ({@code ~1.3 KB}): temporary SWAR row mask + {@code
+ *       16×16} greedy slice scratch.
  * </ul>
  */
 public final class SectionExtractScratch {
 
     /** Halo dimension along each axis ({@code [-1..16]} -> {@code 18}). */
     public static final int HALO_DIM = VoxelCoords.PADDED_SIZE;
+
     /** Number of X-rows per direction ({@code 18 * 18 = 324}). */
     public static final int HALO_SLICE = HALO_DIM * HALO_DIM;
+
     /** Total padded halo voxels ({@code 18^3 = 5,832}). */
     public static final int HALO_VOLUME = VoxelCoords.PADDED_VOLUME;
+
     /** Six canonical directions matching {@link QuadDirection#dir()}. */
     public static final int DIR_COUNT = 6;
+
     /** Bit mask covering interior core X coordinates {@code [0..15]} at bits {@code [1..16]}. */
     public static final int CORE_ROW_MASK = 0x1FFFE;
 
     // 16-bit packed token flags stored inside cellTokens[idx] (read via & 0xFFFF):
-    public static final int FLAG_SOLID_OPAQUE    = 1 << 15;
-    public static final int FLAG_AO_SOLID        = 1 << 14;
-    public static final int FLAG_LIGHT_BLOCKING  = 1 << 13;
+    public static final int FLAG_SOLID_OPAQUE = 1 << 15;
+    public static final int FLAG_AO_SOLID = 1 << 14;
+    public static final int FLAG_LIGHT_BLOCKING = 1 << 13;
     public static final int FLAG_EMISSIVE_RENDER = 1 << 12;
-    public static final int FLAG_STATIC_MODEL    = 1 << 11;
-    public static final int FLAG_VOLUMETRIC      = 1 << 10;
+    public static final int FLAG_STATIC_MODEL = 1 << 11;
+    public static final int FLAG_VOLUMETRIC = 1 << 10;
     public static final int FLAG_GLASS_FULL_CUBE = 1 << 9;
-    public static final int FLAG_BLOCKS_MOTION   = 1 << 8;
-    public static final int FLAG_BLOCK_ENTITY    = 1 << 7;
-    public static final int FLAG_LIGHT_EMITTING  = 1 << 6;
+    public static final int FLAG_BLOCKS_MOTION = 1 << 8;
+    public static final int FLAG_BLOCK_ENTITY = 1 << 7;
+    public static final int FLAG_LIGHT_EMITTING = 1 << 6;
     public static final int FLAG_FLUID_SOLID_OCC = 1 << 5;
-    public static final int FLUID_KIND_SHIFT     = 3;
-    public static final int FLUID_KIND_MASK      = 0x3 << FLUID_KIND_SHIFT;
-    public static final int CUTOUT_OVR_MASK      = 0x7;
+    public static final int FLUID_KIND_SHIFT = 3;
+    public static final int FLUID_KIND_MASK = 0x3 << FLUID_KIND_SHIFT;
+    public static final int CUTOUT_OVR_MASK = 0x7;
 
     /** 11.7 KB: packed per-cell classification flags/tokens over {@code [-1..16]^3}. */
     public final short[] cellTokens = new short[HALO_VOLUME];
+
     /** 5.8 KB: packed {@code (sky << 4) | block} light halo over {@code [-1..16]^3}. */
     public final byte[] lightGrid = new byte[HALO_VOLUME];
-    /** 7.8 KB: {@code 6 × int[324]} SWAR 18-bit X-row exposed-face bitmasks indexed by {@code dir * 324 + row}. */
+
+    /**
+     * 7.8 KB: {@code 6 × int[324]} SWAR 18-bit X-row exposed-face bitmasks indexed by {@code dir *
+     * 324 + row}.
+     */
     public final int[] exposedFaceRows = new int[DIR_COUNT * HALO_SLICE];
+
     /** 512 B: {@code 4×4×4} brick-major 64-tree of solid opaque voxels inside {@code [0..15]^3}. */
     public final long[] brickSolid64 = new long[64];
-    /** 1.3 KB: solid X-row SWAR bitmask during Pass 1, reused as {@code 16×16} greedy slice scratch. */
+
+    /**
+     * 1.3 KB: solid X-row SWAR bitmask during Pass 1, reused as {@code 16×16} greedy slice scratch.
+     */
     public final int[] sliceScratch = new int[HALO_SLICE];
 
     /** Bit {@code b} is 1 iff brick {@code b} contains at least 1 solid opaque voxel. */
     public long nonEmptyBricks64;
+
     /** Bit {@code b} is 1 iff all 64 voxels in brick {@code b} are solid opaque. */
     public long fullSolidBricks64;
-    /** 8-bit octant opacity certificate derived from {@link #fullSolidBricks64} in 8 constant masks. */
+
+    /**
+     * 8-bit octant opacity certificate derived from {@link #fullSolidBricks64} in 8 constant masks.
+     */
     public byte octantFullOpaque8;
+
     /** Count of solid opaque voxels inside core {@code [0..15]^3}. */
     public int solidVoxelCount;
+
     /** Count of core solid opaque voxels buried on all 6 cardinal sides. */
     public int buriedSkippedCount;
 
@@ -94,7 +119,10 @@ public final class SectionExtractScratch {
         sliceScratch[rowIndex(y, z)] |= 1 << (x + 1);
     }
 
-    /** Convenience adapter populating {@link #sliceScratch} from a {@code boolean[5832]} array and running SWAR + brick packing. */
+    /**
+     * Convenience adapter populating {@link #sliceScratch} from a {@code boolean[5832]} array and
+     * running SWAR + brick packing.
+     */
     public void packFromSolidBooleans(boolean[] solidOpaque) {
         Arrays.fill(sliceScratch, 0);
         for (int y = -1; y <= 16; y++) {
@@ -115,9 +143,9 @@ public final class SectionExtractScratch {
     }
 
     /**
-     * Derives all {@code 6 × int[324]} SWAR exposed-face masks, {@code brickSolid64},
-     * {@link #nonEmptyBricks64}, {@link #fullSolidBricks64}, {@link #octantFullOpaque8},
-     * {@link #solidVoxelCount}, and {@link #buriedSkippedCount} from {@link #sliceScratch} X-rows.
+     * Derives all {@code 6 × int[324]} SWAR exposed-face masks, {@code brickSolid64}, {@link
+     * #nonEmptyBricks64}, {@link #fullSolidBricks64}, {@link #octantFullOpaque8}, {@link
+     * #solidVoxelCount}, and {@link #buriedSkippedCount} from {@link #sliceScratch} X-rows.
      */
     public void computeSwarAndBricks() {
         Arrays.fill(brickSolid64, 0L);
@@ -147,16 +175,17 @@ public final class SectionExtractScratch {
                 int southZ = solidRows[row + 1];
                 int northZ = solidRows[row - 1];
 
-                exposedFaceRows[row] = core & ~(center >>> 1);                  // dir 0: +X (EAST)
-                exposedFaceRows[HALO_SLICE + row] = core & ~(center << 1);      // dir 1: -X (WEST)
-                exposedFaceRows[2 * HALO_SLICE + row] = core & ~upY;            // dir 2: +Y (UP)
-                exposedFaceRows[3 * HALO_SLICE + row] = core & ~downY;          // dir 3: -Y (DOWN)
-                exposedFaceRows[4 * HALO_SLICE + row] = core & ~southZ;         // dir 4: +Z (SOUTH)
-                exposedFaceRows[5 * HALO_SLICE + row] = core & ~northZ;         // dir 5: -Z (NORTH)
+                exposedFaceRows[row] = core & ~(center >>> 1); // dir 0: +X (EAST)
+                exposedFaceRows[HALO_SLICE + row] = core & ~(center << 1); // dir 1: -X (WEST)
+                exposedFaceRows[2 * HALO_SLICE + row] = core & ~upY; // dir 2: +Y (UP)
+                exposedFaceRows[3 * HALO_SLICE + row] = core & ~downY; // dir 3: -Y (DOWN)
+                exposedFaceRows[4 * HALO_SLICE + row] = core & ~southZ; // dir 4: +Z (SOUTH)
+                exposedFaceRows[5 * HALO_SLICE + row] = core & ~northZ; // dir 5: -Z (NORTH)
 
                 int nibbles = core >>> 1;
                 solidCount += Integer.bitCount(nibbles);
-                int buriedRow = core & (center >>> 1) & (center << 1) & upY & downY & southZ & northZ;
+                int buriedRow =
+                        core & (center >>> 1) & (center << 1) & upY & downY & southZ & northZ;
                 buriedCount += Integer.bitCount(buriedRow);
 
                 int brickBase = (by << 4) | ((z >>> 2) << 2);
@@ -189,37 +218,56 @@ public final class SectionExtractScratch {
         this.buriedSkippedCount = buriedCount;
     }
 
-    /** Derives the 8-bit {@code octantFullOpaque8} certificate in 8 constant masks from {@link #fullSolidBricks64}. */
+    /**
+     * Derives the 8-bit {@code octantFullOpaque8} certificate in 8 constant masks from {@link
+     * #fullSolidBricks64}.
+     */
     public static byte deriveOctantFullOpaque8(long fullSolidBricks64) {
         return SuperNodeCollapse.fold4x4x4OpaqueMask(fullSolidBricks64);
     }
 
-    /** Returns {@code true} iff core voxel {@code (x, y, z)} has an exposed solid face toward {@code dir ∈ [0..5]}. */
+    /**
+     * Returns {@code true} iff core voxel {@code (x, y, z)} has an exposed solid face toward {@code
+     * dir ∈ [0..5]}.
+     */
     public boolean isFaceExposed(int dir, int x, int y, int z) {
         return (exposedFaceRows[dir * HALO_SLICE + rowIndex(y, z)] & (1 << (x + 1))) != 0;
     }
 
-    /** Returns the 16-bit exposed-face X-row mask ({@code bit x ∈ [0..15]}) for {@code dir}, {@code y}, {@code z}. */
+    /**
+     * Returns the 16-bit exposed-face X-row mask ({@code bit x ∈ [0..15]}) for {@code dir}, {@code
+     * y}, {@code z}.
+     */
     public int exposedRowMask16(int dir, int y, int z) {
         return (exposedFaceRows[dir * HALO_SLICE + rowIndex(y, z)] >>> 1) & 0xFFFF;
     }
 
-    /** Returns {@code true} iff brick {@code brickIdx ∈ [0, 64)} contains zero solid opaque voxels. */
+    /**
+     * Returns {@code true} iff brick {@code brickIdx ∈ [0, 64)} contains zero solid opaque voxels.
+     */
     public boolean isBrickEmpty(int brickIdx) {
         return (nonEmptyBricks64 & (1L << brickIdx)) == 0L;
     }
 
-    /** Returns {@code true} iff all 64 voxels in brick {@code brickIdx ∈ [0, 64)} are solid opaque. */
+    /**
+     * Returns {@code true} iff all 64 voxels in brick {@code brickIdx ∈ [0, 64)} are solid opaque.
+     */
     public boolean isBrickFullSolid(int brickIdx) {
         return (fullSolidBricks64 & (1L << brickIdx)) != 0L;
     }
 
-    /** Packs {@link #brickSolid64} into a {@code 64}-word {@code uint2} / {@code long[64]} {@code SectionMeta} / {@code P6} occupancy bitmap. */
+    /**
+     * Packs {@link #brickSolid64} into a {@code 64}-word {@code uint2} / {@code long[64]} {@code
+     * SectionMeta} / {@code P6} occupancy bitmap.
+     */
     public void copyBricksInto(long[] outBitmap64) {
         System.arraycopy(brickSolid64, 0, outBitmap64, 0, 64);
     }
 
-    /** Total heap footprint of this scratch object's primitive buffers in bytes (~27 KB L2-resident). */
+    /**
+     * Total heap footprint of this scratch object's primitive buffers in bytes (~27 KB
+     * L2-resident).
+     */
     public int residentByteFootprint() {
         return cellTokens.length * Short.BYTES
                 + lightGrid.length * Byte.BYTES

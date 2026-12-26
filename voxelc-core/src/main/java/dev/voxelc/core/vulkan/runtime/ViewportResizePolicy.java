@@ -1,8 +1,7 @@
 package dev.voxelc.core.vulkan.runtime;
 
 /**
- * 64px-aligned high-water SSBO allocation and debounced shrink policy for viewport resizes
- * (FR-2).
+ * 64px-aligned high-water SSBO allocation and debounced shrink policy for viewport resizes (FR-2).
  *
  * <p>Growing past the current high-water capacity (or increasing per-bin quad budgets) triggers
  * immediate reallocation on the 64px-aligned grid. Shrinking or dragging within the high-water
@@ -24,8 +23,7 @@ public final class ViewportResizePolicy {
     }
 
     /** Policy evaluation outcome. */
-    public record Decision(Action action, int ssboWidth, int ssboHeight) {
-    }
+    public record Decision(Action action, int ssboWidth, int ssboHeight) {}
 
     private final int debounceFrames;
     private int capWidth;
@@ -49,7 +47,8 @@ public final class ViewportResizePolicy {
      */
     public ViewportResizePolicy(int debounceFrames) {
         if (debounceFrames < 1) {
-            throw new IllegalArgumentException("debounceFrames must be >= 1, got " + debounceFrames);
+            throw new IllegalArgumentException(
+                    "debounceFrames must be >= 1, got " + debounceFrames);
         }
         this.debounceFrames = debounceFrames;
     }
@@ -80,11 +79,16 @@ public final class ViewportResizePolicy {
      * viewport size, quad budgets, and resident-section capacity.
      */
     public Decision evaluate(
-            int width, int height, int maxSetupQuads, int maxIndicesPerBin, int maxResidentSections) {
+            int width,
+            int height,
+            int maxSetupQuads,
+            int maxIndicesPerBin,
+            int maxResidentSections) {
         int alignedW = align64(width);
         int alignedH = align64(height);
 
-        if (capWidth == 0 || capHeight == 0
+        if (capWidth == 0
+                || capHeight == 0
                 || alignedW > capWidth
                 || alignedH > capHeight
                 || maxSetupQuads > capMaxSetupQuads
@@ -124,10 +128,15 @@ public final class ViewportResizePolicy {
     }
 
     /**
-     * Zero-allocation fast path checking whether {@code (width, height, budgets)} matches the active
-     * steady-state 64px high-water bucket without growing or advancing shrink debounce.
+     * Zero-allocation fast path checking whether {@code (width, height, budgets)} matches the
+     * active steady-state 64px high-water bucket without growing or advancing shrink debounce.
      */
-    boolean isStableReuse(int width, int height, int maxSetupQuads, int maxIndicesPerBin, int maxResidentSections) {
+    boolean isStableReuse(
+            int width,
+            int height,
+            int maxSetupQuads,
+            int maxIndicesPerBin,
+            int maxResidentSections) {
         if (width <= 0 || height <= 0 || capWidth == 0 || capHeight == 0) {
             return false;
         }
@@ -144,7 +153,9 @@ public final class ViewportResizePolicy {
         return false;
     }
 
-    /** Resets all tracked capacity state (e.g., when viewport resources are explicitly destroyed). */
+    /**
+     * Resets all tracked capacity state (e.g., when viewport resources are explicitly destroyed).
+     */
     public void reset() {
         capWidth = 0;
         capHeight = 0;

@@ -21,18 +21,26 @@ import org.w3c.dom.NodeList;
 /**
  * Dependency-free JDK 25 observational JaCoCo coverage &amp; changed-file branch-gap radar.
  *
- * <p>Reads per-module {@code build/reports/jacoco/coverage/jacoco.xml} files, splits production code
- * into <b>Tier 1 (Pure Logic Core — &gt;80% target radar)</b> vs <b>Tier 2 (Vulkan FFI / Mixin Glue
- * &amp; Dev-Only Harness — observational, verified via L3 4-lane GPU runs)</b>, and emits
+ * <p>Reads per-module {@code build/reports/jacoco/coverage/jacoco.xml} files, splits production
+ * code into <b>Tier 1 (Pure Logic Core — &gt;80% target radar)</b> vs <b>Tier 2 (Vulkan FFI / Mixin
+ * Glue &amp; Dev-Only Harness — observational, verified via L3 4-lane GPU runs)</b>, and emits
  * {@code build/reports/atlas/coverage.md} including exact missed-branch line numbers for recently
  * modified files.
  */
 public final class CoverageAtlasReport {
 
-    static final List<String> MODULES = List.of(
-            "voxelc-api", "voxelc-schema", "voxelc-lod", "voxelc-texture", "voxelc-shader-compiler",
-            "voxelc-core", "voxelc-adapter", "voxelc-agent",
-            "voxelc-debug-core", "voxelc-debug-fabric");
+    static final List<String> MODULES =
+            List.of(
+                    "voxelc-api",
+                    "voxelc-schema",
+                    "voxelc-lod",
+                    "voxelc-texture",
+                    "voxelc-shader-compiler",
+                    "voxelc-core",
+                    "voxelc-adapter",
+                    "voxelc-agent",
+                    "voxelc-debug-core",
+                    "voxelc-debug-fabric");
 
     private static final double TIER1_TARGET_PCT = 80.0;
 
@@ -57,8 +65,7 @@ public final class CoverageAtlasReport {
             int branchesCovered,
             int branchesMissed,
             List<Integer> missedBranchLines,
-            List<Integer> uncoveredLines
-    ) {
+            List<Integer> uncoveredLines) {
         public String key() {
             return module + ":" + (pkg.isEmpty() ? fileName : pkg + "/" + fileName);
         }
@@ -79,8 +86,10 @@ public final class CoverageAtlasReport {
                     return module + "/src/main/java/" + rel;
                 }
             }
-            String srcRoot = ("voxelc-adapter".equals(module) || "voxelc-debug-fabric".equals(module))
-                    ? "src/client/java/" : "src/main/java/";
+            String srcRoot =
+                    ("voxelc-adapter".equals(module) || "voxelc-debug-fabric".equals(module))
+                            ? "src/client/java/"
+                            : "src/main/java/";
             return module + "/" + srcRoot + rel;
         }
 
@@ -115,12 +124,14 @@ public final class CoverageAtlasReport {
         }
     }
 
-    private CoverageAtlasReport() {
-    }
+    private CoverageAtlasReport() {}
 
     public static void main(String[] args) throws Exception {
         Path repoRoot = Path.of(args.length > 0 ? args[0] : ".").toAbsolutePath().normalize();
-        Path atlasDir = Path.of(args.length > 1 ? args[1] : "build/reports/atlas").toAbsolutePath().normalize();
+        Path atlasDir =
+                Path.of(args.length > 1 ? args[1] : "build/reports/atlas")
+                        .toAbsolutePath()
+                        .normalize();
         String baseRef = "";
         for (int i = 2; i < args.length; i++) {
             if ("--base".equals(args[i]) && i + 1 < args.length) {
@@ -134,20 +145,25 @@ public final class CoverageAtlasReport {
         System.out.println("Wrote layered JaCoCo coverage radar: " + outFile);
     }
 
-    /** Classifies a module + slash-delimited package into Tier 1 (Core Logic) or Tier 2 (Glue/Debug). */
+    /**
+     * Classifies a module + slash-delimited package into Tier 1 (Core Logic) or Tier 2
+     * (Glue/Debug).
+     */
     public static Tier classifyTier(String module, String slashPackage) {
         String pkg = slashPackage == null ? "" : slashPackage.replace('.', '/');
         if ("voxelc-debug-core".equals(module) || "voxelc-debug-fabric".equals(module)) {
             return Tier.TIER2_GLUE_OR_DEBUG;
         }
         if ("voxelc-core".equals(module)
-                && (pkg.equals("dev/voxelc/core/vulkan") || pkg.startsWith("dev/voxelc/core/vulkan/"))) {
+                && (pkg.equals("dev/voxelc/core/vulkan")
+                        || pkg.startsWith("dev/voxelc/core/vulkan/"))) {
             return Tier.TIER2_GLUE_OR_DEBUG;
         }
         if ("voxelc-adapter".equals(module)
-                && (pkg.equals("dev/voxelc/adapter/mixin") || pkg.startsWith("dev/voxelc/adapter/mixin/")
-                || pkg.equals("dev/voxelc/adapter/backend/vulkan")
-                || pkg.startsWith("dev/voxelc/adapter/backend/vulkan/"))) {
+                && (pkg.equals("dev/voxelc/adapter/mixin")
+                        || pkg.startsWith("dev/voxelc/adapter/mixin/")
+                        || pkg.equals("dev/voxelc/adapter/backend/vulkan")
+                        || pkg.startsWith("dev/voxelc/adapter/backend/vulkan/"))) {
             return Tier.TIER2_GLUE_OR_DEBUG;
         }
         return Tier.TIER1_CORE;
@@ -213,9 +229,18 @@ public final class CoverageAtlasReport {
                         }
                     }
                 }
-                results.add(new FileCoverage(
-                        module, pkgName, fileName, tier, lc, lm, bc, bm,
-                        List.copyOf(missedBranches), List.copyOf(uncoveredLines)));
+                results.add(
+                        new FileCoverage(
+                                module,
+                                pkgName,
+                                fileName,
+                                tier,
+                                lc,
+                                lm,
+                                bc,
+                                bm,
+                                List.copyOf(missedBranches),
+                                List.copyOf(uncoveredLines)));
             }
         }
         return results;
@@ -265,63 +290,114 @@ public final class CoverageAtlasReport {
         StringBuilder md = new StringBuilder();
         md.append("# VoxelC Layered Coverage & Branch-Gap Radar (JaCoCo)\n\n");
         md.append("Generated: `").append(LocalDateTime.now()).append("`  \n");
-        md.append("Scope: On-demand `coverageTest` (JaCoCo OFF during daily `fastTest`/`integrationTest` to protect `0 B` allocation audits).  \n");
-        md.append("Target Guidance: **Tier 1 (Core Pure Logic)** aims for **`>= 80%`** line/branch coverage as a missing-branch radar; ");
-        md.append("**Tier 2 (Vulkan FFI / Mixin Glue & Dev-Debug)** is observational only (verified via L3 4-lane GPU runs — do not pad with brittle mocks).\n\n");
+        md.append(
+                "Scope: On-demand `coverageTest` (JaCoCo OFF during daily `fastTest`/`integrationTest` to protect `0 B` allocation audits).  \n");
+        md.append(
+                "Target Guidance: **Tier 1 (Core Pure Logic)** aims for **`>= 80%`** line/branch coverage as a missing-branch radar; ");
+        md.append(
+                "**Tier 2 (Vulkan FFI / Mixin Glue & Dev-Debug)** is observational only (verified via L3 4-lane GPU runs — do not pad with brittle mocks).\n\n");
 
-        md.append("- **Tier-1 Core Logic Coverage**: Line `").append(fmtPct(grandT1.linesCovered, grandT1.totalLines()))
-                .append("` (`").append(grandT1.linesCovered).append('/').append(grandT1.totalLines()).append("`) | Branch `")
+        md.append("- **Tier-1 Core Logic Coverage**: Line `")
+                .append(fmtPct(grandT1.linesCovered, grandT1.totalLines()))
+                .append("` (`")
+                .append(grandT1.linesCovered)
+                .append('/')
+                .append(grandT1.totalLines())
+                .append("`) | Branch `")
                 .append(fmtPct(grandT1.branchesCovered, grandT1.totalBranches()))
-                .append("` (`").append(grandT1.branchesCovered).append('/').append(grandT1.totalBranches())
+                .append("` (`")
+                .append(grandT1.branchesCovered)
+                .append('/')
+                .append(grandT1.totalBranches())
                 .append("`) | Tier-2 Glue/Debug (Observational): Line `")
                 .append(fmtPct(grandT2.linesCovered, grandT2.totalLines()))
-                .append("` (`").append(grandT2.linesCovered).append('/').append(grandT2.totalLines()).append("`)\n");
+                .append("` (`")
+                .append(grandT2.linesCovered)
+                .append('/')
+                .append(grandT2.totalLines())
+                .append("`)\n");
         if (!missingModules.isEmpty()) {
             md.append("- **Modules without `jacoco.xml` in this run**: `")
-                    .append(String.join("`, `", missingModules)).append("`\n");
+                    .append(String.join("`, `", missingModules))
+                    .append("`\n");
         }
 
         md.append("\n## Tier 1 — Core Pure-Logic Modules (Target Radar `>= 80%`)\n\n");
-        md.append("| Module | Line % | Lines (Cov/Tot) | Branch % | Branches (Cov/Tot) | Status |\n");
+        md.append(
+                "| Module | Line % | Lines (Cov/Tot) | Branch % | Branches (Cov/Tot) | Status |\n");
         md.append("| :--- | :---: | :---: | :---: | :---: | :---: |\n");
         for (var e : tier1ByMod.entrySet()) {
             Totals t = e.getValue();
             double linePct = pct(t.linesCovered, t.totalLines());
             String status = linePct >= TIER1_TARGET_PCT ? "OK" : "Watch";
-            md.append("| `").append(e.getKey()).append("` | `").append(fmtPct(t.linesCovered, t.totalLines()))
-                    .append("` | ").append(t.linesCovered).append('/').append(t.totalLines())
-                    .append(" | `").append(fmtPct(t.branchesCovered, t.totalBranches()))
-                    .append("` | ").append(t.branchesCovered).append('/').append(t.totalBranches())
-                    .append(" | ").append(status).append(" |\n");
+            md.append("| `")
+                    .append(e.getKey())
+                    .append("` | `")
+                    .append(fmtPct(t.linesCovered, t.totalLines()))
+                    .append("` | ")
+                    .append(t.linesCovered)
+                    .append('/')
+                    .append(t.totalLines())
+                    .append(" | `")
+                    .append(fmtPct(t.branchesCovered, t.totalBranches()))
+                    .append("` | ")
+                    .append(t.branchesCovered)
+                    .append('/')
+                    .append(t.totalBranches())
+                    .append(" | ")
+                    .append(status)
+                    .append(" |\n");
         }
 
         md.append("\n## Tier 2 — Vulkan FFI / Mixin Glue & Dev-Only Harness (Observational)\n\n");
-        md.append("| Module (Excluded Glue / Dev Harness) | Line % | Lines (Cov/Tot) | Branch % | Branches (Cov/Tot) |\n");
+        md.append(
+                "| Module (Excluded Glue / Dev Harness) | Line % | Lines (Cov/Tot) | Branch % | Branches (Cov/Tot) |\n");
         md.append("| :--- | :---: | :---: | :---: | :---: |\n");
         for (var e : tier2ByMod.entrySet()) {
             Totals t = e.getValue();
-            md.append("| `").append(e.getKey()).append("` | `").append(fmtPct(t.linesCovered, t.totalLines()))
-                    .append("` | ").append(t.linesCovered).append('/').append(t.totalLines())
-                    .append(" | `").append(fmtPct(t.branchesCovered, t.totalBranches()))
-                    .append("` | ").append(t.branchesCovered).append('/').append(t.totalBranches()).append(" |\n");
+            md.append("| `")
+                    .append(e.getKey())
+                    .append("` | `")
+                    .append(fmtPct(t.linesCovered, t.totalLines()))
+                    .append("` | ")
+                    .append(t.linesCovered)
+                    .append('/')
+                    .append(t.totalLines())
+                    .append(" | `")
+                    .append(fmtPct(t.branchesCovered, t.totalBranches()))
+                    .append("` | ")
+                    .append(t.branchesCovered)
+                    .append('/')
+                    .append(t.totalBranches())
+                    .append(" |\n");
         }
 
         appendChangedFilesSection(md, repoRoot, baseRef, allFiles);
 
-        md.append("\n## Top 15 Tier-1 Branch-Gap Hotspots (Uncovered Fallback / Edge Branches)\n\n");
+        md.append(
+                "\n## Top 15 Tier-1 Branch-Gap Hotspots (Uncovered Fallback / Edge Branches)\n\n");
         md.append("| Missed Branches | Branch % | Line % | File | Sample Missed-Branch Lines |\n");
         md.append("| :---: | :---: | :---: | :--- | :--- |\n");
         allFiles.stream()
                 .filter(f -> f.tier() == Tier.TIER1_CORE && f.branchesMissed() > 0)
-                .sorted(Comparator.comparingInt(FileCoverage::branchesMissed)
-                        .thenComparingInt(FileCoverage::linesMissed).reversed()
-                        .thenComparing(FileCoverage::displayPath))
+                .sorted(
+                        Comparator.comparingInt(FileCoverage::branchesMissed)
+                                .thenComparingInt(FileCoverage::linesMissed)
+                                .reversed()
+                                .thenComparing(FileCoverage::displayPath))
                 .limit(15)
-                .forEach(f -> md.append("| ").append(f.branchesMissed())
-                        .append(" | `").append(fmtPct(f.branchesCovered(), f.totalBranches()))
-                        .append("` | `").append(fmtPct(f.linesCovered(), f.totalLines()))
-                        .append("` | `").append(f.displayPathIn(repoRoot))
-                        .append("` | ").append(formatLineSamples(f.missedBranchLines(), 8)).append(" |\n"));
+                .forEach(f ->
+                        md.append("| ")
+                                .append(f.branchesMissed())
+                                .append(" | `")
+                                .append(fmtPct(f.branchesCovered(), f.totalBranches()))
+                                .append("` | `")
+                                .append(fmtPct(f.linesCovered(), f.totalLines()))
+                                .append("` | `")
+                                .append(f.displayPathIn(repoRoot))
+                                .append("` | ")
+                                .append(formatLineSamples(f.missedBranchLines(), 8))
+                                .append(" |\n"));
 
         return md.toString();
     }
@@ -359,27 +435,44 @@ public final class CoverageAtlasReport {
             }
         }
 
-        md.append("\n## Changed Production Files Coverage (`").append(effectiveScope).append("`)\n\n");
+        md.append("\n## Changed Production Files Coverage (`")
+                .append(effectiveScope)
+                .append("`)\n\n");
         if (matched.isEmpty()) {
             md.append("_No changed production Java files matched parsed JaCoCo reports in scope `")
-                    .append(effectiveScope).append("` (pass `-PcoverageBase=<sha>` to diff against an earlier commit)._\n");
+                    .append(effectiveScope)
+                    .append(
+                            "` (pass `-PcoverageBase=<sha>` to diff against an earlier commit)._\n");
             return;
         }
         md.append("| Tier | Line % | Branch % | Missed Branches | File | Missed-Branch Lines |\n");
         md.append("| :--- | :---: | :---: | :---: | :--- | :--- |\n");
         matched.stream()
-                .sorted(Comparator.comparingInt(FileCoverage::branchesMissed)
-                        .thenComparingInt(FileCoverage::linesMissed).reversed()
-                        .thenComparing(FileCoverage::displayPath))
-                .forEach(f -> md.append("| ").append(f.tier() == Tier.TIER1_CORE ? "Tier 1" : "Tier 2")
-                        .append(" | `").append(fmtPct(f.linesCovered(), f.totalLines()))
-                        .append("` | `").append(fmtPct(f.branchesCovered(), f.totalBranches()))
-                        .append("` | ").append(f.branchesMissed())
-                        .append(" | `").append(f.displayPathIn(repoRoot))
-                        .append("` | ").append(formatLineSamples(f.missedBranchLines(), 12)).append(" |\n"));
+                .sorted(
+                        Comparator.comparingInt(FileCoverage::branchesMissed)
+                                .thenComparingInt(FileCoverage::linesMissed)
+                                .reversed()
+                                .thenComparing(FileCoverage::displayPath))
+                .forEach(f ->
+                        md.append("| ")
+                                .append(f.tier() == Tier.TIER1_CORE ? "Tier 1" : "Tier 2")
+                                .append(" | `")
+                                .append(fmtPct(f.linesCovered(), f.totalLines()))
+                                .append("` | `")
+                                .append(fmtPct(f.branchesCovered(), f.totalBranches()))
+                                .append("` | ")
+                                .append(f.branchesMissed())
+                                .append(" | `")
+                                .append(f.displayPathIn(repoRoot))
+                                .append("` | ")
+                                .append(formatLineSamples(f.missedBranchLines(), 12))
+                                .append(" |\n"));
     }
 
-    /** Maps a repo-relative Java source path to {@code module:pkg/File.java}, or null if non-production. */
+    /**
+     * Maps a repo-relative Java source path to {@code module:pkg/File.java}, or null if
+     * non-production.
+     */
     public static String toSourceKey(String repoRelPath) {
         if (repoRelPath == null) {
             return null;
@@ -405,7 +498,14 @@ public final class CoverageAtlasReport {
 
     private static List<String> untrackedJavaPaths(Path repoRoot) {
         List<String> out = new ArrayList<>();
-        for (String line : runGitLines(repoRoot, "-c", "core.quotepath=false", "status", "--porcelain", "--untracked-files=all")) {
+        for (String line :
+                runGitLines(
+                        repoRoot,
+                        "-c",
+                        "core.quotepath=false",
+                        "status",
+                        "--porcelain",
+                        "--untracked-files=all")) {
             if (line.startsWith("?? ") && line.endsWith(".java")) {
                 out.add(line.substring(3).trim());
             }
@@ -422,8 +522,9 @@ public final class CoverageAtlasReport {
         List<String> lines = new ArrayList<>();
         try {
             Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-            try (BufferedReader br = new BufferedReader(
-                    new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+            try (BufferedReader br =
+                    new BufferedReader(
+                            new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = br.readLine()) != null) {
                     if (!line.isBlank()) {
@@ -444,7 +545,8 @@ public final class CoverageAtlasReport {
         if (lines.isEmpty()) {
             return "—";
         }
-        String head = lines.stream().limit(limit).map(n -> "L" + n).collect(Collectors.joining(", "));
+        String head =
+                lines.stream().limit(limit).map(n -> "L" + n).collect(Collectors.joining(", "));
         return lines.size() > limit ? head + " (+" + (lines.size() - limit) + " more)" : head;
     }
 

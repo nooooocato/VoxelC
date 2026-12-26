@@ -2,11 +2,11 @@ package dev.voxelc.debug.fabric.repro;
 
 import dev.voxelc.debug.core.repro.ProprietaryTextureScrubber;
 import dev.voxelc.debug.core.repro.ReproBundle;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Objects;
 import javax.imageio.ImageIO;
-import java.awt.image.BufferedImage;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.Resource;
@@ -15,44 +15,42 @@ import net.minecraft.server.packs.resources.Resource;
  * Safe CPU-side texture exporter for {@code .voxelc-repro} bundles.
  *
  * <p>NEVER issues raw {@code vkCmdCopyImageToBuffer} against Renderpearl-owned textures (which lack
- * {@code VK_IMAGE_USAGE_TRANSFER_SRC_BIT}). For {@link ReproBundle.TextureMode#SCRUBBED_CI}, emits a
- * deterministic hash-colored procedural checkerboard preserving exact alpha; for
- * {@link ReproBundle.TextureMode#LOCAL_EXACT}, reads CPU-side resource/sprite RGBA8 bytes directly.
+ * {@code VK_IMAGE_USAGE_TRANSFER_SRC_BIT}). For {@link ReproBundle.TextureMode#SCRUBBED_CI}, emits
+ * a deterministic hash-colored procedural checkerboard preserving exact alpha; for {@link
+ * ReproBundle.TextureMode#LOCAL_EXACT}, reads CPU-side resource/sprite RGBA8 bytes directly.
  */
 public final class SafeLocalTextureExporter {
 
     /** Default procedural atlas edge length when no CPU sprite atlas is supplied. */
     public static final int DEFAULT_ATLAS_SIZE = 64;
 
-    private SafeLocalTextureExporter() {
-    }
+    private SafeLocalTextureExporter() {}
 
     /** Exported RGBA8 texture payload with dimensions and provenance note. */
-    public record ExportedAtlas(byte[] rgbaBytes, int width, int height, String source) {
-    }
+    public record ExportedAtlas(byte[] rgbaBytes, int width, int height, String source) {}
 
     /**
-     * Pure-Java safe export helper (testable headless without Minecraft runtime):
-     * applies {@link ProprietaryTextureScrubber} for {@code SCRUBBED_CI} or returns exact CPU RGBA8
-     * bytes for {@code LOCAL_EXACT}.
+     * Pure-Java safe export helper (testable headless without Minecraft runtime): applies {@link
+     * ProprietaryTextureScrubber} for {@code SCRUBBED_CI} or returns exact CPU RGBA8 bytes for
+     * {@code LOCAL_EXACT}.
      */
     public static ExportedAtlas exportFromCpuBytes(
-            ReproBundle.TextureMode mode,
-            byte[] cpuRgba,
-            int width,
-            int height,
-            String label) {
+            ReproBundle.TextureMode mode, byte[] cpuRgba, int width, int height, String label) {
         Objects.requireNonNull(mode, "mode");
         int seed = label != null ? label.hashCode() : 0;
         if (cpuRgba != null && width > 0 && height > 0 && cpuRgba.length == width * height * 4) {
             if (mode == ReproBundle.TextureMode.SCRUBBED_CI) {
-                byte[] scrubbed = ProprietaryTextureScrubber.scrubRgba8(cpuRgba, width, height, seed);
+                byte[] scrubbed =
+                        ProprietaryTextureScrubber.scrubRgba8(cpuRgba, width, height, seed);
                 return new ExportedAtlas(scrubbed, width, height, "CPU_SCRUBBED_CHECKERBOARD");
             }
             return new ExportedAtlas(cpuRgba.clone(), width, height, "CPU_LOCAL_EXACT");
         }
-        byte[] procedural = ProprietaryTextureScrubber.proceduralOpaqueAtlas(DEFAULT_ATLAS_SIZE, DEFAULT_ATLAS_SIZE, seed);
-        return new ExportedAtlas(procedural, DEFAULT_ATLAS_SIZE, DEFAULT_ATLAS_SIZE, "PROCEDURAL_FALLBACK");
+        byte[] procedural =
+                ProprietaryTextureScrubber.proceduralOpaqueAtlas(
+                        DEFAULT_ATLAS_SIZE, DEFAULT_ATLAS_SIZE, seed);
+        return new ExportedAtlas(
+                procedural, DEFAULT_ATLAS_SIZE, DEFAULT_ATLAS_SIZE, "PROCEDURAL_FALLBACK");
     }
 
     /**
@@ -63,11 +61,14 @@ public final class SafeLocalTextureExporter {
         Objects.requireNonNull(mode, "mode");
         if (mode == ReproBundle.TextureMode.SCRUBBED_CI) {
             int seed = label != null ? label.hashCode() : 0;
-            byte[] procedural = ProprietaryTextureScrubber.proceduralOpaqueAtlas(
-                    DEFAULT_ATLAS_SIZE, DEFAULT_ATLAS_SIZE, seed);
-            return new ExportedAtlas(procedural, DEFAULT_ATLAS_SIZE, DEFAULT_ATLAS_SIZE, "SCRUBBED_PROCEDURAL");
+            byte[] procedural =
+                    ProprietaryTextureScrubber.proceduralOpaqueAtlas(
+                            DEFAULT_ATLAS_SIZE, DEFAULT_ATLAS_SIZE, seed);
+            return new ExportedAtlas(
+                    procedural, DEFAULT_ATLAS_SIZE, DEFAULT_ATLAS_SIZE, "SCRUBBED_PROCEDURAL");
         }
-        // LOCAL_EXACT: safely sample a representative block texture from CPU resource manager (zero Vulkan transfer)
+        // LOCAL_EXACT: safely sample a representative block texture from CPU resource manager (zero
+        // Vulkan transfer)
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc != null && mc.getResourceManager() != null) {
@@ -78,7 +79,8 @@ public final class SafeLocalTextureExporter {
                         BufferedImage img = ImageIO.read(is);
                         if (img != null && img.getWidth() > 0 && img.getHeight() > 0) {
                             byte[] rgba = toRgba8(img);
-                            return exportFromCpuBytes(mode, rgba, img.getWidth(), img.getHeight(), label);
+                            return exportFromCpuBytes(
+                                    mode, rgba, img.getWidth(), img.getHeight(), label);
                         }
                     }
                 }

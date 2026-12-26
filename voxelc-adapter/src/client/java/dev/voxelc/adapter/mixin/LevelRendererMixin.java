@@ -27,9 +27,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(LevelRenderer.class)
 public abstract class LevelRendererMixin {
 
-    @Shadow
-    @Final
-    private LevelRenderState levelRenderState;
+    @Shadow @Final private LevelRenderState levelRenderState;
 
     @Inject(method = "render", at = @At("HEAD"))
     private void voxelc$onBeforeLevelRender(
@@ -40,8 +38,7 @@ public abstract class LevelRendererMixin {
             Vector4f fogColor,
             boolean renderSky,
             boolean hasPostEffects,
-            CallbackInfo ci
-    ) {
+            CallbackInfo ci) {
         ClientFrameLifecycleBridge.onBeforeLevelRender(
                 levelRenderState, cameraRenderState, fogColor, renderSky);
     }
@@ -51,8 +48,7 @@ public abstract class LevelRendererMixin {
             FrameGraphBuilder builder,
             CameraRenderState cameraState,
             GpuBufferSlice fogBuffer,
-            CallbackInfo ci
-    ) {
+            CallbackInfo ci) {
         if (ClientFrameLifecycleBridge.isGpuSkyCloudsSuppressed()) {
             ci.cancel();
         }
@@ -60,12 +56,12 @@ public abstract class LevelRendererMixin {
 
     @Inject(
             method = "lambda$addMainPass$0",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lcom/mojang/blaze3d/platform/Lighting;setupFor(Lcom/mojang/blaze3d/platform/Lighting$Entry;)V",
-                    shift = At.Shift.AFTER
-            )
-    )
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lcom/mojang/blaze3d/platform/Lighting;setupFor(Lcom/mojang/blaze3d/platform/Lighting$Entry;)V",
+                            shift = At.Shift.AFTER))
     private void voxelc$onBeforeMainPassExecute(
             GpuBufferSlice fogBuffer,
             boolean useImprovedTransparency,
@@ -73,8 +69,7 @@ public abstract class LevelRendererMixin {
             FeatureRenderDispatcher.PreparedFrame preparedFrame,
             boolean hasAlwaysOnTopGizmos,
             boolean consistentDepthRequired,
-            CallbackInfo ci
-    ) {
+            CallbackInfo ci) {
         ClientFrameLifecycleBridge.onBeforeMainPassExecute(preparedFrame);
     }
 
@@ -83,8 +78,7 @@ public abstract class LevelRendererMixin {
             boolean sortTranslucent,
             List<?> chunkSectionInfos,
             Map<?, ?> drawGroups,
-            CallbackInfoReturnable<Integer> cir
-    ) {
+            CallbackInfoReturnable<Integer> cir) {
         if (ClientFrameLifecycleBridge.isVanillaTerrainRenderSuppressed()) {
             cir.setReturnValue(0);
         }
@@ -95,8 +89,7 @@ public abstract class LevelRendererMixin {
             ChunkSectionsToRender sectionsToRender,
             FeatureRenderDispatcher.PreparedFrame preparedFrame,
             RenderPass renderPass,
-            CallbackInfo ci
-    ) {
+            CallbackInfo ci) {
         if (ClientFrameLifecycleBridge.consumeVanillaSolidPrepassed()) {
             ci.cancel();
         }
@@ -104,12 +97,12 @@ public abstract class LevelRendererMixin {
 
     @Inject(
             method = "render",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lcom/mojang/blaze3d/framegraph/FrameGraphBuilder;execute(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;Lcom/mojang/blaze3d/framegraph/FrameGraphBuilder$Inspector;)V",
-                    shift = At.Shift.AFTER
-            )
-    )
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lcom/mojang/blaze3d/framegraph/FrameGraphBuilder;execute(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;Lcom/mojang/blaze3d/framegraph/FrameGraphBuilder$Inspector;)V",
+                            shift = At.Shift.AFTER))
     private void voxelc$onAfterFrameGraphExecute(
             GraphicsResourceAllocator allocator,
             boolean renderBlockOutline,
@@ -118,8 +111,7 @@ public abstract class LevelRendererMixin {
             Vector4f fogColor,
             boolean renderSky,
             boolean hasPostEffects,
-            CallbackInfo ci
-    ) {
+            CallbackInfo ci) {
         ClientFrameLifecycleBridge.onAfterFrameGraphExecute();
     }
 

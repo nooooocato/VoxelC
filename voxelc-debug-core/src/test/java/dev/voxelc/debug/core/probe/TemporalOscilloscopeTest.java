@@ -1,18 +1,17 @@
 package dev.voxelc.debug.core.probe;
 
-import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.Test;
-
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.util.ArrayList;
-import java.util.List;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 
 @Tag("fast")
 class TemporalOscilloscopeTest {
@@ -23,7 +22,8 @@ class TemporalOscilloscopeTest {
 
     @Test
     void probeSpecParsesFlatSchemaIgnoresUnknownKeysAndEnforcesBounds() {
-        String json = """
+        String json =
+                """
                 {
                   "schema": 1,
                   "frames": 32,
@@ -54,8 +54,11 @@ class TemporalOscilloscopeTest {
         assertTrue(spec.hasOracle(ProbeSpec.ORACLE_STEADY_REF));
 
         assertThrows(IllegalArgumentException.class, () -> spec.validateDimensions(1920, 1080));
-        assertThrows(IllegalArgumentException.class,
-                () -> ProbeSpec.fromJson("{\"schema\":1,\"frames\":65}").validateDimensions(1280, 720));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        ProbeSpec.fromJson("{\"schema\":1,\"frames\":65}")
+                                .validateDimensions(1280, 720));
         spec.validateDimensions(1280, 720);
     }
 
@@ -72,8 +75,8 @@ class TemporalOscilloscopeTest {
             }
             dropoutFrames.add(sample(k, 100L + k / 3, 0f, 0f, color, depth));
         }
-        TemporalOscilloscope.Report rDrop = TemporalOscilloscope.evaluate(
-                ProbeSpec.defaults(5), dropoutFrames, List.of());
+        TemporalOscilloscope.Report rDrop =
+                TemporalOscilloscope.evaluate(ProbeSpec.defaults(5), dropoutFrames, List.of());
         assertFalse(rDrop.passed());
         assertTrue(rDrop.abaFlickerCount() >= 100);
         assertTrue(rDrop.flaggedFrames().contains(2));
@@ -88,13 +91,14 @@ class TemporalOscilloscopeTest {
             }
             blinkFrames.add(sample(k, 200L, 0f, 0f, color, depth));
         }
-        TemporalOscilloscope.Report rBlink = TemporalOscilloscope.evaluate(
-                ProbeSpec.defaults(5), blinkFrames, List.of());
+        TemporalOscilloscope.Report rBlink =
+                TemporalOscilloscope.evaluate(ProbeSpec.defaults(5), blinkFrames, List.of());
         assertFalse(rBlink.passed());
         assertTrue(rBlink.abaFlickerCount() >= 100);
         assertTrue(rBlink.flaggedFrames().contains(2));
 
-        // 3. 20Hz .mcmeta animated water/lava patch (1600 px >> 64 px) oscillating across gameTicks -> 0% FP
+        // 3. 20Hz .mcmeta animated water/lava patch (1600 px >> 64 px) oscillating across gameTicks
+        // -> 0% FP
         List<TemporalOscilloscope.FrameSample> mcmetaFrames = new ArrayList<>();
         for (int k = 0; k < 6; k++) {
             int luma = (k % 2 == 0) ? 70 : 190;
@@ -103,9 +107,11 @@ class TemporalOscilloscopeTest {
             ByteBuffer depth = solidDepth(W, H, 0.4f);
             mcmetaFrames.add(sample(k, 300L + k, 0f, 0f, color, depth));
         }
-        TemporalOscilloscope.Report rMcmeta = TemporalOscilloscope.evaluate(
-                ProbeSpec.defaults(6), mcmetaFrames, List.of());
-        assertTrue(rMcmeta.passed(), "20Hz .mcmeta animation across gameTick boundaries must yield 0 FP");
+        TemporalOscilloscope.Report rMcmeta =
+                TemporalOscilloscope.evaluate(ProbeSpec.defaults(6), mcmetaFrames, List.of());
+        assertTrue(
+                rMcmeta.passed(),
+                "20Hz .mcmeta animation across gameTick boundaries must yield 0 FP");
         assertEquals(0, rMcmeta.abaFlickerCount());
         assertEquals(0, rMcmeta.flashCount());
     }
@@ -113,8 +119,9 @@ class TemporalOscilloscopeTest {
     @Test
     void rotationalHoleFlagsLeadingEdgeDisocclusionAndZeroFpOnJaggedMountainSkyline() {
         float yawStep = 6.0f; // 360 deg/s at 60Hz
-        ProbeSpec spec = ProbeSpec.fromJson(
-                "{\"schema\":1,\"frames\":10,\"yawDegPerFrame\":6.0,\"oracles\":[\"rotationalHole\"]}");
+        ProbeSpec spec =
+                ProbeSpec.fromJson(
+                        "{\"schema\":1,\"frames\":10,\"yawDegPerFrame\":6.0,\"oracles\":[\"rotationalHole\"]}");
 
         // 1. Clean jagged mountain skyline rotated across 10 frames -> 0% FP
         List<TemporalOscilloscope.FrameSample> mountain = new ArrayList<>();
@@ -124,27 +131,35 @@ class TemporalOscilloscopeTest {
             ByteBuffer color = solidColor(W, H, 110, 130, 150);
             mountain.add(sample(k, 400L + k / 3, yaw, 0.0f, color, depth));
         }
-        TemporalOscilloscope.Report rMountain = TemporalOscilloscope.evaluate(spec, mountain, List.of());
-        assertTrue(rMountain.passed(), "Jagged mountain skyline must have 0 rotationalHole FP, got "
-                + rMountain.rotationalHoleCount());
+        TemporalOscilloscope.Report rMountain =
+                TemporalOscilloscope.evaluate(spec, mountain, List.of());
+        assertTrue(
+                rMountain.passed(),
+                "Jagged mountain skyline must have 0 rotationalHole FP, got "
+                        + rMountain.rotationalHoleCount());
         assertEquals(0, rMountain.rotationalHoleCount());
 
-        // 2. Inject leading-edge hole (right edge x >= W - 16 blanked to z=0 on frame 3 only) -> MUST FAIL RED
+        // 2. Inject leading-edge hole (right edge x >= W - 16 blanked to z=0 on frame 3 only) ->
+        // MUST FAIL RED
         List<TemporalOscilloscope.FrameSample> holeFrames = new ArrayList<>();
         for (int k = 0; k < 10; k++) {
             float yaw = k * yawStep;
-            ByteBuffer depth = renderSyntheticMountainDepth(W, H, yaw, 0.0f, FOV, k == 3 ? W - 14 : -1, 0);
+            ByteBuffer depth =
+                    renderSyntheticMountainDepth(W, H, yaw, 0.0f, FOV, k == 3 ? W - 14 : -1, 0);
             ByteBuffer color = solidColor(W, H, 110, 130, 150);
             holeFrames.add(sample(k, 500L + k / 3, yaw, 0.0f, color, depth));
         }
-        TemporalOscilloscope.Report rHole = TemporalOscilloscope.evaluate(spec, holeFrames, List.of());
+        TemporalOscilloscope.Report rHole =
+                TemporalOscilloscope.evaluate(spec, holeFrames, List.of());
         assertFalse(rHole.passed(), "Leading-edge rotational hole on frame 3 must fail Red");
         assertTrue(rHole.rotationalHoleCount() >= 32);
         assertTrue(rHole.flaggedFrames().contains(3));
 
-        // 3. Bottom-up GPU framebuffer with pitch=+14deg + rotating textured colors -> 0% FP on both abaFlicker & rotationalHole
-        ProbeSpec fullSweepSpec = ProbeSpec.fromJson(
-                "{\"schema\":1,\"frames\":8,\"yawDegPerFrame\":6.0,\"oracles\":[\"abaFlicker\",\"rotationalHole\",\"flash\"]}");
+        // 3. Bottom-up GPU framebuffer with pitch=+14deg + rotating textured colors -> 0% FP on
+        // both abaFlicker & rotationalHole
+        ProbeSpec fullSweepSpec =
+                ProbeSpec.fromJson(
+                        "{\"schema\":1,\"frames\":8,\"yawDegPerFrame\":6.0,\"oracles\":[\"abaFlicker\",\"rotationalHole\",\"flash\"]}");
         List<TemporalOscilloscope.FrameSample> bottomUpSweep = new ArrayList<>();
         for (int k = 0; k < 8; k++) {
             float yaw = 35.0f + k * yawStep;
@@ -154,16 +169,34 @@ class TemporalOscilloscopeTest {
             for (int y = 0; y < H; y++) {
                 for (int x = 0; x < W; x++) {
                     int stripe = (((x + k * 7) ^ y) & 1) == 0 ? 70 : 190;
-                    noisyColor.put((byte) stripe).put((byte) stripe).put((byte) 140).put((byte) 255);
+                    noisyColor
+                            .put((byte) stripe)
+                            .put((byte) stripe)
+                            .put((byte) 140)
+                            .put((byte) 255);
                 }
             }
             noisyColor.rewind();
-            bottomUpSweep.add(new TemporalOscilloscope.FrameSample(
-                    k, W, H, noisyColor, 0, 4, bottomUpDepth, 0, true,
-                    new TemporalOscilloscope.FrameMeta(k, 500L, false, 0, yaw, 14.0f, FOV, 0, 118, 0, 0f, 0f)));
+            bottomUpSweep.add(
+                    new TemporalOscilloscope.FrameSample(
+                            k,
+                            W,
+                            H,
+                            noisyColor,
+                            0,
+                            4,
+                            bottomUpDepth,
+                            0,
+                            true,
+                            new TemporalOscilloscope.FrameMeta(
+                                    k, 500L, false, 0, yaw, 14.0f, FOV, 0, 118, 0, 0f, 0f)));
         }
-        TemporalOscilloscope.Report rBottomUp = TemporalOscilloscope.evaluate(fullSweepSpec, bottomUpSweep, List.of());
-        assertTrue(rBottomUp.passed(), "Bottom-up pitched yaw sweep over textured terrain must yield 0 FP: " + rBottomUp.summary());
+        TemporalOscilloscope.Report rBottomUp =
+                TemporalOscilloscope.evaluate(fullSweepSpec, bottomUpSweep, List.of());
+        assertTrue(
+                rBottomUp.passed(),
+                "Bottom-up pitched yaw sweep over textured terrain must yield 0 FP: "
+                        + rBottomUp.summary());
         assertEquals(0, rBottomUp.abaFlickerCount());
         assertEquals(0, rBottomUp.rotationalHoleCount());
     }
@@ -184,8 +217,9 @@ class TemporalOscilloscopeTest {
 
     @Test
     void flashOracleFlagsBlackNanAndSpikeFramesAndSteadyRefMeasuresConvergence() {
-        ProbeSpec spec = ProbeSpec.fromJson(
-                "{\"schema\":1,\"frames\":5,\"oracles\":[\"flash\",\"steadyRef\"]}");
+        ProbeSpec spec =
+                ProbeSpec.fromJson(
+                        "{\"schema\":1,\"frames\":5,\"oracles\":[\"flash\",\"steadyRef\"]}");
         // 1. Black flash on frame 2
         List<TemporalOscilloscope.FrameSample> black = new ArrayList<>();
         for (int k = 0; k < 5; k++) {
@@ -206,7 +240,8 @@ class TemporalOscilloscopeTest {
             }
             nanFrames.add(sample(k, 700L + k, 0f, 0f, solidColor(W, H, 128, 128, 128), depth));
         }
-        TemporalOscilloscope.Report rNan = TemporalOscilloscope.evaluate(spec, nanFrames, List.of());
+        TemporalOscilloscope.Report rNan =
+                TemporalOscilloscope.evaluate(spec, nanFrames, List.of());
         assertFalse(rNan.passed());
         assertTrue(rNan.flaggedFrames().contains(1));
 
@@ -219,12 +254,18 @@ class TemporalOscilloscopeTest {
             converging.add(sample(k, 800L + k, 0f, 0f, c, solidDepth(W, H, 0.5f)));
         }
         TemporalOscilloscope.FrameSample ref = sample(99, 899L, 0f, 0f, refColor, refDepth);
-        TemporalOscilloscope.Report rConv1 = TemporalOscilloscope.evaluate(
-                ProbeSpec.fromJson("{\"schema\":1,\"frames\":5,\"oracles\":[\"steadyRef\"]}"),
-                converging, List.of(ref));
-        TemporalOscilloscope.Report rConv2 = TemporalOscilloscope.evaluate(
-                ProbeSpec.fromJson("{\"schema\":1,\"frames\":5,\"oracles\":[\"steadyRef\"]}"),
-                converging, List.of(ref));
+        TemporalOscilloscope.Report rConv1 =
+                TemporalOscilloscope.evaluate(
+                        ProbeSpec.fromJson(
+                                "{\"schema\":1,\"frames\":5,\"oracles\":[\"steadyRef\"]}"),
+                        converging,
+                        List.of(ref));
+        TemporalOscilloscope.Report rConv2 =
+                TemporalOscilloscope.evaluate(
+                        ProbeSpec.fromJson(
+                                "{\"schema\":1,\"frames\":5,\"oracles\":[\"steadyRef\"]}"),
+                        converging,
+                        List.of(ref));
         assertTrue(rConv1.passed());
         assertEquals(2, rConv1.framesToConverge());
         assertEquals(rConv1.statsHash(), rConv2.statsHash());
@@ -233,9 +274,11 @@ class TemporalOscilloscopeTest {
 
     @Test
     void detectsSyntheticThreeFrameWholePageFlashAcrossStationaryYawSweepAndBackwardFlight() {
-        ProbeSpec flashSpec = ProbeSpec.fromJson("{\"schema\":1,\"frames\":12,\"oracles\":[\"flash\"]}");
+        ProbeSpec flashSpec =
+                ProbeSpec.fromJson("{\"schema\":1,\"frames\":12,\"oracles\":[\"flash\"]}");
 
-        // 1. Stationary 3-frame whole-page depth drop (~5.2% of 96x64 = 320 px on frames 4, 5, 6) -> MUST FAIL!
+        // 1. Stationary 3-frame whole-page depth drop (~5.2% of 96x64 = 320 px on frames 4, 5, 6)
+        // -> MUST FAIL!
         List<TemporalOscilloscope.FrameSample> statPageFlash = new ArrayList<>();
         for (int k = 0; k < 12; k++) {
             ByteBuffer color = solidColor(W, H, 100, 140, 120);
@@ -247,12 +290,16 @@ class TemporalOscilloscopeTest {
             }
             statPageFlash.add(sample(k, 900L + k, 0f, 0f, color, depth));
         }
-        TemporalOscilloscope.Report rStat = TemporalOscilloscope.evaluate(flashSpec, statPageFlash, List.of());
+        TemporalOscilloscope.Report rStat =
+                TemporalOscilloscope.evaluate(flashSpec, statPageFlash, List.of());
         assertFalse(rStat.passed(), "3-frame whole-page depth flash must fail: " + rStat.summary());
         assertTrue(rStat.flashCount() >= 3, "Expected >=3 flash frames, got " + rStat.flashCount());
-        assertTrue(rStat.flaggedFrames().containsAll(List.of(4, 5, 6)), "flagged=" + rStat.flaggedFrames());
+        assertTrue(
+                rStat.flaggedFrames().containsAll(List.of(4, 5, 6)),
+                "flagged=" + rStat.flaggedFrames());
 
-        // 2. Stationary 3-frame localized luma-only page flash (~6.5% screen area, ΔmeanLuma ~0.03 << 0.30) -> MUST FAIL!
+        // 2. Stationary 3-frame localized luma-only page flash (~6.5% screen area, ΔmeanLuma ~0.03
+        // << 0.30) -> MUST FAIL!
         List<TemporalOscilloscope.FrameSample> lumaPageFlash = new ArrayList<>();
         for (int k = 0; k < 12; k++) {
             ByteBuffer color = solidColor(W, H, 90, 110, 95);
@@ -262,51 +309,90 @@ class TemporalOscilloscopeTest {
             }
             lumaPageFlash.add(sample(k, 950L + k, 0f, 0f, color, depth));
         }
-        TemporalOscilloscope.Report rLuma = TemporalOscilloscope.evaluate(flashSpec, lumaPageFlash, List.of());
-        assertFalse(rLuma.passed(), "3-frame localized luma page flash must fail: " + rLuma.summary());
+        TemporalOscilloscope.Report rLuma =
+                TemporalOscilloscope.evaluate(flashSpec, lumaPageFlash, List.of());
+        assertFalse(
+                rLuma.passed(), "3-frame localized luma page flash must fail: " + rLuma.summary());
         assertTrue(rLuma.flashCount() >= 3, "Expected >=3 flash frames: " + rLuma.summary());
-        assertTrue(rLuma.flaggedFrames().containsAll(List.of(3, 4, 5)), "flagged=" + rLuma.flaggedFrames());
+        assertTrue(
+                rLuma.flaggedFrames().containsAll(List.of(3, 4, 5)),
+                "flagged=" + rLuma.flaggedFrames());
 
-        // 3. Live unfrozen yaw-sweep (6 deg/frame) with 3-frame world-space whole-page dropout on frames 4, 5, 6 -> MUST FAIL!
+        // 3. Live unfrozen yaw-sweep (6 deg/frame) with 3-frame world-space whole-page dropout on
+        // frames 4, 5, 6 -> MUST FAIL!
         List<TemporalOscilloscope.FrameSample> yawPageFlash = new ArrayList<>();
         for (int k = 0; k < 12; k++) {
             float yaw = k * 4.0f;
             ByteBuffer depth = renderSyntheticMountainDepth(W, H, yaw, 10.0f, FOV, -1, 0);
             if (k >= 4 && k <= 6) {
-                // Blank a central terrain page (~6% of screen) that stays visible in anchor frames 3 and 7
+                // Blank a central terrain page (~6% of screen) that stays visible in anchor frames
+                // 3 and 7
                 fillDepthRect(depth, W, 36, 36, 20, 20, 0.0f);
             }
             ByteBuffer color = solidColor(W, H, 100, 140, 120);
             yawPageFlash.add(sample(k, 1000L + k, yaw, 10.0f, color, depth));
         }
-        TemporalOscilloscope.Report rYaw = TemporalOscilloscope.evaluate(flashSpec, yawPageFlash, List.of());
-        assertFalse(rYaw.passed(), "3-frame whole-page flash during live unfrozen yaw sweep must fail: " + rYaw.summary());
-        assertTrue(rYaw.flashCount() >= 3, "Expected >=3 flash frames during yaw sweep: " + rYaw.summary());
-        assertTrue(rYaw.flaggedFrames().containsAll(List.of(4, 5, 6)), "flagged=" + rYaw.flaggedFrames());
+        TemporalOscilloscope.Report rYaw =
+                TemporalOscilloscope.evaluate(flashSpec, yawPageFlash, List.of());
+        assertFalse(
+                rYaw.passed(),
+                "3-frame whole-page flash during live unfrozen yaw sweep must fail: "
+                        + rYaw.summary());
+        assertTrue(
+                rYaw.flashCount() >= 3,
+                "Expected >=3 flash frames during yaw sweep: " + rYaw.summary());
+        assertTrue(
+                rYaw.flaggedFrames().containsAll(List.of(4, 5, 6)),
+                "flagged=" + rYaw.flaggedFrames());
 
-        // 4. Live translating backward-flight with 3-frame whole-page tile dropout on frames 4, 5, 6 -> MUST FAIL!
+        // 4. Live translating backward-flight with 3-frame whole-page tile dropout on frames 4, 5,
+        // 6 -> MUST FAIL!
         List<TemporalOscilloscope.FrameSample> flightPageFlash = new ArrayList<>();
         for (int k = 0; k < 12; k++) {
             ByteBuffer color = solidColor(W, H, 100, 140, 120);
             ByteBuffer depth = solidDepth(W, H, 0.5f);
             if (k >= 4 && k <= 6) {
-                fillDepthRect(depth, W, 24, 24, 24, 16, 0.0f); // 6 x 8x8 tiles = 384 px (~6.25% screen)
+                fillDepthRect(
+                        depth, W, 24, 24, 24, 16, 0.0f); // 6 x 8x8 tiles = 384 px (~6.25% screen)
             }
-            flightPageFlash.add(new TemporalOscilloscope.FrameSample(
-                    k, W, H, color, 0, depth, 0,
-                    new TemporalOscilloscope.FrameMeta(k, 1100L + k, false, 12, 35.0f, 24.0f, FOV, 0.0, 140.0, -k * 1.25, 0f, 0f)));
+            flightPageFlash.add(
+                    new TemporalOscilloscope.FrameSample(
+                            k,
+                            W,
+                            H,
+                            color,
+                            0,
+                            depth,
+                            0,
+                            new TemporalOscilloscope.FrameMeta(
+                                    k, 1100L + k, false, 12, 35.0f, 24.0f, FOV, 0.0, 140.0,
+                                    -k * 1.25, 0f, 0f)));
         }
-        TemporalOscilloscope.Report rFlight = TemporalOscilloscope.evaluate(flashSpec, flightPageFlash, List.of());
-        assertFalse(rFlight.passed(), "3-frame whole-page flash during backward flight must fail: " + rFlight.summary());
-        assertTrue(rFlight.flashCount() >= 3, "Expected >=3 flash frames during flight: " + rFlight.summary());
-        assertTrue(rFlight.flaggedFrames().containsAll(List.of(4, 5, 6)), "flagged=" + rFlight.flaggedFrames());
+        TemporalOscilloscope.Report rFlight =
+                TemporalOscilloscope.evaluate(flashSpec, flightPageFlash, List.of());
+        assertFalse(
+                rFlight.passed(),
+                "3-frame whole-page flash during backward flight must fail: " + rFlight.summary());
+        assertTrue(
+                rFlight.flashCount() >= 3,
+                "Expected >=3 flash frames during flight: " + rFlight.summary());
+        assertTrue(
+                rFlight.flaggedFrames().containsAll(List.of(4, 5, 6)),
+                "flagged=" + rFlight.flaggedFrames());
     }
 
     private static TemporalOscilloscope.FrameSample sample(
             int k, long tick, float yaw, float pitch, ByteBuffer color, ByteBuffer depth) {
         return new TemporalOscilloscope.FrameSample(
-                k, W, H, color, 0, depth, 0,
-                new TemporalOscilloscope.FrameMeta(k, tick, false, 0, yaw, pitch, FOV, 0, 80, 0, 0f, 0f));
+                k,
+                W,
+                H,
+                color,
+                0,
+                depth,
+                0,
+                new TemporalOscilloscope.FrameMeta(
+                        k, tick, false, 0, yaw, pitch, FOV, 0, 80, 0, 0f, 0f));
     }
 
     private static ByteBuffer solidColor(int w, int h, int r, int g, int b) {
@@ -327,16 +413,21 @@ class TemporalOscilloscopeTest {
         return buf;
     }
 
-    private static void fillColorRect(ByteBuffer buf, int w, int rx, int ry, int rw, int rh, int r, int g, int b) {
+    private static void fillColorRect(
+            ByteBuffer buf, int w, int rx, int ry, int rw, int rh, int r, int g, int b) {
         for (int y = ry; y < ry + rh; y++) {
             for (int x = rx; x < rx + rw; x++) {
                 int off = (y * w + x) * 4;
-                buf.put(off, (byte) r).put(off + 1, (byte) g).put(off + 2, (byte) b).put(off + 3, (byte) 255);
+                buf.put(off, (byte) r)
+                        .put(off + 1, (byte) g)
+                        .put(off + 2, (byte) b)
+                        .put(off + 3, (byte) 255);
             }
         }
     }
 
-    private static void fillDepthRect(ByteBuffer buf, int w, int rx, int ry, int rw, int rh, float z) {
+    private static void fillDepthRect(
+            ByteBuffer buf, int w, int rx, int ry, int rw, int rh, float z) {
         for (int y = ry; y < ry + rh; y++) {
             for (int x = rx; x < rx + rw; x++) {
                 buf.putFloat((y * w + x) * 4, z);
@@ -344,9 +435,18 @@ class TemporalOscilloscopeTest {
         }
     }
 
-    /** Ray-casts a procedural jagged mountain range skyline in exact Minecraft yaw/pitch camera coordinates. */
+    /**
+     * Ray-casts a procedural jagged mountain range skyline in exact Minecraft yaw/pitch camera
+     * coordinates.
+     */
     private static ByteBuffer renderSyntheticMountainDepth(
-            int w, int h, float yawDeg, float pitchDeg, float fovDeg, int holeStartX, int holeStartY) {
+            int w,
+            int h,
+            float yawDeg,
+            float pitchDeg,
+            float fovDeg,
+            int holeStartX,
+            int holeStartY) {
         ByteBuffer buf = ByteBuffer.allocate(w * h * 4).order(ByteOrder.LITTLE_ENDIAN);
         double yaw = Math.toRadians(yawDeg);
         double pitch = Math.toRadians(pitchDeg);
@@ -374,7 +474,8 @@ class TemporalOscilloscopeTest {
                 double az = Math.atan2(dx, dz);
                 double elev = Math.asin(Math.max(-1.0, Math.min(1.0, dy / len)));
                 // Jagged sawtooth + harmonic mountain skyline
-                double ridge = -0.05 + 0.22 * Math.abs(Math.sin(az * 7.0)) + 0.09 * Math.sin(az * 19.0);
+                double ridge =
+                        -0.05 + 0.22 * Math.abs(Math.sin(az * 7.0)) + 0.09 * Math.sin(az * 19.0);
                 boolean hit = elev <= ridge;
                 if (holeStartX >= 0 && x >= holeStartX && y >= holeStartY) {
                     hit = false;

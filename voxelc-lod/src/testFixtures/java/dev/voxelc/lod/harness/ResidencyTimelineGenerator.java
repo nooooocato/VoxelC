@@ -13,20 +13,22 @@ import java.util.SplittableRandom;
  * Deterministic PRNG + pure-JDK trace-record timeline generator for {@link ResidencyFuzzOracle}.
  *
  * <p>Exercises all 7 required {@code T-1 FR-1} residency stressors across {@code >= 10,000} frames:
+ *
  * <ol>
- *   <li>Sustained {@code 40 m/s} straight and curved flight;</li>
- *   <li>Immediate {@code 180°} sharp camera turnarounds;</li>
- *   <li>Out-of-order asynchronous 3D {@code L0} subchunk arrivals and unloads;</li>
- *   <li>{@code EMPTY_RESIDENT} demolitions (mining occupied chunks to air);</li>
- *   <li>Dynamic {@code RD 2..32} runtime sweeps;</li>
- *   <li>Dimension switches ({@code worldEpoch} increments);</li>
- *   <li>Forced {@code FAILED_CAPACITY} pressure bursts with {@code N+3} quarantine drainage.</li>
+ *   <li>Sustained {@code 40 m/s} straight and curved flight;
+ *   <li>Immediate {@code 180°} sharp camera turnarounds;
+ *   <li>Out-of-order asynchronous 3D {@code L0} subchunk arrivals and unloads;
+ *   <li>{@code EMPTY_RESIDENT} demolitions (mining occupied chunks to air);
+ *   <li>Dynamic {@code RD 2..32} runtime sweeps;
+ *   <li>Dimension switches ({@code worldEpoch} increments);
+ *   <li>Forced {@code FAILED_CAPACITY} pressure bursts with {@code N+3} quarantine drainage.
  * </ol>
  */
 public final class ResidencyTimelineGenerator {
 
     /** Standard 10,000-frame soak length. */
     public static final int DEFAULT_SOAK_FRAMES = 10_000;
+
     private static final double DT_SECONDS = 1.0 / 60.0;
     private static final double FLIGHT_SPEED_MPS = 40.0;
     private static final int SURFACE_SECTION_Y = 4;
@@ -41,12 +43,9 @@ public final class ResidencyTimelineGenerator {
             float pitchDeg,
             int renderDistanceChunks,
             long[] arrivedL0Sections,
-            long[] unloadedL0Sections
-    ) {
-    }
+            long[] unloadedL0Sections) {}
 
-    private ResidencyTimelineGenerator() {
-    }
+    private ResidencyTimelineGenerator() {}
 
     /** Generates a deterministic {@value #DEFAULT_SOAK_FRAMES}-frame multi-stressor timeline. */
     public static List<TimelineFrame> generateStandardSoak(long seed) {
@@ -58,7 +57,8 @@ public final class ResidencyTimelineGenerator {
      * {@code 180°} turnarounds, out-of-order async {@code L0} arrivals, {@code EMPTY_RESIDENT}
      * demolitions, {@code RD 2..32} sweeps, dimension switches, and forced capacity bursts.
      */
-    public static List<TimelineFrame> generate(long seed, int frameCount, int horizonCheckRadiusChunks) {
+    public static List<TimelineFrame> generate(
+            long seed, int frameCount, int horizonCheckRadiusChunks) {
         if (frameCount <= 0) {
             throw new IllegalArgumentException("frameCount must be > 0: " + frameCount);
         }
@@ -95,16 +95,18 @@ public final class ResidencyTimelineGenerator {
 
             // RD 2..32 dynamic sweeps every 400 frames
             int rdPhase = (f / 400) % 6;
-            rd = switch (rdPhase) {
-                case 0 -> 8;
-                case 1 -> 16;
-                case 2 -> 32;
-                case 3 -> 2;
-                case 4 -> 12;
-                default -> 24;
-            };
+            rd =
+                    switch (rdPhase) {
+                        case 0 -> 8;
+                        case 1 -> 16;
+                        case 2 -> 32;
+                        case 3 -> 2;
+                        case 4 -> 12;
+                        default -> 24;
+                    };
 
-            // 180-degree turnaround triggers every 750 frames; curved + straight 40 m/s flight otherwise
+            // 180-degree turnaround triggers every 750 frames; curved + straight 40 m/s flight
+            // otherwise
             if (f > 0 && (f % 750 == 0)) {
                 yawDeg = (yawDeg + 180.0f) % 360.0f;
             } else if ((f / 300) % 2 == 1) {
@@ -129,7 +131,9 @@ public final class ResidencyTimelineGenerator {
                     int cz = camCz + dz;
                     long key = PackedNodeKey.packLod0(cx, SURFACE_SECTION_Y, cz);
                     long colKey = TimelineFrame.packColumnKey(cx, cz);
-                    if (!demolishedCols.contains(colKey) && !liveL0.contains(key) && !pendingOutOfOrder.containsKey(key)) {
+                    if (!demolishedCols.contains(colKey)
+                            && !liveL0.contains(key)
+                            && !pendingOutOfOrder.containsKey(key)) {
                         int delay = rng.nextInt(1, 7);
                         pendingOutOfOrder.put(key, f + delay);
                     }
@@ -141,8 +145,10 @@ public final class ResidencyTimelineGenerator {
                 if (e.getValue() <= f) {
                     long key = e.getKey();
                     pendIt.remove();
-                    long colKey = TimelineFrame.packColumnKey(
-                            PackedNodeKey.originSectionX(key), PackedNodeKey.originSectionZ(key));
+                    long colKey =
+                            TimelineFrame.packColumnKey(
+                                    PackedNodeKey.originSectionX(key),
+                                    PackedNodeKey.originSectionZ(key));
                     if (!demolishedCols.contains(colKey) && liveL0.add(key)) {
                         arrivedList.add(key);
                     }
@@ -179,20 +185,31 @@ public final class ResidencyTimelineGenerator {
             long[] requiredCols = collectRequiredColumns(camCx, camCz, auditRadius, demolishedCols);
             boolean capacityBurst = (f >= 600 && (f % 1_000) < 12);
 
-            frames.add(new TimelineFrame(
-                    f, worldEpoch, dimSwitch,
-                    camX, camY, camZ, yawDeg, pitchDeg, rd,
-                    toLongArray(arrivedList),
-                    toLongArray(unloadedList),
-                    toLongArray(demolishedThisFrame),
-                    requiredCols,
-                    capacityBurst));
+            frames.add(
+                    new TimelineFrame(
+                            f,
+                            worldEpoch,
+                            dimSwitch,
+                            camX,
+                            camY,
+                            camZ,
+                            yawDeg,
+                            pitchDeg,
+                            rd,
+                            toLongArray(arrivedList),
+                            toLongArray(unloadedList),
+                            toLongArray(demolishedThisFrame),
+                            requiredCols,
+                            capacityBurst));
         }
         return List.copyOf(frames);
     }
 
-    /** Converts {@code .vctrace}-derived {@link TraceTickInput} records into {@link TimelineFrame}s. */
-    public static List<TimelineFrame> fromTraceTicks(List<TraceTickInput> ticks, int horizonCheckRadiusChunks) {
+    /**
+     * Converts {@code .vctrace}-derived {@link TraceTickInput} records into {@link TimelineFrame}s.
+     */
+    public static List<TimelineFrame> fromTraceTicks(
+            List<TraceTickInput> ticks, int horizonCheckRadiusChunks) {
         if (ticks == null || ticks.isEmpty()) {
             return List.of();
         }
@@ -204,10 +221,22 @@ public final class ResidencyTimelineGenerator {
             int camCx = Math.floorDiv((int) Math.floor(t.camX()), 16);
             int camCz = Math.floorDiv((int) Math.floor(t.camZ()), 16);
             long[] reqCols = collectRequiredColumns(camCx, camCz, auditRadius, emptySet);
-            frames.add(new TimelineFrame(
-                    t.frameIndex(), 1L, i == 0,
-                    t.camX(), t.camY(), t.camZ(), t.yawDeg(), t.pitchDeg(), t.renderDistanceChunks(),
-                    t.arrivedL0Sections(), t.unloadedL0Sections(), new long[0], reqCols, false));
+            frames.add(
+                    new TimelineFrame(
+                            t.frameIndex(),
+                            1L,
+                            i == 0,
+                            t.camX(),
+                            t.camY(),
+                            t.camZ(),
+                            t.yawDeg(),
+                            t.pitchDeg(),
+                            t.renderDistanceChunks(),
+                            t.arrivedL0Sections(),
+                            t.unloadedL0Sections(),
+                            new long[0],
+                            reqCols,
+                            false));
         }
         return List.copyOf(frames);
     }

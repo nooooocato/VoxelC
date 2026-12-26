@@ -16,9 +16,9 @@ import java.util.Objects;
  * and offline {@code .mca} baking ({@code McaPureJdkDecoder} / {@code HeadlessMcaBakerMain}) via
  * unified {@link SectionVisualIR} ({@code Track L-2 FR-1}).
  *
- * <p>Guarantees identical bottom-up {@code 24 m} submerged column optics, real
- * {@code octantFullOpaque8} certificates, and mandatory {@code TOMBSTONE} emission on edited air
- * sections with zero duplicate chunk scans.
+ * <p>Guarantees identical bottom-up {@code 24 m} submerged column optics, real {@code
+ * octantFullOpaque8} certificates, and mandatory {@code TOMBSTONE} emission on edited air sections
+ * with zero duplicate chunk scans.
  */
 public final class CanonicalColumnSectionCarrier {
 
@@ -28,8 +28,7 @@ public final class CanonicalColumnSectionCarrier {
     private static final ThreadLocal<ColumnOpticalState> SCRATCH_OPTICAL =
             ThreadLocal.withInitial(ColumnOpticalState::new);
 
-    private CanonicalColumnSectionCarrier() {
-    }
+    private CanonicalColumnSectionCarrier() {}
 
     /**
      * Stateful per-column bottom-up optical accumulator wrapping {@link SubmergedColumnCarrier} and
@@ -54,11 +53,11 @@ public final class CanonicalColumnSectionCarrier {
             lastScannedSectionY = Integer.MIN_VALUE;
         }
 
-        /** Scans one non-air {@code 16 m} section bottom-up, resetting automatically across Y gaps. */
+        /**
+         * Scans one non-air {@code 16 m} section bottom-up, resetting automatically across Y gaps.
+         */
         public void advanceSectionBottomUp(
-                VoxelSectionView view,
-                int sectionY,
-                BlockStateDescriptorTable descriptors) {
+                VoxelSectionView view, int sectionY, BlockStateDescriptorTable descriptors) {
             if (view == null || descriptors == null) {
                 reset();
                 return;
@@ -75,7 +74,9 @@ public final class CanonicalColumnSectionCarrier {
             return submergedCarrier;
         }
 
-        /** Loads bottom-up column state from a {@link SectionVisualIR} with zero heap allocation. */
+        /**
+         * Loads bottom-up column state from a {@link SectionVisualIR} with zero heap allocation.
+         */
         public void loadFromIr(SectionVisualIR ir) {
             if (ir == null || !ir.hasColumnOpticalState()) {
                 reset();
@@ -109,13 +110,15 @@ public final class CanonicalColumnSectionCarrier {
         }
     }
 
-    /** Canonical extraction output holding disk-cache {@link VclodCodec.RegionEntry}, pyramid node, and sparse beacons. */
+    /**
+     * Canonical extraction output holding disk-cache {@link VclodCodec.RegionEntry}, pyramid node,
+     * and sparse beacons.
+     */
     public record ExtractedSection(
             VclodCodec.RegionEntry regionEntry,
             VclodV5Codec.PageNodeEntry pageNodeEntry,
             boolean tombstone,
-            List<VclodV5Codec.PageBeacon> beacons
-    ) {
+            List<VclodV5Codec.PageBeacon> beacons) {
         public ExtractedSection {
             beacons = beacons != null ? List.copyOf(beacons) : List.of();
         }
@@ -131,7 +134,14 @@ public final class CanonicalColumnSectionCarrier {
     /** Creates the canonical empty {@code LOD 1} tombstone entry clearing prior cached terrain. */
     public static VclodCodec.RegionEntry tombstoneRegionEntry(long sectionKey) {
         return new VclodCodec.RegionEntry(
-                sectionKey, (byte) 1, (short) 0, (byte) 0, EMPTY_INTS, EMPTY_INTS, EMPTY_INTS, (byte) 0);
+                sectionKey,
+                (byte) 1,
+                (short) 0,
+                (byte) 0,
+                EMPTY_INTS,
+                EMPTY_INTS,
+                EMPTY_INTS,
+                (byte) 0);
     }
 
     /** Returns {@code true} iff {@code entry} represents an air/demolished tombstone. */
@@ -148,8 +158,12 @@ public final class CanonicalColumnSectionCarrier {
                 && node.volumetricSidecar().length == 0;
     }
 
-    /** Computes the 8-bit {@code octantFullOpaque8} mask directly from a {@code 4096}-element state array. */
-    public static byte computeSectionOctantOpaque8(int[] states4096, BlockStateDescriptorTable descriptors) {
+    /**
+     * Computes the 8-bit {@code octantFullOpaque8} mask directly from a {@code 4096}-element state
+     * array.
+     */
+    public static byte computeSectionOctantOpaque8(
+            int[] states4096, BlockStateDescriptorTable descriptors) {
         Objects.requireNonNull(states4096, "states4096");
         Objects.requireNonNull(descriptors, "descriptors");
         int mask = 0;
@@ -164,7 +178,9 @@ public final class CanonicalColumnSectionCarrier {
                             int zOff = yOff | (((oz << 3) + dz) << 4);
                             for (int dx = 0; dx < 8; dx++) {
                                 int sid = states4096[zOff | ((ox << 3) + dx)];
-                                if (sid <= 0 || !descriptors.hasFlag(sid, BlockStateFlagBit.FULL_OPAQUE_CUBE)) {
+                                if (sid <= 0
+                                        || !descriptors.hasFlag(
+                                                sid, BlockStateFlagBit.FULL_OPAQUE_CUBE)) {
                                     full = false;
                                     break outer;
                                 }
@@ -180,8 +196,12 @@ public final class CanonicalColumnSectionCarrier {
         return (byte) mask;
     }
 
-    /** Computes the 8-bit {@code octantFullOpaque8} mask directly from a zero-copy {@link VoxelSectionView}. */
-    public static byte computeSectionOctantOpaque8(VoxelSectionView view, BlockStateDescriptorTable descriptors) {
+    /**
+     * Computes the 8-bit {@code octantFullOpaque8} mask directly from a zero-copy {@link
+     * VoxelSectionView}.
+     */
+    public static byte computeSectionOctantOpaque8(
+            VoxelSectionView view, BlockStateDescriptorTable descriptors) {
         Objects.requireNonNull(view, "view");
         Objects.requireNonNull(descriptors, "descriptors");
         int mask = 0;
@@ -199,7 +219,9 @@ public final class CanonicalColumnSectionCarrier {
                             int lz = z0 + dz;
                             for (int dx = 0; dx < 8; dx++) {
                                 int sid = view.blockStateId(x0 + dx, ly, lz);
-                                if (sid <= 0 || !descriptors.hasFlag(sid, BlockStateFlagBit.FULL_OPAQUE_CUBE)) {
+                                if (sid <= 0
+                                        || !descriptors.hasFlag(
+                                                sid, BlockStateFlagBit.FULL_OPAQUE_CUBE)) {
                                     full = false;
                                     break outer;
                                 }
@@ -228,8 +250,8 @@ public final class CanonicalColumnSectionCarrier {
     }
 
     /**
-     * Extracts one canonical {@code LOD 1} section from a unified {@link SectionVisualIR} using
-     * an explicit {@link ColumnOpticalState} accumulator.
+     * Extracts one canonical {@code LOD 1} section from a unified {@link SectionVisualIR} using an
+     * explicit {@link ColumnOpticalState} accumulator.
      */
     public static ExtractedSection extractLod1Section(
             SectionVisualIR ir,
@@ -263,57 +285,73 @@ public final class CanonicalColumnSectionCarrier {
         if (activeOptical != null) {
             activeOptical.advanceSectionBottomUp(ir, sectionY, descriptors);
         }
-        byte octOpaque = ir.octantFullOpaque8Hint() >= 0
-                ? (byte) (ir.octantFullOpaque8Hint() & 0xFF)
-                : computeSectionOctantOpaque8(ir, descriptors);
+        byte octOpaque =
+                ir.octantFullOpaque8Hint() >= 0
+                        ? (byte) (ir.octantFullOpaque8Hint() & 0xFF)
+                        : computeSectionOctantOpaque8(ir, descriptors);
 
-        boolean useFine1m = allowFine1m
-                && ThinShellStructureDetector.detect(ir, descriptors).qualifiesFine1m();
-        SubmergedColumnCarrier carrier = activeOptical != null ? activeOptical.submergedCarrier() : null;
-        MacroVoxelDownsampler.DownsampledSection lod1 = MacroVoxelDownsampler.downsampleLod1ForArchive(
-                ir, descriptors, ir.grassTintArgb(), ir.foliageTintArgb(), ir.waterTintArgb(),
-                carrier, sectionY, useFine1m);
+        boolean useFine1m =
+                allowFine1m && ThinShellStructureDetector.detect(ir, descriptors).qualifiesFine1m();
+        SubmergedColumnCarrier carrier =
+                activeOptical != null ? activeOptical.submergedCarrier() : null;
+        MacroVoxelDownsampler.DownsampledSection lod1 =
+                MacroVoxelDownsampler.downsampleLod1ForArchive(
+                        ir,
+                        descriptors,
+                        ir.grassTintArgb(),
+                        ir.foliageTintArgb(),
+                        ir.waterTintArgb(),
+                        carrier,
+                        sectionY,
+                        useFine1m);
         int[] cards4 = lod1.macroCards16();
         boolean hasGeometry = lod1.quadCount() > 0 || cards4.length > 0;
         if (!hasGeometry && (octOpaque & 0xFF) != 0xFF) {
             return emitEmptyOutcome(ir.sectionKey(), minY, maxY, emitTombstoneIfEmpty);
         }
 
-        int[] palette = lod1.biomePaletteCount() > 0
-                ? Arrays.copyOf(lod1.biomePalette(), lod1.biomePaletteCount())
-                : EMPTY_INTS;
-        byte[] sidecar = VolumetricSidecar.shouldEmit(1, octOpaque, hasGeometry) ? lod1.volumetricSidecar() : null;
+        int[] palette =
+                lod1.biomePaletteCount() > 0
+                        ? Arrays.copyOf(lod1.biomePalette(), lod1.biomePaletteCount())
+                        : EMPTY_INTS;
+        byte[] sidecar =
+                VolumetricSidecar.shouldEmit(1, octOpaque, hasGeometry)
+                        ? lod1.volumetricSidecar()
+                        : null;
         long sectionKey = ir.sectionKey();
-        VclodCodec.RegionEntry regionEntry = new VclodCodec.RegionEntry(
-                sectionKey,
-                (byte) 1,
-                lod1.visibilityMask(),
-                lod1.uniformLight(),
-                lod1.packedVoxelQuads(),
-                palette,
-                cards4,
-                octOpaque,
-                sidecar,
-                useFine1m);
-        VclodV5Codec.PageNodeEntry pageNode = new VclodV5Codec.PageNodeEntry(
-                sectionKey,
-                (byte) 1,
-                octOpaque,
-                lod1.uniformLight(),
-                lod1.visibilityMask(),
-                minY,
-                maxY,
-                lod1.packedVoxelQuads(),
-                cards4,
-                palette,
-                sidecar,
-                useFine1m);
-        List<VclodV5Codec.PageBeacon> beacons = lod1.localBeacons().isEmpty()
-                ? List.of()
-                : lod1.beaconsForSection(
-                        PackedNodeKey.nx(sectionKey),
-                        sectionY,
-                        PackedNodeKey.nz(sectionKey));
+        VclodCodec.RegionEntry regionEntry =
+                new VclodCodec.RegionEntry(
+                        sectionKey,
+                        (byte) 1,
+                        lod1.visibilityMask(),
+                        lod1.uniformLight(),
+                        lod1.packedVoxelQuads(),
+                        palette,
+                        cards4,
+                        octOpaque,
+                        sidecar,
+                        useFine1m);
+        VclodV5Codec.PageNodeEntry pageNode =
+                new VclodV5Codec.PageNodeEntry(
+                        sectionKey,
+                        (byte) 1,
+                        octOpaque,
+                        lod1.uniformLight(),
+                        lod1.visibilityMask(),
+                        minY,
+                        maxY,
+                        lod1.packedVoxelQuads(),
+                        cards4,
+                        palette,
+                        sidecar,
+                        useFine1m);
+        List<VclodV5Codec.PageBeacon> beacons =
+                lod1.localBeacons().isEmpty()
+                        ? List.of()
+                        : lod1.beaconsForSection(
+                                PackedNodeKey.nx(sectionKey),
+                                sectionY,
+                                PackedNodeKey.nz(sectionKey));
         return new ExtractedSection(regionEntry, pageNode, false, beacons);
     }
 
@@ -335,11 +373,24 @@ public final class CanonicalColumnSectionCarrier {
             int[] optStates4096,
             boolean emitTombstoneIfEmpty) {
         return extractLod1Section(
-                sectionKey, sectionY, view, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb,
-                opticalState, octantOpaqueHint, optStates4096, emitTombstoneIfEmpty, false);
+                sectionKey,
+                sectionY,
+                view,
+                descriptors,
+                grassTintArgb,
+                foliageTintArgb,
+                waterTintArgb,
+                opticalState,
+                octantOpaqueHint,
+                optStates4096,
+                emitTombstoneIfEmpty,
+                false);
     }
 
-    /** Overload allowing bounded SWAR-detected {@code fine1m} ({@code 16³}) extraction at {@code <= 48 c}. */
+    /**
+     * Overload allowing bounded SWAR-detected {@code fine1m} ({@code 16³}) extraction at {@code <=
+     * 48 c}.
+     */
     public static ExtractedSection extractLod1Section(
             long sectionKey,
             int sectionY,
@@ -363,30 +414,41 @@ public final class CanonicalColumnSectionCarrier {
             return emitEmptyOutcome(sectionKey, minY, maxY, emitTombstoneIfEmpty);
         }
         SectionVisualIR ir = SCRATCH_IR.get();
-        ir.copyFromVoxelSectionView(sectionKey, view, grassTintArgb, foliageTintArgb, waterTintArgb);
-        if (ir.centerOnlyAir() && view instanceof VoxelSectionSnapshot snap && snap.centerOnlyAir()) {
+        ir.copyFromVoxelSectionView(
+                sectionKey, view, grassTintArgb, foliageTintArgb, waterTintArgb);
+        if (ir.centerOnlyAir()
+                && view instanceof VoxelSectionSnapshot snap
+                && snap.centerOnlyAir()) {
             // Preserve centerOnlyAir even if border halo contains non-air blocks.
             ir.setCenterOnlyAir(true);
         }
         if (octantOpaqueHint >= 0) {
             ir.setOctantFullOpaque8Hint(octantOpaqueHint);
         } else if (optStates4096 != null) {
-            ir.setOctantFullOpaque8Hint(computeSectionOctantOpaque8(optStates4096, descriptors) & 0xFF);
+            ir.setOctantFullOpaque8Hint(
+                    computeSectionOctantOpaque8(optStates4096, descriptors) & 0xFF);
         }
         return extractLod1Section(ir, descriptors, opticalState, emitTombstoneIfEmpty, allowFine1m);
     }
 
     private static ExtractedSection emitEmptyOutcome(
-            long sectionKey,
-            short minY,
-            short maxY,
-            boolean emitTombstoneIfEmpty) {
+            long sectionKey, short minY, short maxY, boolean emitTombstoneIfEmpty) {
         if (!emitTombstoneIfEmpty) {
             return null;
         }
         VclodCodec.RegionEntry tombstoneRegion = tombstoneRegionEntry(sectionKey);
-        VclodV5Codec.PageNodeEntry tombstoneNode = new VclodV5Codec.PageNodeEntry(
-                sectionKey, (byte) 1, (byte) 0, (byte) 0, (short) 0, minY, maxY, EMPTY_INTS, EMPTY_INTS, EMPTY_INTS);
+        VclodV5Codec.PageNodeEntry tombstoneNode =
+                new VclodV5Codec.PageNodeEntry(
+                        sectionKey,
+                        (byte) 1,
+                        (byte) 0,
+                        (byte) 0,
+                        (short) 0,
+                        minY,
+                        maxY,
+                        EMPTY_INTS,
+                        EMPTY_INTS,
+                        EMPTY_INTS);
         return new ExtractedSection(tombstoneRegion, tombstoneNode, true);
     }
 }

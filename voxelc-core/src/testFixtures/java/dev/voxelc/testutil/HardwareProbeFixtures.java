@@ -3,12 +3,9 @@ package dev.voxelc.testutil;
 import dev.voxelc.core.hardware.GpuArchitectureTier;
 import dev.voxelc.core.hardware.PciBusInfo;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
-
 import java.util.Set;
 
-/**
- * Shared deterministic GPU hardware probe fixtures for GPU-free unit tests (Spec Section 6.3).
- */
+/** Shared deterministic GPU hardware probe fixtures for GPU-free unit tests (Spec Section 6.3). */
 public final class HardwareProbeFixtures {
 
     private static final int VENDOR_NVIDIA = 0x10DE;
@@ -21,15 +18,15 @@ public final class HardwareProbeFixtures {
     private static final String EXT_NV_SM_BUILTINS = "VK_NV_shader_sm_builtins";
     private static final String EXT_KHR_INTEGER_DOT = "VK_KHR_shader_integer_dot_product";
 
-    private HardwareProbeFixtures() {
-    }
+    private HardwareProbeFixtures() {}
 
     private static int vkApiVersion(int major, int minor, int patch) {
         return (major << 22) | (minor << 12) | patch;
     }
 
     /**
-     * High-end desktop IMR discrete GPU (NVIDIA RTX 4090, VK 1.3, 128 SMs, 64 KiB shared mem, 24 GiB VRAM).
+     * High-end desktop IMR discrete GPU (NVIDIA RTX 4090, VK 1.3, 128 SMs, 64 KiB shared mem, 24
+     * GiB VRAM).
      *
      * @return Vulkan device info fixture
      */
@@ -48,10 +45,15 @@ public final class HardwareProbeFixtures {
                 .computeUnits(128)
                 .shaderWarpsPerSM(48)
                 .dedicatedVramBytes(24L << 30)
-                .deviceUuid(new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16})
-                .deviceLuid(new byte[]{0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x08})
+                .deviceUuid(new byte[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16})
+                .deviceLuid(new byte[] {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x08})
                 .pciBusInfo(new PciBusInfo(0, 1, 0, 0))
-                .extensions(Set.of(EXT_PCI_BUS_INFO, EXT_SUBGROUP_SIZE_CONTROL, EXT_MEMORY_BUDGET, EXT_NV_SM_BUILTINS))
+                .extensions(
+                        Set.of(
+                                EXT_PCI_BUS_INFO,
+                                EXT_SUBGROUP_SIZE_CONTROL,
+                                EXT_MEMORY_BUDGET,
+                                EXT_NV_SM_BUILTINS))
                 .shaderInt64(true)
                 .shaderBufferInt64Atomics(true)
                 .shaderSharedInt64Atomics(true)
@@ -64,8 +66,8 @@ public final class HardwareProbeFixtures {
     }
 
     /**
-     * Mid-range desktop IMR discrete GPU (NVIDIA GTX 1070 GP104 sm_61, VK 1.2, 15 SMs, 48 KiB shared mem,
-     * 1:64 FP16, native DP4A, no shared int64 atomics).
+     * Mid-range desktop IMR discrete GPU (NVIDIA GTX 1070 GP104 sm_61, VK 1.2, 15 SMs, 48 KiB
+     * shared mem, 1:64 FP16, native DP4A, no shared int64 atomics).
      *
      * @return Vulkan device info fixture
      */
@@ -82,7 +84,7 @@ public final class HardwareProbeFixtures {
                 .computeUnits(15)
                 .shaderWarpsPerSM(64)
                 .dedicatedVramBytes(8L << 30)
-                .deviceUuid(new byte[]{2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2})
+                .deviceUuid(new byte[] {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2})
                 .pciBusInfo(new PciBusInfo(0, 2, 0, 0))
                 .extensions(Set.of(EXT_MEMORY_BUDGET, EXT_NV_SM_BUILTINS, EXT_KHR_INTEGER_DOT))
                 .shaderInt64(true)
@@ -94,9 +96,7 @@ public final class HardwareProbeFixtures {
                 .build();
     }
 
-    /**
-     * Compute Pascal GPU (NVIDIA Tesla P100 GP100 sm_60: 2:1 native FP16, no DP4A).
-     */
+    /** Compute Pascal GPU (NVIDIA Tesla P100 GP100 sm_60: 2:1 native FP16, no DP4A). */
     public static VulkanPhysicalDeviceInfo pascalP100() {
         return VulkanPhysicalDeviceInfo.builder()
                 .deviceName("NVIDIA Tesla P100-PCIE-16GB")
@@ -120,9 +120,7 @@ public final class HardwareProbeFixtures {
                 .build();
     }
 
-    /**
-     * Turing consumer GPU without Tensor/RT cores (NVIDIA GTX 1660 Ti TU116: fast FP16 + DP4A).
-     */
+    /** Turing consumer GPU without Tensor/RT cores (NVIDIA GTX 1660 Ti TU116: fast FP16 + DP4A). */
     public static VulkanPhysicalDeviceInfo turingTu116() {
         return VulkanPhysicalDeviceInfo.builder()
                 .deviceName("NVIDIA GeForce GTX 1660 Ti")
@@ -136,7 +134,8 @@ public final class HardwareProbeFixtures {
                 .computeUnits(24)
                 .shaderWarpsPerSM(32)
                 .dedicatedVramBytes(6L << 30)
-                .extensions(Set.of(EXT_MEMORY_BUDGET, EXT_NV_SM_BUILTINS, EXT_SUBGROUP_SIZE_CONTROL))
+                .extensions(
+                        Set.of(EXT_MEMORY_BUDGET, EXT_NV_SM_BUILTINS, EXT_SUBGROUP_SIZE_CONTROL))
                 .shaderInt64(true)
                 .shaderBufferInt64Atomics(true)
                 .bindlessTextures(true)
@@ -147,9 +146,7 @@ public final class HardwareProbeFixtures {
                 .build();
     }
 
-    /**
-     * Turing RTX GPU with Tensor/RT cores (NVIDIA RTX 2060 TU106: fast FP16 + DP4A).
-     */
+    /** Turing RTX GPU with Tensor/RT cores (NVIDIA RTX 2060 TU106: fast FP16 + DP4A). */
     public static VulkanPhysicalDeviceInfo turingTu106() {
         return VulkanPhysicalDeviceInfo.builder()
                 .deviceName("NVIDIA GeForce RTX 2060")
@@ -163,7 +160,8 @@ public final class HardwareProbeFixtures {
                 .computeUnits(30)
                 .shaderWarpsPerSM(32)
                 .dedicatedVramBytes(6L << 30)
-                .extensions(Set.of(EXT_MEMORY_BUDGET, EXT_NV_SM_BUILTINS, EXT_SUBGROUP_SIZE_CONTROL))
+                .extensions(
+                        Set.of(EXT_MEMORY_BUDGET, EXT_NV_SM_BUILTINS, EXT_SUBGROUP_SIZE_CONTROL))
                 .shaderInt64(true)
                 .shaderBufferInt64Atomics(true)
                 .bindlessTextures(true)

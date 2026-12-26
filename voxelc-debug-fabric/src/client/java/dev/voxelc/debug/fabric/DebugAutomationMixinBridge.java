@@ -11,8 +11,7 @@ public final class DebugAutomationMixinBridge {
 
     private static volatile ClientAutomationController activeController;
 
-    private DebugAutomationMixinBridge() {
-    }
+    private DebugAutomationMixinBridge() {}
 
     static void bind(ClientAutomationController controller) {
         activeController = controller;
@@ -24,7 +23,10 @@ public final class DebugAutomationMixinBridge {
         }
     }
 
-    /** Applies SDL3 unobtrusive window hints prior to native window creation when automation is active. */
+    /**
+     * Applies SDL3 unobtrusive window hints prior to native window creation when automation is
+     * active.
+     */
     public static void onBeforeCreateWindow() {
         AutomationBootConfig.fromSystemProperties().applyNativeWindowHints();
     }
@@ -32,14 +34,16 @@ public final class DebugAutomationMixinBridge {
     /** Adjusts native SDL3 window title with automation badge when automation is active. */
     public static String formatWindowTitle(String baseTitle) {
         ClientAutomationController ctrl = activeController;
-        AutomationBootConfig cfg = ctrl != null ? ctrl.bootConfig() : AutomationBootConfig.fromSystemProperties();
+        AutomationBootConfig cfg =
+                ctrl != null ? ctrl.bootConfig() : AutomationBootConfig.fromSystemProperties();
         return cfg.formatWindowTitle(baseTitle);
     }
 
     /** Adjusts native SDL3 window flags (visible, non-minimized) when automation is active. */
     public static long adjustWindowCreateFlags(long baseFlags) {
         ClientAutomationController ctrl = activeController;
-        AutomationBootConfig cfg = ctrl != null ? ctrl.bootConfig() : AutomationBootConfig.fromSystemProperties();
+        AutomationBootConfig cfg =
+                ctrl != null ? ctrl.bootConfig() : AutomationBootConfig.fromSystemProperties();
         return cfg.applyWindowFlags(baseFlags);
     }
 
@@ -65,7 +69,9 @@ public final class DebugAutomationMixinBridge {
         return ctrl != null && ctrl.puppetController().poseLockState().isLocked();
     }
 
-    /** Returns the active Pose Lock optical FOV modifier ({@code 1.0f} when unlocked or unzoomed). */
+    /**
+     * Returns the active Pose Lock optical FOV modifier ({@code 1.0f} when unlocked or unzoomed).
+     */
     public static float activePoseFovModifier() {
         ClientAutomationController ctrl = activeController;
         return ctrl != null ? ctrl.puppetController().poseLockState().activeFovModifier() : 1.0f;
@@ -99,10 +105,14 @@ public final class DebugAutomationMixinBridge {
         return ctrl != null && ctrl.puppetController().poseLockState().isUnderwaterLocked();
     }
 
-    /** Auto-creates {@code voxelc_autotest} if missing when QuickPlay boots in automation auto-world mode. */
+    /**
+     * Auto-creates {@code voxelc_autotest} if missing when QuickPlay boots in automation auto-world
+     * mode.
+     */
     public static boolean tryCreateAutoTestWorldIfMissing(Minecraft mc, String worldId) {
         ClientAutomationController ctrl = activeController;
-        AutomationBootConfig cfg = ctrl != null ? ctrl.bootConfig() : AutomationBootConfig.fromSystemProperties();
+        AutomationBootConfig cfg =
+                ctrl != null ? ctrl.bootConfig() : AutomationBootConfig.fromSystemProperties();
         return AutoTestWorldCreator.tryCreateIfMissing(mc, cfg, worldId);
     }
 
@@ -112,7 +122,9 @@ public final class DebugAutomationMixinBridge {
         return ctrl != null && ctrl.freeCamController().isActive();
     }
 
-    /** Returns {@code true} when first-person hand rendering should be suppressed (FreeCam active). */
+    /**
+     * Returns {@code true} when first-person hand rendering should be suppressed (FreeCam active).
+     */
     public static boolean shouldSuppressFirstPersonHand() {
         return isInspectionFreeCamActive();
     }

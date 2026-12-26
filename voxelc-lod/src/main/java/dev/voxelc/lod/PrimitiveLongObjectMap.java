@@ -7,20 +7,21 @@ import java.util.Objects;
 import java.util.function.LongFunction;
 
 /**
- * Lock-free read, copy-on-write primitive {@code long -> V} open-addressing map for hot Render-Thread
- * lookup tables ({@code pages}, {@code superNodePages}, and quadrant section indexes) with zero
- * {@link Long} autoboxing on reads.
+ * Lock-free read, copy-on-write primitive {@code long -> V} open-addressing map for hot
+ * Render-Thread lookup tables ({@code pages}, {@code superNodePages}, and quadrant section indexes)
+ * with zero {@link Long} autoboxing on reads.
  *
- * <p>Optimized for read-heavy tables (dozens to a few thousand entries) where mutations occur rarely
- * on background I/O or chunk-unload threads while the Render Thread executes thousands of lookups per frame.
+ * <p>Optimized for read-heavy tables (dozens to a few thousand entries) where mutations occur
+ * rarely on background I/O or chunk-unload threads while the Render Thread executes thousands of
+ * lookups per frame.
  */
 public final class PrimitiveLongObjectMap<V> {
 
     private static final long EMPTY_SLOT = Long.MIN_VALUE;
 
     @SuppressWarnings("unchecked")
-    private static final Table<?> EMPTY_TABLE = new Table<>(
-            new long[0], new Object[0], 0, 0, false, null, List.of());
+    private static final Table<?> EMPTY_TABLE =
+            new Table<>(new long[0], new Object[0], 0, 0, false, null, List.of());
 
     private static final class Table<V> {
         final long[] keys;
@@ -73,6 +74,7 @@ public final class PrimitiveLongObjectMap<V> {
     }
 
     private final Object writeLock = new Object();
+
     @SuppressWarnings("unchecked")
     private volatile Table<V> table = (Table<V>) EMPTY_TABLE;
 
@@ -176,8 +178,9 @@ public final class PrimitiveLongObjectMap<V> {
     }
 
     /**
-     * Removes up to {@code count} keys from {@code keys[0..count)} under a single lock acquisition and a
-     * single copy-on-write {@link Table} rebuild (eliminating per-key table clones during cache trims).
+     * Removes up to {@code count} keys from {@code keys[0..count)} under a single lock acquisition
+     * and a single copy-on-write {@link Table} rebuild (eliminating per-key table clones during
+     * cache trims).
      *
      * @return exact number of previously-present keys removed
      */
@@ -384,7 +387,8 @@ public final class PrimitiveLongObjectMap<V> {
         return new Table<>(ks, vs, mask, size, hasSent, sentVal, List.copyOf(list));
     }
 
-    private static boolean insertIntoArrays(long[] ks, Object[] vs, int mask, long key, Object value) {
+    private static boolean insertIntoArrays(
+            long[] ks, Object[] vs, int mask, long key, Object value) {
         int slot = mix(key) & mask;
         while (true) {
             long existing = ks[slot];

@@ -1,8 +1,8 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.lod.Stream1QuadList;
 import dev.voxelc.lod.Stream1SoaBuilder;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.schema.meshing.PlanarGreedyMergeKernel;
 import java.util.ArrayList;
 import java.util.List;
@@ -16,7 +16,8 @@ final class FluidQuadGreedyMerger {
     private static final float EPS = 1e-4f;
 
     private static final class FluidMergeScratch {
-        final PlanarGreedyMergeKernel.PlaneBucketTable table = new PlanarGreedyMergeKernel.PlaneBucketTable();
+        final PlanarGreedyMergeKernel.PlaneBucketTable table =
+                new PlanarGreedyMergeKernel.PlaneBucketTable();
         final Stream1SoaBuilder inSoa = new Stream1SoaBuilder(256);
         final Stream1SoaBuilder outSoa = new Stream1SoaBuilder(256);
         byte[] dirCodes = new byte[256];
@@ -37,15 +38,24 @@ final class FluidQuadGreedyMerger {
             int qb = candIdx * Stream1SoaBuilder.WORDS_PER_QUAD;
             return dirCodes[seedIdx] == dirCodes[candIdx]
                     && qw[qa + Stream1SoaBuilder.W_OY] == qw[qb + Stream1SoaBuilder.W_OY]
-                    && qw[qa + Stream1SoaBuilder.W_PACKED_META] == qw[qb + Stream1SoaBuilder.W_PACKED_META]
-                    && qw[qa + Stream1SoaBuilder.W_PACKED_COLOR] == qw[qb + Stream1SoaBuilder.W_PACKED_COLOR]
-                    && qw[qa + Stream1SoaBuilder.W_PACKED_LIGHT] == qw[qb + Stream1SoaBuilder.W_PACKED_LIGHT]
-                    && qw[qa + Stream1SoaBuilder.W_UV_ORIGIN_U] == qw[qb + Stream1SoaBuilder.W_UV_ORIGIN_U]
-                    && qw[qa + Stream1SoaBuilder.W_UV_ORIGIN_V] == qw[qb + Stream1SoaBuilder.W_UV_ORIGIN_V]
-                    && qw[qa + Stream1SoaBuilder.W_UV_AXIS_UU] == qw[qb + Stream1SoaBuilder.W_UV_AXIS_UU]
-                    && qw[qa + Stream1SoaBuilder.W_UV_AXIS_UV] == qw[qb + Stream1SoaBuilder.W_UV_AXIS_UV]
-                    && qw[qa + Stream1SoaBuilder.W_UV_AXIS_VU] == qw[qb + Stream1SoaBuilder.W_UV_AXIS_VU]
-                    && qw[qa + Stream1SoaBuilder.W_UV_AXIS_VV] == qw[qb + Stream1SoaBuilder.W_UV_AXIS_VV];
+                    && qw[qa + Stream1SoaBuilder.W_PACKED_META]
+                            == qw[qb + Stream1SoaBuilder.W_PACKED_META]
+                    && qw[qa + Stream1SoaBuilder.W_PACKED_COLOR]
+                            == qw[qb + Stream1SoaBuilder.W_PACKED_COLOR]
+                    && qw[qa + Stream1SoaBuilder.W_PACKED_LIGHT]
+                            == qw[qb + Stream1SoaBuilder.W_PACKED_LIGHT]
+                    && qw[qa + Stream1SoaBuilder.W_UV_ORIGIN_U]
+                            == qw[qb + Stream1SoaBuilder.W_UV_ORIGIN_U]
+                    && qw[qa + Stream1SoaBuilder.W_UV_ORIGIN_V]
+                            == qw[qb + Stream1SoaBuilder.W_UV_ORIGIN_V]
+                    && qw[qa + Stream1SoaBuilder.W_UV_AXIS_UU]
+                            == qw[qb + Stream1SoaBuilder.W_UV_AXIS_UU]
+                    && qw[qa + Stream1SoaBuilder.W_UV_AXIS_UV]
+                            == qw[qb + Stream1SoaBuilder.W_UV_AXIS_UV]
+                    && qw[qa + Stream1SoaBuilder.W_UV_AXIS_VU]
+                            == qw[qb + Stream1SoaBuilder.W_UV_AXIS_VU]
+                    && qw[qa + Stream1SoaBuilder.W_UV_AXIS_VV]
+                            == qw[qb + Stream1SoaBuilder.W_UV_AXIS_VV];
         }
 
         private void acceptFluidRect(int seedIdx, int x, int z, int w, int h) {
@@ -94,10 +104,12 @@ final class FluidQuadGreedyMerger {
     private static final ThreadLocal<FluidMergeScratch> SCRATCH =
             ThreadLocal.withInitial(FluidMergeScratch::new);
 
-    private FluidQuadGreedyMerger() {
-    }
+    private FluidQuadGreedyMerger() {}
 
-    /** Merges eligible flat horizontal fluid quads directly inside {@link Stream1SoaBuilder} with zero heap allocations. */
+    /**
+     * Merges eligible flat horizontal fluid quads directly inside {@link Stream1SoaBuilder} with
+     * zero heap allocations.
+     */
     static int mergeSoa(Stream1SoaBuilder soa) {
         if (soa == null || soa.size() < 2) {
             return 0;
@@ -129,8 +141,12 @@ final class FluidQuadGreedyMerger {
                 float minZ = Math.min(oz, oz + euz + evz);
                 int ix = Math.round(minX);
                 int iz = Math.round(minZ);
-                if (ix < 0 || ix >= 16 || iz < 0 || iz >= 16
-                        || Math.abs(minX - ix) > EPS || Math.abs(minZ - iz) > EPS) {
+                if (ix < 0
+                        || ix >= 16
+                        || iz < 0
+                        || iz >= 16
+                        || Math.abs(minX - ix) > EPS
+                        || Math.abs(minZ - iz) > EPS) {
                     sc.table.addPassthrough(i);
                     continue;
                 }

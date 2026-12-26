@@ -1,5 +1,9 @@
 package dev.voxelc.adapter.render;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.api.GpuPassId;
 import dev.voxelc.core.telemetry.TransferStatsLedger;
 import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
@@ -7,20 +11,16 @@ import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
  * Regression coverage for the two accounting defects found by comparing live GTX 1070 telemetry
  * against the spec formulas:
  *
  * <ol>
  *   <li>{@link VoxelCGpuTelemetry#gpuTotalMs()} preferred the enclosing {@code FRAME_SPAN} window
- *       over the disjoint pass sum, which made {@code gpuTotalMs == gpuSpanMs} and pinned
- *       {@code unattributedGpuMs} to {@code 0} — violating the Honest Metrics guideline.</li>
+ *       over the disjoint pass sum, which made {@code gpuTotalMs == gpuSpanMs} and pinned {@code
+ *       unattributedGpuMs} to {@code 0} — violating the Honest Metrics guideline.
  *   <li>{@link TransferStatsLedger#copyCommandCount()} folded device-to-host readback copies into
- *       the host-to-device upload count, so "copies" could not be read as "upload submissions".</li>
+ *       the host-to-device upload count, so "copies" could not be read as "upload submissions".
  * </ol>
  */
 class TelemetryAccountingSemanticsTest {
@@ -34,19 +34,25 @@ class TelemetryAccountingSemanticsTest {
         profiler.markPassWritten(0L, GpuPassId.HIZ_BUILD);
         profiler.markPassWritten(0L, GpuPassId.FRAME_SPAN);
 
-        VulkanTimestampProfiler.Snapshot snap = profiler.readback(3L, (_, _, _, out) -> {
-            writePair(out, GpuPassId.CLEAR, 0L, 1000L, 1L);        // 1.0 ms
-            writePair(out, GpuPassId.RASTER_LARRABEE, 1000L, 3000L, 1L); // 2.0 ms
-            writePair(out, GpuPassId.HIZ_BUILD, 1000L, 1800L, 1L);  // 0.8 ms nested
-            writePair(out, GpuPassId.FRAME_SPAN, 0L, 5000L, 1L);    // 5.0 ms enclosing
-            return true;
-        });
+        VulkanTimestampProfiler.Snapshot snap =
+                profiler.readback(
+                        3L,
+                        (_, _, _, out) -> {
+                            writePair(out, GpuPassId.CLEAR, 0L, 1000L, 1L); // 1.0 ms
+                            writePair(out, GpuPassId.RASTER_LARRABEE, 1000L, 3000L, 1L); // 2.0 ms
+                            writePair(out, GpuPassId.HIZ_BUILD, 1000L, 1800L, 1L); // 0.8 ms nested
+                            writePair(out, GpuPassId.FRAME_SPAN, 0L, 5000L, 1L); // 5.0 ms enclosing
+                            return true;
+                        });
 
-        // The profiler must expose the disjoint sum, which is strictly less than the enclosing span.
+        // The profiler must expose the disjoint sum, which is strictly less than the enclosing
+        // span.
         assertEquals(3.0, snap.gpuTotalMs(), 1e-6);
         assertEquals(5.0, snap.gpuSpanMs(), 1e-6);
         assertEquals(2.0, snap.unattributedGpuMs(), 1e-6);
-        assertNotEquals(snap.gpuTotalMs(), snap.gpuSpanMs(),
+        assertNotEquals(
+                snap.gpuTotalMs(),
+                snap.gpuSpanMs(),
                 "disjoint sum must never be collapsed into the enclosing span");
     }
 
@@ -60,9 +66,11 @@ class TelemetryAccountingSemanticsTest {
 
         assertEquals(384L, ledger.uploadBytes());
         assertEquals(80L, ledger.readbackBytes());
-        assertEquals(2, ledger.uploadCopyCount(), "upload submissions must exclude readback copies");
+        assertEquals(
+                2, ledger.uploadCopyCount(), "upload submissions must exclude readback copies");
         assertEquals(1, ledger.readbackCopyCount());
-        assertEquals(3, ledger.copyCommandCount(), "total submissions still covers upload + readback");
+        assertEquals(
+                3, ledger.copyCommandCount(), "total submissions still covers upload + readback");
     }
 
     @Test
@@ -99,15 +107,17 @@ class TelemetryAccountingSemanticsTest {
         perPass.put(GpuPassId.QUAD_SETUP_DYNAMIC, 0.0440);
         perPass.put(GpuPassId.TRANSFER, 0.0057);
 
-        double disjoint = perPass.entrySet().stream()
-                .filter(e -> e.getKey().includedInGpuTotal())
-                .mapToDouble(Map.Entry::getValue)
-                .sum();
+        double disjoint =
+                perPass.entrySet().stream()
+                        .filter(e -> e.getKey().includedInGpuTotal())
+                        .mapToDouble(Map.Entry::getValue)
+                        .sum();
 
         assertEquals(4.2046, disjoint, 1e-3);
         assertTrue(disjoint < spanMs, "disjoint sum must be below the enclosing span");
         double unattributed = Math.max(0.0, spanMs - disjoint);
-        assertTrue(unattributed > 0.29 && unattributed < 0.30,
+        assertTrue(
+                unattributed > 0.29 && unattributed < 0.30,
                 "unattributed must be ~0.2934 ms, got " + unattributed);
     }
 

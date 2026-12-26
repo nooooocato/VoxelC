@@ -6,11 +6,13 @@ import java.util.Objects;
 
 /**
  * Generates full mipmap chains down to {@code 1x1} with:
+ *
  * <ul>
- *   <li>Alpha-weighted linear sRGB RGB downsampling (eliminating dark halos around cutout leaves/grass)</li>
+ *   <li>Alpha-weighted linear sRGB RGB downsampling (eliminating dark halos around cutout
+ *       leaves/grass)
  *   <li>Binary-search coverage-preserving alpha rescaling for cutout textures so distant foliage
- *       maintains its base-mip silhouette density under alpha testing</li>
- *   <li>Standalone {@code R8} alpha mip-chain extraction for Tier A {@code g_AlphaArrays} pools</li>
+ *       maintains its base-mip silhouette density under alpha testing
+ *   <li>Standalone {@code R8} alpha mip-chain extraction for Tier A {@code g_AlphaArrays} pools
  * </ul>
  */
 public final class CoveragePreservingMipGenerator {
@@ -19,8 +21,8 @@ public final class CoveragePreservingMipGenerator {
     private static final float[] SRGB_TO_LINEAR = buildSrgbToLinearLut();
 
     /**
-     * Pair of K3a color RGBA8 mip chain (2-pass 1.0x dilated RGB on {@code alpha == 0} texels)
-     * and R8 alpha mip chain extracted prior to RGB dilation for bit-identical {@code TierA=0} parity.
+     * Pair of K3a color RGBA8 mip chain (2-pass 1.0x dilated RGB on {@code alpha == 0} texels) and
+     * R8 alpha mip chain extracted prior to RGB dilation for bit-identical {@code TierA=0} parity.
      */
     public record CutoutMipPair(MipChain colorChain, MipChain alphaChain) {
         public CutoutMipPair {
@@ -29,18 +31,17 @@ public final class CoveragePreservingMipGenerator {
         }
     }
 
-    private CoveragePreservingMipGenerator() {
-    }
+    private CoveragePreservingMipGenerator() {}
 
     /**
      * Generates a complete RGBA8 mip chain down to {@code 1x1}.
      *
-     * @param width              base width in texels ({@code > 0})
-     * @param height             base height in texels ({@code > 0})
-     * @param baseRgba8          tightly packed RGBA8 base level ({@code width * height * 4} bytes)
-     * @param preserveAlphaCover when {@code true}, rescales each downsampled mip's alpha to preserve
-     *                           base-mip coverage at {@code alphaCutoff}
-     * @param alphaCutoff        cutout alpha threshold in {@code (0, 1]}
+     * @param width base width in texels ({@code > 0})
+     * @param height base height in texels ({@code > 0})
+     * @param baseRgba8 tightly packed RGBA8 base level ({@code width * height * 4} bytes)
+     * @param preserveAlphaCover when {@code true}, rescales each downsampled mip's alpha to
+     *     preserve base-mip coverage at {@code alphaCutoff}
+     * @param alphaCutoff cutout alpha threshold in {@code (0, 1]}
      * @return full {@link MipChain} from {@code width x height} down to {@code 1x1}
      */
     public static MipChain generateRgbaMips(
@@ -48,9 +49,9 @@ public final class CoveragePreservingMipGenerator {
             int height,
             byte[] baseRgba8,
             boolean preserveAlphaCover,
-            float alphaCutoff
-    ) {
-        MipChain rawChain = generateRawRgbaMips(width, height, baseRgba8, preserveAlphaCover, alphaCutoff);
+            float alphaCutoff) {
+        MipChain rawChain =
+                generateRawRgbaMips(width, height, baseRgba8, preserveAlphaCover, alphaCutoff);
         if (!preserveAlphaCover) {
             return rawChain;
         }
@@ -64,11 +65,7 @@ public final class CoveragePreservingMipGenerator {
      * nearest-opaque RGB without darkening.
      */
     public static CutoutMipPair generateCutoutMipsK3a(
-            int width,
-            int height,
-            byte[] baseRgba8,
-            float alphaCutoff
-    ) {
+            int width, int height, byte[] baseRgba8, float alphaCutoff) {
         MipChain rawChain = generateRawRgbaMips(width, height, baseRgba8, true, alphaCutoff);
         MipChain alphaChain = extractAlphaMipChain(rawChain);
         MipChain dilatedColor = dilateColorChain2Pass(rawChain);
@@ -80,10 +77,10 @@ public final class CoveragePreservingMipGenerator {
             int height,
             byte[] baseRgba8,
             boolean preserveAlphaCover,
-            float alphaCutoff
-    ) {
+            float alphaCutoff) {
         if (width <= 0 || height <= 0) {
-            throw new IllegalArgumentException("Texture dimensions must be positive: " + width + "x" + height);
+            throw new IllegalArgumentException(
+                    "Texture dimensions must be positive: " + width + "x" + height);
         }
         Objects.requireNonNull(baseRgba8, "baseRgba8");
         int expected = Math.multiplyExact(Math.multiplyExact(width, height), 4);
@@ -141,7 +138,8 @@ public final class CoveragePreservingMipGenerator {
     public static MipChain extractAlphaMipChain(MipChain rgbaChain) {
         Objects.requireNonNull(rgbaChain, "rgbaChain");
         if (rgbaChain.channels() != 4) {
-            throw new IllegalArgumentException("Expected 4-channel RGBA8 MipChain, got " + rgbaChain.channels());
+            throw new IllegalArgumentException(
+                    "Expected 4-channel RGBA8 MipChain, got " + rgbaChain.channels());
         }
         List<MipLevel> alphaLevels = new ArrayList<>(rgbaChain.levelCount());
         for (MipLevel level : rgbaChain.levels()) {
@@ -157,9 +155,10 @@ public final class CoveragePreservingMipGenerator {
     }
 
     /**
-     * Measures the fraction of texels in {@code level} whose normalized alpha is {@code >= alphaCutoff}.
+     * Measures the fraction of texels in {@code level} whose normalized alpha is {@code >=
+     * alphaCutoff}.
      *
-     * @param level       RGBA8 or R8 mip level
+     * @param level RGBA8 or R8 mip level
      * @param alphaCutoff threshold in {@code (0, 1]}
      * @return passing coverage fraction in {@code [0, 1]}
      */
@@ -180,14 +179,7 @@ public final class CoveragePreservingMipGenerator {
     }
 
     private static void downsampleBoxRgba(
-            byte[] src,
-            int srcW,
-            int srcH,
-            byte[] dst,
-            float[] dstAlpha,
-            int dstW,
-            int dstH
-    ) {
+            byte[] src, int srcW, int srcH, byte[] dst, float[] dstAlpha, int dstW, int dstH) {
         for (int y = 0; y < dstH; y++) {
             int sy0 = y * 2;
             int sy1 = Math.min(srcH - 1, sy0 + 1);
@@ -213,19 +205,43 @@ public final class CoveragePreservingMipGenerator {
                 float linB;
                 if (weightSum > 1e-6f) {
                     float invW = 1.0f / weightSum;
-                    linR = (srgbToLinear(src[i00]) * a00 + srgbToLinear(src[i10]) * a10
-                            + srgbToLinear(src[i01]) * a01 + srgbToLinear(src[i11]) * a11) * invW;
-                    linG = (srgbToLinear(src[i00 + 1]) * a00 + srgbToLinear(src[i10 + 1]) * a10
-                            + srgbToLinear(src[i01 + 1]) * a01 + srgbToLinear(src[i11 + 1]) * a11) * invW;
-                    linB = (srgbToLinear(src[i00 + 2]) * a00 + srgbToLinear(src[i10 + 2]) * a10
-                            + srgbToLinear(src[i01 + 2]) * a01 + srgbToLinear(src[i11 + 2]) * a11) * invW;
+                    linR =
+                            (srgbToLinear(src[i00]) * a00
+                                            + srgbToLinear(src[i10]) * a10
+                                            + srgbToLinear(src[i01]) * a01
+                                            + srgbToLinear(src[i11]) * a11)
+                                    * invW;
+                    linG =
+                            (srgbToLinear(src[i00 + 1]) * a00
+                                            + srgbToLinear(src[i10 + 1]) * a10
+                                            + srgbToLinear(src[i01 + 1]) * a01
+                                            + srgbToLinear(src[i11 + 1]) * a11)
+                                    * invW;
+                    linB =
+                            (srgbToLinear(src[i00 + 2]) * a00
+                                            + srgbToLinear(src[i10 + 2]) * a10
+                                            + srgbToLinear(src[i01 + 2]) * a01
+                                            + srgbToLinear(src[i11 + 2]) * a11)
+                                    * invW;
                 } else {
-                    linR = 0.25f * (srgbToLinear(src[i00]) + srgbToLinear(src[i10])
-                            + srgbToLinear(src[i01]) + srgbToLinear(src[i11]));
-                    linG = 0.25f * (srgbToLinear(src[i00 + 1]) + srgbToLinear(src[i10 + 1])
-                            + srgbToLinear(src[i01 + 1]) + srgbToLinear(src[i11 + 1]));
-                    linB = 0.25f * (srgbToLinear(src[i00 + 2]) + srgbToLinear(src[i10 + 2])
-                            + srgbToLinear(src[i01 + 2]) + srgbToLinear(src[i11 + 2]));
+                    linR =
+                            0.25f
+                                    * (srgbToLinear(src[i00])
+                                            + srgbToLinear(src[i10])
+                                            + srgbToLinear(src[i01])
+                                            + srgbToLinear(src[i11]));
+                    linG =
+                            0.25f
+                                    * (srgbToLinear(src[i00 + 1])
+                                            + srgbToLinear(src[i10 + 1])
+                                            + srgbToLinear(src[i01 + 1])
+                                            + srgbToLinear(src[i11 + 1]));
+                    linB =
+                            0.25f
+                                    * (srgbToLinear(src[i00 + 2])
+                                            + srgbToLinear(src[i10 + 2])
+                                            + srgbToLinear(src[i01 + 2])
+                                            + srgbToLinear(src[i11 + 2]));
                 }
 
                 int outPixel = y * dstW + x;
@@ -239,11 +255,7 @@ public final class CoveragePreservingMipGenerator {
     }
 
     private static void applyCoveragePreservingAlpha(
-            byte[] dstRgba,
-            float[] rawAlpha,
-            double targetCoverage,
-            float alphaCutoff
-    ) {
+            byte[] dstRgba, float[] rawAlpha, double targetCoverage, float alphaCutoff) {
         if (targetCoverage <= 0.0) {
             for (int i = 0; i < rawAlpha.length; i++) {
                 dstRgba[i * 4 + 3] = 0;
@@ -257,7 +269,10 @@ public final class CoveragePreservingMipGenerator {
             return;
         }
         if (rawAlpha.length == 1) {
-            float a = (targetCoverage >= 0.5) ? Math.max(rawAlpha[0], alphaCutoff) : Math.min(rawAlpha[0], alphaCutoff * 0.5f);
+            float a =
+                    (targetCoverage >= 0.5)
+                            ? Math.max(rawAlpha[0], alphaCutoff)
+                            : Math.min(rawAlpha[0], alphaCutoff * 0.5f);
             dstRgba[3] = floatToByte(a);
             return;
         }
@@ -303,9 +318,10 @@ public final class CoveragePreservingMipGenerator {
 
     private static byte linearToSrgbByte(float linear) {
         float c = Math.clamp(linear, 0.0f, 1.0f);
-        float srgb = (c <= 0.0031308f)
-                ? (12.92f * c)
-                : (1.055f * (float) Math.pow(c, 1.0 / 2.4) - 0.055f);
+        float srgb =
+                (c <= 0.0031308f)
+                        ? (12.92f * c)
+                        : (1.055f * (float) Math.pow(c, 1.0 / 2.4) - 0.055f);
         return floatToByte(srgb);
     }
 

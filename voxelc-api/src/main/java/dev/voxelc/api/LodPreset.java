@@ -3,10 +3,10 @@ package dev.voxelc.api;
 /**
  * Closed catalog of Band-1/Band-2 LOD presets (Track U2 FR-4).
  *
- * <p>{@link #PERFORMANCE} is the sole preset enabling the {@code 16c} live {@code LOD 0}
- * radius cap ({@code liveLod0MaxRadius = 16}) by default; higher presets keep {@code R_live}
- * tied strictly to Vanilla Render Distance ({@code K3c}). {@link #CUSTOM} represents any
- * user-tuned deviation from the 4 curated presets.
+ * <p>{@link #PERFORMANCE} is the sole preset enabling the {@code 16c} live {@code LOD 0} radius cap
+ * ({@code liveLod0MaxRadius = 16}) by default; higher presets keep {@code R_live} tied strictly to
+ * Vanilla Render Distance ({@code K3c}). {@link #CUSTOM} represents any user-tuned deviation from
+ * the 4 curated presets.
  */
 public enum LodPreset {
     PERFORMANCE(0, 128, 2.0f, 0, 16),
@@ -26,8 +26,7 @@ public enum LodPreset {
             int horizonDistanceChunks,
             float qualityErrorPx,
             int vegetationQuality,
-            int liveLod0MaxRadiusChunks
-    ) {
+            int liveLod0MaxRadiusChunks) {
         this.configOrdinal = configOrdinal;
         this.horizonDistanceChunks = horizonDistanceChunks;
         this.qualityErrorPx = qualityErrorPx;
@@ -51,7 +50,10 @@ public enum LodPreset {
         return vegetationQuality;
     }
 
-    /** Optional live {@code LOD 0} cap in chunks ({@code 16} for {@link #PERFORMANCE}, {@code 0} = uncapped). */
+    /**
+     * Optional live {@code LOD 0} cap in chunks ({@code 16} for {@link #PERFORMANCE}, {@code 0} =
+     * uncapped).
+     */
     public int liveLod0MaxRadiusChunks() {
         return liveLod0MaxRadiusChunks;
     }

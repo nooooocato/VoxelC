@@ -14,13 +14,12 @@ import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 
 /**
- * Confines Renderpearl Vulkan texture/sampler handle unwrapping strictly inside
- * {@code dev.voxelc.adapter.backend.vulkan}.
+ * Confines Renderpearl Vulkan texture/sampler handle unwrapping strictly inside {@code
+ * dev.voxelc.adapter.backend.vulkan}.
  */
 public final class RenderpearlHandleUnwrapper {
 
-    private RenderpearlHandleUnwrapper() {
-    }
+    private RenderpearlHandleUnwrapper() {}
 
     /** Unwraps a {@link GpuTexture} to its native {@code VkImage} handle, or {@code 0L}. */
     public static long unwrapImage(GpuTexture texture) {
@@ -37,8 +36,12 @@ public final class RenderpearlHandleUnwrapper {
         return sampler instanceof VulkanGpuSampler vk ? vk.vkSampler() : 0L;
     }
 
-    /** Unwraps a {@code (GpuTextureView, GpuSampler)} pair into a {@link HostGraphicsPort.SamplerImageHandles}. */
-    public static HostGraphicsPort.SamplerImageHandles unwrapHandles(GpuTextureView view, GpuSampler sampler) {
+    /**
+     * Unwraps a {@code (GpuTextureView, GpuSampler)} pair into a {@link
+     * HostGraphicsPort.SamplerImageHandles}.
+     */
+    public static HostGraphicsPort.SamplerImageHandles unwrapHandles(
+            GpuTextureView view, GpuSampler sampler) {
         long viewHandle = unwrapView(view);
         long samplerHandle = unwrapSampler(sampler);
         return (viewHandle != 0L && samplerHandle != 0L)
@@ -56,8 +59,10 @@ public final class RenderpearlHandleUnwrapper {
         if (atlas == null) {
             return HostGraphicsPort.SamplerImageHandles.INVALID;
         }
-        GpuSampler mipSampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST, true);
-        HostGraphicsPort.SamplerImageHandles handles = unwrapHandles(atlas.getTextureView(), mipSampler);
+        GpuSampler mipSampler =
+                RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST, true);
+        HostGraphicsPort.SamplerImageHandles handles =
+                unwrapHandles(atlas.getTextureView(), mipSampler);
         if (!handles.isValid()) {
             handles = unwrapHandles(atlas.getTextureView(), atlas.getSampler());
         }

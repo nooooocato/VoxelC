@@ -8,9 +8,9 @@ import org.lwjgl.vulkan.VK10;
 
 /**
  * Triple-buffered Vulkan GPU timestamp profiler ({@code 3 frames x 38 queries = 114 queries})
- * driven directly from {@link GpuPassId}, tracking {@code measuredPassesMask} and excluding
- * nested {@link GpuPassId#HIZ_BUILD}, enclosing {@link GpuPassId#FRAME_SPAN}, and post-span
- * {@link GpuPassId#HAND_SUBFRAME} from {@code gpuTotalMs} (Spec Sections 3.3 &amp; 5.3).
+ * driven directly from {@link GpuPassId}, tracking {@code measuredPassesMask} and excluding nested
+ * {@link GpuPassId#HIZ_BUILD}, enclosing {@link GpuPassId#FRAME_SPAN}, and post-span {@link
+ * GpuPassId#HAND_SUBFRAME} from {@code gpuTotalMs} (Spec Sections 3.3 &amp; 5.3).
  */
 public final class VulkanTimestampProfiler {
 
@@ -22,8 +22,10 @@ public final class VulkanTimestampProfiler {
 
     /** Number of timestamp queries per frame slot (dynamically derived from {@link GpuPassId}). */
     public static final int QUERIES_PER_FRAME;
+
     /** Total queries allocated in the Vulkan {@code VkQueryPool}. */
     public static final int TOTAL_QUERIES;
+
     /** Non-blocking 64-bit readback flags required by Spec Section 3.3. */
     public static final int READBACK_FLAGS =
             VK10.VK_QUERY_RESULT_64_BIT | VK10.VK_QUERY_RESULT_WITH_AVAILABILITY_BIT;
@@ -46,24 +48,30 @@ public final class VulkanTimestampProfiler {
         TOTAL_QUERIES = FRAMES_IN_FLIGHT * QUERIES_PER_FRAME;
     }
 
-    /**
-     * Backend abstraction over {@code vkGetQueryPoolResults} for GPU-free unit testing.
-     */
+    /** Backend abstraction over {@code vkGetQueryPoolResults} for GPU-free unit testing. */
     @FunctionalInterface
     public interface TimestampQueryBackend {
-        boolean readQueryResults(int firstQuery, int queryCount, int flags, long[] outValuesAndAvailability);
+        boolean readQueryResults(
+                int firstQuery, int queryCount, int flags, long[] outValuesAndAvailability);
     }
 
     /**
      * Immutable readback snapshot for one completed frame slot.
      *
-     * @param readbackFrameIndex monotonic frame index whose GPU timestamps were read back ({@code -1L} when empty)
-     * @param measuredPassesMask bitmask of {@link GpuPassId#bit()} values with available start/end timestamps
-     * @param passTimingsMs      per-pass durations in milliseconds indexed by {@link GpuPassId#ordinal()} ({@code NaN} if unmeasured)
-     * @param gpuTotalMs         sum of disjoint GPU pass timings in milliseconds ({@code NaN} if none measured)
-     * @param gpuSpanMs          total World {@link GpuPassId#FRAME_SPAN} duration in milliseconds ({@code NaN} if unmeasured)
-     * @param hiZBuildMs         nested {@link GpuPassId#HIZ_BUILD} duration in milliseconds ({@code NaN} if unmeasured)
-     * @param unattributedGpuMs  non-negative difference {@code max(0, gpuSpanMs - gpuTotalMs)} ({@code NaN} if unavailable)
+     * @param readbackFrameIndex monotonic frame index whose GPU timestamps were read back ({@code
+     *     -1L} when empty)
+     * @param measuredPassesMask bitmask of {@link GpuPassId#bit()} values with available start/end
+     *     timestamps
+     * @param passTimingsMs per-pass durations in milliseconds indexed by {@link
+     *     GpuPassId#ordinal()} ({@code NaN} if unmeasured)
+     * @param gpuTotalMs sum of disjoint GPU pass timings in milliseconds ({@code NaN} if none
+     *     measured)
+     * @param gpuSpanMs total World {@link GpuPassId#FRAME_SPAN} duration in milliseconds ({@code
+     *     NaN} if unmeasured)
+     * @param hiZBuildMs nested {@link GpuPassId#HIZ_BUILD} duration in milliseconds ({@code NaN} if
+     *     unmeasured)
+     * @param unattributedGpuMs non-negative difference {@code max(0, gpuSpanMs - gpuTotalMs)}
+     *     ({@code NaN} if unavailable)
      */
     public record Snapshot(
             long readbackFrameIndex,
@@ -72,15 +80,17 @@ public final class VulkanTimestampProfiler {
             double gpuTotalMs,
             double gpuSpanMs,
             double hiZBuildMs,
-            double unattributedGpuMs
-    ) {
-        /** Empty snapshot returned before {@code frameIndex >= 3} or when no queries are available. */
+            double unattributedGpuMs) {
+        /**
+         * Empty snapshot returned before {@code frameIndex >= 3} or when no queries are available.
+         */
         public static final Snapshot EMPTY = createEmpty(-1L);
 
         public Snapshot {
             Objects.requireNonNull(passTimingsMs, "passTimingsMs");
             if (passTimingsMs.length != FrameTelemetryRecord.PASS_COUNT) {
-                throw new IllegalArgumentException("passTimingsMs must have length " + FrameTelemetryRecord.PASS_COUNT);
+                throw new IllegalArgumentException(
+                        "passTimingsMs must have length " + FrameTelemetryRecord.PASS_COUNT);
             }
             passTimingsMs = passTimingsMs.clone();
         }
@@ -96,7 +106,9 @@ public final class VulkanTimestampProfiler {
             return (measuredPassesMask & pass.bit()) != 0;
         }
 
-        /** Returns the timing in milliseconds for {@code pass}, or {@code Double.NaN} if unmeasured. */
+        /**
+         * Returns the timing in milliseconds for {@code pass}, or {@code Double.NaN} if unmeasured.
+         */
         public double timingMs(GpuPassId pass) {
             Objects.requireNonNull(pass, "pass");
             return passTimingsMs[pass.ordinal()];
@@ -105,7 +117,8 @@ public final class VulkanTimestampProfiler {
         private static Snapshot createEmpty(long frameIndex) {
             double[] nanTimings = new double[FrameTelemetryRecord.PASS_COUNT];
             Arrays.fill(nanTimings, Double.NaN);
-            return new Snapshot(frameIndex, 0, nanTimings, Double.NaN, Double.NaN, Double.NaN, Double.NaN);
+            return new Snapshot(
+                    frameIndex, 0, nanTimings, Double.NaN, Double.NaN, Double.NaN, Double.NaN);
         }
     }
 
@@ -119,10 +132,14 @@ public final class VulkanTimestampProfiler {
     private final long[] scratchResults = new long[QUERIES_PER_FRAME * 2];
     private final double[] scratchTimings = new double[FrameTelemetryRecord.PASS_COUNT];
 
-    /** Creates a timestamp profiler with the physical device's {@code limits.timestampPeriod} (ns/tick). */
+    /**
+     * Creates a timestamp profiler with the physical device's {@code limits.timestampPeriod}
+     * (ns/tick).
+     */
     public VulkanTimestampProfiler(float timestampPeriodNs) {
         if (!Float.isFinite(timestampPeriodNs) || timestampPeriodNs <= 0.0f) {
-            throw new IllegalArgumentException("timestampPeriodNs must be positive and finite, got " + timestampPeriodNs);
+            throw new IllegalArgumentException(
+                    "timestampPeriodNs must be positive and finite, got " + timestampPeriodNs);
         }
         this.timestampPeriodNs = timestampPeriodNs;
         Arrays.fill(slotFrameIndex, -1L);
@@ -152,7 +169,8 @@ public final class VulkanTimestampProfiler {
     public static int startQueryIndex(long frameIndex, GpuPassId pass) {
         Objects.requireNonNull(pass, "pass");
         if (!pass.hasHardwareQueries()) {
-            throw new IllegalArgumentException("Pass " + pass + " does not have hardware query indices");
+            throw new IllegalArgumentException(
+                    "Pass " + pass + " does not have hardware query indices");
         }
         return baseQueryIndex(frameIndex) + START_QUERY_OFFSETS[pass.ordinal()];
     }
@@ -161,12 +179,16 @@ public final class VulkanTimestampProfiler {
     public static int endQueryIndex(long frameIndex, GpuPassId pass) {
         Objects.requireNonNull(pass, "pass");
         if (!pass.hasHardwareQueries()) {
-            throw new IllegalArgumentException("Pass " + pass + " does not have hardware query indices");
+            throw new IllegalArgumentException(
+                    "Pass " + pass + " does not have hardware query indices");
         }
         return baseQueryIndex(frameIndex) + END_QUERY_OFFSETS[pass.ordinal()];
     }
 
-    /** Prepares the ring slot for {@code frameIndex}. Call once at frame start before recording queries. */
+    /**
+     * Prepares the ring slot for {@code frameIndex}. Call once at frame start before recording
+     * queries.
+     */
     public void beginFrame(long frameIndex, boolean active) {
         int slot = slotIndex(frameIndex);
         slotFrameIndex[slot] = frameIndex;
@@ -174,7 +196,10 @@ public final class VulkanTimestampProfiler {
         slotActive[slot] = active;
     }
 
-    /** Records that both start and end queries for {@code pass} were emitted into the command buffer. */
+    /**
+     * Records that both start and end queries for {@code pass} were emitted into the command
+     * buffer.
+     */
     public void markPassWritten(long frameIndex, GpuPassId pass) {
         Objects.requireNonNull(pass, "pass");
         int slot = slotIndex(frameIndex);
@@ -192,13 +217,16 @@ public final class VulkanTimestampProfiler {
         }
         long targetFrame = currentFrameIndex - FRAMES_IN_FLIGHT;
         int slot = slotIndex(targetFrame);
-        if (!slotActive[slot] || slotFrameIndex[slot] != targetFrame || slotWrittenPassMask[slot] == 0) {
+        if (!slotActive[slot]
+                || slotFrameIndex[slot] != targetFrame
+                || slotWrittenPassMask[slot] == 0) {
             return Snapshot.EMPTY;
         }
 
         int firstQuery = slot * QUERIES_PER_FRAME;
         Arrays.fill(scratchResults, 0L);
-        if (!backend.readQueryResults(firstQuery, QUERIES_PER_FRAME, READBACK_FLAGS, scratchResults)) {
+        if (!backend.readQueryResults(
+                firstQuery, QUERIES_PER_FRAME, READBACK_FLAGS, scratchResults)) {
             return Snapshot.EMPTY;
         }
 
@@ -237,9 +265,10 @@ public final class VulkanTimestampProfiler {
         double gpuTotalMs = anyDisjointMeasured ? disjointSumMs : Double.NaN;
         double gpuSpanMs = timings[GpuPassId.FRAME_SPAN.ordinal()];
         double hiZBuildMs = timings[GpuPassId.HIZ_BUILD.ordinal()];
-        double unattributedMs = (Double.isFinite(gpuSpanMs) && Double.isFinite(gpuTotalMs))
-                ? Math.max(0.0, gpuSpanMs - gpuTotalMs)
-                : Double.NaN;
+        double unattributedMs =
+                (Double.isFinite(gpuSpanMs) && Double.isFinite(gpuTotalMs))
+                        ? Math.max(0.0, gpuSpanMs - gpuTotalMs)
+                        : Double.NaN;
 
         return new Snapshot(
                 targetFrame,
@@ -248,8 +277,7 @@ public final class VulkanTimestampProfiler {
                 gpuTotalMs,
                 gpuSpanMs,
                 hiZBuildMs,
-                unattributedMs
-        );
+                unattributedMs);
     }
 
     /** Resets all ring slot tracking state (e.g. on device reset or world unload). */

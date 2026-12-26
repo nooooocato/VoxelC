@@ -3,15 +3,15 @@ package dev.voxelc.api;
 import java.util.List;
 
 /**
- * Single-source cross-module catalog of all 22 GPU profiler pass ordinals shared across
- * {@code voxelc-api}, {@code voxelc-core}, {@code voxelc-adapter}, {@code voxelc-agent},
- * and the Web Inspector UI.
+ * Single-source cross-module catalog of all 22 GPU profiler pass ordinals shared across {@code
+ * voxelc-api}, {@code voxelc-core}, {@code voxelc-adapter}, {@code voxelc-agent}, and the Web
+ * Inspector UI.
  *
- * <p>Ordinals {@code 0..21} match {@link FrameTelemetryRecord#passTimingsMs()} and
- * {@link FrameTelemetryRecord#measuredPassesMask()} bit positions ({@code 1 << ordinal()}).
- * Nineteen disjoint passes sum into {@code gpuTotalMs}; {@link #HIZ_BUILD} (nested inside Phase 1),
- * {@link #FRAME_SPAN} (enclosing World frame), and {@link #HAND_SUBFRAME} (post-span HUD render)
- * are excluded from {@code gpuTotalMs}.
+ * <p>Ordinals {@code 0..21} match {@link FrameTelemetryRecord#passTimingsMs()} and {@link
+ * FrameTelemetryRecord#measuredPassesMask()} bit positions ({@code 1 << ordinal()}). Nineteen
+ * disjoint passes sum into {@code gpuTotalMs}; {@link #HIZ_BUILD} (nested inside Phase 1), {@link
+ * #FRAME_SPAN} (enclosing World frame), and {@link #HAND_SUBFRAME} (post-span HUD render) are
+ * excluded from {@code gpuTotalMs}.
  */
 public enum GpuPassId {
     CLEAR(true, true, "Clear", "CLEAR"),
@@ -49,8 +49,7 @@ public enum GpuPassId {
             boolean hasHardwareQueries,
             boolean includedInGpuTotal,
             String displayName,
-            String... shaderPassNames
-    ) {
+            String... shaderPassNames) {
         this.hasHardwareQueries = hasHardwareQueries;
         this.includedInGpuTotal = includedInGpuTotal;
         this.displayName = displayName;
@@ -73,8 +72,8 @@ public enum GpuPassId {
     }
 
     /**
-     * Returns the canonical shader/profiler pass names mapped to this ordinal in
-     * {@code GpuMicroarchAdvisor} and Web Inspector {@code passOrdinals} payloads.
+     * Returns the canonical shader/profiler pass names mapped to this ordinal in {@code
+     * GpuMicroarchAdvisor} and Web Inspector {@code passOrdinals} payloads.
      */
     public List<String> shaderPassNames() {
         return shaderPassNames;

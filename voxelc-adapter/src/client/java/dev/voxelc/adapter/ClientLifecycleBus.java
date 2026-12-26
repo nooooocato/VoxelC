@@ -20,12 +20,13 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Ordered 1-to-N cold-path lifecycle bus coordinating:
+ *
  * <ol>
- *   <li>Async {@link PreparableReloadListener} resource reload (off-main-thread prepare on
- *       {@code backgroundExecutor} + atomic apply on {@code gameExecutor}, plus Stage-0 fallback)</li>
- *   <li>{@link #onWorldUnload()} (with idempotency guard against consecutive 3x disconnect hooks)</li>
- *   <li>{@link #onChunkUnload(int, int)}</li>
- *   <li>{@link #onConfigChanged(ConfigTable)}</li>
+ *   <li>Async {@link PreparableReloadListener} resource reload (off-main-thread prepare on {@code
+ *       backgroundExecutor} + atomic apply on {@code gameExecutor}, plus Stage-0 fallback)
+ *   <li>{@link #onWorldUnload()} (with idempotency guard against consecutive 3x disconnect hooks)
+ *   <li>{@link #onChunkUnload(int, int)}
+ *   <li>{@link #onConfigChanged(ConfigTable)}
  * </ol>
  */
 public final class ClientLifecycleBus implements PreparableReloadListener {
@@ -41,10 +42,10 @@ public final class ClientLifecycleBus implements PreparableReloadListener {
     public ClientLifecycleBus(
             LongSupplier frameIndexSupplier,
             Supplier<HostGraphicsPort.SamplerImageHandles> atlasHandlesSupplier,
-            List<ClientLifecycleParticipant> participants
-    ) {
+            List<ClientLifecycleParticipant> participants) {
         this.frameIndexSupplier = Objects.requireNonNull(frameIndexSupplier, "frameIndexSupplier");
-        this.atlasHandlesSupplier = Objects.requireNonNull(atlasHandlesSupplier, "atlasHandlesSupplier");
+        this.atlasHandlesSupplier =
+                Objects.requireNonNull(atlasHandlesSupplier, "atlasHandlesSupplier");
         this.participants = List.copyOf(Objects.requireNonNull(participants, "participants"));
     }
 
@@ -53,10 +54,11 @@ public final class ClientLifecycleBus implements PreparableReloadListener {
             SharedState currentReload,
             Executor backgroundExecutor,
             PreparationBarrier preparationBarrier,
-            Executor gameExecutor
-    ) {
-        ResourceManager resourceManager = currentReload != null ? currentReload.resourceManager() : null;
-        AtomicReference<Map<ClientLifecycleParticipant, Object>> preparedRef = new AtomicReference<>();
+            Executor gameExecutor) {
+        ResourceManager resourceManager =
+                currentReload != null ? currentReload.resourceManager() : null;
+        AtomicReference<Map<ClientLifecycleParticipant, Object>> preparedRef =
+                new AtomicReference<>();
         AtomicBoolean applied = new AtomicBoolean(false);
         AtomicBoolean cancelledOrFailed = new AtomicBoolean(false);
         CompletableFuture<Void> result = new CompletableFuture<>();
@@ -66,25 +68,32 @@ public final class ClientLifecycleBus implements PreparableReloadListener {
                 disposePreparedPayloads(preparedRef.getAndSet(null));
             }
         });
-        CompletableFuture.supplyAsync(() -> {
-                    Map<ClientLifecycleParticipant, Object> prepared = prepareParticipants(resourceManager);
-                    preparedRef.set(prepared);
-                    if (cancelledOrFailed.get() && !applied.get()) {
-                        disposePreparedPayloads(preparedRef.getAndSet(null));
-                    }
-                    return prepared;
-                }, backgroundExecutor)
-                .thenCompose(prepared -> cancelledOrFailed.get()
-                        ? CompletableFuture.failedFuture(new CancellationException("Resource reload cancelled"))
-                        : preparationBarrier.wait(prepared))
-                .thenAcceptAsync(prepared -> {
-                    if (cancelledOrFailed.get()) {
-                        disposePreparedPayloads(preparedRef.getAndSet(null));
-                        return;
-                    }
-                    applyPreparedReload(resourceManager, prepared);
-                    applied.set(true);
-                }, gameExecutor)
+        CompletableFuture.supplyAsync(
+                        () -> {
+                            Map<ClientLifecycleParticipant, Object> prepared =
+                                    prepareParticipants(resourceManager);
+                            preparedRef.set(prepared);
+                            if (cancelledOrFailed.get() && !applied.get()) {
+                                disposePreparedPayloads(preparedRef.getAndSet(null));
+                            }
+                            return prepared;
+                        },
+                        backgroundExecutor)
+                .thenCompose(prepared ->
+                        cancelledOrFailed.get()
+                                ? CompletableFuture.failedFuture(
+                                        new CancellationException("Resource reload cancelled"))
+                                : preparationBarrier.wait(prepared))
+                .thenAcceptAsync(
+                        prepared -> {
+                            if (cancelledOrFailed.get()) {
+                                disposePreparedPayloads(preparedRef.getAndSet(null));
+                                return;
+                            }
+                            applyPreparedReload(resourceManager, prepared);
+                            applied.set(true);
+                        },
+                        gameExecutor)
                 .whenComplete((_, throwable) -> {
                     if (throwable != null) {
                         cancelledOrFailed.set(true);
@@ -128,7 +137,8 @@ public final class ClientLifecycleBus implements PreparableReloadListener {
         applyPreparedReload(resourceManager, prepared);
     }
 
-    private Map<ClientLifecycleParticipant, Object> prepareParticipants(ResourceManager resourceManager) {
+    private Map<ClientLifecycleParticipant, Object> prepareParticipants(
+            ResourceManager resourceManager) {
         Map<ClientLifecycleParticipant, Object> prepared = new IdentityHashMap<>();
         for (ClientLifecycleParticipant participant : participants) {
             Object payload = participant.prepareResourceReload(resourceManager);
@@ -140,16 +150,15 @@ public final class ClientLifecycleBus implements PreparableReloadListener {
     }
 
     private void applyPreparedReload(
-            ResourceManager resourceManager,
-            Map<ClientLifecycleParticipant, Object> prepared
-    ) {
+            ResourceManager resourceManager, Map<ClientLifecycleParticipant, Object> prepared) {
         long frameIndex = Math.max(0L, frameIndexSupplier.getAsLong());
         HostGraphicsPort.SamplerImageHandles atlas = atlasHandlesSupplier.get();
         long atlasView = atlas != null ? atlas.imageViewHandle() : 0L;
         long atlasSampler = atlas != null ? atlas.samplerHandle() : 0L;
 
-        ClientLifecycleParticipant.ReloadContext context = new ClientLifecycleParticipant.ReloadContext(
-                frameIndex, atlasView, atlasSampler, false, resourceManager, prepared);
+        ClientLifecycleParticipant.ReloadContext context =
+                new ClientLifecycleParticipant.ReloadContext(
+                        frameIndex, atlasView, atlasSampler, false, resourceManager, prepared);
         for (ClientLifecycleParticipant participant : participants) {
             participant.onResourceReload(context);
         }
@@ -163,15 +172,18 @@ public final class ClientLifecycleBus implements PreparableReloadListener {
         worldUnloadedSinceActive = false;
     }
 
-    /** Returns whether {@link #onWorldUnload()} has already run since the last active world state. */
+    /**
+     * Returns whether {@link #onWorldUnload()} has already run since the last active world state.
+     */
     public boolean isWorldUnloaded() {
         return worldUnloadedSinceActive;
     }
 
     /**
      * Runs the ordered {@link ClientLifecycleParticipant#onWorldUnload} sequence synchronously.
-     * Guarded idempotently so consecutive {@code ClientLevel.disconnect} + {@code GameRenderer.resetData}
-     * + {@code AFTER_CLIENT_LEVEL_CHANGE(null)} triggers execute world teardown exactly once.
+     * Guarded idempotently so consecutive {@code ClientLevel.disconnect} + {@code
+     * GameRenderer.resetData} + {@code AFTER_CLIENT_LEVEL_CHANGE(null)} triggers execute world
+     * teardown exactly once.
      *
      * @return {@code true} if teardown executed, {@code false} if skipped as idempotent repeat
      */
@@ -184,8 +196,10 @@ public final class ClientLifecycleBus implements PreparableReloadListener {
             try {
                 participant.onWorldUnload();
             } catch (Throwable t) {
-                // Never allow a teardown exception to abort Minecraft.exitWorldAndClose() before IntegratedServer stops.
-                LOGGER.error("VoxelC participant failed during onWorldUnload; continuing teardown.", t);
+                // Never allow a teardown exception to abort Minecraft.exitWorldAndClose() before
+                // IntegratedServer stops.
+                LOGGER.error(
+                        "VoxelC participant failed during onWorldUnload; continuing teardown.", t);
             }
         }
         return true;
@@ -198,7 +212,9 @@ public final class ClientLifecycleBus implements PreparableReloadListener {
         }
     }
 
-    /** Runs the ordered {@link ClientLifecycleParticipant#onConfigChanged} sequence synchronously. */
+    /**
+     * Runs the ordered {@link ClientLifecycleParticipant#onConfigChanged} sequence synchronously.
+     */
     public void onConfigChanged(ConfigTable config) {
         Objects.requireNonNull(config, "config");
         for (ClientLifecycleParticipant participant : participants) {

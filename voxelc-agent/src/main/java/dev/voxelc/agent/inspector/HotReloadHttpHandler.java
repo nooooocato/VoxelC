@@ -1,7 +1,8 @@
 package dev.voxelc.agent.inspector;
 
-import com.sun.net.httpserver.HttpExchange;
+import static dev.voxelc.agent.inspector.automation.AutomationHttpRouter.sendJson;
 
+import com.sun.net.httpserver.HttpExchange;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.InvalidPathException;
@@ -12,8 +13,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-
-import static dev.voxelc.agent.inspector.automation.AutomationHttpRouter.sendJson;
 
 /**
  * HTTP handler for {@code GET/POST /api/agent/hot-reload} backed by {@link ClassHotReloader}.
@@ -27,10 +26,10 @@ final class HotReloadHttpHandler {
     /** Route-scoped POST body cap for hot-reload requests (256 KiB). */
     static final int MAX_HOT_RELOAD_BODY_BYTES = 262_144;
 
-    private HotReloadHttpHandler() {
-    }
+    private HotReloadHttpHandler() {}
 
-    static void handle(HttpExchange ex, String method, ClassHotReloader hotReloader) throws IOException {
+    static void handle(HttpExchange ex, String method, ClassHotReloader hotReloader)
+            throws IOException {
         if ("GET".equals(method)) {
             handleGet(ex, hotReloader);
             return;
@@ -42,39 +41,67 @@ final class HotReloadHttpHandler {
         handlePost(ex, hotReloader);
     }
 
-    private static void handleGet(HttpExchange ex, ClassHotReloader hotReloader) throws IOException {
-        ClassHotReloader.CapabilityStatus st = hotReloader != null
-                ? hotReloader.capabilityStatus()
-                : new ClassHotReloader.CapabilityStatus(
-                        false, false, ClassHotReloader.detectEnhancedRedefinitionFlag(), 0L);
-        String json = "{\"ok\":true"
-                + ",\"agentAttached\":" + st.agentAttached()
-                + ",\"redefineSupported\":" + st.redefineSupported()
-                + ",\"enhancedRedefinitionFlag\":" + st.enhancedRedefinitionFlag()
-                + ",\"reloadCount\":" + st.reloadCount()
-                + "}";
+    private static void handleGet(HttpExchange ex, ClassHotReloader hotReloader)
+            throws IOException {
+        ClassHotReloader.CapabilityStatus st =
+                hotReloader != null
+                        ? hotReloader.capabilityStatus()
+                        : new ClassHotReloader.CapabilityStatus(
+                                false,
+                                false,
+                                ClassHotReloader.detectEnhancedRedefinitionFlag(),
+                                0L);
+        String json =
+                "{\"ok\":true"
+                        + ",\"agentAttached\":"
+                        + st.agentAttached()
+                        + ",\"redefineSupported\":"
+                        + st.redefineSupported()
+                        + ",\"enhancedRedefinitionFlag\":"
+                        + st.enhancedRedefinitionFlag()
+                        + ",\"reloadCount\":"
+                        + st.reloadCount()
+                        + "}";
         sendJson(ex, 200, json);
     }
 
-    private static void handlePost(HttpExchange ex, ClassHotReloader hotReloader) throws IOException {
+    private static void handlePost(HttpExchange ex, ClassHotReloader hotReloader)
+            throws IOException {
         String ct = ex.getRequestHeaders().getFirst("Content-Type");
         if (ct == null || !ct.toLowerCase(Locale.ROOT).startsWith("application/json")) {
-            sendJson(ex, 415, errorJson("unsupported_media_type", "Content-Type must be application/json"));
+            sendJson(
+                    ex,
+                    415,
+                    errorJson("unsupported_media_type", "Content-Type must be application/json"));
             return;
         }
         byte[] rawBytes = ex.getRequestBody().readNBytes(MAX_HOT_RELOAD_BODY_BYTES + 1);
         if (rawBytes.length > MAX_HOT_RELOAD_BODY_BYTES) {
-            sendJson(ex, 413, errorJson("payload_too_large", "Body exceeds " + MAX_HOT_RELOAD_BODY_BYTES + " bytes"));
+            sendJson(
+                    ex,
+                    413,
+                    errorJson(
+                            "payload_too_large",
+                            "Body exceeds " + MAX_HOT_RELOAD_BODY_BYTES + " bytes"));
             return;
         }
 
         if (hotReloader == null || !hotReloader.capabilityStatus().redefineSupported()) {
-            boolean flag = hotReloader != null
-                    ? hotReloader.capabilityStatus().enhancedRedefinitionFlag()
-                    : ClassHotReloader.detectEnhancedRedefinitionFlag();
-            ClassHotReloader.ReloadResult unavailable = new ClassHotReloader.ReloadResult(
-                    false, true, 0, List.of(), List.of(), List.of("redefine_not_supported"),
-                    "Class redefinition is not available on this JVM", 0L, flag);
+            boolean flag =
+                    hotReloader != null
+                            ? hotReloader.capabilityStatus().enhancedRedefinitionFlag()
+                            : ClassHotReloader.detectEnhancedRedefinitionFlag();
+            ClassHotReloader.ReloadResult unavailable =
+                    new ClassHotReloader.ReloadResult(
+                            false,
+                            true,
+                            0,
+                            List.of(),
+                            List.of(),
+                            List.of("redefine_not_supported"),
+                            "Class redefinition is not available on this JVM",
+                            0L,
+                            flag);
             sendJson(ex, 503, serializeResult(unavailable));
             return;
         }
@@ -121,22 +148,26 @@ final class HotReloadHttpHandler {
             Object b64Obj = obj.get("bytecodeBase64");
             Object fileObj = obj.get("classFile");
             if (b64Obj != null && fileObj != null) {
-                throw new IllegalArgumentException("classes[" + i + "] must not set both bytecodeBase64 and classFile");
+                throw new IllegalArgumentException(
+                        "classes[" + i + "] must not set both bytecodeBase64 and classFile");
             }
             if (b64Obj != null) {
                 if (!(b64Obj instanceof String b64) || b64.isBlank()) {
-                    throw new IllegalArgumentException("classes[" + i + "].bytecodeBase64 must be a non-blank string");
+                    throw new IllegalArgumentException(
+                            "classes[" + i + "].bytecodeBase64 must be a non-blank string");
                 }
                 byte[] decoded;
                 try {
                     decoded = Base64.getDecoder().decode(b64);
                 } catch (IllegalArgumentException ex) {
-                    throw new IllegalArgumentException("Invalid base64 in classes[" + i + "]: " + ex.getMessage(), ex);
+                    throw new IllegalArgumentException(
+                            "Invalid base64 in classes[" + i + "]: " + ex.getMessage(), ex);
                 }
                 entries.add(ClassHotReloader.RedefineEntry.fromBytes(className, decoded));
             } else if (fileObj != null) {
                 if (!(fileObj instanceof String filePath) || filePath.isBlank()) {
-                    throw new IllegalArgumentException("classes[" + i + "].classFile must be a non-blank string");
+                    throw new IllegalArgumentException(
+                            "classes[" + i + "].classFile must be a non-blank string");
                 }
                 Path path;
                 try {
@@ -147,7 +178,8 @@ final class HotReloadHttpHandler {
                 }
                 entries.add(ClassHotReloader.RedefineEntry.fromFile(className, path));
             } else {
-                throw new IllegalArgumentException("classes[" + i + "] must provide bytecodeBase64 or classFile");
+                throw new IllegalArgumentException(
+                        "classes[" + i + "] must provide bytecodeBase64 or classFile");
             }
         }
         return entries;
@@ -163,19 +195,26 @@ final class HotReloadHttpHandler {
 
     private static String serializeResult(ClassHotReloader.ReloadResult r) {
         StringBuilder sb = new StringBuilder(256);
-        sb.append("{\"ok\":").append(r.ok())
-                .append(",\"needsRestart\":").append(r.needsRestart())
-                .append(",\"redefinedCount\":").append(r.redefinedCount())
+        sb.append("{\"ok\":")
+                .append(r.ok())
+                .append(",\"needsRestart\":")
+                .append(r.needsRestart())
+                .append(",\"redefinedCount\":")
+                .append(r.redefinedCount())
                 .append(",\"redefined\":");
         appendStringArray(sb, r.redefined());
         sb.append(",\"notLoaded\":");
         appendStringArray(sb, r.notLoaded());
         sb.append(",\"restartReasons\":");
         appendStringArray(sb, r.restartReasons());
-        sb.append(",\"durationMs\":").append(r.durationMs())
-                .append(",\"enhancedRedefinitionFlag\":").append(r.enhancedRedefinitionFlag());
+        sb.append(",\"durationMs\":")
+                .append(r.durationMs())
+                .append(",\"enhancedRedefinitionFlag\":")
+                .append(r.enhancedRedefinitionFlag());
         if (r.error() != null) {
-            sb.append(",\"error\":\"").append(MetricsJsonSerializer.escapeJson(r.error())).append('"');
+            sb.append(",\"error\":\"")
+                    .append(MetricsJsonSerializer.escapeJson(r.error()))
+                    .append('"');
         }
         sb.append('}');
         return sb.toString();
@@ -193,11 +232,17 @@ final class HotReloadHttpHandler {
     }
 
     private static String errorJson(String code, String message) {
-        return "{\"ok\":false,\"error\":\"" + MetricsJsonSerializer.escapeJson(code)
-                + "\",\"message\":\"" + MetricsJsonSerializer.escapeJson(message == null ? "" : message) + "\"}";
+        return "{\"ok\":false,\"error\":\""
+                + MetricsJsonSerializer.escapeJson(code)
+                + "\",\"message\":\""
+                + MetricsJsonSerializer.escapeJson(message == null ? "" : message)
+                + "\"}";
     }
 
-    /** Minimal zero-dependency RFC 8259 JSON parser for hot-reload payloads inside {@code voxelc-agent}. */
+    /**
+     * Minimal zero-dependency RFC 8259 JSON parser for hot-reload payloads inside {@code
+     * voxelc-agent}.
+     */
     private static final class StrictJsonParser {
         private static final int MAX_DEPTH = 32;
         private final String src;
@@ -216,7 +261,8 @@ final class HotReloadHttpHandler {
             Object val = p.parseValue();
             p.skipWs();
             if (p.pos != p.src.length()) {
-                throw new IllegalArgumentException("Unexpected trailing JSON content at index " + p.pos);
+                throw new IllegalArgumentException(
+                        "Unexpected trailing JSON content at index " + p.pos);
             }
             return val;
         }
@@ -252,7 +298,8 @@ final class HotReloadHttpHandler {
                 while (true) {
                     skipWs();
                     if (!peek('"')) {
-                        throw new IllegalArgumentException("Expected object key string at index " + pos);
+                        throw new IllegalArgumentException(
+                                "Expected object key string at index " + pos);
                     }
                     String key = parseString();
                     if (map.containsKey(key)) {

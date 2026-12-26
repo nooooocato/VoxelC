@@ -1,7 +1,6 @@
 package dev.voxelc.compiler.inspect;
 
 import dev.voxelc.compiler.api.ShaderReflection;
-
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -18,9 +17,9 @@ import java.util.Set;
  * GPU-free offline SPIR-V binary inspector and disassembler.
  *
  * <p>Extracts {@link ShaderReflection} (descriptor bindings, specialization constant IDs, compute
- * workgroup dimensions, estimated static {@code Workgroup} shared memory, and buffer-backed
- * {@link ShaderReflection.StructLayout}s with member {@code Offset} and {@code ArrayStride}) and
- * produces human-readable SPIR-V disassembly text without requiring a Vulkan device or external tools.
+ * workgroup dimensions, estimated static {@code Workgroup} shared memory, and buffer-backed {@link
+ * ShaderReflection.StructLayout}s with member {@code Offset} and {@code ArrayStride}) and produces
+ * human-readable SPIR-V disassembly text without requiring a Vulkan device or external tools.
  */
 public final class SpirvInspector {
 
@@ -76,8 +75,7 @@ public final class SpirvInspector {
     private static final int DECORATION_DESCRIPTOR_SET = 34;
     private static final int DECORATION_OFFSET = 35;
 
-    private SpirvInspector() {
-    }
+    private SpirvInspector() {}
 
     /**
      * Extracts static {@link ShaderReflection} metadata from a little-endian SPIR-V binary.
@@ -96,7 +94,8 @@ public final class SpirvInspector {
         Map<Integer, Integer> arrayStrides = new HashMap<>();
         Map<Integer, Map<Integer, Integer>> memberOffsets = new HashMap<>();
         Map<Integer, Map<Integer, Integer>> memberMatrixStrides = new HashMap<>();
-        Map<Integer, Map<Integer, ShaderReflection.MatrixOrder>> memberMatrixOrders = new HashMap<>();
+        Map<Integer, Map<Integer, ShaderReflection.MatrixOrder>> memberMatrixOrders =
+                new HashMap<>();
         Map<Integer, Integer> typeSizes = new HashMap<>();
         Map<Integer, int[]> vectorDefs = new HashMap<>();
         Map<Integer, int[]> matrixDefs = new HashMap<>();
@@ -124,7 +123,8 @@ public final class SpirvInspector {
                 }
                 case OP_MEMBER_NAME -> {
                     if (wc >= 4) {
-                        memberNames.computeIfAbsent(words[idx + 1], _ -> new HashMap<>())
+                        memberNames
+                                .computeIfAbsent(words[idx + 1], _ -> new HashMap<>())
                                 .put(words[idx + 2], readSpirvString(words, idx + 3, idx + wc));
                     }
                 }
@@ -140,17 +140,17 @@ public final class SpirvInspector {
                 }
                 case OP_TYPE_VECTOR -> {
                     if (wc >= 4) {
-                        vectorDefs.put(words[idx + 1], new int[]{words[idx + 2], words[idx + 3]});
+                        vectorDefs.put(words[idx + 1], new int[] {words[idx + 2], words[idx + 3]});
                     }
                 }
                 case OP_TYPE_MATRIX -> {
                     if (wc >= 4) {
-                        matrixDefs.put(words[idx + 1], new int[]{words[idx + 2], words[idx + 3]});
+                        matrixDefs.put(words[idx + 1], new int[] {words[idx + 2], words[idx + 3]});
                     }
                 }
                 case OP_TYPE_ARRAY -> {
                     if (wc >= 4) {
-                        arrayDefs.put(words[idx + 1], new int[]{words[idx + 2], words[idx + 3]});
+                        arrayDefs.put(words[idx + 1], new int[] {words[idx + 2], words[idx + 3]});
                     }
                 }
                 case OP_TYPE_RUNTIME_ARRAY -> {
@@ -216,45 +216,62 @@ public final class SpirvInspector {
                         int memberIdx = words[idx + 2];
                         int dec = words[idx + 3];
                         if (dec == DECORATION_ROW_MAJOR) {
-                            memberMatrixOrders.computeIfAbsent(target, _ -> new HashMap<>())
+                            memberMatrixOrders
+                                    .computeIfAbsent(target, _ -> new HashMap<>())
                                     .put(memberIdx, ShaderReflection.MatrixOrder.ROW_MAJOR);
                         } else if (dec == DECORATION_COL_MAJOR) {
-                            memberMatrixOrders.computeIfAbsent(target, _ -> new HashMap<>())
+                            memberMatrixOrders
+                                    .computeIfAbsent(target, _ -> new HashMap<>())
                                     .put(memberIdx, ShaderReflection.MatrixOrder.COL_MAJOR);
                         } else if (wc >= 5) {
                             int val = words[idx + 4];
                             if (dec == DECORATION_OFFSET) {
-                                memberOffsets.computeIfAbsent(target, _ -> new HashMap<>()).put(memberIdx, val);
+                                memberOffsets
+                                        .computeIfAbsent(target, _ -> new HashMap<>())
+                                        .put(memberIdx, val);
                             } else if (dec == DECORATION_MATRIX_STRIDE) {
-                                memberMatrixStrides.computeIfAbsent(target, _ -> new HashMap<>()).put(memberIdx, val);
+                                memberMatrixStrides
+                                        .computeIfAbsent(target, _ -> new HashMap<>())
+                                        .put(memberIdx, val);
                             }
                         }
                     }
                 }
-                default -> {
-                }
+                default -> {}
             }
             idx += wc;
         }
 
-        TypeSizer sizer = new TypeSizer(typeSizes, vectorDefs, matrixDefs, arrayDefs,
-                arrayStrides, intConstants, structMembers);
+        TypeSizer sizer =
+                new TypeSizer(
+                        typeSizes,
+                        vectorDefs,
+                        matrixDefs,
+                        arrayDefs,
+                        arrayStrides,
+                        intConstants,
+                        structMembers);
 
         List<ShaderReflection.DescriptorBinding> bindingList = new ArrayList<>();
         for (Map.Entry<Integer, Integer> entry : bindings.entrySet()) {
             int varId = entry.getKey();
             int set = descriptorSets.getOrDefault(varId, 0);
             String name = names.getOrDefault(varId, "");
-            bindingList.add(new ShaderReflection.DescriptorBinding(set, entry.getValue(), name, "DESCRIPTOR"));
+            bindingList.add(
+                    new ShaderReflection.DescriptorBinding(
+                            set, entry.getValue(), name, "DESCRIPTOR"));
         }
-        bindingList.sort(Comparator.comparingInt(ShaderReflection.DescriptorBinding::set)
-                .thenComparingInt(ShaderReflection.DescriptorBinding::binding));
+        bindingList.sort(
+                Comparator.comparingInt(ShaderReflection.DescriptorBinding::set)
+                        .thenComparingInt(ShaderReflection.DescriptorBinding::binding));
 
         List<ShaderReflection.SpecConstant> specList = new ArrayList<>();
         for (int target : specTargets) {
             Integer specId = specIds.get(target);
             if (specId != null) {
-                specList.add(new ShaderReflection.SpecConstant(specId, names.getOrDefault(target, ""), "scalar"));
+                specList.add(
+                        new ShaderReflection.SpecConstant(
+                                specId, names.getOrDefault(target, ""), "scalar"));
             }
         }
         specList.sort(Comparator.comparingInt(ShaderReflection.SpecConstant::constantId));
@@ -290,12 +307,16 @@ public final class SpirvInspector {
             int[] members = entry.getValue();
             String structName = names.getOrDefault(structId, "");
             Map<Integer, Integer> offsets = memberOffsets.get(structId);
-            if (structName.isEmpty() || offsets == null || offsets.isEmpty() || containsRuntimeArray(members, runtimeArrayIds)) {
+            if (structName.isEmpty()
+                    || offsets == null
+                    || offsets.isEmpty()
+                    || containsRuntimeArray(members, runtimeArrayIds)) {
                 continue;
             }
             Map<Integer, String> fieldNames = memberNames.getOrDefault(structId, Map.of());
             Map<Integer, Integer> mStrides = memberMatrixStrides.getOrDefault(structId, Map.of());
-            Map<Integer, ShaderReflection.MatrixOrder> mOrders = memberMatrixOrders.getOrDefault(structId, Map.of());
+            Map<Integer, ShaderReflection.MatrixOrder> mOrders =
+                    memberMatrixOrders.getOrDefault(structId, Map.of());
             List<ShaderReflection.StructField> fields = new ArrayList<>(members.length);
             int memberSum = 0;
             int maxMemberEnd = 0;
@@ -305,22 +326,25 @@ public final class SpirvInspector {
                     continue;
                 }
                 Integer matrixStride = mStrides.get(m);
-                ShaderReflection.MatrixOrder matrixOrder = mOrders.getOrDefault(m, ShaderReflection.MatrixOrder.NONE);
+                ShaderReflection.MatrixOrder matrixOrder =
+                        mOrders.getOrDefault(m, ShaderReflection.MatrixOrder.NONE);
                 int fieldSize = sizer.resolveMemberSize(members[m], matrixStride);
                 String fieldName = fieldNames.getOrDefault(m, "field_" + m);
-                fields.add(new ShaderReflection.StructField(
-                        m,
-                        fieldName,
-                        offset,
-                        fieldSize,
-                        matrixOrder,
-                        matrixStride != null ? matrixStride : 0));
+                fields.add(
+                        new ShaderReflection.StructField(
+                                m,
+                                fieldName,
+                                offset,
+                                fieldSize,
+                                matrixOrder,
+                                matrixStride != null ? matrixStride : 0));
                 memberSum += fieldSize;
                 maxMemberEnd = Math.max(maxMemberEnd, offset + fieldSize);
             }
             if (!fields.isEmpty()) {
                 int stride = structArrayStrides.getOrDefault(structId, maxMemberEnd);
-                structList.add(new ShaderReflection.StructLayout(structName, stride, memberSum, fields));
+                structList.add(
+                        new ShaderReflection.StructLayout(structName, stride, memberSum, fields));
             }
         }
         structList.sort(Comparator.comparing(ShaderReflection.StructLayout::name));
@@ -495,15 +519,38 @@ public final class SpirvInspector {
 
     private static String formatInstruction(int[] words, int idx, int wc, int opcode) {
         return switch (opcode) {
-            case OP_NAME -> "OpName %" + words[idx + 1] + " \"" + readSpirvString(words, idx + 2, idx + wc) + "\"";
-            case OP_MEMBER_NAME -> "OpMemberName %" + words[idx + 1] + " " + words[idx + 2]
-                    + " \"" + readSpirvString(words, idx + 3, idx + wc) + "\"";
-            case OP_ENTRY_POINT -> "OpEntryPoint " + words[idx + 1] + " %" + words[idx + 2]
-                    + " \"" + readSpirvString(words, idx + 3, idx + wc) + "\"";
+            case OP_NAME ->
+                    "OpName %"
+                            + words[idx + 1]
+                            + " \""
+                            + readSpirvString(words, idx + 2, idx + wc)
+                            + "\"";
+            case OP_MEMBER_NAME ->
+                    "OpMemberName %"
+                            + words[idx + 1]
+                            + " "
+                            + words[idx + 2]
+                            + " \""
+                            + readSpirvString(words, idx + 3, idx + wc)
+                            + "\"";
+            case OP_ENTRY_POINT ->
+                    "OpEntryPoint "
+                            + words[idx + 1]
+                            + " %"
+                            + words[idx + 2]
+                            + " \""
+                            + readSpirvString(words, idx + 3, idx + wc)
+                            + "\"";
             case OP_EXECUTION_MODE -> {
                 if (wc >= 6 && words[idx + 2] == EXEC_MODE_LOCAL_SIZE) {
-                    yield "OpExecutionMode %" + words[idx + 1] + " LocalSize "
-                            + words[idx + 3] + " " + words[idx + 4] + " " + words[idx + 5];
+                    yield "OpExecutionMode %"
+                            + words[idx + 1]
+                            + " LocalSize "
+                            + words[idx + 3]
+                            + " "
+                            + words[idx + 4]
+                            + " "
+                            + words[idx + 5];
                 }
                 yield "OpExecutionMode %" + words[idx + 1] + " " + words[idx + 2];
             }
@@ -525,32 +572,86 @@ public final class SpirvInspector {
             }
             case OP_MEMBER_DECORATE -> {
                 if (wc >= 5 && words[idx + 3] == DECORATION_OFFSET) {
-                    yield "OpMemberDecorate %" + words[idx + 1] + " " + words[idx + 2] + " Offset " + words[idx + 4];
+                    yield "OpMemberDecorate %"
+                            + words[idx + 1]
+                            + " "
+                            + words[idx + 2]
+                            + " Offset "
+                            + words[idx + 4];
                 }
                 if (wc >= 5 && words[idx + 3] == DECORATION_MATRIX_STRIDE) {
-                    yield "OpMemberDecorate %" + words[idx + 1] + " " + words[idx + 2]
-                            + " MatrixStride " + words[idx + 4];
+                    yield "OpMemberDecorate %"
+                            + words[idx + 1]
+                            + " "
+                            + words[idx + 2]
+                            + " MatrixStride "
+                            + words[idx + 4];
                 }
                 if (wc >= 4 && words[idx + 3] == DECORATION_ROW_MAJOR) {
-                    yield "OpMemberDecorate %" + words[idx + 1] + " " + words[idx + 2] + " RowMajor";
+                    yield "OpMemberDecorate %"
+                            + words[idx + 1]
+                            + " "
+                            + words[idx + 2]
+                            + " RowMajor";
                 }
                 if (wc >= 4 && words[idx + 3] == DECORATION_COL_MAJOR) {
-                    yield "OpMemberDecorate %" + words[idx + 1] + " " + words[idx + 2] + " ColMajor";
+                    yield "OpMemberDecorate %"
+                            + words[idx + 1]
+                            + " "
+                            + words[idx + 2]
+                            + " ColMajor";
                 }
-                yield "OpMemberDecorate %" + words[idx + 1] + " " + words[idx + 2] + " " + words[idx + 3];
+                yield "OpMemberDecorate %"
+                        + words[idx + 1]
+                        + " "
+                        + words[idx + 2]
+                        + " "
+                        + words[idx + 3];
             }
-            case OP_TYPE_INT -> "%" + words[idx + 1] + " = OpTypeInt " + words[idx + 2] + " " + words[idx + 3];
+            case OP_TYPE_INT ->
+                    "%" + words[idx + 1] + " = OpTypeInt " + words[idx + 2] + " " + words[idx + 3];
             case OP_TYPE_FLOAT -> "%" + words[idx + 1] + " = OpTypeFloat " + words[idx + 2];
-            case OP_TYPE_VECTOR -> "%" + words[idx + 1] + " = OpTypeVector %" + words[idx + 2] + " " + words[idx + 3];
-            case OP_TYPE_ARRAY -> "%" + words[idx + 1] + " = OpTypeArray %" + words[idx + 2] + " %" + words[idx + 3];
-            case OP_TYPE_RUNTIME_ARRAY -> "%" + words[idx + 1] + " = OpTypeRuntimeArray %" + words[idx + 2];
+            case OP_TYPE_VECTOR ->
+                    "%"
+                            + words[idx + 1]
+                            + " = OpTypeVector %"
+                            + words[idx + 2]
+                            + " "
+                            + words[idx + 3];
+            case OP_TYPE_ARRAY ->
+                    "%"
+                            + words[idx + 1]
+                            + " = OpTypeArray %"
+                            + words[idx + 2]
+                            + " %"
+                            + words[idx + 3];
+            case OP_TYPE_RUNTIME_ARRAY ->
+                    "%" + words[idx + 1] + " = OpTypeRuntimeArray %" + words[idx + 2];
             case OP_TYPE_STRUCT -> "%" + words[idx + 1] + " = OpTypeStruct";
             case OP_TYPE_IMAGE -> "%" + words[idx + 1] + " = OpTypeImage";
             case OP_TYPE_SAMPLER -> "%" + words[idx + 1] + " = OpTypeSampler";
             case OP_TYPE_SAMPLED_IMAGE -> "%" + words[idx + 1] + " = OpTypeSampledImage";
-            case OP_TYPE_POINTER -> "%" + words[idx + 1] + " = OpTypePointer " + words[idx + 2] + " %" + words[idx + 3];
-            case OP_SPEC_CONSTANT -> "%" + words[idx + 2] + " = OpSpecConstant %" + words[idx + 1] + " " + words[idx + 3];
-            case OP_VARIABLE -> "%" + words[idx + 2] + " = OpVariable %" + words[idx + 1] + " " + words[idx + 3];
+            case OP_TYPE_POINTER ->
+                    "%"
+                            + words[idx + 1]
+                            + " = OpTypePointer "
+                            + words[idx + 2]
+                            + " %"
+                            + words[idx + 3];
+            case OP_SPEC_CONSTANT ->
+                    "%"
+                            + words[idx + 2]
+                            + " = OpSpecConstant %"
+                            + words[idx + 1]
+                            + " "
+                            + words[idx + 3];
+            case OP_VARIABLE ->
+                    "%"
+                            + words[idx + 2]
+                            + " = OpVariable %"
+                            + words[idx + 1]
+                            + " "
+                            + words[idx + 3];
             default -> {
                 StringBuilder line = new StringBuilder("Op#").append(opcode);
                 for (int i = 1; i < wc; i++) {
@@ -573,7 +674,8 @@ public final class SpirvInspector {
             words[i] = buf.getInt(i * Integer.BYTES);
         }
         if (words[0] != SPIRV_MAGIC) {
-            throw new IllegalArgumentException("Invalid SPIR-V magic: 0x" + Integer.toHexString(words[0]));
+            throw new IllegalArgumentException(
+                    "Invalid SPIR-V magic: 0x" + Integer.toHexString(words[0]));
         }
         int idx = HEADER_WORDS;
         while (idx < count) {

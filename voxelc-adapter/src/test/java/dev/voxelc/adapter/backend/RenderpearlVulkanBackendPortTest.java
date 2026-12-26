@@ -1,5 +1,9 @@
 package dev.voxelc.adapter.backend;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
@@ -9,32 +13,26 @@ import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 class RenderpearlVulkanBackendPortTest {
 
     @Test
     void probesActiveVulkanHardwareAndSolvesAdaptiveParameters() {
         VulkanPhysicalDeviceInfo rtx4090 = HardwareProbeFixtures.rtx4090();
-        RenderpearlVulkanBackendPort port = new RenderpearlVulkanBackendPort(
-                new StubProbeSource(
-                        true,
-                        101L,
-                        202L,
-                        303L,
-                        Set.of(
-                                "shaderInt64",
-                                "shaderBufferInt64Atomics",
-                                "shaderSharedInt64Atomics",
-                                "descriptorIndexing",
-                                "VK_EXT_subgroup_size_control"
-                        ),
-                        Optional.of(rtx4090),
-                        null
-                )
-        );
+        RenderpearlVulkanBackendPort port =
+                new RenderpearlVulkanBackendPort(
+                        new StubProbeSource(
+                                true,
+                                101L,
+                                202L,
+                                303L,
+                                Set.of(
+                                        "shaderInt64",
+                                        "shaderBufferInt64Atomics",
+                                        "shaderSharedInt64Atomics",
+                                        "descriptorIndexing",
+                                        "VK_EXT_subgroup_size_control"),
+                                Optional.of(rtx4090),
+                                null));
 
         assertTrue(port.isVulkanBackendActive());
         assertEquals(101L, port.physicalDeviceHandle());
@@ -55,43 +53,45 @@ class RenderpearlVulkanBackendPortTest {
 
     @Test
     void reportsMissingInt64AtomicsAndUnsupportedBackendClearly() {
-        RenderpearlVulkanBackendPort missingAtomics = new RenderpearlVulkanBackendPort(
-                new StubProbeSource(
-                        true,
-                        10L,
-                        20L,
-                        0L,
-                        Set.of("shaderInt64"),
-                        Optional.of(HardwareProbeFixtures.pascal1070()),
-                        null
-                )
-        );
+        RenderpearlVulkanBackendPort missingAtomics =
+                new RenderpearlVulkanBackendPort(
+                        new StubProbeSource(
+                                true,
+                                10L,
+                                20L,
+                                0L,
+                                Set.of("shaderInt64"),
+                                Optional.of(HardwareProbeFixtures.pascal1070()),
+                                null));
         RenderpearlVulkanBackendPort.ProbeResult missingResult = missingAtomics.probeIfNeeded(true);
-        assertEquals(CapabilityEvaluator.BackendStatus.MISSING_INT64_ATOMICS, missingResult.decision().status());
+        assertEquals(
+                CapabilityEvaluator.BackendStatus.MISSING_INT64_ATOMICS,
+                missingResult.decision().status());
         assertFalse(missingResult.decision().isActive());
         assertTrue(missingResult.decision().reason().contains("shaderBufferInt64Atomics"));
 
-        RenderpearlVulkanBackendPort nonVulkan = new RenderpearlVulkanBackendPort(
-                new StubProbeSource(false, 0L, 0L, 0L, Set.of(), Optional.empty(), null)
-        );
+        RenderpearlVulkanBackendPort nonVulkan =
+                new RenderpearlVulkanBackendPort(
+                        new StubProbeSource(false, 0L, 0L, 0L, Set.of(), Optional.empty(), null));
         RenderpearlVulkanBackendPort.ProbeResult nonVkResult = nonVulkan.probeIfNeeded(true);
-        assertEquals(CapabilityEvaluator.BackendStatus.UNSUPPORTED_BACKEND, nonVkResult.decision().status());
+        assertEquals(
+                CapabilityEvaluator.BackendStatus.UNSUPPORTED_BACKEND,
+                nonVkResult.decision().status());
         assertFalse(nonVkResult.decision().isActive());
     }
 
     @Test
     void catchesProbeExceptionsAndReturnsInitFailedWithReason() {
-        RenderpearlVulkanBackendPort broken = new RenderpearlVulkanBackendPort(
-                new StubProbeSource(
-                        true,
-                        1L,
-                        2L,
-                        0L,
-                        Set.of("shaderInt64", "shaderBufferInt64Atomics"),
-                        Optional.empty(),
-                        new IllegalStateException("vkGetPhysicalDeviceProperties failed")
-                )
-        );
+        RenderpearlVulkanBackendPort broken =
+                new RenderpearlVulkanBackendPort(
+                        new StubProbeSource(
+                                true,
+                                1L,
+                                2L,
+                                0L,
+                                Set.of("shaderInt64", "shaderBufferInt64Atomics"),
+                                Optional.empty(),
+                                new IllegalStateException("vkGetPhysicalDeviceProperties failed")));
 
         RenderpearlVulkanBackendPort.ProbeResult result = broken.probeIfNeeded(true);
         assertEquals(CapabilityEvaluator.BackendStatus.INIT_FAILED, result.decision().status());
@@ -101,33 +101,42 @@ class RenderpearlVulkanBackendPortTest {
 
     @Test
     void forwardsArchitectureTierSoDiscretePascalWithMinmaxSelectsImrSsboMinmax() {
-        VulkanPhysicalDeviceInfo pascalWithMinmax = VulkanPhysicalDeviceInfo.builder()
-                .deviceName("NVIDIA GeForce GTX 1070")
-                .vendorId(0x10DE)
-                .deviceId(0x1B81)
-                .deviceType(2)
-                .apiVersion((1 << 22) | (2 << 12))
-                .maxComputeSharedMemorySize(49_152)
-                .subgroupSize(32)
-                .minSubgroupSize(32)
-                .maxSubgroupSize(32)
-                .dedicatedVramBytes(8L << 30)
-                .shaderInt64(true)
-                .shaderBufferInt64Atomics(true)
-                .shaderSharedInt64Atomics(true)
-                .bindlessTextures(true)
-                .subgroupSizeControl(true)
-                .samplerFilterMinmax(true)
-                .shaderFloat16(false)
-                .build();
+        VulkanPhysicalDeviceInfo pascalWithMinmax =
+                VulkanPhysicalDeviceInfo.builder()
+                        .deviceName("NVIDIA GeForce GTX 1070")
+                        .vendorId(0x10DE)
+                        .deviceId(0x1B81)
+                        .deviceType(2)
+                        .apiVersion((1 << 22) | (2 << 12))
+                        .maxComputeSharedMemorySize(49_152)
+                        .subgroupSize(32)
+                        .minSubgroupSize(32)
+                        .maxSubgroupSize(32)
+                        .dedicatedVramBytes(8L << 30)
+                        .shaderInt64(true)
+                        .shaderBufferInt64Atomics(true)
+                        .shaderSharedInt64Atomics(true)
+                        .bindlessTextures(true)
+                        .subgroupSizeControl(true)
+                        .samplerFilterMinmax(true)
+                        .shaderFloat16(false)
+                        .build();
 
-        RenderpearlVulkanBackendPort port = new RenderpearlVulkanBackendPort(
-                new StubProbeSource(
-                        true, 1L, 2L, 3L,
-                        Set.of("shaderInt64", "shaderBufferInt64Atomics",
-                                "shaderSharedInt64Atomics", "descriptorIndexing", "subgroupSizeControl"),
-                        Optional.of(pascalWithMinmax),
-                        null));
+        RenderpearlVulkanBackendPort port =
+                new RenderpearlVulkanBackendPort(
+                        new StubProbeSource(
+                                true,
+                                1L,
+                                2L,
+                                3L,
+                                Set.of(
+                                        "shaderInt64",
+                                        "shaderBufferInt64Atomics",
+                                        "shaderSharedInt64Atomics",
+                                        "descriptorIndexing",
+                                        "subgroupSizeControl"),
+                                Optional.of(pascalWithMinmax),
+                                null));
 
         RenderpearlVulkanBackendPort.ProbeResult res = port.probeIfNeeded(true);
         assertEquals(CapabilityEvaluator.BackendStatus.ACTIVE, res.decision().status());
@@ -136,37 +145,49 @@ class RenderpearlVulkanBackendPortTest {
         assertEquals(BackendProfile.IMR_SSBO_MINMAX, res.decision().backendProfile());
         assertEquals("IMR_DISCRETE", res.hardwareSnapshot().architectureTier());
         assertEquals(8, res.hardwareSnapshot().translucentBatchSize());
-        assertEquals(1, res.maxSamplerAnisotropy(),
+        assertEquals(
+                1,
+                res.maxSamplerAnisotropy(),
                 "maxSamplerAnisotropy must clamp to 1 when samplerAnisotropy feature is not enabled");
     }
 
     @Test
     void surfacesProbedMaxSamplerAnisotropyWhenFeatureEnabled() {
-        VulkanPhysicalDeviceInfo info = VulkanPhysicalDeviceInfo.builder()
-                .deviceName("Test GPU")
-                .vendorId(0x10DE)
-                .deviceType(2)
-                .apiVersion((1 << 22) | (2 << 12))
-                .maxComputeSharedMemorySize(49_152)
-                .subgroupSize(32)
-                .minSubgroupSize(32)
-                .maxSubgroupSize(32)
-                .dedicatedVramBytes(8L << 30)
-                .shaderInt64(true)
-                .shaderBufferInt64Atomics(true)
-                .maxSamplerAnisotropy(8.5f)
-                .build();
+        VulkanPhysicalDeviceInfo info =
+                VulkanPhysicalDeviceInfo.builder()
+                        .deviceName("Test GPU")
+                        .vendorId(0x10DE)
+                        .deviceType(2)
+                        .apiVersion((1 << 22) | (2 << 12))
+                        .maxComputeSharedMemorySize(49_152)
+                        .subgroupSize(32)
+                        .minSubgroupSize(32)
+                        .maxSubgroupSize(32)
+                        .dedicatedVramBytes(8L << 30)
+                        .shaderInt64(true)
+                        .shaderBufferInt64Atomics(true)
+                        .maxSamplerAnisotropy(8.5f)
+                        .build();
 
-        RenderpearlVulkanBackendPort port = new RenderpearlVulkanBackendPort(
-                new StubProbeSource(
-                        true, 1L, 2L, 3L,
-                        Set.of("shaderInt64", "shaderBufferInt64Atomics", "samplerAnisotropy"),
-                        Optional.of(info),
-                        null));
+        RenderpearlVulkanBackendPort port =
+                new RenderpearlVulkanBackendPort(
+                        new StubProbeSource(
+                                true,
+                                1L,
+                                2L,
+                                3L,
+                                Set.of(
+                                        "shaderInt64",
+                                        "shaderBufferInt64Atomics",
+                                        "samplerAnisotropy"),
+                                Optional.of(info),
+                                null));
 
         RenderpearlVulkanBackendPort.ProbeResult res = port.probeIfNeeded(true);
         assertTrue(res.decision().isActive());
-        assertEquals(8, res.maxSamplerAnisotropy(),
+        assertEquals(
+                8,
+                res.maxSamplerAnisotropy(),
                 "ProbeResult must floor and clamp probed VulkanPhysicalDeviceInfo.maxSamplerAnisotropy");
     }
 
@@ -177,8 +198,8 @@ class RenderpearlVulkanBackendPortTest {
             long cmdHandle,
             Set<String> features,
             Optional<VulkanPhysicalDeviceInfo> vkInfo,
-            RuntimeException probeError
-    ) implements RenderpearlVulkanBackendPort.BackendProbeSource {
+            RuntimeException probeError)
+            implements RenderpearlVulkanBackendPort.BackendProbeSource {
 
         @Override
         public boolean isVulkanBackendActive() {
@@ -211,8 +232,7 @@ class RenderpearlVulkanBackendPortTest {
                 boolean shaderBufferInt64Atomics,
                 boolean shaderSharedInt64Atomics,
                 boolean bindlessTextures,
-                boolean subgroupSizeControl
-        ) {
+                boolean subgroupSizeControl) {
             if (probeError != null) {
                 throw probeError;
             }

@@ -19,8 +19,8 @@ import java.util.stream.Stream;
 import javax.imageio.ImageIO;
 
 /**
- * Persistent storage for named VoxelC golden baseline captures under
- * {@code <gameDir>/voxelc-automation/goldens/<name>/} (never pruned by scratch ring retention).
+ * Persistent storage for named VoxelC golden baseline captures under {@code
+ * <gameDir>/voxelc-automation/goldens/<name>/} (never pruned by scratch ring retention).
  */
 public final class GoldenBaselineStore {
 
@@ -31,9 +31,7 @@ public final class GoldenBaselineStore {
             float[] depth,
             int width,
             int height,
-            String savedAtIso
-    ) {
-    }
+            String savedAtIso) {}
 
     private final Path goldensRoot;
 
@@ -45,16 +43,23 @@ public final class GoldenBaselineStore {
         return goldensRoot;
     }
 
-    /** Saves a named golden baseline (color PNG, optional float32 depth binary, metadata, and keep marker). */
+    /**
+     * Saves a named golden baseline (color PNG, optional float32 depth binary, metadata, and keep
+     * marker).
+     */
     public Path save(String name, BufferedImage color, float[] depthOrNull) throws IOException {
         String safeName = sanitizeName(name);
         Objects.requireNonNull(color, "color");
         Path dir = goldensRoot.resolve(safeName);
         Files.createDirectories(dir);
-        Files.writeString(dir.resolve(CaptureDirectoryManager.GOLDEN_KEEP_MARKER), "golden\n", StandardCharsets.UTF_8);
+        Files.writeString(
+                dir.resolve(CaptureDirectoryManager.GOLDEN_KEEP_MARKER),
+                "golden\n",
+                StandardCharsets.UTF_8);
 
         ImageIO.write(color, "png", dir.resolve("color.png").toFile());
-        boolean hasDepth = depthOrNull != null && depthOrNull.length == color.getWidth() * color.getHeight();
+        boolean hasDepth =
+                depthOrNull != null && depthOrNull.length == color.getWidth() * color.getHeight();
         if (hasDepth) {
             byte[] bytes = new byte[depthOrNull.length * Float.BYTES];
             ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
@@ -104,12 +109,15 @@ public final class GoldenBaselineStore {
         String savedAt = "";
         Path metaPath = dir.resolve("meta.json");
         if (Files.isRegularFile(metaPath)) {
-            JsonObject meta = JsonParser.parseString(Files.readString(metaPath, StandardCharsets.UTF_8)).getAsJsonObject();
+            JsonObject meta =
+                    JsonParser.parseString(Files.readString(metaPath, StandardCharsets.UTF_8))
+                            .getAsJsonObject();
             if (meta.has("savedAt")) {
                 savedAt = meta.get("savedAt").getAsString();
             }
         }
-        return new GoldenBaseline(safeName, color, depth, color.getWidth(), color.getHeight(), savedAt);
+        return new GoldenBaseline(
+                safeName, color, depth, color.getWidth(), color.getHeight(), savedAt);
     }
 
     /** Lists all saved golden baseline names sorted alphabetically. */
@@ -135,8 +143,11 @@ public final class GoldenBaselineStore {
         StringBuilder sb = new StringBuilder(raw.length());
         for (int i = 0; i < raw.length(); i++) {
             char c = raw.charAt(i);
-            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-                    || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+            if ((c >= 'a' && c <= 'z')
+                    || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9')
+                    || c == '-'
+                    || c == '_') {
                 sb.append(c);
             } else {
                 sb.append('_');

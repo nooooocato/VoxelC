@@ -21,8 +21,8 @@ import java.util.stream.Stream;
  *
  * <p>Closes the fixed-route blind spot by driving 20–30 s of randomized multi-leg backward flight,
  * sampling {@code frame-audit} and {@code TemporalOscilloscope} at random mid-flight timestamps,
- * and gating visual continuity, CPU Render-Thread p50/p95 latency, high-priority dirty bounds,
- * and active mesher queue liveness.
+ * and gating visual continuity, CPU Render-Thread p50/p95 latency, high-priority dirty bounds, and
+ * active mesher queue liveness.
  */
 final class ColdRandomFlightOracle {
 
@@ -38,14 +38,16 @@ final class ColdRandomFlightOracle {
     static final int STARVATION_PENDING_THRESHOLD = 2_000;
     static final int MAX_STARVATION_STREAK_STEPS = 10;
 
-    private ColdRandomFlightOracle() {
-    }
+    private ColdRandomFlightOracle() {}
 
-    record Waypoint(double x, double y, double z, double yaw, double pitch, boolean checkpoint) {
-    }
+    record Waypoint(double x, double y, double z, double yaw, double pitch, boolean checkpoint) {}
 
-    record RandomRoutePlan(long seed, double[] origin, double speedMps, double durationSec, List<Waypoint> waypoints) {
-    }
+    record RandomRoutePlan(
+            long seed,
+            double[] origin,
+            double speedMps,
+            double durationSec,
+            List<Waypoint> waypoints) {}
 
     static long parseSeedOpt(List<String> args, long defaultSeed) {
         String raw = VoxelCDebugCli.parseStrOpt(args, "--seed", "");
@@ -64,7 +66,8 @@ final class ColdRandomFlightOracle {
             return defaultSeed;
         }
         if ("random".equalsIgnoreCase(text)) {
-            long mixed = System.nanoTime() ^ (System.currentTimeMillis() << 21) ^ 0x9E37_79B9_7F4A_7C15L;
+            long mixed =
+                    System.nanoTime() ^ (System.currentTimeMillis() << 21) ^ 0x9E37_79B9_7F4A_7C15L;
             return mixed == defaultSeed ? (mixed ^ 0xBF58_476D_1CE4_E5B9L) : mixed;
         }
         return text.startsWith("0x") || text.startsWith("0X")
@@ -80,12 +83,13 @@ final class ColdRandomFlightOracle {
         int signZ = rng.nextBoolean() ? 1 : -1;
         double ox = signX * (rx * 512.0 + 128.0);
         double oz = signZ * (rz * 512.0 + 128.0);
-        return new double[]{ox, DEFAULT_ORIGIN_Y, oz};
+        return new double[] {ox, DEFAULT_ORIGIN_Y, oz};
     }
 
     /**
      * Picks a virgin far-field origin with zero overlapping pre-baked {@code L1} pages inside
-     * {@code ±3} pages of the start footprint, stepping deterministically if prior runs left cache data.
+     * {@code ±3} pages of the start footprint, stepping deterministically if prior runs left cache
+     * data.
      */
     static double[] pickUncachedVirginOrigin(long seed, Set<Long> cachedLod1PageKeys) {
         if (cachedLod1PageKeys == null || cachedLod1PageKeys.isEmpty()) {
@@ -100,7 +104,8 @@ final class ColdRandomFlightOracle {
         return deriveVirginOrigin(seed ^ 0x94D0_49BB_1331_11EBL);
     }
 
-    static int countOverlappingCachedLod1Pages(double worldX, double worldZ, Set<Long> cachedLod1PageKeys, int radiusPages) {
+    static int countOverlappingCachedLod1Pages(
+            double worldX, double worldZ, Set<Long> cachedLod1PageKeys, int radiusPages) {
         if (cachedLod1PageKeys == null || cachedLod1PageKeys.isEmpty()) {
             return 0;
         }
@@ -118,16 +123,21 @@ final class ColdRandomFlightOracle {
         return hits;
     }
 
-    /** Fast header-only scan of live {@code .vclod5} segment files collecting existing {@code L1} page keys. */
+    /**
+     * Fast header-only scan of live {@code .vclod5} segment files collecting existing {@code L1}
+     * page keys.
+     */
     static Set<Long> loadCachedLod1PageKeys(Path lodCacheRoot) {
         Set<Long> keys = new HashSet<>();
         if (lodCacheRoot == null || !Files.isDirectory(lodCacheRoot)) {
             return keys;
         }
         try (Stream<Path> walk = Files.walk(lodCacheRoot, 4)) {
-            List<Path> segments = walk
-                    .filter(p -> Files.isRegularFile(p) && p.getFileName().toString().endsWith(".vclod5"))
-                    .toList();
+            List<Path> segments =
+                    walk.filter(p ->
+                                    Files.isRegularFile(p)
+                                            && p.getFileName().toString().endsWith(".vclod5"))
+                            .toList();
             ByteBuffer hdr = ByteBuffer.allocate(52).order(ByteOrder.LITTLE_ENDIAN);
             for (Path seg : segments) {
                 try (FileChannel ch = FileChannel.open(seg, StandardOpenOption.READ)) {
@@ -172,12 +182,14 @@ final class ColdRandomFlightOracle {
         return keys;
     }
 
-    static RandomRoutePlan generateRoute(long seed, double[] explicitOrigin, double speedMps, double durationSec) {
+    static RandomRoutePlan generateRoute(
+            long seed, double[] explicitOrigin, double speedMps, double durationSec) {
         double speed = Math.clamp(speedMps, 30.0, 90.0);
         double dur = Math.clamp(durationSec, 5.0, 60.0);
-        double[] origin = (explicitOrigin != null && explicitOrigin.length >= 3)
-                ? new double[]{explicitOrigin[0], explicitOrigin[1], explicitOrigin[2]}
-                : deriveVirginOrigin(seed);
+        double[] origin =
+                (explicitOrigin != null && explicitOrigin.length >= 3)
+                        ? new double[] {explicitOrigin[0], explicitOrigin[1], explicitOrigin[2]}
+                        : deriveVirginOrigin(seed);
 
         SplittableRandom rng = new SplittableRandom(seed);
         double probeTimeSec = CHECKPOINT_COUNT * (PROBE_FRAMES / 60.0);
@@ -191,8 +203,11 @@ final class ColdRandomFlightOracle {
         int span = Math.max(CHECKPOINT_COUNT, lastZone - firstZone);
         for (int c = 0; c < CHECKPOINT_COUNT; c++) {
             int segStart = firstZone + (c * span) / CHECKPOINT_COUNT;
-            int segEnd = Math.max(segStart + 1, firstZone + ((c + 1) * span) / CHECKPOINT_COUNT - 1);
-            int pick = Math.clamp(segStart + rng.nextInt(Math.max(1, segEnd - segStart)), 2, totalSteps);
+            int segEnd =
+                    Math.max(segStart + 1, firstZone + ((c + 1) * span) / CHECKPOINT_COUNT - 1);
+            int pick =
+                    Math.clamp(
+                            segStart + rng.nextInt(Math.max(1, segEnd - segStart)), 2, totalSteps);
             cpMask[pick] = true;
         }
 
@@ -237,20 +252,32 @@ final class ColdRandomFlightOracle {
     }
 
     static ProbeCommand.SemanticOutcome runColdRandomFlightProbe(
-            HttpClient http, int port, long seed, double[] explicitOrigin,
-            double speedMps, double durationSec, boolean reportOnly, long stepMs) throws Exception {
-        Set<Long> cachedPages = loadCachedLod1PageKeys(Path.of("voxelc-adapter/run/cache/voxelc/lod"));
-        double[] resolvedOrigin = (explicitOrigin != null && explicitOrigin.length >= 3)
-                ? explicitOrigin
-                : pickUncachedVirginOrigin(seed, cachedPages);
-        int preFlightOverlap = countOverlappingCachedLod1Pages(resolvedOrigin[0], resolvedOrigin[2], cachedPages, 3);
+            HttpClient http,
+            int port,
+            long seed,
+            double[] explicitOrigin,
+            double speedMps,
+            double durationSec,
+            boolean reportOnly,
+            long stepMs)
+            throws Exception {
+        Set<Long> cachedPages =
+                loadCachedLod1PageKeys(Path.of("voxelc-adapter/run/cache/voxelc/lod"));
+        double[] resolvedOrigin =
+                (explicitOrigin != null && explicitOrigin.length >= 3)
+                        ? explicitOrigin
+                        : pickUncachedVirginOrigin(seed, cachedPages);
+        int preFlightOverlap =
+                countOverlappingCachedLod1Pages(
+                        resolvedOrigin[0], resolvedOrigin[2], cachedPages, 3);
         boolean coldCacheVerified = preFlightOverlap == 0;
         RandomRoutePlan route = generateRoute(seed, resolvedOrigin, speedMps, durationSec);
         double ox = route.origin()[0];
         double oy = route.origin()[1];
         double oz = route.origin()[2];
         double initYaw = route.waypoints().isEmpty() ? 35.0 : route.waypoints().getFirst().yaw();
-        double initPitch = route.waypoints().isEmpty() ? 24.0 : route.waypoints().getFirst().pitch();
+        double initPitch =
+                route.waypoints().isEmpty() ? 24.0 : route.waypoints().getFirst().pitch();
 
         ProbeCommand.setPoseOnly(http, port, ox, oy, oz, initYaw, initPitch, false);
         ColdFrontierAndFlightCommand.StartupWaitResult startup =
@@ -263,7 +290,8 @@ final class ColdRandomFlightOracle {
         int residentPeak = Math.max(0, VoxelCDebugCli.extractInt(startSt, "residentSections", 0));
         int pendingPeak = Math.max(0, VoxelCDebugCli.extractInt(startSt, "terrainPendingCount", 0));
         int dirtyPeak = Math.max(0, VoxelCDebugCli.extractInt(startSt, "terrainDirtyCount", 0));
-        int highPrioDirtyMax = Math.max(0, VoxelCDebugCli.extractInt(startSt, "terrainHighPrioDirtyCount", 0));
+        int highPrioDirtyMax =
+                Math.max(0, VoxelCDebugCli.extractInt(startSt, "terrainHighPrioDirtyCount", 0));
         int starvationStreak = 0;
         int starvationStreakMax = 0;
 
@@ -295,24 +323,42 @@ final class ColdRandomFlightOracle {
             Waypoint wp = route.waypoints().get(i);
             double curX = wp.x() + probeOffsetX;
             double curZ = wp.z() + probeOffsetZ;
-            VoxelCDebugCli.post(http, port, "/api/automation/pose", String.format(Locale.ROOT,
-                    "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":%.2f,\"pitch\":%.2f,\"tickFreeze\":false}",
-                    curX, wp.y(), curZ, wp.yaw(), wp.pitch()), 15);
+            VoxelCDebugCli.post(
+                    http,
+                    port,
+                    "/api/automation/pose",
+                    String.format(
+                            Locale.ROOT,
+                            "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":%.2f,\"pitch\":%.2f,\"tickFreeze\":false}",
+                            curX,
+                            wp.y(),
+                            curZ,
+                            wp.yaw(),
+                            wp.pitch()),
+                    15);
             String st = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
             stepsSampled++;
-            vvlMax = Math.max(vvlMax, VoxelCDebugCli.extractInt(st, "vvlVoxelCErrorCount", vvlStart));
-            residentPeak = Math.max(residentPeak, VoxelCDebugCli.extractInt(st, "residentSections", 0));
+            vvlMax =
+                    Math.max(
+                            vvlMax, VoxelCDebugCli.extractInt(st, "vvlVoxelCErrorCount", vvlStart));
+            residentPeak =
+                    Math.max(residentPeak, VoxelCDebugCli.extractInt(st, "residentSections", 0));
             int pending = Math.max(0, VoxelCDebugCli.extractInt(st, "terrainPendingCount", 0));
             int dirty = Math.max(0, VoxelCDebugCli.extractInt(st, "terrainDirtyCount", 0));
-            int highPrio = Math.max(0, VoxelCDebugCli.extractInt(st, "terrainHighPrioDirtyCount", 0));
+            int highPrio =
+                    Math.max(0, VoxelCDebugCli.extractInt(st, "terrainHighPrioDirtyCount", 0));
             int queued = Math.max(0, VoxelCDebugCli.extractInt(st, "terrainQueuedCount", 0));
             int inFlight = Math.max(0, VoxelCDebugCli.extractInt(st, "terrainInFlightCount", 0));
-            int pendingUpload = Math.max(0, VoxelCDebugCli.extractInt(st, "terrainPendingUploadCount", 0));
+            int pendingUpload =
+                    Math.max(0, VoxelCDebugCli.extractInt(st, "terrainPendingUploadCount", 0));
             pendingPeak = Math.max(pendingPeak, pending);
             dirtyPeak = Math.max(dirtyPeak, dirty);
             highPrioDirtyMax = Math.max(highPrioDirtyMax, highPrio);
 
-            if (pending >= STARVATION_PENDING_THRESHOLD && queued == 0 && inFlight == 0 && pendingUpload == 0) {
+            if (pending >= STARVATION_PENDING_THRESHOLD
+                    && queued == 0
+                    && inFlight == 0
+                    && pendingUpload == 0) {
                 starvationStreak++;
                 starvationStreakMax = Math.max(starvationStreakMax, starvationStreak);
             } else {
@@ -328,15 +374,23 @@ final class ColdRandomFlightOracle {
 
             if (wp.checkpoint()) {
                 cpIndex++;
-                double[] backPerFrame = VisualOracleProbes.computeBackwardFlightVector(wp.yaw(), route.speedMps() / 60.0);
-                String probeReq = String.format(Locale.ROOT,
-                        "{\"schema\":1,\"frames\":%d,\"yawDegPerFrame\":0.0,\"pitchDegPerFrame\":0.0,"
-                                + "\"moveVecPerFrame\":[%.4f,0.0,%.4f],\"settle\":\"none\","
-                                + "\"oracles\":[\"abaFlicker\",\"flash\",\"rotationalHole\"],\"label\":%s}",
-                        PROBE_FRAMES, backPerFrame[0], backPerFrame[1],
-                        VoxelCDebugCli.quote("cold_rand_cp" + cpIndex));
-                ColdFrontierAndFlightCommand.ProbeSample sample = ColdFrontierAndFlightCommand.parseProbeResponse(
-                        VoxelCDebugCli.post(http, port, "/api/capture/probe", probeReq, 65));
+                double[] backPerFrame =
+                        VisualOracleProbes.computeBackwardFlightVector(
+                                wp.yaw(), route.speedMps() / 60.0);
+                String probeReq =
+                        String.format(
+                                Locale.ROOT,
+                                "{\"schema\":1,\"frames\":%d,\"yawDegPerFrame\":0.0,\"pitchDegPerFrame\":0.0,"
+                                        + "\"moveVecPerFrame\":[%.4f,0.0,%.4f],\"settle\":\"none\","
+                                        + "\"oracles\":[\"abaFlicker\",\"flash\",\"rotationalHole\"],\"label\":%s}",
+                                PROBE_FRAMES,
+                                backPerFrame[0],
+                                backPerFrame[1],
+                                VoxelCDebugCli.quote("cold_rand_cp" + cpIndex));
+                ColdFrontierAndFlightCommand.ProbeSample sample =
+                        ColdFrontierAndFlightCommand.parseProbeResponse(
+                                VoxelCDebugCli.post(
+                                        http, port, "/api/capture/probe", probeReq, 65));
                 if (sample.parsed()) {
                     probesChecked++;
                     abaMax = Math.max(abaMax, sample.abaFlicker());
@@ -349,36 +403,57 @@ final class ColdRandomFlightOracle {
                 probeOffsetX += backPerFrame[0] * PROBE_FRAMES;
                 probeOffsetZ += backPerFrame[1] * PROBE_FRAMES;
 
-                String auditReq = "{\"label\":" + VoxelCDebugCli.quote("cold_rand_audit_cp" + cpIndex)
-                        + ",\"strict360\":false,\"checkUnbakedMoats\":false,\"activeFlightHandoff\":true}";
-                HttpResponse<String> auditResp = VoxelCDebugCli.post(
-                        http, port, "/api/inspect/frame-audit", auditReq, 45);
-                ColdFrontierAndFlightCommand.AuditSample audit = ColdFrontierAndFlightCommand.parseAuditResponse(
-                        auditResp, true);
+                String auditReq =
+                        "{\"label\":"
+                                + VoxelCDebugCli.quote("cold_rand_audit_cp" + cpIndex)
+                                + ",\"strict360\":false,\"checkUnbakedMoats\":false,\"activeFlightHandoff\":true}";
+                HttpResponse<String> auditResp =
+                        VoxelCDebugCli.post(http, port, "/api/inspect/frame-audit", auditReq, 45);
+                ColdFrontierAndFlightCommand.AuditSample audit =
+                        ColdFrontierAndFlightCommand.parseAuditResponse(auditResp, true);
                 if (audit.parsed()) {
                     auditsChecked++;
-                    VerifiedSkyResult skyCheck = verifyHoleClustersViaXray(
-                            http, port, auditResp.body(), audit.holePx(), audit.moatPx(),
-                            audit.inFrustumMissingCols(), audit.unbakedMoatCols());
+                    VerifiedSkyResult skyCheck =
+                            verifyHoleClustersViaXray(
+                                    http,
+                                    port,
+                                    auditResp.body(),
+                                    audit.holePx(),
+                                    audit.moatPx(),
+                                    audit.inFrustumMissingCols(),
+                                    audit.unbakedMoatCols());
                     auditHolePxMax = Math.max(auditHolePxMax, skyCheck.verifiedHolePx());
                     auditMoatPxMax = Math.max(auditMoatPxMax, skyCheck.verifiedMoatPx());
-                    auditNaturalArchSkyPxMax = Math.max(auditNaturalArchSkyPxMax, skyCheck.naturalArchSkyPx());
+                    auditNaturalArchSkyPxMax =
+                            Math.max(auditNaturalArchSkyPxMax, skyCheck.naturalArchSkyPx());
                     auditMissingColsMax = Math.max(auditMissingColsMax, audit.missingCols());
-                    auditInFrustumMissingColsMax = Math.max(auditInFrustumMissingColsMax, audit.inFrustumMissingCols());
-                    auditUnbakedMoatColsMax = Math.max(auditUnbakedMoatColsMax, audit.unbakedMoatCols());
-                    auditInFrustumInsideRdVramMacroColsMax = Math.max(
-                            auditInFrustumInsideRdVramMacroColsMax, audit.inFrustumInsideRdVramMacroCols());
-                    auditStaleLod0SlotsMax = Math.max(auditStaleLod0SlotsMax, audit.staleLod0Slots());
+                    auditInFrustumMissingColsMax =
+                            Math.max(auditInFrustumMissingColsMax, audit.inFrustumMissingCols());
+                    auditUnbakedMoatColsMax =
+                            Math.max(auditUnbakedMoatColsMax, audit.unbakedMoatCols());
+                    auditInFrustumInsideRdVramMacroColsMax =
+                            Math.max(
+                                    auditInFrustumInsideRdVramMacroColsMax,
+                                    audit.inFrustumInsideRdVramMacroCols());
+                    auditStaleLod0SlotsMax =
+                            Math.max(auditStaleLod0SlotsMax, audit.staleLod0Slots());
                     auditBlackSectionsMax = Math.max(auditBlackSectionsMax, audit.blackSections());
-                    boolean onlyNaturalArch = audit.failed()
-                            && skyCheck.verifiedHolePx() == 0 && skyCheck.verifiedMoatPx() == 0
-                            && skyCheck.naturalArchSkyPx() > 0
-                            && audit.inFrustumMissingCols() == 0 && audit.unbakedMoatCols() == 0
-                            && audit.inFrustumInsideRdVramMacroCols() == 0
-                            && audit.staleLod0Slots() == 0 && audit.blackSections() == 0
-                            && audit.disallowedLodSlots() == 0 && audit.mixedLodCols() == 0
-                            && audit.insideRdEvictedSections() == 0
-                            && audit.ringMisSlots() <= ColdFrontierAndFlightCommand.COLD_IN_FLIGHT_MAX_RING_MISMATCH_SLOTS;
+                    boolean onlyNaturalArch =
+                            audit.failed()
+                                    && skyCheck.verifiedHolePx() == 0
+                                    && skyCheck.verifiedMoatPx() == 0
+                                    && skyCheck.naturalArchSkyPx() > 0
+                                    && audit.inFrustumMissingCols() == 0
+                                    && audit.unbakedMoatCols() == 0
+                                    && audit.inFrustumInsideRdVramMacroCols() == 0
+                                    && audit.staleLod0Slots() == 0
+                                    && audit.blackSections() == 0
+                                    && audit.disallowedLodSlots() == 0
+                                    && audit.mixedLodCols() == 0
+                                    && audit.insideRdEvictedSections() == 0
+                                    && audit.ringMisSlots()
+                                            <= ColdFrontierAndFlightCommand
+                                                    .COLD_IN_FLIGHT_MAX_RING_MISMATCH_SLOTS;
                     if (audit.failed() && !onlyNaturalArch) {
                         auditFailures++;
                     }
@@ -396,104 +471,218 @@ final class ColdRandomFlightOracle {
         }
 
         ColdFrontierAndFlightCommand.awaitPostFlightPendingDrain(http, port, stepMs);
-        HttpResponse<String> settledResp = VoxelCDebugCli.post(http, port, "/api/inspect/frame-audit",
-                "{\"label\":\"cold_rand_settled_audit\",\"strict360\":false,\"checkUnbakedMoats\":false}", 45);
-        ColdFrontierAndFlightCommand.AuditSample settledAudit = ColdFrontierAndFlightCommand.parseAuditResponse(
-                settledResp, false);
+        HttpResponse<String> settledResp =
+                VoxelCDebugCli.post(
+                        http,
+                        port,
+                        "/api/inspect/frame-audit",
+                        "{\"label\":\"cold_rand_settled_audit\",\"strict360\":false,\"checkUnbakedMoats\":false}",
+                        45);
+        ColdFrontierAndFlightCommand.AuditSample settledAudit =
+                ColdFrontierAndFlightCommand.parseAuditResponse(settledResp, false);
         boolean settledChecked = settledAudit.parsed();
-        VerifiedSkyResult settledSky = settledChecked
-                ? verifyHoleClustersViaXray(
-                        http, port, settledResp.body(), settledAudit.holePx(), settledAudit.moatPx(),
-                        settledAudit.missingCols(), settledAudit.unbakedMoatCols())
-                : new VerifiedSkyResult(-1, -1, 0);
+        VerifiedSkyResult settledSky =
+                settledChecked
+                        ? verifyHoleClustersViaXray(
+                                http,
+                                port,
+                                settledResp.body(),
+                                settledAudit.holePx(),
+                                settledAudit.moatPx(),
+                                settledAudit.missingCols(),
+                                settledAudit.unbakedMoatCols())
+                        : new VerifiedSkyResult(-1, -1, 0);
         int settledMissingCols = settledChecked ? settledAudit.missingCols() : -1;
         int settledUnbakedMoatCols = settledChecked ? settledAudit.unbakedMoatCols() : -1;
         int settledHolePx = settledChecked ? settledSky.verifiedHolePx() : -1;
         int settledNaturalArchSkyPx = settledChecked ? settledSky.naturalArchSkyPx() : 0;
-        int settledInsideRdVramMacroCols = settledChecked ? settledAudit.insideRdVramMacroCols() : -1;
-        boolean settledOnlyNaturalArch = settledChecked && settledAudit.failed()
-                && settledSky.verifiedHolePx() == 0 && settledSky.verifiedMoatPx() == 0
-                && settledSky.naturalArchSkyPx() > 0
-                && settledMissingCols == 0 && settledUnbakedMoatCols == 0
-                && settledInsideRdVramMacroCols == 0
-                && settledAudit.staleLod0Slots() == 0 && settledAudit.blackSections() == 0
-                && settledAudit.disallowedLodSlots() == 0 && settledAudit.mixedLodCols() == 0
-                && settledAudit.insideRdEvictedSections() == 0 && settledAudit.ringMisSlots() == 0;
-        boolean settledFailed = !settledChecked || (settledAudit.failed() && !settledOnlyNaturalArch);
+        int settledInsideRdVramMacroCols =
+                settledChecked ? settledAudit.insideRdVramMacroCols() : -1;
+        boolean settledOnlyNaturalArch =
+                settledChecked
+                        && settledAudit.failed()
+                        && settledSky.verifiedHolePx() == 0
+                        && settledSky.verifiedMoatPx() == 0
+                        && settledSky.naturalArchSkyPx() > 0
+                        && settledMissingCols == 0
+                        && settledUnbakedMoatCols == 0
+                        && settledInsideRdVramMacroCols == 0
+                        && settledAudit.staleLod0Slots() == 0
+                        && settledAudit.blackSections() == 0
+                        && settledAudit.disallowedLodSlots() == 0
+                        && settledAudit.mixedLodCols() == 0
+                        && settledAudit.insideRdEvictedSections() == 0
+                        && settledAudit.ringMisSlots() == 0;
+        boolean settledFailed =
+                !settledChecked || (settledAudit.failed() && !settledOnlyNaturalArch);
 
-        double[] sortedCpu = cpuSamples.stream().mapToDouble(Double::doubleValue).sorted().toArray();
+        double[] sortedCpu =
+                cpuSamples.stream().mapToDouble(Double::doubleValue).sorted().toArray();
         double cpuP50 = percentile(sortedCpu, 0.50);
         double cpuP95 = percentile(sortedCpu, 0.95);
         double cpuMax = sortedCpu.length == 0 ? -1.0 : sortedCpu[sortedCpu.length - 1];
         int vvlErrors = Math.max(0, vvlMax - vvlStart);
 
-        boolean strictPassed = evaluateStrictPassed(
-                stepsSampled, route.waypoints().size(),
-                probesChecked, probeFailures, abaMax, flashMax, rotHoleMax,
-                auditsChecked, auditFailures, auditHolePxMax, auditMoatPxMax,
-                auditInFrustumMissingColsMax, auditInFrustumInsideRdVramMacroColsMax, auditUnbakedMoatColsMax,
-                settledChecked, settledFailed, settledMissingCols, settledUnbakedMoatCols,
-                settledHolePx, settledInsideRdVramMacroCols,
-                sortedCpu.length, cpuP50, cpuP95, highPrioDirtyMax, starvationStreakMax, vvlErrors);
+        boolean strictPassed =
+                evaluateStrictPassed(
+                        stepsSampled,
+                        route.waypoints().size(),
+                        probesChecked,
+                        probeFailures,
+                        abaMax,
+                        flashMax,
+                        rotHoleMax,
+                        auditsChecked,
+                        auditFailures,
+                        auditHolePxMax,
+                        auditMoatPxMax,
+                        auditInFrustumMissingColsMax,
+                        auditInFrustumInsideRdVramMacroColsMax,
+                        auditUnbakedMoatColsMax,
+                        settledChecked,
+                        settledFailed,
+                        settledMissingCols,
+                        settledUnbakedMoatCols,
+                        settledHolePx,
+                        settledInsideRdVramMacroCols,
+                        sortedCpu.length,
+                        cpuP50,
+                        cpuP95,
+                        highPrioDirtyMax,
+                        starvationStreakMax,
+                        vvlErrors);
         boolean passed = reportOnly ? (stepsSampled > 0 && probesChecked > 0) : strictPassed;
 
-        String json = String.format(Locale.ROOT,
-                "{\"id\":\"COLD_RANDOM_FLIGHT\",\"passed\":%s,\"strictPassed\":%s,\"reportOnly\":%s,"
-                        + "\"coldCacheVerified\":%s,\"preFlightCachedPagesOverlapping\":%d,"
-                        + "\"seed\":%d,\"origin\":[%.1f,%.1f,%.1f],\"speedMps\":%.1f,\"durationSec\":%.1f,"
-                        + "\"rdChunks\":%d,\"stepsSampled\":%d,\"residentSectionsPeak\":%d,"
-                        + "\"terrainPendingPeak\":%d,\"terrainDirtyPeak\":%d,"
-                        + "\"terrainHighPrioDirtyMax\":%d,\"dirtyStarvationStreakMax\":%d,"
-                        + "\"cpuSamples\":%d,\"cpuP50Ms\":%.3f,\"cpuP95Ms\":%.3f,\"cpuMaxMs\":%.3f,"
-                        + "\"probesChecked\":%d,\"probeFailures\":%d,"
-                        + "\"abaFlickerMax\":%d,\"flashMax\":%d,\"rotHoleMax\":%d,"
-                        + "\"auditsChecked\":%d,\"auditFailures\":%d,"
-                        + "\"auditHolePxMax\":%d,\"auditMoatPxMax\":%d,\"auditNaturalArchSkyPxMax\":%d,"
-                        + "\"auditMissingColsMax\":%d,\"auditInFrustumMissingColsMax\":%d,"
-                        + "\"auditUnbakedMoatColsMax\":%d,\"auditInFrustumInsideRdVramMacroColsMax\":%d,"
-                        + "\"auditStaleLod0SlotsMax\":%d,\"auditBlackSectionsMax\":%d,"
-                        + "\"settledAuditChecked\":%s,\"settledMissingCols\":%d,"
-                        + "\"settledUnbakedMoatCols\":%d,\"settledHolePx\":%d,\"settledNaturalArchSkyPx\":%d,"
-                        + "\"settledInsideRdVramMacroCols\":%d,\"vvlErrors\":%d}",
-                passed, strictPassed, reportOnly, coldCacheVerified, preFlightOverlap,
-                route.seed(), ox, oy, oz, route.speedMps(), route.durationSec(),
-                startup.rdChunks(), stepsSampled, residentPeak,
-                pendingPeak, dirtyPeak, highPrioDirtyMax, starvationStreakMax,
-                sortedCpu.length, cpuP50, cpuP95, cpuMax,
-                probesChecked, probeFailures, abaMax, flashMax, rotHoleMax,
-                auditsChecked, auditFailures,
-                auditHolePxMax, auditMoatPxMax, auditNaturalArchSkyPxMax,
-                auditMissingColsMax, auditInFrustumMissingColsMax,
-                auditUnbakedMoatColsMax, auditInFrustumInsideRdVramMacroColsMax,
-                auditStaleLod0SlotsMax, auditBlackSectionsMax,
-                settledChecked, settledMissingCols, settledUnbakedMoatCols, settledHolePx, settledNaturalArchSkyPx,
-                settledInsideRdVramMacroCols, vvlErrors);
+        String json =
+                String.format(
+                        Locale.ROOT,
+                        "{\"id\":\"COLD_RANDOM_FLIGHT\",\"passed\":%s,\"strictPassed\":%s,\"reportOnly\":%s,"
+                                + "\"coldCacheVerified\":%s,\"preFlightCachedPagesOverlapping\":%d,"
+                                + "\"seed\":%d,\"origin\":[%.1f,%.1f,%.1f],\"speedMps\":%.1f,\"durationSec\":%.1f,"
+                                + "\"rdChunks\":%d,\"stepsSampled\":%d,\"residentSectionsPeak\":%d,"
+                                + "\"terrainPendingPeak\":%d,\"terrainDirtyPeak\":%d,"
+                                + "\"terrainHighPrioDirtyMax\":%d,\"dirtyStarvationStreakMax\":%d,"
+                                + "\"cpuSamples\":%d,\"cpuP50Ms\":%.3f,\"cpuP95Ms\":%.3f,\"cpuMaxMs\":%.3f,"
+                                + "\"probesChecked\":%d,\"probeFailures\":%d,"
+                                + "\"abaFlickerMax\":%d,\"flashMax\":%d,\"rotHoleMax\":%d,"
+                                + "\"auditsChecked\":%d,\"auditFailures\":%d,"
+                                + "\"auditHolePxMax\":%d,\"auditMoatPxMax\":%d,\"auditNaturalArchSkyPxMax\":%d,"
+                                + "\"auditMissingColsMax\":%d,\"auditInFrustumMissingColsMax\":%d,"
+                                + "\"auditUnbakedMoatColsMax\":%d,\"auditInFrustumInsideRdVramMacroColsMax\":%d,"
+                                + "\"auditStaleLod0SlotsMax\":%d,\"auditBlackSectionsMax\":%d,"
+                                + "\"settledAuditChecked\":%s,\"settledMissingCols\":%d,"
+                                + "\"settledUnbakedMoatCols\":%d,\"settledHolePx\":%d,\"settledNaturalArchSkyPx\":%d,"
+                                + "\"settledInsideRdVramMacroCols\":%d,\"vvlErrors\":%d}",
+                        passed,
+                        strictPassed,
+                        reportOnly,
+                        coldCacheVerified,
+                        preFlightOverlap,
+                        route.seed(),
+                        ox,
+                        oy,
+                        oz,
+                        route.speedMps(),
+                        route.durationSec(),
+                        startup.rdChunks(),
+                        stepsSampled,
+                        residentPeak,
+                        pendingPeak,
+                        dirtyPeak,
+                        highPrioDirtyMax,
+                        starvationStreakMax,
+                        sortedCpu.length,
+                        cpuP50,
+                        cpuP95,
+                        cpuMax,
+                        probesChecked,
+                        probeFailures,
+                        abaMax,
+                        flashMax,
+                        rotHoleMax,
+                        auditsChecked,
+                        auditFailures,
+                        auditHolePxMax,
+                        auditMoatPxMax,
+                        auditNaturalArchSkyPxMax,
+                        auditMissingColsMax,
+                        auditInFrustumMissingColsMax,
+                        auditUnbakedMoatColsMax,
+                        auditInFrustumInsideRdVramMacroColsMax,
+                        auditStaleLod0SlotsMax,
+                        auditBlackSectionsMax,
+                        settledChecked,
+                        settledMissingCols,
+                        settledUnbakedMoatCols,
+                        settledHolePx,
+                        settledNaturalArchSkyPx,
+                        settledInsideRdVramMacroCols,
+                        vvlErrors);
         return new ProbeCommand.SemanticOutcome(passed, json);
     }
 
     static boolean evaluateStrictPassed(
-            int stepsSampled, int expectedSteps,
-            int probesChecked, int probeFailures, int abaMax, int flashMax, int rotHoleMax,
-            int auditsChecked, int auditFailures, int auditHolePxMax, int auditMoatPxMax,
-            int auditInFrustumMissingColsMax, int auditInFrustumInsideRdVramMacroColsMax, int auditUnbakedMoatColsMax,
-            boolean settledChecked, boolean settledFailed, int settledMissingCols, int settledUnbakedMoatCols,
-            int settledHolePx, int settledInsideRdVramMacroCols,
-            int cpuSamples, double cpuP50Ms, double cpuP95Ms,
-            int highPrioDirtyMax, int starvationStreakMax, int vvlErrors) {
-        boolean probesClean = stepsSampled >= expectedSteps && probesChecked >= 4 && probeFailures == 0
-                && abaMax == 0 && flashMax == 0 && rotHoleMax == 0;
-        boolean inFlightAuditsClean = auditsChecked >= 4 && auditFailures == 0
-                && auditHolePxMax == 0 && auditMoatPxMax == 0
-                && auditInFrustumMissingColsMax == 0 && auditInFrustumInsideRdVramMacroColsMax == 0
-                && auditUnbakedMoatColsMax == 0;
-        boolean settledClean = settledChecked && !settledFailed && settledMissingCols == 0
-                && settledUnbakedMoatCols == 0 && settledHolePx == 0 && settledInsideRdVramMacroCols == 0;
-        boolean perfAndQueueHealthy = cpuSamples >= 4
-                && Double.isFinite(cpuP50Ms) && cpuP50Ms <= MAX_CPU_P50_MS
-                && Double.isFinite(cpuP95Ms) && cpuP95Ms <= MAX_CPU_P95_MS
-                && highPrioDirtyMax <= MAX_HIGH_PRIO_DIRTY
-                && starvationStreakMax < MAX_STARVATION_STREAK_STEPS;
-        return probesClean && inFlightAuditsClean && settledClean && perfAndQueueHealthy && vvlErrors == 0;
+            int stepsSampled,
+            int expectedSteps,
+            int probesChecked,
+            int probeFailures,
+            int abaMax,
+            int flashMax,
+            int rotHoleMax,
+            int auditsChecked,
+            int auditFailures,
+            int auditHolePxMax,
+            int auditMoatPxMax,
+            int auditInFrustumMissingColsMax,
+            int auditInFrustumInsideRdVramMacroColsMax,
+            int auditUnbakedMoatColsMax,
+            boolean settledChecked,
+            boolean settledFailed,
+            int settledMissingCols,
+            int settledUnbakedMoatCols,
+            int settledHolePx,
+            int settledInsideRdVramMacroCols,
+            int cpuSamples,
+            double cpuP50Ms,
+            double cpuP95Ms,
+            int highPrioDirtyMax,
+            int starvationStreakMax,
+            int vvlErrors) {
+        boolean probesClean =
+                stepsSampled >= expectedSteps
+                        && probesChecked >= 4
+                        && probeFailures == 0
+                        && abaMax == 0
+                        && flashMax == 0
+                        && rotHoleMax == 0;
+        boolean inFlightAuditsClean =
+                auditsChecked >= 4
+                        && auditFailures == 0
+                        && auditHolePxMax == 0
+                        && auditMoatPxMax == 0
+                        && auditInFrustumMissingColsMax == 0
+                        && auditInFrustumInsideRdVramMacroColsMax == 0
+                        && auditUnbakedMoatColsMax == 0;
+        boolean settledClean =
+                settledChecked
+                        && !settledFailed
+                        && settledMissingCols == 0
+                        && settledUnbakedMoatCols == 0
+                        && settledHolePx == 0
+                        && settledInsideRdVramMacroCols == 0;
+        boolean perfAndQueueHealthy =
+                cpuSamples >= 4
+                        && Double.isFinite(cpuP50Ms)
+                        && cpuP50Ms <= MAX_CPU_P50_MS
+                        && Double.isFinite(cpuP95Ms)
+                        && cpuP95Ms <= MAX_CPU_P95_MS
+                        && highPrioDirtyMax <= MAX_HIGH_PRIO_DIRTY
+                        && starvationStreakMax < MAX_STARVATION_STREAK_STEPS;
+        return probesClean
+                && inFlightAuditsClean
+                && settledClean
+                && perfAndQueueHealthy
+                && vvlErrors == 0;
     }
 
     static double percentile(double[] sorted, double p) {
@@ -519,20 +708,29 @@ final class ColdRandomFlightOracle {
         }
     }
 
-    private record VerifiedSkyResult(int verifiedHolePx, int verifiedMoatPx, int naturalArchSkyPx) {
-    }
+    private record VerifiedSkyResult(
+            int verifiedHolePx, int verifiedMoatPx, int naturalArchSkyPx) {}
 
     /**
-     * Verifies 2D flood-fill {@code holeClusters} on amplified terrain via {@code /api/inspect/pixel}
-     * {@code skyRayDiagnosis}: genuine open sky through natural mountain arches ({@code NO_FAILURE_DETECTED}
-     * with {@code 0} missing/unbaked-moat columns) is separated from true rendering holes/moats.
+     * Verifies 2D flood-fill {@code holeClusters} on amplified terrain via {@code
+     * /api/inspect/pixel} {@code skyRayDiagnosis}: genuine open sky through natural mountain arches
+     * ({@code NO_FAILURE_DETECTED} with {@code 0} missing/unbaked-moat columns) is separated from
+     * true rendering holes/moats.
      */
     @SuppressWarnings("unchecked")
     private static VerifiedSkyResult verifyHoleClustersViaXray(
-            HttpClient http, int port, String auditBody,
-            int rawHolePx, int rawMoatPx, int missingCols, int unbakedMoatCols) {
-        if ((rawHolePx <= 0 && rawMoatPx <= 0) || missingCols > 0 || unbakedMoatCols > 0
-                || auditBody == null || auditBody.isBlank()) {
+            HttpClient http,
+            int port,
+            String auditBody,
+            int rawHolePx,
+            int rawMoatPx,
+            int missingCols,
+            int unbakedMoatCols) {
+        if ((rawHolePx <= 0 && rawMoatPx <= 0)
+                || missingCols > 0
+                || unbakedMoatCols > 0
+                || auditBody == null
+                || auditBody.isBlank()) {
             return new VerifiedSkyResult(rawHolePx, rawMoatPx, 0);
         }
         try {
@@ -553,7 +751,8 @@ final class ColdRandomFlightOracle {
                 int cx = CliSupport.jsonInt(c, "centerX", -1);
                 int cy = CliSupport.jsonInt(c, "centerY", -1);
                 boolean isMoat = Boolean.TRUE.equals(c.get("seamMoat"));
-                boolean naturalOpenSky = cx >= 0 && cy >= 0 && isXrayNoFailureOpenSky(http, port, cx, cy);
+                boolean naturalOpenSky =
+                        cx >= 0 && cy >= 0 && isXrayNoFailureOpenSky(http, port, cx, cy);
                 if (naturalOpenSky) {
                     naturalArch += px;
                 } else if (isMoat) {
@@ -570,9 +769,13 @@ final class ColdRandomFlightOracle {
 
     private static boolean isXrayNoFailureOpenSky(HttpClient http, int port, int px, int py) {
         try {
-            HttpResponse<String> resp = VoxelCDebugCli.post(
-                    http, port, "/api/inspect/pixel",
-                    "{\"x\":" + px + ",\"y\":" + py + "}", 15);
+            HttpResponse<String> resp =
+                    VoxelCDebugCli.post(
+                            http,
+                            port,
+                            "/api/inspect/pixel",
+                            "{\"x\":" + px + ",\"y\":" + py + "}",
+                            15);
             if (resp.statusCode() < 200 || resp.statusCode() >= 300 || resp.body() == null) {
                 return false;
             }

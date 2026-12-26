@@ -16,17 +16,17 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.CRC32;
 
 /**
- * Bounded disk LRU index (default {@code 256 MiB}, configurable {@code 128..4096 MiB})
- * tracking static {@code 1 m} ({@code L1_1M / fine1m}) pages across writes, lock-free reads,
- * oldest-accessed in-place {@code 2 m} downgrades, and reconnect/reopen cycles.
+ * Bounded disk LRU index (default {@code 256 MiB}, configurable {@code 128..4096 MiB}) tracking
+ * static {@code 1 m} ({@code L1_1M / fine1m}) pages across writes, lock-free reads, oldest-accessed
+ * in-place {@code 2 m} downgrades, and reconnect/reopen cycles.
  *
  * <p>Read touches are strictly lock-free and zero-allocation ({@link #touch(long)} updates a single
- * {@code volatile long lastAccessSeq} field via {@link AtomicLong#incrementAndGet()}). Mutations and
- * victim selection execute under the owning store's {@code ioOwnerLock}.
+ * {@code volatile long lastAccessSeq} field via {@link AtomicLong#incrementAndGet()}). Mutations
+ * and victim selection execute under the owning store's {@code ioOwnerLock}.
  *
- * <p>State file format {@code v2} persists the store's clean append watermark
- * {@code (watermarkSegmentId, watermarkWriteCursor)} so clean reopens skip redundant mmap/LZ4
- * probing across pure-{@code 2 m} quadrants ({@code 0} read amplification).
+ * <p>State file format {@code v2} persists the store's clean append watermark {@code
+ * (watermarkSegmentId, watermarkWriteCursor)} so clean reopens skip redundant mmap/LZ4 probing
+ * across pure-{@code 2 m} quadrants ({@code 0} read amplification).
  */
 final class VclodStatic1mDiskLru {
 
@@ -195,31 +195,40 @@ final class VclodStatic1mDiskLru {
             }
             if (oldest == null
                     || e.lastAccessSeq < oldest.lastAccessSeq
-                    || (e.lastAccessSeq == oldest.lastAccessSeq && Long.compare(e.pageKey, oldest.pageKey) < 0)) {
+                    || (e.lastAccessSeq == oldest.lastAccessSeq
+                            && Long.compare(e.pageKey, oldest.pageKey) < 0)) {
                 oldest = e;
             }
         }
         return oldest;
     }
 
-    /** Persists the current {@code 1 m} LRU index only when enough live evictions accumulated (low SSD metadata churn). */
+    /**
+     * Persists the current {@code 1 m} LRU index only when enough live evictions accumulated (low
+     * SSD metadata churn).
+     */
     void saveStateIfBatchDue(Path storeDir, int watermarkSegmentId, long watermarkWriteCursor) {
         if (evictionsSinceSave >= LIVE_SAVE_EVICTION_BATCH) {
             saveState(storeDir, watermarkSegmentId, watermarkWriteCursor);
         }
     }
 
-    /** Persists the current {@code 1 m} LRU index + clean watermark atomically when dirty or watermark advanced. */
+    /**
+     * Persists the current {@code 1 m} LRU index + clean watermark atomically when dirty or
+     * watermark advanced.
+     */
     void saveState(Path storeDir, int watermarkSegmentId, long watermarkWriteCursor) {
         if (storeDir == null) {
             return;
         }
         if (watermarkSegmentId < 0 && savedWatermarkSegmentId >= 0) {
-            // Never allow a post-retire empty store close() to poison a valid persisted v2 watermark with (-1, 0).
+            // Never allow a post-retire empty store close() to poison a valid persisted v2
+            // watermark with (-1, 0).
             return;
         }
-        boolean watermarkChanged = watermarkSegmentId != savedWatermarkSegmentId
-                || watermarkWriteCursor != savedWatermarkWriteCursor;
+        boolean watermarkChanged =
+                watermarkSegmentId != savedWatermarkSegmentId
+                        || watermarkWriteCursor != savedWatermarkWriteCursor;
         if (!dirty && !watermarkChanged) {
             return;
         }
@@ -250,7 +259,11 @@ final class VclodStatic1mDiskLru {
             Path tmp = storeDir.resolve(STATE_FILE_NAME + ".tmp");
             Files.write(tmp, bytes);
             try {
-                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                Files.move(
+                        tmp,
+                        target,
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException _) {
                 Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
             }
@@ -284,7 +297,9 @@ final class VclodStatic1mDiskLru {
             int magic = buf.getInt();
             int version = buf.getInt();
             int count = buf.getInt();
-            if (magic != STATE_MAGIC || (version != STATE_VERSION_V1 && version != STATE_VERSION_V2) || count < 0) {
+            if (magic != STATE_MAGIC
+                    || (version != STATE_VERSION_V1 && version != STATE_VERSION_V2)
+                    || count < 0) {
                 return LoadedHint.MISSING;
             }
             boolean hasWatermark = version == STATE_VERSION_V2;
@@ -310,7 +325,7 @@ final class VclodStatic1mDiskLru {
                 long pk = buf.getLong();
                 long rb = buf.getLong();
                 long seq = buf.getLong();
-                outByPageKey.put(pk, new long[]{rb, seq});
+                outByPageKey.put(pk, new long[] {rb, seq});
                 if (seq > maxSeq) {
                     maxSeq = seq;
                 }

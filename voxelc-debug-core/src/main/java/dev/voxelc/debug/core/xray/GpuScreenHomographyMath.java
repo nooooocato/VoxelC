@@ -5,59 +5,71 @@ import dev.voxelc.schema.layout.QuadDirection;
 
 /**
  * Exact CPU mirror of VoxelC's GPU inverse screen homography, plane basis, D4 UV transforms,
- * variant hashing, dynamic 2-bit {@code MacroMaskHeader} cell lookup, 18x18x18 {@code LightGrid} sampling,
- * and {@code inv(camRelViewProj)} pixel-center ray unprojection matching {@code quad_math.slang},
- * {@code blit_voxel.slang}, {@code blit_general.slang}, {@code material_eval.slang}, and
- * {@code light_sampling.slang}.
+ * variant hashing, dynamic 2-bit {@code MacroMaskHeader} cell lookup, 18x18x18 {@code LightGrid}
+ * sampling, and {@code inv(camRelViewProj)} pixel-center ray unprojection matching {@code
+ * quad_math.slang}, {@code blit_voxel.slang}, {@code blit_general.slang}, {@code
+ * material_eval.slang}, and {@code light_sampling.slang}.
  */
 public final class GpuScreenHomographyMath {
 
-    private GpuScreenHomographyMath() {
-    }
+    private GpuScreenHomographyMath() {}
 
     /** Canonical axial face plane basis matching {@code quad_math.slang::buildPlaneBasis}. */
     public record PlaneBasis(
-            float ox, float oy, float oz,
-            float ux, float uy, float uz,
-            float vx, float vy, float vz,
-            float nx, float ny, float nz,
-            float stSignU, float stSignV,
-            float stOffsetU, float stOffsetV
-    ) {
-    }
+            float ox,
+            float oy,
+            float oz,
+            float ux,
+            float uy,
+            float uz,
+            float vx,
+            float vy,
+            float vz,
+            float nx,
+            float ny,
+            float nz,
+            float stSignU,
+            float stSignV,
+            float stOffsetU,
+            float stOffsetV) {}
 
     /** Inverse 3x3 screen homography rows mapping {@code (px, py, 1) -> (u*w, v*w, w)}. */
     public record InvHomography(
-            float r0x, float r0y, float r0z,
-            float r1x, float r1y, float r1z,
-            float r2x, float r2y, float r2z
-    ) {
-    }
+            float r0x,
+            float r0y,
+            float r0z,
+            float r1x,
+            float r1y,
+            float r1z,
+            float r2x,
+            float r2y,
+            float r2z) {}
 
-    /** Perspective-correct plane {@code (u, v)} and screen-space Jacobian {@code (duv/dx, duv/dy)}. */
-    public record SolvedUv(
-            float u, float v,
-            float duDx, float dvDx,
-            float duDy, float dvDy
-    ) {
-    }
+    /**
+     * Perspective-correct plane {@code (u, v)} and screen-space Jacobian {@code (duv/dx, duv/dy)}.
+     */
+    public record SolvedUv(float u, float v, float duDx, float dvDx, float duDy, float dvDy) {}
 
-    /** Normalized camera-relative ray direction passing through pixel center {@code (x + 0.5, y + 0.5)}. */
-    public record Ray3D(float dirX, float dirY, float dirZ) {
-    }
+    /**
+     * Normalized camera-relative ray direction passing through pixel center {@code (x + 0.5, y +
+     * 0.5)}.
+     */
+    public record Ray3D(float dirX, float dirY, float dirZ) {}
 
     /** Result of sampling a dynamic 2-bit {@code MacroMaskHeader} grid at sprite-local UV. */
     public record CutoutMaskSample(
-            int tx, int ty, int cellIndex, MacroMaskHeaderLayout.MaskClassification classification) {
-    }
+            int tx,
+            int ty,
+            int cellIndex,
+            MacroMaskHeaderLayout.MaskClassification classification) {}
 
     /** Column-major {@code M * vec4(x, y, z, w)} matching Slang {@code mul(camRelViewProj, v)}. */
     public static float[] mulColumnMajor4x4(float[] m, float x, float y, float z, float w) {
-        return new float[]{
-                m[0] * x + m[4] * y + m[8] * z + m[12] * w,
-                m[1] * x + m[5] * y + m[9] * z + m[13] * w,
-                m[2] * x + m[6] * y + m[10] * z + m[14] * w,
-                m[3] * x + m[7] * y + m[11] * z + m[15] * w
+        return new float[] {
+            m[0] * x + m[4] * y + m[8] * z + m[12] * w,
+            m[1] * x + m[5] * y + m[9] * z + m[13] * w,
+            m[2] * x + m[6] * y + m[10] * z + m[14] * w,
+            m[3] * x + m[7] * y + m[11] * z + m[15] * w
         };
     }
 
@@ -75,9 +87,15 @@ public final class GpuScreenHomographyMath {
 
     /** Exact mirror of {@code quad_math.slang::computeInvScreenHomography}. */
     public static InvHomography computeInvScreenHomography(
-            float ox, float oy, float oz,
-            float ux, float uy, float uz,
-            float vx, float vy, float vz,
+            float ox,
+            float oy,
+            float oz,
+            float ux,
+            float uy,
+            float uz,
+            float vx,
+            float vy,
+            float vz,
             float[] camRelViewProj,
             float viewportW,
             float viewportH) {
@@ -113,13 +131,20 @@ public final class GpuScreenHomographyMath {
         float det = hxX * c0x + hxY * c0y + hxZ * c0z;
         float invDet = Math.abs(det) > 1e-12f ? (1.0f / det) : 0.0f;
         return new InvHomography(
-                c0x * invDet, c1x * invDet, c2x * invDet,
-                c0y * invDet, c1y * invDet, c2y * invDet,
-                c0z * invDet, c1z * invDet, c2z * invDet);
+                c0x * invDet,
+                c1x * invDet,
+                c2x * invDet,
+                c0y * invDet,
+                c1y * invDet,
+                c2y * invDet,
+                c0z * invDet,
+                c1z * invDet,
+                c2z * invDet);
     }
 
     /** Exact mirror of {@code quad_math.slang::solveScreenToPlaneUv}. */
-    public static SolvedUv solveScreenToPlaneUv(InvHomography h, float pixelCenterX, float pixelCenterY) {
+    public static SolvedUv solveScreenToPlaneUv(
+            InvHomography h, float pixelCenterX, float pixelCenterY) {
         float uw = h.r0x() * pixelCenterX + h.r0y() * pixelCenterY + h.r0z();
         float vw = h.r1x() * pixelCenterX + h.r1y() * pixelCenterY + h.r1z();
         float w = h.r2x() * pixelCenterX + h.r2y() * pixelCenterY + h.r2z();
@@ -146,14 +171,17 @@ public final class GpuScreenHomographyMath {
         float px = flipU != 0 ? (1.0f - s) : s;
         float py = flipV != 0 ? (1.0f - t) : t;
         return switch (rot) {
-            case 1 -> new float[]{1.0f - py, px};
-            case 2 -> new float[]{1.0f - px, 1.0f - py};
-            case 3 -> new float[]{py, 1.0f - px};
-            default -> new float[]{px, py};
+            case 1 -> new float[] {1.0f - py, px};
+            case 2 -> new float[] {1.0f - px, 1.0f - py};
+            case 3 -> new float[] {py, 1.0f - px};
+            default -> new float[] {px, py};
         };
     }
 
-    /** Exact mirror of {@code material_eval.slang::applyD4UvAndDerivs} for UV screen-space derivatives. */
+    /**
+     * Exact mirror of {@code material_eval.slang::applyD4UvAndDerivs} for UV screen-space
+     * derivatives.
+     */
     public static float[] applyD4UvDeriv(float du, float dv, int rawTransform) {
         int rot = rawTransform & 0x3;
         int flipU = (rawTransform >>> 2) & 0x1;
@@ -166,15 +194,16 @@ public final class GpuScreenHomographyMath {
         float dx = flipU != 0 ? -du : du;
         float dy = flipV != 0 ? -dv : dv;
         return switch (rot) {
-            case 1 -> new float[]{-dy, dx};
-            case 2 -> new float[]{-dx, -dy};
-            case 3 -> new float[]{dy, -dx};
-            default -> new float[]{dx, dy};
+            case 1 -> new float[] {-dy, dx};
+            case 2 -> new float[] {-dx, -dy};
+            case 3 -> new float[] {dy, -dx};
+            default -> new float[] {dx, dy};
         };
     }
 
     /** Exact mirror of {@code material_eval.slang::selectVariantIndex}. */
-    public static int selectVariantIndex(int variantOffset, int variantCount, int worldX, int worldY, int worldZ) {
+    public static int selectVariantIndex(
+            int variantOffset, int variantCount, int worldX, int worldY, int worldZ) {
         if (variantCount <= 1) {
             return variantOffset;
         }
@@ -194,7 +223,8 @@ public final class GpuScreenHomographyMath {
     public static CutoutMaskSample sampleMacroMask(
             MacroMaskHeaderLayout.MacroMaskEntry mask, float spriteLocalU, float spriteLocalV) {
         if (mask == null) {
-            return new CutoutMaskSample(-1, -1, -1, MacroMaskHeaderLayout.MaskClassification.INDETERMINATE);
+            return new CutoutMaskSample(
+                    -1, -1, -1, MacroMaskHeaderLayout.MaskClassification.INDETERMINATE);
         }
         int gridW = mask.header().gridW();
         int gridH = mask.header().gridH();
@@ -206,32 +236,37 @@ public final class GpuScreenHomographyMath {
         return new CutoutMaskSample(tx, ty, cellIdx, mask.classifyCell(tx, ty));
     }
 
-    /** Exact mirror of {@code light_sampling.slang::sampleLightGrid} returning {@code [blockLight, skyLight]}. */
-    public static int[] sampleLightGrid(byte[] sectionLightGridBytes, int localX, int localY, int localZ) {
+    /**
+     * Exact mirror of {@code light_sampling.slang::sampleLightGrid} returning {@code [blockLight,
+     * skyLight]}.
+     */
+    public static int[] sampleLightGrid(
+            byte[] sectionLightGridBytes, int localX, int localY, int localZ) {
         if (sectionLightGridBytes == null || sectionLightGridBytes.length < 5_832) {
-            return new int[]{0, 0};
+            return new int[] {0, 0};
         }
         int px = Math.clamp(localX + 1, 0, 17);
         int py = Math.clamp(localY + 1, 0, 17);
         int pz = Math.clamp(localZ + 1, 0, 17);
         int byteIdx = (py * 18 + pz) * 18 + px;
         int packed = sectionLightGridBytes[byteIdx] & 0xFF;
-        return new int[]{packed & 0xF, (packed >>> 4) & 0xF};
+        return new int[] {packed & 0xF, (packed >>> 4) & 0xF};
     }
 
     /**
-     * Converts a top-left screen-space pixel Y coordinate ({@code 0 = top}, {@code height - 1 = bottom})
-     * to VoxelC/Renderpearl bottom-up GPU pixel Y ({@code 0 = bottom}, {@code height - 1 = top}).
+     * Converts a top-left screen-space pixel Y coordinate ({@code 0 = top}, {@code height - 1 =
+     * bottom}) to VoxelC/Renderpearl bottom-up GPU pixel Y ({@code 0 = bottom}, {@code height - 1 =
+     * top}).
      */
     public static int screenYToGpuY(int screenY, int viewportH) {
         return Math.max(0, viewportH - 1 - screenY);
     }
 
     /**
-     * Unprojects GPU pixel center {@code (gpuPixelX + 0.5, gpuPixelY + 0.5)} matching
-     * {@code camRelViewProj}'s clip Y orientation ({@code ndcY = (gpuPixelY + 0.5)/H * 2 - 1};
-     * use {@link #screenYToGpuY(int, int)} for top-left screen coordinates under OpenGL/Renderpearl
-     * Y-up matrices) through {@code inv(camRelViewProj)} to yield a normalized camera-relative ray.
+     * Unprojects GPU pixel center {@code (gpuPixelX + 0.5, gpuPixelY + 0.5)} matching {@code
+     * camRelViewProj}'s clip Y orientation ({@code ndcY = (gpuPixelY + 0.5)/H * 2 - 1}; use {@link
+     * #screenYToGpuY(int, int)} for top-left screen coordinates under OpenGL/Renderpearl Y-up
+     * matrices) through {@code inv(camRelViewProj)} to yield a normalized camera-relative ray.
      */
     public static Ray3D unprojectPixelRay(
             float[] camRelViewProj, int viewportW, int viewportH, int gpuPixelX, int gpuPixelY) {
@@ -273,12 +308,13 @@ public final class GpuScreenHomographyMath {
         return new Ray3D((float) (dx / len), (float) (dy / len), (float) (dz / len));
     }
 
-    private static double[] mulColMajor4x4Double(double[] m, double x, double y, double z, double w) {
-        return new double[]{
-                m[0] * x + m[4] * y + m[8] * z + m[12] * w,
-                m[1] * x + m[5] * y + m[9] * z + m[13] * w,
-                m[2] * x + m[6] * y + m[10] * z + m[14] * w,
-                m[3] * x + m[7] * y + m[11] * z + m[15] * w
+    private static double[] mulColMajor4x4Double(
+            double[] m, double x, double y, double z, double w) {
+        return new double[] {
+            m[0] * x + m[4] * y + m[8] * z + m[12] * w,
+            m[1] * x + m[5] * y + m[9] * z + m[13] * w,
+            m[2] * x + m[6] * y + m[10] * z + m[14] * w,
+            m[3] * x + m[7] * y + m[11] * z + m[15] * w
         };
     }
 

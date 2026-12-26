@@ -6,6 +6,11 @@ import dev.voxelc.api.InternalRepresentation;
 import dev.voxelc.api.PipelineExecutableReport;
 import dev.voxelc.compiler.inspect.SpirvInspector;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
+import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.KHRPipelineExecutableProperties;
@@ -19,12 +24,6 @@ import org.lwjgl.vulkan.VkPipelineInfoKHR;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.nio.ByteBuffer;
-import java.nio.IntBuffer;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.List;
-
 /**
  * Runtime {@code VK_KHR_pipeline_executable_properties} capture helper, strictly gated behind
  * {@link DiagnosticsSpi#isShaderIsaInspectionEnabled()}.
@@ -37,22 +36,25 @@ public final class PipelineExecutableInspector {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("voxelc");
 
-    private PipelineExecutableInspector() {
-    }
+    private PipelineExecutableInspector() {}
 
     /**
      * Returns {@code VkPipelineCreateFlags} for compute pipeline creation.
      *
-     * @param isaInspectionEnabled whether {@link DiagnosticsSpi#isShaderIsaInspectionEnabled()} is {@code true}
-     * @param extensionSupported   whether {@code VK_KHR_pipeline_executable_properties} is supported on the device
+     * @param isaInspectionEnabled whether {@link DiagnosticsSpi#isShaderIsaInspectionEnabled()} is
+     *     {@code true}
+     * @param extensionSupported whether {@code VK_KHR_pipeline_executable_properties} is supported
+     *     on the device
      * @return capture flags if both are {@code true}, else {@code 0}
      */
-    public static int resolvePipelineCreateFlags(boolean isaInspectionEnabled, boolean extensionSupported) {
+    public static int resolvePipelineCreateFlags(
+            boolean isaInspectionEnabled, boolean extensionSupported) {
         if (!isaInspectionEnabled || !extensionSupported) {
             return 0;
         }
         return KHRPipelineExecutableProperties.VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR
-                | KHRPipelineExecutableProperties.VK_PIPELINE_CREATE_CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR;
+                | KHRPipelineExecutableProperties
+                        .VK_PIPELINE_CREATE_CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR;
     }
 
     /**
@@ -60,17 +62,13 @@ public final class PipelineExecutableInspector {
      * when {@link DiagnosticsSpi#isShaderIsaInspectionEnabled()} is {@code true} and the extension
      * is supported on {@code device}.
      *
-     * @param device             active Vulkan logical device
-     * @param passId             compute pass identifier
-     * @param pipeline           created {@code VkPipeline} handle
+     * @param device active Vulkan logical device
+     * @param passId compute pass identifier
+     * @param pipeline created {@code VkPipeline} handle
      * @param extensionSupported whether {@code VK_KHR_pipeline_executable_properties} is supported
      */
     public static void captureAndPublishIfEnabled(
-            VkDevice device,
-            ComputePassId passId,
-            long pipeline,
-            boolean extensionSupported
-    ) {
+            VkDevice device, ComputePassId passId, long pipeline, boolean extensionSupported) {
         captureAndPublishIfEnabled(device, passId, pipeline, null, extensionSupported);
     }
 
@@ -80,10 +78,10 @@ public final class PipelineExecutableInspector {
      * is supported on {@code device}, appending offline SPIR-V disassembly when the driver omits
      * proprietary ISA text.
      *
-     * @param device             active Vulkan logical device
-     * @param passId             compute pass identifier
-     * @param pipeline           created {@code VkPipeline} handle
-     * @param spirv              compiled SPIR-V bytecode for fallback disassembly (nullable)
+     * @param device active Vulkan logical device
+     * @param passId compute pass identifier
+     * @param pipeline created {@code VkPipeline} handle
+     * @param spirv compiled SPIR-V bytecode for fallback disassembly (nullable)
      * @param extensionSupported whether {@code VK_KHR_pipeline_executable_properties} is supported
      */
     public static void captureAndPublishIfEnabled(
@@ -91,8 +89,7 @@ public final class PipelineExecutableInspector {
             ComputePassId passId,
             long pipeline,
             byte[] spirv,
-            boolean extensionSupported
-    ) {
+            boolean extensionSupported) {
         captureAndPublishCount(device, passId, pipeline, spirv, extensionSupported);
     }
 
@@ -100,10 +97,10 @@ public final class PipelineExecutableInspector {
      * Queries and publishes pipeline executable reports when enabled, returning the number of
      * executable reports published for {@code passId}.
      *
-     * @param device             active Vulkan logical device
-     * @param passId             compute pass identifier
-     * @param pipeline           created {@code VkPipeline} handle
-     * @param spirv              compiled SPIR-V bytecode for fallback disassembly (nullable)
+     * @param device active Vulkan logical device
+     * @param passId compute pass identifier
+     * @param pipeline created {@code VkPipeline} handle
+     * @param spirv compiled SPIR-V bytecode for fallback disassembly (nullable)
      * @param extensionSupported whether {@code VK_KHR_pipeline_executable_properties} is supported
      * @return number of executable reports published ({@code 0} when disabled or unavailable)
      */
@@ -112,8 +109,7 @@ public final class PipelineExecutableInspector {
             ComputePassId passId,
             long pipeline,
             byte[] spirv,
-            boolean extensionSupported
-    ) {
+            boolean extensionSupported) {
         List<PipelineExecutableReport> reports =
                 captureReportsIfEnabled(device, passId, pipeline, spirv, extensionSupported);
         for (PipelineExecutableReport report : reports) {
@@ -126,10 +122,10 @@ public final class PipelineExecutableInspector {
      * Queries pipeline executable reports without publishing them immediately so multi-pass
      * builders can replace all reports atomically only after every pass compiles.
      *
-     * @param device             active Vulkan logical device
-     * @param passId             compute pass identifier
-     * @param pipeline           created {@code VkPipeline} handle
-     * @param spirv              compiled SPIR-V bytecode for fallback disassembly (nullable)
+     * @param device active Vulkan logical device
+     * @param passId compute pass identifier
+     * @param pipeline created {@code VkPipeline} handle
+     * @param spirv compiled SPIR-V bytecode for fallback disassembly (nullable)
      * @param extensionSupported whether {@code VK_KHR_pipeline_executable_properties} is supported
      * @return immutable list of captured executable reports (empty when disabled or unavailable)
      */
@@ -138,46 +134,61 @@ public final class PipelineExecutableInspector {
             ComputePassId passId,
             long pipeline,
             byte[] spirv,
-            boolean extensionSupported
-    ) {
-        if (!DiagnosticsSpi.isShaderIsaInspectionEnabled() || !extensionSupported || pipeline == 0L) {
+            boolean extensionSupported) {
+        if (!DiagnosticsSpi.isShaderIsaInspectionEnabled()
+                || !extensionSupported
+                || pipeline == 0L) {
             return List.of();
         }
         List<PipelineExecutableReport> reports = new ArrayList<>();
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkPipelineInfoKHR pipelineInfo = VkPipelineInfoKHR.calloc(stack)
-                    .sType(KHRPipelineExecutableProperties.VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR)
-                    .pipeline(pipeline);
+            VkPipelineInfoKHR pipelineInfo =
+                    VkPipelineInfoKHR.calloc(stack)
+                            .sType(
+                                    KHRPipelineExecutableProperties
+                                            .VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR)
+                            .pipeline(pipeline);
             IntBuffer countBuf = stack.ints(0);
-            int err = KHRPipelineExecutableProperties.vkGetPipelineExecutablePropertiesKHR(
-                    device, pipelineInfo, countBuf, null);
+            int err =
+                    KHRPipelineExecutableProperties.vkGetPipelineExecutablePropertiesKHR(
+                            device, pipelineInfo, countBuf, null);
             int execCount = countBuf.get(0);
             if (err != VK10.VK_SUCCESS || execCount <= 0) {
-                LOGGER.warn("vkGetPipelineExecutablePropertiesKHR returned err={}, count={} for {}",
-                        err, execCount, passId);
+                LOGGER.warn(
+                        "vkGetPipelineExecutablePropertiesKHR returned err={}, count={} for {}",
+                        err,
+                        execCount,
+                        passId);
                 return List.of();
             }
 
             VkPipelineExecutablePropertiesKHR.Buffer props =
                     VkPipelineExecutablePropertiesKHR.calloc(execCount, stack);
             for (int i = 0; i < execCount; i++) {
-                props.get(i).sType(
-                        KHRPipelineExecutableProperties.VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR);
+                props.get(i)
+                        .sType(
+                                KHRPipelineExecutableProperties
+                                        .VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR);
             }
-            err = KHRPipelineExecutableProperties.vkGetPipelineExecutablePropertiesKHR(
-                    device, pipelineInfo, countBuf, props);
+            err =
+                    KHRPipelineExecutableProperties.vkGetPipelineExecutablePropertiesKHR(
+                            device, pipelineInfo, countBuf, props);
             if (err != VK10.VK_SUCCESS) {
                 return List.of();
             }
 
             for (int i = 0; i < execCount; i++) {
                 VkPipelineExecutablePropertiesKHR execProp = props.get(i);
-                VkPipelineExecutableInfoKHR execInfo = VkPipelineExecutableInfoKHR.calloc(stack)
-                        .sType(KHRPipelineExecutableProperties.VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR)
-                        .pipeline(pipeline)
-                        .executableIndex(i);
+                VkPipelineExecutableInfoKHR execInfo =
+                        VkPipelineExecutableInfoKHR.calloc(stack)
+                                .sType(
+                                        KHRPipelineExecutableProperties
+                                                .VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR)
+                                .pipeline(pipeline)
+                                .executableIndex(i);
 
-                List<ExecutableStatistic> stats = new ArrayList<>(queryStatistics(device, execInfo, stack));
+                List<ExecutableStatistic> stats =
+                        new ArrayList<>(queryStatistics(device, execInfo, stack));
                 if (spirv != null && spirv.length > 0) {
                     try {
                         List<Integer> wgSize = SpirvInspector.inspect(spirv).workgroupSize();
@@ -186,41 +197,50 @@ public final class PipelineExecutableInspector {
                             wgThreads *= dim;
                         }
                         if (!wgSize.isEmpty() && wgThreads > 0) {
-                            stats.add(new ExecutableStatistic(
-                                    "Workgroup Threads",
-                                    "SPIR-V LocalSize X*Y*Z",
-                                    "UINT64",
-                                    Integer.toString(wgThreads)));
+                            stats.add(
+                                    new ExecutableStatistic(
+                                            "Workgroup Threads",
+                                            "SPIR-V LocalSize X*Y*Z",
+                                            "UINT64",
+                                            Integer.toString(wgThreads)));
                         }
                     } catch (RuntimeException _) {
                         // Preserve driver statistics even if optional SPIR-V inspection fails.
                     }
                 }
-                List<InternalRepresentation> irs = new ArrayList<>(queryInternalRepresentations(device, execInfo, stack));
+                List<InternalRepresentation> irs =
+                        new ArrayList<>(queryInternalRepresentations(device, execInfo, stack));
                 if (irs.isEmpty() && spirv != null && spirv.length > 0) {
                     String spirvAsm = SpirvInspector.disassemble(spirv);
-                    irs.add(new InternalRepresentation(
-                            "SPIR-V",
-                            "Offline SPIR-V disassembly (driver exposed 0 native ISA IRs)",
-                            true,
-                            spirvAsm,
-                            spirvAsm.getBytes(StandardCharsets.UTF_8)));
+                    irs.add(
+                            new InternalRepresentation(
+                                    "SPIR-V",
+                                    "Offline SPIR-V disassembly (driver exposed 0 native ISA IRs)",
+                                    true,
+                                    spirvAsm,
+                                    spirvAsm.getBytes(StandardCharsets.UTF_8)));
                 }
-                reports.add(new PipelineExecutableReport(
-                        passId.name(),
-                        execProp.nameString(),
-                        "COMPUTE",
-                        execProp.subgroupSize(),
-                        stats,
-                        irs));
+                reports.add(
+                        new PipelineExecutableReport(
+                                passId.name(),
+                                execProp.nameString(),
+                                "COMPUTE",
+                                execProp.subgroupSize(),
+                                stats,
+                                irs));
                 if (passId == ComputePassId.CLEAR && i == 0) {
-                    LOGGER.info("VK_KHR_pipeline_executable_properties active: captured {} (stats={}, irs={})",
-                            passId, stats.size(), irs.size());
+                    LOGGER.info(
+                            "VK_KHR_pipeline_executable_properties active: captured {} (stats={}, irs={})",
+                            passId,
+                            stats.size(),
+                            irs.size());
                 }
             }
         } catch (Throwable t) {
-            LOGGER.warn("VK_KHR_pipeline_executable_properties capture failed for {}: {}",
-                    passId, t.toString());
+            LOGGER.warn(
+                    "VK_KHR_pipeline_executable_properties capture failed for {}: {}",
+                    passId,
+                    t.toString());
         }
         return reports;
     }
@@ -228,8 +248,9 @@ public final class PipelineExecutableInspector {
     private static List<ExecutableStatistic> queryStatistics(
             VkDevice device, VkPipelineExecutableInfoKHR execInfo, MemoryStack stack) {
         IntBuffer countBuf = stack.ints(0);
-        int err = KHRPipelineExecutableProperties.vkGetPipelineExecutableStatisticsKHR(
-                device, execInfo, countBuf, null);
+        int err =
+                KHRPipelineExecutableProperties.vkGetPipelineExecutableStatisticsKHR(
+                        device, execInfo, countBuf, null);
         int count = countBuf.get(0);
         if (err != VK10.VK_SUCCESS || count <= 0) {
             return List.of();
@@ -237,11 +258,14 @@ public final class PipelineExecutableInspector {
         VkPipelineExecutableStatisticKHR.Buffer buf =
                 VkPipelineExecutableStatisticKHR.calloc(count, stack);
         for (int i = 0; i < count; i++) {
-            buf.get(i).sType(
-                    KHRPipelineExecutableProperties.VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR);
+            buf.get(i)
+                    .sType(
+                            KHRPipelineExecutableProperties
+                                    .VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR);
         }
-        err = KHRPipelineExecutableProperties.vkGetPipelineExecutableStatisticsKHR(
-                device, execInfo, countBuf, buf);
+        err =
+                KHRPipelineExecutableProperties.vkGetPipelineExecutableStatisticsKHR(
+                        device, execInfo, countBuf, buf);
         if (err != VK10.VK_SUCCESS) {
             return List.of();
         }
@@ -249,15 +273,26 @@ public final class PipelineExecutableInspector {
         for (int i = 0; i < count; i++) {
             VkPipelineExecutableStatisticKHR s = buf.get(i);
             int fmt = s.format();
-            String fmtName = switch (fmt) {
-                case KHRPipelineExecutableProperties.VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_BOOL32_KHR -> "BOOL32";
-                case KHRPipelineExecutableProperties.VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_INT64_KHR -> "INT64";
-                case KHRPipelineExecutableProperties.VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_UINT64_KHR -> "UINT64";
-                case KHRPipelineExecutableProperties.VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_FLOAT64_KHR -> "FLOAT64";
-                default -> "UNKNOWN";
-            };
-            String value = formatStatisticValue(fmt, s.value().u64(), s.value().i64(), s.value().f64());
-            list.add(new ExecutableStatistic(s.nameString(), s.descriptionString(), fmtName, value));
+            String fmtName =
+                    switch (fmt) {
+                        case KHRPipelineExecutableProperties
+                                        .VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_BOOL32_KHR ->
+                                "BOOL32";
+                        case KHRPipelineExecutableProperties
+                                        .VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_INT64_KHR ->
+                                "INT64";
+                        case KHRPipelineExecutableProperties
+                                        .VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_UINT64_KHR ->
+                                "UINT64";
+                        case KHRPipelineExecutableProperties
+                                        .VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_FLOAT64_KHR ->
+                                "FLOAT64";
+                        default -> "UNKNOWN";
+                    };
+            String value =
+                    formatStatisticValue(fmt, s.value().u64(), s.value().i64(), s.value().f64());
+            list.add(
+                    new ExecutableStatistic(s.nameString(), s.descriptionString(), fmtName, value));
         }
         return list;
     }
@@ -265,8 +300,9 @@ public final class PipelineExecutableInspector {
     private static List<InternalRepresentation> queryInternalRepresentations(
             VkDevice device, VkPipelineExecutableInfoKHR execInfo, MemoryStack stack) {
         IntBuffer countBuf = stack.ints(0);
-        int err = KHRPipelineExecutableProperties.vkGetPipelineExecutableInternalRepresentationsKHR(
-                device, execInfo, countBuf, null);
+        int err =
+                KHRPipelineExecutableProperties.vkGetPipelineExecutableInternalRepresentationsKHR(
+                        device, execInfo, countBuf, null);
         int count = countBuf.get(0);
         if (err != VK10.VK_SUCCESS || count <= 0) {
             return List.of();
@@ -274,11 +310,14 @@ public final class PipelineExecutableInspector {
         VkPipelineExecutableInternalRepresentationKHR.Buffer buf =
                 VkPipelineExecutableInternalRepresentationKHR.calloc(count, stack);
         for (int i = 0; i < count; i++) {
-            buf.get(i).sType(
-                    KHRPipelineExecutableProperties.VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INTERNAL_REPRESENTATION_KHR);
+            buf.get(i)
+                    .sType(
+                            KHRPipelineExecutableProperties
+                                    .VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INTERNAL_REPRESENTATION_KHR);
         }
-        err = KHRPipelineExecutableProperties.vkGetPipelineExecutableInternalRepresentationsKHR(
-                device, execInfo, countBuf, buf);
+        err =
+                KHRPipelineExecutableProperties.vkGetPipelineExecutableInternalRepresentationsKHR(
+                        device, execInfo, countBuf, buf);
         if (err != VK10.VK_SUCCESS) {
             return List.of();
         }
@@ -291,12 +330,15 @@ public final class PipelineExecutableInspector {
                     ByteBuffer mem = MemoryUtil.memAlloc((int) size);
                     allocations.add(mem);
                     MemoryUtil.memPutAddress(
-                            buf.get(i).address() + VkPipelineExecutableInternalRepresentationKHR.PDATA,
+                            buf.get(i).address()
+                                    + VkPipelineExecutableInternalRepresentationKHR.PDATA,
                             MemoryUtil.memAddress(mem));
                 }
             }
-            err = KHRPipelineExecutableProperties.vkGetPipelineExecutableInternalRepresentationsKHR(
-                    device, execInfo, countBuf, buf);
+            err =
+                    KHRPipelineExecutableProperties
+                            .vkGetPipelineExecutableInternalRepresentationsKHR(
+                                    device, execInfo, countBuf, buf);
             if (err != VK10.VK_SUCCESS) {
                 return List.of();
             }
@@ -312,8 +354,9 @@ public final class PipelineExecutableInspector {
                 }
                 boolean isText = ir.isText();
                 String text = isText ? decodeNullTerminatedUtf8(bytes) : "";
-                list.add(new InternalRepresentation(
-                        ir.nameString(), ir.descriptionString(), isText, text, bytes));
+                list.add(
+                        new InternalRepresentation(
+                                ir.nameString(), ir.descriptionString(), isText, text, bytes));
             }
             return list;
         } finally {
@@ -325,13 +368,17 @@ public final class PipelineExecutableInspector {
 
     static String formatStatisticValue(int format, long u64, long i64, double f64) {
         return switch (format) {
-            case KHRPipelineExecutableProperties.VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_BOOL32_KHR ->
+            case KHRPipelineExecutableProperties
+                            .VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_BOOL32_KHR ->
                     u64 != 0L ? "true" : "false";
-            case KHRPipelineExecutableProperties.VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_INT64_KHR ->
+            case KHRPipelineExecutableProperties
+                            .VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_INT64_KHR ->
                     Long.toString(i64);
-            case KHRPipelineExecutableProperties.VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_UINT64_KHR ->
+            case KHRPipelineExecutableProperties
+                            .VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_UINT64_KHR ->
                     Long.toUnsignedString(u64);
-            case KHRPipelineExecutableProperties.VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_FLOAT64_KHR ->
+            case KHRPipelineExecutableProperties
+                            .VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_FLOAT64_KHR ->
                     Double.toString(f64);
             default -> Long.toUnsignedString(u64);
         };

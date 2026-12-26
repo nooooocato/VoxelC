@@ -1,26 +1,27 @@
 package dev.voxelc.debug.core.flight;
 
-import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 @Tag("fast")
 final class FlightTrackTest {
 
     @Test
     void jsonRoundTripSaveAndListPreserveKeyframesAndBounds(@TempDir Path dir) throws Exception {
-        List<FlightTrack.Keyframe> frames = List.of(
-                new FlightTrack.Keyframe(0L, 120.5, 140.0, -32.25, 45.5f, 12.25f),
-                new FlightTrack.Keyframe(50L, 124.25, 140.5, -36.0, 46.0f, 12.5f));
-        FlightTrack track = new FlightTrack("cold_run", "voxelc_autotest_terrain", "terrain", 50, frames);
+        List<FlightTrack.Keyframe> frames =
+                List.of(
+                        new FlightTrack.Keyframe(0L, 120.5, 140.0, -32.25, 45.5f, 12.25f),
+                        new FlightTrack.Keyframe(50L, 124.25, 140.5, -36.0, 46.0f, 12.5f));
+        FlightTrack track =
+                new FlightTrack("cold_run", "voxelc_autotest_terrain", "terrain", 50, frames);
 
         Path saved = track.save(dir);
         FlightTrack loaded = FlightTrack.load(saved);

@@ -5,11 +5,13 @@ import java.util.Arrays;
 /**
  * Quantized 256-entry {@code BiomePalette} interner eliminating slot-255 overflow clobbering on
  * large {@code 128 m³..256 m³} multi-biome super-nodes (Track {@code U3} {@code FR-2}):
+ *
  * <ul>
- *   <li>Terrain keys: 5-5-5 RGB + 4-bit quantized flora alpha ({@code [19:0]}).</li>
- *   <li>Water keys: 4-4-4 tint RGB + {@code waterDepth4} + {@code seabedLuma3} ({@code [19:0]} | water bit).</li>
+ *   <li>Terrain keys: 5-5-5 RGB + 4-bit quantized flora alpha ({@code [19:0]}).
+ *   <li>Water keys: 4-4-4 tint RGB + {@code waterDepth4} + {@code seabedLuma3} ({@code [19:0]} |
+ *       water bit).
  *   <li>Overflow fallback: nearest-ARGB L1 match across resident entries of matching domain instead
- *       of clobbering slot {@code 255}.</li>
+ *       of clobbering slot {@code 255}.
  * </ul>
  */
 public final class BiomePaletteInterner {
@@ -37,7 +39,9 @@ public final class BiomePaletteInterner {
         count = 1;
     }
 
-    /** Computes 5-5-5 RGB + 4-bit flora-alpha quantization key for terrain / flora-splat entries. */
+    /**
+     * Computes 5-5-5 RGB + 4-bit flora-alpha quantization key for terrain / flora-splat entries.
+     */
     public static int terrainQuantKey(int argb) {
         int a4 = (argb >>> 28) & 0xF;
         int r5 = (argb >>> 19) & 0x1F;
@@ -46,7 +50,10 @@ public final class BiomePaletteInterner {
         return (a4 << 15) | (r5 << 10) | (g5 << 5) | b5;
     }
 
-    /** Computes 4-4-4 tint RGB + {@code waterDepth4} + {@code seabedLuma3} quantization key for Stream-0 water. */
+    /**
+     * Computes 4-4-4 tint RGB + {@code waterDepth4} + {@code seabedLuma3} quantization key for
+     * Stream-0 water.
+     */
     public static int waterQuantKey(int encodedWaterArgb) {
         int a = (encodedWaterArgb >>> 24) & 0xFF;
         int depth4 = (a >>> 4) & 0xF;
@@ -76,7 +83,10 @@ public final class BiomePaletteInterner {
         return findNearestL1(argb, isWater);
     }
 
-    /** Finds the nearest resident palette entry by L1 ARGB distance (preferring matching terrain/water domain). */
+    /**
+     * Finds the nearest resident palette entry by L1 ARGB distance (preferring matching
+     * terrain/water domain).
+     */
     private int findNearestL1(int argb, boolean isWater) {
         int ta = (argb >>> 24) & 0xFF;
         int tr = (argb >>> 16) & 0xFF;
@@ -88,10 +98,11 @@ public final class BiomePaletteInterner {
         int bestAnyDist = Integer.MAX_VALUE;
         for (int i = 0; i < count; i++) {
             int p = palette[i];
-            int dist = Math.abs(ta - ((p >>> 24) & 0xFF))
-                    + Math.abs(tr - ((p >>> 16) & 0xFF))
-                    + Math.abs(tg - ((p >>> 8) & 0xFF))
-                    + Math.abs(tb - (p & 0xFF));
+            int dist =
+                    Math.abs(ta - ((p >>> 24) & 0xFF))
+                            + Math.abs(tr - ((p >>> 16) & 0xFF))
+                            + Math.abs(tg - ((p >>> 8) & 0xFF))
+                            + Math.abs(tb - (p & 0xFF));
             if (dist < bestAnyDist) {
                 bestAnyDist = dist;
                 bestAny = i;
@@ -114,7 +125,10 @@ public final class BiomePaletteInterner {
         return palette[index];
     }
 
-    /** Returns a fresh 256-entry palette array copy matching {@link MacroVoxelDownsampler.DownsampledSection}. */
+    /**
+     * Returns a fresh 256-entry palette array copy matching {@link
+     * MacroVoxelDownsampler.DownsampledSection}.
+     */
     public int[] copyFullPalette() {
         return Arrays.copyOf(palette, MAX_ENTRIES);
     }

@@ -6,7 +6,6 @@ import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderReflection;
 import dev.voxelc.compiler.api.ShaderStage;
-import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.compiler.inspect.SpirvInspector;
 import dev.voxelc.core.rendergraph.BarrierBatch;
 import dev.voxelc.core.rendergraph.BarrierPlanner;
@@ -15,9 +14,7 @@ import dev.voxelc.core.rendergraph.RenderGraph;
 import dev.voxelc.core.rendergraph.RenderPassSpec;
 import dev.voxelc.core.rendergraph.ResourceUsage;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
-import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.Test;
-
+import dev.voxelc.testutil.SharedTestShaderCompiler;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -34,32 +31,44 @@ import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 
 /**
- * L4 Repo Atlas exporter generating live {@code build/reports/atlas/{rendergraph,gpu-contracts,slang-imports,large-files}.md}.
+ * L4 Repo Atlas exporter generating live {@code
+ * build/reports/atlas/{rendergraph,gpu-contracts,slang-imports,large-files}.md}.
  */
 @Tag("atlas")
 final class RenderGraphAtlasExporterTest {
 
-    private static final List<String> MODULES = List.of(
-            "voxelc-api", "voxelc-schema", "voxelc-lod", "voxelc-texture", "voxelc-shader-compiler",
-            "voxelc-core", "voxelc-adapter", "voxelc-agent", "voxelc-debug-core", "voxelc-debug-fabric");
+    private static final List<String> MODULES =
+            List.of(
+                    "voxelc-api",
+                    "voxelc-schema",
+                    "voxelc-lod",
+                    "voxelc-texture",
+                    "voxelc-shader-compiler",
+                    "voxelc-core",
+                    "voxelc-adapter",
+                    "voxelc-agent",
+                    "voxelc-debug-core",
+                    "voxelc-debug-fabric");
 
-    private static final Map<String, String> JAVA_LAYOUT_BY_SLANG = Map.ofEntries(
-            Map.entry("QuadData", "QuadData"),
-            Map.entry("TileWorkItem", "TileWorkItemLayout"),
-            Map.entry("TileMeta", "TileMetaLayout"),
-            Map.entry("MaterialVariant", "MaterialVariantLayout"),
-            Map.entry("MaterialEntry", "MaterialEntryLayout"),
-            Map.entry("DynamicAnimFrame", "DynamicAnimFrameLayout"),
-            Map.entry("SectionMeta", "SectionMetaLayout"),
-            Map.entry("MacroMaskHeader", "MacroMaskHeaderLayout"),
-            Map.entry("GeneralQuad", "GeneralQuadLayout"),
-            Map.entry("ShadingUniforms", "ShadingUniformsLayout"),
-            Map.entry("RasterQuad", "RasterQuadLayout"),
-            Map.entry("FrameUniforms", "FrameUniformsLayout"),
-            Map.entry("SkyAndCloudUniforms", "SkyAndCloudUniformsLayout")
-    );
+    private static final Map<String, String> JAVA_LAYOUT_BY_SLANG =
+            Map.ofEntries(
+                    Map.entry("QuadData", "QuadData"),
+                    Map.entry("TileWorkItem", "TileWorkItemLayout"),
+                    Map.entry("TileMeta", "TileMetaLayout"),
+                    Map.entry("MaterialVariant", "MaterialVariantLayout"),
+                    Map.entry("MaterialEntry", "MaterialEntryLayout"),
+                    Map.entry("DynamicAnimFrame", "DynamicAnimFrameLayout"),
+                    Map.entry("SectionMeta", "SectionMetaLayout"),
+                    Map.entry("MacroMaskHeader", "MacroMaskHeaderLayout"),
+                    Map.entry("GeneralQuad", "GeneralQuadLayout"),
+                    Map.entry("ShadingUniforms", "ShadingUniformsLayout"),
+                    Map.entry("RasterQuad", "RasterQuadLayout"),
+                    Map.entry("FrameUniforms", "FrameUniformsLayout"),
+                    Map.entry("SkyAndCloudUniforms", "SkyAndCloudUniformsLayout"));
 
     @Test
     void exportVoxelCAtlasSubReports() throws IOException {
@@ -77,29 +86,49 @@ final class RenderGraphAtlasExporterTest {
         RenderGraph.CompiledRenderGraph world =
                 ProductionRenderGraphBuilder.buildWorldGraph(1920, 1080, false).compile(1920, 1080);
         RenderGraph.CompiledRenderGraph hand =
-                ProductionRenderGraphBuilder.buildHandSubGraph(1920, 1080, false).compile(1920, 1080);
+                ProductionRenderGraphBuilder.buildHandSubGraph(1920, 1080, false)
+                        .compile(1920, 1080);
         BarrierPlanner.DualBarrierPlans worldBarriers = world.planStaticBarriers();
         BarrierPlanner.DualBarrierPlans handBarriers = hand.planStaticBarriers();
 
         StringBuilder md = new StringBuilder();
         md.append("# RenderGraph Pass DAG & Barriers\n\n");
-        md.append("- **World Live Passes**: ").append(world.livePasses().size())
-                .append(" (pruned: ").append(world.prunedPassIds().size())
-                .append(", live resources: ").append(world.liveResources().size()).append(")\n");
-        md.append("- **World Barriers**: initial=").append(worldBarriers.initialPlan().totalBarrierCount())
-                .append(", steady=").append(worldBarriers.steadyStatePlan().totalBarrierCount()).append('\n');
-        md.append("- **Hand Live Passes**: ").append(hand.livePasses().size())
-                .append(" (barriers initial=").append(handBarriers.initialPlan().totalBarrierCount())
-                .append(", steady=").append(handBarriers.steadyStatePlan().totalBarrierCount()).append(")\n\n");
+        md.append("- **World Live Passes**: ")
+                .append(world.livePasses().size())
+                .append(" (pruned: ")
+                .append(world.prunedPassIds().size())
+                .append(", live resources: ")
+                .append(world.liveResources().size())
+                .append(")\n");
+        md.append("- **World Barriers**: initial=")
+                .append(worldBarriers.initialPlan().totalBarrierCount())
+                .append(", steady=")
+                .append(worldBarriers.steadyStatePlan().totalBarrierCount())
+                .append('\n');
+        md.append("- **Hand Live Passes**: ")
+                .append(hand.livePasses().size())
+                .append(" (barriers initial=")
+                .append(handBarriers.initialPlan().totalBarrierCount())
+                .append(", steady=")
+                .append(handBarriers.steadyStatePlan().totalBarrierCount())
+                .append(")\n\n");
 
         md.append("## World RenderGraph Order (`1920x1080`)\n\n```mermaid\nflowchart TD\n");
         List<RenderPassSpec> wPasses = world.livePasses();
         for (int i = 0; i < wPasses.size(); i++) {
             RenderPassSpec p = wPasses.get(i);
-            String label = p.id() + (p.computePassId() != null ? " [" + p.computePassId().name() + "]" : "");
+            String label =
+                    p.id()
+                            + (p.computePassId() != null
+                                    ? " [" + p.computePassId().name() + "]"
+                                    : "");
             md.append("    ").append(p.id()).append("[\"").append(label).append("\"]\n");
             if (i > 0) {
-                md.append("    ").append(wPasses.get(i - 1).id()).append(" --> ").append(p.id()).append('\n');
+                md.append("    ")
+                        .append(wPasses.get(i - 1).id())
+                        .append(" --> ")
+                        .append(p.id())
+                        .append('\n');
             }
         }
         md.append("```\n\n");
@@ -113,10 +142,10 @@ final class RenderGraphAtlasExporterTest {
             StringBuilder md,
             String title,
             RenderGraph.CompiledRenderGraph compiled,
-            BarrierPlanner.DualBarrierPlans barriers
-    ) {
+            BarrierPlanner.DualBarrierPlans barriers) {
         md.append("## ").append(title).append("\n\n");
-        md.append("| # | Pass ID | Stage | ComputePassId | Reads | Writes | Init/Steady Barriers |\n");
+        md.append(
+                "| # | Pass ID | Stage | ComputePassId | Reads | Writes | Init/Steady Barriers |\n");
         md.append("| :---: | :--- | :--- | :--- | :--- | :--- | :---: |\n");
         List<RenderPassSpec> passes = compiled.livePasses();
         for (int i = 0; i < passes.size(); i++) {
@@ -127,13 +156,25 @@ final class RenderGraphAtlasExporterTest {
             BarrierBatch steady = barriers.steadyStatePlan().batchForPass(p.id());
             int ib = init != null ? init.totalBarrierCount() : 0;
             int sb = steady != null ? steady.totalBarrierCount() : 0;
-            md.append("| ").append(i + 1)
-                    .append(" | `").append(p.id()).append('`')
-                    .append(" | `").append(p.stage().name()).append('`')
-                    .append(" | ").append(p.computePassId() != null ? "`" + p.computePassId().name() + "`" : "-")
-                    .append(" | ").append(reads)
-                    .append(" | ").append(writes)
-                    .append(" | ").append(ib).append(" / ").append(sb).append(" |\n");
+            md.append("| ")
+                    .append(i + 1)
+                    .append(" | `")
+                    .append(p.id())
+                    .append('`')
+                    .append(" | `")
+                    .append(p.stage().name())
+                    .append('`')
+                    .append(" | ")
+                    .append(p.computePassId() != null ? "`" + p.computePassId().name() + "`" : "-")
+                    .append(" | ")
+                    .append(reads)
+                    .append(" | ")
+                    .append(writes)
+                    .append(" | ")
+                    .append(ib)
+                    .append(" / ")
+                    .append(sb)
+                    .append(" |\n");
         }
         md.append('\n');
     }
@@ -155,11 +196,19 @@ final class RenderGraphAtlasExporterTest {
 
         try (ShaderCompilerBackend compiler = SharedTestShaderCompiler.backend()) {
             for (ComputePassId pass : ComputePassId.values()) {
-                String mod = pass.shaderPath().endsWith(".slang")
-                        ? pass.shaderPath().substring(0, pass.shaderPath().length() - ".slang".length())
-                        : pass.shaderPath();
-                CompiledArtifact artifact = compiler.compile(CompileRequest.classpath(
-                        mod, pass.entryPoint(), ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+                String mod =
+                        pass.shaderPath().endsWith(".slang")
+                                ? pass.shaderPath()
+                                        .substring(
+                                                0, pass.shaderPath().length() - ".slang".length())
+                                : pass.shaderPath();
+                CompiledArtifact artifact =
+                        compiler.compile(
+                                CompileRequest.classpath(
+                                        mod,
+                                        pass.entryPoint(),
+                                        ShaderStage.COMPUTE,
+                                        ShaderCompileOptions.spirv15()));
                 ShaderReflection refl = SpirvInspector.inspect(artifact.bytecode());
                 for (ShaderReflection.StructLayout s : refl.structs()) {
                     String canonical = canonicalStructName(s.name());
@@ -170,16 +219,24 @@ final class RenderGraphAtlasExporterTest {
                     usedByPasses.computeIfAbsent(canonical, _ -> new TreeSet<>()).add(pass.name());
                 }
             }
-            String staged = """
+            String staged =
+                    """
                     import common.v2_types;
                     [[vk::binding(0, 0)]] StructuredBuffer<MacroMaskHeader> g_M;
                     [[vk::binding(1, 0)]] RWStructuredBuffer<uint> g_O;
                     [shader("compute")][numthreads(1,1,1)]
                     void main(uint3 t : SV_DispatchThreadID) { g_O[0] = g_M[0].wordOffset; }
                     """;
-            CompiledArtifact stagedArt = compiler.compile(CompileRequest.inline(
-                    "atlas_staged_probe", staged, "main", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
-            for (ShaderReflection.StructLayout s : SpirvInspector.inspect(stagedArt.bytecode()).structs()) {
+            CompiledArtifact stagedArt =
+                    compiler.compile(
+                            CompileRequest.inline(
+                                    "atlas_staged_probe",
+                                    staged,
+                                    "main",
+                                    ShaderStage.COMPUTE,
+                                    ShaderCompileOptions.spirv15()));
+            for (ShaderReflection.StructLayout s :
+                    SpirvInspector.inspect(stagedArt.bytecode()).structs()) {
                 String canonical = canonicalStructName(s.name());
                 if (canonical.startsWith("_Array_")) {
                     continue;
@@ -191,17 +248,27 @@ final class RenderGraphAtlasExporterTest {
 
         StringBuilder md = new StringBuilder();
         md.append("# CPU <-> GPU Struct ABI Contracts\n\n");
-        md.append("Total reflected buffer-backed GPU structs: **").append(layouts.size()).append("**\n\n");
-        md.append("| Slang Struct | Java Layout | ArrayStride (B) | Payload (B) | Padding (B) | Waste % | Used By Passes |\n");
+        md.append("Total reflected buffer-backed GPU structs: **")
+                .append(layouts.size())
+                .append("**\n\n");
+        md.append(
+                "| Slang Struct | Java Layout | ArrayStride (B) | Payload (B) | Padding (B) | Waste % | Used By Passes |\n");
         md.append("| :--- | :--- | :---: | :---: | :---: | :---: | :--- |\n");
         for (Map.Entry<String, ShaderReflection.StructLayout> e : layouts.entrySet()) {
             String name = e.getKey();
             ShaderReflection.StructLayout s = e.getValue();
             String javaClass = JAVA_LAYOUT_BY_SLANG.getOrDefault(name, "-");
             String passes = String.join(", ", usedByPasses.getOrDefault(name, Set.of()));
-            md.append(String.format("| `%s` | `%s` | %d | %d | %d | %.1f%% | %s |%n",
-                    name, javaClass, s.arrayStride(), s.memberBytesSum(),
-                    s.paddingBytes(), s.paddingWasteRatio() * 100.0, passes));
+            md.append(
+                    String.format(
+                            "| `%s` | `%s` | %d | %d | %d | %.1f%% | %s |%n",
+                            name,
+                            javaClass,
+                            s.arrayStride(),
+                            s.memberBytesSum(),
+                            s.paddingBytes(),
+                            s.paddingWasteRatio() * 100.0,
+                            passes));
         }
         Files.writeString(out, md.toString(), StandardCharsets.UTF_8);
     }
@@ -219,16 +286,19 @@ final class RenderGraphAtlasExporterTest {
 
     private static void exportSlangImports(Path repoRoot, Path out) throws IOException {
         Path shadersRoot = repoRoot.resolve("voxelc-core/src/main/resources/assets/voxelc/shaders");
-        Pattern impPattern = Pattern.compile("^\\s*(?:__exported\\s+)?import\\s+([\\w.]+)\\s*;", Pattern.MULTILINE);
+        Pattern impPattern =
+                Pattern.compile(
+                        "^\\s*(?:__exported\\s+)?import\\s+([\\w.]+)\\s*;", Pattern.MULTILINE);
         Pattern ifPattern = Pattern.compile("^\\s*#\\s*if(?:def|ndef)?\\b", Pattern.MULTILINE);
 
         Map<String, List<String>> importsByFile = new TreeMap<>();
         int totalIfDirectives = 0;
         try (Stream<Path> walk = Files.walk(shadersRoot)) {
-            List<Path> files = walk.filter(Files::isRegularFile)
-                    .filter(p -> p.toString().endsWith(".slang"))
-                    .sorted()
-                    .toList();
+            List<Path> files =
+                    walk.filter(Files::isRegularFile)
+                            .filter(p -> p.toString().endsWith(".slang"))
+                            .sorted()
+                            .toList();
             for (Path f : files) {
                 String rel = shadersRoot.relativize(f).toString().replace('\\', '/');
                 String src = Files.readString(f, StandardCharsets.UTF_8);
@@ -248,7 +318,9 @@ final class RenderGraphAtlasExporterTest {
         StringBuilder md = new StringBuilder();
         md.append("# Slang Shader Module Import Graph\n\n");
         md.append("- **Total `.slang` files**: ").append(importsByFile.size()).append('\n');
-        md.append("- **Total `#if`/`#ifdef`/`#ifndef` directives**: ").append(totalIfDirectives).append("\n\n");
+        md.append("- **Total `#if`/`#ifdef`/`#ifndef` directives**: ")
+                .append(totalIfDirectives)
+                .append("\n\n");
         md.append("## `common/*` Internal Module Graph\n\n```mermaid\nflowchart LR\n");
         for (Map.Entry<String, List<String>> e : importsByFile.entrySet()) {
             if (!e.getKey().startsWith("common/")) {
@@ -260,9 +332,12 @@ final class RenderGraphAtlasExporterTest {
                 md.append("    ").append(node).append(" --> ").append(target).append('\n');
             }
         }
-        md.append("```\n\n## All Slang Files & Imports\n\n| Shader File | Imports |\n| :--- | :--- |\n");
+        md.append(
+                "```\n\n## All Slang Files & Imports\n\n| Shader File | Imports |\n| :--- | :--- |\n");
         for (Map.Entry<String, List<String>> e : importsByFile.entrySet()) {
-            md.append("| `").append(e.getKey()).append("` | ")
+            md.append("| `")
+                    .append(e.getKey())
+                    .append("` | ")
                     .append(e.getValue().isEmpty() ? "-" : String.join(", ", e.getValue()))
                     .append(" |\n");
         }
@@ -270,8 +345,7 @@ final class RenderGraphAtlasExporterTest {
     }
 
     private static void exportLargeFiles(Path repoRoot, Path out) throws IOException {
-        record FileSize(String path, int lines) {
-        }
+        record FileSize(String path, int lines) {}
         List<FileSize> over800 = new ArrayList<>();
         List<FileSize> watchlist = new ArrayList<>();
 
@@ -282,7 +356,10 @@ final class RenderGraphAtlasExporterTest {
                     continue;
                 }
                 try (Stream<Path> walk = Files.walk(dir)) {
-                    for (Path p : walk.filter(Files::isRegularFile).filter(f -> f.toString().endsWith(".java")).toList()) {
+                    for (Path p :
+                            walk.filter(Files::isRegularFile)
+                                    .filter(f -> f.toString().endsWith(".java"))
+                                    .toList()) {
                         int lines = Files.readAllLines(p, StandardCharsets.UTF_8).size();
                         String rel = repoRoot.relativize(p).toString().replace('\\', '/');
                         if (lines >= 800) {
@@ -294,10 +371,14 @@ final class RenderGraphAtlasExporterTest {
                 }
             }
         }
-        Path slangCommon = repoRoot.resolve("voxelc-core/src/main/resources/assets/voxelc/shaders/common");
+        Path slangCommon =
+                repoRoot.resolve("voxelc-core/src/main/resources/assets/voxelc/shaders/common");
         if (Files.isDirectory(slangCommon)) {
             try (Stream<Path> walk = Files.list(slangCommon)) {
-                for (Path p : walk.filter(Files::isRegularFile).filter(f -> f.toString().endsWith(".slang")).toList()) {
+                for (Path p :
+                        walk.filter(Files::isRegularFile)
+                                .filter(f -> f.toString().endsWith(".slang"))
+                                .toList()) {
                     int lines = Files.readAllLines(p, StandardCharsets.UTF_8).size();
                     String rel = repoRoot.relativize(p).toString().replace('\\', '/');
                     if (lines >= 800) {
@@ -308,20 +389,27 @@ final class RenderGraphAtlasExporterTest {
                 }
             }
         }
-        Comparator<FileSize> byLinesDesc = Comparator.comparingInt(FileSize::lines).reversed()
-                .thenComparing(FileSize::path);
+        Comparator<FileSize> byLinesDesc =
+                Comparator.comparingInt(FileSize::lines).reversed().thenComparing(FileSize::path);
         over800.sort(byLinesDesc);
         watchlist.sort(byLinesDesc);
 
         StringBuilder md = new StringBuilder();
         md.append("# File Size Soft Review Radar\n\n");
-        md.append("> Observational radar only (does not fail CI). Files `>= 800` lines are flagged for `conductor-review`.\n\n");
-        md.append("## Review Required (`>= 800` lines — `conductor-review` flag): ").append(over800.size()).append("\n\n");
+        md.append(
+                "> Observational radar only (does not fail CI). Files `>= 800` lines are flagged for `conductor-review`.\n\n");
+        md.append("## Review Required (`>= 800` lines — `conductor-review` flag): ")
+                .append(over800.size())
+                .append("\n\n");
         if (over800.isEmpty()) {
             md.append("- None.\n\n");
         } else {
             for (FileSize fs : over800) {
-                md.append("- `").append(fs.path()).append("` (**").append(fs.lines()).append("** lines)\n");
+                md.append("- `")
+                        .append(fs.path())
+                        .append("` (**")
+                        .append(fs.lines())
+                        .append("** lines)\n");
             }
             md.append('\n');
         }
@@ -330,7 +418,11 @@ final class RenderGraphAtlasExporterTest {
             md.append("- None.\n");
         } else {
             for (FileSize fs : watchlist) {
-                md.append("- `").append(fs.path()).append("` (").append(fs.lines()).append(" lines)\n");
+                md.append("- `")
+                        .append(fs.path())
+                        .append("` (")
+                        .append(fs.lines())
+                        .append(" lines)\n");
             }
         }
         Files.writeString(out, md.toString(), StandardCharsets.UTF_8);

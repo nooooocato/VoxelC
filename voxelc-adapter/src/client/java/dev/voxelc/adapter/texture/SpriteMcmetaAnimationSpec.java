@@ -11,8 +11,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Immutable parsed Minecraft {@code .png.mcmeta} {@code "animation"} specification driving
- * Plan-A Tier A layer-mode sprite animation at exact 20 TPS game-tick timing.
+ * Immutable parsed Minecraft {@code .png.mcmeta} {@code "animation"} specification driving Plan-A
+ * Tier A layer-mode sprite animation at exact 20 TPS game-tick timing.
  */
 public final class SpriteMcmetaAnimationSpec {
 
@@ -60,21 +60,25 @@ public final class SpriteMcmetaAnimationSpec {
     }
 
     /**
-     * Parses a Minecraft {@code .png.mcmeta} JSON payload for a sprite strip of {@code availableFrames}
-     * frames. Returns a non-animated spec if {@code mcmetaBytes} is null/blank or lacks {@code "animation"}.
+     * Parses a Minecraft {@code .png.mcmeta} JSON payload for a sprite strip of {@code
+     * availableFrames} frames. Returns a non-animated spec if {@code mcmetaBytes} is null/blank or
+     * lacks {@code "animation"}.
      */
     public static SpriteMcmetaAnimationSpec parse(byte[] mcmetaBytes, int availableFrames) {
         if (mcmetaBytes == null || mcmetaBytes.length == 0) {
-            return new SpriteMcmetaAnimationSpec(false, false, 0, 0, new int[]{0}, new int[]{1});
+            return new SpriteMcmetaAnimationSpec(false, false, 0, 0, new int[] {0}, new int[] {1});
         }
         try {
-            JsonElement rootEl = JsonParser.parseString(new String(mcmetaBytes, StandardCharsets.UTF_8));
+            JsonElement rootEl =
+                    JsonParser.parseString(new String(mcmetaBytes, StandardCharsets.UTF_8));
             if (!rootEl.isJsonObject()) {
-                return new SpriteMcmetaAnimationSpec(false, false, 0, 0, new int[]{0}, new int[]{1});
+                return new SpriteMcmetaAnimationSpec(
+                        false, false, 0, 0, new int[] {0}, new int[] {1});
             }
             JsonObject root = rootEl.getAsJsonObject();
             if (!root.has("animation") || !root.get("animation").isJsonObject()) {
-                return new SpriteMcmetaAnimationSpec(false, false, 0, 0, new int[]{0}, new int[]{1});
+                return new SpriteMcmetaAnimationSpec(
+                        false, false, 0, 0, new int[] {0}, new int[] {1});
             }
             JsonObject anim = root.getAsJsonObject("animation");
             int defaultTime = Math.max(1, getInt(anim, "frametime", 1));
@@ -113,9 +117,10 @@ public final class SpriteMcmetaAnimationSpec {
                 indices[i] = idxList.get(i);
                 durations[i] = durList.get(i);
             }
-            return new SpriteMcmetaAnimationSpec(true, interpolate, wOverride, hOverride, indices, durations);
+            return new SpriteMcmetaAnimationSpec(
+                    true, interpolate, wOverride, hOverride, indices, durations);
         } catch (RuntimeException _) {
-            return new SpriteMcmetaAnimationSpec(false, false, 0, 0, new int[]{0}, new int[]{1});
+            return new SpriteMcmetaAnimationSpec(false, false, 0, 0, new int[] {0}, new int[] {1});
         }
     }
 
@@ -124,12 +129,16 @@ public final class SpriteMcmetaAnimationSpec {
         return animated;
     }
 
-    /** Returns optional explicit frame width override from {@code animation.width}, or {@code 0}. */
+    /**
+     * Returns optional explicit frame width override from {@code animation.width}, or {@code 0}.
+     */
     public int frameWidthOverride() {
         return frameWidthOverride;
     }
 
-    /** Returns optional explicit frame height override from {@code animation.height}, or {@code 0}. */
+    /**
+     * Returns optional explicit frame height override from {@code animation.height}, or {@code 0}.
+     */
     public int frameHeightOverride() {
         return frameHeightOverride;
     }
@@ -139,7 +148,10 @@ public final class SpriteMcmetaAnimationSpec {
         return interpolate;
     }
 
-    /** Evaluates the current Plan-A Tier A {@link DynamicAnimFrameLayout.DynamicAnimFrame} at {@code elapsedSeconds}. */
+    /**
+     * Evaluates the current Plan-A Tier A {@link DynamicAnimFrameLayout.DynamicAnimFrame} at {@code
+     * elapsedSeconds}.
+     */
     public DynamicAnimFrameLayout.DynamicAnimFrame evaluateAt(float elapsedSeconds) {
         if (frameIndices.length <= 1) {
             int f = frameIndices.length == 1 ? frameIndices[0] : 0;
@@ -149,12 +161,19 @@ public final class SpriteMcmetaAnimationSpec {
         int entryIdx = findEntryIndex(posInCycle);
         int nextEntryIdx = (entryIdx + 1) % frameIndices.length;
         return DynamicAnimFrameLayout.DynamicAnimFrame.ofLayerMode(
-                frameIndices[entryIdx], frameIndices[nextEntryIdx],
-                computeBlend(posInCycle, entryIdx), interpolate, false);
+                frameIndices[entryIdx],
+                frameIndices[nextEntryIdx],
+                computeBlend(posInCycle, entryIdx),
+                interpolate,
+                false);
     }
 
-    /** Zero-allocation per-frame evaluation updating {@code registry} directly without allocating a record. */
-    public void updateLayerFrameAt(float elapsedSeconds, DynamicAnimRegistry registry, int animSlot) {
+    /**
+     * Zero-allocation per-frame evaluation updating {@code registry} directly without allocating a
+     * record.
+     */
+    public void updateLayerFrameAt(
+            float elapsedSeconds, DynamicAnimRegistry registry, int animSlot) {
         if (frameIndices.length <= 1) {
             int f = frameIndices.length == 1 ? frameIndices[0] : 0;
             registry.updateLayerFrame(animSlot, f, f, 0.0f, false, false);
@@ -164,8 +183,12 @@ public final class SpriteMcmetaAnimationSpec {
         int entryIdx = findEntryIndex(posInCycle);
         int nextEntryIdx = (entryIdx + 1) % frameIndices.length;
         registry.updateLayerFrame(
-                animSlot, frameIndices[entryIdx], frameIndices[nextEntryIdx],
-                computeBlend(posInCycle, entryIdx), interpolate, false);
+                animSlot,
+                frameIndices[entryIdx],
+                frameIndices[nextEntryIdx],
+                computeBlend(posInCycle, entryIdx),
+                interpolate,
+                false);
     }
 
     private int findEntryIndex(float posInCycle) {
@@ -188,17 +211,22 @@ public final class SpriteMcmetaAnimationSpec {
         for (int i = 0; i < entryIdx; i++) {
             accum += frameDurationsTicks[i];
         }
-        return Math.clamp((posInCycle - accum) / Math.max(1.0f, frameDurationsTicks[entryIdx]), 0.0f, 1.0f);
+        return Math.clamp(
+                (posInCycle - accum) / Math.max(1.0f, frameDurationsTicks[entryIdx]), 0.0f, 1.0f);
     }
 
     private static int getInt(JsonObject obj, String key, int def) {
-        return obj.has(key) && obj.get(key).isJsonPrimitive() && obj.get(key).getAsJsonPrimitive().isNumber()
+        return obj.has(key)
+                        && obj.get(key).isJsonPrimitive()
+                        && obj.get(key).getAsJsonPrimitive().isNumber()
                 ? obj.get(key).getAsInt()
                 : def;
     }
 
     private static boolean getBool(JsonObject obj, String key, boolean def) {
-        return obj.has(key) && obj.get(key).isJsonPrimitive() && obj.get(key).getAsJsonPrimitive().isBoolean()
+        return obj.has(key)
+                        && obj.get(key).isJsonPrimitive()
+                        && obj.get(key).getAsJsonPrimitive().isBoolean()
                 ? obj.get(key).getAsBoolean()
                 : def;
     }

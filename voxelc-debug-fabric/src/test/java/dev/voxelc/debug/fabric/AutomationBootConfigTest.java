@@ -1,13 +1,12 @@
 package dev.voxelc.debug.fabric;
 
-import org.junit.jupiter.api.Test;
-import org.lwjgl.sdl.SDLVideo;
-
-import java.util.Properties;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Properties;
+import org.junit.jupiter.api.Test;
+import org.lwjgl.sdl.SDLVideo;
 
 class AutomationBootConfigTest {
 
@@ -37,7 +36,8 @@ class AutomationBootConfigTest {
         assertTrue(autoCfg.automationEnabled());
         assertTrue(autoCfg.autoWorldEnabled());
         assertEquals(AutomationBootConfig.AUTOTEST_WORLD_NAME, autoCfg.targetWorldName());
-        assertTrue(AutomationBootConfig.AUTOTEST_WORLD_NAME.chars().allMatch(c -> c < 128),
+        assertTrue(
+                AutomationBootConfig.AUTOTEST_WORLD_NAME.chars().allMatch(c -> c < 128),
                 "Auto-test world folder name must be strictly pure ASCII");
         assertEquals(1600, autoCfg.viewportWidth());
         assertEquals(900, autoCfg.viewportHeight());
@@ -45,13 +45,20 @@ class AutomationBootConfigTest {
         assertTrue(autoCfg.shouldSuppressFocusLossPause());
         assertTrue(autoCfg.shouldMuteMasterInMemory());
 
-        long adjusted = autoCfg.applyWindowFlags(
-                SDLVideo.SDL_WINDOW_RESIZABLE | SDLVideo.SDL_WINDOW_MINIMIZED | SDLVideo.SDL_WINDOW_HIDDEN);
-        assertEquals(0L, adjusted & SDLVideo.SDL_WINDOW_NOT_FOCUSABLE,
+        long adjusted =
+                autoCfg.applyWindowFlags(
+                        SDLVideo.SDL_WINDOW_RESIZABLE
+                                | SDLVideo.SDL_WINDOW_MINIMIZED
+                                | SDLVideo.SDL_WINDOW_HIDDEN);
+        assertEquals(
+                0L,
+                adjusted & SDLVideo.SDL_WINDOW_NOT_FOCUSABLE,
                 "Automation window must stay taskbar-visible and user-closable (do not set SDL_WINDOW_NOT_FOCUSABLE)");
-        assertEquals(0L, adjusted & SDLVideo.SDL_WINDOW_HIDDEN,
-                "Automation window must not be hidden");
-        assertEquals(0L, adjusted & SDLVideo.SDL_WINDOW_MINIMIZED,
+        assertEquals(
+                0L, adjusted & SDLVideo.SDL_WINDOW_HIDDEN, "Automation window must not be hidden");
+        assertEquals(
+                0L,
+                adjusted & SDLVideo.SDL_WINDOW_MINIMIZED,
                 "Automation window must clear SDL_WINDOW_MINIMIZED to prevent 0x0 viewport deadlock");
         assertTrue((adjusted & SDLVideo.SDL_WINDOW_RESIZABLE) != 0L);
     }

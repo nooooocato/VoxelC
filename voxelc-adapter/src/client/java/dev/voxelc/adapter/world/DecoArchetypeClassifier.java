@@ -29,16 +29,17 @@ import net.minecraft.world.level.block.state.properties.Property;
 
 /**
  * Pure stateless {@code DecoArchetype} and horizontal {@code connMask} classifier extracted
- * alongside {@link BlockStateDescriptorBaker} (Track {@code L-2} {@code FR-2}, {@code >= 1,000L} rule).
+ * alongside {@link BlockStateDescriptorBaker} (Track {@code L-2} {@code FR-2}, {@code >= 1,000L}
+ * rule).
  */
 public final class DecoArchetypeClassifier {
 
-    private DecoArchetypeClassifier() {
-    }
+    private DecoArchetypeClassifier() {}
 
     /**
-     * Classifies a Minecraft {@link BlockState} into its canonical {@link DecoArchetype} and packs it
-     * into {@code flags64[63:36]} (preserving all {@link BlockStateFlagBit} bits {@code [35:0]}).
+     * Classifies a Minecraft {@link BlockState} into its canonical {@link DecoArchetype} and packs
+     * it into {@code flags64[63:36]} (preserving all {@link BlockStateFlagBit} bits {@code
+     * [35:0]}).
      */
     public static long classifyAndPack(
             BlockState state, Block block, Identifier blockId, long currentFlags, int emission) {
@@ -78,19 +79,27 @@ public final class DecoArchetypeClassifier {
         return DecoArchetype.packIntoFlags(currentFlags, DecoArchetype.NONE);
     }
 
-    /** Extracts the canonical horizontal 6-bit {@code connMask} across fences, walls, panes, bars, redstone, and rails. */
+    /**
+     * Extracts the canonical horizontal 6-bit {@code connMask} across fences, walls, panes, bars,
+     * redstone, and rails.
+     */
     public static int extractHorizontalConnMask(BlockState bs) {
         if (bs == null) {
             return 0;
         }
         int mask = 0;
         for (Property<?> p : bs.getProperties()) {
-            mask |= DecoArchetype.extractHorizontalConnMask(p.getName(), String.valueOf(bs.getValue(p)));
+            mask |=
+                    DecoArchetype.extractHorizontalConnMask(
+                            p.getName(), String.valueOf(bs.getValue(p)));
         }
         return mask;
     }
 
-    /** Returns {@code true} when {@code flags64} denotes a property-connected prop or linear infrastructure state. */
+    /**
+     * Returns {@code true} when {@code flags64} denotes a property-connected prop or linear
+     * infrastructure state.
+     */
     public static boolean usesConnectionMask(long flags64) {
         DecoArchetype arch = DecoArchetype.fromFlags(flags64);
         return arch == DecoArchetype.CONNECTED_PROP

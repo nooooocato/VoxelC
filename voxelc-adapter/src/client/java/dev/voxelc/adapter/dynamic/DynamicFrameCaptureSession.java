@@ -14,8 +14,8 @@ import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.resources.Identifier;
 
 /**
- * Instance-scoped finite-state machine coordinating Stream 2 dynamic geometry capture across
- * {@link State#WORLD_3D}, {@link State#WORLD_FLUSHED}, and {@link State#FIRST_PERSON_HAND}.
+ * Instance-scoped finite-state machine coordinating Stream 2 dynamic geometry capture across {@link
+ * State#WORLD_3D}, {@link State#WORLD_FLUSHED}, and {@link State#FIRST_PERSON_HAND}.
  *
  * <p>Safely handles non-F10 debug views, F1/F5/spectator skipped hand passes, post-world-switch
  * mid-frame readiness, and unconditional {@link #endFrameOrAbort()} guards protecting 2D GUI and
@@ -42,7 +42,10 @@ public final class DynamicFrameCaptureSession {
     private int handStartQuadOffset;
     private long capturedFrameIndex = -1L;
 
-    /** Returns whether an un-captured non-blended Vanilla solid feature was observed during {@code WORLD_3D}. */
+    /**
+     * Returns whether an un-captured non-blended Vanilla solid feature was observed during {@code
+     * WORLD_3D}.
+     */
     public boolean hasVanillaSolidFallback() {
         return vanillaSolidFallbackSeen;
     }
@@ -71,7 +74,8 @@ public final class DynamicFrameCaptureSession {
      * Attempts transition {@code IDLE -> WORLD_3D}. Remains {@code IDLE} when preconditions fail
      * (null/non-bindless sync, takeover not ready, disabled view mode, or iconified window).
      *
-     * @throws IllegalStateException on true illegal re-entrancy from {@code WORLD_3D} or {@code FIRST_PERSON_HAND}
+     * @throws IllegalStateException on true illegal re-entrancy from {@code WORLD_3D} or {@code
+     *     FIRST_PERSON_HAND}
      */
     public boolean beginWorld3D(
             DynamicCaptureRegistry sync,
@@ -81,10 +85,14 @@ public final class DynamicFrameCaptureSession {
             boolean modeEnabled,
             boolean windowIconified) {
         if (state == State.WORLD_3D || state == State.FIRST_PERSON_HAND) {
-            throw new IllegalStateException("Illegal re-entry into beginWorld3D from state " + state);
+            throw new IllegalStateException(
+                    "Illegal re-entry into beginWorld3D from state " + state);
         }
-        if (!takeoverReady || !modeEnabled || windowIconified
-                || sync == null || !sync.isBindlessBackendAttached()) {
+        if (!takeoverReady
+                || !modeEnabled
+                || windowIconified
+                || sync == null
+                || !sync.isBindlessBackendAttached()) {
             state = State.IDLE;
             suppressVanillaDraws = false;
             vanillaSolidFallbackSeen = false;
@@ -108,7 +116,10 @@ public final class DynamicFrameCaptureSession {
         return true;
     }
 
-    /** Flushes and uploads world quads ({@code WORLD_3D -> WORLD_FLUSHED}), or no-ops returning 0 if idle. */
+    /**
+     * Flushes and uploads world quads ({@code WORLD_3D -> WORLD_FLUSHED}), or no-ops returning 0 if
+     * idle.
+     */
     public int finishWorld3DAndUpload() {
         if (state != State.WORLD_3D) {
             return 0;
@@ -118,17 +129,21 @@ public final class DynamicFrameCaptureSession {
         return activeSync != null ? activeSync.endDynamicFrameAndUpload() : 0;
     }
 
-    /** Flushes world quads if currently in {@code WORLD_3D}; safe no-op returning 0 from {@code IDLE}/{@code WORLD_FLUSHED}. */
+    /**
+     * Flushes world quads if currently in {@code WORLD_3D}; safe no-op returning 0 from {@code
+     * IDLE}/{@code WORLD_FLUSHED}.
+     */
     public int finishWorld3DIfActive() {
         return state == State.WORLD_3D ? finishWorld3DAndUpload() : 0;
     }
 
     /**
      * Attempts transition {@code WORLD_FLUSHED -> FIRST_PERSON_HAND}. Refuses gracefully returning
-     * {@code false} from {@code IDLE} (e.g. post-world-switch frame-1 mid-frame readiness), on frame
-     * index mismatch, or when hand recording is inactive.
+     * {@code false} from {@code IDLE} (e.g. post-world-switch frame-1 mid-frame readiness), on
+     * frame index mismatch, or when hand recording is inactive.
      *
-     * @throws IllegalStateException on true illegal re-entrancy from {@code WORLD_3D} or {@code FIRST_PERSON_HAND}
+     * @throws IllegalStateException on true illegal re-entrancy from {@code WORLD_3D} or {@code
+     *     FIRST_PERSON_HAND}
      */
     public boolean beginFirstPersonHand(
             DynamicCaptureRegistry sync,
@@ -136,7 +151,8 @@ public final class DynamicFrameCaptureSession {
             boolean suppressVanilla,
             boolean recordModeEnabled) {
         if (state == State.WORLD_3D || state == State.FIRST_PERSON_HAND) {
-            throw new IllegalStateException("Illegal re-entry into beginFirstPersonHand from state " + state);
+            throw new IllegalStateException(
+                    "Illegal re-entry into beginFirstPersonHand from state " + state);
         }
         if (state != State.WORLD_FLUSHED
                 || !recordModeEnabled
@@ -153,7 +169,10 @@ public final class DynamicFrameCaptureSession {
         return true;
     }
 
-    /** Uploads hand sub-range ({@code FIRST_PERSON_HAND -> IDLE}); closes {@code WORLD_FLUSHED -> IDLE} if unentered. */
+    /**
+     * Uploads hand sub-range ({@code FIRST_PERSON_HAND -> IDLE}); closes {@code WORLD_FLUSHED ->
+     * IDLE} if unentered.
+     */
     public Stream2ConsumerPool.HandCaptureRange finishHandAndUpload() {
         if (state != State.FIRST_PERSON_HAND) {
             if (state == State.WORLD_FLUSHED) {
@@ -175,7 +194,10 @@ public final class DynamicFrameCaptureSession {
         return new Stream2ConsumerPool.HandCaptureRange(start, count);
     }
 
-    /** Finishes first-person hand capture cleanly without throwing from {@code WORLD_FLUSHED} or {@code IDLE}. */
+    /**
+     * Finishes first-person hand capture cleanly without throwing from {@code WORLD_FLUSHED} or
+     * {@code IDLE}.
+     */
     public Stream2ConsumerPool.HandCaptureRange finishHandIfActive() {
         return finishHandAndUpload();
     }
@@ -194,12 +216,17 @@ public final class DynamicFrameCaptureSession {
         state = State.IDLE;
     }
 
-    /** Invalidates cached {@link RenderType} classifications (e.g. on world switch or resource reload). */
+    /**
+     * Invalidates cached {@link RenderType} classifications (e.g. on world switch or resource
+     * reload).
+     */
     public void invalidateCache() {
         classifier.invalidateCache();
     }
 
-    /** Resets all pooled consumers, cached classifications, and state back to clean initial values. */
+    /**
+     * Resets all pooled consumers, cached classifications, and state back to clean initial values.
+     */
     public void reset() {
         endFrameOrAbort();
         consumerPool.reset();
@@ -212,11 +239,14 @@ public final class DynamicFrameCaptureSession {
         if (!isCaptureActive() || !suppressVanillaDraws) {
             return null;
         }
-        Stream2PipelineClassifier.BatchConfig config = classifier.classify(
-                activeSync, activeCategory(), renderer, renderType, state.name());
+        Stream2PipelineClassifier.BatchConfig config =
+                classifier.classify(
+                        activeSync, activeCategory(), renderer, renderType, state.name());
         if (config == null) {
-            if (state == State.WORLD_3D && renderType != null
-                    && !renderType.isOutline() && !renderType.hasBlending()
+            if (state == State.WORLD_3D
+                    && renderType != null
+                    && !renderType.isOutline()
+                    && !renderType.hasBlending()
                     && Stream2PipelineClassifier.writesColor(renderType)) {
                 vanillaSolidFallbackSeen = true;
             }
@@ -225,21 +255,29 @@ public final class DynamicFrameCaptureSession {
         return consumerPool.acquire(renderType, config, null, activeSync.dynamicQuadRing());
     }
 
-    /** Wraps {@code vanillaDelegate} in tee mode when capture is active and vanilla draws remain enabled. */
+    /**
+     * Wraps {@code vanillaDelegate} in tee mode when capture is active and vanilla draws remain
+     * enabled.
+     */
     public VertexConsumer wrapTeeIfActive(
             FeatureRenderer<?> renderer, RenderType renderType, VertexConsumer vanillaDelegate) {
         if (!isCaptureActive() || suppressVanillaDraws || vanillaDelegate == null) {
             return vanillaDelegate;
         }
-        Stream2PipelineClassifier.BatchConfig config = classifier.classify(
-                activeSync, activeCategory(), renderer, renderType, state.name());
+        Stream2PipelineClassifier.BatchConfig config =
+                classifier.classify(
+                        activeSync, activeCategory(), renderer, renderType, state.name());
         if (config == null) {
             return vanillaDelegate;
         }
-        return consumerPool.acquire(renderType, config, vanillaDelegate, activeSync.dynamicQuadRing());
+        return consumerPool.acquire(
+                renderType, config, vanillaDelegate, activeSync.dynamicQuadRing());
     }
 
-    /** Commits any trailing buffered vertices across active consumers at {@code prepareGroup} return. */
+    /**
+     * Commits any trailing buffered vertices across active consumers at {@code prepareGroup}
+     * return.
+     */
     public void flushCurrentBatch() {
         if (isCaptureActive()) {
             consumerPool.flushPendingVertices();
@@ -259,7 +297,8 @@ public final class DynamicFrameCaptureSession {
         if (mc == null || mc.getTextureManager() == null) {
             return false;
         }
-        MinecraftDynamicVertexConsumer particleConsumer = consumerPool.particleConsumer(sync.dynamicQuadRing());
+        MinecraftDynamicVertexConsumer particleConsumer =
+                consumerPool.particleConsumer(sync.dynamicQuadRing());
         boolean capturedAny = false;
         boolean missedAnyLayer = false;
         for (QuadParticleFeatureRenderer.Submit submit : submits) {
@@ -279,11 +318,19 @@ public final class DynamicFrameCaptureSession {
                     missedAnyLayer = true;
                     continue;
                 }
-                int renderLayer = layer.translucent()
-                        ? GeneralQuadLayout.LAYER_TRANSLUCENT : GeneralQuadLayout.LAYER_CUTOUT;
+                int renderLayer =
+                        layer.translucent()
+                                ? GeneralQuadLayout.LAYER_TRANSLUCENT
+                                : GeneralQuadLayout.LAYER_CUTOUT;
                 particleConsumer.beginBatch(
-                        renderLayer, GeneralQuadLayout.ALPHA_CUTOFF_0_1,
-                        true, true, texSlot, 0, 0, null);
+                        renderLayer,
+                        GeneralQuadLayout.ALPHA_CUTOFF_0_1,
+                        true,
+                        true,
+                        texSlot,
+                        0,
+                        0,
+                        null);
                 stateObj.buildLayer(layer, particleConsumer);
                 particleConsumer.flushPendingVertex();
                 capturedAny = true;
@@ -292,8 +339,10 @@ public final class DynamicFrameCaptureSession {
         boolean suppressed = capturedAny && !missedAnyLayer && suppressVanillaDraws;
         if (!suppressed && suppressVanillaDraws) {
             for (QuadParticleFeatureRenderer.Submit submit : submits) {
-                if (submit != null && !submit.translucent()
-                        && submit.particles() != null && !submit.particles().isEmpty()) {
+                if (submit != null
+                        && !submit.translucent()
+                        && submit.particles() != null
+                        && !submit.particles().isEmpty()) {
                     vanillaSolidFallbackSeen = true;
                     break;
                 }
@@ -303,10 +352,13 @@ public final class DynamicFrameCaptureSession {
     }
 
     private DynamicCategory activeCategory() {
-        return state == State.FIRST_PERSON_HAND ? DynamicCategory.FIRST_PERSON_HAND : DynamicCategory.ENTITY;
+        return state == State.FIRST_PERSON_HAND
+                ? DynamicCategory.FIRST_PERSON_HAND
+                : DynamicCategory.ENTITY;
     }
 
-    private static int resolveTextureIdentifierSlot(Minecraft mc, DynamicCaptureRegistry sync, Identifier location) {
+    private static int resolveTextureIdentifierSlot(
+            Minecraft mc, DynamicCaptureRegistry sync, Identifier location) {
         if (location == null) {
             return -1;
         }
@@ -319,6 +371,7 @@ public final class DynamicFrameCaptureSession {
         if (viewHandle == 0L || samplerHandle == 0L) {
             return -1;
         }
-        return sync.bindlessTextureRegistry().registerOrUpdate(location.toString(), viewHandle, samplerHandle);
+        return sync.bindlessTextureRegistry()
+                .registerOrUpdate(location.toString(), viewHandle, samplerHandle);
     }
 }

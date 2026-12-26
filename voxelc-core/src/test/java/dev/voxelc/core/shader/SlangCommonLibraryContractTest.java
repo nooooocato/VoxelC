@@ -1,37 +1,36 @@
 package dev.voxelc.core.shader;
 
-import dev.voxelc.compiler.api.CompileRequest;
-import dev.voxelc.compiler.api.CompiledArtifact;
-import dev.voxelc.compiler.api.ShaderCompileOptions;
-import dev.voxelc.compiler.api.ShaderCompilationException;
-import dev.voxelc.compiler.api.ShaderCompilerBackend;
-import dev.voxelc.testutil.SharedTestShaderCompiler;
-
-import dev.voxelc.testutil.SpirvTestAssertions;
-import dev.voxelc.compiler.api.ShaderStage;
-import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
-
-import java.util.Map;
-
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompilationException;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.api.ShaderStage;
+import dev.voxelc.testutil.SharedTestShaderCompiler;
+import dev.voxelc.testutil.SpirvTestAssertions;
+import java.util.Map;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
 /**
- * Contract tests verifying that all 9 {@code shaders/common/*.slang} modules and
- * {@code shaders/api/voxelc_api.slang} compile cleanly to SPIR-V 1.5 with exact
- * {@code std430} {@code ArrayStride} layouts under both {@code USE_SHARED_INT64_ATOMICS=1}
- * and {@code USE_SHARED_INT64_ATOMICS=0}.
+ * Contract tests verifying that all 9 {@code shaders/common/*.slang} modules and {@code
+ * shaders/api/voxelc_api.slang} compile cleanly to SPIR-V 1.5 with exact {@code std430} {@code
+ * ArrayStride} layouts under both {@code USE_SHARED_INT64_ATOMICS=1} and {@code
+ * USE_SHARED_INT64_ATOMICS=0}.
  */
 @Tag("contract")
 final class SlangCommonLibraryContractTest {
 
-    private static final String COMMON_PROBE_SOURCE = """
+    private static final String COMMON_PROBE_SOURCE =
+            """
             module test_common_probe;
 
             import common.config;
@@ -168,7 +167,8 @@ final class SlangCommonLibraryContractTest {
             }
             """;
 
-    private static final String API_PROBE_SOURCE = """
+    private static final String API_PROBE_SOURCE =
+            """
             module test_api_probe;
 
             import api.voxelc_api;
@@ -214,16 +214,22 @@ final class SlangCommonLibraryContractTest {
     @ParameterizedTest
     @ValueSource(strings = {"0", "1"})
     void compilesCommonProbeAndVerifiesExactStd430ArrayStrides(String useSharedInt64Atomics) {
-        ShaderCompileOptions options = ShaderCompileOptions.spirv15(Map.of(
-                "USE_SHARED_INT64_ATOMICS", useSharedInt64Atomics,
-                "RASTER_BATCH_SIZE", "8",
-                "TRANSLUCENT_BATCH_SIZE", "4",
-                "HEAVY_TILE_CHUNK_QUADS", "256"
-        ));
+        ShaderCompileOptions options =
+                ShaderCompileOptions.spirv15(
+                        Map.of(
+                                "USE_SHARED_INT64_ATOMICS", useSharedInt64Atomics,
+                                "RASTER_BATCH_SIZE", "8",
+                                "TRANSLUCENT_BATCH_SIZE", "4",
+                                "HEAVY_TILE_CHUNK_QUADS", "256"));
 
-        CompiledArtifact compiled = compiler.compile(CompileRequest.inline(
-                "test_common_probe", COMMON_PROBE_SOURCE, "probeMain", ShaderStage.COMPUTE, options
-        ));
+        CompiledArtifact compiled =
+                compiler.compile(
+                        CompileRequest.inline(
+                                "test_common_probe",
+                                COMMON_PROBE_SOURCE,
+                                "probeMain",
+                                ShaderStage.COMPUTE,
+                                options));
 
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
@@ -234,8 +240,7 @@ final class SlangCommonLibraryContractTest {
         // 32 (MaterialEntry, DynamicAnimFrame),
         // 64 (SectionMeta, CutoutAlphaMask, RasterQuad),
         // 80 (GeneralQuad, ShadingUniforms), 336 (FrameUniforms; 272 + 64B prevCamRelViewProj).
-        SpirvTestAssertions.assertContainsArrayStrides(
-                spirv, 8, 16, 24, 32, 64, 80, 336);
+        SpirvTestAssertions.assertContainsArrayStrides(spirv, 8, 16, 24, 32, 64, 80, 336);
 
         SpirvTestAssertions.assertStructArrayStride(spirv, "QuadData", 8);
         SpirvTestAssertions.assertStructArrayStride(spirv, "TileWorkItem", 16);
@@ -252,9 +257,14 @@ final class SlangCommonLibraryContractTest {
 
     @Test
     void compilesPublicVoxelcApiSdkModuleToSpirv15() {
-        CompiledArtifact compiled = compiler.compile(CompileRequest.inline(
-                "test_api_probe", API_PROBE_SOURCE, "apiProbeMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15())
-        );
+        CompiledArtifact compiled =
+                compiler.compile(
+                        CompileRequest.inline(
+                                "test_api_probe",
+                                API_PROBE_SOURCE,
+                                "apiProbeMain",
+                                ShaderStage.COMPUTE,
+                                ShaderCompileOptions.spirv15()));
 
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
@@ -266,12 +276,17 @@ final class SlangCommonLibraryContractTest {
     void reportsBuildTagAndThrowsOnInvalidSlangSource() {
         assertFalse(compiler.compilerVersionTag().isBlank());
 
-        ShaderCompilationException ex = assertThrows(
-                ShaderCompilationException.class,
-                () -> compiler.compile(CompileRequest.inline(
-                        "broken_probe", "module broken_probe; [shader(\"compute\")] void main() { syntax error here; }", "main", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15())
-                )
-        );
+        ShaderCompilationException ex =
+                assertThrows(
+                        ShaderCompilationException.class,
+                        () ->
+                                compiler.compile(
+                                        CompileRequest.inline(
+                                                "broken_probe",
+                                                "module broken_probe; [shader(\"compute\")] void main() { syntax error here; }",
+                                                "main",
+                                                ShaderStage.COMPUTE,
+                                                ShaderCompileOptions.spirv15())));
         assertTrue(ex.getMessage().contains("broken_probe"));
     }
 }

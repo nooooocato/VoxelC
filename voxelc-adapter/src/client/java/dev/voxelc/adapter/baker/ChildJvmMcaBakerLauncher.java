@@ -1,9 +1,8 @@
 package dev.voxelc.adapter.baker;
 
 import dev.voxelc.adapter.storage.Lz4BlockCompressor;
-import dev.voxelc.lod.baker.HeadlessMcaBakerMain;
-
 import dev.voxelc.lod.VclodV5Codec;
+import dev.voxelc.lod.baker.HeadlessMcaBakerMain;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -30,7 +29,8 @@ import org.slf4j.LoggerFactory;
 public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("voxelc");
-    private static final Pattern JSON_STR = Pattern.compile("\"([a-zA-Z0-9_]+)\"\\s*:\\s*\"([^\"]*)\"");
+    private static final Pattern JSON_STR =
+            Pattern.compile("\"([a-zA-Z0-9_]+)\"\\s*:\\s*\"([^\"]*)\"");
     private static final Pattern JSON_INT = Pattern.compile("\"([a-zA-Z0-9_]+)\"\\s*:\\s*(-?\\d+)");
 
     /** Active execution mode for the current or most recent pre-bake session. */
@@ -54,8 +54,7 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
             int serverRenderDistanceChunks,
             boolean hasSkyLight,
             long expectedModsetHash,
-            boolean forceFallbackPauseOnly
-    ) {
+            boolean forceFallbackPauseOnly) {
         public LaunchRequest {
             Objects.requireNonNull(gameDir, "gameDir");
             Objects.requireNonNull(regionDir, "regionDir");
@@ -63,10 +62,14 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
             Objects.requireNonNull(inboxDir, "inboxDir");
             Objects.requireNonNull(workStateDir, "workStateDir");
             threads = Math.clamp(threads, 1, HeadlessMcaBakerMain.MAX_THREADS);
-            maxRadiusChunks = Math.clamp(maxRadiusChunks, 16, VclodV5Codec.MAX_PYRAMID_DISK_RADIUS_CHUNKS);
+            maxRadiusChunks =
+                    Math.clamp(maxRadiusChunks, 16, VclodV5Codec.MAX_PYRAMID_DISK_RADIUS_CHUNKS);
         }
 
-        /** Active open-region skip radius ({@code serverRd + 4}, or {@code -1} when offline/world-select). */
+        /**
+         * Active open-region skip radius ({@code serverRd + 4}, or {@code -1} when
+         * offline/world-select).
+         */
         public int activeSkipRadiusChunks() {
             return serverRenderDistanceChunks > 0 ? (serverRenderDistanceChunks + 4) : -1;
         }
@@ -85,13 +88,14 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
             int skippedLegacyChunks,
             int skippedCorruptChunks,
             int writtenInboxFiles,
-            String lastError
-    ) {
-        public static final LauncherStatus IDLE = new LauncherStatus(
-                WorkerMode.IDLE, "IDLE", false, 0, 0, 0, 0, 0, 0, 0, 0, "");
+            String lastError) {
+        public static final LauncherStatus IDLE =
+                new LauncherStatus(WorkerMode.IDLE, "IDLE", false, 0, 0, 0, 0, 0, 0, 0, 0, "");
 
         public float progressFraction() {
-            return totalRegions > 0 ? Math.clamp((float) completedRegions / (float) totalRegions, 0.0f, 1.0f) : 0.0f;
+            return totalRegions > 0
+                    ? Math.clamp((float) completedRegions / (float) totalRegions, 0.0f, 1.0f)
+                    : 0.0f;
         }
     }
 
@@ -103,7 +107,8 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
     private volatile Path activeProgressFile;
     private volatile Path activeCancelFile;
     private final AtomicBoolean fallbackCancelled = new AtomicBoolean(false);
-    private final AtomicReference<HeadlessMcaBakerMain.BakeProgressSnapshot> fallbackSnapshot = new AtomicReference<>();
+    private final AtomicReference<HeadlessMcaBakerMain.BakeProgressSnapshot> fallbackSnapshot =
+            new AtomicReference<>();
     private volatile String lastError = "";
     private volatile int configuredThreads = HeadlessMcaBakerMain.DEFAULT_THREADS;
 
@@ -136,7 +141,10 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
         return ft != null && ft.isAlive();
     }
 
-    /** Returns {@code true} if a pre-bake is currently running for a different world's work directory. */
+    /**
+     * Returns {@code true} if a pre-bake is currently running for a different world's work
+     * directory.
+     */
     public boolean isAnotherWorldRunning(Path targetWorkStateDir) {
         if (!isRunning()) {
             return false;
@@ -183,16 +191,21 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
                     Process proc = spawnChildJvm(req, progressFile, checkpointFile, cancelFile);
                     this.activeProcess = proc;
                     this.mode = WorkerMode.CHILD_JVM;
-                    LOGGER.info("VoxelC launched isolated child-JVM .mca baker (pid={}, threads={}, activeSkip={}).",
-                            proc.pid(), req.threads(), req.activeSkipRadiusChunks());
+                    LOGGER.info(
+                            "VoxelC launched isolated child-JVM .mca baker (pid={}, threads={}, activeSkip={}).",
+                            proc.pid(),
+                            req.threads(),
+                            req.activeSkipRadiusChunks());
                     return pollStatus();
                 } catch (SecurityException | IOException ex) {
-                    LOGGER.warn("VoxelC child-JVM launch restricted ({}); falling back to 1-thread pause-only baker.",
+                    LOGGER.warn(
+                            "VoxelC child-JVM launch restricted ({}); falling back to 1-thread pause-only baker.",
                             ex.getMessage());
                     this.lastError = "Subprocess blocked -> 1-thread pause-only fallback";
                 }
             }
-            startFallbackPauseOnlyWorker(req, progressFile, checkpointFile, cancelFile, gamePausedSupplier);
+            startFallbackPauseOnlyWorker(
+                    req, progressFile, checkpointFile, cancelFile, gamePausedSupplier);
             return pollStatus();
         }
     }
@@ -212,7 +225,8 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
             Process p = this.activeProcess;
             if (p != null && p.isAlive()) {
                 try {
-                    // Allow bounded graceful exit after writing cancel.flag so child flushes CANCELLED state cleanly.
+                    // Allow bounded graceful exit after writing cancel.flag so child flushes
+                    // CANCELLED state cleanly.
                     if (!p.waitFor(400L, TimeUnit.MILLISECONDS)) {
                         p.destroy();
                     }
@@ -250,15 +264,23 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
             return LauncherStatus.IDLE;
         }
         return new LauncherStatus(
-                WorkerMode.IDLE, snap.state(), false,
-                snap.totalRegions(), snap.completedRegions(),
-                snap.skippedActiveRegions(), snap.skippedResumedRegions(),
-                snap.decodedChunks(), snap.skippedLegacyChunks(),
-                snap.skippedCorruptChunks(), snap.writtenInboxFiles(),
+                WorkerMode.IDLE,
+                snap.state(),
+                false,
+                snap.totalRegions(),
+                snap.completedRegions(),
+                snap.skippedActiveRegions(),
+                snap.skippedResumedRegions(),
+                snap.decodedChunks(),
+                snap.skippedLegacyChunks(),
+                snap.skippedCorruptChunks(),
+                snap.writtenInboxFiles(),
                 "");
     }
 
-    /** Polls live progress from the child JVM's atomic {@code progress.json} or fallback snapshot. */
+    /**
+     * Polls live progress from the child JVM's atomic {@code progress.json} or fallback snapshot.
+     */
     public LauncherStatus pollStatus() {
         boolean running = isRunning();
         WorkerMode curMode = this.mode;
@@ -271,42 +293,58 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
         }
         if (snap == null) {
             return new LauncherStatus(
-                    curMode, running ? "STARTING" : (lastError.isEmpty() ? "IDLE" : "FAILED"),
-                    running, 0, 0, 0, 0, 0, 0, 0, 0, lastError);
+                    curMode,
+                    running ? "STARTING" : (lastError.isEmpty() ? "IDLE" : "FAILED"),
+                    running,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    lastError);
         }
         String state = running ? "RUNNING" : snap.state();
         return new LauncherStatus(
-                curMode, state, running,
-                snap.totalRegions(), snap.completedRegions(),
-                snap.skippedActiveRegions(), snap.skippedResumedRegions(),
-                snap.decodedChunks(), snap.skippedLegacyChunks(),
-                snap.skippedCorruptChunks(), snap.writtenInboxFiles(),
+                curMode,
+                state,
+                running,
+                snap.totalRegions(),
+                snap.completedRegions(),
+                snap.skippedActiveRegions(),
+                snap.skippedResumedRegions(),
+                snap.decodedChunks(),
+                snap.skippedLegacyChunks(),
+                snap.skippedCorruptChunks(),
+                snap.writtenInboxFiles(),
                 lastError);
     }
 
     /**
-     * Resolves an offline world's center chunk {@code [cx, cz]} from {@code level.dat}
-     * ({@code Data.Player.Pos}, {@code Data.spawn.pos}, or {@code Data.SpawnX/SpawnZ}), falling back
+     * Resolves an offline world's center chunk {@code [cx, cz]} from {@code level.dat} ({@code
+     * Data.Player.Pos}, {@code Data.spawn.pos}, or {@code Data.SpawnX/SpawnZ}), falling back
      * cleanly to {@code [0, 0]} when unavailable or unreadable.
      */
     public static int[] resolveOfflineWorldCenterChunk(Path worldRoot) {
         if (worldRoot == null) {
-            return new int[]{0, 0};
+            return new int[] {0, 0};
         }
         Path levelDat = worldRoot.resolve("level.dat");
         if (!Files.isRegularFile(levelDat)) {
-            return new int[]{0, 0};
+            return new int[] {0, 0};
         }
         try (var gz = new GZIPInputStream(Files.newInputStream(levelDat));
-             var dis = new DataInputStream(gz)) {
+                var dis = new DataInputStream(gz)) {
             int rootType = dis.readUnsignedByte();
             if (rootType != 10) {
-                return new int[]{0, 0};
+                return new int[] {0, 0};
             }
             skipUtf(dis);
             return readLevelDatRoot(dis);
         } catch (IOException _) {
-            return new int[]{0, 0};
+            return new int[] {0, 0};
         }
     }
 
@@ -314,7 +352,7 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
         while (true) {
             int type = dis.readUnsignedByte();
             if (type == 0) {
-                return new int[]{0, 0};
+                return new int[] {0, 0};
             }
             String name = dis.readUTF();
             if (type == 10 && "Data".equals(name)) {
@@ -360,9 +398,11 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
             }
         }
         if (hasPlayer) {
-            return new int[]{playerCx, playerCz};
+            return new int[] {playerCx, playerCz};
         }
-        return hasSpawn ? new int[]{Math.floorDiv(spawnX, 16), Math.floorDiv(spawnZ, 16)} : new int[]{0, 0};
+        return hasSpawn
+                ? new int[] {Math.floorDiv(spawnX, 16), Math.floorDiv(spawnZ, 16)}
+                : new int[] {0, 0};
     }
 
     private static int[] readSpawnPosCompound(DataInputStream dis) throws IOException {
@@ -382,7 +422,7 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
                     for (int i = 3; i < len; i++) {
                         dis.readInt();
                     }
-                    result = new int[]{x, z};
+                    result = new int[] {x, z};
                 } else {
                     for (int i = 0; i < len; i++) {
                         dis.readInt();
@@ -412,7 +452,11 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
                     for (int i = 3; i < len; i++) {
                         dis.readDouble();
                     }
-                    result = new int[]{Math.floorDiv((int) Math.floor(x), 16), Math.floorDiv((int) Math.floor(z), 16)};
+                    result =
+                            new int[] {
+                                Math.floorDiv((int) Math.floor(x), 16),
+                                Math.floorDiv((int) Math.floor(z), 16)
+                            };
                 } else {
                     for (int i = 0; i < len; i++) {
                         skipNbtPayload(dis, elemType, 1);
@@ -429,7 +473,8 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
         dis.skipNBytes(len);
     }
 
-    private static void skipNbtPayload(DataInputStream dis, int type, int depth) throws IOException {
+    private static void skipNbtPayload(DataInputStream dis, int type, int depth)
+            throws IOException {
         if (depth > 32) {
             throw new IOException("NBT nesting depth exceeded");
         }
@@ -463,7 +508,10 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
         }
     }
 
-    /** Builds the exact child-JVM command line ({@code -Xmx2G -XX:+UseParallelGC}) for tests &amp; launch. */
+    /**
+     * Builds the exact child-JVM command line ({@code -Xmx2G -XX:+UseParallelGC}) for tests &amp;
+     * launch.
+     */
     public static List<String> buildChildCommand(
             String javaExecutable,
             String standaloneClasspath,
@@ -516,17 +564,29 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
     }
 
     private Process spawnChildJvm(
-            LaunchRequest req, Path progressFile, Path checkpointFile, Path cancelFile) throws IOException {
-        String javaExe = ProcessHandle.current().info().command()
-                .orElseThrow(() -> new IOException("Unable to resolve current JVM executable"));
+            LaunchRequest req, Path progressFile, Path checkpointFile, Path cancelFile)
+            throws IOException {
+        String javaExe =
+                ProcessHandle.current()
+                        .info()
+                        .command()
+                        .orElseThrow(
+                                () -> new IOException("Unable to resolve current JVM executable"));
         Path bakerDir = req.gameDir().resolve("voxelc").resolve("baker");
-        BakerClasspathExtractor.ResolvedClasspath cp = BakerClasspathExtractor.resolveStandaloneClasspath(bakerDir);
+        BakerClasspathExtractor.ResolvedClasspath cp =
+                BakerClasspathExtractor.resolveStandaloneClasspath(bakerDir);
         if (cp.classpathString().isBlank()) {
             throw new IOException("Resolved standalone baker classpath is empty");
         }
-        List<String> cmd = buildChildCommand(
-                javaExe, cp.classpathString(), req, progressFile, checkpointFile, cancelFile,
-                ProcessHandle.current().pid());
+        List<String> cmd =
+                buildChildCommand(
+                        javaExe,
+                        cp.classpathString(),
+                        req,
+                        progressFile,
+                        checkpointFile,
+                        cancelFile,
+                        ProcessHandle.current().pid());
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.directory(req.gameDir().toFile());
         pb.redirectErrorStream(true);
@@ -544,24 +604,44 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
         this.mode = WorkerMode.FALLBACK_PAUSE_ONLY;
         this.fallbackCancelled.set(false);
         this.fallbackSnapshot.set(null);
-        HeadlessMcaBakerMain.BakeJobConfig cfg = new HeadlessMcaBakerMain.BakeJobConfig(
-                req.regionDir(), req.dictionaryFile(), req.inboxDir(),
-                progressFile, checkpointFile, cancelFile,
-                0L, 1, req.centerChunkX(), req.centerChunkZ(),
-                req.maxRadiusChunks(), req.activeSkipRadiusChunks(),
-                req.hasSkyLight(), VclodV5Codec.CURRENT_GEOMETRY_EPOCH, req.expectedModsetHash());
-        BooleanSupplier pauseOrCancel = () -> fallbackCancelled.get()
-                || (gamePausedSupplier != null && !gamePausedSupplier.getAsBoolean());
-        Thread worker = new Thread(() -> {
-            try {
-                HeadlessMcaBakerMain.BakeProgressSnapshot end =
-                        HeadlessMcaBakerMain.bakeRegions(
-                                cfg, Lz4BlockCompressor.hc6(), pauseOrCancel, fallbackSnapshot::set);
-                fallbackSnapshot.set(end);
-            } catch (IOException ex) {
-                this.lastError = "Pause-fallback baker failed: " + ex.getMessage();
-            }
-        }, "voxelc-mca-baker-pause-fallback");
+        HeadlessMcaBakerMain.BakeJobConfig cfg =
+                new HeadlessMcaBakerMain.BakeJobConfig(
+                        req.regionDir(),
+                        req.dictionaryFile(),
+                        req.inboxDir(),
+                        progressFile,
+                        checkpointFile,
+                        cancelFile,
+                        0L,
+                        1,
+                        req.centerChunkX(),
+                        req.centerChunkZ(),
+                        req.maxRadiusChunks(),
+                        req.activeSkipRadiusChunks(),
+                        req.hasSkyLight(),
+                        VclodV5Codec.CURRENT_GEOMETRY_EPOCH,
+                        req.expectedModsetHash());
+        BooleanSupplier pauseOrCancel =
+                () ->
+                        fallbackCancelled.get()
+                                || (gamePausedSupplier != null
+                                        && !gamePausedSupplier.getAsBoolean());
+        Thread worker =
+                new Thread(
+                        () -> {
+                            try {
+                                HeadlessMcaBakerMain.BakeProgressSnapshot end =
+                                        HeadlessMcaBakerMain.bakeRegions(
+                                                cfg,
+                                                Lz4BlockCompressor.hc6(),
+                                                pauseOrCancel,
+                                                fallbackSnapshot::set);
+                                fallbackSnapshot.set(end);
+                            } catch (IOException ex) {
+                                this.lastError = "Pause-fallback baker failed: " + ex.getMessage();
+                            }
+                        },
+                        "voxelc-mca-baker-pause-fallback");
         worker.setDaemon(true);
         worker.setPriority(Thread.MIN_PRIORITY);
         this.fallbackThread = worker;

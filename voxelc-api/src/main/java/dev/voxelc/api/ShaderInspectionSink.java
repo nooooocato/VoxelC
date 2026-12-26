@@ -7,15 +7,14 @@ package dev.voxelc.api;
 public interface ShaderInspectionSink {
 
     /** Zero-allocation no-op sink used when {@code voxelc-agent} is detached. */
-    ShaderInspectionSink NO_OP = new ShaderInspectionSink() {
-        @Override
-        public void publishReport(PipelineExecutableReport report) {
-        }
+    ShaderInspectionSink NO_OP =
+            new ShaderInspectionSink() {
+                @Override
+                public void publishReport(PipelineExecutableReport report) {}
 
-        @Override
-        public void clearReports() {
-        }
-    };
+                @Override
+                public void clearReports() {}
+            };
 
     /**
      * Publishes a captured pipeline executable report.
@@ -24,17 +23,13 @@ public interface ShaderInspectionSink {
      */
     void publishReport(PipelineExecutableReport report);
 
-    /**
-     * Clears previously published reports (e.g., before a full shader hot-reload).
-     */
-    default void clearReports() {
-    }
+    /** Clears previously published reports (e.g., before a full shader hot-reload). */
+    default void clearReports() {}
 
     /**
      * Publishes the effective compute pipeline compile configuration for observability parity.
      *
      * @param config resolved compile configuration
      */
-    default void publishCompileConfig(PipelineCompileConfig config) {
-    }
+    default void publishCompileConfig(PipelineCompileConfig config) {}
 }

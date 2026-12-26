@@ -1,20 +1,16 @@
 package dev.voxelc.core.vulkan.runtime;
 
 import dev.voxelc.core.hardware.BackendProfile;
-
 import java.util.Objects;
 
 /**
- * Immutable bundle of initialization-time backend strategies assembled once from a
- * {@link BackendProfile} and passed into {@link VulkanFrameExecutor#recordFrame}.
+ * Immutable bundle of initialization-time backend strategies assembled once from a {@link
+ * BackendProfile} and passed into {@link VulkanFrameExecutor#recordFrame}.
  *
- * @param profile     active discrete backend profile
+ * @param profile active discrete backend profile
  * @param hiZStrategy Hi-Z sampling strategy
  */
-public record BackendStrategyBundle(
-        BackendProfile profile,
-        HiZSamplingStrategy hiZStrategy
-) {
+public record BackendStrategyBundle(BackendProfile profile, HiZSamplingStrategy hiZStrategy) {
 
     /** Golden reference strategy bundle for {@link BackendProfile#BASELINE_SSBO}. */
     public static final BackendStrategyBundle BASELINE = assemble(BackendProfile.BASELINE_SSBO);
@@ -32,9 +28,6 @@ public record BackendStrategyBundle(
      */
     public static BackendStrategyBundle assemble(BackendProfile profile) {
         Objects.requireNonNull(profile, "profile");
-        return new BackendStrategyBundle(
-                profile,
-                HiZSamplingStrategy.forProfile(profile)
-        );
+        return new BackendStrategyBundle(profile, HiZSamplingStrategy.forProfile(profile));
     }
 }

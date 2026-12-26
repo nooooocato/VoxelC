@@ -29,10 +29,10 @@ import java.util.function.ToIntFunction;
  * Thin {@code :voxelc-adapter} implementation of {@code C-0}'s {@link HorizonArenaPort} translating
  * {@code L-1a}'s {@link CutSetDelta} directly onto {@code 1C}'s tiered {@link VmaRegionArena} APIs.
  *
- * <p>Strictly enforces canonical delta order ({@code unhideKeys -> retireKeys -> uploads -> hideKeys})
- * so Frame-1 bootstrap deltas and coarsen/refinement transitions stay atomic and order-consistent,
- * stamping {@code PackedNodeKey[56:55]} {@link ResidencyTier} on every upload while keeping
- * {@code L0_LIVE} arena state completely isolated.
+ * <p>Strictly enforces canonical delta order ({@code unhideKeys -> retireKeys -> uploads ->
+ * hideKeys}) so Frame-1 bootstrap deltas and coarsen/refinement transitions stay atomic and
+ * order-consistent, stamping {@code PackedNodeKey[56:55]} {@link ResidencyTier} on every upload
+ * while keeping {@code L0_LIVE} arena state completely isolated.
  */
 public final class AdapterHorizonArenaPort implements HorizonArenaPort {
 
@@ -56,8 +56,7 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
     private final ToIntFunction<VmaRegionArena.SectionKey> camChebyshevDist =
             k -> Math.max(Math.abs(k.sx() - camCx), Math.abs(k.sz() - camCz));
 
-    public AdapterHorizonArenaPort() {
-    }
+    public AdapterHorizonArenaPort() {}
 
     public AdapterHorizonArenaPort(VmaRegionArena arena, VclodPyramidDataSource dataSource) {
         this.arena = arena;
@@ -69,18 +68,26 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
         this.arena = arena;
     }
 
-    /** Binds the active {@link VclodPyramidDataSource} supplying RAM-resident {@code .vclod5} payloads. */
+    /**
+     * Binds the active {@link VclodPyramidDataSource} supplying RAM-resident {@code .vclod5}
+     * payloads.
+     */
     public void bindDataSource(VclodPyramidDataSource dataSource) {
         this.dataSource = dataSource;
     }
 
-    /** Updates camera chunk coordinates used for eviction-distance hints on newly uploaded payloads. */
+    /**
+     * Updates camera chunk coordinates used for eviction-distance hints on newly uploaded payloads.
+     */
     public void updateCameraChunk(int camCx, int camCz) {
         this.camCx = camCx;
         this.camCz = camCz;
     }
 
-    /** Updates pending net-new inflight work (excluding COW replacements) for {@code P_admit} accounting. */
+    /**
+     * Updates pending net-new inflight work (excluding COW replacements) for {@code P_admit}
+     * accounting.
+     */
     public void updateNetNewInflight(long voxelQuads, long generalQuads, int sectionSlots) {
         this.netNewInflightVoxelQuads = Math.max(0L, voxelQuads);
         this.netNewInflightGeneralQuads = Math.max(0L, generalQuads);
@@ -113,11 +120,15 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
         }
         for (int i = 0; i < uploadCount; i++) {
             UploadTicket ticket = uploads.get(i);
-            SectionUploadPayload payload = buildPayloadForTicket(targetArena, ticket, delta.frameIndex());
+            SectionUploadPayload payload =
+                    buildPayloadForTicket(targetArena, ticket, delta.frameIndex());
             if (payload == null) {
-                // Transient RAM LRU miss or 0-quad empty packed entry is NOT a VRAM capacity failure;
-                // report exact per-upload outcome so NestedMonotoneResidencyController preserves/unhides
-                // forRefinement parents, retires partial siblings, and registers zero ghost ACTIVE entries.
+                // Transient RAM LRU miss or 0-quad empty packed entry is NOT a VRAM capacity
+                // failure;
+                // report exact per-upload outcome so NestedMonotoneResidencyController
+                // preserves/unhides
+                // forRefinement parents, retires partial siblings, and registers zero ghost ACTIVE
+                // entries.
                 uploadOutcomeScratch[i] = lastBuildMissOutcome;
                 continue;
             }
@@ -135,9 +146,11 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
         if (uploaded > 0) {
             double batchMs = Math.max(0.1, (System.nanoTime() - startNs) / 1_000_000.0);
             double perUploadMs = batchMs / uploaded;
-            compileTimeEmaMs = (1.0 - COMPILE_EMA_ALPHA) * compileTimeEmaMs + COMPILE_EMA_ALPHA * perUploadMs;
+            compileTimeEmaMs =
+                    (1.0 - COMPILE_EMA_ALPHA) * compileTimeEmaMs + COMPILE_EMA_ALPHA * perUploadMs;
         }
-        return new ApplyResult(uploaded, hidden, unhidden, retired, failedCap, uploadOutcomeScratch, uploadCount);
+        return new ApplyResult(
+                uploaded, hidden, unhidden, retired, failedCap, uploadOutcomeScratch, uploadCount);
     }
 
     @Override
@@ -208,7 +221,8 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
         MacroVoxelDownsampler.MaterialUvLookup uvLookup = diskCache.materialUvLookup();
         int shift = PackedNodeKey.nodeShift(canonical);
         if (shift == 0) {
-            VclodCodec.RegionEntry entry = source.findLod1EntryForUpload(canonical, ticket.fine1m());
+            VclodCodec.RegionEntry entry =
+                    source.findLod1EntryForUpload(canonical, ticket.fine1m());
             if (entry == null) {
                 lastBuildMissOutcome = ApplyResult.OUTCOME_MISSING_LRU;
                 return null;
@@ -217,30 +231,35 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
                 lastBuildMissOutcome = ApplyResult.OUTCOME_EMPTY_GEOMETRY;
                 return null;
             }
-            boolean fallbackStream0Glass = entry.macroCards16().length > 0
-                    && targetArena.generalPoolUtilizationPct() >= 85;
-            VclodCodec.RegionEntry uploadEntry = fallbackStream0Glass
-                    ? withStream0GlassFallback(entry)
-                    : entry;
+            boolean fallbackStream0Glass =
+                    entry.macroCards16().length > 0
+                            && targetArena.generalPoolUtilizationPct() >= 85;
+            VclodCodec.RegionEntry uploadEntry =
+                    fallbackStream0Glass ? withStream0GlassFallback(entry) : entry;
             boolean allowFine1m = ticket.fine1m() && uploadEntry.fine1m();
-            SectionPayloadPacker.packVclodEntryInto(uploadEntry, uvLookup, allowFine1m, packScratch);
+            SectionPayloadPacker.packVclodEntryInto(
+                    uploadEntry, uvLookup, allowFine1m, packScratch);
             if (packScratch.voxelQuadCount() <= 0 && packScratch.generalQuadCount() <= 0) {
-                lastBuildMissOutcome = fallbackStream0Glass
-                        ? ApplyResult.OUTCOME_EMPTY_SHED
-                        : ApplyResult.OUTCOME_EMPTY_GEOMETRY;
+                lastBuildMissOutcome =
+                        fallbackStream0Glass
+                                ? ApplyResult.OUTCOME_EMPTY_SHED
+                                : ApplyResult.OUTCOME_EMPTY_GEOMETRY;
                 return null;
             }
             return toUploadPayloadFromScratch(sx, sy, sz, 0, 1, tier, packScratch, frameIndex);
         }
 
-        boolean allowLod2P3 = BackgroundSectionPacker.shouldAllowLod2P3(
-                targetArena.generalPoolUtilizationPct(), 0L);
+        boolean allowLod2P3 =
+                BackgroundSectionPacker.shouldAllowLod2P3(
+                        targetArena.generalPoolUtilizationPct(), 0L);
         if (allowLod2P3) {
-            VclodSuperNodePageCache.PrepackedSuperNode pre = source.findPrepackedSuperNode(canonical);
+            VclodSuperNodePageCache.PrepackedSuperNode pre =
+                    source.findPrepackedSuperNode(canonical);
             if (pre != null) {
                 PackedSectionPayload packed = pre.packed();
                 if (packed.voxelQuadCount() > 0 || packed.generalQuadCount() > 0) {
-                    return toUploadPayload(sx, sy, sz, shift, shift, tier, packed, camCx, camCz, frameIndex);
+                    return toUploadPayload(
+                            sx, sy, sz, shift, shift, tier, packed, camCx, camCz, frameIndex);
                 }
                 lastBuildMissOutcome = ApplyResult.OUTCOME_EMPTY_GEOMETRY;
                 return null;
@@ -257,10 +276,12 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
         }
         SectionPayloadPacker.packSuperNodeEntryInto(entry, uvLookup, allowLod2P3, packScratch);
         if (packScratch.voxelQuadCount() <= 0 && packScratch.generalQuadCount() <= 0) {
-            lastBuildMissOutcome = (!allowLod2P3 && entry.packedVoxelQuads().length == 0
-                    && entry.macroCards16().length > 0)
-                    ? ApplyResult.OUTCOME_EMPTY_SHED
-                    : ApplyResult.OUTCOME_EMPTY_GEOMETRY;
+            lastBuildMissOutcome =
+                    (!allowLod2P3
+                                    && entry.packedVoxelQuads().length == 0
+                                    && entry.macroCards16().length > 0)
+                            ? ApplyResult.OUTCOME_EMPTY_SHED
+                            : ApplyResult.OUTCOME_EMPTY_GEOMETRY;
             return null;
         }
         return toUploadPayloadFromScratch(sx, sy, sz, shift, shift, tier, packScratch, frameIndex);
@@ -279,13 +300,15 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
         boolean foundCachedParent = false;
         for (int pShift = startShift; pShift <= PackedNodeKey.MAX_NODE_SHIFT; pShift++) {
             long parentCanonical = PackedNodeKey.fromSection(pShift, sx, sy, sz);
-            VclodV5Codec.PageNodeEntry parentEntry = source.findSuperNodeEntry(parentCanonical, false);
+            VclodV5Codec.PageNodeEntry parentEntry =
+                    source.findSuperNodeEntry(parentCanonical, false);
             if (parentEntry == null) {
                 continue;
             }
             foundCachedParent = true;
-            ClipDerivedChildBuilder.ClipDerivedChild child = ClipDerivedChildBuilder.buildFromParent(
-                    parentEntry, canonicalChildKey, ALL_HORIZONTAL_FACES_MASK);
+            ClipDerivedChildBuilder.ClipDerivedChild child =
+                    ClipDerivedChildBuilder.buildFromParent(
+                            parentEntry, canonicalChildKey, ALL_HORIZONTAL_FACES_MASK);
             if (child.voxelQuadCount() > 0) {
                 SectionPayloadPacker.packMacroVoxelQuadsInto(
                         child.retainedLodLevel(),
@@ -296,12 +319,20 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
                         child.fine1m(),
                         packScratch);
                 return toUploadPayloadFromScratch(
-                        sx, sy, sz, child.childNodeShift(), child.retainedLodLevel(), tier, packScratch, frameIndex);
+                        sx,
+                        sy,
+                        sz,
+                        child.childNodeShift(),
+                        child.retainedLodLevel(),
+                        tier,
+                        packScratch,
+                        frameIndex);
             }
         }
-        lastBuildMissOutcome = foundCachedParent
-                ? ApplyResult.OUTCOME_EMPTY_GEOMETRY
-                : ApplyResult.OUTCOME_MISSING_LRU;
+        lastBuildMissOutcome =
+                foundCachedParent
+                        ? ApplyResult.OUTCOME_EMPTY_GEOMETRY
+                        : ApplyResult.OUTCOME_MISSING_LRU;
         return null;
     }
 
@@ -336,8 +367,12 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
                 residencyTier);
     }
 
-    /** Packs a memory-only {@link ClipDerivedChildBuilder.ClipDerivedChild} preserving parent {@code cellShift}. */
-    public static PackedSectionPayload packClipDerivedChild(ClipDerivedChildBuilder.ClipDerivedChild child) {
+    /**
+     * Packs a memory-only {@link ClipDerivedChildBuilder.ClipDerivedChild} preserving parent {@code
+     * cellShift}.
+     */
+    public static PackedSectionPayload packClipDerivedChild(
+            ClipDerivedChildBuilder.ClipDerivedChild child) {
         Objects.requireNonNull(child, "child");
         return SectionPayloadPacker.packMacroVoxelQuads(
                 child.retainedLodLevel(),
@@ -348,7 +383,9 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
                 child.fine1m());
     }
 
-    /** Builds a tiered {@link SectionUploadPayload} for horizon uploads onto {@link VmaRegionArena}. */
+    /**
+     * Builds a tiered {@link SectionUploadPayload} for horizon uploads onto {@link VmaRegionArena}.
+     */
     public static SectionUploadPayload toUploadPayload(
             int sx,
             int sy,
@@ -362,9 +399,11 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
             long frameIndex) {
         ByteBuffer vqBuf = ByteBuffer.wrap(packed.voxelQuads()).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer gqBuf = ByteBuffer.wrap(packed.generalQuads()).order(ByteOrder.LITTLE_ENDIAN);
-        ByteBuffer bpBuf = packed.biomePaletteBytes() > 0
-                ? ByteBuffer.wrap(packed.biomePalette(), 0, packed.biomePaletteBytes()).order(ByteOrder.LITTLE_ENDIAN)
-                : null;
+        ByteBuffer bpBuf =
+                packed.biomePaletteBytes() > 0
+                        ? ByteBuffer.wrap(packed.biomePalette(), 0, packed.biomePaletteBytes())
+                                .order(ByteOrder.LITTLE_ENDIAN)
+                        : null;
         return SectionUploadPayload.builder(
                         new VmaRegionArena.SectionKey(sx, sy, sz),
                         frameIndex,
@@ -386,11 +425,19 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
     }
 
     private static VclodCodec.RegionEntry withStream0GlassFallback(VclodCodec.RegionEntry entry) {
-        int[] glassQuads = MacroCard16.synthesizeStream0GlassQuadsFromP0Cards(
-                entry.macroCards16(), entry.lodLevel() & 0xFF, entry.packedVoxelQuads());
+        int[] glassQuads =
+                MacroCard16.synthesizeStream0GlassQuadsFromP0Cards(
+                        entry.macroCards16(), entry.lodLevel() & 0xFF, entry.packedVoxelQuads());
         return new VclodCodec.RegionEntry(
-                entry.sectionKey(), entry.lodLevel(), entry.visibilityMask(), entry.uniformLight(),
-                glassQuads, entry.biomePalette(), new int[0], entry.octantFullOpaque8(),
-                entry.volumetricSidecar(), entry.fine1m());
+                entry.sectionKey(),
+                entry.lodLevel(),
+                entry.visibilityMask(),
+                entry.uniformLight(),
+                glassQuads,
+                entry.biomePalette(),
+                new int[0],
+                entry.octantFullOpaque8(),
+                entry.volumetricSidecar(),
+                entry.fine1m());
     }
 }

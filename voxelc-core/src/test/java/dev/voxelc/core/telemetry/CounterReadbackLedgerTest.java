@@ -1,16 +1,16 @@
 package dev.voxelc.core.telemetry;
 
-import dev.voxelc.api.DebugViewMode;
-import dev.voxelc.core.layout.GpuDiagnosticCountersLayout;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.voxelc.api.DebugViewMode;
+import dev.voxelc.core.layout.GpuDiagnosticCountersLayout;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import org.junit.jupiter.api.Test;
 
 class CounterReadbackLedgerTest {
 
@@ -20,7 +20,9 @@ class CounterReadbackLedgerTest {
 
         ByteBuffer[] ring = new ByteBuffer[CounterReadbackLedger.FRAMES_IN_FLIGHT];
         for (int i = 0; i < ring.length; i++) {
-            ring[i] = ByteBuffer.allocate(GpuDiagnosticCountersLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+            ring[i] =
+                    ByteBuffer.allocate(GpuDiagnosticCountersLayout.BYTE_SIZE)
+                            .order(ByteOrder.LITTLE_ENDIAN);
             GpuDiagnosticCountersLayout.writeClearInitialState(ring[i], 0);
         }
 
@@ -39,7 +41,9 @@ class CounterReadbackLedgerTest {
         ring[2].putInt(GpuDiagnosticCountersLayout.IDX_VISIBLE_SECTIONS * 4, 10);
 
         // Before frame 3, readback is unavailable
-        assertEquals(CounterReadbackLedger.ReadbackResult.UNAVAILABLE, ledger.readback(2L, slot -> ring[slot]));
+        assertEquals(
+                CounterReadbackLedger.ReadbackResult.UNAVAILABLE,
+                ledger.readback(2L, slot -> ring[slot]));
 
         // Frame 3 reads Frame 0 (slot 0)
         CounterReadbackLedger.ReadbackResult res0 = ledger.readback(3L, slot -> ring[slot]);
@@ -58,7 +62,8 @@ class CounterReadbackLedgerTest {
         assertFalse(res1.rasterCountersAvailable());
         assertNull(res1.counters());
 
-        // Frame 5 reads Frame 2 (active, but raster did not run -> occupancy counters [15..19] unavailable)
+        // Frame 5 reads Frame 2 (active, but raster did not run -> occupancy counters [15..19]
+        // unavailable)
         CounterReadbackLedger.ReadbackResult res2 = ledger.readback(5L, slot -> ring[slot]);
         assertTrue(res2.activeFrame());
         assertFalse(res2.rasterCountersAvailable());

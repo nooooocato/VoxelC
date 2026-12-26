@@ -4,9 +4,7 @@ import com.mojang.renderpearl.api.pipeline.ShaderSource;
 import com.mojang.renderpearl.api.pipeline.ShaderType;
 import net.minecraft.resources.Identifier;
 
-/**
- * In-memory Renderpearl {@link ShaderSource} feeding precompiled resolve GLSL 460 sources.
- */
+/** In-memory Renderpearl {@link ShaderSource} feeding precompiled resolve GLSL 460 sources. */
 record RenderpearlResolveShaderSource(
         Identifier vertexId,
         Identifier fragOverlayId,
@@ -15,8 +13,8 @@ record RenderpearlResolveShaderSource(
         String vertexGlsl,
         String overlayFragGlsl,
         String depthFragGlsl,
-        String diffFragGlsl
-) implements ShaderSource {
+        String diffFragGlsl)
+        implements ShaderSource {
 
     @Override
     public String getShader(Identifier id, ShaderType type) {
@@ -43,6 +41,5 @@ record RenderpearlResolveShaderSource(
     }
 
     @Override
-    public void close() {
-    }
+    public void close() {}
 }

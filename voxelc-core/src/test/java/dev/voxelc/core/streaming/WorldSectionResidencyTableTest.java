@@ -16,8 +16,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * Red-to-Green unit and concurrency tests for {@link WorldSectionResidencyTable},
- * {@link SectionSourceKind}, {@link MpscSectionDropRing}, and {@link WorldStreamingScheduler}.
+ * Red-to-Green unit and concurrency tests for {@link WorldSectionResidencyTable}, {@link
+ * SectionSourceKind}, {@link MpscSectionDropRing}, and {@link WorldStreamingScheduler}.
  */
 final class WorldSectionResidencyTableTest {
 
@@ -51,7 +51,8 @@ final class WorldSectionResidencyTableTest {
                     table.onVclodHit(key, (byte) 1, 200L + step);
                     if (before == SectionSourceKind.LIVE_WORLD
                             && table.residentLod(key) == 0
-                            && table.hasGpuPresence(key, WorldSectionResidencyTable.GPU_LIVE_SLOTS)) {
+                            && table.hasGpuPresence(
+                                    key, WorldSectionResidencyTable.GPU_LIVE_SLOTS)) {
                         assertEquals(
                                 SectionSourceKind.LIVE_WORLD,
                                 table.sourceAuthority(key),
@@ -66,7 +67,9 @@ final class WorldSectionResidencyTableTest {
                 case 4 -> {
                     byte lod = liveLoaded[idx] ? (byte) 0 : (byte) 1;
                     SectionSourceKind src =
-                            liveLoaded[idx] ? SectionSourceKind.LIVE_WORLD : SectionSourceKind.VCLOD_CACHE;
+                            liveLoaded[idx]
+                                    ? SectionSourceKind.LIVE_WORLD
+                                    : SectionSourceKind.VCLOD_CACHE;
                     long gen = table.generation(key);
                     table.markDispatched(key, lod, src);
                     table.onGpuCommit(
@@ -92,7 +95,8 @@ final class WorldSectionResidencyTableTest {
                 assertTrue(
                         table.state(keys[i]) == WorldSectionResidencyTable.State.DIRTY
                                 || table.state(keys[i]) == WorldSectionResidencyTable.State.READY
-                                || table.state(keys[i]) == WorldSectionResidencyTable.State.DISPATCHED,
+                                || table.state(keys[i])
+                                        == WorldSectionResidencyTable.State.DISPATCHED,
                         "Live section must not be stranded in EVICTED/UNKNOWN");
             }
         }
@@ -114,14 +118,15 @@ final class WorldSectionResidencyTableTest {
                 (byte) 0x0F,
                 WorldSectionResidencyTable.GPU_LIVE_SLOTS);
 
-        long[] neighbors = new long[] {
-            PackedNodeKey.neighbor(center, 1, 0, 0),
-            PackedNodeKey.neighbor(center, -1, 0, 0),
-            PackedNodeKey.neighbor(center, 0, 1, 0),
-            PackedNodeKey.neighbor(center, 0, -1, 0),
-            PackedNodeKey.neighbor(center, 0, 0, 1),
-            PackedNodeKey.neighbor(center, 0, 0, -1)
-        };
+        long[] neighbors =
+                new long[] {
+                    PackedNodeKey.neighbor(center, 1, 0, 0),
+                    PackedNodeKey.neighbor(center, -1, 0, 0),
+                    PackedNodeKey.neighbor(center, 0, 1, 0),
+                    PackedNodeKey.neighbor(center, 0, -1, 0),
+                    PackedNodeKey.neighbor(center, 0, 0, 1),
+                    PackedNodeKey.neighbor(center, 0, 0, -1)
+                };
         for (long n : neighbors) {
             // Unbaked neighbors read conservatively open (0x00).
             assertEquals((byte) 0x00, table.readNeighborOctantFullOpaque8(n));
@@ -195,7 +200,10 @@ final class WorldSectionResidencyTableTest {
                         byte mask = (byte) ((iter & 1) == 0 ? 0xFF : 0x0F);
                         ring.offerOctantOpaque(keys[idx], epoch, gens[idx], mask);
                         byte observed = table.readNeighborOctantFullOpaque8(keys[idx]);
-                        assertTrue(observed == 0x00 || observed == (byte) 0xFF || observed == (byte) 0x0F);
+                        assertTrue(
+                                observed == 0x00
+                                        || observed == (byte) 0xFF
+                                        || observed == (byte) 0x0F);
                     }
                 } catch (Throwable t) {
                     failure.compareAndSet(null, t);

@@ -82,8 +82,11 @@ final class PrimitiveLongHashSet {
     boolean add(long key) {
         if (!tableActive) {
             int n = size;
-            if (n > 0 && (key == k0
-                    || (n > 1 && (key == k1 || (n > 2 && (key == k2 || (n > 3 && key == k3))))))) {
+            if (n > 0
+                    && (key == k0
+                            || (n > 1
+                                    && (key == k1
+                                            || (n > 2 && (key == k2 || (n > 3 && key == k3))))))) {
                 return false;
             }
             if (n < 4) {
@@ -170,12 +173,13 @@ final class PrimitiveLongHashSet {
                 return false;
             }
             int lastIdx = n - 1;
-            long lastVal = switch (lastIdx) {
-                case 0 -> k0;
-                case 1 -> k1;
-                case 2 -> k2;
-                default -> k3;
-            };
+            long lastVal =
+                    switch (lastIdx) {
+                        case 0 -> k0;
+                        case 1 -> k1;
+                        case 2 -> k2;
+                        default -> k3;
+                    };
             if (found != lastIdx) {
                 switch (found) {
                     case 0 -> k0 = lastVal;
@@ -261,7 +265,9 @@ final class PrimitiveLongHashSet {
         size = 0;
     }
 
-    /** Clears all entries and drops oversized backing tables if a spike previously grew the table. */
+    /**
+     * Clears all entries and drops oversized backing tables if a spike previously grew the table.
+     */
     void clearAndTrim(int maxRetainedCapacity) {
         int targetCap = capacityFor(Math.max(4, maxRetainedCapacity >>> 1));
         if (keys != null && keys.length > targetCap) {
@@ -347,7 +353,10 @@ final class PrimitiveLongHashSet {
         this.threshold = newCap >>> 1;
     }
 
-    /** Package-private diagnostic returning worst-case linear-probe displacement in the active hash table. */
+    /**
+     * Package-private diagnostic returning worst-case linear-probe displacement in the active hash
+     * table.
+     */
     int maxProbeDistance() {
         if (!tableActive || keys == null) {
             return 0;
@@ -371,7 +380,9 @@ final class PrimitiveLongHashSet {
         return Math.max(8, Integer.highestOneBit(needed - 1) << 1);
     }
 
-    /** Bijective SplitMix64 finalizer eliminating linear-probe clustering on packed spatial keys. */
+    /**
+     * Bijective SplitMix64 finalizer eliminating linear-probe clustering on packed spatial keys.
+     */
     static int mix(long key) {
         long h = key;
         h ^= (h >>> 30);

@@ -1,13 +1,12 @@
 package dev.voxelc.core.layout;
 
 import dev.voxelc.schema.layout.LayoutBuffers;
-
 import java.nio.ByteBuffer;
 import java.util.Objects;
 
 /**
- * Compact {@code RasterQuad} (64 bytes = 4 x float4, 16-byte aligned, {@code std430})
- * binary layout matching FR-3.
+ * Compact {@code RasterQuad} (64 bytes = 4 x float4, 16-byte aligned, {@code std430}) binary layout
+ * matching FR-3.
  */
 public final class RasterQuadLayout {
 
@@ -16,24 +15,38 @@ public final class RasterQuadLayout {
 
     /** Size in bytes of one compact {@code RasterQuad} struct. */
     public static final int BYTE_SIZE = 64;
+
     /** Alignment in bytes of {@code RasterQuad}. */
     public static final int ALIGNMENT = 16;
 
     /** Offset of {@code float3 invH_row0} (12B). */
     public static final int OFFSET_INV_H_ROW0 = 0;
+
     /** Offset of {@code uint primId} (4B). */
     public static final int OFFSET_PRIM_ID = 12;
+
     /** Offset of {@code float3 invH_row1} (12B). */
     public static final int OFFSET_INV_H_ROW1 = 16;
-    /** Offset of {@code uint rasterFlags} (4B: {@code [1:0]} renderLayer, {@code [2]} isTriangle, {@code [31:3]} materialId). */
+
+    /**
+     * Offset of {@code uint rasterFlags} (4B: {@code [1:0]} renderLayer, {@code [2]} isTriangle,
+     * {@code [31:3]} materialId).
+     */
     public static final int OFFSET_RASTER_FLAGS = 28;
+
     /** Offset of {@code float3 invH_row2} (12B). */
     public static final int OFFSET_INV_H_ROW2 = 32;
+
     /** Offset of {@code float maxNdcZ} (4B). */
     public static final int OFFSET_MAX_NDC_Z = 44;
+
     /** Offset of {@code float3 depthPlane} (12B). */
     public static final int OFFSET_DEPTH_PLANE = 48;
-    /** Offset of {@code uint edgeCornerBits} (4B: {@code [9:0]} edge corner bits, {@code [31:24]} payloadHi8). */
+
+    /**
+     * Offset of {@code uint edgeCornerBits} (4B: {@code [9:0]} edge corner bits, {@code [31:24]}
+     * payloadHi8).
+     */
     public static final int OFFSET_EDGE_CORNER_BITS = 60;
 
     /** Flag bit 2 within {@code rasterFlags}: primitive is a 3-vertex triangle. */
@@ -41,40 +54,46 @@ public final class RasterQuadLayout {
 
     private static final int MAX_RASTER_MATERIAL_ID = 0x1FFF_FFFF;
 
-    private RasterQuadLayout() {
-    }
+    private RasterQuadLayout() {}
 
     /**
      * Immutable CPU mirror of the 64-byte compact {@code RasterQuad} GPU struct.
      *
-     * @param invH00         {@code invH_row0.x}
-     * @param invH01         {@code invH_row0.y}
-     * @param invH02         {@code invH_row0.z}
-     * @param primId         32-bit {@link PrimId}
-     * @param invH10         {@code invH_row1.x}
-     * @param invH11         {@code invH_row1.y}
-     * @param invH12         {@code invH_row1.z}
-     * @param rasterFlags    packed {@code renderLayer}, {@code isTriangle}, and 29-bit {@code materialId}
-     * @param invH20         {@code invH_row2.x}
-     * @param invH21         {@code invH_row2.y}
-     * @param invH22         {@code invH_row2.z}
-     * @param maxNdcZ        conservative maximum Reversed-Z over clipped vertices
-     * @param depthPlaneX    {@code depthPlane.x}
-     * @param depthPlaneY    {@code depthPlane.y}
-     * @param depthPlaneZ    {@code depthPlane.z}
+     * @param invH00 {@code invH_row0.x}
+     * @param invH01 {@code invH_row0.y}
+     * @param invH02 {@code invH_row0.z}
+     * @param primId 32-bit {@link PrimId}
+     * @param invH10 {@code invH_row1.x}
+     * @param invH11 {@code invH_row1.y}
+     * @param invH12 {@code invH_row1.z}
+     * @param rasterFlags packed {@code renderLayer}, {@code isTriangle}, and 29-bit {@code
+     *     materialId}
+     * @param invH20 {@code invH_row2.x}
+     * @param invH21 {@code invH_row2.y}
+     * @param invH22 {@code invH_row2.z}
+     * @param maxNdcZ conservative maximum Reversed-Z over clipped vertices
+     * @param depthPlaneX {@code depthPlane.x}
+     * @param depthPlaneY {@code depthPlane.y}
+     * @param depthPlaneZ {@code depthPlane.z}
      * @param edgeCornerBits {@code [9:0]} packed 2-bit corner bits for edges {@code 0..4}
      */
     public record RasterQuad(
-            float invH00, float invH01, float invH02,
+            float invH00,
+            float invH01,
+            float invH02,
             int primId,
-            float invH10, float invH11, float invH12,
+            float invH10,
+            float invH11,
+            float invH12,
             int rasterFlags,
-            float invH20, float invH21, float invH22,
+            float invH20,
+            float invH21,
+            float invH22,
             float maxNdcZ,
-            float depthPlaneX, float depthPlaneY, float depthPlaneZ,
-            int edgeCornerBits
-    ) {
-    }
+            float depthPlaneX,
+            float depthPlaneY,
+            float depthPlaneZ,
+            int edgeCornerBits) {}
 
     /**
      * Packs 2-bit {@code cornerBits} for 8x4 subblock trivial accept/reject tests.
@@ -102,14 +121,14 @@ public final class RasterQuadLayout {
     }
 
     /**
-     * Packs 2-bit corner masks for edges {@code 0..4} into bits {@code [9:0]} and
-     * 8-bit {@code payloadHi8} ({@code VisPayload[39:32]}) into bits {@code [31:24]}.
+     * Packs 2-bit corner masks for edges {@code 0..4} into bits {@code [9:0]} and 8-bit {@code
+     * payloadHi8} ({@code VisPayload[39:32]}) into bits {@code [31:24]}.
      *
-     * @param c0         edge 0 corner bits ({@code 0..3})
-     * @param c1         edge 1 corner bits ({@code 0..3})
-     * @param c2         edge 2 corner bits ({@code 0..3})
-     * @param c3         edge 3 corner bits ({@code 0..3})
-     * @param c4         edge 4 corner bits ({@code 0..3})
+     * @param c0 edge 0 corner bits ({@code 0..3})
+     * @param c1 edge 1 corner bits ({@code 0..3})
+     * @param c2 edge 2 corner bits ({@code 0..3})
+     * @param c3 edge 3 corner bits ({@code 0..3})
+     * @param c4 edge 4 corner bits ({@code 0..3})
      * @param payloadHi8 high 8 bits of 40-bit {@code VisPayload} ({@code 0..255})
      * @return packed {@code edgeCornerBits} word
      */
@@ -133,8 +152,8 @@ public final class RasterQuadLayout {
     }
 
     /**
-     * Reconstructs the full 40-bit {@code VisPayload} from {@code quad.primId()} and
-     * {@code quad.edgeCornerBits()[31:24]}.
+     * Reconstructs the full 40-bit {@code VisPayload} from {@code quad.primId()} and {@code
+     * quad.edgeCornerBits()[31:24]}.
      */
     public static long unpackPayload40(RasterQuad quad) {
         Objects.requireNonNull(quad, "quad");
@@ -145,7 +164,7 @@ public final class RasterQuadLayout {
      * Unpacks the 2-bit corner mask for {@code edgeIndex} ({@code 0..4}).
      *
      * @param edgeCornerBits packed {@code edgeCornerBits} word
-     * @param edgeIndex      edge ordinal in {@code [0, 4]}
+     * @param edgeIndex edge ordinal in {@code [0, 4]}
      * @return 2-bit corner mask
      */
     public static int unpackEdgeCornerBits(int edgeCornerBits, int edgeIndex) {
@@ -154,10 +173,11 @@ public final class RasterQuadLayout {
     }
 
     /**
-     * Packs {@code rasterFlags} for a quad ({@code isTriangle = false}) from {@code renderLayer} and {@code materialId}.
+     * Packs {@code rasterFlags} for a quad ({@code isTriangle = false}) from {@code renderLayer}
+     * and {@code materialId}.
      *
      * @param renderLayer render layer in {@code [0, 3]}
-     * @param materialId  29-bit material ID in {@code [0, 0x1FFFFFFF]}
+     * @param materialId 29-bit material ID in {@code [0, 0x1FFFFFFF]}
      * @return packed {@code rasterFlags}
      */
     public static int packRasterFlags(int renderLayer, int materialId) {
@@ -165,12 +185,12 @@ public final class RasterQuadLayout {
     }
 
     /**
-     * Packs {@code rasterFlags} from {@code renderLayer} ({@code [1:0]}), {@code isTriangle} ({@code [2]}),
-     * and 29-bit {@code materialId} ({@code [31:3]}).
+     * Packs {@code rasterFlags} from {@code renderLayer} ({@code [1:0]}), {@code isTriangle}
+     * ({@code [2]}), and 29-bit {@code materialId} ({@code [31:3]}).
      *
      * @param renderLayer render layer in {@code [0, 3]}
-     * @param isTriangle  whether primitive is a triangle
-     * @param materialId  29-bit material ID in {@code [0, 0x1FFFFFFF]}
+     * @param isTriangle whether primitive is a triangle
+     * @param materialId 29-bit material ID in {@code [0, 0x1FFFFFFF]}
      * @return packed {@code rasterFlags}
      */
     public static int packRasterFlags(int renderLayer, boolean isTriangle, int materialId) {
@@ -179,17 +199,23 @@ public final class RasterQuadLayout {
         return renderLayer | (isTriangle ? FLAG_TRIANGLE : 0) | (materialId << 3);
     }
 
-    /** @param rasterFlags packed word @return 2-bit {@code renderLayer}. */
+    /**
+     * @param rasterFlags packed word @return 2-bit {@code renderLayer}.
+     */
     public static int unpackRenderLayer(int rasterFlags) {
         return rasterFlags & 0x3;
     }
 
-    /** @param rasterFlags packed word @return {@code true} if triangle bit {@code [2]} is set. */
+    /**
+     * @param rasterFlags packed word @return {@code true} if triangle bit {@code [2]} is set.
+     */
     public static boolean isTriangle(int rasterFlags) {
         return (rasterFlags & FLAG_TRIANGLE) != 0;
     }
 
-    /** @param rasterFlags packed word @return 29-bit {@code materialId}. */
+    /**
+     * @param rasterFlags packed word @return 29-bit {@code materialId}.
+     */
     public static int unpackMaterialId(int rasterFlags) {
         return rasterFlags >>> 3;
     }
@@ -197,8 +223,8 @@ public final class RasterQuadLayout {
     /**
      * Writes a {@link RasterQuad} in little-endian {@code std430} layout at {@code byteOffset}.
      *
-     * @param quad       quad to serialize
-     * @param buf        target little-endian buffer
+     * @param quad quad to serialize
+     * @param buf target little-endian buffer
      * @param byteOffset starting byte offset
      */
     public static void writeTo(RasterQuad quad, ByteBuffer buf, int byteOffset) {
@@ -225,7 +251,7 @@ public final class RasterQuadLayout {
     /**
      * Reads a {@link RasterQuad} from little-endian {@code std430} layout at {@code byteOffset}.
      *
-     * @param buf        source little-endian buffer
+     * @param buf source little-endian buffer
      * @param byteOffset starting byte offset
      * @return decoded {@link RasterQuad}
      */
@@ -247,7 +273,6 @@ public final class RasterQuadLayout {
                 buf.getFloat(byteOffset + OFFSET_DEPTH_PLANE),
                 buf.getFloat(byteOffset + OFFSET_DEPTH_PLANE + 4),
                 buf.getFloat(byteOffset + OFFSET_DEPTH_PLANE + 8),
-                buf.getInt(byteOffset + OFFSET_EDGE_CORNER_BITS)
-        );
+                buf.getInt(byteOffset + OFFSET_EDGE_CORNER_BITS));
     }
 }

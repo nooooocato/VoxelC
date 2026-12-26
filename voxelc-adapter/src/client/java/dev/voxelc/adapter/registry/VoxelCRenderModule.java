@@ -12,6 +12,5 @@ public interface VoxelCRenderModule {
      *
      * @param blockProfiles flat block render profile registry
      */
-    default void registerBlockRules(BlockProfileRegistry blockProfiles) {
-    }
+    default void registerBlockRules(BlockProfileRegistry blockProfiles) {}
 }

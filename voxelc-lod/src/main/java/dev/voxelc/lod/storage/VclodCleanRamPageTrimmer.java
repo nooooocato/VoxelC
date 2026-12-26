@@ -13,8 +13,7 @@ import java.util.List;
  */
 final class VclodCleanRamPageTrimmer {
 
-    private VclodCleanRamPageTrimmer() {
-    }
+    private VclodCleanRamPageTrimmer() {}
 
     static int trimIfNeeded(
             VclodRegionScopeState scope,

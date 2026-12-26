@@ -1,10 +1,9 @@
 package dev.voxelc.adapter.dynamic;
 
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
+import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.schema.layout.Oct16NormalCodec;
-import dev.voxelc.core.material.BindlessTextureRegistry;
-
 import java.util.Objects;
 import java.util.function.Consumer;
 
@@ -13,16 +12,16 @@ import java.util.function.Consumer;
  * {@link GeneralQuadLayout.GeneralQuad} entries (Spec Sections 4.3 & 5.3).
  *
  * <p>Preserves all Spec 5.3 regressions:
+ *
  * <ul>
  *   <li>Initializes and resets overlay coordinates to {@code NO_OVERLAY = (0, 10)} so un-reset
- *       consumers never emit hurt flash.</li>
+ *       consumers never emit hurt flash.
  *   <li>Computes the camera-relative geometric normal {@code normalize(edgeU x edgeV)} rather than
- *       trusting stale/view-rotated submitted normals.</li>
- *   <li>Checks degenerate cross-product squared length {@code <= 1e-12} and invokes
- *       {@link DynamicQuadRingBuffer#rollbackLastQuad()} so 3-frame-old stale slot data never
- *       surfaces.</li>
+ *       trusting stale/view-rotated submitted normals.
+ *   <li>Checks degenerate cross-product squared length {@code <= 1e-12} and invokes {@link
+ *       DynamicQuadRingBuffer#rollbackLastQuad()} so 3-frame-old stale slot data never surfaces.
  *   <li>Writes {@code isCameraRelative=1}, {@code useSmoothLightGrid=0}, {@code normalDirHint=6}
- *       (oct16), and {@code depthBiasTier} in {@code overlayFlags[11:8]}.</li>
+ *       (oct16), and {@code depthBiasTier} in {@code overlayFlags[11:8]}.
  * </ul>
  */
 public final class DynamicVertexConsumer {
@@ -76,8 +75,8 @@ public final class DynamicVertexConsumer {
     /**
      * Creates a pooled vertex consumer with optional emit/rollback observers (useful for tests).
      *
-     * @param ringBuffer         target Stream 2 dynamic quad ring buffer
-     * @param onEmitListener     optional observer invoked on each surviving quad
+     * @param ringBuffer target Stream 2 dynamic quad ring buffer
+     * @param onEmitListener optional observer invoked on each surviving quad
      * @param onRollbackListener optional observer invoked when a degenerate quad is rolled back
      */
     public DynamicVertexConsumer(
@@ -90,9 +89,7 @@ public final class DynamicVertexConsumer {
         resetForPool();
     }
 
-    /**
-     * Resets pooled state for reuse, restoring {@code NO_OVERLAY = (0, 10)}.
-     */
+    /** Resets pooled state for reuse, restoring {@code NO_OVERLAY = (0, 10)}. */
     public void resetForPool() {
         vertexIndex = 0;
         currentOverlayU = NO_OVERLAY_U;
@@ -109,12 +106,12 @@ public final class DynamicVertexConsumer {
     /**
      * Configures per-batch render state before streaming vertices.
      *
-     * @param renderLayer       {@code 0=OPAQUE, 1=CUTOUT, 2=TRANSLUCENT}
-     * @param alphaCutoffMode   {@code 0..3}
-     * @param doubleSided       double-sided flag
-     * @param disableDirShade   disable directional shading flag
-     * @param textureSlot       bindless texture slot ({@code 0 = uBlockAtlas})
-     * @param depthBiasTier     depth bias tier in {@code [0, 15]}
+     * @param renderLayer {@code 0=OPAQUE, 1=CUTOUT, 2=TRANSLUCENT}
+     * @param alphaCutoffMode {@code 0..3}
+     * @param doubleSided double-sided flag
+     * @param disableDirShade disable directional shading flag
+     * @param textureSlot bindless texture slot ({@code 0 = uBlockAtlas})
+     * @param depthBiasTier depth bias tier in {@code [0, 15]}
      * @param extraOverlayFlags additional overlay flag bits (e.g. {@code OVERLAY_ENCHANT_GLINT})
      * @return {@code this}
      */
@@ -128,8 +125,10 @@ public final class DynamicVertexConsumer {
             int extraOverlayFlags) {
         if (textureSlot < 0 || textureSlot >= BindlessTextureRegistry.MAX_SLOTS) {
             throw new IllegalArgumentException(
-                    "textureSlot must be in [0, " + (BindlessTextureRegistry.MAX_SLOTS - 1)
-                            + "], got " + textureSlot);
+                    "textureSlot must be in [0, "
+                            + (BindlessTextureRegistry.MAX_SLOTS - 1)
+                            + "], got "
+                            + textureSlot);
         }
         this.renderLayer = renderLayer;
         this.alphaCutoffMode = alphaCutoffMode;
@@ -148,38 +147,47 @@ public final class DynamicVertexConsumer {
      * Appends one camera-relative vertex. After every 4th vertex, emits one 80B {@code GeneralQuad}
      * (or rolls back if the geometric cross product is degenerate).
      *
-     * @param x        camera-relative X
-     * @param y        camera-relative Y
-     * @param z        camera-relative Z
-     * @param r        red {@code 0..255}
-     * @param g        green {@code 0..255}
-     * @param b        blue {@code 0..255}
-     * @param a        alpha {@code 0..255}
-     * @param texU     texture U
-     * @param texV     texture V
+     * @param x camera-relative X
+     * @param y camera-relative Y
+     * @param z camera-relative Z
+     * @param r red {@code 0..255}
+     * @param g green {@code 0..255}
+     * @param b blue {@code 0..255}
+     * @param a alpha {@code 0..255}
+     * @param texU texture U
+     * @param texV texture V
      * @param overlayU overlay U ({@code 0} = none, {@code >0} = white flash intensity)
      * @param overlayV overlay V ({@code 10} = none, {@code 3} = hurt flash)
-     * @param bl       block light {@code 0..15}
-     * @param sl       sky light {@code 0..15}
+     * @param bl block light {@code 0..15}
+     * @param sl sky light {@code 0..15}
      * @return {@code this}
      */
     public DynamicVertexConsumer addVertex(
-            float x, float y, float z,
-            int r, int g, int b, int a,
-            float texU, float texV,
-            int overlayU, int overlayV,
-            int bl, int sl) {
+            float x,
+            float y,
+            float z,
+            int r,
+            int g,
+            int b,
+            int a,
+            float texU,
+            float texV,
+            int overlayU,
+            int overlayV,
+            int bl,
+            int sl) {
         int i = vertexIndex;
         px[i] = x;
         py[i] = y;
         pz[i] = z;
         u[i] = texU;
         v[i] = texV;
-        rgba[i] = GeneralQuadLayout.packRgba8(
-                Math.clamp(r, 0, 255),
-                Math.clamp(g, 0, 255),
-                Math.clamp(b, 0, 255),
-                Math.clamp(a, 0, 255));
+        rgba[i] =
+                GeneralQuadLayout.packRgba8(
+                        Math.clamp(r, 0, 255),
+                        Math.clamp(g, 0, 255),
+                        Math.clamp(b, 0, 255),
+                        Math.clamp(a, 0, 255));
         blockLight[i] = Math.clamp(bl, 0, 15);
         skyLight[i] = Math.clamp(sl, 0, 15);
         currentOverlayU = overlayU;
@@ -195,12 +203,16 @@ public final class DynamicVertexConsumer {
         return this;
     }
 
-    /** @return current overlay U (resets to {@link #NO_OVERLAY_U} after each quad / pool reset). */
+    /**
+     * @return current overlay U (resets to {@link #NO_OVERLAY_U} after each quad / pool reset).
+     */
     public int currentOverlayU() {
         return currentOverlayU;
     }
 
-    /** @return current overlay V (resets to {@link #NO_OVERLAY_V} after each quad / pool reset). */
+    /**
+     * @return current overlay V (resets to {@link #NO_OVERLAY_V} after each quad / pool reset).
+     */
     public int currentOverlayV() {
         return currentOverlayV;
     }
@@ -218,16 +230,17 @@ public final class DynamicVertexConsumer {
         float cz = euX * evY - euY * evX;
         float lenSq = cx * cx + cy * cy + cz * cz;
 
-        int packedMeta = GeneralQuadLayout.packMeta(
-                renderLayer,
-                alphaCutoffMode,
-                doubleSided,
-                true,  // isCameraRelative = 1 (Stream 2)
-                false, // useSmoothLightGrid = 0
-                disableDirShade,
-                GeneralQuadLayout.NORMAL_DIR_HINT_OCT16,
-                false,
-                textureSlot);
+        int packedMeta =
+                GeneralQuadLayout.packMeta(
+                        renderLayer,
+                        alphaCutoffMode,
+                        doubleSided,
+                        true, // isCameraRelative = 1 (Stream 2)
+                        false, // useSmoothLightGrid = 0
+                        disableDirShade,
+                        GeneralQuadLayout.NORMAL_DIR_HINT_OCT16,
+                        false,
+                        textureSlot);
 
         int overlayFlags = computeOverlayFlags();
         int animAndFlags = (overlayFlags & 0xFFFF) << 16;
@@ -235,12 +248,28 @@ public final class DynamicVertexConsumer {
         if (lenSq <= DEGENERATE_CROSS_LEN_SQ) {
             // Degenerate cross product: no need to allocate or emit a placeholder quad.
             if (onRollbackListener != null) {
-                int slot = ringBuffer.appendQuadRaw(
-                        px[0], py[0], pz[0], packedMeta,
-                        euX, euY, euZ, rgba[0],
-                        evX, evY, evZ, 0,
-                        u[0], v[0], u[1] - u[0], v[1] - v[0], u[3] - u[0], v[3] - v[0],
-                        0, animAndFlags);
+                int slot =
+                        ringBuffer.appendQuadRaw(
+                                px[0],
+                                py[0],
+                                pz[0],
+                                packedMeta,
+                                euX,
+                                euY,
+                                euZ,
+                                rgba[0],
+                                evX,
+                                evY,
+                                evZ,
+                                0,
+                                u[0],
+                                v[0],
+                                u[1] - u[0],
+                                v[1] - v[0],
+                                u[3] - u[0],
+                                v[3] - v[0],
+                                0,
+                                animAndFlags);
                 if (slot >= 0) {
                     ringBuffer.rollbackLastQuad();
                 }
@@ -253,29 +282,62 @@ public final class DynamicVertexConsumer {
         int oct16 = Oct16NormalCodec.encodeOct16(cx * invLen, cy * invLen, cz * invLen);
         int octX = Oct16NormalCodec.octX(oct16);
         int octY = Oct16NormalCodec.octY(oct16);
-        int avgBlockLight = (blockLight[0] + blockLight[1] + blockLight[2] + blockLight[3] + 2) >>> 2;
+        int avgBlockLight =
+                (blockLight[0] + blockLight[1] + blockLight[2] + blockLight[3] + 2) >>> 2;
         int avgSkyLight = (skyLight[0] + skyLight[1] + skyLight[2] + skyLight[3] + 2) >>> 2;
-        int packedLight = GeneralQuadLayout.packBlockSkyLightAndOct16(
-                avgBlockLight, avgSkyLight, octX, octY);
+        int packedLight =
+                GeneralQuadLayout.packBlockSkyLightAndOct16(avgBlockLight, avgSkyLight, octX, octY);
         int avgRgba = averageRgba4(rgba[0], rgba[1], rgba[2], rgba[3]);
 
         float duU = u[1] - u[0];
         float dvU = v[1] - v[0];
         float duV = u[3] - u[0];
         float dvV = v[3] - v[0];
-        int idx = ringBuffer.appendQuadRaw(
-                px[0], py[0], pz[0], packedMeta,
-                euX, euY, euZ, avgRgba,
-                evX, evY, evZ, packedLight,
-                u[0], v[0], duU, dvU, duV, dvV,
-                0, animAndFlags);
+        int idx =
+                ringBuffer.appendQuadRaw(
+                        px[0],
+                        py[0],
+                        pz[0],
+                        packedMeta,
+                        euX,
+                        euY,
+                        euZ,
+                        avgRgba,
+                        evX,
+                        evY,
+                        evZ,
+                        packedLight,
+                        u[0],
+                        v[0],
+                        duU,
+                        dvU,
+                        duV,
+                        dvV,
+                        0,
+                        animAndFlags);
         if (idx >= 0 && onEmitListener != null) {
-            onEmitListener.accept(new GeneralQuadLayout.GeneralQuad(
-                    px[0], py[0], pz[0], packedMeta,
-                    euX, euY, euZ, avgRgba,
-                    evX, evY, evZ, packedLight,
-                    u[0], v[0], duU, dvU, duV, dvV,
-                    0, animAndFlags));
+            onEmitListener.accept(
+                    new GeneralQuadLayout.GeneralQuad(
+                            px[0],
+                            py[0],
+                            pz[0],
+                            packedMeta,
+                            euX,
+                            euY,
+                            euZ,
+                            avgRgba,
+                            evX,
+                            evY,
+                            evZ,
+                            packedLight,
+                            u[0],
+                            v[0],
+                            duU,
+                            dvU,
+                            duV,
+                            dvV,
+                            0,
+                            animAndFlags));
         }
     }
 
@@ -284,9 +346,27 @@ public final class DynamicVertexConsumer {
             return c0;
         }
         int r = ((c0 & 0xFF) + (c1 & 0xFF) + (c2 & 0xFF) + (c3 & 0xFF) + 2) >>> 2;
-        int g = (((c0 >>> 8) & 0xFF) + ((c1 >>> 8) & 0xFF) + ((c2 >>> 8) & 0xFF) + ((c3 >>> 8) & 0xFF) + 2) >>> 2;
-        int b = (((c0 >>> 16) & 0xFF) + ((c1 >>> 16) & 0xFF) + ((c2 >>> 16) & 0xFF) + ((c3 >>> 16) & 0xFF) + 2) >>> 2;
-        int a = (((c0 >>> 24) & 0xFF) + ((c1 >>> 24) & 0xFF) + ((c2 >>> 24) & 0xFF) + ((c3 >>> 24) & 0xFF) + 2) >>> 2;
+        int g =
+                (((c0 >>> 8) & 0xFF)
+                                + ((c1 >>> 8) & 0xFF)
+                                + ((c2 >>> 8) & 0xFF)
+                                + ((c3 >>> 8) & 0xFF)
+                                + 2)
+                        >>> 2;
+        int b =
+                (((c0 >>> 16) & 0xFF)
+                                + ((c1 >>> 16) & 0xFF)
+                                + ((c2 >>> 16) & 0xFF)
+                                + ((c3 >>> 16) & 0xFF)
+                                + 2)
+                        >>> 2;
+        int a =
+                (((c0 >>> 24) & 0xFF)
+                                + ((c1 >>> 24) & 0xFF)
+                                + ((c2 >>> 24) & 0xFF)
+                                + ((c3 >>> 24) & 0xFF)
+                                + 2)
+                        >>> 2;
         return GeneralQuadLayout.packRgba8(r, g, b, a);
     }
 

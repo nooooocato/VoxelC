@@ -15,19 +15,21 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 /**
- * Manages scratch capture directories under {@code build/reports/agent-captures/} with bounded
- * ring retention ({@link #DEFAULT_MAX_RETAINED_CAPTURES}), strictly preserving golden baseline
+ * Manages scratch capture directories under {@code build/reports/agent-captures/} with bounded ring
+ * retention ({@link #DEFAULT_MAX_RETAINED_CAPTURES}), strictly preserving golden baseline
  * directories and any directory marked with {@link #GOLDEN_KEEP_MARKER}.
  */
 public final class CaptureDirectoryManager {
 
     /** Default maximum number of retained scratch capture directories. */
     public static final int DEFAULT_MAX_RETAINED_CAPTURES = 20;
+
     /** Marker file preventing ring retention from ever pruning a directory. */
     public static final String GOLDEN_KEEP_MARKER = ".golden-keep";
 
     private static final DateTimeFormatter TS_FMT =
-            DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS", Locale.ROOT).withZone(ZoneOffset.UTC);
+            DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS", Locale.ROOT)
+                    .withZone(ZoneOffset.UTC);
 
     private final Path rootDir;
     private final int maxRetainedCaptures;
@@ -40,7 +42,8 @@ public final class CaptureDirectoryManager {
     public CaptureDirectoryManager(Path rootDir, int maxRetainedCaptures) {
         this.rootDir = Objects.requireNonNull(rootDir, "rootDir");
         if (maxRetainedCaptures < 1) {
-            throw new IllegalArgumentException("maxRetainedCaptures must be >= 1: " + maxRetainedCaptures);
+            throw new IllegalArgumentException(
+                    "maxRetainedCaptures must be >= 1: " + maxRetainedCaptures);
         }
         this.maxRetainedCaptures = maxRetainedCaptures;
     }
@@ -60,9 +63,13 @@ public final class CaptureDirectoryManager {
     public synchronized Path allocateCaptureDirectory(String label) throws IOException {
         Files.createDirectories(rootDir);
         String sanitized = sanitizeLabel(label);
-        String name = TS_FMT.format(Instant.now())
-                + String.format(Locale.ROOT, "-%03d_", Math.floorMod(sequence.incrementAndGet(), 1000))
-                + sanitized;
+        String name =
+                TS_FMT.format(Instant.now())
+                        + String.format(
+                                Locale.ROOT,
+                                "-%03d_",
+                                Math.floorMod(sequence.incrementAndGet(), 1000))
+                        + sanitized;
         Path dir = rootDir.resolve(name);
         Files.createDirectories(dir);
         pruneOldCaptures();
@@ -114,8 +121,11 @@ public final class CaptureDirectoryManager {
         StringBuilder sb = new StringBuilder(Math.min(48, raw.length()));
         for (int i = 0; i < raw.length() && sb.length() < 48; i++) {
             char c = raw.charAt(i);
-            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-                    || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+            if ((c >= 'a' && c <= 'z')
+                    || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9')
+                    || c == '-'
+                    || c == '_') {
                 sb.append(c);
             } else {
                 sb.append('_');

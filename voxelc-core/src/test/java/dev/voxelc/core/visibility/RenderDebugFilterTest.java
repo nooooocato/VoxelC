@@ -1,23 +1,22 @@
 package dev.voxelc.core.visibility;
 
-import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
+import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
 import java.nio.ByteBuffer;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
  * Unit tests for {@link RenderDebugFilter} orthogonal 5-bit LOD mask, {@code LOD 1 fine1m / 2m}
- * sub-filtering, Stream 0/1 pass flags, {@code diffCompare} mapping, and
- * {@link SectionVisibilityTraverser} traversal enforcement.
+ * sub-filtering, Stream 0/1 pass flags, {@code diffCompare} mapping, and {@link
+ * SectionVisibilityTraverser} traversal enforcement.
  */
 class RenderDebugFilterTest {
 
@@ -30,17 +29,24 @@ class RenderDebugFilterTest {
     }
 
     private static int uploadSection(
-            VmaRegionArena arena, int sx, int sy, int sz, int lodLevel, int nodeShift, boolean fine1m) {
-        return arena.uploadSection(SectionUploadPayload.builder(
-                        new SectionKey(sx, sy, sz), 1L, _ -> true, _ -> 0)
-                .voxelQuads(ByteBuffer.allocate(0), 0)
-                .generalQuads(ByteBuffer.allocate(0), 0)
-                .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE)
-                .lodLevel(lodLevel)
-                .nodeShift(nodeShift)
-                .fine1mCells(fine1m)
-                .build()
-        ).sectionSlot();
+            VmaRegionArena arena,
+            int sx,
+            int sy,
+            int sz,
+            int lodLevel,
+            int nodeShift,
+            boolean fine1m) {
+        return arena.uploadSection(
+                        SectionUploadPayload.builder(
+                                        new SectionKey(sx, sy, sz), 1L, _ -> true, _ -> 0)
+                                .voxelQuads(ByteBuffer.allocate(0), 0)
+                                .generalQuads(ByteBuffer.allocate(0), 0)
+                                .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE)
+                                .lodLevel(lodLevel)
+                                .nodeShift(nodeShift)
+                                .fine1mCells(fine1m)
+                                .build())
+                .sectionSlot();
     }
 
     private static int indexOf(int[] arr, int count, int target) {
@@ -99,8 +105,20 @@ class RenderDebugFilterTest {
             float[] planes = allPassFrustumPlanes();
 
             // 1. ALL emits every LOD 0..4
-            int allCount = traverser.traverse(arena, CameraView.of(
-                    8.0, 8.0, 8.0, planes, 12, 128, false, RenderDebugFilter.ALL, 0.0f), out);
+            int allCount =
+                    traverser.traverse(
+                            arena,
+                            CameraView.of(
+                                    8.0,
+                                    8.0,
+                                    8.0,
+                                    planes,
+                                    12,
+                                    128,
+                                    false,
+                                    RenderDebugFilter.ALL,
+                                    0.0f),
+                            out);
             assertTrue(indexOf(out, allCount, s0) >= 0);
             assertTrue(indexOf(out, allCount, s1Fine) >= 0);
             assertTrue(indexOf(out, allCount, s1Coarse) >= 0);
@@ -109,8 +127,20 @@ class RenderDebugFilterTest {
             assertTrue(indexOf(out, allCount, s4) >= 0);
 
             // 2. Pairwise L1 | L2 emits only L1 (both fine1m and 2m) and L2
-            int pair12Count = traverser.traverse(arena, CameraView.of(
-                    8.0, 8.0, 8.0, planes, 12, 128, false, RenderDebugFilter.pairwiseLod(1, 2), 0.0f), out);
+            int pair12Count =
+                    traverser.traverse(
+                            arena,
+                            CameraView.of(
+                                    8.0,
+                                    8.0,
+                                    8.0,
+                                    planes,
+                                    12,
+                                    128,
+                                    false,
+                                    RenderDebugFilter.pairwiseLod(1, 2),
+                                    0.0f),
+                            out);
             assertEquals(-1, indexOf(out, pair12Count, s0));
             assertTrue(indexOf(out, pair12Count, s1Fine) >= 0);
             assertTrue(indexOf(out, pair12Count, s1Coarse) >= 0);
@@ -119,22 +149,42 @@ class RenderDebugFilterTest {
             assertEquals(-1, indexOf(out, pair12Count, s4));
 
             // 3. L1-fine1m only (excludes L1-2m)
-            RenderDebugFilter fineOnly = RenderDebugFilter.onlyLod(1).withLod1SubFilters(true, false);
-            int fineCount = traverser.traverse(arena, CameraView.of(
-                    8.0, 8.0, 8.0, planes, 12, 128, false, fineOnly, 0.0f), out);
+            RenderDebugFilter fineOnly =
+                    RenderDebugFilter.onlyLod(1).withLod1SubFilters(true, false);
+            int fineCount =
+                    traverser.traverse(
+                            arena,
+                            CameraView.of(8.0, 8.0, 8.0, planes, 12, 128, false, fineOnly, 0.0f),
+                            out);
             assertEquals(1, fineCount);
             assertEquals(s1Fine, out[0]);
 
             // 4. L1-2m only (excludes L1-fine1m)
-            RenderDebugFilter coarseOnly = RenderDebugFilter.onlyLod(1).withLod1SubFilters(false, true);
-            int coarseCount = traverser.traverse(arena, CameraView.of(
-                    8.0, 8.0, 8.0, planes, 12, 128, false, coarseOnly, 0.0f), out);
+            RenderDebugFilter coarseOnly =
+                    RenderDebugFilter.onlyLod(1).withLod1SubFilters(false, true);
+            int coarseCount =
+                    traverser.traverse(
+                            arena,
+                            CameraView.of(8.0, 8.0, 8.0, planes, 12, 128, false, coarseOnly, 0.0f),
+                            out);
             assertEquals(1, coarseCount);
             assertEquals(s1Coarse, out[0]);
 
             // 5. Pairwise L0 | L4
-            int pair04Count = traverser.traverse(arena, CameraView.of(
-                    8.0, 8.0, 8.0, planes, 12, 128, false, RenderDebugFilter.pairwiseLod(0, 4), 0.0f), out);
+            int pair04Count =
+                    traverser.traverse(
+                            arena,
+                            CameraView.of(
+                                    8.0,
+                                    8.0,
+                                    8.0,
+                                    planes,
+                                    12,
+                                    128,
+                                    false,
+                                    RenderDebugFilter.pairwiseLod(0, 4),
+                                    0.0f),
+                            out);
             assertEquals(2, pair04Count);
             assertTrue(indexOf(out, pair04Count, s0) >= 0);
             assertTrue(indexOf(out, pair04Count, s4) >= 0);

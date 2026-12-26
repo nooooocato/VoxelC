@@ -2,9 +2,9 @@ package dev.voxelc.adapter.render;
 
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
-import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.visibility.RenderDebugFilter;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import java.util.Arrays;
@@ -15,9 +15,9 @@ import org.joml.Matrix4f;
  * Reusable zero-allocation per-frame context owned by {@link ClientFramePipeline} and passed
  * cleanly across all 4 frame stages and {@link GpuRenderSession}.
  *
- * <p>Replaces scattered per-frame mailbox fields on {@link RenderpearlCameraExtractor},
- * {@link SkyAndCloudExtractor}, and the legacy GPU bridge, while reusing {@link Matrix4f} and
- * {@code float[24]} frustum plane buffers across frames with zero hot-path heap allocation.
+ * <p>Replaces scattered per-frame mailbox fields on {@link RenderpearlCameraExtractor}, {@link
+ * SkyAndCloudExtractor}, and the legacy GPU bridge, while reusing {@link Matrix4f} and {@code
+ * float[24]} frustum plane buffers across frames with zero hot-path heap allocation.
  */
 public final class FrameContext {
 
@@ -67,8 +67,8 @@ public final class FrameContext {
     private boolean cameraUnderSolidRoof;
 
     /**
-     * Returns whether the real-time Vanilla pixel-diff heatmap is active:
-     * active only in {@link DebugViewMode#SHADED} when F10 is toggled ON.
+     * Returns whether the real-time Vanilla pixel-diff heatmap is active: active only in {@link
+     * DebugViewMode#SHADED} when F10 is toggled ON.
      */
     public static boolean isDiffCompareActive(DebugViewMode mode, ConfigTable config) {
         return mode == DebugViewMode.SHADED
@@ -76,7 +76,9 @@ public final class FrameContext {
                 && config.getBool(ConfigKey.SUPPRESS_VANILLA_FULL_BLOCKS);
     }
 
-    /** Copies {@code projection} into the reusable level projection matrix (zero heap allocation). */
+    /**
+     * Copies {@code projection} into the reusable level projection matrix (zero heap allocation).
+     */
     public void captureLevelProjection(Matrix4f projection) {
         if (projection != null) {
             this.levelProjection.set(projection);
@@ -84,7 +86,10 @@ public final class FrameContext {
         }
     }
 
-    /** Copies {@code projection}'s matrix into the reusable HUD projection matrix (zero heap allocation). */
+    /**
+     * Copies {@code projection}'s matrix into the reusable HUD projection matrix (zero heap
+     * allocation).
+     */
     public void captureHudProjection(Projection projection) {
         if (projection != null) {
             projection.getMatrix(this.hudProjection);
@@ -130,10 +135,16 @@ public final class FrameContext {
             boolean windowIconified,
             DebugViewMode activeMode,
             boolean diffCompare,
-            float elapsedSeconds
-    ) {
-        beginFrame(frameIndex, viewportWidth, viewportHeight, windowIconified,
-                activeMode, diffCompare, RenderDebugFilter.forDiffCompare(diffCompare), elapsedSeconds);
+            float elapsedSeconds) {
+        beginFrame(
+                frameIndex,
+                viewportWidth,
+                viewportHeight,
+                windowIconified,
+                activeMode,
+                diffCompare,
+                RenderDebugFilter.forDiffCompare(diffCompare),
+                elapsedSeconds);
     }
 
     /**
@@ -147,8 +158,7 @@ public final class FrameContext {
             DebugViewMode activeMode,
             boolean diffCompare,
             RenderDebugFilter renderDebugFilter,
-            float elapsedSeconds
-    ) {
+            float elapsedSeconds) {
         this.frameIndex = frameIndex;
         this.viewportWidth = Math.max(0, viewportWidth);
         this.viewportHeight = Math.max(0, viewportHeight);
@@ -156,9 +166,10 @@ public final class FrameContext {
         this.windowIconified = windowIconified;
         this.activeMode = activeMode != null ? activeMode : DebugViewMode.OFF;
         this.diffCompare = diffCompare;
-        this.renderDebugFilter = renderDebugFilter != null
-                ? renderDebugFilter
-                : RenderDebugFilter.forDiffCompare(diffCompare);
+        this.renderDebugFilter =
+                renderDebugFilter != null
+                        ? renderDebugFilter
+                        : RenderDebugFilter.forDiffCompare(diffCompare);
         this.elapsedSeconds = elapsedSeconds;
         this.frameIntervalMs = 0.0;
         this.cpuTotalMs = Double.NaN;
@@ -179,29 +190,35 @@ public final class FrameContext {
             int viewportHeight,
             DebugViewMode activeMode,
             boolean diffCompare,
-            float elapsedSeconds
-    ) {
-        updateExecutionMetadata(viewportWidth, viewportHeight, activeMode, diffCompare,
-                RenderDebugFilter.forDiffCompare(diffCompare), elapsedSeconds);
+            float elapsedSeconds) {
+        updateExecutionMetadata(
+                viewportWidth,
+                viewportHeight,
+                activeMode,
+                diffCompare,
+                RenderDebugFilter.forDiffCompare(diffCompare),
+                elapsedSeconds);
     }
 
-    /** Updates Stage 2 viewport/mode/filter/timing metadata without clearing Stage 1 drain status. */
+    /**
+     * Updates Stage 2 viewport/mode/filter/timing metadata without clearing Stage 1 drain status.
+     */
     public void updateExecutionMetadata(
             int viewportWidth,
             int viewportHeight,
             DebugViewMode activeMode,
             boolean diffCompare,
             RenderDebugFilter renderDebugFilter,
-            float elapsedSeconds
-    ) {
+            float elapsedSeconds) {
         this.viewportWidth = Math.max(0, viewportWidth);
         this.viewportHeight = Math.max(0, viewportHeight);
         this.windowIconified = this.viewportWidth <= 0 || this.viewportHeight <= 0;
         this.activeMode = activeMode != null ? activeMode : DebugViewMode.OFF;
         this.diffCompare = diffCompare;
-        this.renderDebugFilter = renderDebugFilter != null
-                ? renderDebugFilter
-                : RenderDebugFilter.forDiffCompare(diffCompare);
+        this.renderDebugFilter =
+                renderDebugFilter != null
+                        ? renderDebugFilter
+                        : RenderDebugFilter.forDiffCompare(diffCompare);
         this.elapsedSeconds = elapsedSeconds;
     }
 
@@ -212,7 +229,8 @@ public final class FrameContext {
     public void setCameraFrame(RenderpearlCameraExtractor.CapturedCameraFrame frame) {
         this.cameraFrame = frame;
         if (frame != null) {
-            RenderpearlCameraExtractor.extractReversedZFrustumPlanes(frame.camRelViewProj(), this.frustumPlanes);
+            RenderpearlCameraExtractor.extractReversedZFrustumPlanes(
+                    frame.camRelViewProj(), this.frustumPlanes);
             this.hasFrustumPlanes = true;
         } else {
             this.hasFrustumPlanes = false;
@@ -225,15 +243,14 @@ public final class FrameContext {
     }
 
     /** Updates hardware/viewport adaptive shading &amp; raster parameters for the active frame. */
-    public void setAdaptiveParams(int heavyTileChunkQuads, int microMaxPixels, int microCutoutMaxPixels) {
+    public void setAdaptiveParams(
+            int heavyTileChunkQuads, int microMaxPixels, int microCutoutMaxPixels) {
         this.heavyTileChunkQuads = heavyTileChunkQuads;
         this.microMaxPixels = microMaxPixels;
         this.microCutoutMaxPixels = microCutoutMaxPixels;
     }
 
-    /**
-     * Marks Stage 1 frame preparation complete for the active frame.
-     */
+    /** Marks Stage 1 frame preparation complete for the active frame. */
     public void markStage1Prepared() {
         this.stage1Prepared = true;
     }
@@ -244,10 +261,12 @@ public final class FrameContext {
     }
 
     /**
-     * Marks Stage 2 execution complete and stores frame wall/CPU timing metrics for Stage 4 telemetry.
+     * Marks Stage 2 execution complete and stores frame wall/CPU timing metrics for Stage 4
+     * telemetry.
      *
      * @param frameIntervalMs wall-clock interval since previous frame in milliseconds
-     * @param cpuTotalMs      CPU frame execution time in milliseconds (or {@link Double#NaN} when inactive)
+     * @param cpuTotalMs CPU frame execution time in milliseconds (or {@link Double#NaN} when
+     *     inactive)
      */
     public void markStage2Executed(double frameIntervalMs, double cpuTotalMs) {
         this.stage2Executed = true;
@@ -282,13 +301,17 @@ public final class FrameContext {
         return sectionsUploadedThisFrame;
     }
 
-    /** Records that Vanilla {@code executeSolid} already ran inside VoxelC's solid prepass this frame. */
+    /**
+     * Records that Vanilla {@code executeSolid} already ran inside VoxelC's solid prepass this
+     * frame.
+     */
     public void markVanillaSolidPrepassed() {
         this.vanillaSolidPrepassed = true;
     }
 
     /**
-     * Returns and clears whether Vanilla {@code executeSolid} already ran in VoxelC's solid prepass.
+     * Returns and clears whether Vanilla {@code executeSolid} already ran in VoxelC's solid
+     * prepass.
      *
      * @return {@code true} if the prepass ran and had not yet been consumed
      */
@@ -298,7 +321,9 @@ public final class FrameContext {
         return was;
     }
 
-    /** Returns whether Vanilla {@code executeSolid} is currently marked as prepassed for this frame. */
+    /**
+     * Returns whether Vanilla {@code executeSolid} is currently marked as prepassed for this frame.
+     */
     public boolean isVanillaSolidPrepassed() {
         return vanillaSolidPrepassed;
     }
@@ -316,7 +341,7 @@ public final class FrameContext {
      * Sets the uploaded Stream 2 first-person hand quad sub-range for the active frame.
      *
      * @param handQuadOffset starting quad index in the dynamic ring buffer
-     * @param handQuadCount  number of hand quads to rasterize
+     * @param handQuadCount number of hand quads to rasterize
      */
     public void setHandQuadRange(int handQuadOffset, int handQuadCount) {
         this.handQuadOffset = Math.max(0, handQuadOffset);
@@ -331,7 +356,10 @@ public final class FrameContext {
         this.freezeOriginZ = originZ;
     }
 
-    /** Resets per-frame transient flags/counters at Stage 4 exit while retaining world camera/sky snapshots. */
+    /**
+     * Resets per-frame transient flags/counters at Stage 4 exit while retaining world camera/sky
+     * snapshots.
+     */
     public void endFrame() {
         this.stage1Prepared = false;
         this.stage2Executed = false;
@@ -346,8 +374,10 @@ public final class FrameContext {
 
     /** Updates instantaneous camera angular velocity ({@code deg/s}) for rotational edge guards. */
     public void setAngularVelocityDegPerSec(float angularVelocityDegPerSec) {
-        this.angularVelocityDegPerSec = Float.isFinite(angularVelocityDegPerSec)
-                ? Math.max(0.0f, angularVelocityDegPerSec) : 0.0f;
+        this.angularVelocityDegPerSec =
+                Float.isFinite(angularVelocityDegPerSec)
+                        ? Math.max(0.0f, angularVelocityDegPerSec)
+                        : 0.0f;
     }
 
     /** Clears all world-scoped camera, sky, projection, and frustum state on world unload. */
@@ -364,15 +394,23 @@ public final class FrameContext {
     }
 
     /** Returns the reusable 24-float normalized Reversed-Z frustum planes array. */
-    public float[] frustumPlanes() { return frustumPlanes; }
+    public float[] frustumPlanes() {
+        return frustumPlanes;
+    }
 
     /** Returns whether {@link #frustumPlanes()} holds valid planes for the active camera. */
-    public boolean hasFrustumPlanes() { return hasFrustumPlanes; }
+    public boolean hasFrustumPlanes() {
+        return hasFrustumPlanes;
+    }
 
     /** Returns the authoritative viewport width in pixels. */
-    public int viewportWidth() { return viewportWidth; }
+    public int viewportWidth() {
+        return viewportWidth;
+    }
 
-    /** Records the resize-debounced viewport height used strictly for 360-degree Clipmap ring radii. */
+    /**
+     * Records the resize-debounced viewport height used strictly for 360-degree Clipmap ring radii.
+     */
     public void setClipmapViewportHeight(int clipmapViewportHeight) {
         this.clipmapViewportHeight = Math.max(1, clipmapViewportHeight);
     }
@@ -382,10 +420,15 @@ public final class FrameContext {
         return clipmapViewportHeight > 0 ? clipmapViewportHeight : Math.max(1, viewportHeight);
     }
 
-    /** Records Stage-1's Spyglass-decoupled baseline {@code abs(proj.m11)} used for 360-degree Clipmap rings. */
+    /**
+     * Records Stage-1's Spyglass-decoupled baseline {@code abs(proj.m11)} used for 360-degree
+     * Clipmap rings.
+     */
     public void setClipmapRingAbsProjM11(float clipmapRingAbsProjM11) {
-        this.clipmapRingAbsProjM11 = Float.isFinite(clipmapRingAbsProjM11) && clipmapRingAbsProjM11 > 0.0f
-                ? clipmapRingAbsProjM11 : 0.0f;
+        this.clipmapRingAbsProjM11 =
+                Float.isFinite(clipmapRingAbsProjM11) && clipmapRingAbsProjM11 > 0.0f
+                        ? clipmapRingAbsProjM11
+                        : 0.0f;
     }
 
     /** Returns Stage-1's baseline {@code abs(proj.m11)} for Clipmap rings ({@code 0} if unset). */
@@ -394,86 +437,164 @@ public final class FrameContext {
     }
 
     /** Returns the authoritative viewport height in pixels. */
-    public int viewportHeight() { return viewportHeight; }
+    public int viewportHeight() {
+        return viewportHeight;
+    }
 
     /** Returns whether the client window is currently iconified ({@code 0x0} viewport). */
-    public boolean windowIconified() { return windowIconified; }
+    public boolean windowIconified() {
+        return windowIconified;
+    }
 
     /** Returns the monotonic client frame index. */
-    public long frameIndex() { return frameIndex; }
+    public long frameIndex() {
+        return frameIndex;
+    }
 
     /** Returns elapsed render time since pipeline startup in seconds. */
-    public float elapsedSeconds() { return elapsedSeconds; }
+    public float elapsedSeconds() {
+        return elapsedSeconds;
+    }
 
     /** Returns wall-clock frame interval sampled during Stage 2 in milliseconds. */
-    public double frameIntervalMs() { return frameIntervalMs; }
+    public double frameIntervalMs() {
+        return frameIntervalMs;
+    }
 
-    /** Records elapsed Stage 0/1 Render-Thread CPU time in nanoseconds for full-frame CPU accounting. */
+    /**
+     * Records elapsed Stage 0/1 Render-Thread CPU time in nanoseconds for full-frame CPU
+     * accounting.
+     */
     public void setStage1CpuNanos(long nanos) {
         this.stage1CpuNanos = Math.max(0L, nanos);
     }
 
-    /** Returns elapsed Stage 0/1 Render-Thread CPU time recorded for the current frame in nanoseconds. */
+    /**
+     * Returns elapsed Stage 0/1 Render-Thread CPU time recorded for the current frame in
+     * nanoseconds.
+     */
     public long stage1CpuNanos() {
         return stage1CpuNanos;
     }
 
-    /** Returns combined Stage 0/1 + Stage 2 CPU execution time in milliseconds, or {@link Double#NaN} when inactive. */
-    public double cpuTotalMs() { return cpuTotalMs; }
+    /**
+     * Returns combined Stage 0/1 + Stage 2 CPU execution time in milliseconds, or {@link
+     * Double#NaN} when inactive.
+     */
+    public double cpuTotalMs() {
+        return cpuTotalMs;
+    }
 
     /** Returns the active {@link DebugViewMode} for this frame. */
-    public DebugViewMode activeMode() { return activeMode; }
+    public DebugViewMode activeMode() {
+        return activeMode;
+    }
 
     /** Returns whether F10 Vanilla pixel-diff comparison is active this frame. */
-    public boolean diffCompare() { return diffCompare; }
+    public boolean diffCompare() {
+        return diffCompare;
+    }
 
     /** Returns the active orthogonal {@link RenderDebugFilter} for this frame. */
-    public RenderDebugFilter renderDebugFilter() { return renderDebugFilter; }
+    public RenderDebugFilter renderDebugFilter() {
+        return renderDebugFilter;
+    }
 
-    /** Returns {@code true} when world/LOD streaming and arena evictions are frozen for this frame. */
-    public boolean streamingFrozen() { return streamingFrozen; }
+    /**
+     * Returns {@code true} when world/LOD streaming and arena evictions are frozen for this frame.
+     */
+    public boolean streamingFrozen() {
+        return streamingFrozen;
+    }
 
-    /** Returns the locked freeze origin X coordinate (valid when {@link #streamingFrozen()} is {@code true}). */
-    public double freezeOriginX() { return freezeOriginX; }
+    /**
+     * Returns the locked freeze origin X coordinate (valid when {@link #streamingFrozen()} is
+     * {@code true}).
+     */
+    public double freezeOriginX() {
+        return freezeOriginX;
+    }
 
-    /** Returns the locked freeze origin Y coordinate (valid when {@link #streamingFrozen()} is {@code true}). */
-    public double freezeOriginY() { return freezeOriginY; }
+    /**
+     * Returns the locked freeze origin Y coordinate (valid when {@link #streamingFrozen()} is
+     * {@code true}).
+     */
+    public double freezeOriginY() {
+        return freezeOriginY;
+    }
 
-    /** Returns the locked freeze origin Z coordinate (valid when {@link #streamingFrozen()} is {@code true}). */
-    public double freezeOriginZ() { return freezeOriginZ; }
+    /**
+     * Returns the locked freeze origin Z coordinate (valid when {@link #streamingFrozen()} is
+     * {@code true}).
+     */
+    public double freezeOriginZ() {
+        return freezeOriginZ;
+    }
 
-    /** Returns the current frame's {@link RenderpearlCameraExtractor.CapturedCameraFrame}, or {@code null}. */
-    public RenderpearlCameraExtractor.CapturedCameraFrame cameraFrame() { return cameraFrame; }
+    /**
+     * Returns the current frame's {@link RenderpearlCameraExtractor.CapturedCameraFrame}, or {@code
+     * null}.
+     */
+    public RenderpearlCameraExtractor.CapturedCameraFrame cameraFrame() {
+        return cameraFrame;
+    }
 
-    /** Returns the current frame's {@link SkyAndCloudExtractor.CapturedSkyCloudState}, or {@code null}. */
-    public SkyAndCloudExtractor.CapturedSkyCloudState skyCloudState() { return skyCloudState; }
+    /**
+     * Returns the current frame's {@link SkyAndCloudExtractor.CapturedSkyCloudState}, or {@code
+     * null}.
+     */
+    public SkyAndCloudExtractor.CapturedSkyCloudState skyCloudState() {
+        return skyCloudState;
+    }
 
     /** Returns the Stream 2 world dynamic quad count uploaded this frame. */
-    public int dynamicQuadCount() { return dynamicQuadCount; }
+    public int dynamicQuadCount() {
+        return dynamicQuadCount;
+    }
 
     /** Returns the starting quad offset of the first-person hand sub-frame. */
-    public int handQuadOffset() { return handQuadOffset; }
+    public int handQuadOffset() {
+        return handQuadOffset;
+    }
 
     /** Returns the quad count of the first-person hand sub-frame. */
-    public int handQuadCount() { return handQuadCount; }
+    public int handQuadCount() {
+        return handQuadCount;
+    }
 
     /** Returns the solved adaptive heavy-tile chunk quad threshold. */
-    public int heavyTileChunkQuads() { return heavyTileChunkQuads; }
+    public int heavyTileChunkQuads() {
+        return heavyTileChunkQuads;
+    }
 
     /** Returns the solved adaptive opaque micro-quad pixel threshold. */
-    public int microMaxPixels() { return microMaxPixels; }
+    public int microMaxPixels() {
+        return microMaxPixels;
+    }
 
     /** Returns the solved adaptive cutout micro-quad pixel threshold. */
-    public int microCutoutMaxPixels() { return microCutoutMaxPixels; }
+    public int microCutoutMaxPixels() {
+        return microCutoutMaxPixels;
+    }
 
     /** Returns instantaneous camera angular velocity ({@code deg/s}) sampled in Stage 1. */
-    public float angularVelocityDegPerSec() { return angularVelocityDegPerSec; }
+    public float angularVelocityDegPerSec() {
+        return angularVelocityDegPerSec;
+    }
 
-    /** Records whether the camera sits beneath a solid cave roof for under-roof {@code L1} suppression. */
+    /**
+     * Records whether the camera sits beneath a solid cave roof for under-roof {@code L1}
+     * suppression.
+     */
     public void setCameraUnderSolidRoof(boolean underSolidRoof) {
         this.cameraUnderSolidRoof = underSolidRoof;
     }
 
-    /** Returns {@code true} when the camera sits beneath a solid roof ({@code bfsRadius} {@code L1} suppression). */
-    public boolean cameraUnderSolidRoof() { return cameraUnderSolidRoof; }
+    /**
+     * Returns {@code true} when the camera sits beneath a solid roof ({@code bfsRadius} {@code L1}
+     * suppression).
+     */
+    public boolean cameraUnderSolidRoof() {
+        return cameraUnderSolidRoof;
+    }
 }

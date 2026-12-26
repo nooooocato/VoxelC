@@ -1,11 +1,11 @@
 package dev.voxelc.core.telemetry;
 
 /**
- * Per-frame PCIe transfer accounting for the render thread: upload bytes, host readback bytes,
- * and the number of {@code vkCmdCopyBuffer}/{@code vkCmdUpdateBuffer} submissions recorded.
+ * Per-frame PCIe transfer accounting for the render thread: upload bytes, host readback bytes, and
+ * the number of {@code vkCmdCopyBuffer}/{@code vkCmdUpdateBuffer} submissions recorded.
  *
- * <p>The ledger is deliberately allocation-free after construction so it can be updated from
- * the zero-allocation frame hot path (Spec FR-5, Product Guidelines "Zero-Allocation Hot Paths").
+ * <p>The ledger is deliberately allocation-free after construction so it can be updated from the
+ * zero-allocation frame hot path (Spec FR-5, Product Guidelines "Zero-Allocation Hot Paths").
  */
 public final class TransferStatsLedger {
 
@@ -29,7 +29,7 @@ public final class TransferStatsLedger {
      * submissions are counted regardless of {@code copyCount}.
      *
      * @param byteLength bytes uploaded ({@code <= 0} is ignored entirely)
-     * @param copyCount  copy/update submissions used ({@code <= 0} is ignored)
+     * @param copyCount copy/update submissions used ({@code <= 0} is ignored)
      */
     public void recordUpload(long byteLength, int copyCount) {
         if (byteLength <= 0L) {
@@ -48,7 +48,7 @@ public final class TransferStatsLedger {
      * submissions are counted regardless of {@code copyCount}.
      *
      * @param byteLength bytes read back ({@code <= 0} is ignored entirely)
-     * @param copyCount  copy submissions used ({@code <= 0} is ignored)
+     * @param copyCount copy submissions used ({@code <= 0} is ignored)
      */
     public void recordReadback(long byteLength, int copyCount) {
         if (byteLength <= 0L) {
@@ -60,22 +60,30 @@ public final class TransferStatsLedger {
         }
     }
 
-    /** @return bytes uploaded host-to-device this frame. */
+    /**
+     * @return bytes uploaded host-to-device this frame.
+     */
     public long uploadBytes() {
         return uploadBytes;
     }
 
-    /** @return bytes read back device-to-host this frame. */
+    /**
+     * @return bytes read back device-to-host this frame.
+     */
     public long readbackBytes() {
         return readbackBytes;
     }
 
-    /** @return number of host-to-device copy/update submissions recorded this frame. */
+    /**
+     * @return number of host-to-device copy/update submissions recorded this frame.
+     */
     public int uploadCopyCount() {
         return uploadCopyCount;
     }
 
-    /** @return number of device-to-host readback copy submissions recorded this frame. */
+    /**
+     * @return number of device-to-host readback copy submissions recorded this frame.
+     */
     public int readbackCopyCount() {
         return readbackCopyCount;
     }
@@ -92,7 +100,9 @@ public final class TransferStatsLedger {
         return uploadCopyCount + readbackCopyCount;
     }
 
-    /** @return {@link #uploadBytes()} plus {@link #readbackBytes()}. */
+    /**
+     * @return {@link #uploadBytes()} plus {@link #readbackBytes()}.
+     */
     public long totalBytes() {
         return uploadBytes + readbackBytes;
     }

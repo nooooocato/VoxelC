@@ -5,12 +5,13 @@ import java.util.Objects;
 /**
  * Immutable mod/resource sprite registration payload accepted by {@link TextureRegistryApi}.
  *
- * @param key          unique non-blank sprite identifier (e.g., {@code "mymod:block/copper_lamp"})
- * @param width        sprite width in pixels ({@code > 0})
- * @param height       sprite height in pixels ({@code > 0})
- * @param rgba8Pixels  tightly packed RGBA8 pixel data for all {@code animFrames} stacked vertically
- * @param profileHint  optional semantic compression profile hint ({@code null} defers to rule defaults)
- * @param animFrames   number of animation frames ({@code >= 1})
+ * @param key unique non-blank sprite identifier (e.g., {@code "mymod:block/copper_lamp"})
+ * @param width sprite width in pixels ({@code > 0})
+ * @param height sprite height in pixels ({@code > 0})
+ * @param rgba8Pixels tightly packed RGBA8 pixel data for all {@code animFrames} stacked vertically
+ * @param profileHint optional semantic compression profile hint ({@code null} defers to rule
+ *     defaults)
+ * @param animFrames number of animation frames ({@code >= 1})
  */
 public record SpriteRegistration(
         String key,
@@ -18,8 +19,7 @@ public record SpriteRegistration(
         int height,
         byte[] rgba8Pixels,
         SpriteCompressionProfile profileHint,
-        int animFrames
-) {
+        int animFrames) {
 
     /** Bytes per RGBA8 pixel. */
     public static final int BYTES_PER_PIXEL = 4;
@@ -42,10 +42,16 @@ public record SpriteRegistration(
         int expectedBytes = expectedByteCount(width, height, animFrames);
         if (rgba8Pixels.length != expectedBytes) {
             throw new IllegalArgumentException(
-                    "rgba8Pixels length must equal " + expectedBytes
-                            + " (" + width + "x" + height + "x4x" + animFrames + "), got "
-                            + rgba8Pixels.length
-            );
+                    "rgba8Pixels length must equal "
+                            + expectedBytes
+                            + " ("
+                            + width
+                            + "x"
+                            + height
+                            + "x4x"
+                            + animFrames
+                            + "), got "
+                            + rgba8Pixels.length);
         }
         rgba8Pixels = rgba8Pixels.clone();
     }
@@ -53,9 +59,9 @@ public record SpriteRegistration(
     /**
      * Convenience constructor for a single-frame sprite with rule-driven compression selection.
      *
-     * @param key         unique non-blank sprite identifier
-     * @param width       sprite width in pixels ({@code > 0})
-     * @param height      sprite height in pixels ({@code > 0})
+     * @param key unique non-blank sprite identifier
+     * @param width sprite width in pixels ({@code > 0})
+     * @param height sprite height in pixels ({@code > 0})
      * @param rgba8Pixels tightly packed RGBA8 pixel data
      */
     public SpriteRegistration(String key, int width, int height, byte[] rgba8Pixels) {
@@ -65,17 +71,15 @@ public record SpriteRegistration(
     /**
      * Computes the exact byte length required for RGBA8 pixel data.
      *
-     * @param width      sprite width in pixels
-     * @param height     sprite height in pixels
+     * @param width sprite width in pixels
+     * @param height sprite height in pixels
      * @param animFrames number of animation frames
      * @return total byte count ({@code width * height * 4 * animFrames})
      * @throws ArithmeticException if the byte count overflows {@code int}
      */
     public static int expectedByteCount(int width, int height, int animFrames) {
         return Math.multiplyExact(
-                Math.multiplyExact(width, height),
-                Math.multiplyExact(BYTES_PER_PIXEL, animFrames)
-        );
+                Math.multiplyExact(width, height), Math.multiplyExact(BYTES_PER_PIXEL, animFrames));
     }
 
     /**

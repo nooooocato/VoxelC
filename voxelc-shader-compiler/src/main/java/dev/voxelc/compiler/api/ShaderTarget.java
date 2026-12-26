@@ -1,8 +1,6 @@
 package dev.voxelc.compiler.api;
 
-/**
- * Output code target format produced by a {@link ShaderCompilerBackend}.
- */
+/** Output code target format produced by a {@link ShaderCompilerBackend}. */
 public enum ShaderTarget {
     SPIRV,
     SPIRV_ASM,

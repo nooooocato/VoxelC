@@ -33,15 +33,20 @@ public final class ClassHotReloader {
 
     /** Maximum permitted {@code .class} file size (4 MiB). */
     public static final long MAX_CLASS_FILE_BYTES = 4L * 1024L * 1024L;
+
     private static final String ENHANCED_REDEF_FLAG = "-XX:+AllowEnhancedClassRedefinition";
     private static final String MIXIN_DESCRIPTOR = "Lorg/spongepowered/asm/mixin/Mixin;";
 
     /**
-     * Single class hot-reload input backed either by in-memory bytecode or a local {@code .class} file.
+     * Single class hot-reload input backed either by in-memory bytecode or a local {@code .class}
+     * file.
      *
-     * @param className binary Java class name (e.g. {@code dev.voxelc.core.Foo} or {@code Foo$Inner})
-     * @param bytecode  raw JVM classfile bytes (may be {@code null} if {@code classFile} is supplied)
-     * @param classFile path to compiled {@code .class} file (may be {@code null} if {@code bytecode} is supplied)
+     * @param className binary Java class name (e.g. {@code dev.voxelc.core.Foo} or {@code
+     *     Foo$Inner})
+     * @param bytecode raw JVM classfile bytes (may be {@code null} if {@code classFile} is
+     *     supplied)
+     * @param classFile path to compiled {@code .class} file (may be {@code null} if {@code
+     *     bytecode} is supplied)
      */
     public record RedefineEntry(String className, byte[] bytecode, Path classFile) {
         public RedefineEntry {
@@ -62,9 +67,7 @@ public final class ClassHotReloader {
         }
     }
 
-    /**
-     * Structured outcome of an atomic {@link #redefine(List)} batch.
-     */
+    /** Structured outcome of an atomic {@link #redefine(List)} batch. */
     public record ReloadResult(
             boolean ok,
             boolean needsRestart,
@@ -74,8 +77,7 @@ public final class ClassHotReloader {
             List<String> restartReasons,
             String error,
             long durationMs,
-            boolean enhancedRedefinitionFlag
-    ) {
+            boolean enhancedRedefinitionFlag) {
         public ReloadResult {
             redefined = redefined == null ? List.of() : List.copyOf(redefined);
             notLoaded = notLoaded == null ? List.of() : List.copyOf(notLoaded);
@@ -83,19 +85,14 @@ public final class ClassHotReloader {
         }
     }
 
-    /**
-     * Live JVM hot-reload capability snapshot returned by {@code GET /api/agent/hot-reload}.
-     */
+    /** Live JVM hot-reload capability snapshot returned by {@code GET /api/agent/hot-reload}. */
     public record CapabilityStatus(
             boolean agentAttached,
             boolean redefineSupported,
             boolean enhancedRedefinitionFlag,
-            long reloadCount
-    ) {
-    }
+            long reloadCount) {}
 
-    private record ValidatedEntry(String className, byte[] bytes, boolean mixin) {
-    }
+    private record ValidatedEntry(String className, byte[] bytes, boolean mixin) {}
 
     private final Instrumentation instrumentation;
     private final boolean enhancedRedefinitionFlag;
@@ -111,7 +108,9 @@ public final class ClassHotReloader {
         this.enhancedRedefinitionFlag = enhancedRedefinitionFlag;
     }
 
-    /** @return whether the active JVM was started with {@code -XX:+AllowEnhancedClassRedefinition}. */
+    /**
+     * @return whether the active JVM was started with {@code -XX:+AllowEnhancedClassRedefinition}.
+     */
     public static boolean detectEnhancedRedefinitionFlag() {
         List<String> vmArgs = ManagementFactory.getRuntimeMXBean().getInputArguments();
         for (String arg : vmArgs) {
@@ -124,8 +123,8 @@ public final class ClassHotReloader {
 
     /**
      * Detects whether a class is a Sponge/Fabric Mixin either by {@code .mixin.} package convention
-     * or by inspecting class-level {@code @org.spongepowered.asm.mixin.Mixin} annotations via JDK 25
-     * {@link ClassFile}.
+     * or by inspecting class-level {@code @org.spongepowered.asm.mixin.Mixin} annotations via JDK
+     * 25 {@link ClassFile}.
      */
     public static boolean isMixinClass(String className, byte[] bytecode) {
         if (hasMixinPackageSegment(className)) {
@@ -138,25 +137,36 @@ public final class ClassHotReloader {
         return hasMixinAnnotation(model);
     }
 
-    /** @return current hot-reload capability and cumulative successful batch count. */
+    /**
+     * @return current hot-reload capability and cumulative successful batch count.
+     */
     public CapabilityStatus capabilityStatus() {
         boolean attached = instrumentation != null;
         boolean supported = attached && instrumentation.isRedefineClassesSupported();
-        return new CapabilityStatus(attached, supported, enhancedRedefinitionFlag, reloadCount.get());
+        return new CapabilityStatus(
+                attached, supported, enhancedRedefinitionFlag, reloadCount.get());
     }
 
     /**
      * Validates and atomically redefines all loaded classes in {@code entries}.
      *
      * @throws IllegalArgumentException if any entry has an invalid class name, missing/unreadable
-     *                                  {@code .class} file, corrupt bytecode, or mismatched internal name
+     *     {@code .class} file, corrupt bytecode, or mismatched internal name
      */
     public ReloadResult redefine(List<RedefineEntry> entries) {
         Objects.requireNonNull(entries, "entries");
         long startNanos = System.nanoTime();
         if (entries.isEmpty()) {
-            return new ReloadResult(true, false, 0, List.of(), List.of(), List.of(), null,
-                    elapsedMs(startNanos), enhancedRedefinitionFlag);
+            return new ReloadResult(
+                    true,
+                    false,
+                    0,
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    null,
+                    elapsedMs(startNanos),
+                    enhancedRedefinitionFlag);
         }
 
         List<ValidatedEntry> validated = new ArrayList<>(entries.size());
@@ -164,17 +174,24 @@ public final class ClassHotReloader {
         for (RedefineEntry entry : entries) {
             ValidatedEntry item = validateEntry(entry);
             if (!seenNames.add(item.className())) {
-                throw new IllegalArgumentException("Duplicate className in hot-reload batch: " + item.className());
+                throw new IllegalArgumentException(
+                        "Duplicate className in hot-reload batch: " + item.className());
             }
             validated.add(item);
         }
 
         synchronized (redefineLock) {
             if (instrumentation == null || !instrumentation.isRedefineClassesSupported()) {
-                return new ReloadResult(false, true, 0, List.of(), List.of(),
+                return new ReloadResult(
+                        false,
+                        true,
+                        0,
+                        List.of(),
+                        List.of(),
                         List.of("redefine_not_supported"),
                         "JVM Instrumentation is unavailable or does not support class redefinition",
-                        elapsedMs(startNanos), enhancedRedefinitionFlag);
+                        elapsedMs(startNanos),
+                        enhancedRedefinitionFlag);
             }
 
             List<String> mixinReasons = new ArrayList<>();
@@ -184,12 +201,20 @@ public final class ClassHotReloader {
                 }
             }
             if (!mixinReasons.isEmpty()) {
-                return new ReloadResult(false, true, 0, List.of(), List.of(), mixinReasons,
+                return new ReloadResult(
+                        false,
+                        true,
+                        0,
+                        List.of(),
+                        List.of(),
+                        mixinReasons,
                         "Mixin classes cannot be safely hot-redefined after weave; restart client",
-                        elapsedMs(startNanos), enhancedRedefinitionFlag);
+                        elapsedMs(startNanos),
+                        enhancedRedefinitionFlag);
             }
 
-            Map<String, List<Class<?>>> loadedByName = indexLoadedClasses(instrumentation.getAllLoadedClasses());
+            Map<String, List<Class<?>>> loadedByName =
+                    indexLoadedClasses(instrumentation.getAllLoadedClasses());
             List<ClassDefinition> definitions = new ArrayList<>();
             List<String> redefinedNames = new ArrayList<>();
             List<String> notLoadedNames = new ArrayList<>();
@@ -206,25 +231,52 @@ public final class ClassHotReloader {
             }
 
             if (definitions.isEmpty()) {
-                return new ReloadResult(true, false, 0, List.of(), notLoadedNames, List.of(), null,
-                        elapsedMs(startNanos), enhancedRedefinitionFlag);
+                return new ReloadResult(
+                        true,
+                        false,
+                        0,
+                        List.of(),
+                        notLoadedNames,
+                        List.of(),
+                        null,
+                        elapsedMs(startNanos),
+                        enhancedRedefinitionFlag);
             }
 
             try {
                 instrumentation.redefineClasses(definitions.toArray(ClassDefinition[]::new));
-            } catch (UnsupportedOperationException | LinkageError
-                     | ClassNotFoundException | UnmodifiableClassException ex) {
+            } catch (UnsupportedOperationException
+                    | LinkageError
+                    | ClassNotFoundException
+                    | UnmodifiableClassException ex) {
                 String reason = "jvm_redefine_rejected:" + ex.getClass().getSimpleName();
-                String msg = ex.getMessage() == null || ex.getMessage().isBlank()
-                        ? ex.getClass().getName()
-                        : ex.getClass().getSimpleName() + ": " + ex.getMessage();
-                return new ReloadResult(false, true, 0, List.of(), notLoadedNames, List.of(reason), msg,
-                        elapsedMs(startNanos), enhancedRedefinitionFlag);
+                String msg =
+                        ex.getMessage() == null || ex.getMessage().isBlank()
+                                ? ex.getClass().getName()
+                                : ex.getClass().getSimpleName() + ": " + ex.getMessage();
+                return new ReloadResult(
+                        false,
+                        true,
+                        0,
+                        List.of(),
+                        notLoadedNames,
+                        List.of(reason),
+                        msg,
+                        elapsedMs(startNanos),
+                        enhancedRedefinitionFlag);
             }
 
             reloadCount.incrementAndGet();
-            return new ReloadResult(true, false, redefinedNames.size(), redefinedNames, notLoadedNames,
-                    List.of(), null, elapsedMs(startNanos), enhancedRedefinitionFlag);
+            return new ReloadResult(
+                    true,
+                    false,
+                    redefinedNames.size(),
+                    redefinedNames,
+                    notLoadedNames,
+                    List.of(),
+                    null,
+                    elapsedMs(startNanos),
+                    enhancedRedefinitionFlag);
         }
     }
 
@@ -237,8 +289,12 @@ public final class ClassHotReloader {
         ClassModel model = parseClassModel(bytes, className);
         String actualBinaryName = model.thisClass().asInternalName().replace('/', '.');
         if (!className.equals(actualBinaryName)) {
-            throw new IllegalArgumentException("Class name mismatch: declared '" + className
-                    + "' but bytecode defines '" + actualBinaryName + "'");
+            throw new IllegalArgumentException(
+                    "Class name mismatch: declared '"
+                            + className
+                            + "' but bytecode defines '"
+                            + actualBinaryName
+                            + "'");
         }
         boolean mixin = hasMixinPackageSegment(className) || hasMixinAnnotation(model);
         return new ValidatedEntry(className, bytes, mixin);
@@ -249,14 +305,19 @@ public final class ClassHotReloader {
             throw new IllegalArgumentException("className must not be null or blank");
         }
         String trimmed = raw.trim();
-        if (!trimmed.equals(raw) || trimmed.contains("/") || trimmed.contains("\\")
-                || trimmed.contains("..") || trimmed.startsWith(".") || trimmed.endsWith(".")) {
+        if (!trimmed.equals(raw)
+                || trimmed.contains("/")
+                || trimmed.contains("\\")
+                || trimmed.contains("..")
+                || trimmed.startsWith(".")
+                || trimmed.endsWith(".")) {
             throw new IllegalArgumentException("Invalid binary className: " + raw);
         }
         String[] parts = trimmed.split("\\.", -1);
         for (String part : parts) {
             if (part.isEmpty() || !Character.isJavaIdentifierStart(part.charAt(0))) {
-                throw new IllegalArgumentException("Invalid identifier segment in className: " + raw);
+                throw new IllegalArgumentException(
+                        "Invalid identifier segment in className: " + raw);
             }
             for (int i = 1; i < part.length(); i++) {
                 if (!Character.isJavaIdentifierPart(part.charAt(i))) {
@@ -281,19 +342,22 @@ public final class ClassHotReloader {
             return inlineBytes;
         }
         if (file == null) {
-            throw new IllegalArgumentException("Entry for " + className + " must provide bytecode or classFile");
+            throw new IllegalArgumentException(
+                    "Entry for " + className + " must provide bytecode or classFile");
         }
         Path fileName = file.getFileName();
         if (fileName == null || !fileName.toString().endsWith(".class")) {
             throw new IllegalArgumentException("classFile must end with .class: " + file);
         }
         if (!Files.isRegularFile(file)) {
-            throw new IllegalArgumentException("classFile does not exist or is not a regular file: " + file);
+            throw new IllegalArgumentException(
+                    "classFile does not exist or is not a regular file: " + file);
         }
         try {
             long size = Files.size(file);
             if (size <= 0L || size > MAX_CLASS_FILE_BYTES) {
-                throw new IllegalArgumentException("classFile size out of bounds (" + size + " bytes): " + file);
+                throw new IllegalArgumentException(
+                        "classFile size out of bounds (" + size + " bytes): " + file);
             }
             byte[] bytes = Files.readAllBytes(file);
             if (bytes.length == 0 || bytes.length > MAX_CLASS_FILE_BYTES) {
@@ -302,7 +366,8 @@ public final class ClassHotReloader {
             }
             return bytes;
         } catch (IOException ex) {
-            throw new IllegalArgumentException("Failed to read classFile " + file + ": " + ex.getMessage(), ex);
+            throw new IllegalArgumentException(
+                    "Failed to read classFile " + file + ": " + ex.getMessage(), ex);
         }
     }
 
@@ -317,7 +382,8 @@ public final class ClassHotReloader {
         try {
             return ClassFile.of().parse(bytecode);
         } catch (IllegalArgumentException | IndexOutOfBoundsException ex) {
-            throw new IllegalArgumentException("Corrupt bytecode for " + className + ": " + ex.getMessage(), ex);
+            throw new IllegalArgumentException(
+                    "Corrupt bytecode for " + className + ": " + ex.getMessage(), ex);
         }
     }
 

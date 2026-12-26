@@ -11,8 +11,8 @@ import org.lwjgl.vulkan.VkDevice;
 
 /**
  * {@link java.util.ServiceLoader}-discovered dev-only {@link VoxelCDebugExtension} provider living
- * inside {@code voxelc-debug-fabric}. Strictly consumes {@code voxelc-adapter} and {@code voxelc-api}
- * infrastructure via {@link VoxelCDebugRuntimeContext}.
+ * inside {@code voxelc-debug-fabric}. Strictly consumes {@code voxelc-adapter} and {@code
+ * voxelc-api} infrastructure via {@link VoxelCDebugRuntimeContext}.
  */
 public final class VoxelCDebugFabricExtension implements VoxelCDebugExtension {
 
@@ -26,21 +26,24 @@ public final class VoxelCDebugFabricExtension implements VoxelCDebugExtension {
         Objects.requireNonNull(context, "context");
         this.attachedFramePipeline = context.framePipeline();
         context.framePipeline().gpuSession().setDebugCopySrcEnabled(true);
-        this.automationController = new ClientAutomationController(
-                AutomationBootConfig.fromSystemProperties(),
-                context.gameDir(),
-                context.controlController(),
-                context.terrainCoordinator(),
-                context.shaderManager(),
-                context.framePipeline(),
-                context.hostClientPort(),
-                context.crosshairInspector(),
-                context.resourcePackAssets());
-        context.framePipeline().setElapsedSecondsFilter(
-                live -> {
+        this.automationController =
+                new ClientAutomationController(
+                        AutomationBootConfig.fromSystemProperties(),
+                        context.gameDir(),
+                        context.controlController(),
+                        context.terrainCoordinator(),
+                        context.shaderManager(),
+                        context.framePipeline(),
+                        context.hostClientPort(),
+                        context.crosshairInspector(),
+                        context.resourcePackAssets());
+        context.framePipeline()
+                .setElapsedSecondsFilter(live -> {
                     ClientAutomationController ctrl = this.automationController;
                     return ctrl != null
-                            ? ctrl.puppetController().poseLockState().resolveElapsedSeconds((float) live)
+                            ? ctrl.puppetController()
+                                    .poseLockState()
+                                    .resolveElapsedSeconds((float) live)
                             : live;
                 });
         DebugAutomationMixinBridge.bind(this.automationController);
@@ -86,7 +89,8 @@ public final class VoxelCDebugFabricExtension implements VoxelCDebugExtension {
     }
 
     @Override
-    public void onWorldFrameCompleted(Minecraft client, VkDevice vkDevice, boolean sectionsUploadedThisFrame) {
+    public void onWorldFrameCompleted(
+            Minecraft client, VkDevice vkDevice, boolean sectionsUploadedThisFrame) {
         ClientAutomationController ctrl = automationController;
         if (ctrl != null) {
             ctrl.onWorldFrameCompleted(client, vkDevice, sectionsUploadedThisFrame);

@@ -5,11 +5,11 @@ import java.util.Objects;
 /**
  * Pure-Java immutable {@code 18×18×18} ({@code [-1..16]^3}) voxel section snapshot capturing the
  * center {@code 16×16×16} section plus its complete {@code ±1} 3D neighborhood halo (all 6 face
- * slabs, 12 edges, and 8 diagonal corners), packed sky/block light, and biome IDs
- * ({@code FR-4}, {@code [DEC-20261208-02]}).
+ * slabs, 12 edges, and 8 diagonal corners), packed sky/block light, and biome IDs ({@code FR-4},
+ * {@code [DEC-20261208-02]}).
  *
- * <p>Guarantees zero world-chunk or {@code RenderSectionRegion} retention on background workers
- * and provides a lock-free foundation for both {@code LOD 0..5} downsampling and {@code P3.5}
+ * <p>Guarantees zero world-chunk or {@code RenderSectionRegion} retention on background workers and
+ * provides a lock-free foundation for both {@code LOD 0..5} downsampling and {@code P3.5}
  * Continuity diagonal CTM rules.
  */
 public final class VoxelSectionSnapshot implements VoxelSectionView {
@@ -48,10 +48,19 @@ public final class VoxelSectionSnapshot implements VoxelSectionView {
             boolean centerOnlyAir,
             int[] blockStateIds,
             byte[] packedLight,
-            int[] biomeIds
-    ) {
-        this(sectionX, sectionY, sectionZ, worldEpoch, generation, centerOnlyAir,
-                0x3F, false, blockStateIds, packedLight, biomeIds);
+            int[] biomeIds) {
+        this(
+                sectionX,
+                sectionY,
+                sectionZ,
+                worldEpoch,
+                generation,
+                centerOnlyAir,
+                0x3F,
+                false,
+                blockStateIds,
+                packedLight,
+                biomeIds);
     }
 
     public VoxelSectionSnapshot(
@@ -65,13 +74,26 @@ public final class VoxelSectionSnapshot implements VoxelSectionView {
             boolean authoritativeSkyLight,
             int[] blockStateIds,
             byte[] packedLight,
-            int[] biomeIds
-    ) {
-        this(sectionX, sectionY, sectionZ, worldEpoch, generation, centerOnlyAir,
-                residentCardinalMask, authoritativeSkyLight, blockStateIds, packedLight, biomeIds, null);
+            int[] biomeIds) {
+        this(
+                sectionX,
+                sectionY,
+                sectionZ,
+                worldEpoch,
+                generation,
+                centerOnlyAir,
+                residentCardinalMask,
+                authoritativeSkyLight,
+                blockStateIds,
+                packedLight,
+                biomeIds,
+                null);
     }
 
-    /** Creates a {@link VoxelSectionSnapshot} with explicit 6-face neighbor {@code octantFullOpaque8} certificates. */
+    /**
+     * Creates a {@link VoxelSectionSnapshot} with explicit 6-face neighbor {@code
+     * octantFullOpaque8} certificates.
+     */
     public static VoxelSectionSnapshot withNeighborOctants(
             int sectionX,
             int sectionY,
@@ -84,10 +106,19 @@ public final class VoxelSectionSnapshot implements VoxelSectionView {
             int[] blockStateIds,
             byte[] packedLight,
             int[] biomeIds,
-            int[] neighborOctantMasks
-    ) {
-        return new VoxelSectionSnapshot(sectionX, sectionY, sectionZ, worldEpoch, generation, centerOnlyAir,
-                residentCardinalMask, authoritativeSkyLight, blockStateIds, packedLight, biomeIds,
+            int[] neighborOctantMasks) {
+        return new VoxelSectionSnapshot(
+                sectionX,
+                sectionY,
+                sectionZ,
+                worldEpoch,
+                generation,
+                centerOnlyAir,
+                residentCardinalMask,
+                authoritativeSkyLight,
+                blockStateIds,
+                packedLight,
+                biomeIds,
                 neighborOctantMasks != null ? neighborOctantMasks.clone() : new int[6]);
     }
 
@@ -103,14 +134,16 @@ public final class VoxelSectionSnapshot implements VoxelSectionView {
             int[] blockStateIds,
             byte[] packedLight,
             int[] biomeIds,
-            int[] neighborOctantMasks
-    ) {
+            int[] neighborOctantMasks) {
         Objects.requireNonNull(blockStateIds, "blockStateIds");
         Objects.requireNonNull(packedLight, "packedLight");
         Objects.requireNonNull(biomeIds, "biomeIds");
         if (blockStateIds.length != HALO_VOLUME) {
             throw new IllegalArgumentException(
-                    "blockStateIds length must be " + HALO_VOLUME + ", got " + blockStateIds.length);
+                    "blockStateIds length must be "
+                            + HALO_VOLUME
+                            + ", got "
+                            + blockStateIds.length);
         }
         if (packedLight.length != HALO_VOLUME) {
             throw new IllegalArgumentException(
@@ -183,7 +216,10 @@ public final class VoxelSectionSnapshot implements VoxelSectionView {
         System.arraycopy(blockStateIds, 0, outHalo5832, 0, HALO_VOLUME);
     }
 
-    /** Returns packed {@code (sky << 4) | block} light in {@code [0, 255]} at {@code (lx, ly, lz) ∈ [-1, 16]^3}. */
+    /**
+     * Returns packed {@code (sky << 4) | block} light in {@code [0, 255]} at {@code (lx, ly, lz) ∈
+     * [-1, 16]^3}.
+     */
     @Override
     public int packedLight(int lx, int ly, int lz) {
         return packedLight[index(lx, ly, lz)] & 0xFF;
@@ -204,7 +240,10 @@ public final class VoxelSectionSnapshot implements VoxelSectionView {
         return biomeIds[index(lx, ly, lz)];
     }
 
-    /** Returns 6-bit mask of resident cardinal neighbor chunks indexed by {@code QuadDirection.dir()}. */
+    /**
+     * Returns 6-bit mask of resident cardinal neighbor chunks indexed by {@code
+     * QuadDirection.dir()}.
+     */
     @Override
     public int residentCardinalMask() {
         return residentCardinalMask;
@@ -218,13 +257,19 @@ public final class VoxelSectionSnapshot implements VoxelSectionView {
         return neighborOctantMasks[dir] & 0xFF;
     }
 
-    /** Returns {@code true} when {@link #packedLight} holds authoritative sky light from a sky-lit dimension. */
+    /**
+     * Returns {@code true} when {@link #packedLight} holds authoritative sky light from a sky-lit
+     * dimension.
+     */
     @Override
     public boolean hasAuthoritativeSkyLight() {
         return authoritativeSkyLight;
     }
 
-    /** Returns the maximum sky light nibble {@code [0..15]} across interior {@code [0..15]^3} plus {@code +Y} ceiling {@code ly=16}. */
+    /**
+     * Returns the maximum sky light nibble {@code [0..15]} across interior {@code [0..15]^3} plus
+     * {@code +Y} ceiling {@code ly=16}.
+     */
     @Override
     public int maxSkyLightWithTopHalo() {
         int maxSky = 0;

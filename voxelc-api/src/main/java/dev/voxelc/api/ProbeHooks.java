@@ -5,9 +5,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
- * Lightweight bytecode-probe runtime hooks hosted in {@code voxelc-api} so instrumented
- * {@code voxelc-core} and {@code voxelc-adapter} classes inside Fabric's {@code KnotClassLoader}
- * never need to resolve {@code voxelc-agent} classes directly.
+ * Lightweight bytecode-probe runtime hooks hosted in {@code voxelc-api} so instrumented {@code
+ * voxelc-core} and {@code voxelc-adapter} classes inside Fabric's {@code KnotClassLoader} never
+ * need to resolve {@code voxelc-agent} classes directly.
  */
 public final class ProbeHooks {
 
@@ -16,12 +16,12 @@ public final class ProbeHooks {
     private static volatile ProbeStats[] SLOTS = new ProbeStats[64];
     private static int nextSlot;
 
-    private ProbeHooks() {
-    }
+    private ProbeHooks() {}
 
     /**
      * Registers (or retrieves) a stable dense integer slot for {@code probeId} at class-transform
-     * time so instrumented methods avoid per-call {@link ConcurrentHashMap} lookups on the hot path.
+     * time so instrumented methods avoid per-call {@link ConcurrentHashMap} lookups on the hot
+     * path.
      */
     public static int registerProbe(String probeId) {
         ProbeStats existing = STATS.get(probeId);
@@ -46,16 +46,12 @@ public final class ProbeHooks {
         }
     }
 
-    /**
-     * Zero-lookup probe entry hook for slot-indexed bytecode instrumentation.
-     */
+    /** Zero-lookup probe entry hook for slot-indexed bytecode instrumentation. */
     public static long onMethodEnter(int slotId) {
         return System.nanoTime();
     }
 
-    /**
-     * Zero-lookup probe exit hook indexed directly into the flat {@link ProbeStats} array.
-     */
+    /** Zero-lookup probe exit hook indexed directly into the flat {@link ProbeStats} array. */
     public static void onMethodExit(int slotId, long startNanos) {
         long elapsed = Math.max(0L, System.nanoTime() - startNanos);
         ProbeStats[] table = SLOTS;
@@ -81,9 +77,10 @@ public final class ProbeHooks {
     }
 
     /**
-     * Probe exit hook recording elapsed duration and invocation count into the active {@link TelemetrySink}.
+     * Probe exit hook recording elapsed duration and invocation count into the active {@link
+     * TelemetrySink}.
      *
-     * @param probeId    logical probe identifier
+     * @param probeId logical probe identifier
      * @param startNanos timestamp returned by {@link #onMethodEnter(String)}
      */
     public static void onMethodExit(String probeId, long startNanos) {

@@ -20,19 +20,21 @@ import java.util.regex.Pattern;
  */
 public final class CliSupport {
 
-    private static final Pattern METRIC_SAMPLE_PATTERN = Pattern.compile(
-            "\"frameIndex\":(\\d+).*?\"frameIntervalMs\":(null|[0-9.]+).*?\"cpuTotalMs\":([0-9.]+)");
-    private static final Pattern LOCAL_MEM_PATTERN = Pattern.compile(
-            "\"(?:explicitSpillBytes|localMemoryBytes)\"\\s*:\\s*(\\d+)");
+    private static final Pattern METRIC_SAMPLE_PATTERN =
+            Pattern.compile(
+                    "\"frameIndex\":(\\d+).*?\"frameIntervalMs\":(null|[0-9.]+).*?\"cpuTotalMs\":([0-9.]+)");
+    private static final Pattern LOCAL_MEM_PATTERN =
+            Pattern.compile("\"(?:explicitSpillBytes|localMemoryBytes)\"\\s*:\\s*(\\d+)");
 
-    private CliSupport() {
-    }
+    private CliSupport() {}
 
     public static String extractStr(String json, String key, String def) {
         if (json == null) {
             return def;
         }
-        Matcher m = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"([^\"]*)\"").matcher(json);
+        Matcher m =
+                Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"([^\"]*)\"")
+                        .matcher(json);
         return m.find() ? m.group(1) : def;
     }
 
@@ -40,7 +42,9 @@ public final class CliSupport {
         if (json == null) {
             return def;
         }
-        Matcher m = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*(true|false)").matcher(json);
+        Matcher m =
+                Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*(true|false)")
+                        .matcher(json);
         return m.find() ? Boolean.parseBoolean(m.group(1)) : def;
     }
 
@@ -48,8 +52,12 @@ public final class CliSupport {
         if (json == null) {
             return def;
         }
-        Matcher m = Pattern.compile(
-                "\"" + Pattern.quote(key) + "\"\\s*:\\s*(-?[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)").matcher(json);
+        Matcher m =
+                Pattern.compile(
+                                "\""
+                                        + Pattern.quote(key)
+                                        + "\"\\s*:\\s*(-?[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)")
+                        .matcher(json);
         return m.find() ? Double.parseDouble(m.group(1)) : def;
     }
 
@@ -93,7 +101,8 @@ public final class CliSupport {
         }
     }
 
-    public static void pollMetricsInto(HttpClient http, int port, Map<Long, double[]> out, long skipUpToFrame) {
+    public static void pollMetricsInto(
+            HttpClient http, int port, Map<Long, double[]> out, long skipUpToFrame) {
         try {
             HttpResponse<String> res = VoxelCDebugCli.get(http, port, "/api/metrics", 10);
             if (res.statusCode() != 200 || res.body() == null) {
@@ -106,16 +115,18 @@ public final class CliSupport {
                     continue;
                 }
                 String rawInterval = m.group(2);
-                double intervalMs = "null".equals(rawInterval) ? 0.0 : Double.parseDouble(rawInterval);
+                double intervalMs =
+                        "null".equals(rawInterval) ? 0.0 : Double.parseDouble(rawInterval);
                 double cpuMs = Double.parseDouble(m.group(3));
-                out.putIfAbsent(fi, new double[]{intervalMs, cpuMs});
+                out.putIfAbsent(fi, new double[] {intervalMs, cpuMs});
             }
         } catch (Exception _) {
             // Transient poll hiccup ignored so moving-world sampling continues.
         }
     }
 
-    public static void awaitPoseDrain(HttpClient http, int port, long maxWaitMs) throws InterruptedException {
+    public static void awaitPoseDrain(HttpClient http, int port, long maxWaitMs)
+            throws InterruptedException {
         if (maxWaitMs <= 0L) {
             return;
         }
@@ -123,9 +134,11 @@ public final class CliSupport {
         Thread.sleep(Math.min(200L, maxWaitMs));
         while (System.currentTimeMillis() - start < maxWaitMs) {
             try {
-                HttpResponse<String> res = VoxelCDebugCli.get(http, port, "/api/automation/status", 10);
+                HttpResponse<String> res =
+                        VoxelCDebugCli.get(http, port, "/api/automation/status", 10);
                 String st = res.body();
-                if (res.statusCode() == 200 && st != null
+                if (res.statusCode() == 200
+                        && st != null
                         && !st.contains("\"arenaPaused\":true")
                         && !st.contains("\"horizonNearPending\":true")
                         && VoxelCDebugCli.extractInt(st, "horizonHoleCount", 1) == 0
@@ -146,7 +159,8 @@ public final class CliSupport {
     }
 
     public static void waitForInstanceFile(Path file, long timeoutMs) throws InterruptedException {
-        for (long end = System.currentTimeMillis() + timeoutMs; System.currentTimeMillis() < end; ) {
+        for (long end = System.currentTimeMillis() + timeoutMs;
+                System.currentTimeMillis() < end; ) {
             if (VoxelCDebugCli.readInstanceInfo(file) != null) {
                 return;
             }
@@ -155,14 +169,30 @@ public final class CliSupport {
     }
 
     public static Process spawnClient(
-            Path repoRoot, String gradleTask, String nonce, String size, int rd,
-            Boolean perfCompat, int ttlSec, int maxWorkers) throws IOException {
-        return spawnClient(repoRoot, gradleTask, nonce, size, rd, perfCompat, ttlSec, maxWorkers, false);
+            Path repoRoot,
+            String gradleTask,
+            String nonce,
+            String size,
+            int rd,
+            Boolean perfCompat,
+            int ttlSec,
+            int maxWorkers)
+            throws IOException {
+        return spawnClient(
+                repoRoot, gradleTask, nonce, size, rd, perfCompat, ttlSec, maxWorkers, false);
     }
 
     public static Process spawnClient(
-            Path repoRoot, String gradleTask, String nonce, String size, int rd,
-            Boolean perfCompat, int ttlSec, int maxWorkers, boolean uncapFps) throws IOException {
+            Path repoRoot,
+            String gradleTask,
+            String nonce,
+            String size,
+            int rd,
+            Boolean perfCompat,
+            int ttlSec,
+            int maxWorkers,
+            boolean uncapFps)
+            throws IOException {
         boolean win = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
         String gradle = win ? repoRoot.resolve("gradlew.bat").toString() : "./gradlew";
         List<String> cmd = new ArrayList<>();
@@ -195,15 +225,17 @@ public final class CliSupport {
         return pb.start();
     }
 
-    public static String runGit(Path repoRoot, String... args) throws IOException, InterruptedException {
+    public static String runGit(Path repoRoot, String... args)
+            throws IOException, InterruptedException {
         List<String> cmd = new ArrayList<>(args.length + 2);
         cmd.add("git");
         cmd.add("--no-optional-locks");
         cmd.addAll(List.of(args));
-        Process p = new ProcessBuilder(cmd)
-                .directory(repoRoot.toFile())
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
-                .start();
+        Process p =
+                new ProcessBuilder(cmd)
+                        .directory(repoRoot.toFile())
+                        .redirectError(ProcessBuilder.Redirect.DISCARD)
+                        .start();
         String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         p.waitFor();
         return out;
@@ -211,8 +243,9 @@ public final class CliSupport {
 
     public static String sha256Hex(String input) {
         try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest((input == null ? "" : input).getBytes(StandardCharsets.UTF_8));
+            byte[] digest =
+                    MessageDigest.getInstance("SHA-256")
+                            .digest((input == null ? "" : input).getBytes(StandardCharsets.UTF_8));
             StringBuilder sb = new StringBuilder(digest.length * 2);
             for (byte b : digest) {
                 sb.append(String.format(Locale.ROOT, "%02x", b & 0xFF));
@@ -223,9 +256,7 @@ public final class CliSupport {
         }
     }
 
-    /**
-     * Strict zero-dependency RFC 8259 recursive-descent JSON parser and serializer.
-     */
+    /** Strict zero-dependency RFC 8259 recursive-descent JSON parser and serializer. */
     public static final class MiniJson {
         private final String src;
         private int pos;
@@ -242,7 +273,8 @@ public final class CliSupport {
             Object val = p.parseValue();
             p.skipWs();
             if (p.pos != p.src.length()) {
-                throw new IllegalArgumentException("Unexpected trailing JSON content at offset " + p.pos);
+                throw new IllegalArgumentException(
+                        "Unexpected trailing JSON content at offset " + p.pos);
             }
             return val;
         }
@@ -259,13 +291,15 @@ public final class CliSupport {
             }
             if (val instanceof Double d) {
                 if (!Double.isFinite(d)) {
-                    throw new IllegalArgumentException("Cannot serialize non-finite JSON number: " + d);
+                    throw new IllegalArgumentException(
+                            "Cannot serialize non-finite JSON number: " + d);
                 }
                 return d.toString();
             }
             if (val instanceof Float f) {
                 if (!Float.isFinite(f)) {
-                    throw new IllegalArgumentException("Cannot serialize non-finite JSON number: " + f);
+                    throw new IllegalArgumentException(
+                            "Cannot serialize non-finite JSON number: " + f);
                 }
                 return f.toString();
             }
@@ -341,7 +375,8 @@ public final class CliSupport {
                     return map;
                 }
                 if (sep != ',') {
-                    throw new IllegalArgumentException("Expected ',' or '}' at offset " + (pos - 1));
+                    throw new IllegalArgumentException(
+                            "Expected ',' or '}' at offset " + (pos - 1));
                 }
             }
             throw new IllegalArgumentException("Unterminated JSON object");
@@ -366,7 +401,8 @@ public final class CliSupport {
                     return list;
                 }
                 if (sep != ',') {
-                    throw new IllegalArgumentException("Expected ',' or ']' at offset " + (pos - 1));
+                    throw new IllegalArgumentException(
+                            "Expected ',' or ']' at offset " + (pos - 1));
                 }
             }
             throw new IllegalArgumentException("Unterminated JSON array");
@@ -383,8 +419,11 @@ public final class CliSupport {
                     return sb.toString();
                 }
                 if (c < 0x20) {
-                    throw new IllegalArgumentException("Unescaped control char 0x" + Integer.toHexString(c)
-                            + " in JSON string at offset " + (pos - 1));
+                    throw new IllegalArgumentException(
+                            "Unescaped control char 0x"
+                                    + Integer.toHexString(c)
+                                    + " in JSON string at offset "
+                                    + (pos - 1));
                 }
                 if (c == '\\') {
                     if (pos >= src.length()) {
@@ -400,12 +439,14 @@ public final class CliSupport {
                         case 't' -> sb.append('\t');
                         case 'u' -> {
                             if (pos + 4 > src.length()) {
-                                throw new IllegalArgumentException("Incomplete unicode escape at offset " + pos);
+                                throw new IllegalArgumentException(
+                                        "Incomplete unicode escape at offset " + pos);
                             }
                             String hex = src.substring(pos, pos + 4);
                             for (int i = 0; i < 4; i++) {
                                 if (Character.digit(hex.charAt(i), 16) < 0) {
-                                    throw new IllegalArgumentException("Invalid hex digit in \\u" + hex);
+                                    throw new IllegalArgumentException(
+                                            "Invalid hex digit in \\u" + hex);
                                 }
                             }
                             sb.append((char) Integer.parseInt(hex, 16));
@@ -432,7 +473,8 @@ public final class CliSupport {
             if (first == '0') {
                 pos++;
                 if (pos < src.length() && isDigit(src.charAt(pos))) {
-                    throw new IllegalArgumentException("Leading zeros not allowed in JSON number at offset " + start);
+                    throw new IllegalArgumentException(
+                            "Leading zeros not allowed in JSON number at offset " + start);
                 }
             } else if (first >= '1' && first <= '9') {
                 pos++;
@@ -452,7 +494,8 @@ public final class CliSupport {
                     pos++;
                 }
                 if (pos == fracStart) {
-                    throw new IllegalArgumentException("Expected fractional digits after '.' at offset " + fracStart);
+                    throw new IllegalArgumentException(
+                            "Expected fractional digits after '.' at offset " + fracStart);
                 }
             }
             if (pos < src.length() && (src.charAt(pos) == 'e' || src.charAt(pos) == 'E')) {
@@ -466,14 +509,16 @@ public final class CliSupport {
                     pos++;
                 }
                 if (pos == expStart) {
-                    throw new IllegalArgumentException("Expected exponent digits at offset " + expStart);
+                    throw new IllegalArgumentException(
+                            "Expected exponent digits at offset " + expStart);
                 }
             }
             String tok = src.substring(start, pos);
             if (isFloat) {
                 double d = Double.parseDouble(tok);
                 if (!Double.isFinite(d)) {
-                    throw new IllegalArgumentException("JSON number out of finite double range: " + tok);
+                    throw new IllegalArgumentException(
+                            "JSON number out of finite double range: " + tok);
                 }
                 return d;
             }
@@ -572,7 +617,10 @@ public final class CliSupport {
         return v instanceof String s ? s : def;
     }
 
-    /** Captures 4-layer pixel X-Ray ({@code lodContext} + SKY ray DDA) and failing column profile into {@code err}. */
+    /**
+     * Captures 4-layer pixel X-Ray ({@code lodContext} + SKY ray DDA) and failing column profile
+     * into {@code err}.
+     */
     @SuppressWarnings("unchecked")
     public static void captureFourLayerForensics(
             HttpClient http, int port, String tag, String auditJson, PrintStream err) {
@@ -589,10 +637,12 @@ public final class CliSupport {
                 holeX = jsonInt(firstCluster, "centerX", jsonInt(firstCluster, "centroidX", -1));
                 holeY = jsonInt(firstCluster, "centerY", jsonInt(firstCluster, "centroidY", -1));
             }
-            String pixelReq = (holeX >= 0 && holeY >= 0)
-                    ? String.format(Locale.ROOT, "{\"x\":%d,\"y\":%d}", holeX, holeY)
-                    : "{\"center\":true}";
-            String pixelJson = VoxelCDebugCli.post(http, port, "/api/inspect/pixel", pixelReq, 25).body();
+            String pixelReq =
+                    (holeX >= 0 && holeY >= 0)
+                            ? String.format(Locale.ROOT, "{\"x\":%d,\"y\":%d}", holeX, holeY)
+                            : "{\"center\":true}";
+            String pixelJson =
+                    VoxelCDebugCli.post(http, port, "/api/inspect/pixel", pixelReq, 25).body();
             Map<String, Object> pixelObj = parseJsonObject(pixelJson);
             Map<String, Object> lodCtx = jsonObj(pixelObj, "lodContext");
             Map<String, Object> skyDiagObj = jsonObj(lodCtx, "skyRayDiagnosis");
@@ -614,17 +664,33 @@ public final class CliSupport {
             }
             int failCx = (holeX >= 0) ? jsonInt(skyDiagObj, "firstFailingCx", pxCx) : defectCx;
             int failCz = (holeY >= 0) ? jsonInt(skyDiagObj, "firstFailingCz", pxCz) : defectCz;
-            String colJson = VoxelCDebugCli.get(
-                    http, port, "/api/inspect/column?cx=" + failCx + "&cz=" + failCz, 20).body();
+            String colJson =
+                    VoxelCDebugCli.get(
+                                    http,
+                                    port,
+                                    "/api/inspect/column?cx=" + failCx + "&cz=" + failCz,
+                                    20)
+                            .body();
             Map<String, Object> colObj = parseJsonObject(colJson);
             String diag = jsonStr(skyDiagObj, "diagnosis", jsonStr(pixelObj, "diagnosis", "n/a"));
-            String layer = jsonStr(skyDiagObj, "failingLayer", jsonStr(pixelObj, "failingLayer", "NONE"));
+            String layer =
+                    jsonStr(skyDiagObj, "failingLayer", jsonStr(pixelObj, "failingLayer", "NONE"));
             String leaf = jsonStr(colObj, "leafTileState", "n/a");
             int desired = jsonInt(colObj, "desiredLod", -1);
             int actual = jsonInt(colObj, "actualLod", -1);
-            err.printf(Locale.ROOT,
+            err.printf(
+                    Locale.ROOT,
                     "[4L_FORENSICS] tag=%s px=(%d,%d) col=(%d,%d) desired=L%d actual=L%d tile=%s skyDiag=%s layer=%s%n",
-                    tag, holeX, holeY, failCx, failCz, desired, actual, leaf, diag, layer);
+                    tag,
+                    holeX,
+                    holeY,
+                    failCx,
+                    failCz,
+                    desired,
+                    actual,
+                    leaf,
+                    diag,
+                    layer);
         } catch (Exception ex) {
             err.printf(Locale.ROOT, "[4L_FORENSICS_WARN] tag=%s %s%n", tag, ex.getMessage());
         }

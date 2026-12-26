@@ -20,15 +20,17 @@ import javax.imageio.ImageIO;
 
 /**
  * Formats {@link ClientPixelXRayService} JSON responses, distills compact X-ray summaries for
- * inline embedding inside {@code diff_report.json} and {@code diagnose}, and writes optional
- * {@code Shaded | VisPrim} 8x nearest-neighbor visual context patches around inspected pixels.
+ * inline embedding inside {@code diff_report.json} and {@code diagnose}, and writes optional {@code
+ * Shaded | VisPrim} 8x nearest-neighbor visual context patches around inspected pixels.
  */
 public final class PixelXRayJsonFormatter {
 
-    private PixelXRayJsonFormatter() {
-    }
+    private PixelXRayJsonFormatter() {}
 
-    /** Writes an 8x zoomed {@code Shaded | VisPrim} side-by-side 32x32 context patch centered on {@code (x, screenY)}. */
+    /**
+     * Writes an 8x zoomed {@code Shaded | VisPrim} side-by-side 32x32 context patch centered on
+     * {@code (x, screenY)}.
+     */
     public static Path writeContextPatch(
             CaptureSnapshot snap, int x, int screenY, CaptureDirectoryManager dirManager) {
         if (snap == null || dirManager == null) {
@@ -37,30 +39,39 @@ public final class PixelXRayJsonFormatter {
         try {
             BufferedImage shaded = PassArtifactDecoder.decodeCompositedColorImage(snap, false);
             if (shaded == null && snap.stageColor(CaptureStage.AFTER_TRANSLUCENT) != null) {
-                shaded = PassArtifactDecoder.decodeColorImage(
-                        snap.stageColor(CaptureStage.AFTER_TRANSLUCENT),
-                        snap.width(), snap.height(), snap.colorPrecision());
+                shaded =
+                        PassArtifactDecoder.decodeColorImage(
+                                snap.stageColor(CaptureStage.AFTER_TRANSLUCENT),
+                                snap.width(),
+                                snap.height(),
+                                snap.colorPrecision());
             }
-            BufferedImage visPrim = (snap.visBufferBytes() != null && snap.visBufferBytes().length > 0)
-                    ? PassArtifactDecoder.decodeVisPrimImage(snap.visBufferBytes(), snap.width(), snap.height())
-                    : null;
+            BufferedImage visPrim =
+                    (snap.visBufferBytes() != null && snap.visBufferBytes().length > 0)
+                            ? PassArtifactDecoder.decodeVisPrimImage(
+                                    snap.visBufferBytes(), snap.width(), snap.height())
+                            : null;
             if (shaded == null && visPrim == null) {
                 return null;
             }
             int win = 32;
-            ImageRoiAndGridComposer.RoiRect roi = new ImageRoiAndGridComposer.RoiRect(
-                    Math.max(0, x - win / 2), Math.max(0, screenY - win / 2), win, win);
-            BufferedImage left = shaded != null
-                    ? ImageRoiAndGridComposer.cropAndZoom(shaded, roi, 8, true, true)
-                    : null;
-            BufferedImage right = visPrim != null
-                    ? ImageRoiAndGridComposer.cropAndZoom(visPrim, roi, 8, true, true)
-                    : null;
-            BufferedImage pair = (left != null && right != null)
-                    ? ImageRoiAndGridComposer.composeSideBySidePair(
-                            "Shaded @ (" + x + "," + screenY + ")", left,
-                            "VisPrim @ (" + x + "," + screenY + ")", right)
-                    : (left != null ? left : right);
+            ImageRoiAndGridComposer.RoiRect roi =
+                    new ImageRoiAndGridComposer.RoiRect(
+                            Math.max(0, x - win / 2), Math.max(0, screenY - win / 2), win, win);
+            BufferedImage left =
+                    shaded != null
+                            ? ImageRoiAndGridComposer.cropAndZoom(shaded, roi, 8, true, true)
+                            : null;
+            BufferedImage right =
+                    visPrim != null
+                            ? ImageRoiAndGridComposer.cropAndZoom(visPrim, roi, 8, true, true)
+                            : null;
+            BufferedImage pair =
+                    (left != null && right != null)
+                            ? ImageRoiAndGridComposer.composeSideBySidePair(
+                                    "Shaded @ (" + x + "," + screenY + ")", left,
+                                    "VisPrim @ (" + x + "," + screenY + ")", right)
+                            : (left != null ? left : right);
             Path outDir = dirManager.allocateCaptureDirectory("xray_patch_" + x + "_" + screenY);
             Files.createDirectories(outDir);
             Path png = outDir.resolve("xray_patch_" + x + "_" + screenY + ".png");
@@ -73,7 +84,11 @@ public final class PixelXRayJsonFormatter {
 
     /** Builds the full JSON response for {@code /api/inspect/pixel}. */
     public static String buildResponseJson(
-            int x, int screenY, int gpuY, int w, int h,
+            int x,
+            int screenY,
+            int gpuY,
+            int w,
+            int h,
             PixelXRayReport gpu,
             CpuPixelRaycastReconciler.CpuRaycastHit cpu,
             MissingGeometryTracer.CausalTraceReport trace,
@@ -82,21 +97,36 @@ public final class PixelXRayJsonFormatter {
         return buildResponseJson(x, screenY, gpuY, w, h, gpu, cpu, trace, note, patchPath, null);
     }
 
-    /** Builds the full JSON response for {@code /api/inspect/pixel} with optional 4-layer {@code lodContext}. */
+    /**
+     * Builds the full JSON response for {@code /api/inspect/pixel} with optional 4-layer {@code
+     * lodContext}.
+     */
     public static String buildResponseJson(
-            int x, int screenY, int gpuY, int w, int h,
+            int x,
+            int screenY,
+            int gpuY,
+            int w,
+            int h,
             PixelXRayReport gpu,
             CpuPixelRaycastReconciler.CpuRaycastHit cpu,
             MissingGeometryTracer.CausalTraceReport trace,
             String note,
             Path patchPath,
             JsonObject lodContext) {
-        return buildResponseObject(x, screenY, gpuY, w, h, gpu, cpu, trace, note, patchPath, lodContext).toString();
+        return buildResponseObject(
+                        x, screenY, gpuY, w, h, gpu, cpu, trace, note, patchPath, lodContext)
+                .toString();
     }
 
-    /** Builds the full JSON object for {@code /api/inspect/pixel} without serializing to a string. */
+    /**
+     * Builds the full JSON object for {@code /api/inspect/pixel} without serializing to a string.
+     */
     public static JsonObject buildResponseObject(
-            int x, int screenY, int gpuY, int w, int h,
+            int x,
+            int screenY,
+            int gpuY,
+            int w,
+            int h,
             PixelXRayReport gpu,
             CpuPixelRaycastReconciler.CpuRaycastHit cpu,
             MissingGeometryTracer.CausalTraceReport trace,
@@ -151,7 +181,10 @@ public final class PixelXRayJsonFormatter {
         return sum != null ? sum.toString() : null;
     }
 
-    /** Distills a full {@code /api/inspect/pixel} JSON payload into a compact summary {@link JsonObject}. */
+    /**
+     * Distills a full {@code /api/inspect/pixel} JSON payload into a compact summary {@link
+     * JsonObject}.
+     */
     public static JsonObject extractCompactSummary(String fullXRayJson) {
         if (fullXRayJson == null || fullXRayJson.isBlank()) {
             return null;
@@ -176,7 +209,9 @@ public final class PixelXRayJsonFormatter {
                     sum.addProperty("gpuMaterialId", g.get("materialId").getAsInt());
                 }
                 if (g.has("revZ")) {
-                    sum.addProperty("gpuRevZ", Math.round(g.get("revZ").getAsDouble() * 100_000.0) / 100_000.0);
+                    sum.addProperty(
+                            "gpuRevZ",
+                            Math.round(g.get("revZ").getAsDouble() * 100_000.0) / 100_000.0);
                 }
                 if (g.has("cutoutMaskClassification")) {
                     sum.addProperty("cutoutClass", g.get("cutoutMaskClassification").getAsString());

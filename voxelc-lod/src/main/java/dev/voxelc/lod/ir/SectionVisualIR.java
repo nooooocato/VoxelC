@@ -7,9 +7,9 @@ import java.util.Arrays;
 import java.util.Objects;
 
 /**
- * Canonical pure-JDK intermediate representation for one {@code 16×16×16} section plus its
- * 6-way cardinal halo, packed sky/block light, resolved biome tints, and bottom-up
- * {@code ColumnOpticalState} (Track {@code L-2} {@code FR-1}).
+ * Canonical pure-JDK intermediate representation for one {@code 16×16×16} section plus its 6-way
+ * cardinal halo, packed sky/block light, resolved biome tints, and bottom-up {@code
+ * ColumnOpticalState} (Track {@code L-2} {@code FR-1}).
  *
  * <p>Shared identically by live streaming ({@code CowSectionSnapshot}) and offline Anvil baking
  * ({@code McaPureJdkDecoder}) into {@code CanonicalColumnSectionCarrier} with zero MC, Fabric,
@@ -19,10 +19,16 @@ public final class SectionVisualIR implements VoxelSectionView {
 
     /** Number of XZ columns in a {@code 16×16} chunk section ({@code 256}). */
     public static final int COLUMN_COUNT = 256;
-    /** Per-macro-cell water biome tint sub-grid dimension ({@code 8×8 = 64} cells at {@code 2 m} spacing). */
+
+    /**
+     * Per-macro-cell water biome tint sub-grid dimension ({@code 8×8 = 64} cells at {@code 2 m}
+     * spacing).
+     */
     public static final int WATER_TINT_GRID_DIM = 8;
+
     /** Total cells in {@link #waterTintGrid8x8Array()} ({@code 64}). */
     public static final int WATER_TINT_GRID_CELLS = WATER_TINT_GRID_DIM * WATER_TINT_GRID_DIM;
+
     private static final short UNKNOWN_Y = Short.MIN_VALUE;
     private static final int DEEP_SEABED_FALLBACK_ARGB = 0xFF4A5044;
 
@@ -86,7 +92,10 @@ public final class SectionVisualIR implements VoxelSectionView {
         this.lastOpticalSectionY = Integer.MIN_VALUE;
     }
 
-    /** Populates this IR from any {@link VoxelSectionView} (core + 6 cardinal borders + light + octants). */
+    /**
+     * Populates this IR from any {@link VoxelSectionView} (core + 6 cardinal borders + light +
+     * octants).
+     */
     public void copyFromVoxelSectionView(
             long sectionKey,
             VoxelSectionView view,
@@ -105,7 +114,10 @@ public final class SectionVisualIR implements VoxelSectionView {
         recomputeDerivedFlags(view.maxSkyLightWithTopHalo());
     }
 
-    /** Recomputes {@code centerOnlyAir} and {@code maxSkyLightWithTopHalo} directly from populated halos. */
+    /**
+     * Recomputes {@code centerOnlyAir} and {@code maxSkyLightWithTopHalo} directly from populated
+     * halos.
+     */
     public void recomputeDerivedFlags() {
         recomputeDerivedFlags(-1);
     }
@@ -197,41 +209,95 @@ public final class SectionVisualIR implements VoxelSectionView {
 
     /** Copies carried column optical arrays out into caller buffers with zero heap allocation. */
     public void copyColumnOpticalStateTo(
-            short[] dstSeabedY,
-            int[] dstSeabedRgb,
-            short[] dstKelpTopY,
-            short[] dstKelpRgb565) {
+            short[] dstSeabedY, int[] dstSeabedRgb, short[] dstKelpTopY, short[] dstKelpRgb565) {
         System.arraycopy(this.seabedY, 0, dstSeabedY, 0, COLUMN_COUNT);
         System.arraycopy(this.seabedRgb, 0, dstSeabedRgb, 0, COLUMN_COUNT);
         System.arraycopy(this.kelpTopY, 0, dstKelpTopY, 0, COLUMN_COUNT);
         System.arraycopy(this.kelpRgb565, 0, dstKelpRgb565, 0, COLUMN_COUNT);
     }
 
-    public int[] haloBlockStatesArray() { return haloBlockStates; }
-    public byte[] haloPackedLightArray() { return haloPackedLight; }
+    public int[] haloBlockStatesArray() {
+        return haloBlockStates;
+    }
 
-    public long sectionKey() { return sectionKey; }
-    public int sectionX() { return sectionX; }
-    public int sectionY() { return sectionY; }
-    public int sectionZ() { return sectionZ; }
-    public boolean centerOnlyAir() { return centerOnlyAir; }
-    public void setCenterOnlyAir(boolean centerOnlyAir) { this.centerOnlyAir = centerOnlyAir; }
-    public void setResidentCardinalMask(int mask) { this.residentCardinalMask = mask & 0x3F; }
-    public void setAuthoritativeSkyLight(boolean authoritativeSkyLight) { this.authoritativeSkyLight = authoritativeSkyLight; }
-    public void setMaxSkyLightWithTopHalo(int maxSky) { this.maxSkyLightWithTopHalo = maxSky; }
-    public int octantFullOpaque8Hint() { return octantFullOpaque8Hint; }
-    public void setOctantFullOpaque8Hint(int hint) { this.octantFullOpaque8Hint = hint < 0 ? -1 : (hint & 0xFF); }
+    public byte[] haloPackedLightArray() {
+        return haloPackedLight;
+    }
+
+    public long sectionKey() {
+        return sectionKey;
+    }
+
+    public int sectionX() {
+        return sectionX;
+    }
+
+    public int sectionY() {
+        return sectionY;
+    }
+
+    public int sectionZ() {
+        return sectionZ;
+    }
+
+    public boolean centerOnlyAir() {
+        return centerOnlyAir;
+    }
+
+    public void setCenterOnlyAir(boolean centerOnlyAir) {
+        this.centerOnlyAir = centerOnlyAir;
+    }
+
+    public void setResidentCardinalMask(int mask) {
+        this.residentCardinalMask = mask & 0x3F;
+    }
+
+    public void setAuthoritativeSkyLight(boolean authoritativeSkyLight) {
+        this.authoritativeSkyLight = authoritativeSkyLight;
+    }
+
+    public void setMaxSkyLightWithTopHalo(int maxSky) {
+        this.maxSkyLightWithTopHalo = maxSky;
+    }
+
+    public int octantFullOpaque8Hint() {
+        return octantFullOpaque8Hint;
+    }
+
+    public void setOctantFullOpaque8Hint(int hint) {
+        this.octantFullOpaque8Hint = hint < 0 ? -1 : (hint & 0xFF);
+    }
+
     public void setNeighborOctantMask(int dir, int mask) {
         if (dir >= 0 && dir < 6) {
             neighborOctantMasks[dir] = mask < 0 ? -1 : (mask & 0xFF);
         }
     }
-    public int grassTintArgb() { return grassTintArgb; }
-    public int foliageTintArgb() { return foliageTintArgb; }
-    public int waterTintArgb() { return waterTintArgb; }
-    public int[] waterTintGrid8x8Array() { return waterTintGrid8x8; }
-    public boolean hasPerCellWaterTintGrid() { return hasPerCellWaterTintGrid; }
-    public void setHasPerCellWaterTintGrid(boolean enabled) { this.hasPerCellWaterTintGrid = enabled; }
+
+    public int grassTintArgb() {
+        return grassTintArgb;
+    }
+
+    public int foliageTintArgb() {
+        return foliageTintArgb;
+    }
+
+    public int waterTintArgb() {
+        return waterTintArgb;
+    }
+
+    public int[] waterTintGrid8x8Array() {
+        return waterTintGrid8x8;
+    }
+
+    public boolean hasPerCellWaterTintGrid() {
+        return hasPerCellWaterTintGrid;
+    }
+
+    public void setHasPerCellWaterTintGrid(boolean enabled) {
+        this.hasPerCellWaterTintGrid = enabled;
+    }
+
     public void setWaterTintGrid8x8(int[] grid64) {
         Objects.requireNonNull(grid64, "grid64");
         if (grid64.length < WATER_TINT_GRID_CELLS) {
@@ -240,6 +306,7 @@ public final class SectionVisualIR implements VoxelSectionView {
         System.arraycopy(grid64, 0, this.waterTintGrid8x8, 0, WATER_TINT_GRID_CELLS);
         this.hasPerCellWaterTintGrid = true;
     }
+
     /** Resolves blended per-macro-cell water tint ARGB at local section XZ {@code [0..15]}. */
     public int waterTintForLocalXz(int lx, int lz) {
         if (!hasPerCellWaterTintGrid) {
@@ -249,8 +316,14 @@ public final class SectionVisualIR implements VoxelSectionView {
         int mz = Math.clamp(lz, 0, 15) >>> 1;
         return waterTintGrid8x8[(mz << 3) | mx];
     }
-    public boolean hasColumnOpticalState() { return hasColumnOpticalState; }
-    public int lastOpticalSectionY() { return lastOpticalSectionY; }
+
+    public boolean hasColumnOpticalState() {
+        return hasColumnOpticalState;
+    }
+
+    public int lastOpticalSectionY() {
+        return lastOpticalSectionY;
+    }
 
     @Override
     public int blockStateId(int lx, int ly, int lz) {

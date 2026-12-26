@@ -11,8 +11,8 @@ import net.minecraft.client.renderer.rendertype.RenderType;
 
 /**
  * Per-frame zero-allocation pool of {@link MinecraftDynamicVertexConsumer} instances isolated by
- * {@code (RenderType, Stream2PipelineClassifier.BatchConfig)}. Rebinds cleanly whenever
- * {@link DynamicQuadRingBuffer} is reconstructed (for example when ReBAR {@code mapSlot} attaches).
+ * {@code (RenderType, Stream2PipelineClassifier.BatchConfig)}. Rebinds cleanly whenever {@link
+ * DynamicQuadRingBuffer} is reconstructed (for example when ReBAR {@code mapSlot} attaches).
  */
 public final class Stream2ConsumerPool {
 
@@ -20,7 +20,7 @@ public final class Stream2ConsumerPool {
      * Sub-range of {@link DynamicQuadRingBuffer} captured during first-person hand rendering.
      *
      * @param quadOffset starting quad slot index inside {@link DynamicQuadRingBuffer}
-     * @param quadCount  number of captured quads belonging to the hand sub-frame
+     * @param quadCount number of captured quads belonging to the hand sub-frame
      */
     public record HandCaptureRange(int quadOffset, int quadCount) {
         /** Empty hand capture range. */
@@ -62,8 +62,8 @@ public final class Stream2ConsumerPool {
     }
 
     /**
-     * Acquires or reuses a {@link MinecraftDynamicVertexConsumer} isolated to
-     * {@code (renderType, config)} for the current capture window and starts its batch.
+     * Acquires or reuses a {@link MinecraftDynamicVertexConsumer} isolated to {@code (renderType,
+     * config)} for the current capture window and starts its batch.
      */
     public MinecraftDynamicVertexConsumer acquire(
             RenderType renderType,
@@ -78,9 +78,15 @@ public final class Stream2ConsumerPool {
         for (PoolSlot cur = head; cur != null; cur = cur.nextSameRenderType) {
             if (config.equals(cur.activeConfig)) {
                 return cur.consumer.beginBatch(
-                        config.renderLayer(), config.alphaCutoffMode(), config.doubleSided(),
-                        config.disableDirShade(), config.textureSlot(), config.depthBiasTier(),
-                        0, config.forceFullBright(), vanillaDelegate);
+                        config.renderLayer(),
+                        config.alphaCutoffMode(),
+                        config.doubleSided(),
+                        config.disableDirShade(),
+                        config.textureSlot(),
+                        config.depthBiasTier(),
+                        0,
+                        config.forceFullBright(),
+                        vanillaDelegate);
             }
         }
 
@@ -98,9 +104,15 @@ public final class Stream2ConsumerPool {
         headByRenderType.put(renderType, slot);
 
         return slot.consumer.beginBatch(
-                config.renderLayer(), config.alphaCutoffMode(), config.doubleSided(),
-                config.disableDirShade(), config.textureSlot(), config.depthBiasTier(),
-                0, config.forceFullBright(), vanillaDelegate);
+                config.renderLayer(),
+                config.alphaCutoffMode(),
+                config.doubleSided(),
+                config.disableDirShade(),
+                config.textureSlot(),
+                config.depthBiasTier(),
+                0,
+                config.forceFullBright(),
+                vanillaDelegate);
     }
 
     /** Returns the dedicated particle consumer bound to {@code ringBuffer}. */
@@ -116,7 +128,9 @@ public final class Stream2ConsumerPool {
         }
     }
 
-    /** Ends the current capture phase, flushing active consumers and clearing per-frame slot keys. */
+    /**
+     * Ends the current capture phase, flushing active consumers and clearing per-frame slot keys.
+     */
     public void endFrame() {
         for (int i = 0; i < usedSlotsThisFrame && i < pool.size(); i++) {
             PoolSlot slot = pool.get(i);

@@ -39,18 +39,22 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Bridges VoxelC's compute-rendered {@code overlayColor} ({@code RGBA8_UNORM}) and
- * {@code overlayDepth} ({@code R32_SFLOAT}) images into Renderpearl's graphics pipeline,
- * compiling and executing the 3-vertex fullscreen {@code resolve} pass onto Minecraft's main
- * {@link RenderTarget} (Spec Sections 3.4, 3.7 &amp; 4.4 Pass 6).
+ * Bridges VoxelC's compute-rendered {@code overlayColor} ({@code RGBA8_UNORM}) and {@code
+ * overlayDepth} ({@code R32_SFLOAT}) images into Renderpearl's graphics pipeline, compiling and
+ * executing the 3-vertex fullscreen {@code resolve} pass onto Minecraft's main {@link RenderTarget}
+ * (Spec Sections 3.4, 3.7 &amp; 4.4 Pass 6).
  */
 public final class RenderpearlResolveBridge implements AutoCloseable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
-    private static final Identifier VERTEX_ID = Identifier.fromNamespaceAndPath("voxelc", "resolve_vertex");
-    private static final Identifier FRAG_OVERLAY_ID = Identifier.fromNamespaceAndPath("voxelc", "resolve_frag_overlay");
-    private static final Identifier FRAG_DEPTH_ID = Identifier.fromNamespaceAndPath("voxelc", "resolve_frag_depth");
-    private static final Identifier FRAG_DIFF_ID = Identifier.fromNamespaceAndPath("voxelc", "resolve_frag_diff");
+    private static final Identifier VERTEX_ID =
+            Identifier.fromNamespaceAndPath("voxelc", "resolve_vertex");
+    private static final Identifier FRAG_OVERLAY_ID =
+            Identifier.fromNamespaceAndPath("voxelc", "resolve_frag_overlay");
+    private static final Identifier FRAG_DEPTH_ID =
+            Identifier.fromNamespaceAndPath("voxelc", "resolve_frag_depth");
+    private static final Identifier FRAG_DIFF_ID =
+            Identifier.fromNamespaceAndPath("voxelc", "resolve_frag_diff");
 
     private final DeferredCloseQueue<AutoCloseable> retiredTargets = new DeferredCloseQueue<>(3);
     private final TargetState targetState = new TargetState();
@@ -80,7 +84,10 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
     private boolean loggedMissingTargetWarning;
     private volatile boolean debugCopySrcEnabled;
 
-    /** Enables or disables {@code GpuTexture.USAGE_COPY_SRC} on this bridge's overlay targets (dev debug harness only). */
+    /**
+     * Enables or disables {@code GpuTexture.USAGE_COPY_SRC} on this bridge's overlay targets (dev
+     * debug harness only).
+     */
     public void setDebugCopySrcEnabled(boolean enabled) {
         this.debugCopySrcEnabled = enabled;
     }
@@ -100,13 +107,18 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
             boolean requiresHdrSceneColor,
             boolean directDepthStorageSupported,
             ComputeOutputTarget cachedDirectLdrTarget) {
-        return !requiresHdrSceneColor && directDepthStorageSupported && cachedDirectLdrTarget != null;
+        return !requiresHdrSceneColor
+                && directDepthStorageSupported
+                && cachedDirectLdrTarget != null;
     }
 
     static ComputeOutputTarget createDirectLdrTarget(
             long colorImg, long colorView, long depthImg, long depthView) {
         return ComputeOutputTarget.externalDirect(
-                colorImg, colorView, depthImg, depthView,
+                colorImg,
+                colorView,
+                depthImg,
+                depthView,
                 VK10.VK_IMAGE_LAYOUT_UNDEFINED,
                 VK10.VK_IMAGE_LAYOUT_UNDEFINED,
                 VK10.VK_IMAGE_LAYOUT_GENERAL,
@@ -150,13 +162,15 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
                 long frameIndex,
                 TargetAllocationOps ops) {
             if (reqWidth <= 0 || reqHeight <= 0) {
-                throw new IllegalArgumentException("Viewport must be positive, got " + reqWidth + "x" + reqHeight);
+                throw new IllegalArgumentException(
+                        "Viewport must be positive, got " + reqWidth + "x" + reqHeight);
             }
             ops.drainExpired(frameIndex);
-            boolean overlayChanged = !hasOverlay
-                    || width != reqWidth
-                    || height != reqHeight
-                    || overlayCopySrcEnabled != copySrcEnabled;
+            boolean overlayChanged =
+                    !hasOverlay
+                            || width != reqWidth
+                            || height != reqHeight
+                            || overlayCopySrcEnabled != copySrcEnabled;
             boolean sizeChanged = !hasOverlay || width != reqWidth || height != reqHeight;
             if (overlayChanged) {
                 if (hasOverlay) {
@@ -192,84 +206,121 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
         }
     }
 
-    private final TargetAllocationOps liveTargetOps = new TargetAllocationOps() {
-        @Override
-        public void createOverlayTargets(int width, int height) {
-            GpuDevice device = RenderSystem.getDevice();
-            boolean depthStorage = directDepthStorageSupported;
-            int colorUsage = resolveOverlayTargetUsage(true);
-            int depthUsage = resolveOverlayTargetUsage(depthStorage);
-            overlayColorTex = device.createTexture("voxelc_overlay_color", colorUsage, GpuFormat.RGBA8_UNORM, width, height, 1, 1);
-            overlayColorView = device.createTextureView(overlayColorTex);
-            overlayDepthTex = device.createTexture("voxelc_overlay_depth", depthUsage, GpuFormat.R32_FLOAT, width, height, 1, 1);
-            overlayDepthView = device.createTextureView(overlayDepthTex);
-            currentWidth = width;
-            currentHeight = height;
-            long colorImg = overlayColorImageHandle();
-            long colorView = overlayColorViewHandle();
-            long depthImg = overlayDepthImageHandle();
-            long depthView = overlayDepthViewHandle();
-            cachedDirectLdrTarget = (depthStorage && colorImg != 0L && colorView != 0L && depthImg != 0L && depthView != 0L)
-                    ? createDirectLdrTarget(colorImg, colorView, depthImg, depthView)
-                    : null;
-            lastAcquiredDirectWrite = false;
-        }
+    private final TargetAllocationOps liveTargetOps =
+            new TargetAllocationOps() {
+                @Override
+                public void createOverlayTargets(int width, int height) {
+                    GpuDevice device = RenderSystem.getDevice();
+                    boolean depthStorage = directDepthStorageSupported;
+                    int colorUsage = resolveOverlayTargetUsage(true);
+                    int depthUsage = resolveOverlayTargetUsage(depthStorage);
+                    overlayColorTex =
+                            device.createTexture(
+                                    "voxelc_overlay_color",
+                                    colorUsage,
+                                    GpuFormat.RGBA8_UNORM,
+                                    width,
+                                    height,
+                                    1,
+                                    1);
+                    overlayColorView = device.createTextureView(overlayColorTex);
+                    overlayDepthTex =
+                            device.createTexture(
+                                    "voxelc_overlay_depth",
+                                    depthUsage,
+                                    GpuFormat.R32_FLOAT,
+                                    width,
+                                    height,
+                                    1,
+                                    1);
+                    overlayDepthView = device.createTextureView(overlayDepthTex);
+                    currentWidth = width;
+                    currentHeight = height;
+                    long colorImg = overlayColorImageHandle();
+                    long colorView = overlayColorViewHandle();
+                    long depthImg = overlayDepthImageHandle();
+                    long depthView = overlayDepthViewHandle();
+                    cachedDirectLdrTarget =
+                            (depthStorage
+                                            && colorImg != 0L
+                                            && colorView != 0L
+                                            && depthImg != 0L
+                                            && depthView != 0L)
+                                    ? createDirectLdrTarget(
+                                            colorImg, colorView, depthImg, depthView)
+                                    : null;
+                    lastAcquiredDirectWrite = false;
+                }
 
-        @Override
-        public void createVanillaDiffTarget(int width, int height) {
-            GpuDevice device = RenderSystem.getDevice();
-            vanillaColorTex = device.createTexture("voxelc_vanilla_color",
-                    GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_DST,
-                    GpuFormat.RGBA8_UNORM, width, height, 1, 1);
-            vanillaColorView = device.createTextureView(vanillaColorTex);
-        }
+                @Override
+                public void createVanillaDiffTarget(int width, int height) {
+                    GpuDevice device = RenderSystem.getDevice();
+                    vanillaColorTex =
+                            device.createTexture(
+                                    "voxelc_vanilla_color",
+                                    GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_DST,
+                                    GpuFormat.RGBA8_UNORM,
+                                    width,
+                                    height,
+                                    1,
+                                    1);
+                    vanillaColorView = device.createTextureView(vanillaColorTex);
+                }
 
-        @Override
-        public void retireOverlayTargets(long frameIndex) {
-            GpuTextureView oldCv = overlayColorView;
-            GpuTexture oldCt = overlayColorTex;
-            GpuTextureView oldDv = overlayDepthView;
-            GpuTexture oldDt = overlayDepthTex;
-            overlayColorView = null;
-            overlayColorTex = null;
-            overlayDepthView = null;
-            overlayDepthTex = null;
-            cachedDirectLdrTarget = null;
-            lastAcquiredDirectWrite = false;
-            retiredTargets.retire(() -> {
-                closeQuietly(oldCv);
-                closeQuietly(oldCt);
-                closeQuietly(oldDv);
-                closeQuietly(oldDt);
-            }, frameIndex);
-        }
+                @Override
+                public void retireOverlayTargets(long frameIndex) {
+                    GpuTextureView oldCv = overlayColorView;
+                    GpuTexture oldCt = overlayColorTex;
+                    GpuTextureView oldDv = overlayDepthView;
+                    GpuTexture oldDt = overlayDepthTex;
+                    overlayColorView = null;
+                    overlayColorTex = null;
+                    overlayDepthView = null;
+                    overlayDepthTex = null;
+                    cachedDirectLdrTarget = null;
+                    lastAcquiredDirectWrite = false;
+                    retiredTargets.retire(
+                            () -> {
+                                closeQuietly(oldCv);
+                                closeQuietly(oldCt);
+                                closeQuietly(oldDv);
+                                closeQuietly(oldDt);
+                            },
+                            frameIndex);
+                }
 
-        @Override
-        public void retireVanillaDiffTarget(long frameIndex) {
-            GpuTextureView oldVv = vanillaColorView;
-            GpuTexture oldVt = vanillaColorTex;
-            vanillaColorView = null;
-            vanillaColorTex = null;
-            retiredTargets.retire(() -> {
-                closeQuietly(oldVv);
-                closeQuietly(oldVt);
-            }, frameIndex);
-        }
+                @Override
+                public void retireVanillaDiffTarget(long frameIndex) {
+                    GpuTextureView oldVv = vanillaColorView;
+                    GpuTexture oldVt = vanillaColorTex;
+                    vanillaColorView = null;
+                    vanillaColorTex = null;
+                    retiredTargets.retire(
+                            () -> {
+                                closeQuietly(oldVv);
+                                closeQuietly(oldVt);
+                            },
+                            frameIndex);
+                }
 
-        @Override
-        public void drainExpired(long frameIndex) {
-            retiredTargets.drainExpired(frameIndex);
-        }
-    };
+                @Override
+                public void drainExpired(long frameIndex) {
+                    retiredTargets.drainExpired(frameIndex);
+                }
+            };
 
-    /** Ensures Renderpearl-owned storage-enabled {@code overlayColor} and {@code overlayDepth} textures exist. */
+    /**
+     * Ensures Renderpearl-owned storage-enabled {@code overlayColor} and {@code overlayDepth}
+     * textures exist.
+     */
     public void ensureTargets(int width, int height) {
         ensureTargets(width, height, false, 0L);
     }
 
     /** Ensures resolve targets exist for {@code width x height}, allocating diff target lazily. */
     public void ensureTargets(int width, int height, boolean diffCompareActive, long frameIndex) {
-        targetState.ensureTargets(width, height, diffCompareActive, debugCopySrcEnabled, frameIndex, liveTargetOps);
+        targetState.ensureTargets(
+                width, height, diffCompareActive, debugCopySrcEnabled, frameIndex, liveTargetOps);
     }
 
     private static void closeQuietly(AutoCloseable res) {
@@ -287,7 +338,9 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
         ensurePipelines(vertexGlsl, overlayFragGlsl, depthFragGlsl, "");
     }
 
-    /** Compiles or updates the cached Renderpearl resolve graphics pipelines including diff-compare. */
+    /**
+     * Compiles or updates the cached Renderpearl resolve graphics pipelines including diff-compare.
+     */
     public void ensurePipelines(
             String vertexGlsl, String overlayFragGlsl, String depthFragGlsl, String diffFragGlsl) {
         Objects.requireNonNull(vertexGlsl, "vertexGlsl");
@@ -297,7 +350,8 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
 
         if (debugOverlayPipeline != null
                 && shadedWriteDepthPipeline != null
-                && (safeDiff.isEmpty() || (diffComparePipeline != null && handDiffComparePipeline != null))
+                && (safeDiff.isEmpty()
+                        || (diffComparePipeline != null && handDiffComparePipeline != null))
                 && vertexGlsl.equals(compiledVertexGlsl)
                 && overlayFragGlsl.equals(compiledOverlayFragGlsl)
                 && depthFragGlsl.equals(compiledDepthFragGlsl)
@@ -307,53 +361,84 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
 
         closePipelines();
         GpuDevice device = RenderSystem.getDevice();
-        ShaderSource source = new RenderpearlResolveShaderSource(
-                VERTEX_ID, FRAG_OVERLAY_ID, FRAG_DEPTH_ID, FRAG_DIFF_ID,
-                vertexGlsl, overlayFragGlsl, depthFragGlsl, safeDiff);
+        ShaderSource source =
+                new RenderpearlResolveShaderSource(
+                        VERTEX_ID,
+                        FRAG_OVERLAY_ID,
+                        FRAG_DEPTH_ID,
+                        FRAG_DIFF_ID,
+                        vertexGlsl,
+                        overlayFragGlsl,
+                        depthFragGlsl,
+                        safeDiff);
 
-        RenderPipeline overlaySpec = RenderPipeline.builder()
-                .withLocation("voxelc/resolve_overlay")
-                .withVertexShader(VERTEX_ID)
-                .withFragmentShader(FRAG_OVERLAY_ID)
-                .withBindGroupLayout(BindGroupLayout.builder()
-                        .withUniform("InColorSampler", UniformType.COMBINED_IMAGE_SAMPLER)
-                        .build())
-                .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA))
-                .withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, false))
-                .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
-                .withCull(false)
-                .build();
+        RenderPipeline overlaySpec =
+                RenderPipeline.builder()
+                        .withLocation("voxelc/resolve_overlay")
+                        .withVertexShader(VERTEX_ID)
+                        .withFragmentShader(FRAG_OVERLAY_ID)
+                        .withBindGroupLayout(
+                                BindGroupLayout.builder()
+                                        .withUniform(
+                                                "InColorSampler",
+                                                UniformType.COMBINED_IMAGE_SAMPLER)
+                                        .build())
+                        .withColorTargetState(
+                                new ColorTargetState(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA))
+                        .withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, false))
+                        .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+                        .withCull(false)
+                        .build();
 
-        RenderPipeline depthSpec = RenderPipeline.builder()
-                .withLocation("voxelc/resolve_shaded")
-                .withVertexShader(VERTEX_ID)
-                .withFragmentShader(FRAG_DEPTH_ID)
-                .withBindGroupLayout(BindGroupLayout.builder()
-                        .withUniform("InColorSampler", UniformType.COMBINED_IMAGE_SAMPLER)
-                        .withUniform("InDepthSampler", UniformType.COMBINED_IMAGE_SAMPLER)
-                        .build())
-                .withColorTargetState(new ColorTargetState(
-                        Optional.of(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA),
-                        GpuFormat.RGBA8_UNORM,
-                        ColorTargetState.WRITE_ALL))
-                .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, true))
-                .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
-                .withCull(false)
-                .build();
+        RenderPipeline depthSpec =
+                RenderPipeline.builder()
+                        .withLocation("voxelc/resolve_shaded")
+                        .withVertexShader(VERTEX_ID)
+                        .withFragmentShader(FRAG_DEPTH_ID)
+                        .withBindGroupLayout(
+                                BindGroupLayout.builder()
+                                        .withUniform(
+                                                "InColorSampler",
+                                                UniformType.COMBINED_IMAGE_SAMPLER)
+                                        .withUniform(
+                                                "InDepthSampler",
+                                                UniformType.COMBINED_IMAGE_SAMPLER)
+                                        .build())
+                        .withColorTargetState(
+                                new ColorTargetState(
+                                        Optional.of(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA),
+                                        GpuFormat.RGBA8_UNORM,
+                                        ColorTargetState.WRITE_ALL))
+                        .withDepthStencilState(
+                                new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, true))
+                        .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+                        .withCull(false)
+                        .build();
 
-        this.debugOverlayPipeline = device.compilePipeline(overlaySpec, source, Runnable::run).join().finishCompile();
-        this.shadedWriteDepthPipeline = device.compilePipeline(depthSpec, source, Runnable::run).join().finishCompile();
+        this.debugOverlayPipeline =
+                device.compilePipeline(overlaySpec, source, Runnable::run).join().finishCompile();
+        this.shadedWriteDepthPipeline =
+                device.compilePipeline(depthSpec, source, Runnable::run).join().finishCompile();
 
         if (!safeDiff.isEmpty()) {
-            BindGroupLayout diffLayout = BindGroupLayout.builder()
-                    .withUniform("InColorSampler", UniformType.COMBINED_IMAGE_SAMPLER)
-                    .withUniform("VanillaColorSampler", UniformType.COMBINED_IMAGE_SAMPLER)
-                    .build();
-            RenderPipeline diffSpec = buildDiffPipeline("voxelc/resolve_diff", diffLayout, Optional.empty());
-            RenderPipeline handDiffSpec = buildDiffPipeline(
-                    "voxelc/resolve_diff_hand", diffLayout, Optional.of(BlendFunction.TRANSLUCENT));
-            this.diffComparePipeline = device.compilePipeline(diffSpec, source, Runnable::run).join().finishCompile();
-            this.handDiffComparePipeline = device.compilePipeline(handDiffSpec, source, Runnable::run).join().finishCompile();
+            BindGroupLayout diffLayout =
+                    BindGroupLayout.builder()
+                            .withUniform("InColorSampler", UniformType.COMBINED_IMAGE_SAMPLER)
+                            .withUniform("VanillaColorSampler", UniformType.COMBINED_IMAGE_SAMPLER)
+                            .build();
+            RenderPipeline diffSpec =
+                    buildDiffPipeline("voxelc/resolve_diff", diffLayout, Optional.empty());
+            RenderPipeline handDiffSpec =
+                    buildDiffPipeline(
+                            "voxelc/resolve_diff_hand",
+                            diffLayout,
+                            Optional.of(BlendFunction.TRANSLUCENT));
+            this.diffComparePipeline =
+                    device.compilePipeline(diffSpec, source, Runnable::run).join().finishCompile();
+            this.handDiffComparePipeline =
+                    device.compilePipeline(handDiffSpec, source, Runnable::run)
+                            .join()
+                            .finishCompile();
         }
         this.compiledVertexGlsl = vertexGlsl;
         this.compiledOverlayFragGlsl = overlayFragGlsl;
@@ -362,23 +447,25 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
     }
 
     private static RenderPipeline buildDiffPipeline(
-            String location,
-            BindGroupLayout diffLayout,
-            Optional<BlendFunction> blend
-    ) {
+            String location, BindGroupLayout diffLayout, Optional<BlendFunction> blend) {
         return RenderPipeline.builder()
                 .withLocation(location)
                 .withVertexShader(VERTEX_ID)
                 .withFragmentShader(FRAG_DIFF_ID)
                 .withBindGroupLayout(diffLayout)
-                .withColorTargetState(new ColorTargetState(blend, GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_COLOR))
+                .withColorTargetState(
+                        new ColorTargetState(
+                                blend, GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_COLOR))
                 .withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, false))
                 .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
                 .withCull(false)
                 .build();
     }
 
-    /** Copies {@code mainTarget}'s Vanilla color buffer and runs the pixel-diff heatmap resolve pass. */
+    /**
+     * Copies {@code mainTarget}'s Vanilla color buffer and runs the pixel-diff heatmap resolve
+     * pass.
+     */
     public void resolveDiffToMainTarget(RenderTarget mainTarget) {
         resolveDiffInternal(mainTarget, diffComparePipeline, "VoxelC Diff Compare");
     }
@@ -388,25 +475,36 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
         resolveDiffInternal(mainTarget, handDiffComparePipeline, "VoxelC Hand Diff Compare");
     }
 
-    private void resolveDiffInternal(RenderTarget mainTarget, CompiledRenderPipeline pipeline, String passName) {
+    private void resolveDiffInternal(
+            RenderTarget mainTarget, CompiledRenderPipeline pipeline, String passName) {
         Objects.requireNonNull(mainTarget, "mainTarget");
-        if (overlayColorView == null || vanillaColorView == null || vanillaColorTex == null
-                || pipeline == null || pipeline.isClosed()
+        if (overlayColorView == null
+                || vanillaColorView == null
+                || vanillaColorTex == null
+                || pipeline == null
+                || pipeline.isClosed()
                 || mainTarget.getColorTexture() == null) {
             return;
         }
         var encoder = RenderSystem.getDevice().createCommandEncoder();
         encoder.copyTextureToTexture(
-                mainTarget.getColorTexture(), vanillaColorTex,
-                0, 0, 0, 0, 0, currentWidth, currentHeight);
+                mainTarget.getColorTexture(),
+                vanillaColorTex,
+                0,
+                0,
+                0,
+                0,
+                0,
+                currentWidth,
+                currentHeight);
         GpuSampler nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
-        try (RenderPass pass = encoder.createRenderPass(
-                () -> passName,
-                mainTarget.getColorTextureView(),
-                Optional.empty(),
-                mainTarget.getDepthTextureView(),
-                OptionalDouble.empty()
-        )) {
+        try (RenderPass pass =
+                encoder.createRenderPass(
+                        () -> passName,
+                        mainTarget.getColorTextureView(),
+                        Optional.empty(),
+                        mainTarget.getDepthTextureView(),
+                        OptionalDouble.empty())) {
             pass.setPipeline(pipeline);
             pass.setUniform("InColorSampler", overlayColorView, nearest);
             pass.setUniform("VanillaColorSampler", vanillaColorView, nearest);
@@ -414,23 +512,30 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
         }
     }
 
-    /** Resolves the First-Person Hand sub-frame onto {@code mainTarget} without world depth rejection. */
+    /**
+     * Resolves the First-Person Hand sub-frame onto {@code mainTarget} without world depth
+     * rejection.
+     */
     public void resolveHandToMainTarget(DebugViewMode viewMode, RenderTarget mainTarget) {
         Objects.requireNonNull(viewMode, "viewMode");
         Objects.requireNonNull(mainTarget, "mainTarget");
         CompiledRenderPipeline debugPipeline = debugOverlayPipeline;
-        if (!viewMode.isEnabled() || overlayColorView == null
-                || debugPipeline == null || debugPipeline.isClosed()) {
+        if (!viewMode.isEnabled()
+                || overlayColorView == null
+                || debugPipeline == null
+                || debugPipeline.isClosed()) {
             return;
         }
         GpuSampler nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
-        try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
-                () -> "VoxelC Hand Resolve",
-                mainTarget.getColorTextureView(),
-                Optional.empty(),
-                mainTarget.getDepthTextureView(),
-                OptionalDouble.empty()
-        )) {
+        try (RenderPass pass =
+                RenderSystem.getDevice()
+                        .createCommandEncoder()
+                        .createRenderPass(
+                                () -> "VoxelC Hand Resolve",
+                                mainTarget.getColorTextureView(),
+                                Optional.empty(),
+                                mainTarget.getDepthTextureView(),
+                                OptionalDouble.empty())) {
             pass.setPipeline(debugPipeline);
             pass.setUniform("InColorSampler", overlayColorView, nearest);
             pass.draw(3, 1, 0, 0);
@@ -445,21 +550,22 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
             return;
         }
         boolean writeDepth = viewMode.writesDepth();
-        CompiledRenderPipeline pipeline = writeDepth
-                ? shadedWriteDepthPipeline
-                : debugOverlayPipeline;
+        CompiledRenderPipeline pipeline =
+                writeDepth ? shadedWriteDepthPipeline : debugOverlayPipeline;
         if (pipeline == null || pipeline.isClosed()) {
             return;
         }
 
         GpuSampler nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
-        try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
-                () -> "VoxelC Resolve",
-                mainTarget.getColorTextureView(),
-                Optional.empty(),
-                mainTarget.getDepthTextureView(),
-                OptionalDouble.empty()
-        )) {
+        try (RenderPass pass =
+                RenderSystem.getDevice()
+                        .createCommandEncoder()
+                        .createRenderPass(
+                                () -> "VoxelC Resolve",
+                                mainTarget.getColorTextureView(),
+                                Optional.empty(),
+                                mainTarget.getDepthTextureView(),
+                                OptionalDouble.empty())) {
             pass.setPipeline(pipeline);
             pass.setUniform("InColorSampler", overlayColorView, nearest);
             if (writeDepth) {
@@ -470,25 +576,26 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
                 loggedFirstResolve = true;
                 LOGGER.info(
                         "VoxelC RenderpearlResolveBridge drew first fullscreen resolve ({}x{}, mode={}, writeDepth={}).",
-                        currentWidth, currentHeight, viewMode.name(), writeDepth);
+                        currentWidth,
+                        currentHeight,
+                        viewMode.name(),
+                        writeDepth);
             }
         }
     }
 
     /**
-     * Executes Vanilla's un-captured {@code executeSolid} fallback features (e.g., End Portal,
-     * End Gateway, custom mod solid BlockEntities) into {@code mainTarget} before VoxelC compute
-     * dispatch, then synchronizes {@code mainTarget} color/depth for compute sampling by
-     * {@code SEED_VANILLA_SOLID}.
+     * Executes Vanilla's un-captured {@code executeSolid} fallback features (e.g., End Portal, End
+     * Gateway, custom mod solid BlockEntities) into {@code mainTarget} before VoxelC compute
+     * dispatch, then synchronizes {@code mainTarget} color/depth for compute sampling by {@code
+     * SEED_VANILLA_SOLID}.
      *
-     * @return unwrapped {@link FrameDispatchRequest.VanillaSolidSeedInput}, or
-     *         {@link FrameDispatchRequest.VanillaSolidSeedInput#NONE} if {@code mainTarget} handles
-     *         are unavailable
+     * @return unwrapped {@link FrameDispatchRequest.VanillaSolidSeedInput}, or {@link
+     *     FrameDispatchRequest.VanillaSolidSeedInput#NONE} if {@code mainTarget} handles are
+     *     unavailable
      */
     public FrameDispatchRequest.VanillaSolidSeedInput executeVanillaSolidPrepass(
-            VkCommandBuffer cmd,
-            RenderTarget mainTarget,
-            Consumer<RenderPass> solidDrawer) {
+            VkCommandBuffer cmd, RenderTarget mainTarget, Consumer<RenderPass> solidDrawer) {
         Objects.requireNonNull(cmd, "cmd");
         Objects.requireNonNull(solidDrawer, "solidDrawer");
         if (mainTarget == null
@@ -499,30 +606,41 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
             return FrameDispatchRequest.VanillaSolidSeedInput.NONE;
         }
         long mainColorImg = RenderpearlHandleUnwrapper.unwrapImage(mainTarget.getColorTexture());
-        long mainColorView = RenderpearlHandleUnwrapper.unwrapView(mainTarget.getColorTextureView());
+        long mainColorView =
+                RenderpearlHandleUnwrapper.unwrapView(mainTarget.getColorTextureView());
         long mainDepthImg = RenderpearlHandleUnwrapper.unwrapImage(mainTarget.getDepthTexture());
-        long mainDepthView = RenderpearlHandleUnwrapper.unwrapView(mainTarget.getDepthTextureView());
+        long mainDepthView =
+                RenderpearlHandleUnwrapper.unwrapView(mainTarget.getDepthTextureView());
         GpuSampler nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
         long samplerHandle = RenderpearlHandleUnwrapper.unwrapSampler(nearest);
-        if (mainColorImg == 0L || mainColorView == 0L
-                || mainDepthImg == 0L || mainDepthView == 0L || samplerHandle == 0L) {
+        if (mainColorImg == 0L
+                || mainColorView == 0L
+                || mainDepthImg == 0L
+                || mainDepthView == 0L
+                || samplerHandle == 0L) {
             return FrameDispatchRequest.VanillaSolidSeedInput.NONE;
         }
 
-        try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
-                () -> "VoxelC Vanilla Solid Prepass",
-                mainTarget.getColorTextureView(),
-                Optional.empty(),
-                mainTarget.getDepthTextureView(),
-                OptionalDouble.empty()
-        )) {
+        try (RenderPass pass =
+                RenderSystem.getDevice()
+                        .createCommandEncoder()
+                        .createRenderPass(
+                                () -> "VoxelC Vanilla Solid Prepass",
+                                mainTarget.getColorTextureView(),
+                                Optional.empty(),
+                                mainTarget.getDepthTextureView(),
+                                OptionalDouble.empty())) {
             RenderSystem.bindDefaultUniforms(pass);
             solidDrawer.accept(pass);
         }
 
         RenderpearlResolveOverlayCopier.emitVanillaSolidToComputeBarriers(
-                cmd, mainColorImg, mainDepthImg, resolveDepthAspectMask(mainTarget.getDepthTexture()));
-        return new FrameDispatchRequest.VanillaSolidSeedInput(mainColorView, mainDepthView, samplerHandle);
+                cmd,
+                mainColorImg,
+                mainDepthImg,
+                resolveDepthAspectMask(mainTarget.getDepthTexture()));
+        return new FrameDispatchRequest.VanillaSolidSeedInput(
+                mainColorView, mainDepthView, samplerHandle);
     }
 
     /**
@@ -531,7 +649,8 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
      * {@code mainTarget}.
      */
     public void emitPostVanillaSolidReadBarrier(VkCommandBuffer cmd, RenderTarget mainTarget) {
-        if (cmd == null || mainTarget == null
+        if (cmd == null
+                || mainTarget == null
                 || mainTarget.getColorTexture() == null
                 || mainTarget.getDepthTexture() == null) {
             return;
@@ -542,17 +661,24 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
             return;
         }
         RenderpearlResolveOverlayCopier.emitComputeToMainTargetBarriers(
-                cmd, mainColorImg, mainDepthImg, resolveDepthAspectMask(mainTarget.getDepthTexture()));
+                cmd,
+                mainColorImg,
+                mainDepthImg,
+                resolveDepthAspectMask(mainTarget.getDepthTexture()));
     }
 
     static int resolveDepthAspectMask(GpuTexture depthTexture) {
         return VK10.VK_IMAGE_ASPECT_DEPTH_BIT
-                | (depthTexture != null && depthTexture.getFormat() != null
-                        && depthTexture.getFormat().hasStencilAspect()
-                        ? VK10.VK_IMAGE_ASPECT_STENCIL_BIT : 0);
+                | (depthTexture != null
+                                && depthTexture.getFormat() != null
+                                && depthTexture.getFormat().hasStencilAspect()
+                        ? VK10.VK_IMAGE_ASPECT_STENCIL_BIT
+                        : 0);
     }
 
-    /** @return {@code true} when a direct-write LDR target is cached and ready. */
+    /**
+     * @return {@code true} when a direct-write LDR target is cached and ready.
+     */
     public boolean hasDirectLdrTarget() {
         return directDepthStorageSupported && cachedDirectLdrTarget != null;
     }
@@ -567,7 +693,8 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
             boolean requiresHdrSceneColor,
             ViewportResourceSet fallbackResources,
             boolean internalImagesInitialized) {
-        if (shouldUseDirectLdrWrite(requiresHdrSceneColor, directDepthStorageSupported, cachedDirectLdrTarget)) {
+        if (shouldUseDirectLdrWrite(
+                requiresHdrSceneColor, directDepthStorageSupported, cachedDirectLdrTarget)) {
             lastAcquiredDirectWrite = true;
             return cachedDirectLdrTarget;
         }
@@ -579,7 +706,9 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
                         : ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
     }
 
-    /** Copies internal VMA overlay targets into host resolve targets if direct-write was inactive. */
+    /**
+     * Copies internal VMA overlay targets into host resolve targets if direct-write was inactive.
+     */
     public void copyFromInternalOverlayIfNeeded(
             VkCommandBuffer cmd,
             long internalColorImage,
@@ -605,7 +734,14 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
         }
         loggedMissingTargetWarning = false;
         RenderpearlResolveOverlayCopier.copyToHostTargets(
-                cmd, internalColorImage, internalDepthImage, dstColor, dstDepth, width, height, copyDepth);
+                cmd,
+                internalColorImage,
+                internalDepthImage,
+                dstColor,
+                dstDepth,
+                width,
+                height,
+                copyDepth);
     }
 
     /** Returns the descriptor of the currently allocated host resolve targets. */
@@ -614,13 +750,24 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
         long colorView = overlayColorViewHandle();
         long depthImg = overlayDepthImageHandle();
         long depthView = overlayDepthViewHandle();
-        if (currentWidth <= 0 || currentHeight <= 0 || colorImg == 0L || colorView == 0L || depthImg == 0L || depthView == 0L) {
+        if (currentWidth <= 0
+                || currentHeight <= 0
+                || colorImg == 0L
+                || colorView == 0L
+                || depthImg == 0L
+                || depthView == 0L) {
             return HostGraphicsPort.HostResolveTargetDesc.EMPTY;
         }
         boolean direct = hasDirectLdrTarget();
         return new HostGraphicsPort.HostResolveTargetDesc(
-                colorImg, colorView, depthImg, depthView,
-                currentWidth, currentHeight, direct, direct);
+                colorImg,
+                colorView,
+                depthImg,
+                depthView,
+                currentWidth,
+                currentHeight,
+                direct,
+                direct);
     }
 
     /** Returns the unwrapped {@code VkImage} handle for {@code overlayColor}, or {@code 0L}. */

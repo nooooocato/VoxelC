@@ -7,13 +7,12 @@ import dev.voxelc.core.vulkan.compute.DescriptorPlan;
 import org.lwjgl.vulkan.VK10;
 
 /**
- * Direct {@link FrameResourceTable}-backed Set 1 push descriptor binder for
- * {@link VulkanFrameExecutor} and {@link VulkanRenderGraphCommandSink}.
+ * Direct {@link FrameResourceTable}-backed Set 1 push descriptor binder for {@link
+ * VulkanFrameExecutor} and {@link VulkanRenderGraphCommandSink}.
  */
 final class VulkanFrameDescriptorBinder {
 
-    private VulkanFrameDescriptorBinder() {
-    }
+    private VulkanFrameDescriptorBinder() {}
 
     static void pushPlanDescriptors(
             VulkanFrameExecutor.FrameRecordContext ctx,
@@ -29,19 +28,23 @@ final class VulkanFrameDescriptorBinder {
                 case STORAGE_BUFFER -> scratch.ssbo(table.bufferHandle(ord));
                 case COMBINED_IMAGE_SAMPLER -> {
                     if (binding.subresourceSlot().isHiZMip()) {
-                        long mipView = table.hiZMipView(binding.subresourceSlot().resolveHiZMip(hiZStage));
+                        long mipView =
+                                table.hiZMipView(binding.subresourceSlot().resolveHiZMip(hiZStage));
                         scratch.sampler(mipView, table.sampler(ord), VK10.VK_IMAGE_LAYOUT_GENERAL);
                     } else {
-                        int layout = binding.resource() == EngineGraphResource.HIZ_PYRAMID
-                                ? hiZSamplerLayout
-                                : table.imageLayout(ord);
+                        int layout =
+                                binding.resource() == EngineGraphResource.HIZ_PYRAMID
+                                        ? hiZSamplerLayout
+                                        : table.imageLayout(ord);
                         scratch.sampler(table.imageView(ord), table.sampler(ord), layout);
                     }
                 }
                 case STORAGE_IMAGE -> {
-                    long view = binding.subresourceSlot().isHiZMip()
-                            ? table.hiZMipView(binding.subresourceSlot().resolveHiZMip(hiZStage))
-                            : table.imageView(ord);
+                    long view =
+                            binding.subresourceSlot().isHiZMip()
+                                    ? table.hiZMipView(
+                                            binding.subresourceSlot().resolveHiZMip(hiZStage))
+                                    : table.imageView(ord);
                     scratch.storageImg(view);
                 }
             }
@@ -61,16 +64,18 @@ final class VulkanFrameDescriptorBinder {
         EngineGraphResource res = binding.resource();
         return switch (binding.type()) {
             case STORAGE_BUFFER -> res.kind() == ResourceKind.BUFFER;
-            case COMBINED_IMAGE_SAMPLER -> res == EngineGraphResource.HIZ_PYRAMID
-                    || res == EngineGraphResource.VANILLA_SOLID_COLOR
-                    || res == EngineGraphResource.VANILLA_SOLID_DEPTH
-                    || res == EngineGraphResource.OUT_DEPTH
-                    || res == EngineGraphResource.CLOUD_LAYER;
-            case STORAGE_IMAGE -> binding.subresourceSlot().isHiZMip()
-                    ? res == EngineGraphResource.HIZ_PYRAMID
-                    : (res == EngineGraphResource.OUT_COLOR
+            case COMBINED_IMAGE_SAMPLER ->
+                    res == EngineGraphResource.HIZ_PYRAMID
+                            || res == EngineGraphResource.VANILLA_SOLID_COLOR
+                            || res == EngineGraphResource.VANILLA_SOLID_DEPTH
                             || res == EngineGraphResource.OUT_DEPTH
-                            || res == EngineGraphResource.CLOUD_LAYER);
+                            || res == EngineGraphResource.CLOUD_LAYER;
+            case STORAGE_IMAGE ->
+                    binding.subresourceSlot().isHiZMip()
+                            ? res == EngineGraphResource.HIZ_PYRAMID
+                            : (res == EngineGraphResource.OUT_COLOR
+                                    || res == EngineGraphResource.OUT_DEPTH
+                                    || res == EngineGraphResource.CLOUD_LAYER);
         };
     }
 }

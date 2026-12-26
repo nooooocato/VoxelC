@@ -9,18 +9,17 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.voxelc.adapter.render.ShaderReloadPrecheck;
 import dev.voxelc.api.automation.AutomationHostBridge;
-import net.minecraft.client.Minecraft;
-import org.lwjgl.sdl.SDLVideo;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
+import net.minecraft.client.Minecraft;
+import org.lwjgl.sdl.SDLVideo;
 
 /**
- * JSON action dispatcher separating HTTP/CLI command parsing and serialization from
- * {@link ClientAutomationController}'s lifecycle and tick state management.
+ * JSON action dispatcher separating HTTP/CLI command parsing and serialization from {@link
+ * ClientAutomationController}'s lifecycle and tick state management.
  */
 final class AutomationActionDispatcher {
 
@@ -46,7 +45,9 @@ final class AutomationActionDispatcher {
                 "cmd:" + Objects.requireNonNullElse(actionName, "client"),
                 false,
                 StatefulActionMutex.DEFAULT_TIMEOUT_MS,
-                () -> "Another VoxelC automation action is running: " + actionMutex.activeActionName(),
+                () ->
+                        "Another VoxelC automation action is running: "
+                                + actionMutex.activeActionName(),
                 task);
     }
 
@@ -63,7 +64,8 @@ final class AutomationActionDispatcher {
         }
         String key = action == null ? "" : action;
         return switch (key) {
-            case AutomationHostBridge.ACTION_STATUS -> CompletableFuture.completedFuture(host.statusJson());
+            case AutomationHostBridge.ACTION_STATUS ->
+                    CompletableFuture.completedFuture(host.statusJson());
             case AutomationHostBridge.ACTION_SHUTDOWN -> handleShutdown();
             case AutomationHostBridge.ACTION_WINDOW -> handleWindow(req);
             default -> {
@@ -71,13 +73,18 @@ final class AutomationActionDispatcher {
                 try {
                     failIfBusy = optionalBoolean(req, "failIfBusy", false);
                 } catch (IllegalArgumentException ex) {
-                    yield CompletableFuture.completedFuture(errorJson("INVALID_REQUEST", ex.getMessage()));
+                    yield CompletableFuture.completedFuture(
+                            errorJson("INVALID_REQUEST", ex.getMessage()));
                 }
                 yield actionMutex.submit(
                         key,
                         failIfBusy,
                         timeoutMs,
-                        () -> errorJson("BUSY", "Another stateful action is running: " + actionMutex.activeActionName()),
+                        () ->
+                                errorJson(
+                                        "BUSY",
+                                        "Another stateful action is running: "
+                                                + actionMutex.activeActionName()),
                         () -> dispatchStatefulSafe(key, req));
             }
         };
@@ -100,36 +107,56 @@ final class AutomationActionDispatcher {
             case AutomationHostBridge.ACTION_COMMAND -> handleCommand(req);
             case AutomationHostBridge.ACTION_WORLD_ACTION -> handleWorldAction(req);
             case AutomationHostBridge.ACTION_BOOKMARKS -> handleBookmarks(req);
-            case AutomationHostBridge.ACTION_CAPTURE_PROBE -> host.captureService().handleProbe(req, host);
+            case AutomationHostBridge.ACTION_CAPTURE_PROBE ->
+                    host.captureService().handleProbe(req, host);
             case AutomationHostBridge.ACTION_TESTBENCH -> handleTestbench(req);
             case AutomationHostBridge.ACTION_ROLLBACK -> handleRollback();
-            case AutomationHostBridge.ACTION_CAPTURE_RUN -> host.captureService().handleCaptureRun(req);
-            case AutomationHostBridge.ACTION_CAPTURE_REPRO -> host.reproExportService().handleExportRepro(req);
-            case AutomationHostBridge.ACTION_INSPECT_PIXEL -> host.pixelXRayService().handleInspectPixel(req);
-            case AutomationHostBridge.ACTION_INSPECT_FRAME_AUDIT -> host.frameVramAuditService().handleFrameAudit(req);
-            case AutomationHostBridge.ACTION_INSPECT_COLUMN -> host.lodInspectService().handleInspectColumn(req);
-            case AutomationHostBridge.ACTION_INSPECT_LOD_MAP -> host.lodInspectService().handleInspectLodMap(req);
-            case AutomationHostBridge.ACTION_INSPECT_XRAY_LATEST -> host.lodInspectService().handleInspectXrayLatest();
+            case AutomationHostBridge.ACTION_CAPTURE_RUN ->
+                    host.captureService().handleCaptureRun(req);
+            case AutomationHostBridge.ACTION_CAPTURE_REPRO ->
+                    host.reproExportService().handleExportRepro(req);
+            case AutomationHostBridge.ACTION_INSPECT_PIXEL ->
+                    host.pixelXRayService().handleInspectPixel(req);
+            case AutomationHostBridge.ACTION_INSPECT_FRAME_AUDIT ->
+                    host.frameVramAuditService().handleFrameAudit(req);
+            case AutomationHostBridge.ACTION_INSPECT_COLUMN ->
+                    host.lodInspectService().handleInspectColumn(req);
+            case AutomationHostBridge.ACTION_INSPECT_LOD_MAP ->
+                    host.lodInspectService().handleInspectLodMap(req);
+            case AutomationHostBridge.ACTION_INSPECT_XRAY_LATEST ->
+                    host.lodInspectService().handleInspectXrayLatest();
             case AutomationHostBridge.ACTION_CONTROL_FREEZE ->
-                    runOnClientThreadIfPresent(safeMinecraft(),
-                            () -> host.freeCamController().handleControlFreeze(req, safeMinecraft()));
+                    runOnClientThreadIfPresent(
+                            safeMinecraft(),
+                            () ->
+                                    host.freeCamController()
+                                            .handleControlFreeze(req, safeMinecraft()));
             case AutomationHostBridge.ACTION_CONTROL_FREECAM ->
-                    runOnClientThreadIfPresent(safeMinecraft(),
-                            () -> host.freeCamController().handleControlFreecam(req, safeMinecraft()));
+                    runOnClientThreadIfPresent(
+                            safeMinecraft(),
+                            () ->
+                                    host.freeCamController()
+                                            .handleControlFreecam(req, safeMinecraft()));
             case AutomationHostBridge.ACTION_CONTROL_RENDER_FILTER ->
-                    CompletableFuture.completedFuture(host.freeCamController().handleControlRenderFilter(req));
+                    CompletableFuture.completedFuture(
+                            host.freeCamController().handleControlRenderFilter(req));
             case AutomationHostBridge.ACTION_OFFLINE_INSPECT -> host.handleOfflineInspectAsync(req);
-            default -> CompletableFuture.completedFuture(
-                    errorJson("UNSUPPORTED_ACTION", "Unknown automation action: " + action));
+            default ->
+                    CompletableFuture.completedFuture(
+                            errorJson(
+                                    "UNSUPPORTED_ACTION", "Unknown automation action: " + action));
         };
     }
 
     private CompletableFuture<String> handleWindow(JsonObject req) {
-        String op = req.has("action") && !req.get("action").isJsonNull()
-                ? req.get("action").getAsString().trim() : "restore";
+        String op =
+                req.has("action") && !req.get("action").isJsonNull()
+                        ? req.get("action").getAsString().trim()
+                        : "restore";
         Minecraft mc = safeMinecraft();
         if (mc == null || mc.getWindow() == null) {
-            return CompletableFuture.completedFuture(errorJson("WINDOW_UNAVAILABLE", "Minecraft Window is unavailable"));
+            return CompletableFuture.completedFuture(
+                    errorJson("WINDOW_UNAVAILABLE", "Minecraft Window is unavailable"));
         }
         CompletableFuture<String> future = new CompletableFuture<>();
         mc.execute(() -> {
@@ -142,7 +169,8 @@ final class AutomationActionDispatcher {
                 } else if ("raise".equalsIgnoreCase(op)) {
                     SDLVideo.SDL_RaiseWindow(handle);
                 } else {
-                    future.complete(errorJson("UNKNOWN_WINDOW_ACTION", "Unsupported window action: " + op));
+                    future.complete(
+                            errorJson("UNKNOWN_WINDOW_ACTION", "Unsupported window action: " + op));
                     return;
                 }
                 JsonObject out = new JsonObject();
@@ -172,61 +200,84 @@ final class AutomationActionDispatcher {
     private CompletableFuture<String> handleAwaitSteadyFrame(JsonObject req) {
         host.vvlTracker().pollLogFile();
         int vvlCheckpoint = host.vvlTracker().totalErrorCount();
-        int minFrames = Math.max(1, optionalInt(req, "minSteadyFrames", SteadyFrameCoordinator.DEFAULT_MIN_STEADY_FRAMES));
+        int minFrames =
+                Math.max(
+                        1,
+                        optionalInt(
+                                req,
+                                "minSteadyFrames",
+                                SteadyFrameCoordinator.DEFAULT_MIN_STEADY_FRAMES));
         boolean frozen = host.isStreamingFrozen();
-        boolean requireVanilla = !frozen && optionalBoolean(req, "includeVanillaChunks", !host.isTerrainReadyForTakeover());
+        boolean requireVanilla =
+                !frozen
+                        && optionalBoolean(
+                                req, "includeVanillaChunks", !host.isTerrainReadyForTakeover());
 
         String blocking = host.buildReloadPrecheck().blockingReason();
         if (blocking != null) {
-            return CompletableFuture.completedFuture(errorJson("CLIENT_NOT_RENDERING_WORLD", blocking));
+            return CompletableFuture.completedFuture(
+                    errorJson("CLIENT_NOT_RENDERING_WORLD", blocking));
         }
 
-        return host.steadyCoordinator().awaitSteadyFrame(minFrames, requireVanilla, frozen).thenApply(outcome -> {
-            host.vvlTracker().pollLogFile();
-            List<String> newVvl = host.vvlTracker().errorsSince(vvlCheckpoint);
-            boolean ok = outcome.ok() && newVvl.isEmpty();
-            JsonObject out = new JsonObject();
-            out.addProperty("ok", ok);
-            out.addProperty("convergedFrameIndex", outcome.convergedFrameIndex());
-            out.addProperty("steadyFramesObserved", outcome.steadyFramesObserved());
-            out.addProperty("error", !outcome.error().isEmpty()
-                    ? outcome.error()
-                    : (newVvl.isEmpty() ? "" : "New VVL errors detected during steady-frame wait"));
-            out.add("newVvlErrors", toJsonArray(newVvl));
-            return out.toString();
-        });
+        return host.steadyCoordinator()
+                .awaitSteadyFrame(minFrames, requireVanilla, frozen)
+                .thenApply(outcome -> {
+                    host.vvlTracker().pollLogFile();
+                    List<String> newVvl = host.vvlTracker().errorsSince(vvlCheckpoint);
+                    boolean ok = outcome.ok() && newVvl.isEmpty();
+                    JsonObject out = new JsonObject();
+                    out.addProperty("ok", ok);
+                    out.addProperty("convergedFrameIndex", outcome.convergedFrameIndex());
+                    out.addProperty("steadyFramesObserved", outcome.steadyFramesObserved());
+                    out.addProperty(
+                            "error",
+                            !outcome.error().isEmpty()
+                                    ? outcome.error()
+                                    : (newVvl.isEmpty()
+                                            ? ""
+                                            : "New VVL errors detected during steady-frame wait"));
+                    out.add("newVvlErrors", toJsonArray(newVvl));
+                    return out.toString();
+                });
     }
 
     private CompletableFuture<String> handleReloadShaders() {
         host.vvlTracker().pollLogFile();
         int vvlCheckpoint = host.vvlTracker().totalErrorCount();
         ShaderReloadPrecheck precheck = host.buildReloadPrecheck();
-        return host.shaderManager().reloadShadersAndAwait(precheck).thenApply(outcome -> {
-            host.vvlTracker().pollLogFile();
-            List<String> newVvl = host.vvlTracker().errorsSince(vvlCheckpoint);
-            boolean ok = outcome.ok() && newVvl.isEmpty();
-            String err = !outcome.lastError().isEmpty()
-                    ? outcome.lastError()
-                    : (newVvl.isEmpty() ? "" : "New VVL errors detected during shader hot-reload");
-            JsonObject out = new JsonObject();
-            out.addProperty("ok", ok);
-            out.addProperty("shaderRecompileCount", outcome.shaderRecompileCount());
-            out.addProperty("reloadAttemptCount", outcome.reloadAttemptCount());
-            out.addProperty("compileDurationMs", outcome.compileDurationMs());
-            out.addProperty("lastError", err);
-            out.addProperty("refreshedIsaPassCount", outcome.refreshedIsaPassCount());
-            out.add("newVvlErrors", toJsonArray(newVvl));
-            return out.toString();
-        });
+        return host.shaderManager()
+                .reloadShadersAndAwait(precheck)
+                .thenApply(outcome -> {
+                    host.vvlTracker().pollLogFile();
+                    List<String> newVvl = host.vvlTracker().errorsSince(vvlCheckpoint);
+                    boolean ok = outcome.ok() && newVvl.isEmpty();
+                    String err =
+                            !outcome.lastError().isEmpty()
+                                    ? outcome.lastError()
+                                    : (newVvl.isEmpty()
+                                            ? ""
+                                            : "New VVL errors detected during shader hot-reload");
+                    JsonObject out = new JsonObject();
+                    out.addProperty("ok", ok);
+                    out.addProperty("shaderRecompileCount", outcome.shaderRecompileCount());
+                    out.addProperty("reloadAttemptCount", outcome.reloadAttemptCount());
+                    out.addProperty("compileDurationMs", outcome.compileDurationMs());
+                    out.addProperty("lastError", err);
+                    out.addProperty("refreshedIsaPassCount", outcome.refreshedIsaPassCount());
+                    out.add("newVvlErrors", toJsonArray(newVvl));
+                    return out.toString();
+                });
     }
 
     private CompletableFuture<String> handlePose(JsonObject req) {
         if (optionalBoolean(req, "unlock", false)) {
-            return CompletableFuture.completedFuture(actionOutcomeJson(host.puppetController().unlockPose()));
+            return CompletableFuture.completedFuture(
+                    actionOutcomeJson(host.puppetController().unlockPose()));
         }
         PoseLockState.PoseSpec pose = parsePoseSpec(req);
         host.steadyCoordinator().markWorldMutated();
-        return CompletableFuture.completedFuture(actionOutcomeJson(host.puppetController().applyPoseLock(pose)));
+        return CompletableFuture.completedFuture(
+                actionOutcomeJson(host.puppetController().applyPoseLock(pose)));
     }
 
     static PoseLockState.PoseSpec parsePoseSpec(JsonObject req) {
@@ -241,14 +292,18 @@ final class AutomationActionDispatcher {
                 }
             }
         }
-        Float zoomFactor = hasNonNull(req, "zoomFactor")
-                ? optionalPositiveFloatObj(req, "zoomFactor")
-                : optionalPositiveFloatObj(req, "zoom");
+        Float zoomFactor =
+                hasNonNull(req, "zoomFactor")
+                        ? optionalPositiveFloatObj(req, "zoomFactor")
+                        : optionalPositiveFloatObj(req, "zoom");
         double rawFov = optionalDouble(req, "fov", 70.0);
         int baseFov = Math.clamp((int) Math.round(rawFov), 30, 110);
-        Float fovModifier = hasNonNull(req, "fovModifier")
-                ? optionalPositiveFloatObj(req, "fovModifier")
-                : (Math.abs(rawFov - baseFov) > 1e-3 && baseFov > 0 ? (float) (rawFov / baseFov) : null);
+        Float fovModifier =
+                hasNonNull(req, "fovModifier")
+                        ? optionalPositiveFloatObj(req, "fovModifier")
+                        : (Math.abs(rawFov - baseFov) > 1e-3 && baseFov > 0
+                                ? (float) (rawFov / baseFov)
+                                : null);
         return new PoseLockState.PoseSpec(
                 optionalDouble(req, "x", 0.0),
                 optionalDouble(req, "y", 64.0),
@@ -279,7 +334,8 @@ final class AutomationActionDispatcher {
             out.addProperty("ok", true);
             JsonArray arr = new JsonArray();
             for (String id : ScenarioPresetCatalog.listIds()) {
-                ScenarioPresetCatalog.ScenarioPreset preset = ScenarioPresetCatalog.get(id).orElseThrow();
+                ScenarioPresetCatalog.ScenarioPreset preset =
+                        ScenarioPresetCatalog.get(id).orElseThrow();
                 JsonObject item = new JsonObject();
                 item.addProperty("id", preset.id());
                 item.addProperty("description", preset.description());
@@ -299,23 +355,30 @@ final class AutomationActionDispatcher {
         }
         var found = ScenarioPresetCatalog.get(presetId);
         if (found.isEmpty()) {
-            return CompletableFuture.completedFuture(errorJson(
-                    "UNKNOWN_SCENARIO", "Unknown scenario preset: " + presetId));
+            return CompletableFuture.completedFuture(
+                    errorJson("UNKNOWN_SCENARIO", "Unknown scenario preset: " + presetId));
         }
         ScenarioPresetCatalog.ScenarioPreset preset = found.get();
         PoseLockState.PoseSpec base = preset.pose();
         host.steadyCoordinator().markWorldMutated();
-        boolean hasOverrides = hasNonNull(req, "x") || hasNonNull(req, "y") || hasNonNull(req, "z")
-                || hasNonNull(req, "yaw") || hasNonNull(req, "pitch");
-        WorldPuppetController.ActionOutcome outcome = hasOverrides
-                ? host.puppetController().applyPoseLock(ScenarioPresetCatalog.withCoordinates(
-                        preset,
-                        optionalDouble(req, "x", base.x()),
-                        optionalDouble(req, "y", base.y()),
-                        optionalDouble(req, "z", base.z()),
-                        optionalFloat(req, "yaw", base.yaw()),
-                        optionalFloat(req, "pitch", base.pitch())))
-                : host.puppetController().applyScenario(preset);
+        boolean hasOverrides =
+                hasNonNull(req, "x")
+                        || hasNonNull(req, "y")
+                        || hasNonNull(req, "z")
+                        || hasNonNull(req, "yaw")
+                        || hasNonNull(req, "pitch");
+        WorldPuppetController.ActionOutcome outcome =
+                hasOverrides
+                        ? host.puppetController()
+                                .applyPoseLock(
+                                        ScenarioPresetCatalog.withCoordinates(
+                                                preset,
+                                                optionalDouble(req, "x", base.x()),
+                                                optionalDouble(req, "y", base.y()),
+                                                optionalDouble(req, "z", base.z()),
+                                                optionalFloat(req, "yaw", base.yaw()),
+                                                optionalFloat(req, "pitch", base.pitch())))
+                        : host.puppetController().applyScenario(preset);
         return CompletableFuture.completedFuture(actionOutcomeJson(outcome));
     }
 
@@ -329,45 +392,48 @@ final class AutomationActionDispatcher {
     private CompletableFuture<String> handleWorldAction(JsonObject req) {
         String type = optionalString(req, "type", "");
         WorldPuppetController puppet = host.puppetController();
-        WorldPuppetController.ActionOutcome outcome = switch (type) {
-            case "placeBlock" -> {
-                int x = requireInt(req, "x");
-                int y = requireInt(req, "y");
-                int z = requireInt(req, "z");
-                String block = requireNonBlankString(req, "block");
-                boolean updateNeighbors = optionalBoolean(req, "updateNeighbors", true);
-                host.steadyCoordinator().markWorldMutated();
-                yield puppet.placeBlock(x, y, z, block, updateNeighbors);
-            }
-            case "breakBlock" -> {
-                int x = requireInt(req, "x");
-                int y = requireInt(req, "y");
-                int z = requireInt(req, "z");
-                host.steadyCoordinator().markWorldMutated();
-                yield puppet.breakBlock(x, y, z);
-            }
-            case "equipItem" -> {
-                String item = requireNonBlankString(req, "item");
-                host.steadyCoordinator().markWorldMutated();
-                yield puppet.equipItem(item);
-            }
-            case "spawnTestEntity" -> {
-                String entity = requireNonBlankString(req, "entity");
-                double x = requireDouble(req, "x");
-                double y = requireDouble(req, "y");
-                double z = requireDouble(req, "z");
-                boolean noAi = optionalBoolean(req, "noAi", true);
-                host.steadyCoordinator().markWorldMutated();
-                yield puppet.spawnTestEntity(entity, x, y, z, noAi);
-            }
-            case "attackEntity" -> {
-                String entity = requireNonBlankString(req, "entity");
-                host.steadyCoordinator().markWorldMutated();
-                yield puppet.attackEntity(entity);
-            }
-            default -> WorldPuppetController.ActionOutcome.error(
-                    "UNKNOWN_WORLD_ACTION", "Unsupported worldAction type: " + type);
-        };
+        WorldPuppetController.ActionOutcome outcome =
+                switch (type) {
+                    case "placeBlock" -> {
+                        int x = requireInt(req, "x");
+                        int y = requireInt(req, "y");
+                        int z = requireInt(req, "z");
+                        String block = requireNonBlankString(req, "block");
+                        boolean updateNeighbors = optionalBoolean(req, "updateNeighbors", true);
+                        host.steadyCoordinator().markWorldMutated();
+                        yield puppet.placeBlock(x, y, z, block, updateNeighbors);
+                    }
+                    case "breakBlock" -> {
+                        int x = requireInt(req, "x");
+                        int y = requireInt(req, "y");
+                        int z = requireInt(req, "z");
+                        host.steadyCoordinator().markWorldMutated();
+                        yield puppet.breakBlock(x, y, z);
+                    }
+                    case "equipItem" -> {
+                        String item = requireNonBlankString(req, "item");
+                        host.steadyCoordinator().markWorldMutated();
+                        yield puppet.equipItem(item);
+                    }
+                    case "spawnTestEntity" -> {
+                        String entity = requireNonBlankString(req, "entity");
+                        double x = requireDouble(req, "x");
+                        double y = requireDouble(req, "y");
+                        double z = requireDouble(req, "z");
+                        boolean noAi = optionalBoolean(req, "noAi", true);
+                        host.steadyCoordinator().markWorldMutated();
+                        yield puppet.spawnTestEntity(entity, x, y, z, noAi);
+                    }
+                    case "attackEntity" -> {
+                        String entity = requireNonBlankString(req, "entity");
+                        host.steadyCoordinator().markWorldMutated();
+                        yield puppet.attackEntity(entity);
+                    }
+                    default ->
+                            WorldPuppetController.ActionOutcome.error(
+                                    "UNKNOWN_WORLD_ACTION",
+                                    "Unsupported worldAction type: " + type);
+                };
         return CompletableFuture.completedFuture(actionOutcomeJson(outcome));
     }
 
@@ -375,21 +441,23 @@ final class AutomationActionDispatcher {
         String op = optionalString(req, "action", "list");
         if ("save".equals(op)) {
             String id = optionalString(req, "id", "");
-            return host.saveCurrentBookmarkAsync(id).thenApply(msg -> {
-                JsonObject out = new JsonObject();
-                out.addProperty("ok", !msg.startsWith("Cannot"));
-                out.addProperty("message", msg);
-                return out.toString();
-            });
+            return host.saveCurrentBookmarkAsync(id)
+                    .thenApply(msg -> {
+                        JsonObject out = new JsonObject();
+                        out.addProperty("ok", !msg.startsWith("Cannot"));
+                        out.addProperty("message", msg);
+                        return out.toString();
+                    });
         }
         if ("goto".equals(op)) {
             String id = optionalString(req, "id", "");
-            return host.gotoBookmarkAsync(id).thenApply(msg -> {
-                JsonObject out = new JsonObject();
-                out.addProperty("ok", msg.startsWith("Locked"));
-                out.addProperty("message", msg);
-                return out.toString();
-            });
+            return host.gotoBookmarkAsync(id)
+                    .thenApply(msg -> {
+                        JsonObject out = new JsonObject();
+                        out.addProperty("ok", msg.startsWith("Locked"));
+                        out.addProperty("message", msg);
+                        return out.toString();
+                    });
         }
         JsonObject out = new JsonObject();
         switch (op) {
@@ -420,9 +488,10 @@ final class AutomationActionDispatcher {
         }
         if ("status".equalsIgnoreCase(subAction)) {
             UndoSnapshotJournal journal = host.puppetController().undoJournal();
-            List<String> registeredBenchBookmarks = host.bookmarkStore().listIds().stream()
-                    .filter(id -> id.startsWith("bench_"))
-                    .toList();
+            List<String> registeredBenchBookmarks =
+                    host.bookmarkStore().listIds().stream()
+                            .filter(id -> id.startsWith("bench_"))
+                            .toList();
             JsonObject out = new JsonObject();
             out.addProperty("ok", true);
             out.addProperty("action", "status");
@@ -434,9 +503,12 @@ final class AutomationActionDispatcher {
             return CompletableFuture.completedFuture(out.toString());
         }
         if (!"build".equalsIgnoreCase(subAction)) {
-            return CompletableFuture.completedFuture(errorJson(
-                    "UNKNOWN_TESTBENCH_ACTION",
-                    "Unsupported testbench action: " + subAction + " (expected build|teardown|rollback|status)"));
+            return CompletableFuture.completedFuture(
+                    errorJson(
+                            "UNKNOWN_TESTBENCH_ACTION",
+                            "Unsupported testbench action: "
+                                    + subAction
+                                    + " (expected build|teardown|rollback|status)"));
         }
         int ox = optionalInt(req, "originX", 0);
         int oy = optionalInt(req, "originY", host.defaultTestbenchOriginY());
@@ -604,11 +676,13 @@ final class AutomationActionDispatcher {
         }
         JsonElement el = req.get(key);
         if (!el.isJsonPrimitive() || !el.getAsJsonPrimitive().isNumber()) {
-            throw new IllegalArgumentException("Field '" + key + "' must be a positive finite number");
+            throw new IllegalArgumentException(
+                    "Field '" + key + "' must be a positive finite number");
         }
         double v = el.getAsDouble();
         if (!Double.isFinite(v) || v <= 0.0) {
-            throw new IllegalArgumentException("Field '" + key + "' must be a positive finite number");
+            throw new IllegalArgumentException(
+                    "Field '" + key + "' must be a positive finite number");
         }
         return (float) v;
     }

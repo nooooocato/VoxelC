@@ -10,13 +10,14 @@ import java.util.Locale;
 
 /**
  * Renders LLM-friendly visual diff artifacts for {@link VisualDiffOracle}:
+ *
  * <ul>
- *   <li>Signed red/green luminance diff images matching {@code resolve.slang}'s {@code F11} Diff View
- *       (red = VoxelC brighter, green = VoxelC darker, magenta = depth inversion or non-finite depth)
- *       over a 28% grayscale reference silhouette;</li>
- *   <li>Triplet {@code REF | CAND | SIGNED DIFF} 8x nearest-neighbor zoomed anomaly strips;</li>
+ *   <li>Signed red/green luminance diff images matching {@code resolve.slang}'s {@code F11} Diff
+ *       View (red = VoxelC brighter, green = VoxelC darker, magenta = depth inversion or non-finite
+ *       depth) over a 28% grayscale reference silhouette;
+ *   <li>Triplet {@code REF | CAND | SIGNED DIFF} 8x nearest-neighbor zoomed anomaly strips;
  *   <li>Anti-downsampling {@code <= 1280px} wide {@code diff_llm_overview.png} with top-left
- *       coordinate rulers and numbered anomaly cluster boxes.</li>
+ *       coordinate rulers and numbered anomaly cluster boxes.
  * </ul>
  */
 public final class SignedDiffRenderer {
@@ -24,12 +25,11 @@ public final class SignedDiffRenderer {
     private static final int LLM_OVERVIEW_MAX_EDGE = 1280;
     private static final int DIFF_NOISE_FLOOR = 3;
 
-    private SignedDiffRenderer() {
-    }
+    private SignedDiffRenderer() {}
 
     /**
-     * Builds a signed luminance/color diff visualization matching {@code resolve.slang}:
-     * red = VoxelC brighter, green = VoxelC darker, magenta = depth inversion, over 28% luma silhouette.
+     * Builds a signed luminance/color diff visualization matching {@code resolve.slang}: red =
+     * VoxelC brighter, green = VoxelC darker, magenta = depth inversion, over 28% luma silhouette.
      */
     public static BufferedImage buildSignedDiffImage(
             VisualDiffOracle.DiffInput input, VisualDiffOracle.DiffReport report) {
@@ -51,11 +51,18 @@ public final class SignedDiffRenderer {
                 int rg = (r >>> 8) & 0xFF;
                 int rb = r & 0xFF;
 
-                int bg = Math.clamp((int) Math.round((0.299 * rr + 0.587 * rg + 0.114 * rb) * 0.28), 0, 255);
-                if (cd != null && rd != null && (!Float.isFinite(cd[row + x]) || VisualDiffOracle.isDepthInversion(
-                        VisualDiffOracle.sanitizeDepth(cd[row + x]),
-                        VisualDiffOracle.sanitizeDepth(rd[row + x]),
-                        input.depthDeltaThreshold()))) {
+                int bg =
+                        Math.clamp(
+                                (int) Math.round((0.299 * rr + 0.587 * rg + 0.114 * rb) * 0.28),
+                                0,
+                                255);
+                if (cd != null
+                        && rd != null
+                        && (!Float.isFinite(cd[row + x])
+                                || VisualDiffOracle.isDepthInversion(
+                                        VisualDiffOracle.sanitizeDepth(cd[row + x]),
+                                        VisualDiffOracle.sanitizeDepth(rd[row + x]),
+                                        input.depthDeltaThreshold()))) {
                     img.setRGB(x, y, 0xFFFF20D0);
                     continue;
                 }
@@ -95,9 +102,13 @@ public final class SignedDiffRenderer {
         return img;
     }
 
-    /** Builds the full-resolution 2x2 composite for human inspection (using signed red/green diff). */
+    /**
+     * Builds the full-resolution 2x2 composite for human inspection (using signed red/green diff).
+     */
     public static BufferedImage buildComposite2x2(
-            VisualDiffOracle.DiffInput input, VisualDiffOracle.DiffReport report, BufferedImage signedDiff) {
+            VisualDiffOracle.DiffInput input,
+            VisualDiffOracle.DiffReport report,
+            BufferedImage signedDiff) {
         int w = report.width();
         int h = report.height();
         BufferedImage out = new BufferedImage(w * 2, h * 2, BufferedImage.TYPE_INT_ARGB);
@@ -112,13 +123,28 @@ public final class SignedDiffRenderer {
 
             drawBanner(g, 0, 0, w, "REF: " + input.referenceLabel());
             drawBanner(g, w, 0, w, "CAND: " + input.candidateLabel());
-            drawBanner(g, 0, h, w, String.format(Locale.ROOT,
-                    "SIGNED DIFF (RED=+bright GRN=-dark MAE=%.2f PSNR=%.1fdB dLuma=%+.2f)",
-                    report.mae(), Double.isFinite(report.psnrDb()) ? report.psnrDb() : 99.9,
-                    report.meanSignedLumaDelta()));
-            drawBanner(g, w, h, w, report.depthDiffAvailable()
-                    ? String.format(Locale.ROOT, "DEPTH DIFF (inv=%d)", report.depthInversionPixels())
-                    : "DEPTH DIFF UNAVAILABLE");
+            drawBanner(
+                    g,
+                    0,
+                    h,
+                    w,
+                    String.format(
+                            Locale.ROOT,
+                            "SIGNED DIFF (RED=+bright GRN=-dark MAE=%.2f PSNR=%.1fdB dLuma=%+.2f)",
+                            report.mae(),
+                            Double.isFinite(report.psnrDb()) ? report.psnrDb() : 99.9,
+                            report.meanSignedLumaDelta()));
+            drawBanner(
+                    g,
+                    w,
+                    h,
+                    w,
+                    report.depthDiffAvailable()
+                            ? String.format(
+                                    Locale.ROOT,
+                                    "DEPTH DIFF (inv=%d)",
+                                    report.depthInversionPixels())
+                            : "DEPTH DIFF UNAVAILABLE");
         } finally {
             g.dispose();
         }
@@ -126,13 +152,22 @@ public final class SignedDiffRenderer {
     }
 
     /**
-     * Builds an anti-downsampling {@code <= 1280px} wide 2x2 overview with top-left coordinate rulers
-     * around the signed diff panel and numbered {@code #1/#2/#3} anomaly markers for LLM consumption.
+     * Builds an anti-downsampling {@code <= 1280px} wide 2x2 overview with top-left coordinate
+     * rulers around the signed diff panel and numbered {@code #1/#2/#3} anomaly markers for LLM
+     * consumption.
      */
     public static BufferedImage buildLlmOverview(
-            VisualDiffOracle.DiffInput input, VisualDiffOracle.DiffReport report, BufferedImage signedDiff) {
+            VisualDiffOracle.DiffInput input,
+            VisualDiffOracle.DiffReport report,
+            BufferedImage signedDiff) {
         int panelW = Math.min(600, Math.max(1, report.width()));
-        int panelH = Math.max(1, (int) Math.round(report.height() * (panelW / (double) Math.max(1, report.width()))));
+        int panelH =
+                Math.max(
+                        1,
+                        (int)
+                                Math.round(
+                                        report.height()
+                                                * (panelW / (double) Math.max(1, report.width()))));
         int rulerLeft = 36;
         int rulerTop = 18;
         int pad = 6;
@@ -148,29 +183,82 @@ public final class SignedDiffRenderer {
         try {
             g.setColor(new Color(ImageRoiAndGridComposer.SHEET_BG_ARGB, true));
             g.fillRect(0, 0, totalW, totalH);
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.setRenderingHint(
+                    RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
 
-            drawOverviewCell(g, pad, pad, panelW, panelH, rulerLeft, rulerTop, bannerH,
-                    "REF: " + input.referenceLabel(), input.referenceColor(), report.width(), report.height());
-            drawOverviewCell(g, pad * 2 + cellW, pad, panelW, panelH, rulerLeft, rulerTop, bannerH,
-                    "CAND: " + input.candidateLabel(), input.candidateColor(), report.width(), report.height());
-            drawOverviewCell(g, pad, pad * 2 + cellH, panelW, panelH, rulerLeft, rulerTop, bannerH,
-                    String.format(Locale.ROOT, "SIGNED DIFF (RED=+ GRN=- PSNR=%.1fdB MAE=%.2f)",
-                            Double.isFinite(report.psnrDb()) ? report.psnrDb() : 99.9, report.mae()),
-                    signedDiff, report.width(), report.height());
+            drawOverviewCell(
+                    g,
+                    pad,
+                    pad,
+                    panelW,
+                    panelH,
+                    rulerLeft,
+                    rulerTop,
+                    bannerH,
+                    "REF: " + input.referenceLabel(),
+                    input.referenceColor(),
+                    report.width(),
+                    report.height());
+            drawOverviewCell(
+                    g,
+                    pad * 2 + cellW,
+                    pad,
+                    panelW,
+                    panelH,
+                    rulerLeft,
+                    rulerTop,
+                    bannerH,
+                    "CAND: " + input.candidateLabel(),
+                    input.candidateColor(),
+                    report.width(),
+                    report.height());
+            drawOverviewCell(
+                    g,
+                    pad,
+                    pad * 2 + cellH,
+                    panelW,
+                    panelH,
+                    rulerLeft,
+                    rulerTop,
+                    bannerH,
+                    String.format(
+                            Locale.ROOT,
+                            "SIGNED DIFF (RED=+ GRN=- PSNR=%.1fdB MAE=%.2f)",
+                            Double.isFinite(report.psnrDb()) ? report.psnrDb() : 99.9,
+                            report.mae()),
+                    signedDiff,
+                    report.width(),
+                    report.height());
 
             double sx = panelW / (double) Math.max(1, report.width());
             double sy = panelH / (double) Math.max(1, report.height());
-            drawClusterBoxes(g, pad + rulerLeft, pad * 2 + cellH + bannerH + rulerTop, sx, sy, report);
+            drawClusterBoxes(
+                    g, pad + rulerLeft, pad * 2 + cellH + bannerH + rulerTop, sx, sy, report);
 
-            BufferedImage brPanel = report.depthDiffAvailable()
-                    ? buildDepthDiffPanel(input, report)
-                    : buildAbsDiff4xPanel(input);
-            String brTitle = report.depthDiffAvailable()
-                    ? String.format(Locale.ROOT, "DEPTH DIFF (inv=%d)", report.depthInversionPixels())
-                    : "ABS RGB DIFF 4x (depth unavailable)";
-            drawOverviewCell(g, pad * 2 + cellW, pad * 2 + cellH, panelW, panelH, rulerLeft, rulerTop, bannerH,
-                    brTitle, brPanel, report.width(), report.height());
+            BufferedImage brPanel =
+                    report.depthDiffAvailable()
+                            ? buildDepthDiffPanel(input, report)
+                            : buildAbsDiff4xPanel(input);
+            String brTitle =
+                    report.depthDiffAvailable()
+                            ? String.format(
+                                    Locale.ROOT,
+                                    "DEPTH DIFF (inv=%d)",
+                                    report.depthInversionPixels())
+                            : "ABS RGB DIFF 4x (depth unavailable)";
+            drawOverviewCell(
+                    g,
+                    pad * 2 + cellW,
+                    pad * 2 + cellH,
+                    panelW,
+                    panelH,
+                    rulerLeft,
+                    rulerTop,
+                    bannerH,
+                    brTitle,
+                    brPanel,
+                    report.width(),
+                    report.height());
         } finally {
             g.dispose();
         }
@@ -207,20 +295,65 @@ public final class SignedDiffRenderer {
             g.setColor(new Color(ImageRoiAndGridComposer.SHEET_BG_ARGB, true));
             g.fillRect(0, 0, totalW, totalH);
 
-            String title = String.format(Locale.ROOT,
-                    "#%d %s @ (%d,%d) [%dpx] ROI=[%d..%d, %d..%d] dLuma=%+.1f (dRGB=%+.0f,%+.0f,%+.0f)",
-                    cluster.rank(), cluster.kind().name(), cluster.centroidX(), cluster.centroidY(),
-                    cluster.pixelCount(), startX, startX + win - 1, startY, startY + win - 1,
-                    cluster.meanSignedLumaDelta(), cluster.meanSignedR(), cluster.meanSignedG(), cluster.meanSignedB());
+            String title =
+                    String.format(
+                            Locale.ROOT,
+                            "#%d %s @ (%d,%d) [%dpx] ROI=[%d..%d, %d..%d] dLuma=%+.1f (dRGB=%+.0f,%+.0f,%+.0f)",
+                            cluster.rank(),
+                            cluster.kind().name(),
+                            cluster.centroidX(),
+                            cluster.centroidY(),
+                            cluster.pixelCount(),
+                            startX,
+                            startX + win - 1,
+                            startY,
+                            startY + win - 1,
+                            cluster.meanSignedLumaDelta(),
+                            cluster.meanSignedR(),
+                            cluster.meanSignedG(),
+                            cluster.meanSignedB());
             drawBanner(g, 0, 0, totalW, title);
 
             int yTop = headerH + pad;
-            drawZoomTile(g, pad, yTop, subBannerH, tileSize, startX, startY, win, zoom,
-                    "REF: " + input.referenceLabel(), input.referenceColor(), cluster);
-            drawZoomTile(g, pad * 2 + tileSize, yTop, subBannerH, tileSize, startX, startY, win, zoom,
-                    "CAND: " + input.candidateLabel(), input.candidateColor(), cluster);
-            drawZoomTile(g, pad * 3 + tileSize * 2, yTop, subBannerH, tileSize, startX, startY, win, zoom,
-                    "SIGNED DIFF (RED=+ GRN=-)", signedDiff, cluster);
+            drawZoomTile(
+                    g,
+                    pad,
+                    yTop,
+                    subBannerH,
+                    tileSize,
+                    startX,
+                    startY,
+                    win,
+                    zoom,
+                    "REF: " + input.referenceLabel(),
+                    input.referenceColor(),
+                    cluster);
+            drawZoomTile(
+                    g,
+                    pad * 2 + tileSize,
+                    yTop,
+                    subBannerH,
+                    tileSize,
+                    startX,
+                    startY,
+                    win,
+                    zoom,
+                    "CAND: " + input.candidateLabel(),
+                    input.candidateColor(),
+                    cluster);
+            drawZoomTile(
+                    g,
+                    pad * 3 + tileSize * 2,
+                    yTop,
+                    subBannerH,
+                    tileSize,
+                    startX,
+                    startY,
+                    win,
+                    zoom,
+                    "SIGNED DIFF (RED=+ GRN=-)",
+                    signedDiff,
+                    cluster);
         } finally {
             g.dispose();
         }
@@ -228,9 +361,18 @@ public final class SignedDiffRenderer {
     }
 
     private static void drawZoomTile(
-            Graphics2D g, int ox, int oy, int subBannerH, int tileSize,
-            int startX, int startY, int win, int zoom,
-            String label, BufferedImage src, VisualDiffOracle.AnomalyCluster cluster) {
+            Graphics2D g,
+            int ox,
+            int oy,
+            int subBannerH,
+            int tileSize,
+            int startX,
+            int startY,
+            int win,
+            int zoom,
+            String label,
+            BufferedImage src,
+            VisualDiffOracle.AnomalyCluster cluster) {
         drawBanner(g, ox, oy, tileSize, label);
         int imgY = oy + subBannerH;
         int w = src.getWidth();
@@ -239,7 +381,8 @@ public final class SignedDiffRenderer {
             int sy = startY + py;
             for (int px = 0; px < win; px++) {
                 int sx = startX + px;
-                int argb = (sx >= 0 && sx < w && sy >= 0 && sy < h) ? src.getRGB(sx, sy) : 0xFF101014;
+                int argb =
+                        (sx >= 0 && sx < w && sy >= 0 && sy < h) ? src.getRGB(sx, sy) : 0xFF101014;
                 g.setColor(new Color(argb, true));
                 g.fillRect(ox + px * zoom, imgY + py * zoom, zoom, zoom);
             }
@@ -261,8 +404,18 @@ public final class SignedDiffRenderer {
     }
 
     private static void drawOverviewCell(
-            Graphics2D g, int x, int y, int panelW, int panelH, int rulerLeft, int rulerTop, int bannerH,
-            String title, BufferedImage src, int origW, int origH) {
+            Graphics2D g,
+            int x,
+            int y,
+            int panelW,
+            int panelH,
+            int rulerLeft,
+            int rulerTop,
+            int bannerH,
+            String title,
+            BufferedImage src,
+            int origW,
+            int origH) {
         drawBanner(g, x, y, panelW + rulerLeft, title);
         int rx = x;
         int ry = y + bannerH;
@@ -275,7 +428,12 @@ public final class SignedDiffRenderer {
     }
 
     private static void drawClusterBoxes(
-            Graphics2D g, int ox, int oy, double sx, double sy, VisualDiffOracle.DiffReport report) {
+            Graphics2D g,
+            int ox,
+            int oy,
+            double sx,
+            double sy,
+            VisualDiffOracle.DiffReport report) {
         g.setStroke(new BasicStroke(1.5f));
         g.setFont(new Font(Font.MONOSPACED, Font.BOLD, 11));
         for (VisualDiffOracle.AnomalyCluster c : report.topClusters()) {
@@ -336,11 +494,14 @@ public final class SignedDiffRenderer {
                 float cVal = VisualDiffOracle.sanitizeDepth(cd[idx]);
                 float rVal = VisualDiffOracle.sanitizeDepth(rd[idx]);
                 float diff = Math.abs(cVal - rVal);
-                int intensity = Math.clamp(Math.round(Math.min(1.0f, diff * 10.0f) * 255.0f), 0, 255);
-                boolean inv = VisualDiffOracle.isDepthInversion(cVal, rVal, input.depthDeltaThreshold());
-                int argb = inv
-                        ? (0xFF000000 | (intensity << 16) | intensity)
-                        : (0xFF000000 | (intensity << 16) | ((intensity / 2) << 8));
+                int intensity =
+                        Math.clamp(Math.round(Math.min(1.0f, diff * 10.0f) * 255.0f), 0, 255);
+                boolean inv =
+                        VisualDiffOracle.isDepthInversion(cVal, rVal, input.depthDeltaThreshold());
+                int argb =
+                        inv
+                                ? (0xFF000000 | (intensity << 16) | intensity)
+                                : (0xFF000000 | (intensity << 16) | ((intensity / 2) << 8));
                 img.setRGB(x, y, argb);
             }
         }

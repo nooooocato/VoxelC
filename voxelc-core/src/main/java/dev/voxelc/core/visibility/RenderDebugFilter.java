@@ -8,30 +8,34 @@ package dev.voxelc.core.visibility;
  * <p>When {@link #isAll()} is {@code true} ({@link #ALL}), both {@link SectionVisibilityTraverser}
  * and {@code FramePassActivation} take a zero-overhead fast path with {@code 0 B} heap allocation.
  *
- * @param lodMask5           5-bit bitmask enabling {@code LOD 0..4} (bit {@code i} -> {@code LOD i})
- * @param allowLod1Fine1m    whether {@code LOD 1} sections flagged {@code fine1m} ({@code 1m}) render
- * @param allowLod1Coarse2m  whether {@code LOD 1} coarse ({@code 2m}) sections render
- * @param allowStream0Voxel  whether Stream 0 greedy voxel passes ({@code QUAD_SETUP}, {@code BLIT_VOXEL}) execute
- * @param allowStream1General whether Stream 1 static general passes ({@code QUAD_SETUP_GENERAL}, {@code RASTER_MICRO_CUTOUT}, static {@code BLIT_GENERAL}) execute
+ * @param lodMask5 5-bit bitmask enabling {@code LOD 0..4} (bit {@code i} -> {@code LOD i})
+ * @param allowLod1Fine1m whether {@code LOD 1} sections flagged {@code fine1m} ({@code 1m}) render
+ * @param allowLod1Coarse2m whether {@code LOD 1} coarse ({@code 2m}) sections render
+ * @param allowStream0Voxel whether Stream 0 greedy voxel passes ({@code QUAD_SETUP}, {@code
+ *     BLIT_VOXEL}) execute
+ * @param allowStream1General whether Stream 1 static general passes ({@code QUAD_SETUP_GENERAL},
+ *     {@code RASTER_MICRO_CUTOUT}, static {@code BLIT_GENERAL}) execute
  */
 public record RenderDebugFilter(
         int lodMask5,
         boolean allowLod1Fine1m,
         boolean allowLod1Coarse2m,
         boolean allowStream0Voxel,
-        boolean allowStream1General
-) {
+        boolean allowStream1General) {
 
     /** Bitmask enabling all five cascades ({@code LOD 0..4}). */
     public static final int ALL_LOD_MASK = 0x1F;
+
     /** Bitmask enabling strictly {@code LOD 0} ({@code F10} diffCompare). */
     public static final int ONLY_LOD0_MASK = 0x01;
 
     /** Default unconstrained filter (zero-overhead fast path). */
-    public static final RenderDebugFilter ALL = new RenderDebugFilter(ALL_LOD_MASK, true, true, true, true);
+    public static final RenderDebugFilter ALL =
+            new RenderDebugFilter(ALL_LOD_MASK, true, true, true, true);
 
     /** Filter isolating {@code LOD 0} only (used by {@code F10} {@code diffCompare} mode). */
-    public static final RenderDebugFilter ONLY_LOD0 = new RenderDebugFilter(ONLY_LOD0_MASK, true, true, true, true);
+    public static final RenderDebugFilter ONLY_LOD0 =
+            new RenderDebugFilter(ONLY_LOD0_MASK, true, true, true, true);
 
     public RenderDebugFilter {
         lodMask5 = lodMask5 & ALL_LOD_MASK;
@@ -41,10 +45,10 @@ public record RenderDebugFilter(
     public boolean isAll() {
         return this == ALL
                 || (lodMask5 == ALL_LOD_MASK
-                && allowLod1Fine1m
-                && allowLod1Coarse2m
-                && allowStream0Voxel
-                && allowStream1General);
+                        && allowLod1Fine1m
+                        && allowLod1Coarse2m
+                        && allowStream0Voxel
+                        && allowStream1General);
     }
 
     /** Returns {@code true} if {@code lod ∈ [0..4]} is enabled in {@link #lodMask5}. */
@@ -97,7 +101,11 @@ public record RenderDebugFilter(
     /** Returns a copy with updated 5-bit {@code lodMask5}. */
     public RenderDebugFilter withLodMask5(int nextLodMask5) {
         return new RenderDebugFilter(
-                nextLodMask5, allowLod1Fine1m, allowLod1Coarse2m, allowStream0Voxel, allowStream1General);
+                nextLodMask5,
+                allowLod1Fine1m,
+                allowLod1Coarse2m,
+                allowStream0Voxel,
+                allowStream1General);
     }
 
     /** Returns a copy with updated {@code LOD 1} {@code fine1m}/{@code 2m} sub-filters. */

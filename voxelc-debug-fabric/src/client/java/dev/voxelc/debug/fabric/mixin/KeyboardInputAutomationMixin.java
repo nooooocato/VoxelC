@@ -11,8 +11,9 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Suppresses player movement impulses while Detached Inspection FreeCam is active so WASD/Space/Shift
- * drives only the detached camera while the player entity stays anchored at the freeze origin.
+ * Suppresses player movement impulses while Detached Inspection FreeCam is active so
+ * WASD/Space/Shift drives only the detached camera while the player entity stays anchored at the
+ * freeze origin.
  */
 @Mixin(KeyboardInput.class)
 public abstract class KeyboardInputAutomationMixin extends ClientInput {

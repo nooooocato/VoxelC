@@ -2,6 +2,7 @@ package dev.voxelc.lod.storage;
 
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.lod.PyramidPageRecord;
 import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.lod.VclodV5Codec;
 import java.nio.file.Path;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -630,6 +632,87 @@ final class VclodLiveFlightFlushResilienceTest {
             double writeAmp = (double) cache.totalBytesWritten() / Math.max(1L, cache.totalBytesGenerated());
             assertTrue(writeAmp <= 2.5,
                     "Coalesced geometric flush must keep write amplification <= 2.5x, got " + writeAmp);
+        }
+    }
+
+    @Test
+    void commitFlushClearsUntouchedQuadrantsAndReanchorsPostSnapshotDirtyState() {
+        PyramidPageRecord page = new PyramidPageRecord(0, 0, VclodRegionDiskCache.packRegionKey(0, 0));
+        long t0 = 1_000_000_000L;
+        long tMid = 10_000_000_000L;
+
+        // Stage substantial data in both q=0 (cx=0..3) and q=1 (cx=8..11) at t0.
+        for (int cx = 0; cx < 4; cx++) {
+            VclodCodec.RegionEntry e0 = variedLod1Entry(cx, 4, 0, cx * 17, 300);
+            page.putEntry(0, PackedNodeKey.columnKey(0, cx, 0),
+                    new PyramidPageRecord.SectionLodKey(e0.sectionKey(), (byte) 1), e0, t0, false);
+            VclodCodec.RegionEntry e1 = variedLod1Entry(8 + cx, 4, 0, cx * 23, 300);
+            page.putEntry(1, PackedNodeKey.columnKey(0, 8 + cx, 0),
+                    new PyramidPageRecord.SectionLodKey(e1.sectionKey(), (byte) 1), e1, t0, false);
+        }
+        int q0BytesBeforeSnap = page.quadrant(0).estimatedDirtyBytes;
+        assertTrue(q0BytesBeforeSnap > 5_000);
+        assertTrue(page.quadrant(1).estimatedDirtyBytes > 5_000);
+
+        PyramidPageRecord.FlushSnapshot snap =
+                page.captureDirtyFlushSnapshot(VclodPyramidPageFlusher.DETERMINISTIC_ENTRY_ORDER);
+        assertNotNull(snap);
+        assertEquals(0b0011, snap.dirtyQuadrantMask());
+
+        // Simulate one tiny chunk arriving in q=0 ONLY while flush is in-flight at tMid (q=1 untouched).
+        VclodCodec.RegionEntry postSnapTiny = smallLod1Entry(5, 4, 0);
+        page.putEntry(0, PackedNodeKey.columnKey(0, 5, 0),
+                new PyramidPageRecord.SectionLodKey(postSnapTiny.sectionKey(), (byte) 1), postSnapTiny, tMid, false);
+
+        int remainingDirty = page.commitFlush(snap, 1 << 1, 1L, 40_000L, true);
+        assertEquals(1, remainingDirty,
+                "Only q=0 received post-snapshot mutations; untouched q=1 must be cleared on commitFlush");
+        assertFalse(page.quadrant(1).dirty,
+                "Untouched q=1 must not stay dirty and trigger redundant re-encodes");
+        assertEquals(0, page.quadrant(1).estimatedDirtyBytes);
+        assertTrue(page.quadrant(0).dirty,
+                "q=0 received post-snapshot chunk and must stay dirty so zero data is lost");
+        assertEquals(postSnapTiny.rawByteEstimate(), page.quadrant(0).estimatedDirtyBytes,
+                "q=0 estimatedDirtyBytes must reflect ONLY post-snapshot delta, not pre-flush payload");
+        assertEquals(tMid, page.quadrant(0).firstDirtyNanos,
+                "q=0 firstDirtyNanos must re-anchor to post-snapshot arrival so maxAgeDue does not machine-gun reflush");
+    }
+
+    @Test
+    void persistedPageOutsideRdWithAllFourQuadrantsDirtyRespectsQuietSettleWindow(@TempDir Path tempDir)
+            throws Exception {
+        long t0 = 1_000_000_000L;
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            cache.updateCameraBounds(8, 8, 16);
+            for (int cx = 0; cx < 16; cx += 4) {
+                for (int cz = 0; cz < 16; cz += 4) {
+                    cache.putEntry(variedLod1Entry(cx, 4, cz, cx * 31 + cz * 17, 250), t0, false);
+                }
+            }
+            assertTrue(cache.flushAllSync() >= 1);
+            long writesAfterInitial = cache.totalDiskWrites();
+
+            // Fly outside RD+2 of page (0,0), then stage small new unpersisted columns across all 4 quadrants.
+            // Within 200ms (< 1.5s quiet settle window), a persisted page must coalesce instead of RMW-thrashing.
+            cache.updateCameraBounds(80, 80, 12);
+            long t1 = t0 + 5_000_000_000L;
+            cache.putEntry(smallLod1Entry(1, 4, 1), t1, false);
+            cache.putEntry(smallLod1Entry(9, 4, 1), t1, false);
+            cache.putEntry(smallLod1Entry(1, 4, 9), t1, false);
+            cache.putEntry(smallLod1Entry(9, 4, 9), t1, false);
+            cache.scheduleDueFlushesAsync(t1 + 200_000_000L);
+            Thread.sleep(250L);
+            assertEquals(writesAfterInitial, cache.totalDiskWrites(),
+                    "Persisted page outside RD+2 must still honor quiet settle window even when 4 quadrants are dirty");
+
+            // Once quiet settle window (2s >= 1.5s) elapses, the coalesced outside-RD update MUST flush promptly.
+            cache.scheduleDueFlushesAsync(t1 + 2_000_000_000L);
+            long flushDeadline = System.nanoTime() + 5_000_000_000L;
+            while (cache.hasDirtyRegionInPage(0, 0) && System.nanoTime() < flushDeadline) {
+                Thread.sleep(10L);
+            }
+            assertFalse(cache.hasDirtyRegionInPage(0, 0),
+                    "Coalesced outside-RD update must persist promptly after quiet settle window");
         }
     }
 

@@ -60,7 +60,10 @@ public final class PyramidPageRecord {
         public int dirtyLodMask;
         public long firstDirtyNanos;
         public long lastDirtyNanos;
+        public long postSnapFirstDirtyNanos;
         public int estimatedDirtyBytes;
+        public long lastMutationSeq;
+        public long lastSyncEditSeq;
         public volatile boolean hasPreExistingDiskData;
         public volatile boolean fullLod1InRam;
         public volatile boolean hasSyncEdit;
@@ -93,6 +96,9 @@ public final class PyramidPageRecord {
             estimatedDirtyBytes = 0;
             firstDirtyNanos = 0L;
             lastDirtyNanos = 0L;
+            postSnapFirstDirtyNanos = 0L;
+            lastMutationSeq = 0L;
+            lastSyncEditSeq = 0L;
             fullLod1InRam = false;
             hasSyncEdit = false;
             newUnpersistedSeq = 0L;
@@ -275,7 +281,21 @@ public final class PyramidPageRecord {
             long mutationSeq,
             int dirtyQuadrantMask,
             int dirtyLodMask,
-            List<VclodCodec.RegionEntry> entries) {
+            List<VclodCodec.RegionEntry> entries,
+            int[] quadrantDirtyBytes) {
+        public FlushSnapshot(
+                long mutationSeq,
+                int dirtyQuadrantMask,
+                int dirtyLodMask,
+                List<VclodCodec.RegionEntry> entries) {
+            this(mutationSeq, dirtyQuadrantMask, dirtyLodMask, entries, new int[QUADRANT_COUNT]);
+        }
+
+        public int quadrantDirtyBytesAt(int q) {
+            return (quadrantDirtyBytes != null && q >= 0 && q < quadrantDirtyBytes.length)
+                    ? quadrantDirtyBytes[q]
+                    : 0;
+        }
     }
 
     public final int pageX;
@@ -642,7 +662,10 @@ public final class PyramidPageRecord {
             qd.estimatedDirtyBytes = Math.max(0, qd.estimatedDirtyBytes + delta);
             if (!qd.dirty) {
                 qd.firstDirtyNanos = nowNanos;
+                qd.postSnapFirstDirtyNanos = 0L;
                 qd.dirty = true;
+            } else if (qd.postSnapFirstDirtyNanos == 0L) {
+                qd.postSnapFirstDirtyNanos = nowNanos;
             }
             if (syncEdit) {
                 qd.hasSyncEdit = true;
@@ -654,6 +677,10 @@ public final class PyramidPageRecord {
             dirtyQuadrantMask |= bit;
             rollupBackfillAttempted = false;
             ramMutationSeq++;
+            qd.lastMutationSeq = ramMutationSeq;
+            if (syncEdit) {
+                qd.lastSyncEditSeq = ramMutationSeq;
+            }
             boolean knownMissingOnDisk = !persisted
                     || (qd.persistedLod1ColMaskKnown && (qd.persistedLod1ColMask64 & colBit) == 0L)
                     || (qd.fullLod1InRam && !hadLod1ColBefore);
@@ -760,7 +787,10 @@ public final class PyramidPageRecord {
             }
             if (!qd.dirty) {
                 qd.firstDirtyNanos = nowNanos;
+                qd.postSnapFirstDirtyNanos = 0L;
                 qd.dirty = true;
+            } else if (qd.postSnapFirstDirtyNanos == 0L) {
+                qd.postSnapFirstDirtyNanos = nowNanos;
             }
             if (syncEdit) {
                 qd.hasSyncEdit = true;
@@ -773,6 +803,10 @@ public final class PyramidPageRecord {
             dirtyQuadrantMask |= bit;
             rollupBackfillAttempted = false;
             ramMutationSeq++;
+            qd.lastMutationSeq = ramMutationSeq;
+            if (syncEdit) {
+                qd.lastSyncEditSeq = ramMutationSeq;
+            }
             boolean knownMissingOnDisk = !persisted
                     || (qd.persistedLod1ColMaskKnown && (qd.persistedLod1ColMask64 & colBit) == 0L)
                     || (qd.fullLod1InRam && !hadLod1ColBefore);
@@ -834,6 +868,7 @@ public final class PyramidPageRecord {
             List<VclodCodec.RegionEntry> snapshot = new ArrayList<>();
             int combinedDirtyMask = 0;
             int dQuadMask = 0;
+            int[] snapDirtyBytes = new int[QUADRANT_COUNT];
             for (int q = 0; q < QUADRANT_COUNT; q++) {
                 QuadrantData qd = quadrants[q];
                 if (!qd.dirty) {
@@ -841,6 +876,8 @@ public final class PyramidPageRecord {
                 }
                 dQuadMask |= (1 << q);
                 combinedDirtyMask |= qd.dirtyLodMask;
+                snapDirtyBytes[q] = qd.estimatedDirtyBytes;
+                qd.postSnapFirstDirtyNanos = 0L;
                 snapshot.addAll(qd.byKey.values());
             }
             if (dQuadMask == 0) {
@@ -848,7 +885,7 @@ public final class PyramidPageRecord {
                 return null;
             }
             snapshot.sort(entryOrder);
-            return new FlushSnapshot(ramMutationSeq, dQuadMask, combinedDirtyMask, snapshot);
+            return new FlushSnapshot(ramMutationSeq, dQuadMask, combinedDirtyMask, snapshot, snapDirtyBytes);
         }
     }
 
@@ -890,19 +927,43 @@ public final class PyramidPageRecord {
             if (rollupComplete && (persistedLodMask & 0b11100) != 0) {
                 rollupBackfillPending = false;
             }
-            if (ramMutationSeq == flushedSeq) {
-                for (int q = 0; q < QUADRANT_COUNT; q++) {
-                    QuadrantData qd = quadrants[q];
-                    qd.dirty = false;
-                    qd.dirtyLodMask = 0;
-                    qd.estimatedDirtyBytes = 0;
-                    qd.hasSyncEdit = false;
-                    qd.newUnpersistedSeq = 0L;
+            int remainingDirtyMask = dirtyQuadrantMask;
+            boolean anySyncEdit = false;
+            for (int q = 0; q < QUADRANT_COUNT; q++) {
+                QuadrantData qd = quadrants[q];
+                if ((snap.dirtyQuadrantMask() & (1 << q)) != 0) {
+                    if (qd.lastMutationSeq <= snap.mutationSeq()) {
+                        qd.dirty = false;
+                        qd.dirtyLodMask = 0;
+                        qd.estimatedDirtyBytes = 0;
+                        qd.firstDirtyNanos = 0L;
+                        qd.postSnapFirstDirtyNanos = 0L;
+                        qd.hasSyncEdit = false;
+                        qd.newUnpersistedSeq = 0L;
+                        remainingDirtyMask &= ~(1 << q);
+                    } else {
+                        qd.estimatedDirtyBytes = Math.max(
+                                0, qd.estimatedDirtyBytes - snap.quadrantDirtyBytesAt(q));
+                        qd.firstDirtyNanos = qd.postSnapFirstDirtyNanos != 0L
+                                ? qd.postSnapFirstDirtyNanos
+                                : qd.lastDirtyNanos;
+                        qd.postSnapFirstDirtyNanos = 0L;
+                        qd.hasSyncEdit = qd.lastSyncEditSeq > snap.mutationSeq();
+                        if (qd.newUnpersistedSeq <= snap.mutationSeq()) {
+                            qd.newUnpersistedSeq = 0L;
+                        }
+                        remainingDirtyMask |= (1 << q);
+                    }
                 }
-                dirtyQuadrantMask = 0;
-                backpressureQueued = false;
+                if (qd.dirty && qd.hasSyncEdit) {
+                    anySyncEdit = true;
+                }
+            }
+            dirtyQuadrantMask = remainingDirtyMask;
+            hasSyncEdit = anySyncEdit;
+            backpressureQueued = false;
+            if (remainingDirtyMask == 0) {
                 needsBackpressureReflush = false;
-                hasSyncEdit = false;
             }
             return Integer.bitCount(dirtyQuadrantMask);
         }

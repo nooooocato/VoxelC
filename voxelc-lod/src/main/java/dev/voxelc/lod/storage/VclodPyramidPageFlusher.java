@@ -425,8 +425,7 @@ final class VclodPyramidPageFlusher {
                 commitPreEncodedPageOnWriter(scope, store, page, snap, batch);
                 willRerun = !closing.get()
                         && page.isAnyDirty()
-                        && (page.needsBackpressureReflush
-                                || (page.backpressureQueued && page.ramMutationSeq > page.flushedSeq));
+                        && page.needsBackpressureReflush;
                 page.needsBackpressureReflush = false;
             } finally {
                 page.flushInFlight.set(false);
@@ -1020,7 +1019,7 @@ final class VclodPyramidPageFlusher {
                 && totalDirtyBytes < minWarmDirty
                 && (!liveAsyncMode || warmAgeUnderCap);
         boolean partialSettled = !liveAsyncMode
-                || dirtyQuadCount >= 4
+                || (!pagePersisted && dirtyQuadCount >= 4)
                 || latestDirtyNanos == Long.MIN_VALUE
                 || (nowNanos - latestDirtyNanos) >= asyncPartialQuietSettleNanos;
         boolean warmSmallArchiveOutsideRd = maxPrevDiskBytes < warmDeferDiskFloor
@@ -1039,7 +1038,7 @@ final class VclodPyramidPageFlusher {
         boolean persistedInRdExpanding = pagePersisted && hasUnpersistedNewData && !dirtyOutsideRd && !page.hasSyncEdit;
         // Geometric-doubling amortized write-amp bound: bulk hole/frontier expansion flushes within 2.5s..8s
         // (<= 2x write-amp), while small trickles on an already-large warm in-RD page coalesce for 8s quiet
-        // (or flush immediately once leaving RD+2 or on close()) instead of O(N^2) repeated RMW rewrites.
+        // (or flush after quiet settle once leaving RD+2 or on close()) instead of O(N^2) repeated RMW rewrites.
         boolean geometricGrowthMet = totalDirtyBytes >= Math.max(128L * 1024L, maxPrevDiskBytes);
         long inRdExpandingQuietAge = geometricGrowthMet ? 2_500_000_000L : 8_000_000_000L;
         long inRdExpandingMaxAge = geometricGrowthMet ? 8_000_000_000L : 30_000_000_000L;

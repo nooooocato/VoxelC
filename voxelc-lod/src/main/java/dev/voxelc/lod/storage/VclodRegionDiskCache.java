@@ -102,6 +102,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     private volatile MacroVoxelDownsampler.MaterialUvLookup materialUvLookup;
     private volatile long lastInboxPollNanos;
     private volatile boolean anyRamFine1mSeen;
+    private volatile boolean requireMaterialPaletteAdapter;
 
     public VclodRegionDiskCache(Path cacheDir) {
         this(
@@ -366,6 +367,18 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         for (VclodRegionScopeState s : scopesById.values())
             for (PyramidPageRecord page : s.dirtyPages.values())
                 pageFlusher.flushPageSync(s, page, true, true);
+    }
+
+    /**
+     * Enables or disables strict production palette-adapter enforcement (rejects zero resource-pack
+     * hash or identity lookup/resolver on flush and read-modify-write paths).
+     */
+    public void setRequireMaterialPaletteAdapter(boolean required) {
+        this.requireMaterialPaletteAdapter = required;
+    }
+
+    public boolean isRequireMaterialPaletteAdapter() {
+        return requireMaterialPaletteAdapter;
     }
 
     /** Installs active resource-pack hash and stable palette adapter. */

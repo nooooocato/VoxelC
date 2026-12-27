@@ -495,7 +495,7 @@ final class ArenaResidentTracker {
                 continue; // Never strip LOD 0 in LOD>=1 strip-before-evict!
             }
             long nk = activeNodeKeys[i];
-            if (isNodePinned(nk, pinnedNodeKeys, pinnedCount)) {
+            if (ArenaEvictionHelper.isNodePinned(nk, pinnedNodeKeys, pinnedCount)) {
                 continue;
             }
             int sx = unpackX(packed), sy = unpackY(packed), sz = unpackZ(packed);
@@ -527,7 +527,8 @@ final class ArenaResidentTracker {
             int dist =
                     chebyshevDistFn != null
                             ? Math.clamp(
-                                    computeNodeChebyshevDist(nk, sx, sy, sz, chebyshevDistFn),
+                                    ArenaEvictionHelper.computeNodeChebyshevDist(
+                                            nk, sx, sy, sz, chebyshevDistFn),
                                     0,
                                     0xFFFF)
                             : 0;
@@ -1187,7 +1188,7 @@ final class ArenaResidentTracker {
                     cursor = 0;
                 }
                 if (regionBuckets.isSlotHidden(slot)
-                        || isNodePinned(nk, pinnedNodeKeys, pinnedCount)) {
+                        || ArenaEvictionHelper.isNodePinned(nk, pinnedNodeKeys, pinnedCount)) {
                     continue;
                 }
                 int idle = curFrame32 - lastUsed;
@@ -1223,7 +1224,9 @@ final class ArenaResidentTracker {
                 if (inFrustumNodeFn != null && inFrustumNodeFn.test(nk)) {
                     continue;
                 }
-                int dist = computeNodeChebyshevDist(nk, sx, sy, sz, chebyshevDistFn);
+                int dist =
+                        ArenaEvictionHelper.computeNodeChebyshevDist(
+                                nk, sx, sy, sz, chebyshevDistFn);
                 // Higher score = better eviction victim (higher LOD, farther distance, older idle
                 // frame).
                 long score =
@@ -1420,7 +1423,8 @@ final class ArenaResidentTracker {
             boolean frustumBlocked = !horizonCanYield && inFrustumFn.test(sx, sy, sz);
             boolean blocked =
                     regionBuckets.isSlotHidden(slot)
-                            || isNodePinned(activeNodeKeys[i], pinnedNodeKeys, pinnedCount)
+                            || ArenaEvictionHelper.isNodePinned(
+                                    activeNodeKeys[i], pinnedNodeKeys, pinnedCount)
                             || (secLod == 0 && incomingLodLevel > 0)
                             || (protectedKey != null && sx == protX && sy == protY && sz == protZ)
                             || ageBlocked
@@ -1747,7 +1751,9 @@ final class ArenaResidentTracker {
                 int ox = unpackX(packed);
                 int oy = unpackY(packed);
                 int oz = unpackZ(packed);
-                int dist = computeNodeChebyshevDist(nk, ox, oy, oz, chebyshevDistFn);
+                int dist =
+                        ArenaEvictionHelper.computeNodeChebyshevDist(
+                                nk, ox, oy, oz, chebyshevDistFn);
                 if (dist > maxFrustumDist) {
                     count = appendEvictionSlot(count, slot);
                     continue;
@@ -1763,7 +1769,20 @@ final class ArenaResidentTracker {
                                 ? Integer.toUnsignedLong(curFrame32 - activeLastUsedFrame[denseIdx])
                                 : outOfFrustumGraceFrames;
                 boolean inFrustum = inFrustumNodeFn != null && inFrustumNodeFn.test(nk);
-                if (lod0OverLimit && (!inFrustum || idleFrames >= outOfFrustumGraceFrames)) {
+                if (lod0OverLimit
+                        && ArenaEvictionHelper.shouldEvictOverLimitLod0(
+                                slotIndex,
+                                regionBuckets,
+                                nk,
+                                ox,
+                                oy,
+                                oz,
+                                inFrustum,
+                                dist,
+                                effectiveMaxLod0Dist,
+                                idleFrames,
+                                Math.max(0L, (long) (curFrame32 - slotUploadFrame[slot])),
+                                outOfFrustumGraceFrames)) {
                     count = appendEvictionSlot(count, slot);
                     continue;
                 }
@@ -1780,24 +1799,6 @@ final class ArenaResidentTracker {
             retentionMacroBucketCursor = nextMacroCursor;
         }
         return count;
-    }
-
-    private static int computeNodeChebyshevDist(
-            long nodeKey,
-            int ox,
-            int oy,
-            int oz,
-            VmaRegionArena.SectionCoordToInt chebyshevDistFn) {
-        int dist = chebyshevDistFn.applyAsInt(ox, oy, oz);
-        int nodeShift = PackedNodeKey.nodeShift(nodeKey);
-        if (nodeShift <= 0) {
-            return dist;
-        }
-        int e = (1 << nodeShift) - 1;
-        int d10 = chebyshevDistFn.applyAsInt(ox + e, oy, oz);
-        int d01 = chebyshevDistFn.applyAsInt(ox, oy, oz + e);
-        int d11 = chebyshevDistFn.applyAsInt(ox + e, oy, oz + e);
-        return Math.min(Math.min(dist, d10), Math.min(d01, d11));
     }
 
     int collectChunkColumnSlots(int chunkX, int chunkZ) {
@@ -1826,18 +1827,6 @@ final class ArenaResidentTracker {
             }
         }
         return count;
-    }
-
-    private static boolean isNodePinned(long nodeKey, long[] pinnedNodeKeys, int pinnedCount) {
-        if (pinnedNodeKeys == null || pinnedCount <= 0) {
-            return false;
-        }
-        for (int i = 0; i < pinnedCount; i++) {
-            if (pinnedNodeKeys[i] == nodeKey) {
-                return true;
-            }
-        }
-        return false;
     }
 
     int[] evictionSlotScratch() {

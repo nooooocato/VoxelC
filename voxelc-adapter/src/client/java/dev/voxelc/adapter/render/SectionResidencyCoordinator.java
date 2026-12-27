@@ -42,6 +42,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private static final int HORIZON_UNLOAD_MARGIN_CHUNKS = 2;
     private static final double HARD_TELEPORT_DIST_SQ = 64.0 * 64.0;
     private static final long POST_TELEPORT_IMMEDIATE_SWEEP_FRAMES = 8L;
+    private static final long PERIODIC_RETENTION_SWEEP_INTERVAL_FRAMES = 20L;
 
     /**
      * Callback notifying {@code CowSectionStreamDriver} when a resident {@code L0_LIVE} section is
@@ -753,7 +754,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
                         || camSecZ != lastRetentionCamSecZ;
         boolean periodicSweepDue =
                 lastRetentionSweepFrame == Long.MIN_VALUE
-                        || (frameIndex - lastRetentionSweepFrame) >= 120L;
+                        || (frameIndex - lastRetentionSweepFrame)
+                                >= PERIODIC_RETENTION_SWEEP_INTERVAL_FRAMES;
         lastRetentionCamX = camX;
         lastRetentionCamZ = camZ;
         if (!inTeleportSweepWindow && !movedChunk && !periodicSweepDue) {

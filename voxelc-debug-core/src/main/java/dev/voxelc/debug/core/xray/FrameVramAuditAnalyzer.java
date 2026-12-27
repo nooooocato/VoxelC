@@ -6,10 +6,8 @@ import dev.voxelc.core.layout.VisBuffer64;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
-import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.debug.core.capture.CaptureSnapshot;
 import dev.voxelc.debug.core.capture.CaptureStage;
-import dev.voxelc.lod.LodParameterSolver;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.SectionMetaLayout;
 import java.nio.ByteBuffer;
@@ -994,7 +992,10 @@ public final class FrameVramAuditAnalyzer {
         double[] invCamRelVp = decodeInverseViewProj(snap.extraSlice(SLICE_U_FRAME));
         boolean anyUnloadedTrailColumn = false;
         for (ColumnAuditInfo c : input.columns()) {
-            if (c.inActiveTrail() && !c.liveLoaded() && !c.hasVclodData()) {
+            if (c.inActiveTrail()
+                    && !c.liveLoaded()
+                    && !c.hasVclodData()
+                    && c.serverChunkGenerated()) {
                 anyUnloadedTrailColumn = true;
                 break;
             }
@@ -1025,7 +1026,7 @@ public final class FrameVramAuditAnalyzer {
         // R0_xz transition band [RD-2, RD+2] & live/unbaked-trail column VRAM audit
         float[] frustumPlanes = decodeFrustumPlanes(snap.extraSlice(SLICE_U_FRAME));
         TransitionBandSummary band =
-                auditTransitionBand(
+                TransitionBandAuditor.audit(
                         input.columns(),
                         input.camX(),
                         input.camY(),
@@ -1537,7 +1538,7 @@ public final class FrameVramAuditAnalyzer {
                     if (vramLod == null) {
                         return false;
                     }
-                } else if (info.inActiveTrail()) {
+                } else if (info.inActiveTrail() && info.serverChunkGenerated()) {
                     return false;
                 }
             }
@@ -1546,7 +1547,8 @@ public final class FrameVramAuditAnalyzer {
                     (info == null
                                     || (!info.liveLoaded()
                                             && !info.hasVclodData()
-                                            && !info.inActiveTrail()))
+                                            && (!info.inActiveTrail()
+                                                    || !info.serverChunkGenerated())))
                             && vramLod == null;
             if (outsideInnerLive && isTrulyVirgin) {
                 if (!enteredVirgin) {
@@ -1792,241 +1794,6 @@ public final class FrameVramAuditAnalyzer {
         }
     }
 
-    private static TransitionBandSummary auditTransitionBand(
-            List<ColumnAuditInfo> columns,
-            double camX,
-            double camY,
-            double camZ,
-            int camCx,
-            int camCz,
-            int vanillaRdChunks,
-            double r0XzBlocks,
-            float[] frustumPlanes,
-            boolean strict360Eviction,
-            boolean detectUnbakedMoats,
-            Map<Long, Integer> sectionToSlot,
-            Map<Long, Integer> colMinLod,
-            byte[] slotLod,
-            boolean[] slotUniformLight,
-            int[] slotUniformLightByte,
-            boolean[] submittedSlot,
-            boolean[] occludedSlot,
-            int[] renderedPixels) {
-        int minBand = Math.max(1, vanillaRdChunks - 2);
-        int maxBand = vanillaRdChunks + 2;
-        int insideRdMaxCheb = Math.max(1, vanillaRdChunks - 1);
-        double insideRdMaxEuclidean =
-                Math.max(
-                        16.0,
-                        Math.min(
-                                vanillaRdChunks * 16.0 - 8.0,
-                                r0XzBlocks - LodParameterSolver.HYSTERESIS_BLOCKS));
-        // At high RD (>= 24) on 8 GB GPUs under the 1.8 GiB Arena cap, VmaRegionArena may evict
-        // out-of-frustum sections behind/under the camera unless strict360Eviction disables the
-        // waiver.
-        boolean frustumScopedEviction =
-                !strict360Eviction && vanillaRdChunks >= 24 && frustumPlanes != null;
-        int estGroundSy = Math.floorDiv((int) Math.floor(Math.min(62.0, camY - 16.0)), 16);
-        int expectedBandCols = 0;
-        int vramLod0Cols = 0;
-        int vramMacroCols = 0;
-        int missingCols = 0;
-        int inFrustumMissingCols = 0;
-        int unbakedMoatCols = 0;
-        int zeroLightSurface = 0;
-        int unlitLiveCols = 0;
-        int insideRdVramMacroCols = 0;
-        int inFrustumInsideRdVramMacroCols = 0;
-        List<ColumnDefect> defects = new ArrayList<>();
-
-        for (ColumnAuditInfo col : columns) {
-            int cheb = Math.max(Math.abs(col.chunkX() - camCx), Math.abs(col.chunkZ() - camCz));
-            double colCenterHDist =
-                    Math.hypot(
-                            (col.chunkX() * 16.0 + 8.0) - camX, (col.chunkZ() * 16.0 + 8.0) - camZ);
-            boolean strictlyInsideCylindricalRd =
-                    cheb <= insideRdMaxCheb && colCenterHDist <= insideRdMaxEuclidean;
-            if (col.liveLoaded() && !col.lightReady()) {
-                unlitLiveCols++;
-            }
-            boolean inBand = cheb >= minBand && cheb <= maxBand;
-            boolean hasSurface =
-                    col.topNonAirSy() != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y;
-            boolean unbakedMoatCandidate =
-                    !col.liveLoaded()
-                            && !col.hasVclodData()
-                            && (col.inActiveTrail() || (detectUnbakedMoats && inBand));
-            if (!hasSurface && !col.hasVclodData() && !unbakedMoatCandidate) {
-                continue;
-            }
-            int testSy = hasSurface ? col.topNonAirSy() : estGroundSy;
-            boolean colInFrustum =
-                    frustumPlanes == null
-                            || SectionFrustumCuller.intersectsSection(
-                                    frustumPlanes,
-                                    col.chunkX(),
-                                    testSy,
-                                    col.chunkZ(),
-                                    camX,
-                                    camY,
-                                    camZ);
-            boolean surfaceInFrustum = !frustumScopedEviction || !hasSurface || colInFrustum;
-            boolean moatColInFrustum = strict360Eviction || colInFrustum;
-
-            long colKey = PackedNodeKey.columnKey(0, col.chunkX(), col.chunkZ());
-            Integer topSlot =
-                    hasSurface
-                            ? sectionToSlot.get(
-                                    PackedNodeKey.packLod0(
-                                            col.chunkX(), col.topNonAirSy(), col.chunkZ()))
-                            : null;
-            Integer bestSlot = topSlot;
-            if (bestSlot == null && hasSurface) {
-                bestSlot =
-                        sectionToSlot.get(
-                                PackedNodeKey.packLod0(
-                                        col.chunkX(), col.topNonAirSy() - 1, col.chunkZ()));
-            }
-            Integer anyColLod = colMinLod.get(colKey);
-            int vramLod =
-                    bestSlot != null
-                            ? (slotLod[bestSlot] & 0xFF)
-                            : (anyColLod != null ? anyColLod : -1);
-
-            if (inBand) {
-                expectedBandCols++;
-                if (vramLod == 0) {
-                    vramLod0Cols++;
-                } else if (vramLod >= 1) {
-                    vramMacroCols++;
-                }
-            }
-
-            boolean submitted = bestSlot != null && submittedSlot[bestSlot];
-            boolean occluded = bestSlot != null && occludedSlot[bestSlot];
-            int px = bestSlot != null ? renderedPixels[bestSlot] : 0;
-
-            if (topSlot != null
-                    && slotUniformLight[topSlot]
-                    && slotUniformLightByte[topSlot] == 0) {
-                zeroLightSurface++;
-                defects.add(
-                        new ColumnDefect(
-                                col.chunkX(),
-                                col.chunkZ(),
-                                col.topNonAirSy(),
-                                cheb,
-                                col.liveLoaded(),
-                                col.lightReady(),
-                                vramLod,
-                                submitted,
-                                occluded,
-                                px,
-                                "ZERO_UNIFORM_LIGHT_SURFACE"));
-            }
-
-            if (col.liveLoaded() && col.lightReady() && strictlyInsideCylindricalRd && hasSurface) {
-                if (topSlot == null) {
-                    if (surfaceInFrustum) {
-                        missingCols++;
-                        if (colInFrustum) {
-                            inFrustumMissingCols++;
-                        }
-                        defects.add(
-                                new ColumnDefect(
-                                        col.chunkX(),
-                                        col.chunkZ(),
-                                        col.topNonAirSy(),
-                                        cheb,
-                                        true,
-                                        true,
-                                        vramLod,
-                                        submitted,
-                                        occluded,
-                                        px,
-                                        vramLod < 0
-                                                ? "MISSING_LIVE_SURFACE_IN_VRAM"
-                                                : "MISSING_TOP_SURFACE_SECTION_IN_VRAM"));
-                    }
-                } else if ((slotLod[topSlot] & 0xFF) >= 1) {
-                    insideRdVramMacroCols++;
-                    if (colInFrustum || col.topSurfaceL0Known()) {
-                        inFrustumInsideRdVramMacroCols++;
-                    }
-                    defects.add(
-                            new ColumnDefect(
-                                    col.chunkX(),
-                                    col.chunkZ(),
-                                    col.topNonAirSy(),
-                                    cheb,
-                                    true,
-                                    true,
-                                    slotLod[topSlot] & 0xFF,
-                                    submittedSlot[topSlot],
-                                    occludedSlot[topSlot],
-                                    renderedPixels[topSlot],
-                                    "INSIDE_RD_VRAM_MACRO_LOD"));
-                }
-            } else if (inBand
-                    && !col.liveLoaded()
-                    && col.hasVclodData()
-                    && vramLod < 0
-                    && surfaceInFrustum) {
-                missingCols++;
-                if (colInFrustum) {
-                    inFrustumMissingCols++;
-                }
-                defects.add(
-                        new ColumnDefect(
-                                col.chunkX(),
-                                col.chunkZ(),
-                                col.topNonAirSy(),
-                                cheb,
-                                false,
-                                false,
-                                -1,
-                                false,
-                                false,
-                                0,
-                                "MISSING_HORIZON_BAND_IN_VRAM"));
-            } else if (unbakedMoatCandidate && vramLod < 0 && moatColInFrustum) {
-                missingCols++;
-                if (colInFrustum) {
-                    inFrustumMissingCols++;
-                }
-                unbakedMoatCols++;
-                defects.add(
-                        new ColumnDefect(
-                                col.chunkX(),
-                                col.chunkZ(),
-                                col.topNonAirSy(),
-                                cheb,
-                                false,
-                                false,
-                                -1,
-                                false,
-                                false,
-                                0,
-                                "UNBAKED_MOAT_NO_L0_OR_HORIZON"));
-            }
-        }
-        defects.sort(Comparator.comparingInt(ColumnDefect::chebDist));
-        return new TransitionBandSummary(
-                minBand,
-                maxBand,
-                expectedBandCols,
-                vramLod0Cols,
-                vramMacroCols,
-                missingCols,
-                zeroLightSurface,
-                unlitLiveCols,
-                insideRdVramMacroCols,
-                truncate(defects),
-                unbakedMoatCols,
-                inFrustumMissingCols,
-                inFrustumInsideRdVramMacroCols);
-    }
-
     private static float[] decodeFrustumPlanes(byte[] uFrameBytes) {
         if (uFrameBytes == null
                 || uFrameBytes.length < FrameUniformsLayout.OFFSET_FRUSTUM_PLANES + 96) {
@@ -2140,7 +1907,7 @@ public final class FrameVramAuditAnalyzer {
         return 1.0;
     }
 
-    private static <T> List<T> truncate(List<T> items) {
+    static <T> List<T> truncate(List<T> items) {
         return items.size() <= MAX_REPORTED_SAMPLES
                 ? List.copyOf(items)
                 : List.copyOf(items.subList(0, MAX_REPORTED_SAMPLES));

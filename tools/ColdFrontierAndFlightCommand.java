@@ -1096,6 +1096,10 @@ final class ColdFrontierAndFlightCommand {
                                         body, "inFrustumMissingColumns", missingCols))
                         : missingCols;
         int unbakedMoatCols = Math.max(0, VoxelCDebugCli.extractInt(body, "unbakedMoatColumns", 0));
+        int vanillaUnloadedCols =
+                Math.max(
+                        0,
+                        VoxelCDebugCli.extractInt(body, "vanillaUnloadedOrUngeneratedColumns", 0));
         int staleLod0Slots =
                 Math.max(0, VoxelCDebugCli.extractInt(body, "outsideRdStaleLod0SlotCount", 0));
         int staleLod0Px =
@@ -1185,7 +1189,8 @@ final class ColdFrontierAndFlightCommand {
                 disallowedLodSlots,
                 disallowedLodPx,
                 insideRdEvictedSections,
-                firstStaleSample);
+                firstStaleSample,
+                vanillaUnloadedCols);
     }
 
     @SuppressWarnings("unchecked")

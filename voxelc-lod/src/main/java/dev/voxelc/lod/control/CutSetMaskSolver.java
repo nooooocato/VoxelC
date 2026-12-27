@@ -525,6 +525,7 @@ public final class CutSetMaskSolver {
                     plannedHandoffRetires,
                     uploadedKeySet,
                     hideSet,
+                    unhideSet,
                     plannedHides,
                     retireSet,
                     stats,
@@ -630,6 +631,8 @@ public final class CutSetMaskSolver {
                                         .superNodeCoversAllResidentChildrenForCoarsen(
                                                 parent, cache, dataSource, retireSet, descScratch);
                 if (coversChildren
+                        && !CutSetColumnAtomicityPlanner.hasRefinedSiblingInColumn(
+                                parent, camera, cache, retireSet, unhideSet)
                         && (directive.admissionPaused()
                                 || desiredScratch.desiredLod >= parent.lodLevel
                                 || pressureRetireNeeded > 0)) {
@@ -704,6 +707,10 @@ public final class CutSetMaskSolver {
                                     || zoomExtraCount > LodDesiredField.MAX_EXTRA_ZOOM_SLOTS);
             boolean needPressure = retiredByCoarsen < pressureRetireNeeded;
             if (!group.distanceEligible() && !overZoomCap && !needPressure) {
+                continue;
+            }
+            if (!CutSetColumnAtomicityPlanner.isCoarsenColumnGroupComplete(
+                    group, camera, cache, retireSet, unhideSet)) {
                 continue;
             }
             if (retiredByCoarsen >= pressureRetireNeeded
@@ -962,132 +969,32 @@ public final class CutSetMaskSolver {
                     rootPending);
         }
 
-        int remaining = budget;
-        int remPhysical = physicalBudget;
-        int probed = 0;
-        PrimitiveLongHashSet deferredRootColumns = null;
-        List<RootHorizonGridScanner.RootCandidate> orderedCandidates =
-                CutSetFallbackHandoffPlanner.orderSkeletonColumnsFirst(candidates, rootShift);
-        for (RootHorizonGridScanner.RootCandidate cand : orderedCandidates) {
-            if ((remaining <= 0 && remPhysical <= 0)
-                    || (solveDeadlineNanos > 0L
-                            && probed >= 16
-                            && (probed & 7) == 0
-                            && System.nanoTime() >= solveDeadlineNanos)) {
-                rootPending[0] = true;
-                break;
-            }
-            probed++;
-            long rootColKey =
-                    PackedNodeKey.columnKey(
-                            rootShift,
-                            PackedNodeKey.nx(cand.canonicalKey()),
-                            PackedNodeKey.nz(cand.canonicalKey()));
-            if (deferredRootColumns != null && deferredRootColumns.contains(rootColKey)) {
-                rootPending[0] = true;
-                continue;
-            }
-            if (cand.handoffFallbackL1()) {
-                int used =
-                        CutSetFallbackHandoffPlanner.admitFallbackHandoffRoot(
-                                cand,
-                                rootShift,
-                                rootTier,
-                                camera.maxActiveLod(),
-                                frameIndex,
-                                camera,
-                                radii,
-                                mask,
-                                dataSource,
-                                cache,
-                                remaining,
-                                remPhysical,
-                                rootPending,
-                                uploads,
-                                plannedUploads,
-                                plannedReparents,
-                                plannedHandoffRetires,
-                                uploadedKeySet,
-                                hideSet,
-                                unhideSet,
-                                plannedHides,
-                                retireSet,
-                                stats);
-                if (used == 0) {
-                    if (deferredRootColumns == null) {
-                        deferredRootColumns = new PrimitiveLongHashSet(8);
-                    }
-                    deferredRootColumns.add(rootColKey);
-                } else {
-                    remaining = Math.max(0, remaining - used);
-                    remPhysical = Math.max(0, remPhysical - used);
-                }
-            } else if (cand.cov() == L0Coverage.NONE) {
-                if (remaining <= 0) {
-                    rootPending[0] = true;
-                    if (deferredRootColumns == null) {
-                        deferredRootColumns = new PrimitiveLongHashSet(8);
-                    }
-                    deferredRootColumns.add(rootColKey);
-                    continue;
-                }
-                UploadTicket ticket =
-                        buildNativeTicket(
-                                cand.canonicalKey(),
-                                rootTier,
-                                camera.maxActiveLod(),
-                                rootShift,
-                                false,
-                                frameIndex,
-                                dataSource);
-                uploads.add(ticket);
-                uploadedKeySet.add(cand.tieredKey());
-                plannedUploads.add(
-                        new PlannedUpload(
-                                ticket,
-                                PyramidResidencyCache.NO_PARENT,
-                                PyramidResidencyCache.NodeResidencyState.ACTIVE,
-                                false,
-                                false,
-                                false));
-                remaining--;
-                remPhysical--;
-            } else {
-                int used =
-                        CutSetFallbackHandoffPlanner.admitStraddlingPartialRoot(
-                                cand,
-                                rootShift,
-                                rootTier,
-                                camera.maxActiveLod(),
-                                frameIndex,
-                                camera,
-                                radii,
-                                mask,
-                                dataSource,
-                                cache,
-                                remPhysical,
-                                rootPending,
-                                uploads,
-                                plannedUploads,
-                                plannedReparents,
-                                plannedHandoffRetires,
-                                uploadedKeySet,
-                                hideSet,
-                                unhideSet,
-                                plannedHides,
-                                retireSet,
-                                stats);
-                if (used == 0) {
-                    if (deferredRootColumns == null) {
-                        deferredRootColumns = new PrimitiveLongHashSet(8);
-                    }
-                    deferredRootColumns.add(rootColKey);
-                } else {
-                    remaining = Math.max(0, remaining - used);
-                    remPhysical = Math.max(0, remPhysical - used);
-                }
-            }
-        }
+        int remaining =
+                CutSetColumnAtomicityPlanner.admitNewInHorizonRootsAtomic(
+                        candidates,
+                        rootShift,
+                        rootTier,
+                        camera.maxActiveLod(),
+                        frameIndex,
+                        camera,
+                        radii,
+                        mask,
+                        dataSource,
+                        cache,
+                        solveDeadlineNanos,
+                        budget,
+                        physicalBudget,
+                        rootPending,
+                        uploads,
+                        plannedUploads,
+                        plannedReparents,
+                        plannedHandoffRetires,
+                        uploadedKeySet,
+                        hideSet,
+                        unhideSet,
+                        plannedHides,
+                        retireSet,
+                        stats);
 
         if (rootScanner != null && remaining > 0 && rootScanner.hasPendingRemovedColumns(mask)) {
             remaining =
@@ -1134,6 +1041,7 @@ public final class CutSetMaskSolver {
             List<PlannedHandoffRetire> plannedHandoffRetires,
             PrimitiveLongHashSet uploadedKeySet,
             PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
             List<PlannedHide> plannedHides,
             PrimitiveLongHashSet retireSet,
             int[] stats,
@@ -1183,7 +1091,7 @@ public final class CutSetMaskSolver {
         boolean immediateBacklog = false;
         int beforeRefineUploads = uploads.size();
         long commitBudgetNs =
-                pacing != null
+                (pacing != null && !(solveDeadlineNanos == 0L && camera.zoomActive()))
                         ? pacing.effectiveRefineCommitBudgetNanos(solveDeadlineNanos, fastFlight)
                         : 0L;
         long commitStartNs = commitBudgetNs != 0L ? System.nanoTime() : 0L;
@@ -1230,6 +1138,7 @@ public final class CutSetMaskSolver {
                     plannedHandoffRetires,
                     uploadedKeySet,
                     hideSet,
+                    unhideSet,
                     plannedHides,
                     retireSet,
                     stats,
@@ -1279,11 +1188,25 @@ public final class CutSetMaskSolver {
             List<PlannedHandoffRetire> plannedHandoffRetires,
             PrimitiveLongHashSet uploadedKeySet,
             PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
             List<PlannedHide> plannedHides,
             PrimitiveLongHashSet retireSet,
             int[] stats,
             boolean[] pendingWork,
             boolean[] asyncLoadPending) {
+        if (!CutSetColumnAtomicityPlanner.isRefineColumnGroupComplete(
+                group,
+                camera,
+                cache,
+                mask,
+                dataSource,
+                uploadedKeySet,
+                retireSet,
+                hideSet,
+                unhideSet)) {
+            pendingWork[0] = true;
+            return;
+        }
         List<UploadTicket> groupUploads = new ArrayList<>();
         List<PlannedUpload> groupPlanned = new ArrayList<>();
         List<PlannedHide> groupHides = new ArrayList<>();

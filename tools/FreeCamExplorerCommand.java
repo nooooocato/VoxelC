@@ -22,6 +22,7 @@ final class FreeCamExplorerCommand {
     private static final int DEFAULT_STOPS = 5;
     private static final double DEFAULT_SPEED_MPS = 75.0;
     private static final double DEFAULT_FLIGHT_SEC = 5.0;
+    private static final long SETTLE_WAIT_MS = 2_000L;
 
     private FreeCamExplorerCommand() {}
 
@@ -39,9 +40,12 @@ final class FreeCamExplorerCommand {
             int holePx,
             int moatPx,
             int missingCols,
+            int vanillaUnloadedOrUngeneratedCols,
             int blackSections,
             int ringMisSlots,
+            int staleLod0Slots,
             int vvlErrors,
+            boolean frozenInstant,
             boolean auditPassed,
             List<String> failureReasons) {}
 
@@ -50,7 +54,17 @@ final class FreeCamExplorerCommand {
             int stops,
             int bookmarkCount,
             List<CaptureRecord> captures,
-            Path manifestPath) {}
+            List<CaptureRecord> settledAudits,
+            Path manifestPath) {
+        ExploreReport(
+                long seed,
+                int stops,
+                int bookmarkCount,
+                List<CaptureRecord> captures,
+                Path manifestPath) {
+            this(seed, stops, bookmarkCount, captures, List.of(), manifestPath);
+        }
+    }
 
     static int handleFreeCamExplore(
             HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
@@ -136,6 +150,7 @@ final class FreeCamExplorerCommand {
         Files.createDirectories(outDir);
         SplittableRandom rng = new SplittableRandom(seed ^ 0x517C_C1B7_2722_0A95L);
         List<CaptureRecord> captures = new ArrayList<>();
+        List<CaptureRecord> settledAudits = new ArrayList<>();
 
         // 1. Visit saved F6 bookmarks first (restores exact saved anchor + [Frozen] + [FreeCam]
         // state!)
@@ -274,16 +289,39 @@ final class FreeCamExplorerCommand {
                         "{\"frozen\":false,\"withFreecam\":true}",
                         15);
             }
+            if (stepMs > 0L) {
+                Thread.sleep(SETTLE_WAIT_MS);
+            }
+            settledAudits.add(
+                    auditAndCapture(
+                            http,
+                            port,
+                            String.format(Locale.ROOT, "stop%02d_settled", stop),
+                            "freecam_stop_" + stop + "_settled",
+                            curX,
+                            curY,
+                            curZ,
+                            yaw,
+                            pitch,
+                            outDir,
+                            false,
+                            false));
         }
 
         Path manifestPath = outDir.resolve("manifest.json");
         writeManifest(
-                manifestPath, seed, stops, bookmarks != null ? bookmarks.size() : 0, captures);
+                manifestPath,
+                seed,
+                stops,
+                bookmarks != null ? bookmarks.size() : 0,
+                captures,
+                settledAudits);
         return new ExploreReport(
                 seed,
                 stops,
                 bookmarks != null ? bookmarks.size() : 0,
                 List.copyOf(captures),
+                List.copyOf(settledAudits),
                 manifestPath);
     }
 
@@ -299,10 +337,24 @@ final class FreeCamExplorerCommand {
             double pitch,
             Path outDir)
             throws Exception {
-        String auditBody =
-                "{\"label\":"
-                        + VoxelCDebugCli.quote(id)
-                        + ",\"strict360\":false,\"checkUnbakedMoats\":false}";
+        return auditAndCapture(http, port, id, source, x, y, z, yaw, pitch, outDir, true, true);
+    }
+
+    private static CaptureRecord auditAndCapture(
+            HttpClient http,
+            int port,
+            String id,
+            String source,
+            double x,
+            double y,
+            double z,
+            double yaw,
+            double pitch,
+            Path outDir,
+            boolean frozenInstant,
+            boolean saveScreenshot)
+            throws Exception {
+        String auditBody = buildFrameAuditRequestBody(id, frozenInstant);
         HttpResponse<String> auditResp =
                 VoxelCDebugCli.post(http, port, "/api/inspect/frame-audit", auditBody, 45);
         ColdFrontierAndFlightCommand.AuditSample audit =
@@ -315,14 +367,17 @@ final class FreeCamExplorerCommand {
             // Best-effort VVL read
         }
 
-        String capReq =
-                "{\"mode\":\"views\",\"view\":\"SHADED\",\"label\":"
-                        + VoxelCDebugCli.quote(id)
-                        + ",\"includeHand\":false}";
-        HttpResponse<String> capResp =
-                VoxelCDebugCli.post(http, port, "/api/capture/run", capReq, 65);
-        String savedPng = copyCapturedShadedPng(capResp.body(), outDir, id);
-        List<String> failureReasons = collectFailureReasons(audit, vvl);
+        String savedPng = "";
+        if (saveScreenshot) {
+            String capReq =
+                    "{\"mode\":\"views\",\"view\":\"SHADED\",\"label\":"
+                            + VoxelCDebugCli.quote(id)
+                            + ",\"includeHand\":false}";
+            HttpResponse<String> capResp =
+                    VoxelCDebugCli.post(http, port, "/api/capture/run", capReq, 65);
+            savedPng = copyCapturedShadedPng(capResp.body(), outDir, id);
+        }
+        List<String> failureReasons = collectFailureReasons(audit, vvl, frozenInstant);
 
         return new CaptureRecord(
                 id,
@@ -336,9 +391,12 @@ final class FreeCamExplorerCommand {
                 audit.parsed() ? audit.holePx() : -1,
                 audit.parsed() ? audit.moatPx() : -1,
                 audit.parsed() ? audit.missingCols() : -1,
+                audit.parsed() ? audit.vanillaUnloadedOrUngeneratedCols() : -1,
                 audit.parsed() ? audit.blackSections() : -1,
                 audit.parsed() ? audit.ringMisSlots() : -1,
+                audit.parsed() ? audit.staleLod0Slots() : -1,
                 vvl,
+                frozenInstant,
                 failureReasons.isEmpty(),
                 failureReasons);
     }
@@ -346,7 +404,9 @@ final class FreeCamExplorerCommand {
     static String buildFrameAuditRequestBody(String id, boolean activeFlightHandoff) {
         return "{\"label\":"
                 + VoxelCDebugCli.quote(id)
-                + ",\"strict360\":false,\"checkUnbakedMoats\":false}";
+                + ",\"strict360\":false,\"checkUnbakedMoats\":false,\"activeFlightHandoff\":"
+                + activeFlightHandoff
+                + "}";
     }
 
     static List<String> collectFailureReasons(
@@ -375,7 +435,7 @@ final class FreeCamExplorerCommand {
             if (audit.blackSections() > 0) {
                 reasons.add("blackSections=" + audit.blackSections());
             }
-            if (audit.ringMisSlots() > 0) {
+            if (!frozenInstant && audit.ringMisSlots() > 0) {
                 reasons.add("ringMisSlots=" + audit.ringMisSlots());
             }
             if (audit.mixedLodCols() > 0) {
@@ -387,7 +447,7 @@ final class FreeCamExplorerCommand {
             if (audit.insideRdVramMacroCols() > 0) {
                 reasons.add("insideRdVramMacroCols=" + audit.insideRdVramMacroCols());
             }
-            if (audit.staleLod0Slots() > 0) {
+            if (!frozenInstant && audit.staleLod0Slots() > 0) {
                 reasons.add("staleLod0Slots=" + audit.staleLod0Slots());
             }
             if (audit.disallowedLodSlots() > 0) {
@@ -396,7 +456,9 @@ final class FreeCamExplorerCommand {
             if (audit.insideRdEvictedSections() > 0) {
                 reasons.add("insideRdEvictedSections=" + audit.insideRdEvictedSections());
             }
-            if (audit.failed() && reasons.isEmpty()) {
+            boolean onlyTransientLag =
+                    frozenInstant && (audit.ringMisSlots() > 0 || audit.staleLod0Slots() > 0);
+            if (audit.failed() && reasons.isEmpty() && !onlyTransientLag) {
                 reasons.add("raw_frame_audit_failed");
             }
         }
@@ -461,7 +523,8 @@ final class FreeCamExplorerCommand {
             long seed,
             int stops,
             int bookmarkCount,
-            List<CaptureRecord> captures)
+            List<CaptureRecord> captures,
+            List<CaptureRecord> settledAudits)
             throws Exception {
         StringBuilder sb = new StringBuilder(2048);
         sb.append("{\"ok\":true,\"seed\":")
@@ -473,8 +536,16 @@ final class FreeCamExplorerCommand {
                 .append(",\"captureCount\":")
                 .append(captures.size())
                 .append(",\"captures\":[");
-        for (int i = 0; i < captures.size(); i++) {
-            CaptureRecord c = captures.get(i);
+        appendCaptureRecords(sb, captures);
+        sb.append("],\"settledAudits\":[");
+        appendCaptureRecords(sb, settledAudits);
+        sb.append("]}\n");
+        Files.writeString(manifestPath, sb.toString(), StandardCharsets.UTF_8);
+    }
+
+    private static void appendCaptureRecords(StringBuilder sb, List<CaptureRecord> records) {
+        for (int i = 0; i < records.size(); i++) {
+            CaptureRecord c = records.get(i);
             if (i > 0) {
                 sb.append(',');
             }
@@ -484,8 +555,11 @@ final class FreeCamExplorerCommand {
                             "{\"id\":%s,\"source\":%s,\"x\":%.1f,\"y\":%.1f,\"z\":%.1f,"
                                     + "\"yaw\":%.1f,\"pitch\":%.1f,\"imagePath\":%s,"
                                     + "\"holePx\":%d,\"moatPx\":%d,\"missingCols\":%d,"
-                                    + "\"blackSections\":%d,\"ringMisSlots\":%d,\"vvlErrors\":%d,"
-                                    + "\"auditPassed\":%s,\"failureReasons\":%s}",
+                                    + "\"vanillaUnloadedOrUngeneratedCols\":%d,"
+                                    + "\"blackSections\":%d,\"ringMisSlots\":%d,"
+                                    + "\"staleLod0Slots\":%d,\"vvlErrors\":%d,"
+                                    + "\"frozenInstant\":%s,\"auditPassed\":%s,"
+                                    + "\"failureReasons\":%s}",
                             VoxelCDebugCli.quote(c.id()),
                             VoxelCDebugCli.quote(c.source()),
                             c.x(),
@@ -497,14 +571,15 @@ final class FreeCamExplorerCommand {
                             c.holePx(),
                             c.moatPx(),
                             c.missingCols(),
+                            c.vanillaUnloadedOrUngeneratedCols(),
                             c.blackSections(),
                             c.ringMisSlots(),
+                            c.staleLod0Slots(),
                             c.vvlErrors(),
+                            c.frozenInstant(),
                             c.auditPassed(),
                             CliSupport.quoteStringList(c.failureReasons())));
         }
-        sb.append("]}\n");
-        Files.writeString(manifestPath, sb.toString(), StandardCharsets.UTF_8);
     }
 
     private static double parseDoubleOpt(List<String> args, String flag, double defVal) {

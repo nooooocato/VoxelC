@@ -35,7 +35,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.core.SectionPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
@@ -275,6 +277,8 @@ public final class ClientFrameVramAuditService {
 
         ClientLevel level = mc != null ? mc.level : null;
         if (level != null) {
+            IntegratedServer server = mc.getSingleplayerServer();
+            ServerLevel serverLevel = server != null ? server.getLevel(level.dimension()) : null;
             int camCx = Math.floorDiv((int) Math.floor(cam.camPosX()), 16);
             int camCz = Math.floorDiv((int) Math.floor(cam.camPosZ()), 16);
             int minSecY = level.getMinSectionY();
@@ -359,11 +363,19 @@ public final class ClientFrameVramAuditService {
                     boolean topSurfaceL0Known =
                             topNonAirSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
                                     && l0EmptyMask.isL0Known(cx, topNonAirSy, cz);
-                    if (liveLoaded
-                            || hasVclod
-                            || inActiveTrail
-                            || retainedForUnbakedHandoff
-                            || (checkUnbakedMoats && inBand)) {
+                    boolean vanillaCheckNeeded =
+                            !liveLoaded && !hasVclod && (inBand || inActiveTrail);
+                    boolean serverChunkGenerated =
+                            !vanillaCheckNeeded
+                                    || serverLevel == null
+                                    || serverLevel.getChunkSource().hasChunk(cx, cz);
+                    boolean includeColumn =
+                            liveLoaded
+                                    || hasVclod
+                                    || inActiveTrail
+                                    || retainedForUnbakedHandoff
+                                    || (inBand && (checkUnbakedMoats || !serverChunkGenerated));
+                    if (includeColumn) {
                         cols.add(
                                 new FrameVramAuditAnalyzer.ColumnAuditInfo(
                                         cx,
@@ -375,7 +387,8 @@ public final class ClientFrameVramAuditService {
                                         evictedSections,
                                         inActiveTrail,
                                         retainedForUnbakedHandoff,
-                                        topSurfaceL0Known));
+                                        topSurfaceL0Known,
+                                        serverChunkGenerated));
                     }
                 }
             }
@@ -501,6 +514,8 @@ public final class ClientFrameVramAuditService {
         tbObj.addProperty("missingColumns", tb.missingColumns());
         tbObj.addProperty("inFrustumMissingColumns", tb.inFrustumMissingColumns());
         tbObj.addProperty("unbakedMoatColumns", tb.unbakedMoatColumns());
+        tbObj.addProperty(
+                "vanillaUnloadedOrUngeneratedColumns", tb.vanillaUnloadedOrUngeneratedColumns());
         tbObj.addProperty("zeroLightSurfaceSections", tb.zeroLightSurfaceSections());
         tbObj.addProperty("unlitLiveColumns", tb.unlitLiveColumns());
         tbObj.addProperty("insideRdVramMacroColumns", tb.insideRdVramMacroColumns());

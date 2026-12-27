@@ -247,7 +247,7 @@ final class ZeroAllocHotPathAndMaskParityTest {
                     snap1 == snap2,
                     "Unchanged knownHorizonPageCoordsSnapshot must return cached primitive array");
 
-            for (int i = 0; i < 2000; i++) {
+            for (int i = 0; i < 20_000; i++) {
                 cache.findFolded2mSectionInRam(secKey);
                 cache.mayHaveRenderableLod1SectionInRam(3, 4, 5);
                 cache.hasAnyDataInPage(0, 0);
@@ -303,8 +303,8 @@ final class ZeroAllocHotPathAndMaskParityTest {
             assertNotNull(cache.findSectionInRam(secKey, (byte) 1));
             assertNull(cache.findSectionInRam(PackedNodeKey.packLod0(4, 4, 5), (byte) 1));
 
-            // Warm up JIT
-            for (int i = 0; i < 2000; i++) {
+            // Warm up JIT past Tier-4 C2 invocation threshold before measuring allocations
+            for (int i = 0; i < 20_000; i++) {
                 cache.hasLoadedColumnData(3, 5);
                 cache.hasLoadedColumnLod1Data(3, 5);
                 cache.findSectionInRam(secKey, (byte) 1);

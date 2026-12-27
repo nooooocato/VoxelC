@@ -1025,13 +1025,29 @@ public final class PyramidPageRecord {
             long writesDelta,
             long bytesDelta,
             boolean rollupComplete) {
+        return commitFlush(snap, updatedDiskLodMask, 0, writesDelta, bytesDelta, rollupComplete);
+    }
+
+    /**
+     * Commits a completed disk write onto this page record while excluding any quadrants in {@code
+     * rejectedQuadMask} from persisted metadata and dropping their rejected RAM state cleanly if no
+     * newer post-snapshot mutation arrived.
+     */
+    public int commitFlush(
+            FlushSnapshot snap,
+            int updatedDiskLodMask,
+            int rejectedQuadMask,
+            long writesDelta,
+            long bytesDelta,
+            boolean rollupComplete) {
         synchronized (stateLock) {
             if (updatedDiskLodMask != 0) {
                 persistedLodMask |= updatedDiskLodMask;
             }
             flushedSeq = Math.max(flushedSeq, snap.mutationSeq());
             for (int q = 0; q < QUADRANT_COUNT; q++) {
-                if ((snap.dirtyQuadrantMask() & (1 << q)) == 0) {
+                int bit = 1 << q;
+                if ((snap.dirtyQuadrantMask() & bit) == 0 || (rejectedQuadMask & bit) != 0) {
                     continue;
                 }
                 QuadrantData qd = quadrants[q];
@@ -1039,10 +1055,10 @@ public final class PyramidPageRecord {
                     qd.lastFlushedDiskBytes = Math.max(qd.lastFlushedDiskBytes, bytesDelta);
                 }
                 if (!qd.byKey.isEmpty()) {
-                    boolean wasPersistedLod1 = (persistedLod1QuadrantMask & (1 << q)) != 0;
-                    persistedQuadrantMask |= (1 << q);
+                    boolean wasPersistedLod1 = (persistedLod1QuadrantMask & bit) != 0;
+                    persistedQuadrantMask |= bit;
                     if ((updatedDiskLodMask & (1 << 1)) != 0) {
-                        persistedLod1QuadrantMask |= (1 << q);
+                        persistedLod1QuadrantMask |= bit;
                         if (!wasPersistedLod1 || qd.fullLod1InRam) {
                             qd.persistedLod1ColMask64 = qd.populatedLod1ColMask64;
                             qd.persistedLod1ColMaskKnown = true;
@@ -1059,17 +1075,27 @@ public final class PyramidPageRecord {
             int remainingDirtyMask = dirtyQuadrantMask;
             boolean anySyncEdit = false;
             for (int q = 0; q < QUADRANT_COUNT; q++) {
+                int bit = 1 << q;
                 QuadrantData qd = quadrants[q];
-                if ((snap.dirtyQuadrantMask() & (1 << q)) != 0) {
+                if ((snap.dirtyQuadrantMask() & bit) != 0) {
                     if (qd.lastMutationSeq <= snap.mutationSeq()) {
-                        qd.dirty = false;
-                        qd.dirtyLodMask = 0;
-                        qd.estimatedDirtyBytes = 0;
-                        qd.firstDirtyNanos = 0L;
-                        qd.postSnapFirstDirtyNanos = 0L;
-                        qd.hasSyncEdit = false;
-                        qd.newUnpersistedSeq = 0L;
-                        remainingDirtyMask &= ~(1 << q);
+                        if ((rejectedQuadMask & bit) != 0) {
+                            qd.clearRamEntries();
+                            ramQuadrantMask &= ~bit;
+                            if (qd.hasPreExistingDiskData) {
+                                lod1LoadedFromDisk = false;
+                                fullLoadedFromDisk = false;
+                            }
+                        } else {
+                            qd.dirty = false;
+                            qd.dirtyLodMask = 0;
+                            qd.estimatedDirtyBytes = 0;
+                            qd.firstDirtyNanos = 0L;
+                            qd.postSnapFirstDirtyNanos = 0L;
+                            qd.hasSyncEdit = false;
+                            qd.newUnpersistedSeq = 0L;
+                        }
+                        remainingDirtyMask &= ~bit;
                     } else {
                         qd.estimatedDirtyBytes =
                                 Math.max(0, qd.estimatedDirtyBytes - snap.quadrantDirtyBytesAt(q));
@@ -1082,7 +1108,7 @@ public final class PyramidPageRecord {
                         if (qd.newUnpersistedSeq <= snap.mutationSeq()) {
                             qd.newUnpersistedSeq = 0L;
                         }
-                        remainingDirtyMask |= (1 << q);
+                        remainingDirtyMask |= bit;
                     }
                 }
                 if (qd.dirty && qd.hasSyncEdit) {

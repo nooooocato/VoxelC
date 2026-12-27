@@ -57,7 +57,8 @@ final class VclodPyramidPageFlusher {
     private record PreEncodeBatch(
             List<VclodPyramidDiskStore.PreEncodedPage> pages,
             int[] nonEmptyNyMasksByLod,
-            int validLodBits) {}
+            int validLodBits,
+            int rejectedQuadMask) {}
 
     private final long flushAgeNanos;
     private final int flushThresholdBytes;
@@ -513,7 +514,7 @@ final class VclodPyramidPageFlusher {
             boolean anyValidQuad = false;
             for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
                 if (closing.get()) {
-                    return new PreEncodeBatch(List.of(), nyMasks, 0);
+                    return new PreEncodeBatch(List.of(), nyMasks, 0, 0);
                 }
                 if ((snap.dirtyQuadrantMask() & (1 << q)) == 0 || deltaByQuad[q].isEmpty()) {
                     continue;
@@ -524,7 +525,7 @@ final class VclodPyramidPageFlusher {
                         resolveQuadrantLod1ForFlush(
                                 store, scope, page.quadrant(q), rx, rz, deltaByQuad[q]);
                 if (closing.get()) {
-                    return new PreEncodeBatch(List.of(), nyMasks, 0);
+                    return new PreEncodeBatch(List.of(), nyMasks, 0, 0);
                 }
                 if (VclodPaletteIntegrityGuard.isAllSentinelVoxelPage(qMerged, scope.keyLookup)) {
                     rejectedQuadMask |= (1 << q);
@@ -555,6 +556,7 @@ final class VclodPyramidPageFlusher {
                 }
             }
             if (!anyValidQuad && rejectedQuadMask != 0) {
+                discardRejectedQuadrants(scope, page, snap, rejectedQuadMask);
                 return null;
             }
             if (!closing.get()) {
@@ -579,14 +581,14 @@ final class VclodPyramidPageFlusher {
                             validBits);
                 }
             }
-            return new PreEncodeBatch(out, nyMasks, validBits[0]);
+            return new PreEncodeBatch(out, nyMasks, validBits[0], rejectedQuadMask);
         }
         List<VclodPyramidDiskStore.PreEncodedPage> out = new ArrayList<>(3);
         boolean anyRejected = false;
         boolean anyValid = false;
         for (int lod = 2; lod <= 4; lod++) {
             if (closing.get()) {
-                return new PreEncodeBatch(List.of(), nyMasks, 0);
+                return new PreEncodeBatch(List.of(), nyMasks, 0, 0);
             }
             if ((snap.dirtyLodMask() & (1 << lod)) == 0
                     || byLod[lod] == null
@@ -609,7 +611,11 @@ final class VclodPyramidPageFlusher {
                 out.add(encoded);
             }
         }
-        return (anyRejected && !anyValid) ? null : new PreEncodeBatch(out, nyMasks, validBits[0]);
+        if (anyRejected && !anyValid) {
+            discardRejectedQuadrants(scope, page, snap, snap.dirtyQuadrantMask());
+            return null;
+        }
+        return new PreEncodeBatch(out, nyMasks, validBits[0], 0);
     }
 
     private void rollUpParentPages(
@@ -690,6 +696,7 @@ final class VclodPyramidPageFlusher {
                 store,
                 page,
                 snap,
+                batch.rejectedQuadMask(),
                 store.totalPagesWritten() - writesBefore,
                 store.totalPagesSkippedUnchanged() - skippedBefore,
                 store.totalBytesWritten() - bytesBefore,
@@ -858,8 +865,15 @@ final class VclodPyramidPageFlusher {
                 long writesBefore = store.totalPagesWritten();
                 long skippedBefore = store.totalPagesSkippedUnchanged();
                 long bytesBefore = store.totalBytesWritten();
+                int[] rejectedQuadMaskOut = {0};
                 if (!writeSnapshotToStore(
-                        scope, store, page, snap, lod1OnlyExitMode, deadlineNanos)) {
+                        scope,
+                        store,
+                        page,
+                        snap,
+                        lod1OnlyExitMode,
+                        deadlineNanos,
+                        rejectedQuadMaskOut)) {
                     long partialWrites = store.totalPagesWritten() - writesBefore;
                     long partialBytes = store.totalBytesWritten() - bytesBefore;
                     if (partialWrites > 0L) {
@@ -874,6 +888,7 @@ final class VclodPyramidPageFlusher {
                         store,
                         page,
                         snap,
+                        rejectedQuadMaskOut[0],
                         store.totalPagesWritten() - writesBefore,
                         store.totalPagesSkippedUnchanged() - skippedBefore,
                         store.totalBytesWritten() - bytesBefore,
@@ -1188,7 +1203,8 @@ final class VclodPyramidPageFlusher {
             PyramidPageRecord page,
             FlushSnapshot snap,
             boolean lod1OnlyExitMode,
-            long deadlineNanos) {
+            long deadlineNanos,
+            int[] outRejectedQuadMask) {
         List<VclodV5Codec.PageNodeEntry>[] byLod = partitionSnapshotByLod(snap.entries());
         try {
             boolean flushedLod1 =
@@ -1238,7 +1254,9 @@ final class VclodPyramidPageFlusher {
                                 scope.keyLookup);
                     }
                 }
+                outRejectedQuadMask[0] = rejectedQuadMask;
                 if (!anyValidQuad && rejectedQuadMask != 0) {
+                    discardRejectedQuadrants(scope, page, snap, rejectedQuadMask);
                     return false;
                 }
                 if (!lod1OnlyExitMode) {
@@ -1289,6 +1307,7 @@ final class VclodPyramidPageFlusher {
                             lod, PyramidPageRecord.computeNonEmptyNyMask(merged, lod));
                 }
                 if (anyRejected && !anyValid) {
+                    discardRejectedQuadrants(scope, page, snap, snap.dirtyQuadrantMask());
                     return false;
                 }
             }
@@ -1601,11 +1620,26 @@ final class VclodPyramidPageFlusher {
         }
     }
 
+    private static void discardRejectedQuadrants(
+            VclodRegionScopeState scope,
+            PyramidPageRecord page,
+            FlushSnapshot snap,
+            int rejectedQuadMask) {
+        if (rejectedQuadMask == 0) {
+            return;
+        }
+        int remaining = page.commitFlush(snap, 0, rejectedQuadMask, 0L, 0L, false);
+        if (remaining == 0) {
+            scope.dirtyPages.remove(page.pageCoordKey, page);
+        }
+    }
+
     private void recordPageFlushMetadata(
             VclodRegionScopeState scope,
             VclodPyramidDiskStore store,
             PyramidPageRecord page,
             FlushSnapshot snap,
+            int rejectedQuadMask,
             long writesDelta,
             long skippedDelta,
             long bytesDelta,
@@ -1622,7 +1656,13 @@ final class VclodPyramidPageFlusher {
             }
         }
         int remainingDirtyQuads =
-                page.commitFlush(snap, updatedDiskLodMask, writesDelta, bytesDelta, rollupComplete);
+                page.commitFlush(
+                        snap,
+                        updatedDiskLodMask,
+                        rejectedQuadMask,
+                        writesDelta,
+                        bytesDelta,
+                        rollupComplete);
         if (remainingDirtyQuads == 0) {
             scope.dirtyPages.remove(page.pageCoordKey, page);
         }

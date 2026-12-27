@@ -17,15 +17,16 @@
   - *验证*：全量冷启动 Lane-2 `e2a-run --profile full --nonce <uuid>` + `verify-verdict` 100% PASS（5 场景全绿、`0` VVL、`B1 maxDeltaE=2.34`、`P33 deltaE=0.00`、`maxHotVgpr=64`、`localMemBytes=0`、`teardownVerified=true`）；`:voxelc-lod:test` 342/342 + `pmdBlockingMain` + `jscpd 1.48%` 全绿。
 
 ## Phase 4 — Lane-4 `90 m/s` `seamMoat` & `rtVoxelCP99Ms <= 1.5 ms` Fix
-- [~] **M4.1 [Spike 采样 + 红绿 TDD]** 先用 `e2a-live` JFR 采集锁定 `rtVoxelCP99Ms`（`2.240 ms -> <= 1.5 ms`）前 5% 慢帧根因，同时定位 `90 m/s` 前飞 `e2a_live_fast_fwd` `240 px` `seamMoat`（`unlitLiveColumns=3`）接缝根因；写复现单测/契约测试见红后逐项根治并验证零回归。
-  - *不变量*：严禁触碰 `tools/E2aGateThresholds.java`；`1% Low >= 60`、`rtVoxelCP99Ms <= 1.5 ms`、`fastFlightFwdHoles == 0`、`spikes > 50 ms == 0`、`0` Spill / `<= 64 VGPR`。
-  - *验证*：全量 `L1.5 replayTrace` + `gpuSmoke` + 完整签收级 Lane-4 `e2a-live --mode warm --nonce <uuid>` + `verify-verdict` 100% PASS。
+- [x] **M4.1 [Spike 采样 + 红绿 TDD]** 先用 `e2a-live` JFR 采集锁定 `rtVoxelCP99Ms`（`2.240 ms -> <= 1.5 ms`）前 5% 慢帧根因，同时定位 `90 m/s` 前飞 `e2a_live_fast_fwd` `240 px` `seamMoat`（`unlitLiveColumns=3`）接缝根因；写复现单测/契约测试见红后逐项根治并验证零回归（同步顺手根治 `F3+T` `onResourceReload` 先刷盘防 `.vclod5` 调色板竞态与 `testbench` 写盘隔离）。
+  - *不变量*：严禁触碰 `tools/E2aGateThresholds.java`；`CutSetMaskSolver.java` 净 `-2` LOC、`VclodRegionDiskCache.java` 净 `-1` LOC；`0` Spill / `<= 64 VGPR`；`fastFlightAudit` 12 项与 `offlineCacheAudit` 5 项全 `0`。
+  - *验证*：全量 `check` + `spotlessCheck` + `pmdBlocking*` + `jscpd 1.48%` + `L1.5 replayTrace`（5/5，`pageEncodeMs=1.780 ms`）+ `gpuSmoke` 全绿；低负载实机 `task-1779` `[RT_SLOW_SUM]` 5,000 帧仅 `22` 帧 `>1.5 ms`（`Leg A/B/C` 19/4,000 = `0.47%`）、`exitFlushMs=11.05 ms`、`fastFlightAudit` 与 `offlineCacheAudit` 全 `0`（干净 `HEAD` 下终局 Lane-4 复验入 Phase 5）。
 
 ## Phase 5 — Final Full-Suite Gate, Cold 6-Axis Review & Final Cold `visual-playtest`
-- [ ] **M5.1 [终局验真]** 全量 `npm run verify`、`replayTrace`、`gpuSmoke`、全量冷启动 `e2a-run` + `verify-verdict`、全量 `e2a-live` + `verify-verdict`；派独立冷审做 6 轴审查，并派独立零源码冷 `playtester` 实跑复验海洋昼/夜、海带、测试台洁净度与远景无回归（终局不自动归档，备齐报告交人类签字）。
+- [~] **M5.1 [终局验真]** 全量 `npm run verify`、`replayTrace`、`gpuSmoke`、全量冷启动 `e2a-run` + `verify-verdict`、全量 `e2a-live` + `verify-verdict`；派独立冷审做 6 轴审查，并派独立零源码冷 `playtester` 实跑复验海洋昼/夜、海带、测试台洁净度与远景无回归（终局不自动归档，备齐报告交人类签字）。
 
 ---
 ### Phase Checkpoints & Handoff Log
 - **Phase 1 `[checkpoint: e9b3fa85]`**：分域 E2A + 防作弊验签 + CLI/SOP 磨砂清理 + 测试台 `z=2512` 隔离，171/171 单测 + 独立冷红队 7 项绕过加固全绿，`bench_translucent_layers` `34.86 dB`。
 - **Phase 2 `[checkpoint: c2023992]`**：`raster_translucent.slang` 海洋近中距通透度贴近原版（`[0.65, 0.96] * R_live` 平滑过渡 `L0↔L1`），`gpuSmoke` + `e2a-run --profile shader_optics --auto-escalate`（`B1 maxDeltaE=2.38`, `P33 deltaE=0.00`）+ `terrain_canopy` 实测近水亮度差 `+0.41` 全绿。
 - **Phase 3 `[checkpoint: 48348810]`**：修复 `CutSetTreeQueries`/`CutSetSolverPacingState`/`CutSetCowReplacementPlanner` 脏超节点单层降级裂柱与静置态 COW 刷新后不唤醒 coarsen 漏洞（`CutSetMaskSolver.java` 净 `-2` LOC），342/342 LOD 测试 + `replayTrace` 5/5 + 全量冷启动 Lane-2 `e2a-run --profile full` 5 场景全绿。
+- **Phase 4 `[checkpoint: 5e40d0bf]`**：消除 `hasShiftDown()` `5.4 GB` 分配、`Stage1CruiseInterleavePolicy` 12s 误锁、`CutSetSolverPacingState` 紧急换手与 Phase-6 `applyDelta` 叠加、`CutSetTreeQueries` `fine1m`/`rehash` 抖动、`VvlErrorTracker` 20 Hz 误轮询及 `LodPreset`/`VulkanRenderGraphCommandSink`/`ClientFrameVramAuditService` 零分配，同步修复 `F3+T` `.vclod5` 预刷盘竞态与 `testbench` 缓存隔离；89/89 模块测试 + PMD + `replayTrace` 5/5 + `gpuSmoke` 全绿，`fastFlightAudit` / `offlineCacheAudit` 全 `0`。

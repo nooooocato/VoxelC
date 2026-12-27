@@ -13,3 +13,4 @@
 | P2 | `[待开轨 / 视觉增强]` **未烘焙边界 RTS 战争迷雾遮罩（2D 已烘焙覆盖场 + 地平线边缘柔雾）**：用跟随玩家的低显存 2D 已烘焙覆盖/距离场纹理（`< 64 KiB`）柔化未烘焙硬断崖并给未探索区域铺设低空云雾，同时保持已烘焙 `512c` 清晰度；独立排期评估 `Set 0` 绑定与 `<= 64 VGPR` 预算 | `2026-12-27` 首次冷试吃 UB 讨论拍板 |
 | P3 | `[待验证]` **刷新 `L4 coverageReport` 基线**：`build/reports/atlas/coverage.md` 仍为 `2026-12-15` 基线，留待独立低熵时段刷新 | `kratos/PROTOCOL.md §5` |
 | P3 | `[重构债]` **耦合状态机 / 着色器残余重复与超大控制器复杂度减负**：`jscpd` 已降至 `1.49% <= 1.5%` 绿灯，剩余 `RootHorizonGridScanner`/`SectionVisibilityTraverser`/`CutSetMaskSolver`/`micro_quad_raster.slang` 等高风险热点与 `>= 1,500L` 核心控制器拆解须在独立轨配 `ResidencyFuzzOracle`/`hot-eval` 串行推进 | `build/reports/atlas/index.md` / `build/reports/jscpd/jscpd-report.json` |
+| P2 | `[待开轨 / 数据防呆]` **`.vclod5` 调色板 `[SENTINEL]` RMW 写入与解包防御加固**：在 `VclodV5Codec` / `VclodPyramidPageFlusher` 刷盘与解包/rollup 路径拦截 `palCount==1 && vqCount>0` / `optHash==0` 的非法无适配器写盘记录，防止离线脚本或缺失 `MaterialPaletteAdapter` 状态污染远景纹理图集 | `scoped_e2a_and_baseline_green_20261227` 现场排障取证 |

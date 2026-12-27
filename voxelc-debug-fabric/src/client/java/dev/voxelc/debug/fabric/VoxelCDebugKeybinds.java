@@ -68,26 +68,6 @@ public final class VoxelCDebugKeybinds {
         return new VoxelCDebugKeybinds(bookmark, freezeCam, cycleMask, xray);
     }
 
-    /** Polls {@code F6} clicks on the client tick (legacy 1-arg overload). */
-    public void poll(Runnable onQuickBookmark) {
-        poll(onQuickBookmark, null, null, null, false);
-    }
-
-    /** Polls all dev-only debug hotkeys on the client tick. */
-    public void poll(
-            Runnable onQuickBookmark,
-            Runnable onToggleFreezeFreeCam,
-            Consumer<Boolean> onCycleLodMask,
-            Runnable onCrosshairLodXRay,
-            boolean shiftHeld) {
-        poll(
-                onQuickBookmark,
-                onToggleFreezeFreeCam,
-                onCycleLodMask,
-                onCrosshairLodXRay,
-                () -> shiftHeld);
-    }
-
     /** Polls all dev-only debug hotkeys on the client tick with lazy Shift evaluation. */
     public void poll(
             Runnable onQuickBookmark,

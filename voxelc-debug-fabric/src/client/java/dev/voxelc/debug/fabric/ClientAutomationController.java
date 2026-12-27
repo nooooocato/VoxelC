@@ -110,7 +110,10 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private volatile boolean cachedCameraUnderSolidRoof;
     private long lastHorizonHoleScanFrame = -1L;
     private int trailSampleTick;
-    private boolean testbenchDiskArchiveSuspended;
+    private volatile boolean testbenchDiskArchiveSuspended;
+    private volatile boolean testbenchHorizonConfigOverridden;
+    private volatile int testbenchOrigClipmapMaxLod = -1;
+    private volatile int testbenchOrigMaxFrustum = -1;
 
     /**
      * Creates an instance-scoped automation controller owned by {@code VoxelCClientRuntime}.
@@ -718,19 +721,26 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     /** Builds the 5-station testbench at default origin and registers preset bookmarks. */
     public String buildDefaultTestbenchSummary() {
         isolateTestbenchHorizon();
-        RenderTestbenchBuilder.BuildResult res =
-                testbenchBuilder.buildAt(0, defaultTestbenchOriginY(), 0);
-        if (!res.ok()) {
-            restoreTestbenchDiskArchive();
-            return "Testbench build failed: " + res.error();
+        boolean builtOk = false;
+        try {
+            RenderTestbenchBuilder.BuildResult res =
+                    testbenchBuilder.buildAt(0, defaultTestbenchOriginY(), 0);
+            if (!res.ok()) {
+                return "Testbench build failed: " + res.error();
+            }
+            builtOk = true;
+            bookmarkStore.registerPresets(res.bookmarks());
+            steadyCoordinator.markWorldMutated();
+            return "Built 5-station testbench ("
+                    + res.placedBlocks()
+                    + " blocks, "
+                    + res.spawnedEntities()
+                    + " entities, 5 bookmarks registered)";
+        } finally {
+            if (!builtOk) {
+                restoreTestbenchHorizon();
+            }
         }
-        bookmarkStore.registerPresets(res.bookmarks());
-        steadyCoordinator.markWorldMutated();
-        return "Built 5-station testbench ("
-                + res.placedBlocks()
-                + " blocks, "
-                + res.spawnedEntities()
-                + " entities, 5 bookmarks registered)";
     }
 
     /**
@@ -738,7 +748,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
      * islands (such as {@code z=2512}) and suspends {@code .vclod5} archiving of temporary sky-deck
      * blocks (preventing {@code VERTICAL_STRATA_BREAK@0,16,0}) until {@code rollback} / teardown.
      */
-    void isolateTestbenchHorizon() {
+    synchronized void isolateTestbenchHorizon() {
         if (!testbenchDiskArchiveSuspended && framePipeline != null) {
             framePipeline.streamDriver().setVclodDiskCache(null);
             testbenchDiskArchiveSuspended = true;
@@ -751,27 +761,55 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         int[] bits = new int[ConfigKey.COUNT];
         long mask = 0L;
         if (origClipmapMaxLod != 0) {
+            if (!testbenchHorizonConfigOverridden) {
+                testbenchOrigClipmapMaxLod = origClipmapMaxLod;
+            }
             puppetController.recordConfigOverride(
                     ConfigKey.CLIPMAP_MAX_LOD.apiKey(), origClipmapMaxLod);
             bits[ConfigKey.CLIPMAP_MAX_LOD.ordinal()] = 0;
             mask |= ConfigKey.CLIPMAP_MAX_LOD.bit();
         }
         if (origMaxFrustum > targetFrustum) {
+            if (!testbenchHorizonConfigOverridden) {
+                testbenchOrigMaxFrustum = origMaxFrustum;
+            }
             puppetController.recordConfigOverride(
                     ConfigKey.MAX_FRUSTUM_DISTANCE.apiKey(), origMaxFrustum);
             bits[ConfigKey.MAX_FRUSTUM_DISTANCE.ordinal()] = targetFrustum;
             mask |= ConfigKey.MAX_FRUSTUM_DISTANCE.bit();
         }
         if (mask != 0L) {
+            testbenchHorizonConfigOverridden = true;
             controlController.applyConfigRawPatch(bits, mask);
         }
     }
 
-    /** Restores live {@code .vclod5} disk archiving after testbench rollback or shutdown. */
-    void restoreTestbenchDiskArchive() {
+    /**
+     * Restores live {@code .vclod5} disk archiving and any testbench-isolated horizon config keys
+     * after testbench build failure, rollback, world unload, or shutdown.
+     */
+    synchronized void restoreTestbenchHorizon() {
         if (testbenchDiskArchiveSuspended && framePipeline != null) {
             framePipeline.streamDriver().setVclodDiskCache(framePipeline.vclodDiskCache());
             testbenchDiskArchiveSuspended = false;
+        }
+        if (testbenchHorizonConfigOverridden) {
+            int[] bits = new int[ConfigKey.COUNT];
+            long mask = 0L;
+            if (testbenchOrigClipmapMaxLod >= 0) {
+                bits[ConfigKey.CLIPMAP_MAX_LOD.ordinal()] = testbenchOrigClipmapMaxLod;
+                mask |= ConfigKey.CLIPMAP_MAX_LOD.bit();
+            }
+            if (testbenchOrigMaxFrustum >= 0) {
+                bits[ConfigKey.MAX_FRUSTUM_DISTANCE.ordinal()] = testbenchOrigMaxFrustum;
+                mask |= ConfigKey.MAX_FRUSTUM_DISTANCE.bit();
+            }
+            testbenchHorizonConfigOverridden = false;
+            testbenchOrigClipmapMaxLod = -1;
+            testbenchOrigMaxFrustum = -1;
+            if (mask != 0L) {
+                controlController.applyConfigRawPatch(bits, mask);
+            }
         }
     }
 
@@ -779,7 +817,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     public String rollbackSummaryText() {
         steadyCoordinator.markWorldMutated();
         WorldPuppetController.RollbackOutcome res = puppetController.rollbackAll();
-        restoreTestbenchDiskArchive();
+        restoreTestbenchHorizon();
         return res.ok()
                 ? "Rolled back "
                         + res.summary().restoredBlocks()
@@ -853,7 +891,11 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             idleThrottle.touchActivity();
         }
         syncPendingFramerateOnRenderThread(mc);
+        boolean wasWorldLoaded = cachedWorldLoaded;
         refreshClientSnapshot(mc);
+        if (wasWorldLoaded && !cachedWorldLoaded) {
+            restoreTestbenchHorizon();
+        }
         String worldName = cachedActiveWorldName;
         instanceDiscovery.updateWorldName(worldName);
         if (cachedWorldLoaded && cachedPlayerReady && (++trailSampleTick % 10) == 0) {
@@ -1510,7 +1552,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     public void close() {
         if (!closed) {
             closed = true;
-            restoreTestbenchDiskArchive();
+            restoreTestbenchHorizon();
             freeCamController.disable();
             idleThrottle.reset();
             pendingFramerateLimit.set(-1);

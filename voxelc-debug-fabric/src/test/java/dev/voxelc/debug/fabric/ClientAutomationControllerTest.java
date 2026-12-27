@@ -201,6 +201,60 @@ class ClientAutomationControllerTest {
                             null, bootCfg, "voxelc_autotest_terrain"));
             AutoTestWorldCreator.stabilizeServerEnvironment(null);
 
+            // Failed testbench build must restore mutated horizon config (CLIPMAP_MAX_LOD &
+            // MAX_FRUSTUM_DISTANCE) rather than leaving horizon clamped to 0.
+            int[] cfgBits = new int[dev.voxelc.api.ConfigKey.COUNT];
+            cfgBits[dev.voxelc.api.ConfigKey.CLIPMAP_MAX_LOD.ordinal()] = 4;
+            cfgBits[dev.voxelc.api.ConfigKey.MAX_FRUSTUM_DISTANCE.ordinal()] = 64;
+            runtime.controller()
+                    .applyConfigRawPatch(
+                            cfgBits,
+                            dev.voxelc.api.ConfigKey.CLIPMAP_MAX_LOD.bit()
+                                    | dev.voxelc.api.ConfigKey.MAX_FRUSTUM_DISTANCE.bit());
+            String tbFail = controller.buildDefaultTestbenchSummary();
+            assertTrue(tbFail.startsWith("Testbench build failed:"), tbFail);
+            assertEquals(
+                    4,
+                    runtime.controller().config().getInt(dev.voxelc.api.ConfigKey.CLIPMAP_MAX_LOD),
+                    "Failed testbench build must restore CLIPMAP_MAX_LOD");
+            assertEquals(
+                    64,
+                    runtime.controller()
+                            .config()
+                            .getInt(dev.voxelc.api.ConfigKey.MAX_FRUSTUM_DISTANCE),
+                    "Failed testbench build must restore MAX_FRUSTUM_DISTANCE");
+
+            // Pure Render-thread snapshot HandCaptureContext diagnostics never require live MC
+            assertEquals(
+                    "captured",
+                    HandCaptureDiagnostics.diagnoseReason(
+                            true, true, HandCaptureDiagnostics.HandCaptureContext.DEFAULT));
+            assertEquals(
+                    "includeHand_disabled",
+                    HandCaptureDiagnostics.diagnoseReason(
+                            false, false, HandCaptureDiagnostics.HandCaptureContext.DEFAULT));
+            assertEquals(
+                    "suppressed_by_freecam",
+                    HandCaptureDiagnostics.diagnoseReason(
+                            false,
+                            true,
+                            new HandCaptureDiagnostics.HandCaptureContext(
+                                    true, true, "FIRST_PERSON", false)));
+            assertEquals(
+                    "suppressed_by_camera_type:THIRD_PERSON_BACK",
+                    HandCaptureDiagnostics.diagnoseReason(
+                            false,
+                            true,
+                            new HandCaptureDiagnostics.HandCaptureContext(
+                                    false, false, "THIRD_PERSON_BACK", false)));
+            assertEquals(
+                    "suppressed_by_spectator_mode",
+                    HandCaptureDiagnostics.diagnoseReason(
+                            false,
+                            true,
+                            new HandCaptureDiagnostics.HandCaptureContext(
+                                    false, true, "FIRST_PERSON", true)));
+
             // Shutdown action keeps instance.json intact until JVM close() to prevent orphan PIDs
             CompletableFuture<String> shutdown =
                     controller.executeAsync(AutomationHostBridge.ACTION_SHUTDOWN, "{}", 1_000L);

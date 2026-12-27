@@ -226,7 +226,9 @@ public final class CliSupport {
         return pb.start();
     }
 
-    public static String runGit(Path repoRoot, String... args)
+    public record GitResult(int exitCode, String stdout) {}
+
+    public static GitResult runGitWithExit(Path repoRoot, String... args)
             throws IOException, InterruptedException {
         List<String> cmd = new ArrayList<>(args.length + 2);
         cmd.add("git");
@@ -238,8 +240,13 @@ public final class CliSupport {
                         .redirectError(ProcessBuilder.Redirect.DISCARD)
                         .start();
         String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        p.waitFor();
-        return out;
+        int code = p.waitFor();
+        return new GitResult(code, out);
+    }
+
+    public static String runGit(Path repoRoot, String... args)
+            throws IOException, InterruptedException {
+        return runGitWithExit(repoRoot, args).stdout();
     }
 
     public static String sha256Hex(String input) {

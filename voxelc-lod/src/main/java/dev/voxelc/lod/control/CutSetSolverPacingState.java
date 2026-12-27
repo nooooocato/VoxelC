@@ -1283,10 +1283,6 @@ public final class CutSetSolverPacingState {
         return true;
     }
 
-    void recordSuperRefresh(long dataRev, boolean completedWithoutCap) {
-        recordSuperRefresh(dataRev, completedWithoutCap, false);
-    }
-
     void recordSuperRefresh(
             long dataRev, boolean completedWithoutCap, boolean emittedSuperRefresh) {
         if (emittedSuperRefresh) {

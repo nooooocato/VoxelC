@@ -33,16 +33,11 @@ public interface VoxelCDebugExtension extends AutoCloseable {
     /** Attaches the extension to VoxelC's live adapter infrastructure. */
     default void attach(VoxelCDebugRuntimeContext context) {}
 
-    /** Called at the end of each Minecraft client tick. */
-    default void onClientTick(Minecraft client, boolean shiftHeld) {}
-
     /**
      * Called at the end of each Minecraft client tick with a lazy Shift-modifier supplier evaluated
      * only when a Shift-modified debug hotkey actually fires.
      */
-    default void onClientTick(Minecraft client, BooleanSupplier shiftHeldSupplier) {
-        onClientTick(client, shiftHeldSupplier != null && shiftHeldSupplier.getAsBoolean());
-    }
+    default void onClientTick(Minecraft client, BooleanSupplier shiftHeldSupplier) {}
 
     /** Called at the start of each world render pass. */
     default void onBeginWorldRender() {}

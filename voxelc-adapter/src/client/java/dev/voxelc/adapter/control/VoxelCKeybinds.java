@@ -67,16 +67,6 @@ public final class VoxelCKeybinds {
     }
 
     /**
-     * Consumes pending keybind clicks on the client tick and dispatches them to {@code controller}.
-     *
-     * @param controller active VoxelC control controller
-     * @param shiftHeld whether Left or Right Shift is currently held (for Shift+F8 backward cycle)
-     */
-    public void poll(VoxelCControlController controller, boolean shiftHeld) {
-        poll(controller, () -> shiftHeld);
-    }
-
-    /**
      * Consumes pending keybind clicks on the client tick, querying {@code shiftHeldSupplier} lazily
      * only when a Shift-modified keybind actually fires (zero per-tick SDL keyboard-state allocs).
      */

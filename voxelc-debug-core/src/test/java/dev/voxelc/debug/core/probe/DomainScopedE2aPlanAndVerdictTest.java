@@ -493,4 +493,73 @@ final class DomainScopedE2aPlanAndVerdictTest {
             srv.stop(0);
         }
     }
+
+    @Test
+    void reviewFixesLockSubmoduleGradleFailClosedInvalidBaseAndNestedLocalMem() throws Exception {
+        Method classify = probeCommandClass.getMethod("classifyChangedPaths", List.class);
+
+        // 1) Submodule build.gradle must escalate to FULL, never fall through to OFFLINE.
+        Map<String, Object> subGradle =
+                parseObj((String) classify.invoke(null, List.of("voxelc-adapter/build.gradle")));
+        assertEquals("FULL", subGradle.get("profile"));
+        assertEquals(Boolean.TRUE, subGradle.get("T-A"));
+        assertEquals(Boolean.TRUE, subGradle.get("T-B"));
+        assertEquals(Boolean.TRUE, subGradle.get("T-C"));
+        assertEquals(Boolean.TRUE, subGradle.get("T-P"));
+
+        // 2) Stage1CruiseInterleavePolicy governs rtVoxelCP99Ms and must activate T-P.
+        Map<String, Object> policy =
+                parseObj(
+                        (String)
+                                classify.invoke(
+                                        null,
+                                        List.of(
+                                                "voxelc-adapter/src/client/java/dev/voxelc/adapter/render/Stage1CruiseInterleavePolicy.java")));
+        assertEquals(Boolean.TRUE, policy.get("T-P"));
+
+        // 3) Invalid --base SHA on e2a-plan must fail closed (non-zero), never emit OFFLINE.
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int badBaseRc =
+                (int)
+                        cliRunMethod.invoke(
+                                null,
+                                new String[] {
+                                    "e2a-plan", "--base", "000000000000000000000000000000000000dead"
+                                },
+                                new PrintStream(out, true, StandardCharsets.UTF_8),
+                                new PrintStream(err, true, StandardCharsets.UTF_8));
+        assertTrue(
+                badBaseRc != 0,
+                "Invalid --base must fail-closed, got rc="
+                        + badBaseRc
+                        + " stdout="
+                        + out.toString(StandardCharsets.UTF_8));
+
+        // 4) Nested decoy localMemBytes:0 must not shadow non-zero top-level localMemBytes.
+        Method verifyScoped =
+                evaluatorClass.getMethod(
+                        "verifyVerdictJson",
+                        String.class,
+                        String.class,
+                        String.class,
+                        String.class,
+                        boolean.class,
+                        List.class);
+        String nestedDecoy =
+                "{\"ok\":true,\"passed\":true,\"profile\":\"FULL\",\"fullMatrix\":true,"
+                        + "\"nested\":{\"localMemBytes\":0},\"localMemBytes\":16,\"maxHotVgpr\":64,"
+                        + "\"abortedEarly\":false,\"nonce\":\"n-1\",\"pid\":42,"
+                        + "\"vvlVoxelCErrorCount\":0,\"teardownVerified\":true,\"gitHead\":\"abc123\","
+                        + "\"dirtyDiffSha\":\"clean\",\"escalation\":{\"required\":false}}";
+        @SuppressWarnings("unchecked")
+        List<String> decoyFailures =
+                (List<String>)
+                        verifyScoped.invoke(
+                                null, "n-1", "abc123", "clean", nestedDecoy, false, List.of());
+        assertTrue(
+                decoyFailures.contains("localMemBytes"),
+                "Nested localMemBytes:0 must not bypass top-level localMemBytes:16: "
+                        + decoyFailures);
+    }
 }

@@ -129,11 +129,17 @@ public final class ProbeCommand {
             return 2;
         }
         boolean forceFull = args.contains("--full");
-        List<String> paths =
-                hasFilesOpt
-                        ? explicitPaths
-                        : gitChangedPaths(
-                                repoRoot, VoxelCDebugCli.parseStrOpt(args, "--base", "HEAD~1"));
+        List<String> paths;
+        try {
+            paths =
+                    hasFilesOpt
+                            ? explicitPaths
+                            : gitChangedPaths(
+                                    repoRoot, VoxelCDebugCli.parseStrOpt(args, "--base", "HEAD~1"));
+        } catch (IllegalArgumentException ex) {
+            err.println("[E2A_PLAN_ERROR] " + ex.getMessage());
+            return 2;
+        }
         out.println(classifyChangedPaths(paths, forceFull));
         return 0;
     }
@@ -1908,11 +1914,28 @@ public final class ProbeCommand {
 
     private static List<String> gitChangedPaths(Path repoRoot, String base)
             throws IOException, InterruptedException {
-        String out = CliSupport.runGit(repoRoot, "diff", "--name-only", base);
+        if (base == null || base.isBlank() || base.trim().startsWith("-")) {
+            throw new IllegalArgumentException("Invalid --base ref: '" + base + "'");
+        }
+        CliSupport.GitResult diff =
+                CliSupport.runGitWithExit(repoRoot, "diff", "--name-only", base.trim(), "--");
+        if (diff.exitCode() != 0) {
+            throw new IllegalArgumentException(
+                    "git diff failed (exit " + diff.exitCode() + ") for --base '" + base + "'");
+        }
         List<String> list = new ArrayList<>();
-        for (String line : out.split("\\R")) {
+        for (String line : diff.stdout().split("\\R")) {
             if (!line.isBlank()) {
                 list.add(line.trim());
+            }
+        }
+        CliSupport.GitResult untracked =
+                CliSupport.runGitWithExit(repoRoot, "ls-files", "--others", "--exclude-standard");
+        if (untracked.exitCode() == 0) {
+            for (String line : untracked.stdout().split("\\R")) {
+                if (!line.isBlank()) {
+                    list.add(line.trim());
+                }
             }
         }
         return list;

@@ -1250,7 +1250,7 @@ public final class E2aLiveEvaluator {
             failures.add("invalidJson");
             return;
         }
-        int localMem = VoxelCDebugCli.extractInt(json, "localMemBytes", -1);
+        int localMem = CliSupport.jsonInt(root, "localMemBytes", -1);
         if (localMem != 0) {
             failures.add("localMemBytes");
         }

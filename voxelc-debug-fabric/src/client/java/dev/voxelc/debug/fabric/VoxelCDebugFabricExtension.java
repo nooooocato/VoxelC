@@ -57,11 +57,6 @@ public final class VoxelCDebugFabricExtension implements VoxelCDebugExtension {
     }
 
     @Override
-    public void onClientTick(Minecraft client, boolean shiftHeld) {
-        onClientTick(client, () -> shiftHeld);
-    }
-
-    @Override
     public void onClientTick(Minecraft client, BooleanSupplier shiftHeldSupplier) {
         ClientAutomationController ctrl = automationController;
         if (ctrl == null) {

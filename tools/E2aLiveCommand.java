@@ -690,22 +690,40 @@ public final class E2aLiveCommand {
         String liveDirtySha = computeDirtyWorktreeSha(repoRoot);
         List<String> requiredDomains = List.of();
         if (!baseSha.isBlank()) {
-            String diffOut =
+            String trimmedBase = baseSha.trim();
+            if (trimmedBase.startsWith("-")) {
+                err.println("[VERIFY_VERDICT_FAILED] Invalid --base ref: " + baseSha);
+                return 1;
+            }
+            CliSupport.GitResult diffRes =
                     allowDirty
-                            ? CliSupport.runGit(repoRoot, "diff", "--name-only", baseSha)
-                            : CliSupport.runGit(repoRoot, "diff", "--name-only", baseSha, liveHead);
+                            ? CliSupport.runGitWithExit(
+                                    repoRoot, "diff", "--name-only", trimmedBase, "--")
+                            : CliSupport.runGitWithExit(
+                                    repoRoot, "diff", "--name-only", trimmedBase, liveHead, "--");
+            if (diffRes.exitCode() != 0) {
+                err.println(
+                        "[VERIFY_VERDICT_FAILED] git diff failed (exit "
+                                + diffRes.exitCode()
+                                + ") for --base "
+                                + trimmedBase);
+                return 1;
+            }
             List<String> changed = new ArrayList<>();
-            for (String line : diffOut.split("\\R")) {
+            for (String line : diffRes.stdout().split("\\R")) {
                 if (!line.isBlank()) {
                     changed.add(line.trim());
                 }
             }
             if (allowDirty) {
-                String untracked =
-                        CliSupport.runGit(repoRoot, "ls-files", "--others", "--exclude-standard");
-                for (String line : untracked.split("\\R")) {
-                    if (!line.isBlank()) {
-                        changed.add(line.trim());
+                CliSupport.GitResult untracked =
+                        CliSupport.runGitWithExit(
+                                repoRoot, "ls-files", "--others", "--exclude-standard");
+                if (untracked.exitCode() == 0) {
+                    for (String line : untracked.stdout().split("\\R")) {
+                        if (!line.isBlank()) {
+                            changed.add(line.trim());
+                        }
                     }
                 }
             }

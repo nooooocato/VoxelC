@@ -140,6 +140,7 @@ public final class E2aScopeClassifier {
                     "DualWatermark",
                     "Rollup",
                     "Downsampler",
+                    "Stage1CruiseInterleavePolicy",
                     "ClientFramePipeline");
 
     public record PlanResult(
@@ -506,7 +507,14 @@ public final class E2aScopeClassifier {
     }
 
     private static boolean isRootBuildOrUnknownFile(String n) {
-        return n.indexOf('/') < 0 && !OFFLINE_ROOT_FILES.contains(n);
+        if (n.indexOf('/') < 0) {
+            return !OFFLINE_ROOT_FILES.contains(n);
+        }
+        return n.endsWith("/build.gradle")
+                || n.endsWith("/build.gradle.kts")
+                || n.endsWith("/settings.gradle")
+                || n.endsWith("/settings.gradle.kts")
+                || n.endsWith("/gradle.properties");
     }
 
     private static String normalizeRelPath(String rawPath) {

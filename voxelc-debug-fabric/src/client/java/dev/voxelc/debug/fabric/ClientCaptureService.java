@@ -3,6 +3,7 @@ package dev.voxelc.debug.fabric;
 import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.decodeFloatArrayTopLeft;
 import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.errorJson;
 import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.resolveCapturesRoot;
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.safeMinecraft;
 import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.toJsonArray;
 import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.unwrapMessage;
 
@@ -324,7 +325,13 @@ public final class ClientCaptureService {
                 .thenCompose(_ -> coordinator.armCapture(captureReq))
                 .thenApplyAsync(
                         snapshot ->
-                                writeCaptureResponse(snapshot, roi, zoom, withRuler, vvlCheckpoint),
+                                writeCaptureResponse(
+                                        snapshot,
+                                        captureReq.includeHand(),
+                                        roi,
+                                        zoom,
+                                        withRuler,
+                                        vvlCheckpoint),
                         IO_EXECUTOR)
                 .exceptionally(ex -> errorJson("CAPTURE_FAILED", unwrapMessage(ex)));
     }
@@ -417,6 +424,7 @@ public final class ClientCaptureService {
 
     private String writeCaptureResponse(
             CaptureSnapshot snapshot,
+            boolean requestedIncludeHand,
             ImageRoiAndGridComposer.RoiRect roi,
             int zoom,
             boolean withRuler,
@@ -457,6 +465,9 @@ public final class ClientCaptureService {
             out.addProperty("height", snapshot.height());
             out.addProperty("phase2Executed", snapshot.phase2Executed());
             out.addProperty("handCaptured", snapshot.handCaptured());
+            out.addProperty(
+                    "handCaptureReason",
+                    diagnoseHandCaptureReason(snapshot.handCaptured(), requestedIncludeHand));
             out.addProperty("outputDir", manifest.outputDir().toString());
             if (roiPath != null) {
                 out.addProperty("roiCropPath", roiPath.toString());
@@ -743,5 +754,27 @@ public final class ClientCaptureService {
     /** Returns the active {@link DebugViewMode} from {@link VoxelCControlController}. */
     DebugViewMode activeViewMode() {
         return controlController.viewMode();
+    }
+
+    static String diagnoseHandCaptureReason(boolean handCaptured, boolean requestedIncludeHand) {
+        if (handCaptured) {
+            return "captured";
+        }
+        if (!requestedIncludeHand) {
+            return "includeHand_disabled";
+        }
+        if (DebugAutomationMixinBridge.isInspectionFreeCamActive()) {
+            return "suppressed_by_freecam";
+        }
+        Minecraft mc = safeMinecraft();
+        if (mc != null) {
+            if (mc.options != null && !mc.options.getCameraType().isFirstPerson()) {
+                return "suppressed_by_camera_type:" + mc.options.getCameraType().name();
+            }
+            if (mc.player != null && mc.player.isSpectator()) {
+                return "suppressed_by_spectator_mode";
+            }
+        }
+        return "hand_subframe_not_invoked";
     }
 }

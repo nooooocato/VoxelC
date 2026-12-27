@@ -42,7 +42,8 @@ final class FreeCamExplorerCommand {
             int blackSections,
             int ringMisSlots,
             int vvlErrors,
-            boolean auditPassed) {}
+            boolean auditPassed,
+            List<String> failureReasons) {}
 
     record ExploreReport(
             long seed,
@@ -321,6 +322,7 @@ final class FreeCamExplorerCommand {
         HttpResponse<String> capResp =
                 VoxelCDebugCli.post(http, port, "/api/capture/run", capReq, 65);
         String savedPng = copyCapturedShadedPng(capResp.body(), outDir, id);
+        List<String> failureReasons = collectFailureReasons(audit, vvl);
 
         return new CaptureRecord(
                 id,
@@ -337,7 +339,60 @@ final class FreeCamExplorerCommand {
                 audit.parsed() ? audit.blackSections() : -1,
                 audit.parsed() ? audit.ringMisSlots() : -1,
                 vvl,
-                audit.parsed() && !audit.failed());
+                failureReasons.isEmpty(),
+                failureReasons);
+    }
+
+    static List<String> collectFailureReasons(
+            ColdFrontierAndFlightCommand.AuditSample audit, int vvlErrors) {
+        List<String> reasons = new ArrayList<>();
+        if (audit == null || !audit.parsed()) {
+            reasons.add("audit_unparsed");
+        } else {
+            if (audit.holePx() > 0) {
+                reasons.add("holePx=" + audit.holePx());
+            }
+            if (audit.moatPx() > 0) {
+                reasons.add("moatPx=" + audit.moatPx());
+            }
+            if (audit.missingCols() > 0) {
+                reasons.add("missingCols=" + audit.missingCols());
+            }
+            if (audit.unbakedMoatCols() > 0) {
+                reasons.add("unbakedMoatCols=" + audit.unbakedMoatCols());
+            }
+            if (audit.blackSections() > 0) {
+                reasons.add("blackSections=" + audit.blackSections());
+            }
+            if (audit.ringMisSlots() > 0) {
+                reasons.add("ringMisSlots=" + audit.ringMisSlots());
+            }
+            if (audit.mixedLodCols() > 0) {
+                reasons.add("mixedLodCols=" + audit.mixedLodCols());
+            }
+            if (audit.insideRdMacroPx() > 0) {
+                reasons.add("insideRdMacroPx=" + audit.insideRdMacroPx());
+            }
+            if (audit.insideRdVramMacroCols() > 0) {
+                reasons.add("insideRdVramMacroCols=" + audit.insideRdVramMacroCols());
+            }
+            if (audit.staleLod0Slots() > 0) {
+                reasons.add("staleLod0Slots=" + audit.staleLod0Slots());
+            }
+            if (audit.disallowedLodSlots() > 0) {
+                reasons.add("disallowedLodSlots=" + audit.disallowedLodSlots());
+            }
+            if (audit.insideRdEvictedSections() > 0) {
+                reasons.add("insideRdEvictedSections=" + audit.insideRdEvictedSections());
+            }
+            if (audit.failed() && reasons.isEmpty()) {
+                reasons.add("raw_frame_audit_failed");
+            }
+        }
+        if (vvlErrors > 0) {
+            reasons.add("vvlErrors=" + vvlErrors);
+        }
+        return List.copyOf(reasons);
     }
 
     private static String copyCapturedShadedPng(
@@ -418,7 +473,8 @@ final class FreeCamExplorerCommand {
                             "{\"id\":%s,\"source\":%s,\"x\":%.1f,\"y\":%.1f,\"z\":%.1f,"
                                     + "\"yaw\":%.1f,\"pitch\":%.1f,\"imagePath\":%s,"
                                     + "\"holePx\":%d,\"moatPx\":%d,\"missingCols\":%d,"
-                                    + "\"blackSections\":%d,\"ringMisSlots\":%d,\"vvlErrors\":%d,\"auditPassed\":%s}",
+                                    + "\"blackSections\":%d,\"ringMisSlots\":%d,\"vvlErrors\":%d,"
+                                    + "\"auditPassed\":%s,\"failureReasons\":%s}",
                             VoxelCDebugCli.quote(c.id()),
                             VoxelCDebugCli.quote(c.source()),
                             c.x(),
@@ -433,7 +489,8 @@ final class FreeCamExplorerCommand {
                             c.blackSections(),
                             c.ringMisSlots(),
                             c.vvlErrors(),
-                            c.auditPassed()));
+                            c.auditPassed(),
+                            CliSupport.quoteStringList(c.failureReasons())));
         }
         sb.append("]}\n");
         Files.writeString(manifestPath, sb.toString(), StandardCharsets.UTF_8);

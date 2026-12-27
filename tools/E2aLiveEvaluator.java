@@ -1188,6 +1188,22 @@ public final class E2aLiveEvaluator {
             String expectedDirtyDiffSha,
             String json,
             boolean allowDirty) {
+        return verifyVerdictJson(
+                expectedNonce, expectedGitHead, expectedDirtyDiffSha, json, allowDirty, List.of());
+    }
+
+    /**
+     * Mechanically validates a persisted verdict JSON with optional diff-derived {@code
+     * requiredDomains} (blocks scoped verdicts from sneaking past full sign-off when {@code
+     * requiredDomains} is absent or uncovered).
+     */
+    public static List<String> verifyVerdictJson(
+            String expectedNonce,
+            String expectedGitHead,
+            String expectedDirtyDiffSha,
+            String json,
+            boolean allowDirty,
+            List<String> requiredDomains) {
         List<String> failures = new ArrayList<>();
         if (json == null || json.isBlank()) {
             failures.add("emptyJson");
@@ -1206,13 +1222,7 @@ public final class E2aLiveEvaluator {
         if (isLane4) {
             verifyLane4JsonFields(json, failures);
         } else {
-            int localMem = VoxelCDebugCli.extractInt(json, "localMemBytes", 0);
-            if (localMem != 0) {
-                failures.add("localMemBytes");
-            }
-            if (Boolean.FALSE.equals(extractBool(json, "fullMatrix"))) {
-                failures.add("partialMatrix");
-            }
+            verifyLane2JsonFields(json, requiredDomains, failures);
         }
         if (VoxelCDebugCli.extractInt(json, "sprintFovRingChurn", 0) > 0) {
             failures.add("sprintFovRingChurn");
@@ -1223,6 +1233,77 @@ public final class E2aLiveEvaluator {
         verifyProvenanceFields(
                 expectedNonce, expectedGitHead, expectedDirtyDiffSha, allowDirty, json, failures);
         return List.copyOf(failures);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void verifyLane2JsonFields(
+            String json, List<String> requiredDomains, List<String> failures) {
+        Map<String, Object> root;
+        try {
+            Object parsed = CliSupport.MiniJson.parse(json);
+            if (!(parsed instanceof Map<?, ?> m)) {
+                failures.add("invalidJson");
+                return;
+            }
+            root = (Map<String, Object>) m;
+        } catch (RuntimeException _) {
+            failures.add("invalidJson");
+            return;
+        }
+        int localMem = VoxelCDebugCli.extractInt(json, "localMemBytes", -1);
+        if (localMem != 0) {
+            failures.add("localMemBytes");
+        }
+        if (root.containsKey("maxHotVgpr")) {
+            int hotVgpr = CliSupport.jsonInt(root, "maxHotVgpr", Integer.MAX_VALUE);
+            if (hotVgpr > E2aGateThresholds.MAX_HOT_VGPR) {
+                failures.add("maxHotVgpr");
+            }
+        }
+        if (Boolean.TRUE.equals(root.get("abortedEarly"))) {
+            failures.add("abortedEarly");
+        }
+        Map<String, Object> esc = CliSupport.jsonObj(root, "escalation");
+        if (Boolean.TRUE.equals(esc.get("required"))) {
+            failures.add("escalationUnresolved");
+        }
+        boolean isFullMatrix = Boolean.TRUE.equals(root.get("fullMatrix"));
+        String profile = CliSupport.jsonStr(root, "profile", "");
+        if (isFullMatrix) {
+            if (Boolean.FALSE.equals(root.get("fixedFlightPassed"))) {
+                failures.add("fixedFlightPassed");
+            }
+            if (Boolean.FALSE.equals(root.get("randomFlightPassed"))) {
+                failures.add("randomFlightPassed");
+            }
+            if (Boolean.FALSE.equals(root.get("semanticOraclesPassed"))) {
+                failures.add("semanticOraclesPassed");
+            }
+            if (!profile.isBlank()
+                    && !E2aScopeClassifier.DOMAIN_FULL.equalsIgnoreCase(profile)
+                    && !E2aScopeClassifier.DOMAIN_LOD_STREAMING.equalsIgnoreCase(profile)) {
+                failures.add("fullMatrixProfileMismatch:" + profile);
+            }
+            if (requiredDomains != null && !requiredDomains.isEmpty()) {
+                if (profile.isBlank()) {
+                    failures.add("missingProfile");
+                } else if (!E2aScopeClassifier.doesProfileCoverDomains(profile, requiredDomains)) {
+                    failures.add(
+                            "scopeInsufficient:required=" + requiredDomains + ",actual=" + profile);
+                }
+            }
+        } else {
+            if (profile.isBlank() || E2aScopeClassifier.DOMAIN_FULL.equalsIgnoreCase(profile)) {
+                failures.add("partialMatrix");
+            } else if (requiredDomains == null || requiredDomains.isEmpty()) {
+                failures.add("scopedProfileRequiresBaseCheck");
+            } else if (requiredDomains.contains("EMPTY_DIFF")) {
+                failures.add("emptyBaseDiff");
+            } else if (!E2aScopeClassifier.doesProfileCoverDomains(profile, requiredDomains)) {
+                failures.add(
+                        "scopeInsufficient:required=" + requiredDomains + ",actual=" + profile);
+            }
+        }
     }
 
     private static void verifyLane4JsonFields(String json, List<String> failures) {
@@ -1335,6 +1416,23 @@ public final class E2aLiveEvaluator {
             String expectedDirtyDiffSha,
             boolean allowDirty)
             throws IOException {
+        return verifyVerdictBundle(
+                verdictPath,
+                expectedNonce,
+                expectedGitHead,
+                expectedDirtyDiffSha,
+                allowDirty,
+                List.of());
+    }
+
+    public static List<String> verifyVerdictBundle(
+            Path verdictPath,
+            String expectedNonce,
+            String expectedGitHead,
+            String expectedDirtyDiffSha,
+            boolean allowDirty,
+            List<String> requiredDomains)
+            throws IOException {
         List<String> failures = new ArrayList<>();
         if (verdictPath == null || !Files.isRegularFile(verdictPath)) {
             failures.add("verdictFileMissing");
@@ -1343,7 +1441,12 @@ public final class E2aLiveEvaluator {
         String json = Files.readString(verdictPath, StandardCharsets.UTF_8);
         failures.addAll(
                 verifyVerdictJson(
-                        expectedNonce, expectedGitHead, expectedDirtyDiffSha, json, allowDirty));
+                        expectedNonce,
+                        expectedGitHead,
+                        expectedDirtyDiffSha,
+                        json,
+                        allowDirty,
+                        requiredDomains));
         if (!isLane4VerdictJson(json)) {
             return List.copyOf(failures);
         }

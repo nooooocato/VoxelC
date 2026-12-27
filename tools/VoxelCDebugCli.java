@@ -954,7 +954,7 @@ public final class VoxelCDebugCli {
                         || (!pos.isEmpty() && "center".equalsIgnoreCase(pos.getFirst()));
         if (batchSpec.isEmpty() && !center && pos.size() < 2) {
             err.println(
-                    "Usage: xray center [--patch] [--gpu-only] | xray <x> <y> [--viewport WxH] [--max-distance N] [--patch] [--gpu-only] | xray --pixels x1,y1;x2,y2 [--viewport WxH]");
+                    "Usage: xray center [--patch] [--gpu-only] | xray <x> <y> [--viewport WxH] [--max-distance N] [--patch] [--gpu-only] | xray --pixels \"x1,y1;x2,y2\" (or x1,y1|x2,y2 or x1,y1:x2,y2) [--viewport WxH]");
             return 2;
         }
         String vp = parseStrOpt(args, "--viewport", "");
@@ -962,7 +962,7 @@ public final class VoxelCDebugCli {
         StringBuilder sb = new StringBuilder("{");
         if (!batchSpec.isEmpty()) {
             sb.append("\"pixels\":[");
-            String[] pairs = batchSpec.split(";");
+            String[] pairs = batchSpec.split("[;|:]");
             int emitted = 0;
             for (String pair : pairs) {
                 String trimmed = pair.trim();
@@ -1478,16 +1478,17 @@ public final class VoxelCDebugCli {
                   inspector-server [--port 26310] [--cache-dir DIR]
                                                          Start standalone offline LOD Workbench HTTP server (zero client/GPU)
                   profile-passes [--samples 5] [--no-hand] Zero-copy multi-sample min/median/p90 & % share GPU pass timings
-                  xray center | <x> <y> [--patch] [--gpu-only] | --pixels x1,y1;x2,y2
+                  xray center | <x> <y> [--patch] [--gpu-only] | --pixels "x1,y1;x2,y2" (or x1,y1|x2,y2 or x1,y1:x2,y2)
                                                          Zero-intrusion single or single-frame batch pixel X-ray
                   frame-audit [--label L] [--strict] [--strict360] [--xray-first]
                                                          Single-frame full-screen VIS_BUFFER, VRAM & R0_xz audit (--strict360 disables RD>=24 waiver)
                   probe [--spec F | --frames N --yaw-rate D ...] Zero-stall 720p single-slab temporal burst oscilloscope
                   watch arm|status|dump|wait|stop [--preset world_join|anomaly] [--triggers t1,t2] [--stride N] [--frames N] [--auto-freeze]
                                                          Always-on circular black-box flight recorder & oscilloscope trigger filmstrip exporter
-                  e2a-plan [--base <sha> | --files f1,f2]Deterministic changed-file 4-lane E2A classifier (T-A/T-B/T-C/T-P)
-                  e2a-run [--warm-iter] [--reuse-running] [--nonce U] [--rd N] [--scene a,b,...] [--no-fail-fast]
-                                                         Orchestrated Lane-2 VVL E2A (fail-fast default; --warm-iter keeps warm client alive)
+                  e2a-plan [--base <sha> | --files f1,f2] [--full]
+                                                         Deterministic fail-closed change-domain & 4-lane E2A classifier (OFFLINE/SHADER_OPTICS/STREAM1_ENTITY/LOD_STREAMING/SYNC_GRAPH/PERF_HOTPATH/FULL)
+                  e2a-run [--profile full|shader_optics|stream1_entity|lod_streaming|sync_graph] [--full] [--auto-escalate] [--warm-iter] [--reuse-running] [--nonce U] [--rd N] [--scene a,b,...] [--no-fail-fast]
+                                                         Orchestrated Lane-2 VVL E2A (domain-scoped or full; --auto-escalate expands in-place on scoped failure)
                   semantic-probe [--oracles B1,B2,B3,BACKWARD_FLIGHT,COLD_BACKWARD_FRONTIER,COLD_RANDOM_FLIGHT,RADIAL_LOAD] [--origin X,Y,Z] [--seed <N|random>] [--speed-mps N] [--duration-sec N] [--report-only]
                                                          Live Lane-2 semantic visual/material, unbaked moat, yaw-flash & radial-load oracles
                   flight-replay <name|path.json> [--probe] [--speed-scale 1.0]
@@ -1501,8 +1502,8 @@ public final class VoxelCDebugCli {
                                                          JSON-driven on-demand test runner reusing bookmarks, scenarios, roundtrip flights, seeded fuzz-walk & failure repro/debug-view capture
                   freecam-explore [--seed <N|random>] [--stops N] [--speed-mps N] [--flight-sec N] [--bookmarks b1,b2] [--out-dir DIR]
                                                          Cold-flight + Freeze + Detached FreeCam multi-angle Visual QA capture & frame-audit explorer
-                  verify-verdict [path] --nonce U [--allow-dirty]
-                                                         Mechanically verify e2a_live_verdict.json (+ frames.csv/env.json recompute) or e2a_verdict.json
+                  verify-verdict [path] --nonce U [--base <sha>] [--allow-dirty]
+                                                         Mechanically verify e2a_live_verdict.json (+ frames.csv/env.json recompute) or e2a_verdict.json (pass --base to verify scoped domain coverage)
                   export-repro [--label L] [--mode SCRUBBED_CI|LOCAL_EXACT] [--hiz-mode SINGLE_FRAME_HIZ0|TWO_FRAME_WARMUP]
                                                          Export compact .voxelc-repro headless replay bundle
                   rollback                               Losslessly rollback all world/player/scenario mutations

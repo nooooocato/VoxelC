@@ -12,6 +12,7 @@ import dev.voxelc.adapter.render.ShaderPipelineManager;
 import dev.voxelc.adapter.render.ShaderReloadPrecheck;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.adapter.world.TerrainCoordinator;
+import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.automation.AutomationHostBridge;
 import dev.voxelc.api.host.HostClientPort;
 import dev.voxelc.core.arena.Stream1LodClassAudit;
@@ -720,6 +721,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         if (!res.ok()) {
             return "Testbench build failed: " + res.error();
         }
+        isolateTestbenchHorizon();
         bookmarkStore.registerPresets(res.bookmarks());
         steadyCoordinator.markWorldMutated();
         return "Built 5-station testbench ("
@@ -727,6 +729,37 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 + " blocks, "
                 + res.spawnedEntities()
                 + " entities, 5 bookmarks registered)";
+    }
+
+    /**
+     * Isolates the Sky-Deck 5-station testbench from distant persisted {@code .vclod5} horizon
+     * islands (such as {@code z=2512}) by recording original {@code clipmapMaxLod} and {@code
+     * maxFrustumDistance} into {@link UndoSnapshotJournal} and clamping to Vanilla live render
+     * distance until {@code rollback} / {@code testbench teardown}.
+     */
+    void isolateTestbenchHorizon() {
+        int origClipmapMaxLod = controlController.config().getInt(ConfigKey.CLIPMAP_MAX_LOD);
+        int origMaxFrustum = controlController.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE);
+        Minecraft mc = safeMinecraft();
+        int vanillaRd = mc != null && mc.options != null ? mc.options.renderDistance().get() : 8;
+        int targetFrustum = Math.clamp(vanillaRd, 4, 16);
+        int[] bits = new int[ConfigKey.COUNT];
+        long mask = 0L;
+        if (origClipmapMaxLod != 0) {
+            puppetController.recordConfigOverride(
+                    ConfigKey.CLIPMAP_MAX_LOD.apiKey(), origClipmapMaxLod);
+            bits[ConfigKey.CLIPMAP_MAX_LOD.ordinal()] = 0;
+            mask |= ConfigKey.CLIPMAP_MAX_LOD.bit();
+        }
+        if (origMaxFrustum > targetFrustum) {
+            puppetController.recordConfigOverride(
+                    ConfigKey.MAX_FRUSTUM_DISTANCE.apiKey(), origMaxFrustum);
+            bits[ConfigKey.MAX_FRUSTUM_DISTANCE.ordinal()] = targetFrustum;
+            mask |= ConfigKey.MAX_FRUSTUM_DISTANCE.bit();
+        }
+        if (mask != 0L) {
+            controlController.applyConfigRawPatch(bits, mask);
+        }
     }
 
     /** Rolls back all active automation mutations and returns a summary line. */

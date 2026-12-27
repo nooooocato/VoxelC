@@ -66,19 +66,19 @@ npm run debug:cli -- shutdown
 | `diagnose [--samples 3]` | First look: `agent_summary.json` (status, top-5 passes, alerts, center X-ray) + ruled preview PNG. |
 | `frame-audit [--strict] [--strict360] [--xray-first]` | Full-screen `VIS_BUFFER` + `SECTION_METAS` + `R0_xz` transition-band & LOD-integrity check (`--xray-first` auto-X-rays first defect). |
 | `compare --baseline vanilla\|golden\|save-golden [--no-auto-xray]` | Pixel diff vs Vanilla/golden (`diff_report.json` + 8x crop + Top-2 auto-XRay). |
-| `xray center \| <x> <y> [--patch] \| --pixels x1,y1;x2,y2 [--gpu-only]` | Exact GPU pixel root-cause (`VisBuffer` + `QuadData` + light/biome/material; `--pixels ... --gpu-only` for single-frame batch). |
+| `xray center \| <x> <y> [--patch] \| --pixels "x1,y1;x2,y2" [--gpu-only]` | Exact GPU pixel root-cause (`VisBuffer` + `QuadData` + light/biome/material; `--pixels` also accepts `\|` or `:` separators to avoid PowerShell `;` splitting). |
 | `profile-passes [--samples 5]` / `isa [--pass P]` | Zero-copy `min/median/p90` GPU pass timings (never benchmark via `stage_strip`) and live driver ISA table. |
 | `capture --view <mode\|all> \| --tier stage_strip [--roi x,y,w,h] [--ruler] [--hand]` | DebugViews or cold-path N+3 pass stages. |
 | `crop <png> --roi x,y,w,h [--zoom 8]` | Pure-offline nearest-neighbor ROI crop with 1px grid & ruler. |
 | `goto` / `bookmark` / `scenario` / `world` / `cmd` / `testbench` / `rollback` | Camera/preset control, 5-station testbench, and lossless rollback. |
 | `export-repro [--label L] [--mode SCRUBBED_CI\|LOCAL_EXACT]` | Export `< 2s` headless `.voxelc-repro` regression bundle for `L1.5` replay. |
 
-### Tier 3 — Formal Phase E2A Sign-Off (Cold Teardown + Signed Verdicts)
+### Tier 3 — Formal Phase E2A Sign-Off (Domain-Scoped + Auto-Escalation + Signed Verdicts)
 | Subcommand | Purpose |
 | :--- | :--- |
-| `e2a-plan [--base <sha>] [--files <p1,p2>]` | Fail-closed mapping from changed paths to mandatory lanes (`T-A` / `T-B` / `T-C` / `T-P`; unrecognized top-level dirs trigger all lanes). |
+| `e2a-plan [--base <sha>] [--files <p1,p2>] [--full]` | Fail-closed change-domain & 4-lane classifier (`OFFLINE`/`SHADER_OPTICS`/`STREAM1_ENTITY`/`LOD_STREAMING`/`SYNC_GRAPH`/`PERF_HOTPATH`/`FULL`; unknown top-level dirs or `>= 3` GPU domains trigger `FULL`; `--full` forces all lanes). |
 | `probe [--frames 32 --yaw-rate 6]` | Zero-stall `720p` single-slab temporal oscilloscope (`abaFlicker`, `rotationalHole`, `flash`, `steadyRef`). |
-| `e2a-run --nonce <uuid> [--warm-iter] [--scene a..e] [--rd N] [--no-fail-fast]` | Lane-2 VVL formal matrix -> `e2a_verdict.json` (`--warm-iter` for iteration; cold run for formal sign-off). |
-| `e2a-live --nonce <uuid> [--mode warm\|cold] [--quick] [--roundtrip] [--strict-arena] [--reuse-running --keep-running]` | Lane-4 VVL-free moving-world perf gate (`e2a_live_verdict.json` + raw `frames.csv` + `env.json`; honest 3-state exit `0`/`1`/`2`). |
-| `verify-verdict <path> --nonce <uuid>` | Tamper check on `e2a_verdict.json` / `e2a_live_verdict.json` (`--nonce` mandatory; verifies `passed`, `gitHead`, `dirtyDiffSha`, `teardownVerified`, `!perturbedByVvl`, `!enableVsync`, uncapped `maxFps`). |
+| `e2a-run --nonce <uuid> [--profile <domain\|full>] [--full] [--auto-escalate] [--warm-iter] [--scene a..e] [--rd N] [--no-fail-fast]` | Cold Lane-2 VVL matrix (auto-launches & shuts down client unless `--reuse-running`/`--warm-iter`) -> `build/reports/e2a/e2a_verdict.json` (`profile`, `executedSuites`, `escalation`); `--auto-escalate` expands a failing scoped run in-place to `FULL` without rebooting, while cross-lane anomalies emit structured `escalation` JSON for sequential handoff. |
+| `e2a-live --nonce <uuid> [--mode warm\|cold] [--quick] [--roundtrip] [--strict-arena] [--reuse-running --keep-running]` | Cold Lane-4 VVL-free moving-world perf gate (auto-launches & shuts down client unless `--reuse-running`) -> `build/reports/e2a/e2a_live_verdict.json` + raw `frames.csv` + `env.json` (honest 3-state exit `0`/`1`/`2`). |
+| `verify-verdict <path> --nonce <uuid> [--base <sha>]` | Tamper & anti-cheat check (`--nonce` mandatory; `<path>` defaults to `build/reports/e2a/e2a_live_verdict.json`, pass `build/reports/e2a/e2a_verdict.json` for Lane 2; pass `--base <sha>` to mechanically verify scoped `profile` covers all changed domains — omitting `--base` requires `fullMatrix=true`; rejects unresolved `escalation`). |
 | `watertight-probe` / `semantic-probe` / `p33-probe` | Standalone U1 5-scene watertight, `B1–B3` material, and `P3.3` continuity oracles (prefer `run-scenario` JSON for new suites). |

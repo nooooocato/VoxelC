@@ -1,11 +1,11 @@
 # Plan: Domain-Scoped E2A, Auto-Escalation & Full Live Baseline Green
 
 ## Phase 1 — Domain-Scoped E2A, Auto-Escalation, SOP/CLI Hygiene & Testbench Isolation
-- [ ] **M1.1 [高危独立红锁 / TDD]** 升级 `e2a-plan` 分域分类器、`e2a-run --profile / --full / --auto-escalate`、跨通道结构化 `escalation` 路标与 `verify-verdict` diff-vs-profile 防偷跑核验（覆盖 `OFFLINE` / `SHADER_OPTICS` / `STREAM1_ENTITY` / `LOD_STREAMING` / `SYNC_GRAPH` / `PERF_HOTPATH` / `FULL` 与 fail-closed）。
+- [x] **M1.1 [高危独立红锁 / TDD]** 升级 `e2a-plan` 分域分类器、`e2a-run --profile / --full / --auto-escalate`、跨通道结构化 `escalation` 路标与 `verify-verdict` diff-vs-profile 防偷跑核验（覆盖 `OFFLINE` / `SHADER_OPTICS` / `STREAM1_ENTITY` / `LOD_STREAMING` / `SYNC_GRAPH` / `PERF_HOTPATH` / `FULL` 与 fail-closed）。
   - *不变量*：未知顶层路径或跨 `>=3` 域自动回退 `FULL`；`verify-verdict` 对覆盖不全的专项绿签机械拒签；`--full` 始终可强制升满。
-  - *验证*：`node ./scripts/run-gradle.mjs :voxelc-debug-core:test` + `npm run e2a:plan` 多路径冒烟。
-- [ ] **M1.2 [低风险直出]** 清理 SOP/CLI 磨砂与测试台 `z=2512` 孤岛污染：修复 `FreeCamExplorerCommand` `auditPassed` 与 `failureReasons` 矛盾、`xray --pixels` 支持 `:`/`|` 分隔与 PowerShell 引号示例、`ClientCaptureService` `handCaptureReason` 显式诊断、`RenderTestbenchBuilder` / 测试台背景隔离，同步更新 `kratos/PROTOCOL.md §4.3/§5`、`kratos/guides/visual-playtest.md` 与 `.agents/skills/voxelc-render-debug/SKILL.md`。
-  - *验证*：`npm run verify` + 独立干净上下文冷测（白盒实操 + 轻红队查分域绕过，按 `agentic-core` / `skill-taste`）。
+  - *验证*：`node ./scripts/run-gradle.mjs :voxelc-debug-core:test` + `npm run e2a:plan` 多路径冒烟（171/171 通过，含独立冷红队 7 项绕过加固回归）。
+- [x] **M1.2 [低风险直出]** 清理 SOP/CLI 磨砂与测试台 `z=2512` 孤岛污染：修复 `FreeCamExplorerCommand` `auditPassed` 与 `failureReasons` 矛盾、`xray --pixels` 支持 `:`/`|` 分隔与 PowerShell 引号示例、`ClientCaptureService` `handCaptureReason` 显式诊断、`ClientAutomationController.isolateTestbenchHorizon()` 测试台远景 `.vclod5` 隔离（`rollback` 自动恢复），同步更新 `kratos/PROTOCOL.md §4.3/§5`、`kratos/guides/visual-playtest.md` 与 `.agents/skills/voxelc-render-debug/SKILL.md`。
+  - *验证*：`:voxelc-debug-core:test :voxelc-debug-fabric:test pmdBlockingTools :voxelc-debug-fabric:pmdBlockingClient` + `npm run check:ledger` + `npm run radar:dup`（`1.48% <= 1.5%`）+ 独立干净上下文白盒/红队冷测全数收口。
 
 ## Phase 2 — Ocean Water Transparency, Midnight Attenuation & Modest Kelp Survival
 - [ ] **M2.1 [TDD + 实机视觉验证]** 校准 `raster_translucent.slang` + `blit_voxel.slang` 海洋光学透射（近中距贴近原版通透度、远处 LOD 1+ 保持实心宏水且 `L0↔L1` 无接缝断层、午夜随天空光自然压暗）与 `SUBMERGED_FLORA` 克制存活距离调优（不拉高远距海带性能开销）。

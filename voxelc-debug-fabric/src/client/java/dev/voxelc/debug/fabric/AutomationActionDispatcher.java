@@ -516,6 +516,7 @@ final class AutomationActionDispatcher {
         host.steadyCoordinator().markWorldMutated();
         RenderTestbenchBuilder.BuildResult res = host.testbenchBuilder().buildAt(ox, oy, oz);
         if (res.ok()) {
+            host.isolateTestbenchHorizon();
             host.bookmarkStore().registerPresets(res.bookmarks());
         }
         JsonObject out = new JsonObject();

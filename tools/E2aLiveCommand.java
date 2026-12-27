@@ -663,11 +663,14 @@ public final class E2aLiveCommand {
             Path repoRoot, List<String> args, PrintStream out, PrintStream err) throws Exception {
         String rawPath = "build/reports/e2a/e2a_live_verdict.json";
         String expectedNonce = "";
+        String baseSha = "";
         boolean allowDirty = false;
         for (int i = 0; i < args.size(); i++) {
             String a = args.get(i);
             if ("--nonce".equals(a) && i + 1 < args.size()) {
                 expectedNonce = args.get(++i);
+            } else if ("--base".equals(a) && i + 1 < args.size()) {
+                baseSha = args.get(++i);
             } else if ("--allow-dirty".equals(a)) {
                 allowDirty = true;
             } else if (!a.startsWith("--")) {
@@ -685,9 +688,40 @@ public final class E2aLiveCommand {
         String json = Files.readString(verdictPath, StandardCharsets.UTF_8);
         String liveHead = CliSupport.runGit(repoRoot, "rev-parse", "HEAD").trim();
         String liveDirtySha = computeDirtyWorktreeSha(repoRoot);
+        List<String> requiredDomains = List.of();
+        if (!baseSha.isBlank()) {
+            String diffOut =
+                    allowDirty
+                            ? CliSupport.runGit(repoRoot, "diff", "--name-only", baseSha)
+                            : CliSupport.runGit(repoRoot, "diff", "--name-only", baseSha, liveHead);
+            List<String> changed = new ArrayList<>();
+            for (String line : diffOut.split("\\R")) {
+                if (!line.isBlank()) {
+                    changed.add(line.trim());
+                }
+            }
+            if (allowDirty) {
+                String untracked =
+                        CliSupport.runGit(repoRoot, "ls-files", "--others", "--exclude-standard");
+                for (String line : untracked.split("\\R")) {
+                    if (!line.isBlank()) {
+                        changed.add(line.trim());
+                    }
+                }
+            }
+            requiredDomains =
+                    changed.isEmpty()
+                            ? List.of("EMPTY_DIFF")
+                            : E2aScopeClassifier.classify(changed, false).domains();
+        }
         List<String> failures =
                 E2aLiveEvaluator.verifyVerdictBundle(
-                        verdictPath, expectedNonce, liveHead, liveDirtySha, allowDirty);
+                        verdictPath,
+                        expectedNonce,
+                        liveHead,
+                        liveDirtySha,
+                        allowDirty,
+                        requiredDomains);
         int samples = VoxelCDebugCli.extractInt(json, "sampleCount", 0);
         boolean ok = failures.isEmpty();
         out.println(

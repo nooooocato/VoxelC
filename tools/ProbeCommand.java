@@ -35,59 +35,6 @@ public final class ProbeCommand {
                     "lodWaterSeam",
                     "unloadedFrontier");
 
-    private static final Set<String> KNOWN_TOP_DIRS =
-            Set.of(
-                    "voxelc-api",
-                    "voxelc-schema",
-                    "voxelc-lod",
-                    "voxelc-texture",
-                    "voxelc-shader-compiler",
-                    "voxelc-core",
-                    "voxelc-adapter",
-                    "voxelc-agent",
-                    "voxelc-debug-core",
-                    "voxelc-debug-fabric",
-                    "kratos",
-                    "scripts",
-                    "tools",
-                    "config",
-                    "gradle",
-                    "research");
-
-    private static final List<String> RENDER_LANE_PREFIXES =
-            List.of(
-                    "voxelc-schema/src/main/",
-                    "voxelc-lod/src/main/",
-                    "voxelc-core/src/main/",
-                    "voxelc-adapter/src/client/",
-                    "voxelc-debug-core/src/main/",
-                    "voxelc-debug-fabric/src/client/",
-                    "tools/");
-
-    private static final List<String> PERF_LANE_MARKERS =
-            List.of(
-                    "voxelc-lod/src/main/java/dev/voxelc/lod/control/",
-                    "voxelc-lod/src/main/java/dev/voxelc/lod/storage/",
-                    "Streaming",
-                    "Visibility",
-                    "Residency",
-                    "Vclod",
-                    "Arena",
-                    "MacroCell",
-                    "MacroSection",
-                    "Snapshot",
-                    "TerrainCoordinator",
-                    "SubchunkSource",
-                    "LodParameter",
-                    "RingStagingBelt",
-                    "E2aLive",
-                    "Pyramid",
-                    "CutSet",
-                    "LodDesired",
-                    "DualWatermark",
-                    "Rollup",
-                    "Downsampler");
-
     private ProbeCommand() {}
 
     /**
@@ -177,141 +124,43 @@ public final class ProbeCommand {
             }
         }
         if (hasFilesOpt && explicitPaths.isEmpty()) {
-            err.println("Usage: e2a-plan [--base <sha>] [--files <path1,path2|path1 path2...>]");
+            err.println(
+                    "Usage: e2a-plan [--base <sha>] [--files <path1,path2|path1 path2...>] [--full]");
             return 2;
         }
+        boolean forceFull = args.contains("--full");
         List<String> paths =
                 hasFilesOpt
                         ? explicitPaths
                         : gitChangedPaths(
                                 repoRoot, VoxelCDebugCli.parseStrOpt(args, "--base", "HEAD~1"));
-        out.println(classifyChangedPaths(paths));
+        out.println(classifyChangedPaths(paths, forceFull));
         return 0;
     }
 
-    private static String normalizeRelPath(String rawPath) {
-        String n = rawPath.replace('\\', '/').trim();
-        while (n.startsWith("./")) {
-            n = n.substring(2);
-        }
-        while (n.startsWith("/")) {
-            n = n.substring(1);
-        }
-        return n;
-    }
-
-    private static boolean isUnknownTopLevelArea(String normalizedPath) {
-        if (normalizedPath.equals("..")
-                || normalizedPath.startsWith("../")
-                || normalizedPath.contains("/../")) {
-            return true;
-        }
-        int slashIdx = normalizedPath.indexOf('/');
-        if (slashIdx < 0) {
-            return false;
-        }
-        String topDir = normalizedPath.substring(0, slashIdx);
-        if (topDir.startsWith(".")) {
-            return false;
-        }
-        return !KNOWN_TOP_DIRS.contains(topDir);
-    }
-
     /**
-     * Deterministically classifies changed file paths into mandatory 4-lane E2A verification tiers
-     * (fail-closed).
+     * Deterministically classifies changed file paths into mandatory domain-scoped 4-lane E2A
+     * verification tiers (fail-closed).
      */
     public static String classifyChangedPaths(List<String> rawPaths) {
-        boolean tA = false, tB = false, tC = false, tP = false, unknownArea = false;
-        for (String p : rawPaths) {
-            if (p == null || p.isBlank()) {
-                continue;
-            }
-            String n = normalizeRelPath(p);
-            if (n.isEmpty()) {
-                continue;
-            }
-            if (isUnknownTopLevelArea(n)) {
-                unknownArea = true;
-                tA = true;
-                tB = true;
-                tC = true;
-                tP = true;
-                continue;
-            }
-            if (n.contains("/src/test/")
-                    || n.contains("/src/testFixtures/")
-                    || n.endsWith(".md")
-                    || n.startsWith("kratos/")
-                    || n.startsWith(".agents/")) {
-                continue;
-            }
-            if (n.contains("VulkanSync2")
-                    || n.contains("RenderGraph")
-                    || n.contains("ResourceState")
-                    || n.contains("ViewportResourceSet")
-                    || n.contains("VulkanFrameExecutor")
-                    || n.contains("RingStagingBelt")
-                    || n.contains("DynamicQuadRing")
-                    || n.contains("StagingSlab")
-                    || n.contains("CaptureCommandSink")
-                    || n.contains("visBuffer")) {
-                tC = true;
-                tB = true;
-                tA = true;
-            } else if (n.endsWith(".slang")
-                    || RENDER_LANE_PREFIXES.stream().anyMatch(n::startsWith)) {
-                tB = true;
-                tA = true;
-            } else if (n.startsWith("voxelc-shader-compiler/src/main/")) {
-                tA = true;
-            }
-            if (PERF_LANE_MARKERS.stream().anyMatch(n::contains)) {
-                tP = true;
-            }
-        }
-        List<String> lanes = new ArrayList<>();
-        List<String> cmds = new ArrayList<>();
-        if (!tA && !tB && !tC && !tP) {
-            lanes.add("\"L0\"");
-            cmds.add("\"node ./scripts/run-gradle.mjs fastTest\"");
-        } else {
-            if (tA) {
-                lanes.add("\"T-A\"");
-                cmds.add("\"node ./scripts/run-gradle.mjs gpuSmoke\"");
-            }
-            if (tB) {
-                lanes.add("\"T-B\"");
-                cmds.add("\"npm run debug:cli -- e2a-run\"");
-            }
-            if (tC) {
-                lanes.add("\"T-C\"");
-                cmds.add(
-                        "\"node ./scripts/run-gradle.mjs :voxelc-adapter:runClientSyncVal \\\"-Dvoxelc.automation=true\\\"\"");
-            }
-            if (tP) {
-                lanes.add("\"T-P\"");
-                cmds.add("\"npm run debug:cli -- e2a-live --mode warm\"");
-            }
-        }
-        return "{\"changedCount\":"
-                + rawPaths.size()
-                + ",\"unknownAreaTriggered\":"
-                + unknownArea
-                + ",\"T-A\":"
-                + tA
-                + ",\"T-B\":"
-                + tB
-                + ",\"T-C\":"
-                + tC
-                + ",\"T-P\":"
-                + tP
-                + ",\"lanes\":["
-                + String.join(",", lanes)
-                + "]"
-                + ",\"recommendedCommands\":["
-                + String.join(",", cmds)
-                + "]}";
+        return classifyChangedPaths(rawPaths, false);
+    }
+
+    /** Deterministically classifies changed file paths with optional {@code forceFull} override. */
+    public static String classifyChangedPaths(List<String> rawPaths, boolean forceFull) {
+        return E2aScopeClassifier.classify(rawPaths, forceFull).toJson();
+    }
+
+    /** Delegates structured cross-lane escalation advice to {@link E2aScopeClassifier}. */
+    public static String computeEscalationJson(
+            String profile,
+            boolean passed,
+            int vvlErrors,
+            int maxHotVgpr,
+            long localMemBytes,
+            boolean escalatedInPlace) {
+        return E2aScopeClassifier.computeEscalationJson(
+                profile, passed, vvlErrors, maxHotVgpr, localMemBytes, escalatedInPlace);
     }
 
     /**
@@ -1454,16 +1303,37 @@ public final class ProbeCommand {
             PrintStream err)
             throws Exception {
         String nonce = VoxelCDebugCli.parseStrOpt(args, "--nonce", UUID.randomUUID().toString());
+        boolean forceFull = args.contains("--full");
+        String requestedProfile =
+                forceFull
+                        ? E2aScopeClassifier.DOMAIN_FULL
+                        : E2aScopeClassifier.normalizeProfile(
+                                VoxelCDebugCli.parseStrOpt(args, "--profile", "full"));
+        boolean autoEscalate = args.contains("--auto-escalate");
         boolean warmIter = args.contains("--warm-iter");
         boolean reuseRunning = warmIter || args.contains("--reuse-running");
         boolean keepRunning = warmIter || args.contains("--keep-running");
         boolean compareVanilla = args.contains("--compare-vanilla");
         boolean doubleDeterminism = args.contains("--double-run-determinism");
-        boolean skipFlight = args.contains("--no-flight");
-        boolean runSemantic = !args.contains("--skip-semantic");
+        boolean isScopedProfile =
+                !E2aScopeClassifier.DOMAIN_FULL.equals(requestedProfile)
+                        && !E2aScopeClassifier.DOMAIN_LOD_STREAMING.equals(requestedProfile);
+        boolean skipFlight =
+                args.contains("--no-flight")
+                        || E2aScopeClassifier.DOMAIN_SHADER_OPTICS.equals(requestedProfile)
+                        || E2aScopeClassifier.DOMAIN_STREAM1_ENTITY.equals(requestedProfile);
+        boolean runRandomFlight =
+                !skipFlight && !E2aScopeClassifier.DOMAIN_SYNC_GRAPH.equals(requestedProfile);
+        boolean runSemantic =
+                !args.contains("--skip-semantic")
+                        && !E2aScopeClassifier.DOMAIN_SYNC_GRAPH.equals(requestedProfile);
         boolean failFast = !args.contains("--no-fail-fast");
         int rdOverride = VoxelCDebugCli.parseIntOpt(args, "--rd", 0);
         String sceneArg = VoxelCDebugCli.parseStrOpt(args, "--scene", "");
+        if (sceneArg.isBlank()
+                && E2aScopeClassifier.DOMAIN_SHADER_OPTICS.equals(requestedProfile)) {
+            sceneArg = "water";
+        }
         Set<String> sceneFilter = parseSceneFilter(sceneArg);
         boolean isSceneFiltered =
                 !sceneFilter.isEmpty() && sceneFilter.size() < ALL_WATERTIGHT_SCENES.size();
@@ -1491,7 +1361,7 @@ public final class ProbeCommand {
         int maxHotVgpr = 0;
         long maxLocalMemBytes = 0L;
         boolean fixedFlightOk = skipFlight;
-        boolean randomFlightOk = skipFlight;
+        boolean randomFlightOk = !runRandomFlight;
         boolean determinismOk = !doubleDeterminism;
         boolean compareOk = !compareVanilla;
         boolean semanticOk = !runSemantic;
@@ -1500,6 +1370,10 @@ public final class ProbeCommand {
         boolean abortedEarly = false;
         boolean runPassed = false;
         boolean teardownVerified = false;
+        String activeProfile = requestedProfile;
+        String escalatedFrom = "";
+        List<String> executedSuites = new ArrayList<>();
+        List<String> skippedSuites = new ArrayList<>();
         try {
             if (!reuseRunning) {
                 String task =
@@ -1533,6 +1407,7 @@ public final class ProbeCommand {
             String probeReq = buildProbeBody(probeArgs);
             probeBody =
                     VoxelCDebugCli.post(http, livePort, "/api/capture/probe", probeReq, 65).body();
+            executedSuites.add("temporalProbe");
             boolean probeOk = isProbeOk(probeBody);
             if (failFast && !probeOk) {
                 abortedEarly = true;
@@ -1540,10 +1415,11 @@ public final class ProbeCommand {
 
             if (!skipFlight && !abortedEarly) {
                 fixedFlightBody = runFlightLeg(http, livePort, 0.0, 0.0, 0.75, "e2a_fixed_flight");
+                executedSuites.add("fixedFlight");
                 fixedFlightOk = isProbeOk(fixedFlightBody);
                 if (failFast && !fixedFlightOk) {
                     abortedEarly = true;
-                } else {
+                } else if (runRandomFlight) {
                     randomFlightBody =
                             runFlightLeg(
                                     http,
@@ -1552,11 +1428,17 @@ public final class ProbeCommand {
                                     randomMove[0],
                                     randomMove[1],
                                     "e2a_random_flight");
+                    executedSuites.add("randomFlight");
                     randomFlightOk = isProbeOk(randomFlightBody);
                     if (failFast && !randomFlightOk) {
                         abortedEarly = true;
                     }
+                } else {
+                    skippedSuites.add("randomFlight");
                 }
+            } else {
+                skippedSuites.add("fixedFlight");
+                skippedSuites.add("randomFlight");
             }
 
             if (doubleDeterminism && !abortedEarly) {
@@ -1572,6 +1454,7 @@ public final class ProbeCommand {
                 String h1 = CliSupport.extractStr(r1, "statsHash", "");
                 probeHash2 = CliSupport.extractStr(r2, "statsHash", "");
                 determinismOk = !h1.isEmpty() && h1.equals(probeHash2);
+                executedSuites.add("determinism");
                 if (failFast && !determinismOk) {
                     abortedEarly = true;
                 }
@@ -1585,6 +1468,7 @@ public final class ProbeCommand {
                                         "{\"mode\":\"compare\",\"oracle\":\"vanilla\",\"label\":\"e2a_vanilla\",\"name\":\"e2a_vanilla\",\"autoXRay\":false}",
                                         65)
                                 .body();
+                executedSuites.add("compareVanilla");
                 compareOk = compareBody != null && !compareBody.contains("\"ok\":false");
                 if (failFast && !compareOk) {
                     abortedEarly = true;
@@ -1594,19 +1478,39 @@ public final class ProbeCommand {
                     Math.max(
                             2,
                             VoxelCDebugCli.extractInt(statusBody, "renderDistance", liveRdChunks));
+            int liveW = Math.max(1, VoxelCDebugCli.extractInt(statusBody, "viewportWidth", 1280));
+            int liveH = Math.max(1, VoxelCDebugCli.extractInt(statusBody, "viewportHeight", 720));
             if (runSemantic && !abortedEarly) {
-                int liveW =
-                        Math.max(1, VoxelCDebugCli.extractInt(statusBody, "viewportWidth", 1280));
-                int liveH =
-                        Math.max(1, VoxelCDebugCli.extractInt(statusBody, "viewportHeight", 720));
-                SemanticOutcome wt =
-                        runWatertightFiveSceneSuite(
-                                http, livePort, liveW, liveH, liveRdChunks, sceneFilter, failFast);
-                semanticOk = wt.passed();
-                watertightJson = wt.json();
-                if (watertightJson.contains("\"abortedEarly\":true")) {
-                    abortedEarly = true;
+                if (E2aScopeClassifier.DOMAIN_STREAM1_ENTITY.equals(requestedProfile)) {
+                    double r0Xz = liveRdChunks * 16.0 + 16.0;
+                    SemanticOutcome s1 =
+                            runStream1EntityScopedSuite(http, livePort, liveW, liveH, r0Xz);
+                    executedSuites.add("stream1TestbenchAndSemantic");
+                    skippedSuites.add("watertightFiveScene");
+                    semanticOk = s1.passed();
+                    watertightJson = s1.json();
+                } else {
+                    SemanticOutcome wt =
+                            runWatertightFiveSceneSuite(
+                                    http,
+                                    livePort,
+                                    liveW,
+                                    liveH,
+                                    liveRdChunks,
+                                    sceneFilter,
+                                    failFast);
+                    executedSuites.add(
+                            isSceneFiltered
+                                    ? "watertightScoped:" + sceneArg
+                                    : "watertightFiveScene");
+                    semanticOk = wt.passed();
+                    watertightJson = wt.json();
+                    if (watertightJson.contains("\"abortedEarly\":true")) {
+                        abortedEarly = true;
+                    }
                 }
+            } else {
+                skippedSuites.add("watertightFiveScene");
             }
             runPassed =
                     probeOk
@@ -1616,7 +1520,45 @@ public final class ProbeCommand {
                             && compareOk
                             && semanticOk
                             && maxLocalMemBytes == 0L
+                            && maxHotVgpr <= E2aGateThresholds.MAX_HOT_VGPR
                             && !abortedEarly;
+
+            // In-lane automatic escalation: when a scoped profile fails under --auto-escalate,
+            // expand in-place to FULL matrix without rebooting the warm Lane-2 client.
+            if (!runPassed && autoEscalate && isScopedProfile) {
+                err.println(
+                        "[E2A_AUTO_ESCALATE] Scoped profile "
+                                + requestedProfile
+                                + " failed; escalating in-place to FULL Lane-2 matrix");
+                escalatedFrom = requestedProfile;
+                activeProfile = E2aScopeClassifier.DOMAIN_FULL;
+                if (fixedFlightBody.isEmpty()) {
+                    fixedFlightBody =
+                            runFlightLeg(http, livePort, 0.0, 0.0, 0.75, "e2a_fixed_flight");
+                    executedSuites.add("fixedFlight(escalated)");
+                    fixedFlightOk = isProbeOk(fixedFlightBody);
+                }
+                if (randomFlightBody.isEmpty()) {
+                    randomFlightBody =
+                            runFlightLeg(
+                                    http,
+                                    livePort,
+                                    randomYawDeg,
+                                    randomMove[0],
+                                    randomMove[1],
+                                    "e2a_random_flight");
+                    executedSuites.add("randomFlight(escalated)");
+                    randomFlightOk = isProbeOk(randomFlightBody);
+                }
+                SemanticOutcome fullWt =
+                        runWatertightFiveSceneSuite(
+                                http, livePort, liveW, liveH, liveRdChunks, Set.of(), false);
+                executedSuites.add("watertightFiveScene(escalated)");
+                watertightJson = fullWt.json();
+                // Preserves failure from the original scoped anomaly (never turns a failing run
+                // into a false pass on escalation).
+                runPassed = false;
+            }
         } finally {
             if (keepRunning) {
                 teardownVerified = false;
@@ -1668,6 +1610,7 @@ public final class ProbeCommand {
         boolean fullMatrix =
                 !warmIter
                         && !keepRunning
+                        && !isScopedProfile
                         && !skipFlight
                         && runSemantic
                         && !isSceneFiltered
@@ -1678,6 +1621,14 @@ public final class ProbeCommand {
                         && vvlCount == 0
                         && nonce.equals(clientNonce)
                         && pid > 0L;
+        String escalationJson =
+                E2aScopeClassifier.computeEscalationJson(
+                        activeProfile,
+                        finalPassed,
+                        vvlCount,
+                        maxHotVgpr,
+                        maxLocalMemBytes,
+                        !escalatedFrom.isEmpty());
 
         String verdict =
                 "{"
@@ -1685,6 +1636,16 @@ public final class ProbeCommand {
                         + finalPassed
                         + ",\"passed\":"
                         + finalPassed
+                        + ",\"profile\":"
+                        + VoxelCDebugCli.quote(activeProfile)
+                        + ",\"escalatedFrom\":"
+                        + VoxelCDebugCli.quote(escalatedFrom)
+                        + ",\"executedSuites\":"
+                        + CliSupport.quoteStringList(executedSuites)
+                        + ",\"skippedSuites\":"
+                        + CliSupport.quoteStringList(skippedSuites)
+                        + ",\"escalation\":"
+                        + escalationJson
                         + ",\"nonce\":"
                         + VoxelCDebugCli.quote(clientNonce)
                         + ",\"pid\":"
@@ -1782,6 +1743,9 @@ public final class ProbeCommand {
             return 0;
         }
         if (!finalPassed || !validateVerdictJson(nonce, verdict)) {
+            if (escalationJson.contains("\"required\":true")) {
+                err.println("[E2A_ESCALATION] " + escalationJson);
+            }
             err.println(
                     "[E2A_VERDICT_INVALID] Verdict failed gate/nonce/VVL/teardown verification (passed="
                             + finalPassed
@@ -1790,6 +1754,72 @@ public final class ProbeCommand {
             return 1;
         }
         return 0;
+    }
+
+    private static SemanticOutcome runStream1EntityScopedSuite(
+            HttpClient http, int port, int liveW, int liveH, double r0Xz) throws Exception {
+        boolean allOk = true;
+        List<String> entries = new ArrayList<>();
+        try {
+            HttpResponse<String> buildResp =
+                    VoxelCDebugCli.post(
+                            http, port, "/api/automation/testbench", "{\"action\":\"build\"}", 45);
+            boolean built =
+                    buildResp.statusCode() == 200 && !buildResp.body().contains("\"ok\":false");
+            entries.add("\"testbenchBuild\":" + built);
+            allOk &= built;
+            if (built) {
+                for (String bm :
+                        List.of(
+                                "bench_stream1_cutout_lod",
+                                "bench_translucent_layers",
+                                "bench_stream2_dynamic_hand")) {
+                    HttpResponse<String> go =
+                            VoxelCDebugCli.post(
+                                    http,
+                                    port,
+                                    "/api/automation/bookmarks",
+                                    "{\"action\":\"goto\",\"id\":" + VoxelCDebugCli.quote(bm) + "}",
+                                    45);
+                    boolean goOk = go.statusCode() == 200 && !go.body().contains("\"ok\":false");
+                    String cmp =
+                            goOk
+                                    ? VoxelCDebugCli.post(
+                                                    http,
+                                                    port,
+                                                    "/api/capture/run",
+                                                    "{\"mode\":\"compare\",\"oracle\":\"vanilla\",\"label\":"
+                                                            + VoxelCDebugCli.quote("e2a_" + bm)
+                                                            + ",\"name\":"
+                                                            + VoxelCDebugCli.quote("e2a_" + bm)
+                                                            + ",\"autoXRay\":false}",
+                                                    65)
+                                            .body()
+                                    : "";
+                    boolean cmpOk = goOk && !cmp.isEmpty() && !cmp.contains("\"ok\":false");
+                    entries.add(VoxelCDebugCli.quote(bm) + ":" + cmpOk);
+                    allOk &= cmpOk;
+                }
+            }
+        } finally {
+            try {
+                VoxelCDebugCli.post(http, port, "/api/automation/rollback", "{}", 45);
+            } catch (Exception _) {
+                // Best-effort rollback cleanup
+            }
+        }
+        SemanticOutcome b2 = VisualOracleProbes.runB2CanopyProbe(http, port, liveW, liveH, r0Xz);
+        SemanticOutcome b3 = VisualOracleProbes.runB3StainedGlassProbe(http, port, liveW, liveH);
+        entries.add("\"B2\":" + b2.passed());
+        entries.add("\"B3\":" + b3.passed());
+        allOk &= b2.passed() && b3.passed();
+        return new SemanticOutcome(
+                allOk,
+                "{\"id\":\"STREAM1_ENTITY_SCOPED\",\"passed\":"
+                        + allOk
+                        + ",\"checks\":{"
+                        + String.join(",", entries)
+                        + "}}");
     }
 
     private static boolean isProbeOk(String body) {

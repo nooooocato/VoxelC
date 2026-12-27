@@ -295,15 +295,19 @@ final class VclodFine1mDowngrader {
         if (actualCrc != header.crc32()) {
             return false;
         }
-        VclodV5Codec.decodeRawPageIntoOffHeap(
-                decomp,
-                0,
-                header.rawLen(),
-                header.entryCount(),
-                VclodCodec.IDENTITY_ID_RESOLVER,
-                null,
-                decoded,
-                false);
+        try {
+            VclodV5Codec.decodeRawPageIntoOffHeap(
+                    decomp,
+                    0,
+                    header.rawLen(),
+                    header.entryCount(),
+                    VclodCodec.IDENTITY_ID_RESOLVER,
+                    null,
+                    decoded,
+                    false);
+        } catch (IllegalArgumentException _) {
+            return false;
+        }
         int count = decoded.decodedEntryCount();
         for (int i = 0; i < count; i++) {
             if (decoded.entryFine1m(i)) {

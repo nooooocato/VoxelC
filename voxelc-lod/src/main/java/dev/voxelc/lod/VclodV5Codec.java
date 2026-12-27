@@ -1261,10 +1261,12 @@ public final class VclodV5Codec {
         List<byte[]> filteredSidecars = new ArrayList<>(nodes.size());
         long nodesBytes = 0L;
         long sidecarBytesTotal = 0L;
+        int totalVoxelQuads = 0;
 
         for (PageNodeEntry node : nodes) {
             int[] localPal = node.localBiomePalette();
             int[] srcV = node.packedVoxelQuads();
+            totalVoxelQuads += srcV.length >>> 1;
             boolean[] floraSplatSlot = new boolean[Math.max(1, localPal.length)];
             for (int i = 0; i + 1 < srcV.length; i += 2) {
                 int w1 = srcV[i + 1];
@@ -1342,6 +1344,7 @@ public final class VclodV5Codec {
             sidecarBytesTotal = degradedTotal;
         }
         nodesBytes += sidecarBytesTotal;
+        VclodPaletteIntegrityGuard.validateEncodedVoxelPalette(matPalette.size(), totalVoxelQuads);
 
         byte[][] encodedKeys = new byte[matPalette.size()][];
         long headerAndPalBytes = 4L + 4L + (long) sharedBiome.count() * 4L;
@@ -1438,7 +1441,9 @@ public final class VclodV5Codec {
         VclodCodec.MaterialIdResolver resolver =
                 idResolver != null ? idResolver : VclodCodec.IDENTITY_ID_RESOLVER;
         ByteBuffer buf = rawBuf.slice(rawOffset, rawLen).order(ByteOrder.LITTLE_ENDIAN);
-        int[] liveMats = readMaterialPalette(buf, resolver);
+        int[] liveMats =
+                VclodPaletteIntegrityGuard.readMaterialPalette(
+                        buf, resolver, MAX_PAGE_PALETTE_ENTRIES);
         int biomeCount = buf.getInt();
         if (biomeCount <= 0 || biomeCount > BiomePaletteInterner.MAX_ENTRIES) {
             throw new IllegalArgumentException(
@@ -1473,6 +1478,7 @@ public final class VclodV5Codec {
             int mcCount = buf.getShort() & 0xFFFF;
             int deltaXzU8 = buf.get() & 0xFF;
             int deltaYU8 = buf.get() & 0xFF;
+            VclodPaletteIntegrityGuard.validateDecodedVoxelPalette(liveMats.length, vqCount);
             long neededBytes =
                     (long) vqCount * QuadData.BYTE_SIZE + (long) mcCount * MacroCard16.BYTE_SIZE;
             if (neededBytes > buf.remaining()) {
@@ -1660,6 +1666,7 @@ public final class VclodV5Codec {
                 int deltaXzU8 = rawBuf.get(pos + 22) & 0xFF;
                 int deltaYU8 = rawBuf.get(pos + 23) & 0xFF;
                 pos += NODE_HEADER_BYTES;
+                VclodPaletteIntegrityGuard.validateDecodedVoxelPalette(palCount, vqCount);
                 if ((long) pos
                                 + (long) vqCount * QuadData.BYTE_SIZE
                                 + (long) mcCount * MacroCard16.BYTE_SIZE
@@ -1960,8 +1967,8 @@ public final class VclodV5Codec {
             return 0;
         }
         VclodCodec.MaterialKey mk = lookup.keyForMaterialId(matId);
-        if (mk == null) {
-            mk = VclodCodec.MaterialKey.SENTINEL;
+        if (mk == null || mk.spriteKey().isEmpty()) {
+            return 0;
         }
         Integer existing = indexMap.get(mk);
         if (existing != null) {
@@ -1974,34 +1981,5 @@ public final class VclodV5Codec {
         palette.add(mk);
         indexMap.put(mk, idx);
         return idx;
-    }
-
-    private static int[] readMaterialPalette(
-            ByteBuffer buf, VclodCodec.MaterialIdResolver resolver) {
-        int palCount = buf.getInt();
-        if (palCount <= 0 || palCount > MAX_PAGE_PALETTE_ENTRIES) {
-            throw new IllegalArgumentException(
-                    "Invalid .vclod v5 material palette count: " + palCount);
-        }
-        int[] liveMats = new int[palCount];
-        for (int p = 0; p < palCount; p++) {
-            int strLen = buf.getShort() & 0xFFFF;
-            byte[] strBytes = new byte[strLen];
-            buf.get(strBytes);
-            byte role = buf.get();
-            if (p == 0 && strLen == 0) {
-                liveMats[0] = 0;
-            } else {
-                int resolved =
-                        resolver.resolveMaterialId(
-                                new VclodCodec.MaterialKey(
-                                        new String(strBytes, StandardCharsets.UTF_8), role));
-                if (resolved < 0 || resolved > 0xFFFF) {
-                    throw new IllegalArgumentException("Unresolved .vclod v5 MaterialKey");
-                }
-                liveMats[p] = resolved;
-            }
-        }
-        return liveMats;
     }
 }

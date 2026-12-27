@@ -697,11 +697,6 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         return compLen;
     }
 
-    /**
-     * Thread-safe parallel CPU-only encoder producing a {@link PreEncodedPage} (28 B v5 header +
-     * LZ4-fast compressed payload) completely outside {@code ioOwnerLock}. Returns {@code null} if
-     * the current indexed page already has identical CRC32, entry count, and epoch/policy hashes.
-     */
     public PreEncodedPage preEncodePage(
             int lodLevel,
             int pageX,
@@ -784,14 +779,6 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 page.containsFine1m());
     }
 
-    /**
-     * Appends a pre-encoded {@code 28 B v5 header + LZ4 compressed payload} produced by the
-     * isolated child-JVM {@code .mca} baker directly into the active single-writer mapped segment
-     * (zero re-compression, zero Windows {@code ERROR_USER_MAPPED_FILE}).
-     *
-     * @return compressed payload bytes appended, or {@code 0} if rejected by geometry epoch / store
-     *     closed
-     */
     public int appendPreEncodedPage(
             int lodLevel, int pageX, int pageZ, byte[] v5HeaderAndCompressedPayload)
             throws IOException {
@@ -1018,15 +1005,20 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             out.set(VclodV5Codec.HeaderStatus.INVALID_HEADER, 0, 0, 0, 0);
             return DECODE_REMOVE_BAD_INDEX;
         }
-        VclodV5Codec.decodeRawPageIntoOffHeap(
-                decompBuf,
-                0,
-                actualRaw,
-                header.entryCount(),
-                idResolver,
-                uvLookup,
-                decoded,
-                expandGeneralQuads);
+        try {
+            VclodV5Codec.decodeRawPageIntoOffHeap(
+                    decompBuf,
+                    0,
+                    actualRaw,
+                    header.entryCount(),
+                    idResolver,
+                    uvLookup,
+                    decoded,
+                    expandGeneralQuads);
+        } catch (IllegalArgumentException _) {
+            out.set(VclodV5Codec.HeaderStatus.INVALID_HEADER, 0, 0, 0, 0);
+            return DECODE_REMOVE_BAD_INDEX;
+        }
         out.set(
                 header.status(),
                 decoded.decodedEntryCount(),
@@ -1092,11 +1084,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                         expectedOpticalPolicyHash,
                         header);
                 if (header.status() == VclodV5Codec.HeaderStatus.HARD_DROP_GEOMETRY_EPOCH) {
-                    if (indexRemoveIfMatchLocked(pageKey, loc)
-                            && lodLevel == 1
-                            && onQuadrantEvicted != null) {
-                        onQuadrantEvicted.accept(pageKey);
-                    }
+                    evictBadLocationLocked(pageKey, lodLevel, loc);
                     totalPagesHardDropped.incrementAndGet();
                     out.set(header.status(), 0, 0, 0, 0);
                     return false;
@@ -1128,24 +1116,25 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                         VclodV5Codec.computeCrc32(
                                 decompressedRawScratch, 0, actualRaw, decoded.reusableCrc32());
                 if (actualCrc != header.crc32()) {
-                    if (indexRemoveIfMatchLocked(pageKey, loc)
-                            && lodLevel == 1
-                            && onQuadrantEvicted != null) {
-                        onQuadrantEvicted.accept(pageKey);
-                    }
+                    evictBadLocationLocked(pageKey, lodLevel, loc);
                     out.set(VclodV5Codec.HeaderStatus.INVALID_HEADER, 0, 0, 0, 0);
                     return false;
                 }
-
-                VclodV5Codec.decodeRawPageIntoOffHeap(
-                        decompressedRawScratch,
-                        0,
-                        actualRaw,
-                        header.entryCount(),
-                        idResolver,
-                        uvLookup,
-                        decoded,
-                        expandGeneralQuads);
+                try {
+                    VclodV5Codec.decodeRawPageIntoOffHeap(
+                            decompressedRawScratch,
+                            0,
+                            actualRaw,
+                            header.entryCount(),
+                            idResolver,
+                            uvLookup,
+                            decoded,
+                            expandGeneralQuads);
+                } catch (IllegalArgumentException _) {
+                    evictBadLocationLocked(pageKey, lodLevel, loc);
+                    out.set(VclodV5Codec.HeaderStatus.INVALID_HEADER, 0, 0, 0, 0);
+                    return false;
+                }
                 if (lodLevel == 1) {
                     static1mLru.touch(pageKey);
                 }
@@ -2167,6 +2156,12 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 seg.deleteOnClose,
                 seg.skipTruncateOnClose)) {
             totalSegmentsDeleted.incrementAndGet();
+        }
+    }
+
+    private void evictBadLocationLocked(long pageKey, int lodLevel, PageLocation loc) {
+        if (indexRemoveIfMatchLocked(pageKey, loc) && lodLevel == 1 && onQuadrantEvicted != null) {
+            onQuadrantEvicted.accept(pageKey);
         }
     }
 

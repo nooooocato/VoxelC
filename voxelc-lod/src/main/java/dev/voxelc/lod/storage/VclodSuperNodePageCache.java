@@ -313,7 +313,12 @@ public final class VclodSuperNodePageCache {
             VclodPyramidDiskStore.ReaderScratch scratch,
             MacroVoxelDownsampler.MaterialUvLookup uvLookup,
             long uvEpoch) {
-        if (scope == null || store == null || scratch == null || lodLevel < 2 || lodLevel > 4) {
+        if (scope == null
+                || store == null
+                || scratch == null
+                || !scope.isPaletteAdapterPermitted()
+                || lodLevel < 2
+                || lodLevel > 4) {
             return;
         }
         long pageKey = VclodV5Codec.packPageKey(lodLevel, pageX, pageZ);
@@ -356,7 +361,12 @@ public final class VclodSuperNodePageCache {
             long uvEpoch,
             int camChunkX,
             int camChunkZ) {
-        if (scope == null || store == null || scratch == null || lodLevel < 2 || lodLevel > 4) {
+        if (scope == null
+                || store == null
+                || scratch == null
+                || !scope.isPaletteAdapterPermitted()
+                || lodLevel < 2
+                || lodLevel > 4) {
             return CachedSuperNodePage.EMPTY;
         }
         long pageKey = VclodV5Codec.packPageKey(lodLevel, pageX, pageZ);

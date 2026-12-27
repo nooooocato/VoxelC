@@ -4,7 +4,12 @@ import dev.voxelc.lod.MacroVoxelDownsampler;
 import dev.voxelc.lod.PrimitiveLongObjectMap;
 import dev.voxelc.lod.PyramidPageRecord;
 import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.lod.VclodPaletteIntegrityGuard;
+import dev.voxelc.lod.VclodV5Codec;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -22,6 +27,7 @@ final class VclodRegionScopeState {
     volatile long resourcePackHash;
     volatile VclodCodec.MaterialKeyLookup keyLookup;
     volatile VclodCodec.MaterialIdResolver idResolver;
+    volatile boolean requireMaterialPaletteAdapter;
     volatile VclodPyramidDiskStore pyramidStore;
     volatile MacroVoxelDownsampler.MaterialUvLookup materialUvLookup;
     volatile long materialUvEpoch;
@@ -40,11 +46,106 @@ final class VclodRegionScopeState {
             long resourcePackHash,
             VclodCodec.MaterialKeyLookup keyLookup,
             VclodCodec.MaterialIdResolver idResolver) {
+        this(scopeId, cacheDir, resourcePackHash, keyLookup, idResolver, false);
+    }
+
+    VclodRegionScopeState(
+            String scopeId,
+            Path cacheDir,
+            long resourcePackHash,
+            VclodCodec.MaterialKeyLookup keyLookup,
+            VclodCodec.MaterialIdResolver idResolver,
+            boolean requireMaterialPaletteAdapter) {
         this.scopeId = scopeId;
         this.cacheDir = cacheDir;
         this.resourcePackHash = resourcePackHash;
         this.keyLookup = keyLookup;
         this.idResolver = idResolver;
+        this.requireMaterialPaletteAdapter = requireMaterialPaletteAdapter;
+    }
+
+    boolean isPaletteAdapterPermitted() {
+        return VclodPaletteIntegrityGuard.isPaletteAdapterPermitted(
+                requireMaterialPaletteAdapter, resourcePackHash, keyLookup, idResolver);
+    }
+
+    void clearRamAndSuperNodes() {
+        pages.clear();
+        superNodePages.clear();
+        superNodeCacheBytes.set(0L);
+        superNodeLoadsInFlight.clear();
+    }
+
+    int countNonBackpressureDirtyQuadrants() {
+        int count = 0;
+        for (PyramidPageRecord p : dirtyPages.values()) {
+            if (!p.backpressureQueued) {
+                count += p.dirtyQuadrantCount();
+            }
+        }
+        return count;
+    }
+
+    long[] collectKnownPageCoords(boolean includeRamOrDirty) {
+        List<PyramidPageRecord> allPages = pages.values();
+        long[] buf = new long[allPages.size()];
+        int count = 0;
+        for (int i = 0; i < allPages.size(); i++) {
+            PyramidPageRecord page = allPages.get(i);
+            if (page.hasAnyPersistedPage()
+                    || (includeRamOrDirty
+                            && (page.ramQuadrantMask != 0 || page.dirtyQuadrantMask != 0))) {
+                buf[count++] = page.pageCoordKey;
+            }
+        }
+        return count == buf.length ? buf : Arrays.copyOf(buf, count);
+    }
+
+    List<VclodV5Codec.PageBeacon> collectRawActiveBeacons(int maxBeacons) {
+        List<VclodV5Codec.PageBeacon> raw = new ArrayList<>(Math.min(maxBeacons * 2, 128));
+        for (VclodSuperNodePageCache.CachedSuperNodePage page : superNodePages.values()) {
+            if (page != null && !page.beacons().isEmpty()) {
+                raw.addAll(page.beacons());
+            }
+        }
+        for (PyramidPageRecord rec : pages.values()) {
+            List<VclodV5Codec.PageBeacon> pb = rec.collectPageBeacons();
+            if (!pb.isEmpty()) {
+                raw.addAll(pb);
+            }
+        }
+        return raw;
+    }
+
+    static String worldFamilyKey(String sanitizedScopeId) {
+        if (sanitizedScopeId == null || sanitizedScopeId.isEmpty()) {
+            return "";
+        }
+        int sep = sanitizedScopeId.lastIndexOf("__");
+        return sep >= 0 ? sanitizedScopeId.substring(0, sep) : sanitizedScopeId;
+    }
+
+    static String sanitizeScopeId(String rawScope) {
+        if (rawScope == null || rawScope.isBlank()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(rawScope.length());
+        for (int i = 0; i < rawScope.length(); i++) {
+            char c = rawScope.charAt(i);
+            if (Character.isLetterOrDigit(c) || c == '-' || c == '_' || c == '.') {
+                sb.append(c);
+            } else {
+                sb.append('_');
+            }
+        }
+        String out = sb.toString();
+        while (out.contains("..")) {
+            out = out.replace("..", "_");
+        }
+        if (out.equals(".") || out.isEmpty()) {
+            return "";
+        }
+        return out.length() > 96 ? out.substring(0, 96) : out;
     }
 
     PyramidPageRecord getPage(int pageX, int pageZ) {

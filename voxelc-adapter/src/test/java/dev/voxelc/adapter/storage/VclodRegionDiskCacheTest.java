@@ -688,6 +688,9 @@ final class VclodRegionDiskCacheTest {
         long key0 = PackedNodeKey.packLod0(1, 4, 2); // region (0, 0)
         long key1 = PackedNodeKey.packLod0(2, 4, 2); // region (0, 0)
         int[] quads = new int[256];
+        for (int i = 1; i < quads.length; i += 2) {
+            quads[i] = 1;
+        }
         int[] pal = {0xFFFFFFFF};
         long t0 = 1_000_000_000L;
 

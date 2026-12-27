@@ -204,6 +204,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         this.telemetryState = new PipelineTelemetryState(nanoTimeSupplier.getAsLong());
         this.vclodDiskCache =
                 new VclodRegionDiskCache(resolveVclodCacheDir(), Lz4BlockCompressor.fast());
+        this.vclodDiskCache.setRequireMaterialPaletteAdapter(true);
         this.stage1Coordinator =
                 new WorldStreamingStage1Coordinator(
                         this.controller,

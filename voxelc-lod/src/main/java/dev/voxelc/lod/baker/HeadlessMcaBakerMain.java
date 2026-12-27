@@ -7,6 +7,7 @@ import dev.voxelc.lod.PyramidPageRecord;
 import dev.voxelc.lod.ThinShellStructureDetector;
 import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.lod.VclodInboxBatchCodec;
+import dev.voxelc.lod.VclodPaletteIntegrityGuard;
 import dev.voxelc.lod.VclodQuadrantFraming;
 import dev.voxelc.lod.VclodV5Codec;
 import dev.voxelc.lod.storage.BlockCompressor;
@@ -193,6 +194,7 @@ public final class HeadlessMcaBakerMain {
         Long expectedModHash = cfg.expectedModsetHash() != 0L ? cfg.expectedModsetHash() : null;
         BakeDictionaryCodec.BakedDictionary dict =
                 BakeDictionaryCodec.decode(dictBytes, expectedModHash);
+        VclodPaletteIntegrityGuard.requireValidBakeDictionary(dict);
         int effectiveEpoch = cfg.geometryEpoch() > 0 ? cfg.geometryEpoch() : dict.geometryEpoch();
 
         Set<String> alreadyBaked = loadCheckpoint(cfg.checkpointFile());

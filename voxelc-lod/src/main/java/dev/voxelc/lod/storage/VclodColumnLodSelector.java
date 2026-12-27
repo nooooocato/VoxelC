@@ -1,9 +1,13 @@
 package dev.voxelc.lod.storage;
 
+import dev.voxelc.lod.PyramidPageRecord;
 import dev.voxelc.lod.PyramidPageRecord.QuadrantData;
 import dev.voxelc.lod.PyramidPageRecord.SectionLodKey;
 import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.lod.VolumetricSidecar;
 import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.QuadData;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -100,5 +104,108 @@ final class VclodColumnLodSelector {
     static int lodDistanceScore(int lod, int preferredLod) {
         int diff = Math.abs(lod - preferredLod) * 2;
         return lod >= preferredLod ? diff : (diff + 1);
+    }
+
+    static boolean isCleanWarmColumnUnchanged(
+            PyramidPageRecord page,
+            int qIdx,
+            int chunkX,
+            int chunkZ,
+            int minSecY,
+            int maxSecY,
+            List<VclodCodec.RegionEntry> occupiedEntries) {
+        QuadrantData qd = page.quadrant(qIdx);
+        if (qd.dirty || !qd.hasPreExistingDiskData || !qd.hasColumnLod1Data(chunkX, chunkZ)) {
+            return false;
+        }
+        long colKey = PackedNodeKey.columnKey(0, chunkX, chunkZ);
+        Map<SectionLodKey, VclodCodec.RegionEntry> existingCol = qd.byColumn.get(colKey);
+        if (existingCol == null) {
+            return false;
+        }
+        int newNonTombstone = 0;
+        if (occupiedEntries != null) {
+            for (int i = 0, n = occupiedEntries.size(); i < n; i++) {
+                VclodCodec.RegionEntry e = occupiedEntries.get(i);
+                if (e == null || e.isTombstone()) {
+                    continue;
+                }
+                int sy = PackedNodeKey.ny(e.sectionKey());
+                if (sy < minSecY || sy > maxSecY) {
+                    return false;
+                }
+                VclodCodec.RegionEntry cur =
+                        qd.findFast(PackedNodeKey.stripTier(e.sectionKey()), e.lodLevel());
+                if (cur == null || !entriesSemanticallyEqual(cur, e)) {
+                    return false;
+                }
+                newNonTombstone++;
+            }
+        }
+        int existingNonTombstone = 0;
+        for (VclodCodec.RegionEntry cur : existingCol.values()) {
+            if (cur != null && (cur.lodLevel() & 0xFF) == 1 && !cur.isTombstone()) {
+                int sy = PackedNodeKey.ny(cur.sectionKey());
+                if (sy >= minSecY && sy <= maxSecY) {
+                    existingNonTombstone++;
+                }
+            }
+        }
+        return existingNonTombstone == newNonTombstone;
+    }
+
+    /**
+     * Compares two {@link VclodCodec.RegionEntry} records accounting for page-wide {@code
+     * sharedPalette} biome index remapping on disk-decoded warm entries vs local 2-entry palettes
+     * from live extraction.
+     */
+    static boolean entriesSemanticallyEqual(VclodCodec.RegionEntry a, VclodCodec.RegionEntry b) {
+        if (a == b) {
+            return true;
+        }
+        if (a == null || b == null) {
+            return false;
+        }
+        if (a.contentEquals(b)) {
+            return true;
+        }
+        if (a.sectionKey() != b.sectionKey()
+                || a.lodLevel() != b.lodLevel()
+                || a.visibilityMask() != b.visibilityMask()
+                || a.uniformLight() != b.uniformLight()
+                || a.octantFullOpaque8() != b.octantFullOpaque8()
+                || a.fine1m() != b.fine1m()
+                || !Arrays.equals(a.macroCards16(), b.macroCards16())
+                || !VolumetricSidecar.contentEquals(a.volumetricSidecar(), b.volumetricSidecar())) {
+            return false;
+        }
+        int[] qa = a.packedVoxelQuads();
+        int[] qb = b.packedVoxelQuads();
+        if (qa.length != qb.length) {
+            return false;
+        }
+        int[] palA = a.biomePalette();
+        int[] palB = b.biomePalette();
+        for (int i = 0; i < qa.length; i += 2) {
+            int w0a = qa[i];
+            if (w0a != qb[i]) {
+                return false;
+            }
+            int w1a = qa[i + 1];
+            int w1b = qb[i + 1];
+            if ((w1a & 0x00FF_FFFF) != (w1b & 0x00FF_FFFF)) {
+                return false;
+            }
+            if ((w0a & QuadData.FLAG_BIOME_TINT) != 0) {
+                int idxA = w1a >>> 24;
+                int idxB = w1b >>> 24;
+                int argbA = (palA != null && idxA < palA.length) ? palA[idxA] : 0xFFFFFFFF;
+                int argbB = (palB != null && idxB < palB.length) ? palB[idxB] : 0xFFFFFFFF;
+                if (argbA != argbB) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 }

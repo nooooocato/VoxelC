@@ -6,6 +6,7 @@ import dev.voxelc.lod.PyramidPageRecord;
 import dev.voxelc.lod.PyramidPageRecord.QuadrantData;
 import dev.voxelc.lod.PyramidPageRecord.SectionLodKey;
 import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.lod.VclodPaletteIntegrityGuard;
 import dev.voxelc.lod.VclodQuadrantFraming;
 import dev.voxelc.lod.VclodV5Codec;
 import dev.voxelc.schema.layout.PackedNodeKey;
@@ -166,7 +167,11 @@ final class VclodPyramidPageDecoder {
             long uvEpoch,
             int camChunkX,
             int camChunkZ) {
-        if (closing.get() || scope == null || lodLevel < 2 || lodLevel > 4) {
+        if (closing.get()
+                || scope == null
+                || !scope.isPaletteAdapterPermitted()
+                || lodLevel < 2
+                || lodLevel > 4) {
             return VclodSuperNodePageCache.CachedSuperNodePage.EMPTY;
         }
         VclodPyramidDiskStore store = resolveStore(scope);
@@ -228,6 +233,9 @@ final class VclodPyramidPageDecoder {
             int pageZ,
             int initialCapacity) {
         Map<Long, VclodV5Codec.PageNodeEntry> out = new LinkedHashMap<>(initialCapacity);
+        if (scope == null || !scope.isPaletteAdapterPermitted()) {
+            return out;
+        }
         VclodPyramidDiskStore.ReaderScratch scratch = readerScratch.get();
         if (store.loadPageConcurrent(lodLevel, pageX, pageZ, scope.idResolver, null, false, scratch)
                 && scratch.outcome().hit()) {
@@ -239,7 +247,7 @@ final class VclodPyramidPageDecoder {
     /** Atomically decodes an on-disk {@code 256 m} page once into {@link PyramidPageRecord}. */
     void loadPageIntoRam(
             VclodRegionScopeState scope, PyramidPageRecord page, boolean fullMultiLod) {
-        if (closing.get() || scope == null || page == null) {
+        if (closing.get() || scope == null || page == null || !scope.isPaletteAdapterPermitted()) {
             return;
         }
         if (fullMultiLod ? page.fullLoadedFromDisk : page.lod1LoadedFromDisk) {
@@ -288,6 +296,9 @@ final class VclodPyramidPageDecoder {
             int pageX,
             int pageZ,
             List<VclodV5Codec.PageBeacon> outBeacons) {
+        if (scope == null || !scope.isPaletteAdapterPermitted()) {
+            return List.of();
+        }
         List<VclodV5Codec.PageNodeEntry> all = new ArrayList<>();
         VclodPyramidDiskStore.ReaderScratch scratch = readerScratch.get();
         for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
@@ -317,7 +328,7 @@ final class VclodPyramidPageDecoder {
      */
     List<VclodCodec.RegionEntry> readRegionEntriesDirect(
             VclodRegionScopeState scope, int regionX, int regionZ) {
-        if (closing.get() || scope == null) {
+        if (closing.get() || scope == null || !scope.isPaletteAdapterPermitted()) {
             return List.of();
         }
         VclodPyramidDiskStore store = resolveStore(scope);
@@ -453,6 +464,9 @@ final class VclodPyramidPageDecoder {
             int vOff = scratch.entryVoxelByteOffset(i);
             for (int q = 0; q < vq.length; q++) {
                 vq[q] = vqBuf.getInt(vOff + q * Integer.BYTES);
+            }
+            if (VclodPaletteIntegrityGuard.isAllZeroMaterialVoxelNode(vq)) {
+                continue;
             }
             int[] mc4 = new int[mcCount * MacroCard16.INT_STRIDE];
             int mcOff = scratch.entryMacroCardByteOffset(i);

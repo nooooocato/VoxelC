@@ -929,6 +929,9 @@ final class ClientFramePipelineAndContextTest {
                         new TerrainCoordinator(),
                         StubShaderCompilerBackend::new,
                         System::nanoTime)) {
+            assertTrue(
+                    pipeline.vclodDiskCache().isRequireMaterialPaletteAdapter(),
+                    "ClientFramePipeline init must enable strict production palette-adapter gate on VclodRegionDiskCache");
             assertEquals(
                     512L * 1024L * 1024L,
                     pipeline.vclodDiskCache().fine1mBudgetBytes(),

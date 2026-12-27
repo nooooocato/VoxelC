@@ -480,6 +480,90 @@ final class FreeCamFrozenAnchorAndFrontierAuditTest {
         }
     }
 
+    @Test
+    void freeCamFrozenInstantWaivesInFlightInsideRdMacroHandoffButSettledEnforcesZero(
+            @TempDir Path outDir) throws Exception {
+        String inFlightMacroJson =
+                "{\"ok\":true,\"passed\":false,\"interiorSkyHolePixelCount\":0,"
+                        + "\"seamMoatSkyPixelCount\":0,\"insideRdMacroPixelCount\":0,"
+                        + "\"transitionBand\":{\"missingColumns\":0,\"inFrustumMissingColumns\":0,"
+                        + "\"unbakedMoatColumns\":0,\"vanillaUnloadedOrUngeneratedColumns\":0,"
+                        + "\"insideRdVramMacroColumns\":1},"
+                        + "\"lodIntegrity\":{\"lodRingMismatchSlotCount\":0,"
+                        + "\"outsideRdStaleLod0SlotCount\":0,\"mixedLodColumnCount\":0}}";
+        String cleanSettledJson =
+                "{\"ok\":true,\"passed\":true,\"interiorSkyHolePixelCount\":0,"
+                        + "\"seamMoatSkyPixelCount\":0,\"insideRdMacroPixelCount\":0,"
+                        + "\"transitionBand\":{\"missingColumns\":0,\"inFrustumMissingColumns\":0,"
+                        + "\"unbakedMoatColumns\":0,\"vanillaUnloadedOrUngeneratedColumns\":0,"
+                        + "\"insideRdVramMacroColumns\":0},"
+                        + "\"lodIntegrity\":{\"lodRingMismatchSlotCount\":0,"
+                        + "\"outsideRdStaleLod0SlotCount\":0,\"mixedLodColumnCount\":0}}";
+        try (HttpClient http =
+                        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+                MiniFreeCamServer srv = new MiniFreeCamServer(outDir)) {
+            srv.auditJson.set(inFlightMacroJson);
+            srv.settledAuditJson.set(cleanSettledJson);
+            int passRc =
+                    (int)
+                            handleFreeCamExploreMethod.invoke(
+                                    null,
+                                    http,
+                                    srv.port(),
+                                    List.of(
+                                            "--seed",
+                                            "42",
+                                            "--stops",
+                                            "1",
+                                            "--flight-sec",
+                                            "1",
+                                            "--out-dir",
+                                            outDir.resolve("frozen_handoff_ok").toString()),
+                                    new PrintStream(
+                                            new ByteArrayOutputStream(),
+                                            true,
+                                            StandardCharsets.UTF_8),
+                                    new PrintStream(
+                                            new ByteArrayOutputStream(),
+                                            true,
+                                            StandardCharsets.UTF_8));
+            assertEquals(
+                    0,
+                    passRc,
+                    "Frozen instant must waive transient in-flight insideRdVramMacroCols when"
+                            + " settled readback clears to 0");
+
+            srv.settledAuditJson.set(inFlightMacroJson);
+            int failSettledRc =
+                    (int)
+                            handleFreeCamExploreMethod.invoke(
+                                    null,
+                                    http,
+                                    srv.port(),
+                                    List.of(
+                                            "--seed",
+                                            "42",
+                                            "--stops",
+                                            "1",
+                                            "--flight-sec",
+                                            "1",
+                                            "--out-dir",
+                                            outDir.resolve("settled_handoff_fail").toString()),
+                                    new PrintStream(
+                                            new ByteArrayOutputStream(),
+                                            true,
+                                            StandardCharsets.UTF_8),
+                                    new PrintStream(
+                                            new ByteArrayOutputStream(),
+                                            true,
+                                            StandardCharsets.UTF_8));
+            assertEquals(
+                    1,
+                    failSettledRc,
+                    "Settled readback MUST still fail when insideRdVramMacroCols remains > 0");
+        }
+    }
+
     private static byte[] buildUFrame(
             int w, int h, double yawDeg, double pitchDeg, double fovDeg, int activeSlots) {
         double yawRad = Math.toRadians(yawDeg);
@@ -666,6 +750,7 @@ final class FreeCamFrozenAnchorAndFrontierAuditTest {
     private static final class MiniFreeCamServer implements AutoCloseable {
         private final HttpServer server;
         final AtomicReference<String> auditJson = new AtomicReference<>("{}");
+        final AtomicReference<String> settledAuditJson = new AtomicReference<>();
         private volatile double poseX = 50000.0;
         private volatile double poseZ = 50000.0;
 
@@ -696,7 +781,21 @@ final class FreeCamFrozenAnchorAndFrontierAuditTest {
                     "/api/control/freeze", ex -> reply(ex, "{\"ok\":true,\"frozen\":true}"));
             server.createContext(
                     "/api/control/freecam", ex -> reply(ex, "{\"ok\":true,\"enabled\":true}"));
-            server.createContext("/api/inspect/frame-audit", ex -> reply(ex, auditJson.get()));
+            server.createContext(
+                    "/api/inspect/frame-audit",
+                    ex -> {
+                        String reqBody =
+                                new String(
+                                        ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                        String settled = settledAuditJson.get();
+                        String resp =
+                                (settled != null
+                                                && reqBody.contains(
+                                                        "\"activeFlightHandoff\":false"))
+                                        ? settled
+                                        : auditJson.get();
+                        reply(ex, resp);
+                    });
             server.createContext(
                     "/api/capture/run",
                     ex -> {

@@ -451,10 +451,10 @@ final class FreeCamExplorerCommand {
             if (audit.mixedLodCols() > 0) {
                 reasons.add("mixedLodCols=" + audit.mixedLodCols());
             }
-            if (audit.insideRdMacroPx() > 0) {
+            if (!frozenInstant && audit.insideRdMacroPx() > 0) {
                 reasons.add("insideRdMacroPx=" + audit.insideRdMacroPx());
             }
-            if (audit.insideRdVramMacroCols() > 0) {
+            if (!frozenInstant && audit.insideRdVramMacroCols() > 0) {
                 reasons.add("insideRdVramMacroCols=" + audit.insideRdVramMacroCols());
             }
             if (!frozenInstant && audit.staleLod0Slots() > 0) {
@@ -467,7 +467,11 @@ final class FreeCamExplorerCommand {
                 reasons.add("insideRdEvictedSections=" + audit.insideRdEvictedSections());
             }
             boolean onlyTransientLag =
-                    frozenInstant && (audit.ringMisSlots() > 0 || audit.staleLod0Slots() > 0);
+                    frozenInstant
+                            && (audit.ringMisSlots() > 0
+                                    || audit.staleLod0Slots() > 0
+                                    || audit.insideRdVramMacroCols() > 0
+                                    || audit.insideRdMacroPx() > 0);
             if (audit.failed() && reasons.isEmpty() && !onlyTransientLag) {
                 reasons.add("raw_frame_audit_failed");
             }

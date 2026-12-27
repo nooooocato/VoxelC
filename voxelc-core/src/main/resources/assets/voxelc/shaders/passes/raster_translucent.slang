@@ -459,9 +459,13 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     let rayThickness = (bgDepth <= 1.0e-6)
                         ? 32.0
                         : clamp(waterRayDist * (waterRevZ / max(bgDepth, 1.0e-6) - 1.0), 0.0, 32.0);
-                    let waterTransmit = exp(-0.16 * rayThickness);
-                    // Distance-independent radiative transfer with exact fog-commuting deep-body in-scatter
-                    // matching blit_voxel.slang's 0.30 deep-body scatter across L0 <-> L1 at every angle and fog level.
+                    // Preserve Vanilla-transparent src-over seabed/kelp visibility and natural
+                    // midnight darkening across near/mid LOD 0 (<= 0.65 * R_live), then smoothly
+                    // converge into blit_voxel.slang's 0.30 deep-body opaque macro model across
+                    // [0.65 * R_live, 0.96 * R_live] so L0 <-> L1 ocean seams stay continuous.
+                    let rLive = max(decodeFrameLiveLod0Radius(uFrame), 32.0);
+                    let lodWaterBlend = smoothstep(0.65 * rLive, 0.96 * rLive, waterHorizDist);
+                    let waterTransmit = lerp(1.0, exp(-0.16 * rayThickness), lodWaterBlend);
                     let deepBodyRgb = 0.30 * src.rgb + (0.70 * fogW) * uShading.fogColor.rgb;
                     let underwaterRgb = lerp(deepBodyRgb, accum.rgb, waterTransmit);
                     accum = float4(

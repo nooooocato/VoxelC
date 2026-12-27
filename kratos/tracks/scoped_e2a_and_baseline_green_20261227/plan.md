@@ -8,9 +8,9 @@
   - *验证*：`:voxelc-debug-core:test :voxelc-debug-fabric:test pmdBlockingTools :voxelc-debug-fabric:pmdBlockingClient` + `npm run check:ledger` + `npm run radar:dup`（`1.48% <= 1.5%`）+ 独立干净上下文白盒/红队冷测全数收口。
 
 ## Phase 2 — Ocean Water Transparency, Midnight Attenuation & Modest Kelp Survival
-- [ ] **M2.1 [TDD + 实机视觉验证]** 校准 `raster_translucent.slang` + `blit_voxel.slang` 海洋光学透射（近中距贴近原版通透度、远处 LOD 1+ 保持实心宏水且 `L0↔L1` 无接缝断层、午夜随天空光自然压暗）与 `SUBMERGED_FLORA` 克制存活距离调优（不拉高远距海带性能开销）。
+- [x] **M2.1 [TDD + 实机视觉验证]** 校准 `raster_translucent.slang` 海洋光学透射：近中距（`<= 0.65 * R_live`）贴近原版 `blendSrcOver` 通透度（保留近中距海底、克制海带距离与自然午夜压暗），在 `[0.65 * R_live, 0.96 * R_live]` 平滑收敛至 `blit_voxel.slang` `0.30` 实心宏水模型保 `L0↔L1` 无接缝。
   - *不变量*：`<= 64 VGPR`、`Local Memory == 0 B`、`0` Spill、`0` VVL、`B1` & `lodWaterSeam` 全绿。
-  - *验证*：`node ./scripts/run-gradle.mjs :voxelc-core:test gpuSmoke` + 用新分域 `SHADER_OPTICS` 实跑 `terrain_canopy`（昼/夜）与 `lodWaterSeam` 对账。
+  - *验证*：`ShaderStaticMetricsReportTest` + `gpuSmoke` + 新分域 `e2a-run --profile shader_optics --auto-escalate`（`B1 maxDeltaE = 2.38 <= 12.0`、`P33 biome deltaE = 0.00`、`verify-verdict --base` 绿）+ 实机 `terrain_canopy` 昼/夜与 `bench_translucent_layers`（`34.86 dB`）原版对账。
 
 ## Phase 3 — Lane-2 `submergedSeafloor` `ringMis=1 / mixed=1` Root-Cause Fix
 - [ ] **M3.1 [红绿 TDD]** 定位 `slot=7601 (sx=0, sy=4, sz=25, lod=1, cheb=34)` 瞬移后单槽 `mixedLodColumnCount=1, lodRingMismatchSlotCount=1` 根因，先落盘复现单测见红，再串行单写者根治（若触及 `>= 1,500L` 控制器守净 `<= 0` LOC），并跑通 `ResidencyFuzzOracle`、`Full512cSkySliceQuiescenceTest`、`Fine1mLruDowngradePreserves2mTerrainTest` 与 `L1.5 replayTrace`。

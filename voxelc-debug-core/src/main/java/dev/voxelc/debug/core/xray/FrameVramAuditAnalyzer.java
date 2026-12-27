@@ -206,7 +206,48 @@ public final class FrameVramAuditAnalyzer {
             boolean activeFlightHandoff,
             double ringAnchorX,
             double ringAnchorY,
-            double ringAnchorZ) {
+            double ringAnchorZ,
+            int columnScanRadius) {
+        /** Backwards-compatible 17-arg constructor inferring column scan envelope from columns. */
+        public AuditInput(
+                CaptureSnapshot snapshot,
+                double camX,
+                double camY,
+                double camZ,
+                int vanillaRdChunks,
+                double r0XzBlocks,
+                int activeMaxSlots,
+                List<ColumnAuditInfo> columns,
+                int maxAllowedLod,
+                float[] lodRingRadiiBlocks,
+                boolean strict360Eviction,
+                boolean[] dormantHiddenSlots,
+                boolean detectUnbakedMoats,
+                boolean activeFlightHandoff,
+                double ringAnchorX,
+                double ringAnchorY,
+                double ringAnchorZ) {
+            this(
+                    snapshot,
+                    camX,
+                    camY,
+                    camZ,
+                    vanillaRdChunks,
+                    r0XzBlocks,
+                    activeMaxSlots,
+                    columns,
+                    maxAllowedLod,
+                    lodRingRadiiBlocks,
+                    strict360Eviction,
+                    dormantHiddenSlots,
+                    detectUnbakedMoats,
+                    activeFlightHandoff,
+                    ringAnchorX,
+                    ringAnchorY,
+                    ringAnchorZ,
+                    -1);
+        }
+
         /** Backwards-compatible 14-arg constructor anchoring residency rings at the camera eye. */
         public AuditInput(
                 CaptureSnapshot snapshot,
@@ -1041,10 +1082,7 @@ public final class FrameVramAuditAnalyzer {
         double[] invCamRelVp = decodeInverseViewProj(snap.extraSlice(SLICE_U_FRAME));
         boolean anyUnloadedTrailColumn = false;
         for (ColumnAuditInfo c : input.columns()) {
-            if (c.inActiveTrail()
-                    && !c.liveLoaded()
-                    && !c.hasVclodData()
-                    && c.serverChunkGenerated()) {
+            if (c.inActiveTrail() && !c.liveLoaded() && !c.hasVclodData()) {
                 anyUnloadedTrailColumn = true;
                 break;
             }
@@ -1054,9 +1092,9 @@ public final class FrameVramAuditAnalyzer {
                 estimateConservativeGroundPlaneY(input.camY(), input.columns(), slotActive, slotSy);
         double moatOuterRadiusBlocks =
                 Math.max(input.r0XzBlocks() + 64.0, (input.vanillaRdChunks() + 4) * 16.0);
-        FrontierRayContext frontierCtx =
+        FrontierRayAuditor.Context frontierCtx =
                 (!checkProjectedMoats && invCamRelVp != null && !input.columns().isEmpty())
-                        ? buildFrontierRayContext(
+                        ? FrontierRayAuditor.buildContext(
                                 invCamRelVp,
                                 input,
                                 anchorCx,
@@ -1227,52 +1265,6 @@ public final class FrameVramAuditAnalyzer {
             int pinholePixels,
             List<HoleCluster> clusters) {}
 
-    private record FrontierRayContext(
-            double[] invCamRelVp,
-            double camX,
-            double camY,
-            double camZ,
-            int camCx,
-            int camCz,
-            int vanillaRdChunks,
-            double surfaceFloorY,
-            Map<Long, ColumnAuditInfo> colByKey,
-            Map<Long, Integer> colMinLod,
-            Map<Long, Integer> colMaxSy) {}
-
-    private static FrontierRayContext buildFrontierRayContext(
-            double[] invCamRelVp,
-            AuditInput input,
-            int camCx,
-            int camCz,
-            Map<Long, ColumnAuditInfo> colByKey,
-            Map<Long, Integer> colMinLod,
-            Map<Long, Integer> colMaxSy) {
-        double minLiveSurfaceY = Double.POSITIVE_INFINITY;
-        for (ColumnAuditInfo c : input.columns()) {
-            if (c.liveLoaded()
-                    && c.topNonAirSy() != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
-                minLiveSurfaceY = Math.min(minLiveSurfaceY, c.topNonAirSy() * 16.0);
-            }
-        }
-        double surfaceFloorY =
-                Double.isFinite(minLiveSurfaceY)
-                        ? Math.min(56.0, minLiveSurfaceY)
-                        : Math.min(56.0, input.camY() - 16.0);
-        return new FrontierRayContext(
-                invCamRelVp,
-                input.camX(),
-                input.camY(),
-                input.camZ(),
-                camCx,
-                camCz,
-                Math.max(1, input.vanillaRdChunks()),
-                surfaceFloorY,
-                colByKey,
-                colMinLod,
-                colMaxSy);
-    }
-
     private static HoleScanResult scanInteriorSkyHolesAndMoats(
             byte[] pixelClass,
             boolean[] stream1Pixel,
@@ -1283,7 +1275,7 @@ public final class FrameVramAuditAnalyzer {
             double groundPlaneY,
             double moatOuterRadiusBlocks,
             int terrainPixelCount,
-            FrontierRayContext frontierCtx) {
+            FrontierRayAuditor.Context frontierCtx) {
         int total = w * h;
         // 1. Flood-fill open sky reachable from top border (y = 0), then extend to upper left/right
         // margins.
@@ -1499,7 +1491,8 @@ public final class FrameVramAuditAnalyzer {
                                     >= (isMoat
                                             ? MIN_SEAM_MOAT_CLUSTER_PIXELS
                                             : areaScaledInteriorMin)
-                            && isUnloadedVirginFrontierWindow(frontierCtx, queue, qTail, w, h);
+                            && FrontierRayAuditor.isUnloadedVirginFrontierWindow(
+                                    frontierCtx, queue, qTail, w, h);
             int minPixels = isMoat ? MIN_SEAM_MOAT_CLUSTER_PIXELS : areaScaledInteriorMin;
             if (count < minPixels || foliageCanopyWindow || unloadedFrontierCluster) {
                 pinholePixels += count;
@@ -1523,183 +1516,6 @@ public final class FrameVramAuditAnalyzer {
         }
         clusters.sort(Comparator.comparingInt(HoleCluster::pixelCount).reversed());
         return new HoleScanResult(interiorHolePixels, seamMoatPixels, pinholePixels, clusters);
-    }
-
-    private static boolean isUnloadedVirginFrontierWindow(
-            FrontierRayContext ctx, int[] clusterPixels, int pixelCount, int w, int h) {
-        if (ctx == null || pixelCount <= 0) {
-            return false;
-        }
-        int step = Math.max(1, pixelCount / 36);
-        for (int i = 0; i < pixelCount; i += step) {
-            int idx = clusterPixels[i];
-            if (!isRayExitingToVirginFrontier(ctx, w, h, idx % w, idx / w)) {
-                return false;
-            }
-        }
-        int lastIdx = clusterPixels[pixelCount - 1];
-        return isRayExitingToVirginFrontier(ctx, w, h, lastIdx % w, lastIdx / w);
-    }
-
-    private static boolean isRayExitingToVirginFrontier(
-            FrontierRayContext ctx, int w, int h, int px, int screenY) {
-        int gpuY = GpuScreenHomographyMath.screenYToGpuY(screenY, h);
-        GpuScreenHomographyMath.Ray3D ray =
-                GpuScreenHomographyMath.unprojectPixelRayFromInverse(
-                        ctx.invCamRelVp(), w, h, px, gpuY);
-        double dx = ray.dirX();
-        double dy = ray.dirY();
-        double dz = ray.dirZ();
-        double horizLen = Math.hypot(dx, dz);
-        boolean undersideUpRay = ctx.camY() < -64.0 && dy > 0.02;
-        if (horizLen < 1e-5) {
-            if (undersideUpRay) {
-                int eyeCx = Math.floorDiv((int) Math.floor(ctx.camX()), 16);
-                int eyeCz = Math.floorDiv((int) Math.floor(ctx.camZ()), 16);
-                long ck = PackedNodeKey.columnKey(0, eyeCx, eyeCz);
-                ColumnAuditInfo info = ctx.colByKey().get(ck);
-                return info != null
-                        && !info.liveLoaded()
-                        && !info.hasVclodData()
-                        && !info.serverChunkGenerated()
-                        && ctx.colMinLod().get(ck) == null;
-            }
-            return dy > 0.0;
-        }
-        int rd = ctx.vanillaRdChunks();
-        int frontierScanMaxCheb = Math.min(Math.max(rd + 24, 48), 64);
-        double maxReachBlocks = (frontierScanMaxCheb + 2) * 16.0;
-        double tEnd;
-        if (undersideUpRay) {
-            double tTop = (ctx.surfaceFloorY() + 32.0 - ctx.camY()) / dy;
-            tEnd =
-                    (Double.isFinite(tTop) && tTop > 0.0)
-                            ? Math.min(tTop, maxReachBlocks / horizLen)
-                            : (maxReachBlocks / horizLen);
-        } else if (dy < -0.02) {
-            double tGround = (ctx.surfaceFloorY() - ctx.camY()) / dy;
-            if (!Double.isFinite(tGround) || tGround <= 0.0) {
-                return false;
-            }
-            tEnd = Math.min(tGround, maxReachBlocks / horizLen);
-        } else {
-            tEnd = maxReachBlocks / horizLen;
-        }
-
-        int cx = Math.floorDiv((int) Math.floor(ctx.camX()), 16);
-        int cz = Math.floorDiv((int) Math.floor(ctx.camZ()), 16);
-        int stepX = dx >= 0.0 ? 1 : -1;
-        int stepZ = dz >= 0.0 ? 1 : -1;
-        double tDeltaX = Math.abs(dx) > 1e-9 ? 16.0 / Math.abs(dx) : Double.POSITIVE_INFINITY;
-        double tDeltaZ = Math.abs(dz) > 1e-9 ? 16.0 / Math.abs(dz) : Double.POSITIVE_INFINITY;
-        double nextBoundaryX = stepX > 0 ? (cx + 1) * 16.0 : cx * 16.0;
-        double nextBoundaryZ = stepZ > 0 ? (cz + 1) * 16.0 : cz * 16.0;
-        double tMaxX =
-                Math.abs(dx) > 1e-9 ? (nextBoundaryX - ctx.camX()) / dx : Double.POSITIVE_INFINITY;
-        double tMaxZ =
-                Math.abs(dz) > 1e-9 ? (nextBoundaryZ - ctx.camZ()) / dz : Double.POSITIVE_INFINITY;
-
-        double tPrev = 0.0;
-        boolean enteredVirgin = false;
-        boolean groundHitInVirgin = false;
-        for (int iter = 0; iter < 192 && tPrev < tEnd; iter++) {
-            double tNext = Math.min(Math.min(tMaxX, tMaxZ), tEnd);
-            double yEnter = ctx.camY() + dy * tPrev;
-            double yExit = ctx.camY() + dy * tNext;
-            double minRayY = Math.min(yEnter, yExit);
-            double maxRayY = Math.max(yEnter, yExit);
-            int dcx = cx - ctx.camCx();
-            int dcz = cz - ctx.camCz();
-            int cheb = Math.max(Math.abs(dcx), Math.abs(dcz));
-            long colKey = PackedNodeKey.columnKey(0, cx, cz);
-            ColumnAuditInfo info = ctx.colByKey().get(colKey);
-            Integer vramLod = ctx.colMinLod().get(colKey);
-
-            boolean outsideInnerLive =
-                    cheb > rd || (cheb == rd && (dcx * dcx + dcz * dcz) > rd * rd);
-            boolean explicitlyUngenerated =
-                    info != null
-                            && !info.liveLoaded()
-                            && !info.hasVclodData()
-                            && !info.serverChunkGenerated()
-                            && vramLod == null;
-            boolean isTrulyVirgin =
-                    (info == null
-                                    || (!info.liveLoaded()
-                                            && !info.hasVclodData()
-                                            && (!info.inActiveTrail()
-                                                    || !info.serverChunkGenerated())))
-                            && vramLod == null;
-
-            if (undersideUpRay) {
-                if (maxRayY >= -64.0) {
-                    if (info != null && (info.liveLoaded() || info.hasVclodData())) {
-                        return false;
-                    }
-                    if (explicitlyUngenerated || (outsideInnerLive && isTrulyVirgin)) {
-                        enteredVirgin = true;
-                    } else if (!enteredVirgin) {
-                        return false;
-                    }
-                }
-            } else {
-                if (info != null) {
-                    if (info.liveLoaded()) {
-                        if (info.topNonAirSy()
-                                != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
-                            Integer vramMaxSy = ctx.colMaxSy().get(colKey);
-                            boolean macroEdgeCoversColumn =
-                                    outsideInnerLive
-                                            && vramLod != null
-                                            && vramLod >= 1
-                                            && vramMaxSy != null
-                                            && vramMaxSy >= info.topNonAirSy() - 1;
-                            if (vramLod == null
-                                    || vramMaxSy == null
-                                    || (!macroEdgeCoversColumn && vramMaxSy < info.topNonAirSy())) {
-                                return false;
-                            }
-                        }
-                        if (minRayY < ctx.surfaceFloorY() && !enteredVirgin) {
-                            return false;
-                        }
-                    } else if (info.hasVclodData()) {
-                        if (vramLod == null) {
-                            return false;
-                        }
-                    } else if (info.inActiveTrail() && info.serverChunkGenerated()) {
-                        return false;
-                    }
-                }
-
-                if (explicitlyUngenerated || (outsideInnerLive && isTrulyVirgin)) {
-                    if (!enteredVirgin) {
-                        if (cheb > frontierScanMaxCheb || maxRayY < ctx.surfaceFloorY()) {
-                            return false;
-                        }
-                        enteredVirgin = true;
-                    }
-                    if (tNext >= tEnd - 1e-4) {
-                        groundHitInVirgin = true;
-                    }
-                } else if (tNext >= tEnd - 1e-4 && dy < -0.02) {
-                    return false;
-                }
-            }
-
-            tPrev = tNext;
-            if (tMaxX <= tMaxZ) {
-                tMaxX += tDeltaX;
-                cx += stepX;
-            } else {
-                tMaxZ += tDeltaZ;
-                cz += stepZ;
-            }
-        }
-        if (undersideUpRay) {
-            return enteredVirgin;
-        }
-        return enteredVirgin && (dy >= -0.02 || groundHitInVirgin);
     }
 
     /**

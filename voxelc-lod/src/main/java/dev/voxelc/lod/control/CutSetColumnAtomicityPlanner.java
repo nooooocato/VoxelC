@@ -68,7 +68,7 @@ final class CutSetColumnAtomicityPlanner {
         int colsProbed = 0;
         int admittedCols = 0;
         for (int g = 0, gn = colGroups.size(); g < gn; g++) {
-            if ((remaining <= 0 && remPhysical <= 0)
+            if (remPhysical <= 0
                     || (solveDeadlineNanos > 0L
                             && colsProbed >= 4
                             && (colsProbed & 3) == 0
@@ -91,6 +91,7 @@ final class CutSetColumnAtomicityPlanner {
             }
             int colSize = colCands.size();
             boolean pureSkeleton = true;
+            boolean canAllDirectCoarse = true;
             int noneCount = 0;
             for (int i = 0; i < colSize; i++) {
                 RootHorizonGridScanner.RootCandidate c = colCands.get(i);
@@ -98,28 +99,43 @@ final class CutSetColumnAtomicityPlanner {
                     noneCount++;
                 } else {
                     pureSkeleton = false;
+                    if (c.cov() != CutSetMaskSolver.L0Coverage.NONE
+                            || !CutSetFallbackHandoffPlanner.canDirectCoarseHandoff(
+                                    c.canonicalKey(),
+                                    rootLod,
+                                    c.cov(),
+                                    camera,
+                                    radii,
+                                    cache,
+                                    dataSource,
+                                    retireSet)) {
+                        canAllDirectCoarse = false;
+                    }
                 }
             }
 
-            if (pureSkeleton) {
-                boolean allowFirstWholeColumn =
-                        admittedCols == 0 && remaining > 0 && colSize <= remPhysical;
-                if (colSize > remaining && !allowFirstWholeColumn) {
+            if (pureSkeleton || canAllDirectCoarse) {
+                boolean allowFirstWholeColumn = admittedCols == 0 && remaining > 0;
+                if (colSize > remPhysical || (colSize > remaining && !allowFirstWholeColumn)) {
                     rootPending[0] = true;
                     continue;
                 }
-                for (int i = 0; i < colSize; i++) {
-                    enqueueActiveRootTicket(
-                            colCands.get(i),
-                            rootShift,
-                            rootTier,
-                            rootLod,
-                            frameIndex,
-                            dataSource,
-                            uploads,
-                            plannedUploads,
-                            uploadedKeySet);
-                }
+                commitWholeColumnActiveRoot(
+                        colCands,
+                        rootShift,
+                        rootTier,
+                        rootLod,
+                        frameIndex,
+                        dataSource,
+                        cache,
+                        uploads,
+                        plannedUploads,
+                        plannedHandoffRetires,
+                        uploadedKeySet,
+                        hideSet,
+                        unhideSet,
+                        plannedHides,
+                        retireSet);
                 remaining = Math.max(0, remaining - colSize);
                 remPhysical = Math.max(0, remPhysical - colSize);
                 admittedCols++;
@@ -127,132 +143,141 @@ final class CutSetColumnAtomicityPlanner {
             }
 
             boolean allowFirstNone = admittedCols == 0 && remaining > 0 && noneCount <= remPhysical;
-            if (noneCount > remaining && !allowFirstNone) {
+            if (colSize > remPhysical || (noneCount > remaining && !allowFirstNone)) {
                 rootPending[0] = true;
                 continue;
             }
-            boolean colAdmittedAny = false;
-            for (int i = 0; i < colSize; i++) {
-                RootHorizonGridScanner.RootCandidate cand = colCands.get(i);
-                if (cand.handoffFallbackL1()) {
-                    int used =
-                            CutSetFallbackHandoffPlanner.admitFallbackHandoffRoot(
-                                    cand,
-                                    rootShift,
-                                    rootTier,
-                                    rootLod,
-                                    frameIndex,
-                                    camera,
-                                    radii,
-                                    mask,
-                                    dataSource,
-                                    cache,
-                                    remaining,
-                                    remPhysical,
-                                    rootPending,
-                                    uploads,
-                                    plannedUploads,
-                                    plannedReparents,
-                                    plannedHandoffRetires,
-                                    uploadedKeySet,
-                                    hideSet,
-                                    unhideSet,
-                                    plannedHides,
-                                    retireSet,
-                                    stats);
-                    if (used == 0) {
-                        break;
-                    }
-                    remaining = Math.max(0, remaining - used);
-                    remPhysical = Math.max(0, remPhysical - used);
-                    colAdmittedAny = true;
-                } else if (cand.cov() == CutSetMaskSolver.L0Coverage.NONE) {
-                    if (remaining <= 0 && !allowFirstNone) {
-                        rootPending[0] = true;
-                        break;
-                    }
-                    enqueueActiveRootTicket(
-                            cand,
+            boolean[] anyMissingIntermediateSuper = {false};
+            int used =
+                    CutSetFallbackHandoffPlanner.admitColumnAtomicBootstrapSplit(
+                            colCands,
                             rootShift,
                             rootTier,
                             rootLod,
                             frameIndex,
+                            camera,
+                            radii,
+                            mask,
                             dataSource,
+                            cache,
+                            remPhysical,
+                            anyMissingIntermediateSuper,
                             uploads,
                             plannedUploads,
-                            uploadedKeySet);
-                    remaining = Math.max(0, remaining - 1);
-                    remPhysical = Math.max(0, remPhysical - 1);
-                    colAdmittedAny = true;
-                } else {
-                    int used =
-                            CutSetFallbackHandoffPlanner.admitStraddlingPartialRoot(
-                                    cand,
-                                    rootShift,
-                                    rootTier,
-                                    rootLod,
-                                    frameIndex,
-                                    camera,
-                                    radii,
-                                    mask,
-                                    dataSource,
-                                    cache,
-                                    remPhysical,
-                                    rootPending,
-                                    uploads,
-                                    plannedUploads,
-                                    plannedReparents,
-                                    plannedHandoffRetires,
-                                    uploadedKeySet,
-                                    hideSet,
-                                    unhideSet,
-                                    plannedHides,
-                                    retireSet,
-                                    stats);
-                    if (used == 0) {
-                        break;
-                    }
-                    remaining = Math.max(0, remaining - used);
-                    remPhysical = Math.max(0, remPhysical - used);
-                    colAdmittedAny = true;
-                }
-            }
-            if (colAdmittedAny) {
+                            plannedReparents,
+                            plannedHandoffRetires,
+                            uploadedKeySet,
+                            hideSet,
+                            unhideSet,
+                            plannedHides,
+                            retireSet,
+                            stats);
+            if (used > 0) {
+                remaining = Math.max(0, remaining - used);
+                remPhysical = Math.max(0, remPhysical - used);
                 admittedCols++;
+            } else if (anyMissingIntermediateSuper[0]
+                    && canWholeColumnFallbackDirectCoarse(colCands, cache, dataSource, retireSet)
+                    && colSize <= remPhysical
+                    && (colSize <= remaining || (admittedCols == 0 && remaining > 0))) {
+                commitWholeColumnActiveRoot(
+                        colCands,
+                        rootShift,
+                        rootTier,
+                        rootLod,
+                        frameIndex,
+                        dataSource,
+                        cache,
+                        uploads,
+                        plannedUploads,
+                        plannedHandoffRetires,
+                        uploadedKeySet,
+                        hideSet,
+                        unhideSet,
+                        plannedHides,
+                        retireSet);
+                remaining = Math.max(0, remaining - colSize);
+                remPhysical = Math.max(0, remPhysical - colSize);
+                admittedCols++;
+            } else {
+                rootPending[0] = true;
             }
         }
         return remaining;
     }
 
-    private static void enqueueActiveRootTicket(
-            RootHorizonGridScanner.RootCandidate cand,
+    private static boolean canWholeColumnFallbackDirectCoarse(
+            List<RootHorizonGridScanner.RootCandidate> colCands,
+            PyramidResidencyCache cache,
+            PyramidDataSource dataSource,
+            PrimitiveLongHashSet retireSet) {
+        for (int i = 0, n = colCands.size(); i < n; i++) {
+            RootHorizonGridScanner.RootCandidate c = colCands.get(i);
+            if (c.cov() != CutSetMaskSolver.L0Coverage.NONE) {
+                return false;
+            }
+            if (c.handoffFallbackL1()
+                    && !CutSetFallbackHandoffPlanner.superNodeCoversFallbackRootsInSubBounds(
+                            c.canonicalKey(), c.canonicalKey(), cache, dataSource, retireSet)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static void commitWholeColumnActiveRoot(
+            List<RootHorizonGridScanner.RootCandidate> colCands,
             int rootShift,
             ResidencyTier rootTier,
             int rootLod,
             long frameIndex,
             PyramidDataSource dataSource,
+            PyramidResidencyCache cache,
             List<UploadTicket> uploads,
             List<CutSetMaskSolver.PlannedUpload> plannedUploads,
-            PrimitiveLongHashSet uploadedKeySet) {
-        UploadTicket ticket =
-                CutSetMaskSolver.buildNativeTicket(
-                        cand.canonicalKey(),
-                        rootTier,
-                        rootLod,
-                        rootShift,
-                        false,
-                        frameIndex,
-                        dataSource);
-        uploads.add(ticket);
-        uploadedKeySet.add(cand.tieredKey());
-        plannedUploads.add(
-                new CutSetMaskSolver.PlannedUpload(
+            List<CutSetMaskSolver.PlannedHandoffRetire> plannedHandoffRetires,
+            PrimitiveLongHashSet uploadedKeySet,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
+            List<CutSetMaskSolver.PlannedHide> plannedHides,
+            PrimitiveLongHashSet retireSet) {
+        for (int i = 0, n = colCands.size(); i < n; i++) {
+            RootHorizonGridScanner.RootCandidate cand = colCands.get(i);
+            UploadTicket ticket =
+                    CutSetMaskSolver.buildNativeTicket(
+                            cand.canonicalKey(),
+                            rootTier,
+                            rootLod,
+                            rootShift,
+                            false,
+                            frameIndex,
+                            dataSource);
+            if (cand.handoffFallbackL1()) {
+                CutSetFallbackHandoffPlanner.commitDirectCoarseRootHandoff(
+                        cand,
                         ticket,
-                        PyramidResidencyCache.NO_PARENT,
-                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
-                        false,
-                        false,
-                        false));
+                        cache,
+                        uploads,
+                        plannedUploads,
+                        plannedHandoffRetires,
+                        uploadedKeySet,
+                        hideSet,
+                        unhideSet,
+                        plannedHides,
+                        retireSet);
+            } else {
+                uploads.add(ticket);
+                uploadedKeySet.add(cand.tieredKey());
+                plannedUploads.add(
+                        new CutSetMaskSolver.PlannedUpload(
+                                ticket,
+                                PyramidResidencyCache.NO_PARENT,
+                                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                                false,
+                                false,
+                                false));
+            }
+        }
     }
 
     private static boolean hasQuarantinedRootSibling(

@@ -32,6 +32,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -171,7 +172,8 @@ public final class ClientFrameVramAuditService {
                                                 activeFlightHandoff,
                                                 meta.ringAnchorX(),
                                                 meta.ringAnchorY(),
-                                                meta.ringAnchorZ()));
+                                                meta.ringAnchorZ(),
+                                                meta.columnScanRadius()));
                             })
                             .thenCompose(report ->
                                     runOnRenderThreadAsync(
@@ -253,6 +255,7 @@ public final class ClientFrameVramAuditService {
             int maxAllowedLod,
             float[] lodRingRadiiBlocks,
             boolean[] dormantHiddenSlots,
+            int columnScanRadius,
             List<FrameVramAuditAnalyzer.ColumnAuditInfo> columns) {}
 
     private WorldAuditMeta collectWorldAuditMeta(
@@ -291,6 +294,7 @@ public final class ClientFrameVramAuditService {
         List<FrameVramAuditAnalyzer.ColumnAuditInfo> cols = new ArrayList<>();
 
         ClientLevel level = mc != null ? mc.level : null;
+        int columnScanRadius = -1;
         if (level != null) {
             IntegratedServer server = mc.getSingleplayerServer();
             ServerLevel serverLevel = server != null ? server.getLevel(level.dimension()) : null;
@@ -305,6 +309,9 @@ public final class ClientFrameVramAuditService {
             int retainMaxMargin = RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS;
             boolean activelyMoving = framePipeline.isRetainedLod0ActivelyMoving();
             int scanRadius = Math.min(rdChunks + retainMaxMargin, 44);
+            int horizonScanRadius =
+                    diskCache != null ? Math.min(Math.max(rdChunks + 24, 48), 64) : scanRadius;
+            columnScanRadius = horizonScanRadius;
             for (int dz = -scanRadius; dz <= scanRadius; dz++) {
                 for (int dx = -scanRadius; dx <= scanRadius; dx++) {
                     int cx = anchorCx + dx;
@@ -344,27 +351,9 @@ public final class ClientFrameVramAuditService {
                                         && !CowSectionStreamDriver.isColumnSkyAboveZero(
                                                 level, cx, cz);
                     }
-                    boolean hasVclod = false;
-                    boolean hasLoadedLod1 = false;
-                    if (diskCache != null) {
-                        hasLoadedLod1 = diskCache.hasLoadedColumnLod1Data(cx, cz);
-                        int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
-                        int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
-                        if (diskCache.isRegionLoadedInRam(rx, rz)) {
-                            int found =
-                                    diskCache.collectLoadedColumnBestLodEntries(
-                                            cx, cz, (byte) 2, scratch);
-                            for (int i = 0; i < found; i++) {
-                                VclodCodec.RegionEntry e = scratch.get(i);
-                                if (!e.isTombstone()
-                                        && (e.packedVoxelQuads().length > 0
-                                                || e.macroCards16().length > 0)) {
-                                    hasVclod = true;
-                                    break;
-                                }
-                            }
-                        }
-                    }
+                    boolean hasLoadedLod1 =
+                            diskCache != null && diskCache.hasLoadedColumnLod1Data(cx, cz);
+                    boolean hasVclod = resolveColumnHasVclod(diskCache, cx, cz, scratch);
                     boolean waitLight = liveLoaded && streamDriver.isColumnWaitingForLight(cx, cz);
                     if (waitLight && (streamingFrozen || activeFlightHandoff)) {
                         lightReady = false;
@@ -372,6 +361,7 @@ public final class ClientFrameVramAuditService {
                     boolean pendingFrozenInitialUpload = false;
                     if (streamingFrozen
                             && liveLoaded
+                            && !inActiveTrail
                             && topNonAirSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
                             && evictedSections == 0) {
                         long topKey = PackedNodeKey.packLod0(cx, topNonAirSy, cz);
@@ -380,14 +370,16 @@ public final class ClientFrameVramAuditService {
                                 residency.hasGpuSlot(topKey)
                                         || gpuSession.findResidentSectionSlot(cx, topNonAirSy, cz)
                                                 >= 0;
-                        if (!hasGpu
-                                && (waitLight
-                                        || topState == WorldSectionResidencyTable.State.UNKNOWN
-                                        || topState == WorldSectionResidencyTable.State.DIRTY
-                                        || topState
-                                                == WorldSectionResidencyTable.State.DISPATCHED)) {
-                            pendingFrozenInitialUpload = true;
-                        }
+                        pendingFrozenInitialUpload =
+                                isPendingFrozenInitialUpload(
+                                        true,
+                                        true,
+                                        false,
+                                        topNonAirSy,
+                                        0,
+                                        hasGpu,
+                                        waitLight,
+                                        topState);
                     }
                     boolean effectiveLiveLoaded = liveLoaded && !pendingFrozenInitialUpload;
                     boolean effectiveLightReady = lightReady && !pendingFrozenInitialUpload;
@@ -410,25 +402,23 @@ public final class ClientFrameVramAuditService {
                     boolean topSurfaceL0Known =
                             effectiveTopNonAirSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
                                     && l0EmptyMask.isL0Known(cx, effectiveTopNonAirSy, cz);
-                    boolean serverChunkGenerated;
-                    if ((pendingFrozenInitialUpload || (streamingFrozen && !liveLoaded))
-                            && !hasVclod
-                            && !effectiveInActiveTrail) {
-                        serverChunkGenerated = false;
-                    } else if (!effectiveLiveLoaded
-                            && !hasVclod
-                            && !effectiveInActiveTrail
-                            && cheb <= maxBand
-                            && serverLevel != null) {
-                        serverChunkGenerated =
-                                serverLevel
-                                                .getChunkSource()
-                                                .chunkMap
-                                                .getLatestStatus(ChunkPos.pack(cx, cz))
-                                        == ChunkStatus.FULL;
-                    } else {
-                        serverChunkGenerated = true;
-                    }
+                    final int colX = cx;
+                    final int colZ = cz;
+                    boolean serverChunkGenerated =
+                            resolveServerChunkGenerated(
+                                    pendingFrozenInitialUpload,
+                                    effectiveLiveLoaded,
+                                    hasVclod,
+                                    effectiveInActiveTrail,
+                                    cheb <= maxBand,
+                                    serverLevel != null,
+                                    () ->
+                                            serverLevel
+                                                            .getChunkSource()
+                                                            .chunkMap
+                                                            .getLatestStatus(
+                                                                    ChunkPos.pack(colX, colZ))
+                                                    == ChunkStatus.FULL);
                     boolean includeColumn =
                             effectiveLiveLoaded
                                     || hasVclod
@@ -436,7 +426,8 @@ public final class ClientFrameVramAuditService {
                                     || retainedForUnbakedHandoff
                                     || (cheb <= maxBand
                                             && ((inBand && checkUnbakedMoats)
-                                                    || !serverChunkGenerated));
+                                                    || !serverChunkGenerated
+                                                    || streamingFrozen));
                     if (includeColumn) {
                         cols.add(
                                 new FrameVramAuditAnalyzer.ColumnAuditInfo(
@@ -454,6 +445,16 @@ public final class ClientFrameVramAuditService {
                     }
                 }
             }
+            if (diskCache != null && horizonScanRadius > scanRadius) {
+                collectOuterHorizonBakedColumns(
+                        diskCache,
+                        anchorCx,
+                        anchorCz,
+                        scanRadius,
+                        horizonScanRadius,
+                        scratch,
+                        cols);
+            }
         }
         return new WorldAuditMeta(
                 cam.camPosX(),
@@ -468,7 +469,147 @@ public final class ClientFrameVramAuditService {
                 maxAllowedLod,
                 ringRadii,
                 dormantHiddenSlots,
+                columnScanRadius,
                 cols);
+    }
+
+    private void collectOuterHorizonBakedColumns(
+            VclodRegionDiskCache diskCache,
+            int anchorCx,
+            int anchorCz,
+            int innerScanRadius,
+            int horizonScanRadius,
+            List<VclodCodec.RegionEntry> scratch,
+            List<FrameVramAuditAnalyzer.ColumnAuditInfo> cols) {
+        int minRx = (anchorCx - horizonScanRadius) >> VclodRegionDiskCache.REGION_SHIFT;
+        int maxRx = (anchorCx + horizonScanRadius) >> VclodRegionDiskCache.REGION_SHIFT;
+        int minRz = (anchorCz - horizonScanRadius) >> VclodRegionDiskCache.REGION_SHIFT;
+        int maxRz = (anchorCz + horizonScanRadius) >> VclodRegionDiskCache.REGION_SHIFT;
+        for (int rz = minRz; rz <= maxRz; rz++) {
+            int baseCz = rz << VclodRegionDiskCache.REGION_SHIFT;
+            for (int rx = minRx; rx <= maxRx; rx++) {
+                if (!diskCache.hasRegionData(rx, rz)) {
+                    continue;
+                }
+                int baseCx = rx << VclodRegionDiskCache.REGION_SHIFT;
+                for (int lz = 0; lz < 8; lz++) {
+                    int cz = baseCz + lz;
+                    int adz = Math.abs(cz - anchorCz);
+                    if (adz > horizonScanRadius) {
+                        continue;
+                    }
+                    for (int lx = 0; lx < 8; lx++) {
+                        int cx = baseCx + lx;
+                        int cheb = Math.max(Math.abs(cx - anchorCx), adz);
+                        if (cheb <= innerScanRadius || cheb > horizonScanRadius) {
+                            continue;
+                        }
+                        if (resolveColumnHasVclod(diskCache, cx, cz, scratch)) {
+                            boolean inTrail =
+                                    recentLiveColumnTrail.contains(
+                                            PackedNodeKey.columnKey(0, cx, cz));
+                            cols.add(
+                                    new FrameVramAuditAnalyzer.ColumnAuditInfo(
+                                            cx,
+                                            cz,
+                                            WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y,
+                                            false,
+                                            false,
+                                            true,
+                                            0,
+                                            inTrail,
+                                            false,
+                                            false,
+                                            true));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Classifies post-freeze-arrived live chunks whose initial GPU upload was blocked solely by
+     * streaming freeze. Never masks pre-freeze {@code inActiveTrail} columns or already-{@code
+     * DISPATCHED} sections.
+     */
+    static boolean isPendingFrozenInitialUpload(
+            boolean streamingFrozen,
+            boolean liveLoaded,
+            boolean inActiveTrail,
+            int topNonAirSy,
+            int evictedSections,
+            boolean hasGpu,
+            boolean waitLight,
+            WorldSectionResidencyTable.State topState) {
+        return streamingFrozen
+                && liveLoaded
+                && !inActiveTrail
+                && topNonAirSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
+                && evictedSections == 0
+                && !hasGpu
+                && topState != WorldSectionResidencyTable.State.DISPATCHED
+                && (waitLight
+                        || topState == WorldSectionResidencyTable.State.UNKNOWN
+                        || topState == WorldSectionResidencyTable.State.DIRTY);
+    }
+
+    /**
+     * Resolves whether the integrated server has generated column {@code (cx, cz)} to {@code
+     * ChunkStatus.FULL}. Even under {@code streamingFrozen && !liveLoaded}, still queries {@code
+     * isServerChunkFull} instead of hardcoding {@code false} so {@code checkUnbakedMoats} remains
+     * active while frozen.
+     */
+    static boolean resolveServerChunkGenerated(
+            boolean pendingFrozenInitialUpload,
+            boolean effectiveLiveLoaded,
+            boolean hasVclod,
+            boolean effectiveInActiveTrail,
+            boolean withinBand,
+            boolean serverLevelPresent,
+            BooleanSupplier isServerChunkFull) {
+        if (pendingFrozenInitialUpload && !hasVclod && !effectiveInActiveTrail) {
+            return false;
+        }
+        if (!effectiveLiveLoaded
+                && !hasVclod
+                && !effectiveInActiveTrail
+                && withinBand
+                && serverLevelPresent) {
+            return isServerChunkFull.getAsBoolean();
+        }
+        return true;
+    }
+
+    /**
+     * Wait-free check whether column {@code (cx, cz)} has renderable {@code .vclod5} data in RAM or
+     * persisted on disk (including clean-RAM-evicted {@code LOD 1} quadrants and persisted {@code
+     * LOD 2..4} pyramid pages).
+     */
+    static boolean resolveColumnHasVclod(
+            VclodRegionDiskCache diskCache, int cx, int cz, List<VclodCodec.RegionEntry> scratch) {
+        if (diskCache == null) {
+            return false;
+        }
+        int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
+        int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
+        if (diskCache.isRegionLoadedInRam(rx, rz)) {
+            int found = diskCache.collectLoadedColumnBestLodEntries(cx, cz, (byte) 2, scratch);
+            for (int i = 0; i < found; i++) {
+                VclodCodec.RegionEntry e = scratch.get(i);
+                if (!e.isTombstone()
+                        && (e.packedVoxelQuads().length > 0 || e.macroCards16().length > 0)) {
+                    return true;
+                }
+            }
+            return diskCache.isColumnKnownBackedByLod1(cx, cz)
+                    || (diskCache.hasPersistedRegion(rx, rz)
+                            && !diskCache.hasLod1RegionData(rx, rz));
+        }
+        return diskCache.isColumnKnownBackedByLod1(cx, cz)
+                || (diskCache.hasPersistedRegion(rx, rz)
+                        && (!diskCache.isColumnKnownMissingLod1(cx, cz)
+                                || !diskCache.hasLod1RegionData(rx, rz)));
     }
 
     /**

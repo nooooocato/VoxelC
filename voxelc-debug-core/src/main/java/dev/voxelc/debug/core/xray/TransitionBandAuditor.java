@@ -86,13 +86,16 @@ final class TransitionBandAuditor {
             boolean vanillaUnloadedCandidate =
                     !col.liveLoaded()
                             && !col.hasVclodData()
+                            && !col.inActiveTrail()
                             && !col.serverChunkGenerated()
-                            && (cheb <= maxBand || col.inActiveTrail());
+                            && cheb <= maxBand;
             boolean unbakedMoatCandidate =
                     !col.liveLoaded()
                             && !col.hasVclodData()
-                            && col.serverChunkGenerated()
-                            && (col.inActiveTrail() || (detectUnbakedMoats && inBand));
+                            && (col.inActiveTrail()
+                                    || (col.serverChunkGenerated()
+                                            && detectUnbakedMoats
+                                            && inBand));
             if (!hasSurface
                     && !col.hasVclodData()
                     && !unbakedMoatCandidate

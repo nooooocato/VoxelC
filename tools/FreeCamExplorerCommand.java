@@ -343,8 +343,19 @@ final class FreeCamExplorerCommand {
                 failureReasons);
     }
 
+    static String buildFrameAuditRequestBody(String id, boolean activeFlightHandoff) {
+        return "{\"label\":"
+                + VoxelCDebugCli.quote(id)
+                + ",\"strict360\":false,\"checkUnbakedMoats\":false}";
+    }
+
     static List<String> collectFailureReasons(
             ColdFrontierAndFlightCommand.AuditSample audit, int vvlErrors) {
+        return collectFailureReasons(audit, vvlErrors, false);
+    }
+
+    static List<String> collectFailureReasons(
+            ColdFrontierAndFlightCommand.AuditSample audit, int vvlErrors, boolean frozenInstant) {
         List<String> reasons = new ArrayList<>();
         if (audit == null || !audit.parsed()) {
             reasons.add("audit_unparsed");

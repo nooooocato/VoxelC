@@ -1020,9 +1020,56 @@ final class ColdFrontierAndFlightCommand {
             int disallowedLodSlots,
             int disallowedLodPx,
             int insideRdEvictedSections,
-            String firstStaleSample) {
+            String firstStaleSample,
+            int vanillaUnloadedOrUngeneratedCols) {
+        AuditSample(
+                boolean parsed,
+                boolean failed,
+                int holePx,
+                int moatPx,
+                int missingCols,
+                int inFrustumMissingCols,
+                int unbakedMoatCols,
+                int staleLod0Slots,
+                int staleLod0Px,
+                int retainedHandoffLod0Slots,
+                int mixedLodCols,
+                int ringMisSlots,
+                int insideRdMacroPx,
+                int blackSections,
+                int insideRdVramMacroCols,
+                int inFrustumInsideRdVramMacroCols,
+                int disallowedLodSlots,
+                int disallowedLodPx,
+                int insideRdEvictedSections,
+                String firstStaleSample) {
+            this(
+                    parsed,
+                    failed,
+                    holePx,
+                    moatPx,
+                    missingCols,
+                    inFrustumMissingCols,
+                    unbakedMoatCols,
+                    staleLod0Slots,
+                    staleLod0Px,
+                    retainedHandoffLod0Slots,
+                    mixedLodCols,
+                    ringMisSlots,
+                    insideRdMacroPx,
+                    blackSections,
+                    insideRdVramMacroCols,
+                    inFrustumInsideRdVramMacroCols,
+                    disallowedLodSlots,
+                    disallowedLodPx,
+                    insideRdEvictedSections,
+                    firstStaleSample,
+                    0);
+        }
+
         static final AuditSample UNPARSED =
-                new AuditSample(false, true, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "");
+                new AuditSample(
+                        false, true, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", 0);
     }
 
     private static AuditSample parseAuditResponse(HttpResponse<String> httpResp) {

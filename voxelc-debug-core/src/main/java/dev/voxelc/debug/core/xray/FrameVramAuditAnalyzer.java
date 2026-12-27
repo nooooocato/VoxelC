@@ -64,7 +64,8 @@ public final class FrameVramAuditAnalyzer {
             int evictedSectionCount,
             boolean inActiveTrail,
             boolean retainedForUnbakedHandoff,
-            boolean topSurfaceL0Known) {
+            boolean topSurfaceL0Known,
+            boolean serverChunkGenerated) {
         /** Backwards-compatible 6-arg constructor with zero pressure-evicted sections. */
         public ColumnAuditInfo(
                 int chunkX,
@@ -83,7 +84,8 @@ public final class FrameVramAuditAnalyzer {
                     0,
                     false,
                     false,
-                    false);
+                    false,
+                    true);
         }
 
         /** Backwards-compatible 7-arg constructor with {@code inActiveTrail = false}. */
@@ -105,7 +107,8 @@ public final class FrameVramAuditAnalyzer {
                     evictedSectionCount,
                     false,
                     false,
-                    false);
+                    false,
+                    true);
         }
 
         /**
@@ -130,7 +133,8 @@ public final class FrameVramAuditAnalyzer {
                     evictedSectionCount,
                     inActiveTrail,
                     false,
-                    false);
+                    false,
+                    true);
         }
 
         /** Backwards-compatible 9-arg constructor with {@code topSurfaceL0Known = false}. */
@@ -154,7 +158,34 @@ public final class FrameVramAuditAnalyzer {
                     evictedSectionCount,
                     inActiveTrail,
                     retainedForUnbakedHandoff,
-                    false);
+                    false,
+                    true);
+        }
+
+        /** Backwards-compatible 10-arg constructor with {@code serverChunkGenerated = true}. */
+        public ColumnAuditInfo(
+                int chunkX,
+                int chunkZ,
+                int topNonAirSy,
+                boolean liveLoaded,
+                boolean lightReady,
+                boolean hasVclodData,
+                int evictedSectionCount,
+                boolean inActiveTrail,
+                boolean retainedForUnbakedHandoff,
+                boolean topSurfaceL0Known) {
+            this(
+                    chunkX,
+                    chunkZ,
+                    topNonAirSy,
+                    liveLoaded,
+                    lightReady,
+                    hasVclodData,
+                    evictedSectionCount,
+                    inActiveTrail,
+                    retainedForUnbakedHandoff,
+                    topSurfaceL0Known,
+                    true);
         }
     }
 
@@ -404,7 +435,8 @@ public final class FrameVramAuditAnalyzer {
             List<ColumnDefect> defects,
             int unbakedMoatColumns,
             int inFrustumMissingColumns,
-            int inFrustumInsideRdVramMacroColumns) {
+            int inFrustumInsideRdVramMacroColumns,
+            int vanillaUnloadedOrUngeneratedColumns) {
         public TransitionBandSummary(
                 int minCheb,
                 int maxCheb,
@@ -429,7 +461,8 @@ public final class FrameVramAuditAnalyzer {
                     defects,
                     0,
                     missingColumns,
-                    insideRdVramMacroColumns);
+                    insideRdVramMacroColumns,
+                    0);
         }
 
         public TransitionBandSummary(
@@ -457,7 +490,8 @@ public final class FrameVramAuditAnalyzer {
                     defects,
                     unbakedMoatColumns,
                     missingColumns,
-                    insideRdVramMacroColumns);
+                    insideRdVramMacroColumns,
+                    0);
         }
 
         public TransitionBandSummary(
@@ -486,7 +520,39 @@ public final class FrameVramAuditAnalyzer {
                     defects,
                     unbakedMoatColumns,
                     inFrustumMissingColumns,
-                    insideRdVramMacroColumns);
+                    insideRdVramMacroColumns,
+                    0);
+        }
+
+        public TransitionBandSummary(
+                int minCheb,
+                int maxCheb,
+                int expectedColumns,
+                int vramLod0Columns,
+                int vramMacroColumns,
+                int missingColumns,
+                int zeroLightSurfaceSections,
+                int unlitLiveColumns,
+                int insideRdVramMacroColumns,
+                List<ColumnDefect> defects,
+                int unbakedMoatColumns,
+                int inFrustumMissingColumns,
+                int inFrustumInsideRdVramMacroColumns) {
+            this(
+                    minCheb,
+                    maxCheb,
+                    expectedColumns,
+                    vramLod0Columns,
+                    vramMacroColumns,
+                    missingColumns,
+                    zeroLightSurfaceSections,
+                    unlitLiveColumns,
+                    insideRdVramMacroColumns,
+                    defects,
+                    unbakedMoatColumns,
+                    inFrustumMissingColumns,
+                    inFrustumInsideRdVramMacroColumns,
+                    0);
         }
     }
 
